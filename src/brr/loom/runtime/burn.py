@@ -160,13 +160,21 @@ def _munged(room: Path) -> str:
     return re.sub(r"[^A-Za-z0-9]", "-", str(Path(room).resolve() / "self"))
 
 
+_LEASES: list = [None, None]
+
+
 def _leases(facts) -> dict[str, tuple[str, str]]:
-    """``strand -> (thread, shell)`` from every lease."""
+    """``strand -> (thread, shell)`` from every lease, read again only when a lease is added."""
+    rows = kind_facts(facts, "lease")
+    key = (id(facts), len(rows))
+    if _LEASES[0] == key:
+        return _LEASES[1]
     found = {}
-    for lease in kind_facts(facts, "lease"):
+    for lease in rows:
         if lease.kind == "lease" and lease.data.get("strand"):
             found[str(lease.data["strand"])] = (str(lease.data.get("thread") or ""),
                                                 str(lease.data.get("shell") or ""))
+    _LEASES[:] = [key, found]
     return found
 
 
@@ -238,6 +246,7 @@ def requests(home, facts, shell: str, since: float, now: float) -> list[tuple[fl
 
 
 _MOLT: dict[str, float | None] = {}
+_MEDIAN: dict[tuple, float | None] = {}
 
 
 def _molt_weight(home, shell: str, strand: str, until: float, key: str) -> float | None:
@@ -284,14 +293,21 @@ def _molt_weight(home, shell: str, strand: str, until: float, key: str) -> float
 def molt_weight(home, facts, shell: str, thread: str) -> float | None:
     """Median weighted cost to first act of the last ``MOLTS`` molts: the thread's, else the engine's."""
     leases = _leases(facts)
-    rows = [fact for fact in kind_facts(facts, "molt.cost")
+    every = kind_facts(facts, "molt.cost")
+    key = (shell, thread, id(facts), len(every), len(leases))
+    if key in _MEDIAN:
+        return _MEDIAN[key]
+    rows = [fact for fact in every
             if leases.get(str(fact.data.get("strand")), ("", ""))[1] == shell]
     own = [fact for fact in rows if fact.data.get("thread") == thread]
     chosen = sorted(own or rows, key=lambda fact: fact.at)[-MOLTS:]
     values = [value for fact in chosen
               if (until := _stamp(fact.at)) is not None
               and (value := _molt_weight(home, shell, str(fact.data.get("strand")), until, fact.id)) is not None]
-    return statistics.median(values) if values else None
+    if len(_MEDIAN) > 64:
+        _MEDIAN.clear()
+    _MEDIAN[key] = statistics.median(values) if values else None
+    return _MEDIAN[key]
 
 
 _WINDOW: dict[tuple, tuple[float, dict]] = {}

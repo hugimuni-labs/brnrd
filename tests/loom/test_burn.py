@@ -38,6 +38,8 @@ def fresh(tmp_path, monkeypatch):
     monkeypatch.setattr(burn, "_FILES", {})
     monkeypatch.setattr(burn, "_WINDOW", {})
     monkeypatch.setattr(burn, "_MOLT", {})
+    monkeypatch.setattr(burn, "_MEDIAN", {})
+    monkeypatch.setattr(burn, "_LEASES", [None, None])
     return tmp_path / "claude" / "projects"
 
 
