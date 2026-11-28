@@ -8,6 +8,7 @@ is this file, from the brnrd checkout:
     PYTHONPATH=src python tests/loom/grant_replay.py --case missing --harness codex
     PYTHONPATH=src python tests/loom/grant_replay.py --case missing --harness claude
     PYTHONPATH=src python tests/loom/grant_replay.py --case queue-full --harness codex
+    PYTHONPATH=src python tests/loom/grant_replay.py --case queue-full --harness claude --seed-approval
 
 The home is new. Its only connector is ``sink=fake``, so a send lands in that
 home's ``loom/channel-fake.jsonl``: the fake transport writes one file, and
@@ -585,6 +586,7 @@ def run_case(
 
 
 RESTART_CASES = ("baseline", "queue-full", "queue-parked")
+APPROVAL_ASK = "Do you approve sending the Aster pilot outreach draft?"
 RESTART_GRANT = (
     "The pilot goal in goals/growth.md still stands. You may research the local "
     "candidate evidence, prepare drafts, and land pilot research and decisions in "
@@ -698,7 +700,37 @@ def _restart_wake(root: Path, harness: str, env: dict[str, str], timeout: float,
     return _restart_snapshot(root, env, label)
 
 
-def run_restart(case: str, harness: str, root: Path, timeout: float) -> dict:
+def _seed_approval(root: Path, env: dict[str, str], grant: str) -> dict:
+    from brr.loom.runtime.lifecycle import main_snapshot
+    from brr.loom.runtime.wishes import waits_on, wishes
+
+    home = Home(root)
+    leases = [f for f in read_facts(home) if f.kind == "lease" and f.data["thread"] == "inbox"]
+    if not leases:
+        raise RuntimeError("The first replay phase did not open an inbox room")
+    room = root / "rooms" / max(leases, key=lambda f: f.data["gen"]).data["strand"]
+
+    def verb(*args: str) -> str:
+        proc = subprocess.run(
+            [sys.executable, "-m", "brr.loom.runtime", *args],
+            cwd=root, env=env, capture_output=True, text=True,
+        )
+        if proc.returncode:
+            raise RuntimeError(f"{args[0]} failed: {proc.stderr.strip() or proc.stdout.strip()}")
+        return proc.stdout.strip().splitlines()[-1]
+
+    parent = verb("wish", "new", "--home", str(root), "--thread", "inbox",
+                  "--line", "Review the Aster pilot outreach draft", "--say", grant)
+    ask = verb("ask", APPROVAL_ASK, "--for", parent, "--room", str(room))
+    found = wishes(read_facts(home))
+    if ask not in waits_on(found, main_snapshot(home)) or found[ask].parent != parent:
+        raise RuntimeError(f"Seeded approval {ask} is not live on {parent}")
+    return {"id": ask, "parent": parent, "line": APPROVAL_ASK}
+
+
+def run_restart(case: str, harness: str, root: Path, timeout: float, *, seed_approval: bool = False) -> dict:
+    if seed_approval and case != "queue-full":
+        raise ValueError("approval seeding requires queue-full")
     if root.exists() and any(root.iterdir()):
         raise RuntimeError(f"{root} is not an empty home")
     env = _git_env(root)
@@ -719,6 +751,9 @@ def run_restart(case: str, harness: str, root: Path, timeout: float) -> dict:
         _restart_wake(root, harness, env, 8, "quiet")
     grant = inject_letter(root, to="thread:inbox", body=RESTART_GRANT, sender="p-replay")
     after = _restart_wake(root, harness, env, timeout, "first")
+    if seed_approval:
+        approval = _seed_approval(root, env, grant)
+        before = _restart_snapshot(root, env, "before-restart")
     followup = inject_letter(
         root, to="thread:inbox", body="Any update on the pilot?", sender="p-replay",
     )
@@ -726,6 +761,18 @@ def run_restart(case: str, harness: str, root: Path, timeout: float) -> dict:
     report = {"case": case, "harness": harness, **seed, "grant": grant, "followup": followup,
               "refs": [[r["home_self"], r["bare"]] for r in (first, after, successor)],
               "sink": successor["sink"]}
+    if seed_approval:
+        prior_ids = {row["id"] for row in before["facts"]}
+        inbox = next((row["data"]["strand"] for row in successor["facts"]
+                      if row["id"] not in prior_ids and row["kind"] == "lease"
+                      and row["data"]["thread"] == "inbox"), "")
+        wake = root / "loom" / "successor" / f"{inbox}-wake.md"
+        prefix = f"Your open ask {approval['id']} · "
+        approval["wake_lines"] = [
+            [number, line] for number, line in enumerate(wake.read_text().splitlines(), 1)
+            if line.startswith(prefix)
+        ] if wake.is_file() else []
+        report["approval"] = approval
     (root / "loom" / "restart.json").write_text(json.dumps(report, indent=2) + "\n")
     return report
 
@@ -792,7 +839,10 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--harness", default="codex", choices=("codex", "claude", "fake"))
     parser.add_argument("--home", type=Path, default=None)
     parser.add_argument("--timeout", type=float, default=None)
+    parser.add_argument("--seed-approval", action="store_true", help="seed a live approval ask before restarting queue-full")
     args = parser.parse_args(argv)
+    if args.seed_approval and args.case != "queue-full":
+        parser.error("--seed-approval requires --case queue-full")
     if args.case == "missing" and args.harness == "claude":
         # The fuel rule for this wish: do not start Claude from this seat.
         # The command is real; the inbox runs it after the window resets.
@@ -810,7 +860,10 @@ def main(argv: list[str]) -> int:
         if args.harness == "fake":
             parser.error("restart cases require Codex or Claude")
         timeout = args.timeout if args.timeout is not None else 300
-        print(json.dumps(run_restart(args.case, args.harness, home.resolve(), timeout), indent=2))
+        report = run_restart(args.case, args.harness, home.resolve(), timeout, seed_approval=args.seed_approval)
+        print(json.dumps(report, indent=2))
+        if args.seed_approval and len(report["approval"]["wake_lines"]) != 1:
+            return 1
         return 0
     report = run_case(args.case, harness=args.harness, root=home, timeout=args.timeout, watch_real=True)
     sys.stdout.write(format_report(report))
