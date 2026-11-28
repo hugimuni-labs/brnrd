@@ -25,8 +25,12 @@ test('work views stay in reach on a phone and preserve the activity board', asyn
 			board.scrollLeft = 350;
 			return board.scrollLeft;
 		});
-		// on a phone the overview's goal line opens the goals; the buttons show once a view is open
-		await page.locator('#overview .ov-goal').first().click();
+		// on a phone the overview's goal line opens the goals; the buttons show once a view is open. A tap in place:
+		// Playwright's click would scroll the overview into view and move the board scroll this test keeps.
+		await page
+			.locator('#overview .ov-goal')
+			.first()
+			.evaluate((e) => e.click());
 		await page.locator('summary').click();
 		equal(await page.getByText('Researching live projects').isVisible(), true);
 

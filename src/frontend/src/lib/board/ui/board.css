@@ -781,15 +781,6 @@
 		height: 2.8em;
 		font-size: 16px;
 	}
-	/* The overview is the first screen (board-focus design, distance one): its counts line opens the work views and
-	   its rows are the way into a thread, so the work-view buttons (until one is open), the filter tiles, the rail
-	   and the tab strip leave the phone's first screen. */
-	.brd nav[aria-label='Work views'].idle,
-	.brd #filters,
-	.brd #rail,
-	.brd #tabs {
-		display: none;
-	}
 	.brd .overview .messages {
 		font-size: 15px;
 		padding: 10px 14px;
@@ -2771,5 +2762,17 @@
 	}
 	.brd #bead .bh b {
 		min-width: 0;
+	}
+}
+
+/* Last in the file, so no later rule for these ids wins. The overview is the first screen on a phone (board-focus
+   design, distance one): its counts line and goal lines open the work views and its rows are the way into a thread,
+   so the work-view buttons (until one is open), the filter tiles, the rail and the tab strip leave that screen. */
+@media (max-width: 799px) {
+	.brd nav[aria-label='Work views'].idle,
+	.brd #filters,
+	.brd #rail,
+	.brd #tabs {
+		display: none;
 	}
 }
