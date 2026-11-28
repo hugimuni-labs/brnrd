@@ -6,17 +6,14 @@
 	import { allCalls, answered } from '../calls.ts';
 	import { goalLines, MARK, MARK_WORD, rows as threadRows, working } from '../overview.ts';
 	import { landAt } from '../place.ts';
-	import type { Thread } from '../types.ts';
 	import { hue } from '../text.ts';
 	import { board } from './board.svelte.ts';
 
 	let {
 		order,
-		byId,
 		onCalls
 	}: {
 		order: string[];
-		byId: Map<string, Thread>;
 		onCalls: (view: 'goals' | 'needs' | 'ready') => void;
 	} = $props();
 	const b = board();
@@ -28,7 +25,9 @@
 	const goals = $derived(goalLines(b.model?.goals, b.model?.wishes ?? []));
 	const strands = $derived(working(b.model?.threads ?? []));
 	const incoming = $derived(b.model?.presence?.owed ?? 0);
-	const list = $derived(threadRows(order, byId));
+	// every thread by id, the inbox included (the board's sorted map leaves the inbox out: it is pinned)
+	const threads = $derived(new Map((b.model?.threads ?? []).map((t) => [t.id, t])));
+	const list = $derived(threadRows(order, threads));
 
 	const go = (id: string) =>
 		document

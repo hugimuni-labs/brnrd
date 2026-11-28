@@ -77,6 +77,11 @@ test('the first screen holds the counts, the resident line and four thread rows'
 		0,
 		'a settled thread has no row'
 	);
+	equal(
+		await B.page.locator('#overview li[data-thread="inbox"]').count(),
+		1,
+		'the inbox has its row'
+	);
 });
 
 test('an asked wish shows ●, a delivery due shows →, and a mark opens that wish', async () => {

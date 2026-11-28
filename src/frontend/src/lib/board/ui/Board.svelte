@@ -327,7 +327,7 @@
 			</nav>
 			<main id="board" bind:this={main} onscrollcapture={save}>
 				{#if !b.model}<div class="empty">{b.error || 'loading the board'}</div>{:else}<RenderScope
-						name="Overview"><Overview {order} {byId} onCalls={(v) => (workView = v)} /></RenderScope
+						name="Overview"><Overview {order} onCalls={(v) => (workView = v)} /></RenderScope
 					>{/if}
 				{#each order as id (id)}
 					{#if id === INBOX}<RenderScope name="Column"
