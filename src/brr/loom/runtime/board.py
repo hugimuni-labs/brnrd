@@ -30,7 +30,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from .dispositions import letter_index
+from .dispositions import letter_index, triaged
 from .config import read_array
 from .connector import instances
 from .ledger import kind_facts
@@ -40,7 +40,7 @@ from .lifecycle import CLOSED, main_snapshot
 from .person_names import names as person_names
 from .project import cached_projection, fold, is_notice, projection_cache, sender_threads
 from .snapshot import _iso, assemble
-from .wishes import EXPIRES, Say, receipt, told as told_of, waits_on, wishes
+from .wishes import EXPIRES, Say, _person, receipt, told as told_of, waits_on, wishes
 from . import tooltrace
 from brr import emotes
 
@@ -398,6 +398,10 @@ def letters_of(facts, typed: dict | None = None, told: dict | None = None) -> tu
             stamps.append({"stamp": w.verdict["as"], "at": _iso(w.verdict["at"])})
         entry = {"wish": w.id, "line": w.line, "state": w.state, "origin": w.origin,
                  "thread": w.thread, "stamps": stamps}
+        # What it serves and what it unblocks (wish --goal; an ask's parent), and whether a person asked for it:
+        # a say of theirs, or a say that replies to one of theirs (design: goals hold yours and the resident's own).
+        links = {"goal": w.goal or None, "parent": w.parent or None,
+                 "yours": any(_asked(index, ident) for ident, *_ in map(_say, w.says)) or None}
         # Each say as the loom placed it: a span, the whole letter, or a quote it could not find in the letter.
         says = []
         for ident, offset, size, quote in map(_say, w.says):
@@ -408,7 +412,8 @@ def letters_of(facts, typed: dict | None = None, told: dict | None = None) -> tu
                 says.append({"id": ident, "quote": body[offset:], "cites": "whole"})
             else:
                 says.append({"id": ident, "quote": body[offset:offset + size], "cites": "span"})
-        every.append(dict(entry, at=_iso(heard.get(w.id, w.at)), says=says, sender=w.sender,
+        every.append(dict(entry, **{k: v for k, v in links.items() if v}, at=_iso(heard.get(w.id, w.at)),
+                          says=says, sender=w.sender,
                           results=[{k: _iso(v) if k == "at" else v for k, v in r.items()
                                     if k in {"kind", "ref", "line", "delivered", "at", "delivery_id"}} for r in w.results],
                           verdict={k: _iso(v) if k == "at" else v for k, v in w.verdict.items()
@@ -421,6 +426,7 @@ def letters_of(facts, typed: dict | None = None, told: dict | None = None) -> tu
         if f.kind in {"letter", "note"}:
             for ident in f.data.get("chatter") or ():
                 chattered.setdefault(str(ident), []).append(str(f.data.get("id") or f.id))
+    filed = triaged(facts)
     rows = []
     for f in state.accepted:
         if f.kind != "letter":
@@ -441,6 +447,7 @@ def letters_of(facts, typed: dict | None = None, told: dict | None = None) -> tu
                "re": d.get("re"), "wish": d.get("wish"), "shown": shown.get(ident),
                "delivery_id": d.get("delivery_id"), "verdict": d.get("verdict"),
                "sent": sent.get(ident), "wishes": answered.get(ident), "chatter": chattered.get(ident),
+               "triage": filed.get(ident),
                "open": _person_side(sender) and not (answered.get(ident) or chattered.get(ident)),
                "typed_by": (typed or {}).get(ident)}
         rows.append({k: v for k, v in row.items() if v not in (None, "", [], False)})
@@ -473,6 +480,18 @@ def letters_of(facts, typed: dict | None = None, told: dict | None = None) -> tu
                     todo.append(child)
         w["letters"] = sorted((i for i in tied if i in place), key=place.__getitem__)
     return rows, every
+
+
+def _asked(index: dict, ident: str) -> bool:
+    """A person wrote ``ident``, or ``ident`` replies to a letter a person wrote: one step up, no further."""
+    letter = index.get(ident)
+    if letter is None:
+        return False
+    if _person(letter):
+        return True
+    re_ = str(letter.data.get("re") or "")
+    up = index.get(re_) or index.get(f"letter:{re_}")
+    return up is not None and _person(up)
 
 
 def _person_owed(facts, home: Home) -> dict[str, bool]:

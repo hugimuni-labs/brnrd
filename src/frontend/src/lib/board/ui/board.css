@@ -406,11 +406,12 @@
 	cursor: pointer;
 	user-select: none;
 }
+/* work in progress: a pulsing bar, so ● keeps the one meaning his legend gives it */
 .brd .pulse {
 	display: inline-block;
-	width: 8px;
-	height: 8px;
-	border-radius: 50%;
+	width: 10px;
+	height: 3px;
+	border-radius: 2px;
 	background: var(--h);
 	margin-left: 8px;
 	vertical-align: middle;
@@ -893,13 +894,18 @@
 	background: none;
 	position: relative;
 }
+/* A stage that happened is a filled diamond: ● is his legend's asked wish (board-focus design.md, the marks). */
 .brd .mk.on {
 	background: var(--ink);
 	border-color: var(--ink);
+	border-radius: 1px;
+	transform: rotate(45deg) scale(0.86);
 }
 .brd .mk.cur {
 	background: var(--amber);
 	border-color: var(--amber);
+	border-radius: 1px;
+	transform: rotate(45deg) scale(0.86);
 }
 .brd .mk.wait {
 	border-color: #d33;
@@ -1929,8 +1935,8 @@
 	cursor: pointer;
 }
 .brd #rail .pulse {
-	width: 6px;
-	height: 6px;
+	width: 8px;
+	height: 3px;
 	margin: 0 4px 0 0;
 }
 .brd #tabs a.quiet {
@@ -2487,4 +2493,125 @@
 	background: #eee;
 	border-radius: 3px;
 	padding: 0 4px;
+}
+
+/* The item view (board-focus design.md, distance three): his marks on every row, the Time/Related switch, a
+   letter's filing line, a wish's deliveries newest first, and Time's neighbours drawn faint. */
+.brd #bead .bd i.g {
+	border: 0;
+	background: none;
+	box-shadow: none;
+	width: 16px;
+	height: auto;
+	left: 2px;
+	top: 4px;
+	font-style: normal;
+	font-size: 13px;
+	line-height: 1;
+	text-align: center;
+	color: var(--quiet);
+	transform: none;
+}
+.brd #bead .bd.k-person i.g {
+	color: var(--ice);
+}
+.brd #bead .bd.k-resident i.g,
+.brd #bead .bd.k-wish i.g,
+.brd #bead .bd.k-artifact i.g,
+.brd #bead .bd.k-goal i.g {
+	color: var(--amber);
+}
+.brd #bead .bd.me i.g {
+	font-size: 15px;
+	top: 6px;
+	color: var(--amber-hot);
+	text-shadow: 0 0 8px #d9a44188;
+}
+.brd #bead .orders {
+	display: inline-flex;
+}
+.brd #bead .orders button + button {
+	border-left: 0;
+}
+.brd #bead .orders button.on {
+	color: var(--void);
+	background: var(--parch);
+	border-color: var(--parch);
+}
+.brd #bead .bd.me .dir {
+	color: var(--quiet);
+	font-size: 11px;
+	margin-top: 1px;
+}
+.brd #bead .bd.me .meta {
+	color: var(--quiet);
+	font-size: 11px;
+	margin-top: 4px;
+}
+.brd #bead .bd.me .meta .pv {
+	color: var(--soft);
+}
+.brd #bead .filing {
+	margin-top: 6px;
+	padding-top: 5px;
+	border-top: 1px solid var(--rule);
+}
+.brd #bead .filing .fl {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 2px 8px;
+	align-items: baseline;
+	font-size: 11px;
+}
+.brd #bead .filing em {
+	font-style: normal;
+	color: var(--mute);
+}
+.brd #bead .filing .fk {
+	color: var(--soft);
+}
+.brd #bead .filing [data-filing='none'] .fk {
+	color: var(--mute);
+	font-style: italic;
+}
+.brd #bead .filing button.fw {
+	border: 0;
+	padding: 0;
+	color: var(--amber);
+	text-align: left;
+	white-space: normal;
+}
+.brd #bead .bd.tm {
+	opacity: 0.55;
+}
+.brd #bead .bd.tm:hover {
+	opacity: 0.9;
+}
+.brd #bead .bd.dl .vl {
+	color: var(--soft);
+	font-size: 11px;
+	margin-top: 2px;
+}
+.brd #bead .bd.dl .said {
+	color: var(--quiet);
+	font-size: 11px;
+	overflow-wrap: anywhere;
+}
+.brd #bead .bd.dl.old {
+	opacity: 0.7;
+}
+.brd #bead button.older {
+	margin: 2px 0 6px 26px;
+}
+@media (max-width: 799px) {
+	/* the item card names its kind; the header keeps room for the id beside the order switch */
+	.brd #bead .bh .rk {
+		display: none;
+	}
+	.brd #bead .bh {
+		gap: 8px;
+	}
+	.brd #bead .bh b {
+		min-width: 0;
+	}
 }
