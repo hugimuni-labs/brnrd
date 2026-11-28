@@ -181,6 +181,40 @@ def test_letter_has_one_annotation_per_wish_with_multiple_says(parts):
         (letter, "make it fast"), (letter, "clear"), (other, "fast")]
 
 
+def test_a_wish_row_names_its_goal_parent_and_whether_a_person_asked(parts):
+    root = parts.home.root
+    asked = inject_letter(root, to="thread:web", body="make it fast")
+    append(parts.home, Fact(kind="letter", by="strand:s-test-web001", id="s-test-web001/brief", data={
+        "id": "s-test-web001/brief", "to": "thread:web", "re": asked, "body": "a brief on it",
+        "from": "s-test-web001"}))
+    append(parts.home, Fact(kind="letter", by="strand:s-test-web001", id="s-test-web001/own", data={
+        "id": "s-test-web001/own", "to": "thread:web", "body": "a move of mine", "from": "s-test-web001"}))
+    for ident, letter, sender in (("w-yours", "s-test-web001/brief", "person"),
+                                  ("w-mine", "s-test-web001/own", "person")):
+        append(parts.home, Fact(kind="wish", by="strand:s-test-web001", id=ident, data={
+            "wish": ident, "says": [[letter, 0, None]], "from": sender, "line": ident, "thread": "web"}))
+    append(parts.home, Fact(kind="wish.goal", by="strand:s-test-web001", data={"wish": "w-mine", "goal": "growth"}))
+    append(parts.home, Fact(kind="wish", by="strand:s-test-web001", id="w-ask", data={
+        "wish": "w-ask", "says": [], "from": "resident", "line": "may I?", "thread": "web", "parent": "w-mine"}))
+    assert parts.step()
+    rows = {w["wish"]: w for w in parts.parts["thread/web"]["wishes"]}
+    assert rows["w-yours"].get("yours") is True and "goal" not in rows["w-yours"]
+    assert rows["w-mine"]["goal"] == "growth" and "yours" not in rows["w-mine"]
+    assert rows["w-ask"]["parent"] == "w-mine"
+
+
+def test_a_letter_row_carries_its_triage(parts):
+    root = parts.home.root
+    joke = inject_letter(root, to="thread:web", body="ha")
+    plain = inject_letter(root, to="thread:web", body="hello")
+    append(parts.home, Fact(kind="note", by="strand:s-test-web001", id="s-test-web001/n1", data={
+        "id": "s-test-web001/n1", "re": joke, "triage": "silent joke", "body": "a joke"}))
+    assert parts.step()
+    letters = {row["id"]: row for row in parts.parts["thread/web"]["letters"]}
+    assert letters[joke]["triage"] == "silent joke"
+    assert "triage" not in letters[plain]
+
+
 def test_window_cuts_to_the_newest_and_reaches_back_to_a_target():
     part = {"id": "t", "letters": [{"id": f"l{i}"} for i in range(10)]}
     cut = window(part, most=3)
