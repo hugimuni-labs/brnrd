@@ -37,6 +37,8 @@
 	import BeadSheet from './BeadSheet.svelte';
 	import Links from './Links.svelte';
 	import Composer from './Composer.svelte';
+	import Overview from './Overview.svelte';
+	import Activity from './Activity.svelte';
 	import { Board, provide } from './board.svelte.ts';
 	import type { Held } from '../cache.ts';
 	// `held`: the last page's parts from the browser's cache (cache.ts), so the board paints before the network answers
@@ -324,7 +326,9 @@
 					>{/each}
 			</nav>
 			<main id="board" bind:this={main} onscrollcapture={save}>
-				{#if !b.model}<div class="empty">{b.error || 'loading the board'}</div>{/if}
+				{#if !b.model}<div class="empty">{b.error || 'loading the board'}</div>{:else}<RenderScope
+						name="Overview"><Overview {order} {byId} onCalls={(v) => (workView = v)} /></RenderScope
+					>{/if}
 				{#each order as id (id)}
 					{#if id === INBOX}<RenderScope name="Column"
 							><Column t={inbox} inbox letters={b.letters} /></RenderScope
@@ -341,7 +345,9 @@
 		<main class="topics-page"><RenderScope name="Topics"><Topics /></RenderScope></main>
 	{/if}
 	<RenderScope name="BeadSheet"><BeadSheet /></RenderScope>
-	{#if view === 'board'}<RenderScope name="Composer"><Composer /></RenderScope>{/if}
+	{#if view === 'board'}<RenderScope name="Composer"><Composer /></RenderScope><RenderScope
+			name="Activity"><Activity /></RenderScope
+		>{/if}
 	<footer>
 		{#if view === 'board'}← strands · you → / oldest → newest ↓ in every column / tap a heading to
 			grow the plan / tap a letter to link it across columns / the input writes to the inbox as you

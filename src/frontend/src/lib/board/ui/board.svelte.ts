@@ -229,6 +229,9 @@ export class Board {
 			if (pane)
 				y[c.dataset.column!] = paneScroll(pane.scrollTop, pane.scrollHeight, pane.clientHeight);
 		}
+		// the overview is a column on the screen and not a thread: its scroll is kept under its own name
+		const ov = document.querySelector<HTMLElement>('.brd #overview .messages');
+		if (ov) y.overview = paneScroll(ov.scrollTop, ov.scrollHeight, ov.clientHeight);
 		const place: Place = {
 			bead: this.beadId,
 			hist: this.beadHist,

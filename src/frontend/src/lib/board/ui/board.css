@@ -217,9 +217,143 @@
 .brd .column.inbox {
 	flex-basis: 460px;
 	position: sticky;
-	left: 0;
+	left: 260px;
 	z-index: 2;
 	box-shadow: 5px 0 0 #0000000a;
+}
+/* Distance one, the overview: the first column on a desktop, the first screen on a phone. */
+.brd #overview {
+	flex: 0 0 260px;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	position: sticky;
+	left: 0;
+	z-index: 3;
+	background: #fff;
+	border-right: 1px solid #aaa;
+	border-top: 5px solid #171717;
+}
+.brd .overview .messages {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	padding: 8px 10px;
+}
+.brd .overview button {
+	font: inherit;
+	color: inherit;
+	background: none;
+	border: 0;
+	padding: 0;
+	cursor: pointer;
+	text-align: left;
+}
+.brd .overview .ov-calls {
+	display: block;
+	width: 100%;
+	padding: 4px 0 8px;
+	border-bottom: 1px solid #222;
+	font-weight: 600;
+}
+.brd .overview .ov-asks {
+	color: #d33;
+}
+.brd .overview .none {
+	color: #999;
+	font-weight: 400;
+}
+.brd .overview .ov-resident {
+	padding: 6px 0;
+	border-bottom: 1px solid #222;
+}
+.brd .overview .ov-goal {
+	display: flex;
+	gap: 10px;
+}
+.brd .overview .ov-goal > span:first-child {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.brd .overview .ov-n.ask {
+	color: #d33;
+}
+.brd .overview .ov-rows {
+	list-style: none;
+	margin: 0;
+	padding: 4px 0 0;
+}
+.brd .overview .ov-rows li {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	padding: 3px 0 3px 6px;
+	border-left: 3px solid var(--h);
+	margin-bottom: 2px;
+}
+.brd .overview .ov-name {
+	flex: 0 1 auto;
+	min-width: 0;
+	max-width: 50%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.brd .overview .ov-marks {
+	flex: 1;
+	text-align: right;
+	white-space: nowrap;
+	letter-spacing: 1px;
+}
+.brd .overview .ov-marks button {
+	min-width: 1.2em;
+	text-align: center;
+}
+.brd .overview [data-mark='asked'] {
+	color: #d33;
+}
+.brd .overview [data-mark='due'] {
+	color: #1a5fd0;
+	font-weight: 700;
+}
+.brd .overview [data-mark='agreed'] {
+	color: #888;
+}
+.brd #activity {
+	flex-shrink: 0;
+	border-top: 1px solid #ddd;
+	padding: 2px 16px;
+}
+.brd #activity .act-line {
+	display: flex;
+	gap: 8px;
+	align-items: baseline;
+}
+.brd #activity .act-line > span {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.brd #activity button {
+	font: inherit;
+	background: none;
+	border: 0;
+	padding: 0 4px;
+	cursor: pointer;
+	text-align: left;
+	color: inherit;
+}
+.brd #activity ol {
+	list-style: none;
+	margin: 0;
+	padding: 4px 0;
+	max-height: 40dvh;
+	overflow-y: auto;
 }
 .brd .heading {
 	height: 150px;
@@ -612,7 +746,8 @@
 		overscroll-behavior-x: contain;
 	}
 	.brd .column,
-	.brd .column.inbox {
+	.brd .column.inbox,
+	.brd #overview {
 		flex: 0 0 100vw;
 		scroll-snap-align: start;
 		scroll-snap-stop: always;
@@ -644,6 +779,19 @@
 	.brd #compose textarea {
 		height: 2.8em;
 		font-size: 16px;
+	}
+	.brd .overview .messages {
+		font-size: 15px;
+		padding: 10px 14px;
+	}
+	.brd .overview .ov-rows li {
+		padding: 6px 0 6px 8px;
+	}
+	.brd .overview .ov-marks button {
+		min-width: 1.4em;
+	}
+	.brd #activity {
+		padding: 2px 8px;
 	}
 }
 .brd .column.threadcol .heading,

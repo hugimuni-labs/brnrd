@@ -1,0 +1,81 @@
+import { test } from 'node:test';
+import { deepEqual, equal } from 'node:assert/strict';
+import { activityLine, goalLines, MARK, rows, working } from './overview.ts';
+import type { Goal, Thread, Wish } from './types.ts';
+
+const thread = (id: string, extra: Partial<Thread> = {}): Thread => ({ id, ...extra });
+
+test('a row is the threads in board order, settled ones out, each wish an id and its mark', () => {
+	const threads = new Map([
+		[
+			'inbox',
+			thread('inbox', {
+				row: [
+					['w-a', 'agreed'],
+					['w-b', 'asked']
+				]
+			})
+		],
+		['old', thread('old', { status: 'settled', row: [['w-c', 'open']] })],
+		['quiet', thread('quiet')],
+		['web', thread('web', { row: [['w-d', 'due']] })]
+	]);
+	const got = rows(['web', 'old', 'inbox', 'quiet', 'gone'], threads);
+	deepEqual(
+		got.map((r) => [r.id, r.marks.map((m) => MARK[m.mark]).join('')]),
+		[
+			['web', '→'],
+			['inbox', '✓●'],
+			['quiet', '']
+		]
+	);
+	equal(got[1].marks[1].wish, 'w-b');
+});
+
+test('a goal counts its asks and its moves: open wishes on it no letter of his asked for', () => {
+	const w = (id: string, extra: Partial<Wish>): Wish => ({
+		wish: id,
+		line: id,
+		state: 'read',
+		stamps: [],
+		...extra
+	});
+	const goals = [{ id: 'growth', asks: [{}, {}] }, { id: 'ownership' }] as unknown as Goal[];
+	const wishes = [
+		w('w-1', { goal: 'growth', yours: true }),
+		w('w-2', { goal: 'ownership' }),
+		w('w-3', { goal: 'ownership', state: 'accepted' }),
+		w('w-4', { goal: 'ownership', parent: 'w-2' })
+	];
+	deepEqual(goalLines(goals, wishes), [
+		{ id: 'growth', asks: 2, moves: 0 },
+		{ id: 'ownership', asks: 0, moves: 1 }
+	]);
+});
+
+test('working counts the seated columns', () => {
+	equal(
+		working([
+			thread('a', { board: { state: 'seated' } }),
+			thread('b', { board: { state: 'quiet' } }),
+			thread('c', { board: { state: 'seated' } })
+		]),
+		2
+	);
+});
+
+test('an activity line is its minute, its verb, the thread and the line', () => {
+	equal(
+		activityLine({
+			at: '2026-11-28T15:41:40Z',
+			kind: 'delivered',
+			thread: 'board-focus',
+			line: 'the item view'
+		}),
+		'15:41 delivered · board-focus · the item view'
+	);
+	equal(
+		activityLine({ at: '2026-11-28T09:00:00Z', kind: 'merged', line: 'brnrd#7' }),
+		'09:00 merged · brnrd#7'
+	);
+});

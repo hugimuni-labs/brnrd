@@ -104,6 +104,8 @@ export type Thread = {
 	plan?: { done: number; total: number; bytes?: number; cap?: number };
 	// wish counts by state, on the index row; the rows themselves ride in the thread part
 	counts?: Record<string, number>;
+	// the overview's row: the newest ten wishes, oldest first, each an id and what waits on the person
+	row?: [string, RowMark][];
 	board?: {
 		state?: BoardState;
 		since?: string;
@@ -206,8 +208,20 @@ export type Goal = {
 	stalled?: boolean;
 };
 
+// A wish's mark on its thread's overview row (board.py wish_rows).
+export type RowMark = 'open' | 'asked' | 'due' | 'agreed';
+// One line of the activity list, built by the loom from ledger facts (board.py activity_of), newest first.
+export type Activity = {
+	at: string;
+	kind: 'delivered' | 'ask' | 'agree' | 'correct' | 'merged';
+	line: string;
+	wish?: string;
+	thread?: string;
+};
+
 export type Index = {
 	goals?: Goal[];
+	activity?: Activity[];
 	v: number;
 	threads: Thread[];
 	presence?: Presence;
@@ -252,6 +266,7 @@ export type Model = {
 	// Painted from a cold sync before its last part arrived: some threads are still missing.
 	partial?: boolean;
 	goals?: Goal[];
+	activity?: Activity[];
 	threads: Thread[];
 	letters: Letter[];
 	byId: Map<string, Letter>;

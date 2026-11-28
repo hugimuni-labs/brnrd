@@ -44,10 +44,10 @@ test('the board remembers its parts, and where he stands a second after he moves
 	await col().evaluate((p) => (p.scrollTop = 100));
 	await B.page.locator('[data-column="alpha"] .heading .state').click();
 	await B.page.waitForSelector('[data-column="alpha"] .band.ex');
-	// With Topics on its own page, Alpha sits behind the sticky inbox at x=400. Grow it first:
+	// The overview (260 px) and the inbox stand sticky on the left, so at x=660 Alpha sits behind them. Grow it first:
 	// Playwright scrolls a covered heading into view before clicking, changing the place we want to save.
-	await B.page.$eval('#board', (m) => (m.scrollLeft = 400));
-	assert.equal(await B.page.$eval('#board', (m) => m.scrollLeft), 400);
+	await B.page.$eval('#board', (m) => (m.scrollLeft = 660));
+	assert.equal(await B.page.$eval('#board', (m) => m.scrollLeft), 660);
 	// The wider viewport leaves Charlie fully visible beside the sticky inbox and the open sheet.
 	const visible = await B.page.locator('[data-column="charlie"]').boundingBox();
 	const inbox = await B.page.locator('[data-column="inbox"]').boundingBox();
@@ -55,13 +55,13 @@ test('the board remembers its parts, and where he stands a second after he moves
 	assert.ok(visible.x >= inbox.x + inbox.width);
 	assert.ok(visible.x + visible.width <= board.x + board.width);
 	await B.page.locator('[data-column="charlie"] .heading .state').click();
-	assert.equal(await B.page.$eval('#board', (m) => m.scrollLeft), 400);
+	assert.equal(await B.page.$eval('#board', (m) => m.scrollLeft), 660);
 	await B.page.waitForTimeout(1300);
 	const p = await place();
 	assert.equal(p.bead, BRAVO);
 	assert.equal(p.y.charlie, 100);
 	assert.equal(p.y.alpha, 'end');
-	assert.equal(p.x, 400);
+	assert.equal(p.x, 660);
 	assert.ok(p.grown.includes('alpha'));
 	assert.equal(await B.page.evaluate(() => localStorage.getItem('board.cached')), '1');
 	assert.ok(await B.page.evaluate(() => caches.has('brnrd-board')));
@@ -81,7 +81,7 @@ test('a restart paints from the cache, fetches no thread part again, and lands w
 		'no thread part was fetched again'
 	);
 	assert.equal(await col().evaluate((p) => p.scrollTop), 100);
-	assert.equal(await B.page.$eval('#board', (m) => m.scrollLeft), 400);
+	assert.equal(await B.page.$eval('#board', (m) => m.scrollLeft), 660);
 	assert.ok(await B.page.locator('[data-column="alpha"] .band.ex').count(), 'alpha is grown');
 	assert.deepEqual(B.errors, []);
 });
