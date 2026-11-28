@@ -194,7 +194,8 @@ test('a new letter patches beads; the part is not fetched whole again', async ()
 });
 
 test('a settled thread opens beside the stack and folds back', async () => {
-	const settled = B.page.getByRole('button', { name: 'Settled 2' });
+	// the tile; with it on, the overview also has a row named for the stack
+	const settled = B.page.locator('#filters').getByRole('button', { name: 'Settled 2' });
 	await settled.click();
 	await B.page.locator('[data-column="~settled"] .srow', { hasText: 'golf' }).click();
 	await B.page.waitForSelector('[data-column="golf"]');

@@ -16,7 +16,11 @@
 
 <section class="column stack" data-column="~settled">
 	<div class="heading">
-		<h2>{STATE_LABEL.settled}</h2>
+		<h2>
+			<button type="button" class="home" aria-label="back to the overview" onclick={() => b.home()}
+				>←</button
+			>{STATE_LABEL.settled}
+		</h2>
 		<div class="state">{settled.length} threads · tap one to open it here</div>
 	</div>
 	<div class="messages">

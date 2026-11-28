@@ -129,7 +129,7 @@
 	}
 </script>
 
-<nav aria-label="Work views">
+<nav aria-label="Work views" class:idle={!view}>
 	{#each views as item (item.id)}
 		<button
 			type="button"

@@ -1,0 +1,71 @@
+// Distance one, the overview (board-focus design): one line of counts, the resident's goals, one row of wishes per
+// thread, the activity line. Pure, so node --test reads it; Overview.svelte only renders.
+import { SETTLED } from './order.ts';
+import type { Activity, Goal, RowMark, Thread, Wish } from './types.ts';
+
+// His legend: one mark is one kind of thing, and these four are a wish by its state.
+export const MARK: Record<RowMark, string> = { open: '○', asked: '●', due: '→', agreed: '✓' };
+export const MARK_WORD: Record<RowMark, string> = {
+	open: 'open',
+	asked: 'asked: an ask waits on you',
+	due: 'delivered: your verdict waits',
+	agreed: 'agreed'
+};
+
+export type Row = {
+	id: string;
+	label?: string;
+	title?: string;
+	marks: { wish: string; mark: RowMark }[];
+};
+
+// The threads in the board's own order, the settled ones left out; a thread with no wish on its row still shows,
+// so its name is a way in. With the settled filter on, the settled stack has one row, `stack` its words, and is the
+// way to those threads.
+export function rows(order: string[], threads: Map<string, Thread>, stack = ''): Row[] {
+	const out: Row[] = [];
+	for (const id of order) {
+		if (id === SETTLED) {
+			out.push({ id, label: stack, title: stack, marks: [] });
+			continue;
+		}
+		const t = threads.get(id);
+		if (!t || t.status === 'settled' || t.board?.state === 'settled') continue;
+		out.push({ id, title: t.title, marks: (t.row ?? []).map(([wish, mark]) => ({ wish, mark })) });
+	}
+	return out;
+}
+
+// A goal's line: its open asks to the person (←) and its moves (↓), the open wishes on it no letter of his asked for.
+export function goalLines(
+	goals: Goal[] | undefined,
+	wishes: Wish[]
+): { id: string; asks: number; moves: number }[] {
+	return (goals ?? []).map((g) => ({
+		id: g.id,
+		asks: g.asks?.length ?? 0,
+		moves: wishes.filter((w) => w.goal === g.id && !w.yours && !w.parent && !CLOSED.has(w.state))
+			.length
+	}));
+}
+const CLOSED = new Set(['accepted', 'dropped', 'declined', 'answered', 'expired']);
+
+// Strands working: the threads whose column is seated, the inbox included.
+export function working(threads: Thread[]): number {
+	return threads.filter((t) => t.board?.state === 'seated').length;
+}
+
+const VERB: Record<Activity['kind'], string> = {
+	delivered: 'delivered',
+	ask: 'asks you',
+	agree: 'you agreed',
+	correct: 'you corrected',
+	merged: 'merged'
+};
+// `HH:MM verb · thread · line`, one event to a line.
+export function activityLine(e: Activity): string {
+	const parts = [`${e.at.slice(11, 16)} ${VERB[e.kind] ?? e.kind}`];
+	if (e.thread) parts.push(e.thread);
+	if (e.line) parts.push(e.line);
+	return parts.join(' · ');
+}

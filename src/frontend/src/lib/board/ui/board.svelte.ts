@@ -44,6 +44,9 @@ export class Board {
 	letterView = new SvelteSet<string>(JSON.parse(local('board.letterview', '[]')));
 	settledOpen = new SvelteSet<string>(JSON.parse(local('board.settledOpen', '[]')));
 	filters = new SvelteSet<BoardState>(readFilters(local('board.filters', '[]')));
+	// One tap from any column back to the overview on a phone, and a row's way into its column; Board.svelte sets both.
+	home: () => void = () => {};
+	go: (id: string) => void = () => {};
 	filter(state: BoardState) {
 		if (!this.filters.delete(state)) this.filters.add(state);
 		if (!this.filters.size)
@@ -229,6 +232,9 @@ export class Board {
 			if (pane)
 				y[c.dataset.column!] = paneScroll(pane.scrollTop, pane.scrollHeight, pane.clientHeight);
 		}
+		// the overview is a column on the screen and not a thread: its scroll is kept under its own name
+		const ov = document.querySelector<HTMLElement>('.brd #overview .messages');
+		if (ov) y.overview = paneScroll(ov.scrollTop, ov.scrollHeight, ov.clientHeight);
 		const place: Place = {
 			bead: this.beadId,
 			hist: this.beadHist,
