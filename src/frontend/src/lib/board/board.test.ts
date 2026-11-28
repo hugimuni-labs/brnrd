@@ -281,6 +281,38 @@ test('calls: an open ask stands, verdicts fold into one counted line, a pending 
 	);
 });
 
+test('calls: an open fold keeps the unmarked behind their own count until that count is pressed (his 11986)', () => {
+	const calls: Call[] = [
+		{ kind: 'ask', wish: 'a', line: 'q?', at: '1' },
+		{ kind: 'verdict', wish: 'b', line: 'b', at: '1' },
+		{ kind: 'verdict', wish: 's1', line: 's', at: '1', stale: true },
+		{ kind: 'verdict', wish: 's2', line: 's', at: '1', stale: true },
+		{
+			kind: 'verdict',
+			wish: 's3',
+			line: 's',
+			at: '1',
+			stale: true,
+			closed: { verdict: 'agree', letter: 'x', at: '2' }
+		}
+	];
+	const open = stack(calls, [], new Set(), true);
+	deepEqual(
+		open.shown.map((c) => c.wish),
+		['a', 'b', 's3']
+	);
+	equal(open.unmarked, 2);
+	const all = stack(calls, [], new Set(), true, true);
+	equal(all.shown.length, 5);
+	equal(all.unmarked, 0);
+	equal(stack(calls, [], new Set(), false).unmarked, 0, 'a shut fold shows no second line');
+	// a card he opened stands, unmarked or not
+	deepEqual(
+		stack(calls, [], new Set(['s1']), true).shown.map((c) => c.wish),
+		['a', 'b', 's1', 's3']
+	);
+});
+
 test('ledger: sections by who owes the move; an assumed wish nests under the said one it read from', () => {
 	const said = W('w-said', {
 		state: 'granting',

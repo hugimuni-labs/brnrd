@@ -189,14 +189,26 @@
 		if (matchMedia(PHONE).matches && !page.state.overview) pushState('', { overview: id });
 		c.scrollIntoView({ inline: 'start', block: 'nearest', behavior: 'smooth' });
 	};
+	// Back to the overview glides only from its neighbour; from further out it jumps, or the glide crosses every
+	// column on the way (5000px from pitch-deck on the live board, 2026-11-28).
+	const toOverview = () => {
+		if (!main) return;
+		const far = main.scrollLeft > main.clientWidth * 1.5;
+		main.scrollTo({ left: 0, behavior: far ? 'instant' : 'smooth' });
+		// a tap while the row's glide is still finishing leaves its last pixel behind; one frame later, settle it
+		if (far)
+			requestAnimationFrame(
+				() => main?.scrollLeft && main.scrollTo({ left: 0, behavior: 'instant' })
+			);
+	};
 	b.home = () => {
 		if (page.state.overview) history.back();
-		else main?.scrollTo({ left: 0, behavior: 'smooth' });
+		else toOverview();
 	};
 	let left: string | undefined;
 	$effect(() => {
 		const now = page.state.overview;
-		if (left && !now) main?.scrollTo({ left: 0, behavior: 'smooth' });
+		if (left && !now) toOverview();
 		left = now;
 	});
 	let landedX = false;

@@ -37,15 +37,30 @@ export const openAsks = (calls: Call[]): Set<string> => {
 export type Stack = {
 	shown: Call[];
 	fold: { asks: number; verdicts: number; answered: number; stale: number } | null;
+	// unmarked cards kept behind their own count while the fold is open (his 11986: 290 cards on one tap)
+	unmarked: number;
 };
-export function stack(calls: Call[], pending: Letter[], open: Set<string>, unfold: boolean): Stack {
+export function stack(
+	calls: Call[],
+	pending: Letter[],
+	open: Set<string>,
+	unfold: boolean,
+	unmark = false
+): Stack {
 	const stand = (c: Call) => !answered(c, pending) && open.has(c.wish);
 	const folded = calls.filter((c) => !stand(c));
 	const live = folded.filter((c) => !answered(c, pending));
 	const stale = live.filter((c) => c.stale).length;
 	const asks = live.filter((c) => c.kind === 'ask').length;
+	const behind = (c: Call) => !!c.stale && !answered(c, pending) && !stand(c);
+	const tucked = folded.length >= 2 && unfold && !unmark && stale > 0;
 	return {
-		shown: unfold || folded.length < 2 ? calls : calls.filter(stand),
+		shown:
+			folded.length < 2
+				? calls
+				: unfold
+					? calls.filter((c) => !tucked || !behind(c))
+					: calls.filter(stand),
 		fold:
 			folded.length < 2
 				? null
@@ -54,7 +69,8 @@ export function stack(calls: Call[], pending: Letter[], open: Set<string>, unfol
 						verdicts: live.length - asks - stale,
 						answered: folded.length - live.length,
 						stale
-					}
+					},
+		unmarked: tucked ? stale : 0
 	};
 }
 

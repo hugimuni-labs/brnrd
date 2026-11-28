@@ -137,8 +137,23 @@ test('a row far down leaves for its column; one tap on ← returns at the same s
 		await until((far) => document.querySelector('#board').scrollLeft >= far - 2, far);
 		const arrow = B.page.locator(`[data-column="${id}"] h2 .home`);
 		ok(await arrow.isVisible(), 'the column heading has its way back');
+		// from this far out the way back jumps: two frames after the history moves, the overview is the screen
+		const landed = B.page.evaluate(
+			() =>
+				new Promise((done) =>
+					addEventListener(
+						'popstate',
+						() =>
+							requestAnimationFrame(() =>
+								requestAnimationFrame(() => done(document.querySelector('#board').scrollLeft))
+							),
+						{ once: true }
+					)
+				)
+		);
 		if (back === 'tap') await arrow.evaluate((e) => e.click());
 		else await B.page.goBack();
+		equal(await landed, 0, `${back}: the overview within a frame, not a glide across ${far}px`);
 		await until(() => document.querySelector('#board').scrollLeft === 0);
 		equal(await x(), 0, `${back}: the overview is the screen again`);
 		equal(await pane.evaluate((p) => p.scrollTop), y, `${back}: at the same scroll`);

@@ -59,6 +59,7 @@ export class Board {
 	}
 	grown = new SvelteSet<string>();
 	cunfold = $state(false);
+	cunmark = $state(false);
 	hovered = $state<string | null>(null);
 	// the selected letter and the column it was pressed in (the same letter sits in the inbox and its thread)
 	sel = $state<string | null>(null);
