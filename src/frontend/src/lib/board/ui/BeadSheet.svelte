@@ -74,7 +74,9 @@
 	);
 	// Related, below a wish: its deliveries newest first (the older ones one tap away), the asks hanging on it
 	const versions = $derived(me ? deliveries(me, b.letters) : []);
-	let older = $state(false);
+	// the older deliveries stay open for the wish they were opened on
+	let olderOf = $state<string | null>(null);
+	const older = $derived(!!olderOf && olderOf === b.beadId);
 	const onIt = $derived(me ? asksOn(me, b.model) : []);
 	// the trace keeps what deliveries do not show: reads, grants, notes, replies
 	const delivered = $derived(new Set(versions.map((d) => String(d.result.ref || ''))));
@@ -403,10 +405,10 @@
 						{#if versions.length > 1}<button
 								type="button"
 								class="older"
-								onclick={() => (older = !older)}
+								onclick={() => (olderOf = older ? null : b.beadId)}
 								>{older ? 'only the newest' : `${versions.length - 1} older`}</button
 							>{/if}
-						{#each onIt as a, i (a.wish)}{@render row(asBead(a), 'asks', 'asks', i)}{/each}
+						{#each onIt as a, i (a.wish)}{@render row(asBead(a), 'asks', null, i)}{/each}
 						{#each rows as r, i (r.t === 'bead' ? r.bead.id : r.t + i)}
 							{#if r.t === 'bead'}{@render row(r.bead, 'out', null, T.chain.length + 6 + i)}
 							{:else}<div
