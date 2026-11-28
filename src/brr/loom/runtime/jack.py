@@ -120,6 +120,9 @@ def _slot(key: str) -> str:
     # sentence would otherwise be said as new and again as gone.
     if key.startswith("session pace:"):
         return "session pace:"
+    # ``5h claude:`` likewise: one line per engine, said anew when a number moves.
+    if key.startswith("5h "):
+        return " ".join(key.split()[:2])
     head = key.split(" ", 1)[0]
     return head if head.endswith((":", "?")) else key
 

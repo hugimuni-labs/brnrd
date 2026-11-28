@@ -198,24 +198,6 @@ def test_the_fuel_row_carries_the_reading_time_and_the_pace(tmp_path, monkeypatc
     assert fuel["grok"]["read_at"]
 
 
-def test_the_boundary_gets_the_pace_as_its_own_line(tmp_path):
-    home = _home(tmp_path)
-    now = time.time()
-    path = home.root / "loom/usage"
-    path.mkdir(parents=True)
-    (path / "claude.json").write_text(json.dumps({
-        "at": now,
-        "windows": [{"name": "session", "left_pct": 33, "resets_at": "2099-01-01T00:00:00Z"}],
-        "samples": [{"at": now - 3600, "windows": [{"name": "session", "left_pct": 45}]}],
-    }))
-    line = usage.pace_line_for(home, "claude")
-    assert line == "session pace: dry in about 3h, before the reset"
-    text = render_boundary(SEAT, 1, "inbox", [], set(), {}, pace=line)
-    assert line in text.splitlines()
-    status = next(row for row in text.splitlines() if row.startswith("status:"))
-    assert line not in status
-
-
 def test_a_changed_pace_is_one_new_line_and_not_gone():
     from brr.loom.runtime.jack import _news
     first = "session pace: dry in about 3h, before the reset"

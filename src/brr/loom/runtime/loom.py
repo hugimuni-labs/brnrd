@@ -2366,10 +2366,10 @@ def _held_boundary(home, facts, main, thread):
     return {"held_next": held_next, "rest_price": rest_price if free else ""}
 
 
-def _pace_line(home, context) -> str:
-    """The seated shell's short-window pace, the same sentence the resident row shows."""
-    from .usage import pace_line_for
-    return pace_line_for(home, getattr(context, "shell", "") or "")
+def _pace_line(home, facts, context) -> str:
+    """Each engine's 5h window in numbers: left, reset, burn by thread, a molt's cost (``burn``)."""
+    from .burn import lines_for
+    return lines_for(home, facts, getattr(context, "shell", "") or "", context.thread)
 
 
 def _render_boundary(home, facts, strand, gen, context):
@@ -2399,7 +2399,7 @@ def _render_boundary(home, facts, strand, gen, context):
         face=proposal_line(proposal),
         idle=_idle_acts(home, facts, strand, context, proposal, opened),
         left=_left(facts, context.thread, strand),
-        pace=_pace_line(home, context),
+        pace=_pace_line(home, facts, context),
         **_pull(home, facts, context.thread, strand, home.room(strand)),
         **_budget(home, context.thread, facts, strand),
     )

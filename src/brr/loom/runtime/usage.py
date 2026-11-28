@@ -432,18 +432,6 @@ def session_pace_line(pace) -> str:
     return f"session pace: dry in {when}, {which} the reset"
 
 
-def pace_line_for(home, shell: str) -> str:
-    """The seated shell's pace sentence, from the file the collector last wrote.
-
-    Reads the file and does not start a collector: the boundary must not pay a probe.
-    """
-    if not shell or not _SHELL_NAME.fullmatch(shell):
-        return ""
-    path = home.root / "loom" / "usage" / f"{shell}.json"
-    valid, payload = read_json(path)
-    return session_pace_line(session_pace(payload)) if valid else ""
-
-
 def _past_reset(payload, now: float) -> bool:
     """True when ``at`` is older than the newest reset that has already passed.
 
