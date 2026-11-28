@@ -679,7 +679,74 @@ _INDEX_THREAD = ("id", "title", "status", "last_at", "opened_at")
 _INDEX_BOARD = ("state", "since", "stall")
 
 
-def index_thread(thread: dict, counts: dict | None, letters: list | None = None) -> dict:
+ROW = 10  # wishes on a thread's overview row, newest kept
+LIVE_ROW = {"heard", "read", "scoped", "granting", "delivered"}  # a wish still moving, the overview's ○
+
+
+def wish_rows(threads: list[dict], told: list[dict]) -> dict[str, list[list[str]]]:
+    """Each open thread's overview row (board-focus design, distance one): its newest ``ROW`` wishes, oldest first,
+    each ``[id, mark]`` with mark one of open, asked (an ask to the person hangs on it), due (a delivery waits
+    on the person's verdict) and agreed.
+
+    A wish sits on the row of the thread opened for it, else the one it was said on. An ask is not a mark of its
+    own: it marks the wish it blocks. Dropped, declined, answered and expired wishes are left out; a delivery
+    nobody judged in time is not a verdict to give.
+    """
+    home = {}
+    for t in threads:
+        for o in t.get("opened_for") or []:
+            home.setdefault(o["wish"], t["id"])
+    cards = [c for t in threads for c in (t.get("board") or {}).get("calls") or ()]
+    live = [c for c in cards if not c.get("closed") and not c.get("stale")]
+    asked = {c.get("parent") or c.get("wish") for c in live if c["kind"] == "ask"}
+    due = {c["wish"] for c in live if c["kind"] == "verdict"}
+    agreed = {c["wish"] for c in cards if (c.get("closed") or {}).get("verdict") == "agree"}
+    shown = {t["id"] for t in threads if t.get("status") not in CLOSED}
+    rows: dict[str, list] = {}
+    for w in sorted(told, key=lambda w: (w.get("at") or "", w["wish"])):
+        if w.get("parent") and w.get("sender") == "resident":
+            continue
+        ident, state = w["wish"], w.get("state")
+        mark = ("asked" if ident in asked else "due" if ident in due
+                else "agreed" if state == "accepted" or ident in agreed
+                else "open" if state in LIVE_ROW else None)
+        name = home.get(ident) if home.get(ident) in shown else w.get("thread")
+        if mark and name in shown:
+            rows.setdefault(name, []).append([ident, mark])
+    return {name: row[-ROW:] for name, row in rows.items()}
+
+
+ACTIVITY = 20  # newest events on the activity list
+
+
+def activity_of(facts, told: list[dict], limit: int = ACTIVITY) -> list[dict]:
+    """The board's activity list, newest first, from facts already in the ledger: a delivery, the person's
+    verdict, an ask to them, a merged pull request. Each is ``{at, kind, line, wish?, thread?}``."""
+    events = []
+    by_id = {w["wish"]: w for w in told}
+    for w in told:
+        for r in w.get("results") or ():
+            if r.get("delivered"):
+                events.append({"at": r["at"], "kind": "delivered", "wish": w["wish"], "thread": w.get("thread"),
+                               "line": r.get("line") or w["line"]})
+        if w.get("parent") and w.get("sender") == "resident":
+            events.append({"at": w["at"], "kind": "ask", "wish": w["wish"], "thread": w.get("thread"),
+                           "line": w["line"]})
+    for (wish, _), v in verdict_letters(facts)[1].items():
+        if wish in by_id:
+            events.append({"at": _iso(v["at"]), "kind": v["verdict"], "wish": wish,
+                           "thread": by_id[wish].get("thread"), "line": by_id[wish]["line"]})
+    for f in kind_facts(facts, "pr.merged"):
+        if f.kind == "pr.merged":
+            d = f.data or {}
+            events.append({"at": _iso(f.at), "kind": "merged", "thread": d.get("thread"),
+                           "line": f"{d.get('repo') or ''}#{d.get('number') or ''}"})
+    events.sort(key=lambda e: e["at"] or "", reverse=True)
+    return [{k: v for k, v in e.items() if v} for e in events[:limit]]
+
+
+def index_thread(thread: dict, counts: dict | None, letters: list | None = None,
+                 wishes: list | None = None) -> dict:
     """A thread row on the index: id, title, status, the board's sort keys, wish counts, last_at, opened_at, letter_at.
 
     The row carries every key the column order sorts by: the board state, ``since`` (Needs you), ``stall``
@@ -692,6 +759,8 @@ def index_thread(thread: dict, counts: dict | None, letters: list | None = None)
     row["board"] = {k: board[k] for k in _INDEX_BOARD if board.get(k) not in (None, "")}
     if counts:
         row["counts"] = counts
+    if wishes:
+        row["row"] = wishes
     return {k: v for k, v in row.items() if v not in (None, "", [], {})}
 
 
@@ -844,8 +913,10 @@ def compute(home: Home, facts, config, tools: dict, live: dict, person: str | No
     if loose:
         parts["unthreaded"] = loose
     hashes = {name: digest(part) for name, part in parts.items()}
+    rows = wish_rows(threads, told)
     index = {"v": 1, **{k: v for k, v in snap.items() if k not in {"at", "log"}},
-             "threads": [index_thread(t, counts.get(t["id"]), by_thread.get(t["id"])) for t in threads],
+             "threads": [index_thread(t, counts.get(t["id"]), by_thread.get(t["id"]), rows.get(t["id"])) for t in threads],
+             "activity": activity_of(facts, told),
              "wishes": counts, **_as(home, person), "person_names": person_names(home.root / "self"), "parts": hashes, "faces": FACES}
     if machines := machines_of(home, facts):
         index["machines"] = machines

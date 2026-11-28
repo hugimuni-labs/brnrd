@@ -155,8 +155,11 @@ def test_a_wish_ships_in_its_thread_part_and_the_index_keeps_counts(parts):
     assert parts.hashes["thread/docs"] == before["thread/docs"]
     assert [w["wish"] for w in parts.parts["thread/web"]["wishes"]] == ["w-fast"]
     assert sum(index["wishes"]["web"].values()) == 1 and "docs" not in index["wishes"]
-    # the index carries no wish rows (beads_delta may name the id as a bead patch)
-    assert "w-fast" not in json.dumps({k: v for k, v in index.items() if k not in {"beads_delta", "beads_deltas"}})
+    # the index carries no wish rows, only the overview's id and mark (beads_delta may name the id as a bead patch)
+    rest = {k: v for k, v in index.items() if k not in {"beads_delta", "beads_deltas", "threads"}}
+    assert "w-fast" not in json.dumps(rest)
+    web = next(t for t in index["threads"] if t["id"] == "web")
+    assert web["row"] == [["w-fast", "open"]] and "w-fast" not in json.dumps({k: v for k, v in web.items() if k != "row"})
     assert index["faces"]["running"][0] == index["faces"]["idle"][0] == "brnrd"  # the rail's faces, at rest on the name
     assert len(index["faces"]["running"]) > 1
 
@@ -201,6 +204,37 @@ def test_a_wish_row_names_its_goal_parent_and_whether_a_person_asked(parts):
     assert rows["w-yours"].get("yours") is True and "goal" not in rows["w-yours"]
     assert rows["w-mine"]["goal"] == "growth" and "yours" not in rows["w-mine"]
     assert rows["w-ask"]["parent"] == "w-mine"
+
+
+def test_an_index_row_marks_its_newest_wishes_by_what_waits_on_the_person(parts):
+    from brr.loom.runtime.board import ROW
+    root = parts.home.root
+    letter = inject_letter(root, to="thread:web", body="make it fast")
+    def wish(ident, **extra):
+        append(parts.home, Fact(kind="wish", by="person:ada", id=ident, data={
+            "wish": ident, "says": [[letter, 0, None]], "from": "person", "line": ident, "thread": "web", **extra}))
+    for n in range(ROW + 2):
+        wish(f"w-{n:02}")
+    # w-00 and w-01 fall off the row; w-02 is asked, w-03 waits on a verdict, w-04 agreed, w-05 dropped
+    append(parts.home, Fact(kind="wish", by="strand:s-test-web001", id="w-ask", data={
+        "wish": "w-ask", "says": [], "from": "resident", "line": "may I?", "thread": "web", "parent": "w-02"}))
+    for ident in ("w-03", "w-04"):
+        append(parts.home, Fact(kind="wish.result", by="strand:s-test-web001", data={
+            "wish": ident, "kind": "pr", "ref": "https://x/pull/1", "line": "the PR", "delivered": True}))
+    append(parts.home, Fact(kind="wish.verdict", by="person:ada", data={"wish": "w-04", "as": "accepted", "evidence": "he said so", "ref": "x"}))
+    append(parts.home, Fact(kind="wish.verdict", by="person:ada", data={"wish": "w-05", "as": "dropped", "evidence": "gone", "ref": "x"}))
+    append(parts.home, Fact(kind="pr.merged", by="strand:s-test-web001", data={
+        "thread": "web", "repo": "brnrd", "number": 7, "head": "a" * 40, "merge_commit": "b" * 40}))
+    assert parts.step()
+    index = parts.parts["index"]
+    web = next(t for t in index["threads"] if t["id"] == "web")
+    marks = dict(web["row"])
+    assert len(web["row"]) <= ROW and "w-00" not in marks and "w-ask" not in marks
+    assert (marks["w-02"], marks["w-03"], marks["w-04"]) == ("asked", "due", "agreed")
+    assert "w-05" not in marks and marks["w-11"] == "open"
+    kinds = [(e["kind"], e.get("wish")) for e in index["activity"]]
+    assert ("merged", None) in kinds and ("ask", "w-ask") in kinds and ("delivered", "w-03") in kinds
+    assert [e["at"] for e in index["activity"]] == sorted((e["at"] for e in index["activity"]), reverse=True)
 
 
 def test_a_letter_row_carries_its_triage(parts):
@@ -611,9 +645,10 @@ def test_the_index_is_hashes_counts_and_short_rows(parts, monkeypatch):
     assert len(raw) < 30_000
     assert "unthreaded" not in index
     assert b"step step" not in raw and b"quote quote" not in raw
-    assert b"w-loose" not in raw and b"w-web" not in raw
+    # a wish rides the index only as its overview mark: an id and a word, never its line or stamps
+    assert b"w-loose" not in raw and raw.count(b"w-web") == 1 and b"on the thread" not in raw
     for row in index["threads"]:
-        assert set(row) <= {"id", "title", "status", "last_at", "opened_at", "letter_at", "board", "counts"}
+        assert set(row) <= {"id", "title", "status", "last_at", "opened_at", "letter_at", "board", "counts", "row"}
         assert set(row.get("board") or {}) <= {"state", "since", "stall"}
         # every key the column order sorts by rides on the row, so a cold load sorts as the whole board will
         part = parts.parts[f"thread/{row['id']}"]
