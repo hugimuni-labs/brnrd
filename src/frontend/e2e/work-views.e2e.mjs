@@ -25,7 +25,8 @@ test('work views stay in reach on a phone and preserve the activity board', asyn
 			board.scrollLeft = 350;
 			return board.scrollLeft;
 		});
-		await nav.getByRole('button', { name: 'Goals', exact: true }).click();
+		// on a phone the overview's goal line opens the goals; the buttons show once a view is open
+		await page.locator('#overview .ov-goal').first().click();
 		await page.locator('summary').click();
 		equal(await page.getByText('Researching live projects').isVisible(), true);
 
@@ -98,7 +99,8 @@ test('a goal shows its linked work and opens its ask and its latest delivery', a
 	try {
 		const { page } = B;
 		const nav = page.getByRole('navigation', { name: 'Work views' });
-		await nav.getByRole('button', { name: 'Goals', exact: true }).click();
+		// on a phone the overview's goal line opens the goals; the buttons show once a view is open
+		await page.locator('#overview .ov-goal').first().click();
 		equal(await page.getByText('waits on you').isVisible(), true);
 		await page.locator('summary').click();
 		equal(await page.getByText('1 heard · 1 delivered', { exact: false }).isVisible(), true);

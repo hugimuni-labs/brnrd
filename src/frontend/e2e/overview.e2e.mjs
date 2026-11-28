@@ -53,7 +53,12 @@ test('the first screen holds the counts, the resident line and four thread rows'
 	equal(Math.round(pane.x), 0, 'the overview is the first screen, not the inbox');
 	const calls = await B.page.locator('#overview .ov-calls').innerText();
 	ok(/needs you 1/.test(calls) && /ready to judge 1/.test(calls), calls);
-	const bottom = board.y + board.height;
+	// the first screen ends where the composer starts; the work-view buttons, the six tiles, the rail and the tabs
+	// are off it on a phone
+	const bottom = Math.min(board.y + board.height, (await box('#compose')).y);
+	for (const sel of ['#filters', '#rail', '#tabs', 'nav[aria-label="Work views"]'])
+		equal(await B.page.locator(sel).isVisible(), false, `${sel} is off the first screen`);
+	ok(pane.y < 120, `the overview starts at ${pane.y}, under the header and the resident line`);
 	ok((await box('#overview .ov-calls')).y + 1 < bottom);
 	ok((await box('#overview .ov-seat')).y + 1 < bottom);
 	const rows = B.page.locator('#overview .ov-rows li');

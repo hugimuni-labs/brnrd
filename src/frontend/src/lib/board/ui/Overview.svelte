@@ -17,7 +17,7 @@
 	}: {
 		order: string[];
 		byId: Map<string, Thread>;
-		onCalls: (view: 'needs' | 'ready') => void;
+		onCalls: (view: 'goals' | 'needs' | 'ready') => void;
 	} = $props();
 	const b = board();
 	const calls = $derived(
@@ -60,11 +60,17 @@
 				{incoming} incoming · {strands} strand{strands === 1 ? '' : 's'}
 			</div>
 			{#each goals as g (g.id)}
-				<div class="ov-goal" data-goal={g.id}>
+				<button
+					type="button"
+					class="ov-goal"
+					data-goal={g.id}
+					title="open the goals"
+					onclick={() => onCalls('goals')}
+				>
 					<span>◎ {g.id}</span>
 					{#if g.asks}<span class="ov-n ask" title="open asks to you">← {g.asks}</span>{/if}
 					<span class="ov-n" title="the resident's own moves on it">↓ {g.moves}</span>
-				</div>
+				</button>
 			{/each}
 		</div>
 		<ul class="ov-rows">
