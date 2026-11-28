@@ -111,6 +111,28 @@ def test_a_codex_rollout_counts_its_cumulative_total_once():
     assert first[1] == 1000 and again is None
 
 
+def _token_count(path, stamp: str, total: int) -> None:
+    with path.open("a") as handle:
+        handle.write(json.dumps({"timestamp": stamp, "payload": {"type": "token_count", "info": {
+            "total_token_usage": {"input_tokens": total, "cached_input_tokens": 0,
+                                  "output_tokens": 0}}}}) + "\n")
+
+
+def test_a_rollout_read_from_its_tail_counts_only_what_follows_the_first_total(tmp_path, monkeypatch):
+    rollout = tmp_path / "rollout.jsonl"
+    for minute, total in enumerate((1_000_000, 2_000_000, 3_000_000)):
+        _token_count(rollout, f"2026-11-28T10:0{minute}:00Z", total)
+    _token_count(rollout, "2026-11-28T12:00:00Z", 3_000_500)
+    _token_count(rollout, "2026-11-28T12:01:00Z", 3_001_000)
+    lines = rollout.read_bytes().splitlines(keepends=True)
+    monkeypatch.setattr(burn, "_TAIL", len(b"".join(lines[-3:])) + 5)
+    reader = burn._Rows(burn._Codex)
+    rows = reader.read(rollout, 0.0)
+    assert [weight for _, weight in rows] == [500, 500]
+    _token_count(rollout, "2026-11-28T12:02:00Z", 3_002_000)
+    assert [weight for _, weight in reader.read(rollout, 0.0)] == [500, 500, 1000]
+
+
 def test_a_moved_number_is_the_same_line_said_anew_and_not_gone():
     first = "5h claude: 84% left · reset in 211m · burn 32%/h (board-focus 19, inbox 10)"
     second = "5h claude: 80% left · reset in 206m · burn 30%/h (board-focus 18, inbox 9)"

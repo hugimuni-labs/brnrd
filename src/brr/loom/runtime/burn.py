@@ -90,7 +90,11 @@ class _Codex:
     """A rollout's cumulative total, so a repeated ``token_count`` adds nothing."""
 
     def __init__(self):
-        self.total = 0.0
+        self.total: float | None = 0.0
+
+    def tail(self) -> None:
+        """The read starts mid-session: its first total is a baseline, not a request."""
+        self.total = None
 
     def __call__(self, line: bytes, _seen) -> tuple[float, float] | None:
         if b'"token_count"' not in line:
@@ -103,6 +107,9 @@ class _Codex:
         if not isinstance(usage, dict):
             return None
         total = codex_weight(usage)
+        if self.total is None:
+            self.total = total
+            return None
         delta, self.total = total - self.total, max(total, self.total)
         at = _stamp(row.get("timestamp"))
         return (at, delta) if at is not None and delta > 0 else None
@@ -128,6 +135,7 @@ class _Rows:
                     # A tail read starts inside a line; the first whole one follows its newline.
                     chunk = chunk[chunk.find(b"\n") + 1:]
                     start = size - len(chunk)
+                    getattr(self.parse, "tail", lambda: None)()
                 end = chunk.rfind(b"\n") + 1
                 self.offset = start + end
                 for line in chunk[:end].splitlines():
