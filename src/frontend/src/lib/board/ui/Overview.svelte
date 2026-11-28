@@ -1,8 +1,11 @@
 <script lang="ts">
 	// Distance one (board-focus design, PR 2): the board's first column. One line of counts, the resident's goals and
 	// strands, one row of wishes per thread in his marks. A mark opens that wish as an item; the column stays mounted,
-	// so back lands on the same scroll. New activity moves only the counts and the activity line.
+	// so back lands on the same scroll. New activity moves only the counts and the activity line. Under the rows, one
+	// closed line counts the threads the filters leave out, and opens the same filters (the tiles are off a phone).
 	import { tick } from 'svelte';
+	import { BOARD_STATES, STATE_LABEL } from '../order.ts';
+	import type { BoardState } from '../types.ts';
 	import { allCalls, answered } from '../calls.ts';
 	import { goalLines, MARK, MARK_WORD, rows as threadRows, working } from '../overview.ts';
 	import { landAt } from '../place.ts';
@@ -11,9 +14,13 @@
 
 	let {
 		order,
+		counts,
+		settled,
 		onCalls
 	}: {
 		order: string[];
+		counts: Record<BoardState, number>;
+		settled: number;
 		onCalls: (view: 'goals' | 'needs' | 'ready') => void;
 	} = $props();
 	const b = board();
@@ -27,12 +34,9 @@
 	const incoming = $derived(b.model?.presence?.owed ?? 0);
 	// every thread by id, the inbox included (the board's sorted map leaves the inbox out: it is pinned)
 	const threads = $derived(new Map((b.model?.threads ?? []).map((t) => [t.id, t])));
-	const list = $derived(threadRows(order, threads));
-
-	const go = (id: string) =>
-		document
-			.querySelector(`[data-column="${CSS.escape(id)}"]`)
-			?.scrollIntoView({ inline: 'start', block: 'nearest', behavior: 'smooth' });
+	const list = $derived(threadRows(order, threads, `${STATE_LABEL.settled} ${settled}`));
+	const hidden = $derived(BOARD_STATES.filter((s) => !b.filters.has(s) && counts[s]));
+	let fold = $state(false);
 
 	let pane: HTMLElement | undefined = $state();
 	let landed = false;
@@ -75,8 +79,8 @@
 		<ul class="ov-rows">
 			{#each list as r (r.id)}
 				<li data-thread={r.id} style:--h={hue(r.id)}>
-					<button type="button" class="ov-name" title={r.title || r.id} onclick={() => go(r.id)}
-						>{r.id}</button
+					<button type="button" class="ov-name" title={r.title || r.id} onclick={() => b.go(r.id)}
+						>{r.label || r.id}</button
 					>
 					<span class="ov-marks"
 						>{#each r.marks as m (m.wish)}<button
@@ -91,5 +95,27 @@
 				</li>
 			{/each}
 		</ul>
+		<div class="ov-fold">
+			<button
+				type="button"
+				class="ov-fold-line"
+				aria-expanded={fold}
+				title="the threads the filters leave out: open the filters"
+				onclick={() => (fold = !fold)}
+				>{#if hidden.length}{hidden.map((s) => `${STATE_LABEL[s]} ${counts[s]}`).join(' · ')} not shown{:else}every
+					thread shown{/if}
+				{fold ? '▾' : '▸'}</button
+			>
+			{#if fold}
+				<div class="ov-filters" role="group" aria-label="show threads">
+					{#each BOARD_STATES as s (s)}<button
+							type="button"
+							data-state={s}
+							aria-pressed={b.filters.has(s)}
+							onclick={() => b.filter(s)}>{STATE_LABEL[s]} {counts[s]}</button
+						>{/each}
+				</div>
+			{/if}
+		</div>
 	</div>
 </section>

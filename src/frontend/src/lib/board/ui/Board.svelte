@@ -7,7 +7,7 @@
 	// the sheet is open or the pointer is on a thread column (order.ts arrange).
 	import { onMount, tick as flushed, untrack } from 'svelte';
 	import { resolve } from '$app/paths';
-	import { beforeNavigate } from '$app/navigation';
+	import { beforeNavigate, pushState } from '$app/navigation';
 	import { page, updated } from '$app/state';
 	import { version } from '$app/environment';
 	import { site } from '$lib/site';
@@ -22,6 +22,7 @@
 		STATE_LABEL,
 		wanted
 	} from '../order.ts';
+	import type { BoardState } from '../types.ts';
 	import { headerFuel, leadName, machinesTitle, residentClosed, residentText } from '../parts.ts';
 	import { barGauge } from '../../loomSnapshot.ts';
 	import FuelMarks from '../../FuelMarks.svelte';
@@ -68,7 +69,10 @@
 	const byId = $derived(new Map(sorted.map((t) => [t.id, t])));
 	const inbox = $derived(b.model?.threads.find((t) => t.id === INBOX) || { id: INBOX });
 	const counts = $derived.by(() => {
-		const counts = Object.fromEntries(BOARD_STATES.map((state) => [state, 0]));
+		const counts = Object.fromEntries(BOARD_STATES.map((state) => [state, 0])) as Record<
+			BoardState,
+			number
+		>;
 		for (const thread of sorted) {
 			const state = bst(thread);
 			counts[state]++;
@@ -173,6 +177,27 @@
 		void b.grown.size;
 		void b.open.size;
 		if (b.model) untrack(save);
+	});
+	// A phone shows one column at a time and the overview is the first (board-focus design: Back returns to the last
+	// place with its scroll). A row tap there pushes one shallow entry, so the browser's back and the ← in any column's
+	// heading both return; the overview stays mounted, so its scroll is where he left it.
+	const PHONE = '(max-width: 799px)';
+	const column = (id: string) => document.querySelector(`[data-column="${CSS.escape(id)}"]`);
+	b.go = (id) => {
+		const c = column(id);
+		if (!c) return;
+		if (matchMedia(PHONE).matches && !page.state.overview) pushState('', { overview: id });
+		c.scrollIntoView({ inline: 'start', block: 'nearest', behavior: 'smooth' });
+	};
+	b.home = () => {
+		if (page.state.overview) history.back();
+		else main?.scrollTo({ left: 0, behavior: 'smooth' });
+	};
+	let left: string | undefined;
+	$effect(() => {
+		const now = page.state.overview;
+		if (left && !now) main?.scrollTo({ left: 0, behavior: 'smooth' });
+		left = now;
 	});
 	let landedX = false;
 	$effect(() => {
@@ -327,7 +352,13 @@
 			</nav>
 			<main id="board" bind:this={main} onscrollcapture={save}>
 				{#if !b.model}<div class="empty">{b.error || 'loading the board'}</div>{:else}<RenderScope
-						name="Overview"><Overview {order} onCalls={(v) => (workView = v)} /></RenderScope
+						name="Overview"
+						><Overview
+							{order}
+							{counts}
+							settled={settled.length}
+							onCalls={(v) => (workView = v)}
+						/></RenderScope
 					>{/if}
 				{#each order as id (id)}
 					{#if id === INBOX}<RenderScope name="Column"

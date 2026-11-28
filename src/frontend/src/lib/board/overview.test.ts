@@ -32,6 +32,18 @@ test('a row is the threads in board order, settled ones out, each wish an id and
 	equal(got[1].marks[1].wish, 'w-b');
 });
 
+test('with the settled filter on, the settled stack has one row in its place, named by its words', () => {
+	const threads = new Map([['web', thread('web')]]);
+	const got = rows(['web', '~settled', 'old'], threads, 'Settled 2');
+	deepEqual(
+		got.map((r) => [r.id, r.label ?? r.id, r.marks.length]),
+		[
+			['web', 'web', 0],
+			['~settled', 'Settled 2', 0]
+		]
+	);
+});
+
 test('a goal counts its asks and its moves: open wishes on it no letter of his asked for', () => {
 	const w = (id: string, extra: Partial<Wish>): Wish => ({
 		wish: id,

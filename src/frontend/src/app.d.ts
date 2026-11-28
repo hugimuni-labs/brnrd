@@ -5,7 +5,10 @@ declare global {
 		// interface Error {}
 		// interface Locals {}
 		// interface PageData {}
-		// interface PageState {}
+		// a row tap on a phone leaves the overview for a column: one shallow entry, so back returns (Board.svelte)
+		interface PageState {
+			overview?: string;
+		}
 		// interface Platform {}
 	}
 }

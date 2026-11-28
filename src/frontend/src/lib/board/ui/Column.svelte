@@ -114,6 +114,9 @@
 		}}
 	>
 		<h2>
+			<button type="button" class="home" aria-label="back to the overview" onclick={() => b.home()}
+				>←</button
+			>
 			{#if B.state === 'settled'}<button
 					type="button"
 					class="unsettle"

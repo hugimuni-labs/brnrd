@@ -737,10 +737,9 @@ def activity_of(facts, told: list[dict], limit: int = ACTIVITY) -> list[dict]:
             events.append({"at": _iso(v["at"]), "kind": v["verdict"], "wish": wish,
                            "thread": by_id[wish].get("thread"), "line": by_id[wish]["line"]})
     for f in kind_facts(facts, "pr.merged"):
-        if f.kind == "pr.merged":
-            d = f.data or {}
-            events.append({"at": _iso(f.at), "kind": "merged", "thread": d.get("thread"),
-                           "line": f"{d.get('repo') or ''}#{d.get('number') or ''}"})
+        d = f.data or {}
+        events.append({"at": _iso(f.at), "kind": "merged", "thread": d.get("thread"),
+                       "line": f"{d.get('repo') or ''}#{d.get('number') or ''}"})
     events.sort(key=lambda e: e["at"] or "", reverse=True)
     return [{k: v for k, v in e.items() if v} for e in events[:limit]]
 

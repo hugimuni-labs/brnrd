@@ -323,6 +323,50 @@
 .brd .overview [data-mark='agreed'] {
 	color: #888;
 }
+.brd .overview .ov-fold {
+	display: none;
+	padding: 8px 0 4px;
+	border-top: 1px solid #ddd;
+	margin-top: 6px;
+}
+.brd .overview .ov-fold-line {
+	width: 100%;
+	color: #666;
+}
+.brd .overview .ov-filters {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	padding-top: 8px;
+}
+.brd .overview .ov-filters button {
+	border: 1px solid #bbb;
+	border-radius: 4px;
+	padding: 4px 8px;
+	color: #666;
+}
+.brd .overview .ov-filters button[aria-pressed='true'] {
+	border-color: #171717;
+	color: #171717;
+	font-weight: 600;
+}
+.brd .column h2 .home {
+	display: none;
+	font: inherit;
+	background: none;
+	border: 0;
+	padding: 0 10px 0 0;
+	cursor: pointer;
+	color: inherit;
+}
+/* Overview, inbox and a full thread column side by side need 260 + 460 + 350 px. Narrower than that, only the
+   overview stays pinned and the inbox scrolls with the threads, so a thread column can be seen whole. */
+@media (min-width: 800px) and (max-width: 1069px) {
+	.brd .column.inbox {
+		position: static;
+		box-shadow: none;
+	}
+}
 .brd #activity {
 	flex-shrink: 0;
 	border-top: 1px solid #ddd;
@@ -793,6 +837,12 @@
 	}
 	.brd #activity {
 		padding: 2px 8px;
+	}
+	.brd .overview .ov-fold {
+		display: block;
+	}
+	.brd .column h2 .home {
+		display: inline;
 	}
 }
 .brd .column.threadcol .heading,
@@ -2774,5 +2824,9 @@
 	.brd #rail,
 	.brd #tabs {
 		display: none;
+	}
+	/* the settled stack's own 200 px basis comes later than the phone's columns: a full screen, like every column */
+	.brd .column.stack {
+		flex-basis: 100vw;
 	}
 }

@@ -1,5 +1,6 @@
 // Distance one, the overview (board-focus design): one line of counts, the resident's goals, one row of wishes per
 // thread, the activity line. Pure, so node --test reads it; Overview.svelte only renders.
+import { SETTLED } from './order.ts';
 import type { Activity, Goal, RowMark, Thread, Wish } from './types.ts';
 
 // His legend: one mark is one kind of thing, and these four are a wish by its state.
@@ -11,13 +12,23 @@ export const MARK_WORD: Record<RowMark, string> = {
 	agreed: 'agreed'
 };
 
-export type Row = { id: string; title?: string; marks: { wish: string; mark: RowMark }[] };
+export type Row = {
+	id: string;
+	label?: string;
+	title?: string;
+	marks: { wish: string; mark: RowMark }[];
+};
 
 // The threads in the board's own order, the settled ones left out; a thread with no wish on its row still shows,
-// so its name is a way in.
-export function rows(order: string[], threads: Map<string, Thread>): Row[] {
+// so its name is a way in. With the settled filter on, the settled stack has one row, `stack` its words, and is the
+// way to those threads.
+export function rows(order: string[], threads: Map<string, Thread>, stack = ''): Row[] {
 	const out: Row[] = [];
 	for (const id of order) {
+		if (id === SETTLED) {
+			out.push({ id, label: stack, title: stack, marks: [] });
+			continue;
+		}
 		const t = threads.get(id);
 		if (!t || t.status === 'settled' || t.board?.state === 'settled') continue;
 		out.push({ id, title: t.title, marks: (t.row ?? []).map(([wish, mark]) => ({ wish, mark })) });
