@@ -31,6 +31,12 @@ export type Wish = {
 	letters?: string[];
 	results?: Result[];
 	verdict?: Verdict | null;
+	sender?: string;
+	// the goal it serves (wish --goal), the wish an ask unblocks, and whether a person asked for it: a say of theirs,
+	// or one replying to theirs (board.py letters_of)
+	goal?: string;
+	parent?: string;
+	yours?: boolean;
 };
 
 export type Letter = {
@@ -47,6 +53,8 @@ export type Letter = {
 	answers?: string[];
 	wishes?: { wish: string; thread?: string; line: string; state: string; stamps: Stamp[] }[];
 	chatter?: string[];
+	// what a body filed it as when it was neither a wish nor chatter: `silent joke`, `held …`, `correction <path>`
+	triage?: string;
 	// each strand that picked the letter up, first sight; a channel send's state
 	shown?: { strand: string; at: string }[];
 	sent?: { state: string; at: string };

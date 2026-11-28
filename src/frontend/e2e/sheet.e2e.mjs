@@ -73,8 +73,12 @@ const sheet = async (wish) => {
 			when: s.querySelector('em').textContent.trim()
 		})),
 		down: [...document.querySelectorAll('#bead .down .bd')].map(
-			(r) => r.dataset.trace || r.dataset.bead
+			(r) => r.dataset.trace || r.dataset.bead || (r.classList.contains('dl') ? 'delivery' : '')
 		),
+		deliveries: [...document.querySelectorAll('#bead .down .bd.dl')].map((r) => ({
+			x: r.querySelector('.x')?.textContent.trim(),
+			verdict: r.querySelector('.vl')?.textContent.trim()
+		})),
 		trace: [...document.querySelectorAll('#bead .down .bd.trace')].map((r) => ({
 			k: r.dataset.trace,
 			vb: r.querySelector('.vb').textContent.trim(),
@@ -112,14 +116,19 @@ test('a waiting wish: five stages in pip order, the day said once, the verdict s
 	);
 });
 
-test('its trace by time: each ref opens what it names, and the result no stamp named', async () => {
-	const { down, trace } = await sheet(BRAVO);
-	deepEqual(down, ['thread:bravo', 'read', 'granting', NOTE, 'delivered', 'result', 'result']);
+test('its newest delivery first, older ones one tap away, then its trace by time where each ref opens what it names', async () => {
+	const { down, trace, deliveries } = await sheet(BRAVO);
+	deepEqual(down, ['delivery', 'thread:bravo', 'read', 'granting', NOTE, 'delivered']);
+	deepEqual(deliveries, [{ x: 'The draft is ready to send.', verdict: '→ verdict · none yet' }]);
+	await B.page.locator('#bead button.older').click();
+	deepEqual(await B.page.locator('#bead .down .bd.dl .x:not(.sl)').allTextContents(), [
+		'The draft is ready to send.',
+		'threads/bravo/README.md'
+	]);
 	equal(trace[0].bead, 'letter:mine:101');
 	equal(trace[1].href, 'https://github.com/hugimuni-labs/brnrd/pull/2461');
 	equal(trace[2].sha, 'abc1234');
 	deepEqual(trace[2].x, ['abc1234 write the parser', 'the parser is out']);
-	equal(trace[3].x[0], 'threads/bravo/README.md');
 	// a ledger ref re-centres the sheet on its bead
 	await B.page.locator('#bead .down .bd.trace .x .ref').first().click();
 	await B.page.waitForSelector('#bead.on .bd.me[data-bead="letter:mine:101"]');
@@ -130,10 +139,10 @@ test('its trace by time: each ref opens what it names, and the result no stamp n
 	);
 });
 
-test('an agreed wish: every stage filled, nothing ringed, the verdict in its trace', async () => {
-	const { rail, trace } = await sheet(FOX);
+test('an agreed wish: every stage filled, nothing ringed, its delivery agreed', async () => {
+	const { rail, deliveries } = await sheet(FOX);
 	ok(rail.every((s) => !s.not && !s.wait));
-	equal(trace.at(-1).vb, 'verdict · accepted');
+	deepEqual(deliveries, [{ x: 'threads/foxtrot/README.md', verdict: '✓ agreed' }]);
 	deepEqual(B.errors, []);
 });
 

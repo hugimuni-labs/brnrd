@@ -5,6 +5,7 @@ import { SvelteSet } from 'svelte/reactivity';
 import { BASE, cancelled, getJSON, oneAtATime, Store, type Beads } from '../parts.ts';
 import type { BoardState, Letter, Model } from '../types.ts';
 import { normalize, panelIds, resolveRef, timeline, type Timeline } from '../bead.ts';
+import type { Order } from '../item.ts';
 import { allCalls, armedVerdict, correctDraft, verdictLetter } from '../calls.ts';
 import { byAt, dated, refTokens } from '../text.ts';
 import { unechoed } from '../ledger.ts';
@@ -62,6 +63,8 @@ export class Board {
 	// the bead sheet
 	beadId = $state<string | null>(null);
 	beadHist = $state<string[]>([]);
+	// the item view's order (Time or Related); switching it never changes which item is open
+	beadOrder = $state<Order>('related');
 	// raw: a deep proxy over 7k beads made every walk a signal read, and each reassignment a new proxy
 	beads = $state.raw<Beads | null>(null);
 	// the composer
@@ -93,6 +96,7 @@ export class Board {
 		this.store = new Store(remembering(get), rememberIndex);
 		if (typeof window !== 'undefined') {
 			this.place = readPlace(localStorage.getItem(PLACE));
+			if (localStorage.getItem('board.beadOrder') === 'time') this.beadOrder = 'time';
 			// the last page's parts: the board paints now, and load() syncs it against the index
 			if (held) {
 				try {
@@ -279,6 +283,14 @@ export class Board {
 			id = h.pop();
 		this.beadHist = h;
 		if (id) this.openBead(id, 'back');
+	}
+	setOrder(o: Order) {
+		this.beadOrder = o;
+		try {
+			localStorage.setItem('board.beadOrder', o);
+		} catch {
+			/* a full storage keeps the order for this page */
+		}
 	}
 	closeBead() {
 		this.beadId = null;
