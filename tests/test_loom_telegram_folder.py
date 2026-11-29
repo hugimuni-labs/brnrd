@@ -300,7 +300,7 @@ def test_out_sends_an_attached_file_as_a_document_under_the_text(bot, tmp_path):
     blob.write_bytes(b'%PDF the report')
     result = run_out(bot, tmp_path, 'delivered', attach=str(blob), **{'attach-name': 'report.pdf'})
     assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout) == dict(ids=['42:101', '42:102'])
+    assert json.loads(result.stdout) == dict(ids=['42:101', '42:102'], attach=dict(sent=True))
     (method, text), (document, form) = bot.sent
     assert (method, text['text'], document) == ('sendMessage', 'delivered', 'sendDocument')
     body = form['multipart']
@@ -313,7 +313,7 @@ def test_out_sends_an_attached_picture_as_a_photo(bot, tmp_path):
     blob.write_bytes(b'\x89PNG picture')
     result = run_out(bot, tmp_path, 'the board', attach=str(blob), **{'attach-name': 'board.png'})
     assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout) == dict(ids=['42:101', '42:102'])
+    assert json.loads(result.stdout) == dict(ids=['42:101', '42:102'], attach=dict(sent=True))
     assert [m for m, _ in bot.sent] == ['sendMessage', 'sendPhoto']
     body = bot.sent[1][1]['multipart']
     assert b'name="photo"; filename="board.png"' in body and b'\x89PNG picture' in body
@@ -337,6 +337,8 @@ def test_out_past_the_bot_limit_says_the_file_stays_on_the_host(bot, tmp_path):
     assert result.returncode == 0, result.stderr
     assert [m for m, _ in bot.sent] == ['sendMessage', 'sendMessage']
     assert bot.sent[1][1]['text'].startswith('big.bin is 50 MB, past the 50 MB')
+    assert json.loads(result.stdout)['attach'] == dict(
+        sent=False, why='it is past the 50 MB a Telegram bot may send')
 
 
 def test_a_channel_that_does_not_carry_files_never_sees_the_field(tmp_path, monkeypatch):
