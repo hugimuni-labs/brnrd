@@ -26,6 +26,8 @@ export type Band = { id: string; marks: StreamMark[]; lanes: number };
 export type Stream = {
 	from: number;
 	to: number;
+	// the window's length in hours
+	span: number;
 	ticks: { x: number; label: string }[];
 	bands: Band[];
 };
@@ -34,6 +36,9 @@ const HOUR = 3600_000;
 // about one mark's width on a desktop middle (~900px), as a share of the window
 export const GAP = 0.012;
 const LANES = 4;
+// the window's possible lengths in hours, and the tick step for each
+const SPANS = [1, 3, 6, 12, 24];
+const TICK: Record<number, number> = { 1: 0.25, 3: 0.5, 6: 1, 12: 2, 24: 3 };
 
 // The window reaches back `hours`; a band is a thread in the board's order with a mark inside it,
 // the settled stack left out. Marks sort by time so a later one draws over an earlier one at the same place.
@@ -75,8 +80,11 @@ export function stream(
 	// The window ends now; on a board where nothing moved in it, it ends at the newest mark, so a quiet day still
 	// shows the last day that had anything in it rather than an empty line.
 	const newest = raw.reduce((m, r) => Math.max(m, r.t), -Infinity);
-	const to = newest > now - hours * HOUR || newest === -Infinity ? now : newest,
-		from = to - hours * HOUR;
+	const to = newest > now - hours * HOUR || newest === -Infinity ? now : newest;
+	// then the window is the shortest span that holds that day's marks, so an hour's burst fills the line
+	const oldest = raw.reduce((m, r) => (r.t >= to - hours * HOUR ? Math.min(m, r.t) : m), to);
+	const span = SPANS.find((h) => h >= hours || to - oldest <= h * HOUR * 0.95) ?? hours;
+	const from = to - span * HOUR;
 	const by = new Map<string, StreamMark[]>();
 	for (const r of raw.sort((a, b) => a.t - b.t || (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0))) {
 		if (r.t < from) continue;
@@ -90,15 +98,15 @@ export function stream(
 	const bands = order
 		.filter((id) => id !== SETTLED && by.has(id))
 		.map((id) => pack(id, by.get(id)!));
-	// a tick on each whole hour, labelled every `step` hours so the labels never crowd
-	const step = hours <= 6 ? 1 : hours <= 24 ? 3 : 12;
+	// about eight labelled ticks on any span, each on a round time
+	const step = (TICK[span] ?? span / 8) * HOUR;
 	const ticks: Stream['ticks'] = [];
-	for (let t = Math.ceil(from / HOUR) * HOUR; t <= to; t += HOUR) {
-		const h = new Date(t).getUTCHours();
-		if (h % step === 0)
-			ticks.push({ x: (t - from) / (to - from), label: `${String(h).padStart(2, '0')}Z` });
-	}
-	return { from, to, ticks, bands };
+	for (let t = Math.ceil(from / step) * step; t <= to; t += step)
+		ticks.push({
+			x: (t - from) / (to - from),
+			label: new Date(t).toISOString().slice(11, 16) + 'Z'
+		});
+	return { from, to, span, ticks, bands };
 }
 
 // Greedy lanes, in time order: a mark takes the first lane whose last mark is GAP behind it; with every lane full,

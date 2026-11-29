@@ -36,7 +36,8 @@ test('a band is a thread in board order with a mark in the window; settled and e
 		s.bands.map((b) => b.id),
 		['web', 'inbox']
 	);
-	equal(s.bands[0].marks[0].x, 0.75);
+	equal(s.span, 12, 'marks from 06:00 to 11:00 take a 12-hour window');
+	equal(s.bands[0].marks[0].x, 0.5);
 	equal(s.bands[1].marks[0].kind, 'person');
 	equal(s.bands[1].marks[0].title, 'body of a');
 });
@@ -73,10 +74,11 @@ test("a wish draws its birth, its last delivery and its verdict; a letter its si
 });
 
 test('the time line has a labelled tick every third hour of a day window', () => {
-	const s = stream([], [], [], NOW);
+	const s = stream(['t'], [L('a', '2026-11-28T13:00:00Z', ['t'])], [], NOW);
+	equal(s.span, 24);
 	deepEqual(
 		s.ticks.map((t) => t.label),
-		['12Z', '15Z', '18Z', '21Z', '00Z', '03Z', '06Z', '09Z', '12Z']
+		['12:00Z', '15:00Z', '18:00Z', '21:00Z', '00:00Z', '03:00Z', '06:00Z', '09:00Z', '12:00Z']
 	);
 	equal(s.ticks[0].x, 0);
 	equal(s.ticks.at(-1)!.x, 1);
@@ -125,4 +127,21 @@ test('marks closer than a mark width take separate lanes, so none covers another
 		]
 	);
 	equal(s.bands[0].lanes, 3);
+});
+
+test('the window is the shortest span that holds the day: an hour of activity fills the line', () => {
+	const s = stream(
+		['t'],
+		[L('a', '2026-11-29T11:20:00Z', ['t']), L('b', '2026-11-29T11:50:00Z', ['t'])],
+		[],
+		NOW
+	);
+	equal(s.span, 1);
+	deepEqual(
+		s.ticks.map((t) => t.label),
+		['11:00Z', '11:15Z', '11:30Z', '11:45Z', '12:00Z']
+	);
+	equal(s.bands[0].marks[0].x.toFixed(3), '0.333');
+	equal(stream(['t'], [L('a', '2026-11-29T07:00:00Z', ['t'])], [], NOW).span, 6);
+	equal(stream([], [], [], NOW).span, 1);
 });

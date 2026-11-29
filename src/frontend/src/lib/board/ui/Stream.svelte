@@ -1,6 +1,6 @@
 <script lang="ts">
 	// The stream of everything (board-focus design, the desktop): with nothing waiting and nothing picked, the
-	// middle is the last day as one line of time, each thread a band. A name opens its thread; a mark opens its
+	// middle is the recent past as one line of time, each thread a band. A name opens its thread; a mark opens its
 	// letter or wish. stream.ts lays it out; this only draws it.
 	import { board } from './board.svelte.ts';
 	import { stream, STREAM_MARK } from '../stream.ts';
@@ -11,8 +11,14 @@
 	const hhmm = (at: string) => at.slice(11, 16) + 'Z';
 </script>
 
-<section class="stream" aria-label="Everything, the last day">
-	<header class="st-head">nothing waits on you · the last day, each thread a band</header>
+<section class="stream" aria-label="Everything, by time">
+	<header class="st-head">
+		nothing waits on you · {s.span === 24
+			? 'the last day'
+			: s.span === 1
+				? 'the last hour'
+				: `the last ${s.span} hours`}, each thread a band
+	</header>
 	<div class="st-axis" aria-hidden="true">
 		{#each s.ticks as t, i (i)}<span style:left={pct(t.x)}>{t.label}</span>{/each}
 	</div>
