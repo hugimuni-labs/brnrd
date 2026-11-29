@@ -81,3 +81,24 @@ test('the time line has a labelled tick every third hour of a day window', () =>
 	equal(s.ticks[0].x, 0);
 	equal(s.ticks.at(-1)!.x, 1);
 });
+
+test('a board quiet for more than the window shows the last day that had anything in it', () => {
+	const s = stream(
+		['t'],
+		[
+			L('a', '2026-11-20T12:00:00Z', ['t']),
+			L('b', '2026-11-20T00:00:00Z', ['t']),
+			L('c', '2026-11-18T00:00:00Z', ['t'])
+		],
+		[],
+		NOW
+	);
+	equal(new Date(s.to).toISOString(), '2026-11-20T12:00:00.000Z');
+	deepEqual(
+		s.bands[0].marks.map((m) => [m.ref, m.x]),
+		[
+			['b', 0.5],
+			['a', 1]
+		]
+	);
+});

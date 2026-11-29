@@ -24,7 +24,7 @@ export type Stream = {
 
 const HOUR = 3600_000;
 
-// The window ends now and reaches back `hours`; a band is a thread in the board's order with a mark inside it,
+// The window reaches back `hours`; a band is a thread in the board's order with a mark inside it,
 // the settled stack left out. Marks sort by time so a later one draws over an earlier one at the same place.
 export function stream(
 	order: string[],
@@ -33,22 +33,15 @@ export function stream(
 	now: number,
 	hours = 24
 ): Stream {
-	const to = now,
-		from = now - hours * HOUR;
-	const x = (at: string) => {
-		const t = Date.parse(at);
-		return Number.isFinite(t) && t >= from && t <= to ? (t - from) / (to - from) : null;
-	};
-	const by = new Map<string, StreamMark[]>();
+	type Raw = Omit<StreamMark, 'x'> & { t: number; thread: string };
+	const raw: Raw[] = [];
 	const put = (
 		thread: string | null | undefined,
 		at: string | undefined,
 		m: Omit<StreamMark, 'x' | 'at'>
 	) => {
-		if (!thread || !at) return;
-		const p = x(at);
-		if (p === null) return;
-		(by.get(thread) || by.set(thread, []).get(thread)!).push({ ...m, x: p, at });
+		const t = at ? Date.parse(at) : NaN;
+		if (thread && at && Number.isFinite(t) && t <= now) raw.push({ ...m, at, t, thread });
 	};
 	for (const l of letters) {
 		if (l.notice || l.pendingNote) continue;
@@ -68,12 +61,20 @@ export function stream(
 				title: `${w.verdict.as}: ${w.line}`
 			});
 	}
+	// The window ends now; on a board where nothing moved in it, it ends at the newest mark, so a quiet day still
+	// shows the last day that had anything in it rather than an empty line.
+	const newest = raw.reduce((m, r) => Math.max(m, r.t), -Infinity);
+	const to = newest > now - hours * HOUR || newest === -Infinity ? now : newest,
+		from = to - hours * HOUR;
+	const by = new Map<string, StreamMark[]>();
+	for (const r of raw.sort((a, b) => a.t - b.t || (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0))) {
+		if (r.t < from) continue;
+		const { t, thread, ...m } = r;
+		(by.get(thread) || by.set(thread, []).get(thread)!).push({ ...m, x: (t - from) / (to - from) });
+	}
 	const bands = order
 		.filter((id) => id !== SETTLED && by.has(id))
-		.map((id) => ({
-			id,
-			marks: by.get(id)!.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
-		}));
+		.map((id) => ({ id, marks: by.get(id)! }));
 	// a tick on each whole hour, labelled every `step` hours so the labels never crowd
 	const step = hours <= 6 ? 1 : hours <= 24 ? 3 : 12;
 	const ticks: Stream['ticks'] = [];

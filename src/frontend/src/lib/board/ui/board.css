@@ -2929,6 +2929,12 @@
 		color: #888;
 		cursor: pointer;
 	}
+	/* a wish's moment draws over the letters near it: the wishes are what the board is about */
+	.brd .stream .st-mark.born,
+	.brd .stream .st-mark.delivered,
+	.brd .stream .st-mark.judged {
+		z-index: 2;
+	}
 	.brd .stream .st-mark.person {
 		color: #4b7bd0;
 		font-size: 10px;
@@ -2947,7 +2953,7 @@
 	}
 	.brd .stream .st-mark:hover {
 		color: #171717;
-		z-index: 1;
+		z-index: 3;
 	}
 	.brd .desk .messages {
 		flex: 1;
