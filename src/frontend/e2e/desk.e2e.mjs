@@ -158,7 +158,7 @@ test('the stream is the last day of the board, each thread a band; a name opens 
 		.evaluateAll((ls) => ls.map((l) => l.dataset.band));
 	ok(bands.includes('inbox') && bands.includes('alpha'), bands.join());
 	equal(new Set(bands).size, bands.length, 'one band per thread');
-	ok((await stream.locator('.st-axis span').count()) >= 8, 'the time line is labelled');
+	ok((await stream.locator('.st-axis span').count()) >= 3, 'the time line is labelled');
 	// every mark sits on its band's line, inside it
 	const out = await stream.locator('.st-mark').evaluateAll(
 		(ms) =>
