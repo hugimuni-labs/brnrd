@@ -8,7 +8,6 @@ test('a place reads back whole, and a torn or foreign one is the empty place', (
 		hist: ['a', 'b'],
 		sel: 'l1',
 		selCol: 'alpha',
-		grown: ['alpha'],
 		open: ['c:w-x'],
 		x: 350,
 		opened: 'alpha',

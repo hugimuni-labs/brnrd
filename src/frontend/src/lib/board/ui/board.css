@@ -168,36 +168,6 @@
 	color: #b00;
 	font-weight: 600;
 }
-.brd #rail {
-	flex-shrink: 0;
-	height: 42px;
-	display: flex;
-	gap: 20px;
-	overflow: auto;
-	white-space: nowrap;
-	padding: 8px 16px;
-	border-bottom: 1px solid #222;
-}
-.brd #rail span {
-	border-bottom: 3px solid var(--h);
-	cursor: pointer;
-}
-.brd #rail i {
-	font-style: normal;
-	display: inline-block;
-	width: 6ch;
-}
-.brd #rail .flash {
-	background: #ffef9a;
-	transition: background 0s;
-}
-.brd #rail span {
-	transition: background 3s;
-}
-.brd #rail .log {
-	color: #777;
-	border: 0;
-}
 .brd #board {
 	display: flex;
 	overflow-x: auto;
@@ -763,9 +733,6 @@
 	.brd footer {
 		display: none;
 	}
-	.brd #rail {
-		display: none;
-	}
 	.brd #tabs {
 		display: flex;
 		flex-shrink: 0;
@@ -1206,6 +1173,24 @@
 	text-transform: uppercase;
 	letter-spacing: 0.5px;
 }
+.brd .lg-fold {
+	display: block;
+	width: 100%;
+	text-align: left;
+	border: 0;
+	padding: 2px 0 2px 14px;
+	font-size: 11px;
+	color: #666;
+	background: none;
+	cursor: pointer;
+}
+.brd .lg-fold:hover,
+.brd .lg-fold.open {
+	color: #171717;
+}
+.brd .lg-letters {
+	padding: 2px 0 6px 14px;
+}
 .brd .lg-b .acid {
 	background: var(--acid);
 	color: #171717;
@@ -1213,99 +1198,6 @@
 	border-radius: 2px;
 	font-size: 10px;
 	margin-right: 4px;
-}
-.brd .tool.tape {
-	white-space: normal;
-	color: #555;
-	font-size: 11px;
-	padding: 3px 8px;
-	line-height: 1.35;
-	cursor: pointer;
-}
-.brd .tape .ep-h {
-	display: flex;
-	gap: 6px;
-	align-items: baseline;
-}
-.brd .tape .ep-h .t {
-	color: #999;
-	font-size: 10px;
-}
-.brd .tape .ep-h .s {
-	flex: 1;
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	font-style: italic;
-	color: #444;
-}
-.brd .bar {
-	display: flex;
-	height: 4px;
-	margin: 3px 0 1px;
-	background: #f4f4f4;
-}
-.brd .bar b {
-	display: block;
-	min-width: 1px;
-}
-.brd .bar .r {
-	background: var(--amber);
-}
-.brd .bar .th {
-	background: var(--ice);
-}
-.brd .bar .x {
-	background: var(--ember);
-}
-.brd .bar .o {
-	background: var(--acid);
-	min-width: 3px;
-}
-.brd .beat {
-	margin: 4px 0 0 6px;
-	border-left: 2px solid var(--ice);
-	padding-left: 6px;
-}
-.brd .beat-h {
-	cursor: pointer;
-}
-.brd .beat-h .th {
-	background: var(--ice);
-	color: #24414d;
-	padding: 0 4px;
-	border-radius: 2px;
-	font-size: 10px;
-	margin-right: 4px;
-}
-.brd .beat-h q {
-	quotes: none;
-	font-style: italic;
-	color: #171717;
-}
-.brd .beat-h .n {
-	color: #999;
-	font-size: 10px;
-	display: block;
-}
-.brd .callrow {
-	font-size: 10px;
-	color: #666;
-	padding: 1px 0;
-	cursor: zoom-in;
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
-}
-.brd .callrow.x {
-	color: var(--ember);
-}
-.brd .callrow .o {
-	background: var(--acid);
-	color: #171717;
-	padding: 0 3px;
-	border-radius: 2px;
-	margin-right: 3px;
 }
 .brd .steps {
 	display: flex;
@@ -2146,14 +2038,6 @@
 		animation: none;
 	}
 }
-.brd #rail span[data-strand] {
-	cursor: pointer;
-}
-.brd #rail .pulse {
-	width: 8px;
-	height: 3px;
-	margin: 0 4px 0 0;
-}
 .brd #tabs a.quiet {
 	opacity: 0.55;
 }
@@ -2194,10 +2078,6 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-}
-.brd #rail em {
-	font-style: normal;
-	color: #e8a400;
 }
 .brd .letter.in {
 	align-self: flex-end;
@@ -2833,11 +2713,10 @@
 
 /* Last in the file, so no later rule for these ids wins. The overview is the first screen on a phone (board-focus
    design, distance one): its counts line and goal lines open the work views and its rows are the way into a thread,
-   so the work-view buttons (until one is open), the filter tiles, the rail and the tab strip leave that screen. */
+   so the work-view buttons (until one is open), the filter tiles and the tab strip leave that screen. */
 @media (max-width: 799px) {
 	.brd nav[aria-label='Work views'].idle,
 	.brd #filters,
-	.brd #rail,
 	.brd #tabs {
 		display: none;
 	}
@@ -3000,6 +2879,26 @@
 	}
 	.brd .desk .call .more {
 		display: block;
+	}
+	.brd .desk .call.line:not(.detail) {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding-top: 4px;
+		padding-bottom: 4px;
+		cursor: pointer;
+	}
+	.brd .desk .call.line:not(.detail) .q {
+		flex: 1;
+		min-width: 0;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.brd .desk .desk-serves {
+		color: #555;
+		font-size: 12px;
+		margin: 2px 0 4px;
 	}
 	.brd .desk .desk-thread {
 		color: var(--parch);

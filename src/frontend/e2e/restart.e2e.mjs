@@ -1,6 +1,6 @@
 // A restart lands where he was (w-kkghfg2vo6do, his 10361): the phone drops the board's tab on every switch to
 // Telegram. The last page's parts sit in the browser's cache (lib/board/cache.ts), so the next page paints from them
-// and fetches only the parts whose hash moved; the sheet, the grown column and the scrolls come back from
+// and fetches only the parts whose hash moved; the sheet, the opened thread and the scrolls come back from
 // localStorage (lib/board/place.ts). A 401 forgets the cache. Timing is not measured here (harness.mjs).
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -43,9 +43,6 @@ test('the board remembers its parts, and where he stands a second after he moves
 	await B.show('bravo');
 	await B.page.locator(`[data-column="bravo"] [data-pip="${BRAVO}"]`).first().click();
 	await B.page.waitForSelector(`#bead.on .bd.me[data-bead="${BRAVO}"]`);
-	await B.show('alpha');
-	await B.page.locator('[data-column="alpha"] .heading .state').click();
-	await B.page.waitForSelector('[data-column="alpha"] .band.ex');
 	// a desktop shows one thread beside the overview: the place keeps which, in place of a sideways scroll
 	await B.show('charlie');
 	await col().evaluate((p) => (p.scrollTop = 100));
@@ -55,8 +52,6 @@ test('the board remembers its parts, and where he stands a second after he moves
 	assert.equal(p.bead, BRAVO);
 	assert.equal(p.opened, 'charlie');
 	assert.equal(p.y.charlie, 100);
-	assert.equal(p.y.alpha, 'end');
-	assert.ok(p.grown.includes('alpha'));
 	assert.equal(await B.page.evaluate(() => localStorage.getItem('board.cached')), '1');
 	assert.ok(await B.page.evaluate(() => caches.has('brnrd-board')));
 });
@@ -76,7 +71,6 @@ test('a restart paints from the cache, fetches no thread part again, and lands w
 	);
 	await B.page.locator('[data-column="charlie"]').waitFor();
 	assert.equal(await col().evaluate((p) => p.scrollTop), 100);
-	assert.ok(await B.page.locator('[data-column="alpha"] .band.ex').count(), 'alpha is grown');
 	assert.deepEqual(B.errors, []);
 });
 
@@ -95,6 +89,7 @@ test('a part that moved while the tab was away is the one part fetched, and its 
 	const n = B.requests.length;
 	await B.page.goto(B.base);
 	await ready();
+	await B.show('alpha');
 	await B.page.waitForSelector('[data-letter="s-test-alph/away"]', { state: 'attached' });
 	assert.deepEqual(
 		since(n).filter((p) => p.startsWith('/v1/loom/thread/')),

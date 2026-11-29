@@ -119,12 +119,18 @@
 	);
 	const asks = $derived(waiting.filter((c) => c.kind === 'ask').length);
 	// The middle on a desktop: what waits (the desk), a goal (the desk, picked), or one column; with nothing waiting
-	// and nothing picked, the inbox's letters stand in for the stream the design draws.
+	// and nothing picked, the inbox's letters stand in for the stream the design draws. Once the desk is up it stays
+	// until he picks something else: answering the last call must not swap the middle under the card that still says
+	// sending (the inbox's jrq6p). Plain, not $state: only this derivation reads it, and it reruns on what moves it.
+	let deskHeld = false;
 	const middle = $derived.by(() => {
 		const o = b.opened;
-		if (o?.startsWith('goal:')) return o;
-		if (o && order.includes(o)) return o;
-		return waiting.length ? 'desk' : INBOX;
+		if (o?.startsWith('goal:') || (o && order.includes(o))) {
+			deskHeld = false;
+			return o;
+		}
+		if (waiting.length) deskHeld = true;
+		return deskHeld ? 'desk' : INBOX;
 	});
 	const resident = $derived(residentText(b.model?.presence, b.model?.fuel));
 	const closed = $derived(residentClosed(b.model?.presence, b.model?.fuel));
@@ -161,7 +167,6 @@
 		void b.beadId;
 		void b.opened;
 		void b.sel;
-		void b.grown.size;
 		void b.open.size;
 		if (b.model) untrack(save);
 	});
@@ -385,9 +390,8 @@
 			name="Activity"><Activity /></RenderScope
 		>{/if}
 	<footer>
-		{#if view === 'board'}← strands · you → / oldest → newest ↓ in every column / tap a heading to
-			grow the plan / tap a letter to link it across columns / the input writes to the inbox as you
-			/
+		{#if view === 'board'}← goals and threads · what waits in the middle / pick a goal or a name to
+			open it / the counts bring back what waits / the input writes to the inbox as you /
 		{:else}topics · tap a page to unfold its newest entry /
 		{/if} <span data-page-version>{version.slice(0, 8)}</span>
 		{#if $site?.tree && $site.tree !== version}

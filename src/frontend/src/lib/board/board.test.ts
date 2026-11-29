@@ -7,7 +7,7 @@ import { arrange, readFilters, REORDER, SETTLED, sortThreads, wanted } from './o
 import { pipOn, stages, stageWord } from './stages.ts';
 import { answered, stack, verdictLetter } from './calls.ts';
 import { inboxCards, ledger, threadWishes, unechoed } from './ledger.ts';
-import { bar, beats, liveOf, withTools } from './tape.ts';
+import { liveOf } from './tape.ts';
 import {
 	ancestors,
 	children,
@@ -21,7 +21,6 @@ import {
 	Store,
 	type Beads
 } from './parts.ts';
-import { face, moves, seen, waitOf } from './rail.ts';
 import { stamps } from './stamps.ts';
 
 const L = (id: string, at: string, o: Partial<Letter> = {}): Letter => ({
@@ -79,6 +78,8 @@ test('a Telegram quote and a reply-to both split off as the quote', () => {
 	by.set('letter:q', L('letter:q', '0', { body: 'asked' }));
 	deepEqual(splitQuote(L('b', '1', { person: true, re: 'q', body: 'yes' }), by), ['asked', 'yes']);
 	deepEqual(splitQuote(L('c', '1', { body: 'plain' }), by), [null, 'plain']);
+	// a letter with no body (a bare disposition) reads as nothing, never the word undefined
+	deepEqual(splitQuote(L('d', '1', { body: undefined }), by), [null, '']);
 });
 
 test('refs read as refs.py does, outside code; bare ids chip, plain words do not', () => {
@@ -384,43 +385,11 @@ test('ledger: sections by who owes the move; an assumed wish nests under the sai
 	);
 });
 
-test('tape: finished calls fold per strand between letters; the live line ticks from the open call', () => {
-	const t = T('web', { strands: [{ id: 's1', state: 'working' }] });
-	const tools = {
-		s1: [
-			{ tool: 'Bash', at: '2026-10-27T10:00:00Z', end: '2026-10-27T10:00:10Z', say: 'look' },
-			{ tool: 'Read', at: '2026-10-27T10:00:20Z', end: '2026-10-27T10:00:21Z', say: 'look' },
-			{
-				tool: 'Bash',
-				at: '2026-10-27T10:00:40Z',
-				end: '2026-10-27T10:00:45Z',
-				say: 'push',
-				cmd: 'git push'
-			},
-			{ tool: 'Open', at: '2026-10-27T10:01:00Z' }
-		]
-	};
+test('the live line ticks from the open call; a resting strand that was cut off says so', () => {
 	const live = { s1: { open: [{ tool: 'Open', at: '2026-10-27T10:01:00Z' }] } };
-	const rows = withTools([L('a', '2026-10-27T10:00:30Z')], t, tools, live);
-	deepEqual(
-		rows.map((r) => ('fold' in r ? `fold${r.fold.length}` : 'live' in r ? 'live' : r.id)),
-		['fold2', 'a', 'fold1', 'live']
-	);
 	const lv = liveOf({ id: 's1', state: 'working' }, live)!;
 	deepEqual([lv.verb, lv.since], ['running', '2026-10-27T10:01:00Z']);
 	equal(liveOf({ id: 's1', state: 'idle' }, live)!.verb, 'cut off');
-	const f = tools.s1.slice(0, 3);
-	deepEqual(
-		beats(f).map((b) => [b.say, b.calls.length, b.thought]),
-		[
-			['look', 2, null],
-			['push', 1, 19]
-		]
-	);
-	deepEqual(
-		bar(f).map((s) => s.kind),
-		['r', 'th', 'r', 'th', 'o']
-	);
 });
 
 const index = (
@@ -856,43 +825,6 @@ test('a wish trace: stamps with a ref or a line, a result once, the verdict, bea
 		text: 'write the parser'
 	});
 	deepEqual(refOf('nope', beads, steps), { kind: 'text', text: 'nope' });
-});
-
-test('the rail logs a moved strand once, the first load moves none, and a working strand plays the running face', () => {
-	const th = (state: string) =>
-		[{ id: 'web', strands: [{ id: 's-old' }, { id: 's-new', state }] }] as Thread[];
-	const at = '2026-10-27T10:21:05.123Z';
-	deepEqual([...moves(null, seen(th('idle')), at).changed], []);
-	const m = moves(seen(th('idle')), seen(th('working')), at);
-	deepEqual([...m.changed], ['s-new']);
-	deepEqual(m.lines, ['10:21:05 web idle→working']);
-	deepEqual(moves(seen(th('working')), seen(th('working')), at).lines, []);
-	deepEqual(moves({}, seen(th('idle')), at).lines, ['10:21:05 web new→idle']);
-	const faces = { running: ['a', 'b'], idle: ['c'] };
-	equal(face(faces, 'working', 3), 'b');
-	equal(face(faces, 'holding', 3), 'c');
-	equal(face(undefined, 'working', 3), 'brnrd');
-	equal(waitOf(T('bravo', { board: { state: 'your-call' } }), 'idle'), 'Needs you');
-	equal(
-		waitOf(
-			T('echo', { board: { state: 'waiting', why: 'waiting: the forge to come back' } }),
-			'parked'
-		),
-		'Waiting: the forge to come back'
-	);
-	equal(
-		waitOf(
-			T('long', {
-				board: {
-					state: 'waiting',
-					why: 'waiting: ' + 'x'.repeat(60)
-				}
-			}),
-			'parked'
-		),
-		'Waiting: ' + 'x'.repeat(39) + '…'
-	);
-	equal(waitOf(T('charlie', { board: { state: 'mine' } }), 'idle'), 'Stuck');
 });
 
 test('a letter stamps who picked it up first, then its disposition, its send and its wishes in board.html order', () => {

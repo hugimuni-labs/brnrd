@@ -21,6 +21,8 @@
 	const asks = $derived(live.filter(({ c }) => c.kind === 'ask'));
 	const verdicts = $derived(live.filter(({ c }) => c.kind === 'verdict'));
 
+	// an ask is one sentence out of its conversation: the line of the wish it serves (its parent) says what it is about
+	const lineOf = $derived(new Map((b.model?.wishes ?? []).map((w) => [w.wish, w.line])));
 	const g = $derived(goal ? b.model?.goals?.find((x) => x.id === goal) : undefined);
 	const marks = $derived(marksByWish(threads));
 	const wishes = $derived(goal ? (b.model?.wishes ?? []).filter((w) => w.goal === goal) : []);
@@ -38,20 +40,27 @@
 {#snippet card(c: Call, thread: string)}
 	{@const a = answered(c, b.pending)}
 	{@const ask = c.kind === 'ask'}
+	{@const serves = ask && c.parent ? lineOf.get(c.parent) : undefined}
+	<!-- a delivery is one line (its words, agree, correct) and a tap opens its detail; an ask stands open (jrq6p, grotq) -->
+	{@const line = !ask && !a}
+	{@const detail = !line || b.open.has('dk:' + c.wish)}
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 	<div
 		class="call open desk-call"
 		class:ask
 		class:shut={!!a}
+		class:line
+		class:detail={line && detail}
 		data-wish={c.wish}
 		style:--h={hue(thread)}
-		onclick={() => b.openBead(c.wish, 'keep')}
+		onclick={() => (line ? b.toggle(b.open, 'dk:' + c.wish) : b.openBead(c.wish, 'keep'))}
 	>
 		<span class="led"></span>
 		{#if a}
 			<span class="k">{ask && a.verdict === 'agree' ? 'done' : a.verdict}</span><span class="q"
 				>{c.line}</span
 			><span class="dim">{a.pending ? 'sending' : hm(a.at)}</span>
+			{#if serves}<div class="desk-serves" data-serves={c.parent}>for: {serves}</div>{/if}
 		{:else}
 			<span class="k">{ask ? 'asks you' : 'verdict'}</span><span class="q">{c.line}</span>
 			<button
@@ -66,16 +75,23 @@
 				data-act="correct"
 				onclick={(e) => (e.stopPropagation(), b.answer(c.wish, 'correct'))}>correct</button
 			>
-			<div class="more">
-				<button
-					type="button"
-					class="desk-thread"
-					onclick={(e) => (e.stopPropagation(), b.go(thread))}>{thread}</button
-				>
-				· {c.wish} · {ask ? 'asked' : 'delivered'}
-				{hm(c.at)}{#if ask}{#if c.next}<br />next: {c.next}{/if}{:else}<br /><Ref ref={c.ref} />
-					{c.result || ''}{/if}
-			</div>
+			{#if serves}<div class="desk-serves" data-serves={c.parent}>for: {serves}</div>{/if}
+			{#if detail}<div class="more">
+					<button
+						type="button"
+						class="desk-thread"
+						onclick={(e) => (e.stopPropagation(), b.go(thread))}>{thread}</button
+					>
+					·
+					<button
+						type="button"
+						class="desk-thread"
+						onclick={(e) => (e.stopPropagation(), b.openBead(c.wish, 'keep'))}>{c.wish}</button
+					>
+					· {ask ? 'asked' : 'delivered'}
+					{hm(c.at)}{#if ask}{#if c.next}<br />next: {c.next}{/if}{:else}<br /><Ref ref={c.ref} />
+						{c.result || ''}{/if}
+				</div>{/if}
 		{/if}
 	</div>
 {/snippet}

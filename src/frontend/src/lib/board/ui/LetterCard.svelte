@@ -13,7 +13,11 @@
 	const mark = $derived(letterMark(l, col, b.model?.threads || []));
 	const q = $derived(splitQuote(l, b.model?.byId || new Map()));
 	const shut = $derived(inbox && internal(l) && !b.showAll && !b.open.has('l:' + l.id));
-	const line = $derived(String(l.body).replace(/\s+/g, ' ').trim());
+	const line = $derived(
+		String(l.body ?? '')
+			.replace(/\s+/g, ' ')
+			.trim()
+	);
 	const dis = $derived(l.person && b.open.has('d:' + l.id));
 	const st = $derived(stamps(l));
 	// a press moves sel and linked on every card: each is its own derived, so only the cards whose answer changed

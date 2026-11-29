@@ -99,7 +99,7 @@ export async function open({
 	return {
 		page,
 		// a desktop shows one thread column beside the overview: open this one, as a row tap does
-		show: (id) => show(page, id),
+		show: (id, o) => show(page, id, o),
 		loom,
 		errors,
 		requests,
@@ -115,9 +115,15 @@ export async function open({
 }
 
 // Open a thread's column the way a row tap does (board.go: on a desktop it becomes the one column beside the
-// overview), then wait until it is on the screen.
-export async function show(page, id) {
+// overview), then wait until it is on the screen. A thread is its wishes with their letters folded under each, so
+// this also opens every fold there, as a reader reading the thread whole would: most files read its letters. The
+// open keys persist, so a letter landing later in an opened fold shows; desk.e2e and board.e2e test the folds shut.
+export async function show(page, id, { unfold = true } = {}) {
 	await page.waitForFunction(() => !!window.__board);
 	await page.evaluate((id) => window.__board.go(id), id);
 	await page.locator(`[data-column="${id}"]`).waitFor();
+	if (unfold)
+		await page.$$eval(`[data-column="${id}"] .lg-fold:not(.open)`, (bs) =>
+			bs.forEach((b) => b.click())
+		);
 }

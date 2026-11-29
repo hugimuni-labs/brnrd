@@ -33,7 +33,7 @@ export const stepText = (t: string): string =>
 
 // A Telegram reply's quote arrives as a leading '> ' block up to the first blank line; or the letter it answers, by re.
 export function splitQuote(l: Letter, byId: Map<string, Letter>): [string | null, string] {
-	const b = String(l.body);
+	const b = String(l.body ?? '');
 	if (b.startsWith('> ')) {
 		const i = b.indexOf('\n\n');
 		if (i > 0) return [b.slice(2, i), b.slice(i + 2)];

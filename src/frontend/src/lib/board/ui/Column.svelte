@@ -6,9 +6,8 @@
 	import { tick } from 'svelte';
 	import type { Letter, Thread } from '../types.ts';
 	import { dur, hue, hm, secs, short, stepText } from '../text.ts';
-	import { liveOf, what, withTools } from '../tape.ts';
+	import { liveOf, what } from '../tape.ts';
 	import LetterCard from './LetterCard.svelte';
-	import Tape from './Tape.svelte';
 	import Ledger from './Ledger.svelte';
 	import Calls from './Calls.svelte';
 	import WishCard from './WishCard.svelte';
@@ -25,21 +24,13 @@
 	// The inbox opens on its wishes (board.html's default); a press on its heading turns it to letters and back.
 	const wv = $derived(inbox && !b.letterView.has('inbox'));
 	const W = $derived(wv ? inboxCards(b.model?.wishes || []) : null);
-	const rows = $derived(
-		inbox
-			? wv
-				? []
-				: letters
-			: withTools(letters, t, b.model?.tools || {}, b.model?.live || {}).filter(
-					(r) => !('live' in r)
-				)
-	);
+	// A thread is its wishes, each with its letters folded under it (Ledger); only the inbox reads as letters in time.
+	const rows = $derived(inbox && !wv ? letters : []);
 	const now = $derived(
 		strand && strand.state === 'working' ? liveOf(strand, b.model?.live || {}) : null
 	);
 	const steps = $derived(t.steps || []);
 	const ai = $derived(steps.findIndex((s) => !s.receipt));
-	const grown = $derived(b.grown.has(t.id));
 	const from = $derived.by(() => {
 		if (!SHOW_PERSON_LETTERS_IN_THREAD_BARS) return [];
 		void b.model;
@@ -59,7 +50,8 @@
 		if (b.model?.partial && !b.store.threads.has(t.id)) return;
 		const at = landing ? landAt(b.place.y[t.id]) : null;
 		landing = false;
-		const bottom = first || pane.scrollHeight - pane.clientHeight - pane.scrollTop < 40;
+		/* only the inbox reads in time and sticks to its newest; a thread opens at its top, the wish that waits first */
+		const bottom = inbox && (first || pane.scrollHeight - pane.clientHeight - pane.scrollTop < 40);
 		first = false;
 		if (at != null) tick().then(() => pane && (pane.scrollTop = at));
 		else if (bottom) tick().then(() => pane && (pane.scrollTop = pane.scrollHeight));
@@ -68,7 +60,7 @@
 	// than cutting the last letter mid-sentence (wvut8 4).
 	let low = true;
 	$effect(() => {
-		if (!pane) return;
+		if (!pane || !inbox) return;
 		const p = pane;
 		const keep = () => (low = p.scrollHeight - p.clientHeight - p.scrollTop < 40);
 		const ro = new ResizeObserver(() => low && (p.scrollTop = p.scrollHeight));
@@ -79,7 +71,7 @@
 	// Near the top, the older letters load above; the reader stays on the letter they were reading.
 	const more = $derived(!!b.model && !!b.store.threads.get(t.id)?.more && !wv);
 	async function onscroll() {
-		if (!pane || !more || pane.scrollTop > 200) return;
+		if (!pane || !inbox || !more || pane.scrollTop > 200) return;
 		const h = pane.scrollHeight;
 		if (!(await b.older(t.id))) return;
 		await tick();
@@ -110,7 +102,7 @@
 				b.toggle(b.letterView, 'inbox');
 				b.persist();
 				first = true;
-			} else b.toggle(b.grown, t.id);
+			}
 		}}
 	>
 		<h2>
@@ -199,24 +191,24 @@
 					>
 				{/each}
 			</div>{/if}
-		<div class="band" class:ex={grown}>
-			<div class="wishpane"><RenderScope name="Ledger"><Ledger {t} {letters} /></RenderScope></div>
-		</div>
 	{/if}
 	<div class="messages" bind:this={pane} {onscroll}>
-		{#if more}<div class="empty older">{b.loading.has(t.id) ? 'loading…' : '▴ older'}</div>{/if}
+		{#if !inbox}<RenderScope name="Ledger"><Ledger {t} {letters} /></RenderScope>
+			{#if more}<button type="button" class="empty older" onclick={() => b.older(t.id)}
+					>{b.loading.has(t.id) ? 'loading…' : '▾ older letters'}</button
+				>{/if}
+		{:else if more}<div class="empty older">
+				{b.loading.has(t.id) ? 'loading…' : '▴ older'}
+			</div>{/if}
 		{#if W}<div class="wishpane">
 				{#each W.cards as w (w.wish)}<RenderScope name="WishCard"><WishCard {w} /></RenderScope
 					>{:else}<div class="empty">no wishes</div>{/each}
 			</div>{/if}
-		<div class="chat">
-			{#each rows as r (r.id)}
-				{#if 'fold' in r}<RenderScope name="Tape"><Tape f={r} /></RenderScope
-					>{:else if 'body' in r}<RenderScope name="LetterCard"
+		{#if inbox && !wv}<div class="chat">
+				{#each rows as r (r.id)}<RenderScope name="LetterCard"
 						><LetterCard l={r} col={t.id} {inbox} /></RenderScope
-					>{/if}
-			{:else}<div class="empty">no letters</div>{/each}
-		</div>
+					>{:else}<div class="empty">no letters</div>{/each}
+			</div>{/if}
 	</div>
 	{#if now}
 		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->

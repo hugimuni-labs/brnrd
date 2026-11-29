@@ -61,7 +61,6 @@ export class Board {
 			/* Filters still apply for this page when storage is full. */
 		}
 	}
-	grown = new SvelteSet<string>();
 	cunfold = $state(false);
 	cunmark = $state(false);
 	hovered = $state<string | null>(null);
@@ -211,14 +210,13 @@ export class Board {
 		};
 	}
 
-	// Land where the last page stood, once the model is in: the sheet, the selection, the grown columns and opened
+	// Land where the last page stood, once the model is in: the sheet, the selection and the opened
 	// rows. The columns' scrolls are theirs (Column's first paint); the board's is Board.svelte's.
 	landed = false;
 	land() {
 		if (this.landed || !this.model) return;
 		this.landed = true;
 		const p = this.place;
-		for (const id of p.grown) this.grown.add(id);
 		for (const k of p.open) this.open.add(k);
 		if (p.sel) this.select(p.sel, p.selCol);
 		if (p.bead) {
@@ -249,7 +247,6 @@ export class Board {
 			hist: this.beadHist,
 			sel: this.sel,
 			selCol: this.selCol,
-			grown: [...this.grown],
 			open: [...this.open],
 			x: Math.round(document.getElementById('board')?.scrollLeft ?? 0),
 			opened: this.opened,
