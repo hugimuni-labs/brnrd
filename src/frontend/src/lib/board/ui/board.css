@@ -1191,6 +1191,19 @@
 .brd .lg-letters {
 	padding: 2px 0 6px 14px;
 }
+/* Folded letters read as a log, not a chat: every letter at the left
+   edge, full width, and the side is the coloured edge (his blue, the
+   resident's thread colour), so no letter is indented 120px away. */
+.brd .lg-letters.chat {
+	gap: 8px;
+}
+.brd .lg-letters .letter {
+	width: auto;
+	align-self: stretch;
+}
+.brd .lg-letters .letter.person {
+	border-left-color: #4b7bd0;
+}
 .brd .lg-b .acid {
 	background: var(--acid);
 	color: #171717;
@@ -2896,7 +2909,7 @@
 		text-overflow: ellipsis;
 	}
 	.brd .desk .desk-serves {
-		color: #555;
+		color: var(--quiet);
 		font-size: 12px;
 		margin: 2px 0 4px;
 	}
