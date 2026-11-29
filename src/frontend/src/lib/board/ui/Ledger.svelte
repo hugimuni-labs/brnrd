@@ -1,11 +1,13 @@
 <script lang="ts">
-	import { personLabel } from '../sides.ts';
 	// A thread's ledger (4920): who owes the next move decides the section (waits on you, in hand, settled), one row per
 	// wish with its pips, assumed wishes nested under the said wish they read from, Plan steps under the wish they cite.
+	// It is the whole thread view (board-focus design, distance two): each wish's letters fold under it, oldest first,
+	// as the cards the inbox draws; the letters tied to no wish fold at the end.
 	import type { Letter, Thread } from '../types.ts';
 	import { LABEL, ledger, threadWishes, type LedgerRow } from '../ledger.ts';
 	import { byAt, hm, stepText } from '../text.ts';
 	import Chips from './Chips.svelte';
+	import LetterCard from './LetterCard.svelte';
 	import Pips from './Pips.svelte';
 	import Ref from './Ref.svelte';
 	import { board } from './board.svelte.ts';
@@ -13,11 +15,12 @@
 	const b = board();
 	const tw = $derived(threadWishes(t, letters, b.model?.wishes || []));
 	const L = $derived(ledger(t, tw, b.model?.wishes || [], b.pending));
-	const lettersOf = (r: LedgerRow) =>
-		[...new Set([...(r.w.letters || []), ...r.extra])]
+	const known = (ids: string[]) =>
+		[...new Set(ids)]
 			.map((id) => b.model?.byId.get(id))
 			.filter((l): l is Letter => !!l)
 			.sort(byAt);
+	const lettersOf = (r: LedgerRow) => known([...(r.w.letters || []), ...r.extra]);
 </script>
 
 {#snippet steps(list: LedgerRow['steps'])}
@@ -33,6 +36,23 @@
 					>
 				</div>{/each}
 		</div>{/if}
+{/snippet}
+
+{#snippet fold(key: string, ls: Letter[], label: string)}
+	{#if ls.length}
+		<button
+			type="button"
+			class="lg-fold"
+			class:open={b.open.has(key)}
+			onclick={() => b.toggle(b.open, key)}
+			>{b.open.has(key) ? '▾' : '▸'}
+			{label} · {ls.length}
+			{ls.length === 1 ? 'letter' : 'letters'}</button
+		>
+		{#if b.open.has(key)}<div class="lg-letters chat">
+				{#each ls as l (l.id)}<LetterCard {l} col={t.id} inbox={false} />{/each}
+			</div>{/if}
+	{/if}
 {/snippet}
 
 {#snippet row(r: LedgerRow, nested: boolean)}
@@ -107,20 +127,9 @@
 				{#if r.w.verdict}<b>{r.w.verdict.as}</b>
 					{hm(r.w.verdict.at)}
 					{r.w.verdict.evidence || ''}{:else}<span class="dim">none yet</span>{/if}
-				<h4>letters · {lettersOf(r).length} · oldest first</h4>
-				{#each lettersOf(r) as l (l.id)}<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-					<div class="lrow" class:quiet={l.chatter} onclick={() => b.openBead(l.id)}>
-						<b
-							>{l.notice ? 'loom' : personLabel(l.from, b.model?.person_names)} → {String(
-								l.to || ''
-							).replace(/^thread:/, '')}</b
-						>
-						<span class="dim">{hm(l.at)}</span><br />{String(l.body)
-							.replace(/\s+/g, ' ')
-							.slice(0, 140)}
-					</div>{:else}<div class="dim">none</div>{/each}
 			</div>
 		{/if}
+		{@render fold('lf:' + t.id + '|' + r.w.wish, lettersOf(r), 'its')}
 	</div>
 	{#each r.kids as k (k.w.wish)}{@render row(k, true)}{/each}
 {/snippet}
@@ -147,6 +156,6 @@
 			no wish and no Plan row on record
 		</div>{/if}
 	{#if L.loose.length}<div class="wc loose">
-			<small>not tied to a wish</small> · {L.loose.length} letters
+			{@render fold('lf:' + t.id + '|', known(L.loose), 'not tied to a wish')}
 		</div>{/if}
 </div>

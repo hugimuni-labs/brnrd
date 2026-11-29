@@ -1173,6 +1173,24 @@
 	text-transform: uppercase;
 	letter-spacing: 0.5px;
 }
+.brd .lg-fold {
+	display: block;
+	width: 100%;
+	text-align: left;
+	border: 0;
+	padding: 2px 0 2px 14px;
+	font-size: 11px;
+	color: #666;
+	background: none;
+	cursor: pointer;
+}
+.brd .lg-fold:hover,
+.brd .lg-fold.open {
+	color: #171717;
+}
+.brd .lg-letters {
+	padding: 2px 0 6px 14px;
+}
 .brd .lg-b .acid {
 	background: var(--acid);
 	color: #171717;
@@ -1180,99 +1198,6 @@
 	border-radius: 2px;
 	font-size: 10px;
 	margin-right: 4px;
-}
-.brd .tool.tape {
-	white-space: normal;
-	color: #555;
-	font-size: 11px;
-	padding: 3px 8px;
-	line-height: 1.35;
-	cursor: pointer;
-}
-.brd .tape .ep-h {
-	display: flex;
-	gap: 6px;
-	align-items: baseline;
-}
-.brd .tape .ep-h .t {
-	color: #999;
-	font-size: 10px;
-}
-.brd .tape .ep-h .s {
-	flex: 1;
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	font-style: italic;
-	color: #444;
-}
-.brd .bar {
-	display: flex;
-	height: 4px;
-	margin: 3px 0 1px;
-	background: #f4f4f4;
-}
-.brd .bar b {
-	display: block;
-	min-width: 1px;
-}
-.brd .bar .r {
-	background: var(--amber);
-}
-.brd .bar .th {
-	background: var(--ice);
-}
-.brd .bar .x {
-	background: var(--ember);
-}
-.brd .bar .o {
-	background: var(--acid);
-	min-width: 3px;
-}
-.brd .beat {
-	margin: 4px 0 0 6px;
-	border-left: 2px solid var(--ice);
-	padding-left: 6px;
-}
-.brd .beat-h {
-	cursor: pointer;
-}
-.brd .beat-h .th {
-	background: var(--ice);
-	color: #24414d;
-	padding: 0 4px;
-	border-radius: 2px;
-	font-size: 10px;
-	margin-right: 4px;
-}
-.brd .beat-h q {
-	quotes: none;
-	font-style: italic;
-	color: #171717;
-}
-.brd .beat-h .n {
-	color: #999;
-	font-size: 10px;
-	display: block;
-}
-.brd .callrow {
-	font-size: 10px;
-	color: #666;
-	padding: 1px 0;
-	cursor: zoom-in;
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
-}
-.brd .callrow.x {
-	color: var(--ember);
-}
-.brd .callrow .o {
-	background: var(--acid);
-	color: #171717;
-	padding: 0 3px;
-	border-radius: 2px;
-	margin-right: 3px;
 }
 .brd .steps {
 	display: flex;

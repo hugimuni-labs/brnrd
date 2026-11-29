@@ -1,4 +1,4 @@
-// Where he was on the board (w-kkghfg2vo6do): the bead sheet and its history, the selected letter, the grown columns and
+// Where he was on the board (w-kkghfg2vo6do): the bead sheet and its history, the selected letter and the
 // opened rows, the board's horizontal scroll and each column's. Saved to localStorage as the page hides and read back
 // by the next page, so a restart lands where the last one stood. Pure: the Board reads and writes the storage.
 export type Place = {
@@ -6,7 +6,6 @@ export type Place = {
 	hist: string[];
 	sel: string | null;
 	selCol: string | null;
-	grown: string[];
 	open: string[];
 	x: number;
 	// on a desktop, the one thread column open beside the overview (board-focus design: everything | thread | item)
@@ -21,7 +20,6 @@ export const EMPTY: Place = {
 	hist: [],
 	sel: null,
 	selCol: null,
-	grown: [],
 	open: [],
 	x: 0,
 	opened: null,
@@ -38,7 +36,6 @@ export function readPlace(json: string | null): Place {
 			hist: Array.isArray(p.hist) ? p.hist.filter((x: unknown) => typeof x === 'string') : [],
 			sel: typeof p.sel === 'string' ? p.sel : null,
 			selCol: typeof p.selCol === 'string' ? p.selCol : null,
-			grown: Array.isArray(p.grown) ? p.grown.filter((x: unknown) => typeof x === 'string') : [],
 			open: Array.isArray(p.open) ? p.open.filter((x: unknown) => typeof x === 'string') : [],
 			x: typeof p.x === 'number' && isFinite(p.x) ? p.x : 0,
 			opened: typeof p.opened === 'string' ? p.opened : null,

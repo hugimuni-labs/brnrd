@@ -7,7 +7,7 @@ import { arrange, readFilters, REORDER, SETTLED, sortThreads, wanted } from './o
 import { pipOn, stages, stageWord } from './stages.ts';
 import { answered, stack, verdictLetter } from './calls.ts';
 import { inboxCards, ledger, threadWishes, unechoed } from './ledger.ts';
-import { bar, beats, liveOf, withTools } from './tape.ts';
+import { liveOf } from './tape.ts';
 import {
 	ancestors,
 	children,
@@ -383,43 +383,11 @@ test('ledger: sections by who owes the move; an assumed wish nests under the sai
 	);
 });
 
-test('tape: finished calls fold per strand between letters; the live line ticks from the open call', () => {
-	const t = T('web', { strands: [{ id: 's1', state: 'working' }] });
-	const tools = {
-		s1: [
-			{ tool: 'Bash', at: '2026-10-27T10:00:00Z', end: '2026-10-27T10:00:10Z', say: 'look' },
-			{ tool: 'Read', at: '2026-10-27T10:00:20Z', end: '2026-10-27T10:00:21Z', say: 'look' },
-			{
-				tool: 'Bash',
-				at: '2026-10-27T10:00:40Z',
-				end: '2026-10-27T10:00:45Z',
-				say: 'push',
-				cmd: 'git push'
-			},
-			{ tool: 'Open', at: '2026-10-27T10:01:00Z' }
-		]
-	};
+test('the live line ticks from the open call; a resting strand that was cut off says so', () => {
 	const live = { s1: { open: [{ tool: 'Open', at: '2026-10-27T10:01:00Z' }] } };
-	const rows = withTools([L('a', '2026-10-27T10:00:30Z')], t, tools, live);
-	deepEqual(
-		rows.map((r) => ('fold' in r ? `fold${r.fold.length}` : 'live' in r ? 'live' : r.id)),
-		['fold2', 'a', 'fold1', 'live']
-	);
 	const lv = liveOf({ id: 's1', state: 'working' }, live)!;
 	deepEqual([lv.verb, lv.since], ['running', '2026-10-27T10:01:00Z']);
 	equal(liveOf({ id: 's1', state: 'idle' }, live)!.verb, 'cut off');
-	const f = tools.s1.slice(0, 3);
-	deepEqual(
-		beats(f).map((b) => [b.say, b.calls.length, b.thought]),
-		[
-			['look', 2, null],
-			['push', 1, 19]
-		]
-	);
-	deepEqual(
-		bar(f).map((s) => s.kind),
-		['r', 'th', 'r', 'th', 'o']
-	);
 });
 
 const index = (
