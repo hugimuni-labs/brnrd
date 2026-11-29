@@ -2847,10 +2847,13 @@
 	}
 }
 
-/* On a desktop too the overview's counts line, goal lines and folded filter line do the work of the work-view buttons
-   (until one is open), the filter tiles, the rail and the tab strip, so they leave it as they left the phone. The
-   inbox is no longer pinned: it is the overview's first row and scrolls with the threads. (board-focus PR 3a: the
-   removal only; the desktop's own layout waits on his word.) */
+/* A desktop is the same design as the phone (board-focus design, desktop: side by side): the overview is the one fixed
+   column on the left, then the one thread opened from it, then the item sheet. The work-view buttons (until one is
+   open), the filter tiles, the rail and the tab strip go, as on a phone: the overview's counts line, goal lines and
+   folded filter line do their work. The inbox is not pinned; it is the overview's first row. */
+.brd #board > .slot {
+	display: contents;
+}
 @media (min-width: 800px) {
 	.brd nav[aria-label='Work views'].idle,
 	.brd #filters,
@@ -2858,11 +2861,26 @@
 	.brd #tabs {
 		display: none;
 	}
-	.brd .column.inbox {
+	.brd #board > .slot:not(.opened) {
+		display: none;
+	}
+	.brd #overview {
+		flex-basis: 380px;
+	}
+	.brd #board > .slot > .column,
+	.brd #board > .slot > .column.inbox {
+		flex: 1 1 460px;
+		max-width: 760px;
 		position: static;
 		box-shadow: none;
 	}
 	.brd .overview .ov-fold {
 		display: block;
+	}
+	.brd .overview .ov-rows li.opened {
+		background: #f2f2f2;
+	}
+	.brd .overview .ov-rows li.opened .ov-name {
+		font-weight: 600;
 	}
 }

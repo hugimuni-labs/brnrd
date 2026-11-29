@@ -26,6 +26,10 @@ const home = () => {
 	return reindex(parts);
 };
 
+// The board-focus design shows one thread column on a desktop and on a phone, so no line can reach another column:
+// a letter's links are read in the item view's Related (PR 1). Skipped until PR 3b decides whether Links goes.
+const SKIP = 'one thread column on every screen: lines across columns cannot be drawn (board-focus PR 3a)';
+
 let B;
 before(async () => (B = await open({ parts: home() })));
 after(() => B?.close());
@@ -85,7 +89,7 @@ const measure = () =>
 		};
 	});
 
-test('a tapped letter’s lines are its bead panel’s ids, across columns (proof-links)', async () => {
+test('a tapped letter’s lines are its bead panel’s ids, across columns (proof-links)', { skip: SKIP }, async () => {
 	await B.page.$eval(`[data-column="charlie"] article.letter[data-letter="${LINK}"]`, (a) =>
 		a.click()
 	);
@@ -111,7 +115,7 @@ test('a tapped letter’s lines are its bead panel’s ids, across columns (proo
 	await B.page.evaluate(() => (window.__board.select(null), window.__board.closeBead()));
 });
 
-test('ordinary taps draw every line the page can draw (proof-taps)', async () => {
+test('ordinary taps draw every line the page can draw (proof-taps)', { skip: SKIP }, async () => {
 	const ids = await B.page.$$eval('.brd article.letter', (as) =>
 		as.filter((a) => a.offsetParent).map((a, i) => ((a.dataset.proof = i), i))
 	);
@@ -148,7 +152,7 @@ test('ordinary taps draw every line the page can draw (proof-taps)', async () =>
 	assert.deepEqual(B.errors, []);
 });
 
-test('opening a bead in the sheet moves the lines; the selected letter stays', async () => {
+test('opening a bead in the sheet moves the lines; the selected letter stays', { skip: SKIP }, async () => {
 	await B.page.evaluate((id) => {
 		window.__board.select(null);
 		window.__board.closeBead();

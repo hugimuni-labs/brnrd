@@ -12,6 +12,7 @@ test('a display name labels the header, wish letters, ledger and bead authors', 
 		const card = B.page.locator('.wc[data-wish="w-alpha0000000"]');
 		await card.locator('.wch').click();
 		assert.match(await card.locator('.lrow').first().innerText(), /Ada Lovelace/);
+		await B.show('alpha');
 		const ledger = B.page.locator('[data-column="alpha"] .lg-row[data-wish="w-alpha0000000"]');
 		await ledger.locator('.lg-h').click();
 		assert.match(await ledger.locator('.lrow').first().innerText(), /Ada Lovelace/);

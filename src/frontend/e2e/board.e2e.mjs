@@ -27,7 +27,7 @@ test('the board has its own layout: no app fetches, no grain, no page errors', a
 });
 
 test('the default shows inbox and active columns in order', async () => {
-	const cols = await B.page.$$eval('#board > .column', (cs) =>
+	const cols = await B.page.$$eval('#board > .slot > .column', (cs) =>
 		cs.map((c) => ({ id: c.dataset.column, b: c.dataset.b, stall: c.classList.contains('stall') }))
 	);
 	assert.deepEqual(
@@ -87,7 +87,7 @@ test('the counted filters select a union, persist on reload and return to the de
 	const quiet = filters.getByRole('button', { name: 'Quiet 1' });
 	const working = filters.getByRole('button', { name: 'Working 1' });
 	const columns = () =>
-		page.locator('#board > .column').evaluateAll((cs) => cs.map((c) => c.dataset.column));
+		page.locator('#board > .slot > .column').evaluateAll((cs) => cs.map((c) => c.dataset.column));
 	const active = ['inbox', 'alpha', 'bravo', 'charlie', 'echo', 'delta'];
 	const withoutWorking = active.filter((id) => id !== 'alpha');
 	await working.click();
@@ -97,9 +97,11 @@ test('the counted filters select a union, persist on reload and return to the de
 	assert.deepEqual(await pressed(), [...defaults.slice(1), 'Quiet 1']);
 	assert.deepEqual(await columns(), [...withoutWorking, 'foxtrot']);
 	const quietCard = page.locator('[data-column="foxtrot"] .lg-row');
+	await B.show('foxtrot');
 	await quietCard.getByText('not marked', { exact: true }).waitFor();
 	assert.equal(await quietCard.locator('.pip.wait').count(), 0);
 	await page.reload();
+	// the opened column is kept with the place: foxtrot comes back open beside the overview
 	await quietCard.waitFor();
 	await page.locator('#overview .ov-fold-line').click();
 	assert.deepEqual(await pressed(), [...defaults.slice(1), 'Quiet 1']);
@@ -111,6 +113,7 @@ test('the counted filters select a union, persist on reload and return to the de
 	assert.deepEqual(await pressed(), defaults);
 	assert.deepEqual(await columns(), active);
 	await page.locator('#overview .ov-fold-line').click();
+	await B.show('inbox');
 	B.loom.set(fixture());
 });
 
@@ -126,13 +129,13 @@ test('topics has its own path; a quote opens and back returns to the board', asy
 	assert.match(await row.locator('.from-body').innerText(), /Chose four states/);
 	await page.getByRole('link', { name: '← board', exact: true }).click();
 	await page.waitForURL(B.base);
-	await page.locator('[data-column="alpha"]').waitFor();
+	await page.locator('[data-column="alpha"]').waitFor({ state: 'attached' });
 	await page.goto(new URL('topics', B.base).href);
 	await page.locator('[data-topic="board"]').waitFor();
 	assert.deepEqual(B.errors, []);
 	await page.getByRole('link', { name: '← board', exact: true }).click();
 	await page.waitForURL(B.base);
-	await page.locator('[data-column="alpha"]').waitFor();
+	await page.locator('[data-column="alpha"]').waitFor({ state: 'attached' });
 });
 
 test('person source bars are hidden while their letters remain in the inbox and sheet', async () => {
@@ -199,13 +202,16 @@ test('a settled thread opens beside the stack and folds back', async () => {
 	await B.page.locator('#overview .ov-fold-line').click();
 	const settled = B.page.locator('#overview .ov-filters [data-state="settled"]');
 	await settled.click();
+	await B.page.locator('#overview .ov-rows li[data-thread="~settled"] .ov-name').click();
 	await B.page.locator('[data-column="~settled"] .srow', { hasText: 'golf' }).click();
-	await B.page.waitForSelector('[data-column="golf"]');
+	await B.page.waitForSelector('[data-column="golf"]', { state: 'attached' });
+	await B.show('golf');
 	await B.page.locator('[data-column="golf"] .unsettle').click();
 	await B.page.waitForSelector('[data-column="golf"]', { state: 'detached' });
 	await settled.click();
 	await B.page.waitForSelector('[data-column="~settled"]', { state: 'detached' });
 	await B.page.locator('#overview .ov-fold-line').click();
+	await B.show('inbox');
 });
 
 test('the inbox stacks the calls as one counted line that opens on a tap', async () => {
@@ -244,6 +250,7 @@ test('a new letter in a part reaches its column within a second (design §D7)', 
 	};
 	parts['thread/echo'].letters.push(l);
 	parts['thread/echo'].count++;
+	await B.show('echo');
 	const t0 = Date.now();
 	B.loom.set(reindex(parts));
 	await B.page
@@ -263,6 +270,7 @@ test('a letter is a two-line head until a press opens it whole', async () => {
 		threads: ['echo']
 	});
 	parts['thread/echo'].count++;
+	await B.show('echo');
 	B.loom.set(reindex(parts));
 	const card = B.page.locator('[data-letter="s-test-echo4/long"]');
 	await card.waitFor();
@@ -277,6 +285,7 @@ test('a letter is a two-line head until a press opens it whole', async () => {
 	await card.locator('.body').click();
 	assert.equal(await lines(), 2);
 	await B.page.keyboard.press('Escape');
+	await B.show('inbox');
 });
 
 test('the inbox opens on its wishes, done above and open below; its heading turns it to letters', async () => {

@@ -191,25 +191,34 @@ test('the folded line counts the threads the filters leave out, and opens the sa
 	equal(await B.page.locator('#overview li[data-thread="~settled"]').count(), 0);
 });
 
-test('at 900 wide only the overview is pinned, so a thread column can be seen whole', async () => {
+test('at 900 wide the overview and the one thread it opened stand side by side, the thread whole', async () => {
 	await B.page.setViewportSize({ width: 900, height: 800 });
-	// the desktop keeps the folded filter line, and the tiles, rail and tab strip stay off it
+	// one design: the folded filter line, not the tiles, and no tiles, rail or tab strip above
 	equal(await B.page.locator('#overview .ov-fold').isVisible(), true, 'the filter line stays');
 	for (const id of ['#filters', '#rail', '#tabs'])
 		equal(await B.page.locator(id).isVisible(), false, `${id} is off a desktop`);
+	await B.page.locator('#overview li[data-thread="alpha"] .ov-name').click();
+	await B.page.locator('[data-column="alpha"]').waitFor();
 	equal(await B.page.locator('[data-column="alpha"] h2 .home').isVisible(), false);
+	ok(
+		await B.page
+			.locator('#overview li[data-thread="alpha"]')
+			.evaluate((li) => li.classList.contains('opened')),
+		'its row is marked as the one opened'
+	);
 	const seen = await B.page.evaluate(() => {
-		const main = document.querySelector('#board');
 		const ov = document.querySelector('#overview').getBoundingClientRect();
 		const col = document.querySelector('[data-column="alpha"]');
-		main.scrollLeft = col.offsetLeft - main.offsetLeft - ov.width;
 		const r = col.getBoundingClientRect();
 		const mid = r.y + r.height / 2;
 		const at = (px) => col.contains(document.elementFromPoint(px, mid));
-		return { left: r.x, right: r.right, both: at(r.x + 4) && at(r.right - 4) };
+		const shown = [...document.querySelectorAll('#board .column')].filter((c) => c.offsetParent);
+		return { ov: ov.right, left: r.x, right: r.right, both: at(r.x + 4) && at(r.right - 4), shown: shown.length };
 	});
+	ok(seen.left >= seen.ov - 1, `alpha starts after the overview: ${JSON.stringify(seen)}`);
 	ok(seen.right <= 900, `the column ends at ${seen.right}`);
-	ok(seen.both, `alpha is under neither pinned column: ${JSON.stringify(seen)}`);
+	ok(seen.both, `alpha is whole: ${JSON.stringify(seen)}`);
+	equal(seen.shown, 1, 'one thread column beside the overview');
 	await B.page.setViewportSize({ width: 390, height: 844 });
 	await B.page.evaluate(() => (document.querySelector('#board').scrollLeft = 0));
 });

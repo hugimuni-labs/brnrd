@@ -21,6 +21,7 @@ after(() => B?.close());
 const sheetOn = () => B.page.evaluate(() => !!document.querySelector('#bead.on'));
 
 test('× closes the sheet before the beads land, and their landing leaves it closed', async () => {
+	await B.show('alpha');
 	const id = await B.page.evaluate(
 		() =>
 			[

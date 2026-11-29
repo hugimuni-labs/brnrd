@@ -33,35 +33,28 @@ before(
 );
 after(() => B?.close());
 
-const ready = () => B.page.waitForSelector('.brd .column.threadcol', { timeout: 60_000 });
+const ready = () => B.page.waitForSelector('.brd .column.threadcol', { state: 'attached', timeout: 60_000 });
 const col = () => B.page.locator('[data-column="charlie"] .messages');
 const since = (n) => B.requests.slice(n).filter((p) => p.startsWith('/v1/loom/'));
 const place = () => B.page.evaluate(() => JSON.parse(localStorage.getItem('board.place')));
 
 test('the board remembers its parts, and where he stands a second after he moves', async () => {
-	await B.page.locator(`.brd [data-pip="${BRAVO}"]`).first().click();
+	await B.show('bravo');
+	await B.page.locator(`[data-column="bravo"] [data-pip="${BRAVO}"]`).first().click();
 	await B.page.waitForSelector(`#bead.on .bd.me[data-bead="${BRAVO}"]`);
-	await col().evaluate((p) => (p.scrollTop = 100));
+	await B.show('alpha');
 	await B.page.locator('[data-column="alpha"] .heading .state').click();
 	await B.page.waitForSelector('[data-column="alpha"] .band.ex');
-	// The overview (260 px) and the inbox stand sticky on the left, so at x=660 Alpha sits behind them. Grow it first:
-	// Playwright scrolls a covered heading into view before clicking, changing the place we want to save.
-	await B.page.$eval('#board', (m) => (m.scrollLeft = 660));
-	assert.equal(await B.page.$eval('#board', (m) => m.scrollLeft), 660);
-	// The wider viewport leaves Charlie fully visible beside the sticky inbox and the open sheet.
-	const visible = await B.page.locator('[data-column="charlie"]').boundingBox();
-	const inbox = await B.page.locator('[data-column="inbox"]').boundingBox();
-	const board = await B.page.locator('#board').boundingBox();
-	assert.ok(visible.x >= inbox.x + inbox.width);
-	assert.ok(visible.x + visible.width <= board.x + board.width);
+	// a desktop shows one thread beside the overview: the place keeps which, in place of a sideways scroll
+	await B.show('charlie');
+	await col().evaluate((p) => (p.scrollTop = 100));
 	await B.page.locator('[data-column="charlie"] .heading .state').click();
-	assert.equal(await B.page.$eval('#board', (m) => m.scrollLeft), 660);
 	await B.page.waitForTimeout(1300);
 	const p = await place();
 	assert.equal(p.bead, BRAVO);
+	assert.equal(p.opened, 'charlie');
 	assert.equal(p.y.charlie, 100);
 	assert.equal(p.y.alpha, 'end');
-	assert.equal(p.x, 660);
 	assert.ok(p.grown.includes('alpha'));
 	assert.equal(await B.page.evaluate(() => localStorage.getItem('board.cached')), '1');
 	assert.ok(await B.page.evaluate(() => caches.has('brnrd-board')));
@@ -80,8 +73,8 @@ test('a restart paints from the cache, fetches no thread part again, and lands w
 		[],
 		'no thread part was fetched again'
 	);
+	await B.page.locator('[data-column="charlie"]').waitFor();
 	assert.equal(await col().evaluate((p) => p.scrollTop), 100);
-	assert.equal(await B.page.$eval('#board', (m) => m.scrollLeft), 660);
 	assert.ok(await B.page.locator('[data-column="alpha"] .band.ex').count(), 'alpha is grown');
 	assert.deepEqual(B.errors, []);
 });
@@ -101,7 +94,7 @@ test('a part that moved while the tab was away is the one part fetched, and its 
 	const n = B.requests.length;
 	await B.page.goto(B.base);
 	await ready();
-	await B.page.waitForSelector('[data-letter="s-test-alph/away"]');
+	await B.page.waitForSelector('[data-letter="s-test-alph/away"]', { state: 'attached' });
 	assert.deepEqual(
 		since(n).filter((p) => p.startsWith('/v1/loom/thread/')),
 		['/v1/loom/thread/alpha']

@@ -32,10 +32,7 @@
 	function disposition() {
 		if (!dis) return b.toggle(b.open, 'd:' + l.id);
 		const r = routes(l, b.model!.byId, (t) => b.model!.threads.some((x) => x.id === t))[0];
-		if (r)
-			document
-				.querySelector(`[data-column="${CSS.escape(r)}"]`)
-				?.scrollIntoView({ inline: 'start' });
+		if (r) b.go(r);
 		else b.open.delete('d:' + l.id);
 		return;
 	}
