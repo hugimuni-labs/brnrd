@@ -2740,7 +2740,8 @@
 }
 .brd #waits,
 .brd .overview .ov-top,
-.brd .desk {
+.brd .desk,
+.brd .stream {
 	display: none;
 }
 @media (max-width: 799px) {
@@ -2849,6 +2850,104 @@
 		flex-direction: column;
 		flex: 1 1 0;
 		min-width: 0;
+	}
+	/* the stream of everything: one line of time, each thread a band, the newest at the right */
+	.brd .stream {
+		display: block;
+		flex: 1 1 0;
+		min-width: 0;
+		overflow-y: auto;
+		padding: 14px 24px 24px;
+		--name: 150px;
+	}
+	.brd .stream .st-head {
+		color: #777;
+		font-size: 12px;
+		margin-bottom: 10px;
+	}
+	.brd .stream .st-axis {
+		position: relative;
+		height: 16px;
+		margin-left: var(--name);
+		font-size: 10px;
+		color: #999;
+	}
+	.brd .stream .st-axis span {
+		position: absolute;
+		transform: translateX(-50%);
+	}
+	.brd .stream .st-empty {
+		color: #999;
+		font-size: 12px;
+		padding: 8px 0;
+	}
+	.brd .stream .st-bands {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+	}
+	.brd .stream .st-bands li {
+		display: flex;
+		align-items: center;
+		height: 26px;
+		border-bottom: 1px solid #eee;
+	}
+	.brd .stream .st-name {
+		flex: 0 0 var(--name);
+		text-align: left;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		background: none;
+		border: 0;
+		padding: 0 8px 0 0;
+		font: inherit;
+		font-size: 12px;
+		color: #171717;
+		cursor: pointer;
+	}
+	.brd .stream .st-line {
+		position: relative;
+		flex: 1;
+		height: 100%;
+	}
+	.brd .stream .st-tick {
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		border-left: 1px dotted #e4e4e4;
+	}
+	.brd .stream .st-mark {
+		position: absolute;
+		top: 50%;
+		transform: translate(-50%, -50%);
+		background: none;
+		border: 0;
+		padding: 0 1px;
+		font-size: 12px;
+		line-height: 1;
+		color: #888;
+		cursor: pointer;
+	}
+	.brd .stream .st-mark.person {
+		color: #4b7bd0;
+		font-size: 10px;
+	}
+	.brd .stream .st-mark.resident {
+		color: #aaa;
+		font-size: 16px;
+	}
+	.brd .stream .st-mark.delivered {
+		color: #d9822b;
+		font-weight: 600;
+	}
+	.brd .stream .st-mark.judged {
+		color: #1a6;
+		font-weight: 600;
+	}
+	.brd .stream .st-mark:hover {
+		color: #171717;
+		z-index: 1;
 	}
 	.brd .desk .messages {
 		flex: 1;

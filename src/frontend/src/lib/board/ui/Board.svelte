@@ -38,6 +38,7 @@
 	import Composer from './Composer.svelte';
 	import Overview from './Overview.svelte';
 	import Desk from './Desk.svelte';
+	import Stream from './Stream.svelte';
 	import Activity from './Activity.svelte';
 	import { Board, provide } from './board.svelte.ts';
 	import type { Held } from '../cache.ts';
@@ -118,7 +119,7 @@
 	);
 	const asks = $derived(waiting.filter((c) => c.kind === 'ask').length);
 	// The middle on a desktop: what waits (the desk), a goal (the desk, picked), or one column; with nothing waiting
-	// and nothing picked, the inbox's letters stand in for the stream the design draws. Once the desk is up it stays
+	// and nothing picked, the stream of everything (Stream.svelte). Once the desk is up it stays
 	// until he picks something else: answering the last call must not swap the middle under the card that still says
 	// sending (the inbox's jrq6p). Plain, not $state: only this derivation reads it, and it reruns on what moves it.
 	let deskHeld = false;
@@ -129,7 +130,7 @@
 			return o;
 		}
 		if (waiting.length) deskHeld = true;
-		return deskHeld ? 'desk' : INBOX;
+		return deskHeld ? 'desk' : 'stream';
 	});
 	const resident = $derived(residentText(b.model?.presence, b.model?.fuel));
 	const closed = $derived(residentClosed(b.model?.presence, b.model?.fuel));
@@ -364,6 +365,8 @@
 						/></RenderScope
 					>{#if middle === 'desk' || middle.startsWith('goal:')}<RenderScope name="Desk"
 							><Desk goal={middle.startsWith('goal:') ? middle.slice(5) : null} /></RenderScope
+						>{:else if middle === 'stream'}<RenderScope name="Stream"
+							><Stream {order} now={fuelNow} /></RenderScope
 						>{/if}{/if}
 				{#each order as id (id)}
 					<!-- a desktop shows only the opened one; a phone shows them all in a row -->
