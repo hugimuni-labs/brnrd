@@ -2,7 +2,7 @@
 	// Distance three, the item view (self threads/board-focus design.md), on the bead sheet (4920). One selected id
 	// owns the whole rendered item: switching items rebuilds its DOM together. Two orders share that selection and
 	// never change it: Related, where it came from above and what came out of it below, and Time, the letters just
-	// before and after it on its thread. Every row wears his mark (□ ○ ● ■ ← → ✓ ◎ ↓). A letter says what it was filed
+	// before and after it on its thread. Every row wears its mark from the one table (marks.ts). A letter says what it was filed
 	// as, in words; the stage that waits on him carries agree (or done) and correct (10349). Any row re-centres the
 	// sheet; ‹ walks back; esc closes.
 	import { personLabel } from '../sides.ts';
@@ -12,7 +12,7 @@
 	import { allCalls, answered, openAsks } from '../calls.ts';
 	import {
 		ORDERS,
-		MARK,
+		letterMark,
 		around,
 		asksOn,
 		cited,
@@ -20,12 +20,14 @@
 		direction,
 		filings,
 		threadOf,
-		verdictLine,
+		verdictMark,
 		who,
 		wishMark
 	} from '../item.ts';
 	import type { Letter, Wish } from '../types.ts';
 	import Chips from './Chips.svelte';
+	import Mark from '../../Mark.svelte';
+	import { label, type MarkRef } from '../../marks.ts';
 	import { board } from './board.svelte.ts';
 	const b = board();
 	const T = $derived(b.timeline);
@@ -57,7 +59,7 @@
 			: []
 	);
 	// a person's letter says what it became; a resident's or the loom's is not filed by anyone
-	const filed = $derived(letter?.person ? filings(letter, b.model, asks) : []);
+	const filed = $derived(letter?.person ? filings(letter, b.model) : []);
 	// Related, below a letter: every wish it was filed as, then the wishes its exchange said
 	const below = $derived.by(() => {
 		const ws = filed.flatMap((f) => (f.wish && byWish.get(f.wish) ? [byWish.get(f.wish)!] : []));
@@ -126,13 +128,22 @@
 					? 'k-person'
 					: 'k-resident'
 			: 'k-' + x.kind;
-	const glyph = (x: Bead) => {
-		if (x.kind === 'letter') return MARK.letter;
+	const glyph = (x: Bead): MarkRef | null => {
+		if (x.kind === 'letter') {
+			const l = b.model?.byId.get(x.id);
+			if (l) return letterMark(l);
+			return {
+				kind: 'letter',
+				state:
+					x.from === 'loom' ? 'loom' : String(x.from).startsWith('person:') ? 'processed' : 'res'
+			};
+		}
 		if (x.kind === 'wish') {
 			const w = byWish.get(x.id);
-			return w ? wishMark(w, asks) : MARK.wish;
+			return w ? wishMark(w) : { kind: 'wish', state: 'open' };
 		}
-		return '';
+		if (x.kind === 'thread') return { kind: 'thread', state: 'one' };
+		return null;
 	};
 	const title = (x: Bead) =>
 		x.kind === 'letter'
@@ -148,9 +159,7 @@
 					: x.kind === 'strand'
 						? `strand ${short(x.id)} ran · on ${x.line}`
 						: `${x.id} · not on record`;
-	const meMark = $derived(
-		T?.me.kind === 'letter' ? MARK.letter : me ? wishMark(me, asks) : T ? glyph(T.me) : ''
-	);
+	const meMark = $derived(letter ? letterMark(letter) : me ? wishMark(me) : T ? glyph(T.me) : null);
 	const provenance = (w: Wish) =>
 		w.parent
 			? 'an ask: brnrd needs you'
@@ -185,8 +194,8 @@
 		style:--j={j}
 		onclick={() => b.openBead(x.id)}
 	>
-		{#if glyph(x)}<i class="g">{glyph(x)}</i>{:else}<i></i>{/if}{#if edge}<span class="e"
-				>{edge} ↑</span
+		{#if glyph(x)}<i class="g"><Mark m={glyph(x)!} /></i>{:else}<i></i>{/if}{#if edge}<span
+				class="e">{edge} ↑</span
 			>{/if}
 		<div class="t"><span class="vb">{title(x)}</span></div>
 		{#if x.line && x.kind !== 'strand'}<div class="x">{x.line}</div>{/if}
@@ -203,7 +212,7 @@
 		style:--j={j}
 		onclick={() => b.openBead(l.id)}
 	>
-		<i class="g">{MARK.letter}</i>
+		<i class="g"><Mark m={letterMark(l)} /></i>
 		<div class="t"><span class="vb">{hm(l.at)} · {who(l, b.model?.person_names)}</span></div>
 		<div class="x">{l.body}</div>
 	</div>
@@ -275,7 +284,7 @@
 								T.chain.length + i
 							)}{/each}
 						{#if me?.goal}<div class="bd k-goal" data-goal={me.goal}>
-								<i class="g">{MARK.goal}</i>
+								<i class="g"><Mark m={{ kind: 'goal', state: 'one' }} /></i>
 								<div class="t"><span class="vb">goal · {me.goal}</span></div>
 							</div>{/if}
 						{#if parent}{@render row(asBead(parent), 'unblocks', 'unblocks', T.chain.length)}{/if}
@@ -290,7 +299,7 @@
 						class:root={order === 'related' && !T.chain.length}
 						data-bead={T.me.id}
 					>
-						{#if meMark}<i class="g">{meMark}</i>{:else}<i></i>{/if}
+						{#if meMark}<i class="g"><Mark m={meMark} /></i>{:else}<i></i>{/if}
 						<div class="t">
 							<span class="vb"
 								>{KIND[T.me.kind]}{T.me.kind === 'wish' ? '' : ' · ' + hm(T.me.at)}</span
@@ -311,7 +320,7 @@
 										{#if f.wish}
 											{@const fw = f.wish}
 											<button type="button" class="fw" data-bead={fw} onclick={() => b.openBead(fw)}
-												>{f.mark} wish: {f.text} ↗</button
+												>{#if f.mark}<Mark m={f.mark} />{/if} wish: {f.text} ↗</button
 											>
 										{:else}<span class="fk">{f.text}</span>{/if}
 									</div>
@@ -336,7 +345,8 @@
 										class:x={s.mark === 'x'}
 										class:c={s.mark === 'c'}
 									></i><span class="vb"
-										>{STAGE[s.k] + (s.mark === 'x' ? ' ✕' : s.mark === 'c' ? ' ↺' : '')}</span
+										>{STAGE[s.k] +
+											(s.mark === 'x' ? ' (dropped)' : s.mark === 'c' ? ' (corrected)' : '')}</span
 									>
 									<em
 										>{s.at
@@ -379,13 +389,15 @@
 						{/each}
 						{#each versions as d, i (d.result.delivery_id || String(d.result.ref) + i)}
 							{#if i === 0 || older}
-								{@const v = verdictLine(d)}
+								{@const v = verdictMark(d)}
 								<div
 									class="bd out dl k-artifact"
 									class:old={i > 0}
 									data-delivery={d.result.delivery_id || ''}
 								>
-									<i class="g">{MARK.artifact}</i>
+									<i class="g"
+										><Mark m={{ kind: 'delivery', state: d.verdict ? 'done' : 'open' }} /></i
+									>
 									<div class="t">
 										<span class="vb">{i === 0 ? 'delivery' : 'earlier delivery'}</span>
 										{#if d.result.at}<em>· {hm(d.result.at)}</em>{/if}
@@ -394,9 +406,9 @@
 											{@render link(String(d.result.ref))}
 										</div>{/if}
 									{#if d.result.line}<div class="x sl">{d.result.line}</div>{/if}
-									<div class="vl" data-verdict={v.text}>{v.mark} {v.text}</div>
+									<div class="vl" data-verdict={v.state}><Mark m={v} /> {label(v)}</div>
 									{#each d.said as l (l.id)}<div class="said">
-											{MARK.letter}
+											<Mark m={letterMark(l)} />
 											{l.verdict} · {hm(l.at)}{#if l.body}: {l.body}{/if}
 										</div>{/each}
 								</div>

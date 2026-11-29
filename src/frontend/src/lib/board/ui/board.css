@@ -1474,20 +1474,6 @@
 .brd .call:hover {
 	background: #1d1610;
 }
-.brd .call .led {
-	flex: 0 0 9px;
-	height: 9px;
-	background: var(--amber);
-}
-.brd .call.ask .led {
-	background: var(--ember);
-	animation: ask 1.8s ease-in-out infinite;
-}
-@keyframes ask {
-	50% {
-		box-shadow: 0 0 0 3px #e85a2c55;
-	}
-}
 .brd .call .k {
 	font-size: 10px;
 	letter-spacing: 0.16em;
@@ -1570,11 +1556,6 @@
 	color: #888;
 	padding: 1px 8px;
 	cursor: pointer;
-}
-.brd .call.shut .led {
-	background: none;
-	outline: 1px solid #bbb;
-	outline-offset: -1px;
 }
 .brd .call.shut .k {
 	color: #999;
@@ -2941,24 +2922,7 @@
 	.brd .stream .st-mark.judged {
 		z-index: 2;
 	}
-	.brd .stream .st-mark.person {
-		color: #4b7bd0;
-		font-size: 10px;
-	}
-	.brd .stream .st-mark.resident {
-		color: #aaa;
-		font-size: 16px;
-	}
-	.brd .stream .st-mark.delivered {
-		color: #d9822b;
-		font-weight: 600;
-	}
-	.brd .stream .st-mark.judged {
-		color: #1a6;
-		font-weight: 600;
-	}
 	.brd .stream .st-mark:hover {
-		color: #171717;
 		z-index: 3;
 	}
 	.brd .desk .messages {

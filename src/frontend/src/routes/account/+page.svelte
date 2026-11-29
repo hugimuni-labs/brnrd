@@ -49,7 +49,7 @@
 <div class="brd acct" data-testid="account">
 	<header class="flex-wrap">
 		{#if board === 'ready'}
-			<a class="topics-link" href={resolve('/')}>← board</a>
+			<a class="topics-link" href={resolve('/')}>‹ board</a>
 		{:else if board === 'missing'}
 			<span class="dim">Your board appears here once a computer connects.</span>
 		{/if}

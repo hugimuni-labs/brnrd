@@ -2,14 +2,14 @@
 // thread, the activity line. Pure, so node --test reads it; Overview.svelte only renders.
 import { SETTLED } from './order.ts';
 import type { Activity, Goal, RowMark, Thread, Wish } from './types.ts';
+import type { MarkRef } from '../marks.ts';
 
-// His legend: one mark is one kind of thing, and these four are a wish by its state.
-export const MARK: Record<RowMark, string> = { open: '○', asked: '●', due: '→', agreed: '✓' };
-export const MARK_WORD: Record<RowMark, string> = {
-	open: 'open',
-	asked: 'asked: an ask waits on you',
-	due: 'delivered: your verdict waits',
-	agreed: 'agreed'
+// A row's mark, from the one table: an open wish, an ask waiting on him, a delivery to judge, an agreed verdict.
+export const ROW_MARK: Record<RowMark, MarkRef> = {
+	open: { kind: 'wish', state: 'open' },
+	asked: { kind: 'ask', state: 'open' },
+	due: { kind: 'delivery', state: 'open' },
+	agreed: { kind: 'verdict', state: 'agree' }
 };
 
 export type Row = {
@@ -60,7 +60,7 @@ export function marksByWish(threads: Thread[]): Map<string, RowMark> {
 	return new Map(threads.flatMap((t) => t.row ?? []));
 }
 
-// A goal's line: its open asks to the person (←) and its moves (↓), the open wishes on it no letter of his asked for.
+// A goal's line: its open asks to the person and its moves, the open wishes on it no letter of his asked for.
 export function goalLines(
 	goals: Goal[] | undefined,
 	wishes: Wish[]

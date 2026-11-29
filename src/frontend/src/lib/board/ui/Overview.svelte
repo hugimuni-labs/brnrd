@@ -7,17 +7,12 @@
 	import { BOARD_STATES, STATE_LABEL } from '../order.ts';
 	import type { BoardState } from '../types.ts';
 	import { allCalls, answered } from '../calls.ts';
-	import {
-		goalLines,
-		MARK,
-		MARK_WORD,
-		pressing,
-		rows as threadRows,
-		working
-	} from '../overview.ts';
+	import { goalLines, pressing, ROW_MARK, rows as threadRows, working } from '../overview.ts';
 	import { landAt } from '../place.ts';
 	import { hue } from '../text.ts';
 	import { board } from './board.svelte.ts';
+	import Mark from '../../Mark.svelte';
+	import { label } from '../../marks.ts';
 
 	let {
 		order,
@@ -84,9 +79,13 @@
 					title="open this goal"
 					onclick={() => pickGoal(g.id)}
 				>
-					<span>◎ {g.id}</span>
-					{#if g.asks}<span class="ov-n ask" title="open asks to you">← {g.asks}</span>{/if}
-					<span class="ov-n" title="the resident's own moves on it">↓ {g.moves}</span>
+					<span><Mark m={{ kind: 'goal', state: 'one' }} /> {g.id}</span>
+					{#if g.asks}<span class="ov-n ask" title="asks that wait for you"
+							><Mark m={{ kind: 'ask', state: 'open' }} title="asks" /> {g.asks}</span
+						>{/if}
+					<span class="ov-n" title="my moves on it"
+						><Mark m={{ kind: 'move', state: 'open' }} title="my moves" /> {g.moves}</span
+					>
 				</button>
 			{/each}
 		</div>
@@ -101,18 +100,18 @@
 							class="ov-top"
 							data-top-wish={top.wish}
 							data-mark={top.mark}
-							aria-label={`${top.wish}: ${MARK_WORD[top.mark]}`}
-							title={`${r.marks.length} wish${r.marks.length === 1 ? '' : 'es'}; the most pressing: ${MARK_WORD[top.mark]}`}
-							onclick={() => b.go(r.id)}>{MARK[top.mark]}</button
+							aria-label={`${top.wish}: ${label(ROW_MARK[top.mark])}`}
+							title={`${r.marks.length} wish${r.marks.length === 1 ? '' : 'es'}; the most pressing: ${label(ROW_MARK[top.mark])}`}
+							onclick={() => b.go(r.id)}><Mark m={ROW_MARK[top.mark]} /></button
 						>{/if}
 					<span class="ov-marks" class:said={!!r.line}
 						>{#each r.marks as m (m.wish)}<button
 								type="button"
 								data-row-wish={m.wish}
 								data-mark={m.mark}
-								aria-label={`${m.wish}: ${MARK_WORD[m.mark]}`}
-								title={`${m.wish}: ${MARK_WORD[m.mark]}`}
-								onclick={() => b.openBead(m.wish)}>{MARK[m.mark]}</button
+								aria-label={`${m.wish}: ${label(ROW_MARK[m.mark])}`}
+								title={`${m.wish}: ${label(ROW_MARK[m.mark])}`}
+								onclick={() => b.openBead(m.wish)}><Mark m={ROW_MARK[m.mark]} /></button
 							>{/each}{#if r.line}<button
 								type="button"
 								class="ov-line"

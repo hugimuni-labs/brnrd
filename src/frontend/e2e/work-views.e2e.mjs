@@ -51,7 +51,7 @@ test('work views stay in reach on a phone and preserve the activity board', asyn
 		await page.getByText('Decision · sent').waitFor();
 		equal(sent.delivery_id, delivery);
 
-		await page.getByRole('button', { name: '← Board' }).click();
+		await page.getByRole('button', { name: '‹ Board' }).click();
 		equal(await page.locator('#board').evaluate((board) => board.scrollLeft), scroll);
 		equal(B.errors.length, 0, B.errors.join('\n'));
 	} finally {

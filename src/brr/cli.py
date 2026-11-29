@@ -4261,6 +4261,7 @@ def _resolve_goal_arg(warp_root, raw: str):
 
 def cmd_item_list(args):
     from . import items as items_mod
+    from . import marks as marks_mod
 
     warp_root, err = _item_context()
     if err:
@@ -4268,9 +4269,10 @@ def cmd_item_list(args):
         return 0
     if getattr(args, "all", False):
         for item in items_mod.load_items(warp_root):
-            mark = {"open": "·", "done": "✓", "retired": "✕"}[item.state]
+            mark = marks_mod.glyph(*marks_mod.item_mark(item.type, item.state))
             topics = (" [" + " ".join(item.topics) + "]") if item.topics else ""
-            print(f"{mark} {item.id} {item.type or 'untyped'}{topics} — {item.headline}")
+            retired = " · retired" if item.state == "retired" else ""
+            print(f"{mark} {item.id} {item.type or 'untyped'}{topics}{retired} — {item.headline}")
         return 0
     # `render_index` already puts goals in their own leading band, ahead of
     # ready/held — this list verb and the wake's composed index are the
@@ -4642,9 +4644,10 @@ def _home_root_context():
 
 def _queue_item_line(item) -> str:
     status = str(item.get("status") or "?")
-    mark = {"arrived": "✉", "answered": "✓", "noted": "·", "dropped": "✕"}.get(
-        status, "?"
-    )
+    from . import marks as marks_mod
+
+    # a letter that arrived is sent, not processed yet; answered, noted or dropped, something came of it
+    mark = marks_mod.glyph("letter", "sent" if status == "arrived" else "processed")
     source = str(item.get("source") or "?")
     author = str(item.get("author") or "")
     who = f" {author}" if author else ""

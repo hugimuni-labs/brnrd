@@ -143,7 +143,7 @@
 
 {#if view}
 	<section aria-label={views.find((item) => item.id === view)?.label}>
-		<button type="button" onclick={() => switchView(null)}>← Board</button>
+		<button type="button" onclick={() => switchView(null)}>‹ Board</button>
 		{#if !b.model}
 			<p>{b.error || 'Loading work…'}</p>
 		{:else if view === 'goals'}
@@ -198,7 +198,7 @@
 				onclick={() => {
 					b.closeBead();
 					select(null);
-				}}>← {view === 'needs' ? 'Needs you' : 'Ready'}</button
+				}}>‹ {view === 'needs' ? 'Needs you' : 'Ready'}</button
 			>
 			<h2>{selected.line}</h2>
 			{#if selected.blocks}<p><strong>Holds up</strong> · {selected.blocks}</p>{/if}

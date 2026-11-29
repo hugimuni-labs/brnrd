@@ -3,8 +3,10 @@
 	// answerable where it stands (asks with done and correct, deliveries with agree and correct); with a goal picked,
 	// that goal and its wishes in the names column's marks. A thread picked is its own column, not this.
 	import type { Call } from '../types.ts';
-	import { answered } from '../calls.ts';
-	import { MARK, MARK_WORD, marksByWish } from '../overview.ts';
+	import { answered, callMark } from '../calls.ts';
+	import { marksByWish, ROW_MARK } from '../overview.ts';
+	import { wishMark } from '../item.ts';
+	import Mark from '../../Mark.svelte';
 	import { hm, hue } from '../text.ts';
 	import { board } from './board.svelte.ts';
 	import Ref from './Ref.svelte';
@@ -55,7 +57,7 @@
 		style:--h={hue(thread)}
 		onclick={() => (line ? b.toggle(b.open, 'dk:' + c.wish) : b.openBead(c.wish, 'keep'))}
 	>
-		<span class="led"></span>
+		<Mark m={callMark(c, !!a)} />
 		{#if a}
 			<span class="k">{ask && a.verdict === 'agree' ? 'done' : a.verdict}</span><span class="q"
 				>{c.line}</span
@@ -99,7 +101,10 @@
 <section class="desk" id="desk" aria-label={goal ? `goal ${goal}` : 'what waits for you'}>
 	<div class="messages">
 		{#if goal}
-			<h2 class="desk-h">◎ {goal.replaceAll('-', ' ')}</h2>
+			<h2 class="desk-h">
+				<Mark m={{ kind: 'goal', state: 'one' }} />
+				{goal.replaceAll('-', ' ')}
+			</h2>
 			{#if g}
 				<p class="desk-stands">{g.stands}</p>
 				<dl class="desk-goal">
@@ -120,8 +125,8 @@
 					{@const m = marks.get(w.wish)}
 					<li data-goal-wish={w.wish}>
 						<button type="button" onclick={() => b.openBead(w.wish)}
-							><span class="desk-mark" data-mark={m ?? ''} title={m ? MARK_WORD[m] : w.state}
-								>{m ? MARK[m] : '·'}</span
+							><span class="desk-mark" data-mark={m ?? ''}
+								><Mark m={m ? ROW_MARK[m] : wishMark(w)} /></span
 							>
 							<span class="desk-line">{w.line}</span>
 							<span class="dim">{w.thread || ''}{w.yours ? '' : ' · its own move'}</span></button

@@ -18,7 +18,7 @@
 	<div class="heading">
 		<h2>
 			<button type="button" class="home" aria-label="back to the overview" onclick={() => b.home()}
-				>←</button
+				>‹</button
 			>{STATE_LABEL.settled}
 		</h2>
 		<div class="state">{settled.length} threads · tap one to open it here</div>

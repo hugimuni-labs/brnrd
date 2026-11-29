@@ -2,6 +2,7 @@
 	import type { WithheldLane } from '$lib/withheld';
 	import type { Snippet } from 'svelte';
 	import { resolve } from '$app/paths';
+	import Mark from '$lib/Mark.svelte';
 	import {
 		commandQueue,
 		missionRun,
@@ -117,9 +118,9 @@
 	let course = $derived(mission ? runCourse(mission.card_text, mission.course) : null);
 	let decisions = $derived(commandQueue(graph, runs ?? []));
 	let goals = $derived(goalItems(graph));
-	const sections: { id: DeckSection; icon: string; label: string }[] = [
+	const sections: { id: DeckSection; icon?: string; label: string }[] = [
 		{ id: 'overview', icon: '⌂', label: 'Command' },
-		{ id: 'objectives', icon: '◇', label: 'Objectives' },
+		{ id: 'objectives', label: 'Objectives' },
 		{ id: 'history', icon: '↗', label: 'Ship log' },
 		{ id: 'library', icon: '▤', label: 'Knowledge' },
 		{ id: 'shelf', icon: '▱', label: 'Artifacts' }
@@ -138,7 +139,9 @@
 					class:chosen={section === item.id}
 					aria-current={section === item.id ? 'page' : undefined}
 					onclick={() => onSection(item.id)}
-					><span aria-hidden="true">{item.icon}</span>{item.label}
+					>{#if item.icon}<span aria-hidden="true">{item.icon}</span>{:else}<Mark
+							m={{ kind: 'goal', state: 'one' }}
+						/>{/if}{item.label}
 				</button>
 			{/each}
 		</nav>
@@ -269,12 +272,12 @@
 						{:else}<div class="quiet-field">
 								<span aria-hidden="true">⌂</span>
 								<p>The workspace is still.</p>
-								<a href={resolve('/ascii')}>Explore the map →</a>
+								<a href={resolve('/ascii')}>Explore the map</a>
 							</div>{/if}
 						<div class="world-caption">
 							<span>Every movement comes from a reported action.</span><a
 								href={map ? resolve('/dashboard') : resolve('/dashboard/daily')}
-								>{map ? 'Crew view' : 'Map view'} →</a
+								>{map ? 'Crew view' : 'Map view'}</a
 							>
 						</div>
 					</section>
@@ -318,9 +321,11 @@
 						<h2 id="goal-heading" class="overline">THE BIGGER PICTURE</h2>
 						{#each goals.slice(0, 2) as goal (goal.id)}
 							<button class="goal" onclick={() => onPage(goal.path)}
-								><span class="goal-symbol" aria-hidden="true">◎</span><b>{goal.headline}</b><small
+								><span class="goal-symbol"><Mark m={{ kind: 'goal', state: 'one' }} /></span><b
+									>{goal.headline}</b
+								><small
 									>{goal.target ?? 'Open goal'}{goal.horizon ? ` · ${goal.horizon}` : ''}</small
-								><span>Read objective →</span></button
+								><span>Read objective</span></button
 							>
 						{:else}<p class="empty-copy">
 								{loading
@@ -340,7 +345,7 @@
 					<button onclick={() => onSection('objectives')}
 						>All objectives <span class="count"
 							>{loading ? '—' : graph.items.filter((item) => item.state === 'open').length}</span
-						> →</button
+						></button
 					>
 				</div>
 				{@render attention()}

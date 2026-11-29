@@ -1,6 +1,14 @@
 import { test } from 'node:test';
 import { deepEqual, equal } from 'node:assert/strict';
-import { activityLine, goalLines, MARK, marksByWish, pressing, rows, working } from './overview.ts';
+import {
+	activityLine,
+	goalLines,
+	marksByWish,
+	pressing,
+	ROW_MARK,
+	rows,
+	working
+} from './overview.ts';
 import type { Goal, Thread, Wish } from './types.ts';
 
 const thread = (id: string, extra: Partial<Thread> = {}): Thread => ({ id, ...extra });
@@ -22,10 +30,10 @@ test('a row is the threads in board order, settled ones out, each wish an id and
 	]);
 	const got = rows(['web', 'old', 'inbox', 'quiet', 'gone'], threads);
 	deepEqual(
-		got.map((r) => [r.id, r.marks.map((m) => MARK[m.mark]).join('')]),
+		got.map((r) => [r.id, r.marks.map((m) => ROW_MARK[m.mark].kind).join(' ')]),
 		[
-			['web', '→'],
-			['inbox', '✓●'],
+			['web', 'delivery'],
+			['inbox', 'verdict ask'],
 			['quiet', '']
 		]
 	);

@@ -18,7 +18,7 @@
 		{#each b.refs as r (r.t)}{#if r.id}<button
 					type="button"
 					class="ref"
-					onclick={() => b.openBead(r.id!)}>&{r.t} → {r.id}</button
+					onclick={() => b.openBead(r.id!)}>&{r.t} is {r.id}</button
 				>{:else}<span class="ref miss" title="the loom will send it unlinked and tell the thread"
 					>&{r.t} · not in the ledger</span
 				>{/if}{/each}
@@ -31,7 +31,7 @@
 		b.send();
 	}}
 >
-	<label for="say">→ inbox</label>
+	<label for="say">to inbox</label>
 	<textarea
 		id="say"
 		bind:this={ta}

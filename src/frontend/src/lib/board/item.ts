@@ -1,35 +1,46 @@
 // Distance three, the item view (self threads/board-focus design.md): one item seen in two orders that share one
 // selection. Related walks what the ledger links to it, above and below; Time puts it among its thread's letters. Each
-// kind keeps its mark from his legend: □ letter, ○ wish, ● asked wish, ■ artifact, ← ask, → verdict, ✓ agreed,
-// ◎ goal, ↓ move.
+// thing wears its mark from the one table (../marks.ts), by kind and state.
 import type { Letter, Model, Result, Wish } from './types.ts';
+import type { MarkRef } from '../marks.ts';
 import { personLabel } from './sides.ts';
 
 export type Order = 'related' | 'time';
 export const ORDERS: Order[] = ['time', 'related'];
 
-export const MARK = {
-	letter: '□',
-	wish: '○',
-	asked: '●',
-	artifact: '■',
-	ask: '←',
-	verdict: '→',
-	agreed: '✓',
-	goal: '◎',
-	move: '↓'
-} as const;
+const CLOSED = new Set(['accepted', 'dropped', 'declined', 'answered', 'expired']);
+const STARTED = new Set(['scoped', 'granting', 'delivered']);
+// How far along a wish is, by its ledger state: not started, in work, closed. An agreeing or dropping verdict closes
+// it; a correcting one sends it back to work (wishes.py keeps that verdict on the wish until the next delivery).
+const CLOSING = /^(accepted|agree|agreed|done|drop|declin)/;
+export const wishState = (w: Wish): 'open' | 'work' | 'done' =>
+	CLOSED.has(w.state) || CLOSING.test(w.verdict?.as || '')
+		? 'done'
+		: STARTED.has(w.state) || /^correct/.test(w.verdict?.as || '')
+			? 'work'
+			: 'open';
 
-// One mark per wish, by what it is and what hangs on it: an ask ←, a wish with an open ask on it ●, a resident's own
-// step toward a goal ↓, any other ○.
-export function wishMark(w: Wish, asks: ReadonlySet<string>): string {
-	if (w.parent) return MARK.ask;
-	if (asks.has(w.wish)) return MARK.asked;
-	if (w.goal && !w.yours) return MARK.move;
-	return MARK.wish;
+// One mark per wish, by what it is: an ask (a wish with a parent), a resident's own step toward a goal (a move), any
+// other a wish. An open ask on a wish is its own mark, never the wish's.
+export function wishMark(w: Wish): MarkRef {
+	const s = wishState(w);
+	if (w.parent) return { kind: 'ask', state: s === 'done' ? 'done' : 'open' };
+	if (w.goal && !w.yours) return { kind: 'move', state: s };
+	return { kind: 'wish', state: s };
 }
 
-// Who wrote it, and to whom: "Ada → resident", "resident → Ada", "loom → resident".
+// A letter's mark: his, sent until something came of it (a wish, a reply, a filing) and processed after; the
+// resident's; or the loom's notice.
+export function letterMark(l: Letter): MarkRef {
+	if (l.person)
+		return {
+			kind: 'letter',
+			state: l.wishes?.length || l.chatter?.length || l.triage ? 'processed' : 'sent'
+		};
+	return { kind: 'letter', state: l.notice || l.from === 'loom' ? 'loom' : 'res' };
+}
+
+// Who wrote it, and to whom: "Ada to resident", "resident to Ada", "loom to resident".
 export function who(l: Letter, names?: Record<string, string>): string {
 	if (l.person) return personLabel(l.from, names);
 	if (l.notice || l.from === 'loom') return 'loom';
@@ -39,10 +50,10 @@ export function direction(l: Letter, model: Model | null): string {
 	const names = model?.person_names,
 		from = who(l, names),
 		to = String(l.to || '');
-	if (l.person) return `${from} → resident`;
+	if (l.person) return `${from} to resident`;
 	if (to.startsWith('channel:') && model?.person)
-		return `${from} → ${personLabel('person:' + model.person, names)}`;
-	if (to.startsWith('thread:')) return `${from} → ${to.slice(7)}`;
+		return `${from} to ${personLabel('person:' + model.person, names)}`;
+	if (to.startsWith('thread:')) return `${from} to ${to.slice(7)}`;
 	return from;
 }
 
@@ -51,11 +62,11 @@ export function direction(l: Letter, model: Model | null): string {
 export type Filing = {
 	k: 'wish' | 'chatter' | 'silent' | 'held' | 'correction' | 'none';
 	text: string;
-	mark?: string;
+	mark?: MarkRef;
 	at?: string;
 	wish?: string;
 };
-export function filings(l: Letter, model: Model | null, asks: ReadonlySet<string>): Filing[] {
+export function filings(l: Letter, model: Model | null): Filing[] {
 	const byWish = new Map((model?.wishes || []).map((w) => [w.wish, w]));
 	const fed = l.wishes || [];
 	if (fed.length)
@@ -64,7 +75,7 @@ export function filings(l: Letter, model: Model | null, asks: ReadonlySet<string
 			return {
 				k: 'wish',
 				wish: x.wish,
-				mark: w ? wishMark(w, asks) : MARK.wish,
+				mark: w ? wishMark(w) : { kind: 'wish', state: 'open' },
 				text: x.line,
 				at: w?.at || x.stamps?.[0]?.at
 			};
@@ -104,13 +115,14 @@ export function deliveries(w: Wish, letters: Letter[]): Delivery[] {
 	});
 }
 
-// The verdict line under a delivery, in words: ✓ when agreed, → while it waits or once corrected.
-export function verdictLine(d: Delivery): { mark: string; text: string } {
+// The verdict under a delivery: agreed, corrected, dropped, or to judge while none is given.
+export function verdictMark(d: Delivery): MarkRef & { kind: 'verdict' } {
 	const as = d.verdict?.as || d.said.at(-1)?.verdict;
-	if (!as) return { mark: MARK.verdict, text: 'verdict · none yet' };
-	if (/^(accepted|agree|agreed|done)$/.test(as)) return { mark: MARK.agreed, text: 'agreed' };
-	if (/^correct/.test(as)) return { mark: MARK.verdict, text: 'corrected' };
-	return { mark: MARK.verdict, text: as };
+	if (!as) return { kind: 'verdict', state: 'wait' };
+	if (/^(accepted|agree|agreed|done)$/.test(as)) return { kind: 'verdict', state: 'agree' };
+	if (/^correct/.test(as)) return { kind: 'verdict', state: 'correct' };
+	if (/^(drop|declin)/.test(as)) return { kind: 'verdict', state: 'drop' };
+	return { kind: 'verdict', state: 'wait' };
 }
 
 // Above a wish: every letter it cites, not only the first (the bead has one parent), oldest first, with the goal it

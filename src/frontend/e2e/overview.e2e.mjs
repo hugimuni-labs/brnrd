@@ -1,9 +1,9 @@
 // The overview (self threads/board-focus design.md, distance one) on a phone: the first screen holds the counts, the
-// resident's line and at least four thread rows; a row marks an asked wish ● and a delivery due →; a mark opens that
-// wish as an item, and closing it lands on the same scroll; a row name leaves for its column and ← or back returns;
+// resident's line and at least four thread rows; a row marks an asked wish with the ask and a delivery due with the delivery; a mark opens that
+// wish as an item, and closing it lands on the same scroll; a row name leaves for its column and ‹ or back returns;
 // the folded line opens the filters; between 800 and 1070 px only the overview is pinned; the activity line opens.
 import { after, before, test } from 'node:test';
-import { equal, ok } from 'node:assert/strict';
+import { deepEqual, equal, ok } from 'node:assert/strict';
 import { open } from './harness.mjs';
 import { fixture, reindex } from './fixture.mjs';
 
@@ -69,10 +69,13 @@ test('the first screen holds the counts, the resident line and four thread rows'
 		if (r && r.y + r.height <= bottom) shown++;
 	}
 	ok(shown >= 4, `${shown} thread rows on the first screen`);
-	equal(
-		await B.page.locator('#overview .ov-goal[data-goal="growth"]').innerText(),
-		'◎ growth\n← 1\n↓ 0'
-	);
+	const goal = B.page.locator('#overview .ov-goal[data-goal="growth"]');
+	equal((await goal.innerText()).replace(/\s+/g, ' ').trim(), 'growth 1 0');
+	deepEqual(await goal.locator('svg.mark').evaluateAll((ms) => ms.map((m) => m.dataset.kind)), [
+		'goal',
+		'ask',
+		'move'
+	]);
 	equal(
 		await B.page.locator('#overview li[data-thread="golf"]').count(),
 		0,
@@ -85,18 +88,18 @@ test('the first screen holds the counts, the resident line and four thread rows'
 	);
 });
 
-test('an asked wish shows ●, a delivery due shows →, and a mark opens that wish', async () => {
+test('an asked wish shows the ask, a delivery due shows the delivery, and a mark opens that wish', async () => {
 	const asked = B.page.locator(`#overview li[data-thread="charlie"] [data-row-wish="${CHARLIE}"]`);
-	equal(await asked.innerText(), '●');
+	equal(await asked.locator('svg.mark').getAttribute('data-kind'), 'ask');
 	equal(await asked.getAttribute('data-mark'), 'asked');
 	const due = B.page.locator(`#overview li[data-thread="bravo"] [data-row-wish="${BRAVO}"]`);
-	equal(await due.innerText(), '→');
+	equal(await due.locator('svg.mark').getAttribute('data-kind'), 'delivery');
 	equal(
 		await B.page
-			.locator('#overview li[data-thread="alpha"] .ov-marks [data-mark]')
+			.locator('#overview li[data-thread="alpha"] .ov-marks [data-mark] svg.mark')
 			.first()
-			.innerText(),
-		'✓'
+			.getAttribute('aria-label'),
+		'verdict · agreed'
 	);
 	await asked.click();
 	await B.page.waitForSelector(`#bead.on .bd.me[data-bead="${CHARLIE}"]`);
@@ -121,7 +124,7 @@ test('closing the item lands on the same scroll of the overview', async () => {
 const x = () => B.page.evaluate(() => document.querySelector('#board').scrollLeft);
 const until = (fn, arg) => B.page.waitForFunction(fn, arg, { timeout: 5000 });
 
-test('a row far down leaves for its column; one tap on ← returns at the same scroll, and so does back', async () => {
+test('a row far down leaves for its column; one tap on ‹ returns at the same scroll, and so does back', async () => {
 	await B.page.setViewportSize({ width: 390, height: 360 });
 	const pane = B.page.locator('#overview .messages');
 	await pane.evaluate((p) => (p.scrollTop = 60));

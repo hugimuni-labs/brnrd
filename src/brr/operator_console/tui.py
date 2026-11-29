@@ -433,7 +433,7 @@ def _wake_header(run: RunView) -> str:
     """The always-visible preamble above WAKE's grouped block sections."""
     prompt_bytes = len(run.prompt.encode("utf-8")) if run.prompt else 0
     return (
-        f"{run.run_id} · exact daemon → runner payload · {prompt_bytes:,} B\n"
+        f"{run.run_id} · exact daemon-to-runner payload · {prompt_bytes:,} B\n"
         "This is what brnrd supplied, not a claim about the Shell's final model context."
     )
 
@@ -647,7 +647,7 @@ def _wake(run: RunView | None) -> str:
         return "No selected run."
     prompt_bytes = len(run.prompt.encode("utf-8")) if run.prompt else 0
     header = (
-        f"{run.run_id} · exact daemon → runner payload · "
+        f"{run.run_id} · exact daemon-to-runner payload · "
         f"{prompt_bytes:,} B\n"
         "This is what brnrd supplied, not a claim about the Shell's final model context.\n"
         "────────────────────────────────────────────────────────────────"
@@ -1017,7 +1017,7 @@ def build_console_app() -> type:
         }
         Collapsible { padding-bottom: 0; background: #0d0c0a; border-top: none; }
         CollapsibleTitle { color: #a99f8c; }
-        /* act → color, keyed by hooks.ACT_LABELS — a wall of boundaries reads
+        /* act to color, keyed by hooks.ACT_LABELS — a wall of boundaries reads
            as a colored rhythm instead of a log dump. */
         Collapsible.act-orient CollapsibleTitle { color: #6ec6ff; }
         Collapsible.act-probe CollapsibleTitle { color: #8fd6c4; }
@@ -1241,7 +1241,7 @@ def build_console_app() -> type:
             self.selected_run_id = snap.selected_run_id
             run = snap.selected
 
-            daemon_label = f"daemon ● pid {snap.daemon_pid}" if snap.daemon_pid else "daemon ○"
+            daemon_label = f"daemon up · pid {snap.daemon_pid}" if snap.daemon_pid else "daemon down"
             await_label = "    ▓ AWAIT — holding ▓" if _awaiting(run) else ""
             self.query_one("#top", Static).update(
                 f"brnrd  /  RESIDENT CONSOLE    {snap.repo_root.name}    "
@@ -1260,7 +1260,7 @@ def build_console_app() -> type:
             chosen_row = 0
             self._row_ids = []
             for i, item in enumerate(snap.runs):
-                marker = "↳" if item.is_subspawn else "◆"
+                marker = "↳" if item.is_subspawn else "•"
                 table.add_row(
                     f"{marker} {_short(_title(item), 18)}",
                     _short(_runner(item), 22),

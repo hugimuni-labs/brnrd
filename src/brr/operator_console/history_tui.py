@@ -50,7 +50,7 @@ def _attention(run: history.RunView | None) -> str:
     source = str(meta.get("_body_source") or "")
     storage = str(meta.get("_storage") or "run-bundle")
     lines = [
-        "◇ HISTORY · " + status,
+        "HISTORY · " + status,
         tui._short(tui._title(run), 28),
         tui._runner(run),
         "",

@@ -29,7 +29,7 @@
 					class="st {s.receipt ? 'done' : 'next'}"
 					class:act={s === L.active}
 				>
-					<span class="sm">{s.receipt ? '✓' : '→'}</span><span class="tx"
+					<span class="sm">{s.receipt ? 'done' : 'next'}</span><span class="tx"
 						>{stepText(s.text)}{#if s.receipt}<span class="rc"
 								>{String(s.receipt).replace(/^.*\//, '')}</span
 							>{/if}</span
