@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import { deepEqual, equal } from 'node:assert/strict';
-import { stream, STREAM_MARK } from './stream.ts';
+import { minuteOf, stream, STREAM_MARK } from './stream.ts';
 import type { Letter, Wish } from './types.ts';
 
 const NOW = Date.parse('2026-11-29T12:00:00Z');
@@ -144,4 +144,13 @@ test('the window is the shortest span that holds the day: an hour of activity fi
 	equal(s.bands[0].marks[0].x.toFixed(3), '0.333');
 	equal(stream(['t'], [L('a', '2026-11-29T07:00:00Z', ['t'])], [], NOW).span, 6);
 	equal(stream([], [], [], NOW).span, 1);
+});
+
+test('two face ticks inside one minute give the stream the same clock, so the same marks', () => {
+	const ls = [L('a', '2026-11-29T11:20:00Z', ['t']), L('b', '2026-11-29T11:50:00Z', ['t'])];
+	const t1 = Date.parse('2026-11-29T12:00:00.400Z'),
+		t2 = Date.parse('2026-11-29T12:00:59.600Z');
+	equal(minuteOf(t1), minuteOf(t2));
+	deepEqual(stream(['t'], ls, [], minuteOf(t1)), stream(['t'], ls, [], minuteOf(t2)));
+	equal(minuteOf(Date.parse('2026-11-29T12:01:00Z')) - minuteOf(t1), 60_000);
 });

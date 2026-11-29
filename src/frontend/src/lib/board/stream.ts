@@ -33,6 +33,9 @@ export type Stream = {
 };
 
 const HOUR = 3600_000;
+// The stream's clock moves once a minute: the page's face tick is 400 ms, and a layout of every loaded letter on
+// each tick would redraw the whole middle two and a half times a second for marks that cannot visibly move.
+export const minuteOf = (t: number) => Math.floor(t / 60_000) * 60_000;
 // about one mark's width on a desktop middle (~900px), as a share of the window
 export const GAP = 0.012;
 const LANES = 4;
