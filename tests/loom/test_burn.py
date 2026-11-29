@@ -102,7 +102,7 @@ def test_under_five_points_used_the_burn_is_not_guessed(tmp_path, fresh):
     assert line == "5h claude: 97% left · reset in 240m"
 
 
-def test_burn_waits_for_new_window_spend_and_excludes_old_requests(tmp_path, fresh):
+def test_burn_waits_for_new_window_calibration_and_keeps_recent_requests(tmp_path, fresh):
     home = Home(tmp_path / "home")
     facts = ledger.LedgerView([])
     reset = time.time()
@@ -118,7 +118,7 @@ def test_burn_waits_for_new_window_spend_and_excludes_old_requests(tmp_path, fre
     _request(transcript, reset + 60, 100_000, "new")
     _gauge(home.root, reset + 120, 95, reset + burn.WINDOW)
     assert burn.lines_for(home, facts, "claude", "a") == (
-        "5h claude: 95% left · reset in 298m · burn 10%/h (other 10)"
+        "5h claude: 95% left · reset in 298m · burn 50%/h (other 50)"
     )
 
 

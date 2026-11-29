@@ -333,10 +333,9 @@ def window(home, facts, shell: str, payload) -> dict | None:
         return _WINDOW[key][1]
     reset = _reset(session)
     start = reset - WINDOW if reset > at else at - RECENT
-    rows = [row for row in requests(home, facts, shell, min(start, at - RECENT), at)
-            if start <= row[0] <= at]
+    rows = [row for row in requests(home, facts, shell, min(start, at - RECENT), at) if row[0] <= at]
     used = 100 - float(session["left_pct"])
-    spent = sum(weight for _, weight, _ in rows)
+    spent = sum(weight for stamp, weight, _ in rows if stamp >= start)
     ratio = used / spent if used >= MIN_USED and spent > 0 else None
     by: dict[str, float] = {}
     for stamp, weight, thread in rows:
