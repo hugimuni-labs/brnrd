@@ -2889,7 +2889,7 @@
 	.brd .stream .st-bands li {
 		display: flex;
 		align-items: center;
-		height: 26px;
+		height: calc(10px + var(--lanes, 1) * 14px);
 		border-bottom: 1px solid #eee;
 	}
 	.brd .stream .st-name {
@@ -2919,8 +2919,10 @@
 	}
 	.brd .stream .st-mark {
 		position: absolute;
-		top: 50%;
-		transform: translate(-50%, -50%);
+		top: calc(5px + var(--lane, 0) * 14px);
+		height: 14px;
+		width: 12px;
+		transform: translateX(-50%);
 		background: none;
 		border: 0;
 		padding: 0 1px;

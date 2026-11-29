@@ -102,3 +102,27 @@ test('a board quiet for more than the window shows the last day that had anythin
 		]
 	);
 });
+
+test('marks closer than a mark width take separate lanes, so none covers another', () => {
+	const s = stream(
+		['t'],
+		[
+			L('a', '2026-11-29T09:00:00Z', ['t']),
+			L('b', '2026-11-29T09:02:00Z', ['t']),
+			L('c', '2026-11-29T09:03:00Z', ['t']),
+			L('d', '2026-11-29T11:00:00Z', ['t'])
+		],
+		[],
+		NOW
+	);
+	deepEqual(
+		s.bands[0].marks.map((m) => [m.ref, m.lane]),
+		[
+			['a', 0],
+			['b', 1],
+			['c', 2],
+			['d', 0]
+		]
+	);
+	equal(s.bands[0].lanes, 3);
+});

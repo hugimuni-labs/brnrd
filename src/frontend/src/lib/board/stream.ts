@@ -13,8 +13,16 @@ export const STREAM_MARK: Record<StreamKind, string> = {
 	delivered: '→',
 	judged: '✓'
 };
-export type StreamMark = { x: number; kind: StreamKind; ref: string; at: string; title: string };
-export type Band = { id: string; marks: StreamMark[] };
+// `lane` is the mark's row inside its band: marks closer than GAP share no lane, so none covers another
+export type StreamMark = {
+	x: number;
+	lane: number;
+	kind: StreamKind;
+	ref: string;
+	at: string;
+	title: string;
+};
+export type Band = { id: string; marks: StreamMark[]; lanes: number };
 export type Stream = {
 	from: number;
 	to: number;
@@ -23,6 +31,9 @@ export type Stream = {
 };
 
 const HOUR = 3600_000;
+// about one mark's width on a desktop middle (~900px), as a share of the window
+export const GAP = 0.012;
+const LANES = 4;
 
 // The window reaches back `hours`; a band is a thread in the board's order with a mark inside it,
 // the settled stack left out. Marks sort by time so a later one draws over an earlier one at the same place.
@@ -33,12 +44,12 @@ export function stream(
 	now: number,
 	hours = 24
 ): Stream {
-	type Raw = Omit<StreamMark, 'x'> & { t: number; thread: string };
+	type Raw = Omit<StreamMark, 'x' | 'lane'> & { t: number; thread: string };
 	const raw: Raw[] = [];
 	const put = (
 		thread: string | null | undefined,
 		at: string | undefined,
-		m: Omit<StreamMark, 'x' | 'at'>
+		m: Omit<StreamMark, 'x' | 'at' | 'lane'>
 	) => {
 		const t = at ? Date.parse(at) : NaN;
 		if (thread && at && Number.isFinite(t) && t <= now) raw.push({ ...m, at, t, thread });
@@ -70,11 +81,15 @@ export function stream(
 	for (const r of raw.sort((a, b) => a.t - b.t || (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0))) {
 		if (r.t < from) continue;
 		const { t, thread, ...m } = r;
-		(by.get(thread) || by.set(thread, []).get(thread)!).push({ ...m, x: (t - from) / (to - from) });
+		(by.get(thread) || by.set(thread, []).get(thread)!).push({
+			...m,
+			x: (t - from) / (to - from),
+			lane: 0
+		});
 	}
 	const bands = order
 		.filter((id) => id !== SETTLED && by.has(id))
-		.map((id) => ({ id, marks: by.get(id)! }));
+		.map((id) => pack(id, by.get(id)!));
 	// a tick on each whole hour, labelled every `step` hours so the labels never crowd
 	const step = hours <= 6 ? 1 : hours <= 24 ? 3 : 12;
 	const ticks: Stream['ticks'] = [];
@@ -84,4 +99,17 @@ export function stream(
 			ticks.push({ x: (t - from) / (to - from), label: `${String(h).padStart(2, '0')}Z` });
 	}
 	return { from, to, ticks, bands };
+}
+
+// Greedy lanes, in time order: a mark takes the first lane whose last mark is GAP behind it; with every lane full,
+// the one that frees soonest, where it may overlap (a burst denser than LANES marks per GAP).
+function pack(id: string, marks: StreamMark[]): Band {
+	const last: number[] = [];
+	for (const m of marks) {
+		let lane = last.findIndex((x) => m.x - x >= GAP);
+		if (lane < 0) lane = last.length < LANES ? last.length : last.indexOf(Math.min(...last));
+		last[lane] = m.x;
+		m.lane = lane;
+	}
+	return { id, marks, lanes: Math.max(1, last.length) };
 }

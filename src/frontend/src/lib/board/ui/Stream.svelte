@@ -19,7 +19,7 @@
 	{#if !s.bands.length}<div class="st-empty">nothing moved in the last day</div>{/if}
 	<ol class="st-bands">
 		{#each s.bands as band (band.id)}
-			<li data-band={band.id}>
+			<li data-band={band.id} style:--lanes={band.lanes}>
 				<button type="button" class="st-name" onclick={() => b.go(band.id)}>{band.id}</button>
 				<div class="st-line">
 					{#each s.ticks as t, i (i)}<i class="st-tick" style:left={pct(t.x)}></i>{/each}
@@ -28,6 +28,7 @@
 							class="st-mark {m.kind}"
 							data-ref={m.ref}
 							style:left={pct(m.x)}
+							style:--lane={m.lane}
 							title="{hhmm(m.at)} {m.title}"
 							onclick={() => b.openBead(m.ref)}>{STREAM_MARK[m.kind]}</button
 						>{/each}
