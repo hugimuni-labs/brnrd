@@ -11,7 +11,6 @@ import { partsServer } from './parts-server.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 
-const READY = '.brd:not([data-partial]) .column.threadcol';
 export async function open({
 	parts = fixture(),
 	browserType = chromium,
@@ -19,8 +18,7 @@ export async function open({
 	consent = null,
 	site = null,
 	// A cold load paints a thread column before the parts it names have arrived. The first column is not the board.
-	// A desktop shows one thread column beside the overview, the inbox at first: the thread columns are there, hidden.
-	ready = READY,
+	ready = '.brd:not([data-partial]) .column.threadcol',
 	path = '/',
 	lag = null,
 	persistent = false
@@ -80,10 +78,7 @@ export async function open({
 	page.on('request', (r) => requests.push(new URL(r.url()).pathname));
 	try {
 		await page.goto(new URL(path, base).href);
-		await page.waitForSelector(ready, {
-			timeout: 60_000,
-			...(ready === READY ? { state: 'attached' } : {})
-		});
+		await page.waitForSelector(ready, { timeout: 60_000 });
 	} catch (e) {
 		// a page that never got ready must not leave its browser and servers holding the test process open
 		await closeBrowser();
@@ -94,8 +89,6 @@ export async function open({
 	}
 	return {
 		page,
-		// a desktop shows one thread column beside the overview: open this one, as a row tap does
-		show: (id) => show(page, id),
 		loom,
 		errors,
 		requests,
@@ -108,12 +101,4 @@ export async function open({
 			loom.server.close();
 		}
 	};
-}
-
-// Open a thread's column the way a row tap does (board.go: on a desktop it becomes the one column beside the
-// overview), then wait until it is on the screen.
-export async function show(page, id) {
-	await page.waitForFunction(() => !!window.__board);
-	await page.evaluate((id) => window.__board.go(id), id);
-	await page.locator(`[data-column="${id}"]`).waitFor();
 }

@@ -11,12 +11,9 @@ test('a place reads back whole, and a torn or foreign one is the empty place', (
 		grown: ['alpha'],
 		open: ['c:w-x'],
 		x: 350,
-		opened: 'alpha',
 		y: { inbox: 'end', alpha: 120 }
 	};
 	deepEqual(readPlace(JSON.stringify(p)), p);
-	// a place saved before the desktop's opened column reads as none opened
-	equal(readPlace(JSON.stringify({ ...p, opened: undefined })).opened, null);
 	deepEqual(readPlace(null), EMPTY);
 	deepEqual(readPlace('{"bead":'), EMPTY);
 	deepEqual(readPlace('[1,2]'), { ...EMPTY, y: {} });

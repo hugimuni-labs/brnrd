@@ -53,7 +53,7 @@ for (const browserType of [chromium, webkit]) {
 				await B.page.goto('about:blank');
 				await B.page.goto(B.base);
 				// The index stays held until release(), so a column here came from the cache at any ceiling.
-				await B.page.waitForSelector('.brd .column.threadcol', { state: 'attached', timeout: 30_000 });
+				await B.page.waitForSelector('.brd .column.threadcol', { timeout: 30_000 });
 				assert.deepEqual(B.errors, []);
 				assert.doesNotMatch(await B.page.locator('.brd').innerText(), /NaN/);
 				assert.equal(await B.page.evaluate(() => window.__board.model.byId.has('undated')), false);
@@ -104,7 +104,7 @@ for (const browserType of [chromium, webkit]) {
 				{ flag: null, cache: false }
 			);
 			release();
-			await B.page.waitForSelector('.brd .column.threadcol', { state: 'attached' });
+			await B.page.waitForSelector('.brd .column.threadcol');
 			assert.equal(await B.page.locator('#say').inputValue(), 'keep my draft');
 			assert.ok(
 				logged.some((s) => s.includes('Ledger') || s.includes('WishCard')),

@@ -173,7 +173,6 @@
 	};
 	$effect(() => {
 		void b.beadId;
-		void b.opened;
 		void b.sel;
 		void b.grown.size;
 		void b.open.size;
@@ -184,15 +183,10 @@
 	// heading both return; the overview stays mounted, so its scroll is where he left it.
 	const PHONE = '(max-width: 799px)';
 	const column = (id: string) => document.querySelector(`[data-column="${CSS.escape(id)}"]`);
-	// On a desktop a row opens its thread as the one column beside the overview (everything | thread | item).
 	b.go = (id) => {
 		const c = column(id);
 		if (!c) return;
-		if (!matchMedia(PHONE).matches) {
-			b.opened = id;
-			return;
-		}
-		if (!page.state.overview) pushState('', { overview: id });
+		if (matchMedia(PHONE).matches && !page.state.overview) pushState('', { overview: id });
 		c.scrollIntoView({ inline: 'start', block: 'nearest', behavior: 'smooth' });
 	};
 	// Back to the overview glides only from its neighbour; from further out it jumps, or the glide crosses every
@@ -379,17 +373,13 @@
 						/></RenderScope
 					>{/if}
 				{#each order as id (id)}
-					<!-- a desktop shows only the opened one; a phone shows them all in a row -->
-					<div class="slot" class:opened={id === b.opened}>
-						{#if id === INBOX}<RenderScope name="Column"
-								><Column t={inbox} inbox letters={b.letters} /></RenderScope
-							>
-						{:else if id === SETTLED}<RenderScope name="Stack"><Stack {settled} {by} /></RenderScope
-							>
-						{:else if byId.get(id)}<RenderScope name="Column"
-								><Column t={byId.get(id)!} letters={by.get(id) || []} /></RenderScope
-							>{/if}
-					</div>
+					{#if id === INBOX}<RenderScope name="Column"
+							><Column t={inbox} inbox letters={b.letters} /></RenderScope
+						>
+					{:else if id === SETTLED}<RenderScope name="Stack"><Stack {settled} {by} /></RenderScope>
+					{:else if byId.get(id)}<RenderScope name="Column"
+							><Column t={byId.get(id)!} letters={by.get(id) || []} /></RenderScope
+						>{/if}
 				{/each}
 			</main>
 			<RenderScope name="Links"><Links /></RenderScope>

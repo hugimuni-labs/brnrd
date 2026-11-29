@@ -46,13 +46,12 @@ for (const browserType of [chromium, webkit]) {
 						(wish) =>
 							localStorage.setItem(
 								'board.place',
-								JSON.stringify({ open: [`w:alpha|${wish}`], bead: wish, opened: 'alpha' })
+								JSON.stringify({ open: [`w:alpha|${wish}`], bead: wish })
 							),
 						wish
 					);
 					await B.page.reload();
 				} else {
-					if (view === 'ledger') await B.show('alpha');
 					await B.page.locator(`${selector} ${view === 'card' ? '.wch' : '.lg-h'}`).click();
 				}
 				await B.page.waitForSelector(`${selector} .say`);
@@ -96,7 +95,7 @@ for (const browserType of [chromium, webkit]) {
 			assert.equal(await B.page.locator('[data-board-error]').count(), 0);
 			// Now a failure independent of open rows: the same tab must show the fallback, not reload forever.
 			await B.page.goto(B.base);
-			await B.page.waitForSelector('.brd .column.threadcol', { state: 'attached' });
+			await B.page.waitForSelector('.brd .column.threadcol');
 			await B.page.locator('#say').fill('keep this draft through a render failure');
 			parts['thread/alpha'].wishes[0].stamps = null;
 			B.loom.set(reindex(parts));

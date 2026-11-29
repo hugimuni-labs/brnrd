@@ -28,7 +28,6 @@ let B, parts;
 const asked = [];
 before(async () => {
 	B = await open({ parts: (parts = home()) });
-	await B.show('charlie');
 	B.page.on('request', (r) => asked.push(r.url()));
 });
 after(() => B?.close());

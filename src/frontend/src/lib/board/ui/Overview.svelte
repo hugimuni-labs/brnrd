@@ -79,7 +79,7 @@
 		</div>
 		<ul class="ov-rows">
 			{#each list as r (r.id)}
-				<li data-thread={r.id} style:--h={hue(r.id)} class:opened={r.id === b.opened}>
+				<li data-thread={r.id} style:--h={hue(r.id)}>
 					<button type="button" class="ov-name" title={r.title || r.id} onclick={() => b.go(r.id)}
 						>{r.label || r.id}</button
 					>
