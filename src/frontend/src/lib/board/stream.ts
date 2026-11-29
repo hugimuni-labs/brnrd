@@ -15,7 +15,12 @@ export const STREAM_MARK: Record<StreamKind, string> = {
 };
 export type StreamMark = { x: number; kind: StreamKind; ref: string; at: string; title: string };
 export type Band = { id: string; marks: StreamMark[] };
-export type Stream = { from: number; to: number; ticks: { x: number; label: string }[]; bands: Band[] };
+export type Stream = {
+	from: number;
+	to: number;
+	ticks: { x: number; label: string }[];
+	bands: Band[];
+};
 
 const HOUR = 3600_000;
 
@@ -35,7 +40,11 @@ export function stream(
 		return Number.isFinite(t) && t >= from && t <= to ? (t - from) / (to - from) : null;
 	};
 	const by = new Map<string, StreamMark[]>();
-	const put = (thread: string | null | undefined, at: string | undefined, m: Omit<StreamMark, 'x' | 'at'>) => {
+	const put = (
+		thread: string | null | undefined,
+		at: string | undefined,
+		m: Omit<StreamMark, 'x' | 'at'>
+	) => {
 		if (!thread || !at) return;
 		const p = x(at);
 		if (p === null) return;
@@ -52,17 +61,26 @@ export function stream(
 		put(w.thread, born, { kind: 'born', ref: w.wish, title: w.line });
 		const d = w.stamps.filter((s) => s.stamp === 'delivered').pop();
 		put(w.thread, d?.at, { kind: 'delivered', ref: w.wish, title: w.line });
-		if (w.verdict) put(w.thread, w.verdict.at, { kind: 'judged', ref: w.wish, title: `${w.verdict.as}: ${w.line}` });
+		if (w.verdict)
+			put(w.thread, w.verdict.at, {
+				kind: 'judged',
+				ref: w.wish,
+				title: `${w.verdict.as}: ${w.line}`
+			});
 	}
 	const bands = order
 		.filter((id) => id !== SETTLED && by.has(id))
-		.map((id) => ({ id, marks: by.get(id)!.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)) }));
+		.map((id) => ({
+			id,
+			marks: by.get(id)!.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0))
+		}));
 	// a tick on each whole hour, labelled every `step` hours so the labels never crowd
 	const step = hours <= 6 ? 1 : hours <= 24 ? 3 : 12;
 	const ticks: Stream['ticks'] = [];
 	for (let t = Math.ceil(from / HOUR) * HOUR; t <= to; t += HOUR) {
 		const h = new Date(t).getUTCHours();
-		if (h % step === 0) ticks.push({ x: (t - from) / (to - from), label: `${String(h).padStart(2, '0')}Z` });
+		if (h % step === 0)
+			ticks.push({ x: (t - from) / (to - from), label: `${String(h).padStart(2, '0')}Z` });
 	}
 	return { from, to, ticks, bands };
 }
