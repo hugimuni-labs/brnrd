@@ -313,6 +313,22 @@
 	min-width: 1.2em;
 	text-align: center;
 }
+/* a row with one wish says it: the mark, then its line, clipped to the row */
+.brd .overview .ov-marks.said {
+	display: flex;
+	gap: 6px;
+	min-width: 0;
+	text-align: left;
+	letter-spacing: 0;
+}
+.brd .overview .ov-marks .ov-line {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: #555;
+}
 .brd .overview [data-mark='asked'] {
 	color: #d33;
 }
@@ -2828,5 +2844,25 @@
 	/* the settled stack's own 200 px basis comes later than the phone's columns: a full screen, like every column */
 	.brd .column.stack {
 		flex-basis: 100vw;
+	}
+}
+
+/* On a desktop too the overview's counts line, goal lines and folded filter line do the work of the work-view buttons
+   (until one is open), the filter tiles, the rail and the tab strip, so they leave it as they left the phone. The
+   inbox is no longer pinned: it is the overview's first row and scrolls with the threads. (board-focus PR 3a: the
+   removal only; the desktop's own layout waits on his word.) */
+@media (min-width: 800px) {
+	.brd nav[aria-label='Work views'].idle,
+	.brd #filters,
+	.brd #rail,
+	.brd #tabs {
+		display: none;
+	}
+	.brd .column.inbox {
+		position: static;
+		box-shadow: none;
+	}
+	.brd .overview .ov-fold {
+		display: block;
 	}
 }

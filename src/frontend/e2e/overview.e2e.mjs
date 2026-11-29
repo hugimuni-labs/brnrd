@@ -193,7 +193,10 @@ test('the folded line counts the threads the filters leave out, and opens the sa
 
 test('at 900 wide only the overview is pinned, so a thread column can be seen whole', async () => {
 	await B.page.setViewportSize({ width: 900, height: 800 });
-	equal(await B.page.locator('#overview .ov-fold').isVisible(), false, 'the tiles are back');
+	// the desktop keeps the folded filter line, and the tiles, rail and tab strip stay off it
+	equal(await B.page.locator('#overview .ov-fold').isVisible(), true, 'the filter line stays');
+	for (const id of ['#filters', '#rail', '#tabs'])
+		equal(await B.page.locator(id).isVisible(), false, `${id} is off a desktop`);
 	equal(await B.page.locator('[data-column="alpha"] h2 .home').isVisible(), false);
 	const seen = await B.page.evaluate(() => {
 		const main = document.querySelector('#board');

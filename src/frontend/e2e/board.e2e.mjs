@@ -69,24 +69,23 @@ test('the counted filters select a union, persist on reload and return to the de
 	];
 	B.loom.set(reindex(parts));
 	const page = B.page;
-	const filters = page.getByRole('group', { name: 'Show threads' });
-	assert.deepEqual(
-		await filters
-			.getByRole('button')
-			.evaluateAll((buttons) => buttons.map((button) => button.getAttribute('aria-label'))),
-		['Working 1', 'Needs you 1', 'Waiting 1', 'Stuck 2', 'Quiet 1', 'Settled 2']
-	);
-	const pressed = () =>
-		filters
-			.getByRole('button', { pressed: true })
-			.evaluateAll((buttons) => buttons.map((button) => button.getAttribute('aria-label')));
+	// the overview's folded line opens the same filters the tiles held (the tiles are off the board)
+	await page.locator('#overview .ov-fold-line').click();
+	const filters = page.getByRole('group', { name: 'show threads' });
+	const labels = (buttons) => buttons.map((button) => button.textContent.trim());
+	assert.deepEqual(await filters.getByRole('button').evaluateAll(labels), [
+		'Working 1',
+		'Needs you 1',
+		'Waiting 1',
+		'Stuck 2',
+		'Quiet 1',
+		'Settled 2'
+	]);
+	const pressed = () => filters.getByRole('button', { pressed: true }).evaluateAll(labels);
 	const defaults = ['Working 1', 'Needs you 1', 'Waiting 1', 'Stuck 2'];
 	assert.deepEqual(await pressed(), defaults);
 	const quiet = filters.getByRole('button', { name: 'Quiet 1' });
-	const working = filters.getByRole('button', {
-		name: 'Working 1',
-		description: 'Work in progress'
-	});
+	const working = filters.getByRole('button', { name: 'Working 1' });
 	const columns = () =>
 		page.locator('#board > .column').evaluateAll((cs) => cs.map((c) => c.dataset.column));
 	const active = ['inbox', 'alpha', 'bravo', 'charlie', 'echo', 'delta'];
@@ -102,6 +101,7 @@ test('the counted filters select a union, persist on reload and return to the de
 	assert.equal(await quietCard.locator('.pip.wait').count(), 0);
 	await page.reload();
 	await quietCard.waitFor();
+	await page.locator('#overview .ov-fold-line').click();
 	assert.deepEqual(await pressed(), [...defaults.slice(1), 'Quiet 1']);
 	assert.deepEqual(await columns(), [...withoutWorking, 'foxtrot']);
 	for (const name of defaults.slice(1)) await filters.getByRole('button', { name }).click();
@@ -110,6 +110,7 @@ test('the counted filters select a union, persist on reload and return to the de
 	await quiet.click();
 	assert.deepEqual(await pressed(), defaults);
 	assert.deepEqual(await columns(), active);
+	await page.locator('#overview .ov-fold-line').click();
 	B.loom.set(fixture());
 });
 
@@ -194,8 +195,9 @@ test('a new letter patches beads; the part is not fetched whole again', async ()
 });
 
 test('a settled thread opens beside the stack and folds back', async () => {
-	// the tile; with it on, the overview also has a row named for the stack
-	const settled = B.page.locator('#filters').getByRole('button', { name: 'Settled 2' });
+	// the overview's folded filter line; with Settled on, the overview also has a row named for the stack
+	await B.page.locator('#overview .ov-fold-line').click();
+	const settled = B.page.locator('#overview .ov-filters [data-state="settled"]');
 	await settled.click();
 	await B.page.locator('[data-column="~settled"] .srow', { hasText: 'golf' }).click();
 	await B.page.waitForSelector('[data-column="golf"]');
@@ -203,6 +205,7 @@ test('a settled thread opens beside the stack and folds back', async () => {
 	await B.page.waitForSelector('[data-column="golf"]', { state: 'detached' });
 	await settled.click();
 	await B.page.waitForSelector('[data-column="~settled"]', { state: 'detached' });
+	await B.page.locator('#overview .ov-fold-line').click();
 });
 
 test('the inbox stacks the calls as one counted line that opens on a tap', async () => {

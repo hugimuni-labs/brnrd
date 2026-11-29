@@ -17,12 +17,19 @@ export type Row = {
 	label?: string;
 	title?: string;
 	marks: { wish: string; mark: RowMark }[];
+	// a row with one wish says it: that wish's line beside its mark (his 11989: a name and one mark said nothing)
+	line?: string;
 };
 
 // The threads in the board's own order, the settled ones left out; a thread with no wish on its row still shows,
 // so its name is a way in. With the settled filter on, the settled stack has one row, `stack` its words, and is the
 // way to those threads.
-export function rows(order: string[], threads: Map<string, Thread>, stack = ''): Row[] {
+export function rows(
+	order: string[],
+	threads: Map<string, Thread>,
+	stack = '',
+	lines: Map<string, string> = new Map()
+): Row[] {
 	const out: Row[] = [];
 	for (const id of order) {
 		if (id === SETTLED) {
@@ -31,7 +38,9 @@ export function rows(order: string[], threads: Map<string, Thread>, stack = ''):
 		}
 		const t = threads.get(id);
 		if (!t || t.status === 'settled' || t.board?.state === 'settled') continue;
-		out.push({ id, title: t.title, marks: (t.row ?? []).map(([wish, mark]) => ({ wish, mark })) });
+		const marks = (t.row ?? []).map(([wish, mark]) => ({ wish, mark }));
+		const line = marks.length === 1 ? lines.get(marks[0].wish) : undefined;
+		out.push({ id, title: t.title, marks, ...(line ? { line } : {}) });
 	}
 	return out;
 }

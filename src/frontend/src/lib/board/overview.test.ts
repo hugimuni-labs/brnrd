@@ -91,3 +91,36 @@ test('an activity line is its minute, its verb, the thread and the line', () => 
 		'09:00 merged · brnrd#7'
 	);
 });
+
+test('a row with one wish says its line beside the mark; a row with several or none says nothing more', () => {
+	const threads = new Map([
+		['one', thread('one', { row: [['w-a', 'due']] })],
+		[
+			'two',
+			thread('two', {
+				row: [
+					['w-b', 'open'],
+					['w-c', 'asked']
+				]
+			})
+		],
+		['none', thread('none')],
+		['cold', thread('cold', { row: [['w-z', 'open']] })]
+	]);
+	const lines = new Map([
+		['w-a', 'The board is one design'],
+		['w-b', 'b'],
+		['w-c', 'c']
+	]);
+	const got = rows(['one', 'two', 'none', 'cold'], threads, '', lines);
+	deepEqual(
+		got.map((r) => [r.id, r.line]),
+		[
+			['one', 'The board is one design'],
+			['two', undefined],
+			['none', undefined],
+			// its wish not in the parts yet: the mark alone, until they land
+			['cold', undefined]
+		]
+	);
+});

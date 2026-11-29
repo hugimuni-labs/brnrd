@@ -97,7 +97,9 @@ test('a thread’s steps sit under the wish they cite, none loose, no unplanned 
 
 test('the order holds for 10 s, then moves once; the same data moves nothing (proof-order, proof-hold)', async () => {
 	// Include the quiet column so its move tests the reorder hold on an existing column.
-	const filters = B.page.getByRole('group', { name: 'Show threads' });
+	// the overview's folded line holds the filters (the tiles are off the board)
+	await B.page.locator('#overview .ov-fold-line').click();
+	const filters = B.page.getByRole('group', { name: 'show threads' });
 	await filters.getByRole('button', { name: 'Needs you 1' }).click();
 	await filters.getByRole('button', { name: 'Stuck 2' }).click();
 	await filters.getByRole('button', { name: 'Quiet 1' }).click();

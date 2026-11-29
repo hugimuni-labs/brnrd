@@ -34,7 +34,8 @@
 	const incoming = $derived(b.model?.presence?.owed ?? 0);
 	// every thread by id, the inbox included (the board's sorted map leaves the inbox out: it is pinned)
 	const threads = $derived(new Map((b.model?.threads ?? []).map((t) => [t.id, t])));
-	const list = $derived(threadRows(order, threads, `${STATE_LABEL.settled} ${settled}`));
+	const lines = $derived(new Map((b.model?.wishes ?? []).map((w) => [w.wish, w.line])));
+	const list = $derived(threadRows(order, threads, `${STATE_LABEL.settled} ${settled}`, lines));
 	const hidden = $derived(BOARD_STATES.filter((s) => !b.filters.has(s) && counts[s]));
 	let fold = $state(false);
 
@@ -82,7 +83,7 @@
 					<button type="button" class="ov-name" title={r.title || r.id} onclick={() => b.go(r.id)}
 						>{r.label || r.id}</button
 					>
-					<span class="ov-marks"
+					<span class="ov-marks" class:said={!!r.line}
 						>{#each r.marks as m (m.wish)}<button
 								type="button"
 								data-row-wish={m.wish}
@@ -90,7 +91,12 @@
 								aria-label={`${m.wish}: ${MARK_WORD[m.mark]}`}
 								title={`${m.wish}: ${MARK_WORD[m.mark]}`}
 								onclick={() => b.openBead(m.wish)}>{MARK[m.mark]}</button
-							>{/each}</span
+							>{/each}{#if r.line}<button
+								type="button"
+								class="ov-line"
+								title={r.line}
+								onclick={() => b.openBead(r.marks[0].wish)}>{r.line}</button
+							>{/if}</span
 					>
 				</li>
 			{/each}
