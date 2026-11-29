@@ -21,7 +21,7 @@ for (const [name, browserType] of [
 				.click();
 			await held;
 			await B.page.reload();
-			await B.page.waitForSelector('.brd .column.threadcol');
+			await B.page.waitForSelector('.brd .column.threadcol', { state: 'attached' });
 			assert.deepEqual(B.errors, []);
 		} finally {
 			await B.close();

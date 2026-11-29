@@ -173,6 +173,7 @@
 	};
 	$effect(() => {
 		void b.beadId;
+		void b.opened;
 		void b.sel;
 		void b.grown.size;
 		void b.open.size;

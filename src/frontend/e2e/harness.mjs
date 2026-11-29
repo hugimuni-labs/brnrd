@@ -94,6 +94,8 @@ export async function open({
 	}
 	return {
 		page,
+		// a desktop shows one thread column beside the overview: open this one, as a row tap does
+		show: (id) => show(page, id),
 		loom,
 		errors,
 		requests,
@@ -106,4 +108,12 @@ export async function open({
 			loom.server.close();
 		}
 	};
+}
+
+// Open a thread's column the way a row tap does (board.go: on a desktop it becomes the one column beside the
+// overview), then wait until it is on the screen.
+export async function show(page, id) {
+	await page.waitForFunction(() => !!window.__board);
+	await page.evaluate((id) => window.__board.go(id), id);
+	await page.locator(`[data-column="${id}"]`).waitFor();
 }

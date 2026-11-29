@@ -69,24 +69,23 @@ test('the counted filters select a union, persist on reload and return to the de
 	];
 	B.loom.set(reindex(parts));
 	const page = B.page;
-	const filters = page.getByRole('group', { name: 'Show threads' });
-	assert.deepEqual(
-		await filters
-			.getByRole('button')
-			.evaluateAll((buttons) => buttons.map((button) => button.getAttribute('aria-label'))),
-		['Working 1', 'Needs you 1', 'Waiting 1', 'Stuck 2', 'Quiet 1', 'Settled 2']
-	);
-	const pressed = () =>
-		filters
-			.getByRole('button', { pressed: true })
-			.evaluateAll((buttons) => buttons.map((button) => button.getAttribute('aria-label')));
+	// the overview's folded line opens the same filters the tiles held (the tiles are off the board)
+	await page.locator('#overview .ov-fold-line').click();
+	const filters = page.getByRole('group', { name: 'show threads' });
+	const labels = (buttons) => buttons.map((button) => button.textContent.trim());
+	assert.deepEqual(await filters.getByRole('button').evaluateAll(labels), [
+		'Working 1',
+		'Needs you 1',
+		'Waiting 1',
+		'Stuck 2',
+		'Quiet 1',
+		'Settled 2'
+	]);
+	const pressed = () => filters.getByRole('button', { pressed: true }).evaluateAll(labels);
 	const defaults = ['Working 1', 'Needs you 1', 'Waiting 1', 'Stuck 2'];
 	assert.deepEqual(await pressed(), defaults);
 	const quiet = filters.getByRole('button', { name: 'Quiet 1' });
-	const working = filters.getByRole('button', {
-		name: 'Working 1',
-		description: 'Work in progress'
-	});
+	const working = filters.getByRole('button', { name: 'Working 1' });
 	const columns = () =>
 		page.locator('#board > .slot > .column').evaluateAll((cs) => cs.map((c) => c.dataset.column));
 	const active = ['inbox', 'alpha', 'bravo', 'charlie', 'echo', 'delta'];
@@ -98,10 +97,13 @@ test('the counted filters select a union, persist on reload and return to the de
 	assert.deepEqual(await pressed(), [...defaults.slice(1), 'Quiet 1']);
 	assert.deepEqual(await columns(), [...withoutWorking, 'foxtrot']);
 	const quietCard = page.locator('[data-column="foxtrot"] .lg-row');
+	await B.show('foxtrot');
 	await quietCard.getByText('not marked', { exact: true }).waitFor();
 	assert.equal(await quietCard.locator('.pip.wait').count(), 0);
 	await page.reload();
+	// the opened column is kept with the place: foxtrot comes back open beside the overview
 	await quietCard.waitFor();
+	await page.locator('#overview .ov-fold-line').click();
 	assert.deepEqual(await pressed(), [...defaults.slice(1), 'Quiet 1']);
 	assert.deepEqual(await columns(), [...withoutWorking, 'foxtrot']);
 	for (const name of defaults.slice(1)) await filters.getByRole('button', { name }).click();
@@ -110,6 +112,8 @@ test('the counted filters select a union, persist on reload and return to the de
 	await quiet.click();
 	assert.deepEqual(await pressed(), defaults);
 	assert.deepEqual(await columns(), active);
+	await page.locator('#overview .ov-fold-line').click();
+	await B.show('inbox');
 	B.loom.set(fixture());
 });
 
@@ -125,13 +129,13 @@ test('topics has its own path; a quote opens and back returns to the board', asy
 	assert.match(await row.locator('.from-body').innerText(), /Chose four states/);
 	await page.getByRole('link', { name: '← board', exact: true }).click();
 	await page.waitForURL(B.base);
-	await page.locator('[data-column="alpha"]').waitFor();
+	await page.locator('[data-column="alpha"]').waitFor({ state: 'attached' });
 	await page.goto(new URL('topics', B.base).href);
 	await page.locator('[data-topic="board"]').waitFor();
 	assert.deepEqual(B.errors, []);
 	await page.getByRole('link', { name: '← board', exact: true }).click();
 	await page.waitForURL(B.base);
-	await page.locator('[data-column="alpha"]').waitFor();
+	await page.locator('[data-column="alpha"]').waitFor({ state: 'attached' });
 });
 
 test('person source bars are hidden while their letters remain in the inbox and sheet', async () => {
@@ -194,15 +198,20 @@ test('a new letter patches beads; the part is not fetched whole again', async ()
 });
 
 test('a settled thread opens beside the stack and folds back', async () => {
-	// the tile; with it on, the overview also has a row named for the stack
-	const settled = B.page.locator('#filters').getByRole('button', { name: 'Settled 2' });
+	// the overview's folded filter line; with Settled on, the overview also has a row named for the stack
+	await B.page.locator('#overview .ov-fold-line').click();
+	const settled = B.page.locator('#overview .ov-filters [data-state="settled"]');
 	await settled.click();
+	await B.page.locator('#overview .ov-rows li[data-thread="~settled"] .ov-name').click();
 	await B.page.locator('[data-column="~settled"] .srow', { hasText: 'golf' }).click();
-	await B.page.waitForSelector('[data-column="golf"]');
+	await B.page.waitForSelector('[data-column="golf"]', { state: 'attached' });
+	await B.show('golf');
 	await B.page.locator('[data-column="golf"] .unsettle').click();
 	await B.page.waitForSelector('[data-column="golf"]', { state: 'detached' });
 	await settled.click();
 	await B.page.waitForSelector('[data-column="~settled"]', { state: 'detached' });
+	await B.page.locator('#overview .ov-fold-line').click();
+	await B.show('inbox');
 });
 
 test('the inbox stacks the calls as one counted line that opens on a tap', async () => {
@@ -241,6 +250,7 @@ test('a new letter in a part reaches its column within a second (design §D7)', 
 	};
 	parts['thread/echo'].letters.push(l);
 	parts['thread/echo'].count++;
+	await B.show('echo');
 	const t0 = Date.now();
 	B.loom.set(reindex(parts));
 	await B.page
@@ -260,6 +270,7 @@ test('a letter is a two-line head until a press opens it whole', async () => {
 		threads: ['echo']
 	});
 	parts['thread/echo'].count++;
+	await B.show('echo');
 	B.loom.set(reindex(parts));
 	const card = B.page.locator('[data-letter="s-test-echo4/long"]');
 	await card.waitFor();
@@ -274,6 +285,7 @@ test('a letter is a two-line head until a press opens it whole', async () => {
 	await card.locator('.body').click();
 	assert.equal(await lines(), 2);
 	await B.page.keyboard.press('Escape');
+	await B.show('inbox');
 });
 
 test('the inbox opens on its wishes, done above and open below; its heading turns it to letters', async () => {
