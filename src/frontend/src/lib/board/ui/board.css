@@ -1197,11 +1197,15 @@
 .brd .lg-letters.chat {
 	gap: 8px;
 }
-.brd .lg-letters .letter {
+.brd .lg-letters .letter,
+.brd .lg-letters .letter.in {
 	width: auto;
 	align-self: stretch;
+	border-left: 3px var(--line, solid) var(--h);
+	border-right: 0;
 }
-.brd .lg-letters .letter.person {
+.brd .lg-letters .letter.person,
+.brd .lg-letters .letter.person.in {
 	border-left-color: #4b7bd0;
 }
 .brd .lg-b .acid {
