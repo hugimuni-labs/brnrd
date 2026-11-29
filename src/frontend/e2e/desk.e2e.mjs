@@ -141,8 +141,43 @@ test('answering the last call keeps the desk up until he picks something else', 
 	await B.page.locator('#overview li[data-thread="alpha"] .ov-name').click();
 	await B.page.locator('[data-column="alpha"]').waitFor();
 	await B.page.locator('#waits').click();
-	await B.page.locator('[data-column="inbox"]').waitFor();
-	equal(await visible('#desk'), 0, 'with nothing waiting and the desk let go, the inbox stands in');
+	await B.page.locator('.stream').waitFor();
+	equal(
+		await visible('#desk'),
+		0,
+		'with nothing waiting and the desk let go, the stream stands in'
+	);
+	equal(await visible('#board .column[data-column]'), 0, 'no thread column beside the stream');
+	deepEqual(B.errors, []);
+});
+
+test('the stream is the last day of the board, each thread a band; a name opens it, a mark opens its item', async () => {
+	const stream = B.page.locator('.stream');
+	const bands = await stream
+		.locator('[data-band]')
+		.evaluateAll((ls) => ls.map((l) => l.dataset.band));
+	ok(bands.includes('inbox') && bands.includes('alpha'), bands.join());
+	equal(new Set(bands).size, bands.length, 'one band per thread');
+	ok((await stream.locator('.st-axis span').count()) >= 3, 'the time line is labelled');
+	// every mark sits on its band's line, inside it
+	const out = await stream.locator('.st-mark').evaluateAll(
+		(ms) =>
+			ms.filter((m) => {
+				const l = m.closest('.st-line').getBoundingClientRect(),
+					r = m.getBoundingClientRect();
+				const c = (r.left + r.right) / 2;
+				return c < l.left - 1 || c > l.right + 1;
+			}).length
+	);
+	equal(out, 0);
+	const wish = stream.locator('[data-band="alpha"] .st-mark.born').first();
+	const ref = await wish.getAttribute('data-ref');
+	await wish.click();
+	await B.page.waitForSelector(`#bead.on .bd.me[data-bead="${ref}"]`);
+	await B.page.evaluate(() => window.__board.closeBead());
+	await stream.locator('[data-band="alpha"] .st-name').click();
+	await B.page.locator('[data-column="alpha"]').waitFor();
+	equal(await visible('.stream'), 0, 'a picked name replaces the stream');
 	deepEqual(B.errors, []);
 });
 
