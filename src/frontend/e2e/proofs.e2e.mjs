@@ -92,7 +92,7 @@ test('a thread’s steps sit under the wish they cite, none loose, no unplanned 
 	const row = alpha.locator('.lg-row', { hasText: 'alpha happens' });
 	assert.deepEqual(
 		(await row.locator('.stp .st').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ')),
-		['✓ write the parserabc1234', '→ wire the parser']
+		['done write the parserabc1234', 'next wire the parser']
 	);
 	assert.equal(await alpha.locator('.stp-h').count(), 0, 'no unplanned fold');
 	assert.equal(await alpha.locator('.lg > .stp').count(), 0, 'no step outside a wish row');

@@ -77,7 +77,7 @@ const sheet = async (wish) => {
 		),
 		deliveries: [...document.querySelectorAll('#bead .down .bd.dl')].map((r) => ({
 			x: r.querySelector('.x')?.textContent.trim(),
-			verdict: r.querySelector('.vl')?.textContent.trim()
+			verdict: r.querySelector('.vl')?.innerText.trim()
 		})),
 		trace: [...document.querySelectorAll('#bead .down .bd.trace')].map((r) => ({
 			k: r.dataset.trace,
@@ -119,7 +119,7 @@ test('a waiting wish: five stages in pip order, the day said once, the verdict s
 test('its newest delivery first, older ones one tap away, then its trace by time where each ref opens what it names', async () => {
 	const { down, trace, deliveries } = await sheet(BRAVO);
 	deepEqual(down, ['delivery', 'thread:bravo', 'read', 'granting', NOTE, 'delivered']);
-	deepEqual(deliveries, [{ x: 'The draft is ready to send.', verdict: '→ verdict · none yet' }]);
+	deepEqual(deliveries, [{ x: 'The draft is ready to send.', verdict: 'verdict · to judge' }]);
 	await B.page.locator('#bead button.older').click();
 	deepEqual(await B.page.locator('#bead .down .bd.dl .x:not(.sl)').allTextContents(), [
 		'The draft is ready to send.',
@@ -142,7 +142,7 @@ test('its newest delivery first, older ones one tap away, then its trace by time
 test('an agreed wish: every stage filled, nothing ringed, its delivery agreed', async () => {
 	const { rail, deliveries } = await sheet(FOX);
 	ok(rail.every((s) => !s.not && !s.wait));
-	deepEqual(deliveries, [{ x: 'threads/foxtrot/README.md', verdict: '✓ agreed' }]);
+	deepEqual(deliveries, [{ x: 'threads/foxtrot/README.md', verdict: 'verdict · agreed' }]);
 	deepEqual(B.errors, []);
 });
 

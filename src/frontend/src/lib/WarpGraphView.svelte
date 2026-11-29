@@ -4,6 +4,8 @@
 	import type { ResolvedPathname } from '$app/types';
 	import { resolve } from '$app/paths';
 	import MarkdownContent from './MarkdownContent.svelte';
+	import Mark from './Mark.svelte';
+	import { itemMark } from './marks';
 	import { repoRunSlug, runIdSlug, runNodeHref } from './runNode';
 	import { STATUS_BURNING, STATUS_COOLING, STATUS_UNKNOWN, STATUS_WARN } from './statusPalette';
 	import {
@@ -93,18 +95,9 @@
 		action: STATUS_BURNING,
 		goal: STATUS_UNKNOWN
 	};
-	const TYPE_MARK: Record<ItemType, string> = {
-		decision: '◆',
-		preparation: '◇',
-		action: '●',
-		goal: '◎'
-	};
 
 	function typeColor(item: WarpItem): string {
 		return item.type === null ? STATUS_UNKNOWN : TYPE_COLOR[item.type];
-	}
-	function typeMark(item: WarpItem): string {
-		return item.type === null ? '▫' : TYPE_MARK[item.type];
 	}
 
 	// The repo lens — a second filter axis beside the topic heddles, self-
@@ -179,12 +172,7 @@
 		style:scroll-margin-top="var(--sticky-stack-h, 16px)"
 	>
 		<div class="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
-			<span
-				class="shrink-0 font-mono text-[10px]"
-				style={band === 'ready' ? `color: ${typeColor(item)}` : ''}
-				class:text-ink-mute={band === 'held'}
-				aria-hidden="true">{typeMark(item)}</span
-			>
+			<span class="shrink-0 text-[10px]"><Mark m={itemMark(item.type, item.state)} /></span>
 			<button
 				type="button"
 				class="min-w-[9ch] flex-1 cursor-pointer break-words text-left leading-tight {band ===

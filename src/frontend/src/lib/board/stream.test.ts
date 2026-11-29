@@ -62,12 +62,15 @@ test("a wish draws its birth, its last delivery and its verdict; a letter its si
 		NOW
 	);
 	deepEqual(
-		s.bands[0].marks.map((m) => [STREAM_MARK[m.kind], m.at.slice(11, 13)]),
+		s.bands[0].marks.map((m) => [
+			`${STREAM_MARK[m.kind].kind} ${STREAM_MARK[m.kind].state}`,
+			m.at.slice(11, 13)
+		]),
 		[
-			['○', '01'],
-			['→', '03'],
-			['✓', '04'],
-			['·', '09']
+			['wish open', '01'],
+			['delivery open', '03'],
+			['verdict agree', '04'],
+			['letter res', '09']
 		]
 	);
 	equal(s.bands[0].marks[2].title, 'agreed: line w-1');

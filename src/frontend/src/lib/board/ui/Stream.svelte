@@ -4,6 +4,7 @@
 	// letter or wish. stream.ts lays it out; this only draws it.
 	import { board } from './board.svelte.ts';
 	import { stream, STREAM_MARK } from '../stream.ts';
+	import Mark from '../../Mark.svelte';
 	let { order, now }: { order: string[]; now: number } = $props();
 	const b = board();
 	const s = $derived(stream(order, b.letters, b.model?.wishes ?? [], now));
@@ -36,7 +37,8 @@
 							style:left={pct(m.x)}
 							style:--lane={m.lane}
 							title="{hhmm(m.at)} {m.title}"
-							onclick={() => b.openBead(m.ref)}>{STREAM_MARK[m.kind]}</button
+							onclick={() => b.openBead(m.ref)}
+							><Mark m={STREAM_MARK[m.kind]} title={m.title} /></button
 						>{/each}
 				</div>
 			</li>

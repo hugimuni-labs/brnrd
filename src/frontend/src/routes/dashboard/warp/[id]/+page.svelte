@@ -144,7 +144,7 @@
 				<p class="mt-1.5 font-mono text-[11px] text-stone-400 italic">{item.returnNote}</p>
 			{/if}
 			<p class="mt-2 font-mono text-[10px] text-ink-quiet">
-				<a href={resolve('/dashboard/warp')} class="hover:text-stone-300">← the warp</a>
+				<a href={resolve('/dashboard/warp')} class="hover:text-stone-300">‹ the warp</a>
 			</p>
 			{#if topics.length > 0}
 				<p class="mt-2 flex flex-wrap gap-x-3 gap-y-1 font-mono text-[11px] text-ink-quiet">

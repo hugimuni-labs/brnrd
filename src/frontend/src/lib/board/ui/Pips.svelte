@@ -22,7 +22,7 @@
 	type="button"
 	class="pips"
 	data-pip={w.wish}
-	title={`${n} of 5: ${st.map((s) => (s.on ? '● ' : '○ ') + stageText(s)).join(' · ')}. Open the wish`}
+	title={`${n} of 5: ${st.map((s) => (s.on ? 'done: ' : 'not yet: ') + stageText(s)).join(' · ')}. Open the wish`}
 	onclick={(e) => {
 		e.stopPropagation();
 		b.openBead(w.wish);

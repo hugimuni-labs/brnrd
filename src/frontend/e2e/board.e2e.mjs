@@ -127,13 +127,13 @@ test('topics has its own path; a quote opens and back returns to the board', asy
 	assert.equal(await page.locator('#board').count(), 0);
 	await row.click();
 	assert.match(await row.locator('.from-body').innerText(), /Chose four states/);
-	await page.getByRole('link', { name: '← board', exact: true }).click();
+	await page.getByRole('link', { name: '‹ board', exact: true }).click();
 	await page.waitForURL(B.base);
 	await page.locator('[data-column="alpha"]').waitFor({ state: 'attached' });
 	await page.goto(new URL('topics', B.base).href);
 	await page.locator('[data-topic="board"]').waitFor();
 	assert.deepEqual(B.errors, []);
-	await page.getByRole('link', { name: '← board', exact: true }).click();
+	await page.getByRole('link', { name: '‹ board', exact: true }).click();
 	await page.waitForURL(B.base);
 	await page.locator('[data-column="alpha"]').waitFor({ state: 'attached' });
 });

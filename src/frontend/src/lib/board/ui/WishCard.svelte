@@ -75,7 +75,7 @@
 			{#each ls as l (l.id)}<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 				<div class="lrow" class:quiet={l.chatter} onclick={() => b.openBead(l.id)}>
 					<b
-						>{l.notice ? 'loom' : personLabel(l.from, b.model?.person_names)} → {String(
+						>{l.notice ? 'loom' : personLabel(l.from, b.model?.person_names)} to {String(
 							l.to || ''
 						).replace(/^thread:/, '')}</b
 					>

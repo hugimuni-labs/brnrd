@@ -246,7 +246,7 @@
 		{#if view === 'board'}
 			<a class="topics-link" href={resolve('/topics')}>topics</a>
 		{:else}
-			<a class="topics-link" href={resolve('/')}>← board</a>
+			<a class="topics-link" href={resolve('/')}>‹ board</a>
 		{/if}
 		<b>fuel</b>
 		<span id="fuel" title={headerFuel(b.model?.fuel)}>
@@ -395,7 +395,7 @@
 			name="Activity"><Activity /></RenderScope
 		>{/if}
 	<footer>
-		{#if view === 'board'}← goals and threads · what waits in the middle / pick a goal or a name to
+		{#if view === 'board'}goals and threads · what waits in the middle / pick a goal or a name to
 			open it / the counts bring back what waits / the input writes to the inbox as you /
 		{:else}topics · tap a page to unfold its newest entry /
 		{/if} <span data-page-version>{version.slice(0, 8)}</span>

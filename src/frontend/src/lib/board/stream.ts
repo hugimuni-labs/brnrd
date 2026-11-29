@@ -4,14 +4,15 @@
 // along the window, so the page lays them out with a percentage and no geometry.
 import { SETTLED } from './order.ts';
 import type { Letter, Wish } from './types.ts';
+import type { MarkRef } from '../marks.ts';
 
 export type StreamKind = 'person' | 'resident' | 'born' | 'delivered' | 'judged';
-export const STREAM_MARK: Record<StreamKind, string> = {
-	person: '▮',
-	resident: '·',
-	born: '○',
-	delivered: '→',
-	judged: '✓'
+export const STREAM_MARK: Record<StreamKind, MarkRef> = {
+	person: { kind: 'letter', state: 'processed' },
+	resident: { kind: 'letter', state: 'res' },
+	born: { kind: 'wish', state: 'open' },
+	delivered: { kind: 'delivery', state: 'open' },
+	judged: { kind: 'verdict', state: 'agree' }
 };
 // `lane` is the mark's row inside its band: marks closer than GAP share no lane, so none covers another
 export type StreamMark = {

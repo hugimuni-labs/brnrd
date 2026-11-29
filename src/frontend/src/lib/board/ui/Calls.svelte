@@ -2,7 +2,8 @@
 	// The inbox's stack of calls: one counted line that unfolds on a tap; a card he opened stands (wvut8 1). done/agree
 	// sends at once, correct arms the composer.
 	import type { Call } from '../types.ts';
-	import { allCalls, answered, stack } from '../calls.ts';
+	import { allCalls, answered, callMark, stack } from '../calls.ts';
+	import Mark from '../../Mark.svelte';
 	import { hm } from '../text.ts';
 	import { board } from './board.svelte.ts';
 	import Ref from './Ref.svelte';
@@ -59,7 +60,7 @@
 					b.openBead(c.wish, 'keep');
 				}}
 			>
-				<span class="led"></span>
+				<Mark m={callMark(c, !!a)} />
 				{#if a}
 					<span class="k">{ask && a.verdict === 'agree' ? 'done' : a.verdict}</span><span class="q"
 						>{c.line}</span

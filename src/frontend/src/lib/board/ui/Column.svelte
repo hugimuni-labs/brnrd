@@ -107,7 +107,7 @@
 	>
 		<h2>
 			<button type="button" class="home" aria-label="back to the overview" onclick={() => b.home()}
-				>←</button
+				>‹</button
 			>
 			{#if B.state === 'settled'}<button
 					type="button"
@@ -166,8 +166,8 @@
 				>{/if}
 		</div>
 		{#if inbox}<div class="wish">
-				{#if W}done above, open below · newest at the bottom<br />heard → read → granting →
-					delivered → agreed{:else}Every thread · {letters.length} letters<br />Time order · thread
+				{#if W}done above, open below · newest at the bottom<br />heard · read · granting ·
+					delivered · agreed{:else}Every thread · {letters.length} letters<br />Time order · thread
 					colours{/if}
 			</div>{/if}
 	</div>

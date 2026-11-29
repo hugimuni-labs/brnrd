@@ -76,12 +76,14 @@ test('a letter feeding two wishes: both show below it, and it files as both', as
 			.evaluateAll((r) => r.map((x) => x.dataset.bead)),
 		[BRAVO, CHARLIE]
 	);
-	// charlie has an open ask on it: ● is the asked wish, and nothing else on the sheet wears it
-	ok(
-		(await B.page.locator(`#bead .down .bd.exchange[data-bead="${CHARLIE}"] i.g`).textContent()) ===
-			'●'
+	// charlie wears its own mark, a wish; the open ask on it is its own mark, never the wish's
+	equal(
+		await B.page
+			.locator(`#bead .down .bd.exchange[data-bead="${CHARLIE}"] i.g svg.mark`)
+			.getAttribute('data-kind'),
+		'wish'
 	);
-	equal(await B.page.locator('#bead .me .dir').textContent(), 'ada → resident');
+	equal(await B.page.locator('#bead .me .dir').textContent(), 'ada to resident');
 	const width = await B.page.locator('#bead').evaluate((e) => e.getBoundingClientRect().width);
 	ok(width <= 390, `the sheet fits the phone (${width})`);
 	deepEqual(B.errors, []);

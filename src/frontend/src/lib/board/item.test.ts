@@ -1,8 +1,19 @@
 import { test } from 'node:test';
 import { deepEqual, equal } from 'node:assert/strict';
-import { around, cited, deliveries, filings, threadOf, verdictLine, wishMark } from './item.ts';
+import {
+	around,
+	cited,
+	deliveries,
+	filings,
+	letterMark,
+	threadOf,
+	verdictMark,
+	wishMark
+} from './item.ts';
+import type { MarkRef } from '../marks.ts';
 import type { Letter, Model, Wish } from './types.ts';
 
+const ref = (m: MarkRef) => `${m.kind} ${m.state}`;
 const at = (m: number) =>
 	new Date(Date.UTC(2026, 10, 28, 9, m)).toISOString().replace('.000Z', 'Z');
 const wish = (id: string, extra: Partial<Wish> = {}): Wish => ({
@@ -40,10 +51,10 @@ test('a letter feeding two wishes files as both, each with its mark and time', (
 	};
 	const m = model([l], [wish('w-a', { at: at(2) }), wish('w-b', { at: at(3) })]);
 	deepEqual(
-		filings(l, m, new Set(['w-b'])).map((f) => [f.k, f.wish, f.mark, f.at]),
+		filings(l, m).map((f) => [f.k, f.wish, f.mark && ref(f.mark), f.at]),
 		[
-			['wish', 'w-a', '○', at(2)],
-			['wish', 'w-b', '●', at(3)]
+			['wish', 'w-a', 'wish open', at(2)],
+			['wish', 'w-b', 'wish open', at(3)]
 		]
 	);
 });
@@ -51,7 +62,7 @@ test('a letter feeding two wishes files as both, each with its mark and time', (
 test('chatter, silent, held and correction are said in words, and no filing says "not filed"', () => {
 	const m = model([{ id: 'r', at: at(4), from: 's-x', body: '' }], []);
 	const base = { at: at(0), from: 'person:ada', person: true, body: '' };
-	const f = (l: Partial<Letter>) => filings({ id: 'l', ...base, ...l } as Letter, m, new Set())[0];
+	const f = (l: Partial<Letter>) => filings({ id: 'l', ...base, ...l } as Letter, m)[0];
 	deepEqual([f({ chatter: ['r'] }).k, f({ chatter: ['r'] }).at], ['chatter', at(4)]);
 	equal(f({ triage: 'silent joke' }).text, 'silent · joke');
 	equal(f({ triage: 'held sender-mismatch' }).text, 'held · sender-mismatch');
@@ -59,12 +70,22 @@ test('chatter, silent, held and correction are said in words, and no filing says
 	deepEqual([f({}).k, f({}).text], ['none', 'not filed']);
 });
 
-test('the marks: an ask ←, an asked wish ●, a move ↓, a wish of his ○', () => {
-	const asks = new Set(['w-asked']);
-	equal(wishMark(wish('w-ask', { parent: 'w-x' }), asks), '←');
-	equal(wishMark(wish('w-asked'), asks), '●');
-	equal(wishMark(wish('w-move', { goal: 'growth' }), asks), '↓');
-	equal(wishMark(wish('w-his', { goal: 'growth', yours: true }), asks), '○');
+test('the marks, from the one table: an ask, a move, a wish of his, each by how far along it is', () => {
+	equal(ref(wishMark(wish('w-ask', { parent: 'w-x' }))), 'ask open');
+	equal(ref(wishMark(wish('w-ask', { parent: 'w-x', state: 'answered' }))), 'ask done');
+	equal(ref(wishMark(wish('w-move', { goal: 'growth' }))), 'move open');
+	equal(ref(wishMark(wish('w-move', { goal: 'growth', state: 'granting' }))), 'move work');
+	equal(ref(wishMark(wish('w-his', { goal: 'growth', yours: true }))), 'wish open');
+	equal(ref(wishMark(wish('w-his', { yours: true, state: 'accepted' }))), 'wish done');
+});
+
+test('his letter is sent until something came of it, then processed; the resident writes, the loom notices', () => {
+	const l = (x: Partial<Letter>) =>
+		({ id: 'l', at: at(0), from: 'person:ada', body: '', ...x }) as Letter;
+	equal(ref(letterMark(l({ person: true }))), 'letter sent');
+	equal(ref(letterMark(l({ person: true, triage: 'silent joke' }))), 'letter processed');
+	equal(ref(letterMark(l({ from: 's-x' }))), 'letter res');
+	equal(ref(letterMark(l({ from: 'loom', notice: true }))), 'letter loom');
 });
 
 test('every cited letter is above a wish, oldest first, each once', () => {
@@ -112,11 +133,11 @@ test('deliveries come newest first, each with its own verdict or what he said ab
 			['PR #1', undefined, ['c']]
 		]
 	);
-	deepEqual(ds.map(verdictLine), [
-		{ mark: '✓', text: 'agreed' },
-		{ mark: '→', text: 'corrected' }
-	]);
-	deepEqual(verdictLine({ result: {}, said: [] }), { mark: '→', text: 'verdict · none yet' });
+	deepEqual(
+		ds.map((d) => ref(verdictMark(d))),
+		['verdict agree', 'verdict correct']
+	);
+	equal(ref(verdictMark({ result: {}, said: [] })), 'verdict wait');
 });
 
 test('time reads a letter in the column it was pressed in, else its own thread, among its neighbours', () => {

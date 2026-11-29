@@ -49,7 +49,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import account
+from . import account, marks
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from .account import AccountContext
@@ -578,7 +578,6 @@ def blockers_on_you(goal_id: str, items: list[WarpItem]) -> list[WarpItem]:
     ]
 
 
-_TYPE_MARK = {"decision": "◆", "preparation": "◇", "action": "●", None: "▫"}
 _TYPE_ORDER = {"decision": 0, "preparation": 1, "action": 2, None: 3}
 
 #: A ready item whose file has not changed in this long collapses to its id.
@@ -635,7 +634,7 @@ def render_index(
     ]
 
     def line(item: WarpItem) -> str:
-        parts = [f"- {item.id} {_TYPE_MARK[item.type]} {item.type or 'untyped'}"]
+        parts = [f"- {item.id} {marks.glyph(*marks.item_mark(item.type, item.state))} {item.type or 'untyped'}"]
         if item.topics:
             parts.append("· " + " ".join(item.topics))
         blockers_now = open_blockers(item, by_id)
@@ -647,7 +646,7 @@ def render_index(
         return " ".join(parts)
 
     def goal_line(goal: WarpItem) -> str:
-        parts = [f"- {goal.id} ◎ goal — {goal.headline}"]
+        parts = [f"- {goal.id} {marks.glyph('goal')} goal — {goal.headline}"]
         spine = " ".join(
             f"{key}: {value}"
             for key, value in (

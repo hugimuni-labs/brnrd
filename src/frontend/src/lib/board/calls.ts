@@ -2,6 +2,7 @@
 // in one click or correct in the composer, sent as his letter tied to the wish. It collapses once that letter is in
 // the ledger (c.closed), or while it is still pending here; nothing else is stored, so a reload shows the same.
 import type { Call, Letter, Thread } from './types.ts';
+import type { MarkRef } from '../marks.ts';
 
 export type Answer = { verdict: string; at?: string; pending: boolean };
 
@@ -84,3 +85,10 @@ export const verdictLetter = (act: 'done' | 'agree', wish: string) => ({
 export const correctDraft = (wish: string) => `Not quite on &${wish}, I think: `;
 export const armedVerdict = (armed: string | null, body: string) =>
 	armed && body.includes('&' + armed) ? { wish: armed, verdict: 'correct' } : {};
+
+// A card's mark, from the one table: an ask waits for him until answered; a delivery waits to be judged until his
+// verdict is in.
+export const callMark = (c: Call, answeredYet: boolean): MarkRef =>
+	c.kind === 'ask'
+		? { kind: 'ask', state: answeredYet ? 'done' : 'open' }
+		: { kind: 'delivery', state: answeredYet ? 'done' : 'open' };

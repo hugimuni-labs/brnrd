@@ -26,7 +26,7 @@ test('a display name labels the header, wish letters, ledger and bead authors', 
 		await B.page.reload();
 		await B.page.waitForSelector('.sheet');
 		// the item view opens a letter with who wrote it to whom (board-focus design.md, distance three)
-		assert.match(await B.page.locator('.sheet').innerText(), /Ada Lovelace → resident/);
+		assert.match(await B.page.locator('.sheet').innerText(), /Ada Lovelace to resident/);
 		const letter = B.page.locator('[data-column="inbox"] [data-letter="letter:mine:100"]');
 		assert.match(await letter.innerText(), /Ada Lovelace/);
 		assert.deepEqual(B.errors, []);

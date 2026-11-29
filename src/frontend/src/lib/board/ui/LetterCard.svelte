@@ -58,10 +58,10 @@
 	onclick={press}
 >
 	{#if shut}
-		<b>{who} → {String(l.to || '').replace(/^thread:/, '')}</b>
+		<b>{who} to {String(l.to || '').replace(/^thread:/, '')}</b>
 		{line.slice(0, 80)}{line.length > 80 ? '…' : ''}
 	{:else}
-		{#if inbox}{#each l.threads || [] as t, i (t)}{i ? ' → ' : ''}<button
+		{#if inbox}{#each l.threads || [] as t, i (t)}{i ? ', ' : ''}<button
 					type="button"
 					class="thread-chip"
 					style:--t={hue(t)}
@@ -79,7 +79,7 @@
 				}}>disposition</button
 			>{/if}
 		<small title="{l.at.slice(0, 19).replace('T', ' ')} UTC"
-			>{who} → {l.to || ''}{#if l.typed_by}
+			>{who} to {l.to || ''}{#if l.typed_by}
 				· <span class="typed">typed by {l.typed_by}</span>{/if} · {hm(l.at)}</small
 		>
 		{#if q[0] != null}<!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -107,7 +107,7 @@
 					.map((id) => b.model?.byId.get(id))
 					.filter(Boolean) as x (x!.id)}<div class="row">
 						<b
-							>{sender(x!, b.model?.person_names)} → {String(x!.to || '').replace(
+							>{sender(x!, b.model?.person_names)} to {String(x!.to || '').replace(
 								/^thread:/,
 								''
 							)}</b
