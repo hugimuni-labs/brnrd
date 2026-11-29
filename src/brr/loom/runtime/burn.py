@@ -14,7 +14,7 @@ Numbers, not verdicts (letter 11978): the body does the arithmetic.
   rooms (a person's own session, another install) are ``other``.
 - Points per token is measured, not assumed: the points used since the window
   opened over the weighted tokens every transcript on this machine sent in that
-  time. Under ``MIN_USED`` points the ratio is noise and the burn is ``?``.
+  time. Under ``MIN_USED`` points the ratio is noise and burn is omitted.
 - ``molt`` is the median weighted tokens from a new body's first request to its
   first act (the ``molt.cost`` fact's time), over the thread's last ten molts on
   this engine, else the engine's last ten, in the same points.
@@ -333,9 +333,10 @@ def window(home, facts, shell: str, payload) -> dict | None:
         return _WINDOW[key][1]
     reset = _reset(session)
     start = reset - WINDOW if reset > at else at - RECENT
-    rows = [row for row in requests(home, facts, shell, min(start, at - RECENT), at) if row[0] <= at]
+    rows = [row for row in requests(home, facts, shell, min(start, at - RECENT), at)
+            if start <= row[0] <= at]
     used = 100 - float(session["left_pct"])
-    spent = sum(weight for stamp, weight, _ in rows if stamp >= start)
+    spent = sum(weight for _, weight, _ in rows)
     ratio = used / spent if used >= MIN_USED and spent > 0 else None
     by: dict[str, float] = {}
     for stamp, weight, thread in rows:
@@ -356,9 +357,7 @@ def line(home, facts, shell: str, payload, thread: str, seated: bool) -> str:
     if found["reset_min"] is not None:
         parts.append(f"reset in {found['reset_min']}m")
     ratio = found["ratio"]
-    if ratio is None:
-        parts.append("burn ?%/h")
-    else:
+    if ratio is not None:
         per_h = {name: weight * ratio * 3600 / RECENT for name, weight in found["recent"].items()}
         text = f"burn {sum(per_h.values()):.0f}%/h"
         top = [f"{name} {rate:.0f}" for name, rate in sorted(per_h.items(), key=lambda row: -row[1])[:TOP]
