@@ -12,7 +12,6 @@ import { unechoed } from '../ledger.ts';
 import { forget, rememberIndex, remembering, type Held } from '../cache.ts';
 import { DEFAULT_STATES, readFilters } from '../order.ts';
 import { EMPTY, PLACE, paneScroll, readPlace, type Place } from '../place.ts';
-import { INBOX } from '../sides.ts';
 
 const KEY = Symbol('board');
 const local = (k: string, d: string) =>
@@ -48,9 +47,10 @@ export class Board {
 	// One tap from any column back to the overview on a phone, and a row's way into its column; Board.svelte sets both.
 	home: () => void = () => {};
 	go: (id: string) => void = () => {};
-	// On a desktop the overview shows one thread column beside it, the one last opened; a phone shows every column in
-	// a row and ignores this. A jump to a letter in another thread opens that thread here first.
-	opened = $state<string>(INBOX);
+	// On a desktop the middle shows one thing beside the overview: what waits for him (null), one thread column (its
+	// id) or one goal and its wishes (`goal:<id>`); a phone shows every column in a row and ignores this. A jump to a
+	// letter in another thread opens that thread here first.
+	opened = $state<string | null>(null);
 	filter(state: BoardState) {
 		if (!this.filters.delete(state)) this.filters.add(state);
 		if (!this.filters.size)

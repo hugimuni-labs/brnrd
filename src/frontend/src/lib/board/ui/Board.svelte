@@ -27,9 +27,8 @@
 	import { barGauge } from '../../loomSnapshot.ts';
 	import FuelMarks from '../../FuelMarks.svelte';
 	import { INBOX } from '../sides.ts';
-	import { dur, hue, secs } from '../text.ts';
-	import { liveOf, what } from '../tape.ts';
-	import { face, LIVE, LOG, moves, seen, waitOf, type Seen } from '../rail.ts';
+	import { hue } from '../text.ts';
+	import { allCalls, answered } from '../calls.ts';
 	import Column from './Column.svelte';
 	import Topics from './Topics.svelte';
 	import WorkViews from './WorkViews.svelte';
@@ -39,6 +38,7 @@
 	import Links from './Links.svelte';
 	import Composer from './Composer.svelte';
 	import Overview from './Overview.svelte';
+	import Desk from './Desk.svelte';
 	import Activity from './Activity.svelte';
 	import { Board, provide } from './board.svelte.ts';
 	import type { Held } from '../cache.ts';
@@ -107,43 +107,29 @@
 		if (b.model) untrack(place);
 	});
 
-	const rail = $derived(
-		(b.model?.threads || []).flatMap((t) => {
-			const s = (t.strands || []).slice(-1)[0];
-			if (!s || t.status === 'settled' || !LIVE.includes(s.state || '')) return [];
-			return [{ t, s, lv: liveOf(s, b.model!.live) }];
-		})
-	);
-	// A strand whose state moved since the last index flashes and logs `HH:MM:SS thread was→now` (the last six).
-	let prev: Seen | null = null;
-	let flash = $state(new Set<string>()),
-		railLog = $state<string[]>([]),
-		tick = $state(0);
+	let tick = $state(0);
 	// The face tick also moves the reset wedges. Reading `tick` is what subscribes.
 	const fuelNow = $derived.by(() => {
 		void tick;
 		return Date.now();
 	});
+	// The top bar's two counts (board-focus design, the desktop): a tap there brings what waits back to the middle.
+	const waiting = $derived(
+		allCalls(b.model?.threads ?? []).filter((c) => !c.stale && !answered(c, b.pending))
+	);
+	const asks = $derived(waiting.filter((c) => c.kind === 'ask').length);
+	// The middle on a desktop: what waits (the desk), a goal (the desk, picked), or one column; with nothing waiting
+	// and nothing picked, the inbox's letters stand in for the stream the design draws.
+	const middle = $derived.by(() => {
+		const o = b.opened;
+		if (o?.startsWith('goal:')) return o;
+		if (o && order.includes(o)) return o;
+		return waiting.length ? 'desk' : INBOX;
+	});
 	const resident = $derived(residentText(b.model?.presence, b.model?.fuel));
 	const closed = $derived(residentClosed(b.model?.presence, b.model?.fuel));
 	// Closed until he taps. A newer snapshot updates the words and leaves this open.
 	let residentOpen = $state(false);
-	$effect(() => {
-		const threads = b.model?.threads;
-		// A cold paint is not a first look: threads still arriving did not move. The first whole model is the baseline.
-		if (!threads || b.model?.partial) return;
-		untrack(() => {
-			const now = seen(threads),
-				m = moves(prev, now, new Date().toISOString());
-			prev = now;
-			if (!m.changed.size) return;
-			railLog = [...m.lines, ...railLog].slice(0, LOG);
-			flash = m.changed;
-			// on, then off two frames later, so the span fades from the flash over its 3 s transition
-			requestAnimationFrame(() => requestAnimationFrame(() => (flash = new Set())));
-		});
-	});
-
 	// A newer page (v44hse5kpf, 4912; his steer 4a46d017): never reloaded for him. A tiny `update` mark beside the
 	// connection takes it on a click, the draft and its armed wish riding sessionStorage across; a fetch failing on
 	// old code makes the mark loud, and still waits for his click.
@@ -304,6 +290,17 @@
 		<div id="resident">
 			<button
 				type="button"
+				id="waits"
+				class:on={middle === 'desk'}
+				title="what waits for you, answerable where it stands"
+				onclick={() => (b.opened = null)}
+				><span class="ov-asks" class:none={!asks}>needs you {asks}</span> ·
+				<span class="ov-ready" class:none={waiting.length === asks}
+					>ready to judge {waiting.length - asks}</span
+				></button
+			>
+			<button
+				type="button"
 				class="closed"
 				aria-expanded={residentOpen}
 				title={closed.line}
@@ -339,23 +336,6 @@
 					</button>
 				{/each}
 			</div>
-			<nav id="rail" aria-label="strands">
-				{#each rail as r (r.s.id)}<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-					<span
-						data-thread={r.t.id}
-						data-strand={r.s.id}
-						class:flash={flash.has(r.s.id)}
-						style:--h={hue(r.t.id)}
-						onclick={() => b.openBead(r.s.id)}
-						>{#if r.t.board?.state === 'seated'}<b class="pulse"></b>{/if}<i data-state={r.s.state}
-							>{face(b.model?.faces, r.s.state, tick)}</i
-						>
-						{r.t.id} · {r.s.id.slice(-6)} · {waitOf(r.t, r.s.state)}{#if r.lv}<em
-								data-since={r.lv.since}
-								>{` · ${r.lv.verb}${r.lv.since ? ' ' + dur(secs(r.lv.since, new Date(b.now).toISOString())) : ''}`}</em
-							>{#if r.lv.open[0]}{` · ${what(r.lv.open[0]).slice(0, 40)}`}{/if}{/if}</span
-					>{/each}{#each railLog as x, i (i)}<span class="log">{x}</span>{/each}
-			</nav>
 			<nav id="tabs" aria-label="columns">
 				{#each order as id (id)}<a
 						href="#{id}"
@@ -377,10 +357,12 @@
 							settled={settled.length}
 							onCalls={(v) => (workView = v)}
 						/></RenderScope
-					>{/if}
+					>{#if middle === 'desk' || middle.startsWith('goal:')}<RenderScope name="Desk"
+							><Desk goal={middle.startsWith('goal:') ? middle.slice(5) : null} /></RenderScope
+						>{/if}{/if}
 				{#each order as id (id)}
 					<!-- a desktop shows only the opened one; a phone shows them all in a row -->
-					<div class="slot" class:opened={id === b.opened}>
+					<div class="slot" class:opened={id === middle}>
 						{#if id === INBOX}<RenderScope name="Column"
 								><Column t={inbox} inbox letters={b.letters} /></RenderScope
 							>

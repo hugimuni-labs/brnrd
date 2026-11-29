@@ -213,7 +213,13 @@ test('at 900 wide the overview and the one thread it opened stand side by side, 
 		const mid = r.y + r.height / 2;
 		const at = (px) => col.contains(document.elementFromPoint(px, mid));
 		const shown = [...document.querySelectorAll('#board .column')].filter((c) => c.offsetParent);
-		return { ov: ov.right, left: r.x, right: r.right, both: at(r.x + 4) && at(r.right - 4), shown: shown.length };
+		return {
+			ov: ov.right,
+			left: r.x,
+			right: r.right,
+			both: at(r.x + 4) && at(r.right - 4),
+			shown: shown.length
+		};
 	});
 	ok(seen.left >= seen.ov - 1, `alpha starts after the overview: ${JSON.stringify(seen)}`);
 	ok(seen.right <= 900, `the column ends at ${seen.right}`);

@@ -11,7 +11,8 @@ let B;
 before(async () => (B = await open()));
 after(() => B?.close());
 
-const ready = () => B.page.waitForSelector('.brd .column.threadcol', { state: 'attached', timeout: 60_000 });
+const ready = () =>
+	B.page.waitForSelector('.brd .column.threadcol', { state: 'attached', timeout: 60_000 });
 const newer = () => B.page.evaluate(() => (window.__board.newer = true));
 const mark = () => B.page.evaluate(() => (window.__same = 1));
 const state = () =>

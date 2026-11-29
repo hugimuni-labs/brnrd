@@ -33,7 +33,8 @@ before(
 );
 after(() => B?.close());
 
-const ready = () => B.page.waitForSelector('.brd .column.threadcol', { state: 'attached', timeout: 60_000 });
+const ready = () =>
+	B.page.waitForSelector('.brd .column.threadcol', { state: 'attached', timeout: 60_000 });
 const col = () => B.page.locator('[data-column="charlie"] .messages');
 const since = (n) => B.requests.slice(n).filter((p) => p.startsWith('/v1/loom/'));
 const place = () => B.page.evaluate(() => JSON.parse(localStorage.getItem('board.place')));
