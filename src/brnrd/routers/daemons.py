@@ -1577,6 +1577,87 @@ def post_message(
     return schemas.MessageAck(platform=payload.platform, message_id=message_id)
 
 
+#: Telegram's own ceiling for a bot's upload: a larger body is refused unread.
+_MAX_FILE_BYTES = 50 * 1024 * 1024
+
+
+@router.post("/files", response_model=schemas.MessageAck)
+async def post_file(
+    request: Request,
+    platform: str = Query("telegram", min_length=1, max_length=32),
+    chat_id: str = Query(..., min_length=1, max_length=64),
+    name: str = Query(..., min_length=1, max_length=255),
+    reply_to: str | None = Query(None, max_length=64),
+    principal: Principal = Depends(admit_send),
+    db: Session = Depends(get_db),
+):
+    """Send one file to a known account chat: the outbound twin of the attachment proxy.
+
+    The body is the file's bytes. They pass through memory to the platform
+    and are never stored, as an incoming attachment is never stored. The chat
+    must be one an event of this account came from, as for ``/messages``.
+    ``reply_to`` threads the file under a message already sent (the text it
+    belongs to). A picture goes as a photo, anything else as a document.
+    """
+    if platform != "telegram":
+        raise HTTPException(
+            status_code=status.HTTP_501_NOT_IMPLEMENTED,
+            detail=f"platform {platform!r} cannot carry a file yet",
+        )
+    declared = request.headers.get("content-length")
+    if declared and declared.isdecimal() and int(declared) > _MAX_FILE_BYTES:
+        raise HTTPException(status_code=413, detail="file exceeds the 50 MB a Telegram bot may send")
+    chunks, size = [], 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > _MAX_FILE_BYTES:
+            raise HTTPException(status_code=413, detail="file exceeds the 50 MB a Telegram bot may send")
+        chunks.append(chunk)
+    content = b"".join(chunks)
+    if reply_to is not None and not reply_to.isdecimal():
+        raise HTTPException(status_code=422, detail="reply_to is not a Telegram message id")
+    if not content:
+        raise HTTPException(status_code=422, detail="empty file")
+    settings = request.app.state.settings
+
+    def send() -> str:
+        address = _most_recent_reply_to(db, principal.account_id, platform, chat_id)
+        if address is None:
+            raise HTTPException(status_code=404, detail=f"unknown {platform} chat {chat_id!r} for this account")
+        if not settings.telegram_bot_token:
+            raise HTTPException(status_code=503, detail="telegram is not configured on this deployment")
+        from ..platforms import telegram as tg
+        try:
+            message_id = tg.send_file(
+                settings.telegram_bot_token, address["chat_id"], name, content,
+                topic_id=address.get("topic_id") or None,
+                reply_to_message_id=None if reply_to is None else int(reply_to),
+            )
+        except httpx.HTTPError as e:
+            # No answer from Telegram: the file may have arrived. 504 keeps
+            # it uncertain for the daemon. 422 below is Telegram's refusal:
+            # never sent, and a gateway's own 502 cannot be mistaken for it.
+            raise HTTPException(
+                status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                detail=_safe_detail(f"{platform} file send gave no answer: {e}"),
+            ) from e
+        except Exception as e:
+            raise HTTPException(
+                status_code=422,
+                detail=_safe_detail(f"{platform} refused the file: {e}"),
+            ) from e
+        if message_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                detail="telegram accepted the file but returned no message id",
+            )
+        _touch_daemon(db, principal)
+        return message_id
+
+    message_id = await anyio.to_thread.run_sync(send)
+    return schemas.MessageAck(platform=platform, message_id=message_id)
+
+
 @router.post("/card", response_model=schemas.CardAck)
 def post_card(request: Request, payload: schemas.CardPost, principal: Principal = Depends(admit_send), db: Session = Depends(get_db)):
     settings = request.app.state.settings

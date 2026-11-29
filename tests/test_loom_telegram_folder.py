@@ -24,6 +24,7 @@ def bot(tmp_path, monkeypatch):
         offsets = []
         failure = None
         downloads = 0
+        refuse = set()
     bot = Bot()
 
     class API(BaseHTTPRequestHandler):
@@ -52,6 +53,8 @@ def bot(tmp_path, monkeypatch):
                 self.reply(dict(ok=True, result=dict(id=1, is_bot=True, username='ada_bot')))
             elif method == 'getFile':
                 self.reply(dict(ok=True, result=dict(file_path='photo.jpg')))
+            elif method in bot.refuse:
+                self.reply(dict(ok=False, error_code=400, description='PHOTO_INVALID_DIMENSIONS'), 400)
             else:
                 if bot.failure is not None and len(bot.sent) >= bot.failure:
                     self.reply(dict(ok=False, error_code=403), 403)
@@ -303,6 +306,27 @@ def test_out_sends_an_attached_file_as_a_document_under_the_text(bot, tmp_path):
     body = form['multipart']
     assert b'filename="report.pdf"' in body and b'%PDF the report' in body
     assert b'"message_id": 101' in body  # a reply to the text it belongs to
+
+
+def test_out_sends_an_attached_picture_as_a_photo(bot, tmp_path):
+    blob = tmp_path / 'blob'
+    blob.write_bytes(b'\x89PNG picture')
+    result = run_out(bot, tmp_path, 'the board', attach=str(blob), **{'attach-name': 'board.png'})
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == dict(ids=['42:101', '42:102'])
+    assert [m for m, _ in bot.sent] == ['sendMessage', 'sendPhoto']
+    body = bot.sent[1][1]['multipart']
+    assert b'name="photo"; filename="board.png"' in body and b'\x89PNG picture' in body
+
+
+def test_a_picture_telegram_refuses_as_a_photo_goes_as_a_document(bot, tmp_path):
+    bot.refuse = {'sendPhoto'}
+    blob = tmp_path / 'blob'
+    blob.write_bytes(b'\x89PNG a long strip')
+    result = run_out(bot, tmp_path, 'strip', attach=str(blob), **{'attach-name': 'strip.png'})
+    assert result.returncode == 0, result.stderr
+    assert [m for m, _ in bot.sent] == ['sendMessage', 'sendDocument']
+    assert b'name="document"; filename="strip.png"' in bot.sent[1][1]['multipart']
 
 
 def test_out_past_the_bot_limit_says_the_file_stays_on_the_host(bot, tmp_path):

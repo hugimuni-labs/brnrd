@@ -6,13 +6,9 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import Refused, call, message_id, reply_id, send_document
-from brr.channels.telegram import split_message
+from common import Refused, call, message_id, reply_id, send_file
+from brr.channels.telegram import DOCUMENT_MAX, split_message
 from brr.loom.runtime.port import parse_frontmatter
-
-
-# A bot's sendDocument limit: https://core.telegram.org/bots/api#senddocument
-DOCUMENT_MAX = 50 * 2**20
 
 
 def deliver(path):
@@ -43,7 +39,7 @@ def deliver(path):
                         'may send; it stays on the host at the path above.')
                 result = call('sendMessage', dict(chat_id=chat, text=note))
             else:
-                result = send_document(chat, blob, name, reply_to=first)
+                result = send_file(chat, blob, name, reply_to=first)
             ids.append(message_id(chat, result['message_id']))
     except Refused as exc:
         print(str(exc), file=sys.stderr)
