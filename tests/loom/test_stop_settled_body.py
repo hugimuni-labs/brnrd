@@ -64,7 +64,10 @@ proc = subprocess.run(
      "--why", "stop the worker", "--room", str(ctx.room)],
     text=True, capture_output=True,
 )
-Path({out_path!r}).write_text((proc.stdout or "") + (proc.stderr or "") + "\\nrc=%s\\n" % proc.returncode)
+out = Path({out_path!r})
+pending = out.with_suffix(".tmp")
+pending.write_text((proc.stdout or "") + (proc.stderr or "") + "\\nrc=%s\\n" % proc.returncode)
+pending.replace(out)
 while True:
     time.sleep(0.2)
 """

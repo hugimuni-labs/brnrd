@@ -14,7 +14,7 @@ Numbers, not verdicts (letter 11978): the body does the arithmetic.
   rooms (a person's own session, another install) are ``other``.
 - Points per token is measured, not assumed: the points used since the window
   opened over the weighted tokens every transcript on this machine sent in that
-  time. Under ``MIN_USED`` points the ratio is noise and the burn is ``?``.
+  time. Under ``MIN_USED`` points the ratio is noise and burn is omitted.
 - ``molt`` is the median weighted tokens from a new body's first request to its
   first act (the ``molt.cost`` fact's time), over the thread's last ten molts on
   this engine, else the engine's last ten, in the same points.
@@ -356,9 +356,7 @@ def line(home, facts, shell: str, payload, thread: str, seated: bool) -> str:
     if found["reset_min"] is not None:
         parts.append(f"reset in {found['reset_min']}m")
     ratio = found["ratio"]
-    if ratio is None:
-        parts.append("burn ?%/h")
-    else:
+    if ratio is not None:
         per_h = {name: weight * ratio * 3600 / RECENT for name, weight in found["recent"].items()}
         text = f"burn {sum(per_h.values()):.0f}%/h"
         top = [f"{name} {rate:.0f}" for name, rate in sorted(per_h.items(), key=lambda row: -row[1])[:TOP]

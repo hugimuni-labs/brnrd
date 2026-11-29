@@ -99,7 +99,27 @@ def test_under_five_points_used_the_burn_is_not_guessed(tmp_path, fresh):
     _request(fresh / "-Users-someone" / "x.jsonl", now - 300, 400_000, "o1")
     _gauge(root, now, 97, now + 4 * 3600)
     line = burn.lines_for(home, ledger.LedgerView([]), "claude", "a")
-    assert line == "5h claude: 97% left · reset in 240m · burn ?%/h"
+    assert line == "5h claude: 97% left · reset in 240m"
+
+
+def test_burn_waits_for_new_window_calibration_and_keeps_recent_requests(tmp_path, fresh):
+    home = Home(tmp_path / "home")
+    facts = ledger.LedgerView([])
+    reset = time.time()
+    transcript = fresh / "-Users-someone" / "x.jsonl"
+
+    _request(transcript, reset - 600, 400_000, "old")
+    _gauge(home.root, reset - 60, 80, reset)
+    assert "burn 40%/h" in burn.lines_for(home, facts, "claude", "a")
+
+    _gauge(home.root, reset, 100, reset + burn.WINDOW)
+    assert burn.lines_for(home, facts, "claude", "a") == "5h claude: 100% left · reset in 300m"
+
+    _request(transcript, reset + 60, 100_000, "new")
+    _gauge(home.root, reset + 120, 95, reset + burn.WINDOW)
+    assert burn.lines_for(home, facts, "claude", "a") == (
+        "5h claude: 95% left · reset in 298m · burn 50%/h (other 50)"
+    )
 
 
 def test_a_codex_rollout_counts_its_cumulative_total_once():
