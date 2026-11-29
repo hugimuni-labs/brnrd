@@ -78,6 +78,8 @@ test('a Telegram quote and a reply-to both split off as the quote', () => {
 	by.set('letter:q', L('letter:q', '0', { body: 'asked' }));
 	deepEqual(splitQuote(L('b', '1', { person: true, re: 'q', body: 'yes' }), by), ['asked', 'yes']);
 	deepEqual(splitQuote(L('c', '1', { body: 'plain' }), by), [null, 'plain']);
+	// a letter with no body (a bare disposition) reads as nothing, never the word undefined
+	deepEqual(splitQuote(L('d', '1', { body: undefined }), by), [null, '']);
 });
 
 test('refs read as refs.py does, outside code; bare ids chip, plain words do not', () => {

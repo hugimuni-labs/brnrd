@@ -63,7 +63,6 @@
 			{#if serves}<div class="desk-serves" data-serves={c.parent}>for: {serves}</div>{/if}
 		{:else}
 			<span class="k">{ask ? 'asks you' : 'verdict'}</span><span class="q">{c.line}</span>
-			{#if serves}<div class="desk-serves" data-serves={c.parent}>for: {serves}</div>{/if}
 			<button
 				type="button"
 				data-act={ask ? 'done' : 'agree'}
@@ -76,6 +75,7 @@
 				data-act="correct"
 				onclick={(e) => (e.stopPropagation(), b.answer(c.wish, 'correct'))}>correct</button
 			>
+			{#if serves}<div class="desk-serves" data-serves={c.parent}>for: {serves}</div>{/if}
 			{#if detail}<div class="more">
 					<button
 						type="button"
