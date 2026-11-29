@@ -198,6 +198,7 @@
 						<li id={item.id} class="flex min-w-0 flex-wrap items-baseline gap-x-2 py-0.5">
 							<span class="shrink-0"><Mark m={itemMark(item.type, item.state)} /></span>
 							<span class="min-w-[9ch] flex-1 break-words text-stone-300">{item.headline}</span>
+							{#if item.state === 'retired'}<span class="shrink-0 text-ink-mute">retired</span>{/if}
 							<span class="shrink-0 font-mono text-[9px] text-ink-mute">{item.id}</span>
 							{#if item.type}
 								<span class="shrink-0 font-mono text-[9px] tracking-wide text-ink-quiet uppercase"

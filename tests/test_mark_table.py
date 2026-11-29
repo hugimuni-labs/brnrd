@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import ast
 import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -103,9 +104,9 @@ def test_the_guard_sees_a_glyph_written_outside_the_table(tmp_path, monkeypatch)
     board.mkdir()
     (board / "x.ts").write_text("// the ★ is the goal\nexport const g = '★';\n", encoding="utf-8")
     (board / "y.svelte").write_text("<!-- ◎ old -->\n<span>ok</span>\n", encoding="utf-8")
-    monkeypatch.setattr(__import__(__name__), "WEB", [board])
-    monkeypatch.setattr(__import__(__name__), "PY", [])
-    monkeypatch.setattr(__import__(__name__), "PY_FUNCTIONS", {})
+    monkeypatch.setattr(sys.modules[__name__], "WEB", [board])
+    monkeypatch.setattr(sys.modules[__name__], "PY", [])
+    monkeypatch.setattr(sys.modules[__name__], "PY_FUNCTIONS", {})
     found = _offenders()
     assert len(found) == 1 and "★" in found[0] and "x.ts" in found[0]
 

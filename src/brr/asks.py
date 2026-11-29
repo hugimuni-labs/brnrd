@@ -1140,5 +1140,8 @@ def render(
         lines.extend(line(r) for r in stale)
     if closed:
         lines.append("── done / retired ──")
-        lines.extend(f"{marks.glyph(*marks.item_mark(r['type'], 'done'))} {line(r)}" for r in closed)
+        lines.extend(
+            f"{marks.glyph(*marks.item_mark(r['type'], 'done'))} {line(r)}{' · retired' if r['retired'] else ''}"
+            for r in closed
+        )
     return "\n".join(lines)

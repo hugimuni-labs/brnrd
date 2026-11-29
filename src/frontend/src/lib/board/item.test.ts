@@ -77,6 +77,15 @@ test('the marks, from the one table: an ask, a move, a wish of his, each by how 
 	equal(ref(wishMark(wish('w-move', { goal: 'growth', state: 'granting' }))), 'move work');
 	equal(ref(wishMark(wish('w-his', { goal: 'growth', yours: true }))), 'wish open');
 	equal(ref(wishMark(wish('w-his', { yours: true, state: 'accepted' }))), 'wish done');
+	const v = (as: string) => ({ as, at: at(5) });
+	equal(
+		ref(wishMark(wish('w-c', { yours: true, state: 'delivered', verdict: v('correct') }))),
+		'wish work'
+	);
+	equal(
+		ref(wishMark(wish('w-a', { yours: true, state: 'delivered', verdict: v('accepted') }))),
+		'wish done'
+	);
 });
 
 test('his letter is sent until something came of it, then processed; the resident writes, the loom notices', () => {

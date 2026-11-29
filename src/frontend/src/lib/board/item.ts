@@ -10,9 +10,15 @@ export const ORDERS: Order[] = ['time', 'related'];
 
 const CLOSED = new Set(['accepted', 'dropped', 'declined', 'answered', 'expired']);
 const STARTED = new Set(['scoped', 'granting', 'delivered']);
-// How far along a wish is, by its ledger state: not started, in work, closed.
+// How far along a wish is, by its ledger state: not started, in work, closed. An agreeing or dropping verdict closes
+// it; a correcting one sends it back to work (wishes.py keeps that verdict on the wish until the next delivery).
+const CLOSING = /^(accepted|agree|agreed|done|drop|declin)/;
 export const wishState = (w: Wish): 'open' | 'work' | 'done' =>
-	CLOSED.has(w.state) || !!w.verdict ? 'done' : STARTED.has(w.state) ? 'work' : 'open';
+	CLOSED.has(w.state) || CLOSING.test(w.verdict?.as || '')
+		? 'done'
+		: STARTED.has(w.state) || /^correct/.test(w.verdict?.as || '')
+			? 'work'
+			: 'open';
 
 // One mark per wish, by what it is: an ask (a wish with a parent), a resident's own step toward a goal (a move), any
 // other a wish. An open ask on a wish is its own mark, never the wish's.

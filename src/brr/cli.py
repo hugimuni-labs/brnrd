@@ -4271,7 +4271,8 @@ def cmd_item_list(args):
         for item in items_mod.load_items(warp_root):
             mark = marks_mod.glyph(*marks_mod.item_mark(item.type, item.state))
             topics = (" [" + " ".join(item.topics) + "]") if item.topics else ""
-            print(f"{mark} {item.id} {item.type or 'untyped'}{topics} — {item.headline}")
+            retired = " · retired" if item.state == "retired" else ""
+            print(f"{mark} {item.id} {item.type or 'untyped'}{topics}{retired} — {item.headline}")
         return 0
     # `render_index` already puts goals in their own leading band, ahead of
     # ready/held — this list verb and the wake's composed index are the

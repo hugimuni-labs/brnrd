@@ -8,7 +8,7 @@ is, colour whose turn it is.
 
 The web board draws each mark as a small shape from ``SHAPES`` rather than as a character, because ✉, ✎ and the
 half-filled triangle are not in the board's font. ``python -m brr.marks`` writes the same table to
-``src/frontend/src/lib/marks.gen.ts``; ``tests/test_marks.py`` fails when that file differs, and when a glyph of a
+``src/frontend/src/lib/marks.gen.ts``; ``tests/test_mark_table.py`` fails when that file differs, and when a glyph of a
 kind is written in a board surface outside this table.
 """
 
