@@ -168,7 +168,8 @@ test('a new letter patches beads; the part is not fetched whole again', async ()
 	};
 	B.page.on('request', on);
 	try {
-		await B.page.$eval('.brd article.letter', (a) => a.click());
+		await B.page.locator('[data-column="inbox"] .heading').click();
+		await B.page.$eval('[data-column="inbox"] article.letter', (a) => a.click());
 		await B.page.waitForFunction(
 			() => !!window.__board.beads && Object.keys(window.__board.beads).length > 1
 		);
@@ -194,6 +195,7 @@ test('a new letter patches beads; the part is not fetched whole again', async ()
 	} finally {
 		B.page.off('request', on);
 		await B.page.evaluate(() => (window.__board.select(null), window.__board.closeBead()));
+		await B.page.locator('[data-column="inbox"] .heading').click();
 	}
 });
 
@@ -238,6 +240,19 @@ test('the seated column shows its body at work: tape, now-line, plan', async () 
 	assert.match(await alpha.locator('.heading .state').innerText(), /plan 1\/2/);
 });
 
+// A thread is its wishes with the letters folded under each: this opens every fold in a column and says whether a
+// letter with the text now stands there. Polled, so a fold that appears with the new letter is opened too.
+const unfolded = (col, text) =>
+	B.page.waitForFunction(
+		([c, t]) => {
+			const el = document.querySelector(`[data-column="${c}"]`);
+			el?.querySelectorAll('.lg-fold:not(.open)').forEach((b) => b.click());
+			return [...(el?.querySelectorAll('.letter') ?? [])].some((l) => l.textContent.includes(t));
+		},
+		[col, text],
+		{ timeout: 1000, polling: 50 }
+	);
+
 test('a new letter in a part reaches its column within a second (design §D7)', async () => {
 	const parts = fixture();
 	const l = {
@@ -253,9 +268,7 @@ test('a new letter in a part reaches its column within a second (design §D7)', 
 	await B.show('echo');
 	const t0 = Date.now();
 	B.loom.set(reindex(parts));
-	await B.page
-		.locator('[data-column="echo"] .letter', { hasText: 'the forge is back' })
-		.waitFor({ timeout: 1000 });
+	await unfolded('echo', 'the forge is back');
 	console.log(`fact visible in ${Date.now() - t0} ms`);
 });
 
@@ -272,8 +285,8 @@ test('a letter is a two-line head until a press opens it whole', async () => {
 	parts['thread/echo'].count++;
 	await B.show('echo');
 	B.loom.set(reindex(parts));
+	await unfolded('echo', 'line 0 of a long report');
 	const card = B.page.locator('[data-letter="s-test-echo4/long"]');
-	await card.waitFor();
 	const lines = () =>
 		card
 			.locator('.body')
