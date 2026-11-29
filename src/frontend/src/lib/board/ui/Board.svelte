@@ -35,7 +35,6 @@
 	let workView = $state<'goals' | 'needs' | 'ready' | null>(null);
 	import Stack from './Stack.svelte';
 	import BeadSheet from './BeadSheet.svelte';
-	import Links from './Links.svelte';
 	import Composer from './Composer.svelte';
 	import Overview from './Overview.svelte';
 	import Desk from './Desk.svelte';
@@ -380,7 +379,6 @@
 					</div>
 				{/each}
 			</main>
-			<RenderScope name="Links"><Links /></RenderScope>
 		</div>
 	{:else}
 		<main class="topics-page"><RenderScope name="Topics"><Topics /></RenderScope></main>

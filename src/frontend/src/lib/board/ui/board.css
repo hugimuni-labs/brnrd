@@ -1312,15 +1312,6 @@
 	outline: 2px dotted var(--h);
 	outline-offset: 2px;
 }
-.brd #links {
-	position: fixed;
-	left: 0;
-	top: 0;
-	width: 100vw;
-	height: 100dvh;
-	pointer-events: none;
-	z-index: 5;
-}
 .brd .column[data-b='your-call'] {
 	background-image: radial-gradient(#e8a4001f 1px, transparent 1.3px);
 	background-size: 4px 4px;
