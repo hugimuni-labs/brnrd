@@ -2880,6 +2880,21 @@
 	.brd .desk .call .more {
 		display: block;
 	}
+	.brd .desk .call.line:not(.detail) {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding-top: 4px;
+		padding-bottom: 4px;
+		cursor: pointer;
+	}
+	.brd .desk .call.line:not(.detail) .q {
+		flex: 1;
+		min-width: 0;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
 	.brd .desk .desk-serves {
 		color: #555;
 		font-size: 12px;

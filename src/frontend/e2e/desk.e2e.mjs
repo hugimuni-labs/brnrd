@@ -64,6 +64,22 @@ test('an ask on the desk says the wish it serves; a verdict carries no such line
 	equal(await desk.locator('.call[data-wish="w-bravo0000000"] .desk-serves').count(), 0);
 });
 
+test('a delivery on the desk is one line until a tap opens its detail; an ask stands open', async () => {
+	const desk = B.page.locator('#desk');
+	const v = desk.locator('.call[data-wish="w-bravo0000000"]');
+	const box = await v.boundingBox();
+	ok(box.height < 40, `one line: ${box.height}px`);
+	equal(await v.locator('.more').count(), 0);
+	ok(
+		await desk.locator('.call[data-wish="w-charlie0000000"] .more').isVisible(),
+		'the ask shows its detail'
+	);
+	await v.locator('.q').click();
+	ok(await v.locator('.more').isVisible(), 'a tap opens the detail');
+	await v.locator('.q').click();
+	equal(await v.locator('.more').count(), 0, 'and folds it back');
+});
+
 test('a name shows its thread in the middle; the counts bring the desk back', async () => {
 	await B.page.locator('#overview li[data-thread="alpha"] .ov-name').click();
 	await B.page.locator('[data-column="alpha"]').waitFor();
