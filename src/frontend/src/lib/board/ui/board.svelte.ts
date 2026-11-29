@@ -12,6 +12,7 @@ import { unechoed } from '../ledger.ts';
 import { forget, rememberIndex, remembering, type Held } from '../cache.ts';
 import { DEFAULT_STATES, readFilters } from '../order.ts';
 import { EMPTY, PLACE, paneScroll, readPlace, type Place } from '../place.ts';
+import { INBOX } from '../sides.ts';
 
 const KEY = Symbol('board');
 const local = (k: string, d: string) =>
@@ -47,6 +48,9 @@ export class Board {
 	// One tap from any column back to the overview on a phone, and a row's way into its column; Board.svelte sets both.
 	home: () => void = () => {};
 	go: (id: string) => void = () => {};
+	// On a desktop the overview shows one thread column beside it, the one last opened; a phone shows every column in
+	// a row and ignores this. A jump to a letter in another thread opens that thread here first.
+	opened = $state<string>(INBOX);
 	filter(state: BoardState) {
 		if (!this.filters.delete(state)) this.filters.add(state);
 		if (!this.filters.size)
@@ -100,6 +104,7 @@ export class Board {
 		this.store = new Store(remembering(get), rememberIndex);
 		if (typeof window !== 'undefined') {
 			this.place = readPlace(localStorage.getItem(PLACE));
+			if (this.place.opened) this.opened = this.place.opened;
 			if (localStorage.getItem('board.beadOrder') === 'time') this.beadOrder = 'time';
 			// the last page's parts: the board paints now, and load() syncs it against the index
 			if (held) {
@@ -230,7 +235,10 @@ export class Board {
 		const y: Place['y'] = {};
 		for (const c of document.querySelectorAll<HTMLElement>('.brd .column[data-column]')) {
 			const pane = c.querySelector<HTMLElement>('.messages');
-			if (pane)
+			// a column not on the screen (a desktop shows one) keeps the scroll it was left at
+			if (pane && !pane.clientHeight && this.place.y[c.dataset.column!] != null)
+				y[c.dataset.column!] = this.place.y[c.dataset.column!];
+			else if (pane)
 				y[c.dataset.column!] = paneScroll(pane.scrollTop, pane.scrollHeight, pane.clientHeight);
 		}
 		// the overview is a column on the screen and not a thread: its scroll is kept under its own name
@@ -244,8 +252,10 @@ export class Board {
 			grown: [...this.grown],
 			open: [...this.open],
 			x: Math.round(document.getElementById('board')?.scrollLeft ?? 0),
+			opened: this.opened,
 			y
 		};
+		this.place = { ...this.place, y };
 		try {
 			localStorage.setItem(PLACE, JSON.stringify(place));
 		} catch {
@@ -335,7 +345,16 @@ export class Board {
 			? `[data-column="${CSS.escape(id.slice(7))}"]`
 			: `[data-letter="${CSS.escape(id)}"],[data-wish="${CSS.escape(id)}"]`;
 		const el = document.querySelector(q);
-		el?.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' });
+		const col =
+			el?.closest<HTMLElement>('[data-column]')?.dataset.column ??
+			(el as HTMLElement | null)?.dataset?.column;
+		const show = () =>
+			el?.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' });
+		// a column a desktop is not showing paints on the next frame, then the row can be scrolled to
+		if (col && col !== this.opened) {
+			this.opened = col;
+			requestAnimationFrame(show);
+		} else show();
 		if (el?.matches('[data-letter]'))
 			this.select(id, el.closest<HTMLElement>('[data-column]')?.dataset.column ?? null);
 	}

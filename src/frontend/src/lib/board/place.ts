@@ -9,6 +9,8 @@ export type Place = {
 	grown: string[];
 	open: string[];
 	x: number;
+	// on a desktop, the one thread column open beside the overview (board-focus design: everything | thread | item)
+	opened: string | null;
 	// a column's scroll: a number from the top, or 'end' when the reader was at the bottom (the pane sticks there)
 	y: Record<string, number | 'end'>;
 };
@@ -22,6 +24,7 @@ export const EMPTY: Place = {
 	grown: [],
 	open: [],
 	x: 0,
+	opened: null,
 	y: {}
 };
 
@@ -38,6 +41,7 @@ export function readPlace(json: string | null): Place {
 			grown: Array.isArray(p.grown) ? p.grown.filter((x: unknown) => typeof x === 'string') : [],
 			open: Array.isArray(p.open) ? p.open.filter((x: unknown) => typeof x === 'string') : [],
 			x: typeof p.x === 'number' && isFinite(p.x) ? p.x : 0,
+			opened: typeof p.opened === 'string' ? p.opened : null,
 			y: p.y && typeof p.y === 'object' ? p.y : {}
 		};
 	} catch {
