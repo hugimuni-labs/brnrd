@@ -188,3 +188,26 @@ def test_a_delivery_reads_as_its_line_and_ok_still_accepts_that_wish(home):
 ])
 def test_the_render_drops_ids_and_keeps_the_sentence(before, after):
     assert for_person(before) == after
+
+
+def test_a_file_the_channel_could_not_carry_is_said_to_the_thread_that_sent_it(home):
+    """The text goes; the drafting thread reads that its file did not (s-ae66-s6n3ck/v7bo4)."""
+    home, seat = home
+    _wish, leaf = child(home, seat, "leaf", "s-aaaa-leaf")
+    picture = home.root / "self/board.png"
+    picture.write_bytes(b"\x89PNG board")
+    command(home, leaf, "send", "--to", CHANNEL, "--attach", str(picture), "the board")
+    _ingest(home)
+    letter = to_chat(home, "the board")
+    speak(home)
+    assert "the board" in chat(home, letter.data["id"])
+    facts = read_facts(home)
+    spoken, = [f for f in facts if f.kind == "speech" and f.data["key"] == letter.data["id"]]
+    assert spoken.data["state"] == "sent"
+    assert spoken.data["attach"] == {"sent": False, "why": "mine does not carry files", "name": "board.png"}
+    told = [f for f in facts if f.kind == "letter" and f.data.get("from") == "loom"
+            and f.data.get("about") == letter.data["id"]]
+    assert len(told) == 1 and told[0].data["to"] == "thread:leaf"
+    assert "its file board.png did not: mine does not carry files" in told[0].data["body"]
+    speak(home)  # a second tick says it once
+    assert len([f for f in read_facts(home) if f.kind == "letter" and f.data.get("about") == letter.data["id"]]) == 1

@@ -249,19 +249,26 @@ def test_a_file_goes_under_the_text_and_both_parts_are_in_the_receipt(home, leas
     assert (status, unsure) == ("sent", [])
     assert client.sent == [{"body_markdown": "the board", "platform": "telegram", "chat_id": "42"}]
     assert client.files == [("telegram", "42", b"\x89PNG board", "board.png", "1001")]
-    parts = [f.data["receipt"]["message_id"] for f in read_facts(home) if f.kind == "speech.part"]
-    assert parts == ["telegram:42:1001", "telegram:42:2001"]
+    parts = [f.data["receipt"] for f in read_facts(home) if f.kind == "speech.part"]
+    assert parts == [{"message_id": "telegram:42:1001"},
+                     {"message_id": "telegram:42:2001", "attach": "sent"}]
+    assert fact.data["attach"] == {"sent": True, "why": "", "name": "board.png"}
 
 
 @pytest.mark.parametrize("code", [413, 422, 501])
 def test_a_refused_file_is_said_in_the_chat_and_the_letter_stays_sent(home, lease, client, code):
     client.file_status = code
     sha = _blob(home)
-    status, _fact, unsure = speak_mod.speak(home, lease, "s-a/big", "here", channel="channel:relay/telegram:42",
-                                            context={"attach": f"{sha} big.png"})
+    status, fact, unsure = speak_mod.speak(home, lease, "s-a/big", "here", channel="channel:relay/telegram:42",
+                                           context={"attach": f"{sha} big.png"})
     assert (status, unsure) == ("sent", [])
     assert [p["body_markdown"] for p in client.sent][1].startswith("big.png did not come through")
     assert "stays on the host" in client.sent[1]["body_markdown"]
+    # The note's part reads as a refusal, never as the file (s-ae66-s6n3ck/v7bo4).
+    last = [f.data["receipt"] for f in read_facts(home) if f.kind == "speech.part"][-1]
+    assert last["attach"] == "refused"
+    assert fact.data["attach"]["sent"] is False and fact.data["attach"]["name"] == "big.png"
+    assert str(code) in fact.data["attach"]["why"]
 
 
 def test_a_file_upload_with_no_answer_is_maybe_sent_and_never_resent(home, lease, client):

@@ -804,6 +804,16 @@ class Router:
                 facts.append(offered(self.home, person, key))
             if status == "not-sent":
                 tell("speech-refused", f"was not sent: {speech.data['reason']}", fresh)
+            carried = speech.data.get("attach") if speech is not None else None
+            if status == "sent" and carried and not carried["sent"]:
+                # The text reached the person; the file did not. Only the
+                # drafting thread can send it again or link it instead.
+                from .loom import notice
+                notice(self.home, facts, "file-refused", key,
+                       f"your message {key} to {to} went, but its file {carried['name']} "
+                       f"did not: {carried['why']}",
+                       "send the file again if it still matters, or link it; the text is not resent",
+                       thread=threads.get(fact.by.removeprefix("strand:")), about=fact, passive=True)
             if unsure:
                 tell("maybe-sent", f"may or may not have arrived: letter {', '.join(unsure)} "
                      "was attempted and no receipt came back", fresh)
