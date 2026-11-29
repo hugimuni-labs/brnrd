@@ -2847,22 +2847,219 @@
 	}
 }
 
-/* On a desktop too the overview's counts line, goal lines and folded filter line do the work of the work-view buttons
-   (until one is open), the filter tiles, the rail and the tab strip, so they leave it as they left the phone. The
-   inbox is no longer pinned: it is the overview's first row and scrolls with the threads. (board-focus PR 3a: the
-   removal only; the desktop's own layout waits on his word.) */
+/* A desktop (board-focus design, the desktop; his 12001, 12002): the top bar carries the two counts and the resident
+   line across the width; on the left, narrow, the goals then one line per thread, a name and its one most pressing
+   mark (a thread with one wish says it under the name); the middle, wide, is what waits for him with nothing picked,
+   else the goal or the one thread picked; the item sheet sits on the right only while one is open. The work-view
+   buttons (until one is open), the filter tiles and the tab strip go, as on a phone. */
+.brd #board > .slot {
+	display: contents;
+}
+.brd #waits,
+.brd .overview .ov-top,
+.brd .desk {
+	display: none;
+}
+@media (max-width: 799px) {
+	.brd #resident.bare {
+		display: none;
+	}
+}
 @media (min-width: 800px) {
 	.brd nav[aria-label='Work views'].idle,
 	.brd #filters,
-	.brd #rail,
-	.brd #tabs {
+	.brd #tabs,
+	.brd .overview .ov-calls,
+	.brd .overview .ov-marks:not(.said) {
 		display: none;
 	}
-	.brd .column.inbox {
+	.brd #board > .slot:not(.opened) {
+		display: none;
+	}
+	.brd #resident {
+		flex-direction: row;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 2px 18px;
+	}
+	.brd #resident .open {
+		flex-basis: 100%;
+	}
+	.brd #resident button.closed {
+		flex: 1 1 0;
+		width: auto;
+	}
+	.brd #waits {
+		display: block;
+		flex: 0 0 auto;
+		font: inherit;
+		font-size: 13px;
+		font-weight: 600;
+		background: none;
+		border: 0;
+		border-bottom: 2px solid transparent;
+		padding: 0 0 1px;
+		cursor: pointer;
+		color: inherit;
+	}
+	.brd #waits.on {
+		border-bottom-color: #171717;
+	}
+	.brd #waits .ov-asks {
+		color: #d33;
+	}
+	.brd #waits .none {
+		color: #999;
+		font-weight: 400;
+	}
+	.brd #overview {
+		flex-basis: 300px;
+		border-top: 0;
+	}
+	/* one line per thread: the name, its one mark at the end; one wish's words under the name */
+	.brd .overview .ov-rows li {
+		flex-wrap: wrap;
+		padding: 4px 6px 4px 8px;
+		row-gap: 1px;
+	}
+	.brd .overview .ov-name {
+		flex: 1 1 0;
+		max-width: none;
+	}
+	.brd .overview .ov-top {
+		display: inline;
+		flex: 0 0 auto;
+		min-width: 1.2em;
+		text-align: center;
+	}
+	.brd .overview .ov-marks.said {
+		order: 3;
+		flex: 1 0 100%;
+		font-size: 12px;
+	}
+	.brd .overview .ov-marks.said > [data-row-wish] {
+		display: none;
+	}
+	.brd .overview .ov-goal {
+		padding: 3px 6px;
+	}
+	.brd .overview .ov-goal.opened,
+	.brd .overview .ov-rows li.opened {
+		background: #f2f2f2;
+	}
+	.brd .overview .ov-goal.opened > span:first-child,
+	.brd .overview .ov-rows li.opened .ov-name {
+		font-weight: 600;
+	}
+	.brd #board > .slot > .column,
+	.brd #board > .slot > .column.inbox {
+		flex: 1 1 0;
+		max-width: none;
 		position: static;
 		box-shadow: none;
 	}
 	.brd .overview .ov-fold {
 		display: block;
+	}
+	.brd .desk {
+		display: flex;
+		flex-direction: column;
+		flex: 1 1 0;
+		min-width: 0;
+	}
+	.brd .desk .messages {
+		flex: 1;
+		min-height: 0;
+		overflow-y: auto;
+		padding: 14px 24px 24px;
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		max-width: 980px;
+	}
+	.brd .desk-h {
+		font-size: 15px;
+		margin: 0 0 4px;
+	}
+	.brd .desk-sub {
+		font-size: 12px;
+		letter-spacing: 0.08em;
+		text-transform: uppercase;
+		color: #666;
+		margin: 10px 0 2px;
+	}
+	.brd .desk .call {
+		font-size: 13px;
+		padding: 8px 10px 8px 12px;
+		border-left: 4px solid var(--h);
+	}
+	.brd .desk .call button {
+		font-size: 12px;
+		line-height: 22px;
+		padding: 0 12px;
+	}
+	.brd .desk .call .more {
+		display: block;
+	}
+	.brd .desk .desk-thread {
+		color: var(--parch);
+		border: 0;
+		padding: 0;
+		font-size: inherit;
+		line-height: inherit;
+		text-decoration: underline;
+	}
+	.brd .desk-stands {
+		margin: 0;
+		color: #333;
+	}
+	.brd .desk-goal {
+		display: grid;
+		grid-template-columns: auto 1fr;
+		gap: 2px 12px;
+		margin: 4px 0 8px;
+		font-size: 13px;
+	}
+	.brd .desk-goal dt {
+		color: #666;
+	}
+	.brd .desk-goal dd {
+		margin: 0;
+	}
+	.brd .desk-wishes {
+		list-style: none;
+		margin: 6px 0 0;
+		padding: 0;
+		border-top: 1px solid #ddd;
+	}
+	.brd .desk-wishes button {
+		font: inherit;
+		background: none;
+		border: 0;
+		border-bottom: 1px solid #eee;
+		padding: 5px 2px;
+		width: 100%;
+		text-align: left;
+		cursor: pointer;
+		display: flex;
+		gap: 10px;
+		align-items: baseline;
+	}
+	.brd .desk-wishes .desk-line {
+		flex: 1;
+	}
+	.brd .desk-mark {
+		flex: 0 0 1.2em;
+		text-align: center;
+	}
+	.brd .desk-mark[data-mark='asked'] {
+		color: #d33;
+	}
+	.brd .desk-mark[data-mark='due'] {
+		color: #1a5fd0;
+		font-weight: 700;
+	}
+	.brd .desk-mark[data-mark='agreed'] {
+		color: #888;
 	}
 }

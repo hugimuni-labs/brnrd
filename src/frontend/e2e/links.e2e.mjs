@@ -26,6 +26,11 @@ const home = () => {
 	return reindex(parts);
 };
 
+// The board-focus design shows one thread column on a desktop and on a phone, so no line can reach another column:
+// a letter's links are read in the item view's Related (PR 1). Skipped until PR 3b decides whether Links goes.
+const SKIP =
+	'one thread column on every screen: lines across columns cannot be drawn (board-focus PR 3a)';
+
 let B;
 before(async () => (B = await open({ parts: home() })));
 after(() => B?.close());
@@ -85,33 +90,37 @@ const measure = () =>
 		};
 	});
 
-test('a tapped letter’s lines are its bead panel’s ids, across columns (proof-links)', async () => {
-	await B.page.$eval(`[data-column="charlie"] article.letter[data-letter="${LINK}"]`, (a) =>
-		a.click()
-	);
-	await B.page.waitForFunction(
-		(id) =>
-			document.querySelector('#bead .bid')?.textContent === id &&
-			document.querySelectorAll('#bead [data-bead]').length > 1,
-		LINK
-	);
-	await frames();
-	const r = await measure();
-	assert.equal(r.id, LINK);
-	assert.ok(r.panel.includes(WISH), `the panel holds ${WISH}: ${r.panel}`);
-	assert.ok(r.drawn.includes(WISH), `a line ends on ${WISH}'s card: ${JSON.stringify(r)}`);
-	assert.deepEqual(
-		r.targets.filter((t) => !r.panel.includes(t)),
-		[],
-		'no target outside the panel'
-	);
-	assert.deepEqual(r.missed, [], 'every panel id with a card on the page is a target');
-	assert.equal(r.paths, r.drawable.length, 'one path per drawable target');
-	assert.deepEqual(B.errors, []);
-	await B.page.evaluate(() => (window.__board.select(null), window.__board.closeBead()));
-});
+test(
+	'a tapped letter’s lines are its bead panel’s ids, across columns (proof-links)',
+	{ skip: SKIP },
+	async () => {
+		await B.page.$eval(`[data-column="charlie"] article.letter[data-letter="${LINK}"]`, (a) =>
+			a.click()
+		);
+		await B.page.waitForFunction(
+			(id) =>
+				document.querySelector('#bead .bid')?.textContent === id &&
+				document.querySelectorAll('#bead [data-bead]').length > 1,
+			LINK
+		);
+		await frames();
+		const r = await measure();
+		assert.equal(r.id, LINK);
+		assert.ok(r.panel.includes(WISH), `the panel holds ${WISH}: ${r.panel}`);
+		assert.ok(r.drawn.includes(WISH), `a line ends on ${WISH}'s card: ${JSON.stringify(r)}`);
+		assert.deepEqual(
+			r.targets.filter((t) => !r.panel.includes(t)),
+			[],
+			'no target outside the panel'
+		);
+		assert.deepEqual(r.missed, [], 'every panel id with a card on the page is a target');
+		assert.equal(r.paths, r.drawable.length, 'one path per drawable target');
+		assert.deepEqual(B.errors, []);
+		await B.page.evaluate(() => (window.__board.select(null), window.__board.closeBead()));
+	}
+);
 
-test('ordinary taps draw every line the page can draw (proof-taps)', async () => {
+test('ordinary taps draw every line the page can draw (proof-taps)', { skip: SKIP }, async () => {
 	const ids = await B.page.$$eval('.brd article.letter', (as) =>
 		as.filter((a) => a.offsetParent).map((a, i) => ((a.dataset.proof = i), i))
 	);
@@ -148,66 +157,70 @@ test('ordinary taps draw every line the page can draw (proof-taps)', async () =>
 	assert.deepEqual(B.errors, []);
 });
 
-test('opening a bead in the sheet moves the lines; the selected letter stays', async () => {
-	await B.page.evaluate((id) => {
-		window.__board.select(null);
-		window.__board.closeBead();
-		document.querySelector('#board')?.scrollTo(0, 0);
-		document
-			.querySelector(`[data-column="charlie"] article.letter[data-letter="${id}"]`)
-			?.scrollIntoView({ block: 'center', inline: 'center' });
-	}, LINK);
-	await B.page.$eval(`[data-column="charlie"] article.letter[data-letter="${LINK}"]`, (a) =>
-		a.click()
-	);
-	await B.page.waitForSelector('#bead.on');
-	await frames();
-	const before = await B.page.evaluate(() => {
-		const s = document.querySelector('.brd article.letter.sel');
-		const d = document.querySelector('#links path')?.getAttribute('d') || '';
-		return { sel: s?.dataset.letter, start: d.match(/^M([-\d.]+)/)?.[1] };
-	});
-	assert.equal(before.sel, LINK);
-	await B.page.click(`#bead [data-bead="${WISH}"]`);
-	await B.page.waitForFunction((id) => window.__board.beadId === id, WISH);
-	await frames();
-	await frames();
-	const after = await B.page.evaluate((wish) => {
-		const s = document.querySelector('.brd article.letter.sel');
-		const id = window.__board.beadId || window.__board.sel;
-		const cards = [
-			...document.querySelectorAll(
-				`.brd article.letter[data-letter="${id}"], .brd [data-wish="${id}"]`
-			)
-		].filter((e) => e.offsetParent);
-		const origin = (s && cards.includes(s) ? s : cards[0]) || s;
-		const card = [...document.querySelectorAll(`.brd [data-wish="${wish}"]`)].find(
-			(e) => e.offsetParent
+test(
+	'opening a bead in the sheet moves the lines; the selected letter stays',
+	{ skip: SKIP },
+	async () => {
+		await B.page.evaluate((id) => {
+			window.__board.select(null);
+			window.__board.closeBead();
+			document.querySelector('#board')?.scrollTo(0, 0);
+			document
+				.querySelector(`[data-column="charlie"] article.letter[data-letter="${id}"]`)
+				?.scrollIntoView({ block: 'center', inline: 'center' });
+		}, LINK);
+		await B.page.$eval(`[data-column="charlie"] article.letter[data-letter="${LINK}"]`, (a) =>
+			a.click()
 		);
-		const d = document.querySelector('#links path')?.getAttribute('d') || '';
-		const x = d.match(/^M([-\d.]+)/) ? Number(d.match(/^M([-\d.]+)/)[1]) : null;
-		const r = card?.getBoundingClientRect();
-		const sr = s?.getBoundingClientRect();
-		return {
-			sel: s?.dataset.letter,
-			bead: window.__board.beadId,
-			start: x,
-			paths: document.querySelectorAll('#links path').length,
-			linked: [...document.querySelectorAll('.brd .linked')].map(
-				(t) => t.dataset.letter || t.dataset.wish
-			),
-			origin: origin?.dataset.letter || origin?.dataset.wish || null,
-			onCard: r != null && x != null && (Math.abs(x - r.left) < 2 || Math.abs(x - r.right) < 2),
-			onSel: sr != null && x != null && (Math.abs(x - sr.left) < 2 || Math.abs(x - sr.right) < 2)
-		};
-	}, WISH);
-	assert.equal(after.sel, LINK);
-	assert.equal(after.bead, WISH);
-	assert.equal(after.onSel, false, `lines left the selected letter: ${JSON.stringify(after)}`);
-	assert.ok(
-		after.paths > 0 && after.onCard,
-		`line starts on the sheet’s bead card: ${JSON.stringify(after)}`
-	);
-	assert.deepEqual(B.errors, []);
-	await B.page.evaluate(() => (window.__board.select(null), window.__board.closeBead()));
-});
+		await B.page.waitForSelector('#bead.on');
+		await frames();
+		const before = await B.page.evaluate(() => {
+			const s = document.querySelector('.brd article.letter.sel');
+			const d = document.querySelector('#links path')?.getAttribute('d') || '';
+			return { sel: s?.dataset.letter, start: d.match(/^M([-\d.]+)/)?.[1] };
+		});
+		assert.equal(before.sel, LINK);
+		await B.page.click(`#bead [data-bead="${WISH}"]`);
+		await B.page.waitForFunction((id) => window.__board.beadId === id, WISH);
+		await frames();
+		await frames();
+		const after = await B.page.evaluate((wish) => {
+			const s = document.querySelector('.brd article.letter.sel');
+			const id = window.__board.beadId || window.__board.sel;
+			const cards = [
+				...document.querySelectorAll(
+					`.brd article.letter[data-letter="${id}"], .brd [data-wish="${id}"]`
+				)
+			].filter((e) => e.offsetParent);
+			const origin = (s && cards.includes(s) ? s : cards[0]) || s;
+			const card = [...document.querySelectorAll(`.brd [data-wish="${wish}"]`)].find(
+				(e) => e.offsetParent
+			);
+			const d = document.querySelector('#links path')?.getAttribute('d') || '';
+			const x = d.match(/^M([-\d.]+)/) ? Number(d.match(/^M([-\d.]+)/)[1]) : null;
+			const r = card?.getBoundingClientRect();
+			const sr = s?.getBoundingClientRect();
+			return {
+				sel: s?.dataset.letter,
+				bead: window.__board.beadId,
+				start: x,
+				paths: document.querySelectorAll('#links path').length,
+				linked: [...document.querySelectorAll('.brd .linked')].map(
+					(t) => t.dataset.letter || t.dataset.wish
+				),
+				origin: origin?.dataset.letter || origin?.dataset.wish || null,
+				onCard: r != null && x != null && (Math.abs(x - r.left) < 2 || Math.abs(x - r.right) < 2),
+				onSel: sr != null && x != null && (Math.abs(x - sr.left) < 2 || Math.abs(x - sr.right) < 2)
+			};
+		}, WISH);
+		assert.equal(after.sel, LINK);
+		assert.equal(after.bead, WISH);
+		assert.equal(after.onSel, false, `lines left the selected letter: ${JSON.stringify(after)}`);
+		assert.ok(
+			after.paths > 0 && after.onCard,
+			`line starts on the sheet’s bead card: ${JSON.stringify(after)}`
+		);
+		assert.deepEqual(B.errors, []);
+		await B.page.evaluate(() => (window.__board.select(null), window.__board.closeBead()));
+	}
+);

@@ -7,7 +7,14 @@
 	import { BOARD_STATES, STATE_LABEL } from '../order.ts';
 	import type { BoardState } from '../types.ts';
 	import { allCalls, answered } from '../calls.ts';
-	import { goalLines, MARK, MARK_WORD, rows as threadRows, working } from '../overview.ts';
+	import {
+		goalLines,
+		MARK,
+		MARK_WORD,
+		pressing,
+		rows as threadRows,
+		working
+	} from '../overview.ts';
 	import { landAt } from '../place.ts';
 	import { hue } from '../text.ts';
 	import { board } from './board.svelte.ts';
@@ -38,6 +45,11 @@
 	const list = $derived(threadRows(order, threads, `${STATE_LABEL.settled} ${settled}`, lines));
 	const hidden = $derived(BOARD_STATES.filter((s) => !b.filters.has(s) && counts[s]));
 	let fold = $state(false);
+	// A goal on a desktop is picked like a name: the middle shows it and its wishes. A phone opens the goals view.
+	const pickGoal = (id: string) => {
+		if (matchMedia('(min-width: 800px)').matches) b.opened = 'goal:' + id;
+		else onCalls('goals');
+	};
 
 	let pane: HTMLElement | undefined = $state();
 	let landed = false;
@@ -67,9 +79,10 @@
 				<button
 					type="button"
 					class="ov-goal"
+					class:opened={b.opened === 'goal:' + g.id}
 					data-goal={g.id}
-					title="open the goals"
-					onclick={() => onCalls('goals')}
+					title="open this goal"
+					onclick={() => pickGoal(g.id)}
 				>
 					<span>◎ {g.id}</span>
 					{#if g.asks}<span class="ov-n ask" title="open asks to you">← {g.asks}</span>{/if}
@@ -79,10 +92,19 @@
 		</div>
 		<ul class="ov-rows">
 			{#each list as r (r.id)}
-				<li data-thread={r.id} style:--h={hue(r.id)}>
+				{@const top = pressing(r.marks)}
+				<li data-thread={r.id} style:--h={hue(r.id)} class:opened={r.id === b.opened}>
 					<button type="button" class="ov-name" title={r.title || r.id} onclick={() => b.go(r.id)}
 						>{r.label || r.id}</button
-					>
+					>{#if top}<button
+							type="button"
+							class="ov-top"
+							data-top-wish={top.wish}
+							data-mark={top.mark}
+							aria-label={`${top.wish}: ${MARK_WORD[top.mark]}`}
+							title={`${r.marks.length} wish${r.marks.length === 1 ? '' : 'es'}; the most pressing: ${MARK_WORD[top.mark]}`}
+							onclick={() => b.go(r.id)}>{MARK[top.mark]}</button
+						>{/if}
 					<span class="ov-marks" class:said={!!r.line}
 						>{#each r.marks as m (m.wish)}<button
 								type="button"

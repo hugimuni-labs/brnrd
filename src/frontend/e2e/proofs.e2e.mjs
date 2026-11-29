@@ -29,9 +29,10 @@ before(async () => (B = await open({ parts: home() })));
 after(() => B?.close());
 
 const order = () =>
-	B.page.$$eval('#board > .column:not(.topics)', (cs) => cs.map((c) => c.dataset.column));
+	B.page.$$eval('#board > .slot > .column:not(.topics)', (cs) => cs.map((c) => c.dataset.column));
 
 test('a bare id or an &ref is a chip; a word that only looks like one stays text (proof-chips)', async () => {
+	await B.show('charlie');
 	const l = B.page.locator('[data-letter="s-test-char2/chips"]');
 	await l.waitFor();
 	assert.deepEqual(await l.locator('.body .ref').allInnerTexts(), [
@@ -58,6 +59,7 @@ test('a bare id or an &ref is a chip; a word that only looks like one stays text
 });
 
 test('a person’s letters sit on the right, a strand’s on the left, by geometry (proof-sides)', async () => {
+	await B.show('inbox');
 	const inbox = B.page.locator('[data-column="inbox"]');
 	await inbox.locator('.heading .state').click();
 	await inbox.locator('.chat .letter').first().waitFor();
@@ -85,6 +87,7 @@ test('a person’s letters sit on the right, a strand’s on the left, by geomet
 });
 
 test('a thread’s steps sit under the wish they cite, none loose, no unplanned fold (proof-progress, proof-left)', async () => {
+	await B.show('alpha');
 	const alpha = B.page.locator('[data-column="alpha"]');
 	const row = alpha.locator('.lg-row', { hasText: 'alpha happens' });
 	assert.deepEqual(
@@ -120,7 +123,7 @@ test('the order holds for 10 s, then moves once; the same data moves nothing (pr
 	assert.equal(held.indexOf('foxtrot'), first.indexOf('foxtrot'), 'inside the hold it stays put');
 	await B.page.waitForFunction(
 		() =>
-			[...document.querySelectorAll('#board > .column:not(.topics)')]
+			[...document.querySelectorAll('#board > .slot > .column:not(.topics)')]
 				.slice(1, 3)
 				.some((c) => c.dataset.column === 'foxtrot'),
 		null,

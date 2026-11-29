@@ -25,7 +25,9 @@
 		[...document.querySelectorAll<HTMLElement>('.brd .linked')].filter(
 			(t) => t.offsetParent && !t.contains(s) && !s.contains(t)
 		);
-	const pane = (e: Element) => e.closest('.messages,.calls,.band') || e.closest('.column')!;
+	// a card on the desktop's desk stands in no column: the desk is its column here
+	const column = (e: Element) => e.closest('.column,.desk')!;
+	const pane = (e: Element) => e.closest('.messages,.calls,.band') || column(e);
 
 	let q = 0;
 	function draw() {
@@ -36,7 +38,7 @@
 			if (!s?.offsetParent) return (lines = []);
 			const box = (e: Element) => {
 				const r = pane(e).getBoundingClientRect(),
-					c = e.closest('.column')!.getBoundingClientRect();
+					c = column(e).getBoundingClientRect();
 				return { top: r.top, bottom: r.bottom, left: c.left, right: c.right };
 			};
 			const inbox = document.querySelector('.brd .column.inbox')?.getBoundingClientRect(),
@@ -45,14 +47,14 @@
 					Math.max(x.top + 6, Math.min(x.bottom - 6, y)),
 				sr = s.getBoundingClientRect(),
 				y1 = clamp(sr.top + Math.min(sr.height, 40) / 2 + 8, box(s)),
-				col = s.closest('.column'),
+				col = s.closest('.column,.desk'),
 				out: Line[] = [];
 			for (const t of targets(s)) {
 				const r = t.getBoundingClientRect(),
 					x = box(t);
 				if (x.right < 0 || x.left > W) continue;
 				if (!t.closest('.inbox') && inbox && r.right <= inbox.right + 4) continue;
-				if (t.closest('.column') === col) continue;
+				if (t.closest('.column,.desk') === col) continue;
 				const right = r.left > sr.left,
 					x1 = right ? sr.right : sr.left,
 					x2 = right ? r.left : r.right,
