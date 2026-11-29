@@ -168,6 +168,8 @@ def _send(argv: list[str]) -> int:
     parser.add_argument("--clean", action="store_true")
     parser.add_argument("--kind", default=None)
     parser.add_argument("--ref", action=_Wish, default=None, help="after --wish: kind:ref; before: a clean ref")
+    parser.add_argument("--attach", metavar="PATH",
+                        help="a letter to a channel carries this file: a picture as a photo, else a document")
     parser.add_argument("body", nargs="?")
     # --chatter=<id>,… names the letters; a bare --chatter never eats the body after it.
     args = parser.parse_args([part for arg in argv for part in (
@@ -211,6 +213,14 @@ def _send(argv: list[str]) -> int:
                     or args.repo or args.spend or args.may_deliver):
                 raise PortError("send: --reopen supplies the letter text; drop the body, --note, --spend and --may-deliver")
             land_status(room, thread_of(args.to), "open", f"reopen {thread_of(args.to)}")
+        attach = None
+        if args.attach is not None:
+            from .home import home_of_room, is_channel
+            if not is_channel(args.to) or args.note is not None:
+                raise PortError("send --attach: a file goes only on a letter to a channel")
+            from .verbs_wishes import store_host_file
+            stored = store_host_file(home_of_room(room), args.attach)
+            attach = f"{stored['sha256']} {stored['name']}"
         letter_id = write_send(
             room, to=args.to, sender=strand_of_room(room), body=args.reopen if args.reopen is not None else args.body or "",
             re=args.re, note=args.note, clean=args.clean, kind=args.kind,
@@ -218,7 +228,7 @@ def _send(argv: list[str]) -> int:
             repo_sources=args.repo, at=args.at, may_deliver=args.may_deliver,
             wish=args.wish, budget=None if args.budget is None else parse_tokens(args.budget),
             chatter=chatter, ask_for=args.ask_for, triage=branches[0] if branches else None,
-            echo=echo, reopen=args.reopen is not None,
+            echo=echo, reopen=args.reopen is not None, attach=attach,
         )
     except (PortError, SelfError, ValueError, OSError) as exc:
         return refuse("send", exc)
@@ -234,7 +244,7 @@ def _move_extras(args) -> bool:
                 or args.correction or args.silent or args.hold or args.ask_for
                 or args.reopen or args.at or args.body_choice or args.spend
                 or args.may_deliver or args.repo or args.budget or args.clean
-                or args.kind or args.ref)
+                or args.kind or args.ref or args.attach)
 
 
 def _molt(argv: list[str]) -> int:

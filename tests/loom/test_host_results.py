@@ -8,6 +8,7 @@ import pytest
 from brr.loom.runtime.ledger import read_facts
 from brr.loom.runtime.port import PortError, fact_from_port
 from test_wishes import command, heard, ledger  # noqa: F401 - the fixture
+from test_doors import person  # noqa: F401 - the fixture
 
 
 def test_a_host_result_stores_the_bytes_and_records_what_they_are(ledger, tmp_path):
@@ -97,3 +98,27 @@ def test_a_chat_receipt_for_a_file_in_the_persons_folder_reads_as_their_path(mon
         kind="file", ref=ref, line="The recap", verified=f"{ref} is on this machine"), "inbox")
     assert sent[0]["body"] == ("delivered &w-want: A recap\nThe recap: ~/Documents/halvard/recap.md\n"
                                "Reply ok to accept, or say what is off.\n")
+
+
+def test_send_attach_stores_the_file_and_a_file_to_a_person_keeps_the_mark(person, monkeypatch, tmp_path):
+    from brr.loom.runtime import audit, mark
+    from brr.loom.runtime.port import parse_frontmatter
+    home, seat = person
+    picture = tmp_path / "board.png"
+    picture.write_bytes(b"\x89PNG board")
+    sha = hashlib.sha256(b"\x89PNG board").hexdigest()
+    writer = audit.Writer(home, doors=True)
+    try:
+        monkeypatch.setenv(mark.MARKS, "1")
+        said = command(home, seat, "send", "--to", "channel:mine/42", "--attach", str(picture), "unmarked", ok=False)
+        assert "refused at the door" in said
+        assert "a file goes only on a letter to a channel" in command(
+            home, seat, "send", "--to", "thread:work", "--attach", str(picture), "x", ok=False)
+        monkeypatch.setenv(audit.SAY, "change · picture to Ada · l-1 · say sorry")
+        ident = command(home, seat, "send", "--to", "channel:mine/42", "--attach", str(picture), "the board")
+    finally:
+        writer.close()
+    [letter] = [parse_frontmatter(p.read_text()) for p in Path(seat).rglob("*.md")
+                if "attach:" in p.read_text() and ident.rpartition("/")[2] in p.read_text()]
+    assert letter["attach"] == f"{sha} board.png" and letter["to"] == "channel:mine/42"
+    assert (home.root / "blobs" / sha).read_bytes() == b"\x89PNG board"

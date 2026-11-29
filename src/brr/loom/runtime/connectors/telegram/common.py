@@ -51,8 +51,8 @@ def call(method, payload, timeout=35, content_type='application/json'):
     return result['result']
 
 
-def send_document(chat, path, name, reply_to=None, timeout=120):
-    """sendDocument as multipart/form-data: the file under its own name."""
+def send_document(chat, path, name, reply_to=None, timeout=120, method='sendDocument', field='document'):
+    """A file as multipart/form-data under its own name: sendDocument, or sendPhoto with field photo."""
     import secrets
     boundary = 'brnrd-' + secrets.token_hex(12)
     fields = dict(chat_id=str(chat))
@@ -61,10 +61,24 @@ def send_document(chat, path, name, reply_to=None, timeout=120):
     parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
              for k, v in fields.items()]
     safe = name.replace('"', "'").replace('\r', ' ').replace('\n', ' ')
-    parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="document"; filename="{safe}"\r\n'
+    parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{field}"; filename="{safe}"\r\n'
                  'Content-Type: application/octet-stream\r\n\r\n'.encode())
     body = b''.join(parts) + Path(path).read_bytes() + f'\r\n--{boundary}--\r\n'.encode()
-    return call('sendDocument', body, timeout, content_type=f'multipart/form-data; boundary={boundary}')
+    return call(method, body, timeout, content_type=f'multipart/form-data; boundary={boundary}')
+
+
+def send_file(chat, path, name, reply_to=None):
+    """A picture as a photo, anything else as a document; a refused photo goes again as a document.
+
+    A refusal is a send that did not happen, so the second try cannot deliver twice."""
+    from brr.channels.telegram import file_method
+    method, field = file_method(name, os.path.getsize(path))
+    if method == 'sendPhoto':
+        try:
+            return send_document(chat, path, name, reply_to, method=method, field=field)
+        except Refused:
+            pass
+    return send_document(chat, path, name, reply_to)
 
 
 def _description(exc):

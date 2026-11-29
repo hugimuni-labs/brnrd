@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import httpx
 
 from brr.channels import telegram as transport
@@ -175,6 +177,59 @@ def send_fresh_message(
         last_result.get("message_id") if isinstance(last_result, dict) else None
     )
     return None if message_id is None else str(message_id)
+
+
+def send_file(
+    token: str,
+    chat_id: str | int,
+    name: str,
+    content: bytes,
+    *,
+    topic_id: int | None = None,
+    reply_to_message_id: int | None = None,
+    timeout: float = 120.0,
+) -> str | None:
+    """Send *content* as a photo or a document; the platform id, or None.
+
+    The bytes pass through memory to Telegram and are never kept. A photo
+    Telegram refuses (dimensions, an image it cannot read) is sent again as a
+    document: a refusal is a send that did not happen, so the second try
+    cannot double-deliver.
+    """
+    method, field = transport.file_method(name, len(content))
+    data: dict[str, str] = {"chat_id": str(chat_id)}
+    if topic_id:
+        data["message_thread_id"] = str(topic_id)
+    if reply_to_message_id is not None:
+        data["reply_parameters"] = json.dumps(
+            {"message_id": int(reply_to_message_id), "allow_sending_without_reply": True}
+        )
+    for attempt in (method, "sendDocument"):
+        part = field if attempt == method else "document"
+        try:
+            resp = httpx.post(
+                _API.format(token=token, method=attempt),
+                data=data,
+                files={part: (name, content, "application/octet-stream")},
+                timeout=timeout,
+            )
+        except httpx.HTTPError as exc:
+            _redact_http_error(exc)
+            raise
+        try:
+            payload = resp.json() if resp.content else {}
+        except ValueError:
+            payload = {}
+        payload = payload if isinstance(payload, dict) else {}
+        if resp.status_code == 200 and payload.get("ok"):
+            result = payload.get("result") or {}
+            ident = result.get("message_id") if isinstance(result, dict) else None
+            return None if ident is None else str(ident)
+        if resp.status_code == 400 and attempt == "sendPhoto":
+            continue
+        detail = redact_secrets(str(payload.get("description") or f"HTTP {resp.status_code}"))
+        raise RuntimeError(f"telegram {attempt} failed: {detail}")
+    return None
 
 
 def mark_seen(token: str, chat_id: str | int, message_id: str | int, *, timeout: float = 2.0) -> None:
