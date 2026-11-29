@@ -388,7 +388,7 @@ def _gen(facts, strand: str) -> int:
 
 
 def _tell_delivered(home, args, wish, result, thread) -> None:
-    """Send the receipt for a person's wish to the opener or to the original chat."""
+    """Send a receipt to the opener or the original chat, or explain why there is no send."""
     from .home import is_channel
     from .ledger import kind_facts
     from .lifecycle import read_thread
@@ -397,25 +397,37 @@ def _tell_delivered(home, args, wish, result, thread) -> None:
     from .spend import door
     from .verbs_loom import _room
 
-    if wish.sender != "person":
-        return
-    facts = read_facts(home)
-    target = None
-    if thread != home.main_thread():
+    person = wish.sender == "person"
+    opener = ""
+    if not person or thread != home.main_thread():
         opener = read_thread(home, thread).get("opened-by") or ""
-        writers = sender_threads(facts)
-        granted = opener.startswith("person:") or any(
-            grant.data["thread"] == thread and wish.id in grant.data["wishes"]
-            and f"thread:{writers.get(grant.by.removeprefix('strand:'))}" == opener
-            for grant in kind_facts(facts, "wish.delivery.grant")
-        )
-        if not granted:
-            target = f"thread:{door(home, opener)}"
-    if target is None:
-        chats = reply_channels(facts, home)
-        target = next((chats[s.letter] for s in reversed(wish.says) if s.letter in chats), None)
-        if target is None:
+    target = None
+    if not person:
+        if not opener.startswith("thread:"):
+            print("not delivered: resident wish has no thread opener")
             return
+        recipient = door(home, opener)
+        if recipient == thread:
+            print("not delivered: opener's door resolves to this thread")
+            return
+        target = f"thread:{recipient}"
+    else:
+        facts = read_facts(home)
+        if thread != home.main_thread():
+            writers = sender_threads(facts)
+            granted = opener.startswith("person:") or any(
+                grant.data["thread"] == thread and wish.id in grant.data["wishes"]
+                and f"thread:{writers.get(grant.by.removeprefix('strand:'))}" == opener
+                for grant in kind_facts(facts, "wish.delivery.grant")
+            )
+            if not granted:
+                target = f"thread:{door(home, opener)}"
+        if target is None:
+            chats = reply_channels(facts, home)
+            target = next((chats[s.letter] for s in reversed(wish.says) if s.letter in chats), None)
+            if target is None:
+                print("not delivered: no reply channel for the wish")
+                return
     channel = is_channel(target)
     room = _room(args.room)
     ref = result['ref']
@@ -437,7 +449,7 @@ def _tell_delivered(home, args, wish, result, thread) -> None:
         body += "Reply ok to accept, or say what is off.\n"
     write_send(room, to=target, sender=strand_of_room(room), body=body, receipt=True,
                **({"attach": attach} if channel and attach else {}))
-    if not channel:
+    if person and not channel:
         print(f"delivered to {target.removeprefix('thread:')}, not to the person: "
               "the opener did not grant delivery", file=sys.stderr)
 
