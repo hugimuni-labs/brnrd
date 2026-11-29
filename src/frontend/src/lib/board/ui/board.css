@@ -168,36 +168,6 @@
 	color: #b00;
 	font-weight: 600;
 }
-.brd #rail {
-	flex-shrink: 0;
-	height: 42px;
-	display: flex;
-	gap: 20px;
-	overflow: auto;
-	white-space: nowrap;
-	padding: 8px 16px;
-	border-bottom: 1px solid #222;
-}
-.brd #rail span {
-	border-bottom: 3px solid var(--h);
-	cursor: pointer;
-}
-.brd #rail i {
-	font-style: normal;
-	display: inline-block;
-	width: 6ch;
-}
-.brd #rail .flash {
-	background: #ffef9a;
-	transition: background 0s;
-}
-.brd #rail span {
-	transition: background 3s;
-}
-.brd #rail .log {
-	color: #777;
-	border: 0;
-}
 .brd #board {
 	display: flex;
 	overflow-x: auto;
@@ -761,9 +731,6 @@
 		display: none;
 	}
 	.brd footer {
-		display: none;
-	}
-	.brd #rail {
 		display: none;
 	}
 	.brd #tabs {
@@ -2146,14 +2113,6 @@
 		animation: none;
 	}
 }
-.brd #rail span[data-strand] {
-	cursor: pointer;
-}
-.brd #rail .pulse {
-	width: 8px;
-	height: 3px;
-	margin: 0 4px 0 0;
-}
 .brd #tabs a.quiet {
 	opacity: 0.55;
 }
@@ -2194,10 +2153,6 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-}
-.brd #rail em {
-	font-style: normal;
-	color: #e8a400;
 }
 .brd .letter.in {
 	align-self: flex-end;
@@ -2833,11 +2788,10 @@
 
 /* Last in the file, so no later rule for these ids wins. The overview is the first screen on a phone (board-focus
    design, distance one): its counts line and goal lines open the work views and its rows are the way into a thread,
-   so the work-view buttons (until one is open), the filter tiles, the rail and the tab strip leave that screen. */
+   so the work-view buttons (until one is open), the filter tiles and the tab strip leave that screen. */
 @media (max-width: 799px) {
 	.brd nav[aria-label='Work views'].idle,
 	.brd #filters,
-	.brd #rail,
 	.brd #tabs {
 		display: none;
 	}
@@ -3000,6 +2954,11 @@
 	}
 	.brd .desk .call .more {
 		display: block;
+	}
+	.brd .desk .desk-serves {
+		color: #555;
+		font-size: 12px;
+		margin: 2px 0 4px;
 	}
 	.brd .desk .desk-thread {
 		color: var(--parch);

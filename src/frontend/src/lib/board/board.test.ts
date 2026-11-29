@@ -21,7 +21,6 @@ import {
 	Store,
 	type Beads
 } from './parts.ts';
-import { face, moves, seen, waitOf } from './rail.ts';
 import { stamps } from './stamps.ts';
 
 const L = (id: string, at: string, o: Partial<Letter> = {}): Letter => ({
@@ -856,43 +855,6 @@ test('a wish trace: stamps with a ref or a line, a result once, the verdict, bea
 		text: 'write the parser'
 	});
 	deepEqual(refOf('nope', beads, steps), { kind: 'text', text: 'nope' });
-});
-
-test('the rail logs a moved strand once, the first load moves none, and a working strand plays the running face', () => {
-	const th = (state: string) =>
-		[{ id: 'web', strands: [{ id: 's-old' }, { id: 's-new', state }] }] as Thread[];
-	const at = '2026-10-27T10:21:05.123Z';
-	deepEqual([...moves(null, seen(th('idle')), at).changed], []);
-	const m = moves(seen(th('idle')), seen(th('working')), at);
-	deepEqual([...m.changed], ['s-new']);
-	deepEqual(m.lines, ['10:21:05 web idle→working']);
-	deepEqual(moves(seen(th('working')), seen(th('working')), at).lines, []);
-	deepEqual(moves({}, seen(th('idle')), at).lines, ['10:21:05 web new→idle']);
-	const faces = { running: ['a', 'b'], idle: ['c'] };
-	equal(face(faces, 'working', 3), 'b');
-	equal(face(faces, 'holding', 3), 'c');
-	equal(face(undefined, 'working', 3), 'brnrd');
-	equal(waitOf(T('bravo', { board: { state: 'your-call' } }), 'idle'), 'Needs you');
-	equal(
-		waitOf(
-			T('echo', { board: { state: 'waiting', why: 'waiting: the forge to come back' } }),
-			'parked'
-		),
-		'Waiting: the forge to come back'
-	);
-	equal(
-		waitOf(
-			T('long', {
-				board: {
-					state: 'waiting',
-					why: 'waiting: ' + 'x'.repeat(60)
-				}
-			}),
-			'parked'
-		),
-		'Waiting: ' + 'x'.repeat(39) + '…'
-	);
-	equal(waitOf(T('charlie', { board: { state: 'mine' } }), 'idle'), 'Stuck');
 });
 
 test('a letter stamps who picked it up first, then its disposition, its send and its wishes in board.html order', () => {

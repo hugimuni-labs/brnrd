@@ -21,6 +21,9 @@ const home = () => {
 		{ id: 'growth', stands: 'no pipeline yet', next: 'a route', now: 'a list', stake: 'users' }
 	];
 	for (const w of parts['thread/charlie'].wishes) w.goal = 'growth';
+	// the ask serves alpha's assumed wish: the desk says so under the question
+	for (const c of parts['thread/inbox'].board.calls)
+		if (c.wish === 'w-charlie0000000') c.parent = 'w-alphaassumed';
 	return reindex(parts);
 };
 
@@ -50,6 +53,15 @@ test('with nothing picked the middle is what waits: the ask and the delivery, ea
 	equal(await visible('#board .column[data-column]'), 0, 'no thread column beside the desk');
 	match(await B.page.locator('#waits').innerText(), /needs you 1 · ready to judge 1/);
 	equal(await B.page.locator('#rail').count(), 0, 'the strand rail is gone');
+});
+
+test('an ask on the desk says the wish it serves; a verdict carries no such line', async () => {
+	const desk = B.page.locator('#desk');
+	equal(
+		await desk.locator('.call[data-wish="w-charlie0000000"] .desk-serves').innerText(),
+		'for: alpha keeps its tests green'
+	);
+	equal(await desk.locator('.call[data-wish="w-bravo0000000"] .desk-serves').count(), 0);
 });
 
 test('a name shows its thread in the middle; the counts bring the desk back', async () => {
@@ -86,6 +98,20 @@ test('a name with several wishes wears one mark, its most pressing', async () =>
 test('agree on the desk sends his verdict and the card closes', async () => {
 	await B.page.locator('#desk .call[data-wish="w-bravo0000000"] [data-act="agree"]').click();
 	await B.page.locator('#desk .call.shut[data-wish="w-bravo0000000"]').waitFor();
+	deepEqual(B.errors, []);
+});
+
+test('answering the last call keeps the desk up until he picks something else', async () => {
+	await B.page.locator('#desk .call[data-wish="w-charlie0000000"] [data-act="done"]').click();
+	await B.page.locator('#desk .call.shut[data-wish="w-charlie0000000"]').waitFor();
+	match(await B.page.locator('#waits').innerText(), /needs you 0 · ready to judge 0/);
+	equal(await visible('#desk'), 1, 'the desk stays with its shut cards');
+	equal(await visible('#board .column[data-column]'), 0, 'the inbox does not take the middle');
+	await B.page.locator('#overview li[data-thread="alpha"] .ov-name').click();
+	await B.page.locator('[data-column="alpha"]').waitFor();
+	await B.page.locator('#waits').click();
+	await B.page.locator('[data-column="inbox"]').waitFor();
+	equal(await visible('#desk'), 0, 'with nothing waiting and the desk let go, the inbox stands in');
 	deepEqual(B.errors, []);
 });
 

@@ -21,6 +21,8 @@
 	const asks = $derived(live.filter(({ c }) => c.kind === 'ask'));
 	const verdicts = $derived(live.filter(({ c }) => c.kind === 'verdict'));
 
+	// an ask is one sentence out of its conversation: the line of the wish it serves (its parent) says what it is about
+	const lineOf = $derived(new Map((b.model?.wishes ?? []).map((w) => [w.wish, w.line])));
 	const g = $derived(goal ? b.model?.goals?.find((x) => x.id === goal) : undefined);
 	const marks = $derived(marksByWish(threads));
 	const wishes = $derived(goal ? (b.model?.wishes ?? []).filter((w) => w.goal === goal) : []);
@@ -38,6 +40,7 @@
 {#snippet card(c: Call, thread: string)}
 	{@const a = answered(c, b.pending)}
 	{@const ask = c.kind === 'ask'}
+	{@const serves = ask && c.parent ? lineOf.get(c.parent) : undefined}
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 	<div
 		class="call open desk-call"
@@ -52,8 +55,10 @@
 			<span class="k">{ask && a.verdict === 'agree' ? 'done' : a.verdict}</span><span class="q"
 				>{c.line}</span
 			><span class="dim">{a.pending ? 'sending' : hm(a.at)}</span>
+			{#if serves}<div class="desk-serves" data-serves={c.parent}>for: {serves}</div>{/if}
 		{:else}
 			<span class="k">{ask ? 'asks you' : 'verdict'}</span><span class="q">{c.line}</span>
+			{#if serves}<div class="desk-serves" data-serves={c.parent}>for: {serves}</div>{/if}
 			<button
 				type="button"
 				data-act={ask ? 'done' : 'agree'}
