@@ -89,6 +89,7 @@ test('a part that moved while the tab was away is the one part fetched, and its 
 	const n = B.requests.length;
 	await B.page.goto(B.base);
 	await ready();
+	await B.show('alpha');
 	await B.page.waitForSelector('[data-letter="s-test-alph/away"]', { state: 'attached' });
 	assert.deepEqual(
 		since(n).filter((p) => p.startsWith('/v1/loom/thread/')),

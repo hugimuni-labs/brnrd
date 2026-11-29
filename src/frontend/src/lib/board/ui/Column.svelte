@@ -45,12 +45,13 @@
 	$effect.pre(() => {
 		void rows.length;
 		void W?.cards.length;
-		if (!pane || !inbox) return;
+		if (!pane) return;
 		/* a cold paint before this column's part arrived is not its first paint */
 		if (b.model?.partial && !b.store.threads.has(t.id)) return;
 		const at = landing ? landAt(b.place.y[t.id]) : null;
 		landing = false;
-		const bottom = first || pane.scrollHeight - pane.clientHeight - pane.scrollTop < 40;
+		/* only the inbox reads in time and sticks to its newest; a thread opens at its top, the wish that waits first */
+		const bottom = inbox && (first || pane.scrollHeight - pane.clientHeight - pane.scrollTop < 40);
 		first = false;
 		if (at != null) tick().then(() => pane && (pane.scrollTop = at));
 		else if (bottom) tick().then(() => pane && (pane.scrollTop = pane.scrollHeight));

@@ -14,8 +14,8 @@ test('a display name labels the header, wish letters, ledger and bead authors', 
 		assert.match(await card.locator('.lrow').first().innerText(), /Ada Lovelace/);
 		await B.show('alpha');
 		const ledger = B.page.locator('[data-column="alpha"] .lg-row[data-wish="w-alpha0000000"]');
-		await ledger.locator('.lg-h').click();
-		assert.match(await ledger.locator('.lrow').first().innerText(), /Ada Lovelace/);
+		// the wish's letters, folded under it and opened by show, name their author
+		assert.match(await ledger.locator('.lg-letters .letter').first().innerText(), /Ada Lovelace/);
 		await B.page.addInitScript(() => {
 			localStorage.setItem('board.letterview', '["inbox"]');
 			localStorage.setItem(

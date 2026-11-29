@@ -12,6 +12,7 @@ after(() => B?.close());
 test('a letter a strand picked up says so before its wish stamps', async () => {
 	// alpha's reply to the ask, which the inbox's strand picked up
 	const reply = 's-test-alph0/a0';
+	await B.show('alpha');
 	const st = await B.page.$$eval(
 		`[data-column="alpha"] article.letter[data-letter="${reply}"] .stamp`,
 		(ss) => ss.map((s) => [s.className, s.textContent])

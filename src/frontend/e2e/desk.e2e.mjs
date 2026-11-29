@@ -74,6 +74,21 @@ test('a name shows its thread in the middle; the counts bring the desk back', as
 	equal(await visible('#board .column[data-column]'), 0);
 });
 
+test('a picked thread is its wishes, its letters folded under each until a tap', async () => {
+	await B.page.locator('#overview li[data-thread="alpha"] .ov-name').click();
+	const col = B.page.locator('[data-column="alpha"]');
+	await col.locator('.lg-row').first().waitFor();
+	equal(await col.locator('.letter').count(), 0, 'no letter stands until its fold opens');
+	const fold = col.locator('.lg-fold').first();
+	match(await fold.innerText(), /^▸ its · \d+ letters?$/);
+	await fold.click();
+	ok((await col.locator('.lg-letters .letter').count()) > 0, 'the fold opens to its letters');
+	await fold.click();
+	equal(await col.locator('.letter').count(), 0);
+	await B.page.locator('#waits').click();
+	await B.page.locator('#desk').waitFor();
+});
+
 test('a goal is picked like a name: its standing, then its wishes in the row marks', async () => {
 	await B.page.locator('#overview .ov-goal[data-goal="growth"]').click();
 	const desk = B.page.locator('#desk');
