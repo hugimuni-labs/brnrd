@@ -32,6 +32,7 @@ const order = () =>
 	B.page.$$eval('#board > .slot > .column:not(.topics)', (cs) => cs.map((c) => c.dataset.column));
 
 test('a bare id or an &ref is a chip; a word that only looks like one stays text (proof-chips)', async () => {
+	await B.show('charlie');
 	const l = B.page.locator('[data-letter="s-test-char2/chips"]');
 	await l.waitFor();
 	assert.deepEqual(await l.locator('.body .ref').allInnerTexts(), [
@@ -58,6 +59,7 @@ test('a bare id or an &ref is a chip; a word that only looks like one stays text
 });
 
 test('a person’s letters sit on the right, a strand’s on the left, by geometry (proof-sides)', async () => {
+	await B.show('inbox');
 	const inbox = B.page.locator('[data-column="inbox"]');
 	await inbox.locator('.heading .state').click();
 	await inbox.locator('.chat .letter').first().waitFor();
@@ -85,6 +87,7 @@ test('a person’s letters sit on the right, a strand’s on the left, by geomet
 });
 
 test('a thread’s steps sit under the wish they cite, none loose, no unplanned fold (proof-progress, proof-left)', async () => {
+	await B.show('alpha');
 	const alpha = B.page.locator('[data-column="alpha"]');
 	const row = alpha.locator('.lg-row', { hasText: 'alpha happens' });
 	assert.deepEqual(
@@ -97,7 +100,9 @@ test('a thread’s steps sit under the wish they cite, none loose, no unplanned 
 
 test('the order holds for 10 s, then moves once; the same data moves nothing (proof-order, proof-hold)', async () => {
 	// Include the quiet column so its move tests the reorder hold on an existing column.
-	const filters = B.page.getByRole('group', { name: 'Show threads' });
+	// the overview's folded line holds the filters (the tiles are off the board)
+	await B.page.locator('#overview .ov-fold-line').click();
+	const filters = B.page.getByRole('group', { name: 'show threads' });
 	await filters.getByRole('button', { name: 'Needs you 1' }).click();
 	await filters.getByRole('button', { name: 'Stuck 2' }).click();
 	await filters.getByRole('button', { name: 'Quiet 1' }).click();

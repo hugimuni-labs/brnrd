@@ -72,7 +72,8 @@ test('a strand whose state moves flashes and logs was→now', async () => {
 		});
 	}, s.id);
 	B.loom.set(reindex(parts));
-	await B.page.waitForSelector('#rail .log');
+	// the rail is off every screen since board-focus PR 3a (the overview counts strands); its markup still runs
+	await B.page.waitForSelector('#rail .log', { state: 'attached' });
 	const r = await rail();
 	equal(r.log.length, 1);
 	match(r.log[0], new RegExp(`^\\d\\d:\\d\\d:\\d\\d ${t.id} working→holding$`));
