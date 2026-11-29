@@ -10,7 +10,7 @@ from brr.loom.runtime.selfrepo import room
 from brr.loom.runtime.wishes import wishes
 from test_reply_address import _relayed
 from test_wake import cli, commit
-from test_wishes import command, ledger  # noqa: F401 - fixture
+from test_wishes import command, heard, ledger  # noqa: F401 - fixture
 
 
 def _seat(home, thread, strand, gen=1):
@@ -69,3 +69,35 @@ def test_delivery_permission_cannot_be_added_to_an_existing_thread(ledger):
     home, opener = ledger
     error = command(home, opener, "send", "--to", "thread:other", "--may-deliver", "Do the work", ok=False)
     assert "--may-deliver is only for opening a new thread" in error
+
+
+def test_resident_wish_receipt_reaches_its_opener(ledger):
+    home, opener = ledger
+    parent = heard(home, opener, "Parent work")
+    ident = command(home, opener, "wish", "new", "--line", "Do the work",
+                    "--parent", parent, "--from", "resident")
+    command(home, opener, "send", "--to", "thread:worker", "--wish", ident, "Do the work")
+    assert wishes(read_facts(home))[ident].sender == "resident"
+    seat = _seat(home, "worker", "s-aaaa-worker")
+
+    result = cli(["wish", "--room", str(seat), ident, "--result", "url:https://example.com/result",
+                  "--line", "Finished", "--deliver"])
+    assert result.returncode == 0, result.stderr
+    _ingest(home)
+    receipts = [f for f in read_facts(home) if f.kind == "letter" and
+                f.data.get("body", "").startswith(f"delivered &{ident}:")]
+    assert [receipt.data["to"] for receipt in receipts] == ["thread:work"]
+    assert "Reply ok" not in receipts[0].data["body"]
+
+
+def test_person_wish_without_a_reply_channel_reports_no_send(ledger):
+    home, seat = ledger
+    self_dir = home.root / "self"
+    page = self_dir / "threads/work/README.md"
+    page.write_text(page.read_text().replace("tense: plan\n", "tense: plan\nopened-by: person:test\n"))
+    commit(self_dir, "Record person as work opener")
+    ident = heard(home, seat, "Do the work")
+    result = cli(["wish", "--room", str(seat), ident, "--result", "url:https://example.com/result",
+                  "--line", "Finished", "--deliver"])
+    assert result.returncode == 0, result.stderr
+    assert "not delivered: no reply channel for the wish" in result.stdout.splitlines()
