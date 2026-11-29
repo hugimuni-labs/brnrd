@@ -18,7 +18,10 @@ test('a display name labels the header, wish letters, ledger and bead authors', 
 		assert.match(await ledger.locator('.lrow').first().innerText(), /Ada Lovelace/);
 		await B.page.addInitScript(() => {
 			localStorage.setItem('board.letterview', '["inbox"]');
-			localStorage.setItem('board.place', JSON.stringify({ bead: 'letter:mine:100' }));
+			localStorage.setItem(
+				'board.place',
+				JSON.stringify({ bead: 'letter:mine:100', opened: 'inbox' })
+			);
 		});
 		await B.page.reload();
 		await B.page.waitForSelector('.sheet');

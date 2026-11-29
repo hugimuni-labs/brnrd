@@ -2860,6 +2860,11 @@
 .brd .desk {
 	display: none;
 }
+@media (max-width: 799px) {
+	.brd #resident.bare {
+		display: none;
+	}
+}
 @media (min-width: 800px) {
 	.brd nav[aria-label='Work views'].idle,
 	.brd #filters,

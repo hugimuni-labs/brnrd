@@ -16,6 +16,7 @@ for (const [name, browserType] of [
 			const held = new Promise((r) => (asked = r));
 			// the part never answers: the reload is what ends it
 			await B.page.route('**/v1/loom/beads', () => asked());
+			await B.show('alpha');
 			await B.page
 				.locator('[data-column="alpha"] .lg-row[data-wish="w-alpha0000000"] .lg-h')
 				.click();

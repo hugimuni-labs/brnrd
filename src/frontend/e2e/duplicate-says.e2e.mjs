@@ -15,7 +15,10 @@ for (const browserType of [chromium, webkit]) {
 		try {
 			await B.page.addInitScript(() => {
 				localStorage.setItem('board.letterview', '["inbox"]');
-				localStorage.setItem('board.place', JSON.stringify({ open: ['d:letter:mine:100'] }));
+				localStorage.setItem(
+					'board.place',
+					JSON.stringify({ open: ['d:letter:mine:100'], opened: 'inbox' })
+				);
 			});
 			await B.page.reload();
 			const letter = B.page.locator('[data-column="inbox"] [data-letter="letter:mine:100"]');

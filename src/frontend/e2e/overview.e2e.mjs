@@ -92,7 +92,10 @@ test('an asked wish shows ●, a delivery due shows →, and a mark opens that w
 	const due = B.page.locator(`#overview li[data-thread="bravo"] [data-row-wish="${BRAVO}"]`);
 	equal(await due.innerText(), '→');
 	equal(
-		await B.page.locator('#overview li[data-thread="alpha"] [data-mark]').first().innerText(),
+		await B.page
+			.locator('#overview li[data-thread="alpha"] .ov-marks [data-mark]')
+			.first()
+			.innerText(),
 		'✓'
 	);
 	await asked.click();

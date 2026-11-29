@@ -286,8 +286,9 @@
 			><input type="checkbox" bind:checked={b.showAll} onchange={() => b.persist()} /> show internal</label
 		>
 	</header>
-	{#if view === 'board' && resident.length}
-		<div id="resident">
+	{#if view === 'board'}
+		<!-- the top bar's counts stand on a desktop even with no resident line; a phone without one shows no bar -->
+		<div id="resident" class:bare={!resident.length}>
 			<button
 				type="button"
 				id="waits"
@@ -299,18 +300,18 @@
 					>ready to judge {waiting.length - asks}</span
 				></button
 			>
-			<button
-				type="button"
-				class="closed"
-				aria-expanded={residentOpen}
-				title={closed.line}
-				onclick={() => (residentOpen = !residentOpen)}
-			>
-				<span class="who">{closed.who}</span>
-				{#if closed.plan}<span class="plan">{closed.plan}</span>{/if}
-				{#if closed.pace}<span class="pace">{closed.pace}</span>{/if}
-			</button>
-			{#if residentOpen}
+			{#if resident.length}<button
+					type="button"
+					class="closed"
+					aria-expanded={residentOpen}
+					title={closed.line}
+					onclick={() => (residentOpen = !residentOpen)}
+				>
+					<span class="who">{closed.who}</span>
+					{#if closed.plan}<span class="plan">{closed.plan}</span>{/if}
+					{#if closed.pace}<span class="pace">{closed.pace}</span>{/if}
+				</button>{/if}
+			{#if residentOpen && resident.length}
 				<div class="open">
 					{#each resident as line, i (i)}<span>{line}</span>{/each}
 				</div>
