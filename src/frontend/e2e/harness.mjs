@@ -23,7 +23,10 @@ export async function open({
 	ready = READY,
 	path = '/',
 	lag = null,
-	persistent = false
+	persistent = false,
+	// A desktop's middle starts on what waits for him (the desk) when anything does. Most files read the inbox
+	// column, so the harness opens it as a row tap would; a file about the desk passes null.
+	opened = 'inbox'
 } = {}) {
 	const loom = await partsServer(parts, 0, consent, site, lag);
 	process.env.BRNRD_DEV_TARGET = `http://127.0.0.1:${loom.port}`;
@@ -84,6 +87,7 @@ export async function open({
 			timeout: 60_000,
 			...(ready === READY ? { state: 'attached' } : {})
 		});
+		if (opened && viewport.width >= 800 && ready === READY) await show(page, opened);
 	} catch (e) {
 		// a page that never got ready must not leave its browser and servers holding the test process open
 		await closeBrowser();
