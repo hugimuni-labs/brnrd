@@ -27,7 +27,7 @@ test('the board has its own layout: no app fetches, no grain, no page errors', a
 });
 
 test('the default shows inbox and active columns in order', async () => {
-	const cols = await B.page.$$eval('#board > .column', (cs) =>
+	const cols = await B.page.$$eval('#board > .slot > .column', (cs) =>
 		cs.map((c) => ({ id: c.dataset.column, b: c.dataset.b, stall: c.classList.contains('stall') }))
 	);
 	assert.deepEqual(
@@ -88,7 +88,7 @@ test('the counted filters select a union, persist on reload and return to the de
 		description: 'Work in progress'
 	});
 	const columns = () =>
-		page.locator('#board > .column').evaluateAll((cs) => cs.map((c) => c.dataset.column));
+		page.locator('#board > .slot > .column').evaluateAll((cs) => cs.map((c) => c.dataset.column));
 	const active = ['inbox', 'alpha', 'bravo', 'charlie', 'echo', 'delta'];
 	const withoutWorking = active.filter((id) => id !== 'alpha');
 	await working.click();

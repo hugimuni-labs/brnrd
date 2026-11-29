@@ -11,6 +11,7 @@ import { partsServer } from './parts-server.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 
+const READY = '.brd:not([data-partial]) .column.threadcol';
 export async function open({
 	parts = fixture(),
 	browserType = chromium,
@@ -18,7 +19,8 @@ export async function open({
 	consent = null,
 	site = null,
 	// A cold load paints a thread column before the parts it names have arrived. The first column is not the board.
-	ready = '.brd:not([data-partial]) .column.threadcol',
+	// A desktop shows one thread column beside the overview, the inbox at first: the thread columns are there, hidden.
+	ready = READY,
 	path = '/',
 	lag = null,
 	persistent = false
@@ -78,7 +80,10 @@ export async function open({
 	page.on('request', (r) => requests.push(new URL(r.url()).pathname));
 	try {
 		await page.goto(new URL(path, base).href);
-		await page.waitForSelector(ready, { timeout: 60_000 });
+		await page.waitForSelector(ready, {
+			timeout: 60_000,
+			...(ready === READY ? { state: 'attached' } : {})
+		});
 	} catch (e) {
 		// a page that never got ready must not leave its browser and servers holding the test process open
 		await closeBrowser();
