@@ -99,6 +99,24 @@ test('a picked thread is its wishes, its letters folded under each until a tap',
 	match(await fold.innerText(), /^▸ its · \d+ letters?$/);
 	await fold.click();
 	ok((await col.locator('.lg-letters .letter').count()) > 0, 'the fold opens to its letters');
+	// a log, not a chat: his letters and the resident's start at one left edge, the side told by the edge's colour
+	const edges = await col
+		.locator('.lg-letters .letter')
+		.evaluateAll((ls) =>
+			ls.map((l) => [
+				Math.round(l.getBoundingClientRect().left),
+				getComputedStyle(l).borderLeftWidth
+			])
+		);
+	equal(
+		new Set(edges.map((e) => e[0])).size,
+		1,
+		`every folded letter starts at the left edge: ${JSON.stringify(edges)}`
+	);
+	ok(
+		edges.every((e) => e[1] === '3px'),
+		'every folded letter keeps its left edge'
+	);
 	await fold.click();
 	equal(await col.locator('.letter').count(), 0);
 	await B.page.locator('#waits').click();
