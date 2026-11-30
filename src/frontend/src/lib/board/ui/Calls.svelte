@@ -57,7 +57,7 @@
 				title={c.line}
 				onclick={() => {
 					if (!a) b.toggle(b.open, 'c:' + c.wish);
-					b.openBead(c.wish, 'keep');
+					b.openCall(c, 'inbox');
 				}}
 			>
 				<Mark m={callMark(c, !!a)} />
@@ -73,13 +73,16 @@
 						type="button"
 						data-act={ask ? 'done' : 'agree'}
 						disabled={b.sending.has(c.wish)}
-						onclick={(e) => (e.stopPropagation(), b.answer(c.wish, ask ? 'done' : 'agree'))}
-						>{b.sending.has(c.wish) ? 'sending…' : ask ? 'done' : 'agree'}</button
+						onclick={(e) => (
+							e.stopPropagation(),
+							b.answer(c.wish, ask ? 'done' : 'agree', c.delivery_id)
+						)}>{b.sending.has(c.wish) ? 'sending…' : ask ? 'done' : 'agree'}</button
 					>
 					<button
 						type="button"
 						data-act="correct"
-						onclick={(e) => (e.stopPropagation(), b.answer(c.wish, 'correct'))}>correct</button
+						onclick={(e) => (e.stopPropagation(), b.answer(c.wish, 'correct', c.delivery_id))}
+						>correct</button
 					>
 					<div class="more">
 						{c.wish} · {ask ? 'asked' : 'delivered'}

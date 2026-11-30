@@ -352,15 +352,18 @@ def test_a_board_letter_lands_as_the_persons_own_and_foreign_pages_cannot_send(p
         assert post(port, {"body": "x"}, **{"Content-Type": "text/plain", **own})[0] == 415
         assert post(port, {"body": "  "}, **own)[0] == 400
         assert post(port, {"body": "x", "wish": "nope"}, **own)[0] == 400
+        assert post(port, {"body": "x", "thread": "missing"}, **own)[0] == 400
         assert not list(root.glob("loom/connectors/mine/state/in/*"))
 
-        status, body = post(port, {"body": "from the board", "typed_by": "s-ae66-abcdef"}, **own)
+        status, body = post(port, {"body": "from the board", "typed_by": "s-ae66-abcdef", "thread": "docs"}, **own)
         assert status == 200, body
         sent = json.loads(body)
+        assert sent["thread"] == "docs"
         drop = root / "loom/connectors/mine/state/in"
         drain(parts.home, "mine", drop, {})
         letter = next(f for f in read_facts(parts.home) if f.id == sent["id"])
         assert letter.data["body"] == "from the board" and letter.data["from"] == "person:ada"
+        assert letter.data["to"] == "thread:docs"
         assert parts.step()
         typed = [r for p, part in parts.parts.items() if p.startswith("thread/") for r in part["letters"]
                  if r["id"] == sent["id"]]

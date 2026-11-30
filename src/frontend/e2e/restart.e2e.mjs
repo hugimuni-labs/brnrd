@@ -41,15 +41,15 @@ const place = () => B.page.evaluate(() => JSON.parse(localStorage.getItem('board
 
 test('the board remembers its parts, and where he stands a second after he moves', async () => {
 	await B.show('bravo');
-	await B.page.locator(`[data-column="bravo"] [data-pip="${BRAVO}"]`).first().click();
-	await B.page.waitForSelector(`#bead.on .bd.me[data-bead="${BRAVO}"]`);
+	await B.page.locator(`[data-column="bravo"] [data-wish="${BRAVO}"] .outline-head`).click();
+	await B.page.locator(`[data-column="bravo"] [data-wish="${BRAVO}"] .outline-head`).click();
 	// a desktop shows one thread beside the overview: the place keeps which, in place of a sideways scroll
 	await B.show('charlie');
 	await col().evaluate((p) => (p.scrollTop = 100));
-	await B.page.locator('[data-column="charlie"] .heading .state').click();
+
 	await B.page.waitForTimeout(1300);
 	const p = await place();
-	assert.equal(p.bead, BRAVO);
+	assert.ok(p.open.includes('lf:charlie|w-charlie0000000'));
 	assert.equal(p.opened, 'charlie');
 	assert.equal(p.y.charlie, 100);
 	assert.equal(await B.page.evaluate(() => localStorage.getItem('board.cached')), '1');
@@ -60,7 +60,6 @@ test('a restart paints from the cache, fetches no thread part again, and lands w
 	const n = B.requests.length;
 	await B.page.reload();
 	await ready();
-	await B.page.waitForSelector(`#bead.on .bd.me[data-bead="${BRAVO}"]`);
 	await B.page.waitForTimeout(300);
 	const asked = since(n);
 	assert.ok(asked.includes('/v1/loom/index'), 'the index is read from the network');

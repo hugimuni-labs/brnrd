@@ -604,7 +604,7 @@ class LoomOut(BaseModel):
 class LoomLetterPost(BaseModel):
     """The board's composer: one letter to a loom thread, via the relay inbox."""
 
-    thread: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")
+    thread: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]{0,80}$")
     text: str = Field(min_length=1, max_length=20_000)
     body: str | None = Field(default=None, pattern=r"^[a-z0-9._-]+/[A-Za-z0-9._-]+$", max_length=128)
     # The board's verdict on a delivered wish; the text is the person's word.

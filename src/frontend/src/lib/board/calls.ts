@@ -15,21 +15,11 @@ export function answered(c: Call, pending: Letter[]): Answer | null {
 }
 
 // once per threads array and per calls array: every wish's pips ask both, on every sync
-const all = new WeakMap<Thread[], Call[]>(),
-	asks = new WeakMap<Call[], Set<string>>();
+const all = new WeakMap<Thread[], Call[]>();
 export const allCalls = (threads: Thread[]): Call[] => {
 	let c = all.get(threads);
 	if (!c) all.set(threads, (c = threads.flatMap((t) => t.board?.calls || [])));
 	return c;
-};
-export const openAsks = (calls: Call[]): Set<string> => {
-	let s = asks.get(calls);
-	if (!s)
-		asks.set(
-			calls,
-			(s = new Set(calls.filter((c) => c.kind === 'ask' && !c.closed).map((c) => c.wish)))
-		);
-	return s;
 };
 
 // The inbox's stack is one counted line ("7 ask you · 19 verdicts wait on you") that unfolds the whole stack on a tap;

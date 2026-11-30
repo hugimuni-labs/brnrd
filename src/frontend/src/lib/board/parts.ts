@@ -459,7 +459,7 @@ export class Store {
 		this.held.set('beads', want);
 	}
 
-	// Beads load on the first press, then follow the index by patch. One in-flight GET: select and openBead
+	// Beads load on the first press, then follow the index by patch. One in-flight GET: selection and link resolution
 	// both ask, and a second 1 MB fetch is the thing this diet exists to stop.
 	async loadBeads(): Promise<Beads> {
 		if (this.beads) return this.beads;

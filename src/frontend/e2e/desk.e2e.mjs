@@ -39,19 +39,19 @@ const visible = (sel) =>
 test('with nothing picked the middle is what waits: the ask and the delivery, each answerable in place', async () => {
 	const desk = B.page.locator('#desk');
 	await desk.waitFor();
-	match(await desk.locator('.desk-h').innerText(), /what waits for you/);
+	match(await desk.locator('.desk-h').innerText(), /waits for you/);
 	const cards = await desk
 		.locator('.call')
 		.evaluateAll((cs) => cs.map((c) => [c.dataset.wish, c.querySelector('.k').textContent]));
 	deepEqual(cards, [
-		['w-charlie0000000', 'asks you'],
-		['w-bravo0000000', 'verdict']
+		['w-charlie0000000', 'waits for you'],
+		['w-bravo0000000', 'to judge']
 	]);
 	ok(await desk.locator('.call[data-wish="w-charlie0000000"] [data-act="done"]').isVisible());
 	ok(await desk.locator('.call[data-wish="w-bravo0000000"] [data-act="agree"]').isVisible());
 	ok(await desk.locator('.call[data-wish="w-bravo0000000"] [data-act="correct"]').isVisible());
 	equal(await visible('#board .column[data-column]'), 0, 'no thread column beside the desk');
-	match(await B.page.locator('#waits').innerText(), /needs you 1 · ready to judge 1/);
+	match(await B.page.locator('#waits').innerText(), /asks 1 · to judge 1/);
 	equal(await B.page.locator('#rail').count(), 0, 'the strand rail is gone');
 });
 
@@ -64,20 +64,13 @@ test('an ask on the desk says the wish it serves; a verdict carries no such line
 	equal(await desk.locator('.call[data-wish="w-bravo0000000"] .desk-serves').count(), 0);
 });
 
-test('a delivery on the desk is one line until a tap opens its detail; an ask stands open', async () => {
-	const desk = B.page.locator('#desk');
-	const v = desk.locator('.call[data-wish="w-bravo0000000"]');
-	const box = await v.boundingBox();
-	ok(box.height < 40, `one line: ${box.height}px`);
-	equal(await v.locator('.more').count(), 0);
-	ok(
-		await desk.locator('.call[data-wish="w-charlie0000000"] .more').isVisible(),
-		'the ask shows its detail'
-	);
+test('a delivery on the desk opens its delivery row in the thread', async () => {
+	const v = B.page.locator('#desk .call[data-wish="w-bravo0000000"]');
 	await v.locator('.q').click();
-	ok(await v.locator('.more').isVisible(), 'a tap opens the detail');
-	await v.locator('.q').click();
-	equal(await v.locator('.more').count(), 0, 'and folds it back');
+	await B.page
+		.locator('[data-column="bravo"] [data-item="w-bravo0000000:delivery"].highlight')
+		.waitFor();
+	await B.page.locator('#waits').click();
 });
 
 test('a name shows its thread in the middle; the counts bring the desk back', async () => {
@@ -93,30 +86,14 @@ test('a name shows its thread in the middle; the counts bring the desk back', as
 test('a picked thread is its wishes, its letters folded under each until a tap', async () => {
 	await B.page.locator('#overview li[data-thread="alpha"] .ov-name').click();
 	const col = B.page.locator('[data-column="alpha"]');
-	await col.locator('.lg-row').first().waitFor();
-	equal(await col.locator('.letter').count(), 0, 'no letter stands until its fold opens');
+	const head = col.locator('.outline-head').filter({ hasText: 'alpha happens' });
+	await head.waitFor();
+	equal(await col.locator('.letter').count(), 0);
+	await head.click();
 	const fold = col.locator('.lg-fold').first();
-	match(await fold.innerText(), /^▸ its · \d+ letters?$/);
+	match(await fold.innerText(), /\d+ letters? ▸$/);
 	await fold.click();
-	ok((await col.locator('.lg-letters .letter').count()) > 0, 'the fold opens to its letters');
-	// a log, not a chat: his letters and the resident's start at one left edge, the side told by the edge's colour
-	const edges = await col
-		.locator('.lg-letters .letter')
-		.evaluateAll((ls) =>
-			ls.map((l) => [
-				Math.round(l.getBoundingClientRect().left),
-				getComputedStyle(l).borderLeftWidth
-			])
-		);
-	equal(
-		new Set(edges.map((e) => e[0])).size,
-		1,
-		`every folded letter starts at the left edge: ${JSON.stringify(edges)}`
-	);
-	ok(
-		edges.every((e) => e[1] === '3px'),
-		'every folded letter keeps its left edge'
-	);
+	ok((await col.locator('.lg-letters .letter').count()) > 0);
 	await fold.click();
 	equal(await col.locator('.letter').count(), 0);
 	await B.page.locator('#waits').click();
@@ -138,10 +115,10 @@ test('a goal is picked like a name: its standing, then its wishes in the row mar
 	await B.page.locator('#waits').click();
 });
 
-test('a name with several wishes wears one mark, its most pressing', async () => {
-	const top = B.page.locator('#overview li[data-thread="alpha"] .ov-top');
-	equal(await top.getAttribute('data-mark'), 'open');
-	equal(await visible('#overview li[data-thread="alpha"] [data-row-wish]'), 0);
+test('a name with several wishes shows the counts by mark', async () => {
+	const row = B.page.locator('#overview li[data-thread="alpha"]');
+	equal(await row.locator('[data-mark="agreed"]').innerText(), '1');
+	equal(await row.locator('[data-mark="open"]').innerText(), '1');
 });
 
 test('agree on the desk sends his verdict and the card closes', async () => {
@@ -153,7 +130,7 @@ test('agree on the desk sends his verdict and the card closes', async () => {
 test('answering the last call keeps the desk up until he picks something else', async () => {
 	await B.page.locator('#desk .call[data-wish="w-charlie0000000"] [data-act="done"]').click();
 	await B.page.locator('#desk .call.shut[data-wish="w-charlie0000000"]').waitFor();
-	match(await B.page.locator('#waits').innerText(), /needs you 0 · ready to judge 0/);
+	match(await B.page.locator('#waits').innerText(), /asks 0 · to judge 0/);
 	equal(await visible('#desk'), 1, 'the desk stays with its shut cards');
 	equal(await visible('#board .column[data-column]'), 0, 'the inbox does not take the middle');
 	await B.page.locator('#overview li[data-thread="alpha"] .ov-name').click();
@@ -191,9 +168,7 @@ test('the stream is the last day of the board, each thread a band; a name opens 
 	const wish = stream.locator('[data-band="alpha"] .st-mark.born').first();
 	const ref = await wish.getAttribute('data-ref');
 	await wish.click();
-	await B.page.waitForSelector(`#bead.on .bd.me[data-bead="${ref}"]`);
-	await B.page.evaluate(() => window.__board.closeBead());
-	await stream.locator('[data-band="alpha"] .st-name').click();
+	await B.page.waitForSelector(`[data-column="alpha"] [data-wish="${ref}"].highlight`);
 	await B.page.locator('[data-column="alpha"]').waitFor();
 	equal(await visible('.stream'), 0, 'a picked name replaces the stream');
 	deepEqual(B.errors, []);

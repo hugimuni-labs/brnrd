@@ -2,8 +2,6 @@
 // opened rows, the board's horizontal scroll and each column's. Saved to localStorage as the page hides and read back
 // by the next page, so a restart lands where the last one stood. Pure: the Board reads and writes the storage.
 export type Place = {
-	bead: string | null;
-	hist: string[];
 	sel: string | null;
 	selCol: string | null;
 	open: string[];
@@ -16,8 +14,6 @@ export type Place = {
 
 export const PLACE = 'board.place';
 export const EMPTY: Place = {
-	bead: null,
-	hist: [],
 	sel: null,
 	selCol: null,
 	open: [],
@@ -32,8 +28,6 @@ export function readPlace(json: string | null): Place {
 		const p = JSON.parse(json);
 		if (!p || typeof p !== 'object') return EMPTY;
 		return {
-			bead: typeof p.bead === 'string' ? p.bead : null,
-			hist: Array.isArray(p.hist) ? p.hist.filter((x: unknown) => typeof x === 'string') : [],
 			sel: typeof p.sel === 'string' ? p.sel : null,
 			selCol: typeof p.selCol === 'string' ? p.selCol : null,
 			open: Array.isArray(p.open) ? p.open.filter((x: unknown) => typeof x === 'string') : [],

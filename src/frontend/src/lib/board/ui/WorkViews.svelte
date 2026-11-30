@@ -70,7 +70,7 @@
 		linkResolved = true;
 		const review = reviews.find((call) => call.wish === linkedWish && call.delivery_id);
 		untrack(() => {
-			if (!review) return b.openBead(linkedWish, 'keep');
+			if (!review) return b.openThing(linkedWish);
 			view = 'ready';
 			select(review);
 		});
@@ -91,8 +91,7 @@
 
 	function openAsk(ask: GoalAsk) {
 		const call = asks.find((c) => c.wish === ask.wish);
-		if (!call) return b.openBead(ask.wish, 'keep');
-		b.closeBead();
+		if (!call) return b.openThing(ask.wish);
 		view = 'needs';
 		select(call);
 	}
@@ -100,8 +99,7 @@
 	function openDelivery(goal: Goal) {
 		const d = goal.delivery;
 		if (!d) return;
-		if (!d.delivery_id) return b.openBead(d.wish, 'keep');
-		b.closeBead();
+		if (!d.delivery_id) return b.openThing(d.wish);
 		view = 'ready';
 		// The live review when it is still waiting, so Accept and Correct act on it; else the record.
 		const live = reviews.find((c) => c.delivery_id === d.delivery_id);
@@ -123,7 +121,6 @@
 	}
 
 	function switchView(next: typeof view) {
-		b.closeBead();
 		select(null);
 		view = next;
 	}
@@ -196,7 +193,6 @@
 			<button
 				type="button"
 				onclick={() => {
-					b.closeBead();
 					select(null);
 				}}>‹ {view === 'needs' ? 'Needs you' : 'Ready'}</button
 			>
@@ -207,20 +203,18 @@
 				<p><strong>Continues meanwhile</strong></p>
 				{#each selected.meanwhile as other (other.wish)}
 					<p>
-						<button type="button" onclick={() => b.openBead(other.wish, 'keep')}
+						<button type="button" onclick={() => b.openThing(other.wish)}
 							>{other.line} · {other.state}</button
 						>
 					</p>
 				{/each}
 			{/if}
 			{#if selected.parent}
-				<button type="button" onclick={() => b.openBead(selected!.parent!, 'keep')}
-					>Related work</button
-				>
+				<button type="button" onclick={() => b.openThing(selected!.parent!)}>Related work</button>
 			{/if}
 			{#if selected.result}<p>{selected.result}</p>{/if}
 			{#if selected.ref}<p><Ref ref={selected.ref} /></p>{/if}
-			<button type="button" onclick={() => b.openBead(selected!.wish, 'keep')}>Wish history</button>
+			<button type="button" onclick={() => b.openThing(selected!.wish)}>Wish history</button>
 			{#if current && (view === 'needs' || current.delivery_id)}
 				<button
 					type="button"

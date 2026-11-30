@@ -41,7 +41,7 @@ after(() => B?.close());
 
 test('the inbox line counts its share of the overview’s asks, in the overview’s own number', async () => {
 	const calls = await B.page.locator('#overview .ov-calls').innerText();
-	ok(/needs you 2/.test(calls) && /ready to judge 1/.test(calls), calls);
+	ok(/needs you 2/.test(calls) && /to judge 1/.test(calls), calls);
 	equal(
 		await B.page.locator('[data-column="inbox"] .cfold').innerText(),
 		'▸ 1 of 2 ask you · 1 verdict to give · 2 not marked · 1 answered'

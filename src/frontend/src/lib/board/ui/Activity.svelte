@@ -13,7 +13,7 @@
 		{#if open}
 			<ol>
 				{#each events as e, i (i)}<li>
-						{#if e.wish}<button type="button" onclick={() => b.openBead(e.wish!)}
+						{#if e.wish}<button type="button" onclick={() => b.openThing(e.wish!)}
 								>{activityLine(e)}</button
 							>{:else}{activityLine(e)}{/if}
 					</li>{/each}

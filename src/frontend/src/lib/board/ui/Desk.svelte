@@ -43,19 +43,16 @@
 	{@const a = answered(c, b.pending)}
 	{@const ask = c.kind === 'ask'}
 	{@const serves = ask && c.parent ? lineOf.get(c.parent) : undefined}
-	<!-- a delivery is one line (its words, agree, correct) and a tap opens its detail; an ask stands open (jrq6p, grotq) -->
 	{@const line = !ask && !a}
-	{@const detail = !line || b.open.has('dk:' + c.wish)}
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 	<div
 		class="call open desk-call"
 		class:ask
 		class:shut={!!a}
 		class:line
-		class:detail={line && detail}
 		data-wish={c.wish}
 		style:--h={hue(thread)}
-		onclick={() => (line ? b.toggle(b.open, 'dk:' + c.wish) : b.openBead(c.wish, 'keep'))}
+		onclick={() => b.openCall(c, thread)}
 	>
 		<Mark m={callMark(c, !!a)} />
 		{#if a}
@@ -64,31 +61,36 @@
 			><span class="dim">{a.pending ? 'sending' : hm(a.at)}</span>
 			{#if serves}<div class="desk-serves" data-serves={c.parent}>for: {serves}</div>{/if}
 		{:else}
-			<span class="k">{ask ? 'asks you' : 'verdict'}</span><span class="q">{c.line}</span>
+			<span class="k">{ask ? 'waits for you' : 'to judge'}</span><span class="q">{c.line}</span>
 			<button
 				type="button"
 				data-act={ask ? 'done' : 'agree'}
 				disabled={b.sending.has(c.wish)}
-				onclick={(e) => (e.stopPropagation(), b.answer(c.wish, ask ? 'done' : 'agree'))}
-				>{b.sending.has(c.wish) ? 'sending…' : ask ? 'done' : 'agree'}</button
+				onclick={(e) => (
+					e.stopPropagation(),
+					b.answer(c.wish, ask ? 'done' : 'agree', c.delivery_id)
+				)}>{b.sending.has(c.wish) ? 'sending…' : ask ? 'done' : 'agree'}</button
 			>
 			<button
 				type="button"
 				data-act="correct"
-				onclick={(e) => (e.stopPropagation(), b.answer(c.wish, 'correct'))}>correct</button
+				onclick={(e) => (e.stopPropagation(), b.answer(c.wish, 'correct', c.delivery_id))}
+				>correct</button
 			>
 			{#if serves}<div class="desk-serves" data-serves={c.parent}>for: {serves}</div>{/if}
-			{#if detail}<div class="more">
+			{#if ask}<div class="more">
 					<button
 						type="button"
 						class="desk-thread"
-						onclick={(e) => (e.stopPropagation(), b.go(thread))}>{thread}</button
+						onclick={(e) => (e.stopPropagation(), b.go(thread))}
+						>{thread === 'inbox' ? 'conversation' : thread}</button
 					>
 					·
 					<button
 						type="button"
 						class="desk-thread"
-						onclick={(e) => (e.stopPropagation(), b.openBead(c.wish, 'keep'))}>{c.wish}</button
+						onclick={(e) => (e.stopPropagation(), b.openThing(c.wish, undefined, c.delivery_id))}
+						>{c.wish}</button
 					>
 					· {ask ? 'asked' : 'delivered'}
 					{hm(c.at)}{#if ask}{#if c.next}<br />next: {c.next}{/if}{:else}<br /><Ref ref={c.ref} />
@@ -124,12 +126,12 @@
 				{#each listed as w (w.wish)}
 					{@const m = marks.get(w.wish)}
 					<li data-goal-wish={w.wish}>
-						<button type="button" onclick={() => b.openBead(w.wish)}
+						<button type="button" onclick={() => b.openThing(w.wish)}
 							><span class="desk-mark" data-mark={m ?? ''}
 								><Mark m={m ? ROW_MARK[m] : wishMark(w)} /></span
 							>
 							<span class="desk-line">{w.line}</span>
-							<span class="dim">{w.thread || ''}{w.yours ? '' : ' · its own move'}</span></button
+							<span class="dim">{w.thread || ''}{w.yours ? '' : ' · my move'}</span></button
 						>
 					</li>
 				{:else}
@@ -138,14 +140,14 @@
 			</ul>
 		{:else}
 			<h2 class="desk-h">
-				what waits for you{#if !live.length}: nothing{/if}
+				waits for you{#if !live.length}: nothing{/if}
 			</h2>
 			{#if asks.length}
-				<h3 class="desk-sub">asks you {asks.length}</h3>
+				<h3 class="desk-sub">asks {asks.length}</h3>
 				{#each asks as { c, thread } (c.wish)}{@render card(c, thread)}{/each}
 			{/if}
 			{#if verdicts.length}
-				<h3 class="desk-sub">ready to judge {verdicts.length}</h3>
+				<h3 class="desk-sub">to judge {verdicts.length}</h3>
 				{#each verdicts as { c, thread } (c.wish + (c.delivery_id ?? ''))}{@render card(
 						c,
 						thread

@@ -4,9 +4,8 @@ import type { Call, Index, Letter, Thread, ThreadPart, Wish } from './types.ts';
 import { chips, dur, refTokens, splitQuote } from './text.ts';
 import { inSide, internal, letterMark, linked, sender } from './sides.ts';
 import { arrange, readFilters, REORDER, SETTLED, sortThreads, wanted } from './order.ts';
-import { pipOn, stages, stageWord } from './stages.ts';
 import { answered, stack, verdictLetter } from './calls.ts';
-import { inboxCards, ledger, threadWishes, unechoed } from './ledger.ts';
+import { ledger, threadWishes, unechoed } from './ledger.ts';
 import { liveOf } from './tape.ts';
 import {
 	ancestors,
@@ -213,38 +212,6 @@ test('order moves at most once per REORDER; a new column lands at once; a hold k
 		'b',
 		'new'
 	]);
-});
-
-test('pips: a later stage implies the earlier ones; a dropped verdict implies nothing; times never run back', () => {
-	const w = W('w', {
-		state: 'delivered',
-		stamps: [
-			{ stamp: 'delivered', at: '2026-10-02' },
-			{ stamp: 'heard', at: '2026-10-05' }
-		]
-	});
-	deepEqual([...pipOn(w)].sort(), ['delivered', 'granting', 'heard', 'read']);
-	const st = stages(w, new Set());
-	deepEqual(
-		st.map((s) => [s.k, s.on, s.cur, s.wait]),
-		[
-			['heard', true, false, false],
-			['read', true, false, false],
-			['granting', true, false, false],
-			['delivered', true, true, false],
-			['agreed', false, false, true]
-		]
-	);
-	equal(st[0].at, '2026-10-02');
-	equal(stages(w, new Set(), true)[4].wait, false);
-	const dropped = W('d', {
-		state: 'dropped',
-		stamps: [{ stamp: 'heard', at: '1' }],
-		verdict: { as: 'dropped', at: '2' }
-	});
-	deepEqual([...pipOn(dropped)].sort(), ['agreed', 'heard']);
-	equal(stageWord(dropped), 'dropped');
-	equal(stages(dropped, new Set())[4].mark, 'x');
 });
 
 test('calls: an open ask stands, verdicts fold into one counted line, a pending verdict letter answers', () => {
@@ -762,20 +729,6 @@ test('a bead timeline walks the parent map up to its source and down to its chil
 	equal(kindOf('s-ae66-abcdef', beads), 'strand');
 	equal(resolveRef(beads, null, '2'), 'letter:tg:2');
 	equal(resolveRef(beads, null, 'nope'), null);
-});
-
-test('inbox wish view: done above, open below, oldest first in each, newest open last', () => {
-	const g = inboxCards([
-		W('w-new', { state: 'granting', at: '5' }),
-		W('w-done2', { state: 'accepted', at: '4' }),
-		W('w-old', { state: 'heard', at: '1' }),
-		W('w-done1', { state: 'delivered', at: '2' })
-	]);
-	deepEqual(
-		g.cards.map((w) => w.wish),
-		['w-done1', 'w-done2', 'w-old', 'w-new']
-	);
-	equal(g.open, 2);
 });
 
 test('a selection links to its bead panel: the chain up, the item, what hangs below; nothing beside it', () => {

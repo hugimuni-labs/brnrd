@@ -51,6 +51,7 @@ export type Letter = {
 	threads?: string[];
 	typed_by?: string;
 	answers?: string[];
+	processed?: boolean;
 	wishes?: { wish: string; thread?: string; line: string; state: string; stamps: Stamp[] }[];
 	chatter?: string[];
 	// what a body filed it as when it was neither a wish nor chatter: `silent joke`, `held …`, `correction <path>`

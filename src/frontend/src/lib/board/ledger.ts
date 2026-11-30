@@ -192,16 +192,6 @@ export function ledger(t: Thread, tw: ThreadWishes, wishes: Wish[], pending: Let
 	};
 }
 
-// The inbox's wish view (board.html wishCards): every wish, done above and open below, oldest first within each, so the
-// newest open wish sits at the bottom beside the composer.
-export function inboxCards(wishes: Wish[]): { cards: Wish[]; open: number } {
-	const cards = [...wishes].sort(
-		(a, b) =>
-			+DONE.includes(b.state) - +DONE.includes(a.state) || String(a.at).localeCompare(String(b.at))
-	);
-	return { cards, open: cards.filter((w) => !DONE.includes(w.state)).length };
-}
-
 // The letters sent from this page that the ledger does not hold yet. A sent letter's id is the ledger letter's whole
 // id (the loopback) or its native tail (brnrd.dev answers platform:login:message_id; the loom files it under
 // letter:<connector>:<that>). Matched by id alone, wherever routing put it, so a letter rerouted to its wish's

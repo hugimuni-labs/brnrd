@@ -453,12 +453,21 @@ def letters_of(facts, typed: dict | None = None, told: dict | None = None) -> tu
         rows.append({k: v for k, v in row.items() if v not in (None, "", [], False)})
     # What answers a letter: the letters whose re names it (replies, routes, notes).
     answers: dict[str, list] = {}
+    ids = {row["id"] for row in rows}
+    resident_replies = set()
     for row in rows:
-        if row.get("re"):
-            answers.setdefault(str(row["re"]), []).append(row["id"])
+        if parent := row.get("re"):
+            parent = str(parent)
+            if parent not in ids and f"letter:{parent}" in ids:
+                parent = f"letter:{parent}"
+            answers.setdefault(parent, []).append(row["id"])
+            if not row.get("person") and not row.get("notice") and row["from"] != "loom":
+                resident_replies.add(parent)
     for row in rows:
         if row["id"] in answers:
             row["answers"] = answers[row["id"]]
+        if row.get("person") and (row.get("wishes") or row["id"] in resident_replies):
+            row["processed"] = True
     # A wish's letters: the ones its says cite, then every letter whose re reaches one of them, in time order.
     # Walked over a reply map, not rows × wishes: a reply joins when it comes after what it answers,
     # and a cited letter takes its replies whenever they came.
@@ -1161,8 +1170,9 @@ class Parts:
         return True
 
     def send(self, body: str, typed_by: str | None = None, wish: str | None = None,
-             verdict: str | None = None, delivery_id: str | None = None) -> dict:
-        """One letter as the person into the main thread, dropped where the channel's own letters land.
+             verdict: str | None = None, delivery_id: str | None = None,
+             thread: str | None = None) -> dict:
+        """One letter as the person, dropped where the channel's own letters land.
 
         ``wish`` ties it to the wish a call names; ``verdict`` is agree or correct, as the relay writes
         them: an agree on a delivered wish is the intake's own acceptance (connector.ingest), a correct
@@ -1178,15 +1188,17 @@ class Parts:
             raise ValueError("invalid delivery id")
         if typed_by and not re.fullmatch(r"s-[a-z0-9]{2,8}-[a-z0-9]{4,12}", typed_by):
             raise ValueError("typed_by is a strand id")
+        if thread is not None and not self.home.routable(thread):
+            raise ValueError("unknown thread")
         if wish and verdict:
             with self.changed:
                 again = self.said.get((wish, verdict, delivery_id))
                 if again and time.monotonic() - again[0] < VERDICT_REPEAT_S:
                     return again[1]
-                sent = self._send(body, typed_by, wish, verdict, delivery_id)
+                sent = self._send(body, typed_by, wish, verdict, delivery_id, thread)
                 self.said[(wish, verdict, delivery_id)] = (time.monotonic(), sent)
                 return sent
-        return self._send(body, typed_by, wish, verdict, delivery_id)
+        return self._send(body, typed_by, wish, verdict, delivery_id, thread)
 
     def note_post(self, origin: str, route: str, letter: str, wish: str | None, verdict: str | None) -> None:
         """What this server saw on an accepted POST. Never the body: an overview joins on the letter id."""
@@ -1201,9 +1213,9 @@ class Parts:
                                id="board.post:" + mint(12), data=data))
 
     def _send(self, body: str, typed_by: str | None, wish: str | None, verdict: str | None,
-              delivery_id: str | None = None) -> dict:
+              delivery_id: str | None = None, thread: str | None = None) -> dict:
         instance, user = person_channel(self.home, self.person)
-        lands = self.home.main_thread()
+        lands = thread or self.home.main_thread()
         ident = f"{user}:board-{mint(10)}"  # a chat-scoped native id, as the connector writes
         drop = self.home.root / "loom/connectors" / instance / "state/in"
         drop.mkdir(parents=True, exist_ok=True)
@@ -1504,7 +1516,7 @@ def handler(parts: Parts, port: int, spa=spa_root):
                 data = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 1 << 20)))
                 wish, verdict = data.get("wish") or None, data.get("verdict") or None
                 sent = parts.send(str(data["body"]), data.get("typed_by") or None, wish, verdict,
-                                  data.get("delivery_id") or None)
+                                  data.get("delivery_id") or None, data.get("thread") or None)
             except (ValueError, KeyError, TypeError, AttributeError, LookupError) as exc:
                 raw = json.dumps({"error": str(exc)}).encode()
                 self.send_response(HTTPStatus.BAD_REQUEST)

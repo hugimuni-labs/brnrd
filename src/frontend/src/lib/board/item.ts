@@ -13,7 +13,7 @@ const STARTED = new Set(['scoped', 'granting', 'delivered']);
 // How far along a wish is, by its ledger state: not started, in work, closed. An agreeing or dropping verdict closes
 // it; a correcting one sends it back to work (wishes.py keeps that verdict on the wish until the next delivery).
 const CLOSING = /^(accepted|agree|agreed|done|drop|declin)/;
-export const wishState = (w: Wish): 'open' | 'work' | 'done' =>
+export const wishState = (w: Pick<Wish, 'state' | 'verdict'>): 'open' | 'work' | 'done' =>
 	CLOSED.has(w.state) || CLOSING.test(w.verdict?.as || '')
 		? 'done'
 		: STARTED.has(w.state) || /^correct/.test(w.verdict?.as || '')

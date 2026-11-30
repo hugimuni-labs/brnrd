@@ -4,8 +4,6 @@ import { EMPTY, landAt, paneScroll, readPlace } from './place.ts';
 
 test('a place reads back whole, and a torn or foreign one is the empty place', () => {
 	const p = {
-		bead: 'w-x',
-		hist: ['a', 'b'],
 		sel: 'l1',
 		selCol: 'alpha',
 		open: ['c:w-x'],
@@ -21,7 +19,6 @@ test('a place reads back whole, and a torn or foreign one is the empty place', (
 	deepEqual(readPlace('[1,2]'), { ...EMPTY, y: {} });
 	// a field of the wrong shape is dropped, not thrown
 	deepEqual(readPlace(JSON.stringify({ bead: 1, hist: 'x', x: 'far', y: null })), EMPTY);
-	deepEqual(readPlace(JSON.stringify({ hist: ['a', 2, null] })).hist, ['a']);
 });
 
 test('a pane within 40 px of its bottom is at the end; anywhere else is a number', () => {
