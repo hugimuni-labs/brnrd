@@ -1,7 +1,7 @@
 // A wish's marks and its deliveries (self threads/board-focus marks.html): each thing wears its mark from the one
 // table (../marks.ts), by kind and state.
 import type { Letter, Result, Wish } from './types.ts';
-import type { MarkRef } from '../marks.ts';
+import { mark, type MarkRef } from '../marks.ts';
 
 const CLOSED = new Set(['accepted', 'dropped', 'declined', 'answered', 'expired']);
 const STARTED = new Set(['scoped', 'granting', 'delivered']);
@@ -14,6 +14,14 @@ export const wishState = (w: Pick<Wish, 'state' | 'verdict'>): 'open' | 'work' |
 		: STARTED.has(w.state) || /^correct/.test(w.verdict?.as || '')
 			? 'work'
 			: 'open';
+
+// The word a person reads for a wish's life: not started, in work, closed (the five stages live in the outline's history).
+export const wishWord = (w: Pick<Wish, 'state' | 'verdict'>): string =>
+	mark('wish', wishState(w)).word;
+
+// The word for a verdict as the ledger keeps it (accepted, agree, correct, drop...): agreed, corrected, dropped.
+export const verdictWord = (as: string | undefined): string =>
+	mark('verdict', verdictOf(as).state).word;
 
 // One mark per wish, by what it is: an ask (a wish with a parent), a resident's own step toward a goal (a move), any
 // other a wish. An open ask on a wish is its own mark, never the wish's.
@@ -50,7 +58,10 @@ export function deliveries(w: Wish, letters: Letter[]): Delivery[] {
 
 // The verdict under a delivery: agreed, corrected, dropped, or to judge while none is given.
 export function verdictMark(d: Delivery): MarkRef & { kind: 'verdict' } {
-	const as = d.verdict?.as || d.said.at(-1)?.verdict;
+	return verdictOf(d.verdict?.as || d.said.at(-1)?.verdict);
+}
+// The mark of one verdict word as the ledger keeps it (accepted, agree, correct, drop...); none given is to judge.
+export function verdictOf(as: string | undefined): MarkRef & { kind: 'verdict' } {
 	if (!as) return { kind: 'verdict', state: 'wait' };
 	if (/^(accepted|agree|agreed|done)$/.test(as)) return { kind: 'verdict', state: 'agree' };
 	if (/^correct/.test(as)) return { kind: 'verdict', state: 'correct' };

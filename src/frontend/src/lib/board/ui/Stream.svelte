@@ -14,7 +14,7 @@
 
 <section class="stream" aria-label="Everything, by time">
 	<header class="st-head">
-		nothing waits on you · {s.span === 24
+		nothing waits for you · {s.span === 24
 			? 'the last day'
 			: s.span === 1
 				? 'the last hour'

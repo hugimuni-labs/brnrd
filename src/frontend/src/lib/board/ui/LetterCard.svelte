@@ -5,6 +5,7 @@
 	import { hm, hue, splitQuote } from '../text.ts';
 	import { inSide, internal, letterMark, ME, routes, sender } from '../sides.ts';
 	import { stamps } from '../stamps.ts';
+	import { wishWord } from '../item.ts';
 	import Mark from '../../Mark.svelte';
 	import Chips from './Chips.svelte';
 	import { board } from './board.svelte.ts';
@@ -90,7 +91,7 @@
 				onclick={(e) => {
 					e.stopPropagation();
 					disposition();
-				}}>disposition</button
+				}}>what came of it</button
 			>{/if}
 		<small title="{l.at.slice(0, 19).replace('T', ' ')} UTC"
 			>{who}{#if l.to && !['thread:inbox', 'inbox'].includes(l.to)}
@@ -113,9 +114,9 @@
 			</div>{/if}
 		{#if dis}
 			<div class="dissect">
-				<h4>disposition · {(l.wishes || []).length} wishes{l.chatter ? ' · chatter' : ''}</h4>
+				<h4>what came of it · {(l.wishes || []).length} wishes{l.chatter ? ' · chatter' : ''}</h4>
 				{#each l.wishes || [] as w, i (i)}<div class="row" style:--t={hue(w.thread || 'inbox')}>
-						<b>{w.wish}</b> · {w.state}{w.thread ? ' · ' + w.thread : ''}<br />{w.line}
+						<b>{w.wish}</b> · {wishWord(w)}{w.thread ? ' · ' + w.thread : ''}<br />{w.line}
 					</div>{:else}<div class="dim warn">none: no wish say or chatter cites it</div>{/each}
 				<h4>letters answering it · {(l.answers || []).length}</h4>
 				{#each (l.answers || [])

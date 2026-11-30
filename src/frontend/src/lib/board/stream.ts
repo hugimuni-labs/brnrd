@@ -5,6 +5,7 @@
 import { SETTLED } from './order.ts';
 import type { Letter, Wish } from './types.ts';
 import type { MarkRef } from '../marks.ts';
+import { verdictWord } from './item.ts';
 
 type StreamKind = 'person' | 'sent' | 'resident' | 'born' | 'delivered' | 'judged';
 export const STREAM_MARK: Record<StreamKind, MarkRef> = {
@@ -80,7 +81,7 @@ export function stream(
 			put(w.thread, w.verdict.at, {
 				kind: 'judged',
 				ref: w.wish,
-				title: `${w.verdict.as}: ${w.line}`
+				title: `${verdictWord(w.verdict.as)}: ${w.line}`
 			});
 	}
 	// The window ends now; on a board where nothing moved in it, it ends at the newest mark, so a quiet day still

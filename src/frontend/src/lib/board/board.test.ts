@@ -689,14 +689,12 @@ test('a letter stamps who picked it up first, then its disposition, its send and
 			['read', 'picked up · inbox1 10-27 10:01'],
 			['heard', 'chatter'],
 			['heard', 'to channel · failed'],
-			['read', 'read · abc123 · web-main'],
+			['read', 'not started · abc123 · web-main'],
 			['heard', 'stamps zzz999']
 		]
 	);
-	equal(
-		stamps(l)[3].title,
-		'make it\nheard 10-27 09:00\nread 10-27 10:03 brnrd#1\nread 10-27 10:04'
-	);
+	// the five stages are the outline's history, never a letter's hover
+	equal(stamps(l)[3].title, 'make it');
 	deepEqual(stamps(L('l2', '2026-10-27T10:00:00Z')), []);
 });
 
