@@ -35,10 +35,8 @@ export function stamps(l: Letter): LetterStamp[] {
 		out.push({
 			cls: w.state,
 			text: [wishWord(w), w.wish.slice(-6), w.thread].filter(Boolean).join(' · '),
-			title: [
-				w.line,
-				...w.stamps.map((s) => `${s.stamp} ${hm(s.at)}${s.ref ? ' ' + s.ref : ''}`)
-			].join('\n')
+			// the five stages are the outline's history, not a letter's hover
+			title: w.line
 		});
 	}
 	if (l.wish) out.push({ cls: 'heard', text: `stamps ${l.wish.slice(-6)}` });

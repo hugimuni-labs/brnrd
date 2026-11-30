@@ -110,14 +110,23 @@ test('a goal shows its linked work and opens its ask and its latest delivery', a
 		const nav = page.getByRole('navigation', { name: 'Work views' });
 		// on a phone the overview's goal line opens the goals; the buttons show once a view is open
 		await page.locator('#overview .ov-goal').first().click();
-		equal(await page.getByText('waits on you').isVisible(), true);
+		equal(
+			await page
+				.getByRole('region', { name: 'Goals', exact: true })
+				.getByText('waits for you')
+				.isVisible(),
+			true
+		);
 		await page.getByRole('region', { name: 'Goals', exact: true }).locator('summary').click();
-		equal(await page.getByText('1 heard · 1 delivered', { exact: false }).isVisible(), true);
+		equal(await page.getByText('1 not started · 1 in work', { exact: false }).isVisible(), true);
 
 		await page.getByRole('button', { name: 'Ask · which parser grammar?' }).click();
 		equal(await page.getByRole('heading', { name: 'which parser grammar?' }).isVisible(), true);
 		equal(await page.getByText('Holds up · alpha pilot brief').isVisible(), true);
-		equal(await page.getByRole('button', { name: 'foxtrot outreach · read' }).isVisible(), true);
+		equal(
+			await page.getByRole('button', { name: 'foxtrot outreach · not started' }).isVisible(),
+			true
+		);
 		equal(await nav.getByRole('button', { name: 'Asks 1' }).getAttribute('aria-pressed'), 'true');
 
 		await nav.getByRole('button', { name: 'Goals', exact: true }).click();

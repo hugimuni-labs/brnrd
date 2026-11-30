@@ -19,6 +19,10 @@ export const wishState = (w: Pick<Wish, 'state' | 'verdict'>): 'open' | 'work' |
 export const wishWord = (w: Pick<Wish, 'state' | 'verdict'>): string =>
 	mark('wish', wishState(w)).word;
 
+// The word for a verdict as the ledger keeps it (accepted, agree, correct, drop...): agreed, corrected, dropped.
+export const verdictWord = (as: string | undefined): string =>
+	mark('verdict', verdictOf(as).state).word;
+
 // One mark per wish, by what it is: an ask (a wish with a parent), a resident's own step toward a goal (a move), any
 // other a wish. An open ask on a wish is its own mark, never the wish's.
 export function wishMark(w: Wish): MarkRef {

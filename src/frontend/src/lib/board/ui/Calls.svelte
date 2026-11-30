@@ -5,6 +5,7 @@
 	import { allCalls, answered, callMark, stack } from '../calls.ts';
 	import Mark from '../../Mark.svelte';
 	import { kindWord, WORDS } from '../../marks.ts';
+	import { verdictWord } from '../item.ts';
 	import { hm } from '../text.ts';
 	import { board } from './board.svelte.ts';
 	import Ref from './Ref.svelte';
@@ -63,9 +64,9 @@
 			>
 				<Mark m={callMark(c, !!a)} />
 				{#if a}
-					<span class="k">{ask && a.verdict === 'agree' ? 'done' : a.verdict}</span><span class="q"
-						>{c.line}</span
-					><span class="dim">{a.pending ? 'sending' : hm(a.at)}</span>
+					<span class="k">{ask && a.verdict === 'agree' ? 'done' : verdictWord(a.verdict)}</span
+					><span class="q">{c.line}</span><span class="dim">{a.pending ? 'sending' : hm(a.at)}</span
+					>
 				{:else}
 					<span class="k" class:not-marked={c.stale}
 						>{ask ? WORDS.waits : c.stale ? 'older to judge' : 'to judge'}</span

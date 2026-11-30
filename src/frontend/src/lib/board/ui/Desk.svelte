@@ -5,7 +5,7 @@
 	import type { Call } from '../types.ts';
 	import { answered, callMark } from '../calls.ts';
 	import { marksByWish, ROW_MARK } from '../overview.ts';
-	import { wishMark } from '../item.ts';
+	import { verdictWord, wishMark } from '../item.ts';
 	import Mark from '../../Mark.svelte';
 	import { hm, hue } from '../text.ts';
 	import { board } from './board.svelte.ts';
@@ -57,8 +57,8 @@
 	>
 		<Mark m={callMark(c, !!a)} />
 		{#if a}
-			<span class="k">{ask && a.verdict === 'agree' ? 'done' : a.verdict}</span><span class="q"
-				>{c.line}</span
+			<span class="k">{ask && a.verdict === 'agree' ? 'done' : verdictWord(a.verdict)}</span><span
+				class="q">{c.line}</span
 			><span class="dim">{a.pending ? 'sending' : hm(a.at)}</span>
 			{#if serves}<div class="desk-serves" data-serves={c.parent}>for: {serves}</div>{/if}
 		{:else}

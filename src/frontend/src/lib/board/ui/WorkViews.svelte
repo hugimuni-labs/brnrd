@@ -6,6 +6,7 @@
 	import type { Call, Goal, GoalAsk } from '../types.ts';
 	import { board } from './board.svelte.ts';
 	import { wishWord } from '../item.ts';
+	import { mark } from '../../marks.ts';
 	import Ref from './Ref.svelte';
 
 	let { view = $bindable(null) }: { view: 'goals' | 'needs' | 'ready' | null } = $props();
@@ -116,9 +117,21 @@
 	}
 
 	function tally(goal: Goal): string {
-		const counts = Object.entries(goal.progress ?? {});
-		if (!counts.length) return 'No work linked yet';
-		return counts.map(([state, n]) => `${n} ${state}`).join(' · ');
+		const entries = Object.entries(goal.progress ?? {});
+		if (!entries.length) return 'No work linked yet';
+		// the wish's three words, in the order of its life; the stages stay in the outline's history
+		const words = ['open', 'work', 'done'].map(
+			(s) => mark('wish', s as 'open' | 'work' | 'done').word
+		);
+		const by: Record<string, number> = {};
+		for (const [state, n] of entries) {
+			const word = wishWord({ state, verdict: null });
+			by[word] = (by[word] ?? 0) + n;
+		}
+		return words
+			.filter((w) => by[w])
+			.map((w) => `${by[w]} ${w}`)
+			.join(' · ');
 	}
 
 	function switchView(next: typeof view) {

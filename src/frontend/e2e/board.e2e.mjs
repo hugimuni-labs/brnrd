@@ -48,7 +48,7 @@ test('the default shows inbox and active columns in order', async () => {
 		await B.page.locator('[data-column="echo"] .why').innerText(),
 		'waiting: the forge to come back'
 	);
-	assert.equal(await B.page.locator('[data-column="bravo"] .badge').innerText(), 'verdict');
+	assert.equal(await B.page.locator('[data-column="bravo"] .badge').innerText(), 'waits for you');
 });
 
 test('the counted filters select a union, persist on reload and return to the default', async () => {
