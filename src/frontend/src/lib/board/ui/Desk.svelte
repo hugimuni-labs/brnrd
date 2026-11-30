@@ -4,13 +4,13 @@
 	// that goal and its wishes in the names column's marks. A thread picked is its own column, not this.
 	import type { Call } from '../types.ts';
 	import { answered, callMark } from '../calls.ts';
+	import { goalOf } from '../focus.ts';
 	import { marksByWish, ROW_MARK } from '../overview.ts';
 	import { verdictWord, wishMark } from '../item.ts';
 	import Mark from '../../Mark.svelte';
 	import { hm, hue } from '../text.ts';
 	import { board } from './board.svelte.ts';
-	import Ref from './Ref.svelte';
-	import { kindWord } from '../../marks.ts';
+	import CallCard from './CallCard.svelte';
 
 	let { goal = null }: { goal?: string | null } = $props();
 	const b = board();
@@ -49,62 +49,50 @@
 	{@const a = answered(c, b.pending)}
 	{@const ask = c.kind === 'ask'}
 	{@const serves = ask && c.parent ? lineOf.get(c.parent) : undefined}
-	{@const line = !ask && !a}
-	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-	<div
-		class="call open desk-call"
-		class:ask
-		class:shut={!!a}
-		class:line
-		data-wish={c.wish}
-		style:--h={hue(thread)}
-		onclick={() => b.openCall(c, thread)}
-	>
-		<Mark m={callMark(c, !!a)} />
-		{#if a}
+	{#if a}
+		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+		<div
+			class="call open desk-call shut"
+			class:ask
+			data-wish={c.wish}
+			style:--h={hue(thread)}
+			onclick={() => b.openCall(c, thread)}
+		>
+			<Mark m={callMark(c, true)} />
 			<span class="k">{ask && a.verdict === 'agree' ? 'done' : verdictWord(a.verdict)}</span><span
 				class="q">{c.line}</span
 			><span class="dim">{a.pending ? 'sending' : hm(a.at)}</span>
 			{#if serves}<div class="desk-serves" data-serves={c.parent}>for: {serves}</div>{/if}
-		{:else}
-			<span class="k">{ask ? kindWord('ask') : 'to judge'}</span><span class="q">{c.line}</span>
-			<button
-				type="button"
-				data-act={ask ? 'done' : 'agree'}
-				disabled={b.sending.has(c.wish)}
-				onclick={(e) => (
-					e.stopPropagation(),
-					b.answer(c.wish, ask ? 'done' : 'agree', c.delivery_id)
-				)}>{b.sending.has(c.wish) ? 'sending…' : ask ? 'done' : 'agree'}</button
-			>
-			<button
-				type="button"
-				data-act="correct"
-				onclick={(e) => (e.stopPropagation(), b.answer(c.wish, 'correct', c.delivery_id))}
-				>correct</button
-			>
+		</div>
+	{:else}
+		<CallCard
+			call={c}
+			{thread}
+			goal={goalOf(c, b.model?.wishes ?? [])}
+			sending={b.sending.has(c.wish)}
+			opened={true}
+			desk={true}
+			onPick={() => b.answer(c.wish, ask ? 'done' : 'agree', c.delivery_id)}
+			onWrite={() => b.answer(c.wish, 'correct', c.delivery_id)}
+			onTag={() => b.go(thread)}
+			onOpen={() => b.openCall(c, thread)}
+		>
 			{#if serves}<div class="desk-serves" data-serves={c.parent}>for: {serves}</div>{/if}
-			{#if ask && c.why}<div class="desk-why" data-rank={c.rank}>{c.why}</div>{/if}
 			{#if ask}<div class="more">
-					<button
-						type="button"
-						class="desk-thread"
-						onclick={(e) => (e.stopPropagation(), b.go(thread))}
+					<button type="button" class="desk-thread" onclick={() => b.go(thread)}
 						>{thread === 'inbox' ? 'conversation' : thread}</button
 					>
 					·
 					<button
 						type="button"
 						class="desk-thread"
-						onclick={(e) => (e.stopPropagation(), b.openThing(c.wish, undefined, c.delivery_id))}
-						>{c.wish}</button
+						onclick={() => b.openThing(c.wish, undefined, c.delivery_id)}>{c.wish}</button
 					>
-					· {ask ? 'ask' : 'delivery'}
-					{hm(c.at)}{#if ask}{#if c.next}<br />next: {c.next}{/if}{:else}<br /><Ref ref={c.ref} />
-						{c.result || ''}{/if}
+					· ask
+					{hm(c.at)}{#if c.next}<br />next: {c.next}{/if}
 				</div>{/if}
-		{/if}
-	</div>
+		</CallCard>
+	{/if}
 {/snippet}
 
 <section class="desk" id="desk" aria-label={goal ? `goal ${goal}` : 'waits for you'}>

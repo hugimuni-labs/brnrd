@@ -3,11 +3,13 @@
 	// sends at once, correct arms the composer.
 	import type { Call } from '../types.ts';
 	import { allCalls, answered, callMark, stack } from '../calls.ts';
+	import { goalOf } from '../focus.ts';
 	import Mark from '../../Mark.svelte';
 	import { kindWord } from '../../marks.ts';
 	import { verdictWord } from '../item.ts';
 	import { hm } from '../text.ts';
 	import { board } from './board.svelte.ts';
+	import CallCard from './CallCard.svelte';
 	import Ref from './Ref.svelte';
 	let { calls }: { calls: Call[] } = $props();
 	const b = board();
@@ -48,44 +50,37 @@
 		{#each S.shown as c (c.wish)}
 			{@const a = answered(c, b.pending)}
 			{@const ask = c.kind === 'ask'}
-			<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-			<div
-				class="call"
-				class:ask
-				class:shut={!!a}
-				class:open={opened.has(c.wish)}
-				data-wish={c.wish}
-				class:linked={b.linked.has(c.wish)}
-				title={c.line}
-				onclick={() => {
-					if (!a) b.toggle(b.open, 'c:' + c.wish);
-					b.openCall(c, 'inbox');
-				}}
-			>
-				<Mark m={callMark(c, !!a)} />
-				{#if a}
+			{#if a}
+				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+				<div
+					class="call shut"
+					class:ask
+					data-wish={c.wish}
+					class:linked={b.linked.has(c.wish)}
+					title={c.line}
+					onclick={() => b.openCall(c, 'inbox')}
+				>
+					<Mark m={callMark(c, true)} />
 					<span class="k">{ask && a.verdict === 'agree' ? 'done' : verdictWord(a.verdict)}</span
 					><span class="q">{c.line}</span><span class="dim">{a.pending ? 'sending' : hm(a.at)}</span
 					>
-				{:else}
-					<span class="k" class:not-marked={c.stale}
-						>{ask ? kindWord('ask') : c.stale ? 'older to judge' : 'to judge'}</span
-					><span class="q">{c.line}</span>
-					<button
-						type="button"
-						data-act={ask ? 'done' : 'agree'}
-						disabled={b.sending.has(c.wish)}
-						onclick={(e) => (
-							e.stopPropagation(),
-							b.answer(c.wish, ask ? 'done' : 'agree', c.delivery_id)
-						)}>{b.sending.has(c.wish) ? 'sending…' : ask ? 'done' : 'agree'}</button
-					>
-					<button
-						type="button"
-						data-act="correct"
-						onclick={(e) => (e.stopPropagation(), b.answer(c.wish, 'correct', c.delivery_id))}
-						>correct</button
-					>
+				</div>
+			{:else}
+				<CallCard
+					call={c}
+					thread="inbox"
+					goal={goalOf(c, b.model?.wishes ?? [])}
+					sending={b.sending.has(c.wish)}
+					opened={opened.has(c.wish)}
+					linked={b.linked.has(c.wish)}
+					onPick={() => b.answer(c.wish, ask ? 'done' : 'agree', c.delivery_id)}
+					onWrite={() => b.answer(c.wish, 'correct', c.delivery_id)}
+					onTag={() => b.go('inbox')}
+					onOpen={() => {
+						b.toggle(b.open, 'c:' + c.wish);
+						b.openCall(c, 'inbox');
+					}}
+				>
 					<div class="more">
 						{c.wish} · {ask ? 'ask' : 'delivery'}
 						{hm(c.at)}{#if ask}
@@ -93,8 +88,8 @@
 							{#if c.next}<br />next: {c.next}{/if}{:else}<br /><Ref ref={c.ref} />
 							{c.result || ''}{/if}
 					</div>
-				{/if}
-			</div>
+				</CallCard>
+			{/if}
 		{/each}
 		{#if S.unmarked}<button type="button" class="cfold cunmark" onclick={() => (b.cunmark = true)}
 				>▸ <b>{S.unmarked} older to judge</b></button

@@ -3,7 +3,7 @@
 // Opening that line opens the asks and the verdicts; the unmarked stay behind their own count until it is pressed
 // (his 11986: 290 cards on one tap).
 import { after, before, test } from 'node:test';
-import { equal, ok } from 'node:assert/strict';
+import { equal } from 'node:assert/strict';
 import { open } from './harness.mjs';
 import { fixture, reindex } from './fixture.mjs';
 
@@ -40,8 +40,9 @@ before(async () => {
 after(() => B?.close());
 
 test('the inbox line counts its share of the overview’s asks, in the overview’s own number', async () => {
-	const calls = await B.page.locator('#overview .ov-calls').innerText();
-	ok(/asks 2/.test(calls) && /to judge 1/.test(calls), calls);
+	const sw = B.page.locator('#overview [data-focus-switch]');
+	equal(await sw.locator('[data-place="asks"]').getAttribute('data-count'), '2');
+	equal(await sw.locator('[data-place="judge"]').getAttribute('data-count'), '1');
 	equal(
 		await B.page.locator('[data-column="inbox"] .cfold').innerText(),
 		'▸ 1 of 2 asks · 1 to judge · 2 older to judge · 1 answered'

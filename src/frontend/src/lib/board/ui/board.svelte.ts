@@ -7,6 +7,7 @@ import type { BoardState, Call, Draft, Letter, Model } from '../types.ts';
 import { normalize, panelIds, resolveRef } from '../bead.ts';
 
 import { allCalls, armedVerdict, correctDraft, verdictLetter } from '../calls.ts';
+import { focusLists, type Place as FocusPlace } from '../focus.ts';
 import { byAt, dated, refTokens } from '../text.ts';
 import { threadWishes, unechoed } from '../ledger.ts';
 import { forget, rememberIndex, remembering, type Held } from '../cache.ts';
@@ -54,6 +55,11 @@ export class Board {
 	error = $state('');
 	// letters sent from here that the ledger has not shown yet
 	pending = $state<Letter[]>([]);
+	// The first screen's switch, and the one projection its counts and lists share.
+	lens = $state<FocusPlace>('work');
+	// The ask that arrived after the first whole model: its position bulges, and the card opens over the write box.
+	fresh = $state<string | null>(null);
+	lists = $derived(focusLists(this.model?.threads ?? [], this.model?.wishes ?? [], this.pending));
 	// wishes whose done/agree is in flight: the button shows it at once and takes no second press (10099)
 	sending = new SvelteSet<string>();
 	showAll = $state(local('board.showInternal', '0') === '1');

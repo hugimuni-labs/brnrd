@@ -55,6 +55,22 @@
 		onRefused?: () => void;
 	} = $props();
 	const b = provide(untrack(() => new Board(get, held, onRefused)));
+	// A new ask bulges the asks position. The first whole model only seeds the set, so a cold load does not pop every ask.
+	let seenAsks: Set<string> | null = null;
+	$effect(() => {
+		const ids = b.lists.asks.map((c) => c.call.wish);
+		if (!b.model || b.model.partial) return;
+		untrack(() => {
+			if (!seenAsks) {
+				seenAsks = new Set(ids);
+				return;
+			}
+			const neu = ids.find((id) => !seenAsks!.has(id));
+			seenAsks = new Set(ids);
+			if (neu) b.fresh = neu;
+			else if (b.fresh && !ids.includes(b.fresh)) b.fresh = null;
+		});
+	});
 	const stateDescription = {
 		seated: 'Work in progress',
 		'your-call': 'Waits for your reply',

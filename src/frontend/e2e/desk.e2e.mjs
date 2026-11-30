@@ -42,10 +42,10 @@ test('with nothing picked the middle is what waits: the ask and the delivery, ea
 	match(await desk.locator('.desk-h').innerText(), /waits for you/);
 	const cards = await desk
 		.locator('.call')
-		.evaluateAll((cs) => cs.map((c) => [c.dataset.wish, c.querySelector('.k').textContent]));
+		.evaluateAll((cs) => cs.map((c) => [c.dataset.wish, c.dataset.kind]));
 	deepEqual(cards, [
 		['w-charlie0000000', 'ask'],
-		['w-bravo0000000', 'to judge']
+		['w-bravo0000000', 'verdict']
 	]);
 	ok(await desk.locator('.call[data-wish="w-charlie0000000"] [data-act="done"]').isVisible());
 	ok(await desk.locator('.call[data-wish="w-bravo0000000"] [data-act="agree"]').isVisible());
@@ -66,7 +66,8 @@ test('an ask on the desk says the wish it serves; a verdict carries no such line
 
 test('a delivery on the desk opens its delivery row in the thread', async () => {
 	const v = B.page.locator('#desk .call[data-wish="w-bravo0000000"]');
-	await v.locator('.q').click();
+	// The body, not a button. CallCard has no .q; onOpen is openCall.
+	await v.locator('.sentence').click();
 	await B.page
 		.locator('[data-column="bravo"] [data-item="w-bravo0000000:delivery"].highlight')
 		.waitFor();

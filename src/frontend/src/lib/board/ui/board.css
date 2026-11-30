@@ -2208,3 +2208,192 @@
 		text-align: left;
 	}
 }
+
+/* First-screen switch and the one card (drawings E1–E3, F5, G4). New selectors, so the
+   dark .call chip and the overview's borderless button reset stay on everything else.
+   .overview button clears background and border; .sw comes later and puts them back. */
+.brd .overview .sw {
+	display: grid;
+	grid-template-columns: 1fr 1fr 1fr;
+	border-bottom: 1px solid #171717;
+	flex: 0 0 auto;
+	background: #fff;
+}
+.brd .overview .sw button {
+	font: inherit;
+	color: #171717;
+	background: #fff;
+	border: 0;
+	border-right: 1px solid #d9d4c8;
+	padding: 8px 10px;
+	text-align: left;
+	cursor: pointer;
+	position: relative;
+	white-space: nowrap;
+}
+.brd .overview .sw button:last-child {
+	border-right: 0;
+}
+.brd .overview .sw b {
+	font-size: 19px;
+	font-weight: 700;
+}
+.brd .overview .sw b svg.mark,
+.brd .call.fcard .goal svg.mark {
+	vertical-align: -0.15em;
+}
+.brd .overview .sw .w {
+	display: block;
+	font-size: 11px;
+	font-weight: 400;
+	color: #666;
+}
+.brd .overview .sw button.hot {
+	background: #fff1f0;
+}
+.brd .overview .sw button.hot b {
+	color: #d33;
+}
+.brd .overview .sw button.on {
+	background: #171717;
+}
+.brd .overview .sw button.on b,
+.brd .overview .sw button.on .w {
+	color: #fff;
+}
+.brd .overview .sw button.bulge {
+	outline: 3px solid #d33;
+	outline-offset: -3px;
+	transform: scale(1.06);
+	background: #ffe1de;
+	z-index: 2;
+}
+.brd .overview .sw button.bulge i {
+	position: absolute;
+	top: 4px;
+	right: 8px;
+	background: #d33;
+	color: #fff;
+	font-style: normal;
+	font-size: 11px;
+	border-radius: 9px;
+	padding: 0 6px;
+}
+.brd .overview .fsub {
+	display: flex;
+	justify-content: space-between;
+	flex: 0 0 auto;
+	padding: 5px 12px;
+	border-bottom: 1px solid #f0c8c4;
+	font-size: 12px;
+	color: #666;
+}
+.brd .overview .focus-list {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+}
+.brd .overview .focus-empty {
+	margin: 8px 12px;
+	color: #666;
+	font-size: 13px;
+}
+.brd .call.fcard {
+	display: block;
+	background: #fff;
+	color: #171717;
+	margin: 5px 12px;
+	border: 1px solid #f0c8c4;
+	border-left: 5px solid #d33;
+	padding: 7px 10px;
+	font-size: 13.5px;
+	line-height: 1.35;
+	cursor: pointer;
+}
+.brd .call.fcard:hover {
+	background: #fff;
+}
+.brd .call.fcard .k {
+	display: flex;
+	justify-content: space-between;
+	gap: 8px;
+	font-size: 12px;
+	letter-spacing: 0;
+	text-transform: none;
+	color: #171717;
+	font-weight: 400;
+}
+.brd .call.fcard .rank {
+	display: inline-block;
+	min-width: 16px;
+	text-align: center;
+	background: #171717;
+	color: #fff;
+	font-size: 11px;
+	margin-right: 4px;
+}
+.brd .call.fcard .goal {
+	color: #666;
+}
+.brd .call.fcard .sentence {
+	margin: 2px 0;
+}
+.brd .call.fcard .why {
+	font-size: 11.5px;
+	color: #666;
+	margin: 0 0 4px;
+}
+.brd .call.fcard .why.desk-why[data-rank='1'] {
+	font-weight: 600;
+}
+.brd .call.fcard button.chip {
+	font: inherit;
+	font-size: inherit;
+	line-height: inherit;
+	color: #171717;
+	background: none;
+	border: 0;
+	border-left: 3px solid var(--h, #999);
+	padding: 0 0 0 5px;
+	cursor: pointer;
+}
+.brd .call.fcard .btns {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin-top: 4px;
+}
+.brd .call.fcard .btns button {
+	font: inherit;
+	font-size: 12.5px;
+	line-height: 1.4;
+	padding: 1px 10px;
+	background: #fff;
+	color: #171717;
+	border: 1px solid #171717;
+	cursor: pointer;
+}
+.brd .call.fcard .btns button.p,
+.brd .call.fcard.ask .btns button[data-act='done'],
+.brd .call.fcard .btns button[data-act='agree'] {
+	background: #171717;
+	color: #fff;
+	border-color: #171717;
+}
+.brd .call.fcard button.later {
+	font: inherit;
+	font-size: 12px;
+	background: none;
+	color: #666;
+	border: 0;
+	padding: 0;
+	cursor: pointer;
+}
+.brd .fresh {
+	padding: 0 8px 6px;
+}
+.brd .fresh .call.fcard {
+	margin: 0;
+	border-color: #171717;
+	box-shadow: 0 -6px 18px #0003;
+}
