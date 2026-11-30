@@ -95,6 +95,7 @@
 		onPick={(card) => answerCard(card, 'pick')}
 		onWrite={(card) => answerCard(card, 'write')}
 		onTag={(card) => b.go(card.thread)}
+		onOpen={(card) => b.openCall(card.call, card.thread)}
 	/>
 	{#if b.lens === 'work'}
 		<div class="messages" bind:this={pane}>

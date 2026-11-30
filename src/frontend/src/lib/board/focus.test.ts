@@ -130,7 +130,8 @@ async function renderFocus(place: Place, asks: FocusCard[], judge: FocusCard[], 
 				onPlace: () => {},
 				onPick: () => {},
 				onWrite: () => {},
-				onTag: () => {}
+				onTag: () => {},
+				onOpen: () => {}
 			}
 		}).body;
 	} finally {

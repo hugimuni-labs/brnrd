@@ -35,11 +35,19 @@ test('work views stay in reach on a phone and preserve the activity board', asyn
 
 		await page.getByRole('button', { name: '‹ Board' }).click();
 		equal(await page.locator('#board').evaluate((board) => board.scrollLeft), scroll);
-		// The switch replaced the band: asks and to judge open here, and accept still posts the delivery.
+		// A tap on the card body, not a button, opens the call. The ask lands on the
+		// highlighted row the Wish history button used to open. The verdict shows its README.
 		await page.locator('#overview [data-place="asks"]').click();
-		equal(await page.locator('#overview [data-wish="w-charlie0000000"]').isVisible(), true);
-		await page.locator('#overview [data-place="work"]').click();
+		await page.locator('#overview [data-wish="w-charlie0000000"] .sentence').click();
+		await page.waitForSelector(
+			'[data-column="charlie"] [data-item="w-charlie0000000:ask"].highlight'
+		);
+		await page.locator('[data-column="charlie"] .home').click();
 		await page.locator('#overview [data-place="judge"]').click();
+		await page.locator('#overview [data-wish="w-bravo0000000"] .sentence').click();
+		const row = page.locator('[data-column="bravo"] [data-item="w-bravo0000000:delivery"]');
+		await row.waitFor();
+		equal(await row.getByText('threads/bravo/README.md').isVisible(), true);
 		let sent;
 		await page.route('**/v1/loom/letters', async (route) => {
 			sent = route.request().postDataJSON();

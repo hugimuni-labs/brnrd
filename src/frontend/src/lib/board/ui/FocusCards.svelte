@@ -14,7 +14,8 @@
 		onPlace,
 		onPick,
 		onWrite,
-		onTag
+		onTag,
+		onOpen
 	}: {
 		place: Place;
 		work: number;
@@ -25,6 +26,7 @@
 		onPick: (card: FocusCard) => void;
 		onWrite: (card: FocusCard) => void;
 		onTag: (card: FocusCard) => void;
+		onOpen: (card: FocusCard) => void;
 	} = $props();
 
 	const items = $derived(place === 'asks' ? asks : place === 'judge' ? judge : []);
@@ -83,6 +85,7 @@
 				onPick={() => onPick(card)}
 				onWrite={() => onWrite(card)}
 				onTag={() => onTag(card)}
+				onOpen={() => onOpen(card)}
 			/>
 		{:else}
 			<p class="focus-empty">{place === 'asks' ? 'no asks' : 'nothing to judge'}</p>
