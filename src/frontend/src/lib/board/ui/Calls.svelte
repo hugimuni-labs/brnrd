@@ -4,7 +4,7 @@
 	import type { Call } from '../types.ts';
 	import { allCalls, answered, callMark, stack } from '../calls.ts';
 	import Mark from '../../Mark.svelte';
-	import { kindWord, WORDS } from '../../marks.ts';
+	import { kindWord } from '../../marks.ts';
 	import { verdictWord } from '../item.ts';
 	import { hm } from '../text.ts';
 	import { board } from './board.svelte.ts';
@@ -69,7 +69,7 @@
 					>
 				{:else}
 					<span class="k" class:not-marked={c.stale}
-						>{ask ? WORDS.waits : c.stale ? 'older to judge' : 'to judge'}</span
+						>{ask ? kindWord('ask') : c.stale ? 'older to judge' : 'to judge'}</span
 					><span class="q">{c.line}</span>
 					<button
 						type="button"

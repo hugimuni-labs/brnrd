@@ -10,7 +10,7 @@
 	import { hm, hue } from '../text.ts';
 	import { board } from './board.svelte.ts';
 	import Ref from './Ref.svelte';
-	import { WORDS } from '../../marks.ts';
+	import { kindWord } from '../../marks.ts';
 
 	let { goal = null }: { goal?: string | null } = $props();
 	const b = board();
@@ -62,7 +62,7 @@
 			><span class="dim">{a.pending ? 'sending' : hm(a.at)}</span>
 			{#if serves}<div class="desk-serves" data-serves={c.parent}>for: {serves}</div>{/if}
 		{:else}
-			<span class="k">{ask ? WORDS.waits : 'to judge'}</span><span class="q">{c.line}</span>
+			<span class="k">{ask ? kindWord('ask') : 'to judge'}</span><span class="q">{c.line}</span>
 			<button
 				type="button"
 				data-act={ask ? 'done' : 'agree'}
