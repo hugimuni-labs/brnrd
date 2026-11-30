@@ -153,9 +153,9 @@
 				? `${strand.id.slice(-6)} ${strand.body || ''} ${strand.state || ''}`
 				: undefined}
 		>
-			{#if line.kind === 'work' || line.kind === 'hold'}<span
+			{#if strand?.state === 'working' || strand?.state === 'holding'}<span
 					class="pulse"
-					class:hold={line.kind === 'hold'}
+					class:hold={strand.state === 'holding'}
 				></span>{/if}<span class="say">{line.text}</span>{#if t.plan?.total}
 				{line.text ? ' · ' : ''}<span class="plan">plan {t.plan.done}/{t.plan.total}</span
 				>{/if}{#if inbox && t.plan?.bytes != null && t.plan?.cap}
