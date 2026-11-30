@@ -270,3 +270,33 @@ def test_a_page_refusal_does_not_hold_the_parts_lane(tmp_path, monkeypatch, caps
     assert len(pages) == 1
     assert pusher.failing is None
     assert pusher.page_failing is not None
+
+
+def test_two_identical_page_refusals_are_one_loom_log_line(tmp_path, monkeypatch, capsys):
+    """The same page error is logged once. A later success forgets it, so the next one is said again."""
+    home, room = _home(tmp_path)
+    assert _run(room, _html(tmp_path, "drawing.html", "<html><p>one</p></html>")) == 0
+    capsys.readouterr()
+    page = next(iter(fold_pages(read_facts(home)).values()))
+    monkeypatch.setattr("brr.gates.cloud._send", lambda *args, **kwargs: _Resp(500))
+    from brr.loom.runtime.loom import _log
+
+    board = Parts(home, lambda: load_config(home.root), _log)
+    pusher = Pusher(board)
+    state = {"brnrd_url": "https://brnrd.test", "token": "t"}
+    pusher._sync_pages(state)
+    pusher._sync_pages(state)
+    lines = (home.root / "loom" / "loom.log").read_text().splitlines()
+    assert len(lines) == 1
+    assert "PUT /v1/daemons/pages -> 500" in lines[0]
+    assert page.token not in lines[0]
+    assert pusher.failing is None
+    monkeypatch.setattr("brr.gates.cloud._send", lambda *args, **kwargs: _Resp(200))
+    pusher._sync_pages(state)
+    assert pusher.page_told is None
+    pusher.page_sha.clear()
+    monkeypatch.setattr("brr.gates.cloud._send", lambda *args, **kwargs: _Resp(500))
+    pusher._sync_pages(state)
+    lines = (home.root / "loom" / "loom.log").read_text().splitlines()
+    assert len(lines) == 2
+    assert page.token not in lines[1]

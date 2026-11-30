@@ -180,3 +180,27 @@ def test_an_account_holds_100_pages_and_an_expired_row_is_dropped(client):
     assert client.get(f"/p/{extra}").status_code == 404
     with client.app.state.SessionLocal() as db:
         assert db.get(LivePage, extra) is None
+
+
+def test_drop_expired_selects_the_token_and_the_date():
+    """The expiry scan names token and expires_at. It does not load the body."""
+    from sqlalchemy.dialects import sqlite
+
+    from brnrd.routers.pages import drop_expired
+
+    seen = []
+
+    class _Rows:
+        def all(self):
+            return []
+
+    class _Db:
+        def execute(self, stmt):
+            seen.append(stmt)
+            return _Rows()
+
+    drop_expired(_Db(), "acc_1")
+    assert len(seen) == 1
+    assert [column.name for column in seen[0].selected_columns] == ["token", "expires_at"]
+    sql = str(seen[0].compile(dialect=sqlite.dialect()))
+    assert "body" not in sql

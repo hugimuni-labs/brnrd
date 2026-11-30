@@ -11,7 +11,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from brr.loom.runtime.pages import PAGE_DAYS, PAGE_MAX, SHA_RE, name_ok, page_headers, token_ok
@@ -57,18 +57,29 @@ def _as_utc(when: datetime) -> datetime:
     return when.astimezone(timezone.utc)
 
 
-def page_expired(row: LivePage, *, now: datetime | None = None) -> bool:
-    if row.expires_at is None:
+def _expired_at(expires_at: datetime | None, now: datetime) -> bool:
+    if expires_at is None:
         return True
-    return _as_utc(row.expires_at) <= (now or datetime.now(timezone.utc))
+    return _as_utc(expires_at) <= now
+
+
+def page_expired(row: LivePage, *, now: datetime | None = None) -> bool:
+    return _expired_at(row.expires_at, now or datetime.now(timezone.utc))
 
 
 def drop_expired(db: Session, account_id: str, *, now: datetime | None = None) -> None:
-    """Delete this account's expired rows. The caller commits."""
+    """Delete this account's expired rows by token. The caller commits.
+
+    The select names token and expires_at. It does not load the body: a publish
+    must not pull up to 100 pages of 2 MB into the process to compare a date.
+    """
     when = now or datetime.now(timezone.utc)
-    for row in db.query(LivePage).filter(LivePage.account_id == account_id).all():
-        if page_expired(row, now=when):
-            db.delete(row)
+    rows = db.execute(
+        select(LivePage.token, LivePage.expires_at).where(LivePage.account_id == account_id)
+    ).all()
+    dead = [token for token, expires_at in rows if _expired_at(expires_at, when)]
+    if dead:
+        db.execute(delete(LivePage).where(LivePage.token.in_(dead)))
 
 
 async def read_capped(request: Request) -> bytes:

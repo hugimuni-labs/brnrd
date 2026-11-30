@@ -1381,6 +1381,8 @@ class Pusher:
         self.page_looked: float | None = None
         # A page the cloud refused. Not raised from step, and it does not pace parts.
         self.page_failing: tuple[Exception, object] | None = None
+        # The last page error already written to the loom log. Cleared on success.
+        self.page_told: str | None = None
 
     def step(self, config) -> None:
         from .gates import state_dir
@@ -1492,6 +1494,7 @@ class Pusher:
         try:
             sync_cloud(self.parts.home, state, self.page_sha, self.page_dead)
             self.page_failing = None
+            self.page_told = None
         except cloud.HomeSubscriptionNeeded as exc:
             self.failing, self.refused = None, exc
             self.refused_until = time.monotonic() + (exc.retry_after or self.RETRY)
@@ -1503,6 +1506,17 @@ class Pusher:
                 self.failing = (exc, exc.__traceback__)
                 return
             self.page_failing = (exc, exc.__traceback__)
+            self._tell_page(exc)
+
+    def _tell_page(self, exc: Exception) -> None:
+        """One loom-log line per distinct page error. The route and the status, never the token."""
+        said = str(exc).splitlines()[0]
+        if self.page_told == said:
+            return
+        self.page_told = said
+        log = getattr(self.parts, "log", None)
+        if log is not None:
+            log(self.parts.home, said)
 
 
     def _tell_refused(self, refused) -> None:
