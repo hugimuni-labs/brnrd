@@ -53,7 +53,7 @@ def _kind(kind: str, resource: str, fields: str, writer: str, scope: str, once: 
     return Kind(kind, resource, tuple(fields.split()), tuple(writer.split()), scope, once)
 
 
-CLOSED = ("body", "wish", "pr", "loom", "board", "rest", "draft")
+CLOSED = ("body", "wish", "pr", "loom", "board", "rest", "draft", "page")
 ROLES = ("loom", "strand", "person")
 SCOPES = ("global", "machine")
 
@@ -128,6 +128,8 @@ REGISTRY = (
     _kind("place.dismissed",   "place",   "place",                                            "strand",      "global"),
     # What the loopback saw on an accepted POST. Never the body; an overview joins on letter.
     _kind("board.post",        "board",   "origin route letter wish? verdict?",           "loom",        "machine"),
+    # A live page. The token is the capability; a later fact with the same token revokes it or replaces the bytes.
+    _kind("page",              "page",    "thread name sha token made revoked?",              "strand",      "global"),
 )
 
 KINDS = {row.kind: row for row in REGISTRY}

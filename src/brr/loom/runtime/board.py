@@ -486,6 +486,10 @@ def letters_of(facts, typed: dict | None = None, told: dict | None = None) -> tu
                "sent": sent.get(ident), "wishes": answered.get(ident), "chatter": chattered.get(ident),
                "triage": filed.get(ident),
                "typed_by": (typed or {}).get(ident)}
+        page = d.get("page")
+        if (isinstance(page, dict) and isinstance(page.get("url"), str) and page.get("url")
+                and isinstance(page.get("name"), str) and page.get("name")):
+            row["page"] = {"url": page["url"], "name": page["name"]}
         rows.append({k: v for k, v in row.items() if v not in (None, "", [], False)})
     # What answers a letter: the letters whose re names it (replies, routes, notes).
     answers: dict[str, list] = {}
@@ -1369,6 +1373,10 @@ class Pusher:
         self.refused = None
         self.refused_until = 0.0
         self.told: str | None = None
+        # sha last accepted by the cloud, and tokens whose revoke the cloud has.
+        # Empty after a restart, so the next push sends every live page again.
+        self.page_sha: dict[str, str] = {}
+        self.page_dead: set[str] = set()
 
     def step(self, config) -> None:
         from .gates import state_dir
@@ -1383,10 +1391,13 @@ class Pusher:
         wait = self.RETRY if self.failing else self.EVERY
         if self.refused is not None:
             self._tell_refused(self.refused)
-        if hashes and hashes != self.sent and not busy and now >= self.refused_until and (
-                self.attempted is None or now - self.attempted >= wait):
+        ready = not busy and now >= self.refused_until and (
+            self.attempted is None or now - self.attempted >= wait)
+        parts_due = bool(hashes) and hashes != self.sent
+        # A pages-only tick must not ride an empty parts batch: that would drop every part.
+        if ready and (parts_due or self._pages_due()):
             self.attempted = now
-            self.worker = threading.Thread(target=self._put, args=(gate, held, hashes),
+            self.worker = threading.Thread(target=self._put, args=(gate, held, hashes, not parts_due),
                                            name="loom-parts", daemon=True)
             self.worker.start()
         if self.failing is not None:
@@ -1407,25 +1418,36 @@ class Pusher:
         return [gzip.compress(json.dumps({"keys": keys, "parts": b}, separators=(",", ":")).encode(), 6)
                 for b in bodies]
 
-    def _put(self, state_dir: Path, held: dict, hashes: dict) -> None:
+    def _pages_due(self) -> bool:
+        """True when a page fact is ahead of what this process last pushed. A non-Home never is."""
+        if not isinstance(self.parts.home, Home):
+            return False
+        from .pages import pages_unsynced
+        return pages_unsynced(self.parts.home, self.page_sha, self.page_dead)
+
+    def _put(self, state_dir: Path, held: dict, hashes: dict, pages_only: bool = False) -> None:
         from brr.gates import cloud
         try:
             state = cloud._load_state_from_dir(state_dir)
             if not state.get("brnrd_url") or not state.get("token"):
                 raise RuntimeError("cloud state has no URL or token")
-            url = state["brnrd_url"].rstrip("/") + "/v1/daemons/loom/parts"
-            headers = {"Authorization": f"Bearer {state['token']}", "Content-Type": "application/json",
-                       "Content-Encoding": "gzip"}
-            for body in self.batches(held, hashes):
-                resp = cloud._send("PUT", url, data=body, headers=headers, timeout=60)
-                if not 200 <= resp.status_code < 300:
-                    if (refused := cloud.home_refusal(resp)) is not None:
-                        refused.retry_after = cloud._retry_after_s(resp)
-                        raise refused
-                    err = RuntimeError(f"PUT /v1/daemons/loom/parts -> {resp.status_code}: {resp.text[:200]}")
-                    err.status_code = resp.status_code  # type: ignore[attr-defined]
-                    raise err
-                self.sent = dict(resp.json().get("hashes") or {})
+            if not pages_only:
+                url = state["brnrd_url"].rstrip("/") + "/v1/daemons/loom/parts"
+                headers = {"Authorization": f"Bearer {state['token']}", "Content-Type": "application/json",
+                           "Content-Encoding": "gzip"}
+                for body in self.batches(held, hashes):
+                    resp = cloud._send("PUT", url, data=body, headers=headers, timeout=60)
+                    if not 200 <= resp.status_code < 300:
+                        if (refused := cloud.home_refusal(resp)) is not None:
+                            refused.retry_after = cloud._retry_after_s(resp)
+                            raise refused
+                        err = RuntimeError(f"PUT /v1/daemons/loom/parts -> {resp.status_code}: {resp.text[:200]}")
+                        err.status_code = resp.status_code  # type: ignore[attr-defined]
+                        raise err
+                    self.sent = dict(resp.json().get("hashes") or {})
+            if isinstance(self.parts.home, Home):
+                from .pages import sync_cloud
+                sync_cloud(self.parts.home, state, self.page_sha, self.page_dead)
             self.failing, self.refused, self.told = None, None, None
         except cloud.HomeSubscriptionNeeded as exc:
             # A state only the person changes: no degraded step, one notice, the next push after Retry-After.
@@ -1543,6 +1565,9 @@ def handler(parts: Parts, port: int, spa=spa_root):
                 self.send_error(HTTPStatus.FORBIDDEN, "host")
                 return
             url = urlsplit(self.path)
+            # Before the SPA fallback: an unknown token is 404, not 200.html.
+            if url.path.startswith("/p/"):
+                return self._page(url.path.removeprefix("/p/"))
             if url.path == "/v1/site":
                 from .site import frontend_tree
                 return self._json({"deployment": "loopback", "tree": frontend_tree(spa()), "features": []})
@@ -1575,6 +1600,26 @@ def handler(parts: Parts, port: int, spa=spa_root):
             if not url.path.startswith("/v1/"):
                 return self._file(url.path)
             self.send_error(HTTPStatus.NOT_FOUND)
+
+        def _page(self, token: str):
+            """GET /p/<token>. The body is ``not found`` and the token is not in it: the link is the key."""
+            from .pages import page_headers, read_page
+            body = read_page(parts.home, token)
+            if body is None:
+                raw = b"not found"
+                self.send_response(HTTPStatus.NOT_FOUND)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+            self.send_response(HTTPStatus.OK)
+            for name, value in page_headers():
+                self.send_header(name, value)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
 
         def _file(self, url_path: str):
             root = spa()
@@ -1669,8 +1714,8 @@ def handler(parts: Parts, port: int, spa=spa_root):
 
 def serve(parts: Parts, port: int, spa=spa_root) -> ThreadingHTTPServer:
     """The loopback shell: GET ``/v1/loom/{index,thread/<id>,beads,topics,unthreaded,events}`` (beads takes ``?since=<hash>``),
-    POST ``/v1/loom/letters``, and every other GET outside ``/v1/`` from the SPA build ``spa()`` names
-    (its ``/`` is the board), on 127.0.0.1."""
+    GET ``/p/<token>`` for a page this home published, POST ``/v1/loom/letters``, and every other GET outside
+    ``/v1/`` from the SPA build ``spa()`` names (its ``/`` is the board), on 127.0.0.1. A page is loopback too."""
     server = ThreadingHTTPServer(("127.0.0.1", port), handler(parts, port, spa))
     server.daemon_threads = True
     if port == 0:  # a test's free port: the Host check needs the bound one

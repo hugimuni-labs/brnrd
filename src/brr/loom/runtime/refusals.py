@@ -36,7 +36,9 @@ FLAGS: dict[str, list[tuple[str, str]]] = {
         ("--ref", 'send --re <letter id> --to thread:inbox --wish <w-id> --ref pr:<url> "reply"'),
         ("--for", 'send --re <letter id> --to person:<name> --for <w-id> "the question?"'),
         ("--re", 'send --re <letter id> --to thread:inbox "reply"'),
+        ("--page", 'send --page <file.html> --to thread:<thread> "look"'),
     ],
+    "page": [("--revoke", "page --revoke --name <slug>"), ("--name", "page <file.html> --name <slug>")],
     "wish": [
         ("--result", 'wish <w-id> --result pr:https://github.com/<owner>/<repo>/pull/<n> --line "what shipped" --deliver'),
         ("--deliver", 'wish <w-id> --result pr:<url> --line "what shipped" --deliver'),
@@ -98,6 +100,7 @@ VERB: dict[str, str] = {
     "lib": 'lib add <name> <url> --kind known --whose <person> --for "why"',
     "send-self": "send-self --room .",
     "publish": "publish <repo>",
+    "page": "page <file.html>",
     "mark": 'mark "look · the Docs page · l-12"',
     "resume": "resume",
     "drop": "drop",

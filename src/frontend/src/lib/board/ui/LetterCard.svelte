@@ -109,6 +109,16 @@
 				}}>{q[0]}</span
 			>{/if}
 		<div class="body"><Chips text={q[1]} /></div>
+		{#if l.page}
+			<a
+				class="page"
+				href={l.page.url}
+				target="_blank"
+				rel="noopener noreferrer"
+				title={l.page.name}
+				onclick={(e) => e.stopPropagation()}>open page</a
+			>
+		{/if}
 		{#if st.length}<div class="stamps">
 				{#each st as s, i (i)}<span class="stamp {s.cls}" title={s.title}>{s.text}</span>{/each}
 			</div>{/if}

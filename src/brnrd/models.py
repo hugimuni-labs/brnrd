@@ -378,6 +378,29 @@ class LoomPart(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, index=True)
 
 
+class LivePage(Base):
+    """One HTML page a loom published (`PUT /v1/daemons/pages/<token>`).
+
+    Its own table, made by ``create_all``, with no foreign key: a startup
+    ``ALTER`` on ``tokens`` or ``accounts`` held ACCESS EXCLUSIVE across live
+    requests (the #2523 outage). Account deletion deletes these rows by
+    ``account_id``. The activity lane still applies, so a withdrawn consent
+    deletes the bytes by ``repo_id``.
+    """
+
+    __publish_lane__ = "activity"
+    __publish_purge__ = "repo"
+
+    __tablename__ = "live_pages"
+    token: Mapped[str] = mapped_column(String(64), primary_key=True)
+    account_id: Mapped[str] = mapped_column(String(64), index=True)
+    repo_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    name: Mapped[str] = mapped_column(String(81))
+    sha: Mapped[str] = mapped_column(String(64))
+    body: Mapped[bytes] = mapped_column(LargeBinary)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class DaemonRepo(Base):
     """A repo served by a machine-scoped daemon, with repo-local readings."""
 

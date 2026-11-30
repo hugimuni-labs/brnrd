@@ -170,6 +170,8 @@ def _send(argv: list[str]) -> int:
     parser.add_argument("--ref", action=_Wish, default=None, help="after --wish: kind:ref; before: a clean ref")
     parser.add_argument("--attach", metavar="PATH",
                         help="a letter to a channel carries this file: a picture as a photo, else a document")
+    parser.add_argument("--page", metavar="PATH",
+                        help="publish this HTML file and put its URL on the letter")
     parser.add_argument("body", nargs="?")
     # --chatter=<id>,… names the letters; a bare --chatter never eats the body after it.
     args = parser.parse_args([part for arg in argv for part in (
@@ -179,6 +181,7 @@ def _send(argv: list[str]) -> int:
     branches = [(b, v) for b, v in (("correction", args.correction), ("silent", args.silent),
                                      ("held", args.hold)) if v is not None]
     echo: list[str] = []
+    published = None
     room = _room(args.room)
     try:
         if args.re and args.re.startswith("draft:"):
@@ -229,20 +232,38 @@ def _send(argv: list[str]) -> int:
             from .verbs_wishes import store_host_file
             stored = store_host_file(home_of_room(room), args.attach)
             attach = f"{stored['sha256']} {stored['name']}"
+        body = args.reopen if args.reopen is not None else args.body or ""
+        page = None
+        published = None
+        if args.page is not None:
+            if args.note is not None:
+                raise PortError("send: --page is a letter, not a --note")
+            from .home import home_of_room, is_channel
+            from .pages import publish_file
+            published = publish_file(home_of_room(room), room, args.page)
+            if published.problem and not published.url:
+                raise PortError(published.problem)
+            if is_channel(args.to):
+                body = f"{body}\n{published.url}".strip()
+            page = (published.url, published.name)
         letter_id = write_send(
-            room, to=args.to, sender=strand_of_room(room), body=args.reopen if args.reopen is not None else args.body or "",
+            room, to=args.to, sender=strand_of_room(room), body=body,
             re=args.re, note=args.note, clean=args.clean, kind=args.kind,
             refs=tuple(args.ref or ()), body_choice=args.body_choice, spend=args.spend,
             repo_sources=args.repo, at=args.at, may_deliver=args.may_deliver,
             wish=args.wish, budget=None if args.budget is None else parse_tokens(args.budget),
             chatter=chatter, ask_for=args.ask_for, triage=branches[0] if branches else None,
-            echo=echo, reopen=args.reopen is not None, attach=attach,
+            echo=echo, reopen=args.reopen is not None, attach=attach, page=page,
         )
     except (PortError, SelfError, ValueError, OSError) as exc:
         return refuse("send", exc)
     sys.stdout.write(letter_id + "\n")
     # stdout stays the letter id; the graph this send wrote goes beside it.
     sys.stderr.write("".join(line + "\n" for line in echo))
+    if published is not None and published.url:
+        sys.stderr.write(published.url + "\n")
+        if published.note:
+            sys.stderr.write(published.note + "\n")
     return 0
 
 
@@ -252,7 +273,7 @@ def _move_extras(args) -> bool:
                 or args.correction or args.silent or args.hold or args.ask_for
                 or args.reopen or args.at or args.body_choice or args.spend
                 or args.may_deliver or args.repo or args.budget or args.clean
-                or args.kind or args.ref or args.attach)
+                or args.kind or args.ref or args.attach or args.page)
 
 
 def _molt(argv: list[str]) -> int:
