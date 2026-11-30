@@ -17,6 +17,7 @@ test('work views stay in reach on a phone and preserve the activity board', asyn
 	const delivery = 'wish.result:bravo-v1';
 	parts['thread/inbox'].board.calls.find((call) => call.wish === 'w-bravo0000000').delivery_id =
 		delivery;
+	parts['thread/alpha'].wishes[0].goal = 'paid-subscriptions';
 	const B = await open({ parts, viewport: { width: 390, height: 844 } });
 	try {
 		const { page } = B;
@@ -24,12 +25,9 @@ test('work views stay in reach on a phone and preserve the activity board', asyn
 			board.scrollLeft = 350;
 			return board.scrollLeft;
 		});
-		// on a phone the overview's goal line opens the goals; the buttons show once a view is open. A tap in place:
+		// on a phone a goal name opens the goals; the buttons show once a view is open. A tap in place:
 		// Playwright's click would scroll the overview into view and move the board scroll this test keeps.
-		await page
-			.locator('#overview .ov-goal')
-			.first()
-			.evaluate((e) => e.click());
+		await page.locator('#overview [data-goal="paid-subscriptions"]').evaluate((e) => e.click());
 		await page.getByRole('region', { name: 'Goals', exact: true }).locator('summary').click();
 		equal(await page.getByText('Researching live projects').isVisible(), true);
 
@@ -101,12 +99,13 @@ test('a goal shows its linked work and opens its ask and its latest delivery', a
 			stalled: false
 		}
 	];
+	for (const w of parts['thread/charlie'].wishes) w.goal = 'growth';
 	const B = await open({ parts, viewport: { width: 390, height: 844 } });
 	try {
 		const { page } = B;
 		const nav = page.getByRole('navigation', { name: 'Work views' });
-		// on a phone the overview's goal line opens the goals; the buttons show once a view is open
-		await page.locator('#overview .ov-goal').first().click();
+		// on a phone a goal name opens the goals; the buttons show once a view is open
+		await page.locator('#overview [data-goal="growth"]').click();
 		equal(
 			await page
 				.getByRole('region', { name: 'Goals', exact: true })

@@ -75,7 +75,7 @@ test('a delivery on the desk opens its delivery row in the thread', async () => 
 });
 
 test('a name shows its thread in the middle; the counts bring the desk back', async () => {
-	await B.page.locator('#overview li[data-thread="alpha"] .ov-name').click();
+	await B.page.locator('#overview [data-thread="alpha"] .chip').click();
 	await B.page.locator('[data-column="alpha"]').waitFor();
 	equal(await visible('#desk'), 0);
 	equal(await visible('#board .column[data-column]'), 1);
@@ -85,7 +85,7 @@ test('a name shows its thread in the middle; the counts bring the desk back', as
 });
 
 test('a picked thread is its wishes, its letters folded under each until a tap', async () => {
-	await B.page.locator('#overview li[data-thread="alpha"] .ov-name').click();
+	await B.page.locator('#overview [data-thread="alpha"] .chip').click();
 	const col = B.page.locator('[data-column="alpha"]');
 	const head = col.locator('.outline-head').filter({ hasText: 'alpha happens' });
 	await head.waitFor();
@@ -102,7 +102,7 @@ test('a picked thread is its wishes, its letters folded under each until a tap',
 });
 
 test('a goal is picked like a name: its standing, then its wishes in the row marks', async () => {
-	await B.page.locator('#overview .ov-goal[data-goal="growth"]').click();
+	await B.page.locator('#overview [data-goal="growth"]').click();
 	const desk = B.page.locator('#desk');
 	await desk.locator('.desk-goal').waitFor();
 	match(await desk.locator('.desk-h').innerText(), /growth/);
@@ -112,14 +112,16 @@ test('a goal is picked like a name: its standing, then its wishes in the row mar
 		.evaluateAll((ms) => ms.map((m) => m.dataset.mark));
 	ok(marks.includes('asked'), 'charlie’s asked wish wears ●');
 	ok(await desk.locator('.call[data-wish="w-charlie0000000"]').isVisible(), 'its ask answerable');
-	ok(await B.page.locator('#overview .ov-goal.opened').isVisible(), 'the goal is marked as picked');
+	ok(
+		await B.page.locator('#overview [data-goal="growth"].opened').isVisible(),
+		'the goal is marked as picked'
+	);
 	await B.page.locator('#waits').click();
 });
 
-test('a name with several wishes shows the counts by mark', async () => {
-	const row = B.page.locator('#overview li[data-thread="alpha"]');
-	equal(await row.locator('[data-mark="agreed"]').innerText(), '1');
-	equal(await row.locator('[data-mark="open"]').innerText(), '1');
+test('a thread is one line, however many wishes it carries', async () => {
+	equal(await B.page.locator('#overview [data-thread="alpha"]').count(), 1);
+	equal(await B.page.locator('#overview [data-thread="alpha"] .chip').innerText(), 'alpha');
 });
 
 test('agree on the desk sends his verdict and the card closes', async () => {
@@ -134,7 +136,7 @@ test('answering the last call keeps the desk up until he picks something else', 
 	match(await B.page.locator('#waits').innerText(), /asks 0 · to judge 0/);
 	equal(await visible('#desk'), 1, 'the desk stays with its shut cards');
 	equal(await visible('#board .column[data-column]'), 0, 'the inbox does not take the middle');
-	await B.page.locator('#overview li[data-thread="alpha"] .ov-name').click();
+	await B.page.locator('#overview [data-thread="alpha"] .chip').click();
 	await B.page.locator('[data-column="alpha"]').waitFor();
 	await B.page.locator('#waits').click();
 	await B.page.locator('.stream').waitFor();

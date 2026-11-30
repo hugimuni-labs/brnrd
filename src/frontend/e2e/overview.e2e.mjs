@@ -42,72 +42,52 @@ const home = () => {
 let B;
 before(async () => {
 	B = await open({ parts: home(), viewport: { width: 390, height: 844 } });
-	await B.page.waitForSelector('#overview .ov-rows li[data-thread="echo"]');
+	await B.page.waitForSelector('#overview [data-work-tree] [data-thread="echo"]');
 });
 after(() => B?.close());
 
 const box = (sel) => B.page.locator(sel).first().boundingBox();
 
-test('the first screen holds the counts, the resident line and four thread rows', async () => {
+test('the first screen holds the switch and the threads that still have work', async () => {
 	const board = await box('#board');
 	const pane = await box('#overview');
 	equal(Math.round(pane.x), 0, 'the overview is the first screen, not the inbox');
 	const sw = B.page.locator('#overview [data-focus-switch]');
+	equal(await sw.locator('[data-place="work"]').getAttribute('data-count'), '4');
 	equal(await sw.locator('[data-place="asks"]').getAttribute('data-count'), '1');
 	equal(await sw.locator('[data-place="judge"]').getAttribute('data-count'), '1');
 	ok(/asks/.test(await sw.innerText()) && /to judge/.test(await sw.innerText()));
-	// the first screen ends where the composer starts; the work-view buttons, the six tiles, the rail and the tabs
-	// are off it on a phone
 	const bottom = Math.min(board.y + board.height, (await box('#compose')).y);
 	for (const sel of ['#filters', '#rail', '#tabs', 'nav[aria-label="Work views"]'])
 		equal(await B.page.locator(sel).isVisible(), false, `${sel} is off the first screen`);
-	ok(pane.y < 120, `the overview starts at ${pane.y}, under the header and the resident line`);
+	ok(pane.y < 120, `the overview starts at ${pane.y}, under the header`);
 	ok((await box('#overview [data-focus-switch]')).y + 1 < bottom);
-	ok((await box('#overview .ov-seat')).y + 1 < bottom);
-	const rows = B.page.locator('#overview .ov-rows li');
+	ok((await box('#overview [data-work-tree]')).y + 1 < bottom);
+	const rows = B.page.locator('#overview [data-work-tree] [data-thread]');
 	let shown = 0;
 	for (let i = 0; i < (await rows.count()); i++) {
 		const r = await rows.nth(i).boundingBox();
 		if (r && r.y + r.height <= bottom) shown++;
 	}
-	ok(shown >= 4, `${shown} thread rows on the first screen`);
-	const goal = B.page.locator('#overview .ov-goal[data-goal="growth"]');
-	equal((await goal.innerText()).replace(/\s+/g, ' ').trim(), 'growth 1 0');
-	deepEqual(await goal.locator('svg.mark').evaluateAll((ms) => ms.map((m) => m.dataset.kind)), [
-		'goal',
-		'ask',
-		'move'
+	ok(shown >= 4, `${shown} thread lines on the first screen`);
+	deepEqual(await rows.evaluateAll((els) => els.map((el) => el.dataset.thread)), [
+		'alpha',
+		'charlie',
+		'delta',
+		'echo'
 	]);
-	equal(
-		await B.page.locator('#overview li[data-thread="golf"]').count(),
-		0,
-		'a settled thread has no row'
-	);
-	equal(
-		await B.page.locator('#overview li[data-thread="inbox"]').count(),
-		1,
-		'the inbox has its row'
-	);
+	equal(await B.page.locator('#overview [data-thread="bravo"]').count(), 0);
+	equal(await B.page.locator('#overview [data-thread="golf"]').count(), 0);
+	equal(await B.page.locator('#overview [data-thread="foxtrot"]').count(), 0);
 });
 
-test('an asked wish shows the ask, a delivery due shows the delivery, and a mark opens that wish', async () => {
-	const asked = B.page.locator(`#overview li[data-thread="charlie"] [data-row-wish="${CHARLIE}"]`);
-	equal(await asked.locator('svg.mark').getAttribute('data-kind'), 'ask');
-	equal(await asked.getAttribute('data-mark'), 'asked');
-	const due = B.page.locator(`#overview li[data-thread="bravo"] [data-row-wish="${BRAVO}"]`);
-	equal(await due.locator('svg.mark').getAttribute('data-kind'), 'delivery');
-	equal(
-		await B.page
-			.locator('#overview li[data-thread="alpha"] .ov-marks [data-mark] svg.mark')
-			.first()
-			.getAttribute('aria-label'),
-		'verdict · agreed'
-	);
-	await asked.click();
-	await B.page.waitForSelector(`[data-column="charlie"] [data-item="${CHARLIE}:ask"].highlight`);
-	await B.page
-		.locator(`[data-column="${await B.page.evaluate(() => window.__board.opened)}"] .home`)
-		.click();
+test('a thread with an ask carries the mark, and its tag opens the thread', async () => {
+	const charlie = B.page.locator('#overview [data-thread="charlie"]');
+	equal(await charlie.locator('[data-ask]').innerText(), '?');
+	equal(await B.page.locator('#overview [data-thread="bravo"]').count(), 0);
+	await charlie.locator('.chip').click();
+	await B.page.waitForSelector('[data-column="charlie"]');
+	await B.page.locator('[data-column="charlie"] .home').click();
 });
 
 test('returning from the highlighted wish lands on the same scroll of the overview', async () => {
@@ -117,8 +97,8 @@ test('returning from the highlighted wish lands on the same scroll of the overvi
 	const y = await pane.evaluate((p) => p.scrollTop);
 	ok(y > 0, 'the overview scrolls in a short window');
 	// a tap, not Playwright's click, which scrolls the mark into view first and so moves the pane itself
-	await B.page.locator(`#overview [data-row-wish="${BRAVO}"]`).evaluate((e) => e.click());
-	await B.page.waitForSelector(`[data-column="bravo"] [data-item="${BRAVO}:delivery"].highlight`);
+	await B.page.locator('#overview [data-thread="delta"] .chip').evaluate((e) => e.click());
+	await B.page.waitForSelector('[data-column="delta"]');
 	await B.page
 		.locator(`[data-column="${await B.page.evaluate(() => window.__board.opened)}"] .home`)
 		.click();
@@ -136,7 +116,7 @@ test('a row far down leaves for its column; one tap on ‹ returns at the same s
 	await pane.evaluate((p) => (p.scrollTop = 60));
 	const y = await pane.evaluate((p) => p.scrollTop);
 	ok(y > 0, 'the overview scrolls in a short window');
-	const last = B.page.locator('#overview .ov-rows li').last();
+	const last = B.page.locator('#overview [data-work-tree] [data-thread]').last();
 	const id = await last.getAttribute('data-thread');
 	const far = await B.page.evaluate(
 		(id) => document.querySelector(`[data-column="${CSS.escape(id)}"]`).offsetLeft,
@@ -145,7 +125,7 @@ test('a row far down leaves for its column; one tap on ‹ returns at the same s
 	ok(far >= 390 * 4, `${id} is at least four screens along (${far})`);
 	for (const back of ['tap', 'browser']) {
 		// a tap, not Playwright's click, which would scroll the name into view and so move the pane
-		await last.locator('.ov-name').evaluate((e) => e.click());
+		await last.locator('.chip').evaluate((e) => e.click());
 		await until((far) => document.querySelector('#board').scrollLeft >= far - 2, far);
 		const arrow = B.page.locator(`[data-column="${id}"] h2 .home`);
 		ok(await arrow.isVisible(), 'the column heading has its way back');
@@ -173,50 +153,37 @@ test('a row far down leaves for its column; one tap on ‹ returns at the same s
 	await B.page.setViewportSize({ width: 390, height: 844 });
 });
 
-test('the folded line counts the threads the filters leave out, and opens the same filters', async () => {
-	const line = B.page.locator('#overview .ov-fold-line');
-	ok(await line.isVisible(), 'the line is under the rows on a phone');
-	equal(await line.getAttribute('aria-expanded'), 'false');
-	ok((await line.innerText()).startsWith('Quiet 1 · Settled 2 not shown'), await line.innerText());
-	equal(await B.page.locator('#overview .ov-filters').count(), 0, 'closed until tapped');
-	await line.click();
-	equal(await B.page.locator('#overview .ov-filters button').count(), 6);
-	const quiet = B.page.locator('#overview .ov-filters [data-state="quiet"]');
-	equal(await quiet.getAttribute('aria-pressed'), 'false');
-	await quiet.click();
-	await B.page.waitForSelector('#overview li[data-thread="foxtrot"]');
-	await B.page.locator('#overview .ov-filters [data-state="settled"]').click();
-	const stack = B.page.locator('#overview li[data-thread="~settled"] .ov-name');
-	equal(await stack.innerText(), 'Settled 2');
-	await stack.click();
+test('quiet and settled columns still open from the filter set', async () => {
+	const press = (name) =>
+		B.page.locator('#filters button', { hasText: name }).evaluate((button) => button.click());
+	await press('Quiet');
+	await B.page.waitForSelector('[data-column="foxtrot"]');
+	await press('Settled');
+	await B.page.evaluate(() => window.__board.go('~settled'));
 	await until(() => {
 		const s = document.querySelector('[data-column="~settled"]');
 		return s && Math.abs(s.getBoundingClientRect().x) < 2;
 	});
 	await B.page.locator('[data-column="~settled"] h2 .home').click();
 	await until(() => document.querySelector('#board').scrollLeft < 2);
-	ok((await line.innerText()).startsWith('every thread shown'), await line.innerText());
-	// put the defaults back for the tests after this one
-	await B.page.locator('#overview .ov-filters [data-state="quiet"]').click();
-	await B.page.locator('#overview .ov-filters [data-state="settled"]').click();
-	await line.click();
-	equal(await B.page.locator('#overview li[data-thread="~settled"]').count(), 0);
+	await press('Quiet');
+	await press('Settled');
+	await B.page.waitForSelector('[data-column="foxtrot"]', { state: 'detached' });
+	equal(await B.page.locator('[data-column="~settled"]').count(), 0);
 });
 
 test('at 900 wide the overview and the one thread it opened stand side by side, the thread whole', async () => {
 	await B.page.setViewportSize({ width: 900, height: 800 });
-	// one design: the folded filter line, not the tiles, and no tiles, rail or tab strip above
-	equal(await B.page.locator('#overview .ov-fold').isVisible(), true, 'the filter line stays');
 	for (const id of ['#filters', '#rail', '#tabs'])
 		equal(await B.page.locator(id).isVisible(), false, `${id} is off a desktop`);
-	await B.page.locator('#overview li[data-thread="alpha"] .ov-name').click();
+	await B.page.locator('#overview [data-thread="alpha"] .chip').click();
 	await B.page.locator('[data-column="alpha"]').waitFor();
 	equal(await B.page.locator('[data-column="alpha"] h2 .home').isVisible(), false);
 	ok(
 		await B.page
-			.locator('#overview li[data-thread="alpha"]')
+			.locator('#overview [data-thread="alpha"]')
 			.evaluate((li) => li.classList.contains('opened')),
-		'its row is marked as the one opened'
+		'its line is marked as the one opened'
 	);
 	const seen = await B.page.evaluate(() => {
 		const ov = document.querySelector('#overview').getBoundingClientRect();

@@ -476,13 +476,7 @@
 			</nav>
 			<main id="board" bind:this={main} onscrollcapture={scrolled} onscrollend={phoneColumn}>
 				{#if !b.model}<div class="empty">{b.error || 'loading the board'}</div>{:else}<RenderScope
-						name="Overview"
-						><Overview
-							{order}
-							{counts}
-							settled={settled.length}
-							onCalls={(v) => (workView = v)}
-						/></RenderScope
+						name="Overview"><Overview onCalls={(v) => (workView = v)} /></RenderScope
 					>{#if middle === 'desk' || middle.startsWith('goal:')}<RenderScope name="Desk"
 							><Desk goal={middle.startsWith('goal:') ? middle.slice(5) : null} /></RenderScope
 						>{:else if middle === 'stream'}<RenderScope name="Stream"
