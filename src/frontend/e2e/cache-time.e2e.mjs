@@ -48,7 +48,6 @@ for (const browserType of [chromium, webkit]) {
 						p.live[p.strands[0].id] = { open: [{ tool: 'shell', cmd: 'undated open call' }] };
 					}
 					await c.put('/v1/loom/thread/alpha', new Response(JSON.stringify(p)));
-					localStorage.setItem('board.letterview', '["inbox"]');
 				}, broken);
 				await B.page.goto('about:blank');
 				await B.page.goto(B.base);
@@ -70,7 +69,7 @@ for (const browserType of [chromium, webkit]) {
 		});
 	}
 
-	test(`${browserType.name()}: render recovery evicts a poisoned cache without a saved inspector`, async () => {
+	test(`${browserType.name()}: render recovery evicts a poisoned cache without a saved outline`, async () => {
 		const B = await open({ browserType, persistent: true, site: cloud });
 		const release = B.loom.holdIndex();
 		const logged = [];
@@ -80,10 +79,12 @@ for (const browserType of [chromium, webkit]) {
 		try {
 			await cacheReady(B.page);
 			await B.page.locator('#say').fill('keep my draft');
+
 			await B.page.evaluate(async () => {
 				const c = await caches.open('brnrd-board');
 				const p = await (await c.match('/v1/loom/thread/alpha')).json();
-				p.wishes[0].stamps = null;
+				// every outline row reads its deliveries on each paint, open or shut
+				p.wishes[0].results = 42;
 				await c.put('/v1/loom/thread/alpha', new Response(JSON.stringify(p)));
 				localStorage.removeItem('board.place');
 			});
@@ -108,9 +109,10 @@ for (const browserType of [chromium, webkit]) {
 			);
 			release();
 			await B.page.waitForSelector('.brd .column.threadcol', { state: 'attached' });
+
 			assert.equal(await B.page.locator('#say').inputValue(), 'keep my draft');
 			assert.ok(
-				logged.some((s) => s.includes('Ledger') || s.includes('WishCard')),
+				logged.some((s) => s.includes('Ledger')),
 				`component absent: ${logged}`
 			);
 			assert.equal(await B.page.locator('[data-board-error]').count(), 0);

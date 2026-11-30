@@ -12,6 +12,7 @@
 			title={r.amp ? `trace ${r.text}` : `open ${r.bead}`}
 			onclick={(e) => {
 				e.stopPropagation();
-				b.openBead(r.bead);
-			}}>{r.text}</button
+				b.openThing(r.bead);
+			}}
+			>{r.text}{#if b.missed === r.bead}<span class="missed"> · not on the board</span>{/if}</button
 		>{:else}{r.text}{/if}{/each}

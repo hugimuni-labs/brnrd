@@ -35,7 +35,7 @@
 									class="ref"
 									onclick={(e) => {
 										e.stopPropagation();
-										b.openBead(id);
+										b.openThing(id);
 									}}>{short(id)}</button
 								>{/each}
 						</div>

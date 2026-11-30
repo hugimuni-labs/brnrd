@@ -14,7 +14,7 @@
 			if (sessionStorage.getItem('board.recovered')) return;
 			const p = readPlace(localStorage.getItem(PLACE));
 			sessionStorage.setItem('board.recovered', '1');
-			localStorage.setItem(PLACE, JSON.stringify({ ...p, open: [], bead: null, hist: [] }));
+			localStorage.setItem(PLACE, JSON.stringify({ ...p, open: [] }));
 			await forget();
 			location.reload();
 		} catch {

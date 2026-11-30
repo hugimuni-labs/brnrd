@@ -352,15 +352,18 @@ def test_a_board_letter_lands_as_the_persons_own_and_foreign_pages_cannot_send(p
         assert post(port, {"body": "x"}, **{"Content-Type": "text/plain", **own})[0] == 415
         assert post(port, {"body": "  "}, **own)[0] == 400
         assert post(port, {"body": "x", "wish": "nope"}, **own)[0] == 400
+        assert post(port, {"body": "x", "thread": "missing"}, **own)[0] == 400
         assert not list(root.glob("loom/connectors/mine/state/in/*"))
 
-        status, body = post(port, {"body": "from the board", "typed_by": "s-ae66-abcdef"}, **own)
+        status, body = post(port, {"body": "from the board", "typed_by": "s-ae66-abcdef", "thread": "docs"}, **own)
         assert status == 200, body
         sent = json.loads(body)
+        assert sent["thread"] == "docs"
         drop = root / "loom/connectors/mine/state/in"
         drain(parts.home, "mine", drop, {})
         letter = next(f for f in read_facts(parts.home) if f.id == sent["id"])
         assert letter.data["body"] == "from the board" and letter.data["from"] == "person:ada"
+        assert letter.data["to"] == "thread:docs"
         assert parts.step()
         typed = [r for p, part in parts.parts.items() if p.startswith("thread/") for r in part["letters"]
                  if r["id"] == sent["id"]]
@@ -1005,3 +1008,43 @@ def test_holding_strand_shows_its_rest_reason():
     }
     thread["strands"][0]["state"] = "working"
     assert board_state(thread, []) == {"state": "seated", "strand": "working"}
+
+
+def test_a_person_letter_is_processed_by_a_wish_a_reply_a_chatter_close_or_a_triage(parts):
+    """One rule for the envelope's mark (marks.html part 6): the web reads only ``processed``."""
+    root = parts.home.root
+    wished = inject_letter(root, to="thread:web", body="make it fast")
+    replied = inject_letter(root, to="thread:web", body="what is this?")
+    chatted = inject_letter(root, to="thread:web", body="thanks")
+    filed = inject_letter(root, to="thread:web", body="a test, ignore")
+    pending = inject_letter(root, to="thread:web", body="nobody has read me")
+    looked = inject_letter(root, to="thread:web", body="only the loom saw me")
+    append(parts.home, Fact(kind="wish", by="person:ada", id="w-fast", data={
+        "wish": "w-fast", "says": [[wished, 0, None]], "from": "person", "line": "make it fast", "thread": "web"}))
+    resident = "strand:s-test-web001"
+    append(parts.home, Fact(kind="lease", by="loom:test", data={"strand": "s-test-web001", "gen": 1, "thread": "web"}))
+    append(parts.home, Fact(kind="letter", by=resident, id="s-test-web001/r1", data={
+        "id": "s-test-web001/r1", "from": "s-test-web001", "gen": 1, "to": "thread:web", "body": "it is the board", "re": replied}))
+    append(parts.home, Fact(kind="letter", by=resident, id="s-test-web001/r2", data={
+        "id": "s-test-web001/r2", "from": "s-test-web001", "gen": 1, "to": "thread:web", "body": "you're welcome", "re": chatted, "chatter": [chatted]}))
+    append(parts.home, Fact(kind="note", by=resident, id="s-test-web001/n1", data={
+        "id": "s-test-web001/n1", "from": "s-test-web001", "gen": 1, "re": filed, "triage": "silent test"}))
+    append(parts.home, Fact(kind="letter", by="loom:test", id="loom/n2", data={
+        "id": "loom/n2", "from": "loom", "to": "thread:web", "body": "a notice", "re": looked}))
+    # The prefix: a channel letter's id carries ``letter:``, a cite may leave it off.
+    for ident in ("letter:p-ada/pre1", "letter:p-ada/pre2", "letter:p-ada/pre3"):
+        append(parts.home, Fact(kind="letter", by="person:ada", id=ident, data={
+            "id": ident, "from": "p-ada", "to": "thread:web", "body": ident}))
+    append(parts.home, Fact(kind="letter", by=resident, id="s-test-web001/r3", data={
+        "id": "s-test-web001/r3", "from": "s-test-web001", "gen": 1, "to": "thread:web", "body": "on it", "re": "p-ada/pre1"}))
+    append(parts.home, Fact(kind="note", by=resident, id="s-test-web001/n2", data={
+        "id": "s-test-web001/n2", "from": "s-test-web001", "gen": 1, "re": "p-ada/pre2", "triage": "held out-of-pattern"}))
+    append(parts.home, Fact(kind="note", by=resident, id="s-test-web001/n3", data={
+        "id": "s-test-web001/n3", "from": "s-test-web001", "gen": 1, "chatter": ["p-ada/pre3"]}))
+    assert parts.step()
+    rows = {r["id"]: r for r in parts.parts["thread/web"]["letters"]}
+    processed = {ident for ident, r in rows.items() if r.get("processed")}
+    assert processed == {wished, replied, chatted, filed,
+                         "letter:p-ada/pre1", "letter:p-ada/pre2", "letter:p-ada/pre3"}
+    assert pending in rows and looked in rows  # a loom notice is no answer
+    assert not any(r.get("processed") for r in rows.values() if not r.get("person"))

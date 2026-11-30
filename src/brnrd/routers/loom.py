@@ -190,7 +190,7 @@ async def loom_events(request: Request) -> Response:
 
 @router.post("/letters", dependencies=[Depends(home_access.session_gate)])
 async def loom_letter(request: Request, db: Session = Depends(get_db)) -> JSONResponse:
-    """The board's composer, as the loopback's: ``{body, wish?, verdict?}`` into the main thread, via the relay."""
+    """The board's composer, as the loopback's: ``{body, wish?, verdict?}`` into a loom thread via the relay."""
     account_id = _account_id(request, db)
     account = db.get(Account, account_id) if account_id else None
     if account is None:
@@ -198,9 +198,11 @@ async def loom_letter(request: Request, db: Session = Depends(get_db)) -> JSONRe
     data = await _json_body(request)
     if not isinstance(data, dict):
         return JSONResponse({"error": "a JSON object"}, status_code=400)
+    # Any well-formed thread id is accepted here: the cloud does not know the loom's threads. The loom's connector
+    # reroutes a thread it does not have to its main thread, the conversation (connector.ingest, home.routable).
     try:
         payload = schemas.LoomLetterPost(
-            thread=MAIN_THREAD, text=str(data.get("body") or ""),
+            thread=data.get("thread") or MAIN_THREAD, text=str(data.get("body") or ""),
             wish=data.get("wish") or None, verdict=data.get("verdict") or None,
             delivery_id=data.get("delivery_id") or None,
         )
@@ -214,7 +216,7 @@ async def loom_letter(request: Request, db: Session = Depends(get_db)) -> JSONRe
     # board's pending echo resolves into it wherever routing lands it, not only on the thread it was sent to.
     origin = json.loads(queued.reply_to or "{}")
     native = ":".join(quote(str(origin.get(k) or ""), safe="") for k in ("platform", "user_id", "message_id"))
-    return JSONResponse({"id": native, "thread": MAIN_THREAD})
+    return JSONResponse({"id": native, "thread": payload.thread})
 
 
 #: The one publish lane a loom's board rides (`PUT /v1/daemons/loom{,/parts}`).

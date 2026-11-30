@@ -8,7 +8,7 @@ import { BASE, type Beads } from './parts.ts';
 import type { Index, ThreadPart, Topic, Wish } from './types.ts';
 
 const NAME = 'brnrd-board';
-export const FLAG = 'board.cached';
+const FLAG = 'board.cached';
 
 export type Held = {
 	index: Index;
@@ -30,7 +30,7 @@ export const cached = () =>
 	typeof localStorage !== 'undefined' && localStorage.getItem(FLAG) === '1';
 
 // A path is a whole part when it has no query: a window (`?before=`) or a delta (`?since=`) is not.
-export async function remember(path: string, json: unknown): Promise<void> {
+async function remember(path: string, json: unknown): Promise<void> {
 	if (!path.startsWith(BASE + '/') || path.includes('?')) return;
 	const c = await store();
 	if (!c) return;

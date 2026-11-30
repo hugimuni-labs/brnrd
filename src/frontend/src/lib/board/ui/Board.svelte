@@ -2,12 +2,12 @@
 	import HomeAccess from '../../HomeAccess.svelte';
 	import { personLabel } from '../sides.ts';
 	import RenderScope from './RenderScope.svelte';
-	// The board (design §C): every thread as a column, the inbox pinned left, the bead sheet on the right, the composer
+	// The board (design §C): every thread as a column, the overview on the left, a thread on the right, the composer
 	// below. Data is the loom's parts (design §D1), live over SSE; the order moves at most once per 10 s and holds while
-	// the sheet is open or the pointer is on a thread column (order.ts arrange).
+	// the pointer is on a thread column (order.ts arrange).
 	import { onMount, tick as flushed, untrack } from 'svelte';
 	import { resolve } from '$app/paths';
-	import { beforeNavigate, pushState } from '$app/navigation';
+	import { beforeNavigate, goto, pushState } from '$app/navigation';
 	import { page, updated } from '$app/state';
 	import { version } from '$app/environment';
 	import { site } from '$lib/site';
@@ -34,7 +34,6 @@
 	import WorkViews from './WorkViews.svelte';
 	let workView = $state<'goals' | 'needs' | 'ready' | null>(null);
 	import Stack from './Stack.svelte';
-	import BeadSheet from './BeadSheet.svelte';
 	import Composer from './Composer.svelte';
 	import Overview from './Overview.svelte';
 	import Desk from './Desk.svelte';
@@ -90,7 +89,7 @@
 	function place() {
 		const r = arrange(want, order, {
 			first,
-			held: !!b.beadId || !!b.hovered,
+			held: !!b.hovered,
 			now: Date.now(),
 			last,
 			partial: !!b.model?.partial
@@ -103,7 +102,6 @@
 	}
 	$effect(() => {
 		void want;
-		void b.beadId;
 		void b.hovered;
 		if (b.model) untrack(place);
 	});
@@ -141,7 +139,7 @@
 	// Closed until he taps. A newer snapshot updates the words and leaves this open.
 	let residentOpen = $state(false);
 	// A newer page (v44hse5kpf, 4912; his steer 4a46d017): never reloaded for him. A tiny `update` mark beside the
-	// connection takes it on a click, the draft and its armed wish riding sessionStorage across; a fetch failing on
+	// connection takes it on a click, a fetch failing on
 	// old code makes the mark loud, and still waits for his click.
 	$effect(() => {
 		if (updated.current) b.newer = true;
@@ -156,9 +154,9 @@
 	let main: HTMLElement | undefined = $state();
 	let saver: ReturnType<typeof setTimeout> | null = null;
 	const remember = () => {
+		b.keep();
 		if (view === 'board') {
 			b.savePlace();
-			b.keep();
 		}
 	};
 	beforeNavigate(remember);
@@ -168,27 +166,40 @@
 		saver = setTimeout(() => ((saver = null), b.savePlace()), 1000);
 	};
 	$effect(() => {
-		void b.beadId;
 		void b.opened;
 		void b.sel;
 		void b.open.size;
 		if (b.model) untrack(save);
 	});
 	// A phone shows one column at a time and the overview is the first (board-focus design: Back returns to the last
-	// place with its scroll). A row tap there pushes one shallow entry, so the browser's back and the ← in any column's
+	// place with its scroll). A row tap there pushes one shallow entry, so the browser's back and the back button in any column's
 	// heading both return; the overview stays mounted, so its scroll is where he left it.
 	const PHONE = '(max-width: 799px)';
 	const column = (id: string) => document.querySelector(`[data-column="${CSS.escape(id)}"]`);
 	// On a desktop a row opens its thread as the one column beside the overview (everything | thread | item).
-	b.go = (id) => {
-		const c = column(id);
-		if (!c) return;
-		if (!matchMedia(PHONE).matches) {
-			b.opened = id;
+	const goToThing = (id: string) =>
+		// eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve the route before adding its query
+		goto(resolve('/') + '?thing=' + encodeURIComponent(id));
+	b.go = async (id) => {
+		if (view === 'topics') {
+			await goToThing('thread:' + id);
 			return;
 		}
+		if (id !== INBOX && id !== SETTLED) {
+			const thread = byId.get(id);
+			if (!thread) return;
+			if (bst(thread) === 'settled') b.settledOpen.add(id);
+			if (!b.filters.has(bst(thread))) b.filters.add(bst(thread));
+			if (!order.includes(id)) order = wanted(sorted, b.settledOpen, b.filters);
+		}
+		workView = null;
+		b.opened = id;
+		await flushed();
+		const c = column(id);
+		if (!c || !matchMedia(PHONE).matches) return;
 		if (!page.state.overview) pushState('', { overview: id });
-		c.scrollIntoView({ inline: 'start', block: 'nearest', behavior: 'smooth' });
+		c.scrollIntoView({ inline: 'start', block: 'nearest', behavior: 'instant' });
+		settleScreen();
 	};
 	// Back to the overview glides only from its neighbour; from further out it jumps, or the glide crosses every
 	// column on the way (5000px from pitch-deck on the live board, 2026-11-28).
@@ -204,20 +215,88 @@
 	};
 	b.home = () => {
 		if (page.state.overview) history.back();
-		else toOverview();
+		else {
+			b.opened = null;
+			toOverview();
+		}
 	};
+	// The column under the pane's centre on a phone (the overview is none).
+	const centred = () => {
+		if (!main) return null;
+		const at = main.getBoundingClientRect().left + main.clientWidth / 2;
+		return (
+			[...main.querySelectorAll<HTMLElement>('.slot > [data-column]')].find((el) => {
+				const { left, right } = el.getBoundingClientRect();
+				return left <= at && at < right;
+			})?.dataset.column ?? null
+		);
+	};
+	const isThread = (id: string | null | undefined): id is string =>
+		!!id && id !== INBOX && id !== SETTLED && byId.has(id);
+	// What is on the screen is where a message goes (Board.onScreen): the middle on a desktop, the centred column on a
+	// phone; nothing on /topics or behind a work view.
+	let showing = $state<string | null>(null);
+	function settleScreen() {
+		showing =
+			view !== 'board' || workView || !main ? null : matchMedia(PHONE).matches ? centred() : middle;
+		b.onScreen = isThread(showing) ? showing : null;
+	}
+	$effect(() => {
+		void middle;
+		void workView;
+		void order;
+		void main;
+		untrack(settleScreen);
+	});
+	function phoneColumn(event?: Event) {
+		if ((event && event.target !== main) || !main || !matchMedia(PHONE).matches) return;
+		const col = centred();
+		b.opened = col;
+		settleScreen();
+		if (!page.state.overview && col) pushState('', { overview: col });
+	}
+	// Older iOS Safari has no scrollend: a scroll that rests for 150 ms stands in for it.
+	const SCROLLEND = typeof window !== 'undefined' && 'onscrollend' in window;
+	let rest: ReturnType<typeof setTimeout> | null = null;
+	function scrolled(event: Event) {
+		save();
+		if (SCROLLEND || event.target !== main) return;
+		if (rest) clearTimeout(rest);
+		rest = setTimeout(() => ((rest = null), phoneColumn()), 150);
+	}
+	// Leaving the conversation closes the wish a jump opened above it.
+	$effect(() => {
+		if (showing !== INBOX) untrack(() => (b.conversationWish = null));
+	});
 	let left: string | undefined;
 	$effect(() => {
 		const now = page.state.overview;
-		if (left && !now) toOverview();
+		if (left && !now) {
+			b.opened = null;
+			toOverview();
+		}
 		left = now;
 	});
+	let linkedThing = false;
+	$effect(() => {
+		const id = page.url.searchParams.get('thing');
+		if (view !== 'board' || linkedThing || !id || !b.model || b.model.partial) return;
+		linkedThing = true;
+		untrack(() => void b.openThing(id));
+	});
+	if (untrack(() => view) === 'topics') {
+		b.openThing = async (id) => (await goToThing(id), true);
+	}
 	let landedX = false;
 	$effect(() => {
 		if (landedX || !main || !order.length) return;
 		landedX = true;
 		const x = b.place.x;
-		if (x) flushed().then(() => main && (main.scrollLeft = x));
+		// a phone's restored scroll decides which column is on the screen, not the restored `opened`
+		flushed().then(() => {
+			if (main && x) main.scrollLeft = x;
+			settleScreen();
+		});
 	});
 	onMount(() => {
 		// e2e reads the board's state here (src/frontend/e2e), as the board.html proofs read its globals
@@ -229,11 +308,12 @@
 		document.addEventListener('visibilitychange', hide);
 		window.addEventListener('pagehide', remember);
 		return () => {
-			// A render boundary can unmount the board before pagehide saves the draft.
 			b.keep();
+			// A render boundary can unmount the board before pagehide saves the draft.
 			clearInterval(faces);
 			if (saver) clearTimeout(saver);
 			if (timer) clearTimeout(timer);
+			if (rest) clearTimeout(rest);
 			off();
 			document.removeEventListener('visibilitychange', hide);
 			window.removeEventListener('pagehide', remember);
@@ -241,7 +321,7 @@
 	});
 </script>
 
-<div class="brd" class:sheet={!!b.beadId} data-partial={b.model?.partial ? '1' : undefined}>
+<div class="brd" data-partial={b.model?.partial ? '1' : undefined}>
 	<header>
 		{#if view === 'board'}
 			<a class="topics-link" href={resolve('/topics')}>topics</a>
@@ -288,7 +368,7 @@
 		{#if b.newer}<button
 				id="update"
 				class:loud={!!b.error}
-				title="a newer page is out: load it (the draft stays)"
+				title="load the newer page (your message stays)"
 				onclick={update}>update</button
 			>{/if}
 		<label id="internal" class="dim"
@@ -302,11 +382,11 @@
 				type="button"
 				id="waits"
 				class:on={middle === 'desk'}
-				title="what waits for you, answerable where it stands"
+				title="waits for you"
 				onclick={() => (b.opened = null)}
-				><span class="ov-asks" class:none={!asks}>needs you {asks}</span> ·
+				><span class="ov-asks" class:none={!asks}>asks {asks}</span> ·
 				<span class="ov-ready" class:none={waiting.length === asks}
-					>ready to judge {waiting.length - asks}</span
+					>to judge {waiting.length - asks}</span
 				></button
 			>
 			{#if resident.length}<button
@@ -350,15 +430,13 @@
 				{#each order as id (id)}<a
 						href="#{id}"
 						style:--h={hue(id)}
-						onclick={(e) => (
-							e.preventDefault(),
-							document
-								.querySelector(`[data-column="${CSS.escape(id)}"]`)
-								?.scrollIntoView({ inline: 'start', behavior: 'smooth' })
-						)}>{id === SETTLED ? STATE_LABEL.settled : id}</a
+						onclick={(e) => {
+							e.preventDefault();
+							void b.go(id);
+						}}>{id === SETTLED ? STATE_LABEL.settled : id === INBOX ? 'conversation' : id}</a
 					>{/each}
 			</nav>
-			<main id="board" bind:this={main} onscrollcapture={save}>
+			<main id="board" bind:this={main} onscrollcapture={scrolled} onscrollend={phoneColumn}>
 				{#if !b.model}<div class="empty">{b.error || 'loading the board'}</div>{:else}<RenderScope
 						name="Overview"
 						><Overview
@@ -390,13 +468,11 @@
 	{:else}
 		<main class="topics-page"><RenderScope name="Topics"><Topics /></RenderScope></main>
 	{/if}
-	<RenderScope name="BeadSheet"><BeadSheet /></RenderScope>
-	{#if view === 'board'}<RenderScope name="Composer"><Composer /></RenderScope><RenderScope
-			name="Activity"><Activity /></RenderScope
-		>{/if}
+	<RenderScope name="Composer"><Composer /></RenderScope>
+	{#if view === 'board'}<RenderScope name="Activity"><Activity /></RenderScope>{/if}
 	<footer>
 		{#if view === 'board'}goals and threads · what waits in the middle / pick a goal or a name to
-			open it / the counts bring back what waits / the input writes to the inbox as you /
+			open it / the counts bring back what waits /
 		{:else}topics · tap a page to unfold its newest entry /
 		{/if} <span data-page-version>{version.slice(0, 8)}</span>
 		{#if $site?.tree && $site.tree !== version}

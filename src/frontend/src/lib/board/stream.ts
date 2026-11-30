@@ -6,16 +6,18 @@ import { SETTLED } from './order.ts';
 import type { Letter, Wish } from './types.ts';
 import type { MarkRef } from '../marks.ts';
 
-export type StreamKind = 'person' | 'resident' | 'born' | 'delivered' | 'judged';
+type StreamKind = 'person' | 'sent' | 'resident' | 'born' | 'delivered' | 'judged';
 export const STREAM_MARK: Record<StreamKind, MarkRef> = {
 	person: { kind: 'letter', state: 'processed' },
+	// his, not processed yet (board.py's flag)
+	sent: { kind: 'letter', state: 'sent' },
 	resident: { kind: 'letter', state: 'res' },
 	born: { kind: 'wish', state: 'open' },
 	delivered: { kind: 'delivery', state: 'open' },
 	judged: { kind: 'verdict', state: 'agree' }
 };
 // `lane` is the mark's row inside its band: marks closer than GAP share no lane, so none covers another
-export type StreamMark = {
+type StreamMark = {
 	x: number;
 	lane: number;
 	kind: StreamKind;
@@ -23,8 +25,8 @@ export type StreamMark = {
 	at: string;
 	title: string;
 };
-export type Band = { id: string; marks: StreamMark[]; lanes: number };
-export type Stream = {
+type Band = { id: string; marks: StreamMark[]; lanes: number };
+type Stream = {
 	from: number;
 	to: number;
 	// the window's length in hours
@@ -38,7 +40,7 @@ const HOUR = 3600_000;
 // each tick would redraw the whole middle two and a half times a second for marks that cannot visibly move.
 export const minuteOf = (t: number) => Math.floor(t / 60_000) * 60_000;
 // about one mark's width on a desktop middle (~900px), as a share of the window
-export const GAP = 0.012;
+const GAP = 0.012;
 const LANES = 4;
 // the window's possible lengths in hours, and the tick step for each
 const SPANS = [1, 3, 6, 12, 24];
@@ -65,7 +67,7 @@ export function stream(
 	};
 	for (const l of letters) {
 		if (l.notice || l.pendingNote) continue;
-		const kind: StreamKind = l.person ? 'person' : 'resident';
+		const kind: StreamKind = l.person ? (l.processed ? 'person' : 'sent') : 'resident';
 		const title = (l.body || '').split('\n')[0].slice(0, 120);
 		for (const t of l.threads || []) put(t, l.at, { kind, ref: l.id, title });
 	}

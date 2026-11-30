@@ -2,11 +2,10 @@ import { deepEqual, equal, ok } from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Call, Index, Letter, Thread, ThreadPart, Wish } from './types.ts';
 import { chips, dur, refTokens, splitQuote } from './text.ts';
-import { inSide, internal, letterMark, linked, sender } from './sides.ts';
+import { inSide, internal, letterMark, sender } from './sides.ts';
 import { arrange, readFilters, REORDER, SETTLED, sortThreads, wanted } from './order.ts';
-import { pipOn, stages, stageWord } from './stages.ts';
 import { answered, stack, verdictLetter } from './calls.ts';
-import { inboxCards, ledger, threadWishes, unechoed } from './ledger.ts';
+import { ledger, threadWishes, unechoed } from './ledger.ts';
 import { liveOf } from './tape.ts';
 import {
 	ancestors,
@@ -111,13 +110,6 @@ test('sides: his letters right on the inbox; on a thread, whatever its own stran
 	equal(sender(L('5', '1', { notice: true })), 'loom');
 });
 
-test('a tapped letter links to what it answers and what answers it', () => {
-	const ls = [L('letter:a', '1'), L('b', '2', { re: 'a' }), L('c', '3', { answers: ['d'] })];
-	const by = new Map(ls.map((l) => [l.id, l]));
-	deepEqual([...linked('letter:a', ls, by)].sort(), ['b', 'letter:a']);
-	deepEqual([...linked('b', ls, by)].sort(), ['b', 'letter:a']);
-});
-
 test('order: seated by freshest letter, your-call by since, quiet by opened newest first, settled stacked last', () => {
 	const ts = [
 		T('inbox'),
@@ -213,38 +205,6 @@ test('order moves at most once per REORDER; a new column lands at once; a hold k
 		'b',
 		'new'
 	]);
-});
-
-test('pips: a later stage implies the earlier ones; a dropped verdict implies nothing; times never run back', () => {
-	const w = W('w', {
-		state: 'delivered',
-		stamps: [
-			{ stamp: 'delivered', at: '2026-10-02' },
-			{ stamp: 'heard', at: '2026-10-05' }
-		]
-	});
-	deepEqual([...pipOn(w)].sort(), ['delivered', 'granting', 'heard', 'read']);
-	const st = stages(w, new Set());
-	deepEqual(
-		st.map((s) => [s.k, s.on, s.cur, s.wait]),
-		[
-			['heard', true, false, false],
-			['read', true, false, false],
-			['granting', true, false, false],
-			['delivered', true, true, false],
-			['agreed', false, false, true]
-		]
-	);
-	equal(st[0].at, '2026-10-02');
-	equal(stages(w, new Set(), true)[4].wait, false);
-	const dropped = W('d', {
-		state: 'dropped',
-		stamps: [{ stamp: 'heard', at: '1' }],
-		verdict: { as: 'dropped', at: '2' }
-	});
-	deepEqual([...pipOn(dropped)].sort(), ['agreed', 'heard']);
-	equal(stageWord(dropped), 'dropped');
-	equal(stages(dropped, new Set())[4].mark, 'x');
 });
 
 test('calls: an open ask stands, verdicts fold into one counted line, a pending verdict letter answers', () => {
@@ -349,40 +309,14 @@ test('ledger: sections by who owes the move; an assumed wish nests under the sai
 	);
 	const hand = g.sections[1].rows[0];
 	deepEqual(
-		[hand.hand, hand.kids.map((k) => k.w.wish), hand.steps.map((s) => s.text)],
-		['working', ['w-asm'], ['do it']]
+		[hand.kids.map((k) => k.w.wish), hand.steps.map((s) => s.text)],
+		[['w-asm'], ['do it']]
 	);
 	deepEqual(
 		g.unplanned.map((s) => s.text),
 		['aside']
 	);
 	equal(g.active?.text, 'do it');
-	deepEqual(g.balance, { said: 3, derived: 1, delivered: 1, owe: 1 });
-	equal(g.sections[2].rows[0].status, 'agree');
-	// a top-level assumed wish names the first said wish elsewhere that holds a letter it cites, never one shown here
-	const far = W('w-far', { thread: 'other', letters: ['l7'] }),
-		near = W('w-near', { thread: 'other', says: [{ id: 'l8', quote: 'y', cites: 'whole' }] }),
-		lone = W('w-lone', {
-			thread: 'web',
-			origin: 'derived',
-			state: 'delivered',
-			says: [
-				{ id: 'l8', quote: 'y', cites: 'whole' },
-				{ id: 'l7', quote: 'z', cites: 'whole' },
-				{ id: 'l1', quote: 'x', cites: 'whole' }
-			]
-		});
-	const wide = [said, far, near, lone];
-	const row = ledger(t, threadWishes(t, [L('l1', '1')], wide), wide, [])
-		.sections.flatMap((s) => s.rows)
-		.find((r) => r.w.wish === 'w-lone');
-	equal(row?.from, 'w-far');
-	equal(
-		ledger(t, threadWishes(t, [L('l1', '1')], [said, lone]), [said, lone], [])
-			.sections.flatMap((s) => s.rows)
-			.find((r) => r.w.wish === 'w-lone')?.from,
-		undefined
-	);
 });
 
 test('the live line ticks from the open call; a resting strand that was cut off says so', () => {
@@ -702,80 +636,16 @@ test('parts: two letters between steps, one sync from the first hash holds the c
 	deepEqual(store.beads, { a, b, c });
 });
 
-test('from the inbox: person letters in the chain, oldest first; another thread is marked', () => {
-	const chain: Beads = {
-		ask: [null, 'person', 'person:ada', '1', 'please make alpha'],
-		'w-alpha0000000': ['ask', 'says', 'person:ada', '2', 'alpha happens'],
-		other: [null, 'person', 'person:ada', '0', 'from charlie'],
-		reply: ['other', 're', 's-x', '3', 'on it']
-	};
-	const byId = new Map<string, Letter>([
-		[
-			'ask',
-			L('ask', '1', {
-				person: true,
-				from: 'person:ada',
-				threads: ['inbox'],
-				body: 'please make alpha'
-			})
-		],
-		[
-			'other',
-			L('other', '0', {
-				person: true,
-				from: 'person:ada',
-				threads: ['charlie'],
-				body: 'from charlie'
-			})
-		]
-	]);
-	const rows = fromInbox(chain, byId, 'alpha');
-	deepEqual(
-		rows.map((r) => [r.id, r.who, r.thread, r.line]),
-		[
-			['other', 'ada', 'charlie', 'from charlie'],
-			['ask', 'ada', undefined, 'please make alpha']
-		]
-	);
-});
-
-// The bead sheet walks the beads part in the client (no /bead on the loopback): chain up to the source, what hangs below.
-import { fromInbox, kindOf, panelIds, refOf, resolveRef, timeline, trace } from './bead.ts';
-test('a bead timeline walks the parent map up to its source and down to its children', () => {
+// The beads part is walked in the client (no /resolve on the loopback): a composer ref names one bead or none.
+import { panelIds, resolveRef } from './bead.ts';
+test('a composer ref resolves by its whole id or the tail of one letter id', () => {
 	const beads = {
 		'letter:tg:1': [null, null, 'person:ada', '2026-10-27T10:00:00Z', 'make the board'],
-		'w-aaaaaaaaaaaa': ['letter:tg:1', 'says', 'person:ada', '2026-10-27T10:01:00Z', 'the board'],
-		'letter:tg:2': ['w-aaaaaaaaaaaa', 're', 's-ae66-abcdef', '2026-10-27T10:05:00Z', 'on it'],
-		'letter:tg:3': ['w-aaaaaaaaaaaa', 're', 's-ae66-abcdef', '2026-10-27T10:03:00Z', 'reading']
-	} as Record<string, [string | null, string | null, string | null, string | null, string]>;
-	const T = timeline(beads, null, 'w-aaaaaaaaaaaa');
-	equal(T.root, 'person');
-	deepEqual(
-		T.chain.map((x) => x.id),
-		['letter:tg:1']
-	);
-	equal(T.chain[0].edge, null);
-	deepEqual(
-		T.out.map((x) => x.id),
-		['letter:tg:3', 'letter:tg:2']
-	);
-	equal(kindOf('s-ae66-abcdef', beads), 'strand');
+		'letter:tg:2': ['letter:tg:1', 're', 's-ae66-abcdef', '2026-10-27T10:05:00Z', 'on it']
+	} as Beads;
+	equal(resolveRef(beads, null, 'letter:tg:1'), 'letter:tg:1');
 	equal(resolveRef(beads, null, '2'), 'letter:tg:2');
 	equal(resolveRef(beads, null, 'nope'), null);
-});
-
-test('inbox wish view: done above, open below, oldest first in each, newest open last', () => {
-	const g = inboxCards([
-		W('w-new', { state: 'granting', at: '5' }),
-		W('w-done2', { state: 'accepted', at: '4' }),
-		W('w-old', { state: 'heard', at: '1' }),
-		W('w-done1', { state: 'delivered', at: '2' })
-	]);
-	deepEqual(
-		g.cards.map((w) => w.wish),
-		['w-done1', 'w-done2', 'w-old', 'w-new']
-	);
-	equal(g.open, 2);
 });
 
 test('a selection links to its bead panel: the chain up, the item, what hangs below; nothing beside it', () => {
@@ -789,42 +659,6 @@ test('a selection links to its bead panel: the chain up, the item, what hangs be
 	deepEqual([...panelIds(beads, 'note')].sort(), ['ask', 'note', 'reply', 'w-alpha0000000']);
 	deepEqual([...panelIds(beads, 'gone')], ['gone']);
 	equal(panelIds(beads, null).size, 0);
-});
-
-test('a wish trace: stamps with a ref or a line, a result once, the verdict, beads interleaved by time', () => {
-	const beads = {
-		'w-aaaaaaaaaaaa': [null, 'wish', 'x', '2026-10-27T10:00:00Z', 'the board'],
-		note: ['w-aaaaaaaaaaaa', 'link', 's-x', '2026-10-27T10:03:00Z', 'a note']
-	} as Beads;
-	const w = W('w-aaaaaaaaaaaa', {
-		state: 'accepted',
-		stamps: [
-			{ stamp: 'heard', at: '2026-10-27T10:00:00Z' },
-			{ stamp: 'read', at: '2026-10-27T10:01:00Z' },
-			{ stamp: 'result', at: '2026-10-27T10:02:00Z', ref: 'brnrd#1' },
-			{ stamp: 'delivered', at: '2026-10-27T10:04:00Z', ref: 'abc1234', line: 'out' }
-		],
-		results: [{ ref: 'brnrd#1', at: '2026-10-27T10:02:00Z' }, { ref: 'threads/x/README.md' }],
-		verdict: { as: 'accepted', at: '2026-10-27T10:05:00Z' }
-	});
-	const rows = trace(w, timeline(beads, null, 'w-aaaaaaaaaaaa'));
-	deepEqual(
-		rows.map((r) => (r.t === 'stamp' ? r.k : r.t === 'bead' ? r.bead.id : r.t)),
-		['read', 'granting', 'note', 'delivered', 'verdict', 'result']
-	);
-	const steps = [{ text: 'write the `parser`', wishes: [], receipt: 'abc1234' }];
-	deepEqual(refOf('brnrd#1', beads, steps), {
-		kind: 'url',
-		href: 'https://github.com/hugimuni-labs/brnrd/pull/1',
-		text: 'brnrd#1'
-	});
-	deepEqual(refOf('note', beads, steps), { kind: 'bead', id: 'note', text: 'a note' });
-	deepEqual(refOf('abc1234', beads, steps), {
-		kind: 'step',
-		sha: 'abc1234',
-		text: 'write the parser'
-	});
-	deepEqual(refOf('nope', beads, steps), { kind: 'text', text: 'nope' });
 });
 
 test('a letter stamps who picked it up first, then its disposition, its send and its wishes in board.html order', () => {

@@ -31,13 +31,19 @@ test('work views stay in reach on a phone and preserve the activity board', asyn
 			.locator('#overview .ov-goal')
 			.first()
 			.evaluate((e) => e.click());
-		await page.locator('summary').click();
+		await page.getByRole('region', { name: 'Goals', exact: true }).locator('summary').click();
 		equal(await page.getByText('Researching live projects').isVisible(), true);
 
-		await nav.getByRole('button', { name: 'Needs you 1' }).click();
+		await page.getByRole('button', { name: '‹ Board' }).click();
+		equal(await page.locator('#board').evaluate((board) => board.scrollLeft), scroll);
+		await page.locator('#overview .ov-calls').evaluate((e) => e.click());
 		await page.getByRole('button', { name: 'which parser grammar?' }).click();
 		await page.getByRole('button', { name: 'Wish history' }).click();
-		await page.waitForSelector('.brd.sheet');
+		await page.waitForSelector(
+			'[data-column="charlie"] [data-item="w-charlie0000000:ask"].highlight'
+		);
+		await page.locator('[data-column="charlie"] .home').click();
+		await page.locator('#overview .ov-calls').click();
 		await nav.getByRole('button', { name: 'Ready 1' }).click();
 		await page.getByRole('button', { name: 'bravo happens' }).click();
 		equal(await page.getByText('threads/bravo/README.md', { exact: true }).isVisible(), true);
@@ -52,7 +58,6 @@ test('work views stay in reach on a phone and preserve the activity board', asyn
 		equal(sent.delivery_id, delivery);
 
 		await page.getByRole('button', { name: '‹ Board' }).click();
-		equal(await page.locator('#board').evaluate((board) => board.scrollLeft), scroll);
 		equal(B.errors.length, 0, B.errors.join('\n'));
 	} finally {
 		await B.close();
@@ -106,7 +111,7 @@ test('a goal shows its linked work and opens its ask and its latest delivery', a
 		// on a phone the overview's goal line opens the goals; the buttons show once a view is open
 		await page.locator('#overview .ov-goal').first().click();
 		equal(await page.getByText('waits on you').isVisible(), true);
-		await page.locator('summary').click();
+		await page.getByRole('region', { name: 'Goals', exact: true }).locator('summary').click();
 		equal(await page.getByText('1 heard · 1 delivered', { exact: false }).isVisible(), true);
 
 		await page.getByRole('button', { name: 'Needs you · which parser grammar?' }).click();
@@ -119,7 +124,7 @@ test('a goal shows its linked work and opens its ask and its latest delivery', a
 		);
 
 		await nav.getByRole('button', { name: 'Goals', exact: true }).click();
-		await page.locator('summary').click();
+		await page.getByRole('region', { name: 'Goals', exact: true }).locator('summary').click();
 		await page.getByRole('button', { name: 'Latest delivery · bravo happens' }).click();
 		equal(await page.getByRole('heading', { name: 'bravo happens' }).isVisible(), true);
 		equal(new URL(page.url()).searchParams.get('delivery'), delivery);
@@ -146,7 +151,9 @@ test('a backlink to a wish opens its waiting review, or its history when none wa
 
 		base.search = '?wish=w-charlie0000000';
 		await page.goto(base.href);
-		await page.waitForSelector('.brd.sheet');
+		await page.waitForSelector(
+			'[data-column="charlie"] [data-item="w-charlie0000000:ask"].highlight'
+		);
 		equal(new URL(page.url()).searchParams.get('delivery'), null);
 		equal(B.errors.length, 0, B.errors.join('\n'));
 	} finally {

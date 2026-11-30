@@ -17,9 +17,7 @@ for (const [name, browserType] of [
 			// the part never answers: the reload is what ends it
 			await B.page.route('**/v1/loom/beads', () => asked());
 			await B.show('alpha');
-			await B.page
-				.locator('[data-column="alpha"] .lg-row[data-wish="w-alpha0000000"] .lg-h')
-				.click();
+			await B.page.locator('#say').fill('Link to &w-alpha0000000');
 			await held;
 			await B.page.reload();
 			await B.page.waitForSelector('.brd .column.threadcol', { state: 'attached' });

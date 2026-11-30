@@ -8,12 +8,14 @@ import { at, fixture, reindex } from './fixture.mjs';
 const PR = 'hugimuni-labs/brnrd#2584',
 	URL_ = 'https://github.com/hugimuni-labs/brnrd/pull/2584';
 
+let thread;
 const home = () => {
 	const parts = fixture();
 	const w = Object.values(parts)
 		.flatMap((p) => p?.wishes || [])
 		.find((x) => x.state === 'granting');
 	ok(w, 'the fixture has a granting wish');
+	thread = w.thread;
 	w.results.push({ ref: PR, kind: 'pr', line: 'the change', at: at(30) });
 	return reindex(parts);
 };
@@ -38,7 +40,9 @@ const opensTab = async (sel) => {
 };
 
 test("a granting wish's PR ref is a link, and it opens a new tab", async () => {
-	const a = B.page.locator(`.brd a[href="${URL_}"]`);
+	await B.show(thread);
+	await B.page.locator(`[data-column="${thread}"] .outline-history summary`).first().click();
+	const a = B.page.locator(`[data-column="${thread}"] a[href="${URL_}"]`);
 	ok((await a.count()) > 0, 'the PR ref renders as a forge link');
 	const tab = await opensTab(`.brd a[href="${URL_}"]`);
 	await tab.waitForLoadState();

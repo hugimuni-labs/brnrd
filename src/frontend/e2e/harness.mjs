@@ -122,8 +122,12 @@ export async function show(page, id, { unfold = true } = {}) {
 	await page.waitForFunction(() => !!window.__board);
 	await page.evaluate((id) => window.__board.go(id), id);
 	await page.locator(`[data-column="${id}"]`).waitFor();
-	if (unfold)
+	if (unfold) {
+		await page.$$eval(`[data-column="${id}"] .outline-head[aria-expanded="false"]`, (bs) =>
+			bs.forEach((b) => b.click())
+		);
 		await page.$$eval(`[data-column="${id}"] .lg-fold:not(.open)`, (bs) =>
 			bs.forEach((b) => b.click())
 		);
+	}
 }

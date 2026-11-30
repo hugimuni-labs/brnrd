@@ -4,7 +4,7 @@
 import { hm } from './text.ts';
 import type { Letter } from './types.ts';
 
-export type LetterStamp = { cls: string; text: string; title?: string };
+type LetterStamp = { cls: string; text: string; title?: string };
 
 export function stamps(l: Letter): LetterStamp[] {
 	const out: LetterStamp[] = [];

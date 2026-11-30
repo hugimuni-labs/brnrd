@@ -10,7 +10,7 @@ import { fixture, reindex } from './fixture.mjs';
 test('chromium: a reload in the middle of a sync shows the new part, not the cached one', async () => {
 	const B = await open();
 	try {
-		const line = '[data-column="alpha"] .lg-row[data-wish="w-alpha0000000"] .lg-line';
+		const line = '[data-column="alpha"] .outline-wish[data-wish="w-alpha0000000"] .outline-text';
 		const was = await B.page.locator(line).textContent();
 		let asked;
 		const inFlight = new Promise((r) => (asked = r));

@@ -2,7 +2,7 @@
 // last end). The thread view is its wishes (Ledger), so finished calls no longer fold between letters.
 import type { Live, Strand, ToolCall } from './types.ts';
 
-export type LiveLine = {
+type LiveLine = {
 	verb: string;
 	since: string;
 	abs?: boolean;

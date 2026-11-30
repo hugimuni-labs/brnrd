@@ -53,7 +53,7 @@ test('the first screen holds the counts, the resident line and four thread rows'
 	const pane = await box('#overview');
 	equal(Math.round(pane.x), 0, 'the overview is the first screen, not the inbox');
 	const calls = await B.page.locator('#overview .ov-calls').innerText();
-	ok(/needs you 1/.test(calls) && /ready to judge 1/.test(calls), calls);
+	ok(/asks 1/.test(calls) && /to judge 1/.test(calls), calls);
 	// the first screen ends where the composer starts; the work-view buttons, the six tiles, the rail and the tabs
 	// are off it on a phone
 	const bottom = Math.min(board.y + board.height, (await box('#compose')).y);
@@ -102,11 +102,13 @@ test('an asked wish shows the ask, a delivery due shows the delivery, and a mark
 		'verdict · agreed'
 	);
 	await asked.click();
-	await B.page.waitForSelector(`#bead.on .bd.me[data-bead="${CHARLIE}"]`);
-	await B.page.evaluate(() => window.__board.closeBead());
+	await B.page.waitForSelector(`[data-column="charlie"] [data-item="${CHARLIE}:ask"].highlight`);
+	await B.page
+		.locator(`[data-column="${await B.page.evaluate(() => window.__board.opened)}"] .home`)
+		.click();
 });
 
-test('closing the item lands on the same scroll of the overview', async () => {
+test('returning from the highlighted wish lands on the same scroll of the overview', async () => {
 	await B.page.setViewportSize({ width: 390, height: 360 });
 	const pane = B.page.locator('#overview .messages');
 	await pane.evaluate((p) => (p.scrollTop = 60));
@@ -114,8 +116,10 @@ test('closing the item lands on the same scroll of the overview', async () => {
 	ok(y > 0, 'the overview scrolls in a short window');
 	// a tap, not Playwright's click, which scrolls the mark into view first and so moves the pane itself
 	await B.page.locator(`#overview [data-row-wish="${BRAVO}"]`).evaluate((e) => e.click());
-	await B.page.waitForSelector(`#bead.on .bd.me[data-bead="${BRAVO}"]`);
-	await B.page.evaluate(() => window.__board.closeBead());
+	await B.page.waitForSelector(`[data-column="bravo"] [data-item="${BRAVO}:delivery"].highlight`);
+	await B.page
+		.locator(`[data-column="${await B.page.evaluate(() => window.__board.opened)}"] .home`)
+		.click();
 	await B.page.waitForTimeout(200);
 	equal(await pane.evaluate((p) => p.scrollTop), y);
 	await B.page.setViewportSize({ width: 390, height: 844 });

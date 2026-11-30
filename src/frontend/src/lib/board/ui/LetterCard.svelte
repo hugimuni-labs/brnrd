@@ -1,10 +1,11 @@
 <script lang="ts">
 	// One letter in a column: a one-line head and two lines of body until a press selects it (wvut8 2). On the inbox an
-	// internal letter folds to one line until opened (or "show internal"); a person letter opens the same bead sheet as a resident reply; its disposition stays on a secondary button.
+	// internal letter folds to one line until opened (or "show internal"); a press focuses the letter in its thread.
 	import type { Letter } from '../types.ts';
 	import { hm, hue, splitQuote } from '../text.ts';
 	import { inSide, internal, letterMark, ME, routes, sender } from '../sides.ts';
 	import { stamps } from '../stamps.ts';
+	import Mark from '../../Mark.svelte';
 	import Chips from './Chips.svelte';
 	import { board } from './board.svelte.ts';
 	let { l, col, inbox }: { l: Letter; col: string; inbox: boolean } = $props();
@@ -12,7 +13,7 @@
 	const who = $derived(sender(l, b.model?.person_names));
 	const mark = $derived(letterMark(l, col, b.model?.threads || []));
 	const q = $derived(splitQuote(l, b.model?.byId || new Map()));
-	const shut = $derived(inbox && internal(l) && !b.showAll && !b.open.has('l:' + l.id));
+	const shut = $derived(inbox && !l.re && internal(l) && !b.showAll && !b.open.has('l:' + l.id));
 	const line = $derived(
 		String(l.body ?? '')
 			.replace(/\s+/g, ' ')
@@ -24,13 +25,12 @@
 	// re-run their class effect (it held `in` too, and ran inSide on every card of the board at each press)
 	const side = $derived(!inbox && inSide(l, col, b.model?.threads || []));
 	const isSel = $derived(b.isSel(l.id, col));
-	const isLinked = $derived(b.linked.has(l.id) && (b.beadId || b.sel) !== l.id);
+	const isLinked = $derived(b.linked.has(l.id) && b.sel !== l.id);
 	let quoteOpen = $state(false);
 	function press() {
-		if (shut || (internal(l) && inbox)) return b.toggle(b.open, 'l:' + l.id);
-		b.select(b.isSel(l.id, col) && !l.person ? null : l.id, col);
-
-		b.openBead(l.id);
+		if (shut || (internal(l) && inbox && !l.re)) return b.toggle(b.open, 'l:' + l.id);
+		if (isSel) return b.select(null);
+		b.openThing(l.id, col);
 	}
 	// Keep the previous disposition and route action on an explicit secondary control.
 	function disposition() {
@@ -52,11 +52,25 @@
 	class:collapsed={shut}
 	class:pending={l.pendingNote}
 	class:sel={isSel}
+	class:highlight={b.highlight === l.id}
 	class:linked={isLinked}
 	style:--h={mark.thread ? hue(mark.thread) : ME}
 	style:--line={mark.line}
 	onclick={press}
 >
+	<!-- his letter: processed once the loom says so (board.py's one rule), sent until then and while it is pending -->
+	<Mark
+		m={{
+			kind: 'letter',
+			state: l.person
+				? l.processed && !l.pendingNote
+					? 'processed'
+					: 'sent'
+				: l.notice || l.from === 'loom'
+					? 'loom'
+					: 'res'
+		}}
+	/>
 	{#if shut}
 		<b>{who} to {String(l.to || '').replace(/^thread:/, '')}</b>
 		{line.slice(0, 80)}{line.length > 80 ? '…' : ''}
@@ -67,8 +81,8 @@
 					style:--t={hue(t)}
 					onclick={(e) => {
 						e.stopPropagation();
-						b.openBead('thread:' + t);
-					}}>{t}</button
+						b.openThing('thread:' + t);
+					}}>{t === 'inbox' ? 'conversation' : t}</button
 				>{/each}{/if}
 		{#if l.person}<button
 				type="button"
@@ -79,7 +93,8 @@
 				}}>disposition</button
 			>{/if}
 		<small title="{l.at.slice(0, 19).replace('T', ' ')} UTC"
-			>{who} to {l.to || ''}{#if l.typed_by}
+			>{who}{#if l.to && !['thread:inbox', 'inbox'].includes(l.to)}
+				to {l.to}{/if}{#if l.typed_by}
 				· <span class="typed">typed by {l.typed_by}</span>{/if} · {hm(l.at)}</small
 		>
 		{#if q[0] != null}<!-- svelte-ignore a11y_no_static_element_interactions -->

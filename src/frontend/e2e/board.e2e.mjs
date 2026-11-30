@@ -96,10 +96,9 @@ test('the counted filters select a union, persist on reload and return to the de
 	await quiet.click();
 	assert.deepEqual(await pressed(), [...defaults.slice(1), 'Quiet 1']);
 	assert.deepEqual(await columns(), [...withoutWorking, 'foxtrot']);
-	const quietCard = page.locator('[data-column="foxtrot"] .lg-row');
+	const quietCard = page.locator('[data-column="foxtrot"] .outline-wish');
 	await B.show('foxtrot');
-	await quietCard.getByText('not marked', { exact: true }).waitFor();
-	assert.equal(await quietCard.locator('.pip.wait').count(), 0);
+	await quietCard.locator('.outline-head').waitFor();
 	await page.reload();
 	// the opened column is kept with the place: foxtrot comes back open beside the overview
 	await quietCard.waitFor();
@@ -138,28 +137,6 @@ test('topics has its own path; a quote opens and back returns to the board', asy
 	await page.locator('[data-column="alpha"]').waitFor({ state: 'attached' });
 });
 
-test('person source bars are hidden while their letters remain in the inbox and sheet', async () => {
-	const B = await open();
-	try {
-		const page = B.page;
-		assert.equal(await page.locator('.threadcol .from-line').count(), 0);
-		const modelHasSource = await page.evaluate(() =>
-			window.__board.model.byId.has('letter:mine:100')
-		);
-		assert.equal(modelHasSource, true);
-		await page.locator('[data-column="inbox"] .heading').click();
-		const source = page.locator('[data-column="inbox"] [data-letter="letter:mine:100"]');
-		assert.match(await source.innerText(), /please make alpha/);
-		await page.evaluate(() => window.__board.openBead('letter:mine:100'));
-		await page.locator('#bead.on').waitFor();
-		assert.match(await page.locator('#bead').innerText(), /please make alpha/);
-		await page.keyboard.press('Escape');
-		await page.locator('[data-column="inbox"] .heading').click();
-	} finally {
-		await B.close();
-	}
-});
-
 test('a new letter patches beads; the part is not fetched whole again', async () => {
 	const hits = [];
 	const on = (r) => {
@@ -168,8 +145,7 @@ test('a new letter patches beads; the part is not fetched whole again', async ()
 	};
 	B.page.on('request', on);
 	try {
-		await B.page.locator('[data-column="inbox"] .heading').click();
-		await B.page.$eval('[data-column="inbox"] article.letter', (a) => a.click());
+		await B.page.evaluate(() => window.__board.wantBeads());
 		await B.page.waitForFunction(
 			() => !!window.__board.beads && Object.keys(window.__board.beads).length > 1
 		);
@@ -194,8 +170,7 @@ test('a new letter patches beads; the part is not fetched whole again', async ()
 		assert.equal(await B.page.evaluate(() => window.__board.beads['letter:new']?.[4]), 'later');
 	} finally {
 		B.page.off('request', on);
-		await B.page.evaluate(() => (window.__board.select(null), window.__board.closeBead()));
-		await B.page.locator('[data-column="inbox"] .heading').click();
+		await B.page.evaluate(() => window.__board.select(null));
 	}
 });
 
@@ -232,6 +207,7 @@ test('the inbox stacks the calls as one counted line that opens on a tap', async
 });
 
 test('the seated column shows its body at work: tape, now-line, plan', async () => {
+	await B.show('alpha');
 	const alpha = B.page.locator('[data-column="alpha"]');
 	assert.match(
 		await alpha.locator('.nowbar').innerText(),
@@ -286,45 +262,22 @@ test('a letter is a two-line head until a press opens it whole', async () => {
 	await B.show('echo');
 	B.loom.set(reindex(parts));
 	await unfolded('echo', 'line 0 of a long report');
-	const card = B.page.locator('[data-letter="s-test-echo4/long"]');
+	const card = B.page.locator('[data-column="echo"] [data-letter="s-test-echo4/long"]');
 	const lines = () =>
 		card
 			.locator('.body')
 			.evaluate((e) => Math.round(e.clientHeight / parseFloat(getComputedStyle(e).lineHeight)));
 	assert.equal(await lines(), 2);
 	await card.locator('.body').click();
+	await B.page.locator('[data-column="echo"] [data-letter="s-test-echo4/long"].sel').waitFor();
 	assert.equal(await lines(), 12);
-	await B.page.keyboard.press('Escape');
 	await card.locator('.body').click();
 	assert.equal(await lines(), 2);
-	await B.page.keyboard.press('Escape');
 	await B.show('inbox');
 });
 
-test('the inbox opens on its wishes, done above and open below; its heading turns it to letters', async () => {
-	const inbox = B.page.locator('[data-column="inbox"]');
-	const states = await inbox.locator('.wishpane .wc small').allInnerTexts();
-	assert.ok(states.length > 0);
-	const done = states.map((s) => /^(delivered|accepted|dropped|declined) /.test(s));
-	assert.deepEqual(
-		done,
-		[...done].sort((a, b) => +b - +a),
-		'every done card stands above every open one'
-	);
-	assert.match(
-		await inbox.locator('.heading .tog').innerText(),
-		/^wishes \d+ open of \d+ · ▸ letters$/
-	);
-	assert.equal(await inbox.locator('.chat .letter').count(), 0);
-	await inbox.locator('.wishpane .wc .wch').last().click();
-	await inbox.locator('.wishpane .wc.open .insp').waitFor();
-	await inbox.locator('.heading .state').click();
-	await inbox.locator('.chat .letter').first().waitFor();
-	assert.equal(await inbox.locator('.wishpane .wc').count(), 0);
-	assert.match(await inbox.locator('.heading .tog').innerText(), /^letters · ▸ wishes \d+$/);
-});
-
 test('the composer sends a letter to the inbox and shows it pending', async () => {
+	await B.show('inbox');
 	await B.page.fill('#say', 'hello from the board');
 	await B.page.click('#compose button');
 	await B.page.waitForFunction(() => document.querySelector('#say').value === '');

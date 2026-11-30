@@ -1,26 +1,73 @@
 <script lang="ts">
-	// A thread's ledger (4920): who owes the next move decides the section (waits on you, in hand, settled), one row per
-	// wish with its pips, assumed wishes nested under the said wish they read from, Plan steps under the wish they cite.
-	// It is the whole thread view (board-focus design, distance two): each wish's letters fold under it, oldest first,
-	// as the cards the inbox draws; the letters tied to no wish fold at the end.
 	import type { Letter, Thread } from '../types.ts';
-	import { LABEL, ledger, threadWishes, type LedgerRow } from '../ledger.ts';
+	import { ledger, threadWishes, type LedgerRow } from '../ledger.ts';
+	import { deliveries, wishState, verdictMark } from '../item.ts';
+	import { allCalls, answered } from '../calls.ts';
+	import { stageOf } from '../stages.ts';
 	import { byAt, hm, stepText } from '../text.ts';
-	import Chips from './Chips.svelte';
-	import LetterCard from './LetterCard.svelte';
-	import Pips from './Pips.svelte';
+	import { mark } from '../../marks.ts';
+	import Mark from '../../Mark.svelte';
+	import LetterTree from './LetterTree.svelte';
 	import Ref from './Ref.svelte';
 	import { board } from './board.svelte.ts';
-	let { t, letters }: { t: Thread; letters: Letter[] } = $props();
+	let { t, letters, only }: { t: Thread; letters: Letter[]; only?: string } = $props();
 	const b = board();
-	const tw = $derived(threadWishes(t, letters, b.model?.wishes || []));
-	const L = $derived(ledger(t, tw, b.model?.wishes || [], b.pending));
+	const tw = $derived(
+		threadWishes(only ? { ...t, opened_for: [{ wish: only }] } : t, letters, b.model?.wishes || [])
+	);
+	const calls = $derived.by(() => {
+		const ids = new Set(tw.W.map((w) => w.wish));
+		return [
+			...new Set([
+				...(t.board?.calls ?? []),
+				...allCalls(b.model?.threads ?? []).filter(
+					(c) => ids.has(c.wish) || (c.parent && ids.has(c.parent))
+				)
+			])
+		];
+	});
+	const L = $derived(
+		ledger({ ...t, board: { ...t.board, calls } }, tw, b.model?.wishes || [], b.pending)
+	);
+	const closedAsks = $derived(
+		(b.model?.wishes ?? []).filter(
+			(w) =>
+				w.parent &&
+				(w.verdict || ['accepted', 'answered'].includes(w.state)) &&
+				!calls.some((c) => c.kind === 'ask' && c.wish === w.wish)
+		)
+	);
+	// The open asks a wish's row carries: its own, or the one it parents. One row per ask wish: an ask's `at` has
+	// one-second resolution and is empty while parked, so it cannot key the row.
+	const asksOn = (wish: string) => [
+		...new Map(
+			calls
+				.filter(
+					(c) =>
+						c.kind === 'ask' &&
+						(c.parent === wish || (c.wish === wish && !tw.W.some((p) => p.wish === c.parent)))
+				)
+				.map((c) => [c.wish, c])
+		).values()
+	];
+	const pendingById = $derived(new Map(b.pending.map((l) => [l.id, l])));
 	const known = (ids: string[]) =>
 		[...new Set(ids)]
-			.map((id) => b.model?.byId.get(id))
+			.map((id) => b.model?.byId.get(id) ?? pendingById.get(id))
 			.filter((l): l is Letter => !!l)
 			.sort(byAt);
 	const lettersOf = (r: LedgerRow) => known([...(r.w.letters || []), ...r.extra]);
+	const lettersByWish = $derived.by(() => {
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- rebuilt as one value
+		const indexed = new Map<string, Letter[]>();
+		for (const l of b.letters) {
+			if (!l.wish || !l.verdict) continue;
+			const list = indexed.get(l.wish) ?? [];
+			list.push(l);
+			indexed.set(l.wish, list);
+		}
+		return indexed;
+	});
 </script>
 
 {#snippet steps(list: LedgerRow['steps'])}
@@ -38,124 +85,156 @@
 		</div>{/if}
 {/snippet}
 
-{#snippet fold(key: string, ls: Letter[], label: string)}
+{#snippet fold(key: string, ls: Letter[])}
 	{#if ls.length}
 		<button
 			type="button"
-			class="lg-fold"
+			class="outline-row lg-fold"
 			class:open={b.open.has(key)}
+			aria-expanded={b.open.has(key)}
 			onclick={() => b.toggle(b.open, key)}
-			>{b.open.has(key) ? '▾' : '▸'}
-			{label} · {ls.length}
-			{ls.length === 1 ? 'letter' : 'letters'}</button
 		>
-		{#if b.open.has(key)}<div class="lg-letters chat">
-				{#each ls as l (l.id)}<LetterCard {l} col={t.id} inbox={false} />{/each}
-			</div>{/if}
+			<Mark m={{ kind: 'letter', state: 'res' }} />
+			{ls.length}
+			{ls.length === 1 ? 'letter' : 'letters'}
+			{b.open.has(key) ? '▾' : '▸'}
+		</button>
+		{#if b.open.has(key)}
+			<div class="lg-letters outline-children"><LetterTree letters={ls} col={t.id} /></div>
+		{/if}
 	{/if}
 {/snippet}
 
-{#snippet row(r: LedgerRow, nested: boolean)}
-	{@const key = 'w:' + t.id + '|' + r.w.wish}
-	<div
-		class="lg-row {r.sec} {r.hand}"
-		class:hand={r.sec === 'hand'}
-		class:assumed={nested}
-		class:on={b.open.has(key)}
-		data-wish={r.w.wish}
-		class:linked={b.linked.has(r.w.wish)}
-	>
-		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-		<div
-			class="lg-h"
+{#snippet row(r: LedgerRow)}
+	{@const w = r.w}
+	{@const key = 'w:' + t.id + '|' + w.wish}
+	{@const expanded =
+		b.open.has(key) ||
+		((r.sec === 'waits' || calls.some((c) => c.parent === w.wish && !answered(c, b.pending))) &&
+			!b.open.has('closed:' + key))}
+	{@const life = wishState(w)}
+	{@const shipped = deliveries(w, lettersByWish.get(w.wish) ?? []).reverse()}
+	<div class="outline-wish" data-wish={w.wish} class:highlight={b.highlight === w.wish}>
+		<button
+			type="button"
+			class="outline-row outline-head"
+			aria-expanded={expanded}
 			onclick={() => {
-				b.toggle(b.open, key);
-				b.openBead(r.w.wish, 'keep');
+				if (expanded) {
+					b.open.delete(key);
+					b.open.add('closed:' + key);
+				} else b.open.add(key);
 			}}
 		>
-			<span class="lg-line"
-				>{#if r.w.origin === 'derived'}<span class="lg-tag as">assumed</span
-					>{/if}{#if r.from}<button
-						type="button"
-						class="ref"
-						onclick={(e) => {
-							e.stopPropagation();
-							b.openBead(r.from!);
-						}}>↰ {r.from}</button
-					>
-				{/if}<Chips text={r.w.line} /></span
+			<Mark m={{ kind: 'wish', state: life }} />
+			<span class="outline-text"
+				>{w.line}{#if w.origin === 'derived'}
+					<small class="outline-tag">assumed</small>{/if}</span
 			>
-			<span class="lg-end">
-				<Pips w={r.w} />
-				{#if r.status}<span class="lg-st" class:not-marked={r.status === 'not marked'}
-						>{r.status}</span
-					>{/if}
-				{#if r.call && (r.sec === 'waits' || r.status === 'not marked')}
-					{@const act = r.call.kind === 'ask' ? 'done' : 'agree'}
-					<button
-						type="button"
-						data-act={act}
-						disabled={b.sending.has(r.w.wish)}
-						onclick={(e) => (e.stopPropagation(), b.answer(r.w.wish, act))}
-						>{b.sending.has(r.w.wish) ? 'sending…' : act}</button
+			<span class="outline-state">{mark('wish', life).word}</span>
+		</button>
+		{#if expanded}
+			<div class="outline-children">
+				{@render fold('lf:' + t.id + '|' + w.wish, lettersOf(r))}
+				{#each asksOn(w.wish) as ask (ask.wish)}
+					{@const a = answered(ask, b.pending)}
+					<div
+						class="outline-row"
+						class:highlight={b.highlight === ask.wish + ':ask'}
+						data-item={ask.wish + ':ask'}
 					>
-					<button
-						type="button"
-						data-act="correct"
-						onclick={(e) => (e.stopPropagation(), b.answer(r.w.wish, 'correct'))}>correct</button
+						<Mark m={{ kind: 'ask', state: a ? 'done' : 'open' }} />
+						<span class="outline-text">{ask.line}</span>
+						<span class="outline-state"
+							>{a ? (a.pending ? 'sending…' : 'answered ' + hm(a.at)) : 'waits for you'}</span
+						>
+						{#if !a}
+							<button type="button" data-act="answer" onclick={() => b.startAnswer(ask.wish)}
+								>answer</button
+							>
+						{/if}
+					</div>
+				{/each}
+				{#each closedAsks.filter((ask) => ask.parent === w.wish) as ask (ask.wish)}
+					<div
+						class="outline-row"
+						class:highlight={b.highlight === ask.wish + ':ask'}
+						data-item={ask.wish + ':ask'}
 					>
+						<Mark m={{ kind: 'ask', state: 'done' }} />
+						<span class="outline-text">{ask.line}</span>
+						<span class="outline-state"
+							>answered {hm(ask.verdict?.at ?? ask.stamps.at(-1)?.at)}</span
+						>
+					</div>
+				{/each}
+				{#each shipped as delivery, i (delivery.result.delivery_id ?? i)}
+					{@const res = delivery.result}
+					{@const latest = i === shipped.length - 1}
+					{@const item = res.delivery_id ?? (latest ? w.wish + ':delivery' : undefined)}
+					{@const call = calls.find(
+						(c) =>
+							c.kind === 'verdict' &&
+							c.wish === w.wish &&
+							(res.delivery_id
+								? c.delivery_id === res.delivery_id
+								: !c.delivery_id && (c.ref ? c.ref === res.ref : latest))
+					)}
+					{@const a = call && answered(call, b.pending)}
+					{@const v = verdictMark(
+						a ? { ...delivery, verdict: { as: a.verdict, at: a.at ?? '' } } : delivery
+					).state}
+					<div class="outline-row" class:highlight={b.highlight === item} data-item={item}>
+						<Mark m={{ kind: 'delivery', state: v === 'wait' ? 'open' : 'done' }} />
+						<span class="outline-text"
+							>{res.line || call?.line || 'delivery'} <Ref ref={res.ref} /></span
+						>
+						<span class="outline-state"
+							><Mark m={{ kind: 'verdict', state: v }} />
+							<span>{a?.pending ? 'sending…' : mark('verdict', v).word}</span></span
+						>
+						{#if v === 'wait' && call && !call.stale}
+							<button
+								type="button"
+								data-act="agree"
+								disabled={b.sending.has(w.wish)}
+								onclick={() => b.answer(w.wish, 'agree', res.delivery_id)}>agree</button
+							>
+							<button
+								type="button"
+								data-act="correct"
+								disabled={b.sending.has(w.wish)}
+								onclick={() => b.answer(w.wish, 'correct', res.delivery_id)}>correct</button
+							>
+						{/if}
+					</div>
+				{/each}
+				{@render steps(r.steps)}
+				{#if w.stamps.length || w.results?.length}
+					<details class="outline-history">
+						<summary>history</summary>
+						{#each [...w.stamps].sort((a, b) => a.at.localeCompare(b.at)) as stamp, i (i)}
+							<div>{stageOf(stamp)} {hm(stamp.at)} {stamp.line ?? ''} <Ref ref={stamp.ref} /></div>
+						{/each}
+						{#each (w.results ?? []).filter((r) => !r.delivered && !w.stamps.some((stamp) => stamp.ref === r.ref && stamp.at === r.at)) as result, i (i)}
+							<div>granting {hm(result.at)} {result.line ?? ''} <Ref ref={result.ref} /></div>
+						{/each}
+					</details>
 				{/if}
-			</span>
-		</div>
-		{@render steps(r.steps)}
-		{#if b.open.has(key)}
-			<div class="lg-b">
-				<div class="dim">
-					{r.w.wish} · {r.w.origin || ''} · {r.w.state}{r.w.thread ? ' · ' + r.w.thread : ''}
-				</div>
-				<h4>asked · {(r.w.says || []).length}</h4>
-				{#each r.w.says || [] as s, i (i)}<div class="say {s.cites}">
-						<q>{s.quote}</q>
-					</div>{:else}<div class="dim">none</div>{/each}
-				<h4>delivered</h4>
-				{#each r.w.results || [] as res, i (i)}<div>
-						{res.delivered ? 'delivered' : 'result'} · {res.kind || ''}
-						<Ref ref={res.ref} />
-						<span class="dim">{res.line || ''} {hm(res.at)}</span>
-					</div>{:else}<div class="dim">nothing yet</div>{/each}
-				<h4>verdict</h4>
-				{#if r.w.verdict}<b>{r.w.verdict.as}</b>
-					{hm(r.w.verdict.at)}
-					{r.w.verdict.evidence || ''}{:else}<span class="dim">none yet</span>{/if}
 			</div>
 		{/if}
-		{@render fold('lf:' + t.id + '|' + r.w.wish, lettersOf(r), 'its')}
 	</div>
-	{#each r.kids as k (k.w.wish)}{@render row(k, true)}{/each}
+	{#each r.kids as k (k.w.wish)}{@render row(k)}{/each}
 {/snippet}
 
 <div class="lg">
-	{#if L.many}<div class="lg-bal">
-			<b>asked {L.balance.said}</b> · assumed {L.balance.derived} · delivered {L.balance.delivered} ·
-			<span class:owe={L.balance.owe}>verdict {L.balance.owe}</span>
-		</div>{/if}
-	{#each L.sections as s (s.k)}
-		{#if L.many}<div class="lg-sec {s.k}">{LABEL[s.k]}<i>{s.n}</i></div>{/if}
-		{#each s.rows as r (r.w.wish)}{@render row(r, false)}{:else}<div class="dim pad">
-				nothing
-			</div>{/each}
+	{#each L.sections as section (section.k)}
+		{#each section.rows as r (r.w.wish)}{#if !only || only === r.w.wish || r.kids.some((k) => k.w.wish === only)}{@render row(
+					r
+				)}{/if}{/each}
 	{/each}
-	{#if L.unplanned.length}
-		{@const uk = 'u:' + t.id}
-		<button type="button" class="stp-h" onclick={() => b.toggle(b.open, uk)}
-			>{b.open.has(uk) ? '▾' : '▸'} unplanned {L.unplanned.length}</button
-		>
-		{#if b.open.has(uk)}{@render steps(L.unplanned)}{/if}
+	{#if !only && L.unplanned.length}
+		{@render steps(L.unplanned)}
 	{/if}
-	{#if !tw.W.length && !(t.steps || []).length}<div class="dim pad">
-			no wish and no Plan row on record
-		</div>{/if}
-	{#if L.loose.length}<div class="wc loose">
-			{@render fold('lf:' + t.id + '|', known(L.loose), 'not tied to a wish')}
-		</div>{/if}
+	{#if !only}{@render fold('lf:' + t.id + '|', known(L.loose))}{/if}
 </div>

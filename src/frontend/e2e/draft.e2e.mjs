@@ -56,6 +56,20 @@ test('the update mark takes the page; the draft and its wish come back', async (
 	assert.deepEqual(B.errors, []);
 });
 
+test('a reply in progress comes back after a reload', async () => {
+	await B.show('charlie');
+	await B.page.locator('[data-column="charlie"] [data-act="answer"]').click();
+	await B.page.locator('#say').fill('Use the parser grammar from the previous release.');
+	await B.page.reload();
+	await ready();
+	assert.equal(
+		await B.page.locator('#say').inputValue(),
+		'Use the parser grammar from the previous release.'
+	);
+	assert.equal(await B.page.evaluate(() => window.__board.answering), 'w-charlie0000000');
+	await B.page.getByRole('button', { name: 'cancel', exact: true }).click();
+});
+
 test('a failed fetch with a newer page out makes the mark loud, and still no reload', async () => {
 	await mark();
 	await B.page.evaluate(() => {

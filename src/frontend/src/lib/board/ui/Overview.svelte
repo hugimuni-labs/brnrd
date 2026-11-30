@@ -5,9 +5,9 @@
 	// closed line counts the threads the filters leave out, and opens the same filters (the tiles are off a phone).
 	import { tick } from 'svelte';
 	import { BOARD_STATES, STATE_LABEL } from '../order.ts';
-	import type { BoardState } from '../types.ts';
+	import type { BoardState, RowMark } from '../types.ts';
 	import { allCalls, answered } from '../calls.ts';
-	import { goalLines, pressing, ROW_MARK, rows as threadRows, working } from '../overview.ts';
+	import { goalLines, ROW_MARK, rows as threadRows, working } from '../overview.ts';
 	import { landAt } from '../place.ts';
 	import { hue } from '../text.ts';
 	import { board } from './board.svelte.ts';
@@ -39,6 +39,25 @@
 	const lines = $derived(new Map((b.model?.wishes ?? []).map((w) => [w.wish, w.line])));
 	const list = $derived(threadRows(order, threads, `${STATE_LABEL.settled} ${settled}`, lines));
 	const hidden = $derived(BOARD_STATES.filter((s) => !b.filters.has(s) && counts[s]));
+	function countsByMark(marks: { wish: string; mark: RowMark }[]) {
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- rebuilt as one value
+		const groups = new Map<RowMark, { wish: string; mark: RowMark; count: number }>();
+		for (const m of marks) {
+			const group = groups.get(m.mark);
+			if (group) group.count += 1;
+			else groups.set(m.mark, { ...m, count: 1 });
+		}
+		return groups.values();
+	}
+	function openMark(m: { wish: string; mark: RowMark }, thread: string) {
+		const call = calls.find(
+			(c) =>
+				c.wish === m.wish &&
+				(m.mark === 'asked' ? c.kind === 'ask' : m.mark === 'due' && c.kind === 'verdict')
+		);
+		if (call) return b.openCall(call, thread);
+		return b.openThing(m.wish, thread);
+	}
 	let fold = $state(false);
 	// A goal on a desktop is picked like a name: the middle shows it and its wishes. A phone opens the goals view.
 	const pickGoal = (id: string) => {
@@ -62,9 +81,9 @@
 			type="button"
 			class="ov-calls"
 			onclick={() => onCalls(asks ? 'needs' : 'ready')}
-			title="open the asks and the verdicts"
-			><span class="ov-asks" class:none={!asks}>needs you {asks}</span> ·
-			<span class="ov-ready" class:none={!ready}>ready to judge {ready}</span> ▸</button
+			title="waits for you"
+			><span class="ov-asks" class:none={!asks}>asks {asks}</span> ·
+			<span class="ov-ready" class:none={!ready}>to judge {ready}</span> ▸</button
 		>
 		<div class="ov-resident">
 			<div class="ov-seat dim">
@@ -91,32 +110,23 @@
 		</div>
 		<ul class="ov-rows">
 			{#each list as r (r.id)}
-				{@const top = pressing(r.marks)}
 				<li data-thread={r.id} style:--h={hue(r.id)} class:opened={r.id === b.opened}>
 					<button type="button" class="ov-name" title={r.title || r.id} onclick={() => b.go(r.id)}
-						>{r.label || r.id}</button
-					>{#if top}<button
-							type="button"
-							class="ov-top"
-							data-top-wish={top.wish}
-							data-mark={top.mark}
-							aria-label={`${top.wish}: ${label(ROW_MARK[top.mark])}`}
-							title={`${r.marks.length} wish${r.marks.length === 1 ? '' : 'es'}; the most pressing: ${label(ROW_MARK[top.mark])}`}
-							onclick={() => b.go(r.id)}><Mark m={ROW_MARK[top.mark]} /></button
-						>{/if}
+						>{r.id === 'inbox' ? 'conversation' : r.label || r.id}</button
+					>
 					<span class="ov-marks" class:said={!!r.line}
-						>{#each r.marks as m (m.wish)}<button
+						>{#each countsByMark(r.marks) as m (m.mark)}<button
 								type="button"
 								data-row-wish={m.wish}
 								data-mark={m.mark}
 								aria-label={`${m.wish}: ${label(ROW_MARK[m.mark])}`}
 								title={`${m.wish}: ${label(ROW_MARK[m.mark])}`}
-								onclick={() => b.openBead(m.wish)}><Mark m={ROW_MARK[m.mark]} /></button
+								onclick={() => openMark(m, r.id)}><Mark m={ROW_MARK[m.mark]} />{m.count}</button
 							>{/each}{#if r.line}<button
 								type="button"
 								class="ov-line"
 								title={r.line}
-								onclick={() => b.openBead(r.marks[0].wish)}>{r.line}</button
+								onclick={() => openMark(r.marks[0], r.id)}>{r.line}</button
 							>{/if}</span
 					>
 				</li>

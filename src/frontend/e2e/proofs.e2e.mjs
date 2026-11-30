@@ -33,7 +33,7 @@ const order = () =>
 
 test('a bare id or an &ref is a chip; a word that only looks like one stays text (proof-chips)', async () => {
 	await B.show('charlie');
-	const l = B.page.locator('[data-letter="s-test-char2/chips"]');
+	const l = B.page.locator('[data-column="charlie"] [data-letter="s-test-char2/chips"]');
 	await l.waitFor();
 	assert.deepEqual(await l.locator('.body .ref').allInnerTexts(), [
 		'w-qa0bi21dc0hj',
@@ -46,50 +46,16 @@ test('a bare id or an &ref is a chip; a word that only looks like one stays text
 		'&w-charlie0000000'
 	]);
 	await l.locator('.body .ref', { hasText: '&w-charlie0000000' }).click();
-	const sheet = B.page.locator('#bead');
-	await sheet.waitFor();
-	// the sheet opens before the beads part lands; on a slow runner the first read sees only its header
-	await sheet
-		.getByText(/charlie happens/)
-		.first()
+	await B.page
+		.locator('[data-column="charlie"] [data-item="w-charlie0000000:ask"].highlight')
+		.getByText('which parser grammar?', { exact: true })
 		.waitFor();
-	assert.match(await sheet.innerText(), /charlie happens/);
-	await B.page.keyboard.press('Escape');
-	await sheet.waitFor({ state: 'hidden' });
-});
-
-test('a person’s letters sit on the right, a strand’s on the left, by geometry (proof-sides)', async () => {
-	await B.show('inbox');
-	const inbox = B.page.locator('[data-column="inbox"]');
-	await inbox.locator('.heading .state').click();
-	await inbox.locator('.chat .letter').first().waitFor();
-	const got = await B.page.$$eval('#board .letter', (ls) =>
-		ls
-			.filter((a) => a.offsetParent)
-			.map((a) => {
-				const R = a.getBoundingClientRect(),
-					M = a.parentElement.getBoundingClientRect();
-				return {
-					id: a.dataset.letter,
-					cls: a.className,
-					col: a.closest('.column')?.dataset.column,
-					person: a.classList.contains('person'),
-					right: R.left - M.left > M.right - R.right
-				};
-			})
-	);
-	await inbox.locator('.heading .state').click();
-	assert.ok(got.some((g) => g.person) && got.some((g) => !g.person), 'both sides drawn');
-	assert.deepEqual(
-		got.filter((g) => g.person !== g.right),
-		[]
-	);
 });
 
 test('a thread’s steps sit under the wish they cite, none loose, no unplanned fold (proof-progress, proof-left)', async () => {
 	await B.show('alpha');
 	const alpha = B.page.locator('[data-column="alpha"]');
-	const row = alpha.locator('.lg-row', { hasText: 'alpha happens' });
+	const row = alpha.locator('.outline-wish', { hasText: 'alpha happens' });
 	assert.deepEqual(
 		(await row.locator('.stp .st').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ')),
 		['done write the parserabc1234', 'next wire the parser']

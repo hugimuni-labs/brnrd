@@ -97,7 +97,9 @@ export function partsServer(dir, port = 0, consent = null, site = null, lag = nu
 				const data = JSON.parse(body || '{}');
 				sent.push(data);
 				res.writeHead(200, { 'content-type': 'application/json' });
-				res.end(JSON.stringify({ id: `letter:test:${sent.length}`, thread: 'main' }));
+				res.end(
+					JSON.stringify({ id: `letter:test:${sent.length}`, thread: data.thread ?? 'inbox' })
+				);
 			});
 			return;
 		}

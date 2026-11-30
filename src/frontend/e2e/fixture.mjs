@@ -111,6 +111,8 @@ export function fixture() {
 			wishes: [{ wish: wid, thread: id, line: wish.line, state: wstate, stamps: wish.stamps }]
 		});
 		ask.answers = [reply.id];
+		// a resident reply came: the loom's processed flag (board.py)
+		ask.processed = true;
 		if (id === 'alpha') {
 			// an assumed wish beside the derived one, a tape, a body at work right now
 			wishes[id].push({
