@@ -164,6 +164,12 @@ class Act:
 
 _HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][\w-]*)\1")
 _PLAIN = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
+# An ordinary word collides with prose, so it names the act only as its verb. A phrase with an
+# underscore, a digit or a capital is an identifier (``GH_TOKEN``, ``node_modules``, ``CI``):
+# it is never a program, and it names the act wherever it stands in the call's text.
+_WORD = re.compile(r"[a-z][a-z-]*")
+# Flags a program takes before its subcommand, each with its argument: ``git -C dir commit``.
+_LEADING = {"git": {"-C", "-c", "--git-dir", "--work-tree"}, "gh": {"-R", "--repo"}}
 _ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 # A word that runs the next one: the act is the command after it.
 _WRAPPERS = {"sudo", "env", "nohup", "time", "command", "exec", "nice", "caffeinate", "xargs"}
@@ -215,6 +221,12 @@ def _words(command: str) -> list[tuple[str, bool]]:
             continue
         if c == "\\" and i + 1 < n:
             word.append(command[i + 1] if command[i + 1] != "\n" else "")
+            has = True
+            i += 2
+            continue
+        if c in "<>" and command.startswith("&", i + 1):
+            # ``2>&1``, ``<&3``: a redirect to a descriptor is one word, not an operator.
+            word.append(command[i:i + 2])
             has = True
             i += 2
             continue
@@ -279,6 +291,9 @@ def _verbs(words: list[str]) -> list[str]:
         return [program]
     if re.fullmatch(r"python[\d.]*", program) and rest[:1] == ["-m"] and len(rest) > 1:
         program, rest = rest[1], rest[2:]
+    lead = _LEADING.get(program, set())
+    while rest and (rest[0] in lead or rest[0].split("=")[0] in lead and "=" in rest[0]):
+        rest = rest[1:] if "=" in rest[0] else rest[2:]
     verbs = [program]
     for word in rest[:3]:
         if not _PLAIN.fullmatch(word):
@@ -324,20 +339,24 @@ def call_text(payload: dict) -> str:
     return act(payload).text
 
 
-def _phrase(phrase: str) -> re.Pattern:
+def _phrase(phrase: str, case: bool = False) -> re.Pattern:
     # A phrase ending in ":" or "/" is a prefix: "telegram:" names "telegram:155783668".
     tail = "" if phrase[-1:] in (":", "/") else r"(?![\w-])"
-    return re.compile(rf"(?<![\w-]){re.escape(phrase)}{tail}", re.I)
+    return re.compile(rf"(?<![\w-]){re.escape(phrase)}{tail}", 0 if case else re.I)
 
 
 def _hit(phrase: str, done: Act) -> bool:
-    """A plain word names the act only as its verb (``merge`` at ``gh pr merge``, never at
-    ``grep merge``); a phrase of several words or with a path, flag or address in it
-    (``gh pr checks``, ``board.py``, ``telegram:``) names it anywhere in what the call does."""
-    if _PLAIN.fullmatch(phrase):
-        return phrase.lower() in done.verbs
+    """An ordinary word names the act only as its verb (``merge`` at ``gh pr merge``, never at
+    ``grep merge``); a phrase of several words, an identifier, or one with a path, flag or
+    address in it (``gh pr checks``, ``GH_TOKEN``, ``board.py``, ``telegram:``) names it
+    anywhere in what the call does."""
+    if _WORD.fullmatch(phrase):
+        return phrase in done.verbs
     if " " in phrase and phrase.lower() in done.verbs:
         return True
+    if _PLAIN.fullmatch(phrase) and phrase != phrase.lower():
+        # A capital is part of an identifier's spelling: ``PATH`` is not ``--path``.
+        return phrase in done.text and bool(_phrase(phrase, case=True).search(done.text))
     return phrase.lower() in done.text.lower() and bool(_phrase(phrase).search(done.text))
 
 

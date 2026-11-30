@@ -188,6 +188,31 @@ def test_a_phrase_ending_in_a_colon_or_slash_is_a_prefix():
     assert not notes.touched([notes.Note("m.md", "m", ("telegram",))], "telegramx")
 
 
+def test_an_identifier_names_the_act_anywhere_and_a_leading_flag_hides_no_verb():
+    """The inbox's review of brnrd#2916 (letter b868y): an identifier is never a program, so
+    verb-only matching left it dead; ``git -C dir commit`` read as the verb ``git`` alone."""
+    def hit(phrase, command):
+        return bool(notes.touched([notes.Note("memory/scars/x.md", "x", (phrase,))], command))
+
+    mark = "BRNRD" + "_SAY"
+    assert hit(mark, f'{mark}="change · self · land · revert" brnrd runtime send-self --room .')
+    assert hit(mark, f"{mark}=look gh pr checks 12")
+    assert hit("node_modules", "rm -rf src/frontend/node_modules")
+    assert hit("GH_TOKEN", "GH_TOKEN=x gh api user")
+    assert not hit("PATH", "ls --path x")
+    assert hit("commit", "git -C ../brnrd commit -qam msg")
+    assert hit("git commit", "git -C ../brnrd commit -qam msg")
+    assert hit("git commit", "git -c user.name=x commit -m msg")
+    assert hit("pr view", "gh -R o/r pr view 12")
+    assert hit("pr view", "gh --repo=o/r pr view 12")
+    # Still no word from a message or from an argument after a flag.
+    assert not hit("order", 'git -C ../brnrd commit -qam "order the rows by age"')
+    assert not hit("order", 'brnrd runtime send-self --room . -m "order the rows"')
+    assert not hit("tests", "git -C ../brnrd diff --stat tests")
+    # A redirect to a descriptor is a word, not an operator that opens a command.
+    assert notes.shell_act("make 2>&1 | tail -3").verbs == frozenset({"make"})
+
+
 def test_scar_report_counts_displays_and_only_their_own_failures(tmp_path, monkeypatch, capsys):
     from brr.loom.runtime import scar_log
 
