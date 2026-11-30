@@ -35,6 +35,9 @@ const PAINT_MS = 250;
 // What he types wins; the board catches up at the next pause.
 const TYPING_QUIET_MS = 1200;
 
+// Roots the conversation mounts at a time (Board.shown); a scroll near the top mounts the next this many.
+export const WINDOW = 100;
+
 export class Board {
 	store: Store;
 	// raw: a sync replaces the model whole and nothing writes into it; a deep proxy put a trap under every read of
@@ -214,6 +217,13 @@ export class Board {
 		}
 	}
 
+	// The conversation mounts a window of what it holds: the newest `shown` roots, each with its replies, widened to
+	// `reach` (a letter landed on). Every held letter mounted at once was 5000+ letters and 42,000 elements on his phone;
+	// one relayout cost 440 ms (6x throttled), and typing there fell seconds behind (his 12087, 2026-11-30).
+	shown = new SvelteMap<string, number>();
+	reach = new SvelteMap<string, string>();
+	// columns whose reader is scrolled away from the newest: their window's start holds still (LetterTree)
+	away = new SvelteSet<string>();
 	// Scrolled to the top: the 200 letters before the oldest held. One load per thread at a time; true when any came.
 	loading = new SvelteSet<string>();
 	async older(thread: string): Promise<boolean> {
@@ -406,6 +416,7 @@ export class Board {
 			this.open.add('w:' + col + '|' + target);
 		}
 		this.highlight = null;
+		if (letter && col === 'inbox') this.reach.set(col, id);
 		await tick();
 		if (navigation !== this.#navigation) return false;
 		const pane = document.querySelector('[data-column="' + CSS.escape(col) + '"]');

@@ -13,7 +13,7 @@
 	import Ledger from './Ledger.svelte';
 	import Calls from './Calls.svelte';
 
-	import { board } from './board.svelte.ts';
+	import { board, WINDOW } from './board.svelte.ts';
 	import { landAt } from '../place.ts';
 	let { t, inbox = false, letters }: { t: Thread; inbox?: boolean; letters: Letter[] } = $props();
 	const b = board();
@@ -58,22 +58,32 @@
 		const keep = () => {
 			low = p.scrollHeight - p.clientHeight - p.scrollTop < 40;
 			atEnd = low;
-			atTop = p.scrollTop < 40;
+			atTop = p.scrollTop < 40 && !hidden;
+			// back at the newest, the window shrinks to it again: what unmounts is far above, out of sight
+			if (low && (b.shown.has(t.id) || b.reach.has(t.id))) {
+				b.shown.delete(t.id);
+				b.reach.delete(t.id);
+			}
+			if (low) b.away.delete(t.id);
+			else if (!b.away.has(t.id)) b.away.add(t.id);
 		};
 		const ro = new ResizeObserver(() => low && (p.scrollTop = p.scrollHeight));
 		p.addEventListener('scroll', keep, { passive: true });
 		ro.observe(p);
 		return () => (ro.disconnect(), p.removeEventListener('scroll', keep));
 	});
-	// Near the top, the older letters load above; the reader stays on the letter they were reading.
-	const more = $derived(!!b.model && !!b.store.threads.get(t.id)?.more);
+	// Near the top, the older letters mount above (held ones first, then the server's); the reader stays on the letter
+	// they were reading.
+	let hidden = $state(0);
+	const more = $derived(!!hidden || (!!b.model && !!b.store.threads.get(t.id)?.more));
 	// A jump to the top lands on the oldest letter held; only a reader's own scroll there loads the ones before it.
 	let jumped = false;
 	async function onscroll() {
 		if (jumped) return void (jumped = false);
 		if (!pane || !inbox || !more || pane.scrollTop > 200) return;
 		const h = pane.scrollHeight;
-		if (!(await b.older(t.id))) return;
+		if (hidden) b.shown.set(t.id, (b.shown.get(t.id) ?? WINDOW) + WINDOW);
+		else if (!(await b.older(t.id))) return;
 		await tick();
 		if (pane) pane.scrollTop += pane.scrollHeight - h;
 	}
@@ -173,13 +183,16 @@
 						onclick={() => (b.conversationWish = null)}>×</button
 					><Ledger {t} letters={[]} only={b.conversationWish} />
 				</div>{/if}
-			<div class="chat"><LetterTree {letters} col={t.id} {inbox} /></div>
+			<div class="chat"><LetterTree {letters} col={t.id} {inbox} bind:hidden /></div>
 			{#if !atTop || !atEnd}<div class="jumps">
 					<div>
 						{#if !atTop}<button
 								type="button"
 								aria-label="to the top"
-								onclick={() => {
+								onclick={async () => {
+									// the top of what is held: every held letter mounts first
+									b.shown.set(t.id, Infinity);
+									await tick();
 									jumped = true;
 									if (pane) pane.scrollTop = 0;
 								}}>▴ top</button
