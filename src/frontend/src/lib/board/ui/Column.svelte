@@ -111,7 +111,7 @@
 					title="every wish on this thread is delivered or past it">ready to settle</span
 				>{/if}
 		</h2>
-		{#if B.why}<div class="why {B.waits ? 'call' : B.state === 'waiting' ? 'waiting' : 'mine'}">
+		{#if B.why}<div class="why {B.waits ? 'due' : B.state === 'waiting' ? 'waiting' : 'mine'}">
 				{B.why}
 			</div>{/if}
 		{#if (B.unanswered || []).length}<div class="why unans">
@@ -119,7 +119,9 @@
 				{#each B.unanswered || [] as id (id)}<button
 						type="button"
 						class="ref"
-						onclick={() => b.openThing(id)}>{short(id)}</button
+						onclick={() => b.openThing(id)}
+						>{short(id)}{#if b.missed === id}
+							· not on the board{/if}</button
 					>
 				{/each}
 			</div>{/if}
@@ -149,7 +151,14 @@
 				{b.loading.has(t.id) ? 'loading…' : '▴ older'}
 			</div>{/if}
 		{#if inbox}
-			{#if b.conversationWish}<Ledger {t} letters={[]} only={b.conversationWish} />{/if}
+			{#if b.conversationWish}<div class="conversation-wish">
+					<button
+						type="button"
+						class="close"
+						aria-label="close the wish"
+						onclick={() => (b.conversationWish = null)}>×</button
+					><Ledger {t} letters={[]} only={b.conversationWish} />
+				</div>{/if}
 			<div class="chat"><LetterTree {letters} col={t.id} {inbox} /></div>
 		{/if}
 	</div>

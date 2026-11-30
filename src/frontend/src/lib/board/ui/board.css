@@ -1220,7 +1220,7 @@
 .brd .badge.ready {
 	background: #1a8a5a;
 }
-.brd .why.call {
+.brd .why.due {
 	color: #9a6a00;
 	font-weight: 600;
 	border-left: 3px solid #e8a400;
@@ -1438,11 +1438,11 @@
 .brd .why,
 .brd .red .why,
 .brd .why.mine,
-.brd .why.call,
+.brd .why.due,
 .brd .why.unans {
 	color: #555;
 }
-.brd .why.call {
+.brd .why.due {
 	border-left-color: var(--h);
 }
 .brd .column[data-b='your-call'],
@@ -2026,4 +2026,32 @@
 }
 .brd .overview .ov-n:has(.mark[data-kind='move']) {
 	white-space: nowrap;
+}
+
+/* the wish a jump opened above the conversation, with its close */
+.brd .conversation-wish {
+	position: relative;
+	border-bottom: 1px solid #eee;
+}
+.brd .conversation-wish > .close {
+	position: absolute;
+	top: 2px;
+	right: 4px;
+	z-index: 1;
+	border: 0;
+	background: none;
+	font: inherit;
+	font-size: 14px;
+	cursor: pointer;
+	color: #555;
+}
+.brd .missed {
+	color: #b03030;
+}
+/* the conversation's head is as tall as what it says: a fixed 150 px left an empty band above the calls line */
+@media (min-width: 800px) {
+	.brd .column.inbox .heading {
+		height: auto;
+		max-height: 150px;
+	}
 }

@@ -37,6 +37,19 @@
 				!calls.some((c) => c.kind === 'ask' && c.wish === w.wish)
 		)
 	);
+	// The open asks a wish's row carries: its own, or the one it parents. One row per ask wish: an ask's `at` has
+	// one-second resolution and is empty while parked, so it cannot key the row.
+	const asksOn = (wish: string) => [
+		...new Map(
+			calls
+				.filter(
+					(c) =>
+						c.kind === 'ask' &&
+						(c.parent === wish || (c.wish === wish && !tw.W.some((p) => p.wish === c.parent)))
+				)
+				.map((c) => [c.wish, c])
+		).values()
+	];
 	const pendingById = $derived(new Map(b.pending.map((l) => [l.id, l])));
 	const known = (ids: string[]) =>
 		[...new Set(ids)]
@@ -123,7 +136,7 @@
 		{#if expanded}
 			<div class="outline-children">
 				{@render fold('lf:' + t.id + '|' + w.wish, lettersOf(r))}
-				{#each calls.filter((c) => c.kind === 'ask' && (c.parent === w.wish || (c.wish === w.wish && !tw.W.some((p) => p.wish === c.parent)))) as ask (ask.at)}
+				{#each asksOn(w.wish) as ask (ask.wish)}
 					{@const a = answered(ask, b.pending)}
 					<div
 						class="outline-row"
@@ -190,6 +203,7 @@
 							<button
 								type="button"
 								data-act="correct"
+								disabled={b.sending.has(w.wish)}
 								onclick={() => b.answer(w.wish, 'correct', res.delivery_id)}>correct</button
 							>
 						{/if}

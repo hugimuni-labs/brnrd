@@ -83,7 +83,8 @@ for (const browserType of [chromium, webkit]) {
 			await B.page.evaluate(async () => {
 				const c = await caches.open('brnrd-board');
 				const p = await (await c.match('/v1/loom/thread/alpha')).json();
-				p.wishes[0].stamps = null;
+				// every outline row reads its deliveries on each paint, open or shut
+				p.wishes[0].results = 42;
 				await c.put('/v1/loom/thread/alpha', new Response(JSON.stringify(p)));
 				localStorage.removeItem('board.place');
 			});

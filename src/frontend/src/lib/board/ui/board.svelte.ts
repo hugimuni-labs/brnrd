@@ -50,6 +50,10 @@ export class Board {
 	// id) or one goal and its wishes (`goal:<id>`); a phone shows every column in a row and ignores this. A jump to a
 	// letter in another thread opens that thread here first.
 	opened = $state<string | null>(null);
+	// The thread whose column is on the screen, or null for the conversation (Board.svelte keeps it: the middle on a
+	// desktop, the column under the pane's centre on a phone, nothing on /topics or a work view). What he writes goes
+	// there; `opened` is only where the board was left, and may be filtered out or not scrolled to.
+	onScreen = $state<string | null>(null);
 	filter(state: BoardState) {
 		if (!this.filters.delete(state)) this.filters.add(state);
 		if (!this.filters.size)
@@ -73,6 +77,9 @@ export class Board {
 	draft = $state('');
 	sendingMessage = $state(false);
 	answering = $state<string | null>(null);
+	// Moves once per press that starts an answer or a correction: the composer focuses then, never on a restored draft
+	// (a focus on load opens the phone's keyboard on arrival).
+	focusAsk = $state(0);
 	armed = $state<string | null>(null);
 	armedDelivery = $state<string | undefined>();
 	force = $state(false);
@@ -259,7 +266,19 @@ export class Board {
 	}
 
 	highlight = $state<string | null>(null);
+	// The wish a jump opened above the conversation; another jump, leaving the conversation or its close button clears it.
 	conversationWish = $state<string | null>(null);
+	// A ref that named nothing the board can show (a strand, a note, a letter paged out of the ledger): the board stays
+	// where it is and the ref says so for a moment.
+	missed = $state<string | null>(null);
+	#missedTimer: ReturnType<typeof setTimeout> | undefined;
+	miss(ref: string) {
+		this.missed = ref;
+		clearTimeout(this.#missedTimer);
+		this.#missedTimer = setTimeout(() => {
+			if (this.missed === ref) this.missed = null;
+		}, 2400);
+	}
 	#navigation = 0;
 	openCall(call: Call, thread: string) {
 		return this.openThing(
@@ -268,19 +287,26 @@ export class Board {
 			call.kind === 'ask' ? call.wish + ':ask' : (call.delivery_id ?? call.wish + ':delivery')
 		);
 	}
-	async openThing(raw: string, column?: string, item?: string) {
+	async openThing(raw: string, column?: string, item?: string): Promise<boolean> {
 		const navigation = ++this.#navigation;
+		this.conversationWish = null;
+		this.missed = null;
 		const id = normalize(raw, this.model);
 		if (id.startsWith('thread:')) {
-			await this.go(id.slice(7));
-			return;
+			const name = id.slice(7);
+			if (name !== 'inbox' && !this.model?.threads.some((t) => t.id === name)) {
+				this.miss(raw);
+				return false;
+			}
+			await this.go(name);
+			return true;
 		}
 		const findLetter = () => this.letters.find((l) => l.id === id);
 		let letter = findLetter();
 		let wish = this.model?.wishes.find((w) => w.wish === id);
 		if (!letter && !wish) {
 			await this.wantBeads();
-			if (navigation !== this.#navigation) return;
+			if (navigation !== this.#navigation) return false;
 			letter = findLetter();
 			wish = this.model?.wishes.find((w) => w.wish === id);
 		}
@@ -298,13 +324,18 @@ export class Board {
 			letter?.threads?.[0] ??
 			home ??
 			'inbox';
-		await this.go(col);
-		if (navigation !== this.#navigation) return;
+		// Resolve before moving: older letters load in the background, and the board goes only where a row exists.
 		while (!wish && !letter && this.store.threads.get(col)?.more) {
 			if (!(await this.older(col)) || navigation !== this.#navigation) break;
 			letter = findLetter();
 		}
-		if (navigation !== this.#navigation) return;
+		if (navigation !== this.#navigation) return false;
+		if (!wish && !letter) {
+			this.miss(raw);
+			return false;
+		}
+		await this.go(col);
+		if (navigation !== this.#navigation) return false;
 		const thread = this.model?.threads.find((t) => t.id === col);
 		if (letter && thread && col !== 'inbox') {
 			const tw = threadWishes(
@@ -337,7 +368,7 @@ export class Board {
 		}
 		this.highlight = null;
 		await tick();
-		if (navigation !== this.#navigation) return;
+		if (navigation !== this.#navigation) return false;
 		const pane = document.querySelector('[data-column="' + CSS.escape(col) + '"]');
 		const key = CSS.escape(item ?? id);
 		const row =
@@ -348,18 +379,19 @@ export class Board {
 						? '.outline-wish[data-wish="' + key + '"]'
 						: '[data-letter="' + key + '"]'
 			) ?? (wish ? pane?.querySelector('.outline-wish[data-wish="' + CSS.escape(id) + '"]') : null);
-		if (!row) return;
+		if (!row) return true;
 		if (letter) {
 			this.select(id, col);
 			this.open.add('l:' + id);
 			await tick();
-			if (navigation !== this.#navigation) return;
+			if (navigation !== this.#navigation) return false;
 		}
 		this.highlight = (row as HTMLElement).dataset.item ?? id;
 		row.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
 		setTimeout(() => {
 			if (navigation === this.#navigation) this.highlight = null;
 		}, 1800);
+		return true;
 	}
 	// The beads part for a press, a landing or a keystroke, which nobody else awaits. Its rejection ends here: the
 	// page's leave signal cancels reads still in flight, and an unhandled AbortError is a pageerror (webkit-ci).
@@ -425,6 +457,7 @@ export class Board {
 		this.armed = null;
 		this.armedDelivery = undefined;
 		this.answering = wish;
+		this.focusAsk++;
 		this.keep();
 	}
 	async post(
@@ -463,12 +496,9 @@ export class Board {
 		const answer = this.answering;
 		const armed = this.armed;
 		const delivery_id = this.armedDelivery;
+		const on = this.onScreen;
 		const thread =
-			this.opened &&
-			this.opened !== 'inbox' &&
-			this.model?.threads.some((t) => t.id === this.opened)
-				? this.opened
-				: undefined;
+			on && on !== 'inbox' && this.model?.threads.some((t) => t.id === on) ? on : undefined;
 		this.sendError = '';
 		this.sendingMessage = true;
 		try {
@@ -509,6 +539,7 @@ export class Board {
 			this.armedDelivery = delivery_id;
 			this.draft = correctDraft(wish);
 			this.answering = null;
+			this.focusAsk++;
 			this.keep();
 			return;
 		}

@@ -199,6 +199,7 @@
 		if (!c || !matchMedia(PHONE).matches) return;
 		if (!page.state.overview) pushState('', { overview: id });
 		c.scrollIntoView({ inline: 'start', block: 'nearest', behavior: 'instant' });
+		settleScreen();
 	};
 	// Back to the overview glides only from its neighbour; from further out it jumps, or the glide crosses every
 	// column on the way (5000px from pitch-deck on the live board, 2026-11-28).
@@ -219,17 +220,54 @@
 			toOverview();
 		}
 	};
-	function phoneColumn(event: Event) {
-		if (event.target !== main || !main || !matchMedia(PHONE).matches) return;
-		const pane = main;
-		const at = pane.getBoundingClientRect().left + pane.clientWidth / 2;
-		const col = [...pane.querySelectorAll<HTMLElement>('.slot > [data-column]')].find((el) => {
-			const { left, right } = el.getBoundingClientRect();
-			return left <= at && at < right;
-		})?.dataset.column;
-		b.opened = col ?? null;
+	// The column under the pane's centre on a phone (the overview is none).
+	const centred = () => {
+		if (!main) return null;
+		const at = main.getBoundingClientRect().left + main.clientWidth / 2;
+		return (
+			[...main.querySelectorAll<HTMLElement>('.slot > [data-column]')].find((el) => {
+				const { left, right } = el.getBoundingClientRect();
+				return left <= at && at < right;
+			})?.dataset.column ?? null
+		);
+	};
+	const isThread = (id: string | null | undefined): id is string =>
+		!!id && id !== INBOX && id !== SETTLED && byId.has(id);
+	// What is on the screen is where a message goes (Board.onScreen): the middle on a desktop, the centred column on a
+	// phone; nothing on /topics or behind a work view.
+	let showing = $state<string | null>(null);
+	function settleScreen() {
+		showing =
+			view !== 'board' || workView || !main ? null : matchMedia(PHONE).matches ? centred() : middle;
+		b.onScreen = isThread(showing) ? showing : null;
+	}
+	$effect(() => {
+		void middle;
+		void workView;
+		void order;
+		void main;
+		untrack(settleScreen);
+	});
+	function phoneColumn(event?: Event) {
+		if ((event && event.target !== main) || !main || !matchMedia(PHONE).matches) return;
+		const col = centred();
+		b.opened = col;
+		settleScreen();
 		if (!page.state.overview && col) pushState('', { overview: col });
 	}
+	// Older iOS Safari has no scrollend: a scroll that rests for 150 ms stands in for it.
+	const SCROLLEND = typeof window !== 'undefined' && 'onscrollend' in window;
+	let rest: ReturnType<typeof setTimeout> | null = null;
+	function scrolled(event: Event) {
+		save();
+		if (SCROLLEND || event.target !== main) return;
+		if (rest) clearTimeout(rest);
+		rest = setTimeout(() => ((rest = null), phoneColumn()), 150);
+	}
+	// Leaving the conversation closes the wish a jump opened above it.
+	$effect(() => {
+		if (showing !== INBOX) untrack(() => (b.conversationWish = null));
+	});
 	let left: string | undefined;
 	$effect(() => {
 		const now = page.state.overview;
@@ -247,14 +285,18 @@
 		untrack(() => void b.openThing(id));
 	});
 	if (untrack(() => view) === 'topics') {
-		b.openThing = goToThing;
+		b.openThing = async (id) => (await goToThing(id), true);
 	}
 	let landedX = false;
 	$effect(() => {
 		if (landedX || !main || !order.length) return;
 		landedX = true;
 		const x = b.place.x;
-		if (x) flushed().then(() => main && (main.scrollLeft = x));
+		// a phone's restored scroll decides which column is on the screen, not the restored `opened`
+		flushed().then(() => {
+			if (main && x) main.scrollLeft = x;
+			settleScreen();
+		});
 	});
 	onMount(() => {
 		// e2e reads the board's state here (src/frontend/e2e), as the board.html proofs read its globals
@@ -271,6 +313,7 @@
 			clearInterval(faces);
 			if (saver) clearTimeout(saver);
 			if (timer) clearTimeout(timer);
+			if (rest) clearTimeout(rest);
 			off();
 			document.removeEventListener('visibilitychange', hide);
 			window.removeEventListener('pagehide', remember);
@@ -393,7 +436,7 @@
 						}}>{id === SETTLED ? STATE_LABEL.settled : id === INBOX ? 'conversation' : id}</a
 					>{/each}
 			</nav>
-			<main id="board" bind:this={main} onscrollcapture={save} onscrollend={phoneColumn}>
+			<main id="board" bind:this={main} onscrollcapture={scrolled} onscrollend={phoneColumn}>
 				{#if !b.model}<div class="empty">{b.error || 'loading the board'}</div>{:else}<RenderScope
 						name="Overview"
 						><Overview

@@ -16,5 +16,6 @@
 		onclick={(event) => {
 			event.stopPropagation();
 			void b.openThing(ref!);
-		}}>{ref}</button
+		}}
+		>{ref}{#if b.missed === ref}<span class="missed"> · not on the board</span>{/if}</button
 	>{:else}{ref || ''}{/if}

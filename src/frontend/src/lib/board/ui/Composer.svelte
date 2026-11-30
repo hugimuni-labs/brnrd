@@ -1,13 +1,18 @@
 <script lang="ts">
 	import { board } from './board.svelte.ts';
+	import { untrack } from 'svelte';
 	const b = board();
-	const target = $derived(b.model?.threads.find((t) => t.id === b.opened && t.id !== 'inbox')?.id);
+	// the thread on the screen (Board.onScreen), else the conversation
+	const target = $derived(b.onScreen ?? undefined);
 	let ta: HTMLTextAreaElement | undefined = $state();
+	// Focus on the press that starts an answer or a correction, never on a draft restored with the page.
+	let pressed = untrack(() => b.focusAsk);
 	$effect(() => {
-		if ((b.armed || b.answering) && ta && document.activeElement !== ta) {
-			ta.focus();
-			ta.setSelectionRange(ta.value.length, ta.value.length);
-		}
+		const n = b.focusAsk;
+		if (n === pressed || !ta) return;
+		pressed = n;
+		ta.focus();
+		ta.setSelectionRange(ta.value.length, ta.value.length);
 	});
 </script>
 
@@ -16,7 +21,9 @@
 		{#each b.refs as r (r.t)}{#if r.id}<button
 					type="button"
 					class="ref"
-					onclick={() => b.openThing(r.id!)}>&{r.t} is {r.id}</button
+					onclick={() => b.openThing(r.id!)}
+					>&{r.t} is {r.id}{#if b.missed === r.id}
+						· not on the board{/if}</button
 				>{:else}<span class="ref miss" title="the loom will send it unlinked and tell the thread"
 					>&{r.t} · not in the ledger</span
 				>{/if}{/each}

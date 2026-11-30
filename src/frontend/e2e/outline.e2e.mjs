@@ -12,6 +12,8 @@ function conversationFixture() {
 	const letters = parts['thread/inbox'].letters;
 	const source = letters.find((l) => l.id === sourceId);
 	source.wishes = parts['thread/alpha'].wishes.slice(0, 1);
+	// board.py's one rule, the only thing the envelope reads (the wishes above are for the "became" row)
+	source.processed = true;
 	letters.push(
 		{
 			id: 's-test-alph1/reply',
@@ -32,6 +34,16 @@ function conversationFixture() {
 			threads: ['inbox']
 		}
 	);
+	// written in a thread just now: sent until the loom says otherwise, never born processed
+	parts['thread/bravo'].letters.push({
+		id: 'letter:mine:in-bravo',
+		at: at(61),
+		from: 'person:ada',
+		to: 'thread:bravo',
+		body: 'One more thing on bravo',
+		person: true,
+		threads: ['bravo']
+	});
 	return reindex(parts);
 }
 
@@ -43,6 +55,10 @@ test('conversation shows sent and processed envelopes with the reply and wish un
 		assert.equal(await source.locator('svg.mark').getAttribute('data-state'), 'processed');
 		const pending = col.locator('[data-letter="letter:mine:pending"]');
 		assert.equal(await pending.locator('svg.mark').getAttribute('data-state'), 'sent');
+		await B.show('bravo');
+		const written = B.page.locator('[data-column="bravo"] [data-letter="letter:mine:in-bravo"]');
+		assert.equal(await written.locator('svg.mark').getAttribute('data-state'), 'sent');
+		await B.show('inbox');
 		const branch = col
 			.locator('.chat > div')
 			.filter({ has: B.page.locator('[data-letter="' + sourceId + '"]') });

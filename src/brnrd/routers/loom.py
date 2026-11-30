@@ -198,6 +198,8 @@ async def loom_letter(request: Request, db: Session = Depends(get_db)) -> JSONRe
     data = await _json_body(request)
     if not isinstance(data, dict):
         return JSONResponse({"error": "a JSON object"}, status_code=400)
+    # Any well-formed thread id is accepted here: the cloud does not know the loom's threads. The loom's connector
+    # reroutes a thread it does not have to its main thread, the conversation (connector.ingest, home.routable).
     try:
         payload = schemas.LoomLetterPost(
             thread=data.get("thread") or MAIN_THREAD, text=str(data.get("body") or ""),

@@ -13,5 +13,6 @@
 			onclick={(e) => {
 				e.stopPropagation();
 				b.openThing(r.bead);
-			}}>{r.text}</button
+			}}
+			>{r.text}{#if b.missed === r.bead}<span class="missed"> · not on the board</span>{/if}</button
 		>{:else}{r.text}{/if}{/each}
