@@ -309,7 +309,7 @@ def test_long_poll_route_waits_async_and_offloads_each_db_read(monkeypatch):
     caller_thread = threading.get_ident()
     db_threads = []
 
-    def fake_fetch(session_factory, repo_ids, since, limit=None):
+    def fake_fetch(session_factory, repo_ids, since, limit=None, allow_drafts=False):
         db_threads.append(threading.get_ident())
         return []
 
@@ -388,8 +388,8 @@ def test_long_poll_wakes_on_enqueue(env, monkeypatch):
 
     real_fetch = inbox_service._fetch_since_many_detached
 
-    def observed_fetch(session_factory, repo_ids, since, limit=None):
-        rows = real_fetch(session_factory, repo_ids, since, limit)
+    def observed_fetch(session_factory, repo_ids, since, limit=None, allow_drafts=False):
+        rows = real_fetch(session_factory, repo_ids, since, limit, allow_drafts)
         if not poll_reached_db.is_set():
             first_read_row_count.append(len(rows))
             poll_reached_db.set()

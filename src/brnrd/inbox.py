@@ -641,9 +641,12 @@ It is a no-op on the healthy path (the cursor is already past every
 responded event) and the whole fix on the broken one."""
 
 
+LOOM_DRAFT_SOURCE = "loom.draft"
+
+
 def fetch_since_many(
     db: Session, repo_ids: Collection[str], since: int,
-    *, limit: int | None = None,
+    *, limit: int | None = None, allow_drafts: bool = False,
 ) -> list[Event]:
     """One page of an account's queued backlog, oldest first.
 
@@ -674,6 +677,8 @@ def fetch_since_many(
         )
         .order_by(Event.seq)
     )
+    if not allow_drafts:
+        stmt = stmt.where(Event.source != LOOM_DRAFT_SOURCE)
     if limit is not None and limit > 0:
         stmt = stmt.limit(limit)
     return list(db.execute(stmt).scalars())
@@ -684,11 +689,12 @@ def _fetch_since_many_detached(
     repo_ids: Collection[str],
     since: int,
     limit: int | None = None,
+    allow_drafts: bool = False,
 ) -> list[Event]:
     """Read one account-wide poll without leaking session-bound rows."""
 
     with session_factory() as db:
-        events = fetch_since_many(db, repo_ids, since, limit=limit)
+        events = fetch_since_many(db, repo_ids, since, limit=limit, allow_drafts=allow_drafts)
         for event in events:
             db.expunge(event)
     return events
@@ -702,6 +708,7 @@ async def long_poll_many(
     max_wait_s: float,
     interval_s: float,
     limit: int | None = None,
+    allow_drafts: bool = False,
 ) -> list[Event]:
     """Long-poll without occupying FastAPI's worker pool while waiting.
 
@@ -718,6 +725,7 @@ async def long_poll_many(
             repo_ids,
             since,
             limit,
+            allow_drafts,
         )
         if events or time.monotonic() >= deadline:
             return events

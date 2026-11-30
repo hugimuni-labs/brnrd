@@ -471,3 +471,43 @@ def test_the_pusher_finds_the_gate_migrate_gates_moved(monkeypatch, tmp_path):
                                   home=SimpleNamespace(root=tmp_path / "elsewhere")))
     bare.step(SimpleNamespace(relay_state=None))  # no gate anywhere: not connected, nothing to push
     assert bare.worker is None
+
+
+def test_board_draft_goes_through_the_cloud_relay_without_becoming_a_letter(client, tmp_path):
+    import connector_support as relay
+    from brr.loom.runtime.drafts import open_drafts
+    from brr.loom.runtime.home import Home
+    from brr.loom.runtime.ledger import read_facts
+    from test_loom_relay import FakeClient
+
+    headers, session = _account(client)
+    relay_headers = _relay_token(client, headers, _repo(client, headers))
+    _signed_in(client, session)
+    home = Home(tmp_path, install="aaaa")
+    home.thread_dir("inbox").mkdir(parents=True)
+    (home.thread_dir("inbox") / "README.md").write_text("---\nid: inbox\nstatus: open\ntense: plan\n---\n# inbox\n")
+    person = home.root / "self/people/ada"
+    person.mkdir(parents=True)
+    draft = {"id": "draft-test", "body": "merge it", "rev": 1}
+    assert client.post("/v1/loom/drafts", json={**draft, "rev": 0}).status_code == 400
+    assert client.post("/v1/loom/drafts", json=draft).status_code == 200
+    path = "/v1/daemons/inbox"
+    assert not client.get(path, params={"wait": 0}, headers=relay_headers).json()["events"]
+    events = client.get(path, params={"wait": 0, "loom_drafts": True}, headers=relay_headers).json()["events"]
+    event, = events
+    login = event["reply_to"]["user_id"]
+    (person / "channels.toml").write_text(f'channels = ["relay:loom:{login}"]\n')
+    relay.pull_once(home, FakeClient(events, cursor=1), 0)
+    facts = read_facts(home)
+    active, = open_drafts(facts)
+    assert active.data["body"] == draft["body"]
+    assert not any(f.kind in {"source", "letter"} for f in facts)
+
+    sent = client.post("/v1/loom/letters", json={"body": "merge it", "from_draft": "draft-test"})
+    assert sent.status_code == 200, sent.text
+    events = client.get("/v1/daemons/inbox", params={"wait": 0}, headers=relay_headers).json()["events"]
+    relay.pull_once(home, FakeClient(events, cursor=2), 1)
+    facts = read_facts(home)
+    assert not open_drafts(facts)
+    letter, = [f for f in facts if f.kind == "letter"]
+    assert letter.id.endswith(":" + sent.json()["id"])

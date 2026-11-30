@@ -227,3 +227,34 @@ def _open(home, thread: str) -> bool:
     if not home.routable(thread):
         return False
     return read_thread(home, thread).get("status") not in CLOSED
+
+
+def drafts(argv: list[str]) -> int:
+    from .drafts import open_drafts
+    from .home import strand_of_room
+    from .verbs_loom import _room
+
+    parser = Parser(verb="drafts", prog="brnrd runtime drafts",
+                    description="List unsent drafts, or read one by id. A draft carries no authority.")
+    parser.add_argument("id", nargs="?")
+    parser.add_argument("--room")
+    args = parser.parse_args(argv)
+    try:
+        room = _room(args.room)
+        home = home_of_room(room)
+        active = open_drafts(read_facts(home))
+        if args.id is None:
+            for fact in reversed(active):
+                print(f"draft:{fact.data['id']} · {fact.data['thread']} · revision {fact.data['rev']}")
+            return 0
+        ident = args.id.removeprefix("draft:")
+        draft = next((f for f in active if f.data["id"] == ident), None)
+        if draft is None:
+            raise ValueError(f"no open draft {ident}")
+        strand = strand_of_room(room)
+        append(home, Fact(kind="draft.read", by=f"strand:{strand}", id=f"draft.read:{strand}:{draft.id}",
+                          data={"draft": draft.id}))
+        print(draft.data["body"])
+    except (PortError, ValueError, OSError) as exc:
+        return refuse("drafts", exc)
+    return 0

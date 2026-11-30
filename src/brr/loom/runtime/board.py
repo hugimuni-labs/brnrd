@@ -899,7 +899,22 @@ def compute(home: Home, facts, config, tools: dict, live: dict, person: str | No
     """
     from .asks import Beads
     from .idle import active_goals
+    from .drafts import notes, open_drafts
+
     snap, raw, letters, told = board_threads(home, facts, config, person, typed)
+    identity = _as(home, person)
+    if identity["person"]:
+        by = "person:" + identity["person"]
+        comments = notes(facts)
+        by_letter = {row["id"]: row for row in letters}
+        for f in facts:
+            if f.kind == "draft.sent" and f.by == by and f.data["letter"] in by_letter:
+                if attached := comments.get(f.data["id"]):
+                    by_letter[f.data["letter"]]["draft_comments"] = attached
+        snap["drafts"] = [dict(f.data, at=f.at, comments=comments.get(f.data["id"], []))
+                          for f in open_drafts(facts) if f.by == by]
+        snap["closed_drafts"] = [f.data["id"] for f in facts
+                                 if f.kind in {"draft.sent", "draft.dropped"} and f.by == by]
     threads = snap.get("threads") or []
     parts: dict[str, dict] = {}
     by_thread: dict[str, list] = {}
@@ -936,7 +951,7 @@ def compute(home: Home, facts, config, tools: dict, live: dict, person: str | No
     index = {"v": 1, **{k: v for k, v in snap.items() if k not in {"at", "log"}},
              "threads": [index_thread(t, counts.get(t["id"]), by_thread.get(t["id"]), rows.get(t["id"])) for t in threads],
              "activity": activity_of(facts, told),
-             "wishes": counts, **_as(home, person), "person_names": person_names(home.root / "self"), "parts": hashes, "faces": FACES}
+             "wishes": counts, **identity, "person_names": person_names(home.root / "self"), "parts": hashes, "faces": FACES}
     if machines := machines_of(home, facts):
         index["machines"] = machines
     found = told_of(facts)
@@ -1182,7 +1197,7 @@ class Parts:
 
     def send(self, body: str, typed_by: str | None = None, wish: str | None = None,
              verdict: str | None = None, delivery_id: str | None = None,
-             thread: str | None = None) -> dict:
+             thread: str | None = None, from_draft: str | None = None) -> dict:
         """One letter as the person, dropped where the channel's own letters land.
 
         ``wish`` ties it to the wish a call names; ``verdict`` is agree or correct, as the relay writes
@@ -1201,7 +1216,10 @@ class Parts:
             raise ValueError("typed_by is a strand id")
         if thread is not None and not self.home.routable(thread):
             raise ValueError("unknown thread")
-        if wish and verdict:
+        from .drafts import ID
+        if from_draft and not re.fullmatch(ID, from_draft):
+            raise ValueError("invalid from_draft")
+        if wish and verdict and not from_draft:
             with self.changed:
                 again = self.said.get((wish, verdict, delivery_id))
                 if again and time.monotonic() - again[0] < VERDICT_REPEAT_S:
@@ -1209,7 +1227,24 @@ class Parts:
                 sent = self._send(body, typed_by, wish, verdict, delivery_id, thread)
                 self.said[(wish, verdict, delivery_id)] = (time.monotonic(), sent)
                 return sent
-        return self._send(body, typed_by, wish, verdict, delivery_id, thread)
+        return self._send(body, typed_by, wish, verdict, delivery_id, thread, from_draft)
+
+    def draft(self, data: dict) -> dict:
+        from .drafts import fields as draft_fields
+
+        kind = "draft.dropped" if data.get("drop") is True else "draft"
+        body = "" if kind == "draft.dropped" else data.get("body")
+        fields = draft_fields(kind, data.get("id"), data.get("rev"), body)
+        thread = data.get("thread") or self.home.main_thread()
+        if not self.home.routable(thread):
+            raise ValueError("unknown thread")
+        instance, user = person_channel(self.home, self.person)
+        ident = f"{user}:board-{mint(10)}"
+        drop = self.home.root / "loom/connectors" / instance / "state/in"
+        drop.mkdir(parents=True, exist_ok=True)
+        envelope = dict(fields, kind=kind, id=ident, to=user, thread=thread, **{"from": user})
+        atomic_write(drop / f"{ident}.md", _front(envelope, body))
+        return {"id": data["id"], "thread": thread}
 
     def note_post(self, origin: str, route: str, letter: str, wish: str | None, verdict: str | None) -> None:
         """What this server saw on an accepted POST. Never the body: an overview joins on the letter id."""
@@ -1224,13 +1259,17 @@ class Parts:
                                id="board.post:" + mint(12), data=data))
 
     def _send(self, body: str, typed_by: str | None, wish: str | None, verdict: str | None,
-              delivery_id: str | None = None, thread: str | None = None) -> dict:
+              delivery_id: str | None = None, thread: str | None = None,
+              from_draft: str | None = None) -> dict:
         instance, user = person_channel(self.home, self.person)
         lands = thread or self.home.main_thread()
-        ident = f"{user}:board-{mint(10)}"  # a chat-scoped native id, as the connector writes
+        # A retry of Send names the same letter, even before its ledger echo.
+        native = f"draft-{from_draft}" if from_draft else f"board-{mint(10)}"
+        ident = f"{user}:{native}"
         drop = self.home.root / "loom/connectors" / instance / "state/in"
         drop.mkdir(parents=True, exist_ok=True)
         fields = {"kind": "letter", "id": ident, "to": user, "from": user, "thread": lands,
+                  **({"from_draft": from_draft} if from_draft else {}),
                   **({"delivery_id": delivery_id} if delivery_id else {}),
                   **({"wish": wish} if wish else {}), **({"verdict": verdict} if wish and verdict else {})}
         if typed_by:
@@ -1380,7 +1419,8 @@ def person_of(home: Home, person: str | None) -> tuple[str, str, str]:
             continue
         for entry in sorted(read_array(path, "channels"), key=lambda e: enabled.get(e.partition(":")[0]) != "web"):
             instance, _, user = entry.partition(":")
-            if instance in enabled and user and ":" not in user:
+            own_relay = enabled.get(instance) == "relay" and re.fullmatch(r"loom:[A-Za-z0-9._-]+", user)
+            if instance in enabled and user and (":" not in user or own_relay):
                 channel_parts(f"channel:{instance}/{user}", home)
                 return path.parent.name, instance, user
     raise LookupError("no person with a direct channel on an enabled connector")
@@ -1520,14 +1560,18 @@ def handler(parts: Parts, port: int, spa=spa_root):
             if (self.headers.get("Content-Type") or "").split(";")[0].strip() != "application/json":
                 self.send_error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
                 return
-            if self.path != "/v1/loom/letters":
+            if self.path not in {"/v1/loom/letters", "/v1/loom/drafts"}:
                 self.send_error(HTTPStatus.NOT_FOUND)
                 return
             try:
                 data = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 1 << 20)))
+                if self.path == "/v1/loom/drafts":
+                    self._json(parts.draft(data))
+                    return
                 wish, verdict = data.get("wish") or None, data.get("verdict") or None
                 sent = parts.send(str(data["body"]), data.get("typed_by") or None, wish, verdict,
-                                  data.get("delivery_id") or None, data.get("thread") or None)
+                                  data.get("delivery_id") or None, data.get("thread") or None,
+                                  data.get("from_draft") or None)
             except (ValueError, KeyError, TypeError, AttributeError, LookupError) as exc:
                 raw = json.dumps({"error": str(exc)}).encode()
                 self.send_response(HTTPStatus.BAD_REQUEST)

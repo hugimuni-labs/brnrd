@@ -19,7 +19,8 @@ export function cut(part, q, most = 200) {
 }
 
 export function partsServer(dir, port = 0, consent = null, site = null, lag = null) {
-	const sent = [],
+	const drafts = [],
+		sent = [],
 		answers = [],
 		streams = new Set(),
 		beadDeltas = {};
@@ -90,13 +91,18 @@ export function partsServer(dir, port = 0, consent = null, site = null, lag = nu
 		}
 		const path = url.pathname.replace(/^\/v1\/loom\//, '');
 		if (path === 'index') await indexGate;
-		if (req.method === 'POST' && path === 'letters') {
+		if (req.method === 'POST' && ['letters', 'drafts'].includes(path)) {
 			let body = '';
 			req.on('data', (c) => (body += c));
 			req.on('end', () => {
 				const data = JSON.parse(body || '{}');
-				sent.push(data);
 				res.writeHead(200, { 'content-type': 'application/json' });
+				if (path === 'drafts') {
+					drafts.push(data);
+					res.end(JSON.stringify({ id: data.id }));
+					return;
+				}
+				sent.push(data);
 				res.end(
 					JSON.stringify({ id: `letter:test:${sent.length}`, thread: data.thread ?? 'inbox' })
 				);
@@ -168,7 +174,7 @@ export function partsServer(dir, port = 0, consent = null, site = null, lag = nu
 	});
 	return new Promise((ok) =>
 		server.listen(port, '127.0.0.1', () =>
-			ok({ server, sent, answers, set, holdIndex, port: server.address().port })
+			ok({ server, sent, drafts, answers, set, holdIndex, port: server.address().port })
 		)
 	);
 }

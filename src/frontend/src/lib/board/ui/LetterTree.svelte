@@ -4,6 +4,7 @@
 	import Mark from '../../Mark.svelte';
 	import { wishState } from '../item.ts';
 	import LetterCard from './LetterCard.svelte';
+	import DraftComments from './DraftComments.svelte';
 	import { board } from './board.svelte.ts';
 
 	let {
@@ -34,8 +35,9 @@
 	{#if !seen.has(l.id)}
 		{@const replies = tree.replies.get(l.id) ?? []}
 		<LetterCard {l} {col} {inbox} />
-		{#if replies.length || (inbox && l.person && l.wishes?.length)}
+		{#if l.draft_comments?.length || replies.length || (inbox && l.person && l.wishes?.length)}
 			<div class="outline-children">
+				{#if l.draft_comments?.length}<DraftComments comments={l.draft_comments} />{/if}
 				{#if inbox && l.person}
 					{#each new Map((l.wishes ?? []).map((w) => [w.wish, w])).values() as w (w.wish)}
 						<button class="outline-row" type="button" onclick={() => b.openThing(w.wish)}

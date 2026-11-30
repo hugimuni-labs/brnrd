@@ -1455,12 +1455,13 @@ async def dashboard_loom_letter(request: Request, db: Session = Depends(get_db))
     return JSONResponse({"ok": True, "event_id": queued.event_id}, status_code=202)
 
 
-def enqueue_loom_letter(request: Request, db: Session, account: Account, payload: schemas.LoomLetterPost):
+def enqueue_loom_letter(request: Request, db: Session, account: Account, payload: schemas.LoomLetterPost,
+                        *, draft: dict | None = None):
     """Queue one letter for the relay to deliver to a loom thread: the event, or a 409 response."""
     repo_id = _loom_letter_repo_id(db, account.id)
     if repo_id is None:
         return JSONResponse({"detail": "connect a repo first: the loom's relay inbox is repo-scoped"}, status_code=409)
-    if payload.wish and payload.verdict:
+    if payload.wish and payload.verdict and not payload.from_draft:
         again = _same_verdict(db, repo_id, account.github_login, payload.wish, payload.verdict, payload.delivery_id)
         if again is not None:
             return again
@@ -1470,7 +1471,7 @@ def enqueue_loom_letter(request: Request, db: Session, account: Account, payload
     reply_to: dict[str, Any] = {
         "platform": "loom",
         "thread": payload.thread,
-        "message_id": ids.loom_letter_id(),
+        "message_id": f"draft-{payload.from_draft}" if payload.from_draft else ids.loom_letter_id(),
         "user_id": account.github_login,
     }
     if payload.body:
@@ -1479,7 +1480,12 @@ def enqueue_loom_letter(request: Request, db: Session, account: Account, payload
         reply_to.update(wish=payload.wish, verdict=payload.verdict)
     if payload.delivery_id:
         reply_to["delivery_id"] = payload.delivery_id
-    return inbox_service.enqueue(db, repo_id=repo_id, body=payload.text, source="web", reply_to=reply_to)
+    if draft:
+        reply_to.update(draft)
+    if payload.from_draft:
+        reply_to["from_draft"] = payload.from_draft
+    return inbox_service.enqueue(db, repo_id=repo_id, body=payload.text,
+                                 source=inbox_service.LOOM_DRAFT_SOURCE if draft else "web", reply_to=reply_to)
 
 
 #: A repeat of the same verdict on the same wish within this window is the same letter (10099: a slow agree

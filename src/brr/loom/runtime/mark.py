@@ -93,6 +93,8 @@ def parse(text: str | None, *, what: str = "", owed: tuple[str, ...] = ()) -> tu
         given_for, inferred = " ".join(owed), inferred + ["for"]
     if reach == "change" and back.lower() in _NONE:
         return None, "a change says how it is put back; if it cannot be, it is final"
+    if reach == "final" and re.search(r"\bdraft:", given_for):
+        return None, "a draft cannot authorize a final act"
     if reach == "final" and back.lower() not in _NONE:
         return None, f"a final act has no way back; if {back!r} puts it back, it is a change"
     if reach != "change":

@@ -611,6 +611,7 @@ class LoomLetterPost(BaseModel):
     wish: str | None = Field(default=None, pattern=r"^w-[A-Za-z0-9]{1,32}$")
     verdict: Literal["agree", "correct"] | None = None
     delivery_id: str | None = Field(default=None, pattern=r"^wish\.result:[A-Za-z0-9_.:-]{1,128}$")
+    from_draft: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$")
 
     @field_validator("text")
     @classmethod

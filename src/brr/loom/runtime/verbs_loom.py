@@ -181,6 +181,14 @@ def _send(argv: list[str]) -> int:
     echo: list[str] = []
     room = _room(args.room)
     try:
+        if args.re and args.re.startswith("draft:"):
+            if args.note is None or any(arg not in {"re", "note", "room", "to"} and value
+                                        for arg, value in vars(args).items()) or args.to:
+                raise PortError("send: a draft accepts only --re draft:<id> --note")
+            from .drafts import comment
+            from .home import home_of_room
+            sys.stdout.write(comment(home_of_room(room), strand_of_room(room), args.re, args.note) + "\n")
+            return 0
         if args.forward or args.off_topic:
             if args.forward and args.off_topic:
                 raise PortError("send: one move: --forward or --off-topic")

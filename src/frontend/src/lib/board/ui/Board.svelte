@@ -154,6 +154,7 @@
 	let main: HTMLElement | undefined = $state();
 	let saver: ReturnType<typeof setTimeout> | null = null;
 	const remember = () => {
+		void b.saveDraft();
 		b.keep();
 		if (view === 'board') {
 			b.savePlace();

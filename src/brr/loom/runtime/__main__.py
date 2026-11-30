@@ -20,6 +20,7 @@ VERBS = {
     "jack": ("verbs_loom", "_jack"),
     "attend": ("attend", "main"),
     "letter": ("intake", "main"),
+    "drafts": ("intake", "drafts"),
     "letter-wait": ("letter_wait", "main"),
     "resume": ("verbs_loom", "_resume"),
     "drop": ("verbs_loom", "_drop"),

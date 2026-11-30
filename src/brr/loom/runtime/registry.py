@@ -53,11 +53,15 @@ def _kind(kind: str, resource: str, fields: str, writer: str, scope: str, once: 
     return Kind(kind, resource, tuple(fields.split()), tuple(writer.split()), scope, once)
 
 
-CLOSED = ("body", "wish", "pr", "loom", "board", "rest")
+CLOSED = ("body", "wish", "pr", "loom", "board", "rest", "draft")
 ROLES = ("loom", "strand", "person")
 SCOPES = ("global", "machine")
 
 REGISTRY = (
+    _kind("draft",         "draft", "id rev body thread from", "person", "global"),
+    _kind("draft.sent",    "draft", "id letter",              "person", "global"),
+    _kind("draft.dropped", "draft", "id",                     "person", "global"),
+    _kind("draft.read",    "draft", "draft",                  "strand", "global"),
     _kind("letter.presence", "letter", "letter step at channel? native? chat? strand? gen?", "loom", "global"),
     _kind("letter.read", "letter", "letter strand", "strand", "global"),
     _kind("letter.routed", "letter", "letter to strand how read shown gen", "strand", "global"),
@@ -171,6 +175,9 @@ def admit(fact: Fact) -> None:
         return
     found = problems(fact)
     if fact.kind == "wish" and not found:
+        from .wishes import Say
+        if any(Say.read(say).letter.startswith("draft:") for say in fact.data["says"]):
+            raise UndeclaredFact("a draft cannot be cited in a wish")
         if fact.id == fact.data["wish"]:
             # The loom, the home's trusted writer, may bear the resident's own
             # wish (setup's onboarding); everyone else cites what was said.

@@ -103,7 +103,7 @@ def letter_for(facts: Iterable[Fact], cited: str, owner: set[str], now: datetime
     facts = list(facts)
     since = (now or datetime.now(timezone.utc)) - timedelta(days=RECENT_DAYS)
     words = {w.strip(".,;()[]") for w in re.split(r"[\s,]+", cited or "") if w.strip(".,;()[]")}
-    if not words:
+    if not words or any(word.startswith('draft:') for word in words):
         return None
     waiting = held(facts)
     stamped = {}

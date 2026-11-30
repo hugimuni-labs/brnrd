@@ -39,7 +39,18 @@ export type Wish = {
 	yours?: boolean;
 };
 
+export type DraftComment = { id: string; body: string; at: string };
+export type Draft = {
+	id: string;
+	rev: number;
+	body: string;
+	thread: string;
+	at: string;
+	comments?: DraftComment[];
+};
+
 export type Letter = {
+	draft_comments?: DraftComment[];
 	id: string;
 	at: string;
 	from: string;
@@ -221,6 +232,8 @@ export type Activity = {
 };
 
 export type Index = {
+	drafts?: Draft[];
+	closed_drafts?: string[];
 	goals?: Goal[];
 	activity?: Activity[];
 	v: number;
@@ -264,6 +277,8 @@ export type ThreadPart = Partial<Thread> & {
 
 // What the board reads at once, assembled from the parts (parts.ts).
 export type Model = {
+	drafts?: Draft[];
+	closed_drafts?: string[];
 	// Painted from a cold sync before its last part arrived: some threads are still missing.
 	partial?: boolean;
 	goals?: Goal[];

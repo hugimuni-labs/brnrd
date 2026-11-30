@@ -703,6 +703,8 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
     for a correction, a silent letter or a held one.
     """
     home = home_of_room(Path(room))
+    if re and re.startswith("draft:"):
+        raise PortError("send: a draft accepts only a draft comment")
     if spend and body_choice is not None:
         raise PortError("send: --spend and --body are exclusive")
     if is_channel(to):

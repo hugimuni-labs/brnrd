@@ -1,9 +1,9 @@
 // The board's live state: the parts Store, what the person has opened, the outline and the composer. One instance
 // per page, handed to every component by context; the logic it calls is the tested modules one level up.
 import { getContext, setContext, tick } from 'svelte';
-import { SvelteSet } from 'svelte/reactivity';
+import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { ancestors, BASE, cancelled, getJSON, oneAtATime, Store, type Beads } from '../parts.ts';
-import type { BoardState, Call, Letter, Model } from '../types.ts';
+import type { BoardState, Call, Draft, Letter, Model } from '../types.ts';
 import { normalize, panelIds, resolveRef } from '../bead.ts';
 
 import { allCalls, armedVerdict, correctDraft, verdictLetter } from '../calls.ts';
@@ -12,6 +12,8 @@ import { threadWishes, unechoed } from '../ledger.ts';
 import { forget, rememberIndex, remembering, type Held } from '../cache.ts';
 import { DEFAULT_STATES, readFilters } from '../order.ts';
 import { EMPTY, PLACE, paneScroll, readPlace, type Place } from '../place.ts';
+
+import { DRAFT_PAUSE_MS, DRAFTS_KEY, postDraft, readDrafts, type LocalDraft } from '../drafts.ts';
 
 const KEY = Symbol('board');
 const local = (k: string, d: string) =>
@@ -75,6 +77,18 @@ export class Board {
 	beads = $state.raw<Beads | null>(null);
 	// the composer
 	draft = $state('');
+	draftId = $state<string>();
+	draftThread = $state<string>();
+	draftItems = $state.raw<LocalDraft[]>([]);
+	closedDrafts = $state.raw<string[]>([]);
+	draftsHere = $derived(
+		this.draftItems
+			.filter((d) => !this.onScreen || this.onScreen === 'inbox' || d.thread === this.onScreen)
+			.sort((a, b) => a.at.localeCompare(b.at))
+	);
+	#draftTimer: ReturnType<typeof setTimeout> | undefined;
+	#draftPosts = new SvelteSet<string>();
+	#reconciled = false;
 	sendingMessage = $state(false);
 	answering = $state<string | null>(null);
 	// Moves once per press that starts an answer or a correction: the composer focuses then, never on a restored draft
@@ -128,16 +142,16 @@ export class Board {
 			const q = new URLSearchParams(location.search).get('typed_by');
 			if (q) sessionStorage.setItem('board.typedBy', q);
 			this.typedBy = sessionStorage.getItem('board.typedBy') || '';
-			try {
-				const saved = JSON.parse(sessionStorage.getItem('board.draft') || 'null');
-				if (saved) {
-					this.draft = saved.body || '';
-					this.armed = saved.armed || null;
-					this.armedDelivery = saved.delivery_id;
-					this.answering = saved.answering || null;
-				}
-			} catch {
-				/* A torn draft is no draft. */
+			const saved = readDrafts();
+			this.draftItems = saved.items;
+			this.closedDrafts = saved.closed;
+			if (saved.editor) {
+				this.draft = saved.editor.body;
+				this.armed = saved.editor.armed || null;
+				this.armedDelivery = saved.editor.delivery_id;
+				this.answering = saved.editor.answering || null;
+				this.draftId = saved.editor.id;
+				this.draftThread = saved.editor.thread;
 			}
 		}
 	}
@@ -166,6 +180,7 @@ export class Board {
 				if (this.store.beads) this.beads = this.store.beads;
 				else if (this.beads && !this.store.beads) this.beads = await this.store.loadBeads();
 			}
+			this.reconcileDrafts();
 			this.land();
 			// eslint-disable-next-line svelte/prefer-svelte-reactivity -- a temporary, not state
 			this.heard = new Date().toISOString();
@@ -436,24 +451,157 @@ export class Board {
 			id: this.merged ? resolveRef(this.merged, this.model, t) : null
 		}))
 	);
+	// Keystrokes update browser storage. The connector sees one revision at a pause or a deliberate save.
 	keep() {
 		try {
-			if (this.draft || this.answering)
-				sessionStorage.setItem(
-					'board.draft',
-					JSON.stringify({
-						body: this.draft,
-						armed: this.armed,
-						delivery_id: this.armedDelivery,
-						answering: this.answering
-					})
-				);
-			else sessionStorage.removeItem('board.draft');
+			localStorage.setItem(
+				DRAFTS_KEY,
+				JSON.stringify({
+					items: this.draftItems,
+					closed: this.closedDrafts,
+					editor:
+						this.draft || this.answering
+							? {
+									id: this.draftId,
+									thread: this.draftThread,
+									body: this.draft,
+									armed: this.armed,
+									delivery_id: this.armedDelivery,
+									answering: this.answering
+								}
+							: undefined
+				})
+			);
 		} catch {
 			/* Storage can be unavailable; keep the draft in this page. */
 		}
 	}
+	typeDraft(body: string) {
+		this.draft = body;
+		this.draftThread ??= this.onScreen ?? 'inbox';
+		this.keep();
+		clearTimeout(this.#draftTimer);
+		this.#draftTimer = setTimeout(() => void this.saveDraft(), DRAFT_PAUSE_MS);
+	}
+	#putDraft(row: LocalDraft) {
+		this.draftItems = [...this.draftItems.filter((d) => d.id !== row.id), row];
+		this.keep();
+	}
+	async #queueDraft(row: LocalDraft) {
+		const key = row.id + ':' + row.rev;
+		if (row.queued || this.#draftPosts.has(key)) return;
+		this.#draftPosts.add(key);
+		try {
+			await postDraft(row);
+			const current = this.draftItems.find((d) => d.id === row.id);
+			if (current?.rev === row.rev) this.#putDraft({ ...current, queued: true });
+		} catch (error) {
+			this.sendError = (error as Error).message;
+		} finally {
+			this.#draftPosts.delete(key);
+		}
+	}
+	reconcileDrafts() {
+		const model = this.model;
+		if (!model) return;
+		const closed = new SvelteSet(model.closed_drafts ?? []);
+		const local = this.draftItems.filter((d) => !closed.has(d.id));
+		this.closedDrafts = this.closedDrafts.filter((id) => !closed.has(id));
+		const hidden = new SvelteSet(this.closedDrafts);
+		const rows = new SvelteMap(local.map((d) => [d.id, d]));
+		for (const remote of model.drafts ?? []) {
+			if (hidden.has(remote.id)) continue;
+			const held = rows.get(remote.id);
+			if (!held || remote.rev > held.rev) {
+				rows.set(remote.id, { ...remote, queued: true });
+				if (this.draftId === remote.id && (!held || this.draft === held.body))
+					this.draft = remote.body;
+			} else if (remote.rev === held.rev) {
+				const same = held.body === remote.body && held.thread === remote.thread;
+				rows.set(held.id, {
+					...held,
+					comments: remote.comments,
+					queued: same,
+					rev: held.rev + Number(!same)
+				});
+			}
+		}
+		this.draftItems = [...rows.values()];
+		if (this.draftId && closed.has(this.draftId)) this.clearDraft();
+		this.keep();
+		const first = !this.#reconciled;
+		this.#reconciled = true;
+		for (const row of this.draftItems) {
+			const previous = local.find((d) => d.id === row.id);
+			if (first || previous?.rev !== row.rev) void this.#queueDraft(row);
+		}
+	}
+	async saveDraft(clear = false) {
+		clearTimeout(this.#draftTimer);
+		const body = this.draft.replace(/\n+$/, '');
+		if (this.sendingMessage) return;
+		if (!body.trim()) {
+			if (clear) this.clearDraft();
+			return;
+		}
+		const id = this.draftId ?? crypto.randomUUID();
+		const thread = this.draftThread ?? this.onScreen ?? 'inbox';
+		const previous = this.draftItems.find((d) => d.id === id);
+		this.draftId = id;
+		this.draftThread = thread;
+		const row =
+			previous?.body === body && previous.thread === thread
+				? previous
+				: {
+						id,
+						thread,
+						body,
+						rev: (previous?.rev ?? 0) + 1,
+						// eslint-disable-next-line svelte/prefer-svelte-reactivity -- an immutable timestamp
+						at: new Date().toISOString(),
+						comments: previous?.comments
+					};
+		this.#putDraft(row);
+		if (clear) this.clearDraft();
+		await this.#queueDraft(row);
+	}
+	clearDraft() {
+		clearTimeout(this.#draftTimer);
+		this.draft = '';
+		this.draftId = undefined;
+		this.draftThread = undefined;
+		this.armed = null;
+		this.armedDelivery = undefined;
+		this.answering = null;
+		this.keep();
+	}
+	pickDraft(row: Draft) {
+		if (row.id === this.draftId) return;
+		void this.saveDraft();
+		this.clearDraft();
+		this.draftId = row.id;
+		this.draftThread = row.thread;
+		this.draft = row.body;
+		this.focusAsk++;
+		this.keep();
+	}
+	async dropDraft(id: string) {
+		if (this.sendingMessage) return;
+		try {
+			await postDraft({ id, drop: true });
+			this.closeDraft(id);
+			if (this.draftId === id) this.clearDraft();
+		} catch (error) {
+			this.sendError = (error as Error).message;
+		}
+	}
+	closeDraft(id: string) {
+		this.closedDrafts = [...this.closedDrafts, id];
+		this.draftItems = this.draftItems.filter((d) => d.id !== id);
+		this.keep();
+	}
 	startAnswer(wish: string) {
+		void this.saveDraft(true);
 		this.armed = null;
 		this.armedDelivery = undefined;
 		this.answering = wish;
@@ -462,7 +610,13 @@ export class Board {
 	}
 	async post(
 		body: string,
-		extra: { wish?: string; verdict?: string; delivery_id?: string; thread?: string }
+		extra: {
+			wish?: string;
+			verdict?: string;
+			delivery_id?: string;
+			thread?: string;
+			from_draft?: string;
+		}
 	) {
 		const r = await fetch(`${BASE}/letters`, {
 			method: 'POST',
@@ -496,7 +650,8 @@ export class Board {
 		const answer = this.answering;
 		const armed = this.armed;
 		const delivery_id = this.armedDelivery;
-		const on = this.onScreen;
+		const from_draft = this.draftId;
+		const on = this.draftThread ?? this.onScreen;
 		const thread =
 			on && on !== 'inbox' && this.model?.threads.some((t) => t.id === on) ? on : undefined;
 		this.sendError = '';
@@ -517,15 +672,12 @@ export class Board {
 			await this.post(body, {
 				...verdict,
 				thread,
+				from_draft,
 				delivery_id: !answer && verdict.wish ? delivery_id : undefined
 			});
-			if (this.draft === body && this.answering === answer && this.armed === armed) {
-				this.draft = '';
-				this.armed = null;
-				this.armedDelivery = undefined;
-				this.answering = null;
-			}
-			this.keep();
+			if (from_draft) this.closeDraft(from_draft);
+			if (this.draft === body && this.answering === answer && this.armed === armed)
+				this.clearDraft();
 		} catch (e) {
 			if (!cancelled(e)) this.sendError = (e as Error).message;
 		} finally {
@@ -535,6 +687,7 @@ export class Board {
 	// A call's buttons: done/agree goes at once, correct arms the composer.
 	async answer(wish: string, act: 'done' | 'agree' | 'correct', delivery_id?: string) {
 		if (act === 'correct') {
+			void this.saveDraft(true);
 			this.armed = wish;
 			this.armedDelivery = delivery_id;
 			this.draft = correctDraft(wish);
