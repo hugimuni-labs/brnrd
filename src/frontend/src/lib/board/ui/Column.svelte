@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { bst, STATE_LABEL } from '../order.ts';
+	import { WORDS } from '../../marks.ts';
 	import RenderScope from './RenderScope.svelte';
 	// One column. The inbox: heading, the call stack, every letter. A thread (6lozd 3, 4958) has no mode: its ledger pinned
 	// on top (a press on the heading grows it over the column), the history with its tapes, the now-line while a body runs.
@@ -102,13 +103,13 @@
 					class:hold={B.strand === 'holding'}
 					title="{STATE_LABEL.seated} · {B.strand}"
 				></span>{/if}
-			{#if B.open || B.waits}<span class="badge">verdict</span>{:else if B.state === 'mine'}<span
+			{#if B.open || B.waits}<span class="badge">{WORDS.waits}</span>{:else if B.state === 'mine'}<span
 					class="badge mine"
 					class:stall={B.stall}>{B.stall ? 'no body' : STATE_LABEL.mine}</span
 				>{/if}
 			{#if B.ready}<span
 					class="badge ready"
-					title="every wish on this thread is delivered or past it">ready to settle</span
+					title="every wish on this thread has a delivery or is closed">to settle</span
 				>{/if}
 		</h2>
 		{#if B.why}<div class="why {B.waits ? 'due' : B.state === 'waiting' ? 'waiting' : 'mine'}">
@@ -133,7 +134,7 @@
 				· <span
 					class="bytes"
 					class:over={t.plan.bytes > t.plan.cap * 0.9}
-					title="Plan bytes, carried at every wake; the inbox README keeps it under {t.plan.cap}"
+					title="Plan bytes, carried at every wake; the conversation's README keeps it under {t.plan.cap}"
 					>{t.plan.bytes}/{t.plan.cap} B</span
 				>{/if}
 		</div>

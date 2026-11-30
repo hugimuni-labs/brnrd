@@ -10,6 +10,7 @@
 	import { hm, hue } from '../text.ts';
 	import { board } from './board.svelte.ts';
 	import Ref from './Ref.svelte';
+	import { WORDS } from '../../marks.ts';
 
 	let { goal = null }: { goal?: string | null } = $props();
 	const b = board();
@@ -61,7 +62,7 @@
 			><span class="dim">{a.pending ? 'sending' : hm(a.at)}</span>
 			{#if serves}<div class="desk-serves" data-serves={c.parent}>for: {serves}</div>{/if}
 		{:else}
-			<span class="k">{ask ? 'waits for you' : 'to judge'}</span><span class="q">{c.line}</span>
+			<span class="k">{ask ? WORDS.waits : 'to judge'}</span><span class="q">{c.line}</span>
 			<button
 				type="button"
 				data-act={ask ? 'done' : 'agree'}
@@ -92,7 +93,7 @@
 						onclick={(e) => (e.stopPropagation(), b.openThing(c.wish, undefined, c.delivery_id))}
 						>{c.wish}</button
 					>
-					· {ask ? 'asked' : 'delivered'}
+					· {ask ? 'ask' : 'delivery'}
 					{hm(c.at)}{#if ask}{#if c.next}<br />next: {c.next}{/if}{:else}<br /><Ref ref={c.ref} />
 						{c.result || ''}{/if}
 				</div>{/if}
@@ -100,7 +101,7 @@
 	</div>
 {/snippet}
 
-<section class="desk" id="desk" aria-label={goal ? `goal ${goal}` : 'what waits for you'}>
+<section class="desk" id="desk" aria-label={goal ? `goal ${goal}` : 'waits for you'}>
 	<div class="messages">
 		{#if goal}
 			<h2 class="desk-h">
@@ -154,7 +155,7 @@
 					)}{/each}
 			{/if}
 			{#if unmarked}<p class="dim desk-unmarked">
-					{unmarked} older deliveries not marked: they stay in their threads
+					{unmarked} older deliveries to judge: they stay in their threads
 				</p>{/if}
 		{/if}
 	</div>

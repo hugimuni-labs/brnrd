@@ -4,13 +4,19 @@
 	import { hm, hue } from '../text.ts';
 	import { lastAt, STATE_LABEL } from '../order.ts';
 	import { board } from './board.svelte.ts';
+	import { mark } from '../../marks.ts';
+	import { verdictOf, wishWord } from '../item.ts';
 	let { settled, by }: { settled: Thread[]; by: Map<string, Letter[]> } = $props();
 	const b = board();
 	const verdicts = (s: Thread) =>
 		(s.opened_for || [])
 			.map((o) => b.model?.wishes.find((w) => w.wish === o.wish))
 			.filter((w) => !!w)
-			.map((w) => (w!.verdict ? `verdict · ${w!.verdict.as}` : `${w!.state} · no verdict`))
+			.map((w) =>
+				w!.verdict
+					? `verdict · ${mark('verdict', verdictOf(w!.verdict.as).state).word}`
+					: `${wishWord(w!)} · no verdict`
+			)
 			.join(' · ');
 </script>
 

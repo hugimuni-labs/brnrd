@@ -4,6 +4,7 @@
 	import type { Call } from '../types.ts';
 	import { allCalls, answered, callMark, stack } from '../calls.ts';
 	import Mark from '../../Mark.svelte';
+	import { kindWord, WORDS } from '../../marks.ts';
 	import { hm } from '../text.ts';
 	import { board } from './board.svelte.ts';
 	import Ref from './Ref.svelte';
@@ -23,11 +24,9 @@
 	const of = (n: number, all: number) => (all > n ? `${n} of ${all}` : `${n}`);
 	const line = (f: NonNullable<typeof S.fold>) =>
 		[
-			f.asks ? `${of(f.asks, whole.asks)} ask${f.asks == 1 && whole.asks <= 1 ? 's' : ''} you` : '',
-			f.verdicts
-				? `${of(f.verdicts, whole.verdicts)} verdict${f.verdicts == 1 && whole.verdicts <= 1 ? '' : 's'} to give`
-				: '',
-			f.stale ? `${f.stale} not marked` : '',
+			f.asks ? `${of(f.asks, whole.asks)} ${kindWord('ask', f.asks == 1 && whole.asks <= 1 ? 1 : 2)}` : '',
+			f.verdicts ? `${of(f.verdicts, whole.verdicts)} to judge` : '',
+			f.stale ? `${f.stale} older to judge` : '',
 			f.answered ? `${f.answered} answered` : ''
 		]
 			.filter(Boolean)
@@ -67,7 +66,7 @@
 					><span class="dim">{a.pending ? 'sending' : hm(a.at)}</span>
 				{:else}
 					<span class="k" class:not-marked={c.stale}
-						>{ask ? 'asks you' : c.stale ? 'not marked' : 'verdict'}</span
+						>{ask ? WORDS.waits : c.stale ? 'older to judge' : 'to judge'}</span
 					><span class="q">{c.line}</span>
 					<button
 						type="button"
@@ -85,7 +84,7 @@
 						>correct</button
 					>
 					<div class="more">
-						{c.wish} · {ask ? 'asked' : 'delivered'}
+						{c.wish} · {ask ? 'ask' : 'delivery'}
 						{hm(c.at)}{#if ask}
 							· your word moves: {c.line}
 							{#if c.next}<br />next: {c.next}{/if}{:else}<br /><Ref ref={c.ref} />
@@ -95,6 +94,6 @@
 			</div>
 		{/each}
 		{#if S.unmarked}<button type="button" class="cfold cunmark" onclick={() => (b.cunmark = true)}
-				>▸ <b>{S.unmarked} not marked</b></button
+				>▸ <b>{S.unmarked} older to judge</b></button
 			>{/if}
 	</div>{/if}

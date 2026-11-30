@@ -44,7 +44,7 @@ test('the inbox line counts its share of the overview’s asks, in the overview�
 	ok(/asks 2/.test(calls) && /to judge 1/.test(calls), calls);
 	equal(
 		await B.page.locator('[data-column="inbox"] .cfold').innerText(),
-		'▸ 1 of 2 ask you · 1 verdict to give · 2 not marked · 1 answered'
+		'▸ 1 of 2 asks · 1 to judge · 2 older to judge · 1 answered'
 	);
 });
 
@@ -52,7 +52,7 @@ test('opening the line opens asks and verdicts; the unmarked open on their own c
 	const col = B.page.locator('[data-column="inbox"]');
 	await col.locator('.cfold').first().click();
 	equal(await col.locator('.call').count(), 3, 'the ask, the verdict and the answered one');
-	equal(await col.locator('.cunmark').innerText(), '▸ 2 not marked');
+	equal(await col.locator('.cunmark').innerText(), '▸ 2 older to judge');
 	await col.locator('.cunmark').click();
 	equal(await col.locator('.call').count(), 5);
 	equal(await col.locator('.cunmark').count(), 0);

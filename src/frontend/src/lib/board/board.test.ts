@@ -689,7 +689,7 @@ test('a letter stamps who picked it up first, then its disposition, its send and
 			['read', 'picked up · inbox1 10-27 10:01'],
 			['heard', 'chatter'],
 			['heard', 'to channel · failed'],
-			['read', 'read · abc123 · web-main'],
+			['read', 'not started · abc123 · web-main'],
 			['heard', 'stamps zzz999']
 		]
 	);

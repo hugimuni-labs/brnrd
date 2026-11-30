@@ -2,6 +2,7 @@
 // channel send's state, one line per wish citing it (its state now, short id, thread; 10010: the history repeated per
 // citing letter buried the card, and lives in the dissect panel and the title), and the wish it stamps.
 import { hm } from './text.ts';
+import { wishWord } from './item.ts';
 import type { Letter } from './types.ts';
 
 type LetterStamp = { cls: string; text: string; title?: string };
@@ -33,7 +34,7 @@ export function stamps(l: Letter): LetterStamp[] {
 		seen.add(w.wish);
 		out.push({
 			cls: w.state,
-			text: [w.state, w.wish.slice(-6), w.thread].filter(Boolean).join(' · '),
+			text: [wishWord(w), w.wish.slice(-6), w.thread].filter(Boolean).join(' · '),
 			title: [
 				w.line,
 				...w.stamps.map((s) => `${s.stamp} ${hm(s.at)}${s.ref ? ' ' + s.ref : ''}`)

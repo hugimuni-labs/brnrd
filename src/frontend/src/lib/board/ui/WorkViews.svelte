@@ -5,6 +5,7 @@
 	import { allCalls, answered } from '../calls.ts';
 	import type { Call, Goal, GoalAsk } from '../types.ts';
 	import { board } from './board.svelte.ts';
+	import { wishWord } from '../item.ts';
 	import Ref from './Ref.svelte';
 
 	let { view = $bindable(null) }: { view: 'goals' | 'needs' | 'ready' | null } = $props();
@@ -16,8 +17,8 @@
 	const reviews = $derived(calls.filter((call) => call.kind === 'verdict'));
 	const views = $derived([
 		{ id: 'goals', label: 'Goals' },
-		{ id: 'needs', label: 'Needs you', count: asks.length },
-		{ id: 'ready', label: 'Ready', count: reviews.length }
+		{ id: 'needs', label: 'Asks', count: asks.length },
+		{ id: 'ready', label: 'To judge', count: reviews.length }
 	] as const);
 	let selectedCall = $state<Call | null>(null);
 	const target = $derived(page.url.searchParams.get('delivery'));
@@ -149,20 +150,20 @@
 				<details>
 					<summary>
 						<strong>{goal.id.replaceAll('-', ' ')}</strong> · {goal.stands}
-						{#if goal.blocked}<em> · waits on you</em>{:else if goal.stalled}<em>
+						{#if goal.blocked}<em> · waits for you</em>{:else if goal.stalled}<em>
 								· stalled</em
 							>{/if}
 					</summary>
 					<p>
 						{tally(goal)}{#if goal.moved}
-							· last move {goal.moved.slice(0, 16).replace('T', ' ')}Z{/if}
+							· last moved {goal.moved.slice(0, 16).replace('T', ' ')}Z{/if}
 					</p>
 					{#if goal.move}
-						<p>Ready · {goal.move.step}</p>
+						<p>My move · {goal.move.step}</p>
 					{/if}
 					{#each goal.asks ?? [] as ask (ask.wish)}
 						<p>
-							<button type="button" onclick={() => openAsk(ask)}>Needs you · {ask.line}</button>
+							<button type="button" onclick={() => openAsk(ask)}>Ask · {ask.line}</button>
 						</p>
 					{/each}
 					{#if goal.delivery}
@@ -194,17 +195,17 @@
 				type="button"
 				onclick={() => {
 					select(null);
-				}}>‹ {view === 'needs' ? 'Needs you' : 'Ready'}</button
+				}}>‹ {view === 'needs' ? 'Asks' : 'To judge'}</button
 			>
 			<h2>{selected.line}</h2>
 			{#if selected.blocks}<p><strong>Holds up</strong> · {selected.blocks}</p>{/if}
-			{#if selected.next}<p><strong>Next move</strong> · {selected.next}</p>{/if}
+			{#if selected.next}<p><strong>Next</strong> · {selected.next}</p>{/if}
 			{#if selected.meanwhile?.length}
 				<p><strong>Continues meanwhile</strong></p>
 				{#each selected.meanwhile as other (other.wish)}
 					<p>
 						<button type="button" onclick={() => b.openThing(other.wish)}
-							>{other.line} · {other.state}</button
+							>{other.line} · {wishWord(other)}</button
 						>
 					</p>
 				{/each}
@@ -238,7 +239,7 @@
 				<p>This item is no longer waiting for a decision.</p>
 			{/if}
 		{:else}
-			<h2>{view === 'needs' ? 'Needs you' : 'Ready'}</h2>
+			<h2>{view === 'needs' ? 'Asks' : 'To judge'}</h2>
 			{#each view === 'needs' ? asks : reviews as call (call.wish)}
 				<article>
 					<button type="button" onclick={() => select(call)}>{call.line}</button>

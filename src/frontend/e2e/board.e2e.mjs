@@ -75,14 +75,14 @@ test('the counted filters select a union, persist on reload and return to the de
 	const labels = (buttons) => buttons.map((button) => button.textContent.trim());
 	assert.deepEqual(await filters.getByRole('button').evaluateAll(labels), [
 		'Working 1',
-		'Needs you 1',
+		'Waits for you 1',
 		'Waiting 1',
 		'Stuck 2',
 		'Quiet 1',
 		'Settled 2'
 	]);
 	const pressed = () => filters.getByRole('button', { pressed: true }).evaluateAll(labels);
-	const defaults = ['Working 1', 'Needs you 1', 'Waiting 1', 'Stuck 2'];
+	const defaults = ['Working 1', 'Waits for you 1', 'Waiting 1', 'Stuck 2'];
 	assert.deepEqual(await pressed(), defaults);
 	const quiet = filters.getByRole('button', { name: 'Quiet 1' });
 	const working = filters.getByRole('button', { name: 'Working 1' });
@@ -196,7 +196,7 @@ test('the inbox stacks the calls as one counted line that opens on a tap', async
 	assert.equal(await calls.locator('.call').count(), 0);
 	assert.equal(
 		await calls.locator('.cfold').innerText(),
-		'▸ 1 asks you · 1 verdict to give · 1 answered'
+		'▸ 1 ask · 1 to judge · 1 answered'
 	);
 	await calls.locator('.cfold').click();
 	assert.equal(await calls.locator('.call').count(), 3);
