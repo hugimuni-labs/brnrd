@@ -41,7 +41,7 @@ def _edits(checkout: Path) -> tuple[str, ...]:
     return tuple(paths)
 
 
-def leftovers(home, strand: str, only: str | None = None) -> tuple[Leftover, ...]:
+def leftovers(home, strand: str, only: str | None = None, *, facts=None) -> tuple[Leftover, ...]:
     """Commits and edits that only ``home.room(strand)`` still holds.
 
     Self is compared with today's main, projects with their declared source
@@ -49,11 +49,13 @@ def leftovers(home, strand: str, only: str | None = None) -> tuple[Leftover, ...
     or a descendant room cover commits, never another room's dirty edits.
     Missing rooms are empty; failed inspections are explicit retained items.
     ``only`` names the one checkout to read, so a clone is judged without fetching its siblings.
+    ``facts`` is a pass's already-read ledger. Without it, the ledger is read now.
     """
     room = home.room(strand).resolve()
     if not room.is_dir():
         return ()
-    facts = read_facts(home)
+    if facts is None:
+        facts = read_facts(home)
     writers = sender_threads(facts)
     thread = writers.get(strand)
     parents = {str(f.data['strand']): str(f.data.get('parent', ''))
