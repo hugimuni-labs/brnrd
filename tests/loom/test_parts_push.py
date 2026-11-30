@@ -5,7 +5,7 @@ import json
 import threading
 from types import SimpleNamespace
 
-from brr.loom.runtime.board import PARTS_CAP, PUSH_HISTORY, Pusher
+from brr.loom.runtime.board import BoardWithheld, PARTS_CAP, PUSH_HISTORY, Pusher
 
 
 def _board(tmp_path, held, notes):
@@ -108,3 +108,28 @@ def test_a_part_over_the_cap_is_named_once_and_not_sent(monkeypatch, tmp_path):
     sent.clear()
     pusher._put(tmp_path, held, hashes, sync_pages=False)
     assert sent == [] and notes == []
+
+
+def test_a_451_on_the_first_batch_sends_no_second_and_ends_withheld(monkeypatch, tmp_path):
+    from brr.gates import cloud
+    sent = []
+
+    def send(method, url, **kwargs):
+        doc = json.loads(gzip.decompress(kwargs["data"]))
+        sent.append(list(doc["parts"]))
+        return SimpleNamespace(
+            status_code=451,
+            text='{"detail":"this repo\'s publish scope withholds the activity lane"}',
+            json=dict)
+
+    monkeypatch.setattr(cloud, "_load_state_from_dir", lambda d: {"brnrd_url": "http://x", "token": "t"})
+    monkeypatch.setattr(cloud, "_send", send)
+    held = {
+        "thread/a": {"id": "a", "letters": [{"id": "a"}]},
+        "thread/b": {"id": "b", "letters": [{"id": "b"}]},
+    }
+    pusher = Pusher(_board(tmp_path, held, []))
+    pusher.BATCH = 1
+    pusher._put(tmp_path, held, {k: f"h-{k}" for k in held}, sync_pages=False)
+    assert len(sent) == 1
+    assert isinstance(pusher.failing[0], BoardWithheld)

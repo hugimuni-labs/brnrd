@@ -1391,8 +1391,9 @@ class Pusher:
 
     The PUT runs on its own thread, one at a time; the cloud answers the hashes it holds, so a restart or a lost
     push resends exactly what it lacks. A batch stays under ``PARTS_CAP`` gzip bytes, the index in the last one.
-    A non-2xx is recorded for that batch and the loop goes on; hashes update for the batches that land. A part
-    that alone exceeds the cap is named once and not sent again until its hash changes.
+    A 413 is about that body: one over-cap part is named once, a batch of several is recorded and the loop
+    goes on, and the first of those is raised when the step ends. Any other non-2xx raises at once, so a
+    withheld board stays on the path it had. Hashes update for the batches that land.
     """
 
     EVERY, RETRY, BATCH = 3.0, 60.0, 3_000_000
@@ -1536,14 +1537,14 @@ class Pusher:
                             if len(named) == 1:
                                 self._withhold(named[0], hashes.get(named[0], ""), len(body))
                                 continue
-                        refused_batches.append(err)
-                        _part_log(self.parts, str(err).splitlines()[0])
-                        continue
+                            refused_batches.append(err)
+                            _part_log(self.parts, str(err).splitlines()[0])
+                            continue
+                        raise err
                     self.sent = dict(resp.json().get("hashes") or {})
                 if refused_batches:
-                    self.failing = (refused_batches[0], refused_batches[0].__traceback__)
-                else:
-                    self.failing, self.refused, self.told = None, None, None
+                    raise refused_batches[0]
+                self.failing, self.refused, self.told = None, None, None
         except cloud.HomeSubscriptionNeeded as exc:
             # A state only the person changes: no degraded step, one notice, the next push after Retry-After.
             self.failing, self.refused = None, exc
