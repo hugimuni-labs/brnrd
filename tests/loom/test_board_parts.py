@@ -1048,13 +1048,26 @@ def test_a_person_letter_is_processed_by_a_wish_a_reply_a_chatter_close_or_a_tri
         "id": "s-test-web001/n4", "from": "s-test-web001", "gen": 1, "re": settled, "body": "read with the one before"}))
     append(parts.home, Fact(kind="note", by="loom:test", id=f"note:verdict:{pressed}", data={
         "re": pressed, "body": "an agree is a notice: no reply owed"}))
+    # A loom command he typed is processed when the loom disposes of it as a wake, refused or not. A composer's chosen
+    # body is disposed under ``<letter>#wake`` and leaves the letter's own text owed.
+    woke = inject_letter(root, to="thread:web", body="wake codex")
+    refused = inject_letter(root, to="thread:web", body="continue on grok")
+    composed = inject_letter(root, to="thread:web", body="look at the header")
+    for ident, reason in ((woke, "wake: on codex/gpt-5"), (refused, "wake: refused, grok isn't available"),
+                          (f"{composed}#wake", "wake: on claude/opus")):
+        append(parts.home, Fact(kind="letter.disposed", by="loom:test", id=f"letter.disposed:{ident}", data={
+            "dispositions": [{"id": ident, "outcome": "done", "reason": reason}]}))
     assert parts.step()
     rows = {r["id"]: r for r in parts.parts["thread/web"]["letters"]}
     processed = {ident for ident, r in rows.items() if r.get("processed")}
-    assert processed == {wished, replied, chatted, filed, settled, pressed,
+    assert processed == {wished, replied, chatted, filed, settled, pressed, woke, refused,
                          "letter:p-ada/pre1", "letter:p-ada/pre2", "letter:p-ada/pre3"}
-    assert pending in rows and looked in rows  # a loom notice is no answer
+    assert pending in rows and looked in rows and composed in rows  # a loom notice is no answer
     assert not any(r.get("processed") for r in rows.values() if not r.get("person"))
+    # The stamp's ``open`` is the same rule read the other way.
+    assert {ident for ident, r in rows.items() if r.get("open")} == {
+        ident for ident, r in rows.items() if r.get("person") and not r.get("processed")}
+    assert rows[pending].get("open") and rows[composed].get("open") and not rows[replied].get("open")
 
 
 def test_unsent_drafts_use_the_connector_but_carry_no_authority(parts, capsys):

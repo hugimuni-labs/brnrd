@@ -430,6 +430,11 @@ def letters_of(facts, typed: dict | None = None, told: dict | None = None) -> tu
     # A note that cites a letter took it off the owed list: a body's settle (``send --re … --note``), or the loom's
     # own note on a verdict press ("an agree is a notice: no reply owed").
     noted = {str(f.data["re"]): True for f in facts if f.kind == "note" and f.data.get("re")}
+    # A loom command the person typed ("wake codex", "continue on claude"): the loom acted on it and disposed of it as a wake.
+    # A composer's chosen body has its own id (``<letter>#wake``) and leaves the letter's text owed, so it is not here.
+    commanded = {str(d["id"]): True for f in facts if f.kind == "letter.disposed"
+                 for d in f.data.get("dispositions") or () if d.get("id")
+                 and str(d.get("reason") or "").startswith("wake:") and "#" not in str(d["id"])}
     rows = []
     for f in state.accepted:
         if f.kind != "letter":
@@ -451,7 +456,6 @@ def letters_of(facts, typed: dict | None = None, told: dict | None = None) -> tu
                "delivery_id": d.get("delivery_id"), "verdict": d.get("verdict"),
                "sent": sent.get(ident), "wishes": answered.get(ident), "chatter": chattered.get(ident),
                "triage": filed.get(ident),
-               "open": _person_side(sender) and not (answered.get(ident) or chattered.get(ident)),
                "typed_by": (typed or {}).get(ident)}
         rows.append({k: v for k, v in row.items() if v not in (None, "", [], False)})
     # What answers a letter: the letters whose re names it (replies, routes, notes).
@@ -477,8 +481,11 @@ def letters_of(facts, typed: dict | None = None, told: dict | None = None) -> tu
             row["answers"] = answers[row["id"]]
         ident = row["id"]
         if row.get("person") and (row.get("wishes") or ident in resident_replies
-                                  or cited(chattered, ident) or cited(filed, ident) or cited(noted, ident)):
+                                  or cited(chattered, ident) or cited(filed, ident) or cited(noted, ident)
+                                  or cited(commanded, ident)):
             row["processed"] = True
+        elif row.get("person"):
+            row["open"] = True  # the same rule read the other way: the stamp and the mark never disagree
     # A wish's letters: the ones its says cite, then every letter whose re reaches one of them, in time order.
     # Walked over a reply map, not rows × wishes: a reply joins when it comes after what it answers,
     # and a cited letter takes its replies whenever they came.

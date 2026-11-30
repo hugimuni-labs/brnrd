@@ -117,7 +117,7 @@
 				<h4>what came of it · {(l.wishes || []).length} wishes{l.chatter ? ' · chatter' : ''}</h4>
 				{#each l.wishes || [] as w, i (i)}<div class="row" style:--t={hue(w.thread || 'inbox')}>
 						<b>{w.wish}</b> · {wishWord(w)}{w.thread ? ' · ' + w.thread : ''}<br />{w.line}
-					</div>{:else}<div class="dim warn">none: no wish say or chatter cites it</div>{/each}
+					</div>{:else}<div class="dim warn">nothing came of it yet</div>{/each}
 				<h4>letters answering it · {(l.answers || []).length}</h4>
 				{#each (l.answers || [])
 					.map((id) => b.model?.byId.get(id))
