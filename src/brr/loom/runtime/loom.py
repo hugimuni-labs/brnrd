@@ -2286,7 +2286,8 @@ def _repaired(facts, strand, gen) -> str:
 # liveness it probed, and the ledger's semantic revision. The clock is the one
 # input no stat sees, so a render is also retired after RENDER_MAX_AGE: ages are
 # said in minutes. A harness's own transcripts are read but not watched: a body's
-# grows at every turn, and the spend read from it keeps its own TTL (spend.TTL).
+# grows at every turn. The spend read keeps its own stamp (spend.claude_spent):
+# a quiet session is not globbed again, and a grown one moves the budget segment.
 RENDER_MAX_AGE = 30.0
 _RENDERS: dict[str, tuple] = {}
 _READING: list = [None]

@@ -252,3 +252,93 @@ def test_connector_config_snapshot_retires_boundary_when_config_is_replaced(tmp_
         fresh.replace(config)
         with tick_config(home.root, load_config(home.root), stat(config)), tick_inputs():
             assert loom._rendered(facts, ("connector-config",), render) == name
+
+
+def test_quiet_ticks_render_once_and_do_not_glob_the_session_again(tmp_path, monkeypatch):
+    """N boundaries, one live strand, nothing moved: one render and one session glob.
+
+    The spend cache is open (TTL 0), which is when main globs again. A new fact
+    renders once. A grown session moves the total the budget line prints, and
+    the next quiet reads still do not glob. The 5h percent is the gauge file,
+    watched by the render, and is not this cache.
+    """
+    import json
+    import re
+    import time
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from brr.loom.runtime import spend
+
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    spend._FILES.clear()
+    if hasattr(spend, "_SESSIONS"):
+        spend._SESSIONS.clear()
+    monkeypatch.setattr(spend, "TTL", 0.0)
+    monkeypatch.setattr(loom, "RENDER_MAX_AGE", 3600.0)
+    now = [time.monotonic()]
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
+    root = tmp_path / "home"
+    write_thread(root, "w-1", "# parent\n", "quit-now", wait="0")
+    home = Home(root)
+    install = home.install_id()
+    strand = f"s-{install}-held"
+    (home.room(strand) / "port/in").mkdir(parents=True)
+    folder = spend.claude_projects() / re.sub(
+        r"[^A-Za-z0-9]", "-", str((home.room(strand) / "self").resolve()))
+    folder.mkdir(parents=True)
+
+    def row(ident, output):
+        usage = {"input_tokens": 0, "cache_read_input_tokens": 0,
+                 "cache_creation_input_tokens": 0, "output_tokens": output}
+        return json.dumps({"type": "assistant", "message": {"id": ident, "usage": usage}}) + "\n"
+
+    session = folder / "s1.jsonl"
+    session.write_text(row("m1", 1000))
+    facts = ledger.LedgerView([Fact(kind="lease", by=f"loom:{install}", id="lease-1", data={
+        "strand": strand, "thread": "w-1", "gen": 1, "shell": "claude",
+        "router_gen": 1, "install": install})])
+    context = SimpleNamespace(thread="w-1", fuel="", why="", shell="claude")
+    globs, renders = [], []
+    real_glob, real_rendered = Path.glob, loom._rendered
+
+    def counted_glob(self, pattern):
+        if self == folder and pattern in ("*.jsonl", "*/subagents/*.jsonl"):
+            globs.append(pattern)
+        return real_glob(self, pattern)
+
+    def counted_rendered(facts, key, render):
+        before = loom._RENDERS.get(key[0])
+        text = real_rendered(facts, key, render)
+        if loom._RENDERS.get(key[0]) is not before:
+            renders.append(key[0])
+        return text
+
+    monkeypatch.setattr(Path, "glob", counted_glob)
+    monkeypatch.setattr(loom, "_rendered", counted_rendered)
+
+    def boundary():
+        renders.clear()
+        globs.clear()
+        loom._boundary(home, facts, strand, 1, context)
+        return (home.room(strand) / "port/in/boundary.md").read_text()
+
+    text = boundary()
+    assert renders == [strand]
+    assert globs, "the first read never globbed the session"
+    assert "spent 5k" in text
+    for _ in range(4):
+        assert boundary() == text
+        assert renders == []
+        assert globs == []
+    facts.append(Fact(kind="note", by="person:test", id="one-fact", data={"re": "x", "why": "done"}))
+    boundary()
+    assert renders == [strand]
+    globs.clear()
+    with session.open("a") as handle:
+        handle.write(row("m2", 200))
+    assert spend.claude_spent(home.room(strand)) == 6_000
+    assert globs == []
+    now[0] += getattr(spend, "HOLD", 60.0)
+    boundary()
+    assert globs, "the hold backstop never restated the session"
