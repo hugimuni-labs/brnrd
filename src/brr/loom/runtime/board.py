@@ -51,6 +51,9 @@ VERDICT_REPEAT_S = 600
 TAPE = 1.0  # a tape alone moves the board at most once per this: its tool calls coalesce, nothing else recomputes
 TOOLS = 120  # tool lines kept per strand
 LETTERS = 200  # letters per thread part; older ones by ?before=
+# What a push stores. GET serves LETTERS and pages only the stored rows, so this is the history brnrd.dev can reach.
+PUSH_HISTORY = 500  # newest letters, and the same cap on each strand's tape
+PARTS_CAP = 4_000_000  # raw gzip body; the server refuses a larger one before gunzip
 LABEL = 80  # characters of a bead's label
 PLAN_CAP = 2048  # the inbox README's own rule for its Plan; the loom enforces no cap
 BEAD_DELTAS = 8  # previous beads hashes a ?since= GET can still patch from
@@ -1351,13 +1354,46 @@ class BoardWithheld(RuntimeError):
     """The cloud refused the board for want of the person's yes (``PUBLISH_WITHHELD_STATUS``): only they give it."""
 
 
+def ship_part(key: str, part):
+    """The copy a push stores. A thread keeps its newest ``PUSH_HISTORY`` letters and the same cap on each tape.
+
+    ``count`` stays the full letter count. Older letters remain on the local loom; brnrd.dev cannot page them.
+    """
+    if not key.startswith("thread/") or not isinstance(part, dict):
+        return part
+    out = dict(part)
+    rows = out.get("letters")
+    if isinstance(rows, list) and len(rows) > PUSH_HISTORY:
+        out["letters"] = rows[-PUSH_HISTORY:]
+    tools = out.get("tools")
+    if isinstance(tools, dict):
+        capped = {}
+        for strand, calls in tools.items():
+            if isinstance(calls, list) and len(calls) > PUSH_HISTORY:
+                capped[strand] = calls[-PUSH_HISTORY:]
+            else:
+                capped[strand] = calls
+        out["tools"] = capped
+    return out
+
+
+def _part_log(parts, message: str) -> None:
+    """One line in the loom log, through the board's logger when it has one."""
+    log = getattr(parts, "log", None)
+    home = getattr(parts, "home", None)
+    if log is None or home is None:
+        return
+    log(home, message)
+
+
 class Pusher:
     """The parts whose hash moved, PUT to the cloud (``/v1/daemons/loom/parts``), at most once per ``EVERY`` s.
 
     The PUT runs on its own thread, one at a time; the cloud answers the hashes it holds, so a restart or a lost
-    push resends exactly what it lacks. Batches stay under ``BATCH`` gzip bytes, the index in the last one, so a
-    reader the new index wakes finds the threads it names. Until a push succeeds again, each step raises the
-    last failure for the loop's guard.
+    push resends exactly what it lacks. A batch stays under ``PARTS_CAP`` gzip bytes, the index in the last one.
+    A 413 is about that body: one over-cap part is named once, a batch of several is recorded and the loop
+    goes on, and the first of those is raised when the step ends. Any other non-2xx raises at once, so a
+    withheld board stays on the path it had. Hashes update for the batches that land.
     """
 
     EVERY, RETRY, BATCH = 3.0, 60.0, 3_000_000
@@ -1373,6 +1409,8 @@ class Pusher:
         self.refused = None
         self.refused_until = 0.0
         self.told: str | None = None
+        #: key -> hash already named as over the cap. Unchanged, the next step does not send it again.
+        self.over: dict[str, str] = {}
         # sha last accepted by the cloud, and tokens whose revoke the cloud has.
         # Empty after a restart, so the next push sends every live page again.
         self.page_sha: dict[str, str] = {}
@@ -1399,7 +1437,7 @@ class Pusher:
             self._tell_refused(self.refused)
         ready = not busy and now >= self.refused_until and (
             self.attempted is None or now - self.attempted >= wait)
-        parts_due = bool(hashes) and hashes != self.sent
+        parts_due = any(h != self.sent.get(k) and self.over.get(k) != h for k, h in hashes.items())
         # A pages-only tick must not ride an empty parts batch: that would drop every part.
         # The fold is once a minute, and only on a tick free to push. An idle loom
         # does not stat the ledger on every pass to learn that no page moved.
@@ -1413,20 +1451,52 @@ class Pusher:
         if self.failing is not None:
             raise self.failing[0].with_traceback(self.failing[1])
 
+    def _wrapped(self, keys: list[str], batch: dict) -> bytes:
+        return gzip.compress(json.dumps({"keys": keys, "parts": batch}, separators=(",", ":")).encode(), 6)
+
+    def _withhold(self, key: str, digest: str, nbytes: int) -> None:
+        """Name an over-cap part once. The same hash is not sent again."""
+        if self.over.get(key) == digest:
+            return
+        self.over[key] = digest
+        _part_log(self.parts, f"parts withheld {key}: {nbytes} bytes, over 4 MB")
+
     def batches(self, held: dict, hashes: dict) -> list[bytes]:
-        """The gzip bodies of one push: every changed part once, the index last."""
+        """The gzip bodies of one push: every changed part once, the index last, each body under the cap."""
         keys = sorted(hashes)
-        moved = sorted((k for k in keys if self.sent.get(k) != hashes[k]), key=lambda k: k == "index")
-        bodies, batch, size = [], {}, 0
+        moved = sorted((k for k in keys if self.sent.get(k) != hashes[k] and self.over.get(k) != hashes[k]),
+                       key=lambda k: k == "index")
+        ready: list[tuple[str, dict, int]] = []
         for key in moved:
-            one = len(gzip.compress(json.dumps(held[key], separators=(",", ":")).encode(), 1))
+            part = ship_part(key, held[key])
+            entry = {"hash": hashes[key], "part": part}
+            alone = self._wrapped(keys, {key: entry})
+            if len(alone) > PARTS_CAP:
+                self._withhold(key, hashes[key], len(alone))
+                continue
+            self.over.pop(key, None)
+            ready.append((key, entry, len(alone)))
+        groups, batch, size = [], {}, 0
+        for key, entry, one in ready:
             if batch and size + one > self.BATCH:
-                bodies.append(batch)
+                groups.append(batch)
                 batch, size = {}, 0
-            batch[key], size = {"hash": hashes[key], "part": held[key]}, size + one
-        bodies.append(batch)
-        return [gzip.compress(json.dumps({"keys": keys, "parts": b}, separators=(",", ":")).encode(), 6)
-                for b in bodies]
+            batch[key], size = entry, size + one
+        if batch:
+            groups.append(batch)
+        bodies = []
+        for group in groups:
+            raw = self._wrapped(keys, group)
+            if len(raw) <= PARTS_CAP:
+                bodies.append(raw)
+                continue
+            for key, entry in group.items():
+                one = raw if len(group) == 1 else self._wrapped(keys, {key: entry})
+                if len(one) > PARTS_CAP:
+                    self._withhold(key, hashes[key], len(one))
+                else:
+                    bodies.append(one)
+        return bodies
 
     def _pages_due(self, now: float) -> bool:
         """True when a page fact is ahead of what this process last pushed.
@@ -1453,6 +1523,7 @@ class Pusher:
                 url = state["brnrd_url"].rstrip("/") + "/v1/daemons/loom/parts"
                 headers = {"Authorization": f"Bearer {state['token']}", "Content-Type": "application/json",
                            "Content-Encoding": "gzip"}
+                refused_batches = []
                 for body in self.batches(held, hashes):
                     resp = cloud._send("PUT", url, data=body, headers=headers, timeout=60)
                     if not 200 <= resp.status_code < 300:
@@ -1461,9 +1532,19 @@ class Pusher:
                             raise refused
                         err = RuntimeError(f"PUT /v1/daemons/loom/parts -> {resp.status_code}: {resp.text[:200]}")
                         err.status_code = resp.status_code  # type: ignore[attr-defined]
+                        if resp.status_code == 413:
+                            named = list((json.loads(gzip.decompress(body)).get("parts") or {}))
+                            if len(named) == 1:
+                                self._withhold(named[0], hashes.get(named[0], ""), len(body))
+                                continue
+                            refused_batches.append(err)
+                            _part_log(self.parts, str(err).splitlines()[0])
+                            continue
                         raise err
                     self.sent = dict(resp.json().get("hashes") or {})
-            self.failing, self.refused, self.told = None, None, None
+                if refused_batches:
+                    raise refused_batches[0]
+                self.failing, self.refused, self.told = None, None, None
         except cloud.HomeSubscriptionNeeded as exc:
             # A state only the person changes: no degraded step, one notice, the next push after Retry-After.
             self.failing, self.refused = None, exc
