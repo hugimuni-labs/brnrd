@@ -283,10 +283,11 @@ def with_line(text: str, line: str) -> str:
     """``text`` with ``line`` as its only weakened line, above the resident's footer
     (``publish.sign``) or the brnrd marker, else at the end."""
     from .comments import _MARKED
+    from .publish import _FOOTER
     text = _WEAKENED_LINE.sub("", text)
     if not line:
         return text
-    anchor = re.search(r"^Opened by resident brnrd\b", text, re.M) or next(iter(_MARKED.finditer(text)), None)
+    anchor = _FOOTER.search(text) or next(iter(_MARKED.finditer(text)), None)
     if anchor is None:
         return text.rstrip() + ("\n\n" if text.strip() else "") + line + "\n"
     at = anchor.start()

@@ -184,6 +184,11 @@ def _forge_env(room: Path, env: dict[str, str], *, resolve: bool = True) -> bool
             + _FORGE_DOOR.replace("{brnrd}", shlex.quote(str(entry.shim())))
                          .replace("{endpoint}", shlex.quote(str(room.parent.parent / "loom" / "audit-endpoint.json")))
                          .replace("{room}", shlex.quote(str(room))) +
+            'case "$1 $2" in\n'
+            '  "pr create"|"pr edit"|"pr comment"|"pr review"|"pr close"|'
+            '"issue create"|"issue edit"|"issue comment"|"issue close"|"issue reopen"|"api "*)\n'
+            f'    exec {entry.command("_gh", str(room), real_gh)} "$@" ;;\n'
+            'esac\n'
             f"exec {shlex.quote(real_gh)} \"$@\"\n"
         )
         shim = bin_dir / "gh"
