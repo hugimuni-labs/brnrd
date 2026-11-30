@@ -259,6 +259,7 @@ def _account_event(
         .join(Repo, Repo.id == Event.repo_id)
         .where(
             Event.event_id == event_id,
+            Event.source != inbox_service.LOOM_DRAFT_SOURCE,
             Repo.account_id == principal.account_id,
         )
     ).scalar_one_or_none()
@@ -1453,7 +1454,7 @@ def _most_recent_reply_to(db: Session, account_id: str, platform: str, chat_id: 
         return None
     query = (
         select(Event.reply_to)
-        .where(Event.repo_id.in_(repo_ids))
+        .where(Event.repo_id.in_(repo_ids), Event.source != inbox_service.LOOM_DRAFT_SOURCE)
         # `seq` (autoincrement) as the tiebreak: two events minted within
         # the same `created_at` tick (same-millisecond enqueues, a burst)
         # would otherwise order arbitrarily against each other.

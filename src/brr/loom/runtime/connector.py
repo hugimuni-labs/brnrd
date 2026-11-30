@@ -184,9 +184,8 @@ def ingest(home, name, fm, attachments, authorize=None):
                 raise ValueError("invalid from_draft")
             if any(f.kind == "draft" and f.data["id"] == draft_id and f.by != sender for f in facts):
                 raise ValueError("draft belongs to another person")
-            if any(f.kind == "draft.sent" and f.data["id"] == draft_id for f in facts):
-                return
-            data["from_draft"] = draft_id
+            if not any(f.kind == "draft.sent" and f.data["id"] == draft_id for f in facts):
+                data["from_draft"] = draft_id
         if fm.get('re'):
             data['re'] = fm['re']
         for key in ('wake', 'wish', 'verdict', 'delivery_id'):

@@ -25,6 +25,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from .config import Settings
+from .inbox import LOOM_DRAFT_SOURCE
 from .models import Account, BillingLedgerEntry, Daemon, Event, Repo
 from .page_views import INSTALL_PATH, PageViewCount
 
@@ -210,7 +211,7 @@ def build(db: Session, settings: Settings, *, today: dt.date | None = None) -> d
             for account_id, sent_at in db.execute(
                 select(Repo.account_id, func.max(Event.created_at))
                 .join(Event, Event.repo_id == Repo.id)
-                .where(Repo.account_id.in_(ids))
+                .where(Repo.account_id.in_(ids), Event.source != LOOM_DRAFT_SOURCE)
                 .group_by(Repo.account_id)
             )
         }

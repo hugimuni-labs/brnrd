@@ -1146,6 +1146,17 @@ def test_unsent_drafts_use_the_connector_but_carry_no_authority(parts, capsys):
         assert row["draft_comments"][0]["body"] == "Which branch?"
         assert not row.get("processed")
 
+        second = {**send, "body": "Wait for review"}
+        status, second_response = post(port, second, **own)
+        assert status == 200
+        assert json.loads(second_response)["id"] != letter.id
+        drain(home, "mine", drop)
+        assert post(port, second, **own) == (200, second_response)
+        drain(home, "mine", drop)
+        facts = read_facts(home)
+        assert [f.data["body"] for f in facts if f.kind == "letter"] == ["merge it", "Wait for review"]
+        assert [f.data["letter"] for f in facts if f.kind == "draft.sent"] == [letter.id]
+
         assert post(port, {**payload, "id": "discard"}, route="drafts", **own)[0] == 200
         assert post(port, {"id": "discard", "drop": True}, route="drafts", **own)[0] == 200
         drain(home, "mine", drop)

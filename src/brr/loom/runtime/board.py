@@ -906,22 +906,12 @@ def compute(home: Home, facts, config, tools: dict, live: dict, person: str | No
     """
     from .asks import Beads
     from .idle import active_goals
-    from .drafts import notes, open_drafts
+    from .drafts import board_drafts
 
     snap, raw, letters, told = board_threads(home, facts, config, person, typed)
     identity = _as(home, person)
     if identity["person"]:
-        by = "person:" + identity["person"]
-        comments = notes(facts)
-        by_letter = {row["id"]: row for row in letters}
-        for f in facts:
-            if f.kind == "draft.sent" and f.by == by and f.data["letter"] in by_letter:
-                if attached := comments.get(f.data["id"]):
-                    by_letter[f.data["letter"]]["draft_comments"] = attached
-        snap["drafts"] = [dict(f.data, at=f.at, comments=comments.get(f.data["id"], []))
-                          for f in open_drafts(facts) if f.by == by]
-        snap["closed_drafts"] = [f.data["id"] for f in facts
-                                 if f.kind in {"draft.sent", "draft.dropped"} and f.by == by]
+        snap.update(board_drafts(facts, identity["person"], letters))
     threads = snap.get("threads") or []
     parts: dict[str, dict] = {}
     by_thread: dict[str, list] = {}
@@ -1271,7 +1261,9 @@ class Parts:
         instance, user = person_channel(self.home, self.person)
         lands = thread or self.home.main_thread()
         # A retry of Send names the same letter, even before its ledger echo.
-        native = f"draft-{from_draft}" if from_draft else f"board-{mint(10)}"
+        from .drafts import send_id
+
+        native = send_id(from_draft, body) if from_draft else f"board-{mint(10)}"
         ident = f"{user}:{native}"
         drop = self.home.root / "loom/connectors" / instance / "state/in"
         drop.mkdir(parents=True, exist_ok=True)

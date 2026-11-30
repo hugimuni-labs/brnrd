@@ -527,7 +527,7 @@ export class Board {
 			}
 		}
 		this.draftItems = [...rows.values()];
-		if (this.draftId && closed.has(this.draftId)) this.clearDraft();
+		if (!this.sendingMessage && this.draftId && closed.has(this.draftId)) this.clearDraft();
 		this.keep();
 		const first = !this.#reconciled;
 		this.#reconciled = true;
@@ -675,9 +675,15 @@ export class Board {
 				from_draft,
 				delivery_id: !answer && verdict.wish ? delivery_id : undefined
 			});
+			const sameDraft = this.draftId === from_draft;
+			if (sameDraft) {
+				this.draftId = undefined;
+				this.draftThread = undefined;
+			}
 			if (from_draft) this.closeDraft(from_draft);
-			if (this.draft === body && this.answering === answer && this.armed === armed)
+			if (sameDraft && this.draft === body && this.answering === answer && this.armed === armed)
 				this.clearDraft();
+			else this.keep();
 		} catch (e) {
 			if (!cancelled(e)) this.sendError = (e as Error).message;
 		} finally {

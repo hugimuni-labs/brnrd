@@ -1,5 +1,6 @@
 """Unsent writing and notes, outside the letter and wish projections."""
 
+import hashlib
 import re
 
 from brr.daemon2.facts import Fact
@@ -10,6 +11,12 @@ from .ledger import append
 ID = r"[A-Za-z0-9_-]{1,64}"
 MAX_REV = 2**53 - 1
 KINDS = {"draft", "draft.dropped"}
+
+
+def send_id(ident: str, body: str) -> str:
+    """Retries of the same text share a letter id on both board routes."""
+    digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
+    return f"draft-{ident}-{digest}"
 
 
 def fields(kind, ident, rev, body):
@@ -43,27 +50,43 @@ def ingest(home, fm, sender, facts):
                              data={"id": ident, "rev": rev, "body": fm["body"], "thread": thread, "from": sender}))
 
 
+def _project(facts, by=None):
+    latest, closed, comments = {}, {}, {}
+    for fact in facts:
+        kind = fact.kind
+        if kind == "note" and by is not None:
+            ref = fact.data.get("re")
+            if isinstance(ref, str) and ref.startswith("draft:") and "rev" in fact.data:
+                comments.setdefault(ref.removeprefix("draft:"), []).append(
+                    {"id": fact.id, "body": fact.data["body"], "at": fact.at})
+        elif by is None or fact.by == by:
+            if kind == "draft":
+                ident = fact.data["id"]
+                if ident not in latest or fact.data["rev"] > latest[ident].data["rev"]:
+                    latest[ident] = fact
+            elif kind in {"draft.sent", "draft.dropped"}:
+                ident = fact.data["id"]
+                if kind == "draft.sent" or ident not in closed:
+                    closed[ident] = fact.data.get("letter")
+    active = sorted((fact for ident, fact in latest.items() if ident not in closed),
+                    key=lambda fact: (fact.at, fact.id))
+    return active, closed, comments
+
+
 def open_drafts(facts):
-    latest, closed = {}, set()
-    for fact in facts:
-        if fact.kind == "draft":
-            ident = fact.data["id"]
-            if ident not in latest or fact.data["rev"] > latest[ident].data["rev"]:
-                latest[ident] = fact
-        elif fact.kind in {"draft.sent", "draft.dropped"}:
-            closed.add(fact.data["id"])
-    return sorted((fact for ident, fact in latest.items() if ident not in closed),
-                  key=lambda f: (f.at, f.id))
+    return _project(facts)[0]
 
 
-def notes(facts):
-    found = {}
-    for fact in facts:
-        ref = fact.data.get("re") if fact.kind == "note" else None
-        if isinstance(ref, str) and ref.startswith("draft:") and "rev" in fact.data:
-            found.setdefault(ref.removeprefix("draft:"), []).append(
-                {"id": fact.id, "body": fact.data["body"], "at": fact.at})
-    return found
+def board_drafts(facts, person, letters):
+    active, closed, comments = _project(facts, f"person:{person}")
+    by_letter = {letter: comments[ident] for ident, letter in closed.items() if letter and ident in comments}
+    for row in letters:
+        if attached := by_letter.get(row["id"]):
+            row["draft_comments"] = attached
+    return {
+        "drafts": [dict(fact.data, at=fact.at, comments=comments.get(fact.data["id"], [])) for fact in active],
+        "closed_drafts": list(closed),
+    }
 
 
 def summary(facts, strand):

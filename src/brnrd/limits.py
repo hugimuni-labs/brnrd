@@ -80,13 +80,14 @@ def _entitlements(db: Session, account: Account | str | None) -> billing.Entitle
         return billing.DEGRADED_ENTITLEMENTS
 
 
-def _account_event_count(db: Session, account_id: str, *, since: datetime) -> int:
+def _account_event_count(db: Session, account_id: str, *, since: datetime, draft: bool = False) -> int:
     return int(
         db.execute(
             select(func.count())
             .select_from(Event)
             .join(Repo, Event.repo_id == Repo.id)
-            .where(Repo.account_id == account_id, Event.created_at >= since)
+            .where(Repo.account_id == account_id, Event.created_at >= since,
+                   (Event.source == inbox.LOOM_DRAFT_SOURCE) if draft else (Event.source != inbox.LOOM_DRAFT_SOURCE))
         ).scalar_one()
     )
 
@@ -104,7 +105,7 @@ def _free_window_full(
     rows = db.execute(
         select(Event.source, Event.reply_to)
         .join(Repo, Event.repo_id == Repo.id)
-        .where(Repo.account_id == account_id, Event.created_at >= since)
+        .where(Repo.account_id == account_id, Event.created_at >= since, Event.source != inbox.LOOM_DRAFT_SOURCE)
     )
     albums: set[tuple[str, str]] = set()
     singles = 0
@@ -124,6 +125,7 @@ def check_event_admission(
     *,
     body: str = "",
     attachment_count: int = 0,
+    draft: bool = False,
     telegram_album: tuple[str, str] | None = None,
 ) -> LimitDecision:
     """May this account enqueue one more inbox event right now?
@@ -154,7 +156,7 @@ def check_event_admission(
 
     now = naive_utcnow()
     minute_start = now - timedelta(minutes=1)
-    minute_count = _account_event_count(db, account.id, since=minute_start)
+    minute_count = _account_event_count(db, account.id, since=minute_start, draft=draft)
     if minute_count >= settings.limit_abuse_events_per_minute:
         return LimitDecision(
             False,
@@ -162,7 +164,7 @@ def check_event_admission(
             f"Account event-rate ceiling reached ({settings.limit_abuse_events_per_minute}/min); wait a moment and retry.",
         )
     day_start = now - timedelta(days=1)
-    day_count = _account_event_count(db, account.id, since=day_start)
+    day_count = _account_event_count(db, account.id, since=day_start, draft=draft)
     if day_count >= settings.limit_abuse_events_per_day:
         return LimitDecision(
             False,
@@ -170,7 +172,7 @@ def check_event_admission(
             f"Account daily event ceiling reached ({settings.limit_abuse_events_per_day}/day); retry tomorrow.",
         )
 
-    if home_access.is_member(settings, account) or _entitlements(db, account).headroom_lifted:
+    if draft or home_access.is_member(settings, account) or _entitlements(db, account).headroom_lifted:
         return _ALLOW
     burst_limit = settings.limit_free_events_per_minute
     if minute_count >= burst_limit and _free_window_full(

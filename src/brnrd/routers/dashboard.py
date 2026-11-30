@@ -306,7 +306,7 @@ def _outbound_event_views(db: Session, repos: list[Repo]) -> list[dict[str, Any]
         return []
     rows = db.execute(
         select(Event)
-        .where(Event.repo_id.in_(repo_ids))
+        .where(Event.repo_id.in_(repo_ids), Event.source != inbox_service.LOOM_DRAFT_SOURCE)
         .order_by(Event.created_at.desc())
     ).scalars()
     out: list[dict[str, Any]] = []
@@ -1458,6 +1458,8 @@ async def dashboard_loom_letter(request: Request, db: Session = Depends(get_db))
 def enqueue_loom_letter(request: Request, db: Session, account: Account, payload: schemas.LoomLetterPost,
                         *, draft: dict | None = None):
     """Queue one letter for the relay to deliver to a loom thread: the event, or a 409 response."""
+    from brr.loom.runtime.drafts import send_id
+
     repo_id = _loom_letter_repo_id(db, account.id)
     if repo_id is None:
         return JSONResponse({"detail": "connect a repo first: the loom's relay inbox is repo-scoped"}, status_code=409)
@@ -1466,12 +1468,12 @@ def enqueue_loom_letter(request: Request, db: Session, account: Account, payload
         if again is not None:
             return again
     limits.raise_if_denied(
-        limits.check_event_admission(db, request.app.state.settings, account, body=payload.text)
+        limits.check_event_admission(db, request.app.state.settings, account, body=payload.text, draft=draft is not None)
     )
     reply_to: dict[str, Any] = {
         "platform": "loom",
         "thread": payload.thread,
-        "message_id": f"draft-{payload.from_draft}" if payload.from_draft else ids.loom_letter_id(),
+        "message_id": send_id(payload.from_draft, payload.text) if payload.from_draft else ids.loom_letter_id(),
         "user_id": account.github_login,
     }
     if payload.body:
@@ -2025,7 +2027,8 @@ def _enrich_ask_says(payload: dict[str, Any], db: Session, repo_ids: set[str]) -
         event_id: body
         for event_id, body in db.execute(
             select(Event.event_id, Event.body).where(
-                Event.repo_id.in_(repo_ids), Event.event_id.in_(missing)
+                Event.repo_id.in_(repo_ids), Event.event_id.in_(missing),
+                Event.source != inbox_service.LOOM_DRAFT_SOURCE,
             )
         )
         if body

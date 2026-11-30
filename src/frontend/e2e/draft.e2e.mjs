@@ -139,3 +139,39 @@ test('typing stays local until five seconds of quiet', async () => {
 		await board.close();
 	}
 });
+
+test('typing during a draft send keeps the next letter separate', async () => {
+	const board = await open();
+	try {
+		const { page, loom } = board;
+		const editor = page.locator('#say');
+		const send = page.getByRole('button', { name: 'send', exact: true });
+		await editor.fill('First letter');
+		await page.getByRole('button', { name: 'Keep as draft' }).click();
+		await page.locator('.draft-pick').filter({ hasText: 'First letter' }).click();
+		const letters = '**/v1/loom/letters';
+		let release;
+		const hold = new Promise((resolve) => (release = resolve));
+		await page.route(letters, async (route) => {
+			await hold;
+			await route.continue();
+		});
+		const first = page.waitForRequest((request) => request.url().endsWith('/v1/loom/letters'));
+		await send.click();
+		await first;
+		await editor.fill('Second letter');
+		release();
+		await page.locator('[data-letter="letter:test:1"] [data-state="sent"]').waitFor();
+		assert.equal(await editor.inputValue(), 'Second letter');
+		await send.click();
+		await page.locator('[data-letter="letter:test:2"] [data-state="sent"]').waitFor();
+		assert.deepEqual(
+			loom.sent.map((letter) => letter.body),
+			['First letter', 'Second letter']
+		);
+		assert.ok(loom.sent[0].from_draft);
+		assert.equal(loom.sent[1].from_draft, undefined);
+	} finally {
+		await board.close();
+	}
+});
