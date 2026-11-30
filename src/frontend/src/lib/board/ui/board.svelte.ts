@@ -30,6 +30,10 @@ const local = (k: string, d: string) =>
 
 // How often a cold load repaints while its thread parts arrive.
 const PAINT_MS = 250;
+// A sync waits until he has not typed for this long. On a phone every column is drawn, and a letter landing
+// re-renders them: on a production build of the live board at 390 px and 6x CPU one key waited 1.2 s behind it.
+// What he types wins; the board catches up at the next pause.
+const TYPING_QUIET_MS = 1200;
 
 export class Board {
 	store: Store;
@@ -177,7 +181,14 @@ export class Board {
 	// One sync in flight; a load asked meanwhile reruns once after it (oneAtATime).
 	load = oneAtATime(() => this.syncOnce());
 
+	#typedAt = 0;
+	async #typingPause() {
+		for (let left; (left = this.#typedAt + TYPING_QUIET_MS - Date.now()) > 0; )
+			await new Promise((r) => setTimeout(r, left));
+	}
+
 	private async syncOnce() {
+		if (this.model) await this.#typingPause();
 		let painted = 0;
 		// A cold load paints as its parts arrive, at most every PAINT_MS.
 		const arrived = () => {
@@ -489,6 +500,7 @@ export class Board {
 		}
 	}
 	typeDraft(body: string) {
+		this.#typedAt = Date.now();
 		this.draft = body;
 		this.draftThread ??= this.onScreen ?? 'inbox';
 		this.keep();

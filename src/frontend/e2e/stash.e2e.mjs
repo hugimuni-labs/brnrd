@@ -112,6 +112,33 @@ test('a draft that cannot be saved is never a send error, and the letter still g
 	}
 });
 
+test('a letter landing while he types waits for his pause; what he typed stays as typed', async () => {
+	const B = await open({ viewport: PHONE });
+	try {
+		const { page, loom } = B;
+		const parts = fixture();
+		const inbox = parts['thread/inbox'];
+		inbox.letters = [
+			...inbox.letters,
+			{ ...inbox.letters.at(-1), id: 'letter:mine:landed', at: '2026-10-27T12:00:00Z', body: 'landed' }
+		];
+		await page.locator('#say').click();
+		const typing = page.keyboard.type('a sentence typed at a phone pace, key by key', { delay: 60 });
+		await page.waitForTimeout(400);
+		loom.set(reindex(parts));
+		await page.waitForTimeout(1500);
+		assert.equal(await page.locator('[data-letter="letter:mine:landed"]').count(), 0);
+		await typing;
+		await page.locator('[data-letter="letter:mine:landed"]').first().waitFor({ state: 'attached' });
+		assert.equal(
+			await page.locator('#say').inputValue(),
+			'a sentence typed at a phone pace, key by key'
+		);
+	} finally {
+		await B.close();
+	}
+});
+
 async function waitFor(ok, ms = 10_000) {
 	const end = Date.now() + ms;
 	while (!ok()) {
