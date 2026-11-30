@@ -160,12 +160,12 @@
 					onclick={() => {
 						jumped = true;
 						if (pane) pane.scrollTop = 0;
-					}}>top ↑</button
+					}}>▴ top</button
 				>{/if}
 			{#if !atEnd}<button
 					type="button"
 					aria-label="to the newest letter"
-					onclick={() => pane && (pane.scrollTop = pane.scrollHeight)}>newest ↓</button
+					onclick={() => pane && (pane.scrollTop = pane.scrollHeight)}>▾ newest</button
 				>{/if}
 		</div>{/if}
 	<div class="messages" bind:this={pane} {onscroll}>
