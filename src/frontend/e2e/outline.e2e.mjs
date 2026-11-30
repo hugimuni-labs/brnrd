@@ -97,7 +97,10 @@ test('at 390px a wish mark reveals the delivery in its thread and the composer s
 		await B.page.getByPlaceholder('write in bravo…').fill('Thanks for the delivery');
 		await B.page.getByRole('button', { name: 'send', exact: true }).click();
 		await B.page.waitForFunction(() => document.querySelector('#say').value === '');
-		assert.deepEqual(B.loom.sent.at(-1), { body: 'Thanks for the delivery', thread: 'bravo' });
+		// every letter goes under a send id of its own, so a retry after a lost answer names the same letter
+		const { from_draft, ...sent } = B.loom.sent.at(-1);
+		assert.ok(from_draft);
+		assert.deepEqual(sent, { body: 'Thanks for the delivery', thread: 'bravo' });
 		assert.deepEqual(B.errors, []);
 	} finally {
 		await B.close();
