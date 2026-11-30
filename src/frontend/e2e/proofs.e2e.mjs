@@ -47,9 +47,8 @@ test('a bare id or an &ref is a chip; a word that only looks like one stays text
 	]);
 	await l.locator('.body .ref', { hasText: '&w-charlie0000000' }).click();
 	await B.page
-		.locator('[data-column="charlie"] .outline-wish.highlight')
-		.getByText('charlie happens')
-		.first()
+		.locator('[data-column="charlie"] [data-item="w-charlie0000000:ask"].highlight')
+		.getByText('which parser grammar?', { exact: true })
 		.waitFor();
 });
 
