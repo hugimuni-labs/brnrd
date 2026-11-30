@@ -5,11 +5,17 @@ library page, a person's page and a service note are all notes. A note is a
 markdown file on the self's main under ``memory/``, ``people/`` or
 ``library/``, or a product note in brnrd's ``limbs/``, with a ``trigger:``
 line in its first ten lines: comma-separated phrases (a command, a host, a
-path, a name). When a tool call's own text (its command, path, URL, query or
-address) holds a phrase as a word, the pre-tool hook shows the note: its
-path, its first line, and what the loom saw happen. Once per body per note:
-a body remembering to open its scars is the reflex that fails, a scar shown
-at every call is noise.
+path, a name). When a phrase names the call's act, the pre-tool hook shows the
+note: its path, its first line, and what the loom saw happen. The act is the
+verb and its object (:func:`act`): a plain word must be a command's program or
+subcommand (``merge`` at ``gh pr merge``); a longer phrase, or one with a path,
+flag or address in it, may stand anywhere in the call once its prose is out
+(quoted text with a space, heredoc bodies, comments, a search's pattern, the
+filter after a ``|``). A word in a message body names nothing (letter 12062:
+``order`` in a send-self opened the Amazon page). Once per body per note, and
+a scar a molted body already saw whole this wake shows as its line only: a
+body remembering to open its scars is the reflex that fails, a scar shown at
+every call is noise.
 
 Two kinds of line, kept apart. The body writes what it thinks, in the note.
 The loom writes what happened, in ``hands.json`` beside the journal: for each
@@ -52,6 +58,8 @@ STALE = 30 * 86400
 AT_ONCE = 5
 MIN = 2
 SCAR_LINES = 15
+# A scar shown whole to one body of a room is shown as its line to the next for this long: one wake.
+WAKE = 12 * 3600
 
 
 @dataclass(frozen=True)
@@ -144,11 +152,176 @@ def load(room: Path) -> list[Note]:
     return notes
 
 
-def call_text(payload: dict) -> str:
-    """What a call names: its command, path, URL, query, pattern or address; never its result."""
+@dataclass(frozen=True)
+class Act:
+    """What a call does, as the matcher reads it: ``verbs`` (each command's program and its
+    subcommands, ``gh pr view``) and ``text`` (the call with its prose taken out: quoted
+    strings with a space in them, heredoc bodies, comments, a search's pattern)."""
+    verbs: frozenset[str]
+    text: str
+    paths: tuple[str, ...] = ()
+
+
+_HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][\w-]*)\1")
+_PLAIN = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
+_ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+# A word that runs the next one: the act is the command after it.
+_WRAPPERS = {"sudo", "env", "nohup", "time", "command", "exec", "nice", "caffeinate", "xargs"}
+_OPS = ("&&", "||", "|", ";", "&", "\n", "$(", "(", ")", "`")
+
+
+def _unheredoc(command: str) -> str:
+    """The command without its heredoc bodies: what a heredoc feeds a program is its input, not the act."""
+    out, lines, i = [], command.split("\n"), 0
+    while i < len(lines):
+        line = lines[i]
+        out.append(line)
+        ends = [m.group(2) for m in _HEREDOC.finditer(line)]
+        i += 1
+        for end in ends:
+            while i < len(lines) and lines[i].strip() != end:
+                i += 1
+            i += 1
+    return "\n".join(out)
+
+
+def _words(command: str) -> list[tuple[str, bool]]:
+    """Shell words and operators: ``(word, is_operator)``. A quoted part with a space in it is
+    prose (a message, a commit body, a pattern) and is dropped from its word; a quoted part
+    without one (``"$f"``, ``'gh'``) is kept as written. Comments are dropped."""
+    out: list[tuple[str, bool]] = []
+    word, has, i, n = [], False, 0, len(command)
+
+    def flush():
+        nonlocal word, has
+        if has:
+            out.append(("".join(word), False))
+        word, has = [], False
+
+    while i < n:
+        c = command[i]
+        if c in "'\"":
+            j, buf = i + 1, []
+            while j < n and command[j] != c:
+                if c == '"' and command[j] == "\\" and j + 1 < n:
+                    j += 1
+                buf.append(command[j])
+                j += 1
+            quoted = "".join(buf)
+            if not any(ch.isspace() for ch in quoted):
+                word.append(quoted)
+            has = True
+            i = j + 1
+            continue
+        if c == "\\" and i + 1 < n:
+            word.append(command[i + 1] if command[i + 1] != "\n" else "")
+            has = True
+            i += 2
+            continue
+        if c == "#" and not has:
+            while i < n and command[i] != "\n":
+                i += 1
+            continue
+        op = next((o for o in _OPS if command.startswith(o, i)), None)
+        if op:
+            flush()
+            out.append((op, True))
+            i += len(op)
+            continue
+        if c.isspace():
+            flush()
+            i += 1
+            continue
+        word.append(c)
+        has = True
+        i += 1
+    flush()
+    return out
+
+
+def _commands(command: str) -> tuple[list[list[str]], str]:
+    """The simple commands that lead a pipeline, each as its words, and the call's text with
+    the prose out and the operators kept (``| tail`` stays a phrase). A command after a ``|``
+    filters another's output: its words stay in the text, but it is not a verb of the call."""
+    commands, current, text, piped = [], [], [], False
+    for word, is_op in _words(_unheredoc(command)):
+        text.append(word)
+        if is_op:
+            if current and not piped:
+                commands.append(current)
+            current, piped = [], word == "|"
+        elif word:
+            current.append(word)
+    if current and not piped:
+        commands.append(current)
+    return commands, " ".join(text)
+
+
+# Shell grammar, not programs: a keyword opens or closes a block around the command that acts.
+_OPENS = {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "time"}
+_CLOSES = {"done", "fi", "esac", "}", "for", "case", "select", "in", "function"}
+
+
+def _verbs(words: list[str]) -> list[str]:
+    """A command's program and its subcommands: ``gh pr view 12`` gives ``gh``, ``pr``, ``view``.
+
+    Subcommands are the plain words straight after the program, before any flag, path or
+    number: an argument after a flag (``grep -rn trigger``) is the act's object, not its verb.
+    ``python -m mod`` runs ``mod``; ``cd`` has no subcommand, its word is a place."""
+    i = 0
+    while i < len(words) and (_ASSIGNMENT.match(words[i]) or words[i] in _WRAPPERS | _OPENS):
+        i += 1
+    if i >= len(words) or words[i] in _CLOSES:
+        return []
+    program = Path(words[i]).name
+    rest = words[i + 1:]
+    if program == "cd":
+        return [program]
+    if re.fullmatch(r"python[\d.]*", program) and rest[:1] == ["-m"] and len(rest) > 1:
+        program, rest = rest[1], rest[2:]
+    verbs = [program]
+    for word in rest[:3]:
+        if not _PLAIN.fullmatch(word):
+            break
+        verbs.append(word)
+    return verbs
+
+
+def shell_act(command: str) -> Act:
+    """A shell command's act: each command's verbs, alone and as a run from the program
+    (``gh``, ``pr``, ``gh pr``, ``gh pr view``), and its words with the prose out."""
+    commands, text = _commands(command)
+    verbs: set[str] = set()
+    for chain in map(_verbs, commands):
+        low = [v.lower() for v in chain]
+        verbs |= set(low) | {" ".join(low[:k]) for k in range(2, len(low) + 1)}
+    return Act(frozenset(verbs), text)
+
+
+def act(payload: dict) -> Act:
+    """What a call does: its command's verbs and objects, a file's path, a page's host; never
+    its result, a message it carries or a pattern it searches for."""
+    tool = str(payload.get("tool_name") or "")
     args = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
-    keys = ("command", "cmd", "file_path", "notebook_path", "path", "url", "query", "pattern", "to")
-    return "\n".join(str(args[k]) for k in keys if isinstance(args.get(k), str))
+
+    def arg(key: str) -> str:
+        value = args.get(key)
+        return value if isinstance(value, str) else ""
+
+    if arg("command") or arg("cmd"):
+        return shell_act(arg("command") or arg("cmd"))
+    paths = tuple(p for p in (arg("file_path"), arg("notebook_path"), arg("path")) if p)
+    url, to = arg("url"), arg("to")
+    verbs: set[str] = set()
+    if url:
+        from .mark import host
+        verbs |= {label.lower() for label in host(url).split(".") if label}
+    return Act(frozenset(verbs), "\n".join(x for x in (*paths, url, to) if x), paths)
+
+
+def call_text(payload: dict) -> str:
+    """What a call names, prose out (see :func:`act`)."""
+    return act(payload).text
 
 
 def _phrase(phrase: str) -> re.Pattern:
@@ -157,16 +330,29 @@ def _phrase(phrase: str) -> re.Pattern:
     return re.compile(rf"(?<![\w-]){re.escape(phrase)}{tail}", re.I)
 
 
-def touched(notes: list[Note], text: str) -> list[tuple[Note, str]]:
-    """Each note a phrase of which stands in ``text`` as a word, with that phrase; the most
-    specific (longest phrase) first. A substring test first keeps a call's cost in the
-    milliseconds with hundreds of notes."""
-    if not text:
+def _hit(phrase: str, done: Act) -> bool:
+    """A plain word names the act only as its verb (``merge`` at ``gh pr merge``, never at
+    ``grep merge``); a phrase of several words or with a path, flag or address in it
+    (``gh pr checks``, ``board.py``, ``telegram:``) names it anywhere in what the call does."""
+    if _PLAIN.fullmatch(phrase):
+        return phrase.lower() in done.verbs
+    if " " in phrase and phrase.lower() in done.verbs:
+        return True
+    return phrase.lower() in done.text.lower() and bool(_phrase(phrase).search(done.text))
+
+
+def touched(notes: list[Note], done: "Act | str") -> list[tuple[Note, str]]:
+    """Each note a phrase of which names the act, with that phrase; the most specific
+    (longest phrase) first. A note is not shown at a call that opens the note itself."""
+    if isinstance(done, str):
+        done = shell_act(done)
+    if not done.text and not done.verbs:
         return []
-    low = text.lower()
     out = []
     for note in notes:
-        hits = [p for p in note.phrases if p.lower() in low and _phrase(p).search(text)]
+        if any(p.endswith(note.path) for p in done.paths):
+            continue
+        hits = [p for p in note.phrases if _hit(p, done)]
         if hits:
             out.append((note, max(hits, key=len)))
     return sorted(out, key=lambda np: -len(np[1]))
@@ -265,9 +451,13 @@ def stamp(note: Note, record: dict, now: float | None = None) -> str:
     return "; ".join(parts)
 
 
-def shown_at(room: Path, payload: dict, already: set[str]) -> tuple[str, list[str]]:
-    """The notes this call touches that this body has not seen: ``(context, paths shown)``."""
-    found = [(n, p) for n, p in touched(load(room), call_text(payload)) if n.path not in already][:AT_ONCE]
+def shown_at(room: Path, payload: dict, already: set[str],
+             before: set[str] = frozenset()) -> tuple[str, list[str]]:
+    """The notes this call touches that this body has not seen: ``(context, paths shown)``.
+
+    A scar in ``before`` was shown whole to an earlier body of this room in this wake: it
+    gets its line, not its text again."""
+    found = [(n, p) for n, p in touched(load(room), act(payload)) if n.path not in already][:AT_ONCE]
     if not found:
         return "", []
     record = hands(room)
@@ -276,7 +466,7 @@ def shown_at(room: Path, payload: dict, already: set[str]) -> tuple[str, list[st
         where = note.path if note.path.startswith("brnrd:") else f"self/{note.path}"
         said = stamp(note, record)
         lines.append(f"note ({phrase}): {where}: {note.head}" + (f" [{said}]" if said else ""))
-        if note.path.startswith(SCAR_PREFIX):
+        if note.path.startswith(SCAR_PREFIX) and note.path not in before:
             lines.extend("  " + ln for ln in scar_text(room, note.path))
     return "\n".join(lines), [n.path for n, _ in found]
 
