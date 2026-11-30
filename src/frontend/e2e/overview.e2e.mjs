@@ -52,15 +52,17 @@ test('the first screen holds the counts, the resident line and four thread rows'
 	const board = await box('#board');
 	const pane = await box('#overview');
 	equal(Math.round(pane.x), 0, 'the overview is the first screen, not the inbox');
-	const calls = await B.page.locator('#overview .ov-calls').innerText();
-	ok(/asks 1/.test(calls) && /to judge 1/.test(calls), calls);
+	const sw = B.page.locator('#overview [data-focus-switch]');
+	equal(await sw.locator('[data-place="asks"]').getAttribute('data-count'), '1');
+	equal(await sw.locator('[data-place="judge"]').getAttribute('data-count'), '1');
+	ok(/asks/.test(await sw.innerText()) && /to judge/.test(await sw.innerText()));
 	// the first screen ends where the composer starts; the work-view buttons, the six tiles, the rail and the tabs
 	// are off it on a phone
 	const bottom = Math.min(board.y + board.height, (await box('#compose')).y);
 	for (const sel of ['#filters', '#rail', '#tabs', 'nav[aria-label="Work views"]'])
 		equal(await B.page.locator(sel).isVisible(), false, `${sel} is off the first screen`);
 	ok(pane.y < 120, `the overview starts at ${pane.y}, under the header and the resident line`);
-	ok((await box('#overview .ov-calls')).y + 1 < bottom);
+	ok((await box('#overview [data-focus-switch]')).y + 1 < bottom);
 	ok((await box('#overview .ov-seat')).y + 1 < bottom);
 	const rows = B.page.locator('#overview .ov-rows li');
 	let shown = 0;

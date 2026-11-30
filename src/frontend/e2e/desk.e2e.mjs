@@ -42,10 +42,10 @@ test('with nothing picked the middle is what waits: the ask and the delivery, ea
 	match(await desk.locator('.desk-h').innerText(), /waits for you/);
 	const cards = await desk
 		.locator('.call')
-		.evaluateAll((cs) => cs.map((c) => [c.dataset.wish, c.querySelector('.k').textContent]));
+		.evaluateAll((cs) => cs.map((c) => [c.dataset.wish, c.dataset.kind]));
 	deepEqual(cards, [
 		['w-charlie0000000', 'ask'],
-		['w-bravo0000000', 'to judge']
+		['w-bravo0000000', 'verdict']
 	]);
 	ok(await desk.locator('.call[data-wish="w-charlie0000000"] [data-act="done"]').isVisible());
 	ok(await desk.locator('.call[data-wish="w-bravo0000000"] [data-act="agree"]').isVisible());

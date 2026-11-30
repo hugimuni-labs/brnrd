@@ -1,9 +1,24 @@
 <script lang="ts">
 	import { board } from './board.svelte.ts';
 	import Mark from '../../Mark.svelte';
+	import CallCard from './CallCard.svelte';
 	import DraftComments from './DraftComments.svelte';
 	import { untrack } from 'svelte';
 	const b = board();
+	const freshCard = $derived(
+		b.fresh ? (b.lists.asks.find((c) => c.call.wish === b.fresh) ?? null) : null
+	);
+	const takeFresh = (act: 'pick' | 'write') => {
+		const card = freshCard;
+		if (!card) return;
+		b.fresh = null;
+		const ask = card.call.kind === 'ask';
+		void b.answer(
+			card.call.wish,
+			act === 'write' ? 'correct' : ask ? 'done' : 'agree',
+			card.call.delivery_id
+		);
+	};
 	// the thread on the screen (Board.onScreen), else the conversation
 	const target = $derived(b.draftThread ?? b.onScreen ?? undefined);
 	let expanded = $state(false);
@@ -94,6 +109,20 @@
 		}
 	}}
 >
+	{#if freshCard}
+		<div class="fresh" data-fresh={freshCard.call.wish}>
+			<CallCard
+				call={freshCard.call}
+				thread={freshCard.thread}
+				goal={freshCard.goal}
+				sending={b.sending.has(freshCard.call.wish)}
+				later={() => (b.fresh = null)}
+				onPick={() => takeFresh('pick')}
+				onWrite={() => takeFresh('write')}
+				onTag={() => b.go(freshCard.thread)}
+			/>
+		</div>
+	{/if}
 	{#if expanded && (count || chosen?.comments?.length)}
 		<section class="draft-shelf" aria-label="Unsent drafts">
 			{#if live}<div class="draft-row draft-live">
