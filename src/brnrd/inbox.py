@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from brr.channels.telegram import TRUNCATION_MARKER, trim_to_limit, utf16_len
 
 from . import github_summons, ids
-from .models import Event
+from .models import Event, LivePage
 
 
 @dataclass
@@ -1014,6 +1014,15 @@ def gc_events(
             Event.body.is_not(None),
         )
         .values(body=None, attachments_json="[]")
+    )
+    # A live page past its 30 days goes here too. A publish drops its own
+    # account's expired rows and an open of a dead link drops that one, so
+    # without this an account that stopped publishing kept up to 100 pages of
+    # 2 MB for good. No row is loaded: the delete names the date only.
+    db.execute(
+        delete(LivePage)
+        .where(LivePage.expires_at <= now)
+        .execution_options(synchronize_session=False)
     )
     db.commit()
 
