@@ -339,6 +339,8 @@ def test_quiet_ticks_render_once_and_do_not_glob_the_session_again(tmp_path, mon
         handle.write(row("m2", 200))
     assert spend.claude_spent(home.room(strand)) == 6_000
     assert globs == []
-    now[0] += getattr(spend, "HOLD", 60.0)
+    # One second past the hold. (x + 60.0) - x reads as under 60.0 for about one start in fifty
+    # on a runner whose monotonic clock is small, and the exact edge then holds one more read.
+    now[0] += getattr(spend, "HOLD", 60.0) + 1.0
     boundary()
     assert globs, "the hold backstop never restated the session"
