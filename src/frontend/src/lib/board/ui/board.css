@@ -523,10 +523,14 @@
 	font: inherit;
 	padding: 0 18px;
 }
-.brd #compose .err {
+.brd #compose .err,
+.brd #compose .note {
 	color: #b00;
 	font-size: 11px;
 	align-self: center;
+}
+.brd #compose .note {
+	color: #525252;
 }
 .brd .letter.collapsed {
 	white-space: nowrap;

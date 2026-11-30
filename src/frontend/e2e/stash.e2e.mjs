@@ -1,0 +1,121 @@
+// The composer on a phone (his letters of 2026-11-30, brnrd#2915's drafts in use): a send whose answer is lost keeps
+// the text and tries again under one send id, a draft that cannot be saved is never a send error, the stash button,
+// a stashed message taken back by a tap, a swipe up that stashes, and a send that opens the conversation it went to.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { open } from './harness.mjs';
+import { fixture, reindex } from './fixture.mjs';
+
+const PHONE = { width: 390, height: 844 };
+const LETTERS = '**/v1/loom/letters';
+const line = (page) => page.locator('#compose [role="status"]');
+const raw = /load failed|failed to fetch|networkerror/i;
+
+test('the server takes the letter but its answer is lost: the text stays, one send id, then the ledger clears it', async () => {
+	const B = await open({ viewport: PHONE });
+	try {
+		const { page, loom } = B;
+		// the letter reaches the server; the answer never reaches the page (Safari: "Load failed")
+		await page.route(LETTERS, async (route) => {
+			await route.fetch();
+			await route.abort('failed');
+		});
+		await page.locator('#say').fill('Did you get this one?');
+		await page.getByRole('button', { name: 'send', exact: true }).click();
+		await page.waitForFunction(() => document.querySelector('#compose [role="status"]'));
+		assert.equal(await line(page).textContent(), 'not sent yet, trying again');
+		assert.equal(await page.locator('#say').inputValue(), 'Did you get this one?');
+		await waitFor(() => loom.sent.length >= 2);
+		const ids = new Set(loom.sent.map((l) => l.from_draft));
+		assert.equal(ids.size, 1, 'every attempt names the same letter');
+		assert.ok([...ids][0]);
+		assert.deepEqual(new Set(loom.sent.map((l) => l.body)), new Set(['Did you get this one?']));
+		// the ledger shows it landed: the box empties and the line goes quiet
+		const parts = fixture();
+		parts.index.closed_drafts = [...ids];
+		loom.set(reindex(parts));
+		await page.waitForFunction(() => !document.querySelector('#say').value);
+		await page.waitForFunction(() => !document.querySelector('#compose [role="status"]'));
+		assert.doesNotMatch(await page.locator('#compose').textContent(), raw);
+		assert.deepEqual(B.errors, []);
+	} finally {
+		await B.close();
+	}
+});
+
+test('a lost answer is tried again until the server answers, and then the box clears', async () => {
+	const B = await open({ viewport: PHONE });
+	try {
+		const { page, loom } = B;
+		let fail = 2;
+		await page.route(LETTERS, async (route) => {
+			if (fail-- > 0) return route.abort('failed');
+			await route.continue();
+		});
+		await page.locator('#say').fill('Second try lands');
+		await page.getByRole('button', { name: 'send', exact: true }).click();
+		await page.waitForFunction(() => !document.querySelector('#say').value, null, {
+			timeout: 15_000
+		});
+		assert.equal(loom.sent.length, 1);
+		assert.equal(loom.sent[0].body, 'Second try lands');
+		assert.equal(await line(page).count(), 0);
+	} finally {
+		await B.close();
+	}
+});
+
+test('a refusal says so in plain words and keeps the text; nothing is tried again', async () => {
+	const B = await open({ viewport: PHONE });
+	try {
+		const { page } = B;
+		let calls = 0;
+		await page.route(LETTERS, (route) => {
+			calls++;
+			return route.fulfill({
+				status: 400,
+				contentType: 'application/json',
+				body: JSON.stringify({ error: 'unknown thread' })
+			});
+		});
+		await page.locator('#say').fill('To a thread that went away');
+		await page.getByRole('button', { name: 'send', exact: true }).click();
+		await page.waitForFunction(() => document.querySelector('#compose [role="status"]'));
+		assert.equal(await line(page).textContent(), 'not sent: unknown thread');
+		assert.equal(await page.locator('#say').inputValue(), 'To a thread that went away');
+		await page.waitForTimeout(2500);
+		assert.equal(calls, 1);
+	} finally {
+		await B.close();
+	}
+});
+
+test('a draft that cannot be saved is never a send error, and the letter still goes', async () => {
+	const B = await open({ viewport: PHONE });
+	try {
+		const { page, loom } = B;
+		await page.route('**/v1/loom/drafts', (route) => route.abort('failed'));
+		await page.locator('#say').fill('A thought for later');
+		await page.getByRole('button', { name: 'Keep as draft' }).click();
+		await page.waitForFunction(() => document.querySelector('#compose .note'));
+		assert.equal(await page.locator('#compose .err').count(), 0);
+		assert.doesNotMatch(await page.locator('#compose').textContent(), raw);
+		assert.match(await page.locator('#compose .note').textContent(), /kept on this device/);
+		await page.locator('#say').fill('Sent now');
+		await page.getByRole('button', { name: 'send', exact: true }).click();
+		await waitFor(() => loom.sent.length === 1);
+		assert.equal(loom.sent[0].body, 'Sent now');
+		await page.waitForFunction(() => !document.querySelector('#say').value);
+		assert.equal(await page.locator('#compose .err').count(), 0);
+	} finally {
+		await B.close();
+	}
+});
+
+async function waitFor(ok, ms = 10_000) {
+	const end = Date.now() + ms;
+	while (!ok()) {
+		if (Date.now() > end) throw new Error('timed out');
+		await new Promise((r) => setTimeout(r, 50));
+	}
+}

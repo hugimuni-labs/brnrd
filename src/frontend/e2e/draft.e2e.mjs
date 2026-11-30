@@ -170,7 +170,9 @@ test('typing during a draft send keeps the next letter separate', async () => {
 			['First letter', 'Second letter']
 		);
 		assert.ok(loom.sent[0].from_draft);
-		assert.equal(loom.sent[1].from_draft, undefined);
+		// every letter goes under a send id of its own; the second is not the first draft's
+		assert.ok(loom.sent[1].from_draft);
+		assert.notEqual(loom.sent[1].from_draft, loom.sent[0].from_draft);
 	} finally {
 		await board.close();
 	}

@@ -16,6 +16,15 @@ import { EMPTY, PLACE, paneScroll, readPlace, type Place } from '../place.ts';
 import { DRAFT_PAUSE_MS, DRAFTS_KEY, postDraft, readDrafts, type LocalDraft } from '../drafts.ts';
 
 const KEY = Symbol('board');
+
+// A send whose answer never came: the network failed (Safari says only "Load failed") or a proxy between us gave
+// up. The letter may have landed, so it is tried again under the same send id; the server folds a repeat.
+export class Unsent extends Error {}
+// A send the server answered and turned down: its words are shown, and nothing is tried again.
+export class Refused extends Error {}
+const GATEWAY = new Set([502, 503, 504]);
+// How long a send waits before it tries again: 1 s, doubling, at most 15 s.
+const retryIn = (attempt: number) => Math.min(15_000, 1000 * 2 ** attempt);
 const local = (k: string, d: string) =>
 	typeof localStorage === 'undefined' ? d : (localStorage.getItem(k) ?? d);
 
@@ -98,6 +107,9 @@ export class Board {
 	armedDelivery = $state<string | undefined>();
 	force = $state(false);
 	sendError = $state('');
+	// A draft that could not reach the loom stays on this device and is tried again; it is never a send error.
+	draftNote = $state('');
+	#draftRetry: ReturnType<typeof setTimeout> | undefined;
 	// a newer build is out (SvelteKit's version poll); the page takes it unless the box holds a draft in hand
 	newer = $state(false);
 	writing = $state(false);
@@ -495,8 +507,14 @@ export class Board {
 			await postDraft(row);
 			const current = this.draftItems.find((d) => d.id === row.id);
 			if (current?.rev === row.rev) this.#putDraft({ ...current, queued: true });
+			if (this.draftItems.every((d) => d.queued)) this.draftNote = '';
 		} catch (error) {
-			this.sendError = (error as Error).message;
+			if (cancelled(error)) return;
+			this.draftNote = 'drafts kept on this device; saving them again shortly';
+			clearTimeout(this.#draftRetry);
+			this.#draftRetry = setTimeout(() => {
+				for (const d of this.draftItems) if (!d.queued) void this.#queueDraft(d);
+			}, 10_000);
 		} finally {
 			this.#draftPosts.delete(key);
 		}
@@ -592,7 +610,7 @@ export class Board {
 			this.closeDraft(id);
 			if (this.draftId === id) this.clearDraft();
 		} catch (error) {
-			this.sendError = (error as Error).message;
+			if (!cancelled(error)) this.draftNote = 'not dropped: no answer from brnrd; try again';
 		}
 	}
 	closeDraft(id: string) {
@@ -618,14 +636,21 @@ export class Board {
 			from_draft?: string;
 		}
 	) {
-		const r = await fetch(`${BASE}/letters`, {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ body, ...extra, typed_by: this.typedBy || undefined })
-		});
-		const j = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
+		let r: Response;
+		try {
+			r = await fetch(`${BASE}/letters`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ body, ...extra, typed_by: this.typedBy || undefined })
+			});
+		} catch (e) {
+			if (cancelled(e)) throw e;
+			throw new Unsent('no answer from brnrd');
+		}
+		if (GATEWAY.has(r.status)) throw new Unsent('no answer from brnrd');
+		const j = await r.json().catch(() => ({}));
 		if (r.status === 402) this.onRefused?.();
-		if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+		if (!r.ok) throw new Refused('not sent: ' + (j.error || j.detail || `the server said ${r.status}`));
 		this.pending = [
 			...this.pending.filter((l) => l.id !== j.id),
 			{
@@ -650,7 +675,9 @@ export class Board {
 		const answer = this.answering;
 		const armed = this.armed;
 		const delivery_id = this.armedDelivery;
-		const from_draft = this.draftId;
+		// Every letter goes as a draft id, so a retry after a lost answer names the same letter (the server's send_id)
+		// and the ledger's closed_drafts says when it landed.
+		const from_draft = (this.draftId ??= crypto.randomUUID());
 		const on = this.draftThread ?? this.onScreen;
 		const thread =
 			on && on !== 'inbox' && this.model?.threads.some((t) => t.id === on) ? on : undefined;
@@ -669,12 +696,26 @@ export class Board {
 			}
 			this.force = false;
 			const verdict = answer ? { wish: answer, verdict: 'agree' } : armedVerdict(armed, body);
-			await this.post(body, {
-				...verdict,
-				thread,
-				from_draft,
-				delivery_id: !answer && verdict.wish ? delivery_id : undefined
-			});
+			const went = () => this.model?.closed_drafts?.includes(from_draft);
+			for (let attempt = 0; ; attempt++) {
+				try {
+					await this.post(body, {
+						...verdict,
+						thread,
+						from_draft,
+						delivery_id: !answer && verdict.wish ? delivery_id : undefined
+					});
+					break;
+				} catch (e) {
+					if (!(e instanceof Unsent)) throw e;
+					// the ledger already shows it: the letter landed and only its answer was lost
+					if (went()) break;
+					this.sendError = 'not sent yet, trying again';
+					await new Promise((r) => setTimeout(r, retryIn(attempt)));
+					if (went()) break;
+				}
+			}
+			this.sendError = '';
 			const sameDraft = this.draftId === from_draft;
 			if (sameDraft) {
 				this.draftId = undefined;
@@ -708,7 +749,7 @@ export class Board {
 		try {
 			await this.post(body, { ...v, delivery_id });
 		} catch (e) {
-			this.sendError = (e as Error).message;
+			if (!cancelled(e)) this.sendError = e instanceof Unsent ? 'not sent: ' + e.message : (e as Error).message;
 		} finally {
 			this.sending.delete(wish);
 		}

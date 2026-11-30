@@ -140,6 +140,7 @@
 					b.keep();
 				}}>cancel</button
 			>{/if}
-		{#if b.sendError}<span class="err">{b.sendError}</span>{/if}
+		{#if b.sendError}<span class="err" role="status">{b.sendError}</span
+			>{:else if b.draftNote}<span class="note" role="status">{b.draftNote}</span>{/if}
 	</form>
 </div>
