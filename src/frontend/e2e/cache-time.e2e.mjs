@@ -78,6 +78,7 @@ for (const browserType of [chromium, webkit]) {
 		});
 		try {
 			await cacheReady(B.page);
+			await B.page.locator('#say').fill('keep my draft');
 
 			await B.page.evaluate(async () => {
 				const c = await caches.open('brnrd-board');
@@ -108,6 +109,7 @@ for (const browserType of [chromium, webkit]) {
 			release();
 			await B.page.waitForSelector('.brd .column.threadcol', { state: 'attached' });
 
+			assert.equal(await B.page.locator('#say').inputValue(), 'keep my draft');
 			assert.ok(
 				logged.some((s) => s.includes('Ledger')),
 				`component absent: ${logged}`

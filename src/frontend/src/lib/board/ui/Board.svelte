@@ -145,6 +145,7 @@
 		if (updated.current) b.newer = true;
 	});
 	const update = () => {
+		b.keep();
 		location.reload();
 	};
 
@@ -153,6 +154,7 @@
 	let main: HTMLElement | undefined = $state();
 	let saver: ReturnType<typeof setTimeout> | null = null;
 	const remember = () => {
+		b.keep();
 		if (view === 'board') {
 			b.savePlace();
 		}
@@ -264,6 +266,7 @@
 		document.addEventListener('visibilitychange', hide);
 		window.addEventListener('pagehide', remember);
 		return () => {
+			b.keep();
 			// A render boundary can unmount the board before pagehide saves the draft.
 			clearInterval(faces);
 			if (saver) clearTimeout(saver);
@@ -322,7 +325,7 @@
 		{#if b.newer}<button
 				id="update"
 				class:loud={!!b.error}
-				title="load the newer page"
+				title="load the newer page (your message stays)"
 				onclick={update}>update</button
 			>{/if}
 		<label id="internal" class="dim"

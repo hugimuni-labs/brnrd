@@ -38,6 +38,7 @@
 		placeholder={target ? 'write in ' + target + '…' : 'write to brnrd…'}
 		oninput={() => {
 			b.force = false;
+			b.keep();
 			if (b.draft.includes('&') && !b.beads) void b.wantBeads();
 		}}
 		onkeydown={(e) => {
@@ -47,6 +48,12 @@
 			}
 		}}></textarea>
 	<button disabled={b.sendingMessage}>send</button>
-	{#if b.answering}<button type="button" onclick={() => (b.answering = null)}>cancel</button>{/if}
+	{#if b.answering}<button
+			type="button"
+			onclick={() => {
+				b.answering = null;
+				b.keep();
+			}}>cancel</button
+		>{/if}
 	{#if b.sendError}<span class="err">{b.sendError}</span>{/if}
 </form>

@@ -1,5 +1,5 @@
 // proof-draft (v44hse5kpf, 4a46d017): a newer page never reloads by itself, hidden tab or not, empty box or not; a
-// tiny update mark takes it on a click, with a fresh composer. In vite dev
+// tiny update mark takes it on a click, with the draft and its armed wish back. In vite dev
 // SvelteKit's `updated` never fires, so the spec sets `__board.newer` as `updated.current` would: this covers the
 // policy, not the version poll.
 import { after, before, test } from 'node:test';
@@ -45,15 +45,29 @@ test('a newer page never reloads by itself: not while he writes, not on blur, no
 	assert.equal(await B.page.locator('#update').textContent(), 'update');
 });
 
-test('the update mark takes the page and starts a fresh composer', async () => {
+test('the update mark takes the page; the draft and its wish come back', async () => {
 	await reloaded(() => B.page.locator('#update').click());
 	await ready();
 	const s = await state();
 	assert.ok(!s.same, 'no reload on the click');
-	assert.equal(s.text, '');
-	assert.equal(s.armed, null);
+	assert.equal(s.text, draft);
+	assert.equal(s.armed, WISH);
 	equal(await B.page.locator('#update').count(), 0);
 	assert.deepEqual(B.errors, []);
+});
+
+test('a reply in progress comes back after a reload', async () => {
+	await B.show('charlie');
+	await B.page.locator('[data-column="charlie"] [data-act="answer"]').click();
+	await B.page.locator('#say').fill('Use the parser grammar from the previous release.');
+	await B.page.reload();
+	await ready();
+	assert.equal(
+		await B.page.locator('#say').inputValue(),
+		'Use the parser grammar from the previous release.'
+	);
+	assert.equal(await B.page.evaluate(() => window.__board.answering), 'w-charlie0000000');
+	await B.page.getByRole('button', { name: 'cancel', exact: true }).click();
 });
 
 test('a failed fetch with a newer page out makes the mark loud, and still no reload', async () => {

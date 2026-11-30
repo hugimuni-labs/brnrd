@@ -121,6 +121,17 @@ export class Board {
 			const q = new URLSearchParams(location.search).get('typed_by');
 			if (q) sessionStorage.setItem('board.typedBy', q);
 			this.typedBy = sessionStorage.getItem('board.typedBy') || '';
+			try {
+				const saved = JSON.parse(sessionStorage.getItem('board.draft') || 'null');
+				if (saved) {
+					this.draft = saved.body || '';
+					this.armed = saved.armed || null;
+					this.armedDelivery = saved.delivery_id;
+					this.answering = saved.answering || null;
+				}
+			} catch {
+				/* A torn draft is no draft. */
+			}
 		}
 	}
 
@@ -393,10 +404,28 @@ export class Board {
 			id: this.merged ? resolveRef(this.merged, this.model, t) : null
 		}))
 	);
+	keep() {
+		try {
+			if (this.draft || this.answering)
+				sessionStorage.setItem(
+					'board.draft',
+					JSON.stringify({
+						body: this.draft,
+						armed: this.armed,
+						delivery_id: this.armedDelivery,
+						answering: this.answering
+					})
+				);
+			else sessionStorage.removeItem('board.draft');
+		} catch {
+			/* Storage can be unavailable; keep the draft in this page. */
+		}
+	}
 	startAnswer(wish: string) {
 		this.armed = null;
 		this.armedDelivery = undefined;
 		this.answering = wish;
+		this.keep();
 	}
 	async post(
 		body: string,
@@ -466,6 +495,7 @@ export class Board {
 				this.armedDelivery = undefined;
 				this.answering = null;
 			}
+			this.keep();
 		} catch (e) {
 			if (!cancelled(e)) this.sendError = (e as Error).message;
 		} finally {
@@ -479,6 +509,7 @@ export class Board {
 			this.armedDelivery = delivery_id;
 			this.draft = correctDraft(wish);
 			this.answering = null;
+			this.keep();
 			return;
 		}
 		if (this.sending.has(wish)) return;

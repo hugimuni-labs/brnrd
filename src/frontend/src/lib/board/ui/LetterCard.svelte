@@ -79,7 +79,7 @@
 					onclick={(e) => {
 						e.stopPropagation();
 						b.openThing('thread:' + t);
-					}}>{t}</button
+					}}>{t === 'inbox' ? 'conversation' : t}</button
 				>{/each}{/if}
 		{#if l.person}<button
 				type="button"
