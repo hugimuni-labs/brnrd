@@ -463,10 +463,17 @@ def letters_of(facts, typed: dict | None = None, told: dict | None = None) -> tu
             answers.setdefault(parent, []).append(row["id"])
             if not row.get("person") and not row.get("notice") and row["from"] != "loom":
                 resident_replies.add(parent)
+    # Processed (the marks' one rule, the web reads only this flag): a person letter that became a wish, got a
+    # resident reply, was closed as chatter, or was filed by a triage branch (silent, held, correction). A cite
+    # may name the letter without its ``letter:`` prefix; it counts the same.
+    def cited(table: dict, ident: str):
+        return table.get(ident) or (table.get(ident.removeprefix("letter:")) if ident.startswith("letter:") else None)
     for row in rows:
         if row["id"] in answers:
             row["answers"] = answers[row["id"]]
-        if row.get("person") and (row.get("wishes") or row["id"] in resident_replies):
+        ident = row["id"]
+        if row.get("person") and (row.get("wishes") or ident in resident_replies
+                                  or cited(chattered, ident) or cited(filed, ident)):
             row["processed"] = True
     # A wish's letters: the ones its says cite, then every letter whose re reaches one of them, in time order.
     # Walked over a reply map, not rows × wishes: a reply joins when it comes after what it answers,
