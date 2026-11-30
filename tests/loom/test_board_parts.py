@@ -1041,10 +1041,17 @@ def test_a_person_letter_is_processed_by_a_wish_a_reply_a_chatter_close_or_a_tri
         "id": "s-test-web001/n2", "from": "s-test-web001", "gen": 1, "re": "p-ada/pre2", "triage": "held out-of-pattern"}))
     append(parts.home, Fact(kind="note", by=resident, id="s-test-web001/n3", data={
         "id": "s-test-web001/n3", "from": "s-test-web001", "gen": 1, "chatter": ["p-ada/pre3"]}))
+    # A plain note settles a letter (the second message of a burst), and the loom notes a verdict press itself.
+    settled = inject_letter(root, to="thread:web", body="and one more thing")
+    pressed = inject_letter(root, to="thread:web", body="agree")
+    append(parts.home, Fact(kind="note", by=resident, id="s-test-web001/n4", data={
+        "id": "s-test-web001/n4", "from": "s-test-web001", "gen": 1, "re": settled, "body": "read with the one before"}))
+    append(parts.home, Fact(kind="note", by="loom:test", id=f"note:verdict:{pressed}", data={
+        "re": pressed, "body": "an agree is a notice: no reply owed"}))
     assert parts.step()
     rows = {r["id"]: r for r in parts.parts["thread/web"]["letters"]}
     processed = {ident for ident, r in rows.items() if r.get("processed")}
-    assert processed == {wished, replied, chatted, filed,
+    assert processed == {wished, replied, chatted, filed, settled, pressed,
                          "letter:p-ada/pre1", "letter:p-ada/pre2", "letter:p-ada/pre3"}
     assert pending in rows and looked in rows  # a loom notice is no answer
     assert not any(r.get("processed") for r in rows.values() if not r.get("person"))
