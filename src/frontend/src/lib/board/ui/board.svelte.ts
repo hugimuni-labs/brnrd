@@ -222,6 +222,8 @@ export class Board {
 	// one relayout cost 440 ms (6x throttled), and typing there fell seconds behind (his 12087, 2026-11-30).
 	shown = new SvelteMap<string, number>();
 	reach = new SvelteMap<string, string>();
+	// columns whose reader is scrolled away from the newest: their window's start holds still (LetterTree)
+	away = new SvelteSet<string>();
 	// Scrolled to the top: the 200 letters before the oldest held. One load per thread at a time; true when any came.
 	loading = new SvelteSet<string>();
 	async older(thread: string): Promise<boolean> {

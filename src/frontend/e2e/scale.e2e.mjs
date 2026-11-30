@@ -5,6 +5,7 @@
 // 428-463 ms. Key-to-paint did not reproduce off a phone, so the guard is on what scales: elements and relayout.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { chromium, webkit } from 'playwright';
 import { open } from './harness.mjs';
 import { at, fixture, reindex } from './fixture.mjs';
 
@@ -147,3 +148,74 @@ test('the top jump goes to the oldest letter held', async () => {
 		await B.close();
 	}
 });
+
+// A letter arriving into the conversation while it is windowed (the inbox's review of #2920).
+const deliver = async (B, parts, l) => {
+	parts['thread/inbox'].letters.push({ threads: ['inbox'], to: 'inbox', ...l });
+	parts['thread/inbox'].count++;
+	B.loom.set(reindex(parts));
+	await B.page.waitForFunction((id) => window.__board.letters.some((x) => x.id === id), l.id, {
+		timeout: 30_000
+	});
+};
+
+for (const browserType of [webkit, chromium]) {
+	test(`${browserType.name()}: a reply today to a letter weeks back is mounted, under the letter it answers`, async () => {
+		const parts = big();
+		const B = await open({ parts, browserType, viewport: PHONE });
+		try {
+			const { page } = B;
+			await holdAll(B);
+			assert.equal(await page.locator('[data-letter="letter:pad:20"]').count(), 0);
+			await deliver(B, parts, {
+				id: 'letter:pad:reply-today',
+				at: at(100 + HELD + 1),
+				from: 's-pad-0001',
+				person: false,
+				re: 'letter:pad:20',
+				body: 'an answer to a letter weeks back'
+			});
+			const reply = page.locator('[data-letter="letter:pad:reply-today"]');
+			await reply.waitFor();
+			assert.equal(await page.locator('[data-letter="letter:pad:20"]').count(), 1);
+			assert.ok((await mounted(page)) < 400);
+			assert.deepEqual(B.errors, []);
+		} finally {
+			await B.close();
+		}
+	});
+
+	test(`${browserType.name()}: a reader scrolled up stays on his letter while a new one arrives`, async () => {
+		const parts = big();
+		const B = await open({ parts, browserType, viewport: PHONE });
+		try {
+			const { page } = B;
+			await holdAll(B);
+			await page.$eval(CONV, (p) => (p.scrollTop = p.scrollHeight - p.clientHeight - 3000));
+			await page.waitForTimeout(300);
+			const on = await page.$eval(CONV, (p) => {
+				const top = p.getBoundingClientRect().top;
+				const el = [...p.querySelectorAll('[data-letter]')].find(
+					(e) => e.getBoundingClientRect().top > top + 50
+				);
+				return el.dataset.letter;
+			});
+			const y = () =>
+				page.locator(`[data-letter="${on}"]`).evaluate((e) => e.getBoundingClientRect().top);
+			const before = await y();
+			for (let i = 1; i <= 3; i++)
+				await deliver(B, parts, {
+					id: `letter:pad:new-${i}`,
+					at: at(100 + HELD + i),
+					from: 's-pad-0001',
+					person: false,
+					body: `a new letter ${i}`
+				});
+			await page.waitForTimeout(300);
+			assert.equal(await y(), before, 'the letter he was reading did not move');
+			assert.deepEqual(B.errors, []);
+		} finally {
+			await B.close();
+		}
+	});
+}

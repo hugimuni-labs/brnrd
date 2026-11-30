@@ -64,6 +64,8 @@
 				b.shown.delete(t.id);
 				b.reach.delete(t.id);
 			}
+			if (low) b.away.delete(t.id);
+			else if (!b.away.has(t.id)) b.away.add(t.id);
 		};
 		const ro = new ResizeObserver(() => low && (p.scrollTop = p.scrollHeight));
 		p.addEventListener('scroll', keep, { passive: true });
