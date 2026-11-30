@@ -49,11 +49,6 @@
 		const { roots } = tree;
 		if (!inbox) return 0;
 		let from = Math.max(0, roots.length - (b.shown.get(col) ?? WINDOW));
-		if (b.away.has(col)) {
-			const i = held ? roots.findIndex((r) => r.id === held) : -1;
-			if (i >= 0) from = Math.min(from, i);
-			else held = roots[from]?.id ?? null;
-		} else held = null;
 		const reach = b.reach.get(col);
 		if (reach) {
 			const byId = new Map(letters.map((l) => [l.id, l]));
@@ -66,6 +61,12 @@
 			const i = l ? roots.indexOf(l) : -1;
 			if (i >= 0) from = Math.min(from, i);
 		}
+		if (b.away.has(col)) {
+			const i = held ? roots.findIndex((r) => r.id === held) : -1;
+			if (i >= 0) from = Math.min(from, i);
+			// A wider window has an earlier edge. Hold that edge through the next arrival.
+			held = roots[from]?.id ?? null;
+		} else held = null;
 		return from;
 	});
 	$effect(() => void (hidden = start));
