@@ -173,10 +173,51 @@ for (const browserType of [chromium, webkit]) {
 			await row('First thought').click();
 			assert.equal(await editor.inputValue(), 'First thought');
 			await row('Second thought').waitFor();
-			assert.equal(await row('First thought').getAttribute('aria-pressed'), 'true');
+			// the message in the box is never on the shelf
+			assert.equal(await row('First thought').count(), 0);
 			await row('Second thought').click();
 			assert.equal(await editor.inputValue(), 'Second thought');
 			await row('First thought').waitFor();
+			assert.equal(await row('Second thought').count(), 0);
+			assert.deepEqual(B.errors, []);
+		} finally {
+			await B.close();
+		}
+	});
+}
+
+// His phone, 2026-11-30 12:17Z: with a message typed, a drop on a stashed one deleted the typed one. The box's own
+// text is saved after a pause; it must never join the shelf, where it pushed the stashed row up under his finger.
+for (const browserType of [chromium, webkit]) {
+	test(`${browserType.name()}: at 390px with a message typed, drop on a stashed one drops that one and nothing else`, async () => {
+		const B = await open({ browserType, viewport: PHONE });
+		try {
+			const { page } = B;
+			const editor = page.locator('#say');
+			const row = (text) => page.locator('.draft-pick').filter({ hasText: text });
+			await editor.fill('Stashed one');
+			await page.getByRole('button', { name: 'Stash this message' }).click();
+			await row('Stashed one').waitFor();
+			await editor.fill('Typed now');
+			// where his finger goes: the drop beside the stashed message, as it stood when he aimed
+			const drop = await page.getByRole('button', { name: 'Drop draft Stashed one' }).boundingBox();
+			// the pause that saves what is in the box, and past it
+			await page.waitForTimeout(7000);
+			assert.equal(await row('Typed now').count(), 0, 'the typed message is not on the shelf');
+			assert.deepEqual(
+				await page.getByRole('button', { name: 'Drop draft Stashed one' }).boundingBox(),
+				drop,
+				'the stashed row has not moved under his finger'
+			);
+			await page.mouse.click(drop.x + drop.width / 2, drop.y + drop.height / 2);
+			await page.waitForFunction(() => !document.querySelector('.draft-pick'));
+			await page.waitForTimeout(300);
+			assert.equal(await editor.inputValue(), 'Typed now');
+			const stashed = B.loom.drafts.find((d) => d.body === 'Stashed one').id;
+			assert.deepEqual(
+				B.loom.drafts.filter((d) => d.drop).map((d) => d.id),
+				[stashed]
+			);
 			assert.deepEqual(B.errors, []);
 		} finally {
 			await B.close();

@@ -8,9 +8,12 @@
 	const target = $derived(b.draftThread ?? b.onScreen ?? undefined);
 	let expanded = $state(false);
 	let showAll = $state(false);
-	const count = $derived(b.draftsHere.length);
+	// The shelf holds the stashed messages only. The one in the box is saved too, after a pause, but listing it there
+	// put a row under his finger and its drop emptied the box (his phone, 2026-11-30 12:17Z).
+	const stashed = $derived(b.draftsHere.filter((d) => d.id !== b.draftId));
+	const count = $derived(stashed.length);
 	const chosen = $derived(b.draftItems.find((d) => d.id === b.draftId));
-	const visible = $derived(showAll ? b.draftsHere : b.draftsHere.slice(-3));
+	const visible = $derived(showAll ? stashed : stashed.slice(-3));
 	let ta: HTMLTextAreaElement | undefined = $state();
 	let area: HTMLDivElement | undefined = $state();
 	// The shelf folds when he presses or focuses something outside the composer. Not on focusout: Safari gives a
@@ -93,12 +96,7 @@
 				>{/if}
 			{#each visible as row (row.id)}
 				<div class="draft-row">
-					<button
-						type="button"
-						class="draft-pick"
-						aria-pressed={row.id === b.draftId}
-						onclick={() => b.pickDraft(row)}
-					>
+					<button type="button" class="draft-pick" onclick={() => b.pickDraft(row)}>
 						<Mark m={{ kind: 'letter', state: 'draft' }} />
 						<span>{row.body.replace(/\s+/g, ' ')}</span>
 						{#if row.comments?.length}
