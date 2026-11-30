@@ -307,15 +307,28 @@ def candidates(home, facts, thread: str, children=(), now: float | None = None) 
     return _one(shared, thread, children)
 
 
+_GOALS: dict = {}
+
+
 def active_goals(home, tip: str | None = None) -> list[dict[str, str]]:
-    """Read the public fields of active, landed goals."""
+    """Read the public fields of active, landed goals, once per self main tip: every boundary asks."""
     from .lifecycle import main_tip
-    from .selfrepo import ReadmeError, git, parse_frontmatter
 
     repo = home.root / "self"
     if not (repo / ".git").exists():
         return []
     tip = tip or main_tip(repo)
+    key = (str(repo), tip)
+    if key not in _GOALS:
+        if len(_GOALS) > 16:
+            _GOALS.clear()
+        _GOALS[key] = _read_goals(repo, tip)
+    return [dict(goal) for goal in _GOALS[key]]
+
+
+def _read_goals(repo, tip: str) -> list[dict[str, str]]:
+    from .selfrepo import ReadmeError, git, parse_frontmatter
+
     goals = []
     entries = git(repo, "ls-tree", "-z", tip, "goals/").stdout
     for entry in entries.split("\0"):
