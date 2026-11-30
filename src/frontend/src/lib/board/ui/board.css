@@ -2100,9 +2100,6 @@
 	min-width: 0;
 	text-align: left;
 }
-.brd .draft-pick[aria-pressed='true'] {
-	background: #f3f5f8;
-}
 .brd .draft-pick span {
 	overflow: hidden;
 	text-overflow: ellipsis;
