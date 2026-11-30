@@ -10,6 +10,9 @@ before(async () => {
 	const parts = fixture();
 	// bravo waits for his verdict and every wish on it is delivered or closed
 	parts['thread/bravo'].board = { ...parts['thread/bravo'].board, ready: true };
+	const charlie = parts['thread/charlie'];
+	charlie.board = { state: 'your-call', waits: true, strand: 'working' };
+	charlie.strands[0].state = 'working';
 	B = await open({ viewport: { width: 375, height: 812 }, parts: reindex(parts) });
 });
 after(() => B?.close());
@@ -47,6 +50,7 @@ test('at 375px a thread that waits and is ready says one thing on one line, unde
 	await B.page.waitForFunction(() => window.__board.onScreen === 'bravo');
 	const h = head('bravo');
 	assert.equal(await h.locator('.state .say').innerText(), 'waits for you: to settle');
+	assert.equal(await h.locator('.state .pulse.hold').count(), 1);
 	assert.equal(await h.locator('.badge').count(), 0);
 	assert.equal(await h.locator('.why').count(), 0);
 	assert.equal(await h.locator('h2 .home').innerText(), '‹');
@@ -81,6 +85,14 @@ test('at 375px a thread at work names its body, with the bar in front and the st
 	assert.doesNotMatch(await h.locator('.state').innerText(), /s-test/);
 	assert.equal((await oneRow('alpha')).rows, 1);
 	if (process.env.HEAD_SHOTS) await shot(h, 'head-working');
+});
+
+test('a working strand keeps its pulse beside the waiting line', async () => {
+	await B.page.evaluate(() => window.__board.go('charlie'));
+	await B.page.waitForFunction(() => window.__board.onScreen === 'charlie');
+	const h = head('charlie');
+	assert.equal(await h.locator('.state .say').innerText(), 'waits for you');
+	assert.equal(await h.locator('.state .pulse:not(.hold)').count(), 1);
 });
 
 test('the conversation carries no thread mark', async () => {
