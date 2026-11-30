@@ -2,6 +2,7 @@
 	import { bst, STATE_LABEL } from '../order.ts';
 	import { WORDS } from '../../marks.ts';
 	import RenderScope from './RenderScope.svelte';
+	import Mark from '../../Mark.svelte';
 	// One column. The inbox: heading, the call stack, every letter. A thread (6lozd 3, 4958) has no mode: its ledger pinned
 	// on top (a press on the heading grows it over the column), the history with its tapes, the now-line while a body runs.
 	import { tick } from 'svelte';
@@ -22,6 +23,28 @@
 	const now = $derived(
 		strand && strand.state === 'working' ? liveOf(strand, b.model?.live || {}) : null
 	);
+	// One line under the name says the strongest thing in plain words (his 12076): what waits for him, then a thread
+	// that is stuck, then its body at work, else its state. The body's id is for the title, not the line.
+	const waiting = $derived(!!(B.open || B.waits));
+	const say = (head: string) =>
+		!B.why
+			? head
+			: B.why.toLowerCase().startsWith(head.toLowerCase())
+				? B.why
+				: `${head}: ${B.why}`;
+	const line = $derived.by(() => {
+		if (waiting && B.ready) return { text: `${WORDS.waits}: to settle`, kind: 'due' };
+		if (waiting) return { text: say(WORDS.waits), kind: 'due' };
+		const ready = B.ready ? ' · to settle' : '';
+		if (B.state === 'mine')
+			return { text: say(B.stall ? 'no body' : STATE_LABEL.mine) + ready, kind: 'mine' };
+		if (strand?.state === 'working')
+			return { text: `${strand.body || 'its body'} is working${ready}`, kind: 'work' };
+		if (strand?.state === 'holding')
+			return { text: `${strand.body || 'its body'} is paused${ready}`, kind: 'hold' };
+		return { text: (inbox ? '' : STATE_LABEL[bst(t)]) + (inbox ? '' : ready), kind: '' };
+	});
+	const folded = $derived(waiting || B.state === 'mine');
 	const steps = $derived(t.steps || []);
 	const ai = $derived(steps.findIndex((s) => !s.receipt));
 
@@ -106,36 +129,44 @@
 	<div class="heading">
 		<h2>
 			<button type="button" class="home" aria-label="back to the overview" onclick={() => b.home()}
-				>‹ threads</button
-			>
-			{#if B.state === 'settled'}<button
+				>‹</button
+			>{#if !inbox}<Mark m={{ kind: 'thread', state: 'one' }} />{/if}<span class="name"
+				>{inbox ? 'conversation' : t.id}</span
+			>{#if B.state === 'settled'}<button
 					type="button"
 					class="unsettle"
 					title="back into the settled stack"
 					onclick={() => (b.settledOpen.delete(t.id), b.persist())}>×</button
-				>{/if}
-			{inbox ? 'conversation' : t.id}{#if t.url}<a
+				>{/if}{#if t.url}<a
 					class="forge"
 					href={t.url}
 					target="_blank"
 					rel="noopener"
-					title="open on the forge">forge</a
-				>{/if}
-			{#if B.state === 'seated'}<span
-					class="pulse"
-					class:hold={B.strand === 'holding'}
-					title="{STATE_LABEL.seated} · {B.strand}"
-				></span>{/if}
-			{#if B.open || B.waits}<span class="badge">{WORDS.waits}</span
-				>{:else if B.state === 'mine'}<span class="badge mine" class:stall={B.stall}
-					>{B.stall ? 'no body' : STATE_LABEL.mine}</span
-				>{/if}
-			{#if B.ready}<span
-					class="badge ready"
-					title="every wish on this thread has a delivery or is closed">to settle</span
+					title="open on the forge"
+					aria-label="open on the forge">↗</a
 				>{/if}
 		</h2>
-		{#if B.why}<div class="why {B.waits ? 'due' : B.state === 'waiting' ? 'waiting' : 'mine'}">
+		<div
+			class="state"
+			data-say={line.kind || undefined}
+			title={strand
+				? `${strand.id.slice(-6)} ${strand.body || ''} ${strand.state || ''}`
+				: undefined}
+		>
+			{#if line.kind === 'work' || line.kind === 'hold'}<span
+					class="pulse"
+					class:hold={line.kind === 'hold'}
+				></span>{/if}<span class="say">{line.text}</span>{#if t.plan?.total}
+				{line.text ? ' · ' : ''}<span class="plan">plan {t.plan.done}/{t.plan.total}</span
+				>{/if}{#if inbox && t.plan?.bytes != null && t.plan?.cap}
+				· <span
+					class="bytes"
+					class:over={t.plan.bytes > t.plan.cap * 0.9}
+					title="Plan bytes, carried at every wake; the conversation's README keeps it under {t.plan
+						.cap}">{t.plan.bytes}/{t.plan.cap} B</span
+				>{/if}
+		</div>
+		{#if B.why && !folded}<div class="why {B.state === 'waiting' ? 'waiting' : 'mine'}">
 				{B.why}
 			</div>{/if}
 		{#if (B.unanswered || []).length}<div class="why unans">
@@ -149,18 +180,6 @@
 					>
 				{/each}
 			</div>{/if}
-		<div class="state">
-			{!inbox ? STATE_LABEL[bst(t)] : ''}{#if strand}
-				· {strand.id.slice(-6)} {strand.body || ''} {strand.state || ''}{/if}{#if t.plan?.total}
-				· <span class="plan">plan {t.plan.done}/{t.plan.total}</span
-				>{/if}{#if inbox && t.plan?.bytes != null && t.plan?.cap}
-				· <span
-					class="bytes"
-					class:over={t.plan.bytes > t.plan.cap * 0.9}
-					title="Plan bytes, carried at every wake; the conversation's README keeps it under {t.plan
-						.cap}">{t.plan.bytes}/{t.plan.cap} B</span
-				>{/if}
-		</div>
 	</div>
 	{#if inbox}<RenderScope name="Calls"><Calls calls={B.calls || []} /></RenderScope>{/if}
 	<div class="messages" bind:this={pane} {onscroll}>

@@ -441,3 +441,42 @@ async function waitFor(ok, ms = 10_000) {
 		await new Promise((r) => setTimeout(r, 50));
 	}
 }
+
+// His 12089 and the rule after the delete bug (2026-11-30): with another message waiting, the one being typed has a row
+// of its own, a one-line preview read from the box. It appears on the first key, moves no stashed row, and its drop is
+// the only control that removes typed text.
+for (const browserType of [chromium, webkit]) {
+	test(`${browserType.name()}: at 390px the message being typed has its own row, and it moves no stashed row`, async () => {
+		const B = await open({ browserType, viewport: PHONE });
+		try {
+			const { page } = B;
+			const editor = page.locator('#say');
+			const now = page.getByRole('button', { name: 'The message you are writing', exact: true });
+			const stashedDrop = page.getByRole('button', { name: 'Drop draft Alone', exact: true });
+			// alone in the box, a message has no row
+			await editor.pressSequentially('Alone');
+			assert.equal(await now.count(), 0);
+			await page.getByRole('button', { name: 'Stash this message' }).click();
+			await stashedDrop.waitFor();
+			const before = await stashedDrop.boundingBox();
+			await editor.pressSequentially('T');
+			await now.waitFor();
+			assert.equal(await now.locator('span').textContent(), 'T');
+			await editor.pressSequentially('yped');
+			await editor.press('Enter');
+			await editor.pressSequentially('now');
+			assert.equal(await now.locator('span').textContent(), 'Typed now');
+			assert.deepEqual(await stashedDrop.boundingBox(), before, 'the stashed row stayed put');
+			await page.waitForTimeout(7000);
+			assert.deepEqual(await stashedDrop.boundingBox(), before, 'and stays put past the save');
+			assert.equal(await now.count(), 1);
+			await page.getByRole('button', { name: 'Drop the message you are writing' }).click();
+			await page.waitForFunction(() => !document.querySelector('#say').value);
+			assert.equal(await now.count(), 0);
+			assert.equal(await stashedDrop.count(), 1, 'the stashed message is still there');
+			assert.deepEqual(B.errors, []);
+		} finally {
+			await B.close();
+		}
+	});
+}

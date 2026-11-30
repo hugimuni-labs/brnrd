@@ -192,7 +192,15 @@ for (const browserType of [webkit, chromium]) {
 			const { page } = B;
 			await holdAll(B);
 			await page.$eval(CONV, (p) => (p.scrollTop = p.scrollHeight - p.clientHeight - 3000));
-			await page.waitForTimeout(300);
+			await page.waitForFunction(() => window.__board.away.has('inbox'));
+			const countBeforeWiden = await mounted(page);
+			await page.$eval(CONV, (p) => (p.scrollTop = 0));
+			await page.waitForFunction(
+				([selector, count]) =>
+					document.querySelectorAll(`${selector} [data-letter]`).length > count,
+				[CONV, countBeforeWiden]
+			);
+			const first = await page.locator(`${CONV} [data-letter]`).first().getAttribute('data-letter');
 			const on = await page.$eval(CONV, (p) => {
 				const top = p.getBoundingClientRect().top;
 				const el = [...p.querySelectorAll('[data-letter]')].find(
@@ -212,6 +220,11 @@ for (const browserType of [webkit, chromium]) {
 					body: `a new letter ${i}`
 				});
 			await page.waitForTimeout(300);
+			assert.equal(
+				await page.locator(`${CONV} [data-letter]`).first().getAttribute('data-letter'),
+				first,
+				'the widened window keeps its first letter'
+			);
 			assert.equal(await y(), before, 'the letter he was reading did not move');
 			assert.deepEqual(B.errors, []);
 		} finally {

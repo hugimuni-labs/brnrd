@@ -2071,11 +2071,16 @@
 	flex-shrink: 0;
 }
 .brd .draft-shelf {
-	max-height: min(43dvh, 23rem);
-	overflow: auto;
 	padding: 4px 16px;
 	border-top: 1px solid #bbb;
 	background: #fff;
+}
+.brd .draft-list {
+	max-height: min(43dvh, 23rem);
+	overflow: auto;
+}
+.brd .draft-live small {
+	color: #525252;
 }
 .brd .draft-row {
 	display: flex;
@@ -2092,7 +2097,8 @@
 	min-height: 36px;
 	cursor: pointer;
 }
-.brd .draft-pick {
+.brd .draft-pick,
+.brd .draft-now {
 	display: flex;
 	align-items: center;
 	gap: 8px;
@@ -2100,12 +2106,14 @@
 	min-width: 0;
 	text-align: left;
 }
-.brd .draft-pick span {
+.brd .draft-pick span,
+.brd .draft-now span {
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
-.brd .draft-pick small {
+.brd .draft-pick small,
+.brd .draft-now small {
 	margin-left: auto;
 	white-space: nowrap;
 }
@@ -2157,4 +2165,42 @@
 	padding: 4px 10px;
 	cursor: pointer;
 	box-shadow: 0 1px 3px rgb(0 0 0 / 0.15);
+}
+
+/* a column's title row: the way back, the thread mark, the name, and the forge at the right edge */
+.brd .column h2 {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	white-space: nowrap;
+}
+.brd .column h2 .name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.brd .column h2 a.forge {
+	margin-left: auto;
+	padding: 0 4px;
+}
+.brd .column h2 .unsettle {
+	float: none;
+}
+.brd .heading .state .pulse {
+	margin: 0 6px 0 0;
+}
+.brd .heading .state[data-say='due'] .say {
+	color: #9a6a00;
+	font-weight: 600;
+}
+.brd .heading .state[data-say='mine'] .say {
+	color: #3a6fb0;
+}
+@media (max-width: 799px) {
+	.brd .column h2 .home {
+		min-width: 44px;
+		margin: -8px 0 -8px -12px;
+		padding: 8px 0 8px 12px;
+		text-align: left;
+	}
 }
