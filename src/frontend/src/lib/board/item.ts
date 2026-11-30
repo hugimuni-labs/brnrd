@@ -3,7 +3,7 @@
 import type { Letter, Result, Wish } from './types.ts';
 import { mark, type MarkRef } from '../marks.ts';
 
-const CLOSED = new Set(['accepted', 'dropped', 'declined', 'answered', 'expired']);
+export const CLOSED = new Set(['accepted', 'dropped', 'declined', 'answered', 'expired']);
 const STARTED = new Set(['scoped', 'granting', 'delivered']);
 // How far along a wish is, by its ledger state: not started, in work, closed. An agreeing or dropping verdict closes
 // it; a correcting one sends it back to work (wishes.py keeps that verdict on the wish until the next delivery).

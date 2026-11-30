@@ -66,12 +66,15 @@ test('a thread’s steps sit under the wish they cite, none loose, no unplanned 
 
 test('the order holds for 10 s, then moves once; the same data moves nothing (proof-order, proof-hold)', async () => {
 	// Include the quiet column so its move tests the reorder hold on an existing column.
-	// the overview's folded line holds the filters (the tiles are off the board)
+	// The fold under the tree is the set a person presses. The pointer still leaves any column
+	// a previous test clicked: a column under the pointer holds the order (column mouseenter).
 	await B.page.locator('#overview .ov-fold-line').click();
-	const filters = B.page.getByRole('group', { name: 'show threads' });
-	await filters.getByRole('button', { name: 'Waits for you 1' }).click();
-	await filters.getByRole('button', { name: 'Stuck 2' }).click();
-	await filters.getByRole('button', { name: 'Quiet 1' }).click();
+	const filters = B.page.locator('#overview .ov-filters');
+	const click = (name) => filters.locator('button', { hasText: name }).click();
+	await click('Waits for you 1');
+	await click('Stuck 2');
+	await click('Quiet 1');
+	await B.page.mouse.move(0, 0);
 	const first = await order();
 	assert.equal(first.indexOf('foxtrot'), 3);
 	B.loom.set(reindex(fixture()));
