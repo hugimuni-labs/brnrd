@@ -66,7 +66,8 @@ test('an ask on the desk says the wish it serves; a verdict carries no such line
 
 test('a delivery on the desk opens its delivery row in the thread', async () => {
 	const v = B.page.locator('#desk .call[data-wish="w-bravo0000000"]');
-	await v.locator('.q').click();
+	// The body, not a button. CallCard has no .q; onOpen is openCall.
+	await v.locator('.sentence').click();
 	await B.page
 		.locator('[data-column="bravo"] [data-item="w-bravo0000000:delivery"].highlight')
 		.waitFor();
