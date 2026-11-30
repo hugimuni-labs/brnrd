@@ -2,6 +2,10 @@
 // agent-written page must not be able to do, and the server sets a cookie and
 // answers /v1 so a missing sandbox would show a leak. No CORS header: a missing
 // sandbox must be able to fetch /v1, or the failure would be CORS instead.
+//
+// The shipped header keeps default-src 'none', which blocks this fetch with or
+// without the sandbox, so it would prove nothing about the sandbox. The probe
+// drops that one directive. Pytest asserts the real header, default-src included.
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
@@ -26,6 +30,13 @@ const headers = Object.fromEntries(
 		)
 		.map(([, key, value]) => [key, value])
 );
+// Drop default-src so the fetch fails only because the sandbox gives the page an opaque origin.
+if (headers['Content-Security-Policy']) {
+	headers['Content-Security-Policy'] = headers['Content-Security-Policy'].replace(
+		/default-src 'none'; /,
+		''
+	);
+}
 
 const html = `<!doctype html>
 <meta charset="utf-8">

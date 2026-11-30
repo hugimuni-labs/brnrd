@@ -1377,6 +1377,10 @@ class Pusher:
         # Empty after a restart, so the next push sends every live page again.
         self.page_sha: dict[str, str] = {}
         self.page_dead: set[str] = set()
+        # Last ledger fold for pages. At most once per RETRY: the verb already pushed.
+        self.page_looked: float | None = None
+        # A page the cloud refused. Not raised from step, and it does not pace parts.
+        self.page_failing: tuple[Exception, object] | None = None
 
     def step(self, config) -> None:
         from .gates import state_dir
@@ -1395,10 +1399,14 @@ class Pusher:
             self.attempted is None or now - self.attempted >= wait)
         parts_due = bool(hashes) and hashes != self.sent
         # A pages-only tick must not ride an empty parts batch: that would drop every part.
-        if ready and (parts_due or self._pages_due()):
+        # The fold is once a minute, and only on a tick free to push. An idle loom
+        # does not stat the ledger on every pass to learn that no page moved.
+        pages_due = self._pages_due(now) if ready else False
+        if ready and (parts_due or pages_due):
             self.attempted = now
-            self.worker = threading.Thread(target=self._put, args=(gate, held, hashes, not parts_due),
-                                           name="loom-parts", daemon=True)
+            self.worker = threading.Thread(
+                target=self._put, args=(gate, held, hashes, not parts_due, pages_due),
+                name="loom-parts", daemon=True)
             self.worker.start()
         if self.failing is not None:
             raise self.failing[0].with_traceback(self.failing[1])
@@ -1418,14 +1426,22 @@ class Pusher:
         return [gzip.compress(json.dumps({"keys": keys, "parts": b}, separators=(",", ":")).encode(), 6)
                 for b in bodies]
 
-    def _pages_due(self) -> bool:
-        """True when a page fact is ahead of what this process last pushed. A non-Home never is."""
+    def _pages_due(self, now: float) -> bool:
+        """True when a page fact is ahead of what this process last pushed.
+
+        At most one ledger fold per RETRY. A non-Home never is. The verb already
+        pushed the page; this look is the retry and the expiry path.
+        """
         if not isinstance(self.parts.home, Home):
             return False
+        if self.page_looked is not None and now - self.page_looked < self.RETRY:
+            return False
+        self.page_looked = now
         from .pages import pages_unsynced
         return pages_unsynced(self.parts.home, self.page_sha, self.page_dead)
 
-    def _put(self, state_dir: Path, held: dict, hashes: dict, pages_only: bool = False) -> None:
+    def _put(self, state_dir: Path, held: dict, hashes: dict, pages_only: bool = False,
+             sync_pages: bool = True) -> None:
         from brr.gates import cloud
         try:
             state = cloud._load_state_from_dir(state_dir)
@@ -1445,14 +1461,12 @@ class Pusher:
                         err.status_code = resp.status_code  # type: ignore[attr-defined]
                         raise err
                     self.sent = dict(resp.json().get("hashes") or {})
-            if isinstance(self.parts.home, Home):
-                from .pages import sync_cloud
-                sync_cloud(self.parts.home, state, self.page_sha, self.page_dead)
             self.failing, self.refused, self.told = None, None, None
         except cloud.HomeSubscriptionNeeded as exc:
             # A state only the person changes: no degraded step, one notice, the next push after Retry-After.
             self.failing, self.refused = None, exc
             self.refused_until = time.monotonic() + (exc.retry_after or self.RETRY)
+            return
         except Exception as exc:
             from .snapshot import withheld
             if withheld(exc):
@@ -1460,6 +1474,35 @@ class Pusher:
                 exc = BoardWithheld("board withheld: the person has not said yes to showing it on brnrd.dev;"
                                     " they answer there, signed in")
             self.failing = (exc, exc.__traceback__)
+            return
+        if sync_pages:
+            self._sync_pages(state)
+
+    def _sync_pages(self, state: dict) -> None:
+        """Push pages without pacing or degrading the parts lane.
+
+        A 451 is the activity lane itself, so it stays on the shared failing
+        path. Any other page refusal stays here, and the next parts push still
+        runs at EVERY.
+        """
+        if not isinstance(self.parts.home, Home):
+            return
+        from brr.gates import cloud
+        from .pages import sync_cloud
+        try:
+            sync_cloud(self.parts.home, state, self.page_sha, self.page_dead)
+            self.page_failing = None
+        except cloud.HomeSubscriptionNeeded as exc:
+            self.failing, self.refused = None, exc
+            self.refused_until = time.monotonic() + (exc.retry_after or self.RETRY)
+        except Exception as exc:
+            from .snapshot import withheld
+            if withheld(exc):
+                exc = BoardWithheld("board withheld: the person has not said yes to showing it on brnrd.dev;"
+                                    " they answer there, signed in")
+                self.failing = (exc, exc.__traceback__)
+                return
+            self.page_failing = (exc, exc.__traceback__)
 
 
     def _tell_refused(self, refused) -> None:

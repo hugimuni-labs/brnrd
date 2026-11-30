@@ -16,6 +16,9 @@ from sqlalchemy.orm import Session
 
 from brr.loom.runtime.pages import PAGE_DAYS, PAGE_MAX, SHA_RE, name_ok, page_headers, token_ok
 
+# One account's live pages. Past this the next new token is a 413; a republish is not.
+PAGE_ACCOUNT_CAP = 100
+
 from ..auth import get_db
 from ..models import LivePage
 
@@ -47,7 +50,8 @@ def drop_pages(db: Session, account_id: str, repo_id: str | None) -> None:
     db.execute(stmt)
 
 
-def _naive_utc(when: datetime) -> datetime:
+def _as_utc(when: datetime) -> datetime:
+    """The same instant as an aware UTC datetime. A naive value is already UTC."""
     if when.tzinfo is None:
         return when.replace(tzinfo=timezone.utc)
     return when.astimezone(timezone.utc)
@@ -56,7 +60,15 @@ def _naive_utc(when: datetime) -> datetime:
 def page_expired(row: LivePage, *, now: datetime | None = None) -> bool:
     if row.expires_at is None:
         return True
-    return _naive_utc(row.expires_at) <= (now or datetime.now(timezone.utc))
+    return _as_utc(row.expires_at) <= (now or datetime.now(timezone.utc))
+
+
+def drop_expired(db: Session, account_id: str, *, now: datetime | None = None) -> None:
+    """Delete this account's expired rows. The caller commits."""
+    when = now or datetime.now(timezone.utc)
+    for row in db.query(LivePage).filter(LivePage.account_id == account_id).all():
+        if page_expired(row, now=when):
+            db.delete(row)
 
 
 async def read_capped(request: Request) -> bytes:
@@ -73,11 +85,24 @@ async def read_capped(request: Request) -> bytes:
 
 def store_page(db: Session, *, token: str, account_id: str, repo_id: str | None,
                name: str, sha: str, body: bytes) -> None:
-    """Insert or replace one token. A token another account already holds is a 404."""
+    """Insert or replace one token. A token another account already holds is a 404.
+
+    Expired rows for this account go first, so they do not consume the cap.
+    The next new token past the cap is a 413; replacing one this account holds is not.
+    """
+    drop_expired(db, account_id)
+    db.flush()  # sessions run autoflush=False; the cap must not count a row just deleted
     row = db.get(LivePage, token)
     if row is not None and row.account_id != account_id:
+        db.commit()
         raise HTTPException(status_code=404, detail="not found")
     if row is None:
+        held = db.query(LivePage).filter(LivePage.account_id == account_id).count()
+        if held >= PAGE_ACCOUNT_CAP:
+            db.commit()
+            raise HTTPException(
+                status_code=413,
+                detail=f"an account holds at most {PAGE_ACCOUNT_CAP} live pages")
         row = LivePage(token=token, account_id=account_id)
         db.add(row)
     row.account_id = account_id
@@ -95,6 +120,9 @@ def get_page(token: str, db: Session = Depends(get_db)):
         return _not_found()
     row = db.get(LivePage, token)
     if row is None or page_expired(row):
+        if row is not None:
+            db.delete(row)
+            db.commit()
         return _not_found()
     return Response(content=row.body, media_type=None, headers=dict(page_headers()))
 

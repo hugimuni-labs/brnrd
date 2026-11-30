@@ -110,6 +110,7 @@
 			>{/if}
 		<div class="body"><Chips text={q[1]} /></div>
 		{#if l.page}
+			<!-- eslint-disable svelte/no-navigation-without-resolve -- an external page: the link is the key -->
 			<a
 				class="page"
 				href={l.page.url}
@@ -118,6 +119,7 @@
 				title={l.page.name}
 				onclick={(e) => e.stopPropagation()}>open page</a
 			>
+			<!-- eslint-enable svelte/no-navigation-without-resolve -->
 		{/if}
 		{#if st.length}<div class="stamps">
 				{#each st as s, i (i)}<span class="stamp {s.cls}" title={s.title}>{s.text}</span>{/each}

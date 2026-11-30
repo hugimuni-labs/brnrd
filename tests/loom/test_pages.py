@@ -12,7 +12,7 @@ from brr.loom.runtime.board import Parts, Pusher, letters_of, serve
 from brr.loom.runtime.config import load_config
 from brr.loom.runtime.home import Home
 from brr.loom.runtime.ledger import append, read_facts
-from brr.loom.runtime.pages import PAGE_MAX, PHONE, page_headers, read_page
+from brr.loom.runtime.pages import PAGE_MAX, PHONE, fold_pages, page_headers, read_page
 from brr.loom.runtime.port import fact_from_port
 
 STRAND = "s-test"
@@ -202,3 +202,71 @@ def test_a_pages_only_push_on_a_bare_home_sends_nothing(tmp_path, monkeypatch):
     bag = SimpleNamespace(home=SimpleNamespace(root=tmp_path), parts={}, hashes={}, changed=None)
     Pusher(bag)._put(tmp_path, {}, {}, True)
     assert calls == []
+
+
+def _gate(home):
+    gates = home.root / "loom" / "gates"
+    gates.mkdir(parents=True)
+    (gates / "cloud.json").write_text('{"brnrd_url": "https://brnrd.test", "token": "t"}\n')
+
+
+def test_an_idle_loom_folds_pages_once_a_minute(tmp_path, monkeypatch, capsys):
+    """No page moved: thirty ticks read the ledger once, not once per tick."""
+    home, room = _home(tmp_path)
+    assert _run(room, _html(tmp_path, "drawing.html", "<html><p>one</p></html>")) == 0
+    capsys.readouterr()
+    _gate(home)
+    page = next(iter(fold_pages(read_facts(home)).values()))
+    board = Parts(home, lambda: load_config(home.root))
+    pusher = Pusher(board)
+    pusher.page_sha[page.token] = page.sha
+    import brr.loom.runtime.pages as pages_mod
+    reads = {"n": 0}
+    real = pages_mod.read_facts
+
+    def counting(one):
+        reads["n"] += 1
+        return real(one)
+
+    monkeypatch.setattr(pages_mod, "read_facts", counting)
+    config = load_config(home.root)
+    for _ in range(30):
+        pusher.step(config)
+    assert reads["n"] == 1
+    assert pusher.worker is None
+
+
+def test_a_page_refusal_does_not_hold_the_parts_lane(tmp_path, monkeypatch, capsys):
+    """Parts keep EVERY while a page PUT returns 500. The board does not degrade."""
+    import brr.loom.runtime.board as board_mod
+    home, room = _home(tmp_path)
+    assert _run(room, _html(tmp_path, "drawing.html", "<html><p>one</p></html>")) == 0
+    capsys.readouterr()
+    _gate(home)
+    calls = []
+
+    def fake(method, url, **kwargs):
+        calls.append((method, url))
+        return _Resp(500 if "/daemons/pages/" in url else 200)
+
+    monkeypatch.setattr("brr.gates.cloud._load_state_from_dir",
+                        lambda _dir: {"brnrd_url": "https://brnrd.test", "token": "t"})
+    monkeypatch.setattr("brr.gates.cloud._send", fake)
+    clock = {"t": 1_000.0}
+    monkeypatch.setattr(board_mod.time, "monotonic", lambda: clock["t"])
+    board = Parts(home, lambda: load_config(home.root))
+    board.parts = {"index": {"n": 1}}
+    board.hashes = {"index": "h1"}
+    pusher = Pusher(board)
+    config = load_config(home.root)
+    pusher.step(config)
+    pusher.worker.join(timeout=5)
+    clock["t"] += pusher.EVERY
+    pusher.step(config)
+    pusher.worker.join(timeout=5)
+    parts = [url for method, url in calls if method == "PUT" and "/loom/parts" in url]
+    pages = [url for method, url in calls if "/daemons/pages/" in url]
+    assert len(parts) == 2
+    assert len(pages) == 1
+    assert pusher.failing is None
+    assert pusher.page_failing is not None

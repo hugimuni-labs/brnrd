@@ -276,7 +276,7 @@ def _push(state, token: str, *, method: str, body: bytes | None = None,
 
 
 def _where(home, token: str, result: str) -> Published:
-    """Pick the URL he can paste. A withheld lane does not hand him a dead cloud link."""
+    """Pick the URL to paste. A withheld lane does not hand back a dead cloud link."""
     from .config import load_config
     state = _gate(home)
     cloud = (state["brnrd_url"].rstrip("/") + "/p/" + token) if state else ""

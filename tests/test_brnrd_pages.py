@@ -17,7 +17,7 @@ from brnrd import create_app  # noqa: E402
 from brnrd.config import Settings  # noqa: E402
 from brnrd.inbox import CapturingForwarder  # noqa: E402
 from brnrd.models import Account, LivePage  # noqa: E402
-from brnrd.routers.pages import declared_over_cap  # noqa: E402
+from brnrd.routers.pages import PAGE_ACCOUNT_CAP, declared_over_cap  # noqa: E402
 from brr.loom.runtime.pages import PAGE_MAX, page_headers  # noqa: E402
 from test_brnrd_loom import _account, _relay_token, _repo  # noqa: E402
 
@@ -146,3 +146,37 @@ def test_deleting_the_account_deletes_the_page(client, monkeypatch):
         delete_account(db, Settings(stripe_api_key="sk_test"), account)
     with client.app.state.SessionLocal() as db:
         assert db.query(LivePage).count() == 0
+
+
+def test_an_account_holds_100_pages_and_an_expired_row_is_dropped(client):
+    headers, _session = _account(client)
+    relay = _relay_token(client, headers, _repo(client, headers))
+    with client.app.state.SessionLocal() as db:
+        account_id = db.query(Account).one().id
+        for i in range(PAGE_ACCOUNT_CAP):
+            db.add(LivePage(
+                token=f"{i:043d}", account_id=account_id, repo_id=None, name="drawing",
+                sha="ab" * 32, body=b"<html></html>",
+                expires_at=datetime.now(timezone.utc) + timedelta(days=1)))
+        db.commit()
+    extra = "z" * 43
+    refused = _put(client, relay, extra, b"<html><p>no</p></html>")
+    assert refused.status_code == 413
+    assert refused.json()["detail"] == f"an account holds at most {PAGE_ACCOUNT_CAP} live pages"
+    # Replacing a token this account holds is not a new page.
+    assert _put(client, relay, f"{0:043d}", b"<html><p>same</p></html>").status_code == 200
+    with client.app.state.SessionLocal() as db:
+        row = db.get(LivePage, f"{1:043d}")
+        row.expires_at = datetime.now(timezone.utc) - timedelta(days=1)
+        db.commit()
+    # The next PUT drops the expired row, then accepts the new token.
+    assert _put(client, relay, extra, b"<html><p>yes</p></html>").status_code == 200
+    with client.app.state.SessionLocal() as db:
+        assert db.get(LivePage, f"{1:043d}") is None
+        row = db.get(LivePage, extra)
+        assert row is not None
+        row.expires_at = datetime.now(timezone.utc) - timedelta(days=1)
+        db.commit()
+    assert client.get(f"/p/{extra}").status_code == 404
+    with client.app.state.SessionLocal() as db:
+        assert db.get(LivePage, extra) is None
