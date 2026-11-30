@@ -999,6 +999,39 @@ def test_verdicts_age_on_an_idle_board_but_asks_stay_open(parts, monkeypatch):
     assert web["since"] == board._iso(asked_at)
 
 
+def test_asks_are_ranked_by_what_they_hold_then_by_age_each_with_its_reason(parts):
+    """Letter 12064: an ask that holds a goal comes before one that holds only a wish, then the oldest;
+    the top one says so on its card without a reminder (his case: the growth ask w-8jbvlj0c1e1r)."""
+    from datetime import datetime, timedelta, timezone
+
+    root = parts.home.root
+    now = datetime.now(timezone.utc)
+
+    def at(hours_ago):
+        return (now - timedelta(hours=hours_ago)).isoformat()
+
+    for thread in ("web", "docs"):
+        letter = inject_letter(root, to="thread:inbox", body=f"Work on {thread}")
+        append(parts.home, Fact(kind="wish", by="person:test", id=f"w-{thread}", at=at(80), data={
+            "wish": f"w-{thread}", "says": [[letter, 0, None]], "from": "person",
+            "line": f"Work on {thread}", "thread": thread}))
+    append(parts.home, Fact(kind="wish.goal", by="strand:s-test-work", at=at(79),
+                            data={"wish": "w-docs", "goal": "growth"}))
+    for ident, thread, parent, hours in (("w-oldest", "web", "w-web", 48), ("w-older", "web", "w-web", 30),
+                                         ("w-growth", "docs", "w-docs", 2)):
+        append(parts.home, Fact(kind="wish", by="strand:s-test-work", id=ident, at=at(hours), data={
+            "wish": ident, "says": [], "from": "resident", "line": f"Ask {ident}?", "thread": thread,
+            "parent": parent}))
+
+    assert parts.step()
+    calls = [c for t in ("web", "docs") for c in parts.parts[f"thread/{t}"]["board"]["calls"]]
+    ranked = sorted((c for c in calls if c["kind"] == "ask"), key=lambda c: c["rank"])
+    assert [c["wish"] for c in ranked] == ["w-growth", "w-oldest", "w-older"]
+    assert ranked[0]["why"].startswith("first: holds the growth goal; open since ")
+    assert ranked[1]["why"].startswith("holds only its wish, no goal; open since ")
+    assert "first" not in ranked[1]["why"]
+
+
 def test_holding_strand_shows_its_rest_reason():
     from brr.loom.runtime.board import board_state
 

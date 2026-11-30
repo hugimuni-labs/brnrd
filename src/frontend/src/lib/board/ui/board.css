@@ -1813,6 +1813,13 @@
 		font-size: 12px;
 		margin: 2px 0 4px;
 	}
+	.brd .desk .desk-why {
+		font-size: 12px;
+		margin: 0 0 4px;
+	}
+	.brd .desk .desk-why[data-rank='1'] {
+		font-weight: 600;
+	}
 	.brd .desk .desk-thread {
 		color: var(--parch);
 		border: 0;

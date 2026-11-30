@@ -655,3 +655,31 @@ def test_inbox_keepalive_shows_goals_before_unease_and_the_closing_line(worker, 
     assert "wakes at: the next letter\n" in reason
     assert reason.endswith(f"{_GOAL_LINE}\n{fuel}\nunease: check growth\n{_GOAL_CLOSE}\n")
     assert "--pick" not in reason
+
+
+def test_the_next_lines_name_the_top_goals_blocker_before_the_oldest_row(ledger, monkeypatch):
+    """Letter 12062: the boundary's ``held next:`` and the status ``next:`` follow the goal, not the queue."""
+    home, seat = ledger
+    goal = {"id": "growth", "stands": "s", "next": "n", "now": "a named list", "stake": "k"}
+    monkeypatch.setattr(idle, "active_goals", lambda home, tip=None: [goal])
+    at = lambda hours: datetime.fromtimestamp(time.time() - hours * 3600, timezone.utc).isoformat()  # noqa: E731
+    for ident, line, hours in (("w-oldrow", "Tidy the old row", 50), ("w-pilot", "Name the people", 20)):
+        letter = inject_letter(home.root, to="thread:work", body=line)
+        append(home, Fact(kind="wish", by="person:test", id=ident, at=at(hours), data={
+            "wish": ident, "says": [[letter, 0, None]], "from": "person", "line": line, "thread": "work"}))
+    append(home, Fact(kind="wish.left", by="strand:s-aaaa-test", at=at(49),
+                      data={"wish": "w-oldrow", "steps": ["sweep the row"], "gen": 1}))
+    append(home, Fact(kind="wish.goal", by="strand:s-aaaa-test", at=at(19),
+                      data={"wish": "w-pilot", "goal": "growth"}))
+    append(home, Fact(kind="wish", by="strand:s-aaaa-test", id="w-theask", at=at(10), data={
+        "wish": "w-theask", "says": [], "from": "resident", "line": "Send the four notes?", "thread": "work",
+        "parent": "w-pilot"}))
+    facts = read_facts(home)
+    main = loom.main_snapshot(home)
+
+    held = loom._held_boundary(home, facts, main, "work")["held_next"]
+    assert held.startswith("goal growth waits on ask w-theask: Send the four notes?"), held
+    assert "· then w-oldrow · sweep the row" in held
+    assert "next: goal growth waits on ask w-theask" in loom._plan(home, "work", facts)
+    # A thread none of whose wishes serves a goal keeps its own next.
+    assert "goal growth" not in loom._held_boundary(home, facts, main, "other")["held_next"]

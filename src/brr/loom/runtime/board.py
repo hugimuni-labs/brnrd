@@ -271,7 +271,36 @@ def calls_of(threads: list[dict], told: dict, facts=()) -> dict[str, list[dict]]
                  if (v := said.get((c["wish"], scope)))), key=lambda v: v["at"], default=None)
         if v and v["at"] > at:
             c["closed"] = {"verdict": v["verdict"], "letter": v["letter"], "at": _iso(v["at"])}
+    rank_asks([c for cs in calls.values() for c in cs if c["kind"] == "ask" and not c.get("closed")], told)
     return calls
+
+
+def goal_held(wish, told: dict) -> str:
+    """The goal an ask holds up: the first ``wish --goal`` on it or up its parents; ``""`` for none."""
+    seen = set()
+    while wish is not None and wish.id not in seen:
+        if wish.goal:
+            return wish.goal
+        seen.add(wish.id)
+        wish = told.get(wish.parent)
+    return ""
+
+
+def _since(at: str) -> str:
+    return at[5:16].replace("T", " ") + "Z" if len(at) >= 16 else at
+
+
+def rank_asks(asks: list[dict], told: dict) -> None:
+    """The resident's order for the person's open asks, in place (letter 12064): ``rank`` 1 is the one to
+    answer first, and ``why`` says in one line what it holds. An ask that holds a goal comes before an ask
+    that holds only a wish; within each, the oldest first."""
+    held = {c["wish"]: goal_held(told.get(c["wish"]), told) for c in asks}
+    asks.sort(key=lambda c: (not held[c["wish"]], c["at"], c["wish"]))
+    for n, c in enumerate(asks, 1):
+        goal = held[c["wish"]]
+        what = f"holds the {goal} goal" if goal else "holds only its wish, no goal"
+        c["rank"] = n
+        c["why"] = f"{'first: ' if n == 1 else ''}{what}; open since {_since(c['at'])}"
 
 
 def verdict_deadline(call: dict) -> float | None:
@@ -894,6 +923,30 @@ def goal_progress(goals: list[dict], told: dict, waits: dict[str, str], now: flo
             row["stalled"] = bool(live) and now - datetime.fromisoformat(moved).timestamp() > GOAL_STALL
         out.append(row)
     return out
+
+
+def goal_blocker(goals: list[dict], told: dict, waits: dict[str, str], thread: str, home_thread: str) -> str:
+    """What holds the top goal, said first in a wake's next lines (letter 12062): the home thread's is the
+    first active goal; another thread's is the first goal one of its open wishes serves, else nothing.
+
+    A goal every live wish of which waits on the person names its oldest ask; one with a runnable step
+    names that step; otherwise an open ask, else the goal's own ``now:``."""
+    from .wishes import _short
+
+    rows = goal_progress(goals, told, waits)
+    if thread != home_thread:
+        served = {goal_held(w, told) for w in told.values() if w.thread == thread and w.open
+                  and w.state != "delivered"}
+        rows = [row for row in rows if row["id"] in served]
+    if not rows:
+        return ""
+    goal = rows[0]
+    asks = sorted(goal["asks"], key=lambda a: (a["at"], a["wish"]))
+    if asks and (goal["blocked"] or not goal.get("move")):
+        return f"goal {goal['id']} waits on ask {asks[0]['wish']}: {_short(asks[0]['line'], 80)}"
+    if move := goal.get("move"):
+        return f"goal {goal['id']} · ready {move['wish']}: {_short(move['step'], 80)}"
+    return f"goal {goal['id']} · now: {_short(goal['now'], 80)}"
 
 
 def compute(home: Home, facts, config, tools: dict, live: dict, person: str | None = None,

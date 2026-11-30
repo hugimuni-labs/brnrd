@@ -405,7 +405,7 @@ def _stop_footer(text: str, *, resting: bool) -> str:
     if not move:
         return ""
     price = _boundary_line(text, "<!-- rest price: ").removesuffix(" -->")
-    if move.startswith("rest costs "):
+    if move.startswith("rest costs ") or " · rest costs " in move:
         return f"{move} · before resting, name what you and the person need most now and what its route waits on"
     keep = f"keep going on what you and the person need most now, not on what is next · top held: {move}"
     if resting and price and move != f"rest costs {price}":
@@ -845,10 +845,19 @@ def _notes_at(room: Path, stdin_text: str) -> str:
         except (OSError, ValueError):
             seen = {}
         body = str(payload.get("session_id") or "")
-        shown = set(seen.get("shown", [])) if seen.get("body") == body else set()
-        text, paths = notes.shown_at(room, payload, shown)
+        now = time.time()
+        # What earlier bodies of this room saw whole, by when: within a wake, a molt's
+        # successor gets a scar's line again, not its text (letter 12062).
+        whole = {p: t for p, t in (seen.get("whole") or {}).items()
+                 if isinstance(t, (int, float)) and now - t < notes.WAKE}
+        mine = seen.get("body") == body
+        shown = set(seen.get("shown", [])) if mine else set()
+        before = set(whole) - shown
+        text, paths = notes.shown_at(room, payload, shown, before)
         if paths:
-            seen_path.write_text(json.dumps({"body": body, "shown": sorted(shown | set(paths))}) + "\n")
+            whole.update({p: now for p in paths if p not in before})
+            seen_path.write_text(json.dumps({"body": body, "shown": sorted(shown | set(paths)),
+                                             "whole": whole}) + "\n")
         try:
             scar_log.record_displays(room, payload, paths)
         except OSError:

@@ -1287,7 +1287,7 @@ def _forge(home: Home) -> str:
 def _plan(home: Home, thread: str, facts: list[Fact]) -> str:
     """The thread's wishes, delivered or accepted over all; no wishes, no plan."""
     from .owners import unanswered_by_thread
-    from .wishes import progress, told
+    from .wishes import progress, told, waits_on
     main, plan = main_snapshot(home), progress(told(facts), thread)
     if plan is None and main.get(thread, {}).get("plan_rows") is None:
         # Neither wishes nor a Plan: the thread is not asked for one.
@@ -1296,9 +1296,22 @@ def _plan(home: Home, thread: str, facts: list[Fact]) -> str:
     parts = [f"plan {plan['done']}/{plan['total']}"] if plan else []
     if unanswered:
         parts.append("unanswered: " + ", ".join(unanswered))
-    if plan and plan.get("next"):
-        parts.append(f"next: {plan['next'][:60]}")
+    found = told(facts)
+    blocker = _goal_blocker(home, found, waits_on(found, main), thread)
+    if blocker or plan and plan.get("next"):
+        parts.append(f"next: {blocker[:100] if blocker else plan['next'][:60]}")
     return " · ".join(parts)
+
+
+def _goal_blocker(home, found, waits, thread: str) -> str:
+    """The top goal's blocker for this thread (board.goal_blocker); a self with no goals says nothing."""
+    from .board import goal_blocker
+    from .idle import active_goals
+    try:
+        goals = active_goals(home)
+    except Exception:  # noqa: BLE001 - a goal file that cannot be read never costs the boundary
+        return ""
+    return goal_blocker(goals, found, waits, thread, home.main_thread()) if goals else ""
 
 
 def _left(facts, thread: str, strand: str) -> str:
@@ -2357,15 +2370,19 @@ def _held_boundary(home, facts, main, thread):
     from .wishes import told, waits_on
 
     found = told(facts)
-    queue = queues(found, waits_on(found, main))
+    heads = waits_on(found, main)
+    queue = queues(found, heads)
     parked = {wish.id for wish, _ in unresolved(found, facts)}
     free = movable(queue, thread, parked)
     rest_price = f"{lapsing_fuel(home)} · {len(free)} movable rows"
+    # The top goal's blocker first, then the queue's row (letter 12062): the oldest row is not the move.
+    blocker = _goal_blocker(home, found, heads, thread)
     if free:
         top = free[0]
-        held_next = f"{top.id} · {held_move(top, queue.blocked.get(top.id, []))}"
+        row = f"{top.id} · {held_move(top, queue.blocked.get(top.id, []))}"
+        held_next = f"{blocker} · then {row}" if blocker else row
     else:
-        held_next = f"rest costs {rest_price}"
+        held_next = (f"{blocker} · " if blocker else "") + f"rest costs {rest_price}"
     return {"held_next": held_next, "rest_price": rest_price if free else ""}
 
 

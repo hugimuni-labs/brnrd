@@ -77,6 +77,63 @@ def test_a_note_opens_at_the_call_that_names_its_trigger_once_per_body(tmp_path,
         _kill(read_facts(home))
 
 
+LOOSE = {
+    # Each trigger word below drew its note at a call that was not its act (letter 12062).
+    "memory/scars/screens/a-gradient.md": "# An SVG gradient needs its own id\ntrigger: mark, gradient\ndate: 2026-08-18\n\nGive each its id.\n",
+    "memory/scars/shell/a-quota-reset.md": "# A quota reset is a rare grant\ntrigger: park, quota\ndate: 2026-09-05\n\nSpend it.\n",
+    "memory/limbs/amazon.md": "# Limb: Amazon\ntrigger: amazon, order, basket\n",
+}
+
+
+def test_a_note_opens_at_its_act_never_at_a_word_in_an_argument_or_a_body(tmp_path, monkeypatch):
+    home, room = _body(tmp_path, monkeypatch, LOOSE)
+    try:
+        def said(command, session):
+            return _context(execute("pre", room, _call(command, session=session)))
+
+        # The calls of the inbox wake of 2026-11-30, through the real hook: none opens its loose note.
+        assert "a-gradient" not in said('gh pr view 2909 --json body --jq ".body | test(\\"mark\\")"', "a")
+        assert "quota" not in said('brnrd runtime wish w-1 --read "waiting: park until ci" --wait ci:o/r@abc', "b")
+        assert "amazon" not in said('brnrd runtime send-self --room . -m "order the rows by age"', "c")
+        # A heredoc's body is what a program reads, not what the call does.
+        assert "a-merge-gated" not in said("python3 - <<'EOF'\nprint('gh pr checks 12')\nEOF", "d")
+        # A command that filters another's output is not the act: ``| grep merge`` merges nothing.
+        assert "a-merge-gated" not in said("git log --oneline | grep 'gh pr merge'", "e")
+        # The same words as the act open them.
+        assert "a-merge-gated" in said("cd /w && BRNRD_SAY=look gh pr checks 12 --watch", "f")
+        assert "screens/a-gradient" in said("brnrd runtime mark w-1", "g")
+        assert "shell/a-quota-reset" in said("brnrd runtime park w-1", "g2")
+        assert "limbs/amazon" in _context(execute("pre", room, json.dumps({
+            "tool_name": "WebFetch", "tool_input": {"url": "https://www.amazon.fr/gp/cart"}, "session_id": "i",
+            "tool_use_id": "w", "hook_event_name": "PreToolUse"})))
+        # Reading a note's own file does not open the note.
+        assert "limbs/amazon" not in _context(execute("pre", room, json.dumps({
+            "tool_name": "Read", "tool_input": {"file_path": "/x/self/memory/limbs/amazon.md"}, "session_id": "j",
+            "tool_use_id": "r", "hook_event_name": "PreToolUse"})))
+    finally:
+        _kill(read_facts(home))
+
+
+def test_a_scar_a_molted_body_already_saw_whole_shows_as_its_line(tmp_path, monkeypatch):
+    home, room = _body(tmp_path, monkeypatch)
+    try:
+        first = _context(execute("pre", room, _call("gh pr checks 12", session="gen1")))
+        assert "  Read the exit code of `gh pr checks`, never its text." in first
+        # The successor in the same wake: the line that names it, not the text again.
+        second = _context(execute("pre", room, _call("gh pr checks 12", session="gen2")))
+        assert "note (gh pr checks): self/memory/scars/git/a-merge-gated.md" in second
+        assert "Read the exit code" not in second
+        # A wake later, the text is news again.
+        seen = room / "port" / "notes-shown.json"
+        kept = json.loads(seen.read_text())
+        kept["whole"] = {path: at - notes.WAKE - 1 for path, at in kept["whole"].items()}
+        seen.write_text(json.dumps(kept))
+        later = _context(execute("pre", room, _call("gh pr checks 12", session="gen3")))
+        assert "Read the exit code" in later
+    finally:
+        _kill(read_facts(home))
+
+
 def test_the_loom_writes_what_worked_and_what_blocked_and_the_stop_asks_one_line(tmp_path, monkeypatch):
     home, room = _body(tmp_path, monkeypatch)
     try:
@@ -129,6 +186,31 @@ def test_a_phrase_ending_in_a_colon_or_slash_is_a_prefix():
     assert notes.touched([note], "send --to telegram:155783668 hi")
     assert notes.touched([note], "ls rooms/s-ab")
     assert not notes.touched([notes.Note("m.md", "m", ("telegram",))], "telegramx")
+
+
+def test_an_identifier_names_the_act_anywhere_and_a_leading_flag_hides_no_verb():
+    """The inbox's review of brnrd#2916 (letter b868y): an identifier is never a program, so
+    verb-only matching left it dead; ``git -C dir commit`` read as the verb ``git`` alone."""
+    def hit(phrase, command):
+        return bool(notes.touched([notes.Note("memory/scars/x.md", "x", (phrase,))], command))
+
+    mark = "BRNRD" + "_SAY"
+    assert hit(mark, f'{mark}="change · self · land · revert" brnrd runtime send-self --room .')
+    assert hit(mark, f"{mark}=look gh pr checks 12")
+    assert hit("node_modules", "rm -rf src/frontend/node_modules")
+    assert hit("GH_TOKEN", "GH_TOKEN=x gh api user")
+    assert not hit("PATH", "ls --path x")
+    assert hit("commit", "git -C ../brnrd commit -qam msg")
+    assert hit("git commit", "git -C ../brnrd commit -qam msg")
+    assert hit("git commit", "git -c user.name=x commit -m msg")
+    assert hit("pr view", "gh -R o/r pr view 12")
+    assert hit("pr view", "gh --repo=o/r pr view 12")
+    # Still no word from a message or from an argument after a flag.
+    assert not hit("order", 'git -C ../brnrd commit -qam "order the rows by age"')
+    assert not hit("order", 'brnrd runtime send-self --room . -m "order the rows"')
+    assert not hit("tests", "git -C ../brnrd diff --stat tests")
+    # A redirect to a descriptor is a word, not an operator that opens a command.
+    assert notes.shell_act("make 2>&1 | tail -3").verbs == frozenset({"make"})
 
 
 def test_scar_report_counts_displays_and_only_their_own_failures(tmp_path, monkeypatch, capsys):

@@ -90,6 +90,9 @@ export type Call = {
 	blocks?: string;
 	meanwhile?: { wish: string; line: string; state: string }[];
 	next?: string;
+	// An ask's place in the resident's order across the board (1 first) and its one-line reason (board.py rank_asks).
+	rank?: number;
+	why?: string;
 	ref?: string;
 	result?: string;
 	stale?: boolean;
