@@ -2158,3 +2158,41 @@
 	cursor: pointer;
 	box-shadow: 0 1px 3px rgb(0 0 0 / 0.15);
 }
+
+/* a column's title row: the way back, the thread mark, the name, and the forge at the right edge */
+.brd .column h2 {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	white-space: nowrap;
+}
+.brd .column h2 .name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.brd .column h2 a.forge {
+	margin-left: auto;
+	padding: 0 4px;
+}
+.brd .column h2 .unsettle {
+	float: none;
+}
+.brd .heading .state .pulse {
+	margin: 0 6px 0 0;
+}
+.brd .heading .state[data-say='due'] .say {
+	color: #9a6a00;
+	font-weight: 600;
+}
+.brd .heading .state[data-say='mine'] .say {
+	color: #3a6fb0;
+}
+@media (max-width: 799px) {
+	.brd .column h2 .home {
+		min-width: 44px;
+		margin: -8px 0 -8px -12px;
+		padding: 8px 0 8px 12px;
+		text-align: left;
+	}
+}

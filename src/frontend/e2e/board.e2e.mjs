@@ -39,16 +39,20 @@ test('the default shows inbox and active columns in order', async () => {
 		['delta']
 	);
 	const delta = B.page.locator('[data-column="delta"] .heading');
-	assert.equal(await delta.locator('.badge').innerText(), 'no body');
+	// one line under the name: the stuck thread's own words, which already begin with "no body"
 	assert.match(
-		await delta.locator('.why').innerText(),
+		await delta.locator('.state .say').innerText(),
 		/^no body, \d+ open wish(es)? \(.+\): wake or settle$/
 	);
+	assert.equal(await delta.locator('.why').count(), 0);
 	assert.equal(
 		await B.page.locator('[data-column="echo"] .why').innerText(),
 		'waiting: the forge to come back'
 	);
-	assert.equal(await B.page.locator('[data-column="bravo"] .badge').innerText(), 'waits for you');
+	assert.equal(
+		await B.page.locator('[data-column="bravo"] .state .say').innerText(),
+		'waits for you: delivered: your verdict'
+	);
 });
 
 test('the counted filters select a union, persist on reload and return to the default', async () => {

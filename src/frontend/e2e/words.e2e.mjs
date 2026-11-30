@@ -56,7 +56,7 @@ const clean = async (where) => {
 	return text;
 };
 const headings = () =>
-	B.page.$$eval('#board h2, #board .badge, #board .heading', (es) =>
+	B.page.$$eval('#board h2, #board .heading', (es) =>
 		es.filter((e) => e.getClientRects().length).map((e) => e.textContent.trim())
 	);
 
