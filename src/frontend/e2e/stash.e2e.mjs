@@ -177,6 +177,49 @@ for (const browserType of [chromium, webkit]) {
 	});
 }
 
+// a finger on the box: down at y0, up at y1 after ms (TouchEvent, as Safari sends it)
+const swipe = (page, y0, y1, ms = 150, dx = 0) =>
+	page.evaluate(
+		async ([y0, y1, ms, dx]) => {
+			const ta = document.querySelector('#say');
+			const r = ta.getBoundingClientRect();
+			const x = r.left + r.width / 2;
+			const at = (y, x2 = x) => new Touch({ identifier: 1, target: ta, clientX: x2, clientY: y });
+			ta.dispatchEvent(new TouchEvent('touchstart', { touches: [at(y0)], changedTouches: [at(y0)], bubbles: true }));
+			await new Promise((r) => setTimeout(r, ms));
+			ta.dispatchEvent(new TouchEvent('touchend', { touches: [], changedTouches: [at(y1, x + dx)], bubbles: true }));
+		},
+		[y0, y1, ms, dx]
+	);
+
+test('a clear swipe up on the box stashes it; a slow drag, a sideways one or a long message mid-read does not', async () => {
+	const B = await open({ viewport: PHONE });
+	try {
+		const { page } = B;
+		const editor = page.locator('#say');
+		const box = await editor.boundingBox();
+		const low = box.y + box.height - 4;
+		await editor.fill('Swiped away');
+		await swipe(page, low, low - 120, 700 + 100);
+		await swipe(page, low, low - 80, 150, 90);
+		assert.equal(await editor.inputValue(), 'Swiped away');
+		await swipe(page, low, low - 100);
+		await page.waitForFunction(() => !document.querySelector('#say').value);
+		await page.locator('.draft-pick').filter({ hasText: 'Swiped away' }).waitFor();
+		// a long message whose end is below: the swipe reads it
+		await editor.fill(Array.from({ length: 30 }, (_, i) => 'line ' + i).join('\n'));
+		await editor.evaluate((el) => (el.scrollTop = 0));
+		await swipe(page, low, low - 100);
+		assert.match(await editor.inputValue(), /^line 0/);
+		// read to its end, the same swipe stashes it
+		await editor.evaluate((el) => (el.scrollTop = el.scrollHeight));
+		await swipe(page, low, low - 100);
+		await page.waitForFunction(() => !document.querySelector('#say').value);
+	} finally {
+		await B.close();
+	}
+});
+
 async function waitFor(ok, ms = 10_000) {
 	const end = Date.now() + ms;
 	while (!ok()) {

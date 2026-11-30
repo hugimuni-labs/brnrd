@@ -40,6 +40,27 @@
 		void b.saveDraft(true);
 		ta?.focus();
 	};
+	// A clear upward swipe that starts on the box stashes it (his ask, 2026-11-30). Only when the box has nothing
+	// further down to scroll to, so a swipe that reads a long message is never taken; sideways and slow drags are
+	// scrolls too. The button stays for everyone else.
+	let swipe: { x: number; y: number; t: number } | null = null;
+	const swipeStart = (e: TouchEvent) => {
+		const el = e.currentTarget as HTMLTextAreaElement;
+		const p = e.touches[0];
+		swipe =
+			e.touches.length === 1 && el.scrollTop + el.clientHeight >= el.scrollHeight - 1
+				? { x: p.clientX, y: p.clientY, t: e.timeStamp }
+				: null;
+	};
+	const swipeEnd = (e: TouchEvent) => {
+		const s = swipe,
+			p = e.changedTouches[0];
+		swipe = null;
+		if (!s || !p || !b.draft.trim() || b.sendingMessage) return;
+		const up = s.y - p.clientY,
+			side = Math.abs(p.clientX - s.x);
+		if (up >= 60 && side < up / 2 && e.timeStamp - s.t < 700) stash();
+	};
 	// Focus on the press that starts an answer or a correction, never on a draft restored with the page.
 	let pressed = untrack(() => b.focusAsk);
 	$effect(() => {
@@ -126,6 +147,9 @@
 			id="say"
 			bind:this={ta}
 			value={b.draft}
+			ontouchstart={swipeStart}
+			ontouchend={swipeEnd}
+			ontouchcancel={() => (swipe = null)}
 			onfocus={() => {
 				b.writing = true;
 				expanded = true;
