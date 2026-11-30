@@ -184,7 +184,7 @@ export class Board {
 
 	#typedAt = 0;
 	async #typingPause() {
-		for (let left; (left = this.#typedAt + TYPING_QUIET_MS - Date.now()) > 0; )
+		for (let left; (left = this.#typedAt + TYPING_QUIET_MS - Date.now()) > 0;)
 			await new Promise((r) => setTimeout(r, left));
 	}
 
@@ -663,7 +663,8 @@ export class Board {
 		if (GATEWAY.has(r.status)) throw new Unsent('no answer from brnrd');
 		const j = await r.json().catch(() => ({}));
 		if (r.status === 402) this.onRefused?.();
-		if (!r.ok) throw new Refused('not sent: ' + (j.error || j.detail || `the server said ${r.status}`));
+		if (!r.ok)
+			throw new Refused('not sent: ' + (j.error || j.detail || `the server said ${r.status}`));
 		this.pending = [
 			...this.pending.filter((l) => l.id !== j.id),
 			{
@@ -774,7 +775,8 @@ export class Board {
 		try {
 			await this.post(body, { ...v, delivery_id });
 		} catch (e) {
-			if (!cancelled(e)) this.sendError = e instanceof Unsent ? 'not sent: ' + e.message : (e as Error).message;
+			if (!cancelled(e))
+				this.sendError = e instanceof Unsent ? 'not sent: ' + e.message : (e as Error).message;
 		} finally {
 			this.sending.delete(wish);
 		}

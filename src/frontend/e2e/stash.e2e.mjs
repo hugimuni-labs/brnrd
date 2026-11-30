@@ -121,10 +121,17 @@ test('a letter landing while he types waits for his pause; what he typed stays a
 		const inbox = parts['thread/inbox'];
 		inbox.letters = [
 			...inbox.letters,
-			{ ...inbox.letters.at(-1), id: 'letter:mine:landed', at: '2026-10-27T12:00:00Z', body: 'landed' }
+			{
+				...inbox.letters.at(-1),
+				id: 'letter:mine:landed',
+				at: '2026-10-27T12:00:00Z',
+				body: 'landed'
+			}
 		];
 		await page.locator('#say').click();
-		const typing = page.keyboard.type('a sentence typed at a phone pace, key by key', { delay: 60 });
+		const typing = page.keyboard.type('a sentence typed at a phone pace, key by key', {
+			delay: 60
+		});
 		await page.waitForTimeout(400);
 		loom.set(reindex(parts));
 		await page.waitForTimeout(1500);
@@ -185,9 +192,13 @@ const swipe = (page, y0, y1, ms = 150, dx = 0) =>
 			const r = ta.getBoundingClientRect();
 			const x = r.left + r.width / 2;
 			const at = (y, x2 = x) => new Touch({ identifier: 1, target: ta, clientX: x2, clientY: y });
-			ta.dispatchEvent(new TouchEvent('touchstart', { touches: [at(y0)], changedTouches: [at(y0)], bubbles: true }));
+			ta.dispatchEvent(
+				new TouchEvent('touchstart', { touches: [at(y0)], changedTouches: [at(y0)], bubbles: true })
+			);
 			await new Promise((r) => setTimeout(r, ms));
-			ta.dispatchEvent(new TouchEvent('touchend', { touches: [], changedTouches: [at(y1, x + dx)], bubbles: true }));
+			ta.dispatchEvent(
+				new TouchEvent('touchend', { touches: [], changedTouches: [at(y1, x + dx)], bubbles: true })
+			);
 		},
 		[y0, y1, ms, dx]
 	);
@@ -337,7 +348,8 @@ test('at 390px a letter written on the overview and sent from a thread goes to t
 		await page.getByRole('button', { name: 'send', exact: true }).click();
 		await page.locator('[data-column="inbox"] [data-letter="letter:test:1"]').waitFor();
 		await page.waitForFunction(
-			() => Math.abs(document.querySelector('[data-column="inbox"]').getBoundingClientRect().left) < 2
+			() =>
+				Math.abs(document.querySelector('[data-column="inbox"]').getBoundingClientRect().left) < 2
 		);
 		assert.equal(B.loom.sent[0].thread, undefined);
 		await page.locator('[data-column="inbox"] .home').click();
