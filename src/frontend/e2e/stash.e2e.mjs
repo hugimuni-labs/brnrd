@@ -365,6 +365,34 @@ test('at 390px a letter written on the overview and sent from a thread goes to t
 	}
 });
 
+test('the jumps leave the conversation where it stands: column to column on a phone, and still there on a desktop', async () => {
+	const B = await open({ viewport: PHONE, parts: long() });
+	try {
+		const { page } = B;
+		// column to column on a phone: each lands on the one asked for (a relative on the inbox moved it over alpha)
+		for (const id of ['bravo', 'alpha', 'inbox', 'bravo']) {
+			await page.evaluate((id) => window.__board.go(id), id);
+			await page.waitForFunction(
+				(id) =>
+					Math.abs(document.querySelector(`[data-column="${id}"]`).getBoundingClientRect().left) <
+						2 && window.__board.opened === id,
+				id
+			);
+			// and it stays there once the scroll has come to rest
+			await page.waitForTimeout(400);
+			assert.equal(await page.evaluate(() => window.__board.opened), id);
+		}
+		await page.setViewportSize({ width: 1440, height: 900 });
+		await page.evaluate(() => window.__board.go('inbox'));
+		await page.locator('[data-column="inbox"]').getByRole('button', { name: 'to the top' }).click();
+		await page.waitForFunction(
+			() => document.querySelector('[data-column="inbox"] .messages').scrollTop < 40
+		);
+	} finally {
+		await B.close();
+	}
+});
+
 async function waitFor(ok, ms = 10_000) {
 	const end = Date.now() + ms;
 	while (!ok()) {

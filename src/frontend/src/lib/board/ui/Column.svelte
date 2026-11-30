@@ -153,21 +153,6 @@
 		</div>
 	</div>
 	{#if inbox}<RenderScope name="Calls"><Calls calls={B.calls || []} /></RenderScope>{/if}
-	{#if inbox && (!atTop || !atEnd)}<div class="jumps">
-			{#if !atTop}<button
-					type="button"
-					aria-label="to the top"
-					onclick={() => {
-						jumped = true;
-						if (pane) pane.scrollTop = 0;
-					}}>▴ top</button
-				>{/if}
-			{#if !atEnd}<button
-					type="button"
-					aria-label="to the newest letter"
-					onclick={() => pane && (pane.scrollTop = pane.scrollHeight)}>▾ newest</button
-				>{/if}
-		</div>{/if}
 	<div class="messages" bind:this={pane} {onscroll}>
 		{#if !inbox}<RenderScope name="Ledger"><Ledger {t} {letters} /></RenderScope>
 			{#if b.store.threads.get(t.id)?.more}<button
@@ -189,6 +174,23 @@
 					><Ledger {t} letters={[]} only={b.conversationWish} />
 				</div>{/if}
 			<div class="chat"><LetterTree {letters} col={t.id} {inbox} /></div>
+			{#if !atTop || !atEnd}<div class="jumps">
+					<div>
+						{#if !atTop}<button
+								type="button"
+								aria-label="to the top"
+								onclick={() => {
+									jumped = true;
+									if (pane) pane.scrollTop = 0;
+								}}>▴ top</button
+							>{/if}
+						{#if !atEnd}<button
+								type="button"
+								aria-label="to the newest letter"
+								onclick={() => pane && (pane.scrollTop = pane.scrollHeight)}>▾ newest</button
+							>{/if}
+					</div>
+				</div>{/if}
 		{/if}
 	</div>
 	{#if now}
