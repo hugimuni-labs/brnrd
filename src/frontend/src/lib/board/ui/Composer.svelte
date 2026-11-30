@@ -12,6 +12,34 @@
 	const chosen = $derived(b.draftItems.find((d) => d.id === b.draftId));
 	const visible = $derived(showAll ? b.draftsHere : b.draftsHere.slice(-3));
 	let ta: HTMLTextAreaElement | undefined = $state();
+	let area: HTMLDivElement | undefined = $state();
+	// The shelf folds when he presses or focuses something outside the composer. Not on focusout: Safari gives a
+	// tapped button no focus, so a tap on a stashed row blurred the box with nowhere to go, the shelf folded under
+	// his finger and the row was never picked (his phone, 2026-11-30).
+	$effect(() => {
+		if (!expanded) return;
+		const away = (e: Event) => {
+			if (area && !area.contains(e.target as Node)) expanded = showAll = false;
+		};
+		document.addEventListener('pointerdown', away, true);
+		document.addEventListener('focusin', away, true);
+		return () => {
+			document.removeEventListener('pointerdown', away, true);
+			document.removeEventListener('focusin', away, true);
+		};
+	});
+	// A press inside the composer that leaves the box (Safari focuses no button) is not leaving the composer: saving
+	// then would add a row and shift the shelf under his finger before the tap lands.
+	let pressing = false;
+	const press = () => {
+		pressing = true;
+		addEventListener('pointerup', () => setTimeout(() => (pressing = false)), { once: true });
+	};
+	const stash = () => {
+		expanded = true;
+		void b.saveDraft(true);
+		ta?.focus();
+	};
 	// Focus on the press that starts an answer or a correction, never on a draft restored with the page.
 	let pressed = untrack(() => b.focusAsk);
 	$effect(() => {
@@ -25,10 +53,11 @@
 
 <div
 	class="write-area"
+	bind:this={area}
+	onpointerdowncapture={press}
 	onfocusout={(e) => {
-		if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+		if (!pressing && !e.currentTarget.contains(e.relatedTarget as Node)) {
 			b.writing = false;
-			expanded = showAll = false;
 			void b.saveDraft();
 		}
 	}}
@@ -116,21 +145,16 @@
 		{#if count && !expanded}<button
 				type="button"
 				class="draft-count"
-				onclick={() => {
-					expanded = true;
-					ta?.focus();
-				}}>{count} {count === 1 ? 'draft' : 'drafts'}</button
+				aria-expanded="false"
+				onclick={() => (expanded = true)}>{count} {count === 1 ? 'draft' : 'drafts'}</button
 			>{/if}
 		{#if b.draft.trim()}<button
 				type="button"
 				class="keep-draft"
-				aria-label="Keep as draft"
+				aria-label="Stash this message"
+				title="Put this message aside with your drafts and start another; tap it there to come back"
 				disabled={b.sendingMessage}
-				onclick={() => {
-					expanded = true;
-					void b.saveDraft(true);
-					ta?.focus();
-				}}>keep <span>as draft</span></button
+				onclick={stash}>stash</button
 			>{/if}
 		<button disabled={b.sendingMessage}>send</button>
 		{#if b.answering}<button

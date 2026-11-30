@@ -3,6 +3,7 @@
 // a stashed message taken back by a tap, a swipe up that stashes, and a send that opens the conversation it went to.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { chromium, webkit } from 'playwright';
 import { open } from './harness.mjs';
 import { fixture, reindex } from './fixture.mjs';
 
@@ -96,7 +97,7 @@ test('a draft that cannot be saved is never a send error, and the letter still g
 		const { page, loom } = B;
 		await page.route('**/v1/loom/drafts', (route) => route.abort('failed'));
 		await page.locator('#say').fill('A thought for later');
-		await page.getByRole('button', { name: 'Keep as draft' }).click();
+		await page.getByRole('button', { name: 'Stash this message' }).click();
 		await page.waitForFunction(() => document.querySelector('#compose .note'));
 		assert.equal(await page.locator('#compose .err').count(), 0);
 		assert.doesNotMatch(await page.locator('#compose').textContent(), raw);
@@ -138,6 +139,43 @@ test('a letter landing while he types waits for his pause; what he typed stays a
 		await B.close();
 	}
 });
+
+for (const browserType of [chromium, webkit]) {
+	test(`${browserType.name()}: at 390px a tap on a stashed message brings it back, and with text in the box the two swap`, async () => {
+		const B = await open({ browserType, viewport: PHONE });
+		try {
+			const { page } = B;
+			const editor = page.locator('#say');
+			const row = (text) => page.locator('.draft-pick').filter({ hasText: text });
+			await editor.fill('First thought');
+			assert.equal(
+				await page.getByRole('button', { name: 'Stash this message' }).textContent(),
+				'stash'
+			);
+			await page.getByRole('button', { name: 'Stash this message' }).click();
+			assert.equal(await editor.inputValue(), '');
+			// leave the composer; the shelf folds to its count
+			await page.mouse.click(200, 300);
+			await page.getByRole('button', { name: '1 draft' }).click();
+			// the box is empty: the stashed message becomes the one in the box
+			await row('First thought').click();
+			assert.equal(await editor.inputValue(), 'First thought');
+			await page.getByRole('button', { name: 'Stash this message' }).click();
+			await editor.fill('Second thought');
+			// text in the box: a tap swaps the two
+			await row('First thought').click();
+			assert.equal(await editor.inputValue(), 'First thought');
+			await row('Second thought').waitFor();
+			assert.equal(await row('First thought').getAttribute('aria-pressed'), 'true');
+			await row('Second thought').click();
+			assert.equal(await editor.inputValue(), 'Second thought');
+			await row('First thought').waitFor();
+			assert.deepEqual(B.errors, []);
+		} finally {
+			await B.close();
+		}
+	});
+}
 
 async function waitFor(ok, ms = 10_000) {
 	const end = Date.now() + ms;

@@ -2130,7 +2130,4 @@
 	.brd #compose button {
 		padding-inline: 8px;
 	}
-	.brd #compose .keep-draft span {
-		display: none;
-	}
 }
