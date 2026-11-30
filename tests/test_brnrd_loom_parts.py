@@ -198,14 +198,14 @@ def test_a_board_letter_goes_through_the_relay(client):
     r = client.post("/v1/loom/letters", json={"body": "ship it", "wish": "w-abc123", "verdict": "agree"})
     assert r.status_code == 200, r.text
     assert r.json()["thread"] == "inbox"
-    routed = client.post("/v1/loom/letters", json={"body": "write here", "thread": "docs.v2"})
+    routed = client.post("/v1/loom/letters", json={"body": "write here", "thread": "docs-v2"})
     assert routed.status_code == 200, routed.text
-    assert routed.json()["thread"] == "docs.v2"
+    assert routed.json()["thread"] == "docs-v2"
     _signed_in(client, None)
     events = client.get("/v1/daemons/inbox", params={"wait": 0}, headers=relay).json()["events"]
     assert events[0]["body"] == "ship it"
     assert events[0]["reply_to"]["wish"] == "w-abc123"
-    assert events[1]["reply_to"]["thread"] == "docs.v2"
+    assert events[1]["reply_to"]["thread"] == "docs-v2"
     _signed_in(client, session)
     assert client.post("/v1/loom/letters", json={"body": "  "}).status_code == 400
 
