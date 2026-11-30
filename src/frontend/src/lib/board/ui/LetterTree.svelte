@@ -5,13 +5,15 @@
 	import { wishState } from '../item.ts';
 	import LetterCard from './LetterCard.svelte';
 	import DraftComments from './DraftComments.svelte';
-	import { board } from './board.svelte.ts';
+	import { board, WINDOW } from './board.svelte.ts';
 
 	let {
 		letters,
 		col,
-		inbox = false
-	}: { letters: Letter[]; col: string; inbox?: boolean } = $props();
+		inbox = false,
+		// eslint-disable-next-line no-useless-assignment -- a bindable prop, written by the effect below for Column
+		hidden = $bindable()
+	}: { letters: Letter[]; col: string; inbox?: boolean; hidden?: number } = $props();
 	const b = board();
 	const tree = $derived.by(() => {
 		const sorted = [...letters].sort(byAt);
@@ -29,6 +31,26 @@
 		}
 		return { roots, replies };
 	});
+	// The conversation mounts its newest roots only (board.shown), widened back to a letter landed on (board.reach).
+	const start = $derived.by(() => {
+		const { roots } = tree;
+		if (!inbox) return 0;
+		let from = Math.max(0, roots.length - (b.shown.get(col) ?? WINDOW));
+		const reach = b.reach.get(col);
+		if (reach) {
+			const byId = new Map(letters.map((l) => [l.id, l]));
+			let l = byId.get(reach);
+			for (let hops = 0; l?.re && hops < 1000; hops++) {
+				const up = byId.get(l.re) ?? byId.get('letter:' + l.re);
+				if (!up || up === l) break;
+				l = up;
+			}
+			const i = l ? roots.indexOf(l) : -1;
+			if (i >= 0) from = Math.min(from, i);
+		}
+		return from;
+	});
+	$effect(() => void (hidden = start));
 </script>
 
 {#snippet branch(l: Letter, seen: Set<string>)}
@@ -53,7 +75,7 @@
 	{/if}
 {/snippet}
 
-{#each tree.roots as l (l.id)}
+{#each start ? tree.roots.slice(start) : tree.roots as l (l.id)}
 	<div class:outline-loose={!inbox && !l.re}>
 		{@render branch(l, new Set())}
 	</div>
