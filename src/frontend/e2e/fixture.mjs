@@ -288,6 +288,10 @@ export function fixture() {
 	];
 	return reindex(parts, {
 		v: 1,
+		goals: [
+			{ id: 'growth', stands: '', next: '', now: '', stake: '' },
+			{ id: 'ownership', stands: '', next: '', now: '', stake: '' }
+		],
 		threads: [indexThread(inbox), ...threads.map((t) => indexThread(t, counts[t.id]))],
 		faces: {
 			running: ['brnrd', 'brvrd', 'br^rd', 'brvrd', 'brnrd'],

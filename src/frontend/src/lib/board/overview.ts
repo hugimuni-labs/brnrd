@@ -1,6 +1,7 @@
 // Distance one, the overview (board-focus design): one line of counts, the resident's goals, one row of wishes per
 // thread, the activity line. Pure, so node --test reads it; Overview.svelte only renders.
 import { SETTLED } from './order.ts';
+import { CLOSED } from './item.ts';
 import type { Activity, Goal, RowMark, Thread, Wish } from './types.ts';
 import type { MarkRef } from '../marks.ts';
 
@@ -62,7 +63,6 @@ export function goalLines(
 			.length
 	}));
 }
-const CLOSED = new Set(['accepted', 'dropped', 'declined', 'answered', 'expired']);
 
 // Strands working: the threads whose column is seated, the inbox included.
 export function working(threads: Thread[]): number {

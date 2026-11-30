@@ -2,9 +2,11 @@
 // position is the length of the list it opens). Asks and verdicts sit in the
 // resident's order: the rank the loom already keeps, else a goal first and then
 // the oldest (board.py rank_asks). Work is the same projection as a tree: a
-// thread once, under the goal of its oldest unfinished wish.
+// thread once, under the goal of its oldest unfinished wish. The rows are the
+// ledger's goals, in that order, even with nothing under them.
 import { allCalls, answered } from './calls.ts';
-import type { Call, Letter, Thread, Wish } from './types.ts';
+import { CLOSED } from './item.ts';
+import type { Call, Goal, Letter, Thread, Wish } from './types.ts';
 
 export type Place = 'work' | 'asks' | 'judge';
 
@@ -51,8 +53,8 @@ export function focusLists(threads: Thread[], wishes: Wish[], pending: Letter[])
 	};
 }
 
-// A finished result waiting on a verdict is `delivered`. Anything else still open is unfinished work.
-const FINISHED = new Set(['delivered', 'accepted', 'dropped', 'declined', 'expired', 'answered']);
+// A finished result waiting on a verdict is `delivered`. Closed wishes are the same set item.ts exports.
+const FINISHED = new Set<string>([...CLOSED, 'delivered']);
 
 export type WorkThread = {
 	id: string;
@@ -101,7 +103,12 @@ function askThreads(threads: Thread[], wishes: Wish[], pending: Letter[]): Set<s
 	return ids;
 }
 
-export function workTree(threads: Thread[], wishes: Wish[], pending: Letter[]): WorkTree {
+export function workTree(
+	threads: Thread[],
+	wishes: Wish[],
+	pending: Letter[],
+	goals: Pick<Goal, 'id'>[] = []
+): WorkTree {
 	const byId = new Map(wishes.map((w) => [w.wish, w]));
 	const asks = askThreads(threads, wishes, pending);
 	const rows: (WorkThread & { goal: string | null; at: string })[] = [];
@@ -125,8 +132,15 @@ export function workTree(threads: Thread[], wishes: Wish[], pending: Letter[]): 
 		});
 	}
 	rows.sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id));
+	// The ledger's order, including a goal with nothing under it. A goal that only a wish names follows them.
 	const groups: WorkGroup[] = [];
 	const byGoal = new Map<string, WorkGroup>();
+	for (const g of goals) {
+		if (!g.id || byGoal.has(g.id)) continue;
+		const group: WorkGroup = { goal: g.id, threads: [] };
+		byGoal.set(g.id, group);
+		groups.push(group);
+	}
 	const none: WorkGroup = { goal: null, threads: [] };
 	for (const row of rows) {
 		const thread: WorkThread = { id: row.id, line: row.line, ask: row.ask, also: row.also };

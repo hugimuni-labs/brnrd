@@ -17,7 +17,6 @@ test('work views stay in reach on a phone and preserve the activity board', asyn
 	const delivery = 'wish.result:bravo-v1';
 	parts['thread/inbox'].board.calls.find((call) => call.wish === 'w-bravo0000000').delivery_id =
 		delivery;
-	parts['thread/alpha'].wishes[0].goal = 'paid-subscriptions';
 	const B = await open({ parts, viewport: { width: 390, height: 844 } });
 	try {
 		const { page } = B;
@@ -99,7 +98,6 @@ test('a goal shows its linked work and opens its ask and its latest delivery', a
 			stalled: false
 		}
 	];
-	for (const w of parts['thread/charlie'].wishes) w.goal = 'growth';
 	const B = await open({ parts, viewport: { width: 390, height: 844 } });
 	try {
 		const { page } = B;

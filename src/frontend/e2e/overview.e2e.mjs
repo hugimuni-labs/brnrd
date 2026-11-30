@@ -154,12 +154,12 @@ test('a row far down leaves for its column; one tap on ‹ returns at the same s
 });
 
 test('quiet and settled columns still open from the filter set', async () => {
-	const press = (name) =>
-		B.page.locator('#filters button', { hasText: name }).evaluate((button) => button.click());
+	await B.page.locator('#overview .ov-fold-line').click();
+	const press = (name) => B.page.locator('#overview .ov-filters button', { hasText: name }).click();
 	await press('Quiet');
 	await B.page.waitForSelector('[data-column="foxtrot"]');
 	await press('Settled');
-	await B.page.evaluate(() => window.__board.go('~settled'));
+	await B.page.locator('#overview .ov-fold [data-thread="~settled"] .chip').click();
 	await until(() => {
 		const s = document.querySelector('[data-column="~settled"]');
 		return s && Math.abs(s.getBoundingClientRect().x) < 2;

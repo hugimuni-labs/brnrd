@@ -61,7 +61,14 @@ export class Board {
 	fresh = $state<string | null>(null);
 	lists = $derived(focusLists(this.model?.threads ?? [], this.model?.wishes ?? [], this.pending));
 	// The work switch's count is this tree's length. Same threads, same goals.
-	work = $derived(workTree(this.model?.threads ?? [], this.model?.wishes ?? [], this.pending));
+	work = $derived(
+		workTree(
+			this.model?.threads ?? [],
+			this.model?.wishes ?? [],
+			this.pending,
+			this.model?.goals ?? []
+		)
+	);
 	// wishes whose done/agree is in flight: the button shows it at once and takes no second press (10099)
 	sending = new SvelteSet<string>();
 	showAll = $state(local('board.showInternal', '0') === '1');

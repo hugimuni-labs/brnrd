@@ -1,18 +1,29 @@
 <script lang="ts">
 	// The first column. The switch and its two card lists, and under work the
 	// thread tree: one line per thread that still has unfinished work, under the
-	// goal of its oldest open wish. A tap on a goal name opens that goal the way
-	// the old goal line did. A tap on a thread's tag opens the thread.
+	// goal of its oldest open wish. A tap on a goal name opens that goal. A tap
+	// on a thread's tag opens the thread. Under the tree, the fold from main:
+	// the threads the filters leave out, and the same six filters. Open, it also
+	// lists every thread the filters show that the tree does not.
 	import { tick } from 'svelte';
 	import type { FocusCard } from '../focus.ts';
+	import { BOARD_STATES, SETTLED, STATE_LABEL } from '../order.ts';
 	import { landAt } from '../place.ts';
+	import { hue } from '../text.ts';
+	import type { BoardState } from '../types.ts';
 	import { board } from './board.svelte.ts';
 	import FocusCards from './FocusCards.svelte';
 	import WorkTree from './WorkTree.svelte';
 
 	let {
+		order,
+		counts,
+		settled,
 		onCalls
 	}: {
+		order: string[];
+		counts: Record<BoardState, number>;
+		settled: number;
 		onCalls: (view: 'goals' | 'needs' | 'ready') => void;
 	} = $props();
 	const b = board();
@@ -30,6 +41,12 @@
 		if (matchMedia('(min-width: 800px)').matches) b.opened = 'goal:' + id;
 		else onCalls('goals');
 	};
+	const treeIds = $derived(new Set(b.work.groups.flatMap((g) => g.threads.map((t) => t.id))));
+	const aside = $derived(order.filter((id) => !treeIds.has(id)));
+	const hidden = $derived(BOARD_STATES.filter((s) => !b.filters.has(s) && counts[s]));
+	let fold = $state(false);
+	const asideName = (id: string) =>
+		id === SETTLED ? `${STATE_LABEL.settled} ${settled}` : id === 'inbox' ? 'conversation' : id;
 
 	let pane: HTMLElement | undefined = $state();
 	let landed = false;
@@ -62,6 +79,41 @@
 				onOpen={(id) => b.go(id)}
 				onGoal={pickGoal}
 			/>
+			<div class="ov-fold">
+				<button
+					type="button"
+					class="ov-fold-line"
+					aria-expanded={fold}
+					title="the threads the filters leave out: open the filters"
+					onclick={() => (fold = !fold)}
+					>{#if hidden.length}{hidden.map((s) => `${STATE_LABEL[s]} ${counts[s]}`).join(' · ')} not shown{:else}every
+						thread shown{/if}
+					{fold ? '▾' : '▸'}</button
+				>
+				{#if fold}
+					<div class="ov-filters" role="group" aria-label="show threads">
+						{#each BOARD_STATES as s (s)}<button
+								type="button"
+								data-state={s}
+								aria-pressed={b.filters.has(s)}
+								onclick={() => b.filter(s)}>{STATE_LABEL[s]} {counts[s]}</button
+							>{/each}
+					</div>
+					<div class="aside">
+						{#each aside as id (id)}
+							<div class="tl" class:opened={b.opened === id} data-thread={id}>
+								<button
+									type="button"
+									class="chip"
+									data-tag={id}
+									style:--h={hue(id)}
+									onclick={() => b.go(id)}>{asideName(id)}</button
+								>
+							</div>
+						{/each}
+					</div>
+				{/if}
+			</div>
 		</div>
 	{/if}
 </section>

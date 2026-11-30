@@ -73,11 +73,14 @@ test('the counted filters select a union, persist on reload and return to the de
 	];
 	B.loom.set(reindex(parts));
 	const page = B.page;
-	// the filter tiles are off the first screen (display none at every width); the same buttons still sit in #filters
+	// the filter tiles are off the first screen; a person presses the same set from the fold under the tree
 	const filters = page.locator('#filters');
 	const labels = (buttons) => buttons.map((button) => button.getAttribute('aria-label'));
-	const click = (name) =>
-		filters.locator('button', { hasText: name }).evaluate((button) => button.click());
+	const click = async (name) => {
+		const line = page.locator('#overview .ov-fold-line');
+		if ((await line.getAttribute('aria-expanded')) !== 'true') await line.click();
+		await page.locator('#overview .ov-filters button', { hasText: name }).click();
+	};
 	assert.deepEqual(await filters.locator('button').evaluateAll(labels), [
 		'Working 1',
 		'Waits for you 1',
@@ -176,11 +179,11 @@ test('a new letter patches beads; the part is not fetched whole again', async ()
 });
 
 test('a settled thread opens beside the stack and folds back', async () => {
-	// Settled is a filter tile off the first screen. The stack opens the way a thread used to, through the board.
-	const press = (name) =>
-		B.page.locator('#filters button', { hasText: name }).evaluate((button) => button.click());
+	const line = B.page.locator('#overview .ov-fold-line');
+	if ((await line.getAttribute('aria-expanded')) !== 'true') await line.click();
+	const press = (name) => B.page.locator('#overview .ov-filters button', { hasText: name }).click();
 	await press('Settled');
-	await B.page.evaluate(() => window.__board.go('~settled'));
+	await B.page.locator('#overview .ov-fold [data-thread="~settled"] .chip').click();
 	await B.page.locator('[data-column="~settled"] .srow', { hasText: 'golf' }).click();
 	await B.page.waitForSelector('[data-column="golf"]', { state: 'attached' });
 	await B.show('golf');

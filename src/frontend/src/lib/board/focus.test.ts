@@ -246,7 +246,7 @@ async function renderTree(groups: WorkGroup[]) {
 	}
 }
 
-test('work lists a thread once, under its oldest unfinished wish, and the count is that list', async () => {
+test('work lists a thread once, under its oldest unfinished wish, goals in ledger order, and the count is that list', async () => {
 	const workThreads: Thread[] = [
 		thread('inbox', [call('w-b'), call('w-n'), call('w-d', { kind: 'verdict' })]),
 		{ id: 'setup-flow', board: { why: 'queued · 4 steps' } },
@@ -254,6 +254,7 @@ test('work lists a thread once, under its oldest unfinished wish, and the count 
 		thread('live-pages', []),
 		thread('reap-cost', []),
 		thread('judged-acts', []),
+		thread('craft-notes', []),
 		thread('bravo', []),
 		{ id: 'foxtrot', status: 'settled', board: { state: 'settled' } }
 	];
@@ -266,23 +267,35 @@ test('work lists a thread once, under its oldest unfinished wish, and the count 
 		openWish('w-n', 'live-pages', '2026-10-01T00:00:00Z'),
 		openWish('w-early', 'reap-cost', '2026-11-04T00:00:00Z'),
 		openWish('w-late', 'reap-cost', '2026-11-05T00:00:00Z', 'ownership'),
+		openWish('w-craft', 'craft-notes', '2026-09-01T00:00:00Z', 'craft'),
 		openWish('w-d', 'bravo', '2026-11-01T00:00:00Z', 'growth', undefined, 'delivered'),
 		openWish('w-x', 'foxtrot', '2026-11-01T00:00:00Z', 'growth', undefined, 'read')
 	];
-	const tree = workTree(workThreads, workWishes, []);
+	// Oldest wish is craft, then ownership. The ledger lists growth first, then a goal with no thread.
+	const tree = workTree(
+		workThreads,
+		workWishes,
+		[],
+		[{ id: 'growth' }, { id: 'paid-subscriptions' }, { id: 'ownership' }]
+	);
 	deepEqual(tree, {
-		count: 5,
+		count: 6,
 		groups: [
-			{
-				goal: 'ownership',
-				threads: [{ id: 'judged-acts', line: 'w-c line', ask: false, also: [] }]
-			},
 			{
 				goal: 'growth',
 				threads: [
 					{ id: 'first-people', line: 'w-b line', ask: true, also: [] },
 					{ id: 'setup-flow', line: 'queued · 4 steps', ask: false, also: ['ownership'] }
 				]
+			},
+			{ goal: 'paid-subscriptions', threads: [] },
+			{
+				goal: 'ownership',
+				threads: [{ id: 'judged-acts', line: 'w-c line', ask: false, also: [] }]
+			},
+			{
+				goal: 'craft',
+				threads: [{ id: 'craft-notes', line: 'w-craft line', ask: false, also: [] }]
 			},
 			{
 				goal: null,
@@ -295,17 +308,19 @@ test('work lists a thread once, under its oldest unfinished wish, and the count 
 	});
 	deepEqual(
 		tree.groups.flatMap((g) => g.threads.map((t) => t.id)),
-		['judged-acts', 'first-people', 'setup-flow', 'live-pages', 'reap-cost']
+		['first-people', 'setup-flow', 'judged-acts', 'craft-notes', 'live-pages', 'reap-cost']
 	);
 	const html = await renderTree(tree.groups);
 	deepEqual(
 		[...html.matchAll(/data-thread="([^"]+)"/g)].map((m) => m[1]),
-		['judged-acts', 'first-people', 'setup-flow', 'live-pages', 'reap-cost']
+		['first-people', 'setup-flow', 'judged-acts', 'craft-notes', 'live-pages', 'reap-cost']
+	);
+	deepEqual(
+		[...html.matchAll(/data-goal="([^"]+)"/g)].map((m) => m[1]),
+		['growth', 'paid-subscriptions', 'ownership', 'craft']
 	);
 	ok(!html.includes('data-thread="bravo"'), 'a thread waiting only on a verdict is not under work');
 	ok(!html.includes('data-thread="foxtrot"'));
-	ok(html.includes('data-goal="ownership"'));
-	ok(html.includes('data-goal="growth"'));
 	ok(html.includes('>no goal<'), 'threads with no goal sit in their own group');
 	ok(html.includes('data-kind="goal"'), 'the goal star is the table mark');
 	const people = html.slice(
@@ -315,7 +330,7 @@ test('work lists a thread once, under its oldest unfinished wish, and the count 
 	ok(people.includes('data-ask'), 'an ask marks its thread, from whichever board holds the call');
 	const setup = html.slice(
 		html.indexOf('data-thread="setup-flow"'),
-		html.indexOf('data-thread="live-pages"')
+		html.indexOf('data-thread="judged-acts"')
 	);
 	ok(!setup.includes('data-ask'));
 	ok(setup.includes('ownership'), 'another goal is named at the end of the line');
