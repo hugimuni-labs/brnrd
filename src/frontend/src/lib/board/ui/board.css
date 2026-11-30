@@ -2238,6 +2238,10 @@
 	font-size: 19px;
 	font-weight: 700;
 }
+.brd .overview .sw b svg.mark,
+.brd .call.fcard .goal svg.mark {
+	vertical-align: -0.15em;
+}
 .brd .overview .sw .w {
 	display: block;
 	font-size: 11px;

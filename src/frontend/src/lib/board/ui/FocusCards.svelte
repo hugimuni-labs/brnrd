@@ -2,6 +2,7 @@
 	// The switch that replaces the band, and the two lists it opens. Both lists
 	// are the one card. The pressed position is black. A tap on work is the way
 	// back. Counts are the lengths of these arrays.
+	import Mark from '../../Mark.svelte';
 	import CallCard from './CallCard.svelte';
 	import type { FocusCard, Place } from '../focus.ts';
 
@@ -67,7 +68,7 @@
 		class:hot={judge.length > 0 && place !== 'judge'}
 		onclick={() => onPlace('judge')}
 	>
-		<b>⊞ {judge.length}</b>
+		<b><Mark m={{ kind: 'delivery', state: 'open' }} /> {judge.length}</b>
 		<span class="w">to judge</span>
 	</button>
 </nav>

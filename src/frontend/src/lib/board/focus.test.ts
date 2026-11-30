@@ -115,7 +115,8 @@ async function renderFocus(place: Place, asks: FocusCard[], judge: FocusCard[], 
 	writeFileSync(
 		focusGen,
 		compileFile(join(ui, 'FocusCards.svelte'), 'FocusCards', [
-			[`from './CallCard.svelte'`, `from './.callCard.generated.mjs'`]
+			[`from './CallCard.svelte'`, `from './.callCard.generated.mjs'`],
+			[`from '../../Mark.svelte'`, `from '../../.mark.generated.mjs'`]
 		])
 	);
 	try {
@@ -175,7 +176,8 @@ test('the switch shows those counts and the asks list is that order', async () =
 	deepEqual(wishesInOrder, ['w-growth', 'w-live']);
 	ok(html.includes('in my order'));
 	ok(html.includes('first: nothing on growth moves without it'));
-	ok(html.includes('★ growth'));
+	ok(html.includes('data-kind="goal"'), 'the goal star is the table mark');
+	ok(html.includes('class="goal"'), 'the goal name sits with its mark');
 	ok(html.includes('data-tag="first-people"'));
 	ok(html.includes('>done<'), "the first button is the resident's pick");
 	ok(html.includes('>write…<'), 'the last button is write…');

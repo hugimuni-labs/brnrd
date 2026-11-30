@@ -66,7 +66,7 @@
 			<Mark m={callMark(call, false)} />
 			{hm(call.at)} ·
 			<button type="button" class="chip" data-tag={thread} onclick={() => onTag()}>{name}</button>
-			{#if goal}<span class="goal">★ {goal}</span>{/if}
+			{#if goal}<span class="goal"><Mark m={{ kind: 'goal', state: 'one' }} /> {goal}</span>{/if}
 		</span>
 		{#if later}<button type="button" class="later" onclick={() => later()}>later ▴</button>{/if}
 	</div>
