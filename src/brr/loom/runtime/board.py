@@ -430,7 +430,7 @@ def letters_of(facts, typed: dict | None = None, told: dict | None = None) -> tu
     # A note that cites a letter took it off the owed list: a body's settle (``send --re … --note``), or the loom's
     # own note on a verdict press ("an agree is a notice: no reply owed").
     noted = {str(f.data["re"]): True for f in facts if f.kind == "note" and f.data.get("re")}
-    # A loom command he typed ("wake codex", "continue on claude"): the loom acted on it and disposed of it as a wake.
+    # A loom command the person typed ("wake codex", "continue on claude"): the loom acted on it and disposed of it as a wake.
     # A composer's chosen body has its own id (``<letter>#wake``) and leaves the letter's text owed, so it is not here.
     commanded = {str(d["id"]): True for f in facts if f.kind == "letter.disposed"
                  for d in f.data.get("dispositions") or () if d.get("id")
