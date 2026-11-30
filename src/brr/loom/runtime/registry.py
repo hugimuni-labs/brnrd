@@ -157,6 +157,14 @@ def problems(fact: Fact) -> list[str]:
     return found
 
 
+def _cited_letter(say):
+    if isinstance(say, dict):
+        return say.get("letter")
+    if isinstance(say, (list, tuple)):
+        return say[0] if say else None
+    return say
+
+
 def admit(fact: Fact) -> None:
     """Refuse a fact of a closed resource the registry has anything against.
 
@@ -175,8 +183,8 @@ def admit(fact: Fact) -> None:
         return
     found = problems(fact)
     if fact.kind == "wish" and not found:
-        from .wishes import Say
-        if any(Say.read(say).letter.startswith("draft:") for say in fact.data["says"]):
+        if any(isinstance(letter, str) and letter.startswith("draft:")
+               for letter in map(_cited_letter, fact.data["says"])):
             raise UndeclaredFact("a draft cannot be cited in a wish")
         if fact.id == fact.data["wish"]:
             # The loom, the home's trusted writer, may bear the resident's own

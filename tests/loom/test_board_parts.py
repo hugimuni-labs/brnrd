@@ -1111,10 +1111,11 @@ def test_unsent_drafts_use_the_connector_but_carry_no_authority(parts, capsys):
         assert not any(f.kind in {"lease", "body.pending", "body.started", "guard.granted"} for f in read_facts(home))
         assert grants.letter_for(facts, "draft:thought:2", {"person:ada"}) is None
         assert mark.parse("final · merge · draft:thought:2")[0] is None
-        with pytest.raises(UndeclaredFact, match="draft"):
-            append(home, Fact(kind="wish", by=f"strand:{strand}", id="w-drafttest",
-                              data={"wish": "w-drafttest", "says": [Say("draft:thought").row()],
-                                    "from": "person", "line": "merge it", "thread": "docs"}))
+        for citation in (Say("draft:thought").row(), ["draft:thought", "7", 4], "draft:thought"):
+            with pytest.raises(UndeclaredFact, match="draft"):
+                append(home, Fact(kind="wish", by=f"strand:{strand}", id="w-drafttest",
+                                  data={"wish": "w-drafttest", "says": [citation],
+                                        "from": "person", "line": "merge it", "thread": "docs"}))
         assert _send(["--room", str(room), "--re", "draft:thought", "--to", "thread:web", "merge"]) != 0
         assert not list((room / "port/out").glob("*.md"))
 
