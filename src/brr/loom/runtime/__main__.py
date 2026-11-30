@@ -108,6 +108,9 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:1] in (["-h"], ["--help"], ["help"]):
         sys.stdout.write(usage())
         return 0
+    if argv[:1] == ["_gh"]:
+        from .forge_origin import main as gh_main
+        return gh_main(argv[1:])
     target = VERBS.get("molt" if argv[0] == "reincarnate" else argv[0]) if argv else None
     if target is None:
         if argv:
