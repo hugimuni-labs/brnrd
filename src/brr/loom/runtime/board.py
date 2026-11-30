@@ -271,7 +271,36 @@ def calls_of(threads: list[dict], told: dict, facts=()) -> dict[str, list[dict]]
                  if (v := said.get((c["wish"], scope)))), key=lambda v: v["at"], default=None)
         if v and v["at"] > at:
             c["closed"] = {"verdict": v["verdict"], "letter": v["letter"], "at": _iso(v["at"])}
+    rank_asks([c for cs in calls.values() for c in cs if c["kind"] == "ask" and not c.get("closed")], told)
     return calls
+
+
+def goal_held(wish, told: dict) -> str:
+    """The goal an ask holds up: the first ``wish --goal`` on it or up its parents; ``""`` for none."""
+    seen = set()
+    while wish is not None and wish.id not in seen:
+        if wish.goal:
+            return wish.goal
+        seen.add(wish.id)
+        wish = told.get(wish.parent)
+    return ""
+
+
+def _since(at: str) -> str:
+    return at[5:16].replace("T", " ") + "Z" if len(at) >= 16 else at
+
+
+def rank_asks(asks: list[dict], told: dict) -> None:
+    """The resident's order for the person's open asks, in place (letter 12064): ``rank`` 1 is the one to
+    answer first, and ``why`` says in one line what it holds. An ask that holds a goal comes before an ask
+    that holds only a wish; within each, the oldest first."""
+    held = {c["wish"]: goal_held(told.get(c["wish"]), told) for c in asks}
+    asks.sort(key=lambda c: (not held[c["wish"]], c["at"], c["wish"]))
+    for n, c in enumerate(asks, 1):
+        goal = held[c["wish"]]
+        what = f"holds the {goal} goal" if goal else "holds only its wish, no goal"
+        c["rank"] = n
+        c["why"] = f"{'first: ' if n == 1 else ''}{what}; open since {_since(c['at'])}"
 
 
 def verdict_deadline(call: dict) -> float | None:

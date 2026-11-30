@@ -21,7 +21,10 @@
 	);
 	const live = $derived(all.filter(({ c }) => !c.stale && !c.closed));
 	const unmarked = $derived(all.filter(({ c }) => c.stale && !answered(c, b.pending)).length);
-	const asks = $derived(live.filter(({ c }) => c.kind === 'ask'));
+	// in the resident's order: what holds a goal first, then the oldest (board.py rank_asks)
+	const byRank = (x: { c: Call }, y: { c: Call }) =>
+		(x.c.rank ?? Infinity) - (y.c.rank ?? Infinity) || x.c.at.localeCompare(y.c.at);
+	const asks = $derived(live.filter(({ c }) => c.kind === 'ask').sort(byRank));
 	const verdicts = $derived(live.filter(({ c }) => c.kind === 'verdict'));
 
 	// an ask is one sentence out of its conversation: the line of the wish it serves (its parent) says what it is about
@@ -36,7 +39,9 @@
 	};
 	const listed = $derived([...wishes].sort((x, y) => rank(x.wish) - rank(y.wish)));
 	const goalCalls = $derived(
-		live.filter(({ c }) => wishes.some((w) => w.wish === c.wish || w.wish === c.parent))
+		live
+			.filter(({ c }) => wishes.some((w) => w.wish === c.wish || w.wish === c.parent))
+			.sort(byRank)
 	);
 </script>
 
@@ -79,6 +84,7 @@
 				>correct</button
 			>
 			{#if serves}<div class="desk-serves" data-serves={c.parent}>for: {serves}</div>{/if}
+			{#if ask && c.why}<div class="desk-why" data-rank={c.rank}>{c.why}</div>{/if}
 			{#if ask}<div class="more">
 					<button
 						type="button"
