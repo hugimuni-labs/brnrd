@@ -91,7 +91,7 @@
 				onclick={(e) => {
 					e.stopPropagation();
 					disposition();
-				}}>disposition</button
+				}}>what came of it</button
 			>{/if}
 		<small title="{l.at.slice(0, 19).replace('T', ' ')} UTC"
 			>{who}{#if l.to && !['thread:inbox', 'inbox'].includes(l.to)}
@@ -114,7 +114,7 @@
 			</div>{/if}
 		{#if dis}
 			<div class="dissect">
-				<h4>disposition · {(l.wishes || []).length} wishes{l.chatter ? ' · chatter' : ''}</h4>
+				<h4>what came of it · {(l.wishes || []).length} wishes{l.chatter ? ' · chatter' : ''}</h4>
 				{#each l.wishes || [] as w, i (i)}<div class="row" style:--t={hue(w.thread || 'inbox')}>
 						<b>{w.wish}</b> · {wishWord(w)}{w.thread ? ' · ' + w.thread : ''}<br />{w.line}
 					</div>{:else}<div class="dim warn">none: no wish say or chatter cites it</div>{/each}

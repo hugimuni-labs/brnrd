@@ -24,7 +24,9 @@
 	const of = (n: number, all: number) => (all > n ? `${n} of ${all}` : `${n}`);
 	const line = (f: NonNullable<typeof S.fold>) =>
 		[
-			f.asks ? `${of(f.asks, whole.asks)} ${kindWord('ask', f.asks == 1 && whole.asks <= 1 ? 1 : 2)}` : '',
+			f.asks
+				? `${of(f.asks, whole.asks)} ${kindWord('ask', f.asks == 1 && whole.asks <= 1 ? 1 : 2)}`
+				: '',
 			f.verdicts ? `${of(f.verdicts, whole.verdicts)} to judge` : '',
 			f.stale ? `${f.stale} older to judge` : '',
 			f.answered ? `${f.answered} answered` : ''

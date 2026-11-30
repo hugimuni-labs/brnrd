@@ -16,7 +16,8 @@ export const wishState = (w: Pick<Wish, 'state' | 'verdict'>): 'open' | 'work' |
 			: 'open';
 
 // The word a person reads for a wish's life: not started, in work, closed (the five stages live in the outline's history).
-export const wishWord = (w: Pick<Wish, 'state' | 'verdict'>): string => mark('wish', wishState(w)).word;
+export const wishWord = (w: Pick<Wish, 'state' | 'verdict'>): string =>
+	mark('wish', wishState(w)).word;
 
 // One mark per wish, by what it is: an ask (a wish with a parent), a resident's own step toward a goal (a move), any
 // other a wish. An open ask on a wish is its own mark, never the wish's.

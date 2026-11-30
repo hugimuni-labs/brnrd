@@ -194,10 +194,7 @@ test('a settled thread opens beside the stack and folds back', async () => {
 test('the inbox stacks the calls as one counted line that opens on a tap', async () => {
 	const calls = B.page.locator('[data-column="inbox"] .calls');
 	assert.equal(await calls.locator('.call').count(), 0);
-	assert.equal(
-		await calls.locator('.cfold').innerText(),
-		'▸ 1 ask · 1 to judge · 1 answered'
-	);
+	assert.equal(await calls.locator('.cfold').innerText(), '▸ 1 ask · 1 to judge · 1 answered');
 	await calls.locator('.cfold').click();
 	assert.equal(await calls.locator('.call').count(), 3);
 	assert.equal(await calls.locator('.call.ask [data-act="done"]').count(), 1);

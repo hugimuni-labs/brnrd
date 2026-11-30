@@ -118,10 +118,7 @@ test('a goal shows its linked work and opens its ask and its latest delivery', a
 		equal(await page.getByRole('heading', { name: 'which parser grammar?' }).isVisible(), true);
 		equal(await page.getByText('Holds up · alpha pilot brief').isVisible(), true);
 		equal(await page.getByRole('button', { name: 'foxtrot outreach · read' }).isVisible(), true);
-		equal(
-			await nav.getByRole('button', { name: 'Asks 1' }).getAttribute('aria-pressed'),
-			'true'
-		);
+		equal(await nav.getByRole('button', { name: 'Asks 1' }).getAttribute('aria-pressed'), 'true');
 
 		await nav.getByRole('button', { name: 'Goals', exact: true }).click();
 		await page.getByRole('region', { name: 'Goals', exact: true }).locator('summary').click();

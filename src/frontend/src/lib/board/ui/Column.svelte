@@ -103,9 +103,9 @@
 					class:hold={B.strand === 'holding'}
 					title="{STATE_LABEL.seated} · {B.strand}"
 				></span>{/if}
-			{#if B.open || B.waits}<span class="badge">{WORDS.waits}</span>{:else if B.state === 'mine'}<span
-					class="badge mine"
-					class:stall={B.stall}>{B.stall ? 'no body' : STATE_LABEL.mine}</span
+			{#if B.open || B.waits}<span class="badge">{WORDS.waits}</span
+				>{:else if B.state === 'mine'}<span class="badge mine" class:stall={B.stall}
+					>{B.stall ? 'no body' : STATE_LABEL.mine}</span
 				>{/if}
 			{#if B.ready}<span
 					class="badge ready"
@@ -134,8 +134,8 @@
 				· <span
 					class="bytes"
 					class:over={t.plan.bytes > t.plan.cap * 0.9}
-					title="Plan bytes, carried at every wake; the conversation's README keeps it under {t.plan.cap}"
-					>{t.plan.bytes}/{t.plan.cap} B</span
+					title="Plan bytes, carried at every wake; the conversation's README keeps it under {t.plan
+						.cap}">{t.plan.bytes}/{t.plan.cap} B</span
 				>{/if}
 		</div>
 	</div>
