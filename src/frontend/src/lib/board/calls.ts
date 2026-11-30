@@ -4,7 +4,7 @@
 import type { Call, Letter, Thread } from './types.ts';
 import type { MarkRef } from '../marks.ts';
 
-export type Answer = { verdict: string; at?: string; pending: boolean };
+type Answer = { verdict: string; at?: string; pending: boolean };
 
 export function answered(c: Call, pending: Letter[]): Answer | null {
 	if (c.closed) return { verdict: c.closed.verdict, at: c.closed.at, pending: false };
@@ -14,7 +14,7 @@ export function answered(c: Call, pending: Letter[]): Answer | null {
 	return p ? { verdict: p.verdict!, pending: true } : null;
 }
 
-// once per threads array and per calls array: every wish's pips ask both, on every sync
+// once per threads array and per calls array: every outline wish asks both, on every sync
 const all = new WeakMap<Thread[], Call[]>();
 export const allCalls = (threads: Thread[]): Call[] => {
 	let c = all.get(threads);
@@ -25,7 +25,7 @@ export const allCalls = (threads: Thread[]): Call[] => {
 // The inbox's stack is one counted line ("7 ask you · 19 verdicts wait on you") that unfolds the whole stack on a tap;
 // only a card he opened stands while folded (ug2om 1: 12 cards in a 34% box hid the pane; wvut8 1: 7 open asks still
 // took the inbox's first screen and sliced its last bar).
-export type Stack = {
+type Stack = {
 	shown: Call[];
 	fold: { asks: number; verdicts: number; answered: number; stale: number } | null;
 	// unmarked cards kept behind their own count while the fold is open (his 11986: 290 cards on one tap)

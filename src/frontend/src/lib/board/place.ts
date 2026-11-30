@@ -1,4 +1,4 @@
-// Where he was on the board (w-kkghfg2vo6do): the bead sheet and its history, the selected letter and the
+// Where he was on the board (w-kkghfg2vo6do): the selected letter, the opened thread and the
 // opened rows, the board's horizontal scroll and each column's. Saved to localStorage as the page hides and read back
 // by the next page, so a restart lands where the last one stood. Pure: the Board reads and writes the storage.
 export type Place = {

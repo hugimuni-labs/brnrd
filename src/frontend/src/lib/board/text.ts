@@ -67,7 +67,7 @@ const CHIP = new RegExp(
 
 // A text cut into plain runs and chips; a chip names the bead it opens. board.html did this on escaped HTML;
 // here the component renders the runs, so nothing is ever injected.
-export type Run = { text: string } | { text: string; bead: string; amp: boolean };
+type Run = { text: string } | { text: string; bead: string; amp: boolean };
 export function chips(text: string): Run[] {
 	const s = String(text ?? ''),
 		out: Run[] = [];

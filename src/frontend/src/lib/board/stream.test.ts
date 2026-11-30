@@ -38,7 +38,7 @@ test('a band is a thread in board order with a mark in the window; settled and e
 	);
 	equal(s.span, 12, 'marks from 06:00 to 11:00 take a 12-hour window');
 	equal(s.bands[0].marks[0].x, 0.5);
-	equal(s.bands[1].marks[0].kind, 'person');
+	equal(s.bands[1].marks[0].kind, 'sent', 'his letter is sent until the loom flags it processed');
 	equal(s.bands[1].marks[0].title, 'body of a');
 });
 

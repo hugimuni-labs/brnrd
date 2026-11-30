@@ -1,14 +1,6 @@
 import { test } from 'node:test';
 import { deepEqual, equal } from 'node:assert/strict';
-import {
-	activityLine,
-	goalLines,
-	marksByWish,
-	pressing,
-	ROW_MARK,
-	rows,
-	working
-} from './overview.ts';
+import { activityLine, goalLines, marksByWish, ROW_MARK, rows, working } from './overview.ts';
 import type { Goal, Thread, Wish } from './types.ts';
 
 const thread = (id: string, extra: Partial<Thread> = {}): Thread => ({ id, ...extra });
@@ -131,18 +123,6 @@ test('a row with one wish says its line beside the mark; a row with several or n
 			['cold', undefined]
 		]
 	);
-});
-
-test('a desktop name wears its most pressing mark: an ask, else a verdict, else open, else agreed', () => {
-	const m = (wish: string, mark: 'open' | 'asked' | 'due' | 'agreed') => ({ wish, mark });
-	deepEqual(
-		pressing([m('a', 'agreed'), m('b', 'open'), m('c', 'due'), m('d', 'asked')]),
-		m('d', 'asked')
-	);
-	deepEqual(pressing([m('a', 'agreed'), m('b', 'open'), m('c', 'due')]), m('c', 'due'));
-	deepEqual(pressing([m('a', 'agreed'), m('b', 'open')]), m('b', 'open'));
-	deepEqual(pressing([m('a', 'agreed')]), m('a', 'agreed'));
-	equal(pressing([]), undefined);
 });
 
 test('every wish carries the mark its thread row draws, so a goal lists them in the same marks', () => {

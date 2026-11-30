@@ -8,12 +8,7 @@
 	import Mark from '../../Mark.svelte';
 	import Chips from './Chips.svelte';
 	import { board } from './board.svelte.ts';
-	let {
-		l,
-		col,
-		inbox,
-		processed = false
-	}: { l: Letter; col: string; inbox: boolean; processed?: boolean } = $props();
+	let { l, col, inbox }: { l: Letter; col: string; inbox: boolean } = $props();
 	const b = board();
 	const who = $derived(sender(l, b.model?.person_names));
 	const mark = $derived(letterMark(l, col, b.model?.threads || []));
@@ -63,10 +58,18 @@
 	style:--line={mark.line}
 	onclick={press}
 >
+	<!-- his letter: processed once the loom says so (board.py's one rule), sent until then and while it is pending -->
 	<Mark
-		m={inbox && l.person
-			? { kind: 'letter', state: processed ? 'processed' : 'sent' }
-			: { kind: 'letter', state: l.person ? 'processed' : l.notice ? 'loom' : 'res' }}
+		m={{
+			kind: 'letter',
+			state: l.person
+				? l.processed && !l.pendingNote
+					? 'processed'
+					: 'sent'
+				: l.notice || l.from === 'loom'
+					? 'loom'
+					: 'res'
+		}}
 	/>
 	{#if shut}
 		<b>{who} to {String(l.to || '').replace(/^thread:/, '')}</b>

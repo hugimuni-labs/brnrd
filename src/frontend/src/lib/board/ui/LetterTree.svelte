@@ -33,16 +33,7 @@
 {#snippet branch(l: Letter, seen: Set<string>)}
 	{#if !seen.has(l.id)}
 		{@const replies = tree.replies.get(l.id) ?? []}
-		<LetterCard
-			{l}
-			{col}
-			{inbox}
-			processed={!!(
-				l.processed ||
-				replies.some((r) => !r.person && !r.notice && r.from !== 'loom') ||
-				l.wishes?.length
-			)}
-		/>
+		<LetterCard {l} {col} {inbox} />
 		{#if replies.length || (inbox && l.person && l.wishes?.length)}
 			<div class="outline-children">
 				{#if inbox && l.person}

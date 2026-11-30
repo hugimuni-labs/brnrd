@@ -207,7 +207,7 @@ export class Board {
 		};
 	}
 
-	// Land where the last page stood, once the model is in: the sheet, the selection and the opened
+	// Land where the last page stood, once the model is in: the selection and the opened
 	// rows. The columns' scrolls are theirs (Column's first paint); the board's is Board.svelte's.
 	landed = false;
 	land() {
@@ -384,7 +384,7 @@ export class Board {
 		if (!this.beads && !Object.keys(chain).length) return null;
 		return { ...chain, ...(this.beads || {}) };
 	});
-	// What the sheet (or, with it closed, the selection) links to; the item alone until the beads are in.
+	// What the selection links to; the item alone until the beads are in.
 	// The same set again keeps its identity, so a sync that moves nothing near the item re-runs no card.
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- the last answer, not state
 	#linked: ReadonlySet<string> = new Set();

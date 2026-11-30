@@ -12,7 +12,7 @@ export const ROW_MARK: Record<RowMark, MarkRef> = {
 	agreed: { kind: 'verdict', state: 'agree' }
 };
 
-export type Row = {
+type Row = {
 	id: string;
 	label?: string;
 	title?: string;
@@ -43,16 +43,6 @@ export function rows(
 		out.push({ id, title: t.title, marks, ...(line ? { line } : {}) });
 	}
 	return out;
-}
-
-// A desktop's names column gives a thread one mark, its most pressing wish (board-focus design, the desktop): an ask
-// waits, else a verdict waits, else open, else agreed. The row of every mark stays the phone's.
-const PRESSING: RowMark[] = ['asked', 'due', 'open', 'agreed'];
-export function pressing(marks: Row['marks']): Row['marks'][number] | undefined {
-	for (const m of PRESSING) {
-		const hit = marks.find((x) => x.mark === m);
-		if (hit) return hit;
-	}
 }
 
 // Every wish's mark as its thread's row draws it, so a goal's wishes wear the same marks as the names column.

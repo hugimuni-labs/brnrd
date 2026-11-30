@@ -2,7 +2,7 @@
 // thread, and beads. Shapes follow board.py; fields the board does not read are left out.
 
 export type Stamp = { stamp: string; at: string; ref?: string; line?: string; by?: string };
-export type Verdict = {
+type Verdict = {
 	as: string;
 	at: string;
 	evidence?: string;
@@ -17,7 +17,7 @@ export type Result = {
 	at?: string;
 	delivered?: boolean;
 };
-export type Say = { id: string; quote: string; cites: string };
+type Say = { id: string; quote: string; cites: string };
 
 export type Wish = {
 	wish: string;
@@ -141,8 +141,8 @@ export type Live = {
 	paused_at?: string;
 };
 
-export type Gauge = { window: string; left_pct: number; resets_at?: string };
-export type PresenceLetter = {
+type Gauge = { window: string; left_pct: number; resets_at?: string };
+type PresenceLetter = {
 	id: string;
 	filed: 'wish' | 'chatter' | 'open';
 	wish?: string;
@@ -186,7 +186,7 @@ export type Machine = {
 };
 
 export type GoalAsk = { wish: string; line: string; blocks: string; waits: string; at: string };
-export type GoalDelivery = {
+type GoalDelivery = {
 	wish: string;
 	line: string;
 	ref?: string;

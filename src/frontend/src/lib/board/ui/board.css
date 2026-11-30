@@ -4,7 +4,6 @@
 .brd .thread-chip,
 .brd .srow,
 .brd .cfold,
-.brd .stp-h,
 .brd .unsettle,
 .brd .topic-row {
 	font: inherit;
@@ -18,9 +17,6 @@
 .brd .srow {
 	display: block;
 	width: 100%;
-}
-.brd .stp-h {
-	display: block;
 }
 .brd .pad {
 	padding: 2px 6px;
@@ -598,46 +594,6 @@
 .brd .typed {
 	color: #a50;
 }
-.brd .wishcard {
-	padding: 9px 10px;
-	border-left: 3px solid var(--t);
-	background: #fafafa;
-}
-.brd .wishcard.done {
-	opacity: 0.6;
-}
-.brd .wishcard .wline {
-	font-size: 12px;
-	margin: 4px 0 6px;
-}
-.brd .wishcard .steps {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 4px;
-	font-size: 10px;
-}
-.brd .wishcard .steps span {
-	border: 1px solid #ccc;
-	padding: 0 4px;
-	border-radius: 3px;
-	color: #aaa;
-}
-.brd .wishcard .steps span.on {
-	border-color: #1a6;
-	color: #1a6;
-}
-.brd .wishcard .steps span.on.delivered {
-	background: #1a6;
-	color: #fff;
-}
-.brd .wishcard .links {
-	margin-top: 6px;
-	font-size: 10px;
-}
-.brd .wishcard .links a {
-	color: var(--t);
-	margin-right: 10px;
-}
 .brd #tabs {
 	display: none;
 }
@@ -859,54 +815,6 @@
 	color: #fff;
 	border-color: #1a6;
 }
-.brd .insp {
-	margin-top: 8px;
-	padding-top: 4px;
-	border-top: 1px dashed #bbb;
-	font-size: 11px;
-}
-.brd .insp h4 {
-	margin: 8px 0 3px;
-	font-size: 10px;
-	font-weight: normal;
-	color: #777;
-	text-transform: uppercase;
-	letter-spacing: 0.5px;
-}
-.brd .say,
-.brd .lrow {
-	margin: 4px 0;
-	padding: 2px 0 2px 8px;
-	border-left: 2px solid var(--h);
-	cursor: pointer;
-}
-.brd .say q {
-	display: block;
-	quotes: none;
-	font-style: italic;
-	color: #171717;
-	white-space: pre-wrap;
-}
-.brd .say.unplaced q {
-	color: #a50;
-}
-.brd .say:not(.on) q {
-	max-height: 4.4em;
-	overflow: hidden;
-	-webkit-mask-image: linear-gradient(#000 60%, transparent);
-	mask-image: linear-gradient(#000 60%, transparent);
-}
-.brd .say.on.whole q {
-	display: none;
-}
-.brd .lrow b {
-	font-weight: normal;
-	color: var(--h);
-}
-.brd .lrow.quiet {
-	opacity: 0.45;
-	font-size: 10px;
-}
 .brd .full {
 	display: none;
 	white-space: pre-wrap;
@@ -918,11 +826,6 @@
 }
 .brd .on > .full {
 	display: block;
-}
-.brd .toinbox {
-	color: #777;
-	margin-left: 4px;
-	text-decoration: none;
 }
 .brd .letter.sel,
 .brd [data-wish].sel {
@@ -1238,12 +1141,6 @@
 		opacity: 0.35;
 	}
 }
-.brd .lab {
-	font-size: 10px;
-	letter-spacing: 0.2em;
-	text-transform: uppercase;
-	color: var(--mute);
-}
 .brd .src {
 	margin: 0 0 2px 26px;
 	font-size: 10px;
@@ -1301,10 +1198,6 @@
 .brd .tool.live.run {
 	border-color: #e8a400;
 }
-.brd .tool.live .say {
-	font-style: italic;
-	color: #ddd;
-}
 .brd .tool.live div {
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -1340,13 +1233,6 @@
 	cursor: pointer;
 	text-decoration: underline;
 	margin-right: 4px;
-}
-.brd .lrow.me-side,
-.brd .say.me-side {
-	margin-left: 14%;
-	border-left: 0;
-	border-right: 2px solid var(--h);
-	padding: 2px 8px 2px 0;
 }
 .brd .column.threadcol .heading {
 	height: auto;
@@ -1407,26 +1293,6 @@
 	overscroll-behavior: contain;
 	scrollbar-width: thin;
 }
-.brd .band .bline {
-	display: none;
-}
-.brd .band.cz {
-	padding: 4px 10px;
-	cursor: pointer;
-}
-.brd .band.cz .bline {
-	display: block;
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	font-size: 11px;
-}
-.brd .bline .dim {
-	margin-left: 6px;
-}
-.brd .band.cz:hover {
-	background: #fafafa;
-}
 .brd .column.threadcol .band.ex {
 	flex: none;
 	max-height: none;
@@ -1470,14 +1336,6 @@
 	padding: 0 6px 6px 10px;
 	font-size: 11px;
 	white-space: normal;
-}
-.brd .stp-h {
-	font-size: 10px;
-	color: #999;
-	padding: 8px 0 2px 10px;
-}
-.brd .stp-h[data-uk] {
-	cursor: pointer;
 }
 .brd .st {
 	display: grid;
@@ -1710,7 +1568,6 @@
 	display: contents;
 }
 .brd #waits,
-.brd .overview .ov-top,
 .brd .desk,
 .brd .stream {
 	display: none;

@@ -1,6 +1,5 @@
 import type { Stamp, Wish } from './types.ts';
 
-export const STEP5 = ['heard', 'read', 'granting', 'delivered', 'agreed'] as const;
 export const DONE = ['delivered', 'accepted', 'dropped', 'declined'];
 
 export const stageOf = (s: Stamp): string =>

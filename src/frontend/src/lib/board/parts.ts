@@ -67,7 +67,7 @@ export type Beads = Record<
 export type { BeadsDelta };
 type Get = (path: string) => Promise<unknown>;
 
-export function isDelta(got: unknown): got is BeadsDelta {
+function isDelta(got: unknown): got is BeadsDelta {
 	return (
 		!!got &&
 		typeof got === 'object' &&
@@ -227,7 +227,7 @@ export function machinesTitle(machines: Machine[] | undefined): string {
 		.join('\n');
 }
 
-export function join(row: Thread, part?: ThreadPart): Thread {
+function join(row: Thread, part?: ThreadPart): Thread {
 	if (!part) return row;
 	const head: Partial<Thread> = {};
 	for (const [k, v] of Object.entries(part))
@@ -237,7 +237,7 @@ export function join(row: Thread, part?: ThreadPart): Thread {
 
 // One letter may sit in several thread parts (its `threads`); the board holds it once.
 // `loose` is the unthreaded part. When the caller omits it, a fixture's index.unthreaded still counts.
-export function assemble(index: Index, threads: Map<string, ThreadPart>, loose?: Wish[]): Model {
+function assemble(index: Index, threads: Map<string, ThreadPart>, loose?: Wish[]): Model {
 	const byId = new Map<string, Letter>(),
 		tools: Model['tools'] = {},
 		live: Model['live'] = {},
@@ -296,7 +296,7 @@ export function moved(
 
 // A refetched part is the newest window again; the older letters scrolled in before it stay, so a new letter
 // does not drop the history a reader loaded.
-export function keep(was: ThreadPart | undefined, got: ThreadPart): ThreadPart {
+function keep(was: ThreadPart | undefined, got: ThreadPart): ThreadPart {
 	const first = got.letters[0];
 	if (!was || !first || !got.more) return got;
 	const have = new Set(got.letters.map((l) => l.id));
@@ -311,11 +311,7 @@ export function keep(was: ThreadPart | undefined, got: ThreadPart): ThreadPart {
 export const PARTS_AT_ONCE = 4;
 
 // `f` over `items` with at most `n` calls in flight, the results in `items`' order.
-export async function inTurns<T, R>(
-	items: T[],
-	n: number,
-	f: (item: T) => Promise<R>
-): Promise<R[]> {
+async function inTurns<T, R>(items: T[], n: number, f: (item: T) => Promise<R>): Promise<R[]> {
 	const out: R[] = new Array(items.length);
 	let next = 0;
 	const lane = async () => {
@@ -521,7 +517,7 @@ export function ancestors(beads: Beads, id: string): { id: string; edge: string 
 }
 
 // What hangs directly below an item, oldest first. The parent map is inverted once per beads object (a patch makes a
-// new one): a scan of every bead on each press and each selection was most of the sheet's walk.
+// new one): a scan of every bead on each press and each selection was most of panelIds' walk.
 const below = new WeakMap<Beads, Map<string, string[]>>();
 export function children(beads: Beads, id: string): string[] {
 	let m = below.get(beads);
