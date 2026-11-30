@@ -12,6 +12,7 @@ from pathlib import Path
 
 from brr.daemon2.facts import Fact, union
 from .adapters import resolve
+from . import drafts
 from .config import config_path, load_config, read_array
 from .home import HOME_THREAD, atomic_write, channel_parts, mint
 from .labels import guard_off, is_stranger
@@ -127,6 +128,13 @@ def ingest(home, name, fm, attachments, authorize=None):
     ident = fm['id']
     source_id = f'source:{name}:{ident}'
     facts = read_facts(home)
+    if fm["kind"] in drafts.KINDS:
+        platform, _chat = channel_parts(fm["to"], home)
+        raw_sender = fm.get("from", "")
+        sender = _sender(home, platform, raw_sender.partition(":")[2]
+                         if raw_sender.startswith(platform + ":") else None)
+        drafts.ingest(home, fm, sender, facts)
+        return
     source = next((f for f in facts if f.id == source_id), None)
     # The same message through a twin door, or a new lead's stale cursor, is held already.
     from .connector_ownership import twins
@@ -171,6 +179,13 @@ def ingest(home, name, fm, attachments, authorize=None):
                     **{'from': sender}, text=fm['body'], blobs=blobs, to=to,
                     label=dict(taint=not clean and not guard_off(home.root / 'self') and (sender.startswith('stranger:') or
                                is_stranger(sender, home.root / 'self')), audience=['self']))
+        if (draft_id := fm.get("from_draft")) and sender.startswith("person:"):
+            if not re.fullmatch(drafts.ID, draft_id):
+                raise ValueError("invalid from_draft")
+            if any(f.kind == "draft" and f.data["id"] == draft_id and f.by != sender for f in facts):
+                raise ValueError("draft belongs to another person")
+            if not any(f.kind == "draft.sent" and f.data["id"] == draft_id for f in facts):
+                data["from_draft"] = draft_id
         if fm.get('re'):
             data['re'] = fm['re']
         for key in ('wake', 'wish', 'verdict', 'delivery_id'):
@@ -221,6 +236,9 @@ def ingest(home, name, fm, attachments, authorize=None):
             fresh = read_facts(home)
             route_header(home, fresh, next(f for f in fresh if f.id == letter_id),
                          'thread' if fm.get('thread') else 'reply')
+    if draft_id := source.data.get("from_draft"):
+        append(home, Fact(kind="draft.sent", by=source.data["from"], id=f"draft.sent:{draft_id}",
+                          data={"id": draft_id, "letter": letter_id}, after=(letter_id,)))
     if source.data.get('refs_missing'):
         from .loom import notice
         facts = read_facts(home)
@@ -318,12 +336,13 @@ def drain(home, name, drop, failures=None, authorize=None):
             return
         attachments = path.with_suffix('.d')
         valid = False
+        fm = {}
         try:
             fm = addressed(name, parse_frontmatter(path.read_text(encoding='utf-8')))
             if path.is_symlink() or fm.get('id') != path.stem or not re.fullmatch(r'[A-Za-z0-9_%:#.-]+', fm.get('id', '')) or not fm.get('kind'):
                 raise ValueError('letter requires a safe id and kind')
             channel_parts(fm['to'], home)
-            if fm['kind'] != 'letter' and not clean_accepts(
+            if fm['kind'] not in drafts.KINDS | {'letter'} and not clean_accepts(
                     home.root / 'self', fm['kind'], fm.get('refs', '').split(), fm['body']):
                 raise ValueError('kind must be letter or a clean letter with valid refs')
             if fm.get('missing') and not all(n.isdecimal() for n in fm['missing'].split()):
@@ -359,8 +378,9 @@ def drain(home, name, drop, failures=None, authorize=None):
                 atomic_write(target.with_suffix('.failures'), str(failures[path]))
             path.replace(target)
             from .loom import notice
-            notice(home, read_facts(home), 'connector-reject', f'{name}:{path.stem}',
-                   f'{name}: refused {path.name}: {exc}', 'repair the refused letter before resubmitting', taint=True)
+            if fm.get("kind") not in drafts.KINDS:
+                notice(home, read_facts(home), 'connector-reject', f'{name}:{path.stem}',
+                       f'{name}: refused {path.name}: {exc}', 'repair the refused letter before resubmitting', taint=True)
         else:
             path.unlink()
             if attachments.exists():

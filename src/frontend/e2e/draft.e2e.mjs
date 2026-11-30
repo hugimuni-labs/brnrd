@@ -81,3 +81,97 @@ test('a failed fetch with a newer page out makes the mark loud, and still no rel
 	ok(await B.page.locator('#update.loud').count());
 	await B.page.evaluate(() => (window.__board.error = ''));
 });
+
+test('keep seven drafts, reload, reopen one and send it as a closed envelope', async () => {
+	const board = await open();
+	try {
+		const { page, loom } = board;
+		const editor = page.locator('#say');
+		const pick = page.locator('.draft-pick');
+		for (let i = 1; i <= 7; i++) {
+			await editor.fill('Thought ' + i);
+			await page.getByRole('button', { name: 'Keep as draft' }).click();
+		}
+		await page.waitForFunction(() => document.querySelectorAll('.draft-pick').length === 3);
+		assert.deepEqual(await pick.locator(':scope > span').allTextContents(), [
+			'Thought 5',
+			'Thought 6',
+			'Thought 7'
+		]);
+		await page.getByRole('button', { name: '7 drafts' }).click();
+		assert.equal(await pick.count(), 7);
+		await page.reload();
+		await editor.click();
+		assert.equal(await pick.count(), 3);
+		await pick.filter({ hasText: 'Thought 7' }).click();
+		assert.equal(await editor.inputValue(), 'Thought 7');
+		await page.getByRole('button', { name: 'send', exact: true }).click();
+		await page.locator('[data-letter="letter:test:1"] [data-state="sent"]').waitFor();
+		assert.equal(loom.sent[0].body, 'Thought 7');
+		const saved = loom.drafts.find((entry) => entry.body === 'Thought 7');
+		assert.equal(loom.sent[0].from_draft, saved.id);
+		assert.equal(loom.drafts.length, 7);
+		await page.getByRole('button', { name: '6 drafts' }).waitFor();
+		assert.deepEqual(board.errors, []);
+	} finally {
+		await board.close();
+	}
+});
+
+test('typing stays local until five seconds of quiet', async () => {
+	const board = await open();
+	try {
+		const { page, loom } = board;
+		await page.clock.install();
+		await page.locator('#say').fill('a few words');
+		await page.clock.runFor(4000);
+		await page.locator('#say').fill('a few more words');
+		await page.clock.runFor(4999);
+		assert.equal(loom.drafts.length, 0);
+		const save = page.waitForResponse((r) => r.url().endsWith('/v1/loom/drafts'));
+		await page.clock.runFor(1);
+		assert.equal((await save).status(), 200);
+		assert.deepEqual(
+			loom.drafts.map((d) => [d.rev, d.body]),
+			[[1, 'a few more words']]
+		);
+	} finally {
+		await board.close();
+	}
+});
+
+test('typing during a draft send keeps the next letter separate', async () => {
+	const board = await open();
+	try {
+		const { page, loom } = board;
+		const editor = page.locator('#say');
+		const send = page.getByRole('button', { name: 'send', exact: true });
+		await editor.fill('First letter');
+		await page.getByRole('button', { name: 'Keep as draft' }).click();
+		await page.locator('.draft-pick').filter({ hasText: 'First letter' }).click();
+		const letters = '**/v1/loom/letters';
+		let release;
+		const hold = new Promise((resolve) => (release = resolve));
+		await page.route(letters, async (route) => {
+			await hold;
+			await route.continue();
+		});
+		const first = page.waitForRequest((request) => request.url().endsWith('/v1/loom/letters'));
+		await send.click();
+		await first;
+		await editor.fill('Second letter');
+		release();
+		await page.locator('[data-letter="letter:test:1"] [data-state="sent"]').waitFor();
+		assert.equal(await editor.inputValue(), 'Second letter');
+		await send.click();
+		await page.locator('[data-letter="letter:test:2"] [data-state="sent"]').waitFor();
+		assert.deepEqual(
+			loom.sent.map((letter) => letter.body),
+			['First letter', 'Second letter']
+		);
+		assert.ok(loom.sent[0].from_draft);
+		assert.equal(loom.sent[1].from_draft, undefined);
+	} finally {
+		await board.close();
+	}
+});

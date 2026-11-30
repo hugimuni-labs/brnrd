@@ -238,7 +238,7 @@ def _route_target_repo(db: Session, route: ChannelRoute) -> Repo | None:
         return repos[0]
     recent_repo_id = db.execute(
         select(Event.repo_id)
-        .where(Event.repo_id.in_([r.id for r in repos]))
+        .where(Event.repo_id.in_([r.id for r in repos]), Event.source != inbox_service.LOOM_DRAFT_SOURCE)
         .order_by(Event.seq.desc())
         .limit(1)
     ).scalar_one_or_none()

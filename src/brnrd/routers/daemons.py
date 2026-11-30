@@ -259,6 +259,7 @@ def _account_event(
         .join(Repo, Repo.id == Event.repo_id)
         .where(
             Event.event_id == event_id,
+            Event.source != inbox_service.LOOM_DRAFT_SOURCE,
             Repo.account_id == principal.account_id,
         )
     ).scalar_one_or_none()
@@ -1308,7 +1309,8 @@ def put_run_ledger(payload: schemas.RunLedgerReport, principal: Principal = Depe
 
 
 @router.get("/inbox", response_model=schemas.InboxResponse)
-async def inbox(request: Request, since: int | None = Query(default=None), wait: float | None = Query(default=None), principal: Principal = Depends(home_access.daemon_gate)):
+async def inbox(request: Request, since: int | None = Query(default=None), wait: float | None = Query(default=None),
+                loom_drafts: bool = False, principal: Principal = Depends(home_access.daemon_gate)):
     settings = request.app.state.settings
     since_seq = since if since is not None else 0
     repo_ids, repo_labels, since_seq = await anyio.to_thread.run_sync(
@@ -1340,6 +1342,8 @@ async def inbox(request: Request, since: int | None = Query(default=None), wait:
         max_wait_s=max_wait,
         interval_s=settings.inbox_poll_interval_s,
         limit=settings.inbox_page_limit,
+        # A relay that predates drafts would turn them into actionable letters.
+        allow_drafts=loom_drafts,
     )
     cursor = max((e.seq for e in events), default=since_seq)
     await anyio.to_thread.run_sync(
@@ -1450,7 +1454,7 @@ def _most_recent_reply_to(db: Session, account_id: str, platform: str, chat_id: 
         return None
     query = (
         select(Event.reply_to)
-        .where(Event.repo_id.in_(repo_ids))
+        .where(Event.repo_id.in_(repo_ids), Event.source != inbox_service.LOOM_DRAFT_SOURCE)
         # `seq` (autoincrement) as the tiebreak: two events minted within
         # the same `created_at` tick (same-millisecond enqueues, a burst)
         # would otherwise order arbitrarily against each other.

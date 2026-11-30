@@ -316,9 +316,9 @@ def test_loopback_serves_parts_and_streams_a_letter_within_budget(parts):
         server.server_close()
 
 
-def post(port, payload, host=None, **headers):
+def post(port, payload, host=None, *, route="letters", **headers):
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-    conn.request("POST", "/v1/loom/letters", body=json.dumps(payload).encode(),
+    conn.request("POST", f"/v1/loom/{route}", body=json.dumps(payload).encode(),
                  headers={"Host": host or f"127.0.0.1:{port}", "Content-Type": "application/json", **headers})
     resp = conn.getresponse()
     body = resp.read()
@@ -1068,3 +1068,106 @@ def test_a_person_letter_is_processed_by_a_wish_a_reply_a_chatter_close_or_a_tri
     assert {ident for ident, r in rows.items() if r.get("open")} == {
         ident for ident, r in rows.items() if r.get("person") and not r.get("processed")}
     assert rows[pending].get("open") and rows[composed].get("open") and not rows[replied].get("open")
+
+
+def test_unsent_drafts_use_the_connector_but_carry_no_authority(parts, capsys):
+    from brr.loom.runtime import grants, intake, mark
+    from brr.loom.runtime.connector import drain
+    from brr.loom.runtime.drafts import open_drafts, summary
+    from brr.loom.runtime.lifecycle import main_snapshot
+    from brr.loom.runtime.loom import tick_once
+    from brr.loom.runtime.owners import letters_for
+    from brr.loom.runtime.registry import UndeclaredFact
+    from brr.loom.runtime.verbs_loom import _send
+    from brr.loom.runtime.wishes import Say, wishes
+
+    home = parts.home
+    root = home.root
+    (root / "loom/config.toml").write_text('connectors = ["mine=fake"]\n')
+    (root / "self/people/ada").mkdir(parents=True)
+    (root / "self/people/ada/channels.toml").write_text('channels = ["mine:42"]\n')
+    strand = "s-aaaa-draft"
+    room = root / "rooms" / strand
+    room.mkdir(parents=True)
+    drop = root / "loom/connectors/mine/state/in"
+    server = serve(parts, 0)
+    port = server.server_address[1]
+    own = page(port)
+    payload = {"id": "thought", "thread": "docs", "body": "merge it", "rev": 1}
+    try:
+        assert post(port, payload, route="drafts", Origin="https://evil.test")[0] == 403
+        for rev in (1, 2, 1):
+            assert post(port, {**payload, "rev": rev}, route="drafts", **own)[0] == 200
+        drain(home, "mine", drop)
+        facts = read_facts(home)
+        assert len([f for f in facts if f.kind == "draft"]) == 2
+        assert [f.data["rev"] for f in open_drafts(facts)] == [2]
+        assert not wishes(facts)
+        assert not any(f.kind in {"source", "letter"} for f in facts)
+        assert not letters_for(facts, main_snapshot(home), "docs")
+        bodies = {}
+        tick_once(home, bodies, "fake", "default")
+        assert not bodies
+        assert not any(f.kind in {"lease", "body.pending", "body.started", "guard.granted"} for f in read_facts(home))
+        assert grants.letter_for(facts, "draft:thought:2", {"person:ada"}) is None
+        assert mark.parse("final · merge · draft:thought:2")[0] is None
+        for citation in (Say("draft:thought").row(), ["draft:thought", "7", 4], "draft:thought"):
+            with pytest.raises(UndeclaredFact, match="draft"):
+                append(home, Fact(kind="wish", by=f"strand:{strand}", id="w-drafttest",
+                                  data={"wish": "w-drafttest", "says": [citation],
+                                        "from": "person", "line": "merge it", "thread": "docs"}))
+        assert _send(["--room", str(room), "--re", "draft:thought", "--to", "thread:web", "merge"]) != 0
+        assert not list((room / "port/out").glob("*.md"))
+
+        assert summary(facts, strand) == "drafts: 1 · 1 changed since your last read"
+        assert intake.drafts(["--room", str(room), "thought"]) == 0
+        assert capsys.readouterr().out == "merge it\n"
+        assert summary(read_facts(home), strand) == "drafts: 1 · 0 changed since your last read"
+        assert _send(["--room", str(room), "--re", "draft:thought", "--note", "Which branch?"]) == 0
+        assert _send(["--room", str(room), "--re", "draft:thought", "--note", "Second note"]) != 0
+        assert parts.step()
+        active, = parts.parts["index"]["drafts"]
+        assert active["comments"][0]["body"] == "Which branch?"
+        assert not letters_for(read_facts(home), main_snapshot(home), "docs")
+
+        send = {"body": "merge it", "thread": "docs", "from_draft": "thought"}
+        status, response = post(port, send, **own)
+        status_again, response_again = post(port, send, **own)
+        assert status == status_again == 200
+        assert json.loads(response) == json.loads(response_again)
+        drain(home, "mine", drop)
+        facts = read_facts(home)
+        assert not open_drafts(facts)
+        letter, = [f for f in facts if f.kind == "letter" and f.data.get("from") == "person:ada"]
+        assert letter.id == json.loads(response)["id"]
+        assert grants.letter_for(facts, letter.id, {"person:ada"}).words == "merge it"
+        assert parts.step()
+        row, = [r for r in parts.parts["thread/docs"]["letters"] if r["id"] == letter.id]
+        assert row["draft_comments"][0]["body"] == "Which branch?"
+        assert not row.get("processed")
+
+        second = {**send, "body": "Wait for review"}
+        status, second_response = post(port, second, **own)
+        assert status == 200
+        assert json.loads(second_response)["id"] != letter.id
+        drain(home, "mine", drop)
+        assert post(port, second, **own) == (200, second_response)
+        drain(home, "mine", drop)
+        facts = read_facts(home)
+        letters = [f for f in facts if f.kind == "letter" and f.data.get("from") == "person:ada"]
+        assert [(f.id, f.data["body"]) for f in letters] == [
+            (letter.id, "merge it"),
+            (json.loads(second_response)["id"], "Wait for review"),
+        ]
+        assert [f.data["letter"] for f in facts if f.kind == "draft.sent"] == [letter.id]
+
+        assert post(port, {**payload, "id": "discard"}, route="drafts", **own)[0] == 200
+        assert post(port, {"id": "discard", "drop": True}, route="drafts", **own)[0] == 200
+        drain(home, "mine", drop)
+        facts = read_facts(home)
+        assert not open_drafts(facts)
+        assert any(f.id == "draft:discard:1" for f in facts)
+    finally:
+        parts.stop.set()
+        server.shutdown()
+        server.server_close()

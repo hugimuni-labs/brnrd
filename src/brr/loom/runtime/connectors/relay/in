@@ -18,6 +18,7 @@ from common import RelayClient, atomic_write, cloud, message_id, read, settings
 FETCH_MAX = 20 * 2**20
 from brr.gates.relay_lock import RelayLock
 from brr.loom.runtime.port import _front
+from brr.loom.runtime.drafts import ID, KINDS, fields as draft_fields
 
 
 def cursor_at(state):
@@ -113,6 +114,15 @@ def pull_once(drop, state, client, cursor, failures=None):
                 fields['from'] = f'{platform}:{user}'
             if origin.get('reply_to_message_id') is not None:
                 fields['re'] = message_id(platform, chat, origin['reply_to_message_id'])
+            if platform == "loom":
+                kind = origin.get("kind")
+                if kind in KINDS:
+                    fields.update(draft_fields(kind, origin.get("draft_id"), int(origin.get("rev", "0")),
+                                               event.get("body") or ""), kind=kind)
+                if origin.get("from_draft"):
+                    if not re.fullmatch(ID, origin["from_draft"]):
+                        raise ValueError("relay: invalid from_draft")
+                    fields["from_draft"] = origin["from_draft"]
             if thread:
                 fields['thread'] = thread
             if wake:

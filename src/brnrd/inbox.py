@@ -572,6 +572,7 @@ def fetch_since(db: Session, repo_id: str, since: int) -> list[Event]:
             .where(
                 Event.repo_id == repo_id,
                 Event.seq > since,
+                Event.source != LOOM_DRAFT_SOURCE,
                 # A responded event is answered; its body was nulled at close
                 # (`record_response`). Redelivering it produces an empty run.
                 # See `_QUEUED_ONLY_RATIONALE`.
@@ -641,9 +642,12 @@ It is a no-op on the healthy path (the cursor is already past every
 responded event) and the whole fix on the broken one."""
 
 
+LOOM_DRAFT_SOURCE = "loom.draft"
+
+
 def fetch_since_many(
     db: Session, repo_ids: Collection[str], since: int,
-    *, limit: int | None = None,
+    *, limit: int | None = None, allow_drafts: bool = False,
 ) -> list[Event]:
     """One page of an account's queued backlog, oldest first.
 
@@ -674,6 +678,8 @@ def fetch_since_many(
         )
         .order_by(Event.seq)
     )
+    if not allow_drafts:
+        stmt = stmt.where(Event.source != LOOM_DRAFT_SOURCE)
     if limit is not None and limit > 0:
         stmt = stmt.limit(limit)
     return list(db.execute(stmt).scalars())
@@ -684,11 +690,12 @@ def _fetch_since_many_detached(
     repo_ids: Collection[str],
     since: int,
     limit: int | None = None,
+    allow_drafts: bool = False,
 ) -> list[Event]:
     """Read one account-wide poll without leaking session-bound rows."""
 
     with session_factory() as db:
-        events = fetch_since_many(db, repo_ids, since, limit=limit)
+        events = fetch_since_many(db, repo_ids, since, limit=limit, allow_drafts=allow_drafts)
         for event in events:
             db.expunge(event)
     return events
@@ -702,6 +709,7 @@ async def long_poll_many(
     max_wait_s: float,
     interval_s: float,
     limit: int | None = None,
+    allow_drafts: bool = False,
 ) -> list[Event]:
     """Long-poll without occupying FastAPI's worker pool while waiting.
 
@@ -718,6 +726,7 @@ async def long_poll_many(
             repo_ids,
             since,
             limit,
+            allow_drafts,
         )
         if events or time.monotonic() >= deadline:
             return events
@@ -809,7 +818,8 @@ def record_response(db: Session, *, repo_id: str, event_id: str, body_markdown: 
     got 200-ACKed and dropped (2026-07-21, the mega-run loss). ACK-without-
     forward is only ever safe for an exact duplicate.
     """
-    event = db.execute(select(Event).where(Event.event_id == event_id, Event.repo_id == repo_id)).scalar_one_or_none()
+    event = db.execute(select(Event).where(Event.event_id == event_id, Event.repo_id == repo_id,
+                                           Event.source != LOOM_DRAFT_SOURCE)).scalar_one_or_none()
     if event is None:
         return None
     # #61 — conversation identity is set-once: adopt the daemon's reported
@@ -926,6 +936,7 @@ def _expire_stale_queued(db: Session, *, now: datetime, horizon: timedelta) -> i
         select(Event).where(
             Event.status == Event.STATUS_QUEUED,
             Event.created_at < cutoff,
+            Event.source != LOOM_DRAFT_SOURCE,
         )
     ).scalars()
     count = 0
@@ -991,6 +1002,9 @@ def gc_events(
     )
     if horizon > timedelta(0):
         _expire_stale_queued(db, now=now, horizon=horizon)
+    # Draft transport rows expire without recording an unanswered message.
+    draft_ttl = min(horizon, _EVENT_BODY_TTL) if horizon > timedelta(0) else _EVENT_BODY_TTL
+    db.execute(delete(Event).where(Event.source == LOOM_DRAFT_SOURCE, Event.created_at < now - draft_ttl))
     db.execute(delete(Event).where(Event.created_at < now - _EVENT_ROW_TTL))
     db.execute(
         update(Event)

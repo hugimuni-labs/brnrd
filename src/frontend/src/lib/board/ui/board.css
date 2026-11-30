@@ -2055,3 +2055,71 @@
 		max-height: 150px;
 	}
 }
+
+.brd .write-area {
+	flex-shrink: 0;
+}
+.brd .draft-shelf {
+	max-height: min(43dvh, 23rem);
+	overflow: auto;
+	padding: 4px 16px;
+	border-top: 1px solid #bbb;
+	background: #fff;
+}
+.brd .draft-row {
+	display: flex;
+	border-bottom: 1px solid #eee;
+	gap: 4px;
+}
+.brd .draft-row button,
+.brd .draft-count {
+	color: inherit;
+	background: transparent;
+	border: 0;
+	font: inherit;
+	padding: 4px 8px;
+	min-height: 36px;
+	cursor: pointer;
+}
+.brd .draft-pick {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex: 1;
+	min-width: 0;
+	text-align: left;
+}
+.brd .draft-pick[aria-pressed='true'] {
+	background: #f3f5f8;
+}
+.brd .draft-pick span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.brd .draft-pick small {
+	margin-left: auto;
+	white-space: nowrap;
+}
+.brd .draft-drop,
+.brd .draft-count {
+	color: #525252;
+}
+.brd #compose textarea {
+	min-width: 0;
+}
+@media (max-width: 799px) {
+	.brd .draft-shelf {
+		padding-inline: 8px;
+	}
+	.brd .draft-row button,
+	.brd .draft-count {
+		min-height: 44px;
+	}
+	.brd #compose button {
+		padding-inline: 8px;
+	}
+	.brd #compose .keep-draft span {
+		display: none;
+	}
+}

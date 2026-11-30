@@ -13,7 +13,7 @@ const label = (B) => B.page.locator('#compose label').textContent();
 const sendText = async (B, text) => {
 	const before = B.loom.sent.length;
 	await B.page.locator('#say').fill(text);
-	await B.page.locator('#compose button').first().click();
+	await B.page.getByRole('button', { name: 'send', exact: true }).click();
 	for (let i = 0; i < 100 && B.loom.sent.length === before; i++) await B.page.waitForTimeout(50);
 	assert.equal(B.loom.sent.length, before + 1, 'one letter posted');
 	// the post has answered once the box is cleared
@@ -138,7 +138,7 @@ test('agree and correct in the outline post the wish, the verdict and the delive
 		await box.press('End');
 		await B.page.keyboard.type('the second page is missing');
 		const before = B.loom.sent.length;
-		await B.page.locator('#compose button').first().click();
+		await B.page.getByRole('button', { name: 'send', exact: true }).click();
 		for (let i = 0; i < 100 && B.loom.sent.length === before; i++) await B.page.waitForTimeout(50);
 		const corrected = B.loom.sent.at(-1);
 		assert.deepEqual(
@@ -202,6 +202,7 @@ test('a restored answer keeps its words and does not focus the box on arrival', 
 		});
 		assert.equal(await B.page.locator('#say').inputValue(), 'half an answer');
 		assert.equal(await label(B), 'answer');
+		assert.equal(await B.page.evaluate(() => sessionStorage.getItem('board.draft')), null);
 		await B.page.waitForTimeout(400);
 		assert.notEqual(await B.page.evaluate(() => document.activeElement?.id), 'say');
 	} finally {

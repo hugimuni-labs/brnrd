@@ -95,7 +95,7 @@ test('at 390px a wish mark reveals the delivery in its thread and the composer s
 		assert.ok(await wish.locator('.outline-head').evaluate((e) => e.offsetHeight >= 44));
 		assert.equal(await B.page.locator('#bead').count(), 0);
 		await B.page.getByPlaceholder('write in bravo…').fill('Thanks for the delivery');
-		await B.page.locator('#compose button').first().click();
+		await B.page.getByRole('button', { name: 'send', exact: true }).click();
 		await B.page.waitForFunction(() => document.querySelector('#say').value === '');
 		assert.deepEqual(B.loom.sent.at(-1), { body: 'Thanks for the delivery', thread: 'bravo' });
 		assert.deepEqual(B.errors, []);

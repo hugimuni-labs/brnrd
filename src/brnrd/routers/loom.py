@@ -188,6 +188,7 @@ async def loom_events(request: Request) -> Response:
     )
 
 
+@router.post("/drafts", dependencies=[Depends(home_access.session_gate)])
 @router.post("/letters", dependencies=[Depends(home_access.session_gate)])
 async def loom_letter(request: Request, db: Session = Depends(get_db)) -> JSONResponse:
     """The board's composer, as the loopback's: ``{body, wish?, verdict?}`` into a loom thread via the relay."""
@@ -200,18 +201,32 @@ async def loom_letter(request: Request, db: Session = Depends(get_db)) -> JSONRe
         return JSONResponse({"error": "a JSON object"}, status_code=400)
     # Any well-formed thread id is accepted here: the cloud does not know the loom's threads. The loom's connector
     # reroutes a thread it does not have to its main thread, the conversation (connector.ingest, home.routable).
+    draft = None
     try:
+        saving = request.url.path.endswith("/drafts")
+        dropping = saving and data.get("drop") is True
+        if saving:
+            from brr.loom.runtime.drafts import fields
+            kind = "draft.dropped" if dropping else "draft"
+            draft = dict(fields(kind, data.get("id"), data.get("rev"), data.get("body")), kind=kind)
         payload = schemas.LoomLetterPost(
-            thread=data.get("thread") or MAIN_THREAD, text=str(data.get("body") or ""),
-            wish=data.get("wish") or None, verdict=data.get("verdict") or None,
-            delivery_id=data.get("delivery_id") or None,
+            thread=data.get("thread") or MAIN_THREAD,
+            text="drop draft" if dropping else str(data.get("body") or ""),
+            wish=None if saving else data.get("wish") or None,
+            verdict=None if saving else data.get("verdict") or None,
+            delivery_id=None if saving else data.get("delivery_id") or None,
+            from_draft=None if saving else data.get("from_draft") or None,
         )
     except ValidationError as exc:
         return JSONResponse({"error": exc.errors(include_url=False, include_context=False)[0]["msg"]}, status_code=400)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
     # The admission reads and the commit off the event loop, as the parts push is (10099).
-    queued = await asyncio.to_thread(enqueue_loom_letter, request, db, account, payload)
+    queued = await asyncio.to_thread(enqueue_loom_letter, request, db, account, payload, draft=draft)
     if isinstance(queued, JSONResponse):
         return JSONResponse({"error": json.loads(queued.body)["detail"]}, status_code=queued.status_code)
+    if draft:
+        return JSONResponse({"id": draft["draft_id"], "thread": payload.thread})
     # The id the loom's ledger letter ends with (relay `message_id`: platform:login:message_id), so the
     # board's pending echo resolves into it wherever routing lands it, not only on the thread it was sent to.
     origin = json.loads(queued.reply_to or "{}")

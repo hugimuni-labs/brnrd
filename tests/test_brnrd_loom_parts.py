@@ -471,3 +471,125 @@ def test_the_pusher_finds_the_gate_migrate_gates_moved(monkeypatch, tmp_path):
                                   home=SimpleNamespace(root=tmp_path / "elsewhere")))
     bare.step(SimpleNamespace(relay_state=None))  # no gate anywhere: not connected, nothing to push
     assert bare.worker is None
+
+
+def test_board_draft_goes_through_the_cloud_relay_without_becoming_a_letter(client, tmp_path):
+    import connector_support as relay
+    from brr.loom.runtime.drafts import open_drafts
+    from brr.loom.runtime.home import Home
+    from brr.loom.runtime.ledger import read_facts
+    from test_loom_relay import FakeClient
+
+    headers, session = _account(client)
+    relay_headers = _relay_token(client, headers, _repo(client, headers))
+    _signed_in(client, session)
+    home = Home(tmp_path, install="aaaa")
+    home.thread_dir("inbox").mkdir(parents=True)
+    (home.thread_dir("inbox") / "README.md").write_text("---\nid: inbox\nstatus: open\ntense: plan\n---\n# inbox\n")
+    person = home.root / "self/people/ada"
+    person.mkdir(parents=True)
+    draft = {"id": "draft-test", "body": "merge it", "rev": 1}
+    assert client.post("/v1/loom/drafts", json={**draft, "rev": 0}).status_code == 400
+    assert client.post("/v1/loom/drafts", json=draft).status_code == 200
+    path = "/v1/daemons/inbox"
+    assert not client.get(path, params={"wait": 0}, headers=relay_headers).json()["events"]
+    events = client.get(path, params={"wait": 0, "loom_drafts": True}, headers=relay_headers).json()["events"]
+    event, = events
+    login = event["reply_to"]["user_id"]
+    (person / "channels.toml").write_text(f'channels = ["relay:loom:{login}"]\n')
+    relay.pull_once(home, FakeClient(events, cursor=1), 0)
+    facts = read_facts(home)
+    active, = open_drafts(facts)
+    assert active.data["body"] == draft["body"]
+    assert not any(f.kind in {"source", "letter"} for f in facts)
+
+    sent = client.post("/v1/loom/letters", json={"body": "merge it", "from_draft": "draft-test"})
+    assert sent.status_code == 200, sent.text
+    events = client.get("/v1/daemons/inbox", params={"wait": 0}, headers=relay_headers).json()["events"]
+    relay.pull_once(home, FakeClient(events, cursor=2), 1)
+    facts = read_facts(home)
+    assert not open_drafts(facts)
+    letter, = [f for f in facts if f.kind == "letter"]
+    assert letter.id.endswith(":" + sent.json()["id"])
+    second = {"body": "wait for review", "from_draft": "draft-test"}
+    sent_again = client.post("/v1/loom/letters", json=second)
+    assert sent_again.status_code == 200
+    assert sent_again.json()["id"] != sent.json()["id"]
+    assert client.post("/v1/loom/letters", json=second).json() == sent_again.json()
+    page = client.get(path, params={"wait": 0, "since": 2}, headers=relay_headers).json()
+    relay.pull_once(home, FakeClient(page["events"], cursor=page["cursor"]), 2)
+    letters = [f for f in read_facts(home) if f.kind == "letter"]
+    assert [f.data["body"] for f in letters] == ["merge it", "wait for review"]
+    assert letters[1].id.endswith(":" + sent_again.json()["id"])
+
+
+
+def test_draft_events_are_only_visible_to_the_opted_in_relay(client):
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+
+    from brnrd import funnel, inbox, limits
+    from brnrd.models import Account, Event, Repo
+    from brnrd.routers import daemons, dashboard, webhooks
+
+    headers, _ = _account(client, "draft-reader")
+    repo_id = _repo(client, headers)
+    other_id = _repo(client, headers, "other")
+    with client.app.state.SessionLocal() as db:
+        repo = db.get(Repo, repo_id)
+        principal = SimpleNamespace(account_id=repo.account_id)
+        now = datetime.now(timezone.utc)
+        old = now - timedelta(days=3)
+        started = old - timedelta(days=4)
+        db.get(Account, repo.account_id).home_trial_started_at = started.replace(tzinfo=None)
+
+        def day3():
+            counts = funnel.build(db, client.app.state.settings, today=now.date())
+            return [row["active_day3"] for row in counts["days"] if row["period"] == started.date().isoformat()]
+        address = {"platform": "telegram", "chat_id": 42, "media_group_id": "album"}
+        draft = inbox.enqueue(db, repo_id=repo_id, source=inbox.LOOM_DRAFT_SOURCE,
+                              body="Unsent thought", reply_to=address, created_at=old)
+        draft_id = draft.event_id
+        assert day3() == [0]
+        assert inbox._find_open_media_group(
+            db, repo_id=repo_id, media_group_id="album", chat_id=42, now=old) is None
+        assert inbox.fetch_since(db, repo_id, 0) == []
+        assert daemons._account_event(db, principal, draft_id) is None
+        assert daemons._most_recent_reply_to(db, repo.account_id, "telegram") is None
+        assert dashboard._outbound_event_views(db, [repo]) == []
+        say = {"event": draft_id}
+        dashboard._enrich_ask_says({"asks": [{"says": [say]}]}, db, {repo_id})
+        assert not say.get("excerpt")
+        assert limits._account_event_count(db, repo.account_id, since=old - timedelta(days=1)) == 0
+        assert not limits._free_window_full(
+            db, repo.account_id, since=old - timedelta(days=1), limit=1, telegram_album=None)
+        assert inbox.record_response(
+            db, repo_id=repo_id, event_id=draft_id, body_markdown="reply",
+            status="done", forwarder=inbox.CapturingForwarder()) is None
+
+        letter = inbox.enqueue(db, repo_id=repo_id, source="telegram", body="Sent letter",
+                               reply_to=address, created_at=old)
+        assert inbox._find_open_media_group(
+            db, repo_id=repo_id, media_group_id="album", chat_id=42, now=old) == letter
+        assert inbox.fetch_since(db, repo_id, 0) == [letter]
+        assert daemons._account_event(db, principal, letter.event_id) == letter
+        assert daemons._most_recent_reply_to(db, repo.account_id, "telegram") == address
+        assert len(dashboard._outbound_event_views(db, [repo])) == 1
+        assert limits._account_event_count(db, repo.account_id, since=old - timedelta(days=1)) == 1
+        assert limits._free_window_full(
+            db, repo.account_id, since=old - timedelta(days=1), limit=1, telegram_album=None)
+        sent_say = {"event": letter.event_id}
+        dashboard._enrich_ask_says({"asks": [{"says": [sent_say]}]}, db, {repo_id})
+        assert sent_say["excerpt"] == "Sent letter"
+        assert day3() == [1]
+
+        inbox.enqueue(db, repo_id=other_id, source=inbox.LOOM_DRAFT_SOURCE, body="Another draft", created_at=old)
+        route = SimpleNamespace(account_id=repo.account_id, repo_id=None)
+        assert webhooks._route_target_repo(db, route).id == repo_id
+
+        assert inbox._expire_stale_queued(db, now=now, horizon=timedelta(days=2)) == 1
+        assert draft.status == Event.STATUS_QUEUED
+        assert letter.status == Event.STATUS_RESPONDED
+        draft_seq = draft.seq
+        inbox.gc_events(db, now=now, force=True)
+        assert db.get(Event, draft_seq) is None

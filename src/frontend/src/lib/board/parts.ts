@@ -275,6 +275,8 @@ function assemble(index: Index, threads: Map<string, ThreadPart>, loose?: Wish[]
 		presence: index.presence,
 		machines: index.machines || [],
 		faces: index.faces,
+		drafts: index.drafts,
+		closed_drafts: index.closed_drafts,
 		person: index.person,
 		person_names: index.person_names,
 		via: index.via,

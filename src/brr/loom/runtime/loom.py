@@ -829,6 +829,9 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
     if repo_text:
         repo_file = room / "port" / "repos"
         atomic_write(repo_file, repo_text)
+    from .drafts import summary as drafts_summary
+    if line := drafts_summary(facts, strand):
+        part += "\n" + line + "\n"
     core_path = room / "port" / "core.md"
     occasion = _build_wake(home, strand, gen, clone, thread, rows, part, owed_path, part_path,
                            repo_file, core_path)
