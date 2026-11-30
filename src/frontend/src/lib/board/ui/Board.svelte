@@ -7,7 +7,7 @@
 	// the pointer is on a thread column (order.ts arrange).
 	import { onMount, tick as flushed, untrack } from 'svelte';
 	import { resolve } from '$app/paths';
-	import { beforeNavigate, goto, pushState } from '$app/navigation';
+	import { beforeNavigate, goto, pushState, replaceState } from '$app/navigation';
 	import { page, updated } from '$app/state';
 	import { version } from '$app/environment';
 	import { site } from '$lib/site';
@@ -181,7 +181,12 @@
 	const goToThing = (id: string) =>
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve the route before adding its query
 		goto(resolve('/') + '?thing=' + encodeURIComponent(id));
-	b.go = async (id) => {
+	// The conversation opens at its newest letter (his phone, 2026-11-30: it opened weeks back, mid-chain).
+	const toNewest = (id: string) => {
+		const pane = column(id)?.querySelector<HTMLElement>('.messages');
+		if (pane) pane.scrollTop = pane.scrollHeight;
+	};
+	b.go = async (id, o) => {
 		if (view === 'topics') {
 			await goToThing('thread:' + id);
 			return;
@@ -194,11 +199,19 @@
 			if (!order.includes(id)) order = wanted(sorted, b.settledOpen, b.filters);
 		}
 		workView = null;
+		// where a send leaves from: the column on the screen, so back returns to it
+		const here = o?.push && matchMedia(PHONE).matches ? centred() : null;
 		b.opened = id;
 		await flushed();
 		const c = column(id);
+		if (id === INBOX) toNewest(id);
 		if (!c || !matchMedia(PHONE).matches) return;
-		if (!page.state.overview) pushState('', { overview: id });
+		if (here && here !== id) {
+			if (page.state.overview) replaceState('', { overview: here });
+			else pushState('', { overview: here });
+			pushState('', { overview: id });
+		} else if (!page.state.overview || (o?.push && page.state.overview !== id))
+			pushState('', { overview: id });
 		c.scrollIntoView({ inline: 'start', block: 'nearest', behavior: 'instant' });
 		settleScreen();
 	};
@@ -275,7 +288,15 @@
 		if (left && !now) {
 			b.opened = null;
 			toOverview();
-		}
+		} else if (left && now && now !== left)
+			// back from where a send went to the column it left from, at the scroll it was left at
+			untrack(() => {
+				b.opened = now;
+				flushed().then(() => {
+					column(now)?.scrollIntoView({ inline: 'start', block: 'nearest', behavior: 'instant' });
+					settleScreen();
+				});
+			});
 		left = now;
 	});
 	let linkedThing = false;

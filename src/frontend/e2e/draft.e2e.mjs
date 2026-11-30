@@ -90,7 +90,7 @@ test('keep seven drafts, reload, reopen one and send it as a closed envelope', a
 		const pick = page.locator('.draft-pick');
 		for (let i = 1; i <= 7; i++) {
 			await editor.fill('Thought ' + i);
-			await page.getByRole('button', { name: 'Keep as draft' }).click();
+			await page.getByRole('button', { name: 'Stash this message' }).click();
 		}
 		await page.waitForFunction(() => document.querySelectorAll('.draft-pick').length === 3);
 		assert.deepEqual(await pick.locator(':scope > span').allTextContents(), [
@@ -147,7 +147,7 @@ test('typing during a draft send keeps the next letter separate', async () => {
 		const editor = page.locator('#say');
 		const send = page.getByRole('button', { name: 'send', exact: true });
 		await editor.fill('First letter');
-		await page.getByRole('button', { name: 'Keep as draft' }).click();
+		await page.getByRole('button', { name: 'Stash this message' }).click();
 		await page.locator('.draft-pick').filter({ hasText: 'First letter' }).click();
 		const letters = '**/v1/loom/letters';
 		let release;
@@ -170,7 +170,9 @@ test('typing during a draft send keeps the next letter separate', async () => {
 			['First letter', 'Second letter']
 		);
 		assert.ok(loom.sent[0].from_draft);
-		assert.equal(loom.sent[1].from_draft, undefined);
+		// every letter goes under a send id of its own; the second is not the first draft's
+		assert.ok(loom.sent[1].from_draft);
+		assert.notEqual(loom.sent[1].from_draft, loom.sent[0].from_draft);
 	} finally {
 		await board.close();
 	}

@@ -12,6 +12,55 @@
 	const chosen = $derived(b.draftItems.find((d) => d.id === b.draftId));
 	const visible = $derived(showAll ? b.draftsHere : b.draftsHere.slice(-3));
 	let ta: HTMLTextAreaElement | undefined = $state();
+	let area: HTMLDivElement | undefined = $state();
+	// The shelf folds when he presses or focuses something outside the composer. Not on focusout: Safari gives a
+	// tapped button no focus, so a tap on a stashed row blurred the box with nowhere to go, the shelf folded under
+	// his finger and the row was never picked (his phone, 2026-11-30).
+	$effect(() => {
+		if (!expanded) return;
+		const away = (e: Event) => {
+			if (area && !area.contains(e.target as Node)) expanded = showAll = false;
+		};
+		document.addEventListener('pointerdown', away, true);
+		document.addEventListener('focusin', away, true);
+		return () => {
+			document.removeEventListener('pointerdown', away, true);
+			document.removeEventListener('focusin', away, true);
+		};
+	});
+	// A press inside the composer that leaves the box (Safari focuses no button) is not leaving the composer: saving
+	// then would add a row and shift the shelf under his finger before the tap lands.
+	let pressing = false;
+	const press = () => {
+		pressing = true;
+		addEventListener('pointerup', () => setTimeout(() => (pressing = false)), { once: true });
+	};
+	const stash = () => {
+		expanded = true;
+		void b.saveDraft(true);
+		ta?.focus();
+	};
+	// A clear upward swipe that starts on the box stashes it (his ask, 2026-11-30). Only when the box has nothing
+	// further down to scroll to, so a swipe that reads a long message is never taken; sideways and slow drags are
+	// scrolls too. The button stays for everyone else.
+	let swipe: { x: number; y: number; t: number } | null = null;
+	const swipeStart = (e: TouchEvent) => {
+		const el = e.currentTarget as HTMLTextAreaElement;
+		const p = e.touches[0];
+		swipe =
+			e.touches.length === 1 && el.scrollTop + el.clientHeight >= el.scrollHeight - 1
+				? { x: p.clientX, y: p.clientY, t: e.timeStamp }
+				: null;
+	};
+	const swipeEnd = (e: TouchEvent) => {
+		const s = swipe,
+			p = e.changedTouches[0];
+		swipe = null;
+		if (!s || !p || !b.draft.trim() || b.sendingMessage) return;
+		const up = s.y - p.clientY,
+			side = Math.abs(p.clientX - s.x);
+		if (up >= 60 && side < up / 2 && e.timeStamp - s.t < 700) stash();
+	};
 	// Focus on the press that starts an answer or a correction, never on a draft restored with the page.
 	let pressed = untrack(() => b.focusAsk);
 	$effect(() => {
@@ -25,10 +74,11 @@
 
 <div
 	class="write-area"
+	bind:this={area}
+	onpointerdowncapture={press}
 	onfocusout={(e) => {
-		if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+		if (!pressing && !e.currentTarget.contains(e.relatedTarget as Node)) {
 			b.writing = false;
-			expanded = showAll = false;
 			void b.saveDraft();
 		}
 	}}
@@ -97,6 +147,9 @@
 			id="say"
 			bind:this={ta}
 			value={b.draft}
+			ontouchstart={swipeStart}
+			ontouchend={swipeEnd}
+			ontouchcancel={() => (swipe = null)}
 			onfocus={() => {
 				b.writing = true;
 				expanded = true;
@@ -116,21 +169,16 @@
 		{#if count && !expanded}<button
 				type="button"
 				class="draft-count"
-				onclick={() => {
-					expanded = true;
-					ta?.focus();
-				}}>{count} {count === 1 ? 'draft' : 'drafts'}</button
+				aria-expanded="false"
+				onclick={() => (expanded = true)}>{count} {count === 1 ? 'draft' : 'drafts'}</button
 			>{/if}
 		{#if b.draft.trim()}<button
 				type="button"
 				class="keep-draft"
-				aria-label="Keep as draft"
+				aria-label="Stash this message"
+				title="Put this message aside with your drafts and start another; tap it there to come back"
 				disabled={b.sendingMessage}
-				onclick={() => {
-					expanded = true;
-					void b.saveDraft(true);
-					ta?.focus();
-				}}>keep <span>as draft</span></button
+				onclick={stash}>stash</button
 			>{/if}
 		<button disabled={b.sendingMessage}>send</button>
 		{#if b.answering}<button
@@ -140,6 +188,9 @@
 					b.keep();
 				}}>cancel</button
 			>{/if}
-		{#if b.sendError}<span class="err">{b.sendError}</span>{/if}
+		{#if b.sendError}<span class="err" role="status">{b.sendError}</span>{:else if b.draftNote}<span
+				class="note"
+				role="status">{b.draftNote}</span
+			>{/if}
 	</form>
 </div>

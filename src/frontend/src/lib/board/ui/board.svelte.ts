@@ -16,11 +16,24 @@ import { EMPTY, PLACE, paneScroll, readPlace, type Place } from '../place.ts';
 import { DRAFT_PAUSE_MS, DRAFTS_KEY, postDraft, readDrafts, type LocalDraft } from '../drafts.ts';
 
 const KEY = Symbol('board');
+
+// A send whose answer never came: the network failed (Safari says only "Load failed") or a proxy between us gave
+// up. The letter may have landed, so it is tried again under the same send id; the server folds a repeat.
+export class Unsent extends Error {}
+// A send the server answered and turned down: its words are shown, and nothing is tried again.
+export class Refused extends Error {}
+const GATEWAY = new Set([502, 503, 504]);
+// How long a send waits before it tries again: 1 s, doubling, at most 15 s.
+const retryIn = (attempt: number) => Math.min(15_000, 1000 * 2 ** attempt);
 const local = (k: string, d: string) =>
 	typeof localStorage === 'undefined' ? d : (localStorage.getItem(k) ?? d);
 
 // How often a cold load repaints while its thread parts arrive.
 const PAINT_MS = 250;
+// A sync waits until he has not typed for this long. On a phone every column is drawn, and a letter landing
+// re-renders them: on a production build of the live board at 390 px and 6x CPU one key waited 1.2 s behind it.
+// What he types wins; the board catches up at the next pause.
+const TYPING_QUIET_MS = 1200;
 
 export class Board {
 	store: Store;
@@ -47,7 +60,8 @@ export class Board {
 	filters = new SvelteSet<BoardState>(readFilters(local('board.filters', '[]')));
 	// One tap from any column back to the overview on a phone, and a row's way into its column; Board.svelte sets both.
 	home: () => void = () => {};
-	go: (id: string) => Promise<void> = async () => {};
+	// `push`: a send moving the screen to where its letter went; on a phone back returns to the column it left.
+	go: (id: string, o?: { push?: boolean }) => Promise<void> = async () => {};
 	// On a desktop the middle shows one thing beside the overview: what waits for him (null), one thread column (its
 	// id) or one goal and its wishes (`goal:<id>`); a phone shows every column in a row and ignores this. A jump to a
 	// letter in another thread opens that thread here first.
@@ -98,6 +112,9 @@ export class Board {
 	armedDelivery = $state<string | undefined>();
 	force = $state(false);
 	sendError = $state('');
+	// A draft that could not reach the loom stays on this device and is tried again; it is never a send error.
+	draftNote = $state('');
+	#draftRetry: ReturnType<typeof setTimeout> | undefined;
 	// a newer build is out (SvelteKit's version poll); the page takes it unless the box holds a draft in hand
 	newer = $state(false);
 	writing = $state(false);
@@ -165,7 +182,14 @@ export class Board {
 	// One sync in flight; a load asked meanwhile reruns once after it (oneAtATime).
 	load = oneAtATime(() => this.syncOnce());
 
+	#typedAt = 0;
+	async #typingPause() {
+		for (let left; (left = this.#typedAt + TYPING_QUIET_MS - Date.now()) > 0;)
+			await new Promise((r) => setTimeout(r, left));
+	}
+
 	private async syncOnce() {
+		if (this.model) await this.#typingPause();
 		let painted = 0;
 		// A cold load paints as its parts arrive, at most every PAINT_MS.
 		const arrived = () => {
@@ -477,6 +501,7 @@ export class Board {
 		}
 	}
 	typeDraft(body: string) {
+		this.#typedAt = Date.now();
 		this.draft = body;
 		this.draftThread ??= this.onScreen ?? 'inbox';
 		this.keep();
@@ -495,8 +520,14 @@ export class Board {
 			await postDraft(row);
 			const current = this.draftItems.find((d) => d.id === row.id);
 			if (current?.rev === row.rev) this.#putDraft({ ...current, queued: true });
+			if (this.draftItems.every((d) => d.queued)) this.draftNote = '';
 		} catch (error) {
-			this.sendError = (error as Error).message;
+			if (cancelled(error)) return;
+			this.draftNote = 'drafts kept on this device; saving them again shortly';
+			clearTimeout(this.#draftRetry);
+			this.#draftRetry = setTimeout(() => {
+				for (const d of this.draftItems) if (!d.queued) void this.#queueDraft(d);
+			}, 10_000);
 		} finally {
 			this.#draftPosts.delete(key);
 		}
@@ -592,7 +623,7 @@ export class Board {
 			this.closeDraft(id);
 			if (this.draftId === id) this.clearDraft();
 		} catch (error) {
-			this.sendError = (error as Error).message;
+			if (!cancelled(error)) this.draftNote = 'not dropped: no answer from brnrd; try again';
 		}
 	}
 	closeDraft(id: string) {
@@ -618,14 +649,22 @@ export class Board {
 			from_draft?: string;
 		}
 	) {
-		const r = await fetch(`${BASE}/letters`, {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ body, ...extra, typed_by: this.typedBy || undefined })
-		});
-		const j = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
+		let r: Response;
+		try {
+			r = await fetch(`${BASE}/letters`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ body, ...extra, typed_by: this.typedBy || undefined })
+			});
+		} catch (e) {
+			if (cancelled(e)) throw e;
+			throw new Unsent('no answer from brnrd');
+		}
+		if (GATEWAY.has(r.status)) throw new Unsent('no answer from brnrd');
+		const j = await r.json().catch(() => ({}));
 		if (r.status === 402) this.onRefused?.();
-		if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+		if (!r.ok)
+			throw new Refused('not sent: ' + (j.error || j.detail || `the server said ${r.status}`));
 		this.pending = [
 			...this.pending.filter((l) => l.id !== j.id),
 			{
@@ -650,7 +689,9 @@ export class Board {
 		const answer = this.answering;
 		const armed = this.armed;
 		const delivery_id = this.armedDelivery;
-		const from_draft = this.draftId;
+		// Every letter goes as a draft id, so a retry after a lost answer names the same letter (the server's send_id)
+		// and the ledger's closed_drafts says when it landed.
+		const from_draft = (this.draftId ??= crypto.randomUUID());
 		const on = this.draftThread ?? this.onScreen;
 		const thread =
 			on && on !== 'inbox' && this.model?.threads.some((t) => t.id === on) ? on : undefined;
@@ -669,12 +710,27 @@ export class Board {
 			}
 			this.force = false;
 			const verdict = answer ? { wish: answer, verdict: 'agree' } : armedVerdict(armed, body);
-			await this.post(body, {
-				...verdict,
-				thread,
-				from_draft,
-				delivery_id: !answer && verdict.wish ? delivery_id : undefined
-			});
+			const went = () => this.model?.closed_drafts?.includes(from_draft);
+			let sent: { id?: string; thread?: string } = {};
+			for (let attempt = 0; ; attempt++) {
+				try {
+					sent = await this.post(body, {
+						...verdict,
+						thread,
+						from_draft,
+						delivery_id: !answer && verdict.wish ? delivery_id : undefined
+					});
+					break;
+				} catch (e) {
+					if (!(e instanceof Unsent)) throw e;
+					// the ledger already shows it: the letter landed and only its answer was lost
+					if (went()) break;
+					this.sendError = 'not sent yet, trying again';
+					await new Promise((r) => setTimeout(r, retryIn(attempt)));
+					if (went()) break;
+				}
+			}
+			this.sendError = '';
 			const sameDraft = this.draftId === from_draft;
 			if (sameDraft) {
 				this.draftId = undefined;
@@ -684,11 +740,22 @@ export class Board {
 			if (sameDraft && this.draft === body && this.answering === answer && this.armed === armed)
 				this.clearDraft();
 			else this.keep();
+			void this.#showSent(sent.thread ?? thread ?? 'inbox', sent.id);
 		} catch (e) {
 			if (!cancelled(e)) this.sendError = (e as Error).message;
 		} finally {
 			this.sendingMessage = false;
 		}
+	}
+	// After a send the board shows where the letter went: the conversation at its newest, or the thread with the
+	// letter in view when it is drawn there.
+	async #showSent(col: string, id?: string) {
+		await this.go(col, { push: true });
+		if (!id || col === 'inbox' || typeof document === 'undefined') return;
+		await tick();
+		document
+			.querySelector(`[data-column="${CSS.escape(col)}"] [data-letter="${CSS.escape(id)}"]`)
+			?.scrollIntoView({ block: 'end', behavior: 'instant' });
 	}
 	// A call's buttons: done/agree goes at once, correct arms the composer.
 	async answer(wish: string, act: 'done' | 'agree' | 'correct', delivery_id?: string) {
@@ -708,7 +775,8 @@ export class Board {
 		try {
 			await this.post(body, { ...v, delivery_id });
 		} catch (e) {
-			this.sendError = (e as Error).message;
+			if (!cancelled(e))
+				this.sendError = e instanceof Unsent ? 'not sent: ' + e.message : (e as Error).message;
 		} finally {
 			this.sending.delete(wish);
 		}
