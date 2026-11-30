@@ -204,3 +204,21 @@ def test_drop_expired_selects_the_token_and_the_date():
     assert [column.name for column in seen[0].selected_columns] == ["token", "expires_at"]
     sql = str(seen[0].compile(dialect=sqlite.dialect()))
     assert "body" not in sql
+
+
+def test_the_hourly_sweep_deletes_an_expired_page_nobody_opens(client):
+    """An account that stopped publishing: nothing but the sweep reaches its rows."""
+    from brnrd import inbox
+
+    _account(client)
+    now = datetime.now(timezone.utc)
+    with client.app.state.SessionLocal() as db:
+        account = db.query(Account).one()
+        for token, days in (("d" * 43, -1), ("l" * 43, 1)):
+            db.add(LivePage(
+                token=token, account_id=account.id, repo_id=None, name="drawing", sha="ab" * 32,
+                body=b"<html></html>", expires_at=now + timedelta(days=days)))
+        db.commit()
+        inbox.gc_events(db, now=now, force=True)
+    with client.app.state.SessionLocal() as db:
+        assert [row.token for row in db.query(LivePage).all()] == ["l" * 43]
