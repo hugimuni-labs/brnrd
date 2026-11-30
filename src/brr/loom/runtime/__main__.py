@@ -89,6 +89,7 @@ SUMMARY = {
     "jack": "a body's hook (loom machinery)",
     "attend": "wait warm on letters or the board",
     "letter": "print a letter by id and record the read, including a letter this strand does not hold",
+    "drafts": "list open drafts or print a draft by id and record the read",
     "letter-wait": "read how long letters waited for a thread’s boundaries",
     "merge-driver": "git merge driver for the self (loom machinery)",
 }

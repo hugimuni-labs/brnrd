@@ -70,6 +70,7 @@ VERB: dict[str, str] = {
     "update": "update take",
     "attend": "attend --for 30s",
     "letter": "letter <id>",
+    "drafts": "drafts <id>",
     "letter-wait": "letter-wait inbox --limit 10",
     "send": 'send --re <letter id> --to thread:inbox "reply"',
     "settle": 'settle <thread> --why "what it became"',
