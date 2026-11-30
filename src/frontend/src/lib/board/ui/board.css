@@ -2132,15 +2132,19 @@
 	}
 }
 
-/* the conversation's two jumps, to its first and newest letter, over the bottom right of its column */
-.brd .column.inbox {
-	position: relative;
-}
+/* the conversation's two jumps, to the top and the newest letter, held at the bottom right of its pane as it
+   scrolls. Never a position on the column: the conversation's own sticky place on a desktop, and on a phone its
+   offset, come from .column.inbox (a relative there moved it over the next column, 2026-11-30). */
 .brd .jumps {
-	position: absolute;
-	right: 10px;
+	position: sticky;
 	bottom: 10px;
+	height: 0;
 	z-index: 2;
+}
+.brd .jumps > div {
+	position: absolute;
+	right: 2px;
+	bottom: 0;
 	display: flex;
 	flex-direction: column;
 	align-items: flex-end;
