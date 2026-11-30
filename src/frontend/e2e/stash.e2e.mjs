@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium, webkit } from 'playwright';
 import { open } from './harness.mjs';
-import { fixture, reindex } from './fixture.mjs';
+import { at, fixture, reindex } from './fixture.mjs';
 
 const PHONE = { width: 390, height: 844 };
 const LETTERS = '**/v1/loom/letters';
@@ -215,6 +215,139 @@ test('a clear swipe up on the box stashes it; a slow drag, a sideways one or a l
 		await editor.evaluate((el) => (el.scrollTop = el.scrollHeight));
 		await swipe(page, low, low - 100);
 		await page.waitForFunction(() => !document.querySelector('#say').value);
+	} finally {
+		await B.close();
+	}
+});
+
+// a conversation long enough to scroll: 300 letters of his before the fixture's own
+function long() {
+	const parts = fixture();
+	const inbox = parts['thread/inbox'];
+	const filler = Array.from({ length: 300 }, (_, i) => ({
+		threads: ['inbox'],
+		id: `letter:mine:old${i}`,
+		at: at(-1000 + i),
+		from: 'person:ada',
+		to: 'inbox',
+		person: true,
+		body: `an older letter, number ${i}`
+	}));
+	inbox.letters = [...filler, ...inbox.letters];
+	return reindex(parts);
+}
+const pane = (page, col) =>
+	page.evaluate((col) => {
+		const p = document.querySelector(`[data-column="${col}"] .messages`);
+		return { top: p.scrollTop, end: p.scrollHeight - p.clientHeight - p.scrollTop < 40 };
+	}, col);
+const inView = (page, sel) =>
+	page.evaluate((sel) => {
+		const e = [...document.querySelectorAll(sel)].at(-1);
+		if (!e) return false;
+		const r = e.getBoundingClientRect();
+		return r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth;
+	}, sel);
+
+test('at 390px the conversation opens at its newest, even with a scroll saved weeks back', async () => {
+	const B = await open({ viewport: PHONE, parts: long() });
+	try {
+		const { page } = B;
+		await page.addInitScript(() => {
+			if (sessionStorage.getItem('seeded')) return;
+			sessionStorage.setItem('seeded', '1');
+			localStorage.setItem(
+				'board.place',
+				JSON.stringify({ sel: null, selCol: null, open: [], x: 0, opened: null, y: { inbox: 200 } })
+			);
+		});
+		await page.reload();
+		await page.waitForSelector('.brd:not([data-partial]) .column.threadcol', { state: 'attached' });
+		await page.evaluate(() => window.__board.go('inbox'));
+		await page.waitForFunction(() => {
+			const p = document.querySelector('[data-column="inbox"] .messages');
+			return p.scrollHeight - p.clientHeight - p.scrollTop < 40;
+		});
+		assert.ok(await inView(page, '[data-column="inbox"] [data-letter="s-test-hote7/a8"]'));
+	} finally {
+		await B.close();
+	}
+});
+
+test('at 390px two small jumps reach the top and the newest letter', async () => {
+	const B = await open({ viewport: PHONE, parts: long() });
+	try {
+		const { page } = B;
+		await page.evaluate(() => window.__board.go('inbox'));
+		const col = page.locator('[data-column="inbox"]');
+		await col.getByRole('button', { name: 'to the top' }).click();
+		await page.waitForFunction(
+			() => document.querySelector('[data-column="inbox"] .messages').scrollTop < 40
+		);
+		// the oldest letter held: the page holds the newest 200 of 316
+		assert.ok(await inView(page, '[data-letter="letter:mine:old116"]'));
+		await page.waitForTimeout(500);
+		assert.ok((await pane(page, 'inbox')).top < 40, 'the jump loads nothing older under him');
+		await col.getByRole('button', { name: 'to the top' }).waitFor({ state: 'detached' });
+		await col.getByRole('button', { name: 'to the newest letter' }).click();
+		await page.waitForFunction(() => {
+			const p = document.querySelector('[data-column="inbox"] .messages');
+			return p.scrollHeight - p.clientHeight - p.scrollTop < 40;
+		});
+		await col.getByRole('button', { name: 'to the newest letter' }).waitFor({ state: 'detached' });
+	} finally {
+		await B.close();
+	}
+});
+
+test('at 390px a send from the overview opens the conversation with the letter at the bottom; back returns as it was', async () => {
+	const B = await open({ viewport: PHONE, parts: long() });
+	try {
+		const { page } = B;
+		const ov = page.locator('#overview .messages');
+		await ov.evaluate((p) => (p.scrollTop = 60));
+		const before = await ov.evaluate((p) => p.scrollTop);
+		await page.locator('#say').fill('Seen landing');
+		await page.getByRole('button', { name: 'send', exact: true }).click();
+		await page.locator('[data-column="inbox"] [data-letter="letter:test:1"]').waitFor();
+		await page.waitForFunction(() => {
+			const c = document.querySelector('[data-column="inbox"]').getBoundingClientRect();
+			return Math.abs(c.left) < 2;
+		});
+		assert.ok(await inView(page, '[data-column="inbox"] [data-letter="letter:test:1"]'));
+		assert.ok((await pane(page, 'inbox')).end);
+		await page.locator('[data-column="inbox"] .home').click();
+		await page.waitForFunction(() => document.getElementById('board').scrollLeft === 0);
+		assert.equal(await ov.evaluate((p) => p.scrollTop), before);
+	} finally {
+		await B.close();
+	}
+});
+
+test('at 390px a letter written on the overview and sent from a thread goes to the conversation; back returns to the thread', async () => {
+	const B = await open({ viewport: PHONE, parts: long() });
+	try {
+		const { page } = B;
+		await page.locator('#say').fill('Written on the overview');
+		await page.evaluate(() => window.__board.go('bravo'));
+		await page.waitForFunction(() => window.__board.onScreen === 'bravo');
+		const bravo = page.locator('[data-column="bravo"] .messages');
+		await bravo.evaluate((p) => (p.scrollTop = 30));
+		const before = await bravo.evaluate((p) => p.scrollTop);
+		await page.getByRole('button', { name: 'send', exact: true }).click();
+		await page.locator('[data-column="inbox"] [data-letter="letter:test:1"]').waitFor();
+		await page.waitForFunction(
+			() => Math.abs(document.querySelector('[data-column="inbox"]').getBoundingClientRect().left) < 2
+		);
+		assert.equal(B.loom.sent[0].thread, undefined);
+		await page.locator('[data-column="inbox"] .home').click();
+		await page.waitForFunction(() => window.__board.onScreen === 'bravo');
+		assert.ok(
+			Math.abs(
+				await page.locator('[data-column="bravo"]').evaluate((c) => c.getBoundingClientRect().left)
+			) < 2
+		);
+		assert.equal(await bravo.evaluate((p) => p.scrollTop), before);
 	} finally {
 		await B.close();
 	}

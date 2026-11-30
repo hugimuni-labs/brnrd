@@ -60,7 +60,8 @@ export class Board {
 	filters = new SvelteSet<BoardState>(readFilters(local('board.filters', '[]')));
 	// One tap from any column back to the overview on a phone, and a row's way into its column; Board.svelte sets both.
 	home: () => void = () => {};
-	go: (id: string) => Promise<void> = async () => {};
+	// `push`: a send moving the screen to where its letter went; on a phone back returns to the column it left.
+	go: (id: string, o?: { push?: boolean }) => Promise<void> = async () => {};
 	// On a desktop the middle shows one thing beside the overview: what waits for him (null), one thread column (its
 	// id) or one goal and its wishes (`goal:<id>`); a phone shows every column in a row and ignores this. A jump to a
 	// letter in another thread opens that thread here first.
@@ -709,9 +710,10 @@ export class Board {
 			this.force = false;
 			const verdict = answer ? { wish: answer, verdict: 'agree' } : armedVerdict(armed, body);
 			const went = () => this.model?.closed_drafts?.includes(from_draft);
+			let sent: { id?: string; thread?: string } = {};
 			for (let attempt = 0; ; attempt++) {
 				try {
-					await this.post(body, {
+					sent = await this.post(body, {
 						...verdict,
 						thread,
 						from_draft,
@@ -737,11 +739,22 @@ export class Board {
 			if (sameDraft && this.draft === body && this.answering === answer && this.armed === armed)
 				this.clearDraft();
 			else this.keep();
+			void this.#showSent(sent.thread ?? thread ?? 'inbox', sent.id);
 		} catch (e) {
 			if (!cancelled(e)) this.sendError = (e as Error).message;
 		} finally {
 			this.sendingMessage = false;
 		}
+	}
+	// After a send the board shows where the letter went: the conversation at its newest, or the thread with the
+	// letter in view when it is drawn there.
+	async #showSent(col: string, id?: string) {
+		await this.go(col, { push: true });
+		if (!id || col === 'inbox' || typeof document === 'undefined') return;
+		await tick();
+		document
+			.querySelector(`[data-column="${CSS.escape(col)}"] [data-letter="${CSS.escape(id)}"]`)
+			?.scrollIntoView({ block: 'end', behavior: 'instant' });
 	}
 	// A call's buttons: done/agree goes at once, correct arms the composer.
 	async answer(wish: string, act: 'done' | 'agree' | 'correct', delivery_id?: string) {

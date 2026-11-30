@@ -28,14 +28,16 @@
 	let pane: HTMLElement | undefined = $state();
 	let first = true,
 		landing = true;
-	// Stick to the bottom when the reader is there (or on first paint); a reader scrolled up keeps the place. The very
-	// first paint lands where the last page's reader stood in this column (place.ts), when that was not the bottom.
+	// Stick to the bottom when the reader is there (or on first paint); a reader scrolled up keeps the place. A thread's
+	// very first paint lands where the last page's reader stood in it (place.ts), when that was not the bottom. The
+	// conversation always opens at its newest: its column holds every letter (5271 of them, 650,000 px on the live
+	// board at 390 px), so a saved pixel offset landed weeks back in the middle of a chain (his phone, 2026-11-30).
 	$effect.pre(() => {
 		void letters.length;
 		if (!pane) return;
 		/* a cold paint before this column's part arrived is not its first paint */
 		if (b.model?.partial && !b.store.threads.has(t.id)) return;
-		const at = landing ? landAt(b.place.y[t.id]) : null;
+		const at = landing && !inbox ? landAt(b.place.y[t.id]) : null;
 		landing = false;
 		/* only the inbox reads in time and sticks to its newest; a thread opens at its top, the wish that waits first */
 		const bottom = inbox && (first || pane.scrollHeight - pane.clientHeight - pane.scrollTop < 40);
@@ -46,10 +48,18 @@
 	// A pane that shrinks (the plan grows over the column, the composer grows) keeps a reader at the bottom there, rather
 	// than cutting the last letter mid-sentence (wvut8 4).
 	let low = true;
+	// Two small jumps in the conversation, to the top of what is held and to the newest, each while its end is out of
+	// sight.
+	let atTop = $state(false),
+		atEnd = $state(true);
 	$effect(() => {
 		if (!pane || !inbox) return;
 		const p = pane;
-		const keep = () => (low = p.scrollHeight - p.clientHeight - p.scrollTop < 40);
+		const keep = () => {
+			low = p.scrollHeight - p.clientHeight - p.scrollTop < 40;
+			atEnd = low;
+			atTop = p.scrollTop < 40;
+		};
 		const ro = new ResizeObserver(() => low && (p.scrollTop = p.scrollHeight));
 		p.addEventListener('scroll', keep, { passive: true });
 		ro.observe(p);
@@ -57,7 +67,10 @@
 	});
 	// Near the top, the older letters load above; the reader stays on the letter they were reading.
 	const more = $derived(!!b.model && !!b.store.threads.get(t.id)?.more);
+	// A jump to the top lands on the oldest letter held; only a reader's own scroll there loads the ones before it.
+	let jumped = false;
 	async function onscroll() {
+		if (jumped) return void (jumped = false);
 		if (!pane || !inbox || !more || pane.scrollTop > 200) return;
 		const h = pane.scrollHeight;
 		if (!(await b.older(t.id))) return;
@@ -140,6 +153,21 @@
 		</div>
 	</div>
 	{#if inbox}<RenderScope name="Calls"><Calls calls={B.calls || []} /></RenderScope>{/if}
+	{#if inbox && (!atTop || !atEnd)}<div class="jumps">
+			{#if !atTop}<button
+					type="button"
+					aria-label="to the top"
+					onclick={() => {
+						jumped = true;
+						if (pane) pane.scrollTop = 0;
+					}}>top ↑</button
+				>{/if}
+			{#if !atEnd}<button
+					type="button"
+					aria-label="to the newest letter"
+					onclick={() => pane && (pane.scrollTop = pane.scrollHeight)}>newest ↓</button
+				>{/if}
+		</div>{/if}
 	<div class="messages" bind:this={pane} {onscroll}>
 		{#if !inbox}<RenderScope name="Ledger"><Ledger {t} {letters} /></RenderScope>
 			{#if b.store.threads.get(t.id)?.more}<button
