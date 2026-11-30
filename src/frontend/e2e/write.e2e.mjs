@@ -16,8 +16,9 @@ const sendText = async (B, text) => {
 	await B.page.getByRole('button', { name: 'send', exact: true }).click();
 	for (let i = 0; i < 100 && B.loom.sent.length === before; i++) await B.page.waitForTimeout(50);
 	assert.equal(B.loom.sent.length, before + 1, 'one letter posted');
-	// the post has answered once the box is cleared
-	await B.page.waitForFunction(() => document.querySelector('#say').value === '');
+	// the post has answered once the box is cleared; a send from /topics moves to the board, so the box may be
+	// gone for a moment before it is back
+	await B.page.waitForFunction(() => document.querySelector('#say')?.value === '');
 	return B.loom.sent.at(-1);
 };
 
@@ -60,6 +61,13 @@ test('on /topics the write bar reads the conversation and sends there, whatever 
 		assert.equal(await label(B), 'to brnrd');
 		const sent = await sendText(B, 'a note from the topics page');
 		assert.equal(sent.thread, undefined);
+		// the send shows where the letter went: the board, at the conversation, with the box empty and staying so
+		await B.page.waitForURL(
+			(u) => u.pathname === '/' && u.searchParams.get('thing') === 'thread:inbox'
+		);
+		await B.page.waitForSelector('[data-column="inbox"]');
+		await B.page.waitForTimeout(300);
+		assert.equal(await B.page.locator('#say').inputValue(), '');
 		assert.deepEqual(B.errors, []);
 	} finally {
 		await B.close();
