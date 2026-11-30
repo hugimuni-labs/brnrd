@@ -196,11 +196,14 @@
 					</div>
 				{/each}
 				{@render steps(r.steps)}
-				{#if w.stamps.length}
+				{#if w.stamps.length || w.results?.length}
 					<details class="outline-history">
 						<summary>history</summary>
 						{#each [...w.stamps].sort((a, b) => a.at.localeCompare(b.at)) as stamp, i (i)}
 							<div>{stageOf(stamp)} {hm(stamp.at)} {stamp.line ?? ''} <Ref ref={stamp.ref} /></div>
+						{/each}
+						{#each (w.results ?? []).filter((r) => !r.delivered && !w.stamps.some((stamp) => stamp.ref === r.ref && stamp.at === r.at)) as result, i (i)}
+							<div>granting {hm(result.at)} {result.line ?? ''} <Ref ref={result.ref} /></div>
 						{/each}
 					</details>
 				{/if}

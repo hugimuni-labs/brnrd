@@ -31,7 +31,7 @@ test('work views stay in reach on a phone and preserve the activity board', asyn
 			.locator('#overview .ov-goal')
 			.first()
 			.evaluate((e) => e.click());
-		await page.locator('summary').click();
+		await page.getByRole('region', { name: 'Goals', exact: true }).locator('summary').click();
 		equal(await page.getByText('Researching live projects').isVisible(), true);
 
 		await page.getByRole('button', { name: '‹ Board' }).click();
@@ -111,7 +111,7 @@ test('a goal shows its linked work and opens its ask and its latest delivery', a
 		// on a phone the overview's goal line opens the goals; the buttons show once a view is open
 		await page.locator('#overview .ov-goal').first().click();
 		equal(await page.getByText('waits on you').isVisible(), true);
-		await page.locator('summary').click();
+		await page.getByRole('region', { name: 'Goals', exact: true }).locator('summary').click();
 		equal(await page.getByText('1 heard · 1 delivered', { exact: false }).isVisible(), true);
 
 		await page.getByRole('button', { name: 'Needs you · which parser grammar?' }).click();
@@ -124,7 +124,7 @@ test('a goal shows its linked work and opens its ask and its latest delivery', a
 		);
 
 		await nav.getByRole('button', { name: 'Goals', exact: true }).click();
-		await page.locator('summary').click();
+		await page.getByRole('region', { name: 'Goals', exact: true }).locator('summary').click();
 		await page.getByRole('button', { name: 'Latest delivery · bravo happens' }).click();
 		equal(await page.getByRole('heading', { name: 'bravo happens' }).isVisible(), true);
 		equal(new URL(page.url()).searchParams.get('delivery'), delivery);
