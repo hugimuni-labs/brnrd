@@ -15,7 +15,7 @@ export function stamps(l: Letter): LetterStamp[] {
 		out.push({
 			cls: 'open',
 			text: 'not processed yet',
-			title: 'no wish say or chatter cites this letter yet'
+			title: 'nothing came of it yet'
 		});
 	if (l.chatter)
 		out.push({
