@@ -241,7 +241,7 @@ test('at 900 wide the overview and the one thread it opened stand side by side, 
 
 test('the activity line is the newest event, and ▴ opens the list', async () => {
 	const line = B.page.locator('#activity .act-line');
-	ok((await line.innerText()).includes('09:20 delivered · bravo · bravo happened'));
+	ok((await line.innerText()).includes('09:20 delivery · bravo · bravo happened'));
 	await B.page.getByRole('button', { name: 'open the activity list' }).click();
 	equal(await B.page.locator('#activity ol li').count(), 2);
 	await B.page.getByRole('button', { name: 'close the activity list' }).click();

@@ -57,7 +57,7 @@
 	const b = provide(untrack(() => new Board(get, held, onRefused)));
 	const stateDescription = {
 		seated: 'Work in progress',
-		'your-call': 'Needs your reply',
+		'your-call': 'Waits for your reply',
 		waiting: 'Waiting on a step',
 		mine: 'Work is blocked',
 		quiet: 'No work underway',

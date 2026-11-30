@@ -70,10 +70,10 @@ export function working(threads: Thread[]): number {
 }
 
 const VERB: Record<Activity['kind'], string> = {
-	delivered: 'delivered',
-	ask: 'asks you',
-	agree: 'you agreed',
-	correct: 'you corrected',
+	delivered: 'delivery',
+	ask: 'ask',
+	agree: 'agreed',
+	correct: 'corrected',
 	merged: 'merged'
 };
 // `HH:MM verb · thread · line`, one event to a line.

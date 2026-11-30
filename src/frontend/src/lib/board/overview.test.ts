@@ -84,7 +84,7 @@ test('an activity line is its minute, its verb, the thread and the line', () => 
 			thread: 'board-focus',
 			line: 'the item view'
 		}),
-		'15:41 delivered · board-focus · the item view'
+		'15:41 delivery · board-focus · the item view'
 	);
 	equal(
 		activityLine({ at: '2026-11-28T09:00:00Z', kind: 'merged', line: 'brnrd#7' }),
