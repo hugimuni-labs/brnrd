@@ -26,6 +26,12 @@ what macOS purges on demand (``important``); below the disk floor
 a pass that ends still under the floor prunes the package caches (``PRUNE``)
 and writes ``loom.pruned`` with the bytes it freed, which the gauge shows.
 The pass runs off the loop: ``leftovers`` fetches into every room it reads.
+A tree is removed in a niced child, so the walk is not this process's CPU and
+does not hold its GIL; a child that cannot be spawned raises, which the pass
+already logs, and errors inside the walk stay ignored. One pass reads the
+ledger once, and ``leftovers`` reuses that list and its fold. A checkout the
+room and a clone both judge is read twice: a file written between the two
+looks is work the second look has to see.
 
 Loose files and leftovers are work a body left: ``left`` lists them for the
 jack, which shows them at every boundary and blocks the stop on them. A room
@@ -68,6 +74,16 @@ KEPT = "loom/reap-kept.json"
 PRUNE = (("uv", "cache", "prune"), ("npm", "cache", "verify"), ("pip", "cache", "purge"))
 PRUNE_TIMEOUT = 600
 REPACK_TIMEOUT = 900
+# Runs in the child after exec. ``preexec_fn`` is unsafe in a process that has
+# other threads, and this one does: the loop, the board, the sampler.
+_DELETE_TREE = (
+    "import os, shutil, sys\n"
+    "try:\n"
+    "    os.nice(19)\n"
+    "except OSError:\n"
+    "    pass\n"
+    "shutil.rmtree(sys.argv[1], ignore_errors=True)\n"
+)
 
 
 class DiskFloor(Exception):
@@ -251,8 +267,26 @@ def holders(facts) -> set[str]:
     return {strand for strand, _ in fold(facts).holder.values()}
 
 
+def _inspected(cache, home, facts, strand: str, only: str | None):
+    """``leftovers`` on the pass's facts, so the fold is not replayed per room.
+
+    ``cache`` is None for a single question (the ``reap`` verb). A pass passes
+    the dict and the facts it already read. The same ``(strand, only)`` is
+    not inspected twice. A room's full look is not reused for one clone: a
+    file written between them is work only the second look would see.
+    """
+    from .leftovers import leftovers
+    if cache is None:
+        return leftovers(home, strand, only=only)
+    key = (strand, only)
+    if key not in cache:
+        cache[key] = leftovers(home, strand, only=only, facts=facts)
+    return cache[key]
+
+
 def room_kept(home, facts, strand: str, now: float, force: bool = False,
-              settled: set[str] = frozenset(), holding: set[str] | None = None) -> str:
+              settled: set[str] = frozenset(), holding: set[str] | None = None,
+              seen: dict | None = None) -> str:
     """Why ``rooms/<strand>`` stays, or empty when it may go. Cheapest checks first.
 
     ``force`` is a body's word that the room's work is settled: age, loose
@@ -296,8 +330,7 @@ def room_kept(home, facts, strand: str, now: float, force: bool = False,
     found = loose(room)
     if found:
         return "loose files: " + ", ".join(found[:5]) + (", ..." if len(found) > 5 else "")
-    from .leftovers import leftovers
-    left = leftovers(home, strand)
+    left = _inspected(seen, home, facts, strand, None)
     if left:
         item = left[0]
         why = item.error or f"{len(item.commits)} commits, {len(item.edits)} edits"
@@ -332,7 +365,7 @@ def latest_strands(facts) -> set[str]:
 
 
 def clone_kept(home, facts, strand: str, name: str, now: float, working: set[str],
-               latest: set[str], settled: set[str] = frozenset()) -> str:
+               latest: set[str], settled: set[str] = frozenset(), seen: dict | None = None) -> str:
     """Why ``rooms/<strand>/<name>`` stays, or empty when the clone may go. Cheapest first."""
     from .loom import body_alive
     room = home.room(strand)
@@ -363,8 +396,7 @@ def clone_kept(home, facts, strand: str, name: str, now: float, working: set[str
         return "linked worktrees: " + ", ".join(linked[:3])
     if git(checkout, "stash", "list").stdout.strip():
         return f"a stash in {name}"
-    from .leftovers import leftovers
-    left = leftovers(home, strand, only=name)
+    left = _inspected(seen, home, facts, strand, name)
     if left:
         item = left[0]
         return f"leftovers in {name}: " + (item.error or f"{len(item.commits)} commits, {len(item.edits)} edits")
@@ -512,6 +544,12 @@ class Reaper:
         self.log(self.home, f"prune: {', '.join(ran)} freed {freed / 1024 ** 3:.2f} GB")
 
     def reap(self) -> None:
+        from .project import projection_cache
+        # One replay of this pass's facts, shared by every room and clone it judges.
+        with projection_cache():
+            self._reap()
+
+    def _reap(self) -> None:
         from . import scar_log
         from .ledger import read_facts
         from .selfrepo import _pid_alive
@@ -536,6 +574,7 @@ class Reaper:
         latest = latest_strands(facts)
         settled = settled_threads(home, facts)
         holding = holders(facts)
+        seen: dict = {}
         gone, kept, settle = 0, {}, {}
         cloned, freed, held = 0, 0, {}
         for room in sorted(rooms.iterdir()):
@@ -545,7 +584,7 @@ class Reaper:
                 if key(room) in reaped:
                     self._remove(room, "room", room.name, done=True)
                     continue
-                why = room_kept(home, facts, room.name, now, settled=settled, holding=holding)
+                why = room_kept(home, facts, room.name, now, settled=settled, holding=holding, seen=seen)
                 if not why:
                     self._remove(room, "room", room.name)
                     gone += 1
@@ -555,7 +594,8 @@ class Reaper:
             kept[why.split(":")[0]] = kept.get(why.split(":")[0], 0) + 1
             if why.startswith(BODY_REASONS):
                 settle[room.name] = why
-            for name, done, bytes_, reason in self.clones(room, facts, reaped, now, working, latest, settled):
+            for name, done, bytes_, reason in self.clones(
+                    room, facts, reaped, now, working, latest, settled, seen):
                 if done:
                     cloned += 1
                     freed += bytes_
@@ -580,7 +620,7 @@ class Reaper:
         self.tell(settle)
 
     def clones(self, room: Path, facts, reaped: set[str], now: float, working: set[str],
-               latest: set[str], settled: set[str] = frozenset()):
+               latest: set[str], settled: set[str] = frozenset(), seen: dict | None = None):
         """Converge ``clone:<strand>/<name>`` for each code clone of a kept room.
 
         Holds when the clone is gone or ``clone_kept`` names a reason. ``make``
@@ -600,7 +640,7 @@ class Reaper:
                 if finishing:
                     return False
                 try:
-                    reason[0] = clone_kept(self.home, facts, strand, name, now, working, latest, settled)
+                    reason[0] = clone_kept(self.home, facts, strand, name, now, working, latest, settled, seen)
                 except Exception as exc:
                     reason[0] = f"inspection failed: {type(exc).__name__}: {exc}"
                 return bool(reason[0])
@@ -667,7 +707,20 @@ class Reaper:
             append(self.home, Fact(kind="room.reaped", by=f"loom:{install}", id=f"room.reaped:{self._key(path)}",
                                    data=data))
             self.log(self.home, f"reaped {what} {path}")
-        shutil.rmtree(path, ignore_errors=True)
+        _delete_tree(path)
+
+
+def _delete_tree(path: Path) -> None:
+    """Remove ``path`` in a niced child.
+
+    The gauge reads this process only (``RUSAGE_SELF``). An in-process
+    ``rmtree`` holds the GIL for the whole walk, and that walk is what the
+    hourly pass added to the ten-minute mean. Spawn failure raises, so the
+    pass logs it as it logs any removal that did not start; a walk that hits
+    a busy file stays ignored, as ``rmtree(..., ignore_errors=True)`` did.
+    """
+    subprocess.run([sys.executable, "-c", _DELETE_TREE, os.fsdecode(path)],
+                   check=False, capture_output=True)
 
 
 def kept_line(home, thread: str, threads: dict[str, str]) -> str:
