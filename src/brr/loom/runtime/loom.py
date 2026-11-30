@@ -3094,8 +3094,11 @@ def _idle(home: Home, young: float | None = None) -> bool:
     (``None``: none open at all): the loom may move its code."""
     limit = IDLE_STALE if young is None else min(young, IDLE_STALE)
     from . import tooltrace
+    from .ledger import shared_reader
     from .router import install_of
-    for strand, _gen in fold(read_facts(home)).holder.values():
+    # The shared view folds only what it has not seen: this runs every LOOK_EVERY seconds
+    # for as long as a checked move waits, and a copied list would be folded whole each time.
+    for strand, _gen in fold(shared_reader(home).now(home)).holder.values():
         room = home.room(strand)
         if install_of(strand) != home.install_id() or not body_alive(room):
             continue

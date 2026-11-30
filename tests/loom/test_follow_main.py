@@ -374,6 +374,24 @@ def test_an_open_tool_call_of_a_live_body_is_not_idle(tmp_path, monkeypatch):
     assert loom._idle(home)
 
 
+def test_the_idle_look_folds_the_ledger_once_not_at_every_look(tmp_path, monkeypatch):
+    """A checked move looks for an idle tick every few seconds; each look resumes one fold."""
+    from brr.loom.runtime import project
+    root = tmp_path / "home"
+    write_thread(root, "brnrd", "Brnrd", "brnrd")
+    home = Home(root)
+    append(home, Fact(kind="loom.started", by=f"loom:{home.install_id()}", data={"install": home.install_id(), "pid": 1, "loaded": "0" * 40}))
+    whole = []
+    real = project._fold
+    monkeypatch.setattr(project, "_fold", lambda facts: whole.append(1) or real(facts))
+    assert loom._idle(home)
+    assert loom._idle(home)
+    append(home, Fact(kind="loom.started", by=f"loom:{home.install_id()}", data={"install": home.install_id(), "pid": 1, "loaded": "0" * 40}))
+    assert loom._idle(home)
+    assert whole == []
+    assert len(loom.fold(loom.read_facts(home)).holder) == 0 and whole == [1]  # the copied list is what folds whole
+
+
 def test_a_move_kept_waiting_by_busy_bodies_loosens_its_gate_and_lands(world, monkeypatch):
     # Seated bodies with long calls seldom all pause at once (2026-10-26: 35 s of 44 min).
     monkeypatch.setattr(update, "PATIENCE", ((0, None), (0.3, 60)))
