@@ -270,7 +270,7 @@ class Reducer:
                         dest[str(data["id"])] = thread
                 continue
             strand = strand_of(fact)
-            if strand is None or "gen" not in data:
+            if strand is None or data.get("gen") is None:
                 continue
             gen = int(data["gen"])
             if live.get(strand) != gen:
