@@ -451,8 +451,8 @@ for (const browserType of [chromium, webkit]) {
 		try {
 			const { page } = B;
 			const editor = page.locator('#say');
-			const now = page.getByRole('button', { name: 'The message you are writing' });
-			const stashedDrop = page.getByRole('button', { name: 'Drop draft Stashed one' });
+			const now = page.getByRole('button', { name: 'The message you are writing', exact: true });
+			const stashedDrop = page.getByRole('button', { name: 'Drop draft Alone', exact: true });
 			// alone in the box, a message has no row
 			await editor.pressSequentially('Alone');
 			assert.equal(await now.count(), 0);
@@ -462,7 +462,9 @@ for (const browserType of [chromium, webkit]) {
 			await editor.pressSequentially('T');
 			await now.waitFor();
 			assert.equal(await now.locator('span').textContent(), 'T');
-			await editor.pressSequentially('yped\nnow');
+			await editor.pressSequentially('yped');
+			await editor.press('Enter');
+			await editor.pressSequentially('now');
 			assert.equal(await now.locator('span').textContent(), 'Typed now');
 			assert.deepEqual(await stashedDrop.boundingBox(), before, 'the stashed row stayed put');
 			await page.waitForTimeout(7000);
