@@ -38,6 +38,7 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
     monkeypatch.setattr(spend, "TTL", 0.0)
     spend._FILES.clear()
+    spend._SESSIONS.clear()
     root = tmp_path / "home"
     init_self(root, person="test")
     write_thread(root / "self", "parent", "The parent")
