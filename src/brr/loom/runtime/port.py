@@ -681,7 +681,7 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
                echo: list[str] | None = None, reopen: bool = False,
                ask_for: str | None = None, attach: str | None = None,
                triage: tuple[str, str] | None = None, receipt: bool = False,
-               may_deliver: bool = False) -> str:
+               may_deliver: bool = False, page: tuple[str, str] | None = None) -> str:
     """Write one letter (or note) into port/out, with the wish stamps it carries.
 
     ``receipt`` is the loom's own letter for a verified delivery (verbs_wishes): its words are
@@ -1015,6 +1015,8 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
             raise PortError("send: a file goes only on a letter to a channel")
         _blob_of(home.root, attach)
         fields["attach"] = attach
+    if page is not None:
+        fields["page_url"], fields["page_name"] = page
     if note is not None:
         fields["note"] = note
     elif clean:
@@ -1316,6 +1318,8 @@ def fact_from_port(fm: dict[str, str], strand: str, gen: int | None,
             if room is not None:
                 _blob_of(home_of_room(Path(room)).root, fm["attach"])
             data["attach"] = fm["attach"]
+        if fm.get("page_url") and fm.get("page_name"):
+            data["page"] = {"url": fm["page_url"], "name": fm["page_name"]}
         if fm.get("reincarnate"):
             data["reincarnate"] = fm["reincarnate"]
             if data["body"] == LEGACY_FRESH_MOLT:

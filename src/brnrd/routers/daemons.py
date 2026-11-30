@@ -949,10 +949,12 @@ async def put_loom_parts(request: Request, principal: Principal = Depends(admit_
 
 def _drop_loom_parts(principal: Principal, db: Session) -> None:
     """A refusal also drops the copy, as the snapshot does. The daemon row stays: brnrd.dev asks consent of it."""
+    from .pages import drop_pages
     daemon = _current_daemon(db, principal)
     if daemon is None:
         daemon = _upsert_daemon(db, principal, schemas.DaemonRegister(daemon_name=LOOM_DAEMON_NAME))
     db.execute(delete(LoomPart).where(LoomPart.daemon_id == daemon.id))
+    drop_pages(db, principal.account_id, principal.repo_id)
     db.commit()
 
 
@@ -1849,3 +1851,56 @@ def revoke(principal: Principal = Depends(require_daemon), db: Session = Depends
     token.revoked = True
     db.commit()
     return {"ok": True, "daemons": [d.daemon_name for d in daemons]}
+
+
+@router.put("/pages/{token}")
+async def put_page(token: str, request: Request, principal: Principal = Depends(admit_report),
+                   db: Session = Depends(get_db)):
+    """Store one HTML page under its capability token. A withheld activity lane drops the repo's pages."""
+    import hashlib
+
+    from .pages import drop_pages, page_put_checks, read_capped, store_page
+    page_put_checks(token, request.headers.get("content-type"), request.headers.get("content-length"),
+                    request.headers.get("x-page-name"), request.headers.get("x-page-sha"))
+    permitted = functools.partial(publish_scope.lane_permitted, db, repo_id=principal.repo_id, lane="activity")
+    if not await anyio.to_thread.run_sync(permitted):
+        def _drop():
+            drop_pages(db, principal.account_id, principal.repo_id)
+            db.commit()
+        await anyio.to_thread.run_sync(_drop)
+        raise HTTPException(status_code=PUBLISH_WITHHELD_STATUS,
+                            detail="this repo's publish scope withholds the activity lane")
+    body = await read_capped(request)
+    sha = request.headers.get("x-page-sha") or ""
+    if hashlib.sha256(body).hexdigest() != sha:
+        raise HTTPException(status_code=422, detail="X-Page-Sha does not match the body")
+    name = request.headers.get("x-page-name") or ""
+    await anyio.to_thread.run_sync(
+        lambda: store_page(db, token=token, account_id=principal.account_id, repo_id=principal.repo_id,
+                           name=name, sha=sha, body=body))
+    return {"ok": True}
+
+
+@router.delete("/pages/{token}")
+async def delete_page(token: str, principal: Principal = Depends(admit_report), db: Session = Depends(get_db)):
+    """Revoke one token. Another account's token is a 404. A withheld lane drops the repo's pages."""
+    from ..models import LivePage
+    from .pages import drop_pages
+    from brr.loom.runtime.pages import token_ok
+    if not token_ok(token):
+        raise HTTPException(status_code=404, detail="not found")
+    permitted = functools.partial(publish_scope.lane_permitted, db, repo_id=principal.repo_id, lane="activity")
+    if not await anyio.to_thread.run_sync(permitted):
+        def _drop():
+            drop_pages(db, principal.account_id, principal.repo_id)
+            db.commit()
+        await anyio.to_thread.run_sync(_drop)
+        raise HTTPException(status_code=PUBLISH_WITHHELD_STATUS,
+                            detail="this repo's publish scope withholds the activity lane")
+    row = db.get(LivePage, token)
+    if row is not None and row.account_id != principal.account_id:
+        raise HTTPException(status_code=404, detail="not found")
+    if row is not None:
+        db.delete(row)
+        db.commit()
+    return Response(status_code=204)

@@ -73,6 +73,8 @@ export type Letter = {
 	open?: boolean;
 	// a letter sent from this page that the ledger has not shown yet
 	pendingNote?: boolean;
+	// a live page this letter published: one link, opened in a new tab
+	page?: { url: string; name: string };
 	wish?: string;
 	verdict?: string;
 	delivery_id?: string;

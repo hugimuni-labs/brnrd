@@ -54,6 +54,7 @@ from .models import (
     TelegramHold,
     GitHubInstallation,
     GitHubInstalledRepo,
+    LivePage,
     LoomPart,
     PairRequest,
     Repo,
@@ -223,6 +224,8 @@ def delete_account(db: Session, settings: Settings, account: Account) -> Deletio
         _in(LoomPart.daemon_id, daemon_ids),
         _in(LoomPart.repo_id, repo_ids),
     )
+    # No foreign key (see LivePage): the bytes still go with the account.
+    db.execute(delete(LivePage).where(LivePage.account_id == account_id))
     _delete_where_any(
         DaemonRepo,
         _in(DaemonRepo.daemon_id, daemon_ids),
