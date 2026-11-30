@@ -1477,7 +1477,7 @@ class Pusher:
             ready.append((key, entry, len(alone)))
         groups, batch, size = [], {}, 0
         for key, entry, one in ready:
-            if batch and (size + one > PARTS_CAP or size + one > self.BATCH):
+            if batch and size + one > self.BATCH:
                 groups.append(batch)
                 batch, size = {}, 0
             batch[key], size = entry, size + one

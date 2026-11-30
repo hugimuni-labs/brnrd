@@ -5,7 +5,6 @@ import json
 import threading
 from types import SimpleNamespace
 
-from brr.loom.runtime import board
 from brr.loom.runtime.board import PARTS_CAP, PUSH_HISTORY, Pusher
 
 
@@ -36,7 +35,6 @@ def _cloud(monkeypatch, refuse):
 
 
 def test_a_413_on_one_batch_still_sends_the_next(monkeypatch, tmp_path):
-    assert "/rooms/s-ae66-h1ahag/brnrd/src/" in board.__file__
     notes = []
     held = {
         "thread/bad": {"id": "bad", "count": 1, "letters": [{"id": "a"}]},
