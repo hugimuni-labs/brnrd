@@ -2581,16 +2581,15 @@
 	display: flex;
 	align-items: flex-end;
 }
-.brd #compose .say-wrap textarea {
-	padding-right: 36px;
-}
+/* the mark sits on the box's top edge, outside the text's flow, so it takes none of the line (his r5a2q) */
 .brd #compose .say-expand {
 	position: absolute;
-	top: 3px;
-	right: 4px;
+	top: -12px;
+	right: 6px;
 	min-height: 0;
-	width: 28px;
-	height: 28px;
+	width: 30px;
+	height: 22px;
+	line-height: 1;
 	padding: 0;
 	border: 1px solid #bbb;
 	background: #fff;
