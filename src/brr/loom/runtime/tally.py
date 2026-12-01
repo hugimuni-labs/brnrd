@@ -1,0 +1,54 @@
+"""Counts and thread CPU for the few acts the gauge line names, kept where nothing else imports.
+
+``counted("scan")`` wraps a function: each call adds one to ``scan`` and its ``time.thread_time``
+delta (the CPU of the thread that ran it, not wall time) to the same row. ``probe`` does the same
+for a block. :func:`snapshot` copies the rows; the gauge prints the difference between two copies,
+so a floor reads as ticks times ms per tick and a burst as recomputes times ms per recompute.
+Nothing here raises into the act it wraps.
+"""
+
+from __future__ import annotations
+
+import functools
+import threading
+import time
+
+_lock = threading.Lock()
+_rows: dict[str, list[float]] = {}
+
+
+def add(name: str, cpu: float) -> None:
+    with _lock:
+        row = _rows.setdefault(name, [0, 0.0])
+        row[0] += 1
+        row[1] += cpu
+
+
+class probe:
+    """``with probe("recompute"): ...`` counts the block once and adds its thread CPU."""
+
+    def __init__(self, name: str):
+        self.name = name
+
+    def __enter__(self):
+        self.start = time.thread_time()
+        return self
+
+    def __exit__(self, *exc):
+        add(self.name, time.thread_time() - self.start)
+        return False
+
+
+def counted(name: str):
+    def wrap(fn):
+        @functools.wraps(fn)
+        def run(*args, **kwargs):
+            with probe(name):
+                return fn(*args, **kwargs)
+        return run
+    return wrap
+
+
+def snapshot() -> dict[str, tuple[int, float]]:
+    with _lock:
+        return {name: (int(row[0]), row[1]) for name, row in _rows.items()}
