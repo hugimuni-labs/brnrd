@@ -23,16 +23,18 @@
 	// the thread on the screen (Board.onScreen), else the conversation
 	const target = $derived(b.draftThread ?? thread ?? b.onScreen ?? undefined);
 	let expanded = $state(false);
-	let showAll = $state(false);
 	// The shelf holds the stashed messages only. The one in the box is saved too, after a pause, but listing it there
 	// put a row under his finger and its drop emptied the box (his phone, 2026-11-30 12:17Z).
 	const stashed = $derived(b.draftsHere.filter((d) => d.id !== b.draftId));
 	const count = $derived(stashed.length);
 	const chosen = $derived(b.draftItems.find((d) => d.id === b.draftId));
-	const visible = $derived(showAll ? stashed : stashed.slice(-3));
-	// The message being typed gets a row of its own while other messages wait on the shelf (his 12089): a one-line
-	// preview read from the box, never from the board. It appears on the first key, in a slot above the list, so it
-	// moves no stashed row under his finger; its drop is the only control on the shelf that removes typed text.
+	let list: HTMLDivElement | undefined = $state();
+	const newest = $derived(stashed.at(-1)?.id);
+	$effect(() => {
+		// Opening the shelf or keeping a new draft brings its newest row into view.
+		// Changes to the writing preview leave a reader's scroll position alone.
+		if (list && newest) list.scrollTop = list.scrollHeight;
+	});
 	const live = $derived(count > 0 && !!b.draft.trim());
 	const dropLive = () =>
 		b.draftId && b.draftItems.some((d) => d.id === b.draftId)
@@ -46,7 +48,7 @@
 	$effect(() => {
 		if (!expanded) return;
 		const away = (e: Event) => {
-			if (area && !area.contains(e.target as Node)) expanded = showAll = false;
+			if (area && !area.contains(e.target as Node)) expanded = false;
 		};
 		document.addEventListener('pointerdown', away, true);
 		document.addEventListener('focusin', away, true);
@@ -126,56 +128,55 @@
 	{/if}
 	{#if expanded && (count || chosen?.comments?.length)}
 		<section class="draft-shelf" aria-label="Unsent drafts">
-			{#if live}<div class="draft-row draft-live">
-					<button
-						type="button"
-						class="draft-now"
-						aria-label="The message you are writing"
-						onclick={() => ta?.focus()}
-					>
-						<Mark m={{ kind: 'letter', state: 'draft' }} />
-						<span>{b.draft.replace(/\s+/g, ' ').trim()}</span>
-						<small>writing</small>
-					</button>
-					<button
-						type="button"
-						class="draft-drop"
-						aria-label="Drop the message you are writing"
-						disabled={b.sendingMessage}
-						onclick={dropLive}>drop</button
-					>
-				</div>{/if}
-			<div class="draft-list">
-				{#if count > 3}<button
-						type="button"
-						class="draft-count"
-						onclick={() => (showAll = !showAll)}
-						aria-expanded={showAll}>{showAll ? 'Show three' : count + ' drafts'}</button
-					>{/if}
-				{#each visible as row (row.id)}
-					<div class="draft-row">
-						<button type="button" class="draft-pick" onclick={() => b.pickDraft(row)}>
-							<Mark m={{ kind: 'letter', state: 'draft' }} />
-							<span>{row.body.replace(/\s+/g, ' ')}</span>
-							{#if row.comments?.length}
-								<small
-									><Mark m={{ kind: 'letter', state: 'res' }} />
-									{row.comments.length}
-									{row.comments.length === 1 ? 'comment' : 'comments'}</small
-								>
-							{/if}
-						</button>
-						<button
-							type="button"
-							class="draft-drop"
-							aria-label={'Drop draft ' + row.body.slice(0, 40)}
-							disabled={b.sendingMessage}
-							onclick={() => b.dropDraft(row.id)}>drop</button
-						>
-					</div>
-				{/each}
-				{#if chosen?.comments?.length}<DraftComments comments={chosen.comments} />{/if}
-			</div>
+			{#if count}
+				<p class="draft-total">{count} kept</p>
+				<div class="draft-list" bind:this={list}>
+					{#each stashed as row (row.id)}
+						<div class="draft-row">
+							<button type="button" class="draft-pick" onclick={() => b.pickDraft(row)}>
+								<Mark m={{ kind: 'letter', state: 'draft' }} />
+								<span>{row.body.replace(/\s+/g, ' ')}</span>
+								{#if row.comments?.length}
+									<small
+										><Mark m={{ kind: 'letter', state: 'res' }} />
+										{row.comments.length}
+										{row.comments.length === 1 ? 'comment' : 'comments'}</small
+									>
+								{/if}
+							</button>
+							<button
+								type="button"
+								class="draft-drop"
+								aria-label={'Drop draft ' + row.body.slice(0, 40)}
+								disabled={b.sendingMessage}
+								onclick={() => b.dropDraft(row.id)}>drop</button
+							>
+						</div>
+					{/each}
+				</div>
+				<div class="draft-live-slot">
+					{#if live}<div class="draft-row draft-live">
+							<button
+								type="button"
+								class="draft-now"
+								aria-label="The message you are writing"
+								onclick={() => ta?.focus()}
+							>
+								<Mark m={{ kind: 'letter', state: 'draft' }} />
+								<span>{b.draft.replace(/\s+/g, ' ').trim()}</span>
+								<small>writing</small>
+							</button>
+							<button
+								type="button"
+								class="draft-drop"
+								aria-label="Drop the message you are writing"
+								disabled={b.sendingMessage}
+								onclick={dropLive}>drop</button
+							>
+						</div>{/if}
+				</div>
+			{/if}
+			{#if chosen?.comments?.length}<DraftComments comments={chosen.comments} />{/if}
 		</section>
 	{/if}
 	{#if b.refs.length}<div id="refs">
