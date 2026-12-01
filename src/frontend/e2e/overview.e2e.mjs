@@ -122,6 +122,16 @@ test('the first screen holds the switch and the threads that still have work', a
 			document.querySelector('[data-yours-wish]')?.getAttribute('data-yours-wish') ===
 			'w-grammar0000000'
 	);
+	const sort = feed.getByRole('button', { name: 'oldest first' });
+	await sort.click();
+	deepEqual(
+		await feed.locator('article').evaluateAll((rows) => rows.map((row) => row.dataset.yoursWish)),
+		[BRAVO, 'w-grammar0000000', 'w-delta0000000']
+	);
+	await sw.locator('[data-phone-place="work"]').click();
+	await yours.click();
+	ok(await sort.isVisible(), 'returning to Yours starts with oldest first');
+
 	await shot('yours', 1040);
 	await feed.locator('[data-phone-goal="growth"]').click();
 	equal(await feed.locator('article').count(), 2);

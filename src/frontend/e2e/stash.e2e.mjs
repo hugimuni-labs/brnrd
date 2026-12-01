@@ -356,7 +356,7 @@ test('at 390px a send from the overview opens the conversation with the letter a
 	const B = await open({ viewport: PHONE, parts: long() });
 	try {
 		const { page } = B;
-		const ov = page.locator('#overview .messages');
+		const ov = page.locator('#overview [aria-label="Yours"]');
 		await ov.evaluate((p) => (p.scrollTop = 60));
 		const before = await ov.evaluate((p) => p.scrollTop);
 		await page.locator('#say').fill('Seen landing');

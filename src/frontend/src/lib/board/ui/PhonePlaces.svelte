@@ -11,6 +11,7 @@
 	let { place = $bindable() }: { place: PlaceMark } = $props();
 	const b = board();
 	let picked = $state<string | null>(null);
+	let newestFirst = $state(false);
 	let deferred = $state<string[]>([]);
 	const goals = $derived(b.model?.goals ?? []);
 	const wishes = $derived(b.model?.wishes ?? []);
@@ -28,6 +29,16 @@
 		...new Set([...goals.map((g) => g.id), ...cards.flatMap((c) => (c.goal ? [c.goal] : []))]),
 		null
 	]);
+	const visibleGroups = $derived(
+		groups
+			.filter((g) => !picked || g === picked)
+			.map((goal) => ({
+				goal,
+				rows: cards.filter((c) => (c.goal ?? null) === goal && !deferred.includes(c.call.wish))
+			}))
+			.filter(({ rows }) => rows.length)
+	);
+
 	const count = (goal: string) => cards.filter((c) => c.goal === goal).length;
 	const current = $derived(picked ? count(picked) : cards.length);
 	const made = $derived(judgedDeliveries(wishes, b.letters));
@@ -81,7 +92,10 @@
 			type="button"
 			data-phone-place={tab}
 			aria-pressed={place === tab}
-			onclick={() => (place = tab)}
+			onclick={() => {
+				if (tab !== 'yours') newestFirst = false;
+				place = tab;
+			}}
 		>
 			<Mark m={{ place: tab }} />
 			{placeWord(tab)}
@@ -109,78 +123,79 @@
 				<small>{goal.moved ? age(goal.moved) + ' · ' : ''}you {count(goal.id)}</small>
 			</button>
 		{/each}
-		{#each groups.filter((g) => !picked || g === picked) as group (group)}
-			{@const rows = cards.filter(
-				(c) => (c.goal ?? null) === group && !deferred.includes(c.call.wish)
-			)}
-			{#if rows.length}
-				<h3>{group ?? 'No goal'}</h3>
-				{#each rows as { call, thread } (call.wish + ':' + (call.delivery_id ?? ''))}
-					{@const ask = call.kind === 'ask'}
-					{@const own = byWish.get(call.wish)}
-					{@const w = (ask && call.parent ? byWish.get(call.parent) : undefined) ?? own}
-					{@const name = own?.thread || thread}
-					{@const artifact = strip(call, wishes)}
-					<article class:ask style:--thread-colour={threadColour(name)} data-yours-wish={call.wish}>
-						<div class="card-head">
-							<span
-								><Mark
-									m={ask ? { kind: 'ask', state: 'open' } : { kind: 'delivery', state: 'open' }}
-								/>
-								<span>{ask ? kindWord('ask') : WORDS.judge}</span></span
-							>
-							<button type="button" class="thread-name" onclick={() => b.go(name)}
-								>{name === 'inbox' ? 'conversation' : name}</button
-							>
+		{#each visibleGroups as { goal, rows }, index (goal)}
+			<div class="list-heading">
+				<h3>{goal ?? 'No goal'}</h3>
+				{#if index === 0}
+					<button type="button" class="order-toggle" onclick={() => (newestFirst = !newestFirst)}>
+						{newestFirst ? 'newest first' : 'oldest first'}
+					</button>
+				{/if}
+			</div>
+			{#each newestFirst ? [...rows].reverse() : rows as { call, thread } (call.wish + ':' + (call.delivery_id ?? ''))}
+				{@const ask = call.kind === 'ask'}
+				{@const own = byWish.get(call.wish)}
+				{@const w = (ask && call.parent ? byWish.get(call.parent) : undefined) ?? own}
+				{@const name = own?.thread || thread}
+				{@const artifact = strip(call, wishes)}
+				<article class:ask style:--thread-colour={threadColour(name)} data-yours-wish={call.wish}>
+					<div class="card-head">
+						<span
+							><Mark
+								m={ask ? { kind: 'ask', state: 'open' } : { kind: 'delivery', state: 'open' }}
+							/>
+							<span>{ask ? kindWord('ask') : WORDS.judge}</span></span
+						>
+						<button type="button" class="thread-name" onclick={() => b.go(name)}
+							>{name === 'inbox' ? 'conversation' : name}</button
+						>
+					</div>
+					{@render trail(w, ask ? 'ask' : 'delivery', () => b.openCall(call, thread))}
+					<p>{call.line}</p>
+					{#if call.result && call.result !== call.line && !artifact}<p class="support">
+							{call.result}
+						</p>{/if}
+					{#if artifact}
+						<div class="phone-result">
+							<ResultStrip
+								strip={artifact}
+								onOpen={() => {
+									b.sheetWish = call.wish;
+									b.go(name);
+								}}
+							/>
 						</div>
-						{@render trail(w, ask ? 'ask' : 'delivery', () => b.openCall(call, thread))}
-						<p>{call.line}</p>
-						{#if call.result && call.result !== call.line && !artifact}<p class="support">
-								{call.result}
-							</p>{/if}
-						{#if artifact}
-							<div class="phone-result">
-								<ResultStrip
-									strip={artifact}
-									onOpen={() => {
-										b.sheetWish = call.wish;
-										b.go(name);
-									}}
-								/>
-							</div>
+					{/if}
+					<div class="actions">
+						{#if ask}
+							<button
+								type="button"
+								onclick={() => {
+									b.fresh = null;
+									b.startAnswer(call.wish);
+								}}>Answer</button
+							>
+							<button
+								type="button"
+								onclick={() => {
+									if (b.fresh === call.wish) b.fresh = null;
+									deferred = [...deferred, call.wish];
+								}}>Not now</button
+							>
+						{:else}
+							<button
+								type="button"
+								data-act="agree"
+								disabled={b.sending.has(call.wish)}
+								onclick={() => b.answer(call.wish, 'agree', call.delivery_id)}>Agree</button
+							>
+							<button type="button" onclick={() => b.answer(call.wish, 'correct', call.delivery_id)}
+								>Correct</button
+							>
 						{/if}
-						<div class="actions">
-							{#if ask}
-								<button
-									type="button"
-									onclick={() => {
-										b.fresh = null;
-										b.startAnswer(call.wish);
-									}}>Answer</button
-								>
-								<button
-									type="button"
-									onclick={() => {
-										if (b.fresh === call.wish) b.fresh = null;
-										deferred = [...deferred, call.wish];
-									}}>Not now</button
-								>
-							{:else}
-								<button
-									type="button"
-									data-act="agree"
-									disabled={b.sending.has(call.wish)}
-									onclick={() => b.answer(call.wish, 'agree', call.delivery_id)}>Agree</button
-								>
-								<button
-									type="button"
-									onclick={() => b.answer(call.wish, 'correct', call.delivery_id)}>Correct</button
-								>
-							{/if}
-						</div>
-					</article>
-				{/each}
-			{/if}
+					</div>
+				</article>
+			{/each}
 		{/each}
 		{#if !current}<p>Nothing waiting for you.</p>{/if}
 		{#if deferred.some((id) => cards.some((c) => c.call.wish === id))}
@@ -249,6 +264,21 @@
 		.phone-feed h3 {
 			font-size: 13px;
 			margin: 14px 0 7px;
+		}
+		.list-heading {
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			margin: 8px 0 2px;
+		}
+		.list-heading h3 {
+			margin: 0;
+		}
+		.list-heading .order-toggle {
+			min-height: 28px;
+			color: #555;
+			font-size: 11px;
+			text-decoration: underline;
 		}
 		.phone-feed .phone-goal {
 			display: grid;
