@@ -127,7 +127,7 @@
 								><Mark
 									m={ask ? { kind: 'ask', state: 'open' } : { kind: 'delivery', state: 'open' }}
 								/>
-								{ask ? kindWord('ask') : WORDS.judge}</span
+								<span>{ask ? kindWord('ask') : WORDS.judge}</span></span
 							>
 							<button type="button" class="thread-name" onclick={() => b.go(name)}
 								>{name === 'inbox' ? 'conversation' : name}</button
