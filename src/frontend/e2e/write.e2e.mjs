@@ -21,7 +21,10 @@ const sendText = async (B, text, area = B.page, box = '') => {
 	assert.equal(B.loom.sent.length, before + 1, 'one letter posted');
 	// the post has answered once the box is cleared; a send from /topics moves to the board, so the box may be
 	// gone for a moment before it is back
-	await B.page.waitForFunction(() => document.querySelector('#say' + box)?.value === '', box);
+	await B.page.waitForFunction(
+		(suffix) => document.querySelector('#say' + suffix)?.value === '',
+		box
+	);
 	return B.loom.sent.at(-1);
 };
 
