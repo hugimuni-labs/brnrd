@@ -116,7 +116,7 @@ test('keep seven drafts, reload, reopen one and send it as a closed envelope', a
 		const saved = loom.drafts.find((entry) => entry.body === 'Thought 7');
 		assert.equal(loom.sent[0].from_draft, saved.id);
 		assert.equal(loom.drafts.length, 7);
-		await page.getByRole('button', { name: '6 drafts' }).waitFor();
+		await page.getByText('6 kept', { exact: true }).waitFor();
 		assert.deepEqual(board.errors, []);
 	} finally {
 		await board.close();
