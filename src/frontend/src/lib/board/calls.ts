@@ -1,7 +1,7 @@
 // A call is an open item whose ref is a wish id (board.py calls_of): an ask, or a delivered wish. Both take done/agree
 // in one click or correct in the composer, sent as his letter tied to the wish. It collapses once that letter is in
 // the ledger (c.closed), or while it is still pending here; nothing else is stored, so a reload shows the same.
-import type { Call, Letter, Thread } from './types.ts';
+import type { Call, Letter, Thread, Wish } from './types.ts';
 import type { MarkRef } from '../marks.ts';
 
 type Answer = { verdict: string; at?: string; pending: boolean };
@@ -82,3 +82,54 @@ export const callMark = (c: Call, answeredYet: boolean): MarkRef =>
 	c.kind === 'ask'
 		? { kind: 'ask', state: answeredYet ? 'done' : 'open' }
 		: { kind: 'delivery', state: answeredYet ? 'done' : 'open' };
+
+// A verdict's result as one strip (rule 8). The kind is the wish result the board model carries, matched by the
+// call's delivery_id; only where that record is absent is the kind read from the ref's shape. The ledger records pr,
+// ci, file, url, doc, pid and letter, so there is no page kind: a page is a link, a picture is a file or url whose
+// ref names an image. ci, pid, letter and unknown kinds have no strip: the sentence is the result.
+export type StripKind = 'change' | 'picture' | 'file' | 'link';
+export type Strip = { kind: StripKind; label: string; detail: string; ref: string; host?: string };
+
+const WORD: Record<StripKind, string> = {
+	change: 'a code change',
+	picture: 'a picture',
+	file: 'a file',
+	link: 'a link'
+};
+const IMAGE = /\.(?:png|jpe?g|gif|webp|svg)(?:[?#].*)?$/i;
+
+function stripKind(kind: string | undefined, ref: string): StripKind | null {
+	if (kind === 'pr') return 'change';
+	if (kind === 'file' || kind === 'doc' || kind === 'url')
+		return IMAGE.test(ref) ? 'picture' : kind === 'url' ? 'link' : 'file';
+	if (kind) return null;
+	// no record: the ref's own shape
+	if (/^(?:https?:\/\/[^/]+\/[^/]+\/[^/]+\/pull\/\d+|(?:PR )?(?:[\w.-]+\/)?[\w.-]*#\d+$)/.test(ref))
+		return 'change';
+	if (IMAGE.test(ref)) return 'picture';
+	if (/^https?:\/\//.test(ref)) return 'link';
+	if (/^[\w./-]+\.\w+$/.test(ref)) return 'file';
+	return null;
+}
+
+const host = (ref: string) => {
+	try {
+		return new URL(ref).host;
+	} catch {
+		return ref;
+	}
+};
+
+export function strip(call: Call, wishes: Wish[]): Strip | null {
+	if (call.kind !== 'verdict') return null;
+	const own = wishes.find((w) => w.wish === call.wish)?.results?.filter((r) => r.delivered) ?? [];
+	const found =
+		own.find((r) => call.delivery_id && r.delivery_id === call.delivery_id) ??
+		(call.delivery_id ? undefined : own[own.length - 1]);
+	const ref = found?.ref ?? call.ref ?? '';
+	const kind = stripKind(found?.kind, ref);
+	if (!kind || !ref) return null;
+	const out: Strip = { kind, label: WORD[kind], detail: found?.line ?? call.result ?? '', ref };
+	if (kind === 'link') out.host = host(ref);
+	return out;
+}

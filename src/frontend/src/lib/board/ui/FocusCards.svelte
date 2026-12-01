@@ -4,29 +4,35 @@
 	// back. Counts are the lengths of these arrays.
 	import Mark from '../../Mark.svelte';
 	import CallCard from './CallCard.svelte';
+	import { strip } from '../calls.ts';
 	import type { FocusCard, Place } from '../focus.ts';
+	import type { Wish } from '../types.ts';
 
 	let {
 		place,
 		work,
 		asks,
 		judge,
+		wishes = [],
 		fresh = false,
 		onPlace,
 		onPick,
 		onWrite,
 		onTag,
+		onStrip,
 		onOpen
 	}: {
 		place: Place;
 		work: number;
 		asks: FocusCard[];
 		judge: FocusCard[];
+		wishes?: Wish[];
 		fresh?: boolean;
 		onPlace: (place: Place) => void;
 		onPick: (card: FocusCard) => void;
 		onWrite: (card: FocusCard) => void;
 		onTag: (card: FocusCard) => void;
+		onStrip: (card: FocusCard) => void;
 		onOpen: (card: FocusCard) => void;
 	} = $props();
 
@@ -83,6 +89,8 @@
 				call={card.call}
 				thread={card.thread}
 				goal={card.goal}
+				strip={strip(card.call, wishes)}
+				onStrip={() => onStrip(card)}
 				onPick={() => onPick(card)}
 				onWrite={() => onWrite(card)}
 				onTag={() => onTag(card)}

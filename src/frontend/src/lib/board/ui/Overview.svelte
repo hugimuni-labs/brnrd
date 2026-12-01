@@ -49,6 +49,9 @@
 		id === SETTLED ? `${STATE_LABEL.settled} ${settled}` : id === 'inbox' ? 'conversation' : id;
 
 	let pane: HTMLElement | undefined = $state();
+	$effect(() => {
+		if (!b.sheet) b.sheetWish = null;
+	});
 	let landed = false;
 	$effect(() => {
 		if (landed || !pane || !b.work.count) return;
@@ -64,11 +67,20 @@
 		work={b.work.count}
 		asks={b.lists.asks}
 		judge={b.lists.judge}
+		wishes={b.model?.wishes ?? []}
 		fresh={!!b.fresh}
 		onPlace={(place) => (b.lens = place)}
 		onPick={(card) => answerCard(card, 'pick')}
 		onWrite={(card) => answerCard(card, 'write')}
-		onTag={(card) => b.go(card.thread)}
+		onTag={(card) => {
+			b.sheetWish = null;
+			b.go(card.thread);
+		}}
+		onStrip={(card) => {
+			// the result opens in its own thread's sheet, though the loom may have raised the call in the inbox
+			b.sheetWish = card.call.wish;
+			b.go(b.model?.wishes.find((w) => w.wish === card.call.wish)?.thread || card.thread);
+		}}
 		onOpen={(card) => b.openCall(card.call, card.thread)}
 	/>
 	{#if b.lens === 'work'}

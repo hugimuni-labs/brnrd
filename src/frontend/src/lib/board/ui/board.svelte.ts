@@ -86,6 +86,8 @@ export class Board {
 	// On a phone, the thread a tag opened, drawn as a sheet over the first screen. The conversation and the settled
 	// stack are not sheets. Null on a desktop, and null while the first screen is what he sees.
 	sheet = $state<string | null>(null);
+	// The verdict whose strip opened the sheet, so the sheet's card is that one and not the thread's first.
+	sheetWish = $state<string | null>(null);
 	// The thread whose column is on the screen, or null for the conversation (Board.svelte keeps it: the middle on a
 	// desktop, the column under the pane's centre on a phone, nothing on /topics or a work view). What he writes goes
 	// there; `opened` is only where the board was left, and may be filtered out or not scrolled to.

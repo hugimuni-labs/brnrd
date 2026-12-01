@@ -14,6 +14,8 @@
 	import LetterTree from './LetterTree.svelte';
 	import Ledger from './Ledger.svelte';
 	import Calls from './Calls.svelte';
+	import Ref from './Ref.svelte';
+	import { strip } from '../calls.ts';
 
 	import { board, WINDOW } from './board.svelte.ts';
 	import { landAt } from '../place.ts';
@@ -23,12 +25,13 @@
 	const sheetCard = $derived.by(() => {
 		if (b.sheet !== t.id) return;
 		const wishes = new Set(b.model?.wishes.filter((w) => w.thread === t.id).map((w) => w.wish));
-		return [...b.lists.asks, ...b.lists.judge].find(
+		const mine = [...b.lists.asks, ...b.lists.judge].filter(
 			(card) =>
 				card.thread === t.id ||
 				(card.thread === 'inbox' &&
 					(wishes.has(card.call.wish) || wishes.has(card.call.parent ?? '')))
 		);
+		return mine.find((card) => card.call.wish === b.sheetWish) ?? mine[0];
 	});
 	const strand = $derived((t.strands || []).slice(-1)[0]);
 	const now = $derived(
@@ -196,6 +199,7 @@
 	<div class="messages" bind:this={pane} {onscroll}>
 		{#if sheetCard}
 			{@const sheetCall = sheetCard.call}
+			{@const sheetResult = strip(sheetCall, b.model?.wishes ?? [])}
 			<div class="sheet-call">
 				<CallCard
 					call={sheetCall}
@@ -210,7 +214,21 @@
 						)}
 					onWrite={() => b.answer(sheetCall.wish, 'correct', sheetCall.delivery_id)}
 					onTag={() => b.go(t.id)}
-				/>
+					pinned
+				>
+					{#snippet result()}
+						{#if sheetResult}
+							<div class="opened-result" data-result={sheetResult.kind}>
+								<b>{sheetResult.label}</b>
+								{#if sheetResult.detail}<p>{sheetResult.detail}</p>{/if}
+								{#if sheetResult.kind === 'picture' && /^https?:/.test(sheetResult.ref)}
+									<img src={sheetResult.ref} alt={sheetResult.detail || sheetResult.label} />
+								{/if}
+								<p class="ref-line"><Ref ref={sheetResult.ref} /></p>
+							</div>
+						{/if}
+					{/snippet}
+				</CallCard>
 			</div>
 		{/if}
 		{#if !inbox}
