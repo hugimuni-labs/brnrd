@@ -512,10 +512,13 @@
 }
 .brd #compose textarea {
 	flex: 1;
+	box-sizing: border-box;
+	width: 100%;
 	font: inherit;
 	font-size: 14px;
-	height: 4.6em;
-	resize: vertical;
+	/* the box is one line until the text needs more, six at most (Composer.svelte sets its height) */
+	line-height: 1.4;
+	resize: none;
 	border: 1px solid #bbb;
 	padding: 6px 8px;
 }
@@ -755,8 +758,9 @@
 		display: none;
 	}
 	.brd #compose textarea {
-		height: 2.8em;
 		font-size: 16px;
+		line-height: 1.5;
+		padding-block: 10px;
 	}
 	.brd .overview .messages {
 		font-size: 15px;
@@ -2566,5 +2570,134 @@
 		border-radius: 2px;
 		background: #ccc;
 		display: block;
+	}
+}
+
+/* the box and the corner mark that opens the writing page */
+.brd .say-wrap {
+	position: relative;
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	align-items: flex-end;
+}
+.brd #compose .say-wrap textarea {
+	padding-right: 36px;
+}
+.brd #compose .say-expand {
+	position: absolute;
+	top: 3px;
+	right: 4px;
+	min-height: 0;
+	width: 28px;
+	height: 28px;
+	padding: 0;
+	border: 1px solid #bbb;
+	background: #fff;
+	color: #222;
+	cursor: pointer;
+}
+/* the writing page: a dialog in the top layer, so no sheet clips it. Whole screen on a phone */
+.brd .write-page {
+	position: fixed;
+	inset: 0;
+	width: 100%;
+	max-width: none;
+	height: 100dvh;
+	max-height: none;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	background: #fff;
+	color: inherit;
+}
+.brd .write-page[open] {
+	display: flex;
+}
+.brd .write-page::backdrop {
+	background: rgb(0 0 0 / 0.33);
+}
+.brd .wp-body {
+	display: flex;
+	flex-direction: column;
+	flex: 1;
+	min-width: 0;
+	min-height: 0;
+}
+.brd .wp-top,
+.brd .wp-foot {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	padding: 8px 12px;
+	flex: 0 0 auto;
+}
+.brd .wp-top {
+	border-bottom: 1px solid #222;
+	padding-top: max(8px, env(safe-area-inset-top));
+}
+.brd .wp-foot {
+	border-top: 1px solid #ddd;
+	color: #525252;
+	font-size: 12.5px;
+	padding-bottom: max(8px, env(safe-area-inset-bottom));
+}
+.brd .wp-where {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.brd .wp-top button,
+.brd .wp-foot button {
+	font: inherit;
+	min-height: 44px;
+	min-width: 44px;
+	padding: 0 14px;
+	background: #fff;
+	border: 1px solid #222;
+	cursor: pointer;
+}
+.brd .wp-top .wp-back {
+	border-color: transparent;
+	padding-left: 0;
+	text-align: left;
+}
+.brd .wp-top .wp-send {
+	background: #222;
+	color: #fff;
+}
+.brd .wp-top button:disabled,
+.brd .wp-foot button:disabled {
+	opacity: 0.5;
+}
+.brd .write-page textarea.wp-text {
+	flex: 1;
+	min-height: 0;
+	box-sizing: border-box;
+	width: 100%;
+	max-width: 68ch;
+	margin-inline: auto;
+	padding: 14px 16px;
+	border: 0;
+	outline: 0;
+	resize: none;
+	font: inherit;
+	font-size: 16px;
+	line-height: 1.55;
+	background: transparent;
+}
+@media (min-width: 800px) {
+	.brd .write-page {
+		inset: 0;
+		width: min(1080px, calc(100vw - 120px));
+		height: calc(100vh - 60px);
+		margin: auto;
+		border: 2px solid #222;
+		box-shadow: 0 12px 40px rgb(0 0 0 / 0.4);
+	}
+	.brd .write-page textarea.wp-text {
+		padding-block: 22px;
 	}
 }
