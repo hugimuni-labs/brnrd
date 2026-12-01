@@ -349,6 +349,8 @@ def _inspect(repo: Path, url: str, commit: str, kit_id: str) -> dict:
         for script in sorted(set(SCRIPT_NAME.findall(text))):
             named.append({"file": path, "script": script, "in_tree": script in entries})
     for item in named:
+        if not item["in_tree"] and "/" not in item["script"]:
+            continue  # a bare name such as gtag.js or Next.js is recorded, not warned about
         warnings.append(
             f"{item['file']} names the script {item['script']}"
             + (" (it is in the tree and was left out)" if item["in_tree"] else " (it is not in the tree)")
