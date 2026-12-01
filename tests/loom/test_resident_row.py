@@ -208,3 +208,19 @@ def test_a_changed_pace_is_one_new_line_and_not_gone():
     assert second in news.splitlines()
     assert first not in news
     assert not any(row.startswith("gone:") for row in news.splitlines())
+
+
+def test_a_move_in_the_same_second_as_the_lease_still_counts_as_moved(tmp_path, monkeypatch):
+    """The lease and the wish's left share a wall second; the left came later, so the seat moved it."""
+    home = _home(tmp_path)
+    second = (datetime.now(timezone.utc) - timedelta(seconds=60)).strftime("%Y-%m-%dT%H:%M:%S")
+    append(home, Fact(kind="lease", by="loom:aaaa", id=f"lease:inbox:{SEAT}", at=f"{second}.100Z", data={
+        "thread": "inbox", "strand": SEAT, "gen": 1, "shell": "claude", "core": "fable"}))
+    letter = inject_letter(home.root, to="thread:inbox", body="Build the row")
+    append(home, Fact(kind="shown", by=f"strand:{SEAT}", id="shown:seat", at=_at(-30), data={
+        "strand": SEAT, "gen": 1, "ids": [letter]}))
+    _wish(home, letter)
+    append(home, Fact(kind="wish.left", by=f"strand:{SEAT}", id="wish.left:seat", at=f"{second}.900Z", data={
+        "wish": WISH, "steps": ["step"], "gen": 1}))
+    seat = _doc(home, monkeypatch, alive=True)["presence"]
+    assert seat["doing"] == "moved"
