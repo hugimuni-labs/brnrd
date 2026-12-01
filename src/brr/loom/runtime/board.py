@@ -782,7 +782,7 @@ def wish_rows(threads: list[dict], told: list[dict]) -> dict[str, list[list[str]
 ACTIVITY = 20  # newest events on the activity list
 
 
-def activity_of(facts, told: list[dict], limit: int = ACTIVITY) -> list[dict]:
+def activity_of(facts, told: list[dict], limit: int | None = ACTIVITY) -> list[dict]:
     """The board's activity list, newest first, from facts already in the ledger: a delivery, the person's
     verdict, an ask to them, a merged pull request. Each is ``{at, kind, line, wish?, thread?}``."""
     events = []
@@ -799,9 +799,11 @@ def activity_of(facts, told: list[dict], limit: int = ACTIVITY) -> list[dict]:
         if wish in by_id:
             events.append({"at": _iso(v["at"]), "kind": v["verdict"], "wish": wish,
                            "thread": by_id[wish].get("thread"), "line": by_id[wish]["line"]})
-    for f in kind_facts(facts, "pr.merged"):
+    for f in kind_facts(facts, "pr.merged", "pr.opened"):
+        if limit is not None and f.kind == "pr.opened":
+            continue
         d = f.data or {}
-        events.append({"at": _iso(f.at), "kind": "merged", "thread": d.get("thread"),
+        events.append({"at": _iso(f.at), "kind": f.kind.removeprefix("pr."), "thread": d.get("thread"),
                        "line": f"{d.get('repo') or ''}#{d.get('number') or ''}"})
     events.sort(key=lambda e: e["at"] or "", reverse=True)
     return [{k: v for k, v in e.items() if v} for e in events[:limit]]
@@ -956,6 +958,35 @@ def goal_blocker(goals: list[dict], told: dict, waits: dict[str, str], thread: s
     return f"goal {goal['id']} · now: {_short(goal['now'], 80)}"
 
 
+CONVERSATION_PAGE = 50
+
+
+def conversation_parts(home: Home, person: str | None, letters: list[dict]) -> dict[str, list[dict]]:
+    """Page the enrolled person's letters and direct resident replies before applying any thread limits."""
+    from .connector import person_dm
+
+    if not person:
+        return {}
+    sender = f"person:{person}"
+    channels = {
+        row["to"] for row in letters
+        if not row.get("person") and str(row.get("to", "")).startswith("channel:")
+    }
+    direct = {channel for channel in channels if person_dm(home, channel) == sender}
+    fields = ("id", "at", "from", "to", "body", "person", "threads", "re", "page")
+    rows = [
+        {key: row[key] for key in fields if key in row}
+        for row in letters
+        if not row.get("notice") and (
+            row["from"] == sender or
+            (not row.get("person") and row["from"] != "loom" and row.get("to") in direct)
+        )
+    ]
+    rows.sort(key=lambda row: (row["at"], row["id"]))
+    return {f"conversation/{i // CONVERSATION_PAGE}": rows[i:i + CONVERSATION_PAGE]
+            for i in range(0, len(rows), CONVERSATION_PAGE)}
+
+
 def compute(home: Home, facts, config, tools: dict, live: dict, person: str | None = None,
             typed: dict | None = None) -> dict[str, dict]:
     """Every part by name. The index is hashes, counts and short rows; fat rows ride in their own part.
@@ -973,7 +1004,7 @@ def compute(home: Home, facts, config, tools: dict, live: dict, person: str | No
     if identity["person"]:
         snap.update(board_drafts(facts, identity["person"], letters))
     threads = snap.get("threads") or []
-    parts: dict[str, dict] = {}
+    parts = conversation_parts(home, identity["person"], letters)
     by_thread: dict[str, list] = {}
     for row in letters:
         for name in row.get("threads") or ():
@@ -987,6 +1018,11 @@ def compute(home: Home, facts, config, tools: dict, live: dict, person: str | No
     main = main_snapshot(home)
     walker = Beads(facts, main)
     inbox = home.main_thread()
+    activities: dict[str, list[dict]] = {}
+    all_activity = activity_of(facts, told, limit=None)
+    for event in all_activity:
+        if thread := event.get("thread"):
+            activities.setdefault(thread, []).append(event)
     for t in threads:
         mine = by_thread.get(t["id"], [])
         wished_here = wished.get(t["id"], [])
@@ -996,6 +1032,8 @@ def compute(home: Home, facts, config, tools: dict, live: dict, person: str | No
             "id": t["id"], "count": len(mine), "letters": mine, "wishes": wished_here,
             **taped(t, tools, live)}
         if t["id"] != inbox:
+            if events := activities.get(t["id"]):
+                part["activity"] = events
             part["chain"] = chain_of(walker, chain_starts(walker, t, mine, wished_here))
         parts[f"thread/{t['id']}"] = part
     parts["beads"] = beads_of(facts, main, walker)
@@ -1007,7 +1045,7 @@ def compute(home: Home, facts, config, tools: dict, live: dict, person: str | No
     rows = wish_rows(threads, told)
     index = {"v": 1, **{k: v for k, v in snap.items() if k not in {"at", "log"}},
              "threads": [index_thread(t, counts.get(t["id"]), by_thread.get(t["id"]), rows.get(t["id"])) for t in threads],
-             "activity": activity_of(facts, told),
+             "activity": [e for e in all_activity if e["kind"] != "opened"][:ACTIVITY],
              "wishes": counts, **identity, "person_names": person_names(home.root / "self"), "parts": hashes, "faces": FACES}
     if machines := machines_of(home, facts):
         index["machines"] = machines
@@ -1725,6 +1763,12 @@ def handler(parts: Parts, port: int, spa=spa_root):
                 if part is None:
                     return self._json({"error": "no part beads"})
                 return self._json(part, current)
+            if re.fullmatch(r"conversation/[0-9]{1,10}", path):
+                part = held.get(path)
+                if part is not None:
+                    return self._json(part, hashes[path])
+                self.send_error(HTTPStatus.NOT_FOUND)
+                return
             if path in {"index", "beads", "topics", "unthreaded"} or path.startswith("thread/"):
                 part = held.get(path)
                 if part is None:

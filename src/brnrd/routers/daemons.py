@@ -854,7 +854,7 @@ def put_loom(doc: dict[str, Any] = Body(...), principal: Principal = Depends(adm
 #: set so a thread that left the board leaves the store.
 _MAX_PARTS_GZIP = 4_000_000
 _MAX_PARTS_BYTES = 40_000_000
-_PART_KEY = re.compile(r"^(index|beads|topics|unthreaded|thread/[A-Za-z0-9._-]{1,180})$")
+_PART_KEY = re.compile(r"^(index|beads|topics|unthreaded|conversation/[0-9]{1,10}|thread/[A-Za-z0-9._-]{1,180})$")
 
 
 def _letter_presence(settings, origin, verb, on):

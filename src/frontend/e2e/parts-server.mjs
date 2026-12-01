@@ -157,7 +157,11 @@ export function partsServer(dir, port = 0, consent = null, site = null, lag = nu
 			return;
 		}
 		const raw =
-			path === 'index' || path === 'topics' || path === 'unthreaded' || path.startsWith('thread/')
+			path === 'index' ||
+			path === 'topics' ||
+			path === 'unthreaded' ||
+			path.startsWith('thread/') ||
+			path.startsWith('conversation/')
 				? read(path)
 				: null;
 		if (!raw) {

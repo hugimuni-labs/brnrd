@@ -2527,7 +2527,7 @@
 		left: 0;
 		right: 0;
 		bottom: 0;
-		top: max(30dvh, 120px);
+		top: max(calc(30dvh + 36px), 160px);
 		overscroll-behavior: contain;
 		background: #fff;
 		border-radius: 16px 16px 0 0;
@@ -2570,6 +2570,126 @@
 		border-radius: 2px;
 		background: #ccc;
 		display: block;
+	}
+}
+
+/* The conversation and thread use the same pull-up controls. */
+.brd #resident .seat-conversation {
+	display: flex;
+	align-items: baseline;
+	gap: 9px;
+	min-width: 0;
+	max-width: 100%;
+	padding: 2px 0;
+	border: 0;
+	background: transparent;
+	color: inherit;
+	text-align: left;
+	font: inherit;
+	cursor: pointer;
+}
+.brd .seat-face {
+	flex: 0 0 42px;
+	font-weight: 700;
+}
+.brd .seat-line {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.brd .seat-line.working::before {
+	content: '';
+	display: inline-block;
+	width: 6px;
+	height: 6px;
+	margin-right: 7px;
+	border-radius: 50%;
+	background: #c23b30;
+}
+.brd .conversation-sheet {
+	position: fixed;
+	z-index: 31;
+	inset: max(16dvh, 118px) 0 0;
+	display: flex;
+	flex-direction: column;
+	background: #fff;
+	border: 1px solid #25211d;
+	border-bottom: 0;
+	box-shadow: 0 -8px 28px rgb(0 0 0 / 0.2);
+	overflow: hidden;
+}
+.brd .conversation-sheet h2 {
+	margin: 0;
+	padding: 4px 22px 10px;
+	border-bottom: 1px solid #e6e1d6;
+	font-family: system-ui, sans-serif;
+	font-size: 18px;
+	font-weight: 500;
+}
+.brd .conversation-sheet .grip {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex: 0 0 auto;
+	padding: 8px 22px 6px;
+	border: 0;
+	background: transparent;
+	color: #60584d;
+	font: inherit;
+	font-size: 11px;
+	cursor: grab;
+	touch-action: none;
+}
+.brd .conversation-sheet .grip i,
+.brd .write-grip i {
+	display: block;
+	width: 36px;
+	height: 4px;
+	border-radius: 2px;
+	background: #a59c8e;
+}
+.brd .conversation-sheet .messages {
+	min-height: 0;
+	padding: 0;
+}
+.brd .conversation-sheet > .write-area {
+	padding-bottom: env(safe-area-inset-bottom);
+}
+.brd .chat-page {
+	display: block;
+	margin: 8px auto 0;
+	padding: 8px;
+	border: 0;
+	background: transparent;
+	color: #51493e;
+	text-decoration: underline;
+	cursor: pointer;
+}
+.brd .write-grip {
+	display: grid;
+	place-items: center;
+	width: 100%;
+	min-height: 24px;
+	border: 0;
+	background: transparent;
+	cursor: grab;
+	touch-action: none;
+}
+@media (max-width: 799px) {
+	.brd #resident.bare {
+		display: flex;
+	}
+	.brd #resident button.closed {
+		display: none;
+	}
+	.brd .conversation-sheet {
+		top: 88px;
+	}
+}
+@media (min-width: 800px) {
+	.brd .conversation-sheet {
+		width: min(660px, calc(100vw - 48px));
+		margin-inline: auto;
 	}
 }
 

@@ -12,6 +12,7 @@
 	import { liveOf, what } from '../tape.ts';
 
 	import LetterTree from './LetterTree.svelte';
+	import YouAndMe from './YouAndMe.svelte';
 	import Ledger from './Ledger.svelte';
 	import Calls from './Calls.svelte';
 	import Ref from './Ref.svelte';
@@ -23,7 +24,8 @@
 	const b = board();
 	const B = $derived(t.board || {});
 	// A thread drawn as a sheet: rolled up over the first screen on a phone, the third column when three stand.
-	const sheeted = $derived(!inbox && (b.sheet === t.id || b.third === t.id));
+	const chatSheet = $derived(!inbox && b.sheet === t.id);
+	const sheeted = $derived(chatSheet || (!inbox && b.third === t.id));
 	const sheetCard = $derived.by(() => {
 		if (!sheeted) return;
 		const wishes = new Set(b.model?.wishes.filter((w) => w.thread === t.id).map((w) => w.wish));
@@ -65,6 +67,7 @@
 	const ai = $derived(steps.findIndex((s) => !s.receipt));
 
 	let pane: HTMLElement | undefined = $state();
+	let openedChat = false;
 	let first = true,
 		landing = true;
 	// Stick to the bottom when the reader is there (or on first paint); a reader scrolled up keeps the place. A thread's
@@ -83,6 +86,29 @@
 		first = false;
 		if (at != null) tick().then(() => pane && (pane.scrollTop = at));
 		else if (bottom) tick().then(() => pane && (pane.scrollTop = pane.scrollHeight));
+	});
+	// The sheet and ordinary column share a scroll box but render different content.
+	// Keep the sheet's position across a trip to the conversation and back.
+	let sheetTop: number | undefined;
+	$effect.pre(() => {
+		const length = letters.length;
+		if (!pane) return;
+		const scroll = pane;
+		if (!chatSheet) {
+			if (openedChat) sheetTop = scroll.scrollTop;
+			openedChat = false;
+			return;
+		}
+		if (!openedChat && length > 0) {
+			openedChat = true;
+			const top = sheetTop;
+			if (top != null) tick().then(() => (scroll.scrollTop = top));
+			else if (!sheetCard) tick().then(() => (scroll.scrollTop = scroll.scrollHeight));
+			return;
+		}
+		const near = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 50;
+		if (openedChat && near && !fetchingOlder)
+			tick().then(() => (scroll.scrollTop = scroll.scrollHeight));
 	});
 	// A pane that shrinks (the plan grows over the column, the composer grows) keeps a reader at the bottom there, rather
 	// than cutting the last letter mid-sentence (wvut8 4).
@@ -117,7 +143,26 @@
 	const more = $derived(!!hidden || (!!b.model && !!b.store.threads.get(t.id)?.more));
 	// A jump to the top lands on the oldest letter held; only a reader's own scroll there loads the ones before it.
 	let jumped = false;
+	let fetchingOlder = false;
+	async function previous() {
+		if (!pane || fetchingOlder || !b.store.threads.get(t.id)?.more) return;
+		const scroll = pane;
+		const height = scroll.scrollHeight;
+		const top = scroll.scrollTop;
+		fetchingOlder = true;
+		try {
+			if (!(await b.older(t.id))) return;
+			await tick();
+			scroll.scrollTop = top + scroll.scrollHeight - height;
+		} finally {
+			fetchingOlder = false;
+		}
+	}
 	async function onscroll() {
+		if (chatSheet && pane && pane.scrollTop < 80 && pane.scrollHeight > pane.clientHeight) {
+			await previous();
+			return;
+		}
 		if (jumped) return void (jumped = false);
 		if (!pane || !inbox || !more || pane.scrollTop > 200) return;
 		const h = pane.scrollHeight;
@@ -240,16 +285,21 @@
 			</div>
 		{/if}
 		{#if !inbox}
-			{#if b.sheet === t.id}
-				<div class="chat sheet-letters"><LetterTree {letters} col={t.id} /></div>
+			{#if chatSheet}
+				{#if b.store.threads.get(t.id)?.more}
+					<button type="button" class="chat-page" onclick={previous} disabled={b.loading.has(t.id)}>
+						{b.loading.has(t.id) ? 'Loading…' : 'Older messages'}
+					</button>
+				{/if}
 				<details class="sheet-outline">
 					<summary>Wishes</summary>
 					<RenderScope name="Ledger"><Ledger {t} {letters} /></RenderScope>
 				</details>
+				<div class="sheet-letters"><YouAndMe {letters} events={t.activity ?? []} /></div>
 			{:else}
 				<RenderScope name="Ledger"><Ledger {t} {letters} /></RenderScope>
 			{/if}
-			{#if b.store.threads.get(t.id)?.more}<button
+			{#if !chatSheet && b.store.threads.get(t.id)?.more}<button
 					type="button"
 					class="empty older"
 					onclick={() => b.older(t.id)}

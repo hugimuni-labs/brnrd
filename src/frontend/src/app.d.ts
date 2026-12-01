@@ -10,6 +10,7 @@ declare global {
 		interface PageState {
 			overview?: string;
 			sheet?: boolean;
+			conversation?: boolean;
 		}
 		// interface Platform {}
 	}

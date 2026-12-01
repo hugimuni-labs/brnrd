@@ -7,8 +7,8 @@
 	// `box` is set only where two boxes stand on one screen (a desktop's conversation and its opened thread): the
 	// thread's box suffixes its ids (the conversation's keeps the bare ones), and the live text shows in the box of its
 	// own thread only. Without it nothing here differs.
-	let { thread, box }: { thread?: string; box?: string } = $props();
-	const sfx = box === 'thread' ? '-thread' : '';
+	let { thread, box, onPull }: { thread?: string; box?: string; onPull?: () => void } = $props();
+	const sfx = $derived(box === 'thread' ? '-thread' : '');
 	const b = board();
 	const freshCard = $derived(
 		b.fresh ? (b.lists.asks.find((c) => c.call.wish === b.fresh) ?? null) : null
@@ -112,10 +112,13 @@
 		const s = swipe,
 			p = e.changedTouches[0];
 		swipe = null;
-		if (!s || !p || !text.trim() || b.sendingMessage) return;
+		if (!s || !p || b.sendingMessage) return;
 		const up = s.y - p.clientY,
 			side = Math.abs(p.clientX - s.x);
-		if (up >= 60 && side < up / 2 && e.timeStamp - s.t < 700) stash();
+		if (up >= 60 && side < up / 2 && e.timeStamp - s.t < 700) {
+			if (text.trim()) stash();
+			else onPull?.();
+		}
 	};
 	// The box grows with the text up to six lines, then scrolls inside itself. A pane above it that was at its end
 	// stays at its end, so the letter he is answering does not slide under the growing box.
@@ -294,6 +297,27 @@
 						>&{r.t} · not in the ledger</span
 					>{/if}{/each}
 		</div>{/if}
+	{#if onPull}
+		<button
+			type="button"
+			class="write-grip"
+			aria-label="Pull up You and me"
+			onclick={onPull}
+			onpointerdown={(e) => {
+				if (e.button !== 0) return;
+				const handle = e.currentTarget as HTMLButtonElement;
+				const y = e.clientY;
+				handle.setPointerCapture(e.pointerId);
+				handle.addEventListener(
+					'pointerup',
+					(end) => {
+						if (y - end.clientY > 50) onPull?.();
+					},
+					{ once: true }
+				);
+			}}><i></i></button
+		>
+	{/if}
 	<form
 		id={'compose' + sfx}
 		onsubmit={(e) => {

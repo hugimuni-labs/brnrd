@@ -74,7 +74,8 @@ const VERB: Record<Activity['kind'], string> = {
 	ask: 'ask',
 	agree: 'agreed',
 	correct: 'corrected',
-	merged: 'merged'
+	merged: 'merged',
+	opened: 'pull request opened'
 };
 // `HH:MM verb · thread · line`, one event to a line.
 export function activityLine(e: Activity): string {

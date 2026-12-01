@@ -107,6 +107,7 @@ export type Step = { text: string; wishes: string[]; receipt: string | null };
 export type BoardState = 'seated' | 'your-call' | 'mine' | 'waiting' | 'quiet' | 'settled';
 
 export type Thread = {
+	activity?: Activity[];
 	id: string;
 	title?: string;
 	status?: string;
@@ -231,7 +232,7 @@ export type RowMark = 'open' | 'asked' | 'due' | 'agreed';
 // One line of the activity list, built by the loom from ledger facts (board.py activity_of), newest first.
 export type Activity = {
 	at: string;
-	kind: 'delivered' | 'ask' | 'agree' | 'correct' | 'merged';
+	kind: 'delivered' | 'ask' | 'agree' | 'correct' | 'merged' | 'opened';
 	line: string;
 	wish?: string;
 	thread?: string;
@@ -289,6 +290,7 @@ export type Model = {
 	partial?: boolean;
 	goals?: Goal[];
 	activity?: Activity[];
+	conversation?: [string, string][];
 	threads: Thread[];
 	letters: Letter[];
 	byId: Map<string, Letter>;

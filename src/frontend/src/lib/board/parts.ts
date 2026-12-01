@@ -269,6 +269,9 @@ function assemble(index: Index, threads: Map<string, ThreadPart>, loose?: Wish[]
 	return {
 		goals: index.goals,
 		activity: index.activity,
+		conversation: Object.entries(index.parts)
+			.filter(([name]) => name.startsWith('conversation/'))
+			.sort(([a], [b]) => Number(a.slice(13)) - Number(b.slice(13))),
 		threads: index.threads.map((t) => join(t, threads.get(t.id))),
 		letters: [...byId.values()].sort(byAt),
 		byId,
@@ -478,6 +481,12 @@ export class Store {
 				this.loading = null;
 			});
 		return this.loading;
+	}
+
+	async conversationPage(name: string): Promise<Letter[]> {
+		const got = await this.get(`${BASE}/${name}`);
+		if (!Array.isArray(got)) throw new Error('Invalid conversation page');
+		return got as Letter[];
 	}
 
 	// History: the 200 letters before the oldest one held, or back to `until` (a verdict, bead or link's letter).
