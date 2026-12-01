@@ -28,6 +28,7 @@ from pathlib import Path
 from brr.daemon2.facts import Fact
 
 from .ledger import LedgerConflict, append, kind_facts
+from .tally import probe
 
 MAX_BACKOFF = 300
 NOTICE_AFTER = 300.0
@@ -230,7 +231,8 @@ class Health:
             watchdog.daemon = True
             watchdog.start()
         try:
-            fn(*args)
+            with probe(f"step.{step}"):
+                fn(*args)
         except Exception as exc:
             self._failed(step, exc, backoff)
         else:

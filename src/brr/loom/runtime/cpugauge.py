@@ -14,6 +14,9 @@ One line a minute, prefix ``gauge:``::
 ``tick``, ``board`` (a whole board step), ``recompute`` (the board's compute inside it), ``scan`` (every
 ``LedgerReader._scan``, any thread) and ``append`` (ledger writes by this process) are ``count/ms`` over the
 window, the ms being the CPU of the thread that ran each (:mod:`.tally`). A zero is printed as a zero.
+A second line, ``gauge: steps ...``, names the rest in the same form, biggest first, those at 1ms or more:
+``step.<name>`` is one guarded step of the loop, ``tick.<stage>`` a stage of ``tick_once`` (stage ms add to
+``tick``), ``rc.<stage>`` a stage of the board's ``compute`` (they add to ``recompute``).
 
 The shares are per core. Threads are keyed by name (``threading`` name, as the profiles use) and
 summed when several share one. A thread that began inside the window counts from its birth; one that
@@ -177,6 +180,20 @@ class Gauge:
             pass
         line += "; " + " ".join(self._work(before[3], after[3]))
         self.log(f"{line}; read {spent * 1000:.1f}ms")
+        if steps := self._steps(before[3], after[3]):
+            self.log(f"gauge: steps {steps}")
+
+    @staticmethod
+    def _steps(before: dict, after: dict) -> str:
+        """Every other row the tally keeps (a loop step, a ``tick`` stage, a board ``rc`` stage), CPU ms, biggest first."""
+        spent = []
+        for name, (n1, c1) in after.items():
+            if name in WORK:
+                continue
+            n0, c0 = before.get(name, (0, 0.0))
+            if (ms := max(0.0, c1 - c0) * 1000) >= 1:
+                spent.append((ms, name, n1 - n0))
+        return " ".join(f"{name} {n}/{ms:.0f}ms" for ms, name, n in sorted(spent, reverse=True))
 
     @staticmethod
     def _work(before: dict, after: dict) -> list[str]:
