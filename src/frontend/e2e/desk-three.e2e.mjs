@@ -106,3 +106,38 @@ for (const browserType of [chromium, webkit]) {
 		}
 	});
 }
+
+// the width the layout starts at, and the one just under it, where the desktop is what it was
+test('chromium: at 1200px three columns stand, at 1199px the one-column desktop does', async () => {
+	const B = await open({
+		browserType: chromium,
+		viewport: { width: 1200, height: 700 },
+		opened: null
+	});
+	try {
+		await B.page.locator('#overview [data-work-tree] [data-tag="charlie"]').click();
+		await B.page.locator('#board > .slot.opened [data-column="charlie"]').waitFor();
+		const first = await box(B, '#overview');
+		const second = await box(B, '#board > .slot.conv [data-column="inbox"]');
+		const third = await box(B, '#board > .slot.opened [data-column="charlie"]');
+		assert.ok(Math.abs(first.width - 390) < 1, `1200: the first is 390 wide: ${first.width}`);
+		assert.ok(first.x + first.width <= second.x + 1 && second.x + second.width <= third.x + 1);
+		assert.ok(third.width >= 400, `1200: the thread column is 400 or more wide: ${third.width}`);
+		await B.page.setViewportSize({ width: 1199, height: 700 });
+		await B.page.waitForFunction(() => !window.__board.wide);
+		const old = await box(B, '#overview');
+		assert.ok(Math.abs(old.width - 300) < 1, `1199: the first is today's 300: ${old.width}`);
+		assert.equal(
+			await B.page.locator('[data-column="inbox"]').isVisible(),
+			false,
+			'1199: the conversation is not a second column beside the opened thread'
+		);
+		assert.ok(
+			await B.page.locator('[data-column="charlie"]').isVisible(),
+			'1199: the thread shows'
+		);
+		assert.deepEqual(B.errors, []);
+	} finally {
+		await B.close();
+	}
+});
