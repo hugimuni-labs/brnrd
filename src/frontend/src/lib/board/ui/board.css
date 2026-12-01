@@ -2622,6 +2622,7 @@
 	margin: 0;
 	padding: 4px 22px 10px;
 	border-bottom: 1px solid #e6e1d6;
+	font-family: system-ui, sans-serif;
 	font-size: 18px;
 	font-weight: 500;
 }

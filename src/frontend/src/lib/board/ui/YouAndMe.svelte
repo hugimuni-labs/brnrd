@@ -84,6 +84,7 @@
 		max-width: 62ch;
 		margin: 0 auto;
 		padding: 10px 22px 16px;
+		font-family: system-ui, sans-serif;
 		font-size: 15px;
 		line-height: 1.4;
 	}

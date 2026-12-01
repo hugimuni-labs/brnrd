@@ -6,6 +6,11 @@ import { open } from './harness.mjs';
 const LONG = Array.from({ length: 12 }, (_, i) => `Line ${i + 1} of the report.`).join('\n');
 function talk() {
 	const parts = fixture();
+	parts.index.presence = {
+		state: 'working',
+		body: 'codex',
+		now: 'Checking the conversation sheet'
+	};
 	const message = (id, when, body, person = false) => ({
 		id,
 		at: at(when),
