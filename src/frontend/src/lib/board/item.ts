@@ -71,7 +71,8 @@ export function judgedDeliveries(wishes: Wish[], letters: Letter[]) {
 		.flatMap((w) =>
 			deliveries(w, byWish.get(w.wish) ?? []).flatMap((d) => {
 				const at = d.verdict?.at || d.said.at(-1)?.at;
-				return at && verdictMark(d).kind === 'verdict' ? [{ w, result: d.result, at }] : [];
+				const as = d.verdict?.as || d.said.at(-1)?.verdict;
+				return at && verdictMark(d).kind === 'verdict' ? [{ w, result: d.result, at, as }] : [];
 			})
 		)
 		.sort((a, b) => b.at.localeCompare(a.at));

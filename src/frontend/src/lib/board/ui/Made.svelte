@@ -1,0 +1,235 @@
+<script lang="ts">
+	// Made on a phone: finished things by day, newest day first, with a search and one row of chips that scrolls
+	// sideways. Every row carries its trail (letter, wish, this), and 'Correct' stays one tap away.
+	import Mark from '../../Mark.svelte';
+	import { hm } from '../text.ts';
+	import {
+		dayWord,
+		kindName,
+		madeChips,
+		madeFilter,
+		madeKind,
+		type Chip,
+		type MadeRow
+	} from '../made.ts';
+	import type { Wish } from '../types.ts';
+	import { board } from './board.svelte.ts';
+
+	let { made, colour }: { made: MadeRow[]; colour: (thread: string) => string } = $props();
+	const b = board();
+	let query = $state('');
+	let chip = $state<Chip | null>(null);
+	const byLetter = $derived(new Map(b.letters.map((l) => [l.id, l])));
+	const chips = $derived(madeChips(made));
+	const rows = $derived(madeFilter(made, query, chip));
+	const days = $derived([...new Set(rows.map((x) => x.at.slice(0, 10)))]);
+
+	function source(w: Wish) {
+		// A person's letter first: the root of a cited reply, else a cited letter, else one he wrote on the wish.
+		const cited = (w.says ?? []).map((s) => byLetter.get(s.id)).filter((l) => l != null);
+		const roots = cited.map((l) => (l.re ? (byLetter.get(l.re) ?? l) : l));
+		return (
+			roots.find((l) => l.person) ??
+			cited.find((l) => l.person) ??
+			cited[0] ??
+			w.letters?.map((id) => byLetter.get(id)).find((l) => l?.person)
+		);
+	}
+</script>
+
+<div class="messages phone-feed made" aria-label="Made">
+	<input
+		class="search"
+		type="search"
+		aria-label="Search Made"
+		placeholder="search made…"
+		bind:value={query}
+	/>
+	{#if chips.length}
+		<div class="chips" role="group" aria-label="Filter Made">
+			<button type="button" aria-pressed={!chip} onclick={() => (chip = null)}>all</button>
+			{#each chips as c (c.axis + c.id)}
+				<button
+					type="button"
+					data-made-chip={c.id}
+					aria-pressed={chip?.id === c.id && chip.axis === c.axis}
+					onclick={() => (chip = chip?.id === c.id && chip.axis === c.axis ? null : c)}
+				>
+					{#if c.axis === 'verdict'}<Mark
+							m={{ kind: 'verdict', state: c.id as 'agree' | 'correct' | 'drop' }}
+						/>{/if}{c.word}</button
+				>
+			{/each}
+		</div>
+	{/if}
+	{#each days as day (day)}
+		<h3 class="day">{dayWord(day)}</h3>
+		{#each rows.filter( (x) => x.at.startsWith(day) ) as { w, result, at } (result.delivery_id ?? w.wish + at)}
+			{@const kind = kindName(madeKind(result))}
+			{@const letter = source(w)}
+			{@const open = () =>
+				b.openThing(w.wish, undefined, result.delivery_id ?? w.wish + ':delivery')}
+			<article
+				class="made-row"
+				data-made-wish={w.wish}
+				style:--thread-colour={colour(w.thread ?? 'inbox')}
+			>
+				<div class="made-head">
+					<Mark m={{ kind: 'delivery', state: 'done' }} />
+					<span class="kind">{kind}</span>
+					<b>{result.line || w.line}</b>
+				</div>
+				<div class="meta">
+					{#if w.thread}
+						{@const thread = w.thread}
+						<button type="button" class="thread-name" onclick={() => b.go(thread)}
+							>{thread === 'inbox' ? 'conversation' : thread}</button
+						>
+					{/if}
+					<time datetime={at}>{at.slice(11, 16)}</time>
+				</div>
+				<div class="trail" role="group" aria-label="Trace this work">
+					{#if letter}
+						<button type="button" data-trail="letter" onclick={() => b.openThing(letter.id)}
+							>letter {hm(letter.at)}</button
+						>
+						<span aria-hidden="true">·</span>
+					{/if}
+					<button
+						type="button"
+						data-trail="wish"
+						class="trail-wish"
+						title={w.line}
+						onclick={() => b.openThing(w.wish)}>wish “{w.line}”</button
+					>
+					<span aria-hidden="true">·</span>
+					<button type="button" data-trail="this" onclick={open}>{kind}</button>
+				</div>
+				<button
+					type="button"
+					class="correct"
+					onclick={() => b.answer(w.wish, 'correct', result.delivery_id)}>Correct</button
+				>
+			</article>
+		{/each}
+	{:else}
+		<p>{made.length ? 'Nothing made matches.' : 'No judged deliveries available.'}</p>
+	{/each}
+</div>
+
+<style>
+	.made {
+		display: none;
+	}
+	@media (max-width: 799px) {
+		.made {
+			display: block;
+			padding: 8px 10px 16px;
+		}
+		.made > * {
+			flex: none;
+		}
+		.search {
+			width: 100%;
+			min-height: 44px;
+			border: 1px solid #ccc;
+			padding: 0 9px;
+			font: inherit;
+		}
+		.chips {
+			display: flex;
+			gap: 6px;
+			margin: 8px -10px 0;
+			padding: 0 10px 4px;
+			overflow-x: auto;
+			white-space: nowrap;
+			scrollbar-width: none;
+		}
+		.chips button {
+			display: inline-flex;
+			min-height: 32px;
+			flex: none;
+			align-items: center;
+			gap: 3px;
+			border: 1px solid #ccc;
+			padding: 3px 7px;
+			font-size: 12px;
+		}
+		.chips button[aria-pressed='true'] {
+			background: #171717;
+			color: #fff;
+			border-color: #222;
+		}
+		.day {
+			margin: 14px 0 2px;
+			font-size: 13px;
+			font-weight: 600;
+		}
+		.made-row {
+			position: relative;
+			border-bottom: 1px solid #ddd;
+			border-left: 3px solid var(--thread-colour);
+			padding: 8px 76px 8px 7px;
+			font-size: 13px;
+		}
+		.made-head {
+			display: flex;
+			align-items: center;
+			gap: 5px;
+			min-width: 0;
+		}
+		.made-head b {
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+		.kind {
+			color: #666;
+			flex: none;
+		}
+		.meta {
+			display: flex;
+			align-items: center;
+			gap: 8px;
+			padding-top: 2px;
+			color: #666;
+			font-size: 12px;
+		}
+		.meta button,
+		.trail button {
+			min-height: 30px;
+		}
+		.thread-name {
+			color: var(--thread-colour);
+			font-weight: 600;
+		}
+		.trail {
+			display: flex;
+			flex-wrap: wrap;
+			align-items: center;
+			column-gap: 4px;
+			margin-top: 2px;
+			font-size: 12px;
+		}
+		.trail button {
+			text-decoration: underline;
+			text-underline-offset: 2px;
+		}
+		.trail-wish {
+			max-width: 200px;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+		.correct {
+			position: absolute;
+			top: 50%;
+			right: 0;
+			transform: translateY(-50%);
+			min-height: 36px;
+			border: 1px solid #ccc;
+			padding: 0 9px;
+			font-size: 12px;
+		}
+	}
+</style>

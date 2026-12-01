@@ -3,6 +3,7 @@
 	import { kindWord, placeWord, WORDS, type PlaceMark } from '../../marks.ts';
 	import { strip } from '../calls.ts';
 	import ResultStrip from './ResultStrip.svelte';
+	import Made from './Made.svelte';
 	import { judgedDeliveries } from '../item.ts';
 	import type { Wish } from '../types.ts';
 	import { hm } from '../text.ts';
@@ -44,7 +45,6 @@
 	const count = (goal: string) => cards.filter((c) => c.goal === goal).length;
 	const current = $derived(picked ? count(picked) : cards.length);
 	const made = $derived(judgedDeliveries(wishes, b.letters));
-	const days = $derived([...new Set(made.map((x) => x.at.slice(0, 10)))]);
 	const tabs = $derived<PlaceMark[]>(
 		made.length || place === 'made' ? ['yours', 'work', 'made'] : ['yours', 'work']
 	);
@@ -206,30 +206,7 @@
 		{/if}
 	</div>
 {:else if place === 'made'}
-	<div class="messages phone-feed" aria-label="Made">
-		{#each days as day (day)}
-			<h3>{day}</h3>
-			{#each made.filter( (x) => x.at.startsWith(day) ) as { w, result } (result.delivery_id ?? result)}
-				<article style:--thread-colour={threadColour(w.thread ?? 'inbox')}>
-					<div class="card-head">
-						<span><Mark m={{ kind: 'delivery', state: 'done' }} /> delivery · judged</span>
-						{#if w.thread}
-							{@const thread = w.thread}
-							<button type="button" class="thread-name" onclick={() => b.go(thread)}
-								>{thread === 'inbox' ? 'conversation' : thread}</button
-							>
-						{/if}
-					</div>
-					{@render trail(w, 'delivery', () =>
-						b.openThing(w.wish, undefined, result.delivery_id ?? w.wish + ':delivery')
-					)}
-					<p>{result.line || w.line}</p>
-				</article>
-			{/each}
-		{:else}
-			<p>No judged deliveries available.</p>
-		{/each}
-	</div>
+	<Made {made} colour={threadColour} />
 {/if}
 
 <style>
