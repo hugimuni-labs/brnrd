@@ -97,6 +97,21 @@ def test_put_keeps_resident_row_keys_the_schema_names(client):
     assert got["fuel"][0]["read_at"] == "2026-11-27T19:42:00Z"
 
 
+def test_put_takes_every_word_the_loom_says_the_seat_is_doing(client):
+    """The loom says ``moved`` as well as ``plan``, and a later loom may say a word this server has not met.
+
+    A refusal here is not one bad key: the whole snapshot is dropped and the board goes stale.
+    """
+    headers, session = _account(client)
+    relay = _relay_token(client, headers, _repo(client, headers))
+    _signed_in(client, session)
+    for word in ("plan", "moved", "a-word-from-a-newer-loom", None):
+        doc = {**SNAPSHOT, "presence": {"thread": "inbox", "state": "working", "now": "Build the row", "doing": word}}
+        r = client.put("/v1/daemons/loom", json=doc, headers=relay)
+        assert r.status_code == 200, (word, r.text)
+        assert client.get("/v1/dashboard/loom").json()["presence"]["doing"] == word
+
+
 def test_put_creates_loom_daemon_and_dashboard_reads_it(client):
     headers, session = _account(client)
     relay = _relay_token(client, headers, _repo(client, headers))
