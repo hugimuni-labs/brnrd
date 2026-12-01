@@ -17,12 +17,14 @@
 	const wishes = $derived(b.model?.wishes ?? []);
 	const byWish = $derived(new Map(wishes.map((w) => [w.wish, w])));
 	const byLetter = $derived(new Map(b.letters.map((l) => [l.id, l])));
+	// How long a thing has sat: since it arrived, or since his last letter about it when that came later.
+	// A letter of his from before it arrived is not a touch of it.
+	const sat = (c: { at: string; touched_at?: string }) =>
+		c.touched_at && c.touched_at > c.at ? c.touched_at : c.at;
 	const cards = $derived(
 		[...b.lists.asks, ...b.lists.judge].sort(
 			({ call: a }, { call: b }) =>
-				(a.touched_at || a.at).localeCompare(b.touched_at || b.at) ||
-				a.at.localeCompare(b.at) ||
-				a.wish.localeCompare(b.wish)
+				sat(a).localeCompare(sat(b)) || a.at.localeCompare(b.at) || a.wish.localeCompare(b.wish)
 		)
 	);
 	const groups = $derived([
