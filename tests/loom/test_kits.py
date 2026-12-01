@@ -336,3 +336,12 @@ def test_draft_refuses_other_sources_and_an_existing_out(tmp_path, monkeypatch, 
     code, out = _draft(tmp_path, tmp_path / "home")
     assert code == 0
     assert _draft(tmp_path, tmp_path / "home")[0] == 1
+
+
+def test_wake_names_the_add_route_with_or_without_an_installed_kit(tmp_path):
+    root = tmp_path / "home"
+    root.mkdir()
+    bare = kits.wake_text(root)
+    assert "kit draft <url>" in bare and "`kit sign`" in bare and "`kit import`" in bare
+    assert "Installed kits" not in bare
+    assert len(kits.ADD_LINE.encode()) == 155  # the bytes this line adds to every wake

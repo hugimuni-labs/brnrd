@@ -159,14 +159,20 @@ def _installed(root: Path):
             yield path, data, files
 
 
+ADD_LINE = (
+    "To add a kit from a link: `brnrd runtime kit draft <url>`, read every listed file at its pinned "
+    "commit, `kit sign` with what you found, then `kit import`.\n"
+)
+
+
 def wake_text(root: Path) -> str:
     lines = [
         f"kit {data['id']} @ {data['source']['commit'][:12]} — {data['description']}"
         for _, data, _ in _installed(root)
     ]
     if not lines:
-        return ""
-    return "\nInstalled kits (use `brnrd runtime kit list` for file paths)\n" + "\n".join(lines) + "\n"
+        return "\n" + ADD_LINE
+    return "\nInstalled kits (use `brnrd runtime kit list` for file paths)\n" + "\n".join(lines) + "\n" + ADD_LINE
 
 
 LICENCES = (
