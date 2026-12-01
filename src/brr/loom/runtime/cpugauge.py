@@ -1,0 +1,149 @@
+"""What the loom's own CPU is spent on, by thread, one line a minute in ``loom.log``.
+
+The sampler's profiles are wall-clock: a thread waiting on the GIL or blocked in a ``stat`` looks as
+busy as one running, so they rank threads against each other and cannot say what share of a core any
+of them used (2026-12-01: the non-idle threads of one profile added to 0.4-1.0 against a process
+that used 0.36). The kernel keeps a CPU clock per thread. :func:`thread_cpu` reads it: Mach
+``thread_info`` on macOS, ``pthread_getcpuclockid`` on Linux. Any other platform, or any failed
+read, gives ``None`` and the line carries the process share and the live bodies without a thread split.
+
+One line a minute, prefix ``gauge:``::
+
+    gauge: cpu 31% of a core over 60s; MainThread 18% board 6% loom-parts 2%; unread 5%; bodies 4; read 0.8ms
+
+The shares are per core. Threads are keyed by name (``threading`` name, as the profiles use) and
+summed when several share one. A thread that began inside the window counts from its birth; one that
+ended inside it can no longer be read, so it is dropped, never guessed, and what it used stays in the
+process share and shows as ``unread``. ``read`` is the CPU one gauge step cost the loom, so the gauge
+states its own price on the line it prints. The alarm and its bar live in :mod:`.cpu`, untouched.
+"""
+
+from __future__ import annotations
+
+import sys
+import threading
+import time
+from collections import defaultdict
+
+from .cpu import used
+
+EVERY = 60.0
+#: A thread under this share of a core is left off the line (it still counts in the process share).
+FLOOR = 0.005
+
+
+def _mach():
+    """A reader of one thread's CPU seconds on macOS, or None when libSystem cannot give it."""
+    import ctypes
+
+    class Basic(ctypes.Structure):  # struct thread_basic_info: ten 32-bit words
+        _fields_ = [(name, ctypes.c_int) for name in (
+            "user_s", "user_us", "system_s", "system_us", "cpu_usage",
+            "policy", "run_state", "flags", "suspend_count", "sleep_time")]
+
+    libc = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+    port = libc.pthread_mach_thread_np
+    port.restype, port.argtypes = ctypes.c_uint, [ctypes.c_void_p]
+    info = libc.thread_info
+    info.restype = ctypes.c_int
+    info.argtypes = [ctypes.c_uint, ctypes.c_int, ctypes.POINTER(Basic), ctypes.POINTER(ctypes.c_uint)]
+    THREAD_BASIC_INFO = 3
+
+    def read(ident: int) -> float:
+        basic, count = Basic(), ctypes.c_uint(ctypes.sizeof(Basic) // 4)
+        if info(port(ident), THREAD_BASIC_INFO, ctypes.byref(basic), ctypes.byref(count)) != 0:
+            raise OSError("thread_info refused")
+        return basic.user_s + basic.user_us / 1e6 + basic.system_s + basic.system_us / 1e6
+
+    return read
+
+
+def _posix():
+    """The same by ``pthread_getcpuclockid`` (Linux), or None where Python does not offer it."""
+    if not hasattr(time, "pthread_getcpuclockid"):
+        return None
+    return lambda ident: time.clock_gettime(time.pthread_getcpuclockid(ident))
+
+
+def _reader():
+    try:
+        return _mach() if sys.platform == "darwin" else _posix()
+    except Exception:  # noqa: BLE001 - no read is a platform fact, not a fault of the loop
+        return None
+
+
+def thread_cpu(reader=None) -> dict[int, tuple[str, float]] | None:
+    """``{ident: (name, cpu seconds)}`` for every live thread that can be read; None when none can.
+
+    A thread that ends between the listing and its read is left out. Never raises.
+    """
+    try:
+        read = _reader() if reader is None else reader
+        if read is None:
+            return None
+        out = {}
+        for thread in threading.enumerate():
+            try:
+                out[thread.ident] = (thread.name, float(read(thread.ident)))
+            except Exception:  # noqa: BLE001 - ended, or refused: this thread has no number
+                continue
+        return out or None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def shares(before: dict, after: dict, seconds: float) -> dict[str, float]:
+    """CPU per thread name as a share of one core over ``seconds``.
+
+    A thread present in both reads contributes its difference; one only in ``after`` began in the
+    window and contributes what it has; one only in ``before`` ended in it and is dropped.
+    """
+    used_by: dict[str, float] = defaultdict(float)
+    for ident, (name, cpu) in after.items():
+        prior = before.get(ident)
+        used_by[name] += cpu - prior[1] if prior and prior[0] == name else cpu
+    return {name: max(0.0, spent) / seconds for name, spent in used_by.items()}
+
+
+class Gauge:
+    """One ``gauge:`` line a minute; call :meth:`step` from the loop, cheap between lines."""
+
+    def __init__(self, log, bodies, clock=time.monotonic, usage=used, threads=thread_cpu, every: float = EVERY,
+                 cost=time.thread_time):
+        self.log, self.bodies, self.clock, self.usage, self.threads = log, bodies, clock, usage, threads
+        self.every, self.cost = every, cost
+        self.last: tuple[float, float, dict | None] | None = None
+
+    def step(self) -> None:
+        now = self.clock()
+        if self.last is not None and now - self.last[0] < self.every:
+            return
+        try:
+            started = self.cost()
+            reading = (now, self.usage(), self.threads())
+            spent = self.cost() - started
+            if self.last is not None:
+                self._say(self.last, reading, spent)
+            self.last = reading
+        except Exception:  # noqa: BLE001 - a gauge that fails says nothing and never reaches the tick
+            self.last = None
+
+    def _say(self, before, after, spent: float) -> None:
+        seconds = after[0] - before[0]
+        if seconds <= 0:
+            return
+        share = (after[1] - before[1]) / seconds
+        line = f"gauge: cpu {share:.0%} of a core over {seconds:.0f}s"
+        if before[2] and after[2]:
+            by_thread = shares(before[2], after[2], seconds)
+            named = sorted(((s, n) for n, s in by_thread.items() if s >= FLOOR), reverse=True)
+            unread = max(0.0, share - sum(by_thread.values()))
+            line += "; " + (" ".join(f"{name} {s:.0%}" for s, name in named) or "no thread over 0.5%")
+            line += f"; unread {unread:.0%}"
+        else:
+            line += "; threads unread"
+        try:
+            line += f"; bodies {self.bodies()}"
+        except Exception:  # noqa: BLE001
+            pass
+        self.log(f"{line}; read {spent * 1000:.1f}ms")

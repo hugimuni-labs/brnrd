@@ -3300,6 +3300,8 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         from .memory import MemoryFloor
         memory = MemoryFloor(home)
         cpu = CpuWatch(on_high=sampler.start)
+        from .cpugauge import Gauge
+        cpu_gauge = Gauge(lambda message: _log(home, message), lambda: len(bodies))
         from .receipts import source_root
         updater = Updater(home, _log, source_root())
         router.watcher = Watcher(home.root / "loom" / "prs.json", home.root / "loom" / "pr-comments.json")
@@ -3363,6 +3365,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
                 health.guard("sample", sampler.step, backoff=False)
                 health.guard("disk", reaper.disk, backoff=False)
                 health.guard("cpu", cpu.step, backoff=False)
+                health.guard("cpu-gauge", cpu_gauge.step, backoff=False)
                 health.guard("memory", memory.step, backoff=False)
                 health.guard("reap", reaper.step, backoff=False)
                 if board_port and shell is None:
