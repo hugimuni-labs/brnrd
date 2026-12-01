@@ -22,8 +22,10 @@
 	let { t, inbox = false, letters }: { t: Thread; inbox?: boolean; letters: Letter[] } = $props();
 	const b = board();
 	const B = $derived(t.board || {});
+	// A thread drawn as a sheet: rolled up over the first screen on a phone, the third column when three stand.
+	const sheeted = $derived(!inbox && (b.sheet === t.id || b.third === t.id));
 	const sheetCard = $derived.by(() => {
-		if (b.sheet !== t.id) return;
+		if (!sheeted) return;
 		const wishes = new Set(b.model?.wishes.filter((w) => w.thread === t.id).map((w) => w.wish));
 		const mine = [...b.lists.asks, ...b.lists.judge].filter(
 			(card) =>
@@ -151,6 +153,12 @@
 					class="unsettle"
 					title="back into the settled stack"
 					onclick={() => (b.settledOpen.delete(t.id), b.persist())}>×</button
+				>{/if}{#if b.third === t.id}<button
+					type="button"
+					class="shut"
+					aria-label="close the thread"
+					title="close the thread"
+					onclick={() => (b.opened = null)}>✕</button
 				>{/if}{#if t.url}<a
 					class="forge"
 					href={t.url}
@@ -232,7 +240,7 @@
 			</div>
 		{/if}
 		{#if !inbox}
-			{#if b.sheet === t.id}
+			{#if sheeted}
 				<div class="chat sheet-letters"><LetterTree {letters} col={t.id} /></div>
 				<details class="sheet-outline">
 					<summary>Wishes</summary>

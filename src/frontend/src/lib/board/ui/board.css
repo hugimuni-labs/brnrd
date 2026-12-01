@@ -2630,3 +2630,53 @@
 	background: #fff;
 	border-top: 1px solid #171717;
 }
+
+/* Three columns (slice 5, figure F4): from 1200 px the first column is the phone screen whole at 390, the second is the
+   conversation, always open, the third is the one opened thread, drawn as the sheet is drawn on a phone, or what waits
+   (the desk, a goal, the stream) when none is open. Last in the file, so the 800 px desktop rules above stand under it;
+   below 1200 nothing here applies. The switch re-draws the first column only: the other two are siblings of it in
+   the row, with a box of their own each. */
+@media (min-width: 1200px) {
+	.brd #overview {
+		flex: 0 0 390px;
+	}
+	.brd #board > .slot.conv,
+	.brd #board > .slot.opened {
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+		min-height: 0;
+	}
+	.brd #board > .slot.conv {
+		order: 1;
+		flex: 0 0 400px;
+	}
+	.brd #board > .slot.opened,
+	.brd #board > .desk,
+	.brd #board > .stream {
+		order: 2;
+	}
+	.brd #board > .slot.opened {
+		flex: 1 1 0;
+	}
+	.brd #board > .slot.conv > .column,
+	.brd #board > .slot.opened > .column {
+		flex: 1 1 0;
+		min-height: 0;
+	}
+	.brd .sheet-call {
+		margin-bottom: 12px;
+	}
+	.brd .column h2 .shut {
+		margin-left: auto;
+		padding: 0 4px;
+		font: inherit;
+		color: inherit;
+		background: none;
+		border: 0;
+		cursor: pointer;
+	}
+	.brd .column h2 .shut + a.forge {
+		margin-left: 0;
+	}
+}
