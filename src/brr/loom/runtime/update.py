@@ -440,7 +440,8 @@ class Updater:
         if source is None:
             self.failing = self.offer = self.waiting = None
             return
-        facts = shared_reader(self.home).now(self.home)
+        # refresh, not now: the loop steps this 2.5 times a second, and a step that finds the marker unmoved reads nothing
+        facts = shared_reader(self.home).refresh(self.home)
         self.pending = open_offer(facts, self.home, self.root) is not None
         checked = latest(facts, self.home, self.root, "update.checked")
         self.reconciled = checked.id if checked else None

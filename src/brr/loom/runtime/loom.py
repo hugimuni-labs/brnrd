@@ -32,7 +32,7 @@ from .health import Health, body_line
 from .roomsense import room_line
 from .library import problem_line
 from .since import since_gone
-from .tally import counted
+from .tally import counted, laps
 from .update import Updater, moved_line, checkout_lock
 from .home import Home, atomic_write, is_channel, mint, notice_id
 from .ledger import LedgerView, kind_facts, LedgerConflict, append, read_facts
@@ -2990,8 +2990,10 @@ def tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
     from .router import Router
     if router is None:
         router = Router(home)
+    lap = laps("tick")
     _unstick(home)
     facts = router.reader.refresh(home)
+    lap("read")
     if router.projection_revision != router.reader.revision:
         router.projections.clear()
         router.projection_revision = router.reader.revision
@@ -3000,6 +3002,7 @@ def tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
         facts = _ingest(home, facts, router.config.router_ttl)
         facts = _grant_landed(home, facts)
         facts = _grant_opened(home, facts)
+        lap("ingest")
         # A shared input needs one cache validation per tick across all boundaries.
         render_stats = _RENDER_STATS.set({})
         try:
@@ -3007,6 +3010,7 @@ def tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
                                     observations=router.live_observations)
         finally:
             _RENDER_STATS.reset(render_stats)
+        lap("bodies")
         presence = getattr(router, "presence", None)
         if presence is not None:
             presence.update(facts, armed=router.armed())
@@ -3021,6 +3025,7 @@ def tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
         facts = observe_conditions(home, facts, router.armed())
         # A fuel collector's error is an ask to the person, with the act that fixes it.
         facts = observe_collectors(home, facts, router.armed())
+        lap("observe")
         if watcher is not None:
             from .comments import claims, observe_comments
             from .receipts import receipts
@@ -3031,8 +3036,11 @@ def tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
             watcher.prs = open_claims(claimed)
             watcher.owners = claims(claimed)
             facts = observe_comments(home, facts, True, watcher.take()) if router.armed() else facts
+        lap("comments")
         facts = router.route(facts, bodies, (adapter, core))
+        lap("route")
         facts = router.speak_out(facts)
+        lap("speak")
 
 
 _GRANTED: dict[Path, str] = {}

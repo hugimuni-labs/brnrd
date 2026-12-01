@@ -1090,3 +1090,24 @@ def test_a_release_take_moves_origin_main_so_the_board_takes_the_new_release_as_
     spa = SpaBuild(source / "src/frontend", print)
     assert spa.wanted() and spa.upstream and spa.upstream[0] == release
     assert spa.changed is False  # the release's own board, not a local build
+
+
+def test_a_step_with_no_ledger_write_between_steps_does_not_scan_each_time(world, monkeypatch):
+    """reap-cost 2026-12-01: the loop steps the updater 2.5 times a second; each step scanned the whole ledger."""
+    from brr.loom.runtime import ledger
+    from brr.loom.runtime.config import load_config
+    home = Home(world.root)
+    ledger.mark_changed(home.facts_dir().parent)  # a live home has the marker every writer touches
+    updater = update.Updater(home, lambda *args: None, world.source)
+    config = load_config(world.root)
+    updater.step(config, lambda young: False)
+    scans, real = [], ledger.LedgerReader._scan
+    import traceback
+
+    def spy(self, root):
+        scans.append([f"{f.name}:{f.lineno}" for f in traceback.extract_stack()[-4:-1]])
+        return real(self, root)
+    monkeypatch.setattr(ledger.LedgerReader, "_scan", spy)
+    for _ in range(20):
+        updater.step(config, lambda young: False)
+    assert len(scans) <= 2, f"{len(scans)} scans in 20 steps with no write between them, last from {scans[-1:]}"

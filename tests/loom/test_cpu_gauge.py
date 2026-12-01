@@ -174,3 +174,47 @@ def test_the_acts_the_line_names_are_counted_where_they_happen(tmp_path):
     after = tally.snapshot()
     for name in ("append", "scan"):
         assert after[name][0] - before.get(name, (0, 0.0))[0] == 1, name
+
+
+def test_a_second_line_names_every_other_row_biggest_first_and_leaves_the_work_rows_out():
+    lines, now = [], [0.0]
+    reads = iter([{"tick": (1, 0.0), "step.parts": (0, 0.0)},
+                  {"tick": (5, 0.5), "step.parts": (4, 0.3), "tick.route": (5, 0.12), "rc.beads": (2, 0.0004)}])
+    gauge = Gauge(lines.append, lambda: 0, clock=lambda: now[0], usage=lambda: 0.0, threads=lambda: None,
+                  tallies=lambda: next(reads))
+    gauge.step()
+    now[0] = 60.0
+    gauge.step()
+    assert lines[1] == "gauge: steps step.parts 4/300ms tick.route 5/120ms"
+
+
+def test_laps_add_the_cpu_between_marks_to_prefixed_rows_and_a_guarded_step_is_counted():
+    from brr.loom.runtime.health import Health
+    before = tally.snapshot()
+    lap = tally.laps("tick")
+    sum(range(100000))
+    lap("one")
+    lap("two")
+    health = Health.__new__(Health)
+    health.streaks, health.episodes = {}, {}
+    health.guard("lapstep", lambda: None, backoff=False)
+    after = tally.snapshot()
+    for name in ("tick.one", "tick.two", "step.lapstep"):
+        assert after[name][0] - before.get(name, (0, 0.0))[0] == 1, name
+    assert after["tick.one"][1] > after["tick.two"][1]
+
+
+def test_a_real_tick_counts_its_stages(tmp_path):
+    from brr.loom.runtime.home import Home
+    from brr.loom.runtime.loom import tick_once
+    from brr.loom.runtime.router import Router
+    from _step import write_thread
+    root = tmp_path / "home"
+    write_thread(root, "w-1", "# parent\n", "quit-now", wait="0")
+    home = Home(root)
+    router = Router(home)
+    before = tally.snapshot()
+    tick_once(home, {}, "fake", "haiku", router)
+    after = tally.snapshot()
+    for name in ("tick", "tick.read", "tick.ingest", "tick.bodies", "tick.observe", "tick.route", "tick.speak"):
+        assert after[name][0] - before.get(name, (0, 0.0))[0] == 1, name

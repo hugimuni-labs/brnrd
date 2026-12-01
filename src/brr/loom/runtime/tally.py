@@ -39,6 +39,21 @@ class probe:
         return False
 
 
+class laps:
+    """``lap = laps("tick")``; ``lap("ingest")`` adds the thread CPU since the last lap to ``tick.ingest``.
+
+    One timer for a long body that cannot be re-indented into ``with`` blocks. Call it at the end of each stage.
+    """
+
+    def __init__(self, prefix: str):
+        self.prefix, self.last = prefix, time.thread_time()
+
+    def __call__(self, name: str) -> None:
+        now = time.thread_time()
+        add(f"{self.prefix}.{name}", now - self.last)
+        self.last = now
+
+
 def counted(name: str):
     def wrap(fn):
         @functools.wraps(fn)

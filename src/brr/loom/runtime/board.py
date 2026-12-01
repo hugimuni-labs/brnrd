@@ -42,7 +42,7 @@ from .project import cached_projection, fold, is_notice, projection_cache, sende
 from .snapshot import _iso, assemble
 from .wishes import EXPIRES, Say, _person, receipt, told as told_of, waits_on, wishes
 from . import tooltrace
-from .tally import counted, probe
+from .tally import counted, laps, probe
 from brr import emotes
 
 TICK = 0.25  # seconds between stats of the ledger and the rooms; a still home costs a few stats
@@ -1000,7 +1000,9 @@ def compute(home: Home, facts, config, tools: dict, live: dict, person: str | No
     from .idle import active_goals
     from .drafts import board_drafts
 
+    lap = laps("rc")
     snap, raw, letters, told = board_threads(home, facts, config, person, typed)
+    lap("threads")
     identity = _as(home, person)
     if identity["person"]:
         snap.update(board_drafts(facts, identity["person"], letters))
@@ -1020,7 +1022,9 @@ def compute(home: Home, facts, config, tools: dict, live: dict, person: str | No
     walker = Beads(facts, main)
     inbox = home.main_thread()
     activities: dict[str, list[dict]] = {}
+    lap("conversations")
     all_activity = activity_of(facts, told, limit=None)
+    lap("activity")
     for event in all_activity:
         if thread := event.get("thread"):
             activities.setdefault(thread, []).append(event)
@@ -1037,12 +1041,16 @@ def compute(home: Home, facts, config, tools: dict, live: dict, person: str | No
                 part["activity"] = events
             part["chain"] = chain_of(walker, chain_starts(walker, t, mine, wished_here))
         parts[f"thread/{t['id']}"] = part
+    lap("chains")
     parts["beads"] = beads_of(facts, main, walker)
+    lap("beads")
     parts["topics"] = topics_of(home.root / "self", letters)
+    lap("topics")
     loose = [row for name, rows in wished.items() if name not in known for row in rows]
     if loose:
         parts["unthreaded"] = loose
     hashes = {name: digest(part) for name, part in parts.items()}
+    lap("hash")
     rows = wish_rows(threads, told)
     index = {"v": 1, **{k: v for k, v in snap.items() if k not in {"at", "log"}},
              "threads": [index_thread(t, counts.get(t["id"]), by_thread.get(t["id"]), rows.get(t["id"])) for t in threads],
@@ -1054,6 +1062,7 @@ def compute(home: Home, facts, config, tools: dict, live: dict, person: str | No
     owners = {t["id"]: {"opened-by": t.get("opened_by"), "status": t.get("status")} for t in threads}
     index["goals"] = goal_progress(active_goals(home), found, waits_on(found, owners), facts=facts)
     parts["index"] = index
+    lap("index")
     return parts
 
 
