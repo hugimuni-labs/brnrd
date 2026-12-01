@@ -2892,6 +2892,39 @@
 	.brd #board > .slot.opened > .write-area {
 		flex: 0 0 auto;
 	}
+	/* Two boxes share the width, so each form is two rows: the text area alone at the full inner width, then the
+	   label at the left and the buttons at the right with the error or note between. In one row a 400 px form left
+	   the text area 125 px once a draft count and send stood beside it (measured at 1261, 2026-12-01). */
+	.brd #board > .slot.conv #compose,
+	.brd #compose-thread {
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px 10px;
+	}
+	.brd #board > .slot.conv #compose .say-wrap,
+	.brd #compose-thread .say-wrap {
+		order: 0;
+		flex: 1 0 100%;
+	}
+	.brd #board > .slot.conv #compose > label,
+	.brd #compose-thread > label {
+		order: 1;
+		margin-right: auto;
+	}
+	.brd #board > .slot.conv #compose > .err,
+	.brd #board > .slot.conv #compose > .note,
+	.brd #compose-thread > .err,
+	.brd #compose-thread > .note {
+		order: 1;
+		flex: 1 1 0;
+		min-width: 0;
+	}
+	.brd #board > .slot.conv #compose > button,
+	.brd #compose-thread > button {
+		order: 2;
+		min-height: 28px;
+		padding: 0 12px;
+	}
 }
 
 /* A thumb needs 44 by 44 on the corner mark; the mark itself keeps its size. The area reaches down and to both sides,
