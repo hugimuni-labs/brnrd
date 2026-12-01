@@ -357,13 +357,17 @@ def test_budget_cuts_the_tree_and_refuses_a_fat_identity(tmp_path: Path) -> None
         "memory/scars/f0.md",
     ]
     all_lines = [line for line in tree.splitlines() if " · " in line]
+    # The seeded inbox README is committed at the real clock, so it ranks above
+    # or below the dated scars depending on the day the suite runs. Keep through
+    # the second-newest scar wherever that falls.
+    kept = all_lines.index(lines[1]) + 1
     head, _, _rest = full.stdout.partition("## Tree\n")
-    keep = "".join(f"{line}\n" for line in all_lines[:2])
+    keep = "".join(f"{line}\n" for line in all_lines[:kept])
     tail = "## Loom\n" + full.stdout.split("## Loom\n", 1)[1]
     limit = len((head + "## Tree\n" + keep + tail).encode("utf-8"))
     cut = wake(clone, "w-1", owed, LOOM_BUDGET_BYTES=str(limit))
     assert cut.returncode == 0, cut.stderr
-    omitted = len(all_lines) - 2
+    omitted = len(all_lines) - kept
     assert f"omitted {omitted} entries; each is one read away\n## Loom\n" in cut.stdout
     assert "NEWEST-FFFF" in cut.stdout
     assert "MID-EEEE" in cut.stdout
