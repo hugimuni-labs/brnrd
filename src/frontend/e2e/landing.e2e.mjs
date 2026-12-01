@@ -96,6 +96,7 @@ for (const [engine, browserType] of [
 ])
 	for (const [name, viewport, touch] of [
 		['phone', { width: 390, height: 844 }, true],
+		['narrow phone', { width: 360, height: 740 }, true],
 		['desktop', { width: 1280, height: 800 }, false]
 	]) {
 		test(`${engine}: the install line and its copy button sit in the first ${name} viewport`, async () => {
@@ -133,18 +134,30 @@ for (const [engine, browserType] of [
 							line.right <= innerWidth,
 						btnIn:
 							btn.top >= 0 && btn.bottom <= innerHeight && btn.left >= 0 && btn.right <= innerWidth,
-						sideways: document.documentElement.scrollWidth - innerWidth
+						sideways: document.documentElement.scrollWidth - innerWidth,
+						lines: (() => {
+							const pre = document.querySelector('pre[aria-label="install brnrd"]');
+							const cs = getComputedStyle(pre);
+							const pad = [
+								'paddingTop',
+								'paddingBottom',
+								'borderTopWidth',
+								'borderBottomWidth'
+							].reduce((n, k) => n + parseFloat(cs[k]), 0);
+							return (pre.getBoundingClientRect().height - pad) / parseFloat(cs.lineHeight);
+						})()
 					};
 				});
 				assert.equal(fit.scrolled, 0);
 				assert.ok(fit.lineIn, 'the install line is inside the first viewport');
 				assert.ok(fit.btnIn, 'the copy button is inside the first viewport');
 				assert.equal(fit.sideways, 0, 'nothing scrolls sideways');
+				assert.ok(fit.lines <= 2.05, `the install line wraps over ${fit.lines} lines, at most two`);
 				const text = await page.locator('pre[aria-label="install brnrd"]').innerText();
 				assert.equal(text.replace(/^\$\s*/, '').trim(), INSTALL);
 				// The button is server-rendered before it hydrates: press until the handler is there.
 				const copied = page.getByRole('status').getByText('Install command copied');
-				for (let i = 0; i < 20 && !((await copied.isVisible()) || (await copied.count())); i++) {
+				for (let i = 0; i < 60 && !((await copied.isVisible()) || (await copied.count())); i++) {
 					await page.locator('[data-copy-install]').click();
 					await page.waitForTimeout(300);
 				}
