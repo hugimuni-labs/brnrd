@@ -4,7 +4,7 @@ The sampler's profiles are wall-clock: a thread waiting on the GIL or blocked in
 busy as one running, so they rank threads against each other and cannot say what share of a core any
 of them used (2026-12-01: the non-idle threads of one profile added to 0.4-1.0 against a process
 that used 0.36). The kernel keeps a CPU clock per thread. :func:`thread_cpu` reads it: Mach
-``thread_info`` on macOS, ``pthread_getcpuclockid`` on Linux. Any other platform, or any failed
+``thread_info`` on macOS, ``/proc/self/task/<tid>/schedstat`` on Linux. Any other platform, or any failed
 read, gives ``None`` and the line carries the process share and the live bodies without a thread split.
 
 One line a minute, prefix ``gauge:``::
@@ -20,6 +20,7 @@ states its own price on the line it prints. The alarm and its bar live in :mod:`
 
 from __future__ import annotations
 
+import os
 import sys
 import threading
 import time
@@ -49,7 +50,8 @@ def _mach():
     info.argtypes = [ctypes.c_uint, ctypes.c_int, ctypes.POINTER(Basic), ctypes.POINTER(ctypes.c_uint)]
     THREAD_BASIC_INFO = 3
 
-    def read(ident: int) -> float:
+    def read(thread: threading.Thread) -> float:
+        ident = thread.ident
         basic, count = Basic(), ctypes.c_uint(ctypes.sizeof(Basic) // 4)
         if info(port(ident), THREAD_BASIC_INFO, ctypes.byref(basic), ctypes.byref(count)) != 0:
             raise OSError("thread_info refused")
@@ -58,16 +60,36 @@ def _mach():
     return read
 
 
-def _posix():
-    """The same by ``pthread_getcpuclockid`` (Linux), or None where Python does not offer it."""
-    if not hasattr(time, "pthread_getcpuclockid"):
+def _linux(tasks: str = "/proc/self/task"):
+    """The same from the kernel by thread id: ``<tasks>/<tid>/schedstat``, else ``stat``.
+
+    ``pthread_getcpuclockid`` on a thread that has ended is undefined in Python's own docs (a
+    segfault no ``except`` catches), so Linux is read by tid: a thread that ended is a missing
+    file, an ordinary error. None when this kernel offers neither file.
+    """
+    from pathlib import Path
+
+    root = Path(tasks)
+    if not root.is_dir():
         return None
-    return lambda ident: time.clock_gettime(time.pthread_getcpuclockid(ident))
+
+    def read(thread: threading.Thread) -> float:
+        base = root / str(thread.native_id)
+        try:
+            return int((base / "schedstat").read_text().split()[0]) / 1e9
+        except (FileNotFoundError, IndexError, ValueError):
+            if not base.is_dir():
+                raise
+        # no schedstat: utime + stime, fields 14 and 15 after the ``(comm)`` that may hold spaces
+        fields = (base / "stat").read_text().rpartition(")")[2].split()
+        return (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
+
+    return read
 
 
 def _reader():
     try:
-        return _mach() if sys.platform == "darwin" else _posix()
+        return _mach() if sys.platform == "darwin" else _linux() if sys.platform.startswith("linux") else None
     except Exception:  # noqa: BLE001 - no read is a platform fact, not a fault of the loop
         return None
 
@@ -84,7 +106,7 @@ def thread_cpu(reader=None) -> dict[int, tuple[str, float]] | None:
         out = {}
         for thread in threading.enumerate():
             try:
-                out[thread.ident] = (thread.name, float(read(thread.ident)))
+                out[thread.ident] = (thread.name, float(read(thread)))
             except Exception:  # noqa: BLE001 - ended, or refused: this thread has no number
                 continue
         return out or None

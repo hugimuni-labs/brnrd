@@ -91,3 +91,31 @@ def test_a_platform_without_the_read_gives_none(monkeypatch):
     assert thread_cpu() is None
     monkeypatch.setattr(sys, "platform", "plan9")
     assert thread_cpu() is None
+
+
+def _task(root, tid, schedstat=None, stat=None):
+    (root / str(tid)).mkdir()
+    if schedstat is not None:
+        (root / str(tid) / "schedstat").write_text(schedstat)
+    if stat is not None:
+        (root / str(tid) / "stat").write_text(stat)
+
+
+def test_linux_reads_a_task_tree_by_tid(tmp_path, monkeypatch):
+    """Parsed against a fake /proc/self/task, since this machine cannot run the real one."""
+    from types import SimpleNamespace as Thread
+
+    import pytest
+
+    from brr.loom.runtime import cpugauge
+
+    monkeypatch.setattr(cpugauge.os, "sysconf", lambda name: 100)
+    _task(tmp_path, 11, schedstat="2500000000 1200 7\n")
+    fields = ["S"] + ["0"] * 10 + ["300", "50"] + ["0"] * 30  # utime 300, stime 50 ticks at 100 Hz
+    _task(tmp_path, 12, stat="12 (loom parts) " + " ".join(fields) + "\n")
+    read = cpugauge._linux(str(tmp_path))
+    assert read(Thread(native_id=11)) == 2.5
+    assert read(Thread(native_id=12)) == 3.5
+    with pytest.raises(FileNotFoundError):  # a thread that ended is a missing directory
+        read(Thread(native_id=99))
+    assert cpugauge._linux(str(tmp_path / "absent")) is None
