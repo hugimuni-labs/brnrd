@@ -55,6 +55,13 @@ def _iso(value) -> str:
     return when.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _instant(value) -> datetime:
+    """A time at full precision, for ordering; ``_iso`` truncates to the second and is for display."""
+    when = (datetime.fromtimestamp(value, timezone.utc) if isinstance(value, (int, float))
+            else datetime.fromisoformat(value))
+    return when.astimezone(timezone.utc)
+
+
 def _when(value: str) -> datetime:
     return datetime.fromisoformat(value)
 
@@ -423,8 +430,7 @@ def _moved_line(v: View, thread: str, strand: str, since) -> str | None:
 
     A left, a pick, a park or other read, or a result, each stamped by this strand and already
     recorded with its time on the wish; the newest wins. None when the seat has moved nothing."""
-    me, floor = f"strand:{strand}", _iso(since)
-    best, line = floor, None
+    me, best, line = f"strand:{strand}", _instant(since), None
     for wish in v.told.values():
         if wish.thread != thread or wish.sender != "person" or not wish.open:
             continue
@@ -432,8 +438,8 @@ def _moved_line(v: View, thread: str, strand: str, since) -> str | None:
         marks += [wish.pick["at"]] if wish.pick and wish.pick.get("by") == me else []
         marks += [r["at"] for r in (*wish.reads, *wish.results) if r.get("writer") == me]
         for at in marks:
-            if _iso(at) > best:
-                best, line = _iso(at), wish.line
+            if _instant(at) >= best:
+                best, line = _instant(at), wish.line
     return line
 
 
