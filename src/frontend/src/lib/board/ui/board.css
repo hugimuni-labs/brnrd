@@ -2493,3 +2493,63 @@
 	cursor: pointer;
 	flex: 0 0 auto;
 }
+
+/* A thread on a phone rolls up over the first screen (figure F2). The switch stays above the sheet.
+   The conversation and the settled stack are not this: they still scroll in as columns. */
+@media (max-width: 799px) {
+	.brd.sheet-open #overview .messages {
+		opacity: 0.45;
+	}
+	.brd.sheet-open #board > .slot.as-sheet {
+		display: flex;
+		flex-direction: column;
+		position: fixed;
+		z-index: 30;
+		left: 0;
+		right: 0;
+		bottom: 0;
+		top: max(30dvh, 120px);
+		overscroll-behavior: contain;
+		background: #fff;
+		border-radius: 16px 16px 0 0;
+		box-shadow: 0 -8px 28px rgb(0 0 0 / 0.2);
+		overflow: hidden;
+	}
+	.brd.sheet-open #board > .slot.as-sheet > .column {
+		flex: 1 1 auto;
+		width: auto;
+		max-width: none;
+		min-height: 0;
+		border-top: 0;
+	}
+	.brd .as-sheet > .write-area {
+		background: white;
+		padding-bottom: env(safe-area-inset-bottom);
+	}
+	.brd .sheet-call {
+		margin-bottom: 12px;
+	}
+	.brd .grip {
+		flex: 0 0 auto;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		width: 100%;
+		padding: 8px 12px 6px;
+		border: 0;
+		border-bottom: 1px solid #e6e1d6;
+		background: #fff;
+		color: #888;
+		font: inherit;
+		font-size: 11px;
+		cursor: grab;
+		touch-action: none;
+	}
+	.brd .grip i {
+		width: 36px;
+		height: 4px;
+		border-radius: 2px;
+		background: #ccc;
+		display: block;
+	}
+}

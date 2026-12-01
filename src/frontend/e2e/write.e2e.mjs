@@ -10,10 +10,10 @@ import { at, fixture, reindex } from './fixture.mjs';
 const BRAVO = 'w-bravo0000000';
 const CHARLIE = 'w-charlie0000000';
 const label = (B) => B.page.locator('#compose label').textContent();
-const sendText = async (B, text) => {
+const sendText = async (B, text, area = B.page) => {
 	const before = B.loom.sent.length;
-	await B.page.locator('#say').fill(text);
-	await B.page.getByRole('button', { name: 'send', exact: true }).click();
+	await area.locator('#say').fill(text);
+	await area.getByRole('button', { name: 'send', exact: true }).click();
 	for (let i = 0; i < 100 && B.loom.sent.length === before; i++) await B.page.waitForTimeout(50);
 	assert.equal(B.loom.sent.length, before + 1, 'one letter posted');
 	// the post has answered once the box is cleared; a send from /topics moves to the board, so the box may be
@@ -89,34 +89,60 @@ test('on a desktop a thread filtered out of the middle is not the target: the co
 });
 
 for (const browserType of [chromium, webkit]) {
-	test(`${browserType.name()}: at 390px a swipe to another column moves the label and the posted thread`, async () => {
+	test(`${browserType.name()}: at 390px a thread opens as a sheet and its composer sends there and a pull down closes it`, async () => {
+		const B = await open({ browserType, viewport: { width: 390, height: 844 }, hasTouch: true });
+		try {
+			const tag = B.page.locator('#overview [data-work-tree] [data-tag="charlie"]');
+			await tag.waitFor();
+			await tag.tap({ timeout: 5000 });
+			const panel = B.page.locator('[data-sheet="charlie"]');
+			await panel.locator('#compose').waitFor({ timeout: 5000 });
+			assert.equal(await label(B), 'in charlie');
+			assert.match(await panel.locator('.sheet-call').textContent(), /which parser grammar/);
+			assert.ok(await panel.locator('.sheet-letters [data-letter]').count());
+			const sent = await sendText(B, 'written inside the sheet', panel);
+			assert.equal(sent.thread, 'charlie');
+			assert.equal(sent.body, 'written inside the sheet');
+			const sw = await B.page.locator('#overview [data-focus-switch]').boundingBox();
+			const sheet = await B.page.locator('[data-sheet="charlie"]').boundingBox();
+			assert.ok(sw && sheet && sw.y + sw.height <= sheet.y + 2, 'the switch stays above the sheet');
+			assert.equal(await B.page.evaluate(() => document.getElementById('board').scrollLeft), 0);
+			await B.page.waitForFunction(() => !document.querySelector('.fixed.inset-0.z-100'));
+			const grip = await B.page.locator('[data-sheet="charlie"] [data-grip]').boundingBox();
+			const at = { x: grip.x + grip.width / 2, y: grip.y + 8 };
+			await B.page.mouse.move(at.x, at.y);
+			await B.page.mouse.down();
+			await B.page.mouse.move(at.x, at.y + 120, { steps: 6 });
+			await B.page.mouse.up();
+			await B.page.waitForFunction(() => !window.__board.sheet);
+			assert.equal(await B.page.evaluate(() => document.getElementById('board').scrollLeft), 0);
+			assert.deepEqual(B.errors, []);
+		} finally {
+			await B.close();
+		}
+	});
+	test(`${browserType.name()}: at 390px a swipe from the overview moves the label and the posted thread`, async () => {
 		const B = await open({ browserType, viewport: { width: 390, height: 844 } });
 		try {
-			await B.page.evaluate(() => window.__board.go('bravo'));
-			await B.page.waitForFunction(() => window.__board.onScreen === 'bravo');
-			assert.equal(await label(B), 'in bravo');
-			// the next thread column to the right, as a swipe lands on it
-			const next = await B.page.evaluate(() => {
-				const cols = [...document.querySelectorAll('#board .slot > [data-column]')].map(
-					(c) => c.dataset.column
-				);
-				const ids = new Set(window.__board.model.threads.map((t) => t.id));
-				return cols.slice(cols.indexOf('bravo') + 1).find((c) => c !== 'inbox' && ids.has(c));
-			});
-			assert.ok(next, 'a thread column after bravo');
-			await B.page.evaluate((id) => {
-				const main = document.getElementById('board');
-				const col = document.querySelector(`[data-column="${id}"]`);
-				main.scrollTo({
+			assert.equal(await label(B), 'to brnrd');
+			assert.equal(await B.page.locator('[data-sheet]').count(), 0);
+			// Land the horizontal scroller on the same snap point as a swipe.
+			await B.page.evaluate(() => {
+				const board = document.querySelector('#board');
+				const column = board.querySelector('[data-column="bravo"]');
+				board.scrollTo({
 					left:
-						main.scrollLeft + col.getBoundingClientRect().left - main.getBoundingClientRect().left,
+						board.scrollLeft +
+						column.getBoundingClientRect().left -
+						board.getBoundingClientRect().left,
 					behavior: 'instant'
 				});
-			}, next);
-			await B.page.waitForFunction((id) => window.__board.onScreen === id, next);
-			assert.equal(await label(B), 'in ' + next);
+			});
+			await B.page.waitForFunction(() => window.__board.onScreen === 'bravo');
+			assert.equal(await B.page.locator('[data-sheet]').count(), 0);
+			assert.equal(await label(B), 'in bravo');
 			const sent = await sendText(B, 'written after the swipe');
-			assert.equal(sent.thread, next);
+			assert.equal(sent.thread, 'bravo');
 			assert.deepEqual(B.errors, []);
 		} finally {
 			await B.close();

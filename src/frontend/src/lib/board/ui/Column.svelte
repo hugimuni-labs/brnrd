@@ -1,4 +1,5 @@
 <script lang="ts">
+	import CallCard from './CallCard.svelte';
 	import { bst, STATE_LABEL } from '../order.ts';
 	import { WORDS } from '../../marks.ts';
 	import RenderScope from './RenderScope.svelte';
@@ -19,6 +20,16 @@
 	let { t, inbox = false, letters }: { t: Thread; inbox?: boolean; letters: Letter[] } = $props();
 	const b = board();
 	const B = $derived(t.board || {});
+	const sheetCard = $derived.by(() => {
+		if (b.sheet !== t.id) return;
+		const wishes = new Set(b.model?.wishes.filter((w) => w.thread === t.id).map((w) => w.wish));
+		return [...b.lists.asks, ...b.lists.judge].find(
+			(card) =>
+				card.thread === t.id ||
+				(card.thread === 'inbox' &&
+					(wishes.has(card.call.wish) || wishes.has(card.call.parent ?? '')))
+		);
+	});
 	const strand = $derived((t.strands || []).slice(-1)[0]);
 	const now = $derived(
 		strand && strand.state === 'working' ? liveOf(strand, b.model?.live || {}) : null
@@ -183,7 +194,35 @@
 	</div>
 	{#if inbox}<RenderScope name="Calls"><Calls calls={B.calls || []} /></RenderScope>{/if}
 	<div class="messages" bind:this={pane} {onscroll}>
-		{#if !inbox}<RenderScope name="Ledger"><Ledger {t} {letters} /></RenderScope>
+		{#if sheetCard}
+			{@const sheetCall = sheetCard.call}
+			<div class="sheet-call">
+				<CallCard
+					call={sheetCall}
+					thread={t.id}
+					goal={sheetCard.goal}
+					sending={b.sending.has(sheetCall.wish)}
+					onPick={() =>
+						b.answer(
+							sheetCall.wish,
+							sheetCall.kind === 'ask' ? 'done' : 'agree',
+							sheetCall.delivery_id
+						)}
+					onWrite={() => b.answer(sheetCall.wish, 'correct', sheetCall.delivery_id)}
+					onTag={() => b.go(t.id)}
+				/>
+			</div>
+		{/if}
+		{#if !inbox}
+			{#if b.sheet === t.id}
+				<div class="chat sheet-letters"><LetterTree {letters} col={t.id} /></div>
+				<details class="sheet-outline">
+					<summary>Wishes</summary>
+					<RenderScope name="Ledger"><Ledger {t} {letters} /></RenderScope>
+				</details>
+			{:else}
+				<RenderScope name="Ledger"><Ledger {t} {letters} /></RenderScope>
+			{/if}
 			{#if b.store.threads.get(t.id)?.more}<button
 					type="button"
 					class="empty older"
