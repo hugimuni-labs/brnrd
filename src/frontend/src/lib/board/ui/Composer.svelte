@@ -4,7 +4,11 @@
 	import CallCard from './CallCard.svelte';
 	import DraftComments from './DraftComments.svelte';
 	import { tick, untrack } from 'svelte';
-	let { thread }: { thread?: string } = $props();
+	// `box` is set only where two boxes stand on one screen (a desktop's conversation and its opened thread): the
+	// thread's box suffixes its ids (the conversation's keeps the bare ones), and the live text shows in the box of its
+	// own thread only. Without it nothing here differs.
+	let { thread, box }: { thread?: string; box?: string } = $props();
+	const sfx = box === 'thread' ? '-thread' : '';
 	const b = board();
 	const freshCard = $derived(
 		b.fresh ? (b.lists.asks.find((c) => c.call.wish === b.fresh) ?? null) : null
@@ -21,11 +25,34 @@
 		);
 	};
 	// the thread on the screen (Board.onScreen), else the conversation
-	const target = $derived(b.draftThread ?? thread ?? b.onScreen ?? undefined);
+	const mine = $derived(thread ?? b.onScreen ?? 'inbox');
+	// the conversation's box also holds a draft whose thread has no box on the screen
+	const owns = $derived(
+		!box ||
+			(b.draftThread ?? b.onScreen ?? 'inbox') === mine ||
+			(mine === 'inbox' && (b.draftThread ?? 'inbox') !== b.third)
+	);
+	const text = $derived(owns ? b.draft : '');
+	const answering = $derived(owns ? b.answering : null);
+	const target = $derived(
+		box
+			? owns
+				? (b.draftThread ?? mine)
+				: mine
+			: (b.draftThread ?? thread ?? b.onScreen ?? undefined)
+	);
+	const typed = (value: string) => {
+		b.force = false;
+		if (box && !owns) void b.saveDraft(true);
+		b.typeDraft(value, box ? mine : thread);
+		if (b.draft.includes('&') && !b.beads) void b.wantBeads();
+	};
 	let expanded = $state(false);
 	// The shelf holds the stashed messages only. The one in the box is saved too, after a pause, but listing it there
 	// put a row under his finger and its drop emptied the box (his phone, 2026-11-30 12:17Z).
-	const stashed = $derived(b.draftsHere.filter((d) => d.id !== b.draftId));
+	const stashed = $derived(
+		(box ? b.draftsOf(mine) : b.draftsHere).filter((d) => d.id !== b.draftId)
+	);
 	const count = $derived(stashed.length);
 	const chosen = $derived(b.draftItems.find((d) => d.id === b.draftId));
 	let list: HTMLDivElement | undefined = $state();
@@ -35,7 +62,7 @@
 		// Changes to the writing preview leave a reader's scroll position alone.
 		if (list && newest) list.scrollTop = list.scrollHeight;
 	});
-	const live = $derived(count > 0 && !!b.draft.trim());
+	const live = $derived(count > 0 && !!text.trim());
 	const dropLive = () =>
 		b.draftId && b.draftItems.some((d) => d.id === b.draftId)
 			? void b.dropDraft(b.draftId)
@@ -85,7 +112,7 @@
 		const s = swipe,
 			p = e.changedTouches[0];
 		swipe = null;
-		if (!s || !p || !b.draft.trim() || b.sendingMessage) return;
+		if (!s || !p || !text.trim() || b.sendingMessage) return;
 		const up = s.y - p.clientY,
 			side = Math.abs(p.clientX - s.x);
 		if (up >= 60 && side < up / 2 && e.timeStamp - s.t < 700) stash();
@@ -112,7 +139,7 @@
 		if (grew) for (const el of held) el.scrollTop += grew;
 	};
 	$effect(() => {
-		void b.draft;
+		void text;
 		void ta;
 		fit();
 	});
@@ -137,7 +164,8 @@
 	};
 	const closePage = () => paged?.close();
 	const pageSend = async () => {
-		await b.send(thread);
+		if (!owns) return;
+		await b.send(box ? mine : thread);
 		if (!b.draft.trim()) closePage();
 	};
 	const pageKeep = () => {
@@ -170,6 +198,7 @@
 		const n = b.focusAsk;
 		if (n === pressed || !ta) return;
 		pressed = n;
+		if (!owns) return;
 		ta.focus();
 		ta.setSelectionRange(ta.value.length, ta.value.length);
 	});
@@ -186,7 +215,7 @@
 		}
 	}}
 >
-	{#if freshCard && !thread}
+	{#if freshCard && (box ? box === 'conv' : !thread)}
 		<div class="fresh" data-fresh={freshCard.call.wish}>
 			<CallCard
 				call={freshCard.call}
@@ -237,7 +266,7 @@
 								onclick={() => ta?.focus()}
 							>
 								<Mark m={{ kind: 'letter', state: 'draft' }} />
-								<span>{b.draft.replace(/\s+/g, ' ').trim()}</span>
+								<span>{text.replace(/\s+/g, ' ').trim()}</span>
 								<small>writing</small>
 							</button>
 							<button
@@ -253,7 +282,7 @@
 			{#if chosen?.comments?.length}<DraftComments comments={chosen.comments} />{/if}
 		</section>
 	{/if}
-	{#if b.refs.length}<div id="refs">
+	{#if owns && b.refs.length}<div id={'refs' + sfx}>
 			<span class="dim">refs</span>
 			{#each b.refs as r (r.t)}{#if r.id}<button
 						type="button"
@@ -266,21 +295,21 @@
 					>{/if}{/each}
 		</div>{/if}
 	<form
-		id="compose"
+		id={'compose' + sfx}
 		onsubmit={(e) => {
 			e.preventDefault();
-			b.send(thread);
+			if (owns) b.send(box ? mine : thread);
 		}}
 	>
-		<label for="say"
-			>{b.answering ? 'answer' : target && target !== 'inbox' ? 'in ' + target : 'to brnrd'}</label
+		<label for={'say' + sfx}
+			>{answering ? 'answer' : target && target !== 'inbox' ? 'in ' + target : 'to brnrd'}</label
 		>
 		<span class="say-wrap"
 			><textarea
-				id="say"
+				id={'say' + sfx}
 				rows="1"
 				bind:this={ta}
-				value={b.draft}
+				value={text}
 				ontouchstart={swipeStart}
 				ontouchend={swipeEnd}
 				ontouchcancel={() => (swipe = null)}
@@ -289,15 +318,11 @@
 					expanded = true;
 				}}
 				placeholder={target && target !== 'inbox' ? 'write in ' + target + '…' : 'write to brnrd…'}
-				oninput={(e) => {
-					b.force = false;
-					b.typeDraft(e.currentTarget.value, thread);
-					if (b.draft.includes('&') && !b.beads) void b.wantBeads();
-				}}
+				oninput={(e) => typed(e.currentTarget.value)}
 				onkeydown={(e) => {
 					if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
 						e.preventDefault();
-						b.send(thread);
+						if (owns) b.send(box ? mine : thread);
 					}
 				}}></textarea><button
 				type="button"
@@ -313,7 +338,7 @@
 				aria-expanded="false"
 				onclick={() => (expanded = true)}>{count} {count === 1 ? 'draft' : 'drafts'}</button
 			>{/if}
-		{#if b.draft.trim()}<button
+		{#if text.trim()}<button
 				type="button"
 				class="keep-draft"
 				aria-label="Stash this message"
@@ -322,7 +347,7 @@
 				onclick={stash}>stash</button
 			>{/if}
 		<button disabled={b.sendingMessage}>send</button>
-		{#if b.answering}<button
+		{#if answering}<button
 				type="button"
 				onclick={() => {
 					b.answering = null;
@@ -354,26 +379,25 @@
 				<div class="wp-top">
 					<button type="button" class="wp-back" onclick={closePage}>‹ back</button>
 					<span class="wp-where"
-						><b>{target && target !== 'inbox' ? target : 'to brnrd'}</b>{b.answering
+						><b>{target && target !== 'inbox' ? target : 'to brnrd'}</b>{answering
 							? ' · answer'
 							: ''}</span
 					>
-					<button type="button" class="wp-send" disabled={b.sendingMessage} onclick={pageSend}
-						>send</button
+					<button
+						type="button"
+						class="wp-send"
+						disabled={b.sendingMessage || !owns}
+						onclick={pageSend}>send</button
 					>
 				</div>
 				<textarea
-					id="say-page"
+					id={'say-page' + sfx}
 					class="wp-text"
 					aria-label={target && target !== 'inbox' ? 'write in ' + target : 'write to brnrd'}
 					bind:this={pageTa}
-					value={b.draft}
+					value={text}
 					placeholder="write…"
-					oninput={(e) => {
-						b.force = false;
-						b.typeDraft(e.currentTarget.value, thread);
-						if (b.draft.includes('&') && !b.beads) void b.wantBeads();
-					}}
+					oninput={(e) => typed(e.currentTarget.value)}
 					onkeydown={(e) => {
 						if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
 							e.preventDefault();
@@ -382,13 +406,13 @@
 					}}></textarea>
 				<div class="wp-foot">
 					<span
-						>{b.draft.length.toLocaleString('en')} characters{#if b.sendError}
+						>{text.length.toLocaleString('en')} characters{#if b.sendError}
 							· <span class="err" role="status">{b.sendError}</span>{/if}</span
 					>
 					<button
 						type="button"
 						class="wp-keep"
-						disabled={b.sendingMessage || !b.draft.trim()}
+						disabled={b.sendingMessage || !text.trim()}
 						onclick={pageKeep}>keep</button
 					>
 				</div>

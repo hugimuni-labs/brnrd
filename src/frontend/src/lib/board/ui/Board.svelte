@@ -55,6 +55,9 @@
 		onRefused?: () => void;
 	} = $props();
 	const b = provide(untrack(() => new Board(get, held, onRefused)));
+	// Three columns from 1200 px (slice 5). Read once here, kept by a listener below.
+	const WIDE = '(min-width: 1200px)';
+	b.wide = typeof matchMedia === 'function' && matchMedia(WIDE).matches;
 	// A new ask bulges the asks position. The first whole model only seeds the set, so a cold load does not pop every ask.
 	let seenAsks: Set<string> | null = null;
 	$effect(() => {
@@ -140,7 +143,8 @@
 	let deskHeld = false;
 	const middle = $derived.by(() => {
 		const o = b.opened;
-		if (o?.startsWith('goal:') || (o && order.includes(o))) {
+		// the conversation has its own column when three stand; it is never the third one
+		if (o?.startsWith('goal:') || (o && order.includes(o) && !(b.wide && o === INBOX))) {
 			deskHeld = false;
 			return o;
 		}
@@ -150,6 +154,11 @@
 	// the stream's clock: a number that changes once a minute, so the 400 ms face tick does not re-lay the middle
 	// ($derived passes on only a changed value)
 	const streamNow = $derived(minuteOf(fuelNow));
+	$effect(() => {
+		b.third = b.wide && isThread(middle) ? middle : null;
+	});
+	// two write boxes on a desktop's board: the conversation's and the opened thread's (Composer's `box`)
+	const twin = $derived(b.wide && view === 'board' && !workView);
 	const resident = $derived(residentText(b.model?.presence, b.model?.fuel));
 	const closed = $derived(residentClosed(b.model?.presence, b.model?.fuel));
 	// Closed until he taps. A newer snapshot updates the words and leaves this open.
@@ -400,6 +409,9 @@
 		(window as unknown as { __board?: Board }).__board = b;
 		b.load();
 		const phone = matchMedia(PHONE);
+		const wide = matchMedia(WIDE);
+		const widened = () => (b.wide = wide.matches);
+		wide.addEventListener('change', widened);
 		const resized = () => {
 			if (!phone.matches && b.sheet) {
 				b.sheet = null;
@@ -416,6 +428,7 @@
 		return () => {
 			b.keep();
 			phone.removeEventListener('change', resized);
+			wide.removeEventListener('change', widened);
 			// A render boundary can unmount the board before pagehide saves the draft.
 			clearInterval(faces);
 			if (saver) clearTimeout(saver);
@@ -428,8 +441,8 @@
 	});
 </script>
 
-{#snippet composer(thread?: string)}
-	<RenderScope name="Composer"><Composer {thread} /></RenderScope>
+{#snippet composer(thread?: string, box?: string)}
+	<RenderScope name="Composer"><Composer {thread} {box} /></RenderScope>
 {/snippet}
 
 <div
@@ -570,6 +583,7 @@
 					<div
 						class="slot"
 						class:opened={id === middle}
+						class:conv={id === INBOX}
 						class:as-sheet={b.sheet === id}
 						data-sheet={b.sheet === id ? id : undefined}
 					>
@@ -592,6 +606,10 @@
 								><Column t={byId.get(id)!} letters={by.get(id) || []} /></RenderScope
 							>{/if}
 						{#if b.sheet === id && !workView}{@render composer(id)}{/if}
+						{#if twin && id === INBOX}{@render composer(
+								b.third ? INBOX : undefined,
+								'conv'
+							)}{:else if twin && id === b.third}{@render composer(undefined, 'thread')}{/if}
 					</div>
 				{/each}
 			</main>
@@ -599,7 +617,7 @@
 	{:else}
 		<main class="topics-page"><RenderScope name="Topics"><Topics /></RenderScope></main>
 	{/if}
-	{#if !b.sheet || workView || view !== 'board'}{@render composer()}{/if}
+	{#if !twin && (!b.sheet || workView || view !== 'board')}{@render composer()}{/if}
 	{#if view === 'board'}<RenderScope name="Activity"><Activity /></RenderScope>{/if}
 	<footer>
 		{#if view === 'board'}goals and threads · what waits in the middle / pick a goal or a name to

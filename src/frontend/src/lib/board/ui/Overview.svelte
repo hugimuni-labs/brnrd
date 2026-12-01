@@ -88,7 +88,10 @@
 			<WorkTree
 				groups={b.work.groups}
 				opened={b.opened}
-				onOpen={(id) => b.go(id)}
+				onOpen={(id) => {
+					b.sheetWish = null;
+					b.go(id);
+				}}
 				onGoal={pickGoal}
 			/>
 			<div class="ov-fold">

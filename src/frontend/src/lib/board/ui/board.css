@@ -2581,7 +2581,7 @@
 	display: flex;
 	align-items: flex-end;
 }
-/* the mark sits on the box's top edge, outside the text's flow, so it takes none of the line (his r5a2q) */
+/* the mark sits on the box's top edge, outside the text's flow, so it takes none of the line */
 .brd #compose .say-expand {
 	position: absolute;
 	top: -12px;
@@ -2761,4 +2761,149 @@
 	padding: 8px 10px;
 	background: #fff;
 	border-top: 1px solid #171717;
+}
+
+/* Three columns (slice 5, figure F4): from 1200 px the first column is the phone screen whole at 390, the second is the
+   conversation, always open, the third is the one opened thread, drawn as the sheet is drawn on a phone, or what waits
+   (the desk, a goal, the stream) when none is open. Last in the file, so the 800 px desktop rules above stand under it;
+   below 1200 nothing here applies. The switch re-draws the first column only: the other two are siblings of it in
+   the row, with a box of their own each. */
+@media (min-width: 1200px) {
+	.brd #overview {
+		flex: 0 0 390px;
+	}
+	.brd #board > .slot.conv,
+	.brd #board > .slot.opened {
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+		min-height: 0;
+	}
+	.brd #board > .slot.conv {
+		order: 1;
+		flex: 0 0 400px;
+	}
+	.brd #board > .slot.opened,
+	.brd #board > .desk,
+	.brd #board > .stream {
+		order: 2;
+	}
+	.brd #board > .slot.opened {
+		flex: 1 1 0;
+	}
+	.brd #board > .slot.conv > .column,
+	.brd #board > .slot.opened > .column {
+		flex: 1 1 0;
+		min-height: 0;
+	}
+	.brd .sheet-call {
+		margin-bottom: 12px;
+	}
+	.brd .column h2 .shut {
+		margin-left: auto;
+		padding: 0 4px;
+		font: inherit;
+		color: inherit;
+		background: none;
+		border: 0;
+		cursor: pointer;
+	}
+	.brd .column h2 .shut + a.forge {
+		margin-left: 0;
+	}
+
+	/* The two write boxes (Composer's `box`): the thread's carries suffixed ids, so the rules keyed on #compose and #refs are
+	   stated again for it. */
+	.brd #compose-thread {
+		flex-shrink: 0;
+		border-top: 5px solid var(--h);
+		padding: 10px 16px;
+		display: flex;
+		gap: 10px;
+		align-items: stretch;
+		background: #fff;
+	}
+	.brd #compose-thread label {
+		color: var(--h);
+		font-weight: bold;
+		align-self: center;
+		white-space: nowrap;
+	}
+	.brd #compose-thread textarea {
+		flex: 1;
+		min-width: 0;
+		box-sizing: border-box;
+		width: 100%;
+		font: inherit;
+		font-size: 14px;
+		line-height: 1.4;
+		resize: none;
+		border: 1px solid #bbb;
+		padding: 6px 8px;
+	}
+	.brd #compose-thread button {
+		font: inherit;
+		padding: 0 18px;
+	}
+	.brd #compose-thread .err,
+	.brd #compose-thread .note {
+		color: #b00;
+		font-size: 11px;
+		align-self: center;
+	}
+	.brd #compose-thread .note {
+		color: #525252;
+	}
+	.brd #compose-thread .say-expand {
+		position: absolute;
+		top: -12px;
+		right: 6px;
+		min-height: 0;
+		width: 30px;
+		height: 22px;
+		line-height: 1;
+		padding: 0;
+		border: 1px solid #bbb;
+		background: #fff;
+		color: #222;
+		cursor: pointer;
+	}
+	.brd #refs-thread:empty {
+		display: none;
+	}
+	.brd #refs-thread {
+		flex-shrink: 0;
+		padding: 4px 16px;
+		font-size: 11px;
+		border-top: 1px solid #eee;
+		display: flex;
+		gap: 6px 14px;
+		flex-wrap: wrap;
+		background: #fff;
+	}
+	.brd #refs-thread .ref.miss {
+		color: #c22;
+		border-bottom-style: solid;
+	}
+	.brd #refs-thread .dim {
+		border: 0;
+	}
+	.brd #board > .slot.conv > .write-area,
+	.brd #board > .slot.opened > .write-area {
+		flex: 0 0 auto;
+	}
+}
+
+/* A thumb needs 44 by 44 on the corner mark; the mark itself keeps its size. The area reaches down and to both sides,
+   never above the mark: the mark already sits on the composer's top edge. */
+@media (max-width: 799px) {
+	.brd #compose .say-expand::after {
+		content: '';
+		position: absolute;
+		left: 50%;
+		top: 0;
+		width: 44px;
+		height: 44px;
+		transform: translateX(-50%);
+	}
 }

@@ -88,6 +88,11 @@ export class Board {
 	sheet = $state<string | null>(null);
 	// The verdict whose strip opened the sheet, so the sheet's card is that one and not the thread's first.
 	sheetWish = $state<string | null>(null);
+	// Three columns (slice 5): at 1200 px and wider the conversation is always the second column and the opened
+	// thread the third, drawn as the sheet is drawn on a phone. `third` is that thread, null when the third column
+	// shows the desk, a goal or the stream.
+	wide = $state(false);
+	third = $state<string | null>(null);
 	// The thread whose column is on the screen, or null for the conversation (Board.svelte keeps it: the middle on a
 	// desktop, the column under the pane's centre on a phone, nothing on /topics or a work view). What he writes goes
 	// there; `opened` is only where the board was left, and may be filtered out or not scrolled to.
@@ -122,6 +127,12 @@ export class Board {
 			.filter((d) => !this.onScreen || this.onScreen === 'inbox' || d.thread === this.onScreen)
 			.sort((a, b) => a.at.localeCompare(b.at))
 	);
+	// The drafts a box on a desktop lists: the conversation's holds all of them, a thread's its own.
+	draftsOf(thread: string) {
+		return this.draftItems
+			.filter((d) => thread === 'inbox' || d.thread === thread)
+			.sort((a, b) => a.at.localeCompare(b.at));
+	}
 	#draftTimer: ReturnType<typeof setTimeout> | undefined;
 	#draftPosts = new SvelteSet<string>();
 	#reconciled = false;
