@@ -46,6 +46,25 @@ describe('resident row', () => {
 		);
 	});
 
+	it('names the wish the seat moved, in other words only', () => {
+		const presence: Presence = {
+			state: 'working',
+			body: 'claude/fable',
+			shell: 'claude',
+			since: '2026-11-27T17:00:00Z',
+			now: 'Fresh wish',
+			doing: 'moved'
+		};
+		const lines = residentText(presence, fuel);
+		assert.match(lines[1], /^On the wish it moved last, not live work: Fresh wish\.$/);
+		assert.equal(
+			residentClosed(presence, fuel).line.startsWith(
+				'claude/fable in the seat since 17:00Z · Fresh wish'
+			),
+			true
+		);
+	});
+
 	it('cuts a long plan and hides the pace unless the window runs dry before its reset', () => {
 		const presence: Presence = {
 			state: 'working',
