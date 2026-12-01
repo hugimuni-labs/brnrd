@@ -356,6 +356,15 @@ class Settings:
     limit_abuse_sends_per_hour: int = _env_int("BRNRD_LIMIT_ABUSE_SENDS_PER_HOUR", 400)
     limit_abuse_sends_per_day: int = _env_int("BRNRD_LIMIT_ABUSE_SENDS_PER_DAY", 1000)
     limit_abuse_reports_per_minute: int = _env_int("BRNRD_LIMIT_ABUSE_REPORTS_PER_MINUTE", 2400)
+    # Opening a live page (GET /p/<token>) reads the whole row, up to 2 MB, on every hit.
+    # Per token: an honest reader reloads a few times a minute and a link preview fetches
+    # once, so 30 is about ten times real use. Global: one lane over every well-formed
+    # page link, so a flood spread over many or unknown tokens is bounded too. There is no
+    # per-address lane: behind Cloudflare and the platform router the peer is a proxy, and
+    # trusting a forwarded header is its own decision. Counted in this process like every
+    # ceiling; a refused hit is not counted in either lane.
+    limit_abuse_page_token_per_minute: int = _env_int("BRNRD_LIMIT_ABUSE_PAGE_TOKEN_PER_MINUTE", 30)
+    limit_abuse_page_global_per_minute: int = _env_int("BRNRD_LIMIT_ABUSE_PAGE_GLOBAL_PER_MINUTE", 300)
     # A person is told about a refusal once per episode: an episode ends after
     # this many seconds with no refusal of the same kind.
     limit_abuse_episode_quiet_seconds: int = _env_int("BRNRD_LIMIT_ABUSE_EPISODE_QUIET_SECONDS", 600)

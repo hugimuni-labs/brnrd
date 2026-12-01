@@ -19,6 +19,7 @@ from brr.loom.runtime.pages import PAGE_DAYS, PAGE_MAX, SHA_RE, name_ok, page_he
 # One account's live pages. Past this the next new token is a 413; a republish is not.
 PAGE_ACCOUNT_CAP = 100
 
+from .. import limits
 from ..auth import get_db
 from ..models import LivePage
 
@@ -125,10 +126,25 @@ def store_page(db: Session, *, token: str, account_id: str, repo_id: str | None,
     db.commit()
 
 
+def _too_many(retry_after: int | None) -> Response:
+    """429 with the seconds until the window turns. Plain text, and no token in it."""
+    return Response(content=b"too many requests", status_code=429, media_type="text/plain",
+                    headers={"Retry-After": str(retry_after or 1)})
+
+
+def _admit_open(settings, token: str) -> Response | None:
+    """The refusal for this open, or None. The global lane first, then the token's; a refusal counts in neither."""
+    decision = limits.CEILING.admit_all(settings, (("global", "page_global"), (token, "page_token")))
+    return None if decision.allowed else _too_many(decision.retry_after)
+
+
 @router.get("/p/{token}")
-def get_page(token: str, db: Session = Depends(get_db)):
+def get_page(token: str, request: Request, db: Session = Depends(get_db)):
     if not token_ok(token):
         return _not_found()
+    refused = _admit_open(request.app.state.settings, token)
+    if refused is not None:
+        return refused
     row = db.get(LivePage, token)
     if row is None or page_expired(row):
         if row is not None:
