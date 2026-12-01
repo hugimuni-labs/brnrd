@@ -157,6 +157,8 @@
 	$effect(() => {
 		b.third = b.wide && isThread(middle) ? middle : null;
 	});
+	// two write boxes on a desktop's board: the conversation's and the opened thread's (Composer's `box`)
+	const twin = $derived(b.wide && view === 'board' && !workView);
 	const resident = $derived(residentText(b.model?.presence, b.model?.fuel));
 	const closed = $derived(residentClosed(b.model?.presence, b.model?.fuel));
 	// Closed until he taps. A newer snapshot updates the words and leaves this open.
@@ -439,8 +441,8 @@
 	});
 </script>
 
-{#snippet composer(thread?: string)}
-	<RenderScope name="Composer"><Composer {thread} /></RenderScope>
+{#snippet composer(thread?: string, box?: string)}
+	<RenderScope name="Composer"><Composer {thread} {box} /></RenderScope>
 {/snippet}
 
 <div
@@ -604,6 +606,10 @@
 								><Column t={byId.get(id)!} letters={by.get(id) || []} /></RenderScope
 							>{/if}
 						{#if b.sheet === id && !workView}{@render composer(id)}{/if}
+						{#if twin && id === INBOX}{@render composer(
+								b.third ? INBOX : undefined,
+								'conv'
+							)}{:else if twin && id === b.third}{@render composer(undefined, 'thread')}{/if}
 					</div>
 				{/each}
 			</main>
@@ -611,7 +617,7 @@
 	{:else}
 		<main class="topics-page"><RenderScope name="Topics"><Topics /></RenderScope></main>
 	{/if}
-	{#if !b.sheet || workView || view !== 'board'}{@render composer()}{/if}
+	{#if !twin && (!b.sheet || workView || view !== 'board')}{@render composer()}{/if}
 	{#if view === 'board'}<RenderScope name="Activity"><Activity /></RenderScope>{/if}
 	<footer>
 		{#if view === 'board'}goals and threads · what waits in the middle / pick a goal or a name to

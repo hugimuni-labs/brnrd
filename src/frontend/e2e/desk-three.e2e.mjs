@@ -141,3 +141,142 @@ test('chromium: at 1200px three columns stand, at 1199px the one-column desktop 
 		await B.close();
 	}
 });
+
+// Two write boxes on one screen: the conversation's and the opened thread's. One live text, shown in its own thread's box.
+const TALL = { width: 1280, height: 760 };
+const sentCount = (B) => B.loom.sent.length;
+const waitSent = async (B, before) => {
+	for (let i = 0; i < 100 && sentCount(B) === before; i++) await B.page.waitForTimeout(50);
+	assert.equal(sentCount(B), before + 1, 'one letter posted');
+	return B.loom.sent.at(-1);
+};
+for (const browserType of [chromium, webkit]) {
+	test(`${browserType.name()}: at 1280px the conversation and the thread each have a box, one live text, and no id stands twice`, async () => {
+		const B = await open({ browserType, viewport: TALL, opened: null });
+		try {
+			await B.page.locator('#overview [data-work-tree] [data-tag="charlie"]').click();
+			await B.page.locator('#board > .slot.opened [data-column="charlie"]').waitFor();
+			const page = B.page;
+			assert.equal(await page.locator('#say').count(), 0, 'no global box at this width');
+			assert.equal(await page.locator('#board > .slot.conv #say-conv').count(), 1);
+			assert.equal(await page.locator('#board > .slot.opened #say-thread').count(), 1);
+			const dup = await page.evaluate(() => {
+				const seen = new Set(),
+					twice = [];
+				for (const el of document.querySelectorAll('[id]'))
+					seen.has(el.id) ? twice.push(el.id) : seen.add(el.id);
+				return twice;
+			});
+			assert.deepEqual(dup, [], 'no id occurs twice');
+
+			// type in the conversation's box, then in the thread's: the first text is kept, the second is live
+			const conv = page.locator('#say-conv'),
+				thr = page.locator('#say-thread');
+			await conv.click();
+			await page.keyboard.type('Asked in the conversation.');
+			assert.equal(await conv.inputValue(), 'Asked in the conversation.');
+			await thr.click();
+			await page.keyboard.type('Asked in charlie.');
+			assert.equal(await conv.inputValue(), '', 'the conversation box lets go of the text');
+			assert.equal(await thr.inputValue(), 'Asked in charlie.');
+			const kept = page.locator('#board > .slot.conv .draft-count');
+			await kept.click();
+			const shelf = page.locator('#board > .slot.conv .draft-shelf');
+			assert.match(await shelf.innerText(), /1 kept/);
+			assert.match(await shelf.innerText(), /Asked in the conversation\./);
+			assert.equal(
+				await page.locator('#board > .slot.opened .draft-shelf').count(),
+				0,
+				"the conversation's text is not in the thread's shelf"
+			);
+
+			// each send goes to its own thread
+			let before = sentCount(B);
+			await thr.click();
+			await page.keyboard.press('Control+Enter');
+			let sent = await waitSent(B, before);
+			assert.equal(sent.thread, 'charlie');
+			assert.equal(sent.body, 'Asked in charlie.');
+			before = sentCount(B);
+			// the shelf folded when the thread's box was pressed; the count opens it again
+			await kept.click();
+			await shelf.locator('.draft-pick', { hasText: 'Asked in the conversation' }).click();
+			await page.waitForFunction(
+				() => document.querySelector('#say-conv')?.value === 'Asked in the conversation.'
+			);
+			await page.locator('#say-conv').press('Control+Enter');
+			sent = await waitSent(B, before);
+			assert.equal(sent.thread, undefined, 'the conversation has no thread');
+			assert.equal(sent.body, 'Asked in the conversation.');
+			assert.deepEqual(B.errors, []);
+		} finally {
+			await B.close();
+		}
+	});
+
+	test(`${browserType.name()}: at 1280px the writing page carries its own box's text and sends to its own thread`, async () => {
+		const B = await open({ browserType, viewport: TALL, opened: null });
+		try {
+			await B.page.locator('#overview [data-work-tree] [data-tag="charlie"]').click();
+			await B.page.locator('#board > .slot.opened [data-column="charlie"]').waitFor();
+			const page = B.page;
+			await page.locator('#say-thread').click();
+			await page.keyboard.type('From the thread box.');
+			await page.locator('#compose-thread .say-expand').click();
+			const text = page.locator('#say-page-thread');
+			await text.waitFor();
+			assert.equal(await text.inputValue(), 'From the thread box.');
+			assert.equal(await page.locator('#say-page-conv').count(), 0, 'one page stands');
+			const before = sentCount(B);
+			await page.locator('.write-page').getByRole('button', { name: 'send', exact: true }).click();
+			const sent = await waitSent(B, before);
+			assert.equal(sent.thread, 'charlie');
+			assert.equal(sent.body, 'From the thread box.');
+			assert.deepEqual(B.errors, []);
+		} finally {
+			await B.close();
+		}
+	});
+}
+
+test('chromium: at 390px the corner mark has a 44 by 44 hit area and keeps its own size', async () => {
+	const B = await open({
+		browserType: chromium,
+		viewport: { width: 390, height: 800 },
+		hasTouch: true
+	});
+	try {
+		const mark = B.page.locator('#compose .say-expand');
+		const r = await mark.boundingBox();
+		assert.ok(
+			r.width <= 31 && r.height <= 23,
+			`the mark keeps its size: ${r.width} by ${r.height}`
+		);
+		const cx = r.x + r.width / 2,
+			cy = r.y + r.height / 2;
+		// the loading cover lifts first
+		await B.page.waitForFunction(
+			([x, y]) => document.elementFromPoint(x, y)?.className === 'say-expand',
+			[cx, cy]
+		);
+		for (const [dx, dy] of [
+			[-21, 0],
+			[21, 0],
+			[0, 30]
+		]) {
+			const hit = await B.page.evaluate(
+				([x, y]) => document.elementFromPoint(x, y)?.className,
+				[cx + dx, cy + dy]
+			);
+			assert.equal(hit, 'say-expand', `a press ${dx},${dy} from the mark's centre lands on it`);
+		}
+		const away = await B.page.evaluate(
+			([x, y]) => document.elementFromPoint(x, y)?.className,
+			[cx, cy + 36]
+		);
+		assert.notEqual(away, 'say-expand', '36 px below its centre is not the mark');
+		assert.deepEqual(B.errors, []);
+	} finally {
+		await B.close();
+	}
+});

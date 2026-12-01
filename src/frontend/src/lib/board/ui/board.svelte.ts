@@ -127,6 +127,12 @@ export class Board {
 			.filter((d) => !this.onScreen || this.onScreen === 'inbox' || d.thread === this.onScreen)
 			.sort((a, b) => a.at.localeCompare(b.at))
 	);
+	// The drafts a box on a desktop lists: the conversation's holds all of them, a thread's its own.
+	draftsOf(thread: string) {
+		return this.draftItems
+			.filter((d) => thread === 'inbox' || d.thread === thread)
+			.sort((a, b) => a.at.localeCompare(b.at));
+	}
 	#draftTimer: ReturnType<typeof setTimeout> | undefined;
 	#draftPosts = new SvelteSet<string>();
 	#reconciled = false;
