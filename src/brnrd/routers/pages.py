@@ -19,6 +19,7 @@ from brr.loom.runtime.pages import PAGE_DAYS, PAGE_MAX, SHA_RE, name_ok, page_he
 # One account's live pages. Past this the next new token is a 413; a republish is not.
 PAGE_ACCOUNT_CAP = 100
 
+from .. import limits
 from ..auth import get_db
 from ..models import LivePage
 
@@ -125,17 +126,48 @@ def store_page(db: Session, *, token: str, account_id: str, repo_id: str | None,
     db.commit()
 
 
+def _too_many(retry_after: int | None) -> Response:
+    """429 with the seconds until the window turns. Plain text, and no token in it."""
+    return Response(content=b"too many requests", status_code=429, media_type="text/plain",
+                    headers={"Retry-After": str(retry_after or 1)})
+
+
 @router.get("/p/{token}")
-def get_page(token: str, db: Session = Depends(get_db)):
+def get_page(token: str, request: Request, db: Session = Depends(get_db)):
+    """Open a page. Each step costs more than the one before, and is bounded before it runs.
+
+    1. A malformed token is a 404, counted nowhere and read nowhere.
+    2. The token lane, before any read.
+    3. A narrow read of account_id and expires_at, never the body. Unknown or expired is a 404
+       and counts in no other lane: a stranger's junk links must not be a switch for everyone.
+    4. The account lane and the global lane, together: a refusal counts in neither. A hit refused
+       here has already counted in the token lane, which is fine: it is the same page, hit again.
+    5. Only then the body is loaded and served.
+    """
     if not token_ok(token):
         return _not_found()
-    row = db.get(LivePage, token)
-    if row is None or page_expired(row):
-        if row is not None:
-            db.delete(row)
-            db.commit()
+    settings = request.app.state.settings
+    decision = limits.CEILING.admit(settings, token, "page_token")
+    if not decision.allowed:
+        return _too_many(decision.retry_after)
+    head = db.execute(
+        select(LivePage.account_id, LivePage.expires_at).where(LivePage.token == token)
+    ).first()
+    if head is None:
         return _not_found()
-    return Response(content=row.body, media_type=None, headers=dict(page_headers()))
+    account_id, expires_at = head
+    if _expired_at(expires_at, datetime.now(timezone.utc)):
+        db.execute(delete(LivePage).where(LivePage.token == token))
+        db.commit()
+        return _not_found()
+    decision = limits.CEILING.admit_all(
+        settings, ((account_id, "page_account"), ("global", "page_global")))
+    if not decision.allowed:
+        return _too_many(decision.retry_after)
+    body = db.execute(select(LivePage.body).where(LivePage.token == token)).scalar_one_or_none()
+    if body is None:  # deleted between the two reads
+        return _not_found()
+    return Response(content=body, media_type=None, headers=dict(page_headers()))
 
 
 def page_put_checks(token: str, content_type: str | None, content_length: str | None,

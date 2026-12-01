@@ -242,7 +242,8 @@ def raise_if_denied(decision: LimitDecision) -> None:
 
 #: Lane -> the ``(settings attribute, window seconds)`` pairs that bound it.
 #: ``sends`` reach a person's chat (or hold memory, ``/pack``); ``reports`` are
-#: the publish loops' PUTs and the relay's presence and typing posts.
+#: the publish loops' PUTs and the relay's presence and typing posts. The two
+#: ``page_*`` lanes bound opening a live page, keyed by token, by the owning account and by one global key.
 CEILING_LANES: dict[str, tuple[tuple[str, int], ...]] = {
     "sends": (
         ("limit_abuse_sends_per_minute", 60),
@@ -250,6 +251,10 @@ CEILING_LANES: dict[str, tuple[tuple[str, int], ...]] = {
         ("limit_abuse_sends_per_day", 86400),
     ),
     "reports": (("limit_abuse_reports_per_minute", 60),),
+    # GET /p/<token>: the key is a token, the page's account, or the one word "global" (routers/pages.py).
+    "page_token": (("limit_abuse_page_token_per_minute", 60),),
+    "page_account": (("limit_abuse_page_account_per_minute", 60),),
+    "page_global": (("limit_abuse_page_global_per_minute", 60),),
 }
 
 _SPAN_WORD = {60: "min", 3600: "hour", 86400: "day"}
@@ -282,14 +287,25 @@ class Ceiling:
         self._last_refused: dict[tuple[str, ...], float] = {}
 
     def admit(self, settings: Settings, account_id: str, lane: str) -> LimitDecision:
-        bounds = [(getattr(settings, attr), span) for attr, span in CEILING_LANES[lane]]
+        return self.admit_all(settings, ((account_id, lane),))
+
+    def admit_all(self, settings: Settings, keys: tuple[tuple[str, str], ...]) -> LimitDecision:
+        """Admit one call against every ``(key, lane)`` or none: a refusal counts in no lane.
+
+        The first full lane, in the order given, names the refusal.
+        """
+        bounds = [
+            (key, lane, getattr(settings, attr), span)
+            for key, lane in keys
+            for attr, span in CEILING_LANES[lane]
+        ]
         with self._lock:
             now = self.clock()
             if len(self._windows) > 50_000:
                 self._prune(now)
-            for limit, span in bounds:
+            for key, lane, limit, span in bounds:
                 index = int(now // span)
-                at, count = self._windows.get((account_id, lane, span), (index, 0))
+                at, count = self._windows.get((key, lane, span), (index, 0))
                 if at == index and count >= limit:
                     word = _SPAN_WORD.get(span, f"{span}s")
                     return LimitDecision(
@@ -299,11 +315,10 @@ class Ceiling:
                         "this install is calling far faster than real use. Wait and retry.",
                         retry_after=max(1, math.ceil((index + 1) * span - now)),
                     )
-            for limit, span in bounds:
+            for key, lane, _limit, span in bounds:
                 index = int(now // span)
-                key = (account_id, lane, span)
-                at, count = self._windows.get(key, (index, 0))
-                self._windows[key] = (index, count + 1 if at == index else 1)
+                at, count = self._windows.get((key, lane, span), (index, 0))
+                self._windows[(key, lane, span)] = (index, count + 1 if at == index else 1)
         return _ALLOW
 
     def first_in_episode(self, settings: Settings, *key: str) -> bool:

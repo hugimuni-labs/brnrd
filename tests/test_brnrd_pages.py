@@ -222,3 +222,236 @@ def test_the_hourly_sweep_deletes_an_expired_page_nobody_opens(client):
         inbox.gc_events(db, now=now, force=True)
     with client.app.state.SessionLocal() as db:
         assert [row.token for row in db.query(LivePage).all()] == ["l" * 43]
+
+
+# --- opening a link is bounded -------------------------------------------------
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def _bounded_client(tmp_path, monkeypatch, name, **limits_):
+    from brnrd import limits
+
+    clock = _Clock()
+    monkeypatch.setattr(limits, "CEILING", limits.Ceiling(clock=clock))
+    settings = Settings(
+        database_url=f"sqlite:///{tmp_path / name}",
+        inbox_long_poll_max_s=0.5,
+        inbox_poll_interval_s=0.02,
+        **limits_,
+    )
+    test_client = TestClient(create_app(settings, forwarder=CapturingForwarder()))
+    test_client.clock = clock
+    return test_client
+
+
+@pytest.fixture()
+def bounded(tmp_path, monkeypatch):
+    """3 per token, 4 per account, 10 across all, and a clock the test turns."""
+    return _bounded_client(
+        tmp_path, monkeypatch, "bound.db",
+        limit_abuse_page_token_per_minute=3,
+        limit_abuse_page_account_per_minute=4,
+        limit_abuse_page_global_per_minute=10,
+    )
+
+
+def _publish(client, body=b"<html><p>live</p></html>", login="arseni"):
+    headers, _session = _account(client, login=login)
+    relay = _relay_token(client, headers, _repo(client, headers, name=login))
+    token = _token()
+    assert _put(client, relay, token, body).status_code == 200
+    return token, relay
+
+
+class _Reads:
+    """Counts the statements a request sends, and the ones that name the body column."""
+
+    def __init__(self) -> None:
+        from sqlalchemy import event
+        from sqlalchemy.engine import Engine
+
+        self.statements: list[str] = []
+        self._event, self._engine = event, Engine
+        event.listen(Engine, "before_cursor_execute", self._on)
+
+    def _on(self, _conn, _cursor, statement, *_rest):
+        self.statements.append(statement)
+
+    def close(self) -> None:
+        self._event.remove(self._engine, "before_cursor_execute", self._on)
+
+    @property
+    def count(self) -> int:
+        return len(self.statements)
+
+    @property
+    def body_reads(self) -> int:
+        return sum(1 for q in self.statements if "live_pages.body" in q)
+
+
+@pytest.fixture()
+def reads():
+    spy = _Reads()
+    yield spy
+    spy.close()
+
+
+def test_the_31st_open_in_a_window_is_429_with_retry_after_and_no_read(tmp_path, monkeypatch):
+    client = _bounded_client(tmp_path, monkeypatch, "thirty.db")
+    token, _relay = _publish(client)
+    for i in range(30):
+        assert client.get(f"/p/{token}").status_code == 200, i
+    spy = _Reads()
+    try:
+        refused = client.get(f"/p/{token}")
+    finally:
+        spy.close()
+    assert refused.status_code == 429
+    assert refused.content == b"too many requests"
+    assert refused.headers["content-type"].startswith("text/plain")
+    assert 1 <= int(refused.headers["retry-after"]) <= 60
+    assert token.encode() not in refused.content
+    assert spy.count == 0
+
+
+def test_the_window_turns_and_the_page_opens_with_its_own_headers(bounded):
+    token, _relay = _publish(bounded)
+    for _ in range(3):
+        assert bounded.get(f"/p/{token}").status_code == 200
+    assert bounded.get(f"/p/{token}").status_code == 429
+    bounded.clock.now += 61
+    again = bounded.get(f"/p/{token}")
+    assert again.status_code == 200
+    assert again.content == b"<html><p>live</p></html>"
+    for key, value in page_headers():
+        assert again.headers[key.lower()] == value
+
+
+def test_another_token_is_not_held_by_a_bound_on_this_one(bounded):
+    first, relay = _publish(bounded)
+    second = _token()
+    assert _put(bounded, relay, second, b"<html><p>other</p></html>").status_code == 200
+    for _ in range(4):
+        bounded.get(f"/p/{first}")
+    assert bounded.get(f"/p/{first}").status_code == 429
+    other = bounded.get(f"/p/{second}")
+    assert other.status_code == 200
+    assert other.content == b"<html><p>other</p></html>"
+
+
+def test_junk_links_cannot_switch_a_real_page_off(tmp_path, monkeypatch):
+    """600 distinct unknown tokens, at the real default bounds, leave a real page opening."""
+    client = _bounded_client(tmp_path, monkeypatch, "junk.db")
+    token, _relay = _publish(client)
+    for i in range(600):
+        assert client.get("/p/" + f"{i:043d}").status_code == 404
+    got = client.get(f"/p/{token}")
+    assert got.status_code == 200
+    assert got.content == b"<html><p>live</p></html>"
+
+
+def test_one_accounts_pages_at_their_bound_leave_another_accounts_page_opening(bounded):
+    a_first, relay_a = _publish(bounded, login="alice")
+    a_second = _token()
+    assert _put(bounded, relay_a, a_second, b"<html><p>a2</p></html>").status_code == 200
+    b_token, _relay_b = _publish(bounded, login="bob")
+    for i in range(4):  # the account bound: 4, spread over two tokens
+        assert bounded.get(f"/p/{(a_first, a_second)[i % 2]}").status_code == 200
+    refused = bounded.get(f"/p/{a_first}")
+    assert refused.status_code == 429
+    assert int(refused.headers["retry-after"]) >= 1
+    other = bounded.get(f"/p/{b_token}")
+    assert other.status_code == 200
+    assert other.content == b"<html><p>live</p></html>"
+
+
+def test_the_global_lane_refuses_at_its_number_over_pages_that_exist(bounded, reads):
+    tokens = []
+    for i in range(3):  # three accounts, so no account bound is reached first
+        token, relay = _publish(bounded, login=f"user{i}")
+        tokens.append(token)
+        for j in range(3):
+            extra = _token()
+            assert _put(bounded, relay, extra, b"<html></html>").status_code == 200
+            tokens.append(extra)
+    opened = [bounded.get(f"/p/{t}").status_code for t in tokens]
+    assert opened[:10] == [200] * 10
+    assert opened[10] == 429
+    assert "retry-after" in bounded.get(f"/p/{tokens[11]}").headers
+
+
+def test_a_refusal_counts_where_it_should(bounded):
+    from brnrd import limits
+
+    token, relay = _publish(bounded)
+    for _ in range(3):
+        assert bounded.get(f"/p/{token}").status_code == 200
+    windows = dict(limits.CEILING._windows)
+    for _ in range(20):  # refused at the token lane: counted nowhere
+        assert bounded.get(f"/p/{token}").status_code == 429
+    assert limits.CEILING._windows == windows
+    # Refused at the account lane: the token lane already counted, account and global did not.
+    other = _token()
+    assert _put(bounded, relay, other, b"<html></html>").status_code == 200
+    assert bounded.get(f"/p/{other}").status_code == 200  # the account's 4th
+    third = _token()
+    assert _put(bounded, relay, third, b"<html></html>").status_code == 200
+    before = {k: v for k, v in limits.CEILING._windows.items() if k[1] in ("page_account", "page_global")}
+    assert bounded.get(f"/p/{third}").status_code == 429
+    after = {k: v for k, v in limits.CEILING._windows.items() if k[1] in ("page_account", "page_global")}
+    assert before == after
+    assert limits.CEILING._windows[(third, "page_token", 60)][1] == 1
+
+
+def test_a_malformed_token_costs_neither_lane_nor_a_read(bounded, reads):
+    from brnrd import limits
+
+    token, _relay = _publish(bounded)
+    reads.statements.clear()
+    for _ in range(30):
+        assert bounded.get("/p/not-a-token").status_code == 404
+    assert reads.count == 0
+    assert [k for k in limits.CEILING._windows if k[1].startswith("page_")] == []
+    got = bounded.get(f"/p/{token}")
+    assert got.status_code == 200
+    assert got.content == b"<html><p>live</p></html>"
+
+
+def test_the_body_is_not_loaded_on_a_404_or_a_429(bounded, reads):
+    token, _relay = _publish(bounded)
+    reads.statements.clear()
+    assert bounded.get("/p/" + "q" * 43).status_code == 404  # unknown
+    assert reads.count == 1 and reads.body_reads == 0
+    for _ in range(3):
+        assert bounded.get(f"/p/{token}").status_code == 200
+    reads.statements.clear()
+    assert bounded.get(f"/p/{token}").status_code == 429  # token lane
+    assert reads.count == 0
+    with bounded.app.state.SessionLocal() as db:
+        row = db.get(LivePage, token)
+        row.expires_at = datetime.now(timezone.utc) - timedelta(days=1)
+        db.commit()
+    bounded.clock.now += 61
+    reads.statements.clear()
+    assert bounded.get(f"/p/{token}").status_code == 404  # expired
+    assert reads.body_reads == 0
+
+
+def test_an_expired_token_still_answers_404_and_is_dropped(bounded):
+    token, _relay = _publish(bounded)
+    with bounded.app.state.SessionLocal() as db:
+        row = db.get(LivePage, token)
+        row.expires_at = datetime.now(timezone.utc) - timedelta(days=1)
+        db.commit()
+    gone = bounded.get(f"/p/{token}")
+    assert gone.status_code == 404
+    assert gone.content == b"not found"
+    with bounded.app.state.SessionLocal() as db:
+        assert db.get(LivePage, token) is None
