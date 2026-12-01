@@ -243,7 +243,7 @@ def raise_if_denied(decision: LimitDecision) -> None:
 #: Lane -> the ``(settings attribute, window seconds)`` pairs that bound it.
 #: ``sends`` reach a person's chat (or hold memory, ``/pack``); ``reports`` are
 #: the publish loops' PUTs and the relay's presence and typing posts. The two
-#: ``page_*`` lanes bound opening a live page, keyed by token and by one global key.
+#: ``page_*`` lanes bound opening a live page, keyed by token, by the owning account and by one global key.
 CEILING_LANES: dict[str, tuple[tuple[str, int], ...]] = {
     "sends": (
         ("limit_abuse_sends_per_minute", 60),
@@ -251,8 +251,9 @@ CEILING_LANES: dict[str, tuple[tuple[str, int], ...]] = {
         ("limit_abuse_sends_per_day", 86400),
     ),
     "reports": (("limit_abuse_reports_per_minute", 60),),
-    # GET /p/<token>: the key is a token, or the one word "global", not an account (routers/pages.py).
+    # GET /p/<token>: the key is a token, the page's account, or the one word "global" (routers/pages.py).
     "page_token": (("limit_abuse_page_token_per_minute", 60),),
+    "page_account": (("limit_abuse_page_account_per_minute", 60),),
     "page_global": (("limit_abuse_page_global_per_minute", 60),),
 }
 
