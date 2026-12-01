@@ -41,7 +41,10 @@ PAGE_HEADERS = (
     ("Content-Security-Policy", "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'"),
     ("X-Content-Type-Options", "nosniff"),
     ("Content-Type", "text/html; charset=utf-8"),
-    ("Cache-Control", "no-store"),
+    # no-transform: the proxy in front of brnrd.dev rewrites an email address in
+    # the text into a link that needs its own external script, which the policy
+    # above refuses. What is published is what is served (brnrd#2955).
+    ("Cache-Control", "no-store, no-transform"),
     ("Referrer-Policy", "no-referrer"),
 )
 

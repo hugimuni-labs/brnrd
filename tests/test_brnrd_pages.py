@@ -63,6 +63,8 @@ def test_get_sends_the_page_headers_and_a_miss_is_not_the_shell(client):
     assert got.content == body
     for key, value in page_headers():
         assert got.headers[key.lower()] == value
+    # A proxy told not to transform leaves an address in the text alone (brnrd#2955).
+    assert "no-transform" in got.headers["cache-control"].replace(" ", "").split(",")
     miss = client.get("/p/" + "a" * 43)
     assert miss.status_code == 404
     assert miss.content == b"not found"
