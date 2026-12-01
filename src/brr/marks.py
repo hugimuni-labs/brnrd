@@ -150,6 +150,7 @@ SHAPES: dict[str, list[tuple[str, str]]] = {
 # Words from marks.html part 6 that name no single kind and state.
 WORDS: dict[str, str] = {
     "waits": "waits for you",
+    "judge": "judge",
     "inbox": "conversation",
 }
 

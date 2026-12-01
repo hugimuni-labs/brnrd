@@ -1035,6 +1035,34 @@ def test_verdicts_age_on_an_idle_board_but_asks_stay_open(parts, monkeypatch):
     assert web["since"] == board._iso(asked_at)
 
 
+
+def test_a_call_exposes_the_persons_last_touch_separately_from_arrival(parts):
+    root = parts.home.root
+    letter = inject_letter(root, to="thread:inbox", body="Prepare the release")
+    append(parts.home, Fact(kind="wish", by="person:ada", id="w-release", data={
+        "wish": "w-release", "says": [[letter, 0, None]], "from": "person",
+        "line": "Prepare the release", "thread": "web",
+    }))
+    result = append(parts.home, Fact(kind="wish.result", by="strand:s-test-work", data={
+        "wish": "w-release", "kind": "pr", "ref": "#7", "line": "Ready", "delivered": True,
+    }))
+    assert parts.step()
+    call = parts.parts["thread/web"]["board"]["calls"][0]
+    assert call["wish"] == "w-release"
+    assert "touched_at" not in call
+
+    touch = append(parts.home, Fact(kind="letter", by="person:ada", id="ada/release-review", data={
+        "from": "person:ada", "to": "thread:web", "wish": "w-release", "body": "I will look at this.",
+    }))
+    assert parts.step()
+    call = parts.parts["thread/web"]["board"]["calls"][0]
+    from brr.loom.runtime.board import _iso
+
+    assert call["at"] == _iso(result.at)
+    assert call["touched_at"] == _iso(touch.at)
+    assert "closed" not in call
+
+
 def test_asks_are_ranked_by_what_they_hold_then_by_age_each_with_its_reason(parts):
     """Letter 12064: an ask that holds a goal comes before one that holds only a wish, then the oldest;
     the top one says so on its card without a reminder (his case: the growth ask w-8jbvlj0c1e1r)."""

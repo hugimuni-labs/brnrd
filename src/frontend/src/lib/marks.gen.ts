@@ -369,5 +369,6 @@ export const SHAPES = {
 } as const;
 export const WORDS = {
 	"waits": "waits for you",
+	"judge": "judge",
 	"inbox": "conversation"
 } as const;

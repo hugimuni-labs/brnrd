@@ -5,7 +5,7 @@
 	import { allCalls, answered } from '../calls.ts';
 	import { stageOf } from '../stages.ts';
 	import { byAt, hm, stepText } from '../text.ts';
-	import { mark } from '../../marks.ts';
+	import { kindWord, mark } from '../../marks.ts';
 	import Mark from '../../Mark.svelte';
 	import LetterTree from './LetterTree.svelte';
 	import Ref from './Ref.svelte';
@@ -195,7 +195,7 @@
 								>{a?.pending
 									? 'sending…'
 									: v.kind === 'verdict'
-										? mark(v.kind, v.state).word
+										? kindWord(v.kind) + ' · ' + mark(v.kind, v.state).word
 										: mark('delivery', 'open').word}</span
 							></span
 						>

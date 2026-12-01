@@ -42,6 +42,8 @@ const home = () => {
 	ask.parent = parent.wish;
 	ask.wish = 'w-grammar0000000';
 	ask.rank = 1;
+	// Bravo arrived before the ask. A person letter touched it after the ask arrived.
+	calls.find((c) => c.wish === BRAVO).touched_at = at(16);
 	parts['thread/charlie'].wishes.push({
 		wish: ask.wish,
 		parent: parent.wish,
@@ -74,7 +76,7 @@ const home = () => {
 
 let B;
 before(async () => {
-	B = await open({ parts: home(), viewport: { width: 390, height: 844 }, hasTouch: true });
+	B = await open({ parts: home(), viewport: { width: 390, height: 844 } });
 	await B.page.locator('[data-phone-place="yours"]').waitFor();
 });
 after(() => B?.close());
@@ -98,6 +100,7 @@ test('the first screen holds the switch and the threads that still have work', a
 	const sw = B.page.getByRole('navigation', { name: 'Board places' });
 	const yours = sw.locator('[data-phone-place="yours"]');
 	equal(await yours.getAttribute('aria-pressed'), 'true');
+	equal(await B.page.locator('[data-focus-switch]').count(), 0);
 	equal(await yours.locator('strong').innerText(), '3');
 	const feed = B.page.locator('[aria-label="Yours"]');
 	deepEqual(
@@ -105,6 +108,20 @@ test('the first screen holds the switch and the threads that still have work', a
 		['w-grammar0000000', BRAVO, 'w-delta0000000']
 	);
 	ok(await feed.getByText('No goal', { exact: true }).isVisible());
+	ok(await feed.getByText('judge', { exact: true }).isVisible());
+	const untouched = home();
+	delete untouched['thread/inbox'].board.calls.find((c) => c.wish === BRAVO).touched_at;
+	B.loom.set(reindex(untouched));
+	await B.page.waitForFunction(
+		(wish) => document.querySelector('[data-yours-wish]')?.getAttribute('data-yours-wish') === wish,
+		BRAVO
+	);
+	B.loom.set(home());
+	await B.page.waitForFunction(
+		() =>
+			document.querySelector('[data-yours-wish]')?.getAttribute('data-yours-wish') ===
+			'w-grammar0000000'
+	);
 	await shot('yours', 1040);
 	await feed.locator('[data-phone-goal="growth"]').click();
 	equal(await feed.locator('article').count(), 2);
@@ -155,39 +172,6 @@ test('the first screen holds the switch and the threads that still have work', a
 	equal(await B.page.locator('#overview [data-thread="bravo"]').count(), 0);
 	equal(await B.page.locator('#overview [data-thread="golf"]').count(), 0);
 	equal(await B.page.locator('#overview [data-thread="foxtrot"]').count(), 0);
-});
-
-test('a horizontal touch moves through the phone places without moving the board', async () => {
-	const { page } = B;
-	const cdp = await page.context().newCDPSession(page);
-	const move = async (x, y, dx, dy) => {
-		await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
-		for (let step = 1; step <= 5; step++) {
-			await cdp.send('Input.dispatchTouchEvent', {
-				type: 'touchMove',
-				touchPoints: [{ x: x + (dx * step) / 5, y: y + (dy * step) / 5 }]
-			});
-		}
-		await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-	};
-	const active = (tab) =>
-		page.locator(`[data-phone-place="${tab}"][aria-pressed="true"]`).waitFor();
-	try {
-		await page.locator('[data-phone-place="yours"]').click();
-		await move(320, 550, -220, -8);
-		await active('work');
-		await move(320, 550, -220, 0);
-		await active('made');
-		await move(100, 550, 210, 8);
-		await active('work');
-		await move(100, 550, 210, 0);
-		await active('yours');
-		equal(await page.locator('#board').evaluate((el) => el.scrollLeft), 0);
-		equal(await page.locator('[data-sheet]').count(), 0);
-	} finally {
-		await cdp.detach();
-		await page.locator('[data-phone-place="work"]').click();
-	}
 });
 
 test('a thread with an ask carries the mark, and its tag opens the thread', async () => {

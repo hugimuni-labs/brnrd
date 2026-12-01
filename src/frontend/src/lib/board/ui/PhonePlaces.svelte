@@ -1,6 +1,6 @@
 <script lang="ts">
 	import Mark from '../../Mark.svelte';
-	import { placeWord, type PlaceMark } from '../../marks.ts';
+	import { kindWord, placeWord, WORDS, type PlaceMark } from '../../marks.ts';
 	import { strip } from '../calls.ts';
 	import ResultStrip from './ResultStrip.svelte';
 	import { judgedDeliveries } from '../item.ts';
@@ -16,7 +16,14 @@
 	const wishes = $derived(b.model?.wishes ?? []);
 	const byWish = $derived(new Map(wishes.map((w) => [w.wish, w])));
 	const byLetter = $derived(new Map(b.letters.map((l) => [l.id, l])));
-	const cards = $derived([...b.lists.asks, ...b.lists.judge]);
+	const cards = $derived(
+		[...b.lists.asks, ...b.lists.judge].sort(
+			({ call: a }, { call: b }) =>
+				(a.touched_at || a.at).localeCompare(b.touched_at || b.at) ||
+				a.at.localeCompare(b.at) ||
+				a.wish.localeCompare(b.wish)
+		)
+	);
 	const groups = $derived([
 		...new Set([...goals.map((g) => g.id), ...cards.flatMap((c) => (c.goal ? [c.goal] : []))]),
 		null
@@ -28,11 +35,6 @@
 	const tabs = $derived<PlaceMark[]>(
 		made.length || place === 'made' ? ['yours', 'work', 'made'] : ['yours', 'work']
 	);
-	export function swipe(direction: -1 | 1) {
-		const next = tabs[tabs.indexOf(place) + direction];
-		if (next) place = next;
-	}
-
 	const colours = ['#566d35', '#79498a', '#31725e', '#665346', '#58636a'];
 	function threadColour(thread: string) {
 		let hash = 0;
@@ -125,7 +127,7 @@
 								><Mark
 									m={ask ? { kind: 'ask', state: 'open' } : { kind: 'delivery', state: 'open' }}
 								/>
-								{ask ? 'ask' : 'delivery · to judge'}</span
+								{ask ? kindWord('ask') : WORDS.judge}</span
 							>
 							<button type="button" class="thread-name" onclick={() => b.go(name)}
 								>{name === 'inbox' ? 'conversation' : name}</button
