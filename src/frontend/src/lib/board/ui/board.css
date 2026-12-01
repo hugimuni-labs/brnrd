@@ -2527,7 +2527,7 @@
 		left: 0;
 		right: 0;
 		bottom: 0;
-		top: max(30dvh, 160px);
+		top: max(calc(30dvh + 36px), 160px);
 		overscroll-behavior: contain;
 		background: #fff;
 		border-radius: 16px 16px 0 0;
