@@ -20,6 +20,18 @@
 	// the local engine, never a remote compute farm. Keep those layers distinct
 	// in the page shape rather than asking paragraphs of copy to repair them.
 	let doorStatuses = $state<Map<string, DoorStatus> | null>(null);
+	let copied = $state(false);
+	let copyTimer: ReturnType<typeof setTimeout> | undefined;
+	async function copyInstall() {
+		try {
+			await navigator.clipboard.writeText(INSTALL_LINE);
+			copied = true;
+			clearTimeout(copyTimer);
+			copyTimer = setTimeout(() => (copied = false), 1500);
+		} catch {
+			// Clipboard unavailable or denied: the line above stays selectable.
+		}
+	}
 	const legalNoticeReady = legalNoticeIsComplete();
 
 	// `/` draws this page while it is still probing for a board (routes/+page.svelte), so its fetches wait for
@@ -132,11 +144,21 @@
 			</p>
 
 			<div class="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">
-				<pre
-					class="panel overflow-x-auto px-4 py-2.5 font-mono text-sm whitespace-pre-wrap text-stone-200 sm:whitespace-pre"
-					aria-label="install brnrd"><code
-						><span class="text-ink-mute select-none">$ </span>{INSTALL_LINE}</code
-					></pre>
+				<div class="flex flex-col gap-2 sm:flex-row sm:items-stretch">
+					<pre
+						class="panel min-w-0 overflow-x-auto px-4 py-2.5 font-mono text-sm whitespace-pre-wrap text-stone-200 sm:flex-none sm:whitespace-pre"
+						aria-label="install brnrd"><code
+							><span class="text-ink-mute select-none">$ </span>{INSTALL_LINE}</code
+						></pre>
+					<button
+						type="button"
+						data-copy-install
+						onclick={copyInstall}
+						class="min-h-11 border border-stone-600 px-4 font-mono text-[12px] tracking-wide text-stone-200 uppercase hover:bg-stone-800"
+						>{copied ? 'copied' : 'copy'}</button
+					>
+					<span class="sr-only" role="status">{copied ? 'Install command copied' : ''}</span>
+				</div>
 				<a
 					href={signinHref}
 					rel="external"

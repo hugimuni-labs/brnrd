@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { INSTALL_LINE } from './install';
 	import { resolve } from '$app/paths';
 	import MessengerDoors from './MessengerDoors.svelte';
 	import PairingCommand from './PairingCommand.svelte';
@@ -214,7 +215,7 @@
 	});
 	let isMobile = $derived(mobileOverride ?? detectedMobile);
 
-	const INSTALL_COMMAND = 'curl -fsSL https://brnrd.dev/install | sh';
+	const INSTALL_COMMAND = INSTALL_LINE;
 
 	let appInstalled = $derived((installations?.length ?? 0) > 0);
 	// "Paired" here means the one-time setup act completed, not "currently
