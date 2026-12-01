@@ -2812,9 +2812,9 @@
 		margin-left: 0;
 	}
 
-	/* The two write boxes (Composer's `box`) carry suffixed ids, so the rules keyed on #compose, #refs and #say are
-	   stated again for them. */
-	.brd [id^='compose-'] {
+	/* The two write boxes (Composer's `box`): the thread's carries suffixed ids, so the rules keyed on #compose and #refs are
+	   stated again for it. */
+	.brd #compose-thread {
 		flex-shrink: 0;
 		border-top: 5px solid var(--h);
 		padding: 10px 16px;
@@ -2823,13 +2823,13 @@
 		align-items: stretch;
 		background: #fff;
 	}
-	.brd [id^='compose-'] label {
+	.brd #compose-thread label {
 		color: var(--h);
 		font-weight: bold;
 		align-self: center;
 		white-space: nowrap;
 	}
-	.brd [id^='compose-'] textarea {
+	.brd #compose-thread textarea {
 		flex: 1;
 		min-width: 0;
 		box-sizing: border-box;
@@ -2841,20 +2841,20 @@
 		border: 1px solid #bbb;
 		padding: 6px 8px;
 	}
-	.brd [id^='compose-'] button {
+	.brd #compose-thread button {
 		font: inherit;
 		padding: 0 18px;
 	}
-	.brd [id^='compose-'] .err,
-	.brd [id^='compose-'] .note {
+	.brd #compose-thread .err,
+	.brd #compose-thread .note {
 		color: #b00;
 		font-size: 11px;
 		align-self: center;
 	}
-	.brd [id^='compose-'] .note {
+	.brd #compose-thread .note {
 		color: #525252;
 	}
-	.brd [id^='compose-'] .say-expand {
+	.brd #compose-thread .say-expand {
 		position: absolute;
 		top: -12px;
 		right: 6px;
@@ -2868,10 +2868,10 @@
 		color: #222;
 		cursor: pointer;
 	}
-	.brd [id^='refs-']:empty {
+	.brd #refs-thread:empty {
 		display: none;
 	}
-	.brd [id^='refs-'] {
+	.brd #refs-thread {
 		flex-shrink: 0;
 		padding: 4px 16px;
 		font-size: 11px;
@@ -2881,11 +2881,11 @@
 		flex-wrap: wrap;
 		background: #fff;
 	}
-	.brd [id^='refs-'] .ref.miss {
+	.brd #refs-thread .ref.miss {
 		color: #c22;
 		border-bottom-style: solid;
 	}
-	.brd [id^='refs-'] .dim {
+	.brd #refs-thread .dim {
 		border: 0;
 	}
 	.brd #board > .slot.conv > .write-area,

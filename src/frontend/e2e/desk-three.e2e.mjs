@@ -158,7 +158,7 @@ for (const browserType of [chromium, webkit]) {
 			await B.page.locator('#board > .slot.opened [data-column="charlie"]').waitFor();
 			const page = B.page;
 			assert.equal(await page.locator('#say').count(), 0, 'no global box at this width');
-			assert.equal(await page.locator('#board > .slot.conv #say-conv').count(), 1);
+			assert.equal(await page.locator('#board > .slot.conv #say').count(), 1);
 			assert.equal(await page.locator('#board > .slot.opened #say-thread').count(), 1);
 			const dup = await page.evaluate(() => {
 				const seen = new Set(),
@@ -172,7 +172,7 @@ for (const browserType of [chromium, webkit]) {
 			assert.deepEqual(dup, [], 'no id occurs twice');
 
 			// type in the conversation's box, then in the thread's: the first text is kept, the second is live
-			const conv = page.locator('#say-conv'),
+			const conv = page.locator('#say'),
 				thr = page.locator('#say-thread');
 			await conv.click();
 			await page.keyboard.type('Asked in the conversation.');
@@ -204,12 +204,37 @@ for (const browserType of [chromium, webkit]) {
 			await kept.click();
 			await shelf.locator('.draft-pick', { hasText: 'Asked in the conversation' }).click();
 			await page.waitForFunction(
-				() => document.querySelector('#say-conv')?.value === 'Asked in the conversation.'
+				() => document.querySelector('#say')?.value === 'Asked in the conversation.'
 			);
-			await page.locator('#say-conv').press('Control+Enter');
+			await page.locator('#say').press('Control+Enter');
 			sent = await waitSent(B, before);
 			assert.equal(sent.thread, undefined, 'the conversation has no thread');
 			assert.equal(sent.body, 'Asked in the conversation.');
+			assert.deepEqual(B.errors, []);
+		} finally {
+			await B.close();
+		}
+	});
+
+	test(`${browserType.name()}: at 1280px a page opened from the other box sends nothing and leaves the first box's text`, async () => {
+		const B = await open({ browserType, viewport: TALL, opened: null });
+		try {
+			await B.page.locator('#overview [data-work-tree] [data-tag="charlie"]').click();
+			await B.page.locator('#board > .slot.opened [data-column="charlie"]').waitFor();
+			const page = B.page;
+			await page.locator('#say').click();
+			await page.keyboard.type('Waiting in the conversation.');
+			await page.locator('#compose-thread .say-expand').click();
+			const text = page.locator('#say-page-thread');
+			await text.waitFor();
+			assert.equal(await text.inputValue(), '', "the other box's page is empty");
+			const send = page.locator('.write-page').getByRole('button', { name: 'send', exact: true });
+			assert.equal(await send.isDisabled(), true, 'its send is off');
+			await text.press('Control+Enter');
+			await page.waitForTimeout(400);
+			assert.equal(sentCount(B), 0, 'nothing posted');
+			await page.keyboard.press('Escape');
+			assert.equal(await page.locator('#say').inputValue(), 'Waiting in the conversation.');
 			assert.deepEqual(B.errors, []);
 		} finally {
 			await B.close();
@@ -228,7 +253,7 @@ for (const browserType of [chromium, webkit]) {
 			const text = page.locator('#say-page-thread');
 			await text.waitFor();
 			assert.equal(await text.inputValue(), 'From the thread box.');
-			assert.equal(await page.locator('#say-page-conv').count(), 0, 'one page stands');
+			assert.equal(await page.locator('#say-page').count(), 0, 'one page stands');
 			const before = sentCount(B);
 			await page.locator('.write-page').getByRole('button', { name: 'send', exact: true }).click();
 			const sent = await waitSent(B, before);

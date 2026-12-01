@@ -4,10 +4,11 @@
 	import CallCard from './CallCard.svelte';
 	import DraftComments from './DraftComments.svelte';
 	import { tick, untrack } from 'svelte';
-	// `box` is set only where two boxes stand on one screen (a desktop's conversation and its opened thread): it suffixes
-	// the ids, and the live text shows in the box of its own thread only. Without it nothing here differs.
+	// `box` is set only where two boxes stand on one screen (a desktop's conversation and its opened thread): the
+	// thread's box suffixes its ids (the conversation's keeps the bare ones), and the live text shows in the box of its
+	// own thread only. Without it nothing here differs.
 	let { thread, box }: { thread?: string; box?: string } = $props();
-	const sfx = box ? '-' + box : '';
+	const sfx = box === 'thread' ? '-thread' : '';
 	const b = board();
 	const freshCard = $derived(
 		b.fresh ? (b.lists.asks.find((c) => c.call.wish === b.fresh) ?? null) : null
@@ -163,6 +164,7 @@
 	};
 	const closePage = () => paged?.close();
 	const pageSend = async () => {
+		if (!owns) return;
 		await b.send(box ? mine : thread);
 		if (!b.draft.trim()) closePage();
 	};
@@ -381,8 +383,11 @@
 							? ' · answer'
 							: ''}</span
 					>
-					<button type="button" class="wp-send" disabled={b.sendingMessage} onclick={pageSend}
-						>send</button
+					<button
+						type="button"
+						class="wp-send"
+						disabled={b.sendingMessage || !owns}
+						onclick={pageSend}>send</button
 					>
 				</div>
 				<textarea
