@@ -90,9 +90,13 @@ def test_a_platform_without_the_read_gives_none_on_any_host(monkeypatch, tmp_pat
     assert thread_cpu() is None
     monkeypatch.setattr(sys, "platform", "linux")  # Linux with no task tree: the tasks argument, not this host's /proc
     assert cpugauge._linux(str(tmp_path / "absent")) is None
-    monkeypatch.setattr(cpugauge, "_linux", lambda: cpugauge._linux(str(tmp_path / "absent")))
+    real = cpugauge._linux  # bound first: the patch below replaces the name it would look up
+    monkeypatch.setattr(cpugauge, "_linux", lambda: real(str(tmp_path / "absent")))
     assert cpugauge._reader() is None
     assert thread_cpu() is None
+    _task(tmp_path, 1, schedstat="1000000000 0 0\n")  # the same patch on a tree that exists reads
+    monkeypatch.setattr(cpugauge, "_linux", lambda: real(str(tmp_path)))
+    assert cpugauge._reader() is not None
 
 
 def _task(root, tid, schedstat=None, stat=None):
