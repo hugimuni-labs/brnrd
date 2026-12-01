@@ -7,6 +7,7 @@
 	import Mark from '../../Mark.svelte';
 	import { callMark } from '../calls.ts';
 	import { hm, hue } from '../text.ts';
+	import type { Strip } from '../calls.ts';
 	import type { Call } from '../types.ts';
 
 	let {
@@ -22,6 +23,10 @@
 		onWrite,
 		onTag,
 		onOpen = undefined,
+		strip = null,
+		onStrip = undefined,
+		pinned = false,
+		result = undefined,
 		children
 	}: {
 		call: Call;
@@ -36,6 +41,12 @@
 		onWrite: () => void;
 		onTag: () => void;
 		onOpen?: () => void;
+		// a verdict's result as one strip; a tap rolls it up in the thread's sheet
+		strip?: Strip | null;
+		onStrip?: () => void;
+		// in the sheet the buttons stay at the bottom while the result scrolls
+		pinned?: boolean;
+		result?: Snippet;
 		children?: Snippet;
 	} = $props();
 
@@ -72,7 +83,15 @@
 	</div>
 	<p class="sentence">{call.line}</p>
 	{#if call.why}<div class="why" class:desk-why={desk} data-rank={call.rank}>{call.why}</div>{/if}
-	<div class="btns">
+	{#if strip && onStrip}
+		<button type="button" class="strip" data-strip={strip.kind} onclick={() => onStrip()}
+			><span class="sk">{strip.label}</span><span class="sd">{strip.detail || strip.ref}</span><span
+				class="go">open ▸</span
+			></button
+		>
+	{/if}
+	{@render result?.()}
+	<div class="btns" class:pinned>
 		<button
 			type="button"
 			class="p"
@@ -80,7 +99,9 @@
 			disabled={sending}
 			onclick={() => onPick()}>{sending ? 'sending…' : ask ? 'done' : 'accept'}</button
 		>
-		<button type="button" data-act="correct" onclick={() => onWrite()}>write…</button>
+		<button type="button" data-act="correct" onclick={() => onWrite()}
+			>{ask ? 'write…' : 'correct'}</button
+		>
 	</div>
 	{@render children?.()}
 </div>

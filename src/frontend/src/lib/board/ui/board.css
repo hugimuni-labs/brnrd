@@ -2553,3 +2553,62 @@
 		display: block;
 	}
 }
+
+/* A verdict's result as one strip under the sentence (G5, G7), and the same result opened in the thread's sheet (G6). */
+.brd .call.fcard button.strip {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	width: 100%;
+	margin: 6px 0 2px;
+	padding: 5px 8px;
+	font: inherit;
+	font-size: 12.5px;
+	text-align: left;
+	color: #171717;
+	background: #fafafa;
+	border: 1px solid #e0e0e0;
+	cursor: pointer;
+}
+.brd .call.fcard button.strip .sk {
+	font-weight: 600;
+	flex: 0 0 auto;
+}
+.brd .call.fcard button.strip .sd {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	color: #666;
+	font-size: 11.5px;
+}
+.brd .call.fcard button.strip .go {
+	flex: 0 0 auto;
+	color: #666;
+}
+.brd .sheet-call .opened-result {
+	margin: 8px 0 4px;
+	padding: 8px 10px;
+	border: 1px solid #bbb;
+	background: #fff;
+	font-size: 12.5px;
+	line-height: 1.45;
+	overflow-wrap: anywhere;
+}
+.brd .sheet-call .opened-result p {
+	margin: 4px 0;
+}
+.brd .sheet-call .opened-result img {
+	display: block;
+	max-width: 100%;
+}
+.brd .call.fcard .btns.pinned {
+	position: sticky;
+	bottom: 0;
+	z-index: 1;
+	margin: 6px -10px -7px;
+	padding: 8px 10px;
+	background: #fff;
+	border-top: 1px solid #171717;
+}

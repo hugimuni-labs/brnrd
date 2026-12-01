@@ -14,6 +14,8 @@
 	import LetterTree from './LetterTree.svelte';
 	import Ledger from './Ledger.svelte';
 	import Calls from './Calls.svelte';
+	import Ref from './Ref.svelte';
+	import { strip } from '../calls.ts';
 
 	import { board, WINDOW } from './board.svelte.ts';
 	import { landAt } from '../place.ts';
@@ -196,6 +198,7 @@
 	<div class="messages" bind:this={pane} {onscroll}>
 		{#if sheetCard}
 			{@const sheetCall = sheetCard.call}
+			{@const sheetResult = strip(sheetCall, b.model?.wishes ?? [])}
 			<div class="sheet-call">
 				<CallCard
 					call={sheetCall}
@@ -210,7 +213,21 @@
 						)}
 					onWrite={() => b.answer(sheetCall.wish, 'correct', sheetCall.delivery_id)}
 					onTag={() => b.go(t.id)}
-				/>
+					pinned
+				>
+					{#snippet result()}
+						{#if sheetResult}
+							<div class="opened-result" data-result={sheetResult.kind}>
+								<b>{sheetResult.label}</b>
+								{#if sheetResult.detail}<p>{sheetResult.detail}</p>{/if}
+								{#if sheetResult.kind === 'picture' && /^https?:/.test(sheetResult.ref)}
+									<img src={sheetResult.ref} alt={sheetResult.detail || sheetResult.label} />
+								{/if}
+								<p class="ref-line"><Ref ref={sheetResult.ref} /></p>
+							</div>
+						{/if}
+					{/snippet}
+				</CallCard>
 			</div>
 		{/if}
 		{#if !inbox}
