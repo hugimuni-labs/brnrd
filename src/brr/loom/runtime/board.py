@@ -573,16 +573,22 @@ def _person_owed(facts, home: Home) -> dict[str, bool]:
 
 def board_threads(home: Home, facts, config, person: str | None = None, typed: dict | None = None) -> tuple[dict, dict, list, dict]:
     """``(snapshot, told, letters, wish rows)``: snapshot v1 with each thread's board state, steps and opening."""
+    lap = laps("bt")
     raw = told_of(facts)  # the projection the beads read too: one union of the wish facts per change
+    lap("told")
     snap = assemble(home, facts, config, told=raw)
+    lap("assemble")
     root = home.root / "self"
     main_name = home.main_thread()
     for t in snap.get("threads") or []:
         t["steps"] = steps_of(root, t["id"])
         if t.get("plan") and (size := plan_bytes(root, t["id"])) is not None:
             t["plan"] = dict(t["plan"], bytes=size, **({"cap": PLAN_CAP} if t["id"] == main_name else {}))
+    lap("steps")
     letters, told = letters_of(facts, typed, raw)
+    lap("letters")
     calls = calls_of(snap.get("threads") or [], raw, facts)
+    lap("calls")
     opened = {}  # a thread opens with its first letter or lease, whichever came first: idle keeps that place (4921)
     ends = {}  # strand → its last body's (cause, at)
     for f in facts:
@@ -596,6 +602,7 @@ def board_threads(home: Home, facts, config, person: str | None = None, typed: d
             opened[name] = f.at
         if f.kind == "attempt.ended":
             ends[f.data.get("strand")] = (f.data.get("cause"), _iso(f.at))
+    lap("scan")
     left, parked = {}, {}
     for w in raw.values():
         if not w.open or w.state == "delivered":
@@ -609,10 +616,13 @@ def board_threads(home: Home, facts, config, person: str | None = None, typed: d
         at = _iso(read["at"])
         if at > parked.get(thread, ("",))[0]:
             parked[thread] = (at, read["reading"], wish.id)
+    lap("waits")
     from .owners import unanswered_by_thread
     marks = thread_marks(snap.get("threads") or [], raw, unanswered_by_thread(facts, main_snapshot(home)))
+    lap("marks")
     now = time.time()
     person_owed = _person_owed(facts, home)
+    lap("owed")
     for t in snap.get("threads") or []:
         last = ((t.get("strands") or [{}])[-1]).get("id")
         at, why, wid = parked.get(t["id"], (None, None, None))
@@ -622,6 +632,7 @@ def board_threads(home: Home, facts, config, person: str | None = None, typed: d
             t["board"].update(marks.get(t["id"], {}))
         if t["id"] in opened:
             t["opened_at"] = _iso(opened[t["id"]])
+    lap("state")
     return snap, raw, letters, told
 
 

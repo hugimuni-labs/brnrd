@@ -132,3 +132,21 @@ def test_a_still_ledger_asks_for_opened_results_once(ledger, monkeypatch):
         "thread": "work", "repo": "brnrd", "number": 43, "url": url + "3", "head": "loom/work"}))
     held()
     assert calls["opened_results"] > settled
+
+
+def test_board_threads_names_each_stage_once_per_call(ledger):
+    """rc.threads was 57% of a recompute and one number: the stages inside it now each have a row."""
+    from brr.loom import runtime
+    from brr.loom.runtime import board, tally
+    home, seat = ledger
+    channel(home)
+    person_wish(home, seat, "Ship the parser")
+    facts = shared_reader(home).refresh(home)
+    before = tally.snapshot()
+    with projection_cache():
+        board.board_threads(home, facts, load_config(home.root))
+    after = tally.snapshot()
+    stages = ("told", "assemble", "steps", "letters", "calls", "scan", "waits", "marks", "owed", "state")
+    for stage in stages:
+        name = f"bt.{stage}"
+        assert after[name][0] - before.get(name, (0, 0.0))[0] == 1, name
