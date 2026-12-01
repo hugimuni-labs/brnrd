@@ -12,5 +12,15 @@ export function timeLabel(at: string, now: number): string {
 	return `${d.getDate()} ${MONTHS[d.getMonth()]}${year} ${clock}`;
 }
 
+export function dayLabel(at: string, now: number): string {
+	const date = new Date(at);
+	const today = new Date(now);
+	const when = date.toDateString();
+	if (when === today.toDateString()) return 'Today';
+	today.setDate(today.getDate() - 1);
+	if (when === today.toDateString()) return 'Yesterday';
+	return date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
 // The first lines a long message shows before "more".
 export const CLAMP_LINES = 6;

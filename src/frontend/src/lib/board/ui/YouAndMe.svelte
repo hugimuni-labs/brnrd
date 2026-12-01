@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { SvelteSet } from 'svelte/reactivity';
 	import { board } from './board.svelte.ts';
-	import { CLAMP_LINES, timeLabel } from '../youandme.ts';
+	import { CLAMP_LINES, dayLabel, timeLabel } from '../youandme.ts';
 	import { byAt, dated } from '../text.ts';
 	import type { Activity, Letter } from '../types.ts';
 
@@ -29,24 +29,12 @@
 		opened: 'Pull request opened'
 	};
 	const day = (at: string) => new Date(at).toDateString();
-	const dayLabel = (at: string) => {
-		const when = day(at);
-		const now = new Date(b.now);
-		if (when === now.toDateString()) return 'Today';
-		now.setDate(now.getDate() - 1);
-		if (when === now.toDateString()) return 'Yesterday';
-		return new Date(at).toLocaleDateString(undefined, {
-			day: 'numeric',
-			month: 'short',
-			year: 'numeric'
-		});
-	};
 </script>
 
 <div class="you">
 	{#each items as item, i (item.id)}
 		{#if i === 0 || day(items[i - 1].at) !== day(item.at)}
-			<div class="day">{dayLabel(item.at)}</div>
+			<div class="day">{dayLabel(item.at, b.now)}</div>
 		{/if}
 		{#if 'letter' in item && item.letter}
 			{@const letter = item.letter}
@@ -62,7 +50,12 @@
 						{#if letter.threads?.length}<span>{letter.threads.join(', ')}</span>{/if}
 						<span>{letter.id}</span>
 						{#if letter.re}<span>Reply to {letter.re}</span>{/if}
-						{#if letter.page}<a href={letter.page.url}>{letter.page.name}</a>{/if}
+						{#if letter.page}
+							<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an external live page -->
+							<a href={letter.page.url} target="_blank" rel="noopener noreferrer"
+								>{letter.page.name}</a
+							>
+						{/if}
 					</div>
 				{/if}
 			</article>

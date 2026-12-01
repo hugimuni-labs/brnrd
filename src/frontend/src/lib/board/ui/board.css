@@ -2527,7 +2527,7 @@
 		left: 0;
 		right: 0;
 		bottom: 0;
-		top: max(30dvh, 120px);
+		top: max(30dvh, 160px);
 		overscroll-behavior: contain;
 		background: #fff;
 		border-radius: 16px 16px 0 0;
@@ -2681,6 +2681,9 @@
 	}
 	.brd #resident button.closed {
 		display: none;
+	}
+	.brd .conversation-sheet {
+		top: 88px;
 	}
 }
 @media (min-width: 800px) {

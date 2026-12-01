@@ -15,6 +15,7 @@
 	let landed = $state(false);
 
 	const letters = $derived.by(() => {
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- temporary deduplication for this derivation
 		const rows = new Map<string, Letter>();
 		for (const [name] of pages)
 			for (const letter of loaded.get(name)?.letters ?? []) rows.set(letter.id, letter);
