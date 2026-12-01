@@ -165,7 +165,8 @@ type PresenceLetter = {
 	wish?: string;
 	state?: string;
 };
-// The inbox seat. `now` is the plan's next wish line. `doing` is `plan` when that is the source.
+// The inbox seat. `now` is the wish line the seat moved last since it was seated (`doing` is `moved`), else the plan's
+// next wish line (`plan`).
 // `wait` names a park, a timer or a letter still owed, and says the next message only when nothing else will wake it.
 export type Presence = {
 	strand?: string;

@@ -192,3 +192,22 @@ def test_new_beside_open_wishes_echoes_the_steer(ledger):
 def test_parse_plan_reads_plain_rows():
     text = "# T\n\n## Plan\n- Read the ledger · re: w-a\n- [x] Old tick\n- [ ] Old open\n\n## Notes\n- not a row\n"
     assert parse_plan(text) == [(None, "Read the ledger · re: w-a"), (True, "Old tick"), (False, "Old open")]
+
+
+def test_the_seat_line_names_the_wish_the_seat_moved_not_the_oldest(ledger, monkeypatch):
+    home, seat = ledger
+    old = heard(home, seat, "Old stuck wish")
+    new = heard(home, seat, "Fresh wish")
+    monkeypatch.setattr(type(home), "main_thread", lambda self: "work")
+    monkeypatch.setattr(snapshot, "_state", lambda now: "working")  # the leased strand is in the seat
+    config = load_config(home.root)
+
+    def line():
+        shown = snapshot.presence(snapshot.View(home, read_facts(home), config))
+        assert shown["state"] in {"working", "holding"}
+        return shown["now"], shown["doing"]
+
+    assert line() == ("Old stuck wish", "plan")  # nothing moved since seating: the plan's head
+    assert old != new
+    command(home, seat, "wish", new, "--left", "ship it")
+    assert line() == ("Fresh wish", "moved")

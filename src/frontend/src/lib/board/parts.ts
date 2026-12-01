@@ -150,7 +150,11 @@ export function residentText(p: Presence | undefined, fuel: Fuel[] | undefined):
 	}
 	if (p.now) {
 		const step = p.step ? ` The step still on that wish: ${p.step}.` : '';
-		lines.push(`Doing the plan's next line, not live work: ${p.now}.${step}`);
+		const lead =
+			p.doing === 'moved'
+				? 'On the wish it moved last, not live work'
+				: "Doing the plan's next line, not live work";
+		lines.push(`${lead}: ${p.now}.${step}`);
 	}
 	if (p.letters?.length) {
 		const bits = p.letters.map((letter) => {
