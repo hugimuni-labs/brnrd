@@ -418,11 +418,31 @@ def _wake_line(v: View, thread: str, row: dict, seated: bool, strand: str | None
     return "wakes on " + ", and ".join(reasons)
 
 
+def _moved_line(v: View, thread: str, strand: str, since) -> str | None:
+    """The line of the person's wish this seat touched last since its lease began.
+
+    A left, a pick, a park or other read, or a result, each stamped by this strand and already
+    recorded with its time on the wish; the newest wins. None when the seat has moved nothing."""
+    me, floor = f"strand:{strand}", _iso(since)
+    best, line = floor, None
+    for wish in v.told.values():
+        if wish.thread != thread or wish.sender != "person" or not wish.open:
+            continue
+        marks = [m["at"] for m in wish.lefts if m.get("by") == me]
+        marks += [wish.pick["at"]] if wish.pick and wish.pick.get("by") == me else []
+        marks += [r["at"] for r in (*wish.reads, *wish.results) if r.get("writer") == me]
+        for at in marks:
+            if _iso(at) > best:
+                best, line = _iso(at), wish.line
+    return line
+
+
 def presence(v: View) -> dict | None:
     """The inbox seat, working or empty.
 
     An empty seat is still a presence, so the board can say the sentence.
-    ``now`` is the plan's next wish line, from ``progress``, not live activity.
+    ``now`` is the wish line the seat moved last since it was seated (``doing`` "moved"), else the
+    plan's next wish line from ``progress`` (``doing`` "plan"), not live activity.
     A left step, when the seat wrote one, is the last thing it said it would do.
     """
     thread = v.home.main_thread()
@@ -443,7 +463,8 @@ def presence(v: View) -> dict | None:
         body = v.state.bodies.get(strand) if strand else None
         since = _iso(end.at) if end is not None else _iso(body.at) if body is not None else None
     plan = progress(v.told, thread) or {}
-    now_line = plan.get("next")
+    moved = _moved_line(v, thread, strand, lease.at) if seated and strand and lease is not None else None
+    now_line = moved or plan.get("next")
     step = None
     if now_line:
         match = next((wish for wish in v.told.values()
@@ -455,7 +476,7 @@ def presence(v: View) -> dict | None:
     entry = {
         "strand": strand, "thread": thread,
         "state": word if seated else "empty",
-        "since": since, "now": now_line, "doing": "plan" if now_line else None,
+        "since": since, "now": now_line, "doing": ("moved" if moved else "plan") if now_line else None,
         "step": step, "owed": row["owed"],
         "body": label if seated else None,
         "last_body": None if seated else label,
