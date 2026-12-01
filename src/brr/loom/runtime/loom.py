@@ -2999,10 +2999,13 @@ def tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
         router.projection_revision = router.reader.revision
     with projection_cache(router.projections), tick_inputs():
         facts = router.begin_tick(facts)
+        lap("ingest.begin")
         facts = _ingest(home, facts, router.config.router_ttl)
+        lap("ingest.ports")
         facts = _grant_landed(home, facts)
+        lap("ingest.landed")
         facts = _grant_opened(home, facts)
-        lap("ingest")
+        lap("ingest.opened")
         # A shared input needs one cache validation per tick across all boundaries.
         render_stats = _RENDER_STATS.set({})
         try:
@@ -3064,8 +3067,8 @@ def _grant_landed(home: Home, facts: list[Fact]) -> list[Fact]:
 
 def _grant_opened(home: Home, facts: list[Fact]) -> list[Fact]:
     """A pull request opened on a thread with one open wish is that wish's result."""
-    from .wishes import opened_results, told
-    for fact in opened_results(told(facts), kind_facts(facts, "pr.opened"), f"loom:{home.install_id()}"):
+    from .wishes import opened_results_of
+    for fact in opened_results_of(facts, f"loom:{home.install_id()}"):
         facts.append(append(home, fact))
     return facts
 

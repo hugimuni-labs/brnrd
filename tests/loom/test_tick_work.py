@@ -92,3 +92,43 @@ def test_the_snapshot_and_the_boundary_read_the_same_wishes(ledger):
     with projection_cache():
         view = snapshot.View(home, facts, load_config(home.root))
         assert view.told is told(facts)
+
+
+def test_a_still_ledger_asks_for_opened_results_once(ledger, monkeypatch):
+    """_grant_opened ran opened_results every tick, 12 ms over this ledger's 382 pull requests."""
+    from brr.loom.runtime.loom import _grant_opened
+    home, seat = ledger
+    channel(home)
+    person_wish(home, seat, "Ship the parser")
+    url = "https://github.com/hugimuni-labs/brnrd/pull/42"
+    append(home, Fact(kind="pr.opened", by="strand:s-aaaa-test", data={
+        "thread": "work", "repo": "brnrd", "number": 42, "url": url, "head": "loom/work"}))
+    calls = Counter()
+    real = wishes_mod.opened_results
+
+    def counted(*args, **kwargs):
+        calls["opened_results"] += 1
+        return real(*args, **kwargs)
+    monkeypatch.setattr(wishes_mod, "opened_results", counted)
+
+    def held():
+        facts = shared_reader(home).refresh(home)
+        with projection_cache():
+            _grant_opened(home, facts)
+
+    held()
+    held()  # the first one's own result is news to it: one rebuild, and then nothing
+    settled = calls["opened_results"]
+    assert told(shared_reader(home).refresh(home))
+    assert [r["ref"] for w in told(shared_reader(home).refresh(home)).values() for r in w.results] == [url]
+    for _ in range(5):
+        held()
+    append(home, Fact(kind="router.renewed", by="loom:aaaa", data={"gen": 1, "install": "aaaa"}))
+    for _ in range(5):
+        held()
+    assert calls["opened_results"] == settled
+
+    append(home, Fact(kind="pr.opened", by="strand:s-aaaa-test", data={
+        "thread": "work", "repo": "brnrd", "number": 43, "url": url + "3", "head": "loom/work"}))
+    held()
+    assert calls["opened_results"] > settled

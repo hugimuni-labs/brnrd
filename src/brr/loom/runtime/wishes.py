@@ -516,6 +516,19 @@ def opened_results(found: dict[str, Wish], opened: Iterable[Fact], by: str) -> l
     return out
 
 
+def opened_results_of(facts, by: str) -> list[Fact]:
+    """``opened_results`` over the ledger, once per change to a kind it reads.
+
+    A held tick asks every tick; the answer moves only when a wish row, a letter
+    or a ``pr.opened`` arrives, never on a renewal.
+    """
+    from .project import cached_projection
+    return cached_projection(
+        facts, "opened-results", (by,),
+        lambda rows: opened_results(told(facts), [f for f in rows if f.kind == "pr.opened"], by),
+        kinds=WISH_KINDS + ("pr.opened",))
+
+
 def plan_word(found: dict[str, Wish], thread: str) -> str:
     plan = progress(found, thread)
     return f"{plan['done']}/{plan['total']}" if plan else "—"

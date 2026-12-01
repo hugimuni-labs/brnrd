@@ -216,5 +216,6 @@ def test_a_real_tick_counts_its_stages(tmp_path):
     before = tally.snapshot()
     tick_once(home, {}, "fake", "haiku", router)
     after = tally.snapshot()
-    for name in ("tick", "tick.read", "tick.ingest", "tick.bodies", "tick.observe", "tick.route", "tick.speak"):
+    for name in ("tick", "tick.read", "tick.ingest.begin", "tick.ingest.ports", "tick.ingest.landed",
+                 "tick.ingest.opened", "tick.bodies", "tick.observe", "tick.route", "tick.speak"):
         assert after[name][0] - before.get(name, (0, 0.0))[0] == 1, name
