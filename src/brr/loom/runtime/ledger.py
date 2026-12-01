@@ -15,6 +15,7 @@ from brr.daemon2.facts import Fact, keep, union
 
 from .home import Home, mint, thread_of
 from .registry import admit, resource_of
+from .tally import counted
 
 
 class LedgerConflict(RuntimeError):
@@ -458,6 +459,7 @@ class LedgerReader:
             self.seen = (root, marker, now)
             return view
 
+    @counted("scan")
     def _scan(self, root: str) -> LedgerView:
         # Path.glob plus a Path sort costs more than the stats below; keep the parts order.
         names = sorted((directory, name) for directory in _names(root, dirs=True)
@@ -640,6 +642,7 @@ def _heal_tail(path: Path) -> None:
 ON_CONTENDED = None
 
 
+@counted("append")
 def append(home: Home, fact: Fact) -> Fact:
     """Append ``fact``. Same id + same content is a no-op; different content raises.
 

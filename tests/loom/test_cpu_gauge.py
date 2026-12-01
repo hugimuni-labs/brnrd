@@ -3,6 +3,7 @@ import threading
 import time
 
 from brr.loom.runtime.cpugauge import Gauge, shares, thread_cpu
+from brr.loom.runtime import tally
 
 
 def test_the_real_read_ranks_a_burning_thread_over_a_sleeping_one():
@@ -66,7 +67,8 @@ def test_the_line_names_threads_over_the_floor_and_what_no_thread_accounts_for()
     now[0], cpu[0] = 60.0, 18.0  # 30% of a core, 15.7 seconds of it read
     gauge.step()
     (line,) = lines
-    assert line.startswith("gauge: cpu 30% of a core over 60s; MainThread 20% board 6%; unread 4%; bodies 4; read ")
+    assert line.startswith("gauge: cpu 30% of a core over 60s; MainThread 20% board 6%; unread 4%; bodies 4; "
+                           "tick 0/0ms board 0/0ms recompute 0/0ms scan 0/0ms append 0/0ms; read ")
     assert "tiny" not in line
 
 
@@ -125,3 +127,50 @@ def test_linux_reads_a_task_tree_by_tid(tmp_path, monkeypatch):
     with pytest.raises(FileNotFoundError):  # a thread that ended is a missing directory
         read(Thread(native_id=99))
     assert cpugauge._linux(str(tmp_path / "absent")) is None
+
+
+def test_the_line_prints_the_difference_of_the_counts_and_a_zero_as_a_zero():
+    lines, now = [], [0.0]
+    reads = iter([{"tick": (10, 1.0), "scan": (5, 0.5)}, {"tick": (22, 1.41), "scan": (12, 0.535), "append": (30, 0.06)}])
+    gauge = Gauge(lines.append, lambda: 2, clock=lambda: now[0], usage=lambda: 0.0, threads=lambda: None,
+                  tallies=lambda: next(reads))
+    gauge.step()
+    now[0] = 60.0
+    gauge.step()
+    (line,) = lines
+    assert "tick 12/410ms board 0/0ms recompute 0/0ms scan 7/35ms append 30/60ms" in line
+
+
+def test_a_counted_act_moves_its_row_by_one_and_a_probe_adds_the_threads_cpu():
+    before = tally.snapshot()
+
+    @tally.counted("scan")
+    def work():
+        sum(range(200000))
+        return 7
+
+    assert work() == 7
+    with tally.probe("recompute"):
+        pass
+    after = tally.snapshot()
+    assert after["scan"][0] - before.get("scan", (0, 0.0))[0] == 1
+    assert after["scan"][1] > before.get("scan", (0, 0.0))[1]
+    assert after["recompute"][0] - before.get("recompute", (0, 0.0))[0] == 1
+
+
+def test_the_acts_the_line_names_are_counted_where_they_happen(tmp_path):
+    """One append and one forced scan through the real callers move ``append`` and ``scan`` by one each."""
+    from brr.loom.runtime.home import Home
+    from brr.loom.runtime.ledger import LedgerReader, inject_letter
+
+    home = Home(tmp_path)
+    home.facts_dir().mkdir(parents=True, exist_ok=True)
+    before = tally.snapshot()
+    inbox = tmp_path / "self" / "threads" / "inbox"
+    inbox.mkdir(parents=True)
+    (inbox / "README.md").write_text("# inbox\n")
+    inject_letter(tmp_path, to="thread:inbox", body="one")
+    LedgerReader().now(home)
+    after = tally.snapshot()
+    for name in ("append", "scan"):
+        assert after[name][0] - before.get(name, (0, 0.0))[0] == 1, name

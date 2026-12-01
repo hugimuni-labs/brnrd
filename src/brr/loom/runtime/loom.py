@@ -32,6 +32,7 @@ from .health import Health, body_line
 from .roomsense import room_line
 from .library import problem_line
 from .since import since_gone
+from .tally import counted
 from .update import Updater, moved_line, checkout_lock
 from .home import Home, atomic_write, is_channel, mint, notice_id
 from .ledger import LedgerView, kind_facts, LedgerConflict, append, read_facts
@@ -2978,6 +2979,7 @@ def _displace(home: Home, facts: list[Fact]) -> None:
                    f" {len(live)} live bodies over max_held {limit:g}")
 
 
+@counted("tick")
 def tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
               router=None) -> None:
     """One read of the ledger, then ingest, route, boundaries, reap.

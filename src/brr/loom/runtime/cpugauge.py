@@ -9,7 +9,11 @@ read, gives ``None`` and the line carries the process share and the live bodies 
 
 One line a minute, prefix ``gauge:``::
 
-    gauge: cpu 31% of a core over 60s; MainThread 18% board 6% loom-parts 2%; unread 5%; bodies 4; read 0.8ms
+    gauge: cpu 31% of a core over 60s; MainThread 18% board 6% loom-parts 2%; unread 5%; bodies 4; tick 12/410ms board 12/20ms recompute 3/80ms scan 7/35ms append 30/60ms; read 0.8ms
+
+``tick``, ``board`` (a whole board step), ``recompute`` (the board's compute inside it), ``scan`` (every
+``LedgerReader._scan``, any thread) and ``append`` (ledger writes by this process) are ``count/ms`` over the
+window, the ms being the CPU of the thread that ran each (:mod:`.tally`). A zero is printed as a zero.
 
 The shares are per core. Threads are keyed by name (``threading`` name, as the profiles use) and
 summed when several share one. A thread that began inside the window counts from its birth; one that
@@ -27,10 +31,13 @@ import time
 from collections import defaultdict
 
 from .cpu import used
+from .tally import snapshot
 
 EVERY = 60.0
 #: A thread under this share of a core is left off the line (it still counts in the process share).
 FLOOR = 0.005
+#: The acts the line counts, in print order (the rows :mod:`.tally` keeps).
+WORK = ("tick", "board", "recompute", "scan", "append")
 
 
 def _mach():
@@ -131,10 +138,10 @@ class Gauge:
     """One ``gauge:`` line a minute; call :meth:`step` from the loop, cheap between lines."""
 
     def __init__(self, log, bodies, clock=time.monotonic, usage=used, threads=thread_cpu, every: float = EVERY,
-                 cost=time.thread_time):
+                 cost=time.thread_time, tallies=snapshot):
         self.log, self.bodies, self.clock, self.usage, self.threads = log, bodies, clock, usage, threads
-        self.every, self.cost = every, cost
-        self.last: tuple[float, float, dict | None] | None = None
+        self.every, self.cost, self.tallies = every, cost, tallies
+        self.last: tuple[float, float, dict | None, dict] | None = None
 
     def step(self) -> None:
         now = self.clock()
@@ -142,7 +149,7 @@ class Gauge:
             return
         try:
             started = self.cost()
-            reading = (now, self.usage(), self.threads())
+            reading = (now, self.usage(), self.threads(), self.tallies())
             spent = self.cost() - started
             if self.last is not None:
                 self._say(self.last, reading, spent)
@@ -168,4 +175,14 @@ class Gauge:
             line += f"; bodies {self.bodies()}"
         except Exception:  # noqa: BLE001
             pass
+        line += "; " + " ".join(self._work(before[3], after[3]))
         self.log(f"{line}; read {spent * 1000:.1f}ms")
+
+    @staticmethod
+    def _work(before: dict, after: dict) -> list[str]:
+        out = []
+        for name in WORK:
+            n1, c1 = after.get(name, (0, 0.0))
+            n0, c0 = before.get(name, (0, 0.0))
+            out.append(f"{name} {n1 - n0}/{max(0.0, c1 - c0) * 1000:.0f}ms")
+        return out

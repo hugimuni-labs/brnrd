@@ -42,6 +42,7 @@ from .project import cached_projection, fold, is_notice, projection_cache, sende
 from .snapshot import _iso, assemble
 from .wishes import EXPIRES, Say, _person, receipt, told as told_of, waits_on, wishes
 from . import tooltrace
+from .tally import counted, probe
 from brr import emotes
 
 TICK = 0.25  # seconds between stats of the ledger and the rooms; a still home costs a few stats
@@ -1171,6 +1172,7 @@ class Parts:
         self.stop = threading.Event()
         self.said: dict[tuple[str, str, str | None], tuple[float, dict]] = {}  # (wish, verdict) -> (when, the answer sent)
 
+    @counted("board")
     def step(self) -> bool:
         """One recompute when the ledger moved, one re-cut of the tapes when only they did, and a fuel splice when
         only ``loom/usage`` moved. True when a part's hash moved.
@@ -1191,7 +1193,7 @@ class Parts:
         verdict_aged = self.verdict_deadline is not None and self.verdict_deadline < time.time()
         if revision != self.revision or typed or verdict_aged or not self.parts:
             self.revision, self.taped, self.tape_at = revision, False, now
-            with projection_cache(self.cache):
+            with projection_cache(self.cache), probe("recompute"):
                 parts = compute(self.home, facts, self.config_of(), self.tape.tools, self.tape.live, self.person,
                                 self.typed)
             self.verdict_deadline = min(
