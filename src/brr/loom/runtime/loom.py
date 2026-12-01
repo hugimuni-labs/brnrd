@@ -2309,6 +2309,7 @@ def _repaired(facts, strand, gen) -> str:
 RENDER_MAX_AGE = 30.0
 _RENDERS: dict[str, tuple] = {}
 _READING: list = [None]
+_BYTECODE = os.sep + "__pycache__" + os.sep
 _RENDER_STATS = ContextVar("loom_render_stats", default=None)
 
 
@@ -2318,7 +2319,12 @@ def _note_read(event, args):
     if reading is None or reading[0] != threading.get_ident():
         return
     if event in ("open", "os.listdir", "os.scandir") and args and isinstance(args[0], (str, bytes, os.PathLike)):
-        reading[1].add(os.fsdecode(args[0]))
+        path = os.fsdecode(args[0])
+        # A module first imported inside a render opens its source and writes
+        # or reads its bytecode. Neither is an input of the text, and another
+        # process importing the same module rewrites the .pyc under a kept render.
+        if not (path.endswith(".py") or _BYTECODE in path):
+            reading[1].add(path)
 
 
 sys.addaudithook(_note_read)
