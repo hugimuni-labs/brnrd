@@ -2075,19 +2075,33 @@
 	flex-shrink: 0;
 }
 .brd .draft-shelf {
+	--draft-row-height: 37px;
 	padding: 4px 16px;
 	border-top: 1px solid #bbb;
 	background: #fff;
 }
 .brd .draft-list {
-	max-height: min(43dvh, 23rem);
-	overflow: auto;
+	max-height: calc(3 * var(--draft-row-height));
+	overflow-y: auto;
+	overscroll-behavior-y: contain;
+	background: #f8f8f8;
+}
+.brd .draft-total {
+	margin: 0;
+	padding: 4px 8px;
+	color: #525252;
+}
+.brd .draft-live-slot {
+	/* Typing the first character must leave the kept rows where they were. */
+	min-height: var(--draft-row-height);
 }
 .brd .draft-live small {
 	color: #525252;
 }
 .brd .draft-row {
 	display: flex;
+	box-sizing: border-box;
+	height: var(--draft-row-height);
 	border-bottom: 1px solid #eee;
 	gap: 4px;
 }
@@ -2130,6 +2144,7 @@
 }
 @media (max-width: 799px) {
 	.brd .draft-shelf {
+		--draft-row-height: 45px;
 		padding-inline: 8px;
 	}
 	.brd .draft-row button,

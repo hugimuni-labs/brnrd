@@ -92,17 +92,22 @@ test('keep seven drafts, reload, reopen one and send it as a closed envelope', a
 			await editor.fill('Thought ' + i);
 			await page.getByRole('button', { name: 'Stash this message' }).click();
 		}
-		await page.waitForFunction(() => document.querySelectorAll('.draft-pick').length === 3);
-		assert.deepEqual(await pick.locator(':scope > span').allTextContents(), [
-			'Thought 5',
-			'Thought 6',
-			'Thought 7'
-		]);
-		await page.getByRole('button', { name: '7 drafts' }).click();
-		assert.equal(await pick.count(), 7);
+		const assertShelf = async () => {
+			const count = page.getByText('7 kept', { exact: true });
+			await count.waitFor();
+			assert.equal(await count.textContent(), '7 kept');
+			const expectedDrafts = Array.from({ length: 7 }, (_, index) => 'Thought ' + (index + 1));
+			assert.deepEqual(await pick.locator(':scope > span').allTextContents(), expectedDrafts);
+			const frame = await page.locator('.draft-list').boundingBox();
+			const newest = await pick.filter({ hasText: 'Thought 7' }).locator('..').boundingBox();
+			assert.ok(frame.height <= 3 * newest.height);
+			assert.ok(newest.y >= frame.y);
+			assert.ok(Math.abs(newest.y + newest.height - frame.y - frame.height) <= 1);
+		};
+		await assertShelf();
 		await page.reload();
 		await editor.click();
-		assert.equal(await pick.count(), 3);
+		await assertShelf();
 		await pick.filter({ hasText: 'Thought 7' }).click();
 		assert.equal(await editor.inputValue(), 'Thought 7');
 		await page.getByRole('button', { name: 'send', exact: true }).click();
@@ -111,7 +116,7 @@ test('keep seven drafts, reload, reopen one and send it as a closed envelope', a
 		const saved = loom.drafts.find((entry) => entry.body === 'Thought 7');
 		assert.equal(loom.sent[0].from_draft, saved.id);
 		assert.equal(loom.drafts.length, 7);
-		await page.getByRole('button', { name: '6 drafts' }).waitFor();
+		await page.getByText('6 kept', { exact: true }).waitFor();
 		assert.deepEqual(board.errors, []);
 	} finally {
 		await board.close();
