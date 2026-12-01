@@ -3,7 +3,7 @@
 	import Mark from '../../Mark.svelte';
 	import CallCard from './CallCard.svelte';
 	import DraftComments from './DraftComments.svelte';
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	let { thread }: { thread?: string } = $props();
 	const b = board();
 	const freshCard = $derived(
@@ -90,6 +90,80 @@
 			side = Math.abs(p.clientX - s.x);
 		if (up >= 60 && side < up / 2 && e.timeStamp - s.t < 700) stash();
 	};
+	// The box grows with the text up to six lines, then scrolls inside itself. A pane above it that was at its end
+	// stays at its end, so the letter he is answering does not slide under the growing box.
+	const LINES = 6;
+	const fit = () => {
+		if (!ta) return;
+		const before = ta.offsetHeight;
+		const host = area?.parentElement;
+		const held = host
+			? [...host.querySelectorAll<HTMLElement>('#overview, .sheet-letters')].filter(
+					(el) => el.scrollHeight - el.clientHeight - el.scrollTop < 2
+				)
+			: [];
+		ta.style.height = 'auto';
+		const css = getComputedStyle(ta);
+		const border = parseFloat(css.borderTopWidth) + parseFloat(css.borderBottomWidth);
+		const pad = parseFloat(css.paddingTop) + parseFloat(css.paddingBottom);
+		const cap = parseFloat(css.lineHeight) * LINES + pad + border;
+		ta.style.height = Math.min(ta.scrollHeight + border, cap) + 'px';
+		const grew = ta.offsetHeight - before;
+		if (grew) for (const el of held) el.scrollTop += grew;
+	};
+	$effect(() => {
+		void b.draft;
+		void ta;
+		fit();
+	});
+	$effect(() => {
+		addEventListener('resize', fit);
+		return () => removeEventListener('resize', fit);
+	});
+
+	// The writing page: the same text, the same thread, a whole screen to write in. It is a modal dialog so it lies
+	// above the sheet's clipping; closing it only hides it, the text never left the box's store.
+	let page = $state(false);
+	let paged: HTMLDialogElement | undefined = $state();
+	let pageTa: HTMLTextAreaElement | undefined = $state();
+	const openPage = async () => {
+		page = true;
+		b.writing = true;
+		await tick();
+		if (!paged || paged.open) return;
+		paged.showModal();
+		pageTa?.focus();
+		pageTa?.setSelectionRange(pageTa.value.length, pageTa.value.length);
+	};
+	const closePage = () => paged?.close();
+	const pageSend = async () => {
+		await b.send(thread);
+		if (!b.draft.trim()) closePage();
+	};
+	const pageKeep = () => {
+		void b.saveDraft(true);
+		expanded = true;
+		closePage();
+	};
+	// A phone's keyboard covers the lower screen: the page takes the part that stays visible.
+	$effect(() => {
+		const vv = visualViewport;
+		if (!page || !paged || !vv) return;
+		const el = paged;
+		const follow = () => {
+			if (!matchMedia('(max-width: 799px)').matches) return;
+			el.style.height = vv.height + 'px';
+			el.style.top = vv.offsetTop + 'px';
+		};
+		follow();
+		vv.addEventListener('resize', follow);
+		vv.addEventListener('scroll', follow);
+		return () => {
+			vv.removeEventListener('resize', follow);
+			vv.removeEventListener('scroll', follow);
+		};
+	});
+
 	// Focus on the press that starts an answer or a correction, never on a draft restored with the page.
 	let pressed = untrack(() => b.focusAsk);
 	$effect(() => {
@@ -201,29 +275,38 @@
 		<label for="say"
 			>{b.answering ? 'answer' : target && target !== 'inbox' ? 'in ' + target : 'to brnrd'}</label
 		>
-		<textarea
-			id="say"
-			bind:this={ta}
-			value={b.draft}
-			ontouchstart={swipeStart}
-			ontouchend={swipeEnd}
-			ontouchcancel={() => (swipe = null)}
-			onfocus={() => {
-				b.writing = true;
-				expanded = true;
-			}}
-			placeholder={target && target !== 'inbox' ? 'write in ' + target + '…' : 'write to brnrd…'}
-			oninput={(e) => {
-				b.force = false;
-				b.typeDraft(e.currentTarget.value, thread);
-				if (b.draft.includes('&') && !b.beads) void b.wantBeads();
-			}}
-			onkeydown={(e) => {
-				if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-					e.preventDefault();
-					b.send(thread);
-				}
-			}}></textarea>
+		<span class="say-wrap"
+			><textarea
+				id="say"
+				rows="1"
+				bind:this={ta}
+				value={b.draft}
+				ontouchstart={swipeStart}
+				ontouchend={swipeEnd}
+				ontouchcancel={() => (swipe = null)}
+				onfocus={() => {
+					b.writing = true;
+					expanded = true;
+				}}
+				placeholder={target && target !== 'inbox' ? 'write in ' + target + '…' : 'write to brnrd…'}
+				oninput={(e) => {
+					b.force = false;
+					b.typeDraft(e.currentTarget.value, thread);
+					if (b.draft.includes('&') && !b.beads) void b.wantBeads();
+				}}
+				onkeydown={(e) => {
+					if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+						e.preventDefault();
+						b.send(thread);
+					}
+				}}></textarea><button
+				type="button"
+				class="say-expand"
+				aria-label="Open the writing page"
+				title="Open the writing page"
+				onclick={openPage}>⤢</button
+			></span
+		>
 		{#if count && !expanded}<button
 				type="button"
 				class="draft-count"
@@ -251,4 +334,65 @@
 				role="status">{b.draftNote}</span
 			>{/if}
 	</form>
+	{#if page}
+		<!-- Esc closes it natively (the dialog's own cancel); a press on the backdrop lands on the dialog itself -->
+		<dialog
+			class="write-page"
+			bind:this={paged}
+			aria-label="Writing page"
+			onclose={() => {
+				page = false;
+				b.writing = false;
+				// Back lands on the box it came from, the caret where he left it, not on the mark
+				void tick().then(() => ta?.focus({ preventScroll: true }));
+			}}
+			onclick={(e) => {
+				if (e.target === e.currentTarget) closePage();
+			}}
+		>
+			<div class="wp-body">
+				<div class="wp-top">
+					<button type="button" class="wp-back" onclick={closePage}>‹ back</button>
+					<span class="wp-where"
+						><b>{target && target !== 'inbox' ? target : 'to brnrd'}</b>{b.answering
+							? ' · answer'
+							: ''}</span
+					>
+					<button type="button" class="wp-send" disabled={b.sendingMessage} onclick={pageSend}
+						>send</button
+					>
+				</div>
+				<textarea
+					id="say-page"
+					class="wp-text"
+					aria-label={target && target !== 'inbox' ? 'write in ' + target : 'write to brnrd'}
+					bind:this={pageTa}
+					value={b.draft}
+					placeholder="write…"
+					oninput={(e) => {
+						b.force = false;
+						b.typeDraft(e.currentTarget.value, thread);
+						if (b.draft.includes('&') && !b.beads) void b.wantBeads();
+					}}
+					onkeydown={(e) => {
+						if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+							e.preventDefault();
+							void pageSend();
+						}
+					}}></textarea>
+				<div class="wp-foot">
+					<span
+						>{b.draft.length.toLocaleString('en')} characters{#if b.sendError}
+							· <span class="err" role="status">{b.sendError}</span>{/if}</span
+					>
+					<button
+						type="button"
+						class="wp-keep"
+						disabled={b.sendingMessage || !b.draft.trim()}
+						onclick={pageKeep}>keep</button
+					>
+				</div>
+			</div>
+		</dialog>
+	{/if}
 </div>

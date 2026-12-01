@@ -463,12 +463,26 @@ for (const browserType of [chromium, webkit]) {
 			await now.waitFor();
 			assert.equal(await now.locator('span').textContent(), 'T');
 			await editor.pressSequentially('yped');
+			assert.deepEqual(
+				await stashedDrop.boundingBox(),
+				before,
+				'one line: the stashed row stayed put'
+			);
+			const oneLine = (await editor.boundingBox()).height;
 			await editor.press('Enter');
 			await editor.pressSequentially('now');
 			assert.equal(await now.locator('span').textContent(), 'Typed now');
-			assert.deepEqual(await stashedDrop.boundingBox(), before, 'the stashed row stayed put');
+			// a second line grows the box (P2): the row rises by exactly that much, its x, width and height unchanged
+			const grew = (await editor.boundingBox()).height - oneLine;
+			assert.ok(grew > 0, 'a second line grows the box');
+			const risen = { ...before, y: before.y - grew };
+			assert.deepEqual(
+				await stashedDrop.boundingBox(),
+				risen,
+				'two lines: the row rose by the growth'
+			);
 			await page.waitForTimeout(7000);
-			assert.deepEqual(await stashedDrop.boundingBox(), before, 'and stays put past the save');
+			assert.deepEqual(await stashedDrop.boundingBox(), risen, 'and stays there past the save');
 			assert.equal(await now.count(), 1);
 			await page.getByRole('button', { name: 'Drop the message you are writing' }).click();
 			await page.waitForFunction(() => !document.querySelector('#say').value);

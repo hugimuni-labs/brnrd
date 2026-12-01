@@ -37,7 +37,7 @@ for (const browserType of [chromium, webkit]) {
 				});
 				const stash = page.getByRole('button', { name: 'Stash this message' });
 				const above = page.locator(
-					surface === 'sheet' ? '[data-sheet="charlie"] .sheet-letters' : '#overview'
+					surface === 'sheet' ? '[data-sheet="charlie"] .messages' : '#overview'
 				);
 
 				for (const draft of drafts.slice(0, 3)) {
@@ -49,19 +49,22 @@ for (const browserType of [chromium, webkit]) {
 				const before = await Promise.all([above, list, live, editor].map((el) => el.boundingBox()));
 
 				await stash.tap();
-				for (const [index, el] of [
-					[0, above],
-					[1, list],
-					[3, editor]
-				]) {
-					const box = await el.boundingBox();
-					near(box.y, before[index].y, 'keeping the fourth draft leaves the position alone');
-					near(
-						box.height,
-						before[index].height,
-						'keeping the fourth draft leaves the height alone'
-					);
-				}
+				// A text that wraps costs the box a line when it is kept (P2): the pane above gives or takes exactly that
+				// much, and the frame keeps its place against the box's top edge, its size untouched.
+				const [kept, keptList, keptEditor] = await Promise.all(
+					[above, list, editor].map((el) => el.boundingBox())
+				);
+				near(
+					kept.height + keptEditor.height,
+					before[0].height + before[3].height,
+					'keeping the fourth draft: the pane gives or takes exactly the box change'
+				);
+				near(
+					keptList.y - keptEditor.y,
+					before[1].y - before[3].y,
+					'keeping the fourth draft leaves the frame in place against the box'
+				);
+				near(keptList.height, before[1].height, 'keeping the fourth draft leaves the frame height');
 				await editor.fill(drafts[4]);
 				await stash.tap();
 				await editor.fill('The message I am working on now');
@@ -95,9 +98,18 @@ for (const browserType of [chromium, webkit]) {
 				);
 
 				const after = await Promise.all([above, list, live, editor].map((el) => el.boundingBox()));
-				for (const [index, box] of after.entries()) {
-					near(box.y, before[index].y, 'adding drafts after the third keeps the layout in place');
-					near(box.height, before[index].height, 'adding drafts after the third keeps the height');
+				near(
+					after[0].height + after[3].height,
+					before[0].height + before[3].height,
+					'adding drafts after the third: the pane gives or takes exactly the box change'
+				);
+				for (const index of [1, 2]) {
+					near(
+						after[index].y - after[3].y,
+						before[index].y - before[3].y,
+						'adding drafts after the third keeps the frame and the writing row in place against the box'
+					);
+					near(after[index].height, before[index].height, 'and their height');
 				}
 				await list.evaluate((el) => (el.scrollTop = 0));
 				near((await row(0).boundingBox()).y, frame.y, 'oldest draft can be reached inside the box');
@@ -112,4 +124,40 @@ for (const browserType of [chromium, webkit]) {
 			}
 		});
 	}
+}
+
+// P1: text that fits on one line moves nothing on the screen, every box where it was.
+for (const browserType of [chromium, webkit]) {
+	test(`${browserType.name()}: short drafts that never wrap move no box at 390px`, async () => {
+		const B = await open({ browserType, viewport, hasTouch: true });
+		try {
+			const { page } = B;
+			const editor = page.locator('#say');
+			const shelf = page.getByRole('region', { name: 'Unsent drafts' });
+			const list = shelf.locator('.draft-list');
+			const stash = page.getByRole('button', { name: 'Stash this message' });
+			const above = page.locator('#overview');
+			const short = ['One', 'Two', 'Three', 'Four', 'Five'];
+			for (const text of short.slice(0, 3)) {
+				await editor.fill(text);
+				await stash.tap();
+			}
+			await editor.fill(short[3]);
+			// the box's width is the stash button's to move (it leaves with the text); its place and height are the claim
+			const places = async () => {
+				const [a, l, e] = await Promise.all([above, list, editor].map((el) => el.boundingBox()));
+				return [a, l, { x: e.x, y: e.y, height: e.height }];
+			};
+			const before = await places();
+			await stash.tap();
+			assert.deepEqual(await places(), before, 'keeping the fourth moves no box');
+			await editor.fill(short[4]);
+			await stash.tap();
+			await editor.fill('Six');
+			assert.deepEqual(await places(), before, 'keeping the fifth moves no box');
+			assert.deepEqual(B.errors, []);
+		} finally {
+			await B.close();
+		}
+	});
 }
