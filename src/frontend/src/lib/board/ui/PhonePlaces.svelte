@@ -28,6 +28,11 @@
 	const tabs = $derived<PlaceMark[]>(
 		made.length || place === 'made' ? ['yours', 'work', 'made'] : ['yours', 'work']
 	);
+	export function swipe(direction: -1 | 1) {
+		const next = tabs[tabs.indexOf(place) + direction];
+		if (next) place = next;
+	}
+
 	const colours = ['#566d35', '#79498a', '#31725e', '#665346', '#58636a'];
 	function threadColour(thread: string) {
 		let hash = 0;

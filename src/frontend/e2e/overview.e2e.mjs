@@ -74,7 +74,7 @@ const home = () => {
 
 let B;
 before(async () => {
-	B = await open({ parts: home(), viewport: { width: 390, height: 844 } });
+	B = await open({ parts: home(), viewport: { width: 390, height: 844 }, hasTouch: true });
 	await B.page.locator('[data-phone-place="yours"]').waitFor();
 });
 after(() => B?.close());
@@ -155,6 +155,39 @@ test('the first screen holds the switch and the threads that still have work', a
 	equal(await B.page.locator('#overview [data-thread="bravo"]').count(), 0);
 	equal(await B.page.locator('#overview [data-thread="golf"]').count(), 0);
 	equal(await B.page.locator('#overview [data-thread="foxtrot"]').count(), 0);
+});
+
+test('a horizontal touch moves through the phone places without moving the board', async () => {
+	const { page } = B;
+	const cdp = await page.context().newCDPSession(page);
+	const move = async (x, y, dx, dy) => {
+		await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+		for (let step = 1; step <= 5; step++) {
+			await cdp.send('Input.dispatchTouchEvent', {
+				type: 'touchMove',
+				touchPoints: [{ x: x + (dx * step) / 5, y: y + (dy * step) / 5 }]
+			});
+		}
+		await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+	};
+	const active = (tab) =>
+		page.locator(`[data-phone-place="${tab}"][aria-pressed="true"]`).waitFor();
+	try {
+		await page.locator('[data-phone-place="yours"]').click();
+		await move(320, 550, -220, -8);
+		await active('work');
+		await move(320, 550, -220, 0);
+		await active('made');
+		await move(100, 550, 210, 8);
+		await active('work');
+		await move(100, 550, 210, 0);
+		await active('yours');
+		equal(await page.locator('#board').evaluate((el) => el.scrollLeft), 0);
+		equal(await page.locator('[data-sheet]').count(), 0);
+	} finally {
+		await cdp.detach();
+		await page.locator('[data-phone-place="work"]').click();
+	}
 });
 
 test('a thread with an ask carries the mark, and its tag opens the thread', async () => {

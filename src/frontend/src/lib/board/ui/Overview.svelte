@@ -59,6 +59,28 @@
 		width.addEventListener('change', update);
 		return () => width.removeEventListener('change', update);
 	});
+	let phonePlaces: { swipe: (direction: -1 | 1) => void } | undefined = $state();
+	let touch: { id: number; x: number; y: number } | null = null;
+	function beginSwipe(event: TouchEvent) {
+		const finger = event.touches[0];
+		touch =
+			phonePlaces && !b.sheet && event.touches.length === 1
+				? { id: finger.identifier, x: finger.clientX, y: finger.clientY }
+				: null;
+	}
+	function endSwipe(event: TouchEvent) {
+		const start = touch;
+		touch = null;
+		if (!start || event.touches.length || b.sheet) return;
+		const finger = Array.from(event.changedTouches).find((t) => t.identifier === start.id);
+		if (!finger) return;
+		const dx = finger.clientX - start.x;
+		const dy = finger.clientY - start.y;
+		if (Math.abs(dx) < 48 || Math.abs(dx) < 1.5 * Math.abs(dy)) return;
+		event.preventDefault();
+		phonePlaces?.swipe(dx < 0 ? 1 : -1);
+	}
+
 	$effect(() => {
 		if (!b.sheet) b.sheetWish = null;
 	});
@@ -71,9 +93,16 @@
 	});
 </script>
 
-<section class="overview" id="overview" aria-label="overview">
+<section
+	class="overview"
+	id="overview"
+	aria-label="overview"
+	ontouchstart={beginSwipe}
+	ontouchend={endSwipe}
+	ontouchcancel={() => (touch = null)}
+>
 	{#if phone}
-		<PhonePlaces bind:place />
+		<PhonePlaces bind:this={phonePlaces} bind:place />
 	{:else}
 		<FocusCards
 			place={b.lens}
@@ -149,6 +178,9 @@
 
 <style>
 	@media (max-width: 799px) {
+		.overview {
+			touch-action: pan-y pinch-zoom;
+		}
 		.overview-work:not(.phone-work) {
 			display: none;
 		}
