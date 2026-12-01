@@ -122,6 +122,22 @@ test('the first screen holds the switch and the threads that still have work', a
 			document.querySelector('[data-yours-wish]')?.getAttribute('data-yours-wish') ===
 			'w-grammar0000000'
 	);
+	// A letter of his from before the ask arrived is not a touch of the ask: bravo, which arrived first, leads.
+	const earlier = home();
+	const calls = earlier['thread/inbox'].board.calls;
+	delete calls.find((c) => c.wish === BRAVO).touched_at;
+	calls.find((c) => c.wish === 'w-grammar0000000').touched_at = '2026-10-01T00:00:00Z';
+	B.loom.set(reindex(earlier));
+	await B.page.waitForFunction(
+		(wish) => document.querySelector('[data-yours-wish]')?.getAttribute('data-yours-wish') === wish,
+		BRAVO
+	);
+	B.loom.set(home());
+	await B.page.waitForFunction(
+		() =>
+			document.querySelector('[data-yours-wish]')?.getAttribute('data-yours-wish') ===
+			'w-grammar0000000'
+	);
 	const sort = feed.getByRole('button', { name: 'oldest first' });
 	await sort.click();
 	deepEqual(
