@@ -20,6 +20,7 @@ test('work views stay in reach on a phone and preserve the activity board', asyn
 	const B = await open({ parts, viewport: { width: 390, height: 844 } });
 	try {
 		const { page } = B;
+		await page.locator('[data-phone-place="work"]').click();
 		const scroll = await page.locator('#board').evaluate((board) => {
 			board.scrollLeft = 350;
 			return board.scrollLeft;
@@ -34,23 +35,28 @@ test('work views stay in reach on a phone and preserve the activity board', asyn
 		equal(await page.locator('#board').evaluate((board) => board.scrollLeft), scroll);
 		// A tap on the card body, not a button, opens the call. The ask lands on the
 		// highlighted row the Wish history button used to open. The verdict shows its README.
-		await page.locator('#overview [data-place="asks"]').click();
-		await page.locator('#overview [data-wish="w-charlie0000000"] .sentence').click();
+		await page.locator('[data-phone-place="yours"]').click();
+		await page
+			.locator('#overview [data-yours-wish="w-charlie0000000"] .trail button:last-child')
+			.click();
 		await page.waitForSelector(
 			'[data-column="charlie"] [data-item="w-charlie0000000:ask"].highlight'
 		);
 		await page.locator('[data-column="charlie"] .home').click();
-		await page.locator('#overview [data-place="judge"]').click();
-		await page.locator('#overview [data-wish="w-bravo0000000"] .sentence').click();
+		await page
+			.locator('#overview [data-yours-wish="w-bravo0000000"] .trail button:last-child')
+			.click();
 		const row = page.locator('[data-column="bravo"] [data-item="w-bravo0000000:delivery"]');
 		await row.waitFor();
 		equal(await row.getByText('threads/bravo/README.md').isVisible(), true);
+		await page.locator('[data-column="bravo"] .home').click();
+		await page.waitForFunction(() => !window.__board.sheet);
 		let sent;
 		await page.route('**/v1/loom/letters', async (route) => {
 			sent = route.request().postDataJSON();
 			await route.fulfill({ json: { id: 'loom:ada:review', thread: 'inbox' } });
 		});
-		await page.locator('#overview [data-wish="w-bravo0000000"] [data-act="agree"]').click();
+		await page.locator('#overview [data-yours-wish="w-bravo0000000"] [data-act="agree"]').click();
 		equal(sent.delivery_id, delivery);
 		equal(B.errors.length, 0, B.errors.join('\n'));
 	} finally {
@@ -103,6 +109,7 @@ test('a goal shows its linked work and opens its ask and its latest delivery', a
 		const { page } = B;
 		const nav = page.getByRole('navigation', { name: 'Work views' });
 		// on a phone a goal name opens the goals; the buttons show once a view is open
+		await page.locator('[data-phone-place="work"]').click();
 		await page.locator('#overview [data-goal="growth"]').click();
 		equal(
 			await page

@@ -5,7 +5,7 @@
 	// on a thread's tag opens the thread. Under the tree, the fold from main:
 	// the threads the filters leave out, and the same six filters. Open, it also
 	// lists every thread the filters show that the tree does not.
-	import { tick } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import type { FocusCard } from '../focus.ts';
 	import { BOARD_STATES, SETTLED, STATE_LABEL } from '../order.ts';
 	import { landAt } from '../place.ts';
@@ -14,6 +14,8 @@
 	import { board } from './board.svelte.ts';
 	import FocusCards from './FocusCards.svelte';
 	import WorkTree from './WorkTree.svelte';
+	import PhonePlaces from './PhonePlaces.svelte';
+	import type { PlaceMark } from '../../marks.ts';
 
 	let {
 		order,
@@ -48,6 +50,15 @@
 	const asideName = (id: string) => (id === SETTLED ? `${STATE_LABEL.settled} ${settled}` : id);
 
 	let pane: HTMLElement | undefined = $state();
+	let place = $state<PlaceMark>('yours');
+	let phone = $state(false);
+	onMount(() => {
+		const width = matchMedia('(max-width: 799px)');
+		const update = () => (phone = width.matches);
+		update();
+		width.addEventListener('change', update);
+		return () => width.removeEventListener('change', update);
+	});
 	$effect(() => {
 		if (!b.sheet) b.sheetWish = null;
 	});
@@ -61,29 +72,33 @@
 </script>
 
 <section class="overview" id="overview" aria-label="overview">
-	<FocusCards
-		place={b.lens}
-		work={b.work.count}
-		asks={b.lists.asks}
-		judge={b.lists.judge}
-		wishes={b.model?.wishes ?? []}
-		fresh={!!b.fresh}
-		onPlace={(place) => (b.lens = place)}
-		onPick={(card) => answerCard(card, 'pick')}
-		onWrite={(card) => answerCard(card, 'write')}
-		onTag={(card) => {
-			b.sheetWish = null;
-			b.go(card.thread);
-		}}
-		onStrip={(card) => {
-			// the result opens in its own thread's sheet, though the loom may have raised the call in the inbox
-			b.sheetWish = card.call.wish;
-			b.go(b.model?.wishes.find((w) => w.wish === card.call.wish)?.thread || card.thread);
-		}}
-		onOpen={(card) => b.openCall(card.call, card.thread)}
-	/>
-	{#if b.lens === 'work'}
-		<div class="messages" bind:this={pane}>
+	{#if phone}
+		<PhonePlaces bind:place />
+	{:else}
+		<FocusCards
+			place={b.lens}
+			work={b.work.count}
+			asks={b.lists.asks}
+			judge={b.lists.judge}
+			wishes={b.model?.wishes ?? []}
+			fresh={!!b.fresh}
+			onPlace={(place) => (b.lens = place)}
+			onPick={(card) => answerCard(card, 'pick')}
+			onWrite={(card) => answerCard(card, 'write')}
+			onTag={(card) => {
+				b.sheetWish = null;
+				b.go(card.thread);
+			}}
+			onStrip={(card) => {
+				// the result opens in its own thread's sheet, though the loom may have raised the call in the inbox
+				b.sheetWish = card.call.wish;
+				b.go(b.model?.wishes.find((w) => w.wish === card.call.wish)?.thread || card.thread);
+			}}
+			onOpen={(card) => b.openCall(card.call, card.thread)}
+		/>
+	{/if}
+	{#if phone || b.lens === 'work'}
+		<div class="messages overview-work" class:phone-work={place === 'work'} bind:this={pane}>
 			<WorkTree
 				groups={b.work.groups}
 				opened={b.opened}
@@ -131,3 +146,11 @@
 		</div>
 	{/if}
 </section>
+
+<style>
+	@media (max-width: 799px) {
+		.overview-work:not(.phone-work) {
+			display: none;
+		}
+	}
+</style>

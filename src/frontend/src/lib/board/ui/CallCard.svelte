@@ -5,6 +5,7 @@
 	// A tap on the tag opens the thread. There is no open button.
 	import type { Snippet } from 'svelte';
 	import Mark from '../../Mark.svelte';
+	import ResultStrip from './ResultStrip.svelte';
 	import { callMark } from '../calls.ts';
 	import { hm, hue } from '../text.ts';
 	import type { Strip } from '../calls.ts';
@@ -83,21 +84,7 @@
 	</div>
 	<p class="sentence">{call.line}</p>
 	{#if call.why}<div class="why" class:desk-why={desk} data-rank={call.rank}>{call.why}</div>{/if}
-	{#if strip && strip.kind === 'link'}
-		<!-- an outbound link opens in the browser, so there is no sheet to roll up -->
-		<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an external link -->
-		<a class="result-strip" data-strip="link" href={strip.ref} target="_blank" rel="noopener"
-			><span class="rs-kind">{strip.label}</span><span class="rs-line"
-				>{strip.detail ? strip.detail + ' · ' : ''}{strip.host}</span
-			><span class="rs-go">↗</span></a
-		>
-	{:else if strip && onStrip}
-		<button type="button" class="result-strip" data-strip={strip.kind} onclick={() => onStrip()}
-			><span class="rs-kind">{strip.label}</span><span class="rs-line"
-				>{strip.detail || strip.ref}</span
-			><span class="rs-go">open ▸</span></button
-		>
-	{/if}
+	{#if strip}<ResultStrip {strip} onOpen={onStrip} />{/if}
 	{@render result?.()}
 	<div class="btns" class:pinned-btns={pinned}>
 		<button

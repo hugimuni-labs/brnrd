@@ -175,7 +175,7 @@ def test_optional_fields_do_not_hide_closed_state_or_goal_type(tmp_path, monkeyp
     out = _asks(capsys, "--all")
     assert out.splitlines()[:2] == ["★ g-1 · Goal", "    count · 8 · Q4"]
     assert "▼ w-1 · Delivered · action · a page" in out
-    assert "! w-2 · Withdrawn · decision" in out
+    assert "?● w-2 · Withdrawn · decision" in out
     # retired keeps the done mark and says the word; a done row does not
     w2 = next(x for x in out.splitlines() if " w-2 · " in x)
     w1 = next(x for x in out.splitlines() if " w-1 · " in x)

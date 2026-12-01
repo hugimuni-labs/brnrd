@@ -12,6 +12,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const ui = join(here, 'ui');
 const markGen = join(here, '..', '.mark.strip.generated.mjs');
 const cardGen = join(ui, '.callCard.strip.generated.mjs');
+const resultGen = join(ui, '.resultStrip.strip.generated.mjs');
 
 const verdict = (wish: string, o: Partial<Call> = {}): Call => ({
 	kind: 'verdict',
@@ -144,15 +145,18 @@ function compileFile(path: string, name: string, rewrite: [string, string][]): s
 const wipe = () => {
 	rmSync(markGen, { force: true });
 	rmSync(cardGen, { force: true });
+	rmSync(resultGen, { force: true });
 };
 after(wipe);
 
 async function card(call: Call, extra: Record<string, unknown> = {}) {
 	writeFileSync(markGen, compileFile(join(here, '..', 'Mark.svelte'), 'Mark', []));
+	writeFileSync(resultGen, compileFile(join(ui, 'ResultStrip.svelte'), 'ResultStrip', []));
 	writeFileSync(
 		cardGen,
 		compileFile(join(ui, 'CallCard.svelte'), 'CallCard', [
-			[`from '../../Mark.svelte'`, `from '../../.mark.strip.generated.mjs'`]
+			[`from '../../Mark.svelte'`, `from '../../.mark.strip.generated.mjs'`],
+			[`from './ResultStrip.svelte'`, `from './.resultStrip.strip.generated.mjs'`]
 		])
 	);
 	try {

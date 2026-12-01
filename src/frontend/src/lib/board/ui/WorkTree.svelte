@@ -54,7 +54,8 @@
 					{#each t.also as name (name)}
 						<span class="also"><Mark m={{ kind: 'goal', state: 'one' }} /> {name}</span>
 					{/each}
-					{#if t.ask}<span class="aq" data-ask>?</span>{/if}
+					{#if t.ask}<span class="aq" data-ask><Mark m={{ kind: 'ask', state: 'open' }} /></span
+						>{/if}
 				</div>
 			{/each}
 		</div>

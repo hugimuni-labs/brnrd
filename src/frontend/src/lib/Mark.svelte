@@ -1,10 +1,11 @@
 <script lang="ts">
 	// One mark of the board's table (marks.ts), drawn as a small shape: shape is the kind, fill how far along it is,
-	// colour whose turn it is. The board's font has no ✉, ✎ or half-filled triangle, so no mark is a character here.
-	import { label, mark, type MarkRef } from './marks.ts';
+	// colour whose turn it is. The board's font has no ✉ or half-filled triangle, so no mark is a character here.
+	import { label, mark, placeMark, placeWord, type MarkRef, type PlaceMark } from './marks.ts';
 
-	let { m, title }: { m: MarkRef; title?: string } = $props();
-	const d = $derived(mark(m.kind, m.state as never));
+	let { m, title }: { m: MarkRef | { place: PlaceMark }; title?: string } = $props();
+	const d = $derived('place' in m ? placeMark(m.place) : mark(m.kind, m.state as never));
+	const name = $derived('place' in m ? placeWord(m.place) : label(m));
 	let tip = $state<{ x: number; y: number } | null>(null);
 	let hold: ReturnType<typeof setTimeout> | undefined;
 	let expiry: ReturnType<typeof setTimeout> | undefined;
@@ -48,15 +49,16 @@
 		}
 	}}
 	class="mark"
-	data-kind={m.kind}
-	data-state={m.state}
+	data-kind={'kind' in m ? m.kind : undefined}
+	data-state={'state' in m ? m.state : undefined}
+	data-place={'place' in m ? m.place : undefined}
 	viewBox="0 0 16 16"
 	width="1em"
 	height="1em"
 	role="img"
-	aria-label={title ?? label(m)}
+	aria-label={title ?? name}
 	style:color={d.colour}
-	><title>{title ?? label(m)}</title>{#each d.paths as p, i (i)}<path
+	><title>{title ?? name}</title>{#each d.paths as p, i (i)}<path
 			d={p.d}
 			fill={p.paint === 'fill' ? 'currentColor' : 'none'}
 			stroke={p.paint === 'knock' ? 'var(--mark-paper, #fff)' : 'currentColor'}
@@ -68,7 +70,7 @@
 
 {#if tip}
 	<span role="tooltip" class="mark-tip" style:left={tip.x + 'px'} style:top={tip.y + 'px'}
-		>{label(m)}</span
+		>{name}</span
 	>
 {/if}
 

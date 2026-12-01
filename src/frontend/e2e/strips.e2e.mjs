@@ -139,10 +139,7 @@ for (const browserType of [chromium, webkit]) {
 				.route('https://example.test/**', (route) =>
 					route.fulfill({ status: 200, contentType: 'text/html', body: '<p>release</p>' })
 				);
-			await B.page.locator('#overview [data-place="judge"]').tap({ timeout: 5000 });
-			const strip = B.page.locator(
-				`#overview [data-focus-list] [data-wish="${LINK}"] [data-strip]`
-			);
+			const strip = B.page.locator(`#overview [data-yours-wish="${LINK}"] [data-strip]`);
 			await strip.waitFor();
 			assert.equal(await strip.evaluate((el) => el.tagName), 'A');
 			assert.equal(await strip.getAttribute('href'), 'https://example.test/release');
@@ -167,9 +164,8 @@ for (const browserType of [chromium, webkit]) {
 			opened: null
 		});
 		try {
-			await B.page.locator('#overview [data-place="judge"]').tap({ timeout: 5000 });
 			await B.page
-				.locator(`#overview [data-focus-list] [data-wish="${BRAVO}"] [data-strip]`)
+				.locator(`#overview [data-yours-wish="${BRAVO}"] [data-strip]`)
 				.tap({ timeout: 5000 });
 			const panel = B.page.locator('[data-sheet="bravo"]');
 			await panel.locator('.opened-result').waitFor({ timeout: 5000 });
@@ -220,10 +216,7 @@ for (const browserType of [chromium, webkit]) {
 			opened: null
 		});
 		try {
-			await B.page.locator('#overview [data-place="judge"]').tap({ timeout: 5000 });
-			const strip = B.page.locator(
-				`#overview [data-focus-list] [data-wish="${SECOND}"] [data-strip]`
-			);
+			const strip = B.page.locator(`#overview [data-yours-wish="${SECOND}"] [data-strip]`);
 			await strip.waitFor();
 			assert.equal(await strip.getAttribute('data-strip'), 'file');
 			await strip.tap({ timeout: 5000 });
@@ -248,11 +241,13 @@ for (const browserType of [chromium, webkit]) {
 			opened: null
 		});
 		try {
-			await B.page.locator('#overview [data-place="judge"]').tap({ timeout: 5000 });
-			const card = B.page.locator(`#overview [data-focus-list] [data-wish="${BRAVO}"]`);
+			const card = B.page.locator(`#overview [data-yours-wish="${BRAVO}"]`);
 			await card.waitFor();
 			// exactly two buttons, accept then correct; the strip is one button above them, not a third answer
-			assert.deepEqual(await card.locator('.btns button').allTextContents(), ['accept', 'correct']);
+			assert.deepEqual(await card.locator('.actions button').allTextContents(), [
+				'Agree',
+				'Correct'
+			]);
 			const strip = card.locator('[data-strip]');
 			assert.equal(await strip.getAttribute('data-strip'), 'change');
 			assert.match(await strip.textContent(), /a code change/);
