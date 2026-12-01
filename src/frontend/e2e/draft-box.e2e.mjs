@@ -37,7 +37,7 @@ for (const browserType of [chromium, webkit]) {
 				});
 				const stash = page.getByRole('button', { name: 'Stash this message' });
 				const above = page.locator(
-					surface === 'sheet' ? '[data-sheet="charlie"] .sheet-letters' : '#overview'
+					surface === 'sheet' ? '[data-sheet="charlie"] .messages' : '#overview'
 				);
 
 				for (const draft of drafts.slice(0, 3)) {
@@ -143,7 +143,11 @@ for (const browserType of [chromium, webkit]) {
 				await stash.tap();
 			}
 			await editor.fill(short[3]);
-			const places = () => Promise.all([above, list, editor].map((el) => el.boundingBox()));
+			// the box's width is the stash button's to move (it leaves with the text); its place and height are the claim
+			const places = async () => {
+				const [a, l, e] = await Promise.all([above, list, editor].map((el) => el.boundingBox()));
+				return [a, l, { x: e.x, y: e.y, height: e.height }];
+			};
 			const before = await places();
 			await stash.tap();
 			assert.deepEqual(await places(), before, 'keeping the fourth moves no box');
