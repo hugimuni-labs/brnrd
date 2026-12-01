@@ -166,6 +166,45 @@ def test_a_growing_transcript_keeps_the_render_and_a_watched_file_retires_it(tmp
     assert len(renders) == 2
 
 
+def test_a_module_first_imported_inside_a_render_does_not_retire_it(tmp_path, monkeypatch):
+    """A render that imports a module for the first time opens its source and its bytecode.
+    Another process importing the same module rewrites the .pyc, and the kept render was thrown away:
+    the quiet-ticks test went red on a cold CI checkout under xdist. A data file read beside it still retires it."""
+    import importlib
+    import importlib.util
+    import py_compile
+    import sys
+
+    package = tmp_path / "pkg"
+    package.mkdir()
+    source = package / "late_import_for_render.py"
+    source.write_text("VALUE = 1\n")
+    data = tmp_path / "order"
+    data.write_text("one\n")
+    monkeypatch.syspath_prepend(str(package))
+    monkeypatch.delitem(sys.modules, "late_import_for_render", raising=False)
+    importlib.invalidate_caches()
+    facts, renders = object(), []
+
+    def render():
+        renders.append(1)
+        return str(importlib.import_module("late_import_for_render").VALUE) + data.read_text()
+    key = ("s-aaaa-late-import", 1)
+    loom._rendered(facts, key, render)
+    opened = [path for path in loom._RENDERS[key[0]][2] if "late_import_for_render" in path]
+    assert opened == [], "the render watches the module it imported"
+    # what a second process does on its own first import: write the bytecode again, a new inode
+    compiled = importlib.util.cache_from_source(str(source))
+    os.unlink(compiled)
+    py_compile.compile(str(source), cfile=compiled)
+    os.utime(source, ns=(1, 1))
+    loom._rendered(facts, key, render)
+    assert len(renders) == 1
+    data.write_text("two\n")
+    loom._rendered(facts, key, render)
+    assert len(renders) == 2
+
+
 def test_two_boundaries_share_file_reads_and_both_see_replacement(tmp_path, monkeypatch):
     from collections import Counter
     from pathlib import Path
