@@ -80,16 +80,18 @@ def test_steps_inside_the_minute_do_nothing():
     assert len(lines) == 0
 
 
-def test_a_platform_without_the_read_gives_none(monkeypatch):
+def test_a_platform_without_the_read_gives_none_on_any_host(monkeypatch, tmp_path):
     import sys
 
     from brr.loom.runtime import cpugauge
 
-    monkeypatch.setattr(sys, "platform", "linux")
-    monkeypatch.delattr(time, "pthread_getcpuclockid", raising=False)
+    monkeypatch.setattr(sys, "platform", "sunos5")  # no reader for it, whatever this host is
     assert cpugauge._reader() is None
     assert thread_cpu() is None
-    monkeypatch.setattr(sys, "platform", "plan9")
+    monkeypatch.setattr(sys, "platform", "linux")  # Linux with no task tree: the tasks argument, not this host's /proc
+    assert cpugauge._linux(str(tmp_path / "absent")) is None
+    monkeypatch.setattr(cpugauge, "_linux", lambda: cpugauge._linux(str(tmp_path / "absent")))
+    assert cpugauge._reader() is None
     assert thread_cpu() is None
 
 
