@@ -50,7 +50,16 @@ test('with nothing picked the middle is what waits: the ask and the delivery, ea
 	ok(await desk.locator('.call[data-wish="w-charlie0000000"] [data-act="done"]').isVisible());
 	ok(await desk.locator('.call[data-wish="w-bravo0000000"] [data-act="agree"]').isVisible());
 	ok(await desk.locator('.call[data-wish="w-bravo0000000"] [data-act="correct"]').isVisible());
-	equal(await visible('#board .column[data-column]'), 0, 'no thread column beside the desk');
+	equal(
+		await visible('#board > .slot.opened .column[data-column]'),
+		0,
+		'no thread column beside the desk'
+	);
+	equal(
+		await visible('#board > .slot.conv .column[data-column="inbox"]'),
+		1,
+		'the conversation column stands'
+	);
 	match(await B.page.locator('#waits').innerText(), /asks 1 · to judge 1/);
 	equal(await B.page.locator('#rail').count(), 0, 'the strand rail is gone');
 });
@@ -78,10 +87,20 @@ test('a name shows its thread in the middle; the counts bring the desk back', as
 	await B.page.locator('#overview [data-thread="alpha"] .chip').click();
 	await B.page.locator('[data-column="alpha"]').waitFor();
 	equal(await visible('#desk'), 0);
-	equal(await visible('#board .column[data-column]'), 1);
+	equal(await visible('#board > .slot.opened .column[data-column]'), 1);
+	equal(
+		await visible('#board > .slot.conv .column[data-column="inbox"]'),
+		1,
+		'the conversation column stands'
+	);
 	await B.page.locator('#waits').click();
 	await B.page.locator('#desk').waitFor();
-	equal(await visible('#board .column[data-column]'), 0);
+	equal(await visible('#board > .slot.opened .column[data-column]'), 0);
+	equal(
+		await visible('#board > .slot.conv .column[data-column="inbox"]'),
+		1,
+		'the conversation column stands'
+	);
 });
 
 test('a picked thread is its wishes, its letters folded under each until a tap', async () => {
@@ -135,7 +154,16 @@ test('answering the last call keeps the desk up until he picks something else', 
 	await B.page.locator('#desk .call.shut[data-wish="w-charlie0000000"]').waitFor();
 	match(await B.page.locator('#waits').innerText(), /asks 0 · to judge 0/);
 	equal(await visible('#desk'), 1, 'the desk stays with its shut cards');
-	equal(await visible('#board .column[data-column]'), 0, 'the inbox does not take the middle');
+	equal(
+		await visible('#board > .slot.opened .column[data-column]'),
+		0,
+		'the inbox does not take the middle'
+	);
+	equal(
+		await visible('#board > .slot.conv .column[data-column="inbox"]'),
+		1,
+		'the conversation column stands'
+	);
 	await B.page.locator('#overview [data-thread="alpha"] .chip').click();
 	await B.page.locator('[data-column="alpha"]').waitFor();
 	await B.page.locator('#waits').click();
@@ -145,7 +173,16 @@ test('answering the last call keeps the desk up until he picks something else', 
 		0,
 		'with nothing waiting and the desk let go, the stream stands in'
 	);
-	equal(await visible('#board .column[data-column]'), 0, 'no thread column beside the stream');
+	equal(
+		await visible('#board > .slot.opened .column[data-column]'),
+		0,
+		'no thread column beside the stream'
+	);
+	equal(
+		await visible('#board > .slot.conv .column[data-column="inbox"]'),
+		1,
+		'the conversation column stands'
+	);
 	deepEqual(B.errors, []);
 });
 

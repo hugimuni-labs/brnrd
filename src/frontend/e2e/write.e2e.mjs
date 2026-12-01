@@ -153,7 +153,7 @@ for (const browserType of [chromium, webkit]) {
 test('agree and correct in the outline post the wish, the verdict and the delivery they judge', async () => {
 	const B = await open({ parts: twoDeliveries(), opened: 'bravo' });
 	try {
-		const wish = B.page.locator(`[data-column="bravo"] [data-wish="${BRAVO}"]`);
+		const wish = B.page.locator(`[data-column="bravo"] .outline-wish[data-wish="${BRAVO}"]`);
 		await wish.locator('[data-act="agree"]').click();
 		for (let i = 0; i < 100 && !B.loom.sent.length; i++) await B.page.waitForTimeout(50);
 		const agreed = B.loom.sent.at(-1);
