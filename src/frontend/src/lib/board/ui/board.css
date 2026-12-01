@@ -2679,7 +2679,7 @@
 	.brd #resident.bare {
 		display: flex;
 	}
-	.brd #resident .closed {
+	.brd #resident button.closed {
 		display: none;
 	}
 }
