@@ -158,7 +158,7 @@
 					class="shut"
 					aria-label="close the thread"
 					title="close the thread"
-					onclick={() => (b.opened = null)}>✕</button
+					onclick={() => (b.opened = null)}>×</button
 				>{/if}{#if t.url}<a
 					class="forge"
 					href={t.url}

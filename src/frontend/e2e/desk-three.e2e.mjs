@@ -163,8 +163,10 @@ for (const browserType of [chromium, webkit]) {
 			const dup = await page.evaluate(() => {
 				const seen = new Set(),
 					twice = [];
-				for (const el of document.querySelectorAll('[id]'))
-					seen.has(el.id) ? twice.push(el.id) : seen.add(el.id);
+				for (const el of document.querySelectorAll('[id]')) {
+					if (seen.has(el.id)) twice.push(el.id);
+					seen.add(el.id);
+				}
 				return twice;
 			});
 			assert.deepEqual(dup, [], 'no id occurs twice');
