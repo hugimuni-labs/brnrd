@@ -8,8 +8,9 @@
 	import { wishWord } from '../item.ts';
 	import { mark } from '../../marks.ts';
 	import Ref from './Ref.svelte';
+	import YouAndMe from './YouAndMe.svelte';
 
-	let { view = $bindable(null) }: { view: 'goals' | 'needs' | 'ready' | null } = $props();
+	let { view = $bindable(null) }: { view: 'you' | 'goals' | 'needs' | 'ready' | null } = $props();
 	const b = board();
 	const calls = $derived(
 		allCalls(b.model?.threads ?? []).filter((call) => !call.stale && !answered(call, b.pending))
@@ -17,6 +18,7 @@
 	const asks = $derived(calls.filter((call) => call.kind === 'ask'));
 	const reviews = $derived(calls.filter((call) => call.kind === 'verdict'));
 	const views = $derived([
+		{ id: 'you', label: 'You & me' },
 		{ id: 'goals', label: 'Goals' },
 		{ id: 'needs', label: 'Asks', count: asks.length },
 		{ id: 'ready', label: 'To judge', count: reviews.length }
@@ -157,6 +159,8 @@
 		<button type="button" onclick={() => switchView(null)}>‹ Board</button>
 		{#if !b.model}
 			<p>{b.error || 'Loading work…'}</p>
+		{:else if view === 'you'}
+			<YouAndMe />
 		{:else if view === 'goals'}
 			<h2>Goals</h2>
 			{#each b.model.goals ?? [] as goal (goal.id)}

@@ -32,7 +32,14 @@
 	import Column from './Column.svelte';
 	import Topics from './Topics.svelte';
 	import WorkViews from './WorkViews.svelte';
-	let workView = $state<'goals' | 'needs' | 'ready' | null>(null);
+	// A phone opens on "You & me"; a desktop's second column is already the conversation (slice 5), so it opens there
+	// only by `?view=you`.
+	let workView = $state<'you' | 'goals' | 'needs' | 'ready' | null>(
+		page.url.searchParams.get('view') === 'you' ||
+			(typeof matchMedia === 'function' && matchMedia('(max-width: 799px)').matches)
+			? 'you'
+			: null
+	);
 	import Stack from './Stack.svelte';
 	import Composer from './Composer.svelte';
 	import Overview from './Overview.svelte';
