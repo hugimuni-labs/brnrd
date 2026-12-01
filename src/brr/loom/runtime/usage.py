@@ -12,6 +12,8 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from brr.grok_usage import LOCAL_KEY_EXPIRED
+
 from .adapters import resolve
 from .home import atomic_write
 from .selfrepo import _env_without_pin
@@ -124,6 +126,10 @@ def _refresh(path, script, after=0) -> None:
             pass
         try:
             if attempted:
+                if path.stem == "grok" and error == LOCAL_KEY_EXPIRED:
+                    windows = _exhausted_week(path, at)
+                    if windows:
+                        error = None
                 body = {"at": at, "windows": windows}
                 if error:
                     body["error"] = error
@@ -206,6 +212,20 @@ def _reset(window) -> float:
         return datetime.fromisoformat(window["resets_at"]).timestamp()
     except (ValueError, TypeError, KeyError):
         return 0
+
+
+def _exhausted_week(path: Path, at: float) -> list[dict]:
+    # Local expiry prevented a billing request. Keep the last confirmed dry
+    # week until its reset. A rejection from billing takes the usual error path.
+    valid, previous = read_json(path)
+    if not valid or not isinstance(previous, dict) or previous.get("error"):
+        return []
+    windows = previous.get("windows")
+    if not isinstance(windows, list):
+        return []
+    return [window for window in windows
+            if isinstance(window, dict) and window.get("name") == "week"
+            and window.get("left_pct") == 0 and _reset(window) > at]
 
 
 def dry_until(home, shell: str):

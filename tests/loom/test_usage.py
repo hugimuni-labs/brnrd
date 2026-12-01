@@ -249,6 +249,73 @@ def test_grok_expired_error_survives_actual_collector_and_attempt_floor(tmp_path
     assert path.read_bytes() == cached  # failed attempt still owns the 60s floor
 
 
+@pytest.mark.parametrize("after_reset", [False, True])
+def test_grok_exhausted_week_survives_local_expiry_until_reset(tmp_path, monkeypatch, after_reset):
+    from datetime import datetime, timezone
+
+    from brr import grok_usage
+
+    now = usage.time.time()
+    reset = datetime.fromtimestamp(now + 3 * usage.PROBE_INTERVAL, timezone.utc)
+    auth = tmp_path / "auth.json"
+    monkeypatch.setenv("GROK_AUTH_PATH", str(auth))
+
+    def write_auth(expiry):
+        auth.write_text(json.dumps({grok_usage.AUTH_SCOPE: {
+            "key": "test-key", "expires_at": expiry,
+        }}))
+
+    # Replay the fields used from the live exhausted billing response. Only
+    # the date moves so the same fixture can exercise the reset boundary.
+    response = tmp_path / "billing.json"
+    response.write_text(json.dumps({"config": {
+        "creditUsagePercent": 100.0,
+        "currentPeriod": {"type": "USAGE_PERIOD_TYPE_WEEKLY", "end": reset.isoformat()},
+    }}))
+    (tmp_path / "sitecustomize.py").write_text(f"""
+from pathlib import Path
+import urllib.error
+import urllib.request
+
+class Billing:
+    def open(self, request, timeout):
+        assert request.full_url == {grok_usage.BILLING_URL!r}
+        response = Path({str(response)!r})
+        if not response.exists():
+            raise urllib.error.HTTPError(request.full_url, 401, "Unauthorized", {{}}, None)
+        return response.open("rb")
+
+urllib.request.build_opener = lambda *handlers: Billing()
+""")
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    path = tmp_path / "loom/usage/grok.json"
+    script = Path(usage.__file__).parent / "bodies/grok/usage"
+    write_auth("2099-01-01T00:00:00Z")
+    usage._refresh(path, script)
+    expected = [{"name": "week", "left_pct": 0.0, "resets_at": reset.isoformat()}]
+    assert usage.reading(Home(tmp_path), "grok")["windows"] == expected
+
+    write_auth("2000-01-01T00:00:00Z")
+    expiry_check = reset.timestamp() if after_reset else now + usage.PROBE_INTERVAL + 1
+    monkeypatch.setattr(usage.time, "time", lambda: expiry_check)
+    usage._refresh(path, script)
+    result = usage.reading(Home(tmp_path), "grok")
+    if after_reset:
+        assert result["windows"] == [] and "expired" in result["error"]
+    else:
+        assert result["windows"] == expected and "error" not in result
+        # A second local-expiry read also keeps the last confirmed window.
+        monkeypatch.setattr(usage.time, "time", lambda: expiry_check + usage.PROBE_INTERVAL)
+        usage._refresh(path, script)
+        assert usage.reading(Home(tmp_path), "grok")["windows"] == expected
+
+        write_auth("2099-01-01T00:00:00Z")
+        response.unlink()
+        usage._refresh(path, script, after=expiry_check + usage.PROBE_INTERVAL + 1)
+        result = usage.reading(Home(tmp_path), "grok")
+        assert result["windows"] == [] and "HTTP 401" in result["error"]
+
+
 def test_boundary_lists_every_cached_shell_and_park_stays_seated(tmp_path, monkeypatch):
     """The status line is every usage file. Hold and park still read the seat."""
     import time

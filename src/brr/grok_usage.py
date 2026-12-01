@@ -139,6 +139,7 @@ def parse_usage_text(raw: bytes | str) -> dict[str, Any]:
 
 BILLING_URL = "https://cli-chat-proxy.grok.com/v1/billing?format=credits"
 AUTH_SCOPE = "https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828"
+LOCAL_KEY_EXPIRED = "grok access key expired; read-only collector cannot refresh it"
 
 
 class _ReadingError(ValueError):
@@ -169,7 +170,7 @@ def _access_key(env: dict[str, str]) -> dict[str, Any]:
     except (KeyError, TypeError, AttributeError, ValueError):
         raise _ReadingError("grok access key expiry absent or invalid") from None
     if expiry.timestamp() <= time.time():
-        raise _ReadingError("grok access key expired; read-only collector cannot refresh it")
+        raise _ReadingError(LOCAL_KEY_EXPIRED)
     return auth
 
 
