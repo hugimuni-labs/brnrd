@@ -307,3 +307,62 @@ test('chromium: at 390px the corner mark has a 44 by 44 hit area and keeps its o
 		await B.close();
 	}
 });
+
+// The two forms at his Safari's width: the text area stays wide whatever buttons stand beside it (measured live at
+// 1261, where one row left it 125 px).
+for (const browserType of [chromium, webkit]) {
+	test(`${browserType.name()}: at 1261px both forms keep their text area wide with a kept draft and a typed character`, async () => {
+		const B = await open({
+			browserType,
+			viewport: { width: 1261, height: 871 },
+			opened: null
+		});
+		try {
+			const page = B.page;
+			await page.locator('#overview [data-work-tree] [data-tag="charlie"]').click();
+			await page.locator('#board > .slot.opened [data-column="charlie"]').waitFor();
+			const conv = page.locator('#say'),
+				thr = page.locator('#say-thread');
+			const wide = async (what) => {
+				for (const [sel, name] of [
+					['#say', 'the conversation'],
+					['#say-thread', 'the thread']
+				]) {
+					const r = await page.locator(sel).boundingBox();
+					assert.ok(r.width >= 300, `${what}: ${name}'s text area is ${r.width} wide`);
+				}
+				const a = await page.locator('#compose').boundingBox(),
+					b = await page.locator('#compose-thread').boundingBox();
+				assert.ok(
+					Math.abs(a.y + a.height - (b.y + b.height)) < 1,
+					`${what}: both forms end at one bottom edge (${a.y + a.height} and ${b.y + b.height})`
+				);
+				const sideways = await page.evaluate(
+					() => document.documentElement.scrollWidth - document.documentElement.clientWidth
+				);
+				assert.ok(sideways <= 0, `${what}: the page scrolls sideways by ${sideways}`);
+			};
+			// one kept draft in the conversation
+			await conv.click();
+			await page.keyboard.type('kept in the conversation');
+			await page.getByRole('button', { name: 'Stash this message' }).first().click();
+			// a typed character in the thread's box: the conversation's box is empty, with its count beside it
+			await thr.click();
+			await page.keyboard.type('b');
+			await wide('a character in the thread box');
+			assert.ok((await conv.boundingBox()).height < 40, 'the empty conversation box is one line');
+			assert.ok(await page.locator('#compose .draft-count').isVisible(), 'its draft count stands');
+			// and in the conversation's box
+			await conv.click();
+			await page.keyboard.type('a');
+			await wide('a character in the conversation box');
+			// the kept draft still opens from its count (the thread's box holds the character kept above)
+			await page.locator('#compose-thread .draft-count').click();
+			await page.locator('#board > .slot.opened .draft-shelf').waitFor();
+			assert.match(await page.locator('#board > .slot.opened .draft-shelf').innerText(), /1 kept/);
+			assert.deepEqual(B.errors, []);
+		} finally {
+			await B.close();
+		}
+	});
+}
