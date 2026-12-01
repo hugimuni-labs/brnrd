@@ -240,7 +240,7 @@
 			</div>
 		{/if}
 		{#if !inbox}
-			{#if sheeted}
+			{#if b.sheet === t.id}
 				<div class="chat sheet-letters"><LetterTree {letters} col={t.id} /></div>
 				<details class="sheet-outline">
 					<summary>Wishes</summary>
