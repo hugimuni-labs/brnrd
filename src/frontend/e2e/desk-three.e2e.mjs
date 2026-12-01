@@ -157,7 +157,7 @@ for (const browserType of [chromium, webkit]) {
 			await B.page.locator('#overview [data-work-tree] [data-tag="charlie"]').click();
 			await B.page.locator('#board > .slot.opened [data-column="charlie"]').waitFor();
 			const page = B.page;
-			assert.equal(await page.locator('#say').count(), 0, 'no global box at this width');
+			assert.equal(await page.locator('#say').count(), 1, 'one bare box at this width');
 			assert.equal(await page.locator('#board > .slot.conv #say').count(), 1);
 			assert.equal(await page.locator('#board > .slot.opened #say-thread').count(), 1);
 			const dup = await page.evaluate(() => {

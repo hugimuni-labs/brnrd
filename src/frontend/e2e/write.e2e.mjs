@@ -9,16 +9,19 @@ import { at, fixture, reindex } from './fixture.mjs';
 
 const BRAVO = 'w-bravo0000000';
 const CHARLIE = 'w-charlie0000000';
-const label = (B) => B.page.locator('#compose label').textContent();
-const sendText = async (B, text, area = B.page) => {
+const label = (B, box = '') => B.page.locator('#compose' + box + ' label').textContent();
+const sendText = async (B, text, area = B.page, box = '') => {
 	const before = B.loom.sent.length;
-	await area.locator('#say').fill(text);
-	await area.getByRole('button', { name: 'send', exact: true }).click();
+	await area.locator('#say' + box).fill(text);
+	await area
+		.locator('#compose' + box)
+		.getByRole('button', { name: 'send', exact: true })
+		.click();
 	for (let i = 0; i < 100 && B.loom.sent.length === before; i++) await B.page.waitForTimeout(50);
 	assert.equal(B.loom.sent.length, before + 1, 'one letter posted');
 	// the post has answered once the box is cleared; a send from /topics moves to the board, so the box may be
 	// gone for a moment before it is back
-	await B.page.waitForFunction(() => document.querySelector('#say')?.value === '');
+	await B.page.waitForFunction(() => document.querySelector('#say' + box)?.value === '', box);
 	return B.loom.sent.at(-1);
 };
 
@@ -77,7 +80,7 @@ test('on /topics the write bar reads the conversation and sends there, whatever 
 test('on a desktop a thread filtered out of the middle is not the target: the conversation is', async () => {
 	const B = await open({ opened: 'bravo' });
 	try {
-		assert.equal(await label(B), 'in bravo');
+		assert.equal(await label(B, '-thread'), 'in bravo');
 		await B.page.evaluate(() => window.__board.filter('your-call'));
 		await B.page.waitForFunction(() => window.__board.onScreen === null);
 		assert.equal(await label(B), 'to brnrd');
@@ -166,13 +169,16 @@ test('agree and correct in the outline post the wish, the verdict and the delive
 		await B.page.reload();
 		await B.show('bravo');
 		await wish.locator('[data-act="correct"]').click();
-		await B.page.waitForFunction(() => document.activeElement?.id === 'say');
-		const box = B.page.locator('#say');
+		await B.page.waitForFunction(() => document.activeElement?.id === 'say-thread');
+		const box = B.page.locator('#say-thread');
 		assert.match(await box.inputValue(), /^Not quite on &w-bravo0000000, I think: $/);
 		await box.press('End');
 		await B.page.keyboard.type('the second page is missing');
 		const before = B.loom.sent.length;
-		await B.page.getByRole('button', { name: 'send', exact: true }).click();
+		await B.page
+			.locator('#compose-thread')
+			.getByRole('button', { name: 'send', exact: true })
+			.click();
 		for (let i = 0; i < 100 && B.loom.sent.length === before; i++) await B.page.waitForTimeout(50);
 		const corrected = B.loom.sent.at(-1);
 		assert.deepEqual(
@@ -207,9 +213,9 @@ test('"answer" on an ask focuses the box and sends the answer as the ask\'s agre
 	const B = await open({ opened: 'charlie' });
 	try {
 		await B.page.locator('[data-column="charlie"] [data-act="answer"]').click();
-		await B.page.waitForFunction(() => document.activeElement?.id === 'say');
-		assert.equal(await label(B), 'answer');
-		const sent = await sendText(B, 'Use the grammar from the previous release.');
+		await B.page.waitForFunction(() => document.activeElement?.id === 'say-thread');
+		assert.equal(await label(B, '-thread'), 'answer');
+		const sent = await sendText(B, 'Use the grammar from the previous release.', B.page, '-thread');
 		assert.deepEqual(
 			{ wish: sent.wish, verdict: sent.verdict, body: sent.body },
 			{ wish: CHARLIE, verdict: 'agree', body: 'Use the grammar from the previous release.' }
