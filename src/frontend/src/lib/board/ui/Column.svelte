@@ -87,18 +87,28 @@
 		if (at != null) tick().then(() => pane && (pane.scrollTop = at));
 		else if (bottom) tick().then(() => pane && (pane.scrollTop = pane.scrollHeight));
 	});
+	// The sheet and ordinary column share a scroll box but render different content.
+	// Keep the sheet's position across a trip to the conversation and back.
+	let sheetTop: number | undefined;
 	$effect.pre(() => {
 		const length = letters.length;
-		if (!chatSheet || !pane) {
+		if (!pane) return;
+		const scroll = pane;
+		if (!chatSheet) {
+			if (openedChat) sheetTop = scroll.scrollTop;
 			openedChat = false;
 			return;
 		}
-		const first = !openedChat && length > 0;
-		const scroll = pane;
+		if (!openedChat && length > 0) {
+			openedChat = true;
+			const top = sheetTop;
+			if (top != null) tick().then(() => (scroll.scrollTop = top));
+			else if (!sheetCard) tick().then(() => (scroll.scrollTop = scroll.scrollHeight));
+			return;
+		}
 		const near = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 50;
-		const toEnd = first ? !sheetCard : near && !fetchingOlder;
-		openedChat ||= length > 0;
-		if (toEnd) tick().then(() => (scroll.scrollTop = scroll.scrollHeight));
+		if (openedChat && near && !fetchingOlder)
+			tick().then(() => (scroll.scrollTop = scroll.scrollHeight));
 	});
 	// A pane that shrinks (the plan grows over the column, the composer grows) keeps a reader at the bottom there, rather
 	// than cutting the last letter mid-sentence (wvut8 4).

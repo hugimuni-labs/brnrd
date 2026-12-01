@@ -377,7 +377,18 @@ test('at 390px a send from the overview opens the conversation with the letter a
 });
 
 test('at 390px a letter written on the overview and sent from a thread goes to the conversation; back returns to the thread', async () => {
-	const B = await open({ viewport: PHONE, parts: long() });
+	const parts = long();
+	const thread = parts['thread/bravo'];
+	// Give the sheet meaningful overflow even after the composer clears the draft.
+	thread.letters.push(
+		...parts['thread/inbox'].letters.slice(0, 20).map((letter) => ({
+			...letter,
+			id: letter.id + ':bravo',
+			threads: ['bravo'],
+			to: 'thread:bravo'
+		}))
+	);
+	const B = await open({ viewport: PHONE, parts: reindex(parts) });
 	try {
 		const { page } = B;
 		await page.locator('#say').fill('Written on the overview');
@@ -386,6 +397,7 @@ test('at 390px a letter written on the overview and sent from a thread goes to t
 		const bravo = page.locator('[data-column="bravo"] .messages');
 		await bravo.evaluate((p) => (p.scrollTop = 30));
 		const before = await bravo.evaluate((p) => p.scrollTop);
+		assert.equal(before, 30);
 		await page.getByRole('button', { name: 'send', exact: true }).click();
 		await page.locator('[data-column="inbox"] [data-letter="letter:test:1"]').waitFor();
 		await page.waitForFunction(
