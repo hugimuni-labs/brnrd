@@ -1,11 +1,13 @@
 // The web side of the board's one mark table (src/brr/marks.py, copied to marks.gen.ts). A kind and a state become a
 // shape, a colour and a word here; Mark.svelte draws the shape. Nothing else on the board names a glyph.
-import { COLOURS, KINDS, SHAPES, WORDS } from './marks.gen.ts';
+import { COLOURS, KINDS, PLACES, SHAPES, WORDS } from './marks.gen.ts';
 
 export { WORDS };
 export type Kind = keyof typeof KINDS;
 export type StateOf<K extends Kind> = keyof (typeof KINDS)[K]['states'] & string;
 export type MarkRef = { [K in Kind]: { kind: K; state: StateOf<K> } }[Kind];
+export type PlaceMark = keyof typeof PLACES;
+export const placeWord = (place: PlaceMark) => PLACES[place].word;
 export type Paint = 'line' | 'fill' | 'knock';
 export type Drawn = {
 	glyph: string;
@@ -27,6 +29,12 @@ type Row = {
 export function mark<K extends Kind>(kind: K, state: StateOf<K>): Drawn {
 	const m = (KINDS[kind].states as Record<string, Row>)[state];
 	if (!m) throw new Error(`no mark for ${kind} ${state}`);
+	return draw(m);
+}
+
+export const placeMark = (place: PlaceMark): Drawn => draw(PLACES[place]);
+
+function draw(m: Row): Drawn {
 	return {
 		glyph: m.glyph,
 		ascii: m.ascii,

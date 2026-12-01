@@ -5,7 +5,7 @@
 	import { allCalls, answered } from '../calls.ts';
 	import { stageOf } from '../stages.ts';
 	import { byAt, hm, stepText } from '../text.ts';
-	import { mark } from '../../marks.ts';
+	import { kindWord, mark } from '../../marks.ts';
 	import Mark from '../../Mark.svelte';
 	import LetterTree from './LetterTree.svelte';
 	import Ref from './Ref.svelte';
@@ -183,17 +183,23 @@
 					{@const a = call && answered(call, b.pending)}
 					{@const v = verdictMark(
 						a ? { ...delivery, verdict: { as: a.verdict, at: a.at ?? '' } } : delivery
-					).state}
+					)}
 					<div class="outline-row" class:highlight={b.highlight === item} data-item={item}>
-						<Mark m={{ kind: 'delivery', state: v === 'wait' ? 'open' : 'done' }} />
+						<Mark m={{ kind: 'delivery', state: v.kind === 'delivery' ? 'open' : 'done' }} />
 						<span class="outline-text"
 							>{res.line || call?.line || 'delivery'} <Ref ref={res.ref} /></span
 						>
 						<span class="outline-state"
-							><Mark m={{ kind: 'verdict', state: v }} />
-							<span>{a?.pending ? 'sending…' : mark('verdict', v).word}</span></span
+							>{#if v.kind === 'verdict'}<Mark m={v} />{/if}
+							<span
+								>{a?.pending
+									? 'sending…'
+									: v.kind === 'verdict'
+										? kindWord(v.kind) + ' · ' + mark(v.kind, v.state).word
+										: mark('delivery', 'open').word}</span
+							></span
 						>
-						{#if v === 'wait' && call && !call.stale}
+						{#if v.kind === 'delivery' && call && !call.stale}
 							<button
 								type="button"
 								data-act="agree"

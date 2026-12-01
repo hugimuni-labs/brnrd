@@ -20,8 +20,10 @@ export const wishWord = (w: Pick<Wish, 'state' | 'verdict'>): string =>
 	mark('wish', wishState(w)).word;
 
 // The word for a verdict as the ledger keeps it (accepted, agree, correct, drop...): agreed, corrected, dropped.
-export const verdictWord = (as: string | undefined): string =>
-	mark('verdict', verdictOf(as).state).word;
+export function verdictWord(as: string | undefined): string {
+	const v = verdictOf(as);
+	return v.kind === 'verdict' ? mark(v.kind, v.state).word : mark('delivery', 'open').word;
+}
 
 // One mark per wish, by what it is: an ask (a wish with a parent), a resident's own step toward a goal (a move), any
 // other a wish. An open ask on a wish is its own mark, never the wish's.
@@ -56,15 +58,36 @@ export function deliveries(w: Wish, letters: Letter[]): Delivery[] {
 	});
 }
 
+// The evident judgments, newest first. Older results rely on their scoped verdict letters.
+export function judgedDeliveries(wishes: Wish[], letters: Letter[]) {
+	const byWish = new Map<string, Letter[]>();
+	for (const letter of letters) {
+		if (!letter.person || !letter.wish || !letter.verdict) continue;
+		const list = byWish.get(letter.wish);
+		if (list) list.push(letter);
+		else byWish.set(letter.wish, [letter]);
+	}
+	return wishes
+		.flatMap((w) =>
+			deliveries(w, byWish.get(w.wish) ?? []).flatMap((d) => {
+				const at = d.verdict?.at || d.said.at(-1)?.at;
+				return at && verdictMark(d).kind === 'verdict' ? [{ w, result: d.result, at }] : [];
+			})
+		)
+		.sort((a, b) => b.at.localeCompare(a.at));
+}
+
 // The verdict under a delivery: agreed, corrected, dropped, or to judge while none is given.
-export function verdictMark(d: Delivery): MarkRef & { kind: 'verdict' } {
+export function verdictMark(d: Delivery): Extract<MarkRef, { kind: 'verdict' | 'delivery' }> {
 	return verdictOf(d.verdict?.as || d.said.at(-1)?.verdict);
 }
 // The mark of one verdict word as the ledger keeps it (accepted, agree, correct, drop...); none given is to judge.
-export function verdictOf(as: string | undefined): MarkRef & { kind: 'verdict' } {
-	if (!as) return { kind: 'verdict', state: 'wait' };
+export function verdictOf(
+	as: string | undefined
+): Extract<MarkRef, { kind: 'verdict' | 'delivery' }> {
+	if (!as) return { kind: 'delivery', state: 'open' };
 	if (/^(accepted|agree|agreed|done)$/.test(as)) return { kind: 'verdict', state: 'agree' };
 	if (/^correct/.test(as)) return { kind: 'verdict', state: 'correct' };
 	if (/^(drop|declin)/.test(as)) return { kind: 'verdict', state: 'drop' };
-	return { kind: 'verdict', state: 'wait' };
+	return { kind: 'delivery', state: 'open' };
 }

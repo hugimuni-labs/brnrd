@@ -21,8 +21,8 @@ export const KINDS = {
 			"sent": {
 				"glyph": "✉",
 				"ascii": "\"",
-				"shape": "envelope",
-				"colour": "res",
+				"shape": "envelope-filled",
+				"colour": "yours",
 				"word": "sent, not processed yet"
 			},
 			"processed": {
@@ -33,9 +33,9 @@ export const KINDS = {
 				"word": "processed"
 			},
 			"res": {
-				"glyph": "✎",
-				"ascii": "'",
-				"shape": "pencil",
+				"glyph": "✉",
+				"ascii": "\"",
+				"shape": "envelope-filled",
 				"colour": "none",
 				"word": "mine"
 			},
@@ -80,16 +80,16 @@ export const KINDS = {
 		"plural": "asks",
 		"states": {
 			"open": {
-				"glyph": "?",
-				"ascii": "< >",
+				"glyph": "?○",
+				"ascii": "(?)",
 				"shape": "question",
 				"colour": "you",
 				"word": "waits for you"
 			},
 			"done": {
-				"glyph": "!",
-				"ascii": "<*>",
-				"shape": "bang",
+				"glyph": "?●",
+				"ascii": "[?]",
+				"shape": "question-filled",
 				"colour": "closed",
 				"word": "answered"
 			}
@@ -119,13 +119,6 @@ export const KINDS = {
 		"word": "verdict",
 		"plural": "verdicts",
 		"states": {
-			"wait": {
-				"glyph": "→",
-				"ascii": "?",
-				"shape": "arrow",
-				"colour": "you",
-				"word": "to judge"
-			},
 			"agree": {
 				"glyph": "✓",
 				"ascii": "+",
@@ -203,20 +196,33 @@ export const KINDS = {
 		}
 	}
 } as const;
+export const PLACES = {
+	"yours": {
+		"glyph": "⊙",
+		"ascii": "(.)",
+		"shape": "circle-dot",
+		"colour": "you",
+		"word": "Yours"
+	},
+	"work": {
+		"glyph": "≡",
+		"ascii": "#",
+		"shape": "lines",
+		"colour": "none",
+		"word": "Work"
+	},
+	"made": {
+		"glyph": "■",
+		"ascii": "[*]",
+		"shape": "box-filled",
+		"colour": "none",
+		"word": "Made"
+	}
+} as const;
 export const SHAPES = {
 	"envelope-open": [
 		{
 			"d": "M2 6.5V14H14V6.5L8 2L2 6.5L8 10.5L14 6.5",
-			"paint": "line"
-		}
-	],
-	"envelope": [
-		{
-			"d": "M2 4.5H14V13.5H2Z",
-			"paint": "line"
-		},
-		{
-			"d": "M2 4.5L8 9.5L14 4.5",
 			"paint": "line"
 		}
 	],
@@ -228,16 +234,6 @@ export const SHAPES = {
 		{
 			"d": "M2.5 5L8 9.5L13.5 5",
 			"paint": "knock"
-		}
-	],
-	"pencil": [
-		{
-			"d": "M3 13L3.8 9.8L10.8 2.8L13.2 5.2L6.2 12.2Z",
-			"paint": "line"
-		},
-		{
-			"d": "M9.6 4L12 6.4",
-			"paint": "line"
 		}
 	],
 	"dot": [
@@ -268,24 +264,34 @@ export const SHAPES = {
 			"paint": "fill"
 		}
 	],
-	"question": [
+	"circle-dot": [
 		{
-			"d": "M5.2 5.8A2.8 2.8 0 1 1 9.3 8.3C8.4 8.8 8 9.3 8 10.4",
+			"d": "M8 2.5A5.5 5.5 0 1 1 8 13.5A5.5 5.5 0 1 1 8 2.5Z",
 			"paint": "line"
 		},
 		{
-			"d": "M8 12.4A0.9 0.9 0 1 1 8 14.2A0.9 0.9 0 1 1 8 12.4Z",
+			"d": "M8 7A1 1 0 1 1 8 9A1 1 0 1 1 8 7Z",
 			"paint": "fill"
 		}
 	],
-	"bang": [
+	"question": [
 		{
-			"d": "M8 2.5V10",
+			"d": "M8 1.5A6.5 6.5 0 1 1 8 14.5A6.5 6.5 0 1 1 8 1.5Z",
 			"paint": "line"
 		},
 		{
-			"d": "M8 12.4A0.9 0.9 0 1 1 8 14.2A0.9 0.9 0 1 1 8 12.4Z",
+			"d": "M6 6.1A2 2 0 1 1 9.1 7.7Q8 8.3 8 9.2M8 11.4h.01",
+			"paint": "line"
+		}
+	],
+	"question-filled": [
+		{
+			"d": "M8 1.5A6.5 6.5 0 1 1 8 14.5A6.5 6.5 0 1 1 8 1.5Z",
 			"paint": "fill"
+		},
+		{
+			"d": "M6 6.1A2 2 0 1 1 9.1 7.7Q8 8.3 8 9.2M8 11.4h.01",
+			"paint": "knock"
 		}
 	],
 	"parcel": [
@@ -302,16 +308,6 @@ export const SHAPES = {
 		{
 			"d": "M2.5 2.5H13.5V13.5H2.5Z",
 			"paint": "fill"
-		}
-	],
-	"arrow": [
-		{
-			"d": "M2.5 8H13",
-			"paint": "line"
-		},
-		{
-			"d": "M9 4.5L13 8L9 11.5",
-			"paint": "line"
 		}
 	],
 	"check": [
@@ -373,5 +369,6 @@ export const SHAPES = {
 } as const;
 export const WORDS = {
 	"waits": "waits for you",
+	"judge": "judge",
 	"inbox": "conversation"
 } as const;

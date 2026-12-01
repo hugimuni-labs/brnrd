@@ -98,6 +98,7 @@ for (const browserType of [chromium, webkit]) {
 	test(`${browserType.name()}: at 390px a thread opens as a sheet and its composer sends there and a pull down closes it`, async () => {
 		const B = await open({ browserType, viewport: { width: 390, height: 844 }, hasTouch: true });
 		try {
+			await B.page.locator('[data-phone-place="work"]').click();
 			const tag = B.page.locator('#overview [data-work-tree] [data-tag="charlie"]');
 			await tag.waitFor();
 			await tag.tap({ timeout: 5000 });
@@ -109,7 +110,7 @@ for (const browserType of [chromium, webkit]) {
 			const sent = await sendText(B, 'written inside the sheet', panel);
 			assert.equal(sent.thread, 'charlie');
 			assert.equal(sent.body, 'written inside the sheet');
-			const sw = await B.page.locator('#overview [data-focus-switch]').boundingBox();
+			const sw = await B.page.locator('#overview .phone-places').boundingBox();
 			const sheet = await B.page.locator('[data-sheet="charlie"]').boundingBox();
 			assert.ok(sw && sheet && sw.y + sw.height <= sheet.y + 2, 'the switch stays above the sheet');
 			assert.equal(await B.page.evaluate(() => document.getElementById('board').scrollLeft), 0);

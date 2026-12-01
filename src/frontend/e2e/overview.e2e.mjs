@@ -1,11 +1,10 @@
-// The overview (self threads/board-focus design.md, distance one) on a phone: the first screen holds the counts, the
-// resident's line and at least four thread rows; a row marks an asked wish with the ask and a delivery due with the delivery; a mark opens that
-// wish as an item, and closing it lands on the same scroll; a row name leaves for its column and ‹ or back returns;
-// the folded line opens the filters; between 800 and 1070 px only the overview is pinned; the activity line opens.
+// At 390 px the overview opens on Yours, groups its calls, and opens the linked items.
+// Work retains the thread tree, its filters, and its scroll when a sheet closes.
 import { after, before, test } from 'node:test';
 import { deepEqual, equal, ok } from 'node:assert/strict';
 import { open } from './harness.mjs';
-import { fixture, reindex } from './fixture.mjs';
+import { join } from 'node:path';
+import { at, fixture, reindex } from './fixture.mjs';
 
 const CHARLIE = 'w-charlie0000000',
 	BRAVO = 'w-bravo0000000';
@@ -25,7 +24,43 @@ const home = () => {
 		foxtrot: [['w-foxtrot0000000', 'agreed']]
 	};
 	for (const t of parts.index.threads) if (rows[t.id]) t.row = rows[t.id];
-	parts.index.goals = [{ id: 'growth', stands: '', next: '', now: '', stake: '', asks: [{}] }];
+	parts.index.goals = [
+		{
+			id: 'growth',
+			stands: 'First outreach prepared',
+			next: '',
+			now: '',
+			stake: '',
+			moved: new Date(Date.now() - 3 * 86400_000 - 60_000).toISOString()
+		}
+	];
+	const parent = parts['thread/charlie'].wishes[0];
+	parent.goal = 'growth';
+	parts['thread/bravo'].wishes[0].goal = 'growth';
+	const calls = parts['thread/inbox'].board.calls;
+	const ask = calls.find((c) => c.kind === 'ask');
+	ask.parent = parent.wish;
+	ask.wish = 'w-grammar0000000';
+	ask.rank = 1;
+	// Bravo arrived before the ask. A person letter touched it after the ask arrived.
+	calls.find((c) => c.wish === BRAVO).touched_at = at(16);
+	parts['thread/charlie'].wishes.push({
+		wish: ask.wish,
+		parent: parent.wish,
+		thread: 'charlie',
+		line: ask.line,
+		state: 'heard',
+		stamps: []
+	});
+	const delta = parts['thread/delta'].wishes[0];
+	calls.push({
+		kind: 'ask',
+		wish: delta.wish,
+		line: 'Which account should run the pilot?',
+		at: at(17),
+		rank: 2
+	});
+
 	parts.index.activity = [
 		{
 			at: '2026-10-27T09:20:00Z',
@@ -42,9 +77,19 @@ const home = () => {
 let B;
 before(async () => {
 	B = await open({ parts: home(), viewport: { width: 390, height: 844 } });
-	await B.page.waitForSelector('#overview [data-work-tree] [data-thread="echo"]');
+	await B.page.locator('[data-phone-place="yours"]').waitFor();
 });
 after(() => B?.close());
+
+const shot = async (name, height) => {
+	if (process.env.BRNRD_BOARD_SHOTS) {
+		await B.page.locator('.fixed.inset-0.z-100').waitFor({ state: 'detached' });
+		const size = B.page.viewportSize();
+		if (height) await B.page.setViewportSize({ ...size, height });
+		await B.page.screenshot({ path: join(process.env.BRNRD_BOARD_SHOTS, name + '.png') });
+		if (height) await B.page.setViewportSize(size);
+	}
+};
 
 const box = (sel) => B.page.locator(sel).first().boundingBox();
 
@@ -52,16 +97,74 @@ test('the first screen holds the switch and the threads that still have work', a
 	const board = await box('#board');
 	const pane = await box('#overview');
 	equal(Math.round(pane.x), 0, 'the overview is the first screen, not the inbox');
-	const sw = B.page.locator('#overview [data-focus-switch]');
-	equal(await sw.locator('[data-place="work"]').getAttribute('data-count'), '4');
-	equal(await sw.locator('[data-place="asks"]').getAttribute('data-count'), '1');
-	equal(await sw.locator('[data-place="judge"]').getAttribute('data-count'), '1');
-	ok(/asks/.test(await sw.innerText()) && /to judge/.test(await sw.innerText()));
+	const sw = B.page.getByRole('navigation', { name: 'Board places' });
+	const yours = sw.locator('[data-phone-place="yours"]');
+	equal(await yours.getAttribute('aria-pressed'), 'true');
+	equal(await B.page.locator('[data-focus-switch]').count(), 0);
+	equal(await yours.locator('strong').innerText(), '3');
+	const feed = B.page.locator('[aria-label="Yours"]');
+	deepEqual(
+		await feed.locator('article').evaluateAll((rows) => rows.map((row) => row.dataset.yoursWish)),
+		['w-grammar0000000', BRAVO, 'w-delta0000000']
+	);
+	ok(await feed.getByText('No goal', { exact: true }).isVisible());
+	ok(await feed.getByText('judge', { exact: true }).isVisible());
+	const untouched = home();
+	delete untouched['thread/inbox'].board.calls.find((c) => c.wish === BRAVO).touched_at;
+	B.loom.set(reindex(untouched));
+	await B.page.waitForFunction(
+		(wish) => document.querySelector('[data-yours-wish]')?.getAttribute('data-yours-wish') === wish,
+		BRAVO
+	);
+	B.loom.set(home());
+	await B.page.waitForFunction(
+		() =>
+			document.querySelector('[data-yours-wish]')?.getAttribute('data-yours-wish') ===
+			'w-grammar0000000'
+	);
+	const sort = feed.getByRole('button', { name: 'oldest first' });
+	await sort.click();
+	deepEqual(
+		await feed.locator('article').evaluateAll((rows) => rows.map((row) => row.dataset.yoursWish)),
+		[BRAVO, 'w-grammar0000000', 'w-delta0000000']
+	);
+	await sw.locator('[data-phone-place="work"]').click();
+	await yours.click();
+	ok(await sort.isVisible(), 'returning to Yours starts with oldest first');
+
+	await shot('yours', 1040);
+	await feed.locator('[data-phone-goal="growth"]').click();
+	equal(await feed.locator('article').count(), 2);
+	equal(await yours.locator('strong').innerText(), '2');
+	await shot('goal-picked');
+	await feed.getByRole('button', { name: 'Clear goal · growth' }).click();
+	equal(await feed.locator('article').count(), 3);
+	await sw.locator('[data-phone-place="made"]').click();
+	ok(await B.page.locator('[aria-label="Made"] article').first().isVisible());
+	await shot('made');
+	await yours.click();
+	const grammar = feed.locator('[data-yours-wish="w-grammar0000000"]');
+	await grammar.getByRole('button', { name: 'Not now' }).click();
+	equal(await grammar.count(), 0);
+	await feed.getByRole('button', { name: 'Show deferred asks' }).click();
+	await grammar.getByRole('button', { name: 'ask', exact: true }).click();
+	const item = B.page.locator(
+		'[data-sheet="charlie"] [data-item="w-grammar0000000:ask"].highlight'
+	);
+	await item.locator('svg[data-kind="ask"][data-state="open"]').waitFor();
+	const sheet = B.page.locator('[data-sheet="charlie"]');
+	await sheet.locator('.outline-children .lg-fold:not(.open)').first().click();
+	await sheet.locator('svg[data-kind="letter"]').first().waitFor();
+	await shot('item');
+	await sheet.locator('.home').click();
+	await B.page.waitForFunction(() => !window.__board.sheet);
+	await sw.locator('[data-phone-place="work"]').click();
+	await shot('work');
 	const bottom = Math.min(board.y + board.height, (await box('#compose')).y);
 	for (const sel of ['#filters', '#rail', '#tabs', 'nav[aria-label="Work views"]'])
 		equal(await B.page.locator(sel).isVisible(), false, `${sel} is off the first screen`);
 	ok(pane.y < 120, `the overview starts at ${pane.y}, under the header`);
-	ok((await box('#overview [data-focus-switch]')).y + 1 < bottom);
+	ok((await box('#overview .phone-places')).y + 1 < bottom);
 	ok((await box('#overview [data-work-tree]')).y + 1 < bottom);
 	const rows = B.page.locator('#overview [data-work-tree] [data-thread]');
 	let shown = 0;
@@ -71,8 +174,8 @@ test('the first screen holds the switch and the threads that still have work', a
 	}
 	ok(shown >= 4, `${shown} thread lines on the first screen`);
 	deepEqual(await rows.evaluateAll((els) => els.map((el) => el.dataset.thread)), [
-		'alpha',
 		'charlie',
+		'alpha',
 		'delta',
 		'echo'
 	]);
@@ -83,7 +186,7 @@ test('the first screen holds the switch and the threads that still have work', a
 
 test('a thread with an ask carries the mark, and its tag opens the thread', async () => {
 	const charlie = B.page.locator('#overview [data-thread="charlie"]');
-	equal(await charlie.locator('[data-ask]').innerText(), '?');
+	equal(await charlie.locator('[data-ask] svg').getAttribute('data-kind'), 'ask');
 	equal(await B.page.locator('#overview [data-thread="bravo"]').count(), 0);
 	await charlie.locator('.chip').click();
 	await B.page.waitForSelector('[data-column="charlie"]');
@@ -123,7 +226,7 @@ test('a thread tag rolls the thread up over the tree; the switch stays, and ‹ 
 		await last.locator('.chip').evaluate((e) => e.click());
 		await until((id) => window.__board.sheet === id, id);
 		equal(await x(), 0, `${back}: the row stays, the thread is a sheet over it`);
-		const sw = await B.page.locator('#overview [data-focus-switch]').boundingBox();
+		const sw = await B.page.locator('#overview .phone-places').boundingBox();
 		const sheet = await B.page.locator(`[data-sheet="${id}"]`).boundingBox();
 		ok(sw && sheet && sw.y + sw.height <= sheet.y + 2, `${back}: the switch stays above the sheet`);
 		const arrow = B.page.locator(`[data-column="${id}"] h2 .home`);

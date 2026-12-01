@@ -77,8 +77,9 @@ test('conversation shows sent and processed envelopes with the reply and wish un
 test('at 390px a wish mark reveals the delivery in its thread and the composer sends to that thread', async () => {
 	const B = await open({ parts: conversationFixture(), viewport: { width: 390, height: 844 } });
 	try {
-		await B.page.locator('#overview [data-place="judge"]').click();
-		await B.page.locator('#overview [data-wish="' + bravo + '"] .sentence').click();
+		await B.page
+			.locator('#overview [data-yours-wish="' + bravo + '"] .trail button:last-child')
+			.click();
 		const thread = B.page.locator('[data-column="bravo"]');
 		const wish = thread.locator('[data-wish="' + bravo + '"]');
 		await wish.locator('.outline-head[aria-expanded=true]').waitFor();

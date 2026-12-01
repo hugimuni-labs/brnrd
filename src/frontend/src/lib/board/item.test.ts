@@ -64,5 +64,5 @@ test('deliveries come newest first, each with its own verdict or what he said ab
 		ds.map((d) => ref(verdictMark(d))),
 		['verdict agree', 'verdict correct']
 	);
-	equal(ref(verdictMark({ result: {}, said: [] })), 'verdict wait');
+	equal(ref(verdictMark({ result: {}, said: [] })), 'delivery open');
 });

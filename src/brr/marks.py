@@ -6,7 +6,7 @@ The spec is threads/board-focus/marks.html in the resident's self (Arseni's pick
 it is; the words of part 6. One rule holds for every mark: shape says what kind of thing it is, fill how far along it
 is, colour whose turn it is.
 
-The web board draws each mark as a small shape from ``SHAPES`` rather than as a character, because ✉, ✎ and the
+The web board draws each mark as a small shape from ``SHAPES`` rather than as a character, because ✉ and the
 half-filled triangle are not in the board's font. ``python -m brr.marks`` writes the same table to
 ``src/frontend/src/lib/marks.gen.ts``; ``tests/test_mark_table.py`` fails when that file differs, and when a glyph of a
 kind is written in a board surface outside this table.
@@ -44,9 +44,9 @@ KINDS: dict[str, dict] = {
         "plural": "letters",
         "states": {
             "draft": Mark("…", "..", "envelope-open", "none", "draft"),
-            "sent": Mark("✉", '"', "envelope", "res", "sent, not processed yet"),
+            "sent": Mark("✉", '"', "envelope-filled", "yours", "sent, not processed yet"),
             "processed": Mark("✉", '"', "envelope-filled", "yours", "processed"),
-            "res": Mark("✎", "'", "pencil", "none", "mine"),
+            "res": Mark("✉", '"', "envelope-filled", "none", "mine"),
             "loom": Mark("·", ".", "dot", "none", "system notice"),
         },
     },
@@ -63,8 +63,8 @@ KINDS: dict[str, dict] = {
         "word": "ask",
         "plural": "asks",
         "states": {
-            "open": Mark("?", "< >", "question", "you", "waits for you"),
-            "done": Mark("!", "<*>", "bang", "closed", "answered"),
+            "open": Mark("?○", "(?)", "question", "you", "waits for you"),
+            "done": Mark("?●", "[?]", "question-filled", "closed", "answered"),
         },
     },
     "delivery": {
@@ -79,7 +79,6 @@ KINDS: dict[str, dict] = {
         "word": "verdict",
         "plural": "verdicts",
         "states": {
-            "wait": Mark("→", "?", "arrow", "you", "to judge"),
             "agree": Mark("✓", "+", "check", "closed", "agreed"),
             "correct": Mark("↺", "~", "again", "closed", "corrected"),
             "drop": Mark("✗", "x", "cross", "closed", "dropped"),
@@ -106,13 +105,17 @@ KINDS: dict[str, dict] = {
     },
 }
 
+PLACES: dict[str, Mark] = {
+    "yours": Mark("⊙", "(.)", "circle-dot", "you", "Yours"),
+    "work": KINDS["thread"]["states"]["one"]._replace(word="Work"),
+    "made": KINDS["delivery"]["states"]["done"]._replace(colour="none", word="Made"),
+}
+
 # Each web shape is drawn in a 16 by 16 box, as paths: "line" strokes in the mark's colour, "fill" fills and strokes
 # it, "knock" strokes in the paper's colour over a fill (the flap of a filled envelope).
 SHAPES: dict[str, list[tuple[str, str]]] = {
     "envelope-open": [("M2 6.5V14H14V6.5L8 2L2 6.5L8 10.5L14 6.5", "line")],
-    "envelope": [("M2 4.5H14V13.5H2Z", "line"), ("M2 4.5L8 9.5L14 4.5", "line")],
     "envelope-filled": [("M2 4.5H14V13.5H2Z", "fill"), ("M2.5 5L8 9.5L13.5 5", "knock")],
-    "pencil": [("M3 13L3.8 9.8L10.8 2.8L13.2 5.2L6.2 12.2Z", "line"), ("M9.6 4L12 6.4", "line")],
     "dot": [("M8 6.4A1.6 1.6 0 1 1 8 9.6A1.6 1.6 0 1 1 8 6.4Z", "fill")],
     "circle": [("M8 2.5A5.5 5.5 0 1 1 8 13.5A5.5 5.5 0 1 1 8 2.5Z", "line")],
     "circle-half": [
@@ -120,14 +123,20 @@ SHAPES: dict[str, list[tuple[str, str]]] = {
         ("M8 2.5A5.5 5.5 0 0 0 8 13.5Z", "fill"),
     ],
     "circle-filled": [("M8 2.5A5.5 5.5 0 1 1 8 13.5A5.5 5.5 0 1 1 8 2.5Z", "fill")],
-    "question": [
-        ("M5.2 5.8A2.8 2.8 0 1 1 9.3 8.3C8.4 8.8 8 9.3 8 10.4", "line"),
-        ("M8 12.4A0.9 0.9 0 1 1 8 14.2A0.9 0.9 0 1 1 8 12.4Z", "fill"),
+    "circle-dot": [
+        ("M8 2.5A5.5 5.5 0 1 1 8 13.5A5.5 5.5 0 1 1 8 2.5Z", "line"),
+        ("M8 7A1 1 0 1 1 8 9A1 1 0 1 1 8 7Z", "fill"),
     ],
-    "bang": [("M8 2.5V10", "line"), ("M8 12.4A0.9 0.9 0 1 1 8 14.2A0.9 0.9 0 1 1 8 12.4Z", "fill")],
+    "question": [
+        ("M8 1.5A6.5 6.5 0 1 1 8 14.5A6.5 6.5 0 1 1 8 1.5Z", "line"),
+        ("M6 6.1A2 2 0 1 1 9.1 7.7Q8 8.3 8 9.2M8 11.4h.01", "line"),
+    ],
+    "question-filled": [
+        ("M8 1.5A6.5 6.5 0 1 1 8 14.5A6.5 6.5 0 1 1 8 1.5Z", "fill"),
+        ("M6 6.1A2 2 0 1 1 9.1 7.7Q8 8.3 8 9.2M8 11.4h.01", "knock"),
+    ],
     "parcel": [("M2.5 2.5H13.5V13.5H2.5Z", "line"), ("M8 2.5V13.5M2.5 8H13.5", "line")],
     "box-filled": [("M2.5 2.5H13.5V13.5H2.5Z", "fill")],
-    "arrow": [("M2.5 8H13", "line"), ("M9 4.5L13 8L9 11.5", "line")],
     "check": [("M3 8.5L6.5 12L13 4.5", "line")],
     "again": [("M12.5 8A4.5 4.5 0 1 1 8 3.5H10", "line"), ("M8.5 1.5L10.5 3.5L8.5 5.5", "line")],
     "cross": [("M4 4L12 12M12 4L4 12", "line")],
@@ -141,6 +150,7 @@ SHAPES: dict[str, list[tuple[str, str]]] = {
 # Words from marks.html part 6 that name no single kind and state.
 WORDS: dict[str, str] = {
     "waits": "waits for you",
+    "judge": "judge",
     "inbox": "conversation",
 }
 
@@ -196,6 +206,7 @@ def render_ts() -> str:
         "// Generated by `python -m brr.marks` from src/brr/marks.py, the board's one mark table. Do not edit.\n"
         f"export const COLOURS = {dump(COLOURS)} as const;\n"
         f"export const KINDS = {dump(kinds)} as const;\n"
+        f"export const PLACES = {dump({k: m._asdict() for k, m in PLACES.items()})} as const;\n"
         f"export const SHAPES = {dump(shapes)} as const;\n"
         f"export const WORDS = {dump(WORDS)} as const;\n"
     )

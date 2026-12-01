@@ -36,8 +36,8 @@ PY_FUNCTIONS = {SRC / "brr" / "cli.py": {"cmd_item_list", "_queue_item_line"}}
 
 # The table's own glyphs, less the two that are also punctuation (… and ·), and the marks of the old legend, so none
 # comes back: □ letter, ◎ goal, ◆ ◇ item types, ▫ untyped, ← ask, ↓ move, ✕ retired, ▮ his letter in the stream.
-TABLE = {m.glyph for k in marks.KINDS.values() for m in k["states"].values() if len(m.glyph) == 1}
-GUARDED = (TABLE - {"…", "·", "?", "!"}) | set("□◎◆◇▫←↓✕▮")
+TABLE = {m.glyph for k in marks.KINDS.values() for m in k["states"].values() if len(m.glyph) == 1} | {m.glyph for m in marks.PLACES.values()}
+GUARDED = (TABLE - {"…", "·", "?", "!"}) | set("□◎◆◇▫←↓✕▮✎")
 
 
 def _files(roots, suffixes):
@@ -126,18 +126,21 @@ def test_every_kind_and_state_has_a_glyph_an_ascii_twin_a_shape_a_colour_and_a_w
 
 
 def test_shape_is_the_kind_fill_how_far_colour_whose_turn():
-    # no two kinds share a shape family, and no two states of one kind share a shape
+    # Shape families distinguish kinds. Letter authors share the envelope and differ by colour.
     family = lambda shape: shape.split("-")[0]  # noqa: E731
     seen: dict[str, str] = {}
     for kind, k in marks.KINDS.items():
         shapes = [m.shape for m in k["states"].values()]
-        assert len(set(shapes)) == len(shapes), kind
+        if kind != "letter":
+            assert len(set(shapes)) == len(shapes), kind
         for s in shapes:
             assert seen.setdefault(family(s), kind) == kind, (s, kind, seen[family(s)])
     # colour set 1: waits for you is red, in work is amber, closed is grey, open with nobody's turn has no colour
     assert marks.mark("ask", "open").colour == "you"
     assert marks.mark("delivery", "open").colour == "you"
-    assert marks.mark("verdict", "wait").colour == "you"
+    assert marks.mark("letter", "sent").shape == marks.mark("letter", "processed").shape == marks.mark("letter", "res").shape
+    assert marks.mark("letter", "sent").colour == marks.mark("letter", "processed").colour == "yours"
+    assert marks.mark("letter", "res").colour == "none"
     assert marks.mark("wish", "work").colour == "res"
     assert marks.mark("wish", "open").colour == "none"
     assert marks.COLOURS["none"] == "currentColor"
@@ -147,7 +150,11 @@ def test_shape_is_the_kind_fill_how_far_colour_whose_turn():
 def test_set_f_in_a_terminal_and_set_b_its_ascii_twin():
     assert marks.glyph("goal") == "★" and marks.glyph("goal", ascii=True) == "@"
     assert marks.glyph("letter", "sent") == "✉" and marks.glyph("letter", "draft") == "…"
-    assert marks.glyph("verdict", "wait") == "→"
+    assert marks.glyph("ask", "open") == "?○" and marks.glyph("ask", "done") == "?●"
+    assert marks.glyph("ask", "open", ascii=True) == "(?)"
+    assert marks.glyph("ask", "done", ascii=True) == "[?]"
+    with pytest.raises(KeyError):
+        marks.mark("verdict", "wait")
     assert marks.glyph("move", "work") == "⧨" and marks.glyph("move", "work", ascii=True) == "/-\\"
     with pytest.raises(KeyError):
         marks.mark("wish", "agreed")

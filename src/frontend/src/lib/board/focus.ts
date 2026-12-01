@@ -22,10 +22,12 @@ export type FocusLists = {
 };
 
 export function goalOf(call: Call, wishes: Wish[]): string | undefined {
-	const own = wishes.find((w) => w.wish === call.wish);
-	if (own?.goal) return own.goal;
-	const parent = call.parent ? wishes.find((w) => w.wish === call.parent) : undefined;
-	return parent?.goal || undefined;
+	const byId = new Map(wishes.map((w) => [w.wish, w]));
+	return callGoal(call, byId);
+}
+
+function callGoal(call: Call, byId: Map<string, Wish>): string | undefined {
+	return wishGoal(byId.get(call.wish) ?? byId.get(call.parent ?? ''), byId);
 }
 
 const byResident = (a: FocusCard, b: FocusCard) => {
@@ -42,10 +44,11 @@ export function focusLists(threads: Thread[], wishes: Wish[], pending: Letter[])
 	const home = new Map<Call, string>();
 	for (const t of threads) for (const c of t.board?.calls ?? []) home.set(c, t.id);
 	const live = allCalls(threads).filter((c) => !c.stale && !answered(c, pending));
+	const byId = new Map(wishes.map((w) => [w.wish, w]));
 	const cards = live.map((call) => ({
 		call,
 		thread: home.get(call) ?? 'inbox',
-		goal: goalOf(call, wishes)
+		goal: callGoal(call, byId)
 	}));
 	return {
 		asks: cards.filter((c) => c.call.kind === 'ask').sort(byResident),
@@ -73,7 +76,7 @@ export type WorkTree = {
 	count: number;
 };
 
-function wishGoal(wish: Wish, byId: Map<string, Wish>): string | undefined {
+function wishGoal(wish: Wish | undefined, byId: Map<string, Wish>): string | undefined {
 	const seen = new Set<string>();
 	let cur: Wish | undefined = wish;
 	while (cur && !seen.has(cur.wish)) {

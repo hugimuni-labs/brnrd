@@ -13,6 +13,7 @@ const ui = join(here, 'ui');
 const lib = join(here, '..');
 const markGen = join(lib, '.mark.generated.mjs');
 const cardGen = join(ui, '.callCard.generated.mjs');
+const resultGen = join(ui, '.resultStrip.generated.mjs');
 const focusGen = join(ui, '.focusCards.generated.mjs');
 const treeGen = join(ui, '.workTree.generated.mjs');
 
@@ -102,16 +103,19 @@ function compileFile(path: string, name: string, rewrite: [string, string][]): s
 function wipe() {
 	rmSync(markGen, { force: true });
 	rmSync(cardGen, { force: true });
+	rmSync(resultGen, { force: true });
 	rmSync(focusGen, { force: true });
 	rmSync(treeGen, { force: true });
 }
 
 async function renderFocus(place: Place, asks: FocusCard[], judge: FocusCard[], work: number) {
 	writeFileSync(markGen, compileFile(join(lib, 'Mark.svelte'), 'Mark', []));
+	writeFileSync(resultGen, compileFile(join(ui, 'ResultStrip.svelte'), 'ResultStrip', []));
 	writeFileSync(
 		cardGen,
 		compileFile(join(ui, 'CallCard.svelte'), 'CallCard', [
-			[`from '../../Mark.svelte'`, `from '../../.mark.generated.mjs'`]
+			[`from '../../Mark.svelte'`, `from '../../.mark.generated.mjs'`],
+			[`from './ResultStrip.svelte'`, `from './.resultStrip.generated.mjs'`]
 		])
 	);
 	writeFileSync(

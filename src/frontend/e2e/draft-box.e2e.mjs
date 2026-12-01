@@ -22,6 +22,7 @@ for (const browserType of [chromium, webkit]) {
 			try {
 				const { page } = B;
 				if (surface === 'sheet') {
+					await page.locator('[data-phone-place="work"]').tap();
 					await page.locator('#overview [data-work-tree] [data-tag="charlie"]').tap();
 					await page.locator('[data-sheet="charlie"] #say').waitFor();
 				}

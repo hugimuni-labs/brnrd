@@ -270,6 +270,8 @@ def calls_of(threads: list[dict], told: dict, facts=()) -> dict[str, list[dict]]
         calls.setdefault(home, []).append({"kind": "verdict", "wish": w.id, "line": w.line, "ref": result.get("ref"),
                                            "result": result.get("line"), "delivery_id": result.get("delivery_id"), "at": _iso(result["at"]), "raised": result["at"]})
     for c in (c for cs in calls.values() for c in cs):
+        if (w := told.get(c["wish"])) and w.heard_at:
+            c["touched_at"] = _iso(w.heard_at)
         at = c.pop("raised")
         v = max((v for scope in {None, c.get("delivery_id")}
                  if (v := said.get((c["wish"], scope)))), key=lambda v: v["at"], default=None)

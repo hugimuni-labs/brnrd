@@ -61,7 +61,7 @@
 		class:bulge={fresh}
 		onclick={() => onPlace('asks')}
 	>
-		<b>? {asks.length}</b>
+		<b><Mark m={{ kind: 'ask', state: 'open' }} /> {asks.length}</b>
 		<span class="w">asks</span>
 		{#if fresh}<i>new</i>{/if}
 	</button>

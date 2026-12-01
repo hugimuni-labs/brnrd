@@ -86,6 +86,8 @@ export type Call = {
 	wish: string;
 	line: string;
 	at: string;
+	// Last time the person's letter named the wish (board.py from Wish.heard_at).
+	touched_at?: string;
 	waits?: string;
 	parent?: string;
 	// What the answer holds up, and the work that keeps moving meanwhile (board.py calls_of).
