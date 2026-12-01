@@ -56,6 +56,9 @@ def test_a_seated_inbox_names_the_plan_and_the_letter(tmp_path, monkeypatch):
     assert seat["now"] == "Build the row"
     # the seat set a left on this wish after its lease began, so the line is the wish it moved, not the plan head
     assert seat["doing"] == "moved"
+    # the server validates this row before it stores the snapshot; what the loom builds has to pass it
+    from brnrd import schemas
+    schemas.LoomPresenceIn.model_validate(seat)
     assert seat["step"] == "name the keys in the schema"
     assert seat["letters"] == [{"id": letter, "filed": "wish", "wish": WISH, "state": "heard"}]
     assert "your next message" not in seat.get("wait", "")

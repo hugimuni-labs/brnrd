@@ -552,7 +552,10 @@ class LoomPresenceLetter(BaseModel):
 class LoomPresenceIn(BaseModel):
     """The inbox seat on snapshot v1. Extra keys stay: the put stores the blob, not this dump.
 
-    ``doing`` is ``plan`` when ``now`` is the plan's next wish line. ``wait`` is the
+    ``doing`` is ``plan`` when ``now`` is the plan's next wish line and ``moved`` when it is the
+    wish the seat moved last. It is a plain string here: the loom and this server deploy at
+    different times, and a word this model has not met must not refuse the whole snapshot (a
+    ``Literal["plan"]`` did, 2026-12-01, and the board went stale). ``wait`` is the
     sentence the row shows, and it says the next message only when nothing else will wake the seat.
     ``pace`` is not here: it rides on the fuel row of the seated shell.
     """
@@ -564,7 +567,7 @@ class LoomPresenceIn(BaseModel):
     state: str | None = None
     since: str | None = None
     now: str | None = None
-    doing: Literal["plan"] | None = None
+    doing: str | None = None
     step: str | None = None
     owed: int | None = None
     body: str | None = None
