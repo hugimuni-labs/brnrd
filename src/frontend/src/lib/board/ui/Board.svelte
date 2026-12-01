@@ -216,19 +216,29 @@
 		}
 		workView = null;
 		// where a send leaves from: the column on the screen, so back returns to it
-		const here = o?.push && matchMedia(PHONE).matches ? centred() : null;
+		const phone = matchMedia(PHONE).matches;
+		// A thread rolls up over the first screen. The conversation and the settled stack still scroll in as columns.
+		const asSheet = phone && id !== INBOX && id !== SETTLED;
+		const here = o?.push && phone ? centred() : null;
+		const leavingSheet = b.sheet;
 		b.opened = id;
+		b.sheet = asSheet ? id : null;
 		await flushed();
 		const c = column(id);
 		if (id === INBOX) toNewest(id);
-		if (!c || !matchMedia(PHONE).matches) return;
+		if (!c || !phone) {
+			settleScreen();
+			return;
+		}
+		const back = { overview: id, sheet: asSheet ? true : undefined };
 		if (here && here !== id) {
-			if (page.state.overview) replaceState('', { overview: here });
-			else pushState('', { overview: here });
-			pushState('', { overview: id });
-		} else if (!page.state.overview || (o?.push && page.state.overview !== id))
-			pushState('', { overview: id });
-		c.scrollIntoView({ inline: 'start', block: 'nearest', behavior: 'instant' });
+			const leaving = { overview: here, sheet: leavingSheet === here ? true : undefined };
+			if (page.state.overview) replaceState('', leaving);
+			else pushState('', leaving);
+			pushState('', back);
+		} else if (!page.state.overview || (o?.push && page.state.overview !== id)) pushState('', back);
+		// The sheet stays over the overview, so the row does not scroll and the switch stays where it is.
+		if (!asSheet) c.scrollIntoView({ inline: 'start', block: 'nearest', behavior: 'instant' });
 		settleScreen();
 	};
 	// Back to the overview glides only from its neighbour; from further out it jumps, or the glide crosses every
@@ -247,9 +257,38 @@
 		if (page.state.overview) history.back();
 		else {
 			b.opened = null;
+			b.sheet = null;
 			toOverview();
 		}
 	};
+	// A pull down on the sheet's grip closes it. A small move snaps back.
+	function pull(event: PointerEvent) {
+		if (event.button > 0) return;
+		const start = event.clientY;
+		const grip = event.currentTarget as HTMLElement;
+		const slot = grip.closest<HTMLElement>('.slot');
+		try {
+			grip.setPointerCapture(event.pointerId);
+		} catch {
+			/* a synthetic press still closes on the window's pointerup */
+		}
+		const move = (e: PointerEvent) => {
+			const dy = Math.max(0, e.clientY - start);
+			if (slot) slot.style.transform = `translateY(${dy}px)`;
+		};
+		const up = (e: PointerEvent) => {
+			grip.removeEventListener('pointermove', move);
+			grip.removeEventListener('pointerup', up);
+			window.removeEventListener('pointermove', move);
+			window.removeEventListener('pointerup', up);
+			if (slot) slot.style.transform = '';
+			if (e.clientY - start > 56) b.home();
+		};
+		grip.addEventListener('pointermove', move);
+		grip.addEventListener('pointerup', up);
+		window.addEventListener('pointermove', move);
+		window.addEventListener('pointerup', up);
+	}
 	// The column under the pane's centre on a phone (the overview is none).
 	const centred = () => {
 		if (!main) return null;
@@ -267,8 +306,14 @@
 	// phone; nothing on /topics or behind a work view.
 	let showing = $state<string | null>(null);
 	function settleScreen() {
-		showing =
-			view !== 'board' || workView || !main ? null : matchMedia(PHONE).matches ? centred() : middle;
+		if (b.sheet && matchMedia(PHONE).matches) showing = b.sheet;
+		else
+			showing =
+				view !== 'board' || workView || !main
+					? null
+					: matchMedia(PHONE).matches
+						? centred()
+						: middle;
 		b.onScreen = isThread(showing) ? showing : null;
 	}
 	$effect(() => {
@@ -279,7 +324,7 @@
 		untrack(settleScreen);
 	});
 	function phoneColumn(event?: Event) {
-		if ((event && event.target !== main) || !main || !matchMedia(PHONE).matches) return;
+		if ((event && event.target !== main) || !main || !matchMedia(PHONE).matches || b.sheet) return;
 		const col = centred();
 		b.opened = col;
 		settleScreen();
@@ -299,21 +344,31 @@
 		if (showing !== INBOX) untrack(() => (b.conversationWish = null));
 	});
 	let left: string | undefined;
+	let leftSheet: boolean | undefined;
 	$effect(() => {
 		const now = page.state.overview;
+		const sheet = page.state.sheet;
 		if (left && !now) {
 			b.opened = null;
+			b.sheet = null;
 			toOverview();
-		} else if (left && now && now !== left)
-			// back from where a send went to the column it left from, at the scroll it was left at
+		} else if (left && now && (now !== left || !!sheet !== !!leftSheet))
+			// back from where a send went, to the column or the sheet it left from
 			untrack(() => {
 				b.opened = now;
+				b.sheet = sheet && now !== INBOX && now !== SETTLED ? now : null;
 				flushed().then(() => {
-					column(now)?.scrollIntoView({ inline: 'start', block: 'nearest', behavior: 'instant' });
+					if (!b.sheet)
+						column(now)?.scrollIntoView({
+							inline: 'start',
+							block: 'nearest',
+							behavior: 'instant'
+						});
 					settleScreen();
 				});
 			});
 		left = now;
+		leftSheet = sheet;
 	});
 	let linkedThing = false;
 	$effect(() => {
@@ -359,7 +414,7 @@
 	});
 </script>
 
-<div class="brd" data-partial={b.model?.partial ? '1' : undefined}>
+<div class="brd" class:sheet-open={!!b.sheet} data-partial={b.model?.partial ? '1' : undefined}>
 	<header>
 		{#if view === 'board'}
 			<a class="topics-link" href={resolve('/topics')}>topics</a>
@@ -490,7 +545,19 @@
 						>{/if}{/if}
 				{#each order as id (id)}
 					<!-- a desktop shows only the opened one; a phone shows them all in a row -->
-					<div class="slot" class:opened={id === middle}>
+					<div
+						class="slot"
+						class:opened={id === middle}
+						class:as-sheet={b.sheet === id}
+						data-sheet={b.sheet === id ? id : undefined}
+					>
+						{#if b.sheet === id}<button
+								type="button"
+								class="grip"
+								data-grip
+								aria-label="close"
+								onpointerdown={pull}><i></i><span>down: close</span></button
+							>{/if}
 						{#if id === INBOX}<RenderScope name="Column"
 								><Column t={inbox} inbox letters={b.letters} /></RenderScope
 							>

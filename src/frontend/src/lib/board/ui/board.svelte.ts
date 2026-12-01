@@ -81,9 +81,11 @@ export class Board {
 	// `push`: a send moving the screen to where its letter went; on a phone back returns to the column it left.
 	go: (id: string, o?: { push?: boolean }) => Promise<void> = async () => {};
 	// On a desktop the middle shows one thing beside the overview: what waits for him (null), one thread column (its
-	// id) or one goal and its wishes (`goal:<id>`); a phone shows every column in a row and ignores this. A jump to a
-	// letter in another thread opens that thread here first.
+	// id) or one goal and its wishes (`goal:<id>`). A jump to a letter in another thread opens that thread here first.
 	opened = $state<string | null>(null);
+	// On a phone, the thread a tag opened, drawn as a sheet over the first screen. The conversation and the settled
+	// stack are not sheets. Null on a desktop, and null while the first screen is what he sees.
+	sheet = $state<string | null>(null);
 	// The thread whose column is on the screen, or null for the conversation (Board.svelte keeps it: the middle on a
 	// desktop, the column under the pane's centre on a phone, nothing on /topics or a work view). What he writes goes
 	// there; `opened` is only where the board was left, and may be filtered out or not scrolled to.

@@ -110,7 +110,7 @@ test('returning from the highlighted wish lands on the same scroll of the overvi
 const x = () => B.page.evaluate(() => document.querySelector('#board').scrollLeft);
 const until = (fn, arg) => B.page.waitForFunction(fn, arg, { timeout: 5000 });
 
-test('a row far down leaves for its column; one tap on ‹ returns at the same scroll, and so does back', async () => {
+test('a thread tag rolls the thread up over the tree; the switch stays, and ‹ or back closes it', async () => {
 	await B.page.setViewportSize({ width: 390, height: 360 });
 	const pane = B.page.locator('#overview .messages');
 	await pane.evaluate((p) => (p.scrollTop = 60));
@@ -118,35 +118,30 @@ test('a row far down leaves for its column; one tap on ‹ returns at the same s
 	ok(y > 0, 'the overview scrolls in a short window');
 	const last = B.page.locator('#overview [data-work-tree] [data-thread]').last();
 	const id = await last.getAttribute('data-thread');
-	const far = await B.page.evaluate(
-		(id) => document.querySelector(`[data-column="${CSS.escape(id)}"]`).offsetLeft,
-		id
-	);
-	ok(far >= 390 * 4, `${id} is at least four screens along (${far})`);
 	for (const back of ['tap', 'browser']) {
 		// a tap, not Playwright's click, which would scroll the name into view and so move the pane
 		await last.locator('.chip').evaluate((e) => e.click());
-		await until((far) => document.querySelector('#board').scrollLeft >= far - 2, far);
+		await until((id) => window.__board.sheet === id, id);
+		equal(await x(), 0, `${back}: the row stays, the thread is a sheet over it`);
+		const sw = await B.page.locator('#overview [data-focus-switch]').boundingBox();
+		const sheet = await B.page.locator(`[data-sheet="${id}"]`).boundingBox();
+		ok(sw && sheet && sw.y + sw.height <= sheet.y + 2, `${back}: the switch stays above the sheet`);
 		const arrow = B.page.locator(`[data-column="${id}"] h2 .home`);
 		ok(await arrow.isVisible(), 'the column heading has its way back');
-		// from this far out the way back jumps: two frames after the history moves, the overview is the screen
 		const landed = B.page.evaluate(
 			() =>
 				new Promise((done) =>
 					addEventListener(
 						'popstate',
 						() =>
-							requestAnimationFrame(() =>
-								requestAnimationFrame(() => done(document.querySelector('#board').scrollLeft))
-							),
+							requestAnimationFrame(() => requestAnimationFrame(() => done(window.__board.sheet))),
 						{ once: true }
 					)
 				)
 		);
 		if (back === 'tap') await arrow.evaluate((e) => e.click());
 		else await B.page.goBack();
-		equal(await landed, 0, `${back}: the overview within a frame, not a glide across ${far}px`);
-		await until(() => document.querySelector('#board').scrollLeft === 0);
+		equal(await landed, null, `${back}: the sheet is gone`);
 		equal(await x(), 0, `${back}: the overview is the screen again`);
 		equal(await pane.evaluate((p) => p.scrollTop), y, `${back}: at the same scroll`);
 	}

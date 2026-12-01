@@ -89,34 +89,25 @@ test('on a desktop a thread filtered out of the middle is not the target: the co
 });
 
 for (const browserType of [chromium, webkit]) {
-	test(`${browserType.name()}: at 390px a swipe to another column moves the label and the posted thread`, async () => {
+	test(`${browserType.name()}: at 390px a thread opens as a sheet and the label names it; a pull down closes it`, async () => {
 		const B = await open({ browserType, viewport: { width: 390, height: 844 } });
 		try {
 			await B.page.evaluate(() => window.__board.go('bravo'));
-			await B.page.waitForFunction(() => window.__board.onScreen === 'bravo');
+			await B.page.waitForFunction(() => window.__board.sheet === 'bravo');
 			assert.equal(await label(B), 'in bravo');
-			// the next thread column to the right, as a swipe lands on it
-			const next = await B.page.evaluate(() => {
-				const cols = [...document.querySelectorAll('#board .slot > [data-column]')].map(
-					(c) => c.dataset.column
-				);
-				const ids = new Set(window.__board.model.threads.map((t) => t.id));
-				return cols.slice(cols.indexOf('bravo') + 1).find((c) => c !== 'inbox' && ids.has(c));
-			});
-			assert.ok(next, 'a thread column after bravo');
-			await B.page.evaluate((id) => {
-				const main = document.getElementById('board');
-				const col = document.querySelector(`[data-column="${id}"]`);
-				main.scrollTo({
-					left:
-						main.scrollLeft + col.getBoundingClientRect().left - main.getBoundingClientRect().left,
-					behavior: 'instant'
-				});
-			}, next);
-			await B.page.waitForFunction((id) => window.__board.onScreen === id, next);
-			assert.equal(await label(B), 'in ' + next);
-			const sent = await sendText(B, 'written after the swipe');
-			assert.equal(sent.thread, next);
+			const sw = await B.page.locator('#overview [data-focus-switch]').boundingBox();
+			const sheet = await B.page.locator('[data-sheet="bravo"]').boundingBox();
+			assert.ok(sw && sheet && sw.y + sw.height <= sheet.y + 2, 'the switch stays above the sheet');
+			assert.equal(await B.page.evaluate(() => document.getElementById('board').scrollLeft), 0);
+			await B.page.waitForFunction(() => !document.querySelector('.fixed.inset-0.z-100'));
+			const grip = await B.page.locator('[data-sheet="bravo"] [data-grip]').boundingBox();
+			const at = { x: grip.x + grip.width / 2, y: grip.y + 8 };
+			await B.page.mouse.move(at.x, at.y);
+			await B.page.mouse.down();
+			await B.page.mouse.move(at.x, at.y + 120, { steps: 6 });
+			await B.page.mouse.up();
+			await B.page.waitForFunction(() => !window.__board.sheet);
+			assert.equal(await B.page.evaluate(() => document.getElementById('board').scrollLeft), 0);
 			assert.deepEqual(B.errors, []);
 		} finally {
 			await B.close();
