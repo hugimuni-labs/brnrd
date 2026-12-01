@@ -24,6 +24,7 @@ export async function open({
 	path = '/',
 	lag = null,
 	persistent = false,
+	hasTouch = false,
 	// A desktop's middle starts on what waits for him (the desk) when anything does. Most files read the inbox
 	// column, so the harness opens it as a row tap would; a file about the desk passes null.
 	opened = 'inbox'
@@ -51,7 +52,7 @@ export async function open({
 		if (profile) await rm(profile, { recursive: true, force: true });
 		throw e;
 	});
-	const page = profile ? await browser.newPage() : await browser.newPage({ viewport });
+	const page = profile ? await browser.newPage() : await browser.newPage({ viewport, hasTouch });
 	const closeBrowser = async () => {
 		await browser.close();
 		if (profile) await rm(profile, { recursive: true, force: true });

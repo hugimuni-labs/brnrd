@@ -139,7 +139,7 @@ test('a thread tag rolls the thread up over the tree; the switch stays, and ‹ 
 					)
 				)
 		);
-		if (back === 'tap') await arrow.evaluate((e) => e.click());
+		if (back === 'tap') await arrow.click();
 		else await B.page.goBack();
 		equal(await landed, null, `${back}: the sheet is gone`);
 		equal(await x(), 0, `${back}: the overview is the screen again`);

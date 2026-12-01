@@ -213,7 +213,16 @@
 				/>
 			</div>
 		{/if}
-		{#if !inbox}<RenderScope name="Ledger"><Ledger {t} {letters} /></RenderScope>
+		{#if !inbox}
+			{#if b.sheet === t.id}
+				<div class="chat sheet-letters"><LetterTree {letters} col={t.id} /></div>
+				<details class="sheet-outline">
+					<summary>Wishes</summary>
+					<RenderScope name="Ledger"><Ledger {t} {letters} /></RenderScope>
+				</details>
+			{:else}
+				<RenderScope name="Ledger"><Ledger {t} {letters} /></RenderScope>
+			{/if}
 			{#if b.store.threads.get(t.id)?.more}<button
 					type="button"
 					class="empty older"

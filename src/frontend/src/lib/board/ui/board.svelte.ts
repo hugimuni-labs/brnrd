@@ -447,6 +447,8 @@ export class Board {
 						: '[data-letter="' + key + '"]'
 			) ?? (wish ? pane?.querySelector('.outline-wish[data-wish="' + CSS.escape(id) + '"]') : null);
 		if (!row) return true;
+		const outline = row.closest<HTMLDetailsElement>('details.sheet-outline');
+		if (outline) outline.open = true;
 		if (letter) {
 			this.select(id, col);
 			this.open.add('l:' + id);
@@ -528,10 +530,10 @@ export class Board {
 			/* Storage can be unavailable; keep the draft in this page. */
 		}
 	}
-	typeDraft(body: string) {
+	typeDraft(body: string, screen?: string) {
 		this.#typedAt = Date.now();
 		this.draft = body;
-		this.draftThread ??= this.onScreen ?? 'inbox';
+		this.draftThread ??= screen ?? this.onScreen ?? 'inbox';
 		this.keep();
 		clearTimeout(this.#draftTimer);
 		this.#draftTimer = setTimeout(() => void this.saveDraft(), DRAFT_PAUSE_MS);
@@ -711,7 +713,7 @@ export class Board {
 		];
 		return j;
 	}
-	async send() {
+	async send(screen?: string) {
 		const body = this.draft;
 		if (!body.trim() || this.sendingMessage) return;
 		const answer = this.answering;
@@ -720,7 +722,7 @@ export class Board {
 		// Every letter goes as a draft id, so a retry after a lost answer names the same letter (the server's send_id)
 		// and the ledger's closed_drafts says when it landed.
 		const from_draft = (this.draftId ??= crypto.randomUUID());
-		const on = this.draftThread ?? this.onScreen;
+		const on = this.draftThread ?? screen ?? this.onScreen;
 		const thread =
 			on && on !== 'inbox' && this.model?.threads.some((t) => t.id === on) ? on : undefined;
 		this.sendError = '';

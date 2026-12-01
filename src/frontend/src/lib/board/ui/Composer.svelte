@@ -4,6 +4,7 @@
 	import CallCard from './CallCard.svelte';
 	import DraftComments from './DraftComments.svelte';
 	import { untrack } from 'svelte';
+	let { thread }: { thread?: string } = $props();
 	const b = board();
 	const freshCard = $derived(
 		b.fresh ? (b.lists.asks.find((c) => c.call.wish === b.fresh) ?? null) : null
@@ -20,7 +21,7 @@
 		);
 	};
 	// the thread on the screen (Board.onScreen), else the conversation
-	const target = $derived(b.draftThread ?? b.onScreen ?? undefined);
+	const target = $derived(b.draftThread ?? thread ?? b.onScreen ?? undefined);
 	let expanded = $state(false);
 	let showAll = $state(false);
 	// The shelf holds the stashed messages only. The one in the box is saved too, after a pause, but listing it there
@@ -109,7 +110,7 @@
 		}
 	}}
 >
-	{#if freshCard}
+	{#if freshCard && !thread}
 		<div class="fresh" data-fresh={freshCard.call.wish}>
 			<CallCard
 				call={freshCard.call}
@@ -193,7 +194,7 @@
 		id="compose"
 		onsubmit={(e) => {
 			e.preventDefault();
-			b.send();
+			b.send(thread);
 		}}
 	>
 		<label for="say"
@@ -213,13 +214,13 @@
 			placeholder={target && target !== 'inbox' ? 'write in ' + target + '…' : 'write to brnrd…'}
 			oninput={(e) => {
 				b.force = false;
-				b.typeDraft(e.currentTarget.value);
+				b.typeDraft(e.currentTarget.value, thread);
 				if (b.draft.includes('&') && !b.beads) void b.wantBeads();
 			}}
 			onkeydown={(e) => {
 				if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
 					e.preventDefault();
-					b.send();
+					b.send(thread);
 				}
 			}}></textarea>
 		{#if count && !expanded}<button

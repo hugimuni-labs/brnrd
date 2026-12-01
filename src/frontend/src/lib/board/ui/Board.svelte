@@ -217,12 +217,17 @@
 		workView = null;
 		// where a send leaves from: the column on the screen, so back returns to it
 		const phone = matchMedia(PHONE).matches;
-		// A thread rolls up over the first screen. The conversation and the settled stack still scroll in as columns.
-		const asSheet = phone && id !== INBOX && id !== SETTLED;
-		const here = o?.push && phone ? centred() : null;
+		const here = o?.push && phone ? (b.sheet ?? centred()) : null;
 		const leavingSheet = b.sheet;
+		// A send from a swiped column stays on that column.
+		const asSheet = phone && id !== INBOX && id !== SETTLED && (leavingSheet === id || here !== id);
+		if (o?.push && here === id && !asSheet) {
+			if (id === INBOX) toNewest(id);
+			return;
+		}
 		b.opened = id;
 		b.sheet = asSheet ? id : null;
+		if (asSheet) settleScreen();
 		await flushed();
 		const c = column(id);
 		if (id === INBOX) toNewest(id);
@@ -237,8 +242,10 @@
 			else pushState('', leaving);
 			pushState('', back);
 		} else if (!page.state.overview || (o?.push && page.state.overview !== id)) pushState('', back);
+		else if (page.state.overview !== id || !!page.state.sheet !== asSheet) replaceState('', back);
 		// The sheet stays over the overview, so the row does not scroll and the switch stays where it is.
-		if (!asSheet) c.scrollIntoView({ inline: 'start', block: 'nearest', behavior: 'instant' });
+		if (asSheet) main?.scrollTo({ left: 0, behavior: 'instant' });
+		else c.scrollIntoView({ inline: 'start', block: 'nearest', behavior: 'instant' });
 		settleScreen();
 	};
 	// Back to the overview glides only from its neighbour; from further out it jumps, or the glide crosses every
@@ -267,27 +274,22 @@
 		const start = event.clientY;
 		const grip = event.currentTarget as HTMLElement;
 		const slot = grip.closest<HTMLElement>('.slot');
-		try {
-			grip.setPointerCapture(event.pointerId);
-		} catch {
-			/* a synthetic press still closes on the window's pointerup */
-		}
+		grip.setPointerCapture(event.pointerId);
 		const move = (e: PointerEvent) => {
-			const dy = Math.max(0, e.clientY - start);
-			if (slot) slot.style.transform = `translateY(${dy}px)`;
+			if (e.pointerId === event.pointerId && slot)
+				slot.style.transform = `translateY(${Math.max(0, e.clientY - start)}px)`;
 		};
-		const up = (e: PointerEvent) => {
+		const end = (e: PointerEvent) => {
+			if (e.pointerId !== event.pointerId) return;
 			grip.removeEventListener('pointermove', move);
-			grip.removeEventListener('pointerup', up);
-			window.removeEventListener('pointermove', move);
-			window.removeEventListener('pointerup', up);
+			grip.removeEventListener('pointerup', end);
+			grip.removeEventListener('lostpointercapture', end);
 			if (slot) slot.style.transform = '';
-			if (e.clientY - start > 56) b.home();
+			if (e.type === 'pointerup' && e.clientY - start > 56) b.home();
 		};
 		grip.addEventListener('pointermove', move);
-		grip.addEventListener('pointerup', up);
-		window.addEventListener('pointermove', move);
-		window.addEventListener('pointerup', up);
+		grip.addEventListener('pointerup', end);
+		grip.addEventListener('lostpointercapture', end);
 	}
 	// The column under the pane's centre on a phone (the overview is none).
 	const centred = () => {
@@ -306,7 +308,7 @@
 	// phone; nothing on /topics or behind a work view.
 	let showing = $state<string | null>(null);
 	function settleScreen() {
-		if (b.sheet && matchMedia(PHONE).matches) showing = b.sheet;
+		if (b.sheet && !workView && matchMedia(PHONE).matches) showing = b.sheet;
 		else
 			showing =
 				view !== 'board' || workView || !main
@@ -352,13 +354,15 @@
 			b.opened = null;
 			b.sheet = null;
 			toOverview();
-		} else if (left && now && (now !== left || !!sheet !== !!leftSheet))
-			// back from where a send went, to the column or the sheet it left from
+		} else if (now && (now !== left || !!sheet !== !!leftSheet))
+			// A shallow history entry can restore a column or a sheet.
 			untrack(() => {
 				b.opened = now;
-				b.sheet = sheet && now !== INBOX && now !== SETTLED ? now : null;
+				const phone = matchMedia(PHONE).matches;
+				b.sheet = sheet && phone && isThread(now) ? now : null;
 				flushed().then(() => {
-					if (!b.sheet)
+					if (b.sheet) main?.scrollTo({ left: 0, behavior: 'instant' });
+					else if (phone)
 						column(now)?.scrollIntoView({
 							inline: 'start',
 							block: 'nearest',
@@ -395,6 +399,15 @@
 		// e2e reads the board's state here (src/frontend/e2e), as the board.html proofs read its globals
 		(window as unknown as { __board?: Board }).__board = b;
 		b.load();
+		const phone = matchMedia(PHONE);
+		const resized = () => {
+			if (!phone.matches && b.sheet) {
+				b.sheet = null;
+				if (page.state.sheet) replaceState('', { overview: page.state.overview });
+			}
+			settleScreen();
+		};
+		phone.addEventListener('change', resized);
 		const faces = setInterval(() => tick++, 400);
 		const off = b.connect();
 		const hide = () => document.hidden && remember();
@@ -402,6 +415,7 @@
 		window.addEventListener('pagehide', remember);
 		return () => {
 			b.keep();
+			phone.removeEventListener('change', resized);
 			// A render boundary can unmount the board before pagehide saves the draft.
 			clearInterval(faces);
 			if (saver) clearTimeout(saver);
@@ -414,7 +428,15 @@
 	});
 </script>
 
-<div class="brd" class:sheet-open={!!b.sheet} data-partial={b.model?.partial ? '1' : undefined}>
+{#snippet composer(thread?: string)}
+	<RenderScope name="Composer"><Composer {thread} /></RenderScope>
+{/snippet}
+
+<div
+	class="brd"
+	class:sheet-open={!!b.sheet && !workView}
+	data-partial={b.model?.partial ? '1' : undefined}
+>
 	<header>
 		{#if view === 'board'}
 			<a class="topics-link" href={resolve('/topics')}>topics</a>
@@ -556,7 +578,10 @@
 								class="grip"
 								data-grip
 								aria-label="close"
-								onpointerdown={pull}><i></i><span>down: close</span></button
+								onpointerdown={pull}
+								onclick={(e) => {
+									if (!e.detail) b.home();
+								}}><i></i><span>down: close</span></button
 							>{/if}
 						{#if id === INBOX}<RenderScope name="Column"
 								><Column t={inbox} inbox letters={b.letters} /></RenderScope
@@ -566,6 +591,7 @@
 						{:else if byId.get(id)}<RenderScope name="Column"
 								><Column t={byId.get(id)!} letters={by.get(id) || []} /></RenderScope
 							>{/if}
+						{#if b.sheet === id && !workView}{@render composer(id)}{/if}
 					</div>
 				{/each}
 			</main>
@@ -573,7 +599,7 @@
 	{:else}
 		<main class="topics-page"><RenderScope name="Topics"><Topics /></RenderScope></main>
 	{/if}
-	<RenderScope name="Composer"><Composer /></RenderScope>
+	{#if !b.sheet || workView || view !== 'board'}{@render composer()}{/if}
 	{#if view === 'board'}<RenderScope name="Activity"><Activity /></RenderScope>{/if}
 	<footer>
 		{#if view === 'board'}goals and threads · what waits in the middle / pick a goal or a name to

@@ -2500,13 +2500,6 @@
 	.brd.sheet-open #overview .messages {
 		opacity: 0.45;
 	}
-	/* The page composer stays in front until the sheet has its own write box. */
-	.brd.sheet-open #compose,
-	.brd.sheet-open #activity {
-		position: relative;
-		z-index: 32;
-		background: #fff;
-	}
 	.brd.sheet-open #board > .slot.as-sheet {
 		display: flex;
 		flex-direction: column;
@@ -2516,6 +2509,7 @@
 		right: 0;
 		bottom: 0;
 		top: max(30dvh, 120px);
+		overscroll-behavior: contain;
 		background: #fff;
 		border-radius: 16px 16px 0 0;
 		box-shadow: 0 -8px 28px rgb(0 0 0 / 0.2);
@@ -2527,6 +2521,13 @@
 		max-width: none;
 		min-height: 0;
 		border-top: 0;
+	}
+	.brd .as-sheet > .write-area {
+		background: white;
+		padding-bottom: env(safe-area-inset-bottom);
+	}
+	.brd .sheet-call {
+		margin-bottom: 12px;
 	}
 	.brd .grip {
 		flex: 0 0 auto;
