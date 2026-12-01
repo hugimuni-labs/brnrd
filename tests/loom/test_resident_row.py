@@ -54,7 +54,8 @@ def test_a_seated_inbox_names_the_plan_and_the_letter(tmp_path, monkeypatch):
     assert seat["state"] in {"working", "holding"}
     assert seat["body"] == "claude/fable"
     assert seat["now"] == "Build the row"
-    assert seat["doing"] == "plan"
+    # the seat set a left on this wish after its lease began, so the line is the wish it moved, not the plan head
+    assert seat["doing"] == "moved"
     assert seat["step"] == "name the keys in the schema"
     assert seat["letters"] == [{"id": letter, "filed": "wish", "wish": WISH, "state": "heard"}]
     assert "your next message" not in seat.get("wait", "")
