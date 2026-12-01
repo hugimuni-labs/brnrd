@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from brr.loom.runtime.board import Parts, Tools, digest, serve, window
+from brr.loom.runtime.board import Parts, Tools, conversation_parts, digest, serve, window
 from brr.loom.runtime.config import load_config
 from brr.loom.runtime.home import Home
 from brr.daemon2.facts import Fact
@@ -31,6 +31,42 @@ def parts(tmp_path):
     board = Parts(home, lambda: load_config(root))
     yield board
     board.stop.set()
+
+
+def test_conversation_pages_only_the_enrolled_person_and_their_direct_replies(parts):
+    root = parts.home.root
+    (root / "loom/config.toml").write_text('connectors = ["chat=fake"]\n')
+    for person, channel in [("ada", "42"), ("bob", "43")]:
+        folder = root / "self/people" / person
+        folder.mkdir(parents=True)
+        (folder / "channels.toml").write_text(f'channels = ["chat:{channel}"]\n')
+
+    def letter(i, sender, to="thread:docs", **fields):
+        return {"id": f"letter-{i}", "at": f"{i:04}", "from": sender, "to": to, "body": "text", **fields}
+
+    rows = [letter(i, "person:ada", person=True) for i in range(251)]
+    rows += [
+        letter(251, "s-test/x", "channel:chat/42"),
+        letter(252, "s-test/x", "channel:chat/43"),
+        letter(253, "s-test/x", "channel:chat/42", notice=True),
+        letter(254, "s-test/x"),
+        letter(255, "person:bob", person=True),
+    ]
+    pages = conversation_parts(parts.home, "ada", list(reversed(rows)))
+    parts.parts = pages
+    parts.hashes = {name: digest(page) for name, page in pages.items()}
+    server = serve(parts, 0)
+    try:
+        port = server.server_address[1]
+        status, _, body = get(port, "/v1/loom/conversation/5")
+        assert status == 200
+        assert [row["id"] for row in json.loads(body)] == ["letter-250", "letter-251"]
+        status, _, body = get(port, "/v1/loom/conversation/0")
+        assert status == 200
+        assert [row["id"] for row in json.loads(body)] == [f"letter-{i}" for i in range(50)]
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def test_parts_are_hashed_stably_and_a_letter_moves_only_its_thread(parts):

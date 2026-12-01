@@ -139,6 +139,11 @@ def loom_unthreaded(request: Request, db: Session = Depends(get_db)) -> Response
     return _read(request, db, "unthreaded")
 
 
+@router.get("/conversation/{number}", dependencies=[Depends(home_access.session_gate)])
+def loom_conversation(number: int, request: Request, db: Session = Depends(get_db)) -> Response:
+    return _read(request, db, f"conversation/{number}")
+
+
 @router.get("/thread/{thread_id}", dependencies=[Depends(home_access.session_gate)])
 def loom_thread(
     thread_id: str, request: Request, before: str | None = None, until: str | None = None,

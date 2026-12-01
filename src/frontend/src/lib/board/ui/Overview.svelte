@@ -42,11 +42,10 @@
 		else onCalls('goals');
 	};
 	const treeIds = $derived(new Set(b.work.groups.flatMap((g) => g.threads.map((t) => t.id))));
-	const aside = $derived(order.filter((id) => !treeIds.has(id)));
+	const aside = $derived(order.filter((id) => id !== 'inbox' && !treeIds.has(id)));
 	const hidden = $derived(BOARD_STATES.filter((s) => !b.filters.has(s) && counts[s]));
 	let fold = $state(false);
-	const asideName = (id: string) =>
-		id === SETTLED ? `${STATE_LABEL.settled} ${settled}` : id === 'inbox' ? 'conversation' : id;
+	const asideName = (id: string) => (id === SETTLED ? `${STATE_LABEL.settled} ${settled}` : id);
 
 	let pane: HTMLElement | undefined = $state();
 	$effect(() => {

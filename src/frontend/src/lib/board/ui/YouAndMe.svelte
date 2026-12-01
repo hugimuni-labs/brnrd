@@ -1,70 +1,78 @@
 <script lang="ts">
-	import { tick } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { board } from './board.svelte.ts';
-	import { CLAMP_LINES, conversation, timeLabel } from '../youandme.ts';
+	import { CLAMP_LINES, timeLabel } from '../youandme.ts';
+	import { byAt, dated } from '../text.ts';
+	import type { Activity, Letter } from '../types.ts';
 
+	let {
+		letters,
+		events = [],
+		loading = false
+	}: { letters: Letter[]; events?: Activity[]; loading?: boolean } = $props();
 	const b = board();
-	const says = $derived(conversation(b.letters));
-	// each opened message stays open until tapped again; a reload starts them all closed
+	const items = $derived(
+		[
+			...letters.filter(dated).map((letter) => ({ id: letter.id, at: letter.at, letter })),
+			...events.filter(dated).map((event, i) => ({ id: 'event-' + i, at: event.at, event }))
+		].sort(byAt)
+	);
 	const opened = new SvelteSet<string>();
-	let root = $state<HTMLElement>();
-	let lastId = '';
-
-	const long = (body: string) => body.split('\n').length > CLAMP_LINES || body.length > 320;
+	const long = (body: string) => body.split('\n').length > CLAMP_LINES || body.length > 200;
 	const toggle = (id: string) => (opened.has(id) ? opened.delete(id) : opened.add(id));
-
-	// Like a chat: it opens at the bottom, and a new message at the bottom takes the reader there unless they have
-	// scrolled up to read.
-	$effect(() => {
-		const id = says.at(-1)?.letter.id ?? '';
-		if (!root || id === lastId) return;
-		const first = !lastId;
-		lastId = id;
-		const scroller = root.parentElement;
-		if (!scroller) return;
-		const near = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 160;
-		if (first || near) tick().then(() => (scroller.scrollTop = scroller.scrollHeight));
-	});
+	const eventLabel: Record<Activity['kind'], string> = {
+		delivered: 'Result sent',
+		ask: 'Asked you',
+		agree: 'You accepted it',
+		correct: 'You asked for a change',
+		merged: 'Merged',
+		opened: 'Pull request opened'
+	};
+	const day = (at: string) => new Date(at).toDateString();
+	const dayLabel = (at: string) => {
+		const when = day(at);
+		const now = new Date(b.now);
+		if (when === now.toDateString()) return 'Today';
+		now.setDate(now.getDate() - 1);
+		if (when === now.toDateString()) return 'Yesterday';
+		return new Date(at).toLocaleDateString(undefined, {
+			day: 'numeric',
+			month: 'short',
+			year: 'numeric'
+		});
+	};
 </script>
 
-<div class="you" bind:this={root} aria-label="You and me">
-	{#each says as { letter, his } (letter.id)}
-		{@const open = opened.has(letter.id)}
-		<article class:his class:open>
-			<button
-				type="button"
-				class="say"
-				aria-expanded={open}
-				onclick={() => toggle(letter.id)}
-				title="Tap for details"
-			>
-				<span class="body" class:clamp={!open}>{letter.body}</span>
-				<span class="at"
-					>{timeLabel(letter.at, b.now)}{#if !open && long(letter.body)}<span class="more"
-							>&ensp;· more</span
-						>{/if}</span
-				>
-			</button>
-			{#if open}
-				<dl>
-					{#if letter.threads?.length}<dt>Thread</dt>
-						<dd>{letter.threads.join(', ')}</dd>{/if}
-					<dt>Letter</dt>
-					<dd>{letter.id}</dd>
-					{#if letter.to}<dt>To</dt>
-						<dd>{letter.to}</dd>{/if}
-					{#each letter.wishes ?? [] as wish (wish.wish)}
-						<dt>Wish</dt>
-						<dd>{wish.line} · {wish.state}</dd>
-					{/each}
-				</dl>
-			{/if}
-		</article>
+<div class="you">
+	{#each items as item, i (item.id)}
+		{#if i === 0 || day(items[i - 1].at) !== day(item.at)}
+			<div class="day">{dayLabel(item.at)}</div>
+		{/if}
+		{#if 'letter' in item && item.letter}
+			{@const letter = item.letter}
+			{@const open = opened.has(letter.id)}
+			<article class:his={letter.person} class:open data-letter={letter.id}>
+				<button type="button" class="say" aria-expanded={open} onclick={() => toggle(letter.id)}>
+					<span class="at">{timeLabel(letter.at, b.now)}</span>
+					<span class="body" class:clamp={!open}>{letter.body}</span>
+					{#if !open && long(letter.body)}<span class="more">More</span>{/if}
+				</button>
+				{#if open}
+					<div class="details">
+						{#if letter.threads?.length}<span>{letter.threads.join(', ')}</span>{/if}
+						<span>{letter.id}</span>
+						{#if letter.re}<span>Reply to {letter.re}</span>{/if}
+						{#if letter.page}<a href={letter.page.url}>{letter.page.name}</a>{/if}
+					</div>
+				{/if}
+			</article>
+		{:else if 'event' in item && item.event}
+			<div class="event">
+				<span class="at">{timeLabel(item.at, b.now)}</span>{eventLabel[item.event.kind]}
+			</div>
+		{/if}
 	{:else}
-		<p class="none">
-			{b.model ? 'No messages yet.' : 'Loading…'}
-		</p>
+		<p class="none">{loading ? 'Loading…' : 'No messages yet.'}</p>
 	{/each}
 </div>
 
@@ -72,42 +80,63 @@
 	.you {
 		display: flex;
 		flex-direction: column;
-		gap: 0.6rem;
-		max-width: 64ch;
+		gap: 12px;
+		max-width: 62ch;
 		margin: 0 auto;
-		font-size: 16px;
-		line-height: 1.45;
+		padding: 10px 22px 16px;
+		font-size: 15px;
+		line-height: 1.4;
 	}
 	article {
-		display: flex;
-		flex-direction: column;
-		align-items: flex-start;
-		max-width: 88%;
+		align-self: flex-start;
+		min-width: 0;
+		max-width: 86%;
 		overflow-wrap: anywhere;
 	}
 	article.his {
 		align-self: flex-end;
-		align-items: flex-end;
+		text-align: right;
 	}
 	.say {
 		display: block;
-		width: 100%;
 		min-height: 44px;
-		padding: 0.5rem 0.75rem;
-		text-align: left;
-		border: 1px solid #ccc;
-		border-radius: 0.75rem 0.75rem 0.75rem 0.2rem;
-		background: #f4f4f4;
+		width: 100%;
+		padding: 0;
+		text-align: inherit;
+		font: inherit;
+		color: inherit;
+		border: 0;
+		background: transparent;
+		cursor: pointer;
 	}
-	.his .say {
-		color: white;
-		border-color: #171717;
-		border-radius: 0.75rem 0.75rem 0.2rem 0.75rem;
-		background: #171717;
+	.at,
+	.day,
+	.more,
+	.details {
+		color: #60584d;
+		font-size: 11px;
+		letter-spacing: 0.08em;
+	}
+	.at {
+		display: block;
+		margin-bottom: 2px;
+	}
+	.day {
+		text-align: center;
+		text-transform: uppercase;
 	}
 	.body {
 		display: block;
+		padding: 2px 0 2px 10px;
+		border-left: 2px solid #25211d;
+		text-align: left;
 		white-space: pre-wrap;
+	}
+	.his .body {
+		padding: 8px 12px;
+		background: #ece7df;
+		border: 0;
+		border-radius: 14px 14px 4px 14px;
 	}
 	.body.clamp {
 		display: -webkit-box;
@@ -116,24 +145,20 @@
 		line-clamp: 6;
 		overflow: hidden;
 	}
-	.at {
-		display: block;
-		margin-top: 0.25rem;
-		font-size: 12px;
-		opacity: 0.7;
+	.more {
+		text-transform: uppercase;
 	}
-	dl {
-		margin: 0.25rem 0.5rem 0;
-		font-size: 12px;
-		color: #555;
+	.details,
+	.event {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 4px 10px;
+		margin-top: 4px;
 	}
-	dt {
-		font-weight: bold;
-	}
-	dd {
-		margin: 0 0 0.3rem;
-	}
+	.event,
 	.none {
-		color: #666;
+		color: #60584d;
+		font-size: 13px;
 	}
 </style>

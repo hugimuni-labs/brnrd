@@ -30,16 +30,10 @@
 	import { hue } from '../text.ts';
 	import { allCalls, answered } from '../calls.ts';
 	import Column from './Column.svelte';
+	import ConversationSheet from './ConversationSheet.svelte';
 	import Topics from './Topics.svelte';
 	import WorkViews from './WorkViews.svelte';
-	// A phone opens on "You & me"; a desktop's second column is already the conversation (slice 5), so it opens there
-	// only by `?view=you`.
-	let workView = $state<'you' | 'goals' | 'needs' | 'ready' | null>(
-		page.url.searchParams.get('view') === 'you' ||
-			(typeof matchMedia === 'function' && matchMedia('(max-width: 799px)').matches)
-			? 'you'
-			: null
-	);
+	let workView = $state<'goals' | 'needs' | 'ready' | null>(null);
 	import Stack from './Stack.svelte';
 	import Composer from './Composer.svelte';
 	import Overview from './Overview.svelte';
@@ -167,6 +161,11 @@
 	// two write boxes on a desktop's board: the conversation's and the opened thread's (Composer's `box`)
 	const twin = $derived(b.wide && view === 'board' && !workView);
 	const resident = $derived(residentText(b.model?.presence, b.model?.fuel));
+	const conversationOpen = $derived(!!page.state.conversation && !workView && view === 'board');
+	const openConversation = () => {
+		workView = null;
+		if (!page.state.conversation) pushState('', { ...page.state, conversation: true });
+	};
 	const closed = $derived(residentClosed(b.model?.presence, b.model?.fuel));
 	// Closed until he taps. A newer snapshot updates the words and leaves this open.
 	let residentOpen = $state(false);
@@ -248,11 +247,14 @@
 		const c = column(id);
 		if (id === INBOX) toNewest(id);
 		if (!c || !phone) {
+			if (page.state.conversation) replaceState('', { ...page.state, conversation: false });
 			settleScreen();
 			return;
 		}
 		const back = { overview: id, sheet: asSheet ? true : undefined };
-		if (here && here !== id) {
+		if (page.state.conversation) {
+			replaceState('', back);
+		} else if (here && here !== id) {
 			const leaving = { overview: here, sheet: leavingSheet === here ? true : undefined };
 			if (page.state.overview) replaceState('', leaving);
 			else pushState('', leaving);
@@ -277,7 +279,7 @@
 			);
 	};
 	b.home = () => {
-		if (page.state.overview) history.back();
+		if (page.state.conversation || page.state.overview) history.back();
 		else {
 			b.opened = null;
 			b.sheet = null;
@@ -289,7 +291,8 @@
 		if (event.button > 0) return;
 		const start = event.clientY;
 		const grip = event.currentTarget as HTMLElement;
-		const slot = grip.closest<HTMLElement>('.slot');
+		const slot = grip.closest<HTMLElement>('.as-sheet');
+		grip.removeAttribute('data-pulled');
 		grip.setPointerCapture(event.pointerId);
 		const move = (e: PointerEvent) => {
 			if (e.pointerId === event.pointerId && slot)
@@ -301,7 +304,10 @@
 			grip.removeEventListener('pointerup', end);
 			grip.removeEventListener('lostpointercapture', end);
 			if (slot) slot.style.transform = '';
-			if (e.type === 'pointerup' && e.clientY - start > 56) b.home();
+			if (e.type === 'pointerup' && e.clientY - start > 56) {
+				grip.setAttribute('data-pulled', '');
+				b.home();
+			}
 		};
 		grip.addEventListener('pointermove', move);
 		grip.addEventListener('pointerup', end);
@@ -448,13 +454,28 @@
 	});
 </script>
 
-{#snippet composer(thread?: string, box?: string)}
-	<RenderScope name="Composer"><Composer {thread} {box} /></RenderScope>
+{#snippet composer(thread?: string, box?: string, onPull?: () => void)}
+	<RenderScope name="Composer"><Composer {thread} {box} {onPull} /></RenderScope>
+{/snippet}
+
+{#snippet grip()}
+	<button
+		type="button"
+		class="grip"
+		data-grip
+		aria-label="Close sheet"
+		onpointerdown={pull}
+		onclick={(e) => {
+			if (!e.currentTarget.hasAttribute('data-pulled')) b.home();
+		}}
+	>
+		<i></i><span>Pull down to close</span>
+	</button>
 {/snippet}
 
 <div
 	class="brd"
-	class:sheet-open={!!b.sheet && !workView}
+	class:sheet-open={(!!b.sheet || conversationOpen) && !workView}
 	data-partial={b.model?.partial ? '1' : undefined}
 >
 	<header>
@@ -524,6 +545,18 @@
 					>to judge {waiting.length - asks}</span
 				></button
 			>
+			<button
+				type="button"
+				class="seat-conversation"
+				aria-label="Open You and me"
+				aria-expanded={conversationOpen}
+				onclick={openConversation}
+			>
+				<span class="seat-face" aria-hidden="true">{tick % 12 === 8 ? 'b^n^d' : 'brnrd'}</span>
+				<span class="seat-line" class:working={b.model?.presence?.state === 'working'}
+					>{b.model?.presence?.now || closed.who || 'You and me'}</span
+				>
+			</button>
 			{#if resident.length}<button
 					type="button"
 					class="closed"
@@ -594,16 +627,7 @@
 						class:as-sheet={b.sheet === id}
 						data-sheet={b.sheet === id ? id : undefined}
 					>
-						{#if b.sheet === id}<button
-								type="button"
-								class="grip"
-								data-grip
-								aria-label="close"
-								onpointerdown={pull}
-								onclick={(e) => {
-									if (!e.detail) b.home();
-								}}><i></i><span>down: close</span></button
-							>{/if}
+						{#if b.sheet === id}{@render grip()}{/if}
 						{#if id === INBOX}<RenderScope name="Column"
 								><Column t={inbox} inbox letters={b.letters} /></RenderScope
 							>
@@ -612,11 +636,15 @@
 						{:else if byId.get(id)}<RenderScope name="Column"
 								><Column t={byId.get(id)!} letters={by.get(id) || []} /></RenderScope
 							>{/if}
-						{#if b.sheet === id && !workView}{@render composer(id)}{/if}
-						{#if twin && id === INBOX}{@render composer(
+						{#if b.sheet === id && !workView && !conversationOpen}{@render composer(id)}{/if}
+						{#if twin && !conversationOpen && id === INBOX}{@render composer(
 								b.third ? INBOX : undefined,
-								'conv'
-							)}{:else if twin && id === b.third}{@render composer(undefined, 'thread')}{/if}
+								'conv',
+								openConversation
+							)}{:else if twin && !conversationOpen && id === b.third}{@render composer(
+								undefined,
+								'thread'
+							)}{/if}
 					</div>
 				{/each}
 			</main>
@@ -624,7 +652,20 @@
 	{:else}
 		<main class="topics-page"><RenderScope name="Topics"><Topics /></RenderScope></main>
 	{/if}
-	{#if !twin && (!b.sheet || workView || view !== 'board')}{@render composer()}{/if}
+	{#if conversationOpen}
+		<section class="as-sheet conversation-sheet" data-sheet="conversation" aria-label="You and me">
+			{@render grip()}
+			<h2>You and me</h2>
+			<ConversationSheet />
+			{@render composer(INBOX)}
+		</section>
+	{:else if !twin && (!b.sheet || workView || view !== 'board')}
+		{@render composer(
+			undefined,
+			undefined,
+			view === 'board' && !workView ? openConversation : undefined
+		)}
+	{/if}
 	{#if view === 'board'}<RenderScope name="Activity"><Activity /></RenderScope>{/if}
 	<footer>
 		{#if view === 'board'}goals and threads · what waits in the middle / pick a goal or a name to
