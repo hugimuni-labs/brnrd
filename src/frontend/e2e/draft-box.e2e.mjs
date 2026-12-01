@@ -49,18 +49,31 @@ for (const browserType of [chromium, webkit]) {
 				const before = await Promise.all([above, list, live, editor].map((el) => el.boundingBox()));
 
 				await stash.tap();
+				for (const [index, el] of [
+					[0, above],
+					[1, list],
+					[3, editor]
+				]) {
+					const box = await el.boundingBox();
+					near(box.y, before[index].y, 'keeping the fourth draft leaves the position alone');
+					near(
+						box.height,
+						before[index].height,
+						'keeping the fourth draft leaves the height alone'
+					);
+				}
 				await editor.fill(drafts[4]);
 				await stash.tap();
 				await editor.fill('The message I am working on now');
 
-				const count = shelf.getByText('5 drafts', { exact: true });
-				assert.equal(await count.textContent(), '5 drafts');
 				const { clientHeight, scrollHeight, scrollTop } = await list.evaluate((el) => ({
 					clientHeight: el.clientHeight,
 					scrollHeight: el.scrollHeight,
 					scrollTop: el.scrollTop
 				}));
 				assert.ok(scrollHeight > clientHeight, 'all five drafts overflow the frame');
+				const count = shelf.getByText('5 kept', { exact: true });
+				assert.equal(await count.textContent(), '5 kept');
 				const [frame, newest, writing, countLine] = await Promise.all(
 					[list, row(4), live, count].map((el) => el.boundingBox())
 				);
