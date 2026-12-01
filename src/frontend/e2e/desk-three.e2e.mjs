@@ -7,7 +7,7 @@ import { chromium, webkit } from 'playwright';
 import { open } from './harness.mjs';
 import { at, fixture, reindex } from './fixture.mjs';
 
-const WIDE = { width: 1280, height: 640 };
+const WIDE = { width: 1280, height: 420 };
 // the conversation and charlie each with forty more letters, so that both panes have somewhere to scroll to
 function manyLetters() {
 	const parts = fixture();
