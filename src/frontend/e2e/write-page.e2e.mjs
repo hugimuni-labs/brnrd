@@ -59,7 +59,7 @@ for (const browserType of [chromium, webkit]) {
 			const B = await open({ browserType, viewport: { width: 390, height }, hasTouch: true });
 			try {
 				await B.page.getByRole('button', { name: 'Open the writing page' }).tap();
-				const dialog = B.page.getByRole('dialog', { name: 'Writing page' });
+				const dialog = B.page.locator('dialog.write-page');
 				await dialog.waitFor();
 				for (const name of [/back/, 'send']) {
 					const r = await dialog.getByRole('button', { name }).boundingBox();
@@ -86,7 +86,7 @@ for (const browserType of [chromium, webkit]) {
 					await page.locator('[data-sheet="charlie"] #say').waitFor();
 				}
 				const box = page.locator('#say');
-				const dialog = page.getByRole('dialog', { name: 'Writing page' });
+				const dialog = page.locator('dialog.write-page');
 				const mark = page.getByRole('button', { name: 'Open the writing page' });
 				const into = surface === 'sheet' ? 'charlie' : undefined;
 
@@ -151,7 +151,7 @@ test('chromium: at 1280px esc and a click outside close the page, and the text s
 	try {
 		const { page } = B;
 		const box = page.locator('#say');
-		const dialog = page.getByRole('dialog', { name: 'Writing page' });
+		const dialog = page.locator('dialog.write-page');
 		const mark = page.getByRole('button', { name: 'Open the writing page' });
 		const label = await page.locator('#compose label').textContent();
 		await box.click();

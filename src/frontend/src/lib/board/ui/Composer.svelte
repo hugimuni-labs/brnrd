@@ -344,7 +344,7 @@
 				page = false;
 				b.writing = false;
 				// Back lands on the box it came from, the caret where he left it, not on the mark
-				ta?.focus({ preventScroll: true });
+				void tick().then(() => ta?.focus({ preventScroll: true }));
 			}}
 			onclick={(e) => {
 				if (e.target === e.currentTarget) closePage();
