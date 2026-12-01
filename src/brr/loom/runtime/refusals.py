@@ -38,6 +38,10 @@ FLAGS: dict[str, list[tuple[str, str]]] = {
         ("--re", 'send --re <letter id> --to thread:inbox "reply"'),
         ("--page", 'send --page <file.html> --to thread:<thread> "look"'),
     ],
+    "kit": [
+        ("kit sign", 'kit sign <manifest.json> --read-by <name> --note "what I read and found"'),
+        ("kit draft", "kit draft https://github.com/<owner>/<repo>.git --commit <40-hex sha>"),
+    ],
     "page": [("--revoke", "page --revoke --name <slug>"), ("--name", "page <file.html> --name <slug>")],
     "wish": [
         ("--result", 'wish <w-id> --result pr:https://github.com/<owner>/<repo>/pull/<n> --line "what shipped" --deliver'),
