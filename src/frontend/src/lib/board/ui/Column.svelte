@@ -25,12 +25,13 @@
 	const sheetCard = $derived.by(() => {
 		if (b.sheet !== t.id) return;
 		const wishes = new Set(b.model?.wishes.filter((w) => w.thread === t.id).map((w) => w.wish));
-		return [...b.lists.asks, ...b.lists.judge].find(
+		const mine = [...b.lists.asks, ...b.lists.judge].filter(
 			(card) =>
 				card.thread === t.id ||
 				(card.thread === 'inbox' &&
 					(wishes.has(card.call.wish) || wishes.has(card.call.parent ?? '')))
 		);
+		return mine.find((card) => card.call.wish === b.sheetWish) ?? mine[0];
 	});
 	const strand = $derived((t.strands || []).slice(-1)[0]);
 	const now = $derived(

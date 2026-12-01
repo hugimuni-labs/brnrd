@@ -88,7 +88,7 @@ export const callMark = (c: Call, answeredYet: boolean): MarkRef =>
 // ci, file, url, doc, pid and letter, so there is no page kind: a page is a link, a picture is a file or url whose
 // ref names an image. ci, pid, letter and unknown kinds have no strip: the sentence is the result.
 export type StripKind = 'change' | 'picture' | 'file' | 'link';
-export type Strip = { kind: StripKind; label: string; detail: string; ref: string };
+export type Strip = { kind: StripKind; label: string; detail: string; ref: string; host?: string };
 
 const WORD: Record<StripKind, string> = {
 	change: 'a code change',
@@ -104,13 +104,21 @@ function stripKind(kind: string | undefined, ref: string): StripKind | null {
 		return IMAGE.test(ref) ? 'picture' : kind === 'url' ? 'link' : 'file';
 	if (kind) return null;
 	// no record: the ref's own shape
-	if (/^(?:https?:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+|(?:PR |brnrd)#\d+)/.test(ref))
+	if (/^(?:https?:\/\/[^/]+\/[^/]+\/[^/]+\/pull\/\d+|(?:PR )?(?:[\w.-]+\/)?[\w.-]*#\d+$)/.test(ref))
 		return 'change';
 	if (IMAGE.test(ref)) return 'picture';
 	if (/^https?:\/\//.test(ref)) return 'link';
 	if (/^[\w./-]+\.\w+$/.test(ref)) return 'file';
 	return null;
 }
+
+const host = (ref: string) => {
+	try {
+		return new URL(ref).host;
+	} catch {
+		return ref;
+	}
+};
 
 export function strip(call: Call, wishes: Wish[]): Strip | null {
 	if (call.kind !== 'verdict') return null;
@@ -121,5 +129,7 @@ export function strip(call: Call, wishes: Wish[]): Strip | null {
 	const ref = found?.ref ?? call.ref ?? '';
 	const kind = stripKind(found?.kind, ref);
 	if (!kind || !ref) return null;
-	return { kind, label: WORD[kind], detail: found?.line ?? call.result ?? '', ref };
+	const out: Strip = { kind, label: WORD[kind], detail: found?.line ?? call.result ?? '', ref };
+	if (kind === 'link') out.host = host(ref);
+	return out;
 }

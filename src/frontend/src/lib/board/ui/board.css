@@ -2555,7 +2555,9 @@
 }
 
 /* A verdict's result as one strip under the sentence (G5, G7), and the same result opened in the thread's sheet (G6). */
-.brd .call.fcard button.strip {
+.brd .call.fcard .result-strip {
+	text-decoration: none;
+	box-sizing: border-box;
 	display: flex;
 	align-items: baseline;
 	gap: 8px;
@@ -2570,11 +2572,12 @@
 	border: 1px solid #e0e0e0;
 	cursor: pointer;
 }
-.brd .call.fcard button.strip .sk {
+.brd .call.fcard .result-strip .rs-kind {
+	color: #171717;
 	font-weight: 600;
 	flex: 0 0 auto;
 }
-.brd .call.fcard button.strip .sd {
+.brd .call.fcard .result-strip .rs-line {
 	flex: 1 1 auto;
 	min-width: 0;
 	overflow: hidden;
@@ -2583,7 +2586,7 @@
 	color: #666;
 	font-size: 11.5px;
 }
-.brd .call.fcard button.strip .go {
+.brd .call.fcard .result-strip .rs-go {
 	flex: 0 0 auto;
 	color: #666;
 }
@@ -2603,7 +2606,7 @@
 	display: block;
 	max-width: 100%;
 }
-.brd .call.fcard .btns.pinned {
+.brd .call.fcard .btns.pinned-btns {
 	position: sticky;
 	bottom: 0;
 	z-index: 1;

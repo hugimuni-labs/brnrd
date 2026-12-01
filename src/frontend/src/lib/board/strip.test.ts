@@ -80,7 +80,8 @@ test('each result kind the ledger records becomes one strip with a literal kind 
 		kind: 'link',
 		label: 'a link',
 		detail: 'published',
-		ref: 'https://npmjs.com/brnrd'
+		ref: 'https://npmjs.com/brnrd',
+		host: 'npmjs.com'
 	});
 	deepEqual([got('w-pic', 'd5')?.kind, got('w-pic', 'd5')?.label], ['picture', 'a picture']);
 	deepEqual(got('w-webpic', 'd6')?.kind, 'picture');
@@ -113,6 +114,11 @@ test('the delivery_id picks the result; the ref shape reads only where the recor
 		ref: 'https://github.com/o/r/pull/3'
 	});
 	equal(bare('brnrd#2933')?.kind, 'change');
+	equal(bare('other-repo#12')?.kind, 'change');
+	equal(bare('some-org/other-repo#12')?.kind, 'change');
+	equal(bare('PR #44')?.kind, 'change');
+	equal(bare('https://git.example.org/team/proj/pull/5')?.kind, 'change');
+	equal(bare('notes#x'), null, 'a hash that is not a number is not a pull');
 	equal(bare('shots/a.jpg')?.kind, 'picture');
 	equal(bare('https://x.dev/page')?.kind, 'link');
 	equal(bare('threads/bravo/README.md')?.kind, 'file');
@@ -190,4 +196,27 @@ test('the strip sits under the sentence, before the buttons, only when a result 
 	ok(withStrip.includes('a code change') && withStrip.includes('PR #7 opened'));
 	const plain = await card(verdict('w-p'));
 	ok(!plain.includes('data-strip'), 'a plain answer has no strip');
+});
+
+test('a link strip is an anchor to the ref, opening outside, and has no button', async () => {
+	const html = await card(verdict('w-l'), {
+		strip: {
+			kind: 'link',
+			label: 'a link',
+			detail: 'brnrd 0.8.0',
+			ref: 'https://npmjs.com/brnrd',
+			host: 'npmjs.com'
+		},
+		onStrip() {}
+	});
+	const anchor = html.match(/<a [^>]*data-strip="link"[^>]*>/)?.[0] ?? '';
+	ok(anchor.includes('href="https://npmjs.com/brnrd"'), 'the ref is the href');
+	ok(anchor.includes('target="_blank"') && anchor.includes('rel="noopener"'));
+	ok(html.includes('brnrd 0.8.0 · npmjs.com'), 'the line, then the host');
+	ok(!/<button[^>]*data-strip/.test(html), 'no strip button for a link');
+	const btns = html.slice(html.indexOf('class="btns'));
+	deepEqual(
+		[...btns.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((m) => m[1]),
+		['accept', 'correct']
+	);
 });

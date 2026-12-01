@@ -40,7 +40,205 @@ function bravoPr() {
 	return reindex(parts);
 }
 
+// a second verdict in the same thread, newer than bravo's, with a file result: its strip must open its own result
+const SECOND = 'w-bravo2000000';
+function twoVerdicts() {
+	const parts = bravoPr();
+	const w = parts['thread/bravo'].wishes[0];
+	parts['thread/bravo'].wishes.push({
+		...w,
+		wish: SECOND,
+		line: 'the second page',
+		results: [
+			{
+				ref: 'threads/bravo/page2.md',
+				kind: 'file',
+				line: 'page two text',
+				at: at(40),
+				delivered: true,
+				delivery_id: 'd-9'
+			}
+		],
+		verdict: null
+	});
+	parts['thread/inbox'].board.calls.push({
+		kind: 'verdict',
+		wish: SECOND,
+		line: 'the second page',
+		at: at(40),
+		delivery_id: 'd-9',
+		ref: 'threads/bravo/page2.md',
+		result: 'page two text'
+	});
+	return reindex(parts);
+}
+
+// bravo with its pr verdict and forty more letters under the card, so the card scrolls out of the sheet
+function manyLetters() {
+	const parts = bravoPr();
+	const part = parts['thread/bravo'];
+	const seed = part.letters[0];
+	for (let i = 0; i < 40; i++)
+		part.letters.push({
+			...seed,
+			id: `s-test-brav1/more${i}`,
+			at: at(50 + i),
+			body: `a later letter, number ${i + 1}, so that the sheet has to scroll`,
+			shown: undefined,
+			wishes: undefined
+		});
+	part.count = part.letters.length;
+	return reindex(parts);
+}
+
+// a third verdict in bravo whose result is a link
+const LINK = 'w-bravo3000000';
+function withLink() {
+	const parts = bravoPr();
+	const w = parts['thread/bravo'].wishes[0];
+	parts['thread/bravo'].wishes.push({
+		...w,
+		wish: LINK,
+		line: 'the release is out',
+		results: [
+			{
+				ref: 'https://example.test/release',
+				kind: 'url',
+				line: 'brnrd 0.8.0',
+				at: at(41),
+				delivered: true,
+				delivery_id: 'd-8'
+			}
+		],
+		verdict: null
+	});
+	parts['thread/inbox'].board.calls.push({
+		kind: 'verdict',
+		wish: LINK,
+		line: 'the release is out',
+		at: at(41),
+		delivery_id: 'd-8',
+		ref: 'https://example.test/release',
+		result: 'brnrd 0.8.0'
+	});
+	return reindex(parts);
+}
+
 for (const browserType of [chromium, webkit]) {
+	test(`${browserType.name()}: at 390px a link strip is a link: it opens in the browser and no sheet`, async () => {
+		const B = await open({
+			parts: withLink(),
+			browserType,
+			viewport: { width: 390, height: 844 },
+			hasTouch: true,
+			opened: null
+		});
+		try {
+			await B.page
+				.context()
+				.route('https://example.test/**', (route) =>
+					route.fulfill({ status: 200, contentType: 'text/html', body: '<p>release</p>' })
+				);
+			await B.page.locator('#overview [data-place="judge"]').tap({ timeout: 5000 });
+			const strip = B.page.locator(
+				`#overview [data-focus-list] [data-wish="${LINK}"] [data-strip]`
+			);
+			await strip.waitFor();
+			assert.equal(await strip.evaluate((el) => el.tagName), 'A');
+			assert.equal(await strip.getAttribute('href'), 'https://example.test/release');
+			assert.match(await strip.textContent(), /a link.*brnrd 0\.8\.0 · example\.test/);
+			const [popup] = await Promise.all([
+				B.page.waitForEvent('popup'),
+				strip.tap({ timeout: 5000 })
+			]);
+			assert.equal(popup.url(), 'https://example.test/release');
+			assert.equal(await B.page.locator('[data-sheet]').count(), 0, 'a link opens no sheet');
+			assert.deepEqual(B.errors, []);
+		} finally {
+			await B.close();
+		}
+	});
+	test(`${browserType.name()}: at 390px with many letters the pinned buttons never cover the write box, which stays in view`, async () => {
+		const B = await open({
+			parts: manyLetters(),
+			browserType,
+			viewport: { width: 390, height: 844 },
+			hasTouch: true,
+			opened: null
+		});
+		try {
+			await B.page.locator('#overview [data-place="judge"]').tap({ timeout: 5000 });
+			await B.page
+				.locator(`#overview [data-focus-list] [data-wish="${BRAVO}"] [data-strip]`)
+				.tap({ timeout: 5000 });
+			const panel = B.page.locator('[data-sheet="bravo"]');
+			await panel.locator('.opened-result').waitFor({ timeout: 5000 });
+			const scroller = panel.locator('.messages');
+			assert.ok(
+				(await scroller.evaluate((el) => el.scrollHeight - el.clientHeight)) > 600,
+				'the sheet has letters enough to scroll well past the card'
+			);
+			const view = B.page.viewportSize();
+			const seen = [];
+			for (const at of [0, 0.25, 0.5, 1]) {
+				// scrolling is the thing under test, not a tap
+				await scroller.evaluate(
+					(el, f) => (el.scrollTop = (el.scrollHeight - el.clientHeight) * f),
+					at
+				);
+				const write = await panel.locator('#say').boundingBox();
+				assert.ok(
+					write && write.y >= 0 && write.y + write.height <= view.height,
+					`write box in view at ${at}`
+				);
+				const btns = panel.locator('.btns.pinned-btns button');
+				const first = (await btns.count()) ? await btns.nth(0).boundingBox() : null;
+				const second = (await btns.count()) ? await btns.nth(1).boundingBox() : null;
+				const shown = (b) => b && b.y < view.height && b.y + b.height > 0;
+				for (const b of [first, second])
+					if (shown(b))
+						assert.ok(
+							b.y + b.height <= write.y + 1,
+							`pinned buttons end above the write box at ${at}`
+						);
+				seen.push([at, !!shown(first)]);
+			}
+			// at the top the buttons are in view; at the very end the card has scrolled away and its buttons went with it
+			assert.deepEqual(seen[0], [0, true]);
+			assert.deepEqual(seen.at(-1), [1, false]);
+			assert.deepEqual(B.errors, []);
+		} finally {
+			await B.close();
+		}
+	});
+	test(`${browserType.name()}: at 390px the strip of a second verdict in a thread opens that verdict, not the thread's first`, async () => {
+		const B = await open({
+			parts: twoVerdicts(),
+			browserType,
+			viewport: { width: 390, height: 844 },
+			hasTouch: true,
+			opened: null
+		});
+		try {
+			await B.page.locator('#overview [data-place="judge"]').tap({ timeout: 5000 });
+			const strip = B.page.locator(
+				`#overview [data-focus-list] [data-wish="${SECOND}"] [data-strip]`
+			);
+			await strip.waitFor();
+			assert.equal(await strip.getAttribute('data-strip'), 'file');
+			await strip.tap({ timeout: 5000 });
+			const panel = B.page.locator('[data-sheet="bravo"]');
+			await panel.locator('.opened-result').waitFor({ timeout: 5000 });
+			assert.equal(
+				await panel.locator('.sheet-call [data-wish]').getAttribute('data-wish'),
+				SECOND
+			);
+			assert.match(await panel.locator('.opened-result').textContent(), /page two text/);
+			assert.deepEqual(B.errors, []);
+		} finally {
+			await B.close();
+		}
+	});
 	test(`${browserType.name()}: at 390px a strip opens its thread's sheet with the result, accept and correct stay pinned, correct writes to that thread`, async () => {
 		const B = await open({
 			parts: bravoPr(),
@@ -66,7 +264,7 @@ for (const browserType of [chromium, webkit]) {
 			const scroller = panel.locator('.messages');
 			await scroller.evaluate((el) => (el.scrollTop = el.scrollHeight / 2)); // scrolling is the thing under test, not a tap
 			const view = B.page.viewportSize();
-			const btns = panel.locator('.btns.pinned button');
+			const btns = panel.locator('.btns.pinned-btns button');
 			assert.deepEqual(await btns.allTextContents(), ['accept', 'correct']);
 			for (const place of ['mid', 'end']) {
 				if (place === 'end') await scroller.evaluate((el) => (el.scrollTop = el.scrollHeight));
