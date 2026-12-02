@@ -13,7 +13,6 @@
 	const b = board();
 	let picked = $state<string | null>(null);
 	let newestFirst = $state(false);
-	let deferred = $state<string[]>([]);
 	const goals = $derived(b.model?.goals ?? []);
 	const wishes = $derived(b.model?.wishes ?? []);
 	const byWish = $derived(new Map(wishes.map((w) => [w.wish, w])));
@@ -37,7 +36,7 @@
 			.filter((g) => !picked || g === picked)
 			.map((goal) => ({
 				goal,
-				rows: cards.filter((c) => (c.goal ?? null) === goal && !deferred.includes(c.call.wish))
+				rows: cards.filter((c) => (c.goal ?? null) === goal)
 			}))
 			.filter(({ rows }) => rows.length)
 	);
@@ -175,14 +174,9 @@
 								onclick={() => {
 									b.fresh = null;
 									b.startAnswer(call.wish);
+									// Focus within the tap so mobile Safari can open the keyboard.
+									document.querySelector<HTMLTextAreaElement>('#compose #say')?.focus();
 								}}>Answer</button
-							>
-							<button
-								type="button"
-								onclick={() => {
-									if (b.fresh === call.wish) b.fresh = null;
-									deferred = [...deferred, call.wish];
-								}}>Not now</button
 							>
 						{:else}
 							<button
@@ -200,10 +194,6 @@
 			{/each}
 		{/each}
 		{#if !current}<p>Nothing waiting for you.</p>{/if}
-		{#if deferred.some((id) => cards.some((c) => c.call.wish === id))}
-			<button type="button" class="clear" onclick={() => (deferred = [])}>Show deferred asks</button
-			>
-		{/if}
 	</div>
 {:else if place === 'made'}
 	<Made {made} colour={threadColour} />
@@ -355,8 +345,7 @@
 			flex-wrap: wrap;
 			gap: 8px;
 		}
-		.actions button,
-		.phone-feed .clear {
+		.actions button {
 			padding: 6px 9px;
 			border: 1px solid #aaa;
 		}
