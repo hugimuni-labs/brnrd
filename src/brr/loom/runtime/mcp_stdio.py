@@ -33,12 +33,13 @@ class Connection:
         self.sequence = 0
 
     @classmethod
-    async def open(cls, command: list[str], scratch: Path):
+    async def open(cls, command: list[str], scratch: Path, values: dict[str, str]):
         env = {
             "PATH": "/usr/bin:/bin",
             "HOME": str(scratch),
             "TMPDIR": str(scratch),
             "LANG": "C.UTF-8",
+            **values,
         }
         process = await asyncio.create_subprocess_exec(
             *command, cwd=scratch, env=env, limit=LIMIT,

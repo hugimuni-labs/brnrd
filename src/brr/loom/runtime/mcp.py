@@ -13,7 +13,7 @@ import signal
 from tempfile import TemporaryDirectory
 import time
 
-from . import audit, grants, kits, mark, mcp_install
+from . import audit, grants, kits, mark, mcp_install, mcp_keys
 from .home import home_for, home_of_room, strand_of_room
 from .mcp_stdio import Connection, LIMIT, ProtocolError, decode
 from .refusals import MARK, Parser, refuse
@@ -36,9 +36,10 @@ class Server:
     def pin(self):
         return f"{self.name}@{self.version}"
 
-    def check_keys(self):
-        if self.needs_keys or self.spec.get("keys") or self.spec.get("key"):
-            raise ValueError("this MCP declaration names a key, which this slice cannot supply")
+    def keys(self):
+        if self.needs_keys or self.spec.get("key"):
+            raise ValueError('this MCP declaration names a key in a legacy field; declare it in "keys"')
+        return mcp_keys.names(self.spec)
 
     def command(self):
         if self.spec.get("transport", "stdio") != "stdio" or "url" in self.spec:
@@ -103,13 +104,13 @@ def validate(schema, arguments):
         raise ProtocolError("MCP tool has an invalid or unresolved input schema") from None
 
 
-async def exchange(room, command, tool, arguments):
+async def exchange(room, command, tool, arguments, values):
     loop = asyncio.get_running_loop()
     task = asyncio.current_task()
     loop.add_signal_handler(signal.SIGTERM, task.cancel)
     try:
         with TemporaryDirectory(prefix="mcp-", dir=room / "tmp") as work:
-            launch = asyncio.create_task(Connection.open(command, Path(work)))
+            launch = asyncio.create_task(Connection.open(command, Path(work), values))
             try:
                 connection = await asyncio.shield(launch)
             except asyncio.CancelledError:
@@ -144,6 +145,9 @@ def operate(room, server, action, tool, arguments):
     target = f"mcp {action} {server.pin}" + (f" {tool}" if tool else "")
     if action == "call":
         target += f" sha256:{request}"
+    keys = server.keys()
+    if keys:
+        target += " with keys " + ",".join(keys)
     marked, _ = mark.parse(os.environ.get(mark.SAY))
     reach = "final" if action == "call" else "look"
     judged = (grants.judge(room, target, marked.for_)
@@ -151,7 +155,7 @@ def operate(room, server, action, tool, arguments):
     grant = judged.grant if judged and judged.granted else None
     receipt = secrets.token_hex(16)
 
-    def journal(outcome, result=None):
+    def journal(outcome, result=None, redacted=False):
         audit.record_mcp(home, {
             "id": receipt if outcome != "pending" else receipt + "-pending",
             "at_ns": time.time_ns(), "mode": "runtime-mcp", "phase": "pre" if outcome == "pending" else "post",
@@ -161,7 +165,7 @@ def operate(room, server, action, tool, arguments):
             "server": server.name, "version": server.version, "operation": action, "tool": tool,
             "input_digest": request, "output_digest": audit.digest(result),
             "source_digest": audit.digest(target), "grant_letter": grant.letter if grant else None,
-            "outcome": outcome,
+            "outcome": outcome, "redacted": redacted,
         })
 
     if grant is None:
@@ -178,24 +182,32 @@ def operate(room, server, action, tool, arguments):
             command += " --input FILE"  # the digest above is this same input
         raise ValueError(f"{instruction} (receipt {receipt}){MARK}BRNRD_SAY=\"{reach} · {target} · LETTER_ID\" {command}")
     command = server.command()
+    try:
+        values = mcp_keys.load(home.root, server.name, keys)
+    except mcp_keys.StoreError as exc:
+        journal("refused")
+        raise ValueError(f"{exc} (receipt {receipt})") from None
     (room / "tmp").mkdir(exist_ok=True)
     journal("pending")
     if action == "call":
         grants.note(room, judged)
     try:
-        result = asyncio.run(exchange(room, command, tool, arguments))
+        result = asyncio.run(exchange(room, command, tool, arguments, values))
+        tool_error = action == "call" and result.get("isError") is True
+        result, redacted = mcp_keys.redact(result, values.values())
     except (asyncio.TimeoutError, asyncio.CancelledError, KeyboardInterrupt):
         journal("outcome-unknown")
         raise ValueError(f"MCP interrupted or timed out; outcome may be unknown (receipt {receipt})") from None
     except (OSError, ValueError, RecursionError) as exc:
         journal("error")
         reason = str(exc) if isinstance(exc, ValueError) else "MCP transport failed; outcome may be unknown"
+        reason, _ = mcp_keys.redact(reason, values.values())
         raise ValueError(f"{reason} (receipt {receipt})") from None
     try:
-        journal("tool-error" if action == "call" and result.get("isError") is True else "ok", result)
+        journal("tool-error" if tool_error else "ok", result, redacted)
     except OSError:
         raise ValueError(f"MCP completed but its result receipt could not be committed (pending {receipt})") from None
-    return receipt, result
+    return receipt, result, tool_error, redacted
 
 
 def main(argv: list[str]) -> int:
@@ -220,7 +232,6 @@ def main(argv: list[str]) -> int:
             raise ValueError("MCP connections require a room (BRNRD_ROOM is unset)")
         room = Path(room_name).resolve(strict=True)
         server = select(home_of_room(room).root, args.server)
-        server.check_keys()
         if args.tool is not None and not TOOL_NAME.fullmatch(args.tool):
             raise ValueError("invalid MCP tool name")
         arguments = None
@@ -232,10 +243,13 @@ def main(argv: list[str]) -> int:
             arguments = decode(raw)
             if not isinstance(arguments, dict):
                 raise ValueError("MCP input must be a JSON object")
-        receipt, result = operate(room, server, args.action, args.tool, arguments)
+        receipt, result, tool_error, redacted = operate(room, server, args.action, args.tool, arguments)
         if args.action == "call":
-            print(json.dumps({"receipt": receipt, "result": result}, ensure_ascii=True))
-            return int(result.get("isError") is True)
+            response = {"receipt": receipt, "result": result}
+            if redacted:
+                response["redacted"] = True
+            print(json.dumps(response, ensure_ascii=True))
+            return int(tool_error)
         print(json.dumps(result, indent=2, ensure_ascii=True))
         return 0
     except (OSError, ValueError, RecursionError) as exc:

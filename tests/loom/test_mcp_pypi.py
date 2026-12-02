@@ -112,6 +112,35 @@ def test_pypi_kit_sign_import_and_offline_mcp(tmp_path, monkeypatch, capsys, rev
     assert not marker.exists()
 
 
+    record_file = installed / "mcp" / "echo" / "install.json"
+    record = json.loads(record_file.read_text())
+    assert record["distributions"] == {"brnrd-fixture-mcp==1.0": digest}
+    record_file.write_text(json.dumps(dict(record, python=str(tmp_path / "missing-python"))))
+    assert cli(["mcp", "call", pin, "echo", "--input", str(input_path)]) == 1
+    assert "interpreter is missing; import the kit again" in capsys.readouterr().err
+
+    # A failed repair preserves the old record. A repeat import rebuilds it in place.
+    with monkeypatch.context() as no_network:
+        def unavailable(*args, **kwargs):
+            raise OSError("fixture registry unavailable")
+
+        no_network.setattr(mcp_pypi, "urlopen", unavailable)
+        assert cli(["kit", "import", str(manifest), *home]) == 1
+        assert "fixture registry unavailable" in capsys.readouterr().err
+        assert json.loads(record_file.read_text())["python"] == str(tmp_path / "missing-python")
+    monkeypatch.setattr(mcp_pypi, "urlopen", fetch)
+    assert cli(["kit", "import", str(manifest), *home]) == 0
+    assert Path(capsys.readouterr().out.strip()) == installed
+    assert cli(["mcp", "call", pin, "echo", "--input", str(input_path)]) == 0
+    capsys.readouterr()
+
+    extra = installed / "mcp" / "echo" / "site" / "surprise-2.0.dist-info"
+    extra.mkdir()
+    (extra / "METADATA").write_text("Name: surprise\nVersion: 2.0\n")
+    assert cli(["mcp", "call", pin, "echo", "--input", str(input_path)]) == 1
+    assert "changed distributions" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("change, message", [
     ({"id": "../escape"}, 'needs an "id"'),
     ({"id": "/absolute"}, 'needs an "id"'),

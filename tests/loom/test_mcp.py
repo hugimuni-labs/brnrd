@@ -34,7 +34,7 @@ def test_mcp_cli(tmp_path, monkeypatch, capsys, reviewed_source):
     manifest = tmp_path / "manifest.json"
     reviewed_source["mcp_servers"] = [
         {"id": "echo", "command": sys.executable, "args": [str(FIXTURE), str(pid_file), "--stubborn"]},
-        {"id": "keyed", "keys": ["secret"], "command": sys.executable},
+        {"id": "keyed", "key": "secret", "command": sys.executable},
     ]
     reviewed_source["mcp_declarations"] = [{"id": "inert", "command": "npx"}]
     manifest.write_text(json.dumps(reviewed_source))

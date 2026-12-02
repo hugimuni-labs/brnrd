@@ -10,9 +10,15 @@ import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 from urllib.request import urlopen
 
+try:
+    import tomllib
+except ImportError:
+    import tomli as tomllib
+
+from packaging.markers import Marker
 from packaging.tags import sys_tags
 from packaging.utils import canonicalize_name, parse_wheel_filename
 from packaging.version import Version
@@ -68,26 +74,72 @@ def approved(spec: dict) -> list[str]:
 def wheel_for(spec: dict, name: str, version: str) -> tuple[str, str, str]:
     with urlopen(f"{INDEX}/pypi/{name}/{version}/json", timeout=60) as response:
         files = json.load(response)["urls"]
+    candidates = [
+        (item["filename"], item["digests"]["sha256"], item["url"]) for item in files
+        if item["packagetype"] == "bdist_wheel" and item["digests"]["sha256"] in approved(spec)
+    ]
+    return compatible_wheel(name, version, candidates)
+
+
+def compatible_wheel(name, version, candidates):
     ranks = {tag: index for index, tag in enumerate(sys_tags())}
-    candidates = []
-    for item in files:
-        filename = item["filename"]
-        digest = item["digests"]["sha256"]
-        if item["packagetype"] != "bdist_wheel" or digest not in approved(spec):
-            continue
-        if not re.fullmatch(r"[A-Za-z0-9_.!+-]+\.whl", filename):
+    compatible = []
+    for filename, digest, url in candidates:
+        if not re.fullmatch(r"[A-Za-z0-9_.!+-]+\.whl", filename) or not SHA256.fullmatch(digest):
             continue
         wheel_name, wheel_version, _, tags = parse_wheel_filename(filename)
         rank = min((ranks[tag] for tag in tags if tag in ranks), default=len(ranks))
         if (wheel_name, str(wheel_version)) == (name, version) and rank < len(ranks):
-            candidates.append((rank, filename, digest, item["url"]))
-    if not candidates:
+            compatible.append((rank, filename, digest, url))
+    if not compatible:
         raise ValueError(f"kit import: {name}=={version} has no approved compatible wheel; "
                          "source distributions are refused")
-    _, filename, digest, url = min(candidates)
+    _, filename, digest, url = min(compatible)
     if (urlsplit(url).scheme, urlsplit(url).netloc) != ("https", "files.pythonhosted.org"):
         raise ValueError("kit import: expected a PyPI wheel URL")
     return filename, digest, url
+
+
+def distributions_at(site):
+    return sorted(f'{canonicalize_name(dist.metadata["Name"])}=={Version(dist.version)}'
+                  for dist in Distribution.discover(path=[str(site)]))
+
+
+def install_wheels(uv, python, scratch, wheel, site, name, version, digest, env):
+    """Resolve from the verified wheel, then install the selected wheel bytes by hash."""
+    lock = Path(scratch) / "pylock.toml"
+    options = ["--no-config", "--no-cache", "--no-build", "--no-python-downloads",
+               "--default-index", f"{INDEX}/simple", "--python", python]
+
+    def run(*args, input=None):
+        done = subprocess.run([uv, "pip", *args, *options], cwd=scratch, env=env, input=input,
+                              capture_output=True, timeout=600)
+        if done.returncode:
+            raise ValueError(f"kit import: uv could not install {name}=={version} with wheels only: "
+                             + done.stderr.decode(errors="replace").strip())
+
+    run("compile", "-", "--format", "pylock.toml", "-o", str(lock),
+        input=(wheel.as_uri() + "\n").encode())
+    packages = tomllib.loads(lock.read_text(encoding="utf-8"))["packages"]
+    hashes = {f"{name}=={version}": digest}
+    requirements = [f"{wheel.as_uri()} --hash=sha256:{digest}"]
+    for package in packages:
+        if package.get("marker") and not Marker(package["marker"]).evaluate():
+            continue
+        dependency, release = package["name"], package["version"]
+        if (dependency, release) == (name, version):
+            continue
+        candidates = [
+            (unquote(urlsplit(item["url"]).path.rsplit("/", 1)[-1]), item["hashes"]["sha256"], item["url"])
+            for item in package.get("wheels", [])
+        ]
+        _, wheel_hash, url = compatible_wheel(dependency, release, candidates)
+        hashes[f"{dependency}=={release}"] = wheel_hash
+        requirements.append(f"{dependency} @ {url} --hash=sha256:{wheel_hash}")
+    run("sync", "--target", str(site), "--require-hashes", "-", input=("\n".join(requirements) + "\n").encode())
+    if distributions_at(site) != sorted(hashes):
+        raise ValueError("kit import: installed PyPI distributions differ from the wheel resolution")
+    return hashes
 
 
 def install(target: Path, spec: dict, name: str, version: str) -> None:
@@ -108,15 +160,7 @@ def install(target: Path, spec: dict, name: str, version: str) -> None:
                 stream.write(chunk)
         if actual.hexdigest() != digest:
             raise ValueError("kit import: downloaded wheel does not match the reviewed sha256")
-        done = subprocess.run(
-            [uv, "pip", "install", "--no-config", "--no-cache", "--no-build",
-             "--no-python-downloads", "--default-index", f"{INDEX}/simple",
-             "--python", python, "--target", str(site), str(wheel)],
-            cwd=scratch, env=env, capture_output=True, timeout=600,
-        )
-        if done.returncode:
-            raise ValueError(f"kit import: uv could not install {name}=={version} with wheels only: "
-                             + done.stderr.decode(errors="replace").strip())
+        hashes = install_wheels(uv, python, scratch, wheel, site, name, version, digest, env)
     distributions = list(Distribution.discover(name=name, path=[str(site)]))
     if len(distributions) != 1 or Version(distributions[0].version) != Version(version):
         raise ValueError("kit import: the installed distribution does not match the reviewed version")
@@ -128,7 +172,8 @@ def install(target: Path, spec: dict, name: str, version: str) -> None:
     entry = scripts.get(chosen)
     if not isinstance(entry, str) or not ENTRY.fullmatch(entry):
         raise ValueError("kit import: PyPI MCP server needs one console script; select it with bin")
-    record = {"pypi": spec["pypi"], "sha256": digest, "python": python, "entry": entry, "bin": chosen}
+    record = {"pypi": spec["pypi"], "sha256": digest, "python": python, "entry": entry, "bin": chosen,
+              "distributions": hashes}
     (target / "install.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
 
 
@@ -141,8 +186,19 @@ def command(target: Path, spec: dict) -> list[str]:
                 or not isinstance(script, str) or ("bin" in spec and script != spec["bin"])
                 or not isinstance(python, str) or not Path(python).is_absolute()
                 or not isinstance(entry, str) or not ENTRY.fullmatch(entry)
-                or site.is_symlink() or not site.is_dir()):
+                or target.parent.is_symlink() or target.is_symlink() or site.is_symlink() or not site.is_dir()):
             raise ValueError
     except (OSError, ValueError, KeyError, TypeError):
         raise ValueError("this PyPI MCP install does not match its reviewed pin; import the kit again") from None
+    if not Path(python).is_file() or not os.access(python, os.X_OK):
+        raise ValueError("the PyPI MCP interpreter is missing; import the kit again")
+    try:
+        hashes = record["distributions"]
+        if (not isinstance(hashes, dict) or any(not isinstance(value, str) or not SHA256.fullmatch(value)
+                                                for value in hashes.values())
+                or hashes.get("==".join(pin(spec))) != record["sha256"]
+                or distributions_at(site) != sorted(hashes)):
+            raise ValueError
+    except (OSError, ValueError, KeyError, TypeError):
+        raise ValueError("this PyPI MCP install has changed distributions or an older record; import the kit again") from None
     return [python, "-I", "-S", "-c", BOOTSTRAP, str(site), entry, script, *spec.get("args", [])]

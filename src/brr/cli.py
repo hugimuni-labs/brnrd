@@ -321,6 +321,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--wait", type=float)
     p.set_defaults(func=cmd_setup_channel)
 
+    from .loom.runtime.mcp_keys import add_parser as add_mcp_key_parser
+    add_mcp_key_parser(sub)
+
     gate_help = f"gate name ({', '.join(GATES)})"
 
     gate_p = sub.add_parser("gate", help="configure the gates brnrd speaks through")
