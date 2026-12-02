@@ -238,6 +238,10 @@ def _send(argv: list[str]) -> int:
         if args.page is not None:
             if args.note is not None:
                 raise PortError("send: --page is a letter, not a --note")
+            # an ambiguous round is refused before the page is published: a version is permanent
+            from .port import round_refusal
+            round_refusal(room, to=args.to, re=args.re, named=bool(args.wish), chatter=chatter is not None,
+                          triage=bool(branches))
             from .home import home_of_room, is_channel
             from .pages import publish_file
             published = publish_file(home_of_room(room), room, args.page)
