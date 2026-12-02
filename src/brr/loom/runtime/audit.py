@@ -24,6 +24,11 @@ DOMAIN = b"brnrd.audit.entry.v1\0"
 PAYLOAD = b"brnrd.audit.payload.v1\0"
 ZERO = "0" * 64
 DEADLINE = .005
+# The writer's wait for one request's bytes. DEADLINE is a hook's own budget, kept on
+# the hook's side, where missing it fails open; `record_mcp` waits for its ack and
+# fails the call without one, so the writer must not drop a request that is merely
+# late. A connection that never finishes still holds the one writer thread this long.
+SERVE_DEADLINE = 1.0
 MAX_REQUEST = 16384
 
 
@@ -419,7 +424,7 @@ class Writer:
 
     def serve(self, conn: socket.socket) -> None:
         """Only a failed journal append sets self.error; nothing a client sends can."""
-        conn.settimeout(DEADLINE)
+        conn.settimeout(SERVE_DEADLINE)
         raw = b""
         while not raw.endswith(b"\n") and len(raw) < MAX_REQUEST:
             part = conn.recv(MAX_REQUEST - len(raw))
