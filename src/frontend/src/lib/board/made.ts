@@ -1,0 +1,82 @@
+// Made on a phone: finished things by day, a search and one row of chips (self threads/made-screen). The chips come
+// from what judged deliveries vary by in the ledger: what was made (the result's kind) and how it was judged. Threads
+// are too many for chips (17 among 42 judged on 2026-12-01) and judged work carried no goal, so both go to the search.
+import { mark } from '../marks.ts';
+import type { Result, Wish } from './types.ts';
+import { verdictOf } from './item.ts';
+
+export type MadeRow = { w: Wish; result: Result; at: string; as?: string };
+export type MadeKind = 'code' | 'picture' | 'file' | 'link' | 'letter' | 'other';
+export type Chip = { id: string; word: string; axis: 'kind' | 'verdict' };
+
+const IMAGE = /\.(?:png|jpe?g|gif|webp|svg)(?:[?#].*)?$/i;
+const KIND_WORD: Record<MadeKind, [string, string]> = {
+	code: ['code', 'code'],
+	picture: ['picture', 'pictures'],
+	file: ['file', 'files'],
+	link: ['link', 'links'],
+	letter: ['letter', 'letters'],
+	other: ['result', 'other']
+};
+
+// The ledger's result kinds (wish --result pr:, commit:, file:, url:, letter: ...) folded into what a person sees.
+export function madeKind(r: Result): MadeKind {
+	const kind = r.kind ?? '';
+	const ref = r.ref ?? '';
+	if (/^(pr|commit|sha|self|ci)$/.test(kind)) return 'code';
+	if (IMAGE.test(ref)) return 'picture';
+	if (/^(file|doc|box)$/.test(kind)) return 'file';
+	if (/^(url|https?|ui|board)$/.test(kind) || /^https?:\/\//.test(ref)) return 'link';
+	if (kind === 'letter') return 'letter';
+	return 'other';
+}
+export const kindName = (k: MadeKind) => KIND_WORD[k][0];
+
+const verdictState = (row: MadeRow) => {
+	const v = verdictOf(row.as);
+	return v.kind === 'verdict' ? v.state : null;
+};
+
+// The chips a person can use: one per value present, and an axis only when it splits the rows.
+export function madeChips(rows: MadeRow[]): Chip[] {
+	const kinds = (Object.keys(KIND_WORD) as MadeKind[]).filter((k) =>
+		rows.some((r) => madeKind(r.result) === k)
+	);
+	const verdicts = (['agree', 'correct', 'drop'] as const).filter((s) =>
+		rows.some((r) => verdictState(r) === s)
+	);
+	return [
+		...(kinds.length > 1
+			? kinds.map((k): Chip => ({ id: k, word: KIND_WORD[k][1], axis: 'kind' }))
+			: []),
+		...(verdicts.length > 1
+			? verdicts.map((s): Chip => ({ id: s, word: mark('verdict', s).word, axis: 'verdict' }))
+			: [])
+	];
+}
+
+export function madeFilter(rows: MadeRow[], query: string, chip: Chip | null): MadeRow[] {
+	const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+	return rows.filter((row) => {
+		if (chip?.axis === 'kind' && madeKind(row.result) !== chip.id) return false;
+		if (chip?.axis === 'verdict' && verdictState(row) !== chip.id) return false;
+		const text = [row.result.line, row.result.ref, row.w.line, row.w.thread, row.w.goal, row.w.wish]
+			.filter(Boolean)
+			.join(' ')
+			.toLowerCase();
+		return words.every((word) => text.includes(word));
+	});
+}
+
+// A day's heading: today, yesterday, else the date (UTC, as the ledger keeps it).
+export function dayWord(day: string, now = Date.now()): string {
+	const today = new Date(now).toISOString().slice(0, 10);
+	const yesterday = new Date(now - 86_400_000).toISOString().slice(0, 10);
+	if (day === today) return 'today';
+	if (day === yesterday) return 'yesterday';
+	return new Date(day + 'T00:00:00Z').toLocaleDateString('en-GB', {
+		day: 'numeric',
+		month: 'short',
+		timeZone: 'UTC'
+	});
+}
