@@ -141,8 +141,9 @@ def operate(room, server, action, tool, arguments):
     if action == "call":
         target += f" sha256:{request}"
     marked, _ = mark.parse(os.environ.get(mark.SAY))
+    reach = "final" if action == "call" else "look"
     judged = (grants.judge(room, target, marked.for_)
-              if marked and marked.reach == "final" and marked.what == target else None)
+              if marked and marked.reach == reach and marked.what == target else None)
     grant = judged.grant if judged and judged.granted else None
     receipt = secrets.token_hex(16)
 
@@ -161,15 +162,19 @@ def operate(room, server, action, tool, arguments):
 
     if grant is None:
         # Keep the challenge visible even if capture is down. No process can start here.
+        scopes = "\n".join(grants.mcp_scopes(target))
+        instruction = (f"owner authorization required. Ask for one scope line:\n{scopes}\n"
+                       f"Then cite the owner's letter with BRNRD_SAY=\"{reach} · {target} · LETTER_ID\"")
         try:
             journal("refused")
         except OSError as exc:
-            raise ValueError(f"MCP audit unavailable ({exc}). Owner authorization required for:\n{target}") from None
-        raise ValueError(f"owner authorization required for the exact line below (receipt {receipt}):\n{target}")
+            raise ValueError(f"MCP audit unavailable ({exc}). {instruction}") from None
+        raise ValueError(f"{instruction} (receipt {receipt})")
     command = server.command()
     (room / "tmp").mkdir(exist_ok=True)
     journal("pending")
-    grants.note(room, judged)
+    if action == "call":
+        grants.note(room, judged)
     try:
         result = asyncio.run(exchange(room, command, tool, arguments))
     except (asyncio.TimeoutError, asyncio.CancelledError, KeyboardInterrupt):
