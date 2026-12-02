@@ -292,7 +292,11 @@ def heard(home, letter_id, data):
     thread = data['to'].removeprefix('thread:')
     words = f"verdict: {data['verdict']} on {data['wish']}{line} from {data['from']} ({letter_id})"
     # A correct is itself the letter owed on its thread; that thread needs no notice of it.
-    targets = {home.main_thread()} | ({thread} if data['verdict'] == 'agree' else set())
+    # Nor does a closed thread need one of an agree: no body reads it there, so it would
+    # climb to an open ancestor and reach the inbox beside the inbox's own.
+    from .lifecycle import CLOSED, read_thread
+    closed = (read_thread(home, thread) or {}).get('status') in CLOSED
+    targets = {home.main_thread()} | ({thread} if data['verdict'] == 'agree' and not closed else set())
     if data['verdict'] == 'agree':
         if not any(f.kind == 'note' and f.data.get('re') == letter_id for f in facts):
             append(home, Fact(kind='note', by=f'loom:{home.install_id()}', id=f'note:verdict:{letter_id}',
