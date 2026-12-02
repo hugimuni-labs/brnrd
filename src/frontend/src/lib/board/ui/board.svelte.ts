@@ -88,6 +88,9 @@ export class Board {
 	sheet = $state<string | null>(null);
 	// The verdict whose strip opened the sheet, so the sheet's card is that one and not the thread's first.
 	sheetWish = $state<string | null>(null);
+	// Where the reader stood in a phone thread they left for the conversation: the thread's column reads it once on return.
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- read once when the column mounts, never rendered
+	returnTop = new Map<string, number>();
 	// Three columns (slice 5): at 1200 px and wider the conversation is always the second column and the opened
 	// thread the third, drawn as the sheet is drawn on a phone. `third` is that thread, null when the third column
 	// shows the desk, a goal or the stream.

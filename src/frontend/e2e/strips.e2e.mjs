@@ -257,12 +257,22 @@ for (const browserType of [chromium, webkit]) {
 			assert.equal(await panel.locator('.opened-result').getAttribute('data-result'), 'change');
 			assert.match(await panel.locator('.opened-result').textContent(), /Step 40/);
 			const scroller = panel.locator('.messages');
-			await scroller.evaluate((el) => (el.scrollTop = el.scrollHeight / 2)); // scrolling is the thing under test, not a tap
+			// The result is taller than the sheet, so its buttons are pinned for as long as the card is on the screen.
+			// Past the card they leave with it: the many-letters test below holds that end.
+			const over = await scroller.evaluate((el) => {
+				const card = el.querySelector('.sheet-call').getBoundingClientRect();
+				return card.bottom - el.getBoundingClientRect().top + el.scrollTop - el.clientHeight;
+			});
+			assert.ok(over > 100, 'the card runs past the foot of the sheet');
 			const view = B.page.viewportSize();
 			const btns = panel.locator('.btns.pinned-btns button');
 			assert.deepEqual(await btns.allTextContents(), ['accept', 'correct']);
 			for (const place of ['mid', 'end']) {
-				if (place === 'end') await scroller.evaluate((el) => (el.scrollTop = el.scrollHeight));
+				// scrolling is the thing under test, not a tap
+				await scroller.evaluate(
+					(el, top) => (el.scrollTop = top),
+					place === 'mid' ? over / 2 : over
+				);
 				for (let i = 0; i < 2; i++) {
 					const box = await btns.nth(i).boundingBox();
 					assert.ok(

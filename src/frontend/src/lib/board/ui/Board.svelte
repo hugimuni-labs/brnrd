@@ -218,8 +218,6 @@
 	const messages = (id: string) => column(id)?.querySelector<HTMLElement>('.messages');
 	const overviewMessages = () => main?.querySelector<HTMLElement>('#overview .messages');
 	let overviewTop: number | undefined;
-	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- history visits read this only after mount
-	const returnTop = new Map<string, number>();
 	const restoreOverview = () => {
 		const top = overviewTop;
 		overviewTop = undefined;
@@ -255,9 +253,9 @@
 		if (asSheet && !from) overviewTop = overviewMessages()?.scrollTop;
 		if (leavingSheet && leavingSheet !== id) {
 			const pane = messages(leavingSheet);
-			if (pane) returnTop.set(leavingSheet, pane.scrollTop);
+			if (pane) b.returnTop.set(leavingSheet, pane.scrollTop);
 		}
-		if (asSheet && id !== leavingSheet) returnTop.delete(id);
+		if (asSheet && id !== leavingSheet) b.returnTop.delete(id);
 		if (o?.push && here === id && !asSheet) {
 			if (id === INBOX) toNewest(id);
 			return;
@@ -410,12 +408,8 @@
 				const phone = matchMedia(PHONE).matches;
 				b.sheet = sheet && phone && isThread(now) ? now : null;
 				flushed().then(() => {
-					if (b.sheet) {
-						main?.scrollTo({ left: 0, behavior: 'instant' });
-						const top = returnTop.get(b.sheet);
-						const pane = messages(b.sheet);
-						if (pane && top !== undefined) pane.scrollTop = top;
-					} else if (phone)
+					if (b.sheet) main?.scrollTo({ left: 0, behavior: 'instant' });
+					else if (phone)
 						column(now)?.scrollIntoView({
 							inline: 'start',
 							block: 'nearest',

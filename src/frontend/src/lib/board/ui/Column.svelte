@@ -87,7 +87,8 @@
 		if (at != null && !chatSheet) tick().then(() => pane && (pane.scrollTop = at));
 		else if (bottom) tick().then(() => pane && (pane.scrollTop = pane.scrollHeight));
 	});
-	// A sheet opens at its newest. When an item was opened directly, openThing scrolls to it after this paint.
+	// A sheet opens at its newest, or where its reader left it for the conversation (Board keeps that in returnTop).
+	// When an item was opened directly, openThing scrolls to it after this paint.
 	$effect.pre(() => {
 		void letters.length;
 		if (!chatSheet || !pane) {
@@ -97,7 +98,11 @@
 		if (b.model?.partial && !b.store.threads.has(t.id)) return;
 		const scroll = pane;
 		const near = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 50;
-		if (!sheetCard && (!openedChat || (near && !fetchingOlder)))
+		const back = openedChat ? undefined : b.returnTop.get(t.id);
+		if (back !== undefined) {
+			b.returnTop.delete(t.id);
+			tick().then(() => (scroll.scrollTop = back));
+		} else if (!sheetCard && (!openedChat || (near && !fetchingOlder)))
 			tick().then(() => (scroll.scrollTop = scroll.scrollHeight));
 		openedChat = true;
 	});
