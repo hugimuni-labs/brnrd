@@ -276,6 +276,9 @@ def test_a_file_attached_on_brnrd_dev_reaches_the_loom_as_the_letters_blob(clien
     assert big.status_code == 413 and "at most 10 MB" in big.json()["error"]
     gone = client.post("/v1/loom/letters", json={"body": "see", "files": ["x" * 32]})
     assert gone.status_code == 410 and "attach it again" in gone.json()["error"]
+    asked = client.post("/v1/loom/letters", json={"body": "", "files": ["x" * 32], "wish": "w-abc123",
+                                                   "ask_action": "later", "ask_request": "2026-12-09"})
+    assert asked.status_code == 400 and "carries no file" in asked.json()["error"]
 
     put = client.post("/v1/loom/files", params={"name": "../IMG_0001.PNG"}, content=shot,
                       headers={"Content-Type": "application/octet-stream"})

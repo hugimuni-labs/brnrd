@@ -492,13 +492,15 @@ for (const browserType of [chromium, webkit]) {
 				before,
 				'one line: the stashed row stayed put'
 			);
-			const oneLine = (await editor.boundingBox()).height;
+			// the composer: the box, and from its second line on a phone the button row beneath it (Composer's `multi`)
+			const form = editor.locator('xpath=ancestor::form');
+			const oneLine = (await form.boundingBox()).height;
 			await editor.press('Enter');
 			await editor.pressSequentially('now');
 			assert.equal(await now.locator('span').textContent(), 'Typed now');
-			// a second line grows the box (P2): the row rises by exactly that much, its x, width and height unchanged
-			const grew = (await editor.boundingBox()).height - oneLine;
-			assert.ok(grew > 0, 'a second line grows the box');
+			// a second line grows the composer (P2): the row rises by exactly that much, its x, width and height unchanged
+			const grew = (await form.boundingBox()).height - oneLine;
+			assert.ok(grew > 0, 'a second line grows the composer');
 			const risen = { ...before, y: before.y - grew };
 			assert.deepEqual(
 				await stashedDrop.boundingBox(),
