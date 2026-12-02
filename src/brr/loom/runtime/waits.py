@@ -263,13 +263,40 @@ def want(read) -> str:
     return f"{on} since {read['at']}" if on.startswith("ci:") else on
 
 
+def closed_parks(facts):
+    """``gone(read)``: true for a park its own thread recorded and then closed on.
+
+    A settled thread has no body to take a turn or read a notice, and its notices
+    climb to the opener, which cannot clear another thread's park (aside, 2026-12-02:
+    a prose park outlived its settle by a day of two-hourly turns). A thread reopened
+    after its close keeps its parks."""
+    from .ledger import kind_facts
+    closed: dict[str, str] = {}
+    for fact in kind_facts(facts, "thread.closed"):
+        thread = str(fact.data.get("thread") or "")
+        closed[thread] = max(closed.get(thread, ""), str(fact.at))
+    if not closed:
+        return lambda read: False
+    reopened: dict[str, str] = {}
+    for fact in kind_facts(facts, "thread.reopened"):
+        thread = str(fact.data.get("thread") or "")
+        reopened[thread] = max(reopened.get(thread, ""), str(fact.at))
+
+    def gone(read) -> bool:
+        thread = read.get("thread")
+        at = closed.get(thread) if thread else None
+        return bool(at) and at > str(read.get("at", "")) and reopened.get(thread, "") < at
+    return gone
+
+
 def unresolved(found, facts):
-    """Live waits that have yet to produce their terminal notice."""
+    """Live waits that have yet to produce their terminal notice, but a closed thread's own."""
     from .home import notice_id
     from .ledger import LedgerView, kind_facts
     ids = facts.by_id if isinstance(facts, LedgerView) else {f.id for f in kind_facts(facts, "letter")}
+    gone = closed_parks(facts)
     return [(wish, read) for wish, read in live(found)
-            if notice_id("wait", subject(wish, read)) not in ids]
+            if notice_id("wait", subject(wish, read)) not in ids and not gone(read)]
 
 
 def thread_lines(home, facts, thread):
@@ -569,7 +596,11 @@ def observe_waits(home, facts, armed: bool, forge: dict | None = None, now: date
     def held() -> frozenset:
         from .project import fold
         return frozenset(fold(facts).holder)
+    # The pending index outlives a close (it rebuilds on wish facts), so judge it here too.
+    gone = closed_parks(facts)
     for wish, read in rows:
+        if not read.get("closes_ask") and gone(read):
+            continue
         if read.get("closes_ask"):
             said = outcome(wish, read, facts, found, forge or {}, now, self_repo=home.root / "self")
             if said is not None:
