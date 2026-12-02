@@ -6,6 +6,7 @@ import http.client
 import json
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 
@@ -1398,6 +1399,83 @@ def test_loopback_ask_action_post_uses_the_connector_intake(parts, action):
             [handback] = [f for f in facts if f.kind == "letter"]
             assert handback.data["to"] == "thread:web" and ask.answer == handback.id
         assert parts.step() and not _board_has_ask(parts, ask.id)
+    finally:
+        parts.stop.set()
+        server.shutdown()
+        server.server_close()
+
+
+def _png(width=3, height=2):
+    import struct
+    import zlib
+    raw = b"".join(b"\x00" + b"\xff\x00\x00" * width for _ in range(height))
+    chunk = lambda kind, data: (struct.pack(">I", len(data)) + kind + data
+                                + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+def put(port, content, name, mime="image/png", **headers):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    conn.request("POST", f"/v1/loom/files?name={quote(name)}", body=content,
+                 headers={"Host": f"127.0.0.1:{port}", "Content-Type": mime, **headers})
+    resp = conn.getresponse()
+    body = resp.read()
+    conn.close()
+    return resp.status, body
+
+
+def test_a_file_put_on_the_board_becomes_the_letters_blob_with_its_attachment_line(parts):
+    """POST /v1/loom/files, then a letter naming it: the intake stores the same bytes as the letter's blob, and the
+    body reads it by the attachment line a Telegram picture gets. A foreign page puts nothing; an unknown token
+    sends nothing."""
+    import hashlib
+    from brr.loom.runtime.connector import drain
+    from brr.loom.runtime.port import letter_attachments
+    root = parts.home.root
+    (root / "loom/config.toml").write_text('connectors = ["mine=fake"]\n')
+    (root / "self/people/ada").mkdir(parents=True)
+    (root / "self/people/ada/channels.toml").write_text('channels = ["mine:42"]\n')
+    parts.step()
+    server = serve(parts, 0)
+    port = server.server_address[1]
+    shot = _png()
+    try:
+        assert put(port, shot, "x.png", Origin="https://evil.test", **{"Sec-Fetch-Site": "cross-site"})[0] == 403
+        assert put(port, b"", "x.png", **page(port))[0] == 400
+        # Past the cap the answer comes from the headers, before a byte is read.
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.putrequest("POST", "/v1/loom/files?name=big.png", skip_host=True)
+        for key, value in {"Host": f"127.0.0.1:{port}", "Content-Type": "image/png",
+                           "Content-Length": str((10 << 20) + 1), **page(port)}.items():
+            conn.putheader(key, value)
+        conn.endheaders()
+        resp = conn.getresponse()
+        assert resp.status == 413 and b"at most 10 MB" in resp.read()
+        conn.close()
+        assert parts.uploads == {}
+        status, body = post(port, {"body": "see", "files": ["nope"]}, **page(port))
+        assert status == 400 and b"attach it again" in body
+        assert not list(root.glob("loom/connectors/mine/state/in/*"))
+
+        status, body = put(port, shot, "Screenshot 2026-12-02.png", mime="application/octet-stream", **page(port))
+        assert status == 200, body
+        held = json.loads(body)
+        assert (held["name"], held["mime"], held["size"]) == ("Screenshot 2026-12-02.png", "image/png", len(shot))
+        # With no words: a picture alone is a letter.
+        status, body = post(port, {"body": "", "files": [held["file"]], "thread": "docs"}, **page(port))
+        assert status == 200, body
+        sent = json.loads(body)
+        assert parts.uploads == {}
+        drain(parts.home, "mine", root / "loom/connectors/mine/state/in", {})
+        facts = read_facts(parts.home)
+        letter = next(f for f in facts if f.id == sent["id"])
+        assert letter.data["from"] == "person:ada" and letter.data["to"] == "thread:docs"
+        sha = hashlib.sha256(shot).hexdigest()
+        assert (root / "blobs" / sha).read_bytes() == shot
+        [line] = letter_attachments(root, facts)[sent["id"]]
+        assert line.startswith("attachment: photo (image/png · 3x2 · ")
+        assert f"blobs/{sha}.png · part of this letter" in line
     finally:
         parts.stop.set()
         server.shutdown()
