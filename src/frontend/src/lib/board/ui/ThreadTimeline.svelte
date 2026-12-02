@@ -2,7 +2,7 @@
 	import Mark from '../../Mark.svelte';
 	import { kindWord, label } from '../../marks.ts';
 	import { resultStrip } from '../calls.ts';
-	import { timeline } from '../timeline.ts';
+	import { timeline, timelineLetters } from '../timeline.ts';
 	import { timeLabel } from '../youandme.ts';
 	import type { Call, Letter, Thread, Wish } from '../types.ts';
 	import Ref from './Ref.svelte';
@@ -21,18 +21,7 @@
 		calls: Call[];
 	} = $props();
 	const b = board();
-	const known = $derived.by(() => {
-		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- assembled as one value
-		const ids = new Set(letters.map((l) => l.id));
-		for (const w of wishes) {
-			for (const id of w.letters ?? []) ids.add(id);
-			for (const { id } of w.says ?? []) ids.add(id);
-		}
-		return [...ids].flatMap((id) => {
-			const l = b.model?.byId.get(id) ?? letters.find((l) => l.id === id);
-			return l ? [l] : [];
-		});
-	});
+	const known = $derived(timelineLetters(wishes, letters, b.model?.byId ?? new Map()));
 	const nodes = $derived(timeline(t, wishes, known, calls, b.pending));
 </script>
 

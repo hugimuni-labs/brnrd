@@ -44,7 +44,7 @@ test('a phone tap names the ask, focuses the answer, and sends it on that wish',
 	const post = page.waitForRequest(
 		(r) => r.method() === 'POST' && new URL(r.url()).pathname === '/v1/loom/letters'
 	);
-	await composer.getByRole('button', { name: 'send', exact: true }).tap();
+	await composer.getByRole('button', { name: /^send(?: to .+)?$/ }).tap();
 	const payload = (await post).postDataJSON();
 	equal(payload.body, body);
 	equal(payload.wish, 'w-charlie0000000');
