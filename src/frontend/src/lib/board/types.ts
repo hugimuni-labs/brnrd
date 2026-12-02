@@ -84,6 +84,10 @@ export type Letter = {
 
 export type Call = {
 	actionable?: boolean;
+	ask_type?: 'action' | 'choice';
+	steps?: string[];
+	rec?: string;
+	presentation?: string;
 	kind: 'ask' | 'verdict';
 	delivery_id?: string;
 	wish: string;

@@ -78,7 +78,16 @@ test('a phone answer starts with the kept-drafts shelf shut, so the ask stays in
 });
 
 test('phone ask cards acknowledge both actions, keep feedback on reload, and show a refusal', async (t) => {
-	const parts = fixture();
+	const raw = fixture();
+	Object.assign(
+		raw['thread/inbox'].board.calls.find((c) => c.kind === 'ask'),
+		{
+			ask_type: 'choice',
+			rec: 'Use the previous grammar',
+			presentation: 'ask.presentation:choice01'
+		}
+	);
+	const parts = reindex(raw);
 	const B = await open({ parts, viewport: { width: 390, height: 844 }, hasTouch: true });
 	t.after(() => B.close());
 	const page = B.page;
@@ -118,13 +127,14 @@ test('phone ask cards acknowledge both actions, keep feedback on reload, and sho
 			thread.board.calls = thread.board.calls.filter((call) => call.wish !== target);
 	}
 	for (const [label, action, body, feedback] of [
-		['Your call', 'your-call', 'Your call. Please make the decision.', 'Handed back to brnrd'],
+		['Your call', 'your-call', 'Your call. Please make the decision.', 'Recommendation accepted'],
 		['Later', 'later', 'Ask me again in a week.', `Put off until ${date}`]
 	]) {
 		const payload = await press(label);
 		equal(payload.wish, target);
 		equal(payload.ask_action, action);
-		match(payload.ask_request, /^[a-f0-9-]{36}$/);
+		if (action === 'your-call') equal(payload.ask_request, 'choice01');
+		else match(payload.ask_request, /^[a-f0-9-]{36}$/);
 		if (action === 'your-call') equal(payload.ask_request, refused.ask_request);
 		equal(payload.body, body);
 		equal(payload.verdict, undefined);
@@ -163,7 +173,15 @@ test('Made distinguishes who closed the work and reopens the resident close at 3
 		wish: 'w-resident001',
 		line: 'Work the resident checked',
 		state: 'accepted',
-		results: [{ delivered: true, kind: 'pr', line: 'Work brnrd closed' }],
+		results: [
+			{
+				delivered: true,
+				delivery_id: 'wish.result:checked',
+				kind: 'pr',
+				ref: 'https://github.com/example/project/pull/42',
+				line: 'Work brnrd closed'
+			}
+		],
 		verdict: {
 			as: 'accepted',
 			at: '2026-07-26T14:11:00Z',
@@ -186,6 +204,11 @@ test('Made distinguishes who closed the work and reopens the resident close at 3
 	const closed = page.locator('[data-made-wish="' + resident.wish + '"]');
 	await human.getByText('agreed', { exact: true }).waitFor();
 	await closed.getByText('Verified in the running build').waitFor();
+	await closed.getByText('Work brnrd closed', { exact: true }).waitFor();
+	await closed.locator('[data-trail="this"]').tap();
+	const sheet = page.locator('[data-sheet="alpha"]');
+	await sheet.locator('a[href="https://github.com/example/project/pull/42"]').first().waitFor();
+	await sheet.locator('.home').tap();
 	const reopen = closed.getByRole('button', { name: 'Reopen', exact: true });
 	await reopen.tap({ trial: true });
 	const shots = process.env.BRNRD_ASK_SHOTS;
@@ -199,5 +222,48 @@ test('Made distinguishes who closed the work and reopens the resident close at 3
 	equal(payload.ask_action, 'reopen');
 	equal(payload.ask_request, 'checked');
 	await closed.getByRole('status').getByText('Reopen sent to brnrd').waitFor();
+	equal(B.errors.length, 0, B.errors.join('\n'));
+});
+
+test('action asks expose copyable steps and person-only actions at 390px', async (t) => {
+	const raw = fixture();
+	const step = 'printf ready\n  printf done';
+	const askCall = raw['thread/inbox'].board.calls.find((c) => c.kind === 'ask');
+	Object.assign(askCall, {
+		ask_type: 'action',
+		steps: [step],
+		presentation: 'ask.presentation:step01'
+	});
+	const parts = reindex(raw);
+	const B = await open({ parts, viewport: { width: 390, height: 844 }, hasTouch: true });
+	t.after(() => B.close());
+	const page = B.page;
+	await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+	const ask = page.locator('[data-yours-wish="' + askCall.wish + '"]');
+	equal(await ask.locator('pre').textContent(), step);
+	equal(await ask.getByRole('button', { name: 'Your call', exact: true }).count(), 0);
+	await ask.getByRole('button', { name: 'Copy step 1' }).tap();
+	equal(await page.evaluate(() => navigator.clipboard.readText()), step);
+	for (const [label, action] of [
+		['Done', 'done'],
+		['Not doing it', 'decline']
+	]) {
+		const post = page.waitForRequest(
+			(r) => r.method() === 'POST' && new URL(r.url()).pathname === '/v1/loom/letters'
+		);
+		await ask.getByRole('button', { name: label, exact: true }).tap();
+		const data = (await post).postDataJSON();
+		equal(data.ask_action, action);
+		equal(data.ask_request, 'step01');
+		await ask.getByRole('status').waitFor();
+		const without = structuredClone(raw);
+		without['thread/inbox'].board.calls = without['thread/inbox'].board.calls.filter(
+			(c) => c.wish !== askCall.wish
+		);
+		B.loom.set(reindex(without));
+		await ask.waitFor({ state: 'detached' });
+		B.loom.set(parts);
+		await ask.getByRole('button', { name: 'Later', exact: true }).waitFor();
+	}
 	equal(B.errors.length, 0, B.errors.join('\n'));
 });

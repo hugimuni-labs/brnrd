@@ -620,7 +620,7 @@ class LoomLetterPost(BaseModel):
     from_draft: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$")
     # Held send, aside: the loom opens a small thread of its own for it, never the inbox (brr aside.py).
     aside: bool = False
-    ask_action: Literal["your-call", "later", "reopen"] | None = None
+    ask_action: Literal["your-call", "later", "reopen", "done", "decline"] | None = None
     ask_request: str | None = None
 
     @field_validator("files")

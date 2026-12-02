@@ -14,6 +14,15 @@
 		$props();
 	const b = board();
 	let newestFirst = $state(false);
+	let copyStatus = $state('');
+	async function copyStep(step: string) {
+		try {
+			await navigator.clipboard.writeText(step);
+			copyStatus = 'Step copied';
+		} catch {
+			copyStatus = 'Copy failed. Select the step text to copy it.';
+		}
+	}
 	const goals = $derived(b.model?.goals ?? []);
 	const wishes = $derived(b.model?.wishes ?? []);
 	const byWish = $derived(new Map(wishes.map((w) => [w.wish, w])));
@@ -100,21 +109,54 @@
 					/>
 				</div>
 			{/if}
+			{#if call.ask_type === 'action'}
+				<ol class="ask-steps">
+					{#each call.steps ?? [] as step, index (index)}
+						<li>
+							<pre>{step}</pre>
+							<button
+								type="button"
+								aria-label="Copy step {index + 1}"
+								onclick={() => copyStep(step)}>Copy</button
+							>
+						</li>
+					{/each}
+				</ol>
+			{:else if call.ask_type === 'choice'}
+				<p class="support">brnrd recommends {call.rec}</p>
+			{/if}
 			<div class="actions">
 				{#if receipt}
 					<p class="ask-feedback" role="status">{receipt}</p>
 				{:else if ask}
-					<button
-						type="button"
-						disabled={b.sending.has(call.wish)}
-						onclick={() => b.startPhoneAnswer(call.wish)}>Answer</button
-					>
-					{#if call.actionable}
+					{#if call.actionable && call.ask_type === 'action'}
 						<button
 							type="button"
 							disabled={b.sending.has(call.wish)}
-							onclick={() => b.actOnAsk(call.wish, name, 'your-call')}>Your call</button
+							onclick={() => b.actOnAsk(call.wish, name, 'done', call.presentation)}>Done</button
 						>
+						<button
+							type="button"
+							disabled={b.sending.has(call.wish)}
+							onclick={() => b.actOnAsk(call.wish, name, 'decline', call.presentation)}
+							>Not doing it</button
+						>
+					{:else}
+						<button
+							type="button"
+							disabled={b.sending.has(call.wish)}
+							onclick={() => b.startPhoneAnswer(call.wish)}>Answer</button
+						>
+						{#if call.actionable && call.ask_type === 'choice'}
+							<button
+								type="button"
+								disabled={b.sending.has(call.wish)}
+								onclick={() => b.actOnAsk(call.wish, name, 'your-call', call.presentation)}
+								>Your call</button
+							>
+						{/if}
+					{/if}
+					{#if call.actionable}
 						<button
 							type="button"
 							disabled={b.sending.has(call.wish)}
@@ -182,6 +224,7 @@
 </nav>
 {#if place === 'yours'}
 	<div class="messages phone-feed" aria-label="Yours">
+		{#if copyStatus}<p role="status">{copyStatus}</p>{/if}
 		{#if picked}
 			<button
 				type="button"
@@ -244,6 +287,20 @@
 {/if}
 
 <style>
+	.ask-steps {
+		margin: 8px 0;
+		padding-inline-start: 1.5em;
+	}
+	.ask-steps pre {
+		margin: 4px 0;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+		user-select: text;
+	}
+	.ask-steps button {
+		min-height: 36px;
+		text-decoration: underline;
+	}
 	.phone-places,
 	.phone-feed {
 		display: none;

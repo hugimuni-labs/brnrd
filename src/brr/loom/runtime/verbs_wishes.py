@@ -86,8 +86,42 @@ def _arguments(parser):
     parser.add_argument("--thread")
 
 
+def _ask_presentation_arguments(parser):
+    parser.add_argument("--ask-type", choices=("action", "choice"))
+    parser.add_argument("--step", action="append", help="one exact, copyable step; repeat for more steps")
+
+
+def _ask_presentation(args, current=None):
+    ask_type = args.ask_type or (current.ask_type if current else "")
+    steps = args.step if args.step is not None else (current.steps if current and ask_type == "action" else [])
+    rec = args.rec if args.rec is not None else (current.rec if current else "")
+    if args.step is not None and ask_type != "action":
+        raise ValueError("--step requires an action ask")
+    if ask_type == "action" and (not steps or any(not step.strip() for step in steps)):
+        raise ValueError("an action ask needs nonblank --step text")
+    if ask_type == "choice" and not rec.strip():
+        raise ValueError("a choice ask needs --rec")
+    return {"ask_type": ask_type, "steps": steps, "rec": rec}
+
+
+def _retype_ask(home, facts, args, by, thread):
+    current = wishes(facts).get(args.id)
+    if not current or current.sender != "resident" or not current.open:
+        raise ValueError("ask presentation requires an open resident ask id")
+    if thread and thread not in {current.thread, home.main_thread()}:
+        raise ValueError("only the ask's thread or inbox can retype it")
+    fields = _ask_presentation(args, current)
+    if not fields["ask_type"]:
+        raise ValueError("retyping a legacy ask requires --ask-type")
+    if any(getattr(current, field) != value for field, value in fields.items()):
+        append(home, Fact(kind="ask.presentation", by=by, id="ask.presentation:" + mint(12),
+                          data={"wish": current.id, **fields}))
+
+
 def _wish_arguments(parser):
     _arguments(parser)
+    _ask_presentation_arguments(parser)
+    parser.add_argument("--rec", help="recommendation on the ask being retyped")
     parser.add_argument("id")
     parser.add_argument("--say", action="append", default=[])
     parser.add_argument("--line")
@@ -121,6 +155,15 @@ def cmd_wish(args):
     try:
         home, by, thread = _context(args)
         facts = read_facts(home)
+        if args.ask_type is not None or args.step is not None or args.rec is not None:
+            if (args.say or args.left or args.force or args.deliver or args.clear_wait or
+                    any(getattr(args, flag) is not None for flag in (
+                        "goal", "top", "pick", "answer", "read", "result", "accept", "drop",
+                        "line", "sender", "thread", "parent", "ref", "wait", "until"))):
+                raise ValueError("ask presentation takes no other wish changes")
+            _retype_ask(home, facts, args, by, thread)
+            print(args.id)
+            return 0
         if args.force and args.drop is None:
             raise ValueError("--force requires --drop")
         if args.goal is not None:
@@ -708,10 +751,13 @@ def cmd_ask(args):
         from .waits import answer_shape
         if args.default_at is not None and args.rec is None:
             raise ValueError("ask --default-at needs --rec: the default is what you recommend")
+        presentation = _ask_presentation(args, same)
         if same is None:
             # The rec rides on the ask itself: a wish.read would read as the person's answer.
             fact = wish_fact(facts, by=by, ident="new", line=args.what, thread=thread,
                              sender="resident", parent=args.wish, rec=args.rec, kind=args.kind)
+            if presentation["ask_type"]:
+                fact.data.update(presentation)
             fact.data["answered_by"] = answer_shape(args.answered_by, datetime.fromisoformat(fact.at))
             from .lifecycle import reopen_for
             from .verbs_loom import _room
@@ -730,21 +776,28 @@ def cmd_ask(args):
                 if proposed != same.answered_by:
                     raise ValueError(f"ask: {ident} already waits for {same.answered_by}")
             print(f"ask: reused {ident}, the open ask with this line for {args.wish}", file=sys.stderr)
-        if same is not None and ((args.rec is not None and same.rec != args.rec)
-                                 or (args.kind is not None and same.kind != args.kind)):
-            append(home, wish_fact(facts, by=by, ident=ident, rec=args.rec, kind=args.kind))
+        if same is not None:
+            if presentation["ask_type"]:
+                args.id = ident
+                _retype_ask(home, facts, args, by, thread)
+            rec = args.rec if not presentation["ask_type"] else None
+            if (rec is not None and same.rec != rec) or (args.kind is not None and same.kind != args.kind):
+                append(home, wish_fact(facts, by=by, ident=ident, rec=rec, kind=args.kind))
         # A thread that waits on another must wake it: a wish alone is mail to nobody.
         from .lifecycle import main_snapshot
         from .port import write_send
         from .verbs_loom import _room
         facts = read_facts(home)
-        head = waits_on(wishes(facts), main_snapshot(home)).get(ident, "")
+        found = wishes(facts)
+        head = waits_on(found, main_snapshot(home)).get(ident, "")
+        ask = found[ident]
+        details = (f"rec: {ask.rec}\n" if ask.rec else "")
+        if ask.steps:
+            details += "\n".join(f"{i}. {step}" for i, step in enumerate(ask.steps, 1)) + "\n"
         room = _room(args.room)
         marker = f"ask {ident} from thread:{thread}: "
         if head.startswith("thread:") and not _mailed(facts, room, head, marker):
-            body = marker + args.what + "\n"
-            if args.rec is not None:
-                body += f"rec: {args.rec}\n"
+            body = marker + args.what + "\n" + details
             # The &ref is the mail's parent: a thread letter cites what it answers.
             body += f"Answer &{ident}, or ask onward with: ask \"<what>\" --for {ident}\n"
             write_send(room, to=head, sender=strand_of_room(room), body=body)
@@ -757,9 +810,7 @@ def cmd_ask(args):
                 print(f"ask: their word moves {ident}. No person has a direct channel: "
                       "it is on the board only; raise it from the inbox", file=sys.stderr)
             elif not _mailed(facts, room, to, marker):
-                body = marker + args.what + "\n"
-                if args.rec is not None:
-                    body += f"rec: {args.rec}\n"
+                body = marker + args.what + "\n" + details
                 body += f"Reply to this message to answer &{ident}.\n"
                 write_send(room, to=to, sender=strand_of_room(room), body=body)
                 _say([f"sent to {to}: their reply answers {ident}"])
@@ -785,6 +836,7 @@ def cmd_ask(args):
 
 
 def _ask_arguments(parser):
+    _ask_presentation_arguments(parser)
     parser.add_argument("--room")
     parser.add_argument("--home")
     parser.add_argument("what")
