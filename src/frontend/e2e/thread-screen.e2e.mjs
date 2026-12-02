@@ -5,6 +5,7 @@ import { open } from './harness.mjs';
 import { at, fixture, reindex } from './fixture.mjs';
 
 const BRAVO = 'w-bravo0000000';
+const LONG_THREAD = 'a-thread-name-that-cannot-fit-on-a-phone-send-button';
 function seeded() {
 	const parts = fixture();
 	const alpha = parts['thread/alpha'];
@@ -61,6 +62,9 @@ function seeded() {
 		waits: 'ada',
 		closed: { verdict: 'agree', at: at(9), letter: 'letter:mine:118' }
 	});
+	const longThread = { id: LONG_THREAD, title: 'Long name', board: { state: 'seated' } };
+	parts.index.threads.push(longThread);
+	parts['thread/' + LONG_THREAD] = { ...longThread, wishes: [], letters: [] };
 	return reindex(parts);
 }
 
@@ -215,18 +219,36 @@ test('the same thread colour follows a name from Yours into the opened thread', 
 
 test('picking a thread changes the visible destination and the route of an existing draft', async () => {
 	await tab('Work').click();
+	const plain = B.page.getByRole('button', { name: 'send', exact: true });
+	await plain.waitFor();
+	const plainColour = await plain.evaluate((el) => getComputedStyle(el).backgroundColor);
+	equal(await plain.innerText(), 'send');
 	await B.page.locator('#say').fill('Already typing when I picked a thread');
-	await work().locator('[data-thread="alpha"]').click();
-	const opened = B.page.locator('[data-sheet="alpha"]');
-	await opened.getByText('to: alpha', { exact: true }).waitFor();
+	const row = work().locator('[data-thread="' + LONG_THREAD + '"]');
+	const colour = await row.locator('.row-head b').evaluate((el) => getComputedStyle(el).color);
+	await row.click();
+	const opened = B.page.locator('[data-sheet="' + LONG_THREAD + '"]');
+	await opened.getByText('to: ' + LONG_THREAD, { exact: true }).waitFor();
+	const addressed = opened.getByRole('button', { name: 'send to ' + LONG_THREAD, exact: true });
+	equal(await addressed.innerText(), LONG_THREAD);
+	equal(await addressed.evaluate((el) => getComputedStyle(el).backgroundColor), colour);
+	ok(colour !== plainColour);
+	equal(await addressed.evaluate((el) => getComputedStyle(el).color), 'rgb(255, 255, 255)');
+	ok(await addressed.locator('span').evaluate((el) => el.scrollWidth > el.clientWidth));
+	const buttonBox = await addressed.boundingBox();
+	ok(buttonBox.x + buttonBox.width <= 390);
 	equal(await opened.locator('#say').inputValue(), 'Already typing when I picked a thread');
-	await opened.getByRole('button', { name: 'Leave alpha' }).click();
+	await opened.getByRole('button', { name: 'Leave ' + LONG_THREAD }).click();
 	await opened.waitFor({ state: 'detached' });
+	equal(await plain.innerText(), 'send');
+	equal(await plain.evaluate((el) => getComputedStyle(el).backgroundColor), plainColour);
 	equal(await B.page.locator('#say').inputValue(), 'Already typing when I picked a thread');
 	await tab('Work').click();
-	await work().locator('[data-thread="alpha"]').click();
-	await opened.getByText('to: alpha', { exact: true }).waitFor();
-	await opened.locator('button.send').click();
+	await work()
+		.locator('[data-thread="' + LONG_THREAD + '"]')
+		.click();
+	await opened.getByText('to: ' + LONG_THREAD, { exact: true }).waitFor();
+	await addressed.click();
 	await opened.getByText('Already typing when I picked a thread', { exact: true }).waitFor();
-	equal(B.loom.sent.at(-1).thread, 'alpha');
+	equal(B.loom.sent.at(-1).thread, LONG_THREAD);
 });

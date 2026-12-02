@@ -472,6 +472,9 @@
 		<span class="send-wrap" bind:this={sendWrap}
 			><button
 				class="send"
+				class:addressed={threadTarget !== null}
+				style:--send-colour={threadTarget ? threadColour(threadTarget) : undefined}
+				aria-label={threadTarget ? 'send to ' + threadTarget : 'send'}
 				disabled={b.sendingMessage}
 				aria-haspopup="menu"
 				aria-expanded={menu}
@@ -498,7 +501,7 @@
 						e.preventDefault();
 						openMenu(true);
 					}
-				}}>send</button
+				}}><span>{threadTarget ?? 'send'}</span></button
 			>{#if menu}<span
 					class="send-menu"
 					role="menu"
@@ -581,6 +584,19 @@
 </div>
 
 <style>
+	.send.addressed {
+		background: var(--send-colour);
+		border-color: var(--send-colour);
+		color: #fff;
+		min-width: 44px;
+		max-width: clamp(72px, 26vw, 144px);
+	}
+	.send.addressed span {
+		display: block;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
 	.composer-address {
 		display: none;
 	}

@@ -279,7 +279,7 @@ test('a letter is a two-line head until a press opens it whole', async () => {
 test('the composer sends a letter to the inbox and shows it pending', async () => {
 	await B.show('inbox');
 	await B.page.fill('#say', 'hello from the board');
-	await B.page.getByRole('button', { name: 'send', exact: true }).click();
+	await B.page.getByRole('button', { name: /^send(?: to .+)?$/ }).click();
 	await B.page.waitForFunction(() => document.querySelector('#say').value === '');
 	assert.equal(B.loom.sent.at(-1).body, 'hello from the board');
 	await B.page

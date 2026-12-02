@@ -110,7 +110,7 @@ test('keep seven drafts, reload, reopen one and send it as a closed envelope', a
 		await assertShelf();
 		await pick.filter({ hasText: 'Thought 7' }).click();
 		assert.equal(await editor.inputValue(), 'Thought 7');
-		await page.getByRole('button', { name: 'send', exact: true }).click();
+		await page.getByRole('button', { name: /^send(?: to .+)?$/ }).click();
 		await page.locator('[data-letter="letter:test:1"] [data-state="sent"]').waitFor();
 		assert.equal(loom.sent[0].body, 'Thought 7');
 		const saved = loom.drafts.find((entry) => entry.body === 'Thought 7');
@@ -150,7 +150,7 @@ test('typing during a draft send keeps the next letter separate', async () => {
 	try {
 		const { page, loom } = board;
 		const editor = page.locator('#say');
-		const send = page.getByRole('button', { name: 'send', exact: true });
+		const send = page.getByRole('button', { name: /^send(?: to .+)?$/ });
 		await editor.fill('First letter');
 		await page.getByRole('button', { name: 'Stash this message' }).click();
 		await page.locator('.draft-pick').filter({ hasText: 'First letter' }).click();
