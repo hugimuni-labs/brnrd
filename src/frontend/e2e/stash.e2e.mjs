@@ -385,7 +385,7 @@ test('at 390px a send from the overview opens the conversation with the letter a
 	}
 });
 
-test('at 390px a letter written on the overview and sent from a thread goes to the conversation; back returns to the thread', async () => {
+test('at 390px send in the conversation opened from a thread stays in the conversation; back returns to the thread', async () => {
 	const parts = long();
 	const thread = parts['thread/bravo'];
 	// Give the sheet meaningful overflow even after the composer clears the draft.
@@ -400,14 +400,16 @@ test('at 390px a letter written on the overview and sent from a thread goes to t
 	const B = await open({ viewport: PHONE, parts: reindex(parts) });
 	try {
 		const { page } = B;
-		await page.locator('#say').fill('Written on the overview');
 		await page.evaluate(() => window.__board.go('bravo'));
 		await page.waitForFunction(() => window.__board.onScreen === 'bravo');
 		const bravo = page.locator('[data-column="bravo"] .messages');
 		await bravo.evaluate((p) => (p.scrollTop = 30));
 		const before = await bravo.evaluate((p) => p.scrollTop);
 		assert.equal(before, 30);
-		await page.getByRole('button', { name: /^send(?: to .+)?$/ }).click();
+		await page.locator('[data-sheet="bravo"] #compose .face').click();
+		const conversation = chat(page);
+		await conversation.locator('#say').fill('Written in brnrd');
+		await conversation.getByRole('button', { name: 'send', exact: true }).click();
 		await chat(page).locator('[data-letter="letter:test:1"]').waitFor();
 		await chatAtNewest(page);
 		assert.equal(B.loom.sent[0].thread, undefined);

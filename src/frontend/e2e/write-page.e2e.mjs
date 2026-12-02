@@ -184,7 +184,7 @@ test('chromium: at 1280px esc and a click outside close the page, and the text s
 		const before = sentCount(B);
 		await page
 			.locator('#compose-thread')
-			.getByRole('button', { name: 'send', exact: true })
+			.getByRole('button', { name: 'send to bravo', exact: true })
 			.click();
 		assert.equal((await waitSent(B, before)).thread, 'bravo');
 		assert.deepEqual(B.errors, []);
