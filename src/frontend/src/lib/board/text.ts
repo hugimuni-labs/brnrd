@@ -1,10 +1,11 @@
 // Small readers board.html shared across every surface: colour, times, ids, a letter's quote and refs.
 import type { Letter } from './types.ts';
 
+const THREAD_COLOURS = ['#566d35', '#79498a', '#31725e', '#665346', '#58636a'];
 export const hue = (id: string): string => {
-	let h = 0;
-	for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) % 360;
-	return `hsl(${h} 60% 40%)`;
+	let hash = 0;
+	for (const c of id) hash = (hash * 31 + c.charCodeAt(0)) >>> 0;
+	return THREAD_COLOURS[hash % THREAD_COLOURS.length];
 };
 
 // '2026-10-27T10:21:00Z' → '10-27 10:21'

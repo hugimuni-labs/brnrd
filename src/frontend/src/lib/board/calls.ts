@@ -1,7 +1,7 @@
 // A call is an open item whose ref is a wish id (board.py calls_of): an ask, or a delivered wish. Both take done/agree
 // in one click or correct in the composer, sent as his letter tied to the wish. It collapses once that letter is in
 // the ledger (c.closed), or while it is still pending here; nothing else is stored, so a reload shows the same.
-import type { Call, Letter, Thread, Wish } from './types.ts';
+import type { Call, Letter, Result, Thread, Wish } from './types.ts';
 import type { MarkRef } from '../marks.ts';
 
 type Answer = { verdict: string; at?: string; pending: boolean };
@@ -126,10 +126,14 @@ export function strip(call: Call, wishes: Wish[]): Strip | null {
 	const found =
 		own.find((r) => call.delivery_id && r.delivery_id === call.delivery_id) ??
 		(call.delivery_id ? undefined : own[own.length - 1]);
-	const ref = found?.ref ?? call.ref ?? '';
-	const kind = stripKind(found?.kind, ref);
+	return resultStrip(found, call);
+}
+
+export function resultStrip(result?: Result, call?: Call): Strip | null {
+	const ref = result?.ref ?? call?.ref ?? '';
+	const kind = stripKind(result?.kind, ref);
 	if (!kind || !ref) return null;
-	const out: Strip = { kind, label: WORD[kind], detail: found?.line ?? call.result ?? '', ref };
+	const out: Strip = { kind, label: WORD[kind], detail: result?.line ?? call?.result ?? '', ref };
 	if (kind === 'link') out.host = host(ref);
 	return out;
 }

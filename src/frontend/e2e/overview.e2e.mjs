@@ -1,5 +1,5 @@
 // At 390 px the overview opens on Yours, groups its calls, and opens the linked items.
-// Work retains the thread tree, its filters, and its scroll when a sheet closes.
+// Work returns to the same scroll when a sheet closes. The desktop keeps its filters and activity.
 import { after, before, test } from 'node:test';
 import { deepEqual, equal, ok } from 'node:assert/strict';
 import { open } from './harness.mjs';
@@ -169,7 +169,6 @@ test('the first screen holds the switch and the threads that still have work', a
 	);
 	await item.locator('svg[data-kind="ask"][data-state="open"]').waitFor();
 	const sheet = B.page.locator('[data-sheet="charlie"]');
-	await sheet.locator('.outline-children .lg-fold:not(.open)').first().click();
 	await sheet.locator('svg[data-kind="letter"]').first().waitFor();
 	await shot('item');
 	await sheet.locator('.home').click();
@@ -181,42 +180,23 @@ test('the first screen holds the switch and the threads that still have work', a
 		equal(await B.page.locator(sel).isVisible(), false, `${sel} is off the first screen`);
 	ok(pane.y < 120, `the overview starts at ${pane.y}, under the header`);
 	ok((await box('#overview .phone-places')).y + 1 < bottom);
-	ok((await box('#overview [data-work-tree]')).y + 1 < bottom);
-	const rows = B.page.locator('#overview [data-work-tree] [data-thread]');
+	ok((await box('#overview [data-work-rows]')).y + 1 < bottom);
+	const rows = B.page.locator('#overview [data-work-rows] [data-thread]');
 	let shown = 0;
 	for (let i = 0; i < (await rows.count()); i++) {
 		const r = await rows.nth(i).boundingBox();
 		if (r && r.y + r.height <= bottom) shown++;
 	}
 	ok(shown >= 4, `${shown} thread lines on the first screen`);
-	deepEqual(await rows.evaluateAll((els) => els.map((el) => el.dataset.thread)), [
-		'charlie',
-		'alpha',
-		'delta',
-		'echo'
-	]);
-	equal(await B.page.locator('#overview [data-thread="bravo"]').count(), 0);
-	equal(await B.page.locator('#overview [data-thread="golf"]').count(), 0);
-	equal(await B.page.locator('#overview [data-thread="foxtrot"]').count(), 0);
-});
-
-test('a thread with an ask carries the mark, and its tag opens the thread', async () => {
-	const charlie = B.page.locator('#overview [data-thread="charlie"]');
-	equal(await charlie.locator('[data-ask] svg').getAttribute('data-kind'), 'ask');
-	equal(await B.page.locator('#overview [data-thread="bravo"]').count(), 0);
-	await charlie.locator('.chip').click();
-	await B.page.waitForSelector('[data-column="charlie"]');
-	await B.page.locator('[data-column="charlie"] .home').click();
 });
 
 test('returning from the highlighted wish lands on the same scroll of the overview', async () => {
 	await B.page.setViewportSize({ width: 390, height: 360 });
 	const pane = B.page.locator('#overview .messages');
-	await pane.evaluate((p) => (p.scrollTop = 60));
+	await pane.evaluate((p) => (p.scrollTop = p.scrollHeight));
 	const y = await pane.evaluate((p) => p.scrollTop);
 	ok(y > 0, 'the overview scrolls in a short window');
-	// a tap, not Playwright's click, which scrolls the mark into view first and so moves the pane itself
-	await B.page.locator('#overview [data-thread="delta"] .chip').evaluate((e) => e.click());
+	await B.page.locator('#overview [data-thread="delta"]').click();
 	await B.page.waitForSelector('[data-column="delta"]');
 	await B.page
 		.locator(`[data-column="${await B.page.evaluate(() => window.__board.opened)}"] .home`)
@@ -229,22 +209,20 @@ test('returning from the highlighted wish lands on the same scroll of the overvi
 const x = () => B.page.evaluate(() => document.querySelector('#board').scrollLeft);
 const until = (fn, arg) => B.page.waitForFunction(fn, arg, { timeout: 5000 });
 
-test('a thread tag rolls the thread up over the tree; the switch stays, and ‹ or back closes it', async () => {
+test('a Work row opens the sheet and ‹ or browser back returns to the same Work scroll', async () => {
 	await B.page.setViewportSize({ width: 390, height: 360 });
 	const pane = B.page.locator('#overview .messages');
-	await pane.evaluate((p) => (p.scrollTop = 60));
+	await pane.evaluate((p) => (p.scrollTop = p.scrollHeight));
 	const y = await pane.evaluate((p) => p.scrollTop);
 	ok(y > 0, 'the overview scrolls in a short window');
-	const last = B.page.locator('#overview [data-work-tree] [data-thread]').last();
+	const last = B.page.locator('#overview [data-work-rows] [data-thread="echo"]');
 	const id = await last.getAttribute('data-thread');
 	for (const back of ['tap', 'browser']) {
-		// a tap, not Playwright's click, which would scroll the name into view and so move the pane
-		await last.locator('.chip').evaluate((e) => e.click());
+		await last.click();
 		await until((id) => window.__board.sheet === id, id);
 		equal(await x(), 0, `${back}: the row stays, the thread is a sheet over it`);
-		const sw = await B.page.locator('#overview .phone-places').boundingBox();
 		const sheet = await B.page.locator(`[data-sheet="${id}"]`).boundingBox();
-		ok(sw && sheet && sw.y + sw.height <= sheet.y + 2, `${back}: the switch stays above the sheet`);
+		ok(sheet && sheet.y <= 1, `${back}: the thread uses the viewport`);
 		const arrow = B.page.locator(`[data-column="${id}"] h2 .home`);
 		ok(await arrow.isVisible(), 'the column heading has its way back');
 		const landed = B.page.evaluate(
@@ -268,18 +246,15 @@ test('a thread tag rolls the thread up over the tree; the switch stays, and ‹ 
 });
 
 test('quiet and settled columns still open from the filter set', async () => {
+	await B.page.setViewportSize({ width: 900, height: 800 });
 	await B.page.locator('#overview .ov-fold-line').click();
 	const press = (name) => B.page.locator('#overview .ov-filters button', { hasText: name }).click();
 	await press('Quiet');
+	await B.page.locator('#overview .ov-fold [data-thread="foxtrot"] .chip').click();
 	await B.page.waitForSelector('[data-column="foxtrot"]');
 	await press('Settled');
 	await B.page.locator('#overview .ov-fold [data-thread="~settled"] .chip').click();
-	await until(() => {
-		const s = document.querySelector('[data-column="~settled"]');
-		return s && Math.abs(s.getBoundingClientRect().x) < 2;
-	});
-	await B.page.locator('[data-column="~settled"] h2 .home').click();
-	await until(() => document.querySelector('#board').scrollLeft < 2);
+	await B.page.waitForSelector('[data-column="~settled"]');
 	await press('Quiet');
 	await press('Settled');
 	await B.page.waitForSelector('[data-column="foxtrot"]', { state: 'detached' });
@@ -322,7 +297,8 @@ test('at 900 wide the overview and the one thread it opened stand side by side, 
 	await B.page.evaluate(() => (document.querySelector('#board').scrollLeft = 0));
 });
 
-test('the activity line is the newest event, and ▴ opens the list', async () => {
+test('the desktop activity line is the newest event, and ▴ opens the list', async () => {
+	await B.page.setViewportSize({ width: 900, height: 800 });
 	const line = B.page.locator('#activity .act-line');
 	ok((await line.innerText()).includes('09:20 delivery · bravo · bravo happened'));
 	await B.page.getByRole('button', { name: 'open the activity list' }).click();

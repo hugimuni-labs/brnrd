@@ -1,0 +1,147 @@
+import type { MarkRef } from '../marks.ts';
+import { answered } from './calls.ts';
+import { CLOSED, deliveries, verdictMark, verdictOf, wishMark } from './item.ts';
+import { byAt } from './text.ts';
+import type { Call, Letter, Result, Thread, Wish } from './types.ts';
+
+type Entry = { id: string; at: string; line: string };
+export type TimelineNode = Entry & {
+	mark: MarkRef;
+	wish?: string;
+	item?: string;
+	letter?: Letter;
+	result?: Result;
+	call?: Call;
+};
+type News = Entry & { news: true };
+
+export function timeline(
+	t: Thread,
+	wishes: Wish[],
+	letters: Letter[],
+	calls: Call[],
+	pending: Letter[]
+): (TimelineNode | News)[] {
+	const nodes: (TimelineNode | News)[] = [];
+	const byWish = new Map(wishes.map((w) => [w.wish, w]));
+	const shownDeliveries = new Set<string>();
+	const judgments = new Map<string, Letter[]>();
+	for (const letter of letters) {
+		if (!letter.wish || !letter.verdict) continue;
+		const list = judgments.get(letter.wish) ?? [];
+		list.push(letter);
+		judgments.set(letter.wish, list);
+	}
+	const news = (id: string, at: string, line: string) => {
+		if (at) nodes.push({ id, at, line, news: true });
+	};
+	news('thread-created', t.opened_at ?? '', 'thread created');
+	for (const letter of letters) {
+		if (!letter.notice) {
+			nodes.push({
+				id: letter.id,
+				at: letter.at,
+				line: letter.body,
+				letter,
+				mark: {
+					kind: 'letter',
+					state: letter.person ? (letter.processed ? 'processed' : 'sent') : 'res'
+				}
+			});
+		}
+	}
+	const asks = new Map(calls.filter((c) => c.kind === 'ask').map((c) => [c.wish, c]));
+	for (const w of wishes) {
+		const m = wishMark(w);
+		const at = w.stamps.find((s) => s.stamp === 'heard')?.at ?? w.at ?? '';
+		if (m.kind !== 'ask') {
+			nodes.push({ id: w.wish, at, line: w.line, wish: w.wish, mark: m });
+		} else if (!asks.has(w.wish)) {
+			asks.set(w.wish, { kind: 'ask', wish: w.wish, at, line: w.line });
+		}
+
+		const shipped = deliveries(w, judgments.get(w.wish) ?? []);
+		for (const [i, delivery] of shipped.entries()) {
+			const result = delivery.result;
+			const call = calls.find(
+				(c) =>
+					c.kind === 'verdict' &&
+					c.wish === w.wish &&
+					(result.delivery_id
+						? result.delivery_id === c.delivery_id
+						: c.ref
+							? c.ref === result.ref
+							: i === 0)
+			);
+			const item =
+				result.delivery_id ?? call?.delivery_id ?? (i === 0 ? w.wish + ':delivery' : undefined);
+			if (item) shownDeliveries.add(item);
+			const answer = call && answered(call, pending);
+			const mark = answer ? verdictOf(answer.verdict) : verdictMark(delivery);
+			const id = item ?? w.wish + ':delivery:' + i;
+			nodes.push({
+				id,
+				item,
+				at: result.at ?? '',
+				line: result.line ?? call?.line ?? w.line,
+				mark: { kind: 'delivery', state: mark.kind === 'verdict' ? 'done' : 'open' },
+				result,
+				call: mark.kind === 'delivery' && !call?.stale ? call : undefined
+			});
+			const verdictAt = answer?.at ?? delivery.verdict?.at ?? delivery.said.at(-1)?.at;
+			if (mark.kind === 'verdict' && verdictAt)
+				nodes.push({ id: id + ':verdict', at: verdictAt, line: w.line, mark });
+		}
+		const verdict = verdictOf(w.verdict?.as);
+		if (!shipped.length && m.kind !== 'ask' && verdict.kind === 'verdict' && w.verdict?.at)
+			nodes.push({ id: w.wish + ':verdict', at: w.verdict.at, line: w.line, mark: verdict });
+	}
+	// A call can be present in a cached or partial board before its result part arrives.
+	for (const call of calls) {
+		if (call.kind !== 'verdict') continue;
+		if (call.waits) news('judge:' + (call.delivery_id ?? call.wish), call.at, 'waiting on you');
+		const item = call.delivery_id ?? call.wish + ':delivery';
+		if (shownDeliveries.has(item)) continue;
+		shownDeliveries.add(item);
+		const answer = answered(call, pending);
+		nodes.push({
+			id: item,
+			item,
+			at: call.at,
+			line: call.line,
+			mark: { kind: 'delivery', state: answer ? 'done' : 'open' },
+			call: !answer && !call.stale ? call : undefined
+		});
+		const mark = verdictOf(answer?.verdict);
+		if (answer?.at && mark.kind === 'verdict')
+			nodes.push({ id: item + ':verdict', at: answer.at, line: call.line, mark });
+	}
+	for (const call of asks.values()) {
+		const w = byWish.get(call.wish);
+		const answer = answered(call, pending);
+		const answerAt =
+			answer?.at ??
+			w?.verdict?.at ??
+			(w?.state === 'answered' ? w.stamps.findLast((s) => s.stamp === 'answered')?.at : undefined);
+		const closed = !!answer || !!answerAt || (w != null && CLOSED.has(w.state));
+		const item = call.wish + ':ask';
+		nodes.push({
+			id: item,
+			item,
+			wish: call.wish,
+			at: call.at,
+			line: call.line,
+			mark: { kind: 'ask', state: closed && !answerAt ? 'done' : 'open' },
+			call: closed || call.stale ? undefined : call
+		});
+		if (call.waits) news(item + ':wait', call.at, 'waiting on you');
+		if (answerAt)
+			nodes.push({
+				id: item + ':answered',
+				at: answerAt,
+				line: call.line,
+				mark: { kind: 'ask', state: 'done' }
+			});
+	}
+	return nodes.sort(byAt);
+}

@@ -773,7 +773,7 @@
 		min-width: 1.4em;
 	}
 	.brd #activity {
-		padding: 2px 8px;
+		display: none;
 	}
 	.brd .overview .ov-fold {
 		display: block;
@@ -2513,8 +2513,7 @@
 	flex: 0 0 auto;
 }
 
-/* A thread on a phone rolls up over the first screen (figure F2). The switch stays above the sheet.
-   The conversation and the settled stack are not this: they still scroll in as columns. */
+/* The opened thread occupies the phone. The conversation remains the neighbouring scroll panel. */
 @media (max-width: 799px) {
 	.brd.sheet-open #overview .messages {
 		opacity: 0.45;
@@ -2527,11 +2526,9 @@
 		left: 0;
 		right: 0;
 		bottom: 0;
-		top: max(calc(30dvh + 36px), 160px);
+		top: 0;
 		overscroll-behavior: contain;
 		background: #fff;
-		border-radius: 16px 16px 0 0;
-		box-shadow: 0 -8px 28px rgb(0 0 0 / 0.2);
 		overflow: hidden;
 	}
 	.brd.sheet-open #board > .slot.as-sheet > .column {
@@ -2540,6 +2537,13 @@
 		max-width: none;
 		min-height: 0;
 		border-top: 0;
+	}
+	.brd #board > .as-sheet .heading .name {
+		color: var(--h);
+	}
+	.brd #board > .as-sheet .state,
+	.brd #board > .as-sheet .nowbar .stn {
+		color: #595959;
 	}
 	.brd .as-sheet > .write-area {
 		background: white;

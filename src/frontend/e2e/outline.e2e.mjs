@@ -81,10 +81,9 @@ test('at 390px a wish mark reveals the delivery in its thread and the composer s
 			.locator('#overview [data-yours-wish="' + bravo + '"] .trail button:last-child')
 			.click();
 		const thread = B.page.locator('[data-column="bravo"]');
-		const wish = thread.locator('[data-wish="' + bravo + '"]');
-		await wish.locator('.outline-head[aria-expanded=true]').waitFor();
-		await wish.getByText('to judge', { exact: true }).waitFor();
-		assert.ok(await wish.locator('.outline-head').evaluate((e) => e.offsetHeight >= 44));
+		const delivery = thread.locator('[data-item="' + bravo + ':delivery"]');
+		await delivery.locator('[data-kind="delivery"][data-state="open"]').waitFor();
+		assert.ok(await delivery.getByRole('button', { name: 'agree' }).isVisible());
 		assert.equal(await B.page.locator('#bead').count(), 0);
 		await B.page.getByPlaceholder('write in bravo…').fill('Thanks for the delivery');
 		await B.page.getByRole('button', { name: 'send', exact: true }).click();

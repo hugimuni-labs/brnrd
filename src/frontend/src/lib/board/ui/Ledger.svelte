@@ -7,10 +7,16 @@
 	import { byAt, hm, stepText } from '../text.ts';
 	import { kindWord, mark } from '../../marks.ts';
 	import Mark from '../../Mark.svelte';
+	import ThreadTimeline from './ThreadTimeline.svelte';
 	import LetterTree from './LetterTree.svelte';
 	import Ref from './Ref.svelte';
 	import { board } from './board.svelte.ts';
-	let { t, letters, only }: { t: Thread; letters: Letter[]; only?: string } = $props();
+	let {
+		t,
+		letters,
+		only,
+		chronological = false
+	}: { t: Thread; letters: Letter[]; only?: string; chronological?: boolean } = $props();
 	const b = board();
 	const tw = $derived(
 		threadWishes(only ? { ...t, opened_for: [{ wish: only }] } : t, letters, b.model?.wishes || [])
@@ -25,6 +31,11 @@
 				)
 			])
 		];
+	});
+	const timelineWishes = $derived.by(() => {
+		const wishes = b.model?.wishes ?? [];
+		const ids = new Set(tw.W.map((w) => w.wish));
+		return [...tw.W, ...wishes.filter((w) => w.parent && ids.has(w.parent) && !ids.has(w.wish))];
 	});
 	const L = $derived(
 		ledger({ ...t, board: { ...t.board, calls } }, tw, b.model?.wishes || [], b.pending)
@@ -233,14 +244,18 @@
 	{#each r.kids as k (k.w.wish)}{@render row(k)}{/each}
 {/snippet}
 
-<div class="lg">
-	{#each L.sections as section (section.k)}
-		{#each section.rows as r (r.w.wish)}{#if !only || only === r.w.wish || r.kids.some((k) => k.w.wish === only)}{@render row(
-					r
-				)}{/if}{/each}
-	{/each}
-	{#if !only && L.unplanned.length}
-		{@render steps(L.unplanned)}
-	{/if}
-	{#if !only}{@render fold('lf:' + t.id + '|', known(L.loose))}{/if}
-</div>
+{#if chronological}
+	<ThreadTimeline {t} {letters} wishes={timelineWishes} {calls} />
+{:else}
+	<div class="lg">
+		{#each L.sections as section (section.k)}
+			{#each section.rows as r (r.w.wish)}{#if !only || only === r.w.wish || r.kids.some((k) => k.w.wish === only)}{@render row(
+						r
+					)}{/if}{/each}
+		{/each}
+		{#if !only && L.unplanned.length}
+			{@render steps(L.unplanned)}
+		{/if}
+		{#if !only}{@render fold('lf:' + t.id + '|', known(L.loose))}{/if}
+	</div>
+{/if}

@@ -6,12 +6,12 @@
 	import Made from './Made.svelte';
 	import { judgedDeliveries } from '../item.ts';
 	import type { Wish } from '../types.ts';
-	import { hm } from '../text.ts';
+	import { hm, hue } from '../text.ts';
 	import { board } from './board.svelte.ts';
 
-	let { place = $bindable() }: { place: PlaceMark } = $props();
+	let { place = $bindable(), picked = $bindable() }: { place: PlaceMark; picked: string | null } =
+		$props();
 	const b = board();
-	let picked = $state<string | null>(null);
 	let newestFirst = $state(false);
 	let deferred = $state<string[]>([]);
 	const goals = $derived(b.model?.goals ?? []);
@@ -48,12 +48,6 @@
 	const tabs = $derived<PlaceMark[]>(
 		made.length || place === 'made' ? ['yours', 'work', 'made'] : ['yours', 'work']
 	);
-	const colours = ['#566d35', '#79498a', '#31725e', '#665346', '#58636a'];
-	function threadColour(thread: string) {
-		let hash = 0;
-		for (const c of thread) hash = (hash * 31 + c.charCodeAt(0)) >>> 0;
-		return colours[hash % colours.length];
-	}
 	function source(w: Wish | undefined) {
 		// Prefer a person's source, and keep the cited letter if only the resident's words gave rise to the wish.
 		const cited = (w?.says ?? []).map((s) => byLetter.get(s.id)).filter((l) => l != null);
@@ -108,8 +102,11 @@
 {#if place === 'yours'}
 	<div class="messages phone-feed" aria-label="Yours">
 		{#if picked}
-			<button type="button" class="clear" onclick={() => (picked = null)}
-				>Clear goal · {picked}</button
+			<button
+				type="button"
+				class="clear"
+				onclick={() => (picked = null)}
+				aria-label="Clear goal · {picked}">{picked} ×</button
 			>
 		{/if}
 		{#each goals.filter((g) => !picked || g.id === picked) as goal (goal.id)}
@@ -140,7 +137,7 @@
 				{@const w = (ask && call.parent ? byWish.get(call.parent) : undefined) ?? own}
 				{@const name = own?.thread || thread}
 				{@const artifact = strip(call, wishes)}
-				<article class:ask style:--thread-colour={threadColour(name)} data-yours-wish={call.wish}>
+				<article class:ask style:--thread-colour={hue(name)} data-yours-wish={call.wish}>
 					<div class="card-head">
 						<span
 							><Mark
@@ -206,7 +203,7 @@
 		{/if}
 	</div>
 {:else if place === 'made'}
-	<Made {made} colour={threadColour} />
+	<Made {made} />
 {/if}
 
 <style>

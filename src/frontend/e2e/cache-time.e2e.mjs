@@ -52,7 +52,7 @@ for (const browserType of [chromium, webkit]) {
 				await B.page.goto('about:blank');
 				await B.page.goto(B.base);
 				// The index stays held until release(), so a column here came from the cache at any ceiling.
-				await B.page.waitForSelector('.brd .column.threadcol', {
+				await B.page.waitForSelector('.brd [data-column="inbox"]', {
 					state: 'attached',
 					timeout: 30_000
 				});

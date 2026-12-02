@@ -2,7 +2,7 @@
 	// Made on a phone: finished things by day, newest day first, with a search and one row of chips that scrolls
 	// sideways. Every row carries its trail (letter, wish, this), and 'Correct' stays one tap away.
 	import Mark from '../../Mark.svelte';
-	import { hm } from '../text.ts';
+	import { hm, hue } from '../text.ts';
 	import {
 		dayWord,
 		kindName,
@@ -15,7 +15,7 @@
 	import type { Wish } from '../types.ts';
 	import { board } from './board.svelte.ts';
 
-	let { made, colour }: { made: MadeRow[]; colour: (thread: string) => string } = $props();
+	let { made }: { made: MadeRow[] } = $props();
 	const b = board();
 	let query = $state('');
 	let chip = $state<Chip | null>(null);
@@ -72,7 +72,7 @@
 			<article
 				class="made-row"
 				data-made-wish={w.wish}
-				style:--thread-colour={colour(w.thread ?? 'inbox')}
+				style:--thread-colour={hue(w.thread ?? 'inbox')}
 			>
 				<div class="made-head">
 					<Mark m={{ kind: 'delivery', state: 'done' }} />

@@ -314,7 +314,9 @@ test('at 390px the conversation opens at its newest, even with a scroll saved we
 			);
 		});
 		await page.reload();
-		await page.waitForSelector('.brd:not([data-partial]) .column.threadcol', { state: 'attached' });
+		await page.waitForSelector('.brd:not([data-partial]) [data-column="inbox"]', {
+			state: 'attached'
+		});
 		await page.evaluate(() => window.__board.go('inbox'));
 		await page.waitForFunction(() => {
 			const p = document.querySelector('[data-column="inbox"] .messages');
