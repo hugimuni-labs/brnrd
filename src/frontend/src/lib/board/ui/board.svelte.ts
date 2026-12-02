@@ -159,6 +159,9 @@ export class Board {
 	#reconciled = false;
 	sendingMessage = $state(false);
 	answering = $state<string | null>(null);
+	// The message of mine a swipe or its reply control picked: its ledger id goes as the letter's `re`
+	// (the loom binds it as a chat's reply), its words as the one quoted line above the box. An ask's answer wins.
+	replying = $state<{ id: string; line: string } | null>(null);
 	// Moves once per press that starts an answer or a correction: the composer focuses then, never on a restored draft
 	// (a focus on load opens the phone's keyboard on arrival).
 	focusAsk = $state(0);
@@ -686,6 +689,7 @@ export class Board {
 		this.armed = null;
 		this.armedDelivery = undefined;
 		this.answering = null;
+		this.replying = null;
 		this.keep();
 	}
 	pickDraft(row: Draft) {
@@ -717,6 +721,17 @@ export class Board {
 		this.fresh = null;
 		this.startAnswer(wish);
 		// Focus within the tap so mobile Safari can open the keyboard.
+		document.querySelector<HTMLTextAreaElement>('#compose #say')?.focus();
+	}
+	startReply(l: Pick<Letter, 'id' | 'body'>) {
+		this.replying = {
+			id: l.id,
+			line: String(l.body ?? '')
+				.replace(/\s+/g, ' ')
+				.trim()
+		};
+		this.focusAsk++;
+		// Focus within the press so mobile Safari can open the keyboard.
 		document.querySelector<HTMLTextAreaElement>('#compose #say')?.focus();
 	}
 	startAnswer(wish: string) {
@@ -763,6 +778,7 @@ export class Board {
 			ask_action?: AskAction;
 			ask_request?: string;
 			files?: string[];
+			re?: string;
 		}
 	) {
 		let r: Response;
@@ -809,6 +825,7 @@ export class Board {
 		if ((!body.trim() && !files.length) || this.sendingMessage) return;
 		const aside = !!o?.aside;
 		const answer = aside ? null : this.answering;
+		const re = aside || answer ? undefined : this.replying?.id;
 		const armed = aside ? null : this.armed;
 		const delivery_id = this.armedDelivery;
 		// Every letter goes as a draft id, so a retry after a lost answer names the same letter (the server's send_id)
@@ -849,6 +866,7 @@ export class Board {
 									thread,
 									from_draft,
 									delivery_id: !answer && verdict.wish ? delivery_id : undefined,
+									...(re ? { re } : {}),
 									...carried
 								}
 					);
@@ -888,6 +906,7 @@ export class Board {
 				this.draftNote = ASIDE_SENT;
 				return;
 			}
+			if (re && this.replying?.id === re) this.replying = null;
 			if (sameDraft && this.draft === body && this.answering === answer && this.armed === armed)
 				this.clearDraft();
 			else this.keep();

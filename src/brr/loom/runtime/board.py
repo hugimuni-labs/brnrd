@@ -1364,8 +1364,13 @@ class Parts:
     def send(self, body: str, typed_by: str | None = None, wish: str | None = None,
              verdict: str | None = None, delivery_id: str | None = None,
              thread: str | None = None, from_draft: str | None = None, aside: bool = False, *,
-             ask_action: str | None = None, ask_request: str | None = None, files: list[str] | None = None) -> dict:
+             ask_action: str | None = None, ask_request: str | None = None, files: list[str] | None = None,
+             re_: str | None = None) -> dict:
         """One letter as the person, dropped where the channel's own letters land.
+
+        ``re_`` is the ledger id of the letter it answers, written as the envelope's ``re`` (the field a chat's
+        reply carries): the intake binds it to that letter whatever door the letter left by (connector
+        ``reply_for_letter``). An id that names no letter in this home is refused here.
 
         ``files`` are tokens ``upload`` answered: they go beside the letter, where a connector puts a picture's
         bytes, so the intake stores them as the letter's blobs (connector.drain).
@@ -1398,6 +1403,13 @@ class Parts:
         from .drafts import ID
         if from_draft and not re.fullmatch(ID, from_draft):
             raise ValueError("invalid from_draft")
+        if re_ is not None:
+            from .connector import reply_for_letter
+            from .ledger import read_facts
+            if aside or ask_action:
+                raise ValueError("an aside or an ask's button answers no letter")
+            if not isinstance(re_, str) or len(re_) > 200 or not reply_for_letter(read_facts(self.home), re_):
+                raise ValueError("re names no letter in this home")
         from .ask_actions import action_message_id
         ask_id = action_message_id(wish, ask_action, ask_request, verdict=verdict,
                                    aside=aside, from_draft=from_draft)
@@ -1414,10 +1426,10 @@ class Parts:
                 again = self.said.get((wish, verdict, delivery_id))
                 if again and time.monotonic() - again[0] < VERDICT_REPEAT_S:
                     return again[1]
-                sent = self._send(body, typed_by, wish, verdict, delivery_id, thread, files=files)
+                sent = self._send(body, typed_by, wish, verdict, delivery_id, thread, files=files, re_=re_)
                 self.said[(wish, verdict, delivery_id)] = (time.monotonic(), sent)
                 return sent
-        return self._send(body, typed_by, wish, verdict, delivery_id, thread, from_draft, files=files)
+        return self._send(body, typed_by, wish, verdict, delivery_id, thread, from_draft, files=files, re_=re_)
 
     def draft(self, data: dict) -> dict:
         from .drafts import fields as draft_fields
@@ -1451,7 +1463,8 @@ class Parts:
     def _send(self, body: str, typed_by: str | None, wish: str | None, verdict: str | None,
               delivery_id: str | None = None, thread: str | None = None,
               from_draft: str | None = None, aside: bool = False, *,
-              ask_action: str | None = None, native: str | None = None, files: list[str] | None = None) -> dict:
+              ask_action: str | None = None, native: str | None = None, files: list[str] | None = None,
+              re_: str | None = None) -> dict:
         instance, user = person_channel(self.home, self.person)
         lands = thread or self.home.main_thread()
         # A retry of Send names the same letter, even before its ledger echo.
@@ -1466,6 +1479,7 @@ class Parts:
                   **({"aside": "yes"} if aside else {}),
                   **({"ask_action": ask_action} if ask_action else {}),
                   **({"delivery_id": delivery_id} if delivery_id else {}),
+                  **({"re": re_} if re_ else {}),
                   **({"wish": wish} if wish else {}), **({"verdict": verdict} if wish and verdict else {})}
         if typed_by:
             with self.changed:
@@ -1968,7 +1982,7 @@ def handler(parts: Parts, port: int, spa=spa_root):
                                   data.get("delivery_id") or None, data.get("thread") or None,
                                   data.get("from_draft") or None, data.get("aside") is True,
                                   ask_action=data.get("ask_action"), ask_request=data.get("ask_request"),
-                                  files=data.get("files") or None)
+                                  files=data.get("files") or None, re_=data.get("re") or None)
             except (ValueError, KeyError, TypeError, AttributeError, LookupError) as exc:
                 raw = json.dumps({"error": str(exc)}).encode()
                 self.send_response(HTTPStatus.BAD_REQUEST)

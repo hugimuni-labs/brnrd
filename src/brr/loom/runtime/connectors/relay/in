@@ -128,6 +128,11 @@ def pull_once(drop, state, client, cursor, failures=None):
                     if not re.fullmatch(ID, origin["from_draft"]):
                         raise ValueError("relay: invalid from_draft")
                     fields["from_draft"] = origin["from_draft"]
+                if origin.get("re") and origin.get("aside") is not True:
+                    # The board's reply: a ledger letter id, bound at the intake (connector.reply_for_letter).
+                    if not re.fullmatch(r"[A-Za-z0-9_.:/%#-]{1,200}", str(origin["re"])):
+                        raise ValueError("relay: unsafe loom re")
+                    fields["re"] = str(origin["re"])
                 if origin.get("aside") is True:
                     # Held send, aside: the intake opens a thread of its own (aside.py), never the inbox.
                     fields["aside"] = "yes"
