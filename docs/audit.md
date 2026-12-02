@@ -41,7 +41,10 @@ Nothing past a committed head was ever acknowledged, so a tail is never an
 event a hook was told was recorded.
 
 The writer serializes append operations. A hook waits at most a 5 ms socket
-budget for acknowledgement and never retries. Config parsing and hashing are
+budget for acknowledgement and never retries. The writer itself waits up to
+1 s for a request's bytes, since a durable MCP record waits for its ack and
+fails the call without one; a late hook has already failed open on its side.
+Config parsing and hashing are
 additional CPU work; this is not a hard real-time latency guarantee. An ack lost
 after persistence may still leave the event in the journal. Capture errors do
 not refuse tools. A persistent `loom/audit-warning` suppresses repeated warnings
