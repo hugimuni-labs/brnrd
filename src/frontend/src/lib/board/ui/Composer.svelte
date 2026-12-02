@@ -3,6 +3,7 @@
 	import Mark from '../../Mark.svelte';
 	import CallCard from './CallCard.svelte';
 	import DraftComments from './DraftComments.svelte';
+	import Face from './Face.svelte';
 	import { tick, untrack } from 'svelte';
 	// `box` is set only where two boxes stand on one screen (a desktop's conversation and its opened thread): the
 	// thread's box suffixes its ids (the conversation's keeps the bare ones), and the live text shows in the box of its
@@ -360,7 +361,7 @@
 		<button
 			type="button"
 			class="write-grip"
-			aria-label="Pull up You and me"
+			aria-label="Pull up brnrd"
 			onclick={onPull}
 			onpointerdown={(e) => {
 				if (e.button !== 0) return;
@@ -396,6 +397,8 @@
 			if (owns) b.send(box ? mine : thread);
 		}}
 	>
+		<!-- the face at the left of the box on every screen (not a desktop's second box): a tap opens the brnrd chat -->
+		{#if box !== 'thread'}<Face onclick={() => b.go('inbox')} />{/if}
 		<label for={'say' + sfx}
 			>{answering ? 'answer' : target && target !== 'inbox' ? 'in ' + target : 'to brnrd'}</label
 		>
@@ -411,7 +414,8 @@
 				ontouchcancel={() => (swipe = null)}
 				onfocus={() => {
 					b.writing = true;
-					expanded = true;
+					// an answer starts with the kept-drafts shelf shut, so the ask stays in view above the box
+					if (!answering) expanded = true;
 				}}
 				placeholder={answering
 					? 'write your answer…'

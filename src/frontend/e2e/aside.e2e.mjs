@@ -44,6 +44,10 @@ test('a short press sends as before and opens no menu', async () => {
 	equal(payload.body, 'a plain letter');
 	equal(payload.aside, undefined);
 	equal(await menu().count(), 0);
+	// a send with no thread picked opens the brnrd chat (chat.e2e.mjs); Back returns to Yours
+	const chat = B.page.getByRole('region', { name: 'brnrd', exact: true });
+	await chat.getByRole('button', { name: 'Back', exact: true }).click();
+	await chat.waitFor({ state: 'detached' });
 });
 
 test('holding send opens send and aside; aside clears the box and the new thread comes as a Work row', async () => {

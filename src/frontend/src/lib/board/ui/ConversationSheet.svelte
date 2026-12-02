@@ -14,15 +14,38 @@
 	let older = $state(false);
 	let landed = $state(false);
 
+	// A letter sent to brnrd while the chat is open stays until its page brings it back: the board drops it from
+	// `pending` once the inbox echoes it, and the changed page loads a moment later.
+	let sent = $state.raw(new Map<string, Letter>());
+	$effect(() => {
+		const mine = b.pending.filter((l) => l.threads?.includes('inbox'));
+		const held = untrack(() => sent);
+		if (mine.some((l) => !held.has(l.id)))
+			sent = new Map([...held, ...mine.map((l) => [l.id, l] as const)]);
+	});
 	const letters = $derived.by(() => {
 		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- temporary deduplication for this derivation
 		const rows = new Map<string, Letter>();
 		for (const [name] of pages)
 			for (const letter of loaded.get(name)?.letters ?? []) rows.set(letter.id, letter);
-		for (const letter of b.pending) if (!rows.has(letter.id)) rows.set(letter.id, letter);
+		const ids = [...rows.keys()];
+		// a letter a trail led to (Board.openThing) is shown at its time even when its page is not loaded
+		const traced = b.reach.get('inbox');
+		const tracedLetter = traced ? b.model?.byId.get(traced) : undefined;
+		if (tracedLetter && !ids.includes(tracedLetter.id)) rows.set(tracedLetter.id, tracedLetter);
+		for (const letter of sent.values())
+			if (!ids.some((id) => id === letter.id || id.endsWith(':' + letter.id)))
+				rows.set(letter.id, letter);
 		return [...rows.values()];
 	});
 	const earliest = $derived(first ?? pages.length - 1);
+	// a traced letter belongs to the visit that traced it; a conversation column, where one stands, keeps its own
+	$effect(
+		() => () =>
+			untrack(() => {
+				if (!document.querySelector('[data-column="inbox"]')) b.reach.delete('inbox');
+			})
+	);
 
 	$effect(() => {
 		void retry;

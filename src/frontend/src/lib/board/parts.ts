@@ -131,6 +131,10 @@ function gaugeBit(
 	return `${name} ${gauge.left_pct}% left${reset ? `, resets ${reset}` : ''}.`;
 }
 
+// The face is awake while a body holds the inbox seat (working or holding), quiet otherwise.
+export const awake = (p: Presence | undefined): boolean =>
+	p?.state === 'working' || p?.state === 'holding';
+
 // The resident row, as sentences. Empty when the index has no presence yet.
 export function residentText(p: Presence | undefined, fuel: Fuel[] | undefined): string[] {
 	if (!p) return [];

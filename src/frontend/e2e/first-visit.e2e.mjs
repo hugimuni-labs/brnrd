@@ -65,7 +65,7 @@ test('a new account sees setup and moves to its hosted board when the computer p
 			state = 'granted';
 			await B.page.locator('[data-consent="waiting"]').waitFor({ timeout: 8000 });
 			B.loom.set(fixture());
-			await B.page.waitForSelector('.brd [data-column="inbox"]', {
+			await B.page.waitForSelector('.brd #overview', {
 				state: 'attached',
 				timeout: 8000
 			});
@@ -75,7 +75,7 @@ test('a new account sees setup and moves to its hosted board when the computer p
 			await boardLink.waitFor();
 			assert.equal(await header.getByText(boardHint, { exact: true }).count(), 0);
 			await boardLink.click();
-			await B.page.waitForSelector('.brd [data-column="inbox"]', { state: 'attached' });
+			await B.page.waitForSelector('.brd #overview', { state: 'attached' });
 			assert.deepEqual(B.errors, []);
 		} finally {
 			await B.close();

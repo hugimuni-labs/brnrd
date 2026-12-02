@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { residentClosed, residentText } from './parts.ts';
+import { awake, residentClosed, residentText } from './parts.ts';
 import type { Fuel, Presence } from './types.ts';
 
 const fuel: Fuel[] = [
@@ -176,5 +176,15 @@ describe('resident row', () => {
 		const closed = residentClosed({ state: 'working', body: 'grok', shell: 'grok' }, fuel);
 		assert.equal(closed.line, 'grok in the seat');
 		assert.equal(closed.pace, '');
+	});
+});
+
+describe('awake', () => {
+	it('is awake while a body works or holds, quiet otherwise', () => {
+		assert.equal(awake({ state: 'working' }), true);
+		assert.equal(awake({ state: 'holding' }), true);
+		for (const state of ['parked', 'quiet', 'molted', undefined])
+			assert.equal(awake(state ? { state } : {}), false);
+		assert.equal(awake(undefined), false);
 	});
 });

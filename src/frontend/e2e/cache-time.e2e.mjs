@@ -51,8 +51,8 @@ for (const browserType of [chromium, webkit]) {
 				}, broken);
 				await B.page.goto('about:blank');
 				await B.page.goto(B.base);
-				// The index stays held until release(), so a column here came from the cache at any ceiling.
-				await B.page.waitForSelector('.brd [data-column="inbox"]', {
+				// The index stays held until release(), so an overview here came from the cache at any ceiling.
+				await B.page.waitForSelector('.brd #overview', {
 					state: 'attached',
 					timeout: 30_000
 				});

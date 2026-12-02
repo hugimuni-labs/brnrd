@@ -36,12 +36,12 @@ async function shot(B, name) {
 }
 
 for (const width of [390, 1280]) {
-	test(`You and me at ${width}px opens from the seat, starts at the newest, and loads older messages on scroll`, async () => {
+	test(`The brnrd chat at ${width}px opens from the seat, starts at the newest, and loads older messages on scroll`, async () => {
 		const B = await open({ parts: talk(), viewport: { width, height: 844 } });
 		try {
 			const { page } = B;
-			const seat = page.getByRole('button', { name: 'Open You and me' });
-			const sheet = page.getByRole('region', { name: 'You and me' });
+			const seat = page.getByRole('button', { name: 'Open brnrd', exact: true });
+			const sheet = page.getByRole('region', { name: 'brnrd', exact: true });
 			assert.equal(await sheet.count(), 0);
 			await seat.click();
 			const newest = sheet.getByText('Line 1 of the report.', { exact: false });
@@ -67,7 +67,7 @@ for (const width of [390, 1280]) {
 			await sheet.getByText('The first message is only in history.').waitFor();
 			await sheet.getByRole('button', { name: 'Close sheet' }).click();
 			await sheet.waitFor({ state: 'detached' });
-			const grip = page.getByRole('button', { name: 'Pull up You and me' });
+			const grip = page.getByRole('button', { name: 'Pull up brnrd', exact: true });
 			const box = await grip.boundingBox();
 			assert.ok(box);
 			await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);

@@ -39,7 +39,12 @@
 		{#if 'letter' in item && item.letter}
 			{@const letter = item.letter}
 			{@const open = opened.has(letter.id)}
-			<article class:his={letter.person} class:open data-letter={letter.id}>
+			<article
+				class:his={letter.person}
+				class:open
+				class:highlight={b.highlight === letter.id}
+				data-letter={letter.id}
+			>
 				<button type="button" class="say" aria-expanded={open} onclick={() => toggle(letter.id)}>
 					<span class="at">{timeLabel(letter.at, b.now)}</span>
 					<span class="body" class:clamp={!open}>{letter.body}</span>

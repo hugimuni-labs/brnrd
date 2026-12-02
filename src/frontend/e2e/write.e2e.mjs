@@ -217,9 +217,7 @@ test('a restored answer keeps its words and does not focus the box on arrival', 
 			);
 		}, CHARLIE);
 		await B.page.reload();
-		await B.page.waitForSelector('.brd:not([data-partial]) [data-column="inbox"]', {
-			state: 'attached'
-		});
+		await B.page.waitForSelector('.brd:not([data-partial]) #overview', { state: 'attached' });
 		assert.equal(await B.page.locator('#say').inputValue(), 'half an answer');
 		assert.equal(await label(B), 'answer');
 		assert.equal(await B.page.evaluate(() => sessionStorage.getItem('board.draft')), null);

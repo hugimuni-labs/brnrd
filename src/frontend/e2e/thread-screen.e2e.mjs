@@ -82,19 +82,15 @@ const work = () => B.page.locator('#overview [aria-label="Work"]');
 const sheet = () => B.page.locator('[data-sheet="bravo"]');
 const close = () => sheet().getByRole('button', { name: 'back to the overview' }).click();
 
-test('a phone mounts only the conversation and the thread the reader opens', async () => {
+test('a phone mounts no conversation column, only the thread the reader opens', async () => {
 	await B.page.locator('.fixed.inset-0.z-100').waitFor({ state: 'detached' });
 	equal(await B.page.locator('#board .threadcol').count(), 0);
+	equal(await B.page.locator('[data-column="inbox"]').count(), 0);
 	const width = await B.page.locator('#board').evaluate((p) => [p.scrollWidth, p.clientWidth]);
-	equal(width[0], width[1] * 2);
-	// Try to scroll much further than the conversation. The native scroller clamps at its only neighbour.
+	equal(width[0], width[1]);
+	// Try to scroll sideways: there is nothing beside the overview (the brnrd chat opens as its own screen).
 	await B.page.locator('#board').evaluate((p) => p.scrollTo({ left: 1400, behavior: 'instant' }));
-	await B.page.waitForFunction(() => {
-		const p = document.getElementById('board');
-		return p.scrollLeft === p.clientWidth;
-	});
-	await B.page.getByRole('button', { name: 'back to the overview' }).click();
-	await B.page.waitForFunction(() => document.getElementById('board').scrollLeft === 0);
+	equal(await B.page.locator('#board').evaluate((p) => p.scrollLeft), 0);
 	await tab('Work').click();
 	await work().getByRole('button', { name: /bravo/ }).click();
 	equal(await B.page.locator('#board .threadcol').count(), 1);
