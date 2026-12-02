@@ -230,7 +230,7 @@ def judge(room: Path, what: str, cited: str) -> Judged:
     if grant is None:
         return Judged(False, (f"refused: {what} cannot be undone, and {cited or 'its mark'} names no letter of {who}'s "
                               f"(a bare number names only a letter of the last {RECENT_DAYS} days; an older one, "
-                              f"its full id, or `agreement#<section>` when his agreement cites it). Ask: `brnrd runtime ask \"{what}?\" --for <w-id> --rec \"yes\"`; "
+                              f"its full id, or `agreement#<section>` when the owner's agreement cites it). Ask: `brnrd runtime ask \"{what}?\" --for <w-id> --rec \"yes\"`; "
                               f"the person's answer is the letter the mark then cites."), what)
     scopes = mcp_scopes(what)
     if scopes and not set(scopes).intersection(line.strip() for line in grant.words.splitlines()):
