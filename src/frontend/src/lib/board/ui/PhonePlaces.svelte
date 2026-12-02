@@ -88,7 +88,13 @@
 			type="button"
 			data-phone-place={tab}
 			aria-pressed={place === tab}
-			onclick={() => {
+			onclick={(e) => {
+				// A tap on the place he is already in takes its list back to the top.
+				if (place === tab)
+					e.currentTarget
+						.closest('#overview')
+						?.querySelector('.messages')
+						?.scrollTo({ top: 0, behavior: 'smooth' });
 				if (tab !== 'yours') newestFirst = false;
 				place = tab;
 			}}
@@ -349,6 +355,16 @@
 			border: 1px solid #ccc;
 			color: inherit;
 			font-size: 11px;
+		}
+		/* The card breaks long words anywhere, so the two labels must not shrink to a letter a line. */
+		.phone-result :global(.rs-kind),
+		.phone-result :global(.rs-go) {
+			flex: none;
+			white-space: nowrap;
+		}
+		.phone-result :global(.rs-line) {
+			min-width: 0;
+			text-align: left;
 		}
 		.phone-result :global(.rs-go) {
 			margin-left: auto;
