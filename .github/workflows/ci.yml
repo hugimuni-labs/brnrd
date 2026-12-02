@@ -107,8 +107,9 @@ jobs:
   frontend:
     name: Frontend tests
     runs-on: ubuntu-latest
-    # the whole job runs in about five minutes; a hung browser test must not hold main for six hours
-    timeout-minutes: 30
+    # A hung browser test must not hold main for six hours. The whole job takes about 20 minutes. On 2026-12-02 the apt mirror took 22 minutes to hand over webkit's
+    # libraries (brnrd#2970, run 46794955359) and the job was cut with 109 tests passed and none failed.
+    timeout-minutes: 50
     permissions:
       contents: read
     defaults:
