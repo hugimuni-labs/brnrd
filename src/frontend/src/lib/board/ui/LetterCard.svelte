@@ -29,7 +29,7 @@
 	const side = $derived(!inbox && inSide(l, col, b.model?.threads || []));
 	const isSel = $derived(b.isSel(l.id, col));
 	const isLinked = $derived(b.linked.has(l.id) && b.sel !== l.id);
-	// a message of mine he can answer: a long press or a swipe on it, or its control on hover or focus (reply.ts)
+	// a message of mine he can answer: a swipe left on it, or its control on hover or focus (reply.ts)
 	const mine = $derived(!l.person && !l.notice && l.from !== 'loom' && !l.pendingNote);
 	const reply = () => b.startReply(l);
 	let quoteOpen = $state(false);
@@ -63,7 +63,7 @@
 	style:--h={mark.thread ? hue(mark.thread) : ME}
 	style:--line={mark.line}
 	onclick={press}
-	use:replyGesture={mine ? reply : () => {}}
+	use:replyGesture={mine ? reply : null}
 >
 	<!-- his letter: processed once the loom says so (board.py's one rule), sent until then and while it is pending -->
 	<Mark

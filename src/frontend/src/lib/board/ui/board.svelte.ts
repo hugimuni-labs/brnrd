@@ -159,7 +159,7 @@ export class Board {
 	#reconciled = false;
 	sendingMessage = $state(false);
 	answering = $state<string | null>(null);
-	// The message of mine a long press, a swipe or its reply control picked: its ledger id goes as the letter's `re`
+	// The message of mine a swipe or its reply control picked: its ledger id goes as the letter's `re`
 	// (the loom binds it as a chat's reply), its words as the one quoted line above the box. An ask's answer wins.
 	replying = $state<{ id: string; line: string } | null>(null);
 	// Moves once per press that starts an answer or a correction: the composer focuses then, never on a restored draft

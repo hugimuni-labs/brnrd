@@ -50,7 +50,7 @@
 				class:open
 				class:highlight={b.highlight === letter.id}
 				data-letter={letter.id}
-				use:replyGesture={mine(letter) ? () => b.startReply(letter) : () => {}}
+				use:replyGesture={mine(letter) ? () => b.startReply(letter) : null}
 			>
 				<button type="button" class="say" aria-expanded={open} onclick={() => toggle(letter.id)}>
 					<span class="at">{timeLabel(letter.at, b.now)}</span>
@@ -130,7 +130,7 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 	}
-	/* a desktop pointer: the reply control shows on hover or keyboard focus; a phone has the press and the swipe */
+	/* a desktop pointer: the reply control shows on hover or keyboard focus; a phone has the swipe */
 	.reply-to {
 		position: absolute;
 		top: 0;

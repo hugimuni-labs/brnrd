@@ -1,5 +1,5 @@
-// A reply to one of my messages (self threads/reply-gesture): at 390 px a finger held on my message starts it, one
-// quoted line stands above the box with a way to cancel, and the letter names the message it answers by `re`, the
+// A reply to one of my messages (self threads/reply-gesture): at 390 px a finger swiped left on my message starts it,
+// and a long press stays the phone's own, to select and copy. One quoted line stands above the box with a way to cancel, and the letter names the message it answers by `re`, the
 // field a chat's reply carries. An ask's answer still wins the box and the send. A desktop pointer gets a control on
 // hover or focus, and a mouse held on the text selects it as before.
 import { after, before, test } from 'node:test';
@@ -48,6 +48,26 @@ const hold = async (B, locator, ms = 700) => {
 	await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
 	await cdp.detach();
 };
+// A finger swiped left across the message, in steps, as a phone sends it.
+const swipe = async (B, locator) => {
+	const box = await locator.boundingBox();
+	const cdp = await B.page.context().newCDPSession(B.page);
+	const y = box.y + box.height / 2,
+		x = box.x + box.width - 24;
+	await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+	for (let i = 1; i <= 6; i++)
+		await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x - i * 20, y }] });
+	await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+	await cdp.detach();
+};
+// The words of a message selected, as a phone's long press leaves them; the phone's menu is not refused.
+const selectIn = (locator) =>
+	locator.locator('.body').evaluate((el) => {
+		getSelection().selectAllChildren(el);
+		return String(getSelection()).length;
+	});
+const menuRefused = (locator) =>
+	locator.evaluate((el) => !el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
 const openChat = async (B) => {
 	await B.page.locator('#compose .face').click();
 	await chat(B).waitFor();
@@ -65,12 +85,26 @@ before(async () => {
 });
 after(() => B?.close());
 
-test('a held finger on my message quotes it above the box, and the send names it by re', async () => {
+test('a long press on my message or on his keeps the text to copy and starts no reply', async () => {
 	await openChat(B);
-	// a short tap opens the message as before and starts nothing
-	await hold(B, mine(B), 80);
+	const his = chat(B).locator('article[data-letter="in-1"]');
+	for (const message of [mine(B), his]) {
+		ok((await selectIn(message)) > 3, 'text selected');
+		await hold(B, message);
+		ok(String(await B.page.evaluate(() => String(getSelection()))).length > 3, 'the selection stays');
+		equal(await menuRefused(message), false, "the phone's own menu is not refused");
+		equal(await quote(B).count(), 0, 'a hold starts no reply');
+	}
+	// a swipe on his own message starts none either
+	await swipe(B, his);
 	equal(await quote(B).count(), 0);
-	await hold(B, mine(B));
+	await back(B);
+	equal(B.errors.length, 0, B.errors.join('\n'));
+});
+
+test('a swipe left on my message quotes it above the box, and the send names it by re', async () => {
+	await openChat(B);
+	await swipe(B, mine(B));
 	await quote(B).waitFor();
 	ok((await quote(B).innerText()).startsWith('The chat is up'));
 	const [line, say] = [await quote(B).boundingBox(), await B.page.locator('#say').boundingBox()];
@@ -102,7 +136,7 @@ test('a held finger on my message quotes it above the box, and the send names it
 
 test('cancel drops the quote, and the next send names no letter', async () => {
 	await openChat(B);
-	await hold(B, mine(B));
+	await swipe(B, mine(B));
 	await quote(B).waitFor();
 	await quote(B).getByRole('button', { name: 'Cancel the reply' }).click();
 	await quote(B).waitFor({ state: 'detached' });
@@ -118,7 +152,7 @@ test('cancel drops the quote, and the next send names no letter', async () => {
 
 test("an ask's answer wins the box and the send over a reply", async () => {
 	await openChat(B);
-	await hold(B, mine(B));
+	await swipe(B, mine(B));
 	await quote(B).waitFor();
 	await back(B);
 	const page = B.page;
