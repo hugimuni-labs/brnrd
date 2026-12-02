@@ -36,6 +36,8 @@
 	);
 	const text = $derived(owns ? b.draft : '');
 	const answering = $derived(owns ? b.answering : null);
+	// A reply to one of my messages: one quoted line above the box. An ask's answer takes the place and the send.
+	const replying = $derived(owns && !answering ? b.replying : null);
 	const answerLine = $derived(
 		answering ? b.lists.asks.find(({ call }) => call.wish === answering)?.call.line : undefined
 	);
@@ -415,6 +417,14 @@
 			>
 		</div>
 	{/if}
+	{#if replying}
+		<div class="reply-context">
+			<span id={'reply-context' + sfx}>{replying.line}</span>
+			<button type="button" aria-label="Cancel the reply" onclick={() => (b.replying = null)}
+				>×</button
+			>
+		</div>
+	{/if}
 	{#if owns && (b.attached.length || b.fileNote)}<div class="attached" id={'attached' + sfx}>
 			{#each b.attached as a (a.id)}<span class="attached-file"
 					>{#if a.file.type.startsWith('image/')}<img src={a.url} alt={a.file.name} />{:else}<span
@@ -473,9 +483,9 @@
 				id={'say' + sfx}
 				aria-describedby={answering
 					? 'answer-context' + sfx
-					: !box && threadTarget
-						? 'compose-address'
-						: undefined}
+					: [replying && 'reply-context' + sfx, !box && threadTarget && 'compose-address']
+							.filter(Boolean)
+							.join(' ') || undefined}
 				rows="1"
 				bind:this={ta}
 				value={text}
@@ -690,6 +700,34 @@
 		-webkit-line-clamp: 2;
 		overflow: hidden;
 		overflow-wrap: anywhere;
+	}
+	/* one line, the first words of the message answered; the box keeps its height for the text */
+	.reply-context {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		min-width: 0;
+		padding: 0 0 0 8px;
+		margin: 2px 8px 0;
+		border-inline-start: 2px solid #bbb;
+		color: #60584d;
+		font-size: 12px;
+	}
+	.reply-context span {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.reply-context button {
+		flex: none;
+		min-width: 32px;
+		min-height: 28px;
+		border: 0;
+		background: transparent;
+		color: inherit;
+		font-size: 16px;
 	}
 	.answer-context button {
 		padding: 4px 8px;

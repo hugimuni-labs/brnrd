@@ -10,6 +10,7 @@
 	import Chips from './Chips.svelte';
 	import Thumbs from './Thumbs.svelte';
 	import { board } from './board.svelte.ts';
+	import { replyGesture } from './reply.ts';
 	let { l, col, inbox }: { l: Letter; col: string; inbox: boolean } = $props();
 	const b = board();
 	const who = $derived(sender(l, b.model?.person_names));
@@ -28,6 +29,9 @@
 	const side = $derived(!inbox && inSide(l, col, b.model?.threads || []));
 	const isSel = $derived(b.isSel(l.id, col));
 	const isLinked = $derived(b.linked.has(l.id) && b.sel !== l.id);
+	// a message of mine he can answer: a long press or a swipe on it, or its control on hover or focus (reply.ts)
+	const mine = $derived(!l.person && !l.notice && l.from !== 'loom' && !l.pendingNote);
+	const reply = () => b.startReply(l);
 	let quoteOpen = $state(false);
 	function press() {
 		if (shut || (internal(l) && inbox && !l.re)) return b.toggle(b.open, 'l:' + l.id);
@@ -59,6 +63,7 @@
 	style:--h={mark.thread ? hue(mark.thread) : ME}
 	style:--line={mark.line}
 	onclick={press}
+	use:replyGesture={mine ? reply : () => {}}
 >
 	<!-- his letter: processed once the loom says so (board.py's one rule), sent until then and while it is pending -->
 	<Mark
@@ -123,6 +128,16 @@
 			>
 			<!-- eslint-enable svelte/no-navigation-without-resolve -->
 		{/if}
+		{#if mine}<button
+				type="button"
+				class="reply-to"
+				aria-label="Reply to this message"
+				title="Reply to this message"
+				onclick={(e) => {
+					e.stopPropagation();
+					reply();
+				}}>↩</button
+			>{/if}
 		{#if st.length}<div class="stamps">
 				{#each st as s, i (i)}<span class="stamp {s.cls}" title={s.title}>{s.text}</span>{/each}
 			</div>{/if}
@@ -148,3 +163,35 @@
 		{/if}
 	{/if}
 </article>
+
+<style>
+	article {
+		position: relative;
+	}
+	/* a desktop pointer: the reply control shows on hover or keyboard focus; a phone has the press and the swipe */
+	.reply-to {
+		position: absolute;
+		top: 4px;
+		right: 4px;
+		width: 26px;
+		height: 26px;
+		padding: 0;
+		border: 1px solid #c9c1b5;
+		border-radius: 13px;
+		background: #fff;
+		color: #60584d;
+		opacity: 0;
+	}
+	article:hover .reply-to,
+	.reply-to:focus-visible {
+		opacity: 1;
+	}
+	@media not ((hover: hover) and (pointer: fine)) {
+		.reply-to:not(:focus-visible) {
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+		}
+	}
+</style>

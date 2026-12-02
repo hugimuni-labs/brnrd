@@ -4,6 +4,7 @@
 	import { CLAMP_LINES, dayLabel, timeLabel } from '../youandme.ts';
 	import { byAt, dated } from '../text.ts';
 	import Thumbs from './Thumbs.svelte';
+	import { replyGesture } from './reply.ts';
 	import type { Activity, Letter } from '../types.ts';
 
 	let {
@@ -30,6 +31,10 @@
 		opened: 'Pull request opened'
 	};
 	const day = (at: string) => new Date(at).toDateString();
+	// his reply names my message by `re`: its first words, one line above his own
+	const answered = (re: string) =>
+		(letters.find((l) => l.id === re || l.id === 'letter:' + re) ?? b.model?.byId.get(re))?.body;
+	const mine = (l: Letter) => !l.person && !l.notice && l.from !== 'loom';
 </script>
 
 <div class="you">
@@ -45,13 +50,24 @@
 				class:open
 				class:highlight={b.highlight === letter.id}
 				data-letter={letter.id}
+				use:replyGesture={mine(letter) ? () => b.startReply(letter) : () => {}}
 			>
 				<button type="button" class="say" aria-expanded={open} onclick={() => toggle(letter.id)}>
 					<span class="at">{timeLabel(letter.at, b.now)}</span>
+					{#if letter.person && letter.re && answered(letter.re)}<span class="quote-line"
+							>{answered(letter.re)}</span
+						>{/if}
 					{#if letter.body}<span class="body" class:clamp={!open}>{letter.body}</span>{/if}
 					{#if !open && long(letter.body)}<span class="more">More</span>{/if}
 				</button>
 				{#if letter.person}<Thumbs id={letter.id} />{/if}
+				{#if mine(letter)}<button
+						type="button"
+						class="reply-to"
+						aria-label="Reply to this message"
+						title="Reply to this message"
+						onclick={() => b.startReply(letter)}>↩</button
+					>{/if}
 				{#if open}
 					<div class="details">
 						{#if letter.threads?.length}<span>{letter.threads.join(', ')}</span>{/if}
@@ -97,6 +113,49 @@
 	article.his {
 		align-self: flex-end;
 		text-align: right;
+	}
+	article {
+		position: relative;
+	}
+	.quote-line {
+		display: block;
+		max-width: 100%;
+		margin-bottom: 2px;
+		padding-left: 7px;
+		border-left: 2px solid #bbb;
+		color: #60584d;
+		font-size: 12px;
+		text-align: left;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	/* a desktop pointer: the reply control shows on hover or keyboard focus; a phone has the press and the swipe */
+	.reply-to {
+		position: absolute;
+		top: 0;
+		right: -28px;
+		width: 26px;
+		height: 26px;
+		padding: 0;
+		border: 1px solid #c9c1b5;
+		border-radius: 13px;
+		background: #fff;
+		color: #60584d;
+		opacity: 0;
+	}
+	article:hover .reply-to,
+	.reply-to:focus-visible {
+		opacity: 1;
+	}
+	@media not ((hover: hover) and (pointer: fine)) {
+		.reply-to:not(:focus-visible) {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+		}
 	}
 	.say {
 		display: block;
