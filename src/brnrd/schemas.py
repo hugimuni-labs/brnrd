@@ -634,6 +634,9 @@ class LoomLetterPost(BaseModel):
     def _verdict_names_its_wish(self) -> "LoomLetterPost":
         if not self.text.strip() and not self.files:
             raise ValueError("text must not be blank")
+        if self.files and self.ask_action:
+            # The loopback board's own rule (board.Parts.send): one rule on both boards.
+            raise ValueError("an answer to an ask carries no file")
         from brr.loom.runtime.ask_actions import action_message_id
         if action_message_id(self.wish, self.ask_action, self.ask_request, verdict=self.verdict,
                              aside=self.aside, from_draft=self.from_draft, delivery_id=self.delivery_id):

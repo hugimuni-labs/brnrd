@@ -28,6 +28,8 @@ for (const browserType of [chromium, webkit]) {
 				}
 
 				const editor = page.locator('#say');
+				// the composer: the box, and on a phone past one line the button row beneath it (Composer's `multi`)
+				const form = editor.locator('xpath=ancestor::form');
 				const shelf = page.getByRole('region', { name: 'Unsent drafts' });
 				const list = shelf.locator('.draft-list');
 				const row = (index) =>
@@ -47,18 +49,20 @@ for (const browserType of [chromium, webkit]) {
 					assert.equal(await editor.inputValue(), '');
 				}
 				await editor.fill(drafts[3]);
-				const before = await Promise.all([above, list, live, editor].map((el) => el.boundingBox()));
+				const before = await Promise.all(
+					[above, list, live, editor, form].map((el) => el.boundingBox())
+				);
 
 				await stash.tap();
 				// A text that wraps costs the box a line when it is kept (P2): the pane above gives or takes exactly that
 				// much, and the frame keeps its place against the box's top edge, its size untouched.
-				const [kept, keptList, keptEditor] = await Promise.all(
-					[above, list, editor].map((el) => el.boundingBox())
+				const [kept, keptList, keptEditor, keptForm] = await Promise.all(
+					[above, list, editor, form].map((el) => el.boundingBox())
 				);
 				near(
-					kept.height + keptEditor.height,
-					before[0].height + before[3].height,
-					'keeping the fourth draft: the pane gives or takes exactly the box change'
+					kept.height + keptForm.height,
+					before[0].height + before[4].height,
+					'keeping the fourth draft: the pane gives or takes exactly the composer change'
 				);
 				near(
 					keptList.y - keptEditor.y,
@@ -98,11 +102,13 @@ for (const browserType of [chromium, webkit]) {
 					0
 				);
 
-				const after = await Promise.all([above, list, live, editor].map((el) => el.boundingBox()));
+				const after = await Promise.all(
+					[above, list, live, editor, form].map((el) => el.boundingBox())
+				);
 				near(
-					after[0].height + after[3].height,
-					before[0].height + before[3].height,
-					'adding drafts after the third: the pane gives or takes exactly the box change'
+					after[0].height + after[4].height,
+					before[0].height + before[4].height,
+					'adding drafts after the third: the pane gives or takes exactly the composer change'
 				);
 				for (const index of [1, 2]) {
 					near(

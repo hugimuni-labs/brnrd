@@ -64,6 +64,8 @@ test('a picture picked in the box at 390 px is put, previewed, sent on the lette
 	const say = composer.locator('#say');
 	const attach = composer.getByRole('button', { name: 'Attach a file', exact: true });
 	await attach.waitFor();
+	// the boot curtain (+layout.svelte) covers the page for about 1.2 s after mount
+	await page.locator('.boot-glitch').waitFor({ state: 'detached' });
 
 	// Past the cap: refused in the box with a line he can read, nothing put.
 	await composer.locator('input[type=file]').setInputFiles({

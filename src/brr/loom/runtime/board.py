@@ -1200,6 +1200,8 @@ class Parts:
         self.said: dict[tuple[str, str, str | None], tuple[float, dict]] = {}  # (wish, verdict) -> (when, the answer sent)
         # Files the page put (POST /v1/loom/files), by token, until a letter names them: RAM only, the oldest out first.
         self.uploads: dict[str, tuple[str, str, bytes]] = {}
+        # A file a letter already took, by the draft that sent it: a retry of that send (its answer lost) names it again.
+        self.spent: dict[str, str] = {}
 
     def upload(self, name: str | None, mime: str | None, content: bytes) -> dict:
         """Hold one file for the next letter that names it; the answer is the token the letter carries."""
@@ -1365,7 +1367,8 @@ class Parts:
         files = list(files or ())
         if not body.strip() and not files:
             raise ValueError("empty letter")
-        if len(files) > 10 or any(not isinstance(f, str) or f not in self.uploads for f in files):
+        if len(files) > 10 or any(not isinstance(f, str) or not (
+                f in self.uploads or (from_draft and self.spent.get(f) == from_draft)) for f in files):
             raise ValueError("a file is gone from the board: attach it again")
         if files and ask_action:
             raise ValueError("an answer to an ask carries no file")
@@ -1462,7 +1465,10 @@ class Parts:
             folder = drop / f"{ident}.d"
             folder.mkdir(exist_ok=True)
             with self.changed:
+                # A retry finds its files already beside the letter: only the ones not yet written go.
                 held = [self.uploads.pop(token) for token in files if token in self.uploads]
+                if from_draft:
+                    self.spent.update(dict.fromkeys(files, from_draft))
             for index, (name, mime, content) in enumerate(held):
                 # The extension types the blob (connector.ingest guesses the mime from the name).
                 ext = Path(name).suffix[1:].lower()
@@ -1970,8 +1976,11 @@ def handler(parts: Parts, port: int, spa=spa_root):
         def _upload(self):
             # Raw bytes, typed by Content-Type: not a CORS-safelisted type for an image, and the Origin and
             # Sec-Fetch-Site gate above already ran, so only the page puts a file.
-            length = int(self.headers.get("Content-Length") or 0)
+            raw_length = (self.headers.get("Content-Length") or "").strip()
+            length = int(raw_length) if raw_length.isdecimal() else -1
             try:
+                if length < 0:
+                    raise ValueError("a file upload needs its length")
                 if length > UPLOAD_MAX:
                     raise ValueError(f"a file is at most {UPLOAD_MAX >> 20} MB")
                 name = (parse_qs(urlsplit(self.path).query).get("name") or [""])[0]
