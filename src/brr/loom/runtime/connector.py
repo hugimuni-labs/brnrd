@@ -141,6 +141,10 @@ def ingest(home, name, fm, attachments, authorize=None):
     held = {f'source:{twin}:{ident}' for twin in twins(home, name)}
     if source is None and held and any(f.id in held for f in facts):
         return
+    action = source.data.get("ask_action") if source else fm.get("ask_action")
+    if action is not None:
+        _ingest_ask_action(home, name, fm, facts, source, source_id, action, authorize)
+        return
     binding = reply_for_message(facts, source.data['channel'] if source else fm['to'],
                                 source.data.get('re') if source else fm.get('re'))
     if source is None:
@@ -291,6 +295,43 @@ def ingest(home, name, fm, attachments, authorize=None):
                f"{name}: gave up on attachment(s) {source.data['blobs_missing']} of {letter_id} after 3 pulls",
                'ask the sender to send the files again if they matter',
                thread=source.data['to'].removeprefix('thread:'))
+
+
+def _ingest_ask_action(home, name, fm, facts, source, source_id, action, authorize):
+    """The typed action binds to the ask without becoming an ordinary person reply."""
+    from .ask_actions import apply_ask_action, check_action
+    from .board import person_of
+    from .connector_ownership import require
+    from .lifecycle import main_snapshot
+    from .wishes import waits_on
+
+    if source is None:
+        platform, chat = channel_parts(fm["to"], home)
+        prefix = platform + ":"
+        raw = fm.get("from", "")
+        sender = _sender(home, platform, raw.removeprefix(prefix) if raw.startswith(prefix) else None)
+        wish = fm.get("wish")
+        check_action(wish, action, verdict=fm.get("verdict"), aside=fm.get("aside"),
+                     from_draft=fm.get("from_draft"), delivery_id=fm.get("delivery_id"))
+        if not sender.startswith("person:"):
+            return
+        found = wishes(facts)
+        head = waits_on(found, main_snapshot(home), include_deferred=True).get(wish)
+        if head == "operator":
+            try:
+                head = "person:" + person_of(home, None)[0]
+            except LookupError:
+                return
+        if head != sender:
+            return
+        require(home, name, authorize)
+        source = append(home, Fact(kind="source", by=f"loom:{home.install_id()}", id=source_id, data={
+            "origin": f"{name}:{fm['id']}", "platform": platform, "chat": chat, "channel": fm["to"],
+            "from": sender, "text": fm["body"], "to": f"thread:{found[wish].thread}", "blobs": [],
+            "label": {"taint": False, "audience": ["self"]}, "wish": wish, "ask_action": action,
+        }))
+    require(home, name, authorize)
+    apply_ask_action(home, source.data["wish"], action, request_id=source.id)
 
 
 def heard(home, letter_id, data):

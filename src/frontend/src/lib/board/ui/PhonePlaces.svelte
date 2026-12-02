@@ -168,7 +168,23 @@
 					{/if}
 					<div class="actions">
 						{#if ask}
-							<button type="button" onclick={() => b.startPhoneAnswer(call.wish)}>Answer</button>
+							<button
+								type="button"
+								disabled={b.sending.has(call.wish)}
+								onclick={() => b.startPhoneAnswer(call.wish)}>Answer</button
+							>
+							{#if call.actionable}
+								<button
+									type="button"
+									disabled={b.sending.has(call.wish)}
+									onclick={() => b.actOnAsk(call.wish, name, 'your-call')}>Your call</button
+								>
+								<button
+									type="button"
+									disabled={b.sending.has(call.wish)}
+									onclick={() => b.actOnAsk(call.wish, name, 'later')}>Later</button
+								>
+							{/if}
 						{:else}
 							<button
 								type="button"

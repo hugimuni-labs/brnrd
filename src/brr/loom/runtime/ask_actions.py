@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import time
 from datetime import datetime, timezone
 
@@ -13,6 +14,27 @@ from .ledger import append, read_facts
 from .wishes import ASK_DEFERRAL, wishes
 
 
+ACTIONS = ("your-call", "later")
+
+
+def check_action(wish, action, *, verdict=None, aside=False, from_draft=None, delivery_id=None) -> None:
+    if action not in ACTIONS or not isinstance(wish, str) or not re.fullmatch(r"w-[A-Za-z0-9]{1,32}", wish):
+        raise ValueError("ask action needs a wish and your-call or later")
+    if verdict or aside or from_draft or delivery_id:
+        raise ValueError("ask action cannot carry a verdict, aside, delivery or draft")
+
+
+def action_message_id(wish, action, request, **fields) -> str | None:
+    """Validate the board action and give retries the same native message ID."""
+    if action is None and request is None:
+        return None
+    check_action(wish, action, **fields)
+    if not isinstance(request, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", request):
+        raise ValueError("ask action needs a request id")
+    key = json.dumps([wish, action, request], separators=(",", ":"))
+    return "ask-" + hashlib.sha256(key.encode()).hexdigest()[:32]
+
+
 def apply_ask_action(home, wish: str, action: str, *, request_id: str, now: float | None = None) -> None:
     """Apply a validated person's action. Retries reuse the same request id.
 
@@ -20,7 +42,7 @@ def apply_ask_action(home, wish: str, action: str, *, request_id: str, now: floa
     A handback is one owed letter, which also closes the ask. A deferral
     starts at its fact's timestamp and expires by clock without a second write.
     """
-    if action not in {"your-call", "later"}:
+    if action not in ACTIONS:
         raise ValueError(f"unknown ask action {action!r}")
     if not request_id:
         raise ValueError("ask action needs a request id")

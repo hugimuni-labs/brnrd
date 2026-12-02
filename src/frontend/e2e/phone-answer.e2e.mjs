@@ -51,3 +51,31 @@ test('a phone tap names the ask, focuses the answer, and sends it on that wish',
 	await context.waitFor({ state: 'detached' });
 	equal(B.errors.length, 0, B.errors.join('\n'));
 });
+
+test('phone ask buttons send typed actions on the ask without opening the composer', async (t) => {
+	const B = await open({ viewport: { width: 390, height: 844 }, hasTouch: true });
+	t.after(() => B.close());
+	const page = B.page;
+	const ask = page.locator('.phone-feed article.ask').filter({ hasText: 'which parser grammar?' });
+	const shots = process.env.BRNRD_ASK_SHOTS;
+	await ask.getByRole('button', { name: 'Your call', exact: true }).tap({ trial: true });
+	if (shots)
+		await page.screenshot({ path: join(shots, 'ask-actions-390.png'), animations: 'disabled' });
+	for (const [label, action, body] of [
+		['Your call', 'your-call', 'Your call. Please make the decision.'],
+		['Later', 'later', 'Ask me again in a week.']
+	]) {
+		const post = page.waitForRequest(
+			(r) => r.method() === 'POST' && new URL(r.url()).pathname === '/v1/loom/letters'
+		);
+		await ask.getByRole('button', { name: label, exact: true }).tap();
+		const payload = (await post).postDataJSON();
+		equal(payload.wish, 'w-charlie0000000');
+		equal(payload.ask_action, action);
+		match(payload.ask_request, /^[a-f0-9-]{36}$/);
+		equal(payload.body, body);
+		equal(payload.verdict, undefined);
+		equal(await page.locator('#answer-context').count(), 0);
+	}
+	equal(B.errors.length, 0, B.errors.join('\n'));
+});

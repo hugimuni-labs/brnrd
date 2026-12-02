@@ -653,3 +653,50 @@ def test_a_held_send_on_brnrd_dev_opens_its_own_thread_through_the_relay(client,
         assert letter.data["to"] == "thread:inbox"
         assert not home.thread_dir("draft-the-launch-post").exists()
         assert first == f"aside refused for {letter.id} from person:ada: {REFUSED}; it landed here"
+
+
+@pytest.mark.parametrize("action", ["your-call", "later"])
+def test_a_phone_ask_action_reaches_the_ledger_through_the_cloud_relay(client, tmp_path, action):
+    import connector_support as relay
+    from brr.daemon2.facts import Fact
+    from brr.loom.runtime.ledger import append, read_facts
+    from brr.loom.runtime.wishes import wishes
+    from test_loom_relay import FakeClient
+
+    headers, session = _account(client)
+    relay_headers = _relay_token(client, headers, _repo(client, headers))
+    _signed_in(client, session)
+    payload = {"body": "Please make a decision about this ask.", "thread": "inbox",
+               "wish": "w-abc123", "ask_action": action, "ask_request": "same-request"}
+    for invalid in ({"wish": None}, {"verdict": "agree"}, {"aside": True}, {"ask_request": None}):
+        assert client.post("/v1/loom/letters", json=payload | invalid).status_code == 400
+    sent = client.post("/v1/loom/letters", json=payload)
+    again = client.post("/v1/loom/letters", json=payload)
+    assert sent.status_code == again.status_code == 200
+    assert sent.json()["id"] == again.json()["id"]
+
+    _signed_in(client, None)
+    events = client.get("/v1/daemons/inbox", params={"wait": 0}, headers=relay_headers).json()["events"]
+    assert events
+    assert all(e["reply_to"]["ask_action"] == action and "verdict" not in e["reply_to"] for e in events)
+    home = _aside_home(tmp_path, events[0]["reply_to"]["user_id"])
+    readme = home.thread_dir("inbox") / "README.md"
+    readme.write_text(readme.read_text().replace("status: open\n", "status: open\nopened-by: person:ada\n"))
+    append(home, Fact(kind="wish", by="strand:s-aaaa-test", id=payload["wish"], data={
+        "wish": payload["wish"], "from": "resident", "thread": "inbox", "line": "Pick an approach?",
+        "parent": "w-parent", "says": [],
+    }))
+    relay.pull_once(home, FakeClient(events, cursor=len(events)), 0)
+    facts = read_facts(home)
+    [source] = [f for f in facts if f.kind == "source"]
+    assert source.id.endswith(":" + sent.json()["id"])
+    assert source.data["ask_action"] == action and source.data["text"] == payload["body"]
+    ask = wishes(facts)[payload["wish"]]
+    if action == "later":
+        assert ask.open and ask.deferred_until > 0
+        assert sum(f.kind == "ask.deferred" for f in facts) == 1
+        assert not any(f.kind == "letter" for f in facts)
+    else:
+        [handback] = [f for f in facts if f.kind == "letter"]
+        assert handback.data["to"] == "thread:inbox" and handback.data["closes_ask"] == ask.id
+        assert "The decision is yours" in handback.data["body"] and ask.answer == handback.id

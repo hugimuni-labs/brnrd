@@ -252,7 +252,7 @@ def calls_of(threads: list[dict], told: dict, facts=()) -> dict[str, list[dict]]
     for ident, head in waits.items():
         w = told[ident]
         if not head.startswith("thread:") and w.state != "delivered":
-            call = {"kind": "ask", "wish": ident, "line": w.line, "waits": head,
+            call = {"kind": "ask", "wish": ident, "line": w.line, "waits": head, "actionable": True,
                     "at": _iso(raised.get(ident, w.at)), "raised": raised.get(ident, w.at)}
             if parent := told.get(w.parent):
                 call["parent"] = parent.id
@@ -1324,7 +1324,8 @@ class Parts:
 
     def send(self, body: str, typed_by: str | None = None, wish: str | None = None,
              verdict: str | None = None, delivery_id: str | None = None,
-             thread: str | None = None, from_draft: str | None = None, aside: bool = False) -> dict:
+             thread: str | None = None, from_draft: str | None = None, aside: bool = False, *,
+             ask_action: str | None = None, ask_request: str | None = None) -> dict:
         """One letter as the person, dropped where the channel's own letters land.
 
         ``aside`` asks the intake for a thread of its own instead of ``thread`` (aside.py). It is refused
@@ -1349,6 +1350,11 @@ class Parts:
         from .drafts import ID
         if from_draft and not re.fullmatch(ID, from_draft):
             raise ValueError("invalid from_draft")
+        from .ask_actions import action_message_id
+        ask_id = action_message_id(wish, ask_action, ask_request, verdict=verdict,
+                                   aside=aside, from_draft=from_draft)
+        if ask_id:
+            return self._send(body, typed_by, wish, None, thread=thread, ask_action=ask_action, native=ask_id)
         if aside:
             if wish or verdict:
                 raise ValueError("an aside is a new letter, not a verdict")
@@ -1396,19 +1402,21 @@ class Parts:
 
     def _send(self, body: str, typed_by: str | None, wish: str | None, verdict: str | None,
               delivery_id: str | None = None, thread: str | None = None,
-              from_draft: str | None = None, aside: bool = False) -> dict:
+              from_draft: str | None = None, aside: bool = False, *,
+              ask_action: str | None = None, native: str | None = None) -> dict:
         instance, user = person_channel(self.home, self.person)
         lands = thread or self.home.main_thread()
         # A retry of Send names the same letter, even before its ledger echo.
         from .drafts import send_id
 
-        native = send_id(from_draft, body) if from_draft else f"board-{mint(10)}"
+        native = native or (send_id(from_draft, body) if from_draft else f"board-{mint(10)}")
         ident = f"{user}:{native}"
         drop = self.home.root / "loom/connectors" / instance / "state/in"
         drop.mkdir(parents=True, exist_ok=True)
         fields = {"kind": "letter", "id": ident, "to": user, "from": user, "thread": lands,
                   **({"from_draft": from_draft} if from_draft else {}),
                   **({"aside": "yes"} if aside else {}),
+                  **({"ask_action": ask_action} if ask_action else {}),
                   **({"delivery_id": delivery_id} if delivery_id else {}),
                   **({"wish": wish} if wish else {}), **({"verdict": verdict} if wish and verdict else {})}
         if typed_by:
@@ -1893,7 +1901,8 @@ def handler(parts: Parts, port: int, spa=spa_root):
                 wish, verdict = data.get("wish") or None, data.get("verdict") or None
                 sent = parts.send(str(data["body"]), data.get("typed_by") or None, wish, verdict,
                                   data.get("delivery_id") or None, data.get("thread") or None,
-                                  data.get("from_draft") or None, data.get("aside") is True)
+                                  data.get("from_draft") or None, data.get("aside") is True,
+                                  ask_action=data.get("ask_action"), ask_request=data.get("ask_request"))
             except (ValueError, KeyError, TypeError, AttributeError, LookupError) as exc:
                 raw = json.dumps({"error": str(exc)}).encode()
                 self.send_response(HTTPStatus.BAD_REQUEST)

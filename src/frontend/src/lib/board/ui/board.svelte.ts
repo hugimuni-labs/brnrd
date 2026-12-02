@@ -24,6 +24,8 @@ export class Unsent extends Error {}
 // A send the server answered and turned down: its words are shown, and nothing is tried again.
 export class Refused extends Error {}
 // Short, so the phone's write box keeps its width beside it; the next keystroke clears it.
+type AskAction = 'your-call' | 'later';
+
 const ASIDE_SENT = 'aside sent';
 const GATEWAY = new Set([502, 503, 504]);
 // How long a send waits before it tries again: 1 s, doubling, at most 15 s.
@@ -73,6 +75,7 @@ export class Board {
 	);
 	// wishes whose done/agree is in flight: the button shows it at once and takes no second press (10099)
 	sending = new SvelteSet<string>();
+	#askRequests = new SvelteMap<string, string>();
 	showAll = $state(local('board.showInternal', '0') === '1');
 	// opened things, by key (board.html's opened, wopen, fopen, epOpen, beatOpen, stopen, copen, dissected)
 	open = new SvelteSet<string>();
@@ -703,6 +706,8 @@ export class Board {
 			thread?: string;
 			from_draft?: string;
 			aside?: boolean;
+			ask_action?: AskAction;
+			ask_request?: string;
 		}
 	) {
 		let r: Response;
@@ -722,7 +727,7 @@ export class Board {
 		if (!r.ok)
 			throw new Refused('not sent: ' + (j.error || j.detail || `the server said ${r.status}`));
 		// An aside lands in a thread the loom names as it takes the letter: no pending copy in the conversation.
-		if (extra.aside) return j;
+		if (extra.aside || extra.ask_action) return j;
 		this.pending = [
 			...this.pending.filter((l) => l.id !== j.id),
 			{
@@ -829,6 +834,25 @@ export class Board {
 		document
 			.querySelector(`[data-column="${CSS.escape(col)}"] [data-letter="${CSS.escape(id)}"]`)
 			?.scrollIntoView({ block: 'end', behavior: 'instant' });
+	}
+	async actOnAsk(wish: string, thread: string, action: AskAction) {
+		if (this.sending.has(wish)) return;
+		this.sending.add(wish);
+		this.sendError = '';
+		const key = wish + ':' + action;
+		const request = this.#askRequests.get(key) ?? crypto.randomUUID();
+		this.#askRequests.set(key, request);
+		try {
+			const body =
+				action === 'your-call' ? 'Your call. Please make the decision.' : 'Ask me again in a week.';
+			await this.post(body, { wish, thread, ask_action: action, ask_request: request });
+			this.#askRequests.delete(key);
+		} catch (e) {
+			if (!cancelled(e))
+				this.sendError = e instanceof Unsent ? 'not sent: ' + e.message : (e as Error).message;
+		} finally {
+			this.sending.delete(wish);
+		}
 	}
 	// A call's buttons: done/agree goes at once, correct arms the composer.
 	async answer(wish: string, act: 'done' | 'agree' | 'correct', delivery_id?: string) {

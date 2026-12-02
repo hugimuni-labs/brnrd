@@ -1347,3 +1347,58 @@ def test_your_call_closes_the_ask_and_owes_one_letter_to_its_owner(parts):
     owed = _table_inputs(facts, main_snapshot(parts.home))[3]
     assert letter in owed["web"]
     assert parts.step() and not _board_has_ask(parts, ask)
+
+
+@pytest.mark.parametrize("action", ["your-call", "later"])
+def test_loopback_ask_action_post_uses_the_connector_intake(parts, action):
+    from brr.loom.runtime.connector import drain
+    from brr.loom.runtime.wishes import told
+
+    root = parts.home.root
+    (root / "loom/config.toml").write_text('connectors = ["mine=fake"]\n')
+    person = root / "self/people/ada"
+    person.mkdir(parents=True)
+    (person / "channels.toml").write_text('channels = ["mine:42"]\n')
+    append(parts.home, Fact(kind="wish", by="strand:s-test-web001", id="w-abc123", data={
+        "wish": "w-abc123", "says": [], "from": "resident", "line": "Which approach?", "thread": "web",
+        "parent": "w-parent",
+    }))
+    assert parts.step() and _board_has_ask(parts, "w-abc123")
+    server = serve(parts, 0)
+    try:
+        port = server.server_address[1]
+        data = {"body": "A decision about the ask.", "thread": "web", "wish": "w-abc123",
+                "ask_action": action, "ask_request": "same-request"}
+        assert post(port, data | {"ask_request": None}, **page(port))[0] == 400
+        assert post(port, data | {"verdict": "agree"}, **page(port))[0] == 400
+        bob = root / "self/people/bob"
+        bob.mkdir()
+        (bob / "channels.toml").write_text('channels = ["mine:43"]\n')
+        parts.person = "bob"
+        assert post(port, data, **page(port))[0] == 200
+        drain(parts.home, "mine", root / "loom/connectors/mine/state/in")
+        assert not any(f.kind == "source" for f in read_facts(parts.home))
+        parts.person = "ada"
+
+        ids = []
+        for _ in range(2):
+            status, body = post(port, data, **page(port))
+            assert status == 200, body
+            ids.append(json.loads(body)["id"])
+            drain(parts.home, "mine", root / "loom/connectors/mine/state/in")
+        facts = read_facts(parts.home)
+        [source] = [f for f in facts if f.kind == "source"]
+        assert ids[0] == ids[1] == source.id.replace("source:", "letter:", 1)
+        ask = told(facts)[data["wish"]]
+        if action == "later":
+            assert ask.open and ask.deferred_until > time.time()
+            assert sum(f.kind == "ask.deferred" for f in facts) == 1
+            assert not any(f.kind == "letter" for f in facts)
+        else:
+            [handback] = [f for f in facts if f.kind == "letter"]
+            assert handback.data["to"] == "thread:web" and ask.answer == handback.id
+        assert parts.step() and not _board_has_ask(parts, ask.id)
+    finally:
+        parts.stop.set()
+        server.shutdown()
+        server.server_close()

@@ -81,6 +81,7 @@ export type Letter = {
 };
 
 export type Call = {
+	actionable?: boolean;
 	kind: 'ask' | 'verdict';
 	delivery_id?: string;
 	wish: string;

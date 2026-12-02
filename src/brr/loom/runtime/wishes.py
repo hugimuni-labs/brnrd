@@ -331,7 +331,8 @@ def told(facts) -> dict[str, Wish]:
 ONBOARDING_WISH = 'brnrd knows the person it works for'
 
 
-def waits_on(found: dict[str, Wish], main: dict, *, now: float | None = None) -> dict[str, str]:
+def waits_on(found: dict[str, Wish], main: dict, *, now: float | None = None,
+             include_deferred: bool = False) -> dict[str, str]:
     """Who each open ask waits on, derived and never stored.
 
     An ask is an open wish a resident made, on the thread that asked. It waits
@@ -353,7 +354,7 @@ def waits_on(found: dict[str, Wish], main: dict, *, now: float | None = None) ->
         onward.setdefault((w.thread, w.parent), w)
     heads: dict[str, str] = {}
     for ask in asks.values():
-        if ask.deferred(now):
+        if not include_deferred and ask.deferred(now):
             continue
         seen, current = set(), ask
         while True:
