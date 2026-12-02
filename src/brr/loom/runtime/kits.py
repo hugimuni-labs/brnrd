@@ -69,6 +69,9 @@ def _manifest(path: Path, unsigned: bool = False) -> tuple[dict, list[str]]:
         for spec in data["mcp_servers"]:
             if isinstance(spec, dict):
                 pin(spec)
+        ids = [spec.get("id") for spec in data["mcp_servers"] if isinstance(spec, dict)]
+        if len(ids) != len(set(map(repr, ids))):
+            raise ValueError("each MCP server in a kit needs its own id")
     except (AttributeError, KeyError, TypeError) as exc:
         raise ValueError("invalid kit manifest") from exc
     return data, files

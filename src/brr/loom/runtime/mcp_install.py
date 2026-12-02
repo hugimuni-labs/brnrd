@@ -34,6 +34,9 @@ def pin(spec: dict) -> tuple[str, str] | None:
         return None
     if set(spec) - FIELDS:
         raise ValueError("an npm MCP entry takes id, npm, integrity, bin and args only")
+    from .kits import NAME
+    if not isinstance(spec.get("id"), str) or not NAME.fullmatch(spec["id"]):
+        raise ValueError("an npm MCP entry needs an \"id\" of lowercase letters, digits and hyphens")
     match = NPM.fullmatch(spec["npm"]) if isinstance(spec["npm"], str) else None
     if not match:
         raise ValueError("an npm MCP entry needs \"npm\": \"package@exact.version\"")
@@ -102,7 +105,10 @@ def install(payload: Path, specs: list) -> None:
     env = dict(os.environ, npm_config_ignore_scripts="true", npm_config_update_notifier="false",
                npm_config_fund="false", npm_config_audit="false")
     for spec, (name, version) in entries:
+        base = (payload / "mcp").resolve()
         target = payload / "mcp" / spec["id"]
+        if target.resolve().parent != base:
+            raise ValueError("kit import: an MCP server id must name one directory inside the kit")
         target.mkdir(parents=True)
         (target / "package.json").write_text('{"private": true}\n', encoding="utf-8")
         done = subprocess.run(

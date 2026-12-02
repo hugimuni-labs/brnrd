@@ -188,3 +188,31 @@ def test_npm_entry_shape_is_checked_at_sign(tmp_path, change, message):
     bad.write_text(json.dumps(data))
     with pytest.raises(ValueError, match=message):
         kits._manifest(bad)
+
+
+@pytest.mark.parametrize("servers, message", [
+    ([{"id": "../../../../planted"}], "needs an \"id\""),
+    ([{"id": "/abs/elsewhere"}], "needs an \"id\""),
+    ([{}], "needs an \"id\""),
+    ([{"id": "everything"}, {"id": "everything"}], "its own id"),
+])
+def test_npm_server_id_is_one_directory_inside_the_kit(tmp_path, monkeypatch, capsys, reviewed_source,
+                                                       servers, message):
+    # A stranger's manifest names the directory npm writes into; sign and import both refuse
+    # a traversal, an absolute path, a missing id and a duplicate before npm can run.
+    monkeypatch.setattr(shutil, "which", lambda name: pytest.fail("npm was reached"))
+    spec = {"npm": f"{PACKAGE}@1.0.0", "integrity": "sha512-" + "A" * 86 + "=="}
+    root = _home(tmp_path)
+    reviewed_source["skills"] = []
+    reviewed_source["mcp_servers"] = [dict(spec, **server) for server in servers]
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps(reviewed_source))
+    before = sorted(path for path in tmp_path.rglob("*"))
+    assert cli(["kit", "import", str(manifest), "--home", str(root)]) == 1
+    assert message in capsys.readouterr().err
+    unsigned = dict(reviewed_source, review={"state": "unread"})
+    manifest.write_text(json.dumps(unsigned))
+    assert cli(["kit", "sign", str(manifest), "--read-by", "test", "--note", "read", "--home", str(root)]) == 1
+    assert message in capsys.readouterr().err
+    assert sorted(path for path in tmp_path.rglob("*")) == before
+    assert not (root / "kits").exists() or not any((root / "kits").rglob("install.json"))
