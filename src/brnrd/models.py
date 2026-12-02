@@ -401,6 +401,29 @@ class LivePage(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+class LivePageVersion(Base):
+    """An earlier body of a live page, kept when a republish replaced it.
+
+    Its own table for the reason ``LivePage`` is: ``create_all`` makes it and
+    no startup ``ALTER`` runs. ``n`` counts versions of one token from 1; the
+    live row is the newest and is not here. It lives as long as its page: a
+    revoke, an expiry, a withheld lane or an account deletion takes it too,
+    and the hourly sweep drops any left without its page.
+    """
+
+    __publish_lane__ = "activity"
+    __publish_purge__ = "repo"
+
+    __tablename__ = "live_page_versions"
+    token: Mapped[str] = mapped_column(String(64), primary_key=True)
+    n: Mapped[int] = mapped_column(Integer, primary_key=True)
+    account_id: Mapped[str] = mapped_column(String(64), index=True)
+    repo_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    sha: Mapped[str] = mapped_column(String(64))
+    body: Mapped[bytes] = mapped_column(LargeBinary)
+    made_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class DaemonRepo(Base):
     """A repo served by a machine-scoped daemon, with repo-local readings."""
 

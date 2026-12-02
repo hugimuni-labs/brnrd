@@ -1885,7 +1885,7 @@ async def put_page(token: str, request: Request, principal: Principal = Depends(
 async def delete_page(token: str, principal: Principal = Depends(admit_report), db: Session = Depends(get_db)):
     """Revoke one token. Another account's token is a 404. A withheld lane drops the repo's pages."""
     from ..models import LivePage
-    from .pages import drop_pages
+    from .pages import drop_pages, drop_versions
     from brr.loom.runtime.pages import token_ok
     if not token_ok(token):
         raise HTTPException(status_code=404, detail="not found")
@@ -1902,5 +1902,6 @@ async def delete_page(token: str, principal: Principal = Depends(admit_report), 
         raise HTTPException(status_code=404, detail="not found")
     if row is not None:
         db.delete(row)
+        drop_versions(db, [token])  # a revoke takes every version
         db.commit()
     return Response(status_code=204)

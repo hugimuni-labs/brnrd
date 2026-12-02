@@ -77,7 +77,8 @@ def test_republish_replaces_the_bytes_and_revoke_and_expiry_are_404(client):
     token = _token()
     assert _put(client, relay, token, b"<html><p>one</p></html>").status_code == 200
     assert _put(client, relay, token, b"<html><p>two</p></html>").status_code == 200
-    assert client.get(f"/p/{token}").content == b"<html><p>two</p></html>"
+    # the newest bytes stand first; the strip listing the earlier version follows them
+    assert client.get(f"/p/{token}").content.startswith(b"<html><p>two</p></html>")
     gone = client.delete(f"/v1/daemons/pages/{token}", headers=relay)
     assert gone.status_code == 204
     assert client.get(f"/p/{token}").status_code == 404
@@ -457,3 +458,143 @@ def test_an_expired_token_still_answers_404_and_is_dropped(bounded):
     assert gone.content == b"not found"
     with bounded.app.state.SessionLocal() as db:
         assert db.get(LivePage, token) is None
+
+
+# --- earlier versions under the one link ---------------------------------------
+
+
+def _versions(client, token):
+    from brnrd.models import LivePageVersion
+    with client.app.state.SessionLocal() as db:
+        return sorted(n for (n,) in db.query(LivePageVersion.n).filter(LivePageVersion.token == token))
+
+
+def test_a_republish_keeps_the_earlier_versions_under_the_one_link(client):
+    headers, _session = _account(client)
+    relay = _relay_token(client, headers, _repo(client, headers))
+    token = _token()
+    bodies = [f"<html><body><p>round {i}</p></body></html>".encode() for i in (1, 2, 3)]
+    for body in bodies:
+        assert _put(client, relay, token, body).status_code == 200
+    # the loom pushes the same bytes again on a later tick: no new version
+    assert _put(client, relay, token, bodies[-1]).status_code == 200
+    assert _versions(client, token) == [1, 2]
+
+    newest = client.get(f"/p/{token}")
+    assert newest.status_code == 200
+    # the page's own bytes stand whole; the strip comes after them, nothing is spliced in
+    assert newest.content.startswith(bodies[2])
+    strip = newest.content[len(bodies[2]):].decode()
+    assert "data-brnrd-versions" in strip and "3 versions" in strip
+    assert f'href="{token}?v=2"' in strip and f'href="{token}?v=1"' in strip
+    assert "v3 · " in strip and "· newest" in strip
+    for key, value in page_headers():
+        assert newest.headers[key.lower()] == value
+
+    first = client.get(f"/p/{token}", params={"v": "1"})
+    assert first.status_code == 200
+    assert first.content.startswith(bodies[0])
+    back = first.content[len(bodies[0]):].decode()
+    assert "version 1 of 3" in back and f'href="{token}"' in back
+    for key, value in page_headers():
+        assert first.headers[key.lower()] == value
+    assert client.get(f"/p/{token}", params={"v": "3"}).content == newest.content
+
+    for bad in ("4", "0", "01", "x", "-1", "²", "1" * 12):
+        miss = client.get(f"/p/{token}", params={"v": bad})
+        assert miss.status_code == 404 and miss.content == b"not found"
+
+
+def test_a_page_keeps_at_most_four_earlier_versions_and_two_megabytes_of_them(client):
+    from brnrd.routers.pages import PAGE_VERSIONS_KEPT
+    headers, _session = _account(client)
+    relay = _relay_token(client, headers, _repo(client, headers))
+    token = _token()
+    for i in range(1, 8):
+        assert _put(client, relay, token, f"<p>{i}</p>".encode()).status_code == 200
+    assert PAGE_VERSIONS_KEPT == 4
+    assert _versions(client, token) == [3, 4, 5, 6]
+    assert client.get(f"/p/{token}", params={"v": "2"}).status_code == 404
+    assert client.get(f"/p/{token}").content.startswith(b"<p>7</p>")
+
+    big = _token()
+    pad = b"x" * (PAGE_MAX // 2 + 1000)
+    for i in range(1, 4):
+        assert _put(client, relay, big, f"<p>{i}</p>".encode() + pad).status_code == 200
+    # two earlier bodies of just over 1 MB each are past 2 MB together: only the newer stays
+    assert _versions(client, big) == [2]
+
+
+def test_revoke_expiry_the_sweep_and_account_deletion_take_every_version(client, monkeypatch):
+    from brnrd import inbox
+    from brnrd.account_deletion import delete_account
+    from brnrd.models import LivePageVersion
+
+    headers, _session = _account(client)
+    relay = _relay_token(client, headers, _repo(client, headers))
+
+    revoked = _token()
+    for i in (1, 2):
+        _put(client, relay, revoked, f"<p>{i}</p>".encode())
+    assert _versions(client, revoked) == [1]
+    assert client.delete(f"/v1/daemons/pages/{revoked}", headers=relay).status_code == 204
+    assert _versions(client, revoked) == []
+    assert client.get(f"/p/{revoked}", params={"v": "1"}).status_code == 404
+
+    expired = _token()
+    for i in (1, 2):
+        _put(client, relay, expired, f"<p>{i}</p>".encode())
+    with client.app.state.SessionLocal() as db:
+        db.get(LivePage, expired).expires_at = datetime.now(timezone.utc) - timedelta(days=1)
+        db.commit()
+    assert client.get(f"/p/{expired}", params={"v": "1"}).status_code == 404
+    assert _versions(client, expired) == []
+
+    swept = _token()
+    for i in (1, 2):
+        _put(client, relay, swept, f"<p>{i}</p>".encode())
+    with client.app.state.SessionLocal() as db:
+        db.get(LivePage, swept).expires_at = datetime.now(timezone.utc) - timedelta(days=1)
+        db.commit()
+        inbox.gc_events(db, now=datetime.now(timezone.utc), force=True)
+    assert _versions(client, swept) == []
+
+    kept = _token()
+    for i in (1, 2):
+        _put(client, relay, kept, f"<p>{i}</p>".encode())
+    monkeypatch.setattr("brnrd.account_deletion.stripe_api.cancel_subscription_now", lambda *a, **k: None)
+    with client.app.state.SessionLocal() as db:
+        account = db.query(Account).one()
+        delete_account(db, Settings(stripe_api_key="sk_test"), account)
+    with client.app.state.SessionLocal() as db:
+        assert db.query(LivePageVersion).count() == 0
+
+
+def test_a_withheld_lane_drops_the_earlier_versions_too():
+    from brnrd.models import LivePageVersion
+    from brnrd.publish_scope import _purge_targets
+    assert ("activity", "repo", LivePageVersion, None) in _purge_targets()
+
+
+def test_a_version_keeps_the_time_its_bytes_first_arrived_whatever_the_loom_re_pushes(client):
+    """The loom's sent map lives in memory: after a restart it pushes every live page again."""
+    from brnrd.models import LivePageVersion
+    headers, _session = _account(client)
+    relay = _relay_token(client, headers, _repo(client, headers))
+    token = _token()
+    assert _put(client, relay, token, b"<p>a</p>").status_code == 200
+    first = datetime.now(timezone.utc) - timedelta(hours=5)
+    with client.app.state.SessionLocal() as db:
+        db.get(LivePage, token).expires_at = first + timedelta(days=30)
+        db.commit()
+    # a restart re-pushes the same bytes: the page's time stays the first arrival's
+    assert _put(client, relay, token, b"<p>a</p>").status_code == 200
+    with client.app.state.SessionLocal() as db:
+        kept = db.get(LivePage, token).expires_at
+    assert abs((kept.replace(tzinfo=timezone.utc) - (first + timedelta(days=30))).total_seconds()) < 1
+    assert _put(client, relay, token, b"<p>b</p>").status_code == 200
+    with client.app.state.SessionLocal() as db:
+        [version] = db.query(LivePageVersion).filter(LivePageVersion.token == token).all()
+        made = version.made_at.replace(tzinfo=timezone.utc)
+    assert abs((made - first).total_seconds()) < 1
+    assert first.strftime("%Y-%m-%d %H:%MZ") in client.get(f"/p/{token}").text
