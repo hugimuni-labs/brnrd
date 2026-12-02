@@ -535,6 +535,45 @@
 .brd #compose .note {
 	color: #525252;
 }
+/* held send: send and aside, over the send button (Composer.svelte) */
+.brd .send-wrap {
+	position: relative;
+	display: flex;
+}
+.brd .send-wrap > .send {
+	-webkit-touch-callout: none;
+	user-select: none;
+}
+.brd .send-menu {
+	position: absolute;
+	right: 0;
+	bottom: calc(100% + 6px);
+	z-index: 20;
+	display: flex;
+	flex-direction: column;
+	min-width: 112px;
+	background: #fff;
+	border: 1px solid var(--h);
+	box-shadow: 0 2px 8px rgb(0 0 0 / 0.18);
+}
+.brd #compose .send-menu button,
+.brd #compose-thread .send-menu button {
+	min-height: 44px;
+	padding: 0 16px;
+	text-align: left;
+	border: 0;
+	background: #fff;
+}
+.brd #compose .send-menu button + button,
+.brd #compose-thread .send-menu button + button {
+	border-top: 1px solid #ddd;
+}
+.brd #compose .send-menu button:focus-visible,
+.brd #compose-thread .send-menu button:focus-visible,
+.brd #compose .send-menu button:hover,
+.brd #compose-thread .send-menu button:hover {
+	background: #ffef9a;
+}
 .brd .letter.collapsed {
 	white-space: nowrap;
 	overflow: hidden;

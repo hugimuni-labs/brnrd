@@ -23,6 +23,8 @@ const KEY = Symbol('board');
 export class Unsent extends Error {}
 // A send the server answered and turned down: its words are shown, and nothing is tried again.
 export class Refused extends Error {}
+// Short, so the phone's write box keeps its width beside it; the next keystroke clears it.
+const ASIDE_SENT = 'aside sent';
 const GATEWAY = new Set([502, 503, 504]);
 // How long a send waits before it tries again: 1 s, doubling, at most 15 s.
 const retryIn = (attempt: number) => Math.min(15_000, 1000 * 2 ** attempt);
@@ -547,6 +549,7 @@ export class Board {
 		}
 	}
 	typeDraft(body: string, screen?: string) {
+		if (this.draftNote === ASIDE_SENT) this.draftNote = '';
 		this.#typedAt = Date.now();
 		this.draft = body;
 		this.draftThread ??= screen ?? this.onScreen ?? 'inbox';
@@ -699,6 +702,7 @@ export class Board {
 			delivery_id?: string;
 			thread?: string;
 			from_draft?: string;
+			aside?: boolean;
 		}
 	) {
 		let r: Response;
@@ -717,6 +721,8 @@ export class Board {
 		if (r.status === 402) this.onRefused?.();
 		if (!r.ok)
 			throw new Refused('not sent: ' + (j.error || j.detail || `the server said ${r.status}`));
+		// An aside lands in a thread the loom names as it takes the letter: no pending copy in the conversation.
+		if (extra.aside) return j;
 		this.pending = [
 			...this.pending.filter((l) => l.id !== j.id),
 			{
@@ -735,11 +741,14 @@ export class Board {
 		];
 		return j;
 	}
-	async send(screen?: string) {
+	// `aside`: held send, aside. The letter skips the inbox for a small thread of its own (brr aside.py); it carries
+	// no verdict and names no thread.
+	async send(screen?: string, o?: { aside?: boolean }) {
 		const body = this.draft;
 		if (!body.trim() || this.sendingMessage) return;
-		const answer = this.answering;
-		const armed = this.armed;
+		const aside = !!o?.aside;
+		const answer = aside ? null : this.answering;
+		const armed = aside ? null : this.armed;
 		const delivery_id = this.armedDelivery;
 		// Every letter goes as a draft id, so a retry after a lost answer names the same letter (the server's send_id)
 		// and the ledger's closed_drafts says when it landed.
@@ -766,12 +775,17 @@ export class Board {
 			let sent: { id?: string; thread?: string } = {};
 			for (let attempt = 0; ; attempt++) {
 				try {
-					sent = await this.post(body, {
-						...verdict,
-						thread,
-						from_draft,
-						delivery_id: !answer && verdict.wish ? delivery_id : undefined
-					});
+					sent = await this.post(
+						body,
+						aside
+							? { from_draft, aside }
+							: {
+									...verdict,
+									thread,
+									from_draft,
+									delivery_id: !answer && verdict.wish ? delivery_id : undefined
+								}
+					);
 					break;
 				} catch (e) {
 					if (!(e instanceof Unsent)) throw e;
@@ -789,6 +803,13 @@ export class Board {
 				this.draftThread = undefined;
 			}
 			if (from_draft) this.closeDraft(from_draft);
+			if (aside) {
+				// It shows as a Work row once the loom has named it; the screen stays where it is.
+				if (sameDraft && this.draft === body) this.clearDraft();
+				else this.keep();
+				this.draftNote = ASIDE_SENT;
+				return;
+			}
 			if (sameDraft && this.draft === body && this.answering === answer && this.armed === armed)
 				this.clearDraft();
 			else this.keep();
