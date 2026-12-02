@@ -8,7 +8,7 @@
 	// on top (a press on the heading grows it over the column), the history with its tapes, the now-line while a body runs.
 	import { tick } from 'svelte';
 	import type { Letter, Thread } from '../types.ts';
-	import { dur, hue, secs, short, stepText } from '../text.ts';
+	import { dur, hue, secs, short, stepText, threadColour } from '../text.ts';
 	import { liveOf, what } from '../tape.ts';
 
 	import LetterTree from './LetterTree.svelte';
@@ -24,6 +24,7 @@
 	const B = $derived(t.board || {});
 	// A thread drawn as a sheet: rolled up over the first screen on a phone, the third column when three stand.
 	const chatSheet = $derived(!inbox && b.sheet === t.id);
+	const colour = $derived(chatSheet ? threadColour(t.id) : hue(t.id));
 	const sheeted = $derived(chatSheet || (!inbox && b.third === t.id));
 	const sheetCard = $derived.by(() => {
 		if (!sheeted || (chatSheet && !b.sheetWish)) return;
@@ -173,7 +174,7 @@
 	class:stall={B.stall}
 	data-column={t.id}
 	data-b={inbox ? '' : bst(t)}
-	style:--h={hue(t.id)}
+	style:--h={colour}
 	onmouseenter={() => !inbox && (b.hovered = t.id)}
 	onmouseleave={() => b.hovered === t.id && (b.hovered = null)}
 >
@@ -247,6 +248,7 @@
 				<CallCard
 					call={sheetCall}
 					thread={t.id}
+					{colour}
 					goal={sheetCard.goal}
 					sending={b.sending.has(sheetCall.wish)}
 					onPick={() =>

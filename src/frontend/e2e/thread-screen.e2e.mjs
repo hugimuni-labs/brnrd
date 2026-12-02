@@ -66,7 +66,7 @@ function seeded() {
 
 let B;
 before(async () => {
-	B = await open({ parts: seeded(), viewport: { width: 390, height: 844 } });
+	B = await open({ parts: seeded(), viewport: { width: 390, height: 844 }, hasTouch: true });
 	await B.page.getByRole('navigation', { name: 'Board places' }).waitFor();
 });
 after(() => B?.close());
@@ -150,6 +150,19 @@ test('a thread opens newest at the bottom, with one chronology and its composer'
 	} finally {
 		await close();
 	}
+});
+
+test('answering an ask in the Thread timeline focuses the phone composer', async () => {
+	await tab('Work').click();
+	await work()
+		.getByRole('button', { name: /charlie/ })
+		.tap();
+	const opened = B.page.locator('[data-sheet="charlie"]');
+	await opened.getByRole('button', { name: 'answer', exact: true }).tap();
+	const say = opened.locator('textarea#say');
+	equal(await say.evaluate((input) => document.activeElement === input), true);
+	await opened.getByRole('button', { name: 'back to the overview' }).tap();
+	await opened.waitFor({ state: 'detached' });
 });
 
 test('one goal narrows both places and clearing from Work resets Yours', async () => {

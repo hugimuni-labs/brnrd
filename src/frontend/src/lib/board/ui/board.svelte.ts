@@ -674,6 +674,12 @@ export class Board {
 		this.draftItems = this.draftItems.filter((d) => d.id !== id);
 		this.keep();
 	}
+	startPhoneAnswer(wish: string) {
+		this.fresh = null;
+		this.startAnswer(wish);
+		// Focus within the tap so mobile Safari can open the keyboard.
+		document.querySelector<HTMLTextAreaElement>('#compose #say')?.focus();
+	}
 	startAnswer(wish: string) {
 		void this.saveDraft(true);
 		this.armed = null;

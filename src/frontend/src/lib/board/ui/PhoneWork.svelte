@@ -3,7 +3,7 @@
 	import { wishMark } from '../item.ts';
 	import { bst, sortThreads } from '../order.ts';
 	import { ROW_MARK } from '../overview.ts';
-	import { hm, hue } from '../text.ts';
+	import { hm, threadColour } from '../text.ts';
 	import { board } from './board.svelte.ts';
 	import type { Thread } from '../types.ts';
 
@@ -85,7 +85,7 @@
 	<button
 		type="button"
 		class="work-row"
-		style:--thread-colour={hue(t.id)}
+		style:--thread-colour={threadColour(t.id)}
 		data-thread={t.id}
 		data-tag={t.id}
 		onclick={() => {

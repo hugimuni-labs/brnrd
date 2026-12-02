@@ -6,7 +6,7 @@
 	import Made from './Made.svelte';
 	import { judgedDeliveries } from '../item.ts';
 	import type { Wish } from '../types.ts';
-	import { hm, hue } from '../text.ts';
+	import { hm, threadColour } from '../text.ts';
 	import { board } from './board.svelte.ts';
 
 	let { place = $bindable(), picked = $bindable() }: { place: PlaceMark; picked: string | null } =
@@ -137,7 +137,7 @@
 				{@const w = (ask && call.parent ? byWish.get(call.parent) : undefined) ?? own}
 				{@const name = own?.thread || thread}
 				{@const artifact = strip(call, wishes)}
-				<article class:ask style:--thread-colour={hue(name)} data-yours-wish={call.wish}>
+				<article class:ask style:--thread-colour={threadColour(name)} data-yours-wish={call.wish}>
 					<div class="card-head">
 						<span
 							><Mark
@@ -167,13 +167,7 @@
 					{/if}
 					<div class="actions">
 						{#if ask}
-							<button
-								type="button"
-								onclick={() => {
-									b.fresh = null;
-									b.startAnswer(call.wish);
-								}}>Answer</button
-							>
+							<button type="button" onclick={() => b.startPhoneAnswer(call.wish)}>Answer</button>
 							<button
 								type="button"
 								onclick={() => {

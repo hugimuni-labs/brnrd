@@ -89,8 +89,10 @@
 						{@const call = n.call}
 						<div class="actions">
 							{#if call.kind === 'ask'}
-								<button type="button" data-act="answer" onclick={() => b.startAnswer(call.wish)}
-									>answer</button
+								<button
+									type="button"
+									data-act="answer"
+									onclick={() => b.startPhoneAnswer(call.wish)}>answer</button
 								>
 							{:else}
 								<button
