@@ -274,7 +274,10 @@
 		}
 		b.opened = id;
 		b.sheet = asSheet ? id : null;
-		if (asSheet) settleScreen();
+		if (asSheet) {
+			settleScreen();
+			if (!o?.push) b.retargetDraft(id);
+		}
 		await flushed();
 		const c = column(id);
 		if (id === INBOX) toNewest(id);

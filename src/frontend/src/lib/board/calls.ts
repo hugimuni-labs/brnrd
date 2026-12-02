@@ -16,6 +16,16 @@ export function answered(c: Call, pending: Letter[]): Answer | null {
 
 // once per threads array and per calls array: every outline wish asks both, on every sync
 const all = new WeakMap<Thread[], Call[]>();
+export function callsForThread(thread: Thread, wishes: Wish[], calls: Call[]): Call[] {
+	const ids = new Set(wishes.map((w) => w.wish));
+	return [
+		...new Set([
+			...(thread.board?.calls ?? []),
+			...calls.filter((c) => ids.has(c.wish) || (c.parent && ids.has(c.parent)))
+		])
+	];
+}
+
 export const allCalls = (threads: Thread[]): Call[] => {
 	let c = all.get(threads);
 	if (!c) all.set(threads, (c = threads.flatMap((t) => t.board?.calls || [])));

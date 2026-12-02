@@ -2,7 +2,8 @@
 	import type { Letter, Thread } from '../types.ts';
 	import { ledger, threadWishes, type LedgerRow } from '../ledger.ts';
 	import { deliveries, wishState, verdictMark } from '../item.ts';
-	import { allCalls, answered } from '../calls.ts';
+	import { allCalls, answered, callsForThread } from '../calls.ts';
+	import { timelineWishes } from '../timeline.ts';
 	import { stageOf } from '../stages.ts';
 	import { byAt, hm, stepText } from '../text.ts';
 	import { kindWord, mark } from '../../marks.ts';
@@ -21,22 +22,8 @@
 	const tw = $derived(
 		threadWishes(only ? { ...t, opened_for: [{ wish: only }] } : t, letters, b.model?.wishes || [])
 	);
-	const calls = $derived.by(() => {
-		const ids = new Set(tw.W.map((w) => w.wish));
-		return [
-			...new Set([
-				...(t.board?.calls ?? []),
-				...allCalls(b.model?.threads ?? []).filter(
-					(c) => ids.has(c.wish) || (c.parent && ids.has(c.parent))
-				)
-			])
-		];
-	});
-	const timelineWishes = $derived.by(() => {
-		const wishes = b.model?.wishes ?? [];
-		const ids = new Set(tw.W.map((w) => w.wish));
-		return [...tw.W, ...wishes.filter((w) => w.parent && ids.has(w.parent) && !ids.has(w.wish))];
-	});
+	const calls = $derived(callsForThread(t, tw.W, allCalls(b.model?.threads ?? [])));
+	const chronologicalWishes = $derived(timelineWishes(tw.W, b.model?.wishes ?? []));
 	const L = $derived(
 		ledger({ ...t, board: { ...t.board, calls } }, tw, b.model?.wishes || [], b.pending)
 	);
@@ -245,7 +232,7 @@
 {/snippet}
 
 {#if chronological}
-	<ThreadTimeline {t} {letters} wishes={timelineWishes} {calls} />
+	<ThreadTimeline {t} {letters} wishes={chronologicalWishes} {calls} />
 {:else}
 	<div class="lg">
 		{#each L.sections as section (section.k)}

@@ -292,7 +292,7 @@ for (const browserType of [chromium, webkit]) {
 			assert.match(await B.page.locator('#say').inputValue(), /^Not quite on &w-bravo0000000/);
 			const before = B.loom.sent.length;
 			await B.page.keyboard.type('the second page is missing');
-			await panel.getByRole('button', { name: 'send', exact: true }).tap({ timeout: 5000 });
+			await panel.getByRole('button', { name: /^send(?: to .+)?$/ }).tap({ timeout: 5000 });
 			for (let i = 0; i < 100 && B.loom.sent.length === before; i++)
 				await B.page.waitForTimeout(50);
 			const sent = B.loom.sent.at(-1);

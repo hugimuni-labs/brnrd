@@ -15,7 +15,7 @@ const sendText = async (B, text, area = B.page, box = '') => {
 	await area.locator('#say' + box).fill(text);
 	await area
 		.locator('#compose' + box)
-		.getByRole('button', { name: 'send', exact: true })
+		.getByRole('button', { name: /^send(?: to .+)?$/ })
 		.click();
 	for (let i = 0; i < 100 && B.loom.sent.length === before; i++) await B.page.waitForTimeout(50);
 	assert.equal(B.loom.sent.length, before + 1, 'one letter posted');
@@ -157,7 +157,7 @@ test('agree and correct in the outline post the wish, the verdict and the delive
 		const before = B.loom.sent.length;
 		await B.page
 			.locator('#compose-thread')
-			.getByRole('button', { name: 'send', exact: true })
+			.getByRole('button', { name: /^send(?: to .+)?$/ })
 			.click();
 		for (let i = 0; i < 100 && B.loom.sent.length === before; i++) await B.page.waitForTimeout(50);
 		const corrected = B.loom.sent.at(-1);
