@@ -73,6 +73,14 @@
 			: b.clearDraft();
 	let ta: HTMLTextAreaElement | undefined = $state();
 	let area: HTMLDivElement | undefined = $state();
+	// Files (self threads/web-files): the picker (a phone offers its photos and camera there) or a pasted image.
+	let picker: HTMLInputElement | undefined = $state();
+	const paste = (e: ClipboardEvent) => {
+		const files = [...(e.clipboardData?.files ?? [])];
+		if (!files.length) return;
+		e.preventDefault();
+		b.attach(files, true);
+	};
 	// The shelf folds when he presses or focuses something outside the composer. Not on focusout: Safari gives a
 	// tapped button no focus, so a tap on a stashed row blurred the box with nowhere to go, the shelf folded under
 	// his finger and the row was never picked (his phone, 2026-11-30).
@@ -390,6 +398,19 @@
 			>
 		</div>
 	{/if}
+	{#if owns && (b.attached.length || b.fileNote)}<div class="attached" id={'attached' + sfx}>
+			{#each b.attached as a (a.id)}<span class="attached-file"
+					>{#if a.file.type.startsWith('image/')}<img src={a.url} alt={a.file.name} />{:else}<span
+							class="attached-name">{a.file.name}</span
+						>{/if}<button
+						type="button"
+						aria-label={'Remove ' + a.file.name}
+						disabled={b.sendingMessage}
+						onclick={() => b.unattach(a.id)}>×</button
+					></span
+				>{/each}
+			{#if b.fileNote}<span class="file-note" role="status">{b.fileNote}</span>{/if}
+		</div>{/if}
 	<form
 		id={'compose' + sfx}
 		onsubmit={(e) => {
@@ -401,6 +422,24 @@
 		{#if box !== 'thread'}<Face onclick={() => b.go('inbox')} />{/if}
 		<label for={'say' + sfx}
 			>{answering ? 'answer' : target && target !== 'inbox' ? 'in ' + target : 'to brnrd'}</label
+		>
+		<input
+			type="file"
+			multiple
+			hidden
+			bind:this={picker}
+			onchange={(e) => {
+				const input = e.currentTarget;
+				if (input.files?.length) b.attach(input.files);
+				input.value = '';
+			}}
+		/><button
+			type="button"
+			class="attach"
+			aria-label="Attach a file"
+			title="Attach a picture or a file, up to 10 MB"
+			disabled={b.sendingMessage || !owns}
+			onclick={() => picker?.click()}>+</button
 		>
 		<span class="say-wrap"
 			><textarea
@@ -423,6 +462,7 @@
 						? 'write in ' + target + '…'
 						: 'write to brnrd…'}
 				oninput={(e) => typed(e.currentTarget.value)}
+				onpaste={paste}
 				onkeydown={(e) => {
 					if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
 						e.preventDefault();
@@ -580,5 +620,60 @@
 	.answer-context button {
 		padding: 4px 8px;
 		border: 1px solid currentColor;
+	}
+	.attached {
+		display: flex;
+		gap: 8px;
+		padding: 6px 8px 0;
+		overflow-x: auto;
+	}
+	.attached-file {
+		position: relative;
+		flex: none;
+		display: flex;
+		align-items: center;
+		height: 56px;
+		max-width: 160px;
+		border: 1px solid #c9c1b5;
+		border-radius: 8px;
+		overflow: hidden;
+		background: #f6f2ec;
+	}
+	.attached-file img {
+		width: 56px;
+		height: 56px;
+		object-fit: cover;
+	}
+	.attached-name {
+		padding: 0 28px 0 8px;
+		font-size: 12px;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.attached-file button {
+		position: absolute;
+		top: 2px;
+		right: 2px;
+		width: 24px;
+		height: 24px;
+		border-radius: 12px;
+		border: 0;
+		background: rgb(37 33 29 / 0.75);
+		color: #fff;
+		font-size: 15px;
+		line-height: 1;
+	}
+	.file-note {
+		align-self: center;
+		color: #a3271c;
+		font-size: 13px;
+	}
+	.attach {
+		flex: none;
+		min-width: 32px;
+		min-height: 32px;
+		font-size: 20px;
+		line-height: 1;
 	}
 </style>

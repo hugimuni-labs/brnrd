@@ -15,6 +15,7 @@ import { DEFAULT_STATES, readFilters } from '../order.ts';
 import { EMPTY, PLACE, paneScroll, readPlace, type Place } from '../place.ts';
 
 import { DRAFT_PAUSE_MS, DRAFTS_KEY, postDraft, readDrafts, type LocalDraft } from '../drafts.ts';
+import { FILES_MAX, pastedName, putFile, tooBig, type Attached, type Thumb } from '../files.ts';
 
 const KEY = Symbol('board');
 
@@ -62,6 +63,12 @@ export class Board {
 	error = $state('');
 	// letters sent from here that the ledger has not shown yet
 	pending = $state<Letter[]>([]);
+	// Files in the write box, and the pictures each letter sent from this page carried, by the id the send answered.
+	// The bytes live on the loom; this page shows its own for as long as it stays open.
+	attached = $state<Attached[]>([]);
+	// A file the box turned down, said above the box: the send row has no width for it on a phone.
+	fileNote = $state('');
+	sentFiles = new SvelteMap<string, Thumb[]>();
 	// The first screen's switch, and the one projection its counts and lists share.
 	lens = $state<FocusPlace>('work');
 	// The ask that arrived after the first whole model: its position bulges, and the card opens over the write box.
@@ -712,6 +719,30 @@ export class Board {
 		this.focusAsk++;
 		this.keep();
 	}
+	attach(files: Iterable<File>, pasted = false) {
+		const next = [...this.attached];
+		this.fileNote = '';
+		for (const picked of files) {
+			const file = pasted ? new File([picked], pastedName(picked), { type: picked.type }) : picked;
+			const big = tooBig(file);
+			if (big) {
+				this.fileNote = big;
+				continue;
+			}
+			if (next.length >= FILES_MAX) {
+				this.fileNote = `at most ${FILES_MAX} files on one message`;
+				break;
+			}
+			next.push({ id: crypto.randomUUID(), file, url: URL.createObjectURL(file) });
+		}
+		this.attached = next;
+	}
+	unattach(id: string) {
+		const gone = this.attached.find((a) => a.id === id);
+		if (gone) URL.revokeObjectURL(gone.url);
+		this.fileNote = '';
+		this.attached = this.attached.filter((a) => a.id !== id);
+	}
 	async post(
 		body: string,
 		extra: {
@@ -723,6 +754,7 @@ export class Board {
 			aside?: boolean;
 			ask_action?: AskAction;
 			ask_request?: string;
+			files?: string[];
 		}
 	) {
 		let r: Response;
@@ -765,7 +797,8 @@ export class Board {
 	// no verdict and names no thread.
 	async send(screen?: string, o?: { aside?: boolean }) {
 		const body = this.draft;
-		if (!body.trim() || this.sendingMessage) return;
+		const files = this.attached;
+		if ((!body.trim() && !files.length) || this.sendingMessage) return;
 		const aside = !!o?.aside;
 		const answer = aside ? null : this.answering;
 		const armed = aside ? null : this.armed;
@@ -791,6 +824,10 @@ export class Board {
 			}
 			this.force = false;
 			const verdict = answer ? { wish: answer, verdict: 'agree' } : armedVerdict(armed, body);
+			// The files go first, once: a retry of the letter names the same tokens.
+			const put: string[] = [];
+			for (const a of files) put.push(await putFile(BASE, a.file));
+			const carried = put.length ? { files: put } : {};
 			const went = () => this.model?.closed_drafts?.includes(from_draft);
 			let sent: { id?: string; thread?: string } = {};
 			for (let attempt = 0; ; attempt++) {
@@ -798,12 +835,13 @@ export class Board {
 					sent = await this.post(
 						body,
 						aside
-							? { from_draft, aside }
+							? { from_draft, aside, ...carried }
 							: {
 									...verdict,
 									thread,
 									from_draft,
-									delivery_id: !answer && verdict.wish ? delivery_id : undefined
+									delivery_id: !answer && verdict.wish ? delivery_id : undefined,
+									...carried
 								}
 					);
 					break;
@@ -817,6 +855,18 @@ export class Board {
 				}
 			}
 			this.sendError = '';
+			if (files.length) {
+				if (sent.id)
+					this.sentFiles.set(
+						sent.id,
+						files.map((a) => ({
+							url: a.url,
+							name: a.file.name,
+							image: a.file.type.startsWith('image/')
+						}))
+					);
+				this.attached = this.attached.filter((a) => !files.includes(a));
+			}
 			const sameDraft = this.draftId === from_draft;
 			if (sameDraft) {
 				this.draftId = undefined;
