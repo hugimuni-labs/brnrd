@@ -4,6 +4,7 @@
 	import { strip } from '../calls.ts';
 	import ResultStrip from './ResultStrip.svelte';
 	import Made from './Made.svelte';
+	import Rounds from './Rounds.svelte';
 	import { judgedDeliveries } from '../item.ts';
 	import type { Wish } from '../types.ts';
 	import { hm } from '../text.ts';
@@ -157,6 +158,7 @@
 					{#if call.result && call.result !== call.line && !artifact}<p class="support">
 							{call.result}
 						</p>{/if}
+					{#if !ask}<Rounds w={own} />{/if}
 					{#if artifact}
 						<div class="phone-result">
 							<ResultStrip
