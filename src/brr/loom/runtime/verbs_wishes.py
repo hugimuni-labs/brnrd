@@ -231,7 +231,20 @@ def cmd_wish(args):
                 for opened in reopened:
                     append(home, opened)
                 _say(effects(home, [fact], reopened))
+        closing = (fact.kind == "wish.verdict" and args.accept == "implied"
+                   and by.startswith("strand:"))
+        if closing:
+            from .ask_actions import resident_close
+
+            current = found[args.id]
+            if resident_close(current):
+                print(args.id)
+                return 0
+            if current.verdict or not args.ref or not args.ref.strip():
+                raise ValueError("implied close needs an unjudged wish and --ref evidence")
         append(home, fact)
+        if closing:
+            _tell_closed(home, args, current, thread)
         if left is not None:
             append(home, left)
         # A park is a reading that says what it waits on, the one the board shows.
@@ -388,15 +401,12 @@ def _gen(facts, strand: str) -> int:
                default=0)
 
 
-def _tell_delivered(home, args, wish, result, thread) -> None:
+def _delivery_target(home, wish, thread) -> str | None:
     """Send a receipt to the opener or the original chat, or explain why there is no send."""
-    from .home import is_channel
     from .ledger import kind_facts
     from .lifecycle import read_thread
-    from .port import write_send
     from .project import reply_channels, sender_threads
     from .spend import door
-    from .verbs_loom import _room
 
     person = wish.sender == "person"
     opener = ""
@@ -429,6 +439,28 @@ def _tell_delivered(home, args, wish, result, thread) -> None:
             if target is None:
                 print("not delivered: no reply channel for the wish")
                 return
+    return target
+
+
+def _tell_closed(home, args, wish, thread) -> None:
+    from .port import write_send
+    from .verbs_loom import _room
+
+    if target := _delivery_target(home, wish, thread):
+        room = _room(args.room)
+        line = " ".join(wish.line.split())
+        write_send(room, to=target, sender=strand_of_room(room), receipt=True,
+                   body=f"I closed &{wish.id} ({line}) because it was done. Say if it needs more work.")
+
+
+def _tell_delivered(home, args, wish, result, thread) -> None:
+    from .home import is_channel
+    from .port import write_send
+    from .verbs_loom import _room
+
+    target = _delivery_target(home, wish, thread)
+    if target is None:
+        return
     channel = is_channel(target)
     room = _room(args.room)
     ref = result['ref']
@@ -450,7 +482,7 @@ def _tell_delivered(home, args, wish, result, thread) -> None:
         body += "Reply ok to accept, or say what is off.\n"
     write_send(room, to=target, sender=strand_of_room(room), body=body, receipt=True,
                **({"attach": attach} if channel and attach else {}))
-    if person and not channel:
+    if wish.sender == "person" and not channel:
         print(f"delivered to {target.removeprefix('thread:')}, not to the person: "
               "the opener did not grant delivery", file=sys.stderr)
 

@@ -1,5 +1,6 @@
 // A wish's marks and its deliveries (self threads/board-focus marks.html): each thing wears its mark from the one
 // table (../marks.ts), by kind and state.
+import type { MadeRow } from './made.ts';
 import type { Letter, Result, Wish } from './types.ts';
 import { mark, type MarkRef } from '../marks.ts';
 
@@ -58,8 +59,15 @@ export function deliveries(w: Wish, letters: Letter[]): Delivery[] {
 	});
 }
 
+export function residentClose(w: Wish) {
+	const v = w.verdict;
+	return v?.as === 'accepted' && v.evidence === 'implied' && v.writer?.startsWith('strand:')
+		? v
+		: undefined;
+}
+
 // The evident judgments, newest first. Older results rely on their scoped verdict letters.
-export function judgedDeliveries(wishes: Wish[], letters: Letter[]) {
+export function judgedDeliveries(wishes: Wish[], letters: Letter[]): MadeRow[] {
 	const byWish = new Map<string, Letter[]>();
 	for (const letter of letters) {
 		if (!letter.person || !letter.wish || !letter.verdict) continue;
@@ -68,13 +76,19 @@ export function judgedDeliveries(wishes: Wish[], letters: Letter[]) {
 		else byWish.set(letter.wish, [letter]);
 	}
 	return wishes
-		.flatMap((w) =>
-			deliveries(w, byWish.get(w.wish) ?? []).flatMap((d) => {
+		.flatMap<MadeRow>((w) => {
+			const rows = deliveries(w, byWish.get(w.wish) ?? []);
+			const close = residentClose(w);
+			if (close) {
+				const result = rows.find((d) => d.verdict)?.result ?? {};
+				return [{ w, result, at: close.at, evidence: close.ref, resident: true }];
+			}
+			return rows.flatMap((d) => {
 				const at = d.verdict?.at || d.said.at(-1)?.at;
 				const as = d.verdict?.as || d.said.at(-1)?.verdict;
 				return at && verdictMark(d).kind === 'verdict' ? [{ w, result: d.result, at, as }] : [];
-			})
-		)
+			});
+		})
 		.sort((a, b) => b.at.localeCompare(a.at));
 }
 

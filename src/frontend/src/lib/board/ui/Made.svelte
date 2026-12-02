@@ -1,6 +1,7 @@
 <script lang="ts">
 	// Made on a phone: finished things by day, newest day first, with a search and one row of chips that scrolls
 	// sideways. Every row carries its trail (letter, wish, this), and 'Correct' stays one tap away.
+	import { verdictWord } from '../item.ts';
 	import Mark from '../../Mark.svelte';
 	import { hm, threadColour } from '../text.ts';
 	import {
@@ -65,7 +66,7 @@
 	{/if}
 	{#each days as day (day)}
 		<h3 class="day">{dayWord(day)}</h3>
-		{#each rows.filter( (x) => x.at.startsWith(day) ) as { w, result, at } (result.delivery_id ?? w.wish + at)}
+		{#each rows.filter( (x) => x.at.startsWith(day) ) as { w, result, at, as, resident, evidence } (result.delivery_id ?? w.wish + at)}
 			{@const kind = kindName(madeKind(result))}
 			{@const letter = source(w)}
 			{@const open = () =>
@@ -77,9 +78,17 @@
 			>
 				<div class="made-head">
 					<Mark m={{ kind: 'delivery', state: 'done' }} />
-					<span class="kind">{kind}</span>
+					{#if result.kind}<span class="kind">{kind}</span>{/if}
 					<b>{result.line || w.line}</b>
 				</div>
+				{#if resident}
+					<div class="closure">
+						<Mark m={{ kind: 'letter', state: 'res' }} /> brnrd closed it
+						{#if evidence}<span class="evidence">{evidence}</span>{/if}
+					</div>
+				{:else if as}
+					<div class="closure">{verdictWord(as)}</div>
+				{/if}
 				<div class="meta">
 					{#if w.thread}
 						{@const thread = w.thread}
@@ -103,15 +112,32 @@
 						title={w.line}
 						onclick={() => b.openThing(w.wish)}>wish “{w.line}”</button
 					>
-					<span aria-hidden="true">·</span>
-					<button type="button" data-trail="this" onclick={open}>{kind}</button>
+					{#if result.kind}
+						<span aria-hidden="true">·</span>
+						<button type="button" data-trail="this" onclick={open}>{kind}</button>
+					{/if}
 				</div>
 				<Rounds {w} />
-				<button
-					type="button"
-					class="correct"
-					onclick={() => b.answer(w.wish, 'correct', result.delivery_id)}>Correct</button
-				>
+				{#if resident}
+					{#if b.askReceipt(w.wish)}
+						<p role="status">{b.askReceipt(w.wish)}</p>
+					{:else}
+						<button
+							type="button"
+							class="correct"
+							disabled={b.sending.has(w.wish)}
+							onclick={() => b.actOnAsk(w.wish, w.thread ?? 'inbox', 'reopen', w.verdict?.id)}
+							>Reopen</button
+						>
+					{/if}
+					{#if b.askErrors.get(w.wish)}<p role="alert">{b.askErrors.get(w.wish)}</p>{/if}
+				{:else}
+					<button
+						type="button"
+						class="correct"
+						onclick={() => b.answer(w.wish, 'correct', result.delivery_id)}>Correct</button
+					>
+				{/if}
 			</article>
 		{/each}
 	{:else}
@@ -189,6 +215,15 @@
 		.kind {
 			color: #666;
 			flex: none;
+		}
+		.closure,
+		.evidence {
+			font-size: 12px;
+			color: #666;
+			overflow-wrap: anywhere;
+		}
+		.evidence {
+			display: block;
 		}
 		.meta {
 			display: flex;

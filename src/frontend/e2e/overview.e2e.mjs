@@ -104,47 +104,31 @@ test('the first screen holds the switch and the threads that still have work', a
 	equal(await B.page.locator('[data-focus-switch]').count(), 0);
 	equal(await yours.locator('strong').innerText(), '3');
 	const feed = B.page.locator('#overview .messages[aria-label="Yours"]');
-	deepEqual(
-		await feed.locator('article').evaluateAll((rows) => rows.map((row) => row.dataset.yoursWish)),
-		['w-grammar0000000', BRAVO, 'w-delta0000000']
-	);
+	const order = () =>
+		feed.locator('article').evaluateAll((rows) => rows.map((row) => row.dataset.yoursWish));
+	const grammarId = 'w-grammar0000000';
+	const deltaId = 'w-delta0000000';
+	// Judgement comes first within a topic, even when the ask was untouched for longer.
+	deepEqual(await order(), [BRAVO, grammarId, deltaId]);
+	deepEqual(await feed.locator('h4').allTextContents(), [
+		'Work to judge',
+		'Things only you have',
+		'Things only you have'
+	]);
 	ok(await feed.getByText('No goal', { exact: true }).isVisible());
 	ok(await feed.getByText('judge', { exact: true }).isVisible());
-	const untouched = home();
-	delete untouched['thread/inbox'].board.calls.find((c) => c.wish === BRAVO).touched_at;
-	B.loom.set(reindex(untouched));
-	await B.page.waitForFunction(
-		(wish) => document.querySelector('[data-yours-wish]')?.getAttribute('data-yours-wish') === wish,
-		BRAVO
-	);
-	B.loom.set(home());
-	await B.page.waitForFunction(
-		() =>
-			document.querySelector('[data-yours-wish]')?.getAttribute('data-yours-wish') ===
-			'w-grammar0000000'
-	);
-	// A letter of his from before the ask arrived is not a touch of the ask: bravo, which arrived first, leads.
-	const earlier = home();
-	const calls = earlier['thread/inbox'].board.calls;
-	delete calls.find((c) => c.wish === BRAVO).touched_at;
-	calls.find((c) => c.wish === 'w-grammar0000000').touched_at = '2026-10-01T00:00:00Z';
-	B.loom.set(reindex(earlier));
-	await B.page.waitForFunction(
-		(wish) => document.querySelector('[data-yours-wish]')?.getAttribute('data-yours-wish') === wish,
-		BRAVO
-	);
-	B.loom.set(home());
-	await B.page.waitForFunction(
-		() =>
-			document.querySelector('[data-yours-wish]')?.getAttribute('data-yours-wish') ===
-			'w-grammar0000000'
-	);
+	const sameTopic = home();
+	sameTopic['thread/delta'].wishes[0].goal = 'growth';
+	const delta = sameTopic['thread/inbox'].board.calls.find((c) => c.wish === deltaId);
+	delta.touched_at = '2026-10-01T00:00:00Z'; // Before it arrived, so this does not change its age.
+	B.loom.set(reindex(sameTopic));
+	await feed.getByText('No goal', { exact: true }).waitFor({ state: 'detached' });
+	deepEqual(await order(), [BRAVO, grammarId, deltaId]);
 	const sort = feed.getByRole('button', { name: 'oldest first' });
 	await sort.click();
-	deepEqual(
-		await feed.locator('article').evaluateAll((rows) => rows.map((row) => row.dataset.yoursWish)),
-		[BRAVO, 'w-grammar0000000', 'w-delta0000000']
-	);
+	deepEqual(await order(), [BRAVO, deltaId, grammarId]);
+	B.loom.set(home());
+	await feed.getByText('No goal', { exact: true }).waitFor();
 	await sw.locator('[data-phone-place="work"]').click();
 	await yours.click();
 	ok(await sort.isVisible(), 'returning to Yours starts with oldest first');
@@ -204,7 +188,8 @@ const until = (fn, arg) => B.page.waitForFunction(fn, arg, { timeout: 5000 });
 
 test('a Work row opens the sheet and ‹ or browser back returns to the same Work scroll', async () => {
 	await B.page.setViewportSize({ width: 390, height: 360 });
-	const pane = B.page.locator('#overview .messages');
+	await B.page.locator('#overview [data-phone-place="work"]').click();
+	const pane = B.page.locator('#overview [data-work-rows]');
 	await pane.evaluate((p) => (p.scrollTop = p.scrollHeight));
 	const last = B.page.locator('#overview [data-work-rows] [data-thread="echo"]');
 	await last.scrollIntoViewIfNeeded();

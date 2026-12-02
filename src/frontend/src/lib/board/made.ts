@@ -5,7 +5,14 @@ import { mark } from '../marks.ts';
 import type { Result, Wish } from './types.ts';
 import { verdictOf } from './item.ts';
 
-export type MadeRow = { w: Wish; result: Result; at: string; as?: string };
+export type MadeRow = {
+	w: Wish;
+	result: Result;
+	at: string;
+	as?: string;
+	resident?: boolean;
+	evidence?: string;
+};
 export type MadeKind = 'code' | 'picture' | 'file' | 'link' | 'letter' | 'other';
 export type Chip = { id: string; word: string; axis: 'kind' | 'verdict' };
 
@@ -62,7 +69,15 @@ export function madeFilter(rows: MadeRow[], query: string, chip: Chip | null): M
 	return rows.filter((row) => {
 		if (chip?.axis === 'kind' && madeKind(row.result) !== chip.id) return false;
 		if (chip?.axis === 'verdict' && verdictState(row) !== chip.id) return false;
-		const text = [row.result.line, row.result.ref, row.w.line, row.w.thread, row.w.goal, row.w.wish]
+		const text = [
+			row.result.line,
+			row.result.ref,
+			row.evidence,
+			row.w.line,
+			row.w.thread,
+			row.w.goal,
+			row.w.wish
+		]
 			.filter(Boolean)
 			.join(' ')
 			.toLowerCase();
