@@ -31,6 +31,7 @@
 	import { allCalls, answered } from '../calls.ts';
 	import Column from './Column.svelte';
 	import ConversationSheet from './ConversationSheet.svelte';
+	import Face from './Face.svelte';
 	import Topics from './Topics.svelte';
 	import WorkViews from './WorkViews.svelte';
 	let workView = $state<'goals' | 'needs' | 'ready' | null>(null);
@@ -208,7 +209,9 @@
 	// heading both return; the overview stays mounted, so its scroll is where he left it.
 	const PHONE = '(max-width: 799px)';
 	let narrow = $state(false);
-	const slots = $derived(narrow ? [INBOX, ...(b.sheet ? [b.sheet] : [])] : order);
+	// The brnrd chat is never a column on a phone: it opens as its own screen (the conversation sheet), so the board
+	// does not scroll sideways there at all.
+	const slots = $derived(narrow ? (b.sheet ? [b.sheet] : []) : order);
 	const column = (id: string) => document.querySelector(`[data-column="${CSS.escape(id)}"]`);
 	// On a desktop a row opens its thread as the one column beside the overview (everything | thread | item).
 	const goToThing = (id: string) =>
@@ -231,6 +234,14 @@
 		const pane = messages(id);
 		if (pane) pane.scrollTop = pane.scrollHeight;
 	};
+	// On a phone the conversation opens as the brnrd chat over the screen it was opened from, newest at the bottom
+	// next to the box; Back pops it, and the tab or thread under it keeps its scroll.
+	const openChat = async () => {
+		openConversation();
+		await flushed();
+		const pane = document.querySelector<HTMLElement>('.conversation-sheet .messages');
+		if (pane) pane.scrollTop = pane.scrollHeight;
+	};
 	b.go = async (id, o) => {
 		if (view === 'topics') {
 			await goToThing('thread:' + id);
@@ -246,6 +257,7 @@
 		workView = null;
 		// where a send leaves from: the column on the screen, so back returns to it
 		const phone = matchMedia(PHONE).matches;
+		if (phone && id === INBOX) return openChat();
 		const leavingSheet = b.sheet;
 		const asSheet = phone && isThread(id);
 		const from = phone ? (leavingSheet ?? centred()) : null;
@@ -575,13 +587,13 @@
 			<button
 				type="button"
 				class="seat-conversation"
-				aria-label="Open You and me"
+				aria-label="Open brnrd"
 				aria-expanded={conversationOpen}
 				onclick={openConversation}
 			>
 				<span class="seat-face" aria-hidden="true">{tick % 12 === 8 ? 'b^n^d' : 'brnrd'}</span>
 				<span class="seat-line" class:working={b.model?.presence?.state === 'working'}
-					>{b.model?.presence?.now || closed.who || 'You and me'}</span
+					>{b.model?.presence?.now || closed.who || 'brnrd'}</span
 				>
 			</button>
 			{#if resident.length}<button
@@ -679,9 +691,13 @@
 		<main class="topics-page"><RenderScope name="Topics"><Topics /></RenderScope></main>
 	{/if}
 	{#if conversationOpen}
-		<section class="as-sheet conversation-sheet" data-sheet="conversation" aria-label="You and me">
+		<section class="as-sheet conversation-sheet" data-sheet="conversation" aria-label="brnrd">
 			{@render grip()}
-			<h2>You and me</h2>
+			<div class="chat-head">
+				<button type="button" class="home" aria-label="Back" onclick={() => b.home()}>‹</button>
+				<h2>brnrd</h2>
+				<Face onclick={() => void openChat()} />
+			</div>
 			<ConversationSheet />
 			{@render composer(INBOX)}
 		</section>

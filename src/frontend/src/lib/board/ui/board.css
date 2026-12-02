@@ -2661,13 +2661,49 @@
 	box-shadow: 0 -8px 28px rgb(0 0 0 / 0.2);
 	overflow: hidden;
 }
-.brd .conversation-sheet h2 {
-	margin: 0;
-	padding: 4px 22px 10px;
+.brd .conversation-sheet .chat-head {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	padding: 0 12px 0 10px;
 	border-bottom: 1px solid #e6e1d6;
+}
+.brd .conversation-sheet h2 {
+	flex: 1;
+	margin: 0;
 	font-family: system-ui, sans-serif;
 	font-size: 18px;
 	font-weight: 500;
+}
+.brd .conversation-sheet .chat-head .home {
+	min-width: 44px;
+	min-height: 44px;
+	border: 0;
+	background: none;
+	color: inherit;
+	font-size: 22px;
+	cursor: pointer;
+}
+/* the resident's face (Face.svelte): ink and moving while a body works, grey and still when none does */
+.brd .face {
+	flex: 0 0 auto;
+	min-width: 44px;
+	min-height: 44px;
+	padding: 0 4px;
+	border: 0;
+	background: none;
+	color: #6b6358;
+	font: inherit;
+	font-weight: 700;
+	white-space: nowrap;
+	cursor: pointer;
+}
+.brd .face.awake {
+	color: #171717;
+}
+.brd #compose .face {
+	align-self: center;
+	padding: 0 4px;
 }
 .brd .conversation-sheet .grip {
 	display: flex;
@@ -2725,8 +2761,11 @@
 	.brd #resident button.closed {
 		display: none;
 	}
+	/* a full screen, the way a thread opens */
 	.brd .conversation-sheet {
-		top: 88px;
+		top: 0;
+		border: 0;
+		box-shadow: none;
 	}
 }
 @media (min-width: 800px) {

@@ -95,8 +95,14 @@ test('a working strand keeps its pulse beside the waiting line', async () => {
 	assert.equal(await h.locator('.state .pulse:not(.hold)').count(), 1);
 });
 
-test('the conversation carries no thread mark', async () => {
-	assert.equal(await head('inbox').locator('h2 svg.mark').count(), 0);
-	assert.equal(await head('inbox').locator('h2 .name').innerText(), 'conversation');
+test('the conversation carries no thread mark: on a phone it is the brnrd chat', async () => {
+	await B.page.evaluate(() => window.__board.go('inbox'));
+	const chat = B.page.locator('.conversation-sheet .chat-head');
+	await chat.waitFor();
+	assert.equal(await chat.locator('svg.mark').count(), 0);
+	assert.equal(await chat.locator('h2').innerText(), 'brnrd');
+	assert.equal(await head('inbox').count(), 0);
+	await chat.getByRole('button', { name: 'Back', exact: true }).click();
+	await chat.waitFor({ state: 'detached' });
 	assert.deepEqual(B.errors, []);
 });

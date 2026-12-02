@@ -8,6 +8,14 @@ import { open } from './harness.mjs';
 import { at, fixture, reindex } from './fixture.mjs';
 
 const PHONE = { width: 390, height: 844 };
+// the conversation column stands from 800 px; a phone opens the brnrd chat as its own screen instead (chat.e2e.mjs)
+const MID = { width: 1000, height: 844 };
+const chat = (page) => page.getByRole('region', { name: 'brnrd', exact: true });
+const chatAtNewest = (page) =>
+	page.waitForFunction(() => {
+		const p = document.querySelector('.conversation-sheet .messages');
+		return p && p.scrollHeight - p.clientHeight - p.scrollTop < 40;
+	});
 const LETTERS = '**/v1/loom/letters';
 const line = (page) => page.locator('#compose [role="status"]');
 const raw = /load failed|failed to fetch|networkerror/i;
@@ -135,9 +143,11 @@ test('a letter landing while he types waits for his pause; what he typed stays a
 		await page.waitForTimeout(400);
 		loom.set(reindex(parts));
 		await page.waitForTimeout(1500);
-		assert.equal(await page.locator('[data-letter="letter:mine:landed"]').count(), 0);
+		// a phone draws no conversation column: the board's model is where the letter lands
+		const landed = () => window.__board.model.byId.has('letter:mine:landed');
+		assert.equal(await page.evaluate(landed), false);
 		await typing;
-		await page.locator('[data-letter="letter:mine:landed"]').first().waitFor({ state: 'attached' });
+		await page.waitForFunction(landed);
 		assert.equal(
 			await page.locator('#say').inputValue(),
 			'a sentence typed at a phone pace, key by key'
@@ -301,8 +311,8 @@ const inView = (page, sel) =>
 		return r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth;
 	}, sel);
 
-test('at 390px the conversation opens at its newest, even with a scroll saved weeks back', async () => {
-	const B = await open({ viewport: PHONE, parts: long() });
+test('at 1000px the conversation opens at its newest, even with a scroll saved weeks back', async () => {
+	const B = await open({ viewport: MID, parts: long() });
 	try {
 		const { page } = B;
 		await page.addInitScript(() => {
@@ -328,8 +338,8 @@ test('at 390px the conversation opens at its newest, even with a scroll saved we
 	}
 });
 
-test('at 390px two small jumps reach the top and the newest letter', async () => {
-	const B = await open({ viewport: PHONE, parts: long() });
+test('at 1000px two small jumps reach the top and the newest letter', async () => {
+	const B = await open({ viewport: MID, parts: long() });
 	try {
 		const { page } = B;
 		await page.evaluate(() => window.__board.go('inbox'));
@@ -363,15 +373,12 @@ test('at 390px a send from the overview opens the conversation with the letter a
 		const before = await ov.evaluate((p) => p.scrollTop);
 		await page.locator('#say').fill('Seen landing');
 		await page.getByRole('button', { name: 'send', exact: true }).click();
-		await page.locator('[data-column="inbox"] [data-letter="letter:test:1"]').waitFor();
-		await page.waitForFunction(() => {
-			const c = document.querySelector('[data-column="inbox"]').getBoundingClientRect();
-			return Math.abs(c.left) < 2;
-		});
-		assert.ok(await inView(page, '[data-column="inbox"] [data-letter="letter:test:1"]'));
-		assert.ok((await pane(page, 'inbox')).end);
-		await page.locator('[data-column="inbox"] .home').click();
-		await page.waitForFunction(() => document.getElementById('board').scrollLeft === 0);
+		await chat(page).locator('[data-letter="letter:test:1"]').waitFor();
+		await chatAtNewest(page);
+		assert.ok(await inView(page, '.conversation-sheet [data-letter="letter:test:1"]'));
+		await chat(page).getByRole('button', { name: 'Back', exact: true }).click();
+		await chat(page).waitFor({ state: 'detached' });
+		assert.equal(await page.evaluate(() => document.getElementById('board').scrollLeft), 0);
 		assert.equal(await ov.evaluate((p) => p.scrollTop), before);
 	} finally {
 		await B.close();
@@ -401,13 +408,11 @@ test('at 390px a letter written on the overview and sent from a thread goes to t
 		const before = await bravo.evaluate((p) => p.scrollTop);
 		assert.equal(before, 30);
 		await page.getByRole('button', { name: 'send', exact: true }).click();
-		await page.locator('[data-column="inbox"] [data-letter="letter:test:1"]').waitFor();
-		await page.waitForFunction(
-			() =>
-				Math.abs(document.querySelector('[data-column="inbox"]').getBoundingClientRect().left) < 2
-		);
+		await chat(page).locator('[data-letter="letter:test:1"]').waitFor();
+		await chatAtNewest(page);
 		assert.equal(B.loom.sent[0].thread, undefined);
-		await page.locator('[data-column="inbox"] .home').click();
+		await chat(page).getByRole('button', { name: 'Back', exact: true }).click();
+		await chat(page).waitFor({ state: 'detached' });
 		await page.waitForFunction(() => window.__board.onScreen === 'bravo');
 		assert.ok(
 			Math.abs(
@@ -420,12 +425,17 @@ test('at 390px a letter written on the overview and sent from a thread goes to t
 	}
 });
 
-test('the jumps leave the conversation where it stands: column to column on a phone, and still there on a desktop', async () => {
+test('the jumps leave the conversation where it stands: thread to thread on a phone, and still there on a desktop', async () => {
 	const B = await open({ viewport: PHONE, parts: long() });
 	try {
 		const { page } = B;
-		// column to column on a phone: each lands on the one asked for (a relative on the inbox moved it over alpha)
-		for (const id of ['bravo', 'alpha', 'inbox', 'bravo']) {
+		// thread to thread on a phone: each lands on the one asked for, and the conversation opens as the brnrd chat
+		await page.locator('.fixed.inset-0.z-100').waitFor({ state: 'detached' });
+		await page.evaluate(() => window.__board.go('inbox'));
+		await chat(page).waitFor();
+		await chat(page).getByRole('button', { name: 'Back', exact: true }).click();
+		await chat(page).waitFor({ state: 'detached' });
+		for (const id of ['bravo', 'alpha', 'bravo']) {
 			await page.evaluate((id) => window.__board.go(id), id);
 			await page.waitForFunction(
 				(id) =>

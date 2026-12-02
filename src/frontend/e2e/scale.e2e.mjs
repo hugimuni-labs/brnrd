@@ -9,7 +9,9 @@ import { chromium, webkit } from 'playwright';
 import { open } from './harness.mjs';
 import { at, fixture, reindex } from './fixture.mjs';
 
-const PHONE = { width: 390, height: 844 };
+// The conversation column stands from 800 px; a phone opens the brnrd chat instead, which pages its history from the
+// conversation parts (you-and-me.e2e.mjs). The column's window is guarded where the column is drawn.
+const MID = { width: 1000, height: 844 };
 const HELD = 5000;
 const CONV = '[data-column="inbox"] .messages';
 
@@ -44,7 +46,7 @@ async function holdAll(B) {
 const mounted = (page) => page.locator(`${CONV} [data-letter]`).count();
 
 test('5,000 letters held: the conversation mounts a window, and a relayout stays cheap', async () => {
-	const B = await open({ parts: big(), viewport: PHONE });
+	const B = await open({ parts: big(), viewport: MID });
 	try {
 		const { page } = B;
 		await holdAll(B);
@@ -79,7 +81,7 @@ test('5,000 letters held: the conversation mounts a window, and a relayout stays
 });
 
 test('scrolled to the top, older held letters mount above and the reader keeps the letter they were on', async () => {
-	const B = await open({ parts: big(), viewport: PHONE });
+	const B = await open({ parts: big(), viewport: MID });
 	try {
 		const { page } = B;
 		await holdAll(B);
@@ -103,7 +105,7 @@ test('scrolled to the top, older held letters mount above and the reader keeps t
 });
 
 test('landing on a letter weeks back mounts it and shows it; back at the newest the window shrinks again', async () => {
-	const B = await open({ parts: big(), viewport: PHONE });
+	const B = await open({ parts: big(), viewport: MID });
 	try {
 		const { page } = B;
 		await holdAll(B);
@@ -133,7 +135,7 @@ test('landing on a letter weeks back mounts it and shows it; back at the newest 
 });
 
 test('the top jump goes to the oldest letter held', async () => {
-	const B = await open({ parts: big(), viewport: PHONE });
+	const B = await open({ parts: big(), viewport: MID });
 	try {
 		const { page } = B;
 		await holdAll(B);
@@ -162,7 +164,7 @@ const deliver = async (B, parts, l) => {
 for (const browserType of [webkit, chromium]) {
 	test(`${browserType.name()}: a reply today to a letter weeks back is mounted, under the letter it answers`, async () => {
 		const parts = big();
-		const B = await open({ parts, browserType, viewport: PHONE });
+		const B = await open({ parts, browserType, viewport: MID });
 		try {
 			const { page } = B;
 			await holdAll(B);
@@ -187,7 +189,7 @@ for (const browserType of [webkit, chromium]) {
 
 	test(`${browserType.name()}: a reader scrolled up stays on his letter while a new one arrives`, async () => {
 		const parts = big();
-		const B = await open({ parts, browserType, viewport: PHONE });
+		const B = await open({ parts, browserType, viewport: MID });
 		try {
 			const { page } = B;
 			await holdAll(B);

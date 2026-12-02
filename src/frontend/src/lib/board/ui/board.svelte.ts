@@ -454,7 +454,10 @@ export class Board {
 		if (letter && col === 'inbox') this.reach.set(col, id);
 		await tick();
 		if (navigation !== this.#navigation) return false;
-		const pane = document.querySelector('[data-column="' + CSS.escape(col) + '"]');
+		// a phone has no conversation column: a letter in it is shown in the brnrd chat
+		const pane =
+			document.querySelector('[data-column="' + CSS.escape(col) + '"]') ??
+			(col === 'inbox' ? document.querySelector('.conversation-sheet') : null);
 		const key = CSS.escape(item ?? id);
 		const row =
 			pane?.querySelector(

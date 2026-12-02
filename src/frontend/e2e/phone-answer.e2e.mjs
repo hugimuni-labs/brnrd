@@ -51,3 +51,27 @@ test('a phone tap names the ask, focuses the answer, and sends it on that wish',
 	await context.waitFor({ state: 'detached' });
 	equal(B.errors.length, 0, B.errors.join('\n'));
 });
+
+test('a phone answer starts with the kept-drafts shelf shut, so the ask stays in view', async (t) => {
+	const B = await open({ viewport: { width: 390, height: 844 }, hasTouch: true });
+	t.after(() => B.close());
+	const page = B.page;
+	const say = page.locator('#say');
+	const shelf = page.getByRole('region', { name: 'Unsent drafts' });
+	await say.fill('Kept for later');
+	await page.getByRole('button', { name: 'Stash this message', exact: true }).tap();
+	await shelf.waitFor();
+	await page.locator('[data-phone-goal="growth"]').tap();
+	await page.getByRole('button', { name: 'Clear goal · growth' }).tap();
+	await shelf.waitFor({ state: 'detached' });
+	const ask = page.locator('.phone-feed article.ask').filter({ hasText: 'which parser grammar?' });
+	await ask.getByRole('button', { name: 'Answer', exact: true }).tap();
+	await page.locator('#answer-context').waitFor();
+	equal(await page.evaluate(() => document.activeElement?.id), 'say');
+	await page.waitForTimeout(200);
+	equal(await shelf.count(), 0);
+	// the count stays beside the box, one tap from the shelf
+	await page.getByRole('button', { name: '1 draft', exact: true }).tap();
+	await shelf.waitFor();
+	equal(B.errors.length, 0, B.errors.join('\n'));
+});

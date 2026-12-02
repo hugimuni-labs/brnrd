@@ -86,7 +86,8 @@ export async function open({
 		await page.goto(new URL(path, base).href);
 		await page.waitForSelector(
 			ready === READY && viewport.width < 800
-				? '.brd:not([data-partial]) [data-column="inbox"]'
+				? // a phone mounts no column until one is opened: the whole board is its overview
+					'.brd:not([data-partial]) #overview'
 				: ready,
 			{
 				timeout: 60_000,
