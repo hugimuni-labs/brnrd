@@ -161,9 +161,6 @@ test('the first screen holds the switch and the threads that still have work', a
 	await shot('made');
 	await yours.click();
 	const grammar = feed.locator('[data-yours-wish="w-grammar0000000"]');
-	await grammar.getByRole('button', { name: 'Not now' }).click();
-	equal(await grammar.count(), 0);
-	await feed.getByRole('button', { name: 'Show deferred asks' }).click();
 	const trail = grammar.getByRole('button', { name: 'ask', exact: true });
 	await B.page.setViewportSize({ width: 390, height: 420 });
 	await feed.evaluate((p) => (p.scrollTop = 48));

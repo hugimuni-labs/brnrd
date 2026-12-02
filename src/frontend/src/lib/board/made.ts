@@ -24,6 +24,8 @@ export function madeKind(r: Result): MadeKind {
 	const kind = r.kind ?? '';
 	const ref = r.ref ?? '';
 	if (/^(pr|commit|sha|self|ci)$/.test(kind)) return 'code';
+	// a round is a picture or a page sent to him; the letter that carried it holds which
+	if (kind === 'round') return 'picture';
 	if (IMAGE.test(ref)) return 'picture';
 	if (/^(file|doc|box)$/.test(kind)) return 'file';
 	if (/^(url|https?|ui|board)$/.test(kind) || /^https?:\/\//.test(ref)) return 'link';
@@ -79,4 +81,25 @@ export function dayWord(day: string, now = Date.now()): string {
 		month: 'short',
 		timeZone: 'UTC'
 	});
+}
+
+// A wish's rounds (self threads/made-screen, step 3): each picture or page sent to him for it is a
+// wish.result of kind round whose ref is the letter that carried it, oldest first. The accepted
+// one is the round a delivery names (wish --result round:<letter id>); the others are earlier.
+export type Round = { n: number; ref: string; line: string; at: string; accepted: boolean };
+export function rounds(w: Wish | undefined): Round[] {
+	const all = (w?.results ?? []).filter((r) => r.kind === 'round' && r.ref);
+	const accepted = new Set(all.filter((r) => r.delivered).map((r) => r.ref));
+	const seen = new Map<string, Round>();
+	for (const r of [...all].sort((a, b) => String(a.at ?? '').localeCompare(String(b.at ?? '')))) {
+		if (seen.has(r.ref!)) continue;
+		seen.set(r.ref!, {
+			n: seen.size + 1,
+			ref: r.ref!,
+			line: r.line ?? '',
+			at: r.at ?? '',
+			accepted: accepted.has(r.ref!)
+		});
+	}
+	return [...seen.values()];
 }

@@ -4,6 +4,7 @@
 	import { strip } from '../calls.ts';
 	import ResultStrip from './ResultStrip.svelte';
 	import Made from './Made.svelte';
+	import Rounds from './Rounds.svelte';
 	import { judgedDeliveries } from '../item.ts';
 	import type { Wish } from '../types.ts';
 	import { hm, threadColour } from '../text.ts';
@@ -13,7 +14,6 @@
 		$props();
 	const b = board();
 	let newestFirst = $state(false);
-	let deferred = $state<string[]>([]);
 	const goals = $derived(b.model?.goals ?? []);
 	const wishes = $derived(b.model?.wishes ?? []);
 	const byWish = $derived(new Map(wishes.map((w) => [w.wish, w])));
@@ -37,7 +37,7 @@
 			.filter((g) => !picked || g === picked)
 			.map((goal) => ({
 				goal,
-				rows: cards.filter((c) => (c.goal ?? null) === goal && !deferred.includes(c.call.wish))
+				rows: cards.filter((c) => (c.goal ?? null) === goal)
 			}))
 			.filter(({ rows }) => rows.length)
 	);
@@ -154,6 +154,7 @@
 					{#if call.result && call.result !== call.line && !artifact}<p class="support">
 							{call.result}
 						</p>{/if}
+					{#if !ask}<Rounds w={own} />{/if}
 					{#if artifact}
 						<div class="phone-result">
 							<ResultStrip
@@ -168,13 +169,6 @@
 					<div class="actions">
 						{#if ask}
 							<button type="button" onclick={() => b.startPhoneAnswer(call.wish)}>Answer</button>
-							<button
-								type="button"
-								onclick={() => {
-									if (b.fresh === call.wish) b.fresh = null;
-									deferred = [...deferred, call.wish];
-								}}>Not now</button
-							>
 						{:else}
 							<button
 								type="button"
@@ -191,10 +185,6 @@
 			{/each}
 		{/each}
 		{#if !current}<p>Nothing waiting for you.</p>{/if}
-		{#if deferred.some((id) => cards.some((c) => c.call.wish === id))}
-			<button type="button" class="clear" onclick={() => (deferred = [])}>Show deferred asks</button
-			>
-		{/if}
 	</div>
 {:else if place === 'made'}
 	<Made {made} />

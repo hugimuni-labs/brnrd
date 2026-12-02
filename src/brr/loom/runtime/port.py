@@ -799,6 +799,8 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
             _refuse_unopened(Path(room), re)
     if note is not None and body:
         raise PortError("send: --note is the whole no-answer; drop the body")
+    # A picture or a page a person is sent: a round of a wish (self threads/made-screen, step 3).
+    pictured = is_channel(to) and note is None and reincarnate is None and bool(attach or page)
     asked = [wish] if isinstance(wish, (str, dict)) else list(wish or ())
     asked = [item if isinstance(item, dict) else {"value": item} for item in asked]
     first: dict = {}
@@ -876,6 +878,9 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
                 if note is not None:
                     raise PortError("send --answered: a note has no words to be the receipt")
                 refs_of.append({"kind": "letter", "ref": letter_id, "delivered": True})
+            if pictured:
+                # A picture or page sent to a person is a round of the wish it names.
+                refs_of.append({"kind": "round", "ref": letter_id})
             for result in refs_of:
                 fact = Fact(kind="wish.result", by="strand:" + sender, id="wish.result:" + mint(12),
                             data={"wish": stamp.data["wish"], "line": line, "delivered": False, **result})
@@ -895,6 +900,8 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
                 echo.append(echo_line(stamp.data["wish"], says, [
                     "answered" if r["kind"] == "letter" and r["ref"] == letter_id else f"{r['kind']}:{r['ref']}"
                     for r in refs_of], letters))
+    if pictured and not asked and chatter is None and triage is None and re in letters:
+        results += _inferred_round(facts, re, letter_id, sender, body, attach, page)
     fresh = [str(s.data.get("line", "")) for s in wish_stamps if not s.id.startswith("wish:")]
     if echo is not None and (fresh or opening is not None):
         # Recall at the act: the closest threads, settled ones included.
@@ -1055,6 +1062,8 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
             append(home, fact)
         for stamp in wish_stamps:
             append(home, stamp)
+    if results:
+        from .ledger import append
         for result in results:
             append(home, result)
     if is_channel(to) and note is None:
@@ -1062,6 +1071,60 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         from .audit import passage
         passage(Path(room), "send", "letter", to)
     return letter_id
+
+
+def _round_wishes(facts, answers: str) -> list[str]:
+    """The open wishes whose says cite the letter a picture answers: the candidates for its round.
+
+    A shut wish (accepted, dropped, expired, answered) takes no new round.
+    """
+    from .wishes import SHUT, wishes
+    return sorted(w.id for w in wishes(facts).values()
+                  if w.state not in SHUT and answers in {say.letter for say in w.says})
+
+
+def _ambiguous(answers: str, found: list[str]) -> str:
+    return (f"send: this picture answers {answers}, which open wishes {', '.join(found)} cite; "
+            f"name its round's wish: --wish <w-id>")
+
+
+def round_refusal(room: Path, *, to: str, re: str | None, named: bool, chatter: bool, triage: bool) -> None:
+    """Refuse an ambiguous round before anything is published (send --page publishes before write_send).
+
+    Called by the send verb with what the send names; write_send makes the same check again.
+    """
+    if not is_channel(to) or not re or named or chatter or triage:
+        return
+    from .dispositions import letter_index
+    from .ledger import read_facts
+    facts = read_facts(home_of_room(Path(room)))
+    answers = _full_re(Path(room), re)
+    if answers not in letter_index(facts):
+        return
+    found = _round_wishes(facts, answers)
+    if len(found) > 1:
+        raise PortError(_ambiguous(answers, found))
+
+
+def _inferred_round(facts, answers: str, letter_id: str, sender: str, body: str,
+                    attach: str | None, page) -> list:
+    """The round a picture or page makes when the send names no wish.
+
+    Its wish is the one whose says cite the letter it answers. None: nothing is
+    written, since a picture can be chatter. Two or more: refused, naming them.
+    """
+    from .registry import admit
+    found = _round_wishes(facts, answers)
+    if not found:
+        return []
+    if len(found) > 1:
+        raise PortError(_ambiguous(answers, found))
+    shown = page[1] if page else (attach or "").partition(" ")[2]
+    line = next((l.strip() for l in body.splitlines() if l.strip() and not l.startswith("http")), shown)[:160]
+    fact = Fact(kind="wish.result", by="strand:" + sender, id="wish.result:" + mint(12),
+                data={"wish": found[0], "line": line, "delivered": False, "kind": "round", "ref": letter_id})
+    admit(fact)
+    return [fact]
 
 
 def _carried(home, facts, stamped, re, target, sender) -> list:

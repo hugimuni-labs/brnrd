@@ -161,6 +161,8 @@ test('answering an ask in the Thread timeline focuses the phone composer', async
 	await opened.getByRole('button', { name: 'answer', exact: true }).tap();
 	const say = opened.locator('textarea#say');
 	equal(await say.evaluate((input) => document.activeElement === input), true);
+	ok(await opened.getByText('Answering: which parser grammar?').isVisible());
+	await opened.getByRole('button', { name: 'cancel', exact: true }).tap();
 	await opened.getByRole('button', { name: 'back to the overview' }).tap();
 	await opened.waitFor({ state: 'detached' });
 });

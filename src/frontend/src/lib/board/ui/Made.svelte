@@ -14,6 +14,7 @@
 	} from '../made.ts';
 	import type { Wish } from '../types.ts';
 	import { board } from './board.svelte.ts';
+	import Rounds from './Rounds.svelte';
 
 	let { made }: { made: MadeRow[] } = $props();
 	const b = board();
@@ -105,6 +106,7 @@
 					<span aria-hidden="true">·</span>
 					<button type="button" data-trail="this" onclick={open}>{kind}</button>
 				</div>
+				<Rounds {w} />
 				<button
 					type="button"
 					class="correct"
