@@ -74,6 +74,9 @@ class Wish:
     reading: str = ""
     # An ask's recommendation: the asker's proposal, never a reading of the person's answer.
     rec: str = ""
+    ask_type: str = ""
+    steps: list[str] = field(default_factory=list)
+    presentation: str = ""
     # An ask's kind: the verb and act it was for (ASK_KINDS), the row its answer counts in.
     kind: str = ""
     reads: list[dict] = field(default_factory=list)
@@ -171,7 +174,7 @@ def wishes(facts: Iterable[Fact]) -> dict[str, Wish]:
     found: dict[str, Wish] = {}
     for fact in ordered:
         if fact.kind not in {"wish", "wish.read", "wish.result", "wish.verdict", "wish.left",
-                             "wish.top", "wish.pick", "wish.goal", "ask.deferred", "wish.reopened"}:
+                             "wish.top", "wish.pick", "wish.goal", "ask.deferred", "wish.reopened", "ask.presentation"}:
             continue
         d = fact.data
         ident = d["wish"]
@@ -186,6 +189,10 @@ def wishes(facts: Iterable[Fact]) -> dict[str, Wish]:
             wish.sender, wish.line, wish.thread = d["from"], d["line"], d["thread"]
             wish.parent = d.get("parent") or wish.parent
             wish.rec = d.get("rec") or wish.rec
+            if d.get("ask_type"):
+                wish.ask_type = d["ask_type"]
+                wish.steps = d["steps"]
+                wish.presentation = fact.id
             kind = d.get("kind")
             wish.kind = ("molt" if kind == "reincarnate" else kind) or wish.kind
             wish.answered_by = d.get("answered_by") or wish.answered_by
@@ -194,6 +201,12 @@ def wishes(facts: Iterable[Fact]) -> dict[str, Wish]:
             if ident not in found:
                 continue
             wish = found[ident]
+            if fact.kind == "ask.presentation":
+                wish.ask_type = d["ask_type"]
+                wish.steps = d["steps"]
+                wish.rec = d["rec"]
+                wish.presentation = fact.id
+                continue
             if fact.kind == "ask.deferred":
                 at = datetime.fromisoformat(fact.at).timestamp()
                 # A second press on a stale device must not extend an active deferral.
@@ -325,7 +338,7 @@ WISH_KINDS = ("wish", "wish.read", "wish.result", "wish.verdict", "wish.left", "
               # A merged result reads delivered only by the commit the loom runs: without
               # loom.started here, told() keeps a finished wish granting and Next build.
               "loom.started",
-              "letter", "lease", "ask.deferred", "wish.reopened")
+              "letter", "lease", "ask.deferred", "wish.reopened", "ask.presentation")
 
 
 def told(facts) -> dict[str, Wish]:

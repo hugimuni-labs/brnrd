@@ -1500,6 +1500,62 @@ def test_a_file_put_on_the_board_becomes_the_letters_blob_with_its_attachment_li
         server.server_close()
 
 
+@pytest.mark.parametrize(("action", "ask_type", "condition", "expected"), [
+    ("done", "action", "reply", "answered"),
+    ("done", "action", "merge:owner/repo#12", "heard"),
+    ("decline", "action", "reply", "answered"),
+    ("your-call", "choice", "reply", "answered"),
+    ("your-call", "action", "reply", "heard"),
+])
+def test_typed_ask_answer_binds_to_the_presented_card(parts, action, ask_type, condition, expected):
+    from datetime import datetime, timezone
+
+    from brr.loom.runtime.connector import drain
+    from brr.loom.runtime.waits import outcome
+    from brr.loom.runtime.wishes import wishes
+
+    home = parts.home
+    root = home.root
+    (root / "loom/config.toml").write_text('connectors = ["mine=fake"]\n')
+    person = root / "self/people/ada"
+    person.mkdir(parents=True)
+    (person / "channels.toml").write_text('channels = ["mine:42"]\n')
+    ident = "w-abc123"
+    append(home, Fact(kind="wish", by="strand:s-test-web001", id=ident, data={
+        "wish": ident, "says": [], "from": "resident", "line": "Run or choose",
+        "thread": "web", "parent": "w-parent", "answered_by": condition,
+    }))
+    append(home, Fact(kind="ask.presentation", by="strand:s-test-web001", id="ask.presentation:shown",
+                      data={"wish": ident, "ask_type": ask_type, "steps": ["first\n  second"], "rec": "Pick B"}))
+    assert parts.step() and _board_has_ask(parts, ident)
+    wait = {"at": datetime.now(timezone.utc).isoformat(), "wait": {"on": f"wish:{ident}", "was": "heard"}}
+    server = serve(parts, 0)
+    try:
+        port = server.server_address[1]
+        data = {"body": "client body", "thread": "web", "wish": ident, "ask_action": action}
+        for token in ("stale", "shown", "shown"):
+            assert post(port, data | {"ask_request": token}, **page(port))[0] == 200
+            drain(home, "mine", root / "loom/connectors/mine/state/in")
+        facts = read_facts(home)
+        found = wishes(facts)
+        assert found[ident].state == expected
+        if action == "your-call" and ask_type == "action":
+            assert not any(f.kind == "letter" for f in facts)
+        else:
+            [letter] = [f for f in facts if f.kind == "letter"]
+            assert letter.data["from"] == "person:ada" and letter.data["links"] == [ident]
+            assert letter.data["body"] == {
+                "done": "Done.", "decline": "I'm not doing it.",
+                "your-call": "Go with your recommendation: Pick B",
+            }[action]
+        assert bool(outcome(None, wait, facts, found, {}, datetime.now(timezone.utc))) == (expected == "answered")
+
+    finally:
+        parts.stop.set()
+        server.shutdown()
+        server.server_close()
+
+
 def test_a_retried_send_with_a_file_answers_the_same_letter_and_files_it_once(parts):
     """The board retries a send whose answer was lost under the same draft id: the second post names tokens the
     first already spent, and it is the same letter, not a refusal and not a second blob."""

@@ -301,7 +301,7 @@ def ingest(home, name, fm, attachments, authorize=None):
 
 def _ingest_ask_action(home, name, fm, facts, source, source_id, action, authorize):
     """The typed action binds to the ask without becoming an ordinary person reply."""
-    from .ask_actions import action_message_id, apply_ask_action, check_action, resident_close
+    from .ask_actions import action_message_id, answer_matches, apply_ask_action, check_action, resident_close
     from .board import person_of
     from .connector_ownership import require
     from .lifecycle import main_snapshot
@@ -334,6 +334,9 @@ def _ingest_ask_action(home, name, fm, facts, source, source_id, action, authori
                 return
         else:
             head = waits_on(found, main_snapshot(home), include_deferred=True).get(wish)
+        item = found.get(wish)
+        if not answer_matches(item, action, fm["id"].rsplit(":", 1)[-1]):
+            return
         if head == "operator":
             try:
                 head = "person:" + person_of(home, None)[0]
@@ -347,10 +350,11 @@ def _ingest_ask_action(home, name, fm, facts, source, source_id, action, authori
             "from": sender, "text": fm["body"], "to": f"thread:{found[wish].thread}", "blobs": [],
             "label": {"taint": False, "audience": ["self"]}, "wish": wish, "ask_action": action,
             **({"close": close["id"]} if close else {}),
+            **({"presentation": item.presentation} if item and item.presentation else {}),
         }))
     require(home, name, authorize)
     apply_ask_action(home, source.data["wish"], action, request_id=source.id,
-                     close=source.data.get("close"))
+                     close=source.data.get("close"), source=source)
 
 
 def heard(home, letter_id, data):

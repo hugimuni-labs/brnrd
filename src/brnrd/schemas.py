@@ -623,7 +623,7 @@ class LoomLetterPost(BaseModel):
     # The ledger id of the letter this one answers: the loom binds it as a chat's reply (connector.reply_for_letter).
     # The cloud holds no ledger, so an id naming no letter lands unbound at the loom rather than refused here.
     re: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.:/%#-]{1,200}$")
-    ask_action: Literal["your-call", "later", "reopen"] | None = None
+    ask_action: Literal["your-call", "later", "reopen", "done", "decline"] | None = None
     ask_request: str | None = None
 
     @field_validator("files")

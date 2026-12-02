@@ -256,6 +256,8 @@ def calls_of(threads: list[dict], told: dict, facts=()) -> dict[str, list[dict]]
         if not head.startswith("thread:") and w.state != "delivered":
             call = {"kind": "ask", "wish": ident, "line": w.line, "waits": head, "actionable": True,
                     "at": _iso(raised.get(ident, w.at)), "raised": raised.get(ident, w.at)}
+            if w.ask_type:
+                call.update(ask_type=w.ask_type, steps=w.steps, rec=w.rec, presentation=w.presentation)
             if parent := told.get(w.parent):
                 call["parent"] = parent.id
                 call["blocks"] = parent.line
