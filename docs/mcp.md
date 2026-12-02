@@ -30,7 +30,7 @@ The version is exact and the integrity is the registry's (`npm view PACKAGE@VERS
 
 Use the SHA-256 from the release's wheel file details on PyPI. For a release with a wheel per platform, list the SHA-256 of each approved wheel in an array. Import chooses the best compatible approved wheel for the current Python and platform, then hashes the bytes before installing. Use `"bin"` to select a console script when the wheel declares several.
 
-PyPI import needs `uv`, GitHub and PyPI access. It refuses packages or dependencies that need a source build. Dependencies resolve once at import and are installed alongside the server in the kit version's `mcp/<id>/site/` directory. The author pin covers the server wheel. No package code runs during import. Each launch uses the recorded Python interpreter and installed console entry from local files, with no package manager or network fetch. Reimport into a clean kit directory when moving between platforms or changing the Python interpreter.
+PyPI import needs `uv`, GitHub and PyPI access. It refuses packages or dependencies that need a source build. Dependencies resolve once at import and are installed alongside the server in the kit version's `mcp/<id>/site/` directory. The author pin covers the server wheel. The install receipt lists each resolved distribution and the SHA-256 of the specific wheel that was installed. No package code runs during import. Each launch checks that the distribution names and versions match the receipt, then starts the recorded local Python and console entry with no network fetch. If the interpreter disappeared or the distributions drifted, run the same `kit import` again. It rebuilds the affected PyPI server after staging a complete replacement.
 
 A local executable entry uses an ID, an absolute executable path and literal arguments.
 
@@ -58,4 +58,12 @@ The same letter can authorize successive commands within its scope. Use a `look`
 
 Use `KIT/SERVER@COMMIT` when more than one installed version declares the same server. Each connection ends with its command, so server session state is lost between invocations. The runtime supervises and reaps the direct server child. Descendants can outlive that connection and are outside the runtime's process supervision. A process per room and server with idle expiry is follow-up work. A timeout ends the connection and the receipt can report an unknown outcome. Review that outcome before making another call. The audit journal stores request and result digests alongside the scope and outcome.
 
-This release supports stdio and refuses entries that require keys.
+## Keys for stdio servers
+
+Add `"keys": ["BRAVE_API_KEY"]` to the server entry for [Brave's published stdio server](https://github.com/brave/brave-search-mcp-server/blob/main/server.json), alongside its npm version, integrity and arguments. Put variable names in the manifest.
+
+After importing the kit, the owner runs `brnrd mcp-key KIT/SERVER BRAVE_API_KEY --home PATH` from their own terminal. The prompt hides the input and confirms the variable name after storage. The same command replaces the value for that home, server and name. macOS uses the login user's Keychain. Linux uses the desktop Secret Service through libsecret's `secret-tool`. A missing, locked or inaccessible store prevents use of the keyed server. The command accepts neither piped input nor calls from a loom room.
+
+A keyed launch needs a separate owner scope even for discovery. Append `with keys BRAVE_API_KEY` to the normal scope and to the mark. With several keys, list the names in alphabetical order separated by commas. A call still needs its final mark with the input digest. A missing key is named in the refusal. The runtime has no credential read verb.
+
+The child receives the named credentials in its environment. Stdout stays inside the client until it has replaced exact matching strings in the result and field names with a redaction marker. Server stderr is discarded. A redacted call prints `"redacted": true` next to its receipt, and the journal records the flag and the digest of the scrubbed output. Results may contain transformed forms of data that exact string matching cannot identify. Use only a reviewed server you trust with the credential. The operating system controls access by other processes running as your login user.

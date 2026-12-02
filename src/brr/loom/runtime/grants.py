@@ -154,9 +154,13 @@ def mcp_scopes(what: str) -> tuple[str, ...]:
     action = what.split()
     if len(action) < 3 or action[0] != "mcp" or action[1] not in ("tools", "call"):
         return ()
-    server = f"mcp use {action[2]}"
+    suffix = ""
+    if len(action) >= 6 and action[-3:-1] == ["with", "keys"]:
+        suffix = " " + " ".join(action[-3:])
+        action = action[:-3]
+    server = f"mcp use {action[2]}{suffix}"
     if action[1] == "call" and len(action) == 5:
-        return server, f"mcp call {action[2]} {action[3]}"
+        return server, f"mcp call {action[2]} {action[3]}{suffix}"
     return (server,)
 
 

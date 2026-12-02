@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 from datetime import datetime, timezone
@@ -66,9 +67,13 @@ def _manifest(path: Path, unsigned: bool = False) -> tuple[dict, list[str]]:
         if (len(files) < 2 and not data["mcp_servers"]) or len(files) != len(set(files)):
             raise ValueError("expected at least one skill or MCP server and unique file paths")
         from .mcp_install import pin
+        from .mcp_keys import names
         for spec in data["mcp_servers"]:
             if isinstance(spec, dict):
                 pin(spec)
+                names(spec)
+                if unsigned and "key" in spec:
+                    raise ValueError('declare MCP key names in "keys", a list of environment variable names')
         ids = [spec.get("id") for spec in data["mcp_servers"] if isinstance(spec, dict)]
         if len(ids) != len(set(map(repr, ids))):
             raise ValueError("each MCP server in a kit needs its own id")
@@ -130,6 +135,7 @@ def _install(root: Path, manifest: Path) -> Path:
         return True
 
     if installed():
+        _repair_pypi(target, data["mcp_servers"])
         return target
     with TemporaryDirectory(prefix=".import-", dir=target.parent) as temporary:
         scratch = Path(temporary)
@@ -152,6 +158,40 @@ def _install(root: Path, manifest: Path) -> Path:
             if not installed():
                 raise
     return target
+
+
+def _repair_pypi(target: Path, specs: list) -> None:
+    from . import mcp_install, mcp_pypi
+
+    entries = [spec for spec in specs if isinstance(spec, dict) and "pypi" in spec]
+    if not entries:
+        return
+    base = target / "mcp"
+    if base.is_symlink():
+        raise ValueError("kit directories must not be symlinks")
+    # Concurrent reimports serialize under the version; a failed fetch leaves
+    # every existing server in place. Rebuild only the damaged PyPI server.
+    fd = os.open(target / ".repair.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "rb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        for spec in entries:
+            destination = base / spec["id"]
+            try:
+                mcp_pypi.command(destination, spec)
+            except ValueError:
+                with TemporaryDirectory(prefix=".repair-", dir=target) as scratch:
+                    staged = Path(scratch)
+                    mcp_install.install(staged, [spec])
+                    base.mkdir(exist_ok=True)
+                    backup = staged / "previous"
+                    if destination.exists() or destination.is_symlink():
+                        destination.rename(backup)
+                    try:
+                        (staged / "mcp" / spec["id"]).rename(destination)
+                    except OSError:
+                        if backup.exists() or backup.is_symlink():
+                            backup.rename(destination)
+                        raise
 
 
 def _installed(root: Path):
