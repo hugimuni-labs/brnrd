@@ -86,7 +86,7 @@ test('a picture picked in the box at 390 px is put, previewed, sent on the lette
 	const preview = composer.locator('.attached-file img');
 	await preview.waitFor();
 	equal(await preview.getAttribute('alt'), 'Screenshot 2026-12-02.png');
-	equal(await preview.evaluate((img) => img.complete && img.naturalWidth), 120);
+	equal(await preview.evaluate((img) => img.decode().then(() => img.naturalWidth)), 120);
 	await say.fill('the board on my phone');
 	if (shots) await page.screenshot({ path: join(shots, 'files-preview.png') });
 
@@ -107,7 +107,7 @@ test('a picture picked in the box at 390 px is put, previewed, sent on the lette
 	const sent = page.locator('[data-letter="letter:test:1"]').first();
 	const thumb = sent.locator('.thumbs a img');
 	await thumb.waitFor();
-	equal(await thumb.evaluate((img) => img.complete && img.naturalWidth), 120);
+	equal(await thumb.evaluate((img) => img.decode().then(() => img.naturalWidth)), 120);
 	equal(await sent.locator('.thumbs a').getAttribute('target'), '_blank');
 	if (shots) {
 		await sent.scrollIntoViewIfNeeded();
