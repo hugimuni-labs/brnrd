@@ -145,7 +145,8 @@
 			white-space: nowrap;
 			scrollbar-width: none;
 		}
-		.chips button {
+		/* .brd .overview button clears borders and colours on every button; these read as buttons */
+		.made .chips button {
 			display: inline-flex;
 			min-height: 32px;
 			flex: none;
@@ -155,7 +156,7 @@
 			padding: 3px 7px;
 			font-size: 12px;
 		}
-		.chips button[aria-pressed='true'] {
+		.made .chips button[aria-pressed='true'] {
 			background: #171717;
 			color: #fff;
 			border-color: #222;
@@ -199,29 +200,34 @@
 		.trail button {
 			min-height: 30px;
 		}
-		.thread-name {
+		.made .meta .thread-name {
 			color: var(--thread-colour);
 			font-weight: 600;
 		}
 		.trail {
 			display: flex;
-			flex-wrap: wrap;
+			flex-wrap: nowrap;
 			align-items: center;
+			min-width: 0;
 			column-gap: 4px;
 			margin-top: 2px;
 			font-size: 12px;
+		}
+		.trail > * {
+			flex: none;
 		}
 		.trail button {
 			text-decoration: underline;
 			text-underline-offset: 2px;
 		}
-		.trail-wish {
-			max-width: 200px;
+		.made .trail .trail-wish {
+			flex: 0 1 auto;
+			min-width: 0;
 			overflow: hidden;
 			text-overflow: ellipsis;
 			white-space: nowrap;
 		}
-		.correct {
+		.made .made-row .correct {
 			position: absolute;
 			top: 50%;
 			right: 0;

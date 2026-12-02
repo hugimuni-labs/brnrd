@@ -8,10 +8,11 @@ import { T0, fixture, reindex } from './fixture.mjs';
 
 const DAY = 86_400_000;
 const iso = (ms) => new Date(ms).toISOString().replace(/\.\d+Z$/, 'Z');
-const now = Date.now();
-const today = iso(now - 60_000);
-const yesterday = iso(now - DAY);
-const older = iso(now - 5 * DAY);
+// From the current UTC date, never in the future: today at 00:00Z, yesterday and five days back at midday.
+const midnight = Date.parse(new Date().toISOString().slice(0, 10) + 'T00:00:00Z');
+const today = iso(midnight);
+const yesterday = iso(midnight - DAY / 2);
+const older = iso(midnight - 4.5 * DAY);
 const day = (at) =>
 	new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 
@@ -104,6 +105,14 @@ test('each step of a row trail opens what it names, and Correct arms the write b
 		(await row().getByRole('group', { name: 'Trace this work' }).innerText()).replace(/\s+/g, ' '),
 		'letter 10-27 09:00 · wish “alpha happens” · code'
 	);
+
+	// one line: every step on the same row, the wish step shrinking with an ellipsis
+	const tops = await row()
+		.locator('.trail > *')
+		.evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().top)));
+	ok(Math.max(...tops) - Math.min(...tops) <= 6, 'the trail stays on one line: ' + tops);
+	const correct = row().getByRole('button', { name: 'Correct' });
+	equal(await correct.evaluate((e) => getComputedStyle(e).borderTopWidth), '1px');
 
 	await row().locator('[data-trail="this"]').click();
 	await B.page.locator('[data-sheet="alpha"] [data-item="wish.result:alpha"].highlight').waitFor();
