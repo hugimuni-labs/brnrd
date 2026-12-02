@@ -2,7 +2,22 @@
 
 `brnrd runtime mcp list` shows server IDs and kit commits from installed reviewed manifests. It works offline. A draft's `mcp_declarations` are discoveries for review. Put a reviewed local entry in `mcp_servers` before signing and importing the kit.
 
-An entry uses an ID, an absolute executable path and literal arguments.
+A published npm server takes four lines. [examples/kits/everything.json](../examples/kits/everything.json) lists the Everything reference server this way:
+
+```json
+{
+  "id": "everything",
+  "npm": "@modelcontextprotocol/server-everything@2.4.0",
+  "integrity": "sha512-UmDlgGHtETDRXDlnOGZtBCLkfY8Gjq45RsyJ0i3qMbfculso+nK33n5bJahAzL68Gi80BZqdhzE/lCiUG3HCBA==",
+  "args": ["stdio"]
+}
+```
+
+The version is exact and the integrity is the registry's (`npm view PACKAGE@VERSION dist.integrity`). Add `"bin"` when the package has more than one. A kit may list MCP servers and no skills; its `source` is then the server's own repository at the reviewed commit, for the licence.
+
+`kit import` installs the package into the kit version's directory under `mcp/<id>/`, with lifecycle scripts off. It refuses, and installs nothing, unless the lock holds that exact version with that integrity and every dependency came from the registry with an integrity. Dependencies resolve once, at import, within the ranges the package declares; the lock written then is the record, and its digest is checked at every launch. A launch runs `node` and the package's bin entry from that directory and fetches nothing, so it works with no network. Import needs `node`, `npm` and network access to GitHub and the registry. Use needs only `node`.
+
+A local executable entry uses an ID, an absolute executable path and literal arguments.
 
 ```json
 {
