@@ -133,6 +133,7 @@
 			</div>
 			{#each newestFirst ? [...rows].reverse() : rows as { call, thread } (call.wish + ':' + (call.delivery_id ?? ''))}
 				{@const ask = call.kind === 'ask'}
+				{@const receipt = ask ? b.askReceipt(call.wish) : ''}
 				{@const own = byWish.get(call.wish)}
 				{@const w = (ask && call.parent ? byWish.get(call.parent) : undefined) ?? own}
 				{@const name = own?.thread || thread}
@@ -167,7 +168,9 @@
 						</div>
 					{/if}
 					<div class="actions">
-						{#if ask}
+						{#if receipt}
+							<p class="ask-feedback" role="status">{receipt}</p>
+						{:else if ask}
 							<button
 								type="button"
 								disabled={b.sending.has(call.wish)}
@@ -197,6 +200,9 @@
 							>
 						{/if}
 					</div>
+					{#if ask && b.askErrors.get(call.wish)}
+						<p class="ask-feedback ask-error" role="alert">{b.askErrors.get(call.wish)}</p>
+					{/if}
 				</article>
 			{/each}
 		{/each}
@@ -346,6 +352,14 @@
 		}
 		.phone-result :global(.rs-go) {
 			margin-left: auto;
+		}
+		.ask-feedback {
+			margin: 0;
+			font-weight: 600;
+		}
+		.ask-error {
+			margin-top: 8px;
+			color: #a5221b;
 		}
 		.actions {
 			display: flex;
