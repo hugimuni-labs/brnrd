@@ -30,7 +30,7 @@ test('the server takes the letter but its answer is lost: the text stays, one se
 			await route.abort('failed');
 		});
 		await page.locator('#say').fill('Did you get this one?');
-		await page.getByRole('button', { name: 'send', exact: true }).click();
+		await page.getByRole('button', { name: /^send(?: to .+)?$/ }).click();
 		await page.waitForFunction(() => document.querySelector('#compose [role="status"]'));
 		assert.equal(await line(page).textContent(), 'not sent yet, trying again');
 		assert.equal(await page.locator('#say').inputValue(), 'Did you get this one?');
@@ -62,7 +62,7 @@ test('a lost answer is tried again until the server answers, and then the box cl
 			await route.continue();
 		});
 		await page.locator('#say').fill('Second try lands');
-		await page.getByRole('button', { name: 'send', exact: true }).click();
+		await page.getByRole('button', { name: /^send(?: to .+)?$/ }).click();
 		await page.waitForFunction(() => !document.querySelector('#say').value, null, {
 			timeout: 15_000
 		});
@@ -88,7 +88,7 @@ test('a refusal says so in plain words and keeps the text; nothing is tried agai
 			});
 		});
 		await page.locator('#say').fill('To a thread that went away');
-		await page.getByRole('button', { name: 'send', exact: true }).click();
+		await page.getByRole('button', { name: /^send(?: to .+)?$/ }).click();
 		await page.waitForFunction(() => document.querySelector('#compose [role="status"]'));
 		assert.equal(await line(page).textContent(), 'not sent: unknown thread');
 		assert.equal(await page.locator('#say').inputValue(), 'To a thread that went away');
@@ -111,7 +111,7 @@ test('a draft that cannot be saved is never a send error, and the letter still g
 		assert.doesNotMatch(await page.locator('#compose').textContent(), raw);
 		assert.match(await page.locator('#compose .note').textContent(), /kept on this device/);
 		await page.locator('#say').fill('Sent now');
-		await page.getByRole('button', { name: 'send', exact: true }).click();
+		await page.getByRole('button', { name: /^send(?: to .+)?$/ }).click();
 		await waitFor(() => loom.sent.length === 1);
 		assert.equal(loom.sent[0].body, 'Sent now');
 		await page.waitForFunction(() => !document.querySelector('#say').value);
@@ -372,7 +372,7 @@ test('at 390px a send from the overview opens the conversation with the letter a
 		await ov.evaluate((p) => (p.scrollTop = 60));
 		const before = await ov.evaluate((p) => p.scrollTop);
 		await page.locator('#say').fill('Seen landing');
-		await page.getByRole('button', { name: 'send', exact: true }).click();
+		await page.getByRole('button', { name: /^send(?: to .+)?$/ }).click();
 		await chat(page).locator('[data-letter="letter:test:1"]').waitFor();
 		await chatAtNewest(page);
 		assert.ok(await inView(page, '.conversation-sheet [data-letter="letter:test:1"]'));
@@ -385,7 +385,7 @@ test('at 390px a send from the overview opens the conversation with the letter a
 	}
 });
 
-test('at 390px a letter written on the overview and sent from a thread goes to the conversation; back returns to the thread', async () => {
+test('at 390px send in the conversation opened from a thread stays in the conversation; back returns to the thread', async () => {
 	const parts = long();
 	const thread = parts['thread/bravo'];
 	// Give the sheet meaningful overflow even after the composer clears the draft.
@@ -400,14 +400,16 @@ test('at 390px a letter written on the overview and sent from a thread goes to t
 	const B = await open({ viewport: PHONE, parts: reindex(parts) });
 	try {
 		const { page } = B;
-		await page.locator('#say').fill('Written on the overview');
 		await page.evaluate(() => window.__board.go('bravo'));
 		await page.waitForFunction(() => window.__board.onScreen === 'bravo');
 		const bravo = page.locator('[data-column="bravo"] .messages');
 		await bravo.evaluate((p) => (p.scrollTop = 30));
 		const before = await bravo.evaluate((p) => p.scrollTop);
 		assert.equal(before, 30);
-		await page.getByRole('button', { name: 'send', exact: true }).click();
+		await page.locator('[data-sheet="bravo"] #compose .face').click();
+		const conversation = chat(page);
+		await conversation.locator('#say').fill('Written in brnrd');
+		await conversation.getByRole('button', { name: 'send', exact: true }).click();
 		await chat(page).locator('[data-letter="letter:test:1"]').waitFor();
 		await chatAtNewest(page);
 		assert.equal(B.loom.sent[0].thread, undefined);

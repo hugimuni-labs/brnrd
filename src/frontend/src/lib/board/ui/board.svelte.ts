@@ -574,6 +574,13 @@ export class Board {
 			/* Storage can be unavailable; keep the draft in this page. */
 		}
 	}
+	retargetDraft(thread: string) {
+		if (this.sendingMessage || this.answering || this.armed || !this.draft.trim()) return;
+		if (this.draftThread === thread) return;
+		this.draftThread = thread;
+		this.keep();
+		void this.saveDraft();
+	}
 	typeDraft(body: string, screen?: string) {
 		if (this.draftNote === ASIDE_SENT) this.draftNote = '';
 		this.#typedAt = Date.now();

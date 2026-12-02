@@ -1,8 +1,9 @@
 <script lang="ts">
 	import Mark from '../../Mark.svelte';
-	import { wishMark } from '../item.ts';
-	import { bst, sortThreads } from '../order.ts';
-	import { ROW_MARK } from '../overview.ts';
+	import { allCalls, callsForThread } from '../calls.ts';
+	import { threadWishes } from '../ledger.ts';
+	import { timeline, timelineLetters, timelineWishes, type TimelineNode } from '../timeline.ts';
+	import { bst, byThread, sortThreads } from '../order.ts';
 	import { hm, threadColour } from '../text.ts';
 	import { board } from './board.svelte.ts';
 	import type { Thread } from '../types.ts';
@@ -16,17 +17,8 @@
 	const threads = $derived(sortThreads(b.model?.threads ?? [], new Map()));
 	const wishes = $derived(b.model?.wishes ?? []);
 	const byWish = $derived(new Map(wishes.map((w) => [w.wish, w])));
-	const byThread = $derived.by(() => {
-		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- assembled as one value
-		const grouped = new Map<string, typeof wishes>();
-		for (const w of wishes) {
-			if (!w.thread) continue;
-			const rows = grouped.get(w.thread) ?? [];
-			rows.push(w);
-			grouped.set(w.thread, rows);
-		}
-		return grouped;
-	});
+	const boardCalls = $derived(allCalls(b.model?.threads ?? []));
+	const lettersByThread = $derived(byThread(b.letters));
 	const calls = $derived([...b.lists.judge, ...b.lists.asks]);
 	const callThreads = $derived(
 		new Set(
@@ -41,13 +33,20 @@
 	const judging = $derived(
 		new Set(b.lists.judge.map(({ thread, call }) => byWish.get(call.wish)?.thread || thread))
 	);
-	const related = (t: Thread) => [
-		...(byThread.get(t.id) ?? []),
-		...(t.opened_for ?? []).flatMap(({ wish }) => {
-			const w = byWish.get(wish);
-			return w && w.thread !== t.id ? [w] : [];
-		})
-	];
+	const related = (t: Thread) => threadWishes(t, lettersByThread.get(t.id) ?? [], wishes).W;
+	const beads = (t: Thread) => {
+		const own = related(t);
+		const history = timelineWishes(own, wishes);
+		const letters = timelineLetters(
+			history,
+			lettersByThread.get(t.id) ?? [],
+			b.model?.byId ?? new Map()
+		);
+		return timeline(t, history, letters, callsForThread(t, own, boardCalls), b.pending)
+			.filter((n): n is TimelineNode => 'mark' in n)
+			.slice(-6)
+			.reverse();
+	};
 	const visible = $derived(
 		threads.filter(
 			(t) => !picked || callThreads.has(t.id) || related(t).some((w) => w.goal === picked)
@@ -66,17 +65,8 @@
 </script>
 
 {#snippet row(t: Thread)}
-	{@const recent = related(t)
-		.slice()
-		.sort((a, b) => (b.at ?? '').localeCompare(a.at ?? ''))}
-	{@const marks = t.row?.length
-		? t.row
-				.slice()
-				.reverse()
-				.map(([wish, mark]) => ({ wish, mark: ROW_MARK[mark] }))
-		: recent.slice(0, 5).map((w) => ({ wish: w.wish, mark: wishMark(w) }))}
-	{@const headline =
-		t.activity?.[0]?.line || byWish.get(marks[0]?.wish)?.line || t.title || t.board?.why}
+	{@const marks = beads(t)}
+	{@const headline = marks[0]?.line || t.activity?.[0]?.line || t.title || t.board?.why}
 	{@const at = [t.last_at, t.letter_at, t.board?.since, t.opened_at, t.activity?.[0]?.at]
 		.filter(Boolean)
 		.sort()
@@ -100,12 +90,14 @@
 		</span>
 		<span class="row-detail">
 			<span class="headline">{headline}</span>
+		</span>
+		{#if marks.length}
 			<span class="beads">
-				{#each marks as { wish, mark } (wish)}
-					<Mark m={mark} />
+				{#each marks as { id, mark } (id)}
+					<span><Mark m={mark} /></span>
 				{/each}
 			</span>
-		</span>
+		{/if}
 	</button>
 {/snippet}
 
@@ -181,8 +173,14 @@
 	}
 	.beads {
 		display: flex;
-		margin-left: auto;
-		flex: none;
+		gap: 13px;
+		align-items: center;
+		min-height: 16px;
+		background: linear-gradient(to right, #d0d0d0 45%, transparent) center / 100% 1px no-repeat;
+	}
+	.beads > span {
+		display: flex;
+		background: #fff;
 	}
 	.phone-work .quiet-toggle,
 	.phone-work .clear {
