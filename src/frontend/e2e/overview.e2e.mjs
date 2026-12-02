@@ -103,7 +103,7 @@ test('the first screen holds the switch and the threads that still have work', a
 	equal(await yours.getAttribute('aria-pressed'), 'true');
 	equal(await B.page.locator('[data-focus-switch]').count(), 0);
 	equal(await yours.locator('strong').innerText(), '3');
-	const feed = B.page.locator('[aria-label="Yours"]');
+	const feed = B.page.locator('#overview .messages[aria-label="Yours"]');
 	deepEqual(
 		await feed.locator('article').evaluateAll((rows) => rows.map((row) => row.dataset.yoursWish)),
 		['w-grammar0000000', BRAVO, 'w-delta0000000']
@@ -164,7 +164,13 @@ test('the first screen holds the switch and the threads that still have work', a
 	await grammar.getByRole('button', { name: 'Not now' }).click();
 	equal(await grammar.count(), 0);
 	await feed.getByRole('button', { name: 'Show deferred asks' }).click();
-	await grammar.getByRole('button', { name: 'ask', exact: true }).click();
+	const trail = grammar.getByRole('button', { name: 'ask', exact: true });
+	await B.page.setViewportSize({ width: 390, height: 420 });
+	await feed.evaluate((p) => (p.scrollTop = 48));
+	await trail.scrollIntoViewIfNeeded();
+	const scroll = await feed.evaluate((p) => p.scrollTop);
+	ok(scroll > 0, 'the highlighted ask opens from a scrolled Yours feed');
+	await trail.click();
 	const item = B.page.locator(
 		'[data-sheet="charlie"] [data-item="w-grammar0000000:ask"].highlight'
 	);
@@ -173,7 +179,12 @@ test('the first screen holds the switch and the threads that still have work', a
 	await sheet.locator('svg[data-kind="letter"]').first().waitFor();
 	await shot('item');
 	await sheet.locator('.home').click();
-	await B.page.waitForFunction(() => !window.__board.sheet);
+	await sheet.waitFor({ state: 'detached' });
+	await B.page.waitForFunction(
+		(top) => document.querySelector('#overview .messages[aria-label="Yours"]')?.scrollTop === top,
+		scroll
+	);
+	await B.page.setViewportSize({ width: 390, height: 844 });
 	await sw.locator('[data-phone-place="work"]').click();
 	await shot('work');
 	const bottom = Math.min(board.y + board.height, (await box('#compose')).y);
