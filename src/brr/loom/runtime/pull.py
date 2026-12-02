@@ -49,9 +49,10 @@ def flavour(facts, ask, found: dict, room: Path | None, closed=frozenset(), *,
     return ("moved", why) if why else ("live", "")
 
 
-def thread_asks(found: dict, thread: str, main: str) -> list:
+def thread_asks(found: dict, thread: str, main: str, *, now: datetime | None = None) -> list:
     """The open asks a boundary shows: its thread's, or every thread's at the home thread."""
-    return sorted((w for w in found.values() if w.sender == "resident" and w.open
+    at = (now or datetime.now(timezone.utc)).timestamp()
+    return sorted((w for w in found.values() if w.sender == "resident" and w.open and not w.deferred(at)
                    and (thread == main or w.thread == thread)), key=lambda w: w.born or w.at)
 
 
@@ -67,7 +68,7 @@ def band_line(facts, found: dict, thread: str, main: str, room: Path | None = No
     from .wishes import _short
     now = now or datetime.now(timezone.utc)
     order = {"stale": 0, "moved": 1, "live": 2}
-    asks = thread_asks(found, thread, main)
+    asks = thread_asks(found, thread, main, now=now)
     if not asks:
         return ""
     raised = last_raises(facts, room, {ask.id for ask in asks}) if room is not None else {}

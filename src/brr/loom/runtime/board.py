@@ -611,8 +611,9 @@ def board_threads(home: Home, facts, config, person: str | None = None, typed: d
             continue
         left[w.thread] = left.get(w.thread, 0) + 1
     from .waits import parker, unresolved
+    now = time.time()
     for wish, read in unresolved(raw, facts):
-        if read.get("by") == "person":
+        if read.get("by") == "person" or wish.deferred(now):
             continue
         thread = parker(home, facts, wish, read)
         at = _iso(read["at"])
@@ -622,7 +623,6 @@ def board_threads(home: Home, facts, config, person: str | None = None, typed: d
     from .owners import unanswered_by_thread
     marks = thread_marks(snap.get("threads") or [], raw, unanswered_by_thread(facts, main_snapshot(home)))
     lap("marks")
-    now = time.time()
     person_owed = _person_owed(facts, home)
     lap("owed")
     for t in snap.get("threads") or []:
@@ -1186,6 +1186,7 @@ class Parts:
         self.bead_deltas: dict[str, dict] = {}  # previous beads hash → delta, for GET ?since=
         self.revision = None
         self.verdict_deadline: float | None = None
+        self.ask_deadline: float | None = None
         self.taped, self.tape_at = False, None  # a tape move not shown yet; when the last one was
         self.usage = None  # loom/usage stamp at the last fuel read; the status line reads those files live
         # Which strand typed a letter through the board: the board's own note, outside the self repo.
@@ -1212,10 +1213,17 @@ class Parts:
                     main_tip(repo) if (repo / ".git").exists() else "")
         now = time.monotonic()
         usage = self._usage_stamp()
-        verdict_aged = self.verdict_deadline is not None and self.verdict_deadline < time.time()
-        if revision != self.revision or typed or verdict_aged or not self.parts:
+        wall = time.time()
+        verdict_aged = self.verdict_deadline is not None and self.verdict_deadline < wall
+        ask_due = self.ask_deadline is not None and self.ask_deadline <= wall
+        if revision != self.revision or typed or verdict_aged or ask_due or not self.parts:
             self.revision, self.taped, self.tape_at = revision, False, now
             with projection_cache(self.cache), probe("recompute"):
+                self.ask_deadline = min(
+                    (w.deferred_until for w in told_of(facts).values()
+                     if w.sender == "resident" and w.deferred(wall) and w.open),
+                    default=None,
+                )
                 parts = compute(self.home, facts, self.config_of(), self.tape.tools, self.tape.live, self.person,
                                 self.typed)
             self.verdict_deadline = min(

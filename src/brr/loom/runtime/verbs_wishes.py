@@ -6,6 +6,7 @@ import json
 import os
 import re
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -772,7 +773,8 @@ def cmd_wishes(args):
         buckets = {name: [] for name in ("in hand", "asks (yours)", "delivered", "heard", "done")}
         from .lifecycle import main_snapshot
         told = wishes(read_facts(home))
-        heads = waits_on(told, main_snapshot(home))
+        now = time.time()
+        heads = waits_on(told, main_snapshot(home), now=now)
         if args.queues:
             from .queues import queues, render, render_idle
             found = queues(told, heads)
@@ -780,6 +782,8 @@ def cmd_wishes(args):
             return 0
         rows = sorted(told.values(), key=lambda w: (w.at, w.id), reverse=True)
         for w in rows:
+            if w.open and w.sender == "resident" and w.deferred(now):
+                continue
             if (args.thread and w.thread != args.thread) or (not args.all and not w.open):
                 continue
             bucket = ("done" if not w.open else "asks (yours)" if w.sender == "resident" else
