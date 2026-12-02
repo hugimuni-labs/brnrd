@@ -1,7 +1,6 @@
-// One word for each thing (marks.html part 6): walk the overview with its desk, a thread's outline with its history
-// open, and the conversation, and read every word a person sees. None of the old ones may be there: the board says
-// "waits for you", "ask", "to judge", "delivery", "verdict", "my move" and "conversation", and a wish is "not started",
-// "in work" or "closed" (its five stages are the outline's history rows, with their times).
+// One word for each thing (marks.html part 6): walk the places, a thread's timeline and the brnrd chat on a desktop,
+// and read every word a person sees. None of the old ones may be there: the board says "waits for you", "ask",
+// "to judge", "delivery", "verdict", "my move" and "conversation".
 import { after, before, test } from 'node:test';
 import { equal, ok } from 'node:assert/strict';
 import { open, show } from './harness.mjs';
@@ -32,7 +31,7 @@ const home = () => {
 
 let B;
 before(async () => {
-	B = await open({ parts: home(), viewport: { width: 1200, height: 871 }, opened: null });
+	B = await open({ parts: home(), viewport: { width: 1200, height: 871 } });
 });
 after(() => B?.close());
 
@@ -60,33 +59,26 @@ const headings = () =>
 		es.filter((e) => e.getClientRects().length).map((e) => e.textContent.trim())
 	);
 
-test('the overview and its desk use the one words', async () => {
-	await B.page.locator('#desk').waitFor();
-	const text = await clean('the overview');
-	ok(/waits for you/.test(text));
-	ok(/to judge/.test(text));
+test('the places use the one words', async () => {
+	await B.page.locator('#overview [data-yours-wish]').first().waitFor();
+	const text = await clean('the places');
+	ok(/judge/.test(text));
 	ok(/\basks?\b/.test(text));
 });
 
-test('a thread outline, history open, says three wish words and keeps the stages in the history', async () => {
+test("a thread's timeline says the one words, and its heading what waits", async () => {
 	await show(B.page, 'bravo');
-	await B.page.$$eval('[data-column="bravo"] .outline-history', (ds) =>
-		ds.forEach((d) => (d.open = true))
-	);
-	const text = await clean('the thread outline');
-	ok(/to judge|agreed|corrected|dropped/.test(text), 'a verdict word is on the outline');
-	const stages = await B.page.$$eval('[data-column="bravo"] .stamp', (es) =>
-		es.map((e) => e.textContent)
-	);
-	for (const s of stages) ok(!/\b(heard|read|granting)\b/.test(s), `a stage word on a stamp: ${s}`);
+	const text = await clean('the thread timeline');
+	ok(/waits for you/.test(text), 'the heading says what waits');
+	ok(/delivery|to judge|agreed|corrected|dropped/.test(text), 'a delivery or verdict word');
 });
 
-test('the conversation is named so, as a heading and as a tag', async () => {
+test('the chat is named brnrd, and inbox is never a heading or a tag', async () => {
 	await show(B.page, 'inbox');
-	await clean('the conversation');
+	await clean('the chat');
 	const named = await headings();
 	ok(
-		named.some((h) => /conversation/.test(h)),
+		named.some((h) => /brnrd/.test(h)),
 		named.join(' | ')
 	);
 	for (const h of named) equal(/\binbox\b/i.test(h), false, `inbox as a heading or tag: ${h}`);

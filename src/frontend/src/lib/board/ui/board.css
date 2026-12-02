@@ -1675,7 +1675,7 @@
 		font-weight: 400;
 	}
 	.brd #overview {
-		flex-basis: 300px;
+		flex-basis: 360px;
 		border-top: 0;
 	}
 	/* one line per thread: the name, its one mark at the end; one wish's words under the name */
@@ -2977,38 +2977,62 @@
 	border-top: 1px solid #171717;
 }
 
-/* Three columns (slice 5, figure F4): from 1200 px the first column is the phone screen whole at 390, the second is the
-   conversation, always open, the third is the one opened thread, drawn as the sheet is drawn on a phone, or what waits
-   (the desk, a goal, the stream) when none is open. Last in the file, so the 800 px desktop rules above stand under it;
-   below 1200 nothing here applies. The switch re-draws the first column only: the other two are siblings of it in
-   the row, with a box of their own each. */
+/* Three columns (slice 5, desk-flow layout A): from 1200 px the places at 390, the brnrd chat at 400, the picked thread
+   in the rest, drawn as the phone's thread screen, or one quiet line while nothing is picked. Last in the file, so the
+   800 px desktop rules above stand under it. */
 @media (min-width: 1200px) {
 	.brd #overview {
 		flex: 0 0 390px;
 	}
-	.brd #board > .slot.conv,
+}
+/* desk-flow, layout A: from 800 px the places, then the brnrd chat or the picked thread, each a column with its own
+   write box; from 1200 px the chat and the thread stand side by side. */
+@media (min-width: 800px) {
+	.brd #board > .desk-chat,
 	.brd #board > .slot.opened {
 		display: flex;
 		flex-direction: column;
+		flex: 1 1 0;
 		min-width: 0;
 		min-height: 0;
 	}
-	.brd #board > .slot.conv {
-		order: 1;
-		flex: 0 0 400px;
+	.brd #board > .desk-chat {
+		border-right: 1px solid #aaa;
+		background: #fff;
 	}
-	.brd #board > .slot.opened,
-	.brd #board > .desk,
-	.brd #board > .stream {
-		order: 2;
+	@media (min-width: 1200px) {
+		.brd #board > .desk-chat {
+			flex: 0 0 400px;
+		}
 	}
-	.brd #board > .slot.opened {
+	.brd .desk-chat .chat-head {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		flex: 0 0 auto;
+		padding: 0 12px 0 6px;
+		border-bottom: 1px solid #e6e1d6;
+	}
+	.brd .desk-chat h2 {
+		margin: 0;
+		font-size: 15px;
+		font-weight: 700;
+	}
+	.brd .desk-chat .messages {
+		min-height: 0;
+		padding: 0;
+	}
+	.brd #board > .desk-none {
 		flex: 1 1 0;
+		min-width: 0;
+		margin: 0;
+		padding: 28px 24px;
+		color: #777;
 	}
-	.brd #board > .slot.conv > .column,
 	.brd #board > .slot.opened > .column {
 		flex: 1 1 0;
 		min-height: 0;
+		border-top: 0;
 	}
 	.brd .sheet-call {
 		margin-bottom: 12px;
@@ -3102,38 +3126,38 @@
 	.brd #refs-thread .dim {
 		border: 0;
 	}
-	.brd #board > .slot.conv > .write-area,
+	.brd #board > .desk-chat > .write-area,
 	.brd #board > .slot.opened > .write-area {
 		flex: 0 0 auto;
 	}
 	/* Two boxes share the width, so each form is two rows: the text area alone at the full inner width, then the
 	   label at the left and the buttons at the right with the error or note between. In one row a 400 px form left
 	   the text area 125 px once a draft count and send stood beside it (measured at 1261, 2026-12-01). */
-	.brd #board > .slot.conv #compose,
+	.brd #board > .desk-chat #compose,
 	.brd #compose-thread {
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 6px 10px;
 	}
-	.brd #board > .slot.conv #compose .say-wrap,
+	.brd #board > .desk-chat #compose .say-wrap,
 	.brd #compose-thread .say-wrap {
 		order: 0;
 		flex: 1 0 100%;
 	}
-	.brd #board > .slot.conv #compose > label,
+	.brd #board > .desk-chat #compose > label,
 	.brd #compose-thread > label {
 		order: 1;
 		margin-right: auto;
 	}
-	.brd #board > .slot.conv #compose > .err,
-	.brd #board > .slot.conv #compose > .note,
+	.brd #board > .desk-chat #compose > .err,
+	.brd #board > .desk-chat #compose > .note,
 	.brd #compose-thread > .err,
 	.brd #compose-thread > .note {
 		order: 1;
 		flex: 1 1 0;
 		min-width: 0;
 	}
-	.brd #board > .slot.conv #compose > button,
+	.brd #board > .desk-chat #compose > button,
 	.brd #compose-thread > button {
 		order: 2;
 		min-height: 28px;

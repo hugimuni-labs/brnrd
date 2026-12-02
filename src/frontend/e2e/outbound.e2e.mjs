@@ -41,7 +41,6 @@ const opensTab = async (sel) => {
 
 test("a granting wish's PR ref is a link, and it opens a new tab", async () => {
 	await B.show(thread);
-	await B.page.locator(`[data-column="${thread}"] .outline-history summary`).first().click();
 	const a = B.page.locator(`[data-column="${thread}"] a[href="${URL_}"]`);
 	ok((await a.count()) > 0, 'the PR ref renders as a forge link');
 	const tab = await opensTab(`.brd a[href="${URL_}"]`);

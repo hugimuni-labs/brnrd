@@ -294,7 +294,7 @@ for (const browserType of [chromium, webkit]) {
 			await B.page.waitForFunction(
 				() =>
 					sessionStorage.getItem('board.recovered') === '1' &&
-					!!document.querySelector('.brd .column.threadcol'),
+					!!document.querySelector('.brd:not([data-partial]) #overview'),
 				null,
 				{ timeout: 20000 }
 			);
@@ -303,7 +303,7 @@ for (const browserType of [chromium, webkit]) {
 			assert.equal(await B.page.locator('[data-board-error]').count(), 0);
 			// A failure the place does not cause: the same tab shows the fallback once, and no reload loop.
 			await B.page.goto(B.base);
-			await B.page.waitForSelector('.brd .column.threadcol', { state: 'attached' });
+			await B.page.waitForSelector('.brd:not([data-partial]) #overview', { state: 'attached' });
 			let loads = 0;
 			B.page.on('load', () => loads++);
 			// read by every paint of the thread's outline, open or shut

@@ -114,6 +114,21 @@ export class Board {
 	// shows the desk, a goal or the stream.
 	wide = $state(false);
 	third = $state<string | null>(null);
+	// Under 800 px: the phone, one screen at a time. Board.svelte keeps it.
+	phone = $state(false);
+	// The item he picked on a desktop's places (desk-flow): a Yours card, a Work row, a Made row or a News line, by
+	// key. Its thread is what stands in the thread column; an item without one (a News line) leaves that column as
+	// it was. `selectedThread` is that thread, so the mark goes when another way opens another thread.
+	selected = $state<string | null>(null);
+	selectedThread = $state<string | null>(null);
+	choose(key: string, thread: string | null) {
+		this.sheetWish = null;
+		if (thread) void this.go(thread);
+		if (this.phone) return;
+		this.selected = key;
+		// the conversation is the chat's own column, never the thread column's
+		this.selectedThread = thread === 'inbox' ? null : thread;
+	}
 	// The thread whose column is on the screen, or null for the conversation (Board.svelte keeps it: the middle on a
 	// desktop, the column under the pane's centre on a phone, nothing on /topics or a work view). What he writes goes
 	// there; `opened` is only where the board was left, and may be filtered out or not scrolled to.
@@ -477,10 +492,10 @@ export class Board {
 		if (letter && col === 'inbox') this.reach.set(col, id);
 		await tick();
 		if (navigation !== this.#navigation) return false;
-		// a phone has no conversation column: a letter in it is shown in the brnrd chat
+		// no conversation column on a phone or a desktop: a letter in it is shown in the brnrd chat
 		const pane =
 			document.querySelector('[data-column="' + CSS.escape(col) + '"]') ??
-			(col === 'inbox' ? document.querySelector('.conversation-sheet') : null);
+			(col === 'inbox' ? document.querySelector('.conversation-sheet, .desk-chat') : null);
 		const key = CSS.escape(item ?? id);
 		const row =
 			pane?.querySelector(

@@ -71,8 +71,16 @@
 			{@const letter = source(w)}
 			{@const open = () =>
 				b.openThing(w.wish, undefined, result.delivery_id ?? w.wish + ':delivery')}
+			{@const key = 'made:' + (result.delivery_id ?? w.wish + at)}
+			<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
 			<article
 				class="made-row"
+				class:selected={b.selected === key}
+				data-key={key}
+				onclick={(e) => {
+					if (b.phone || (e.target as Element).closest('button, a, input')) return;
+					b.choose(key, w.thread ?? 'inbox');
+				}}
 				data-made-wish={w.wish}
 				style:--thread-colour={threadColour(w.thread ?? 'inbox')}
 			>
@@ -92,7 +100,7 @@
 				<div class="meta">
 					{#if w.thread}
 						{@const thread = w.thread}
-						<button type="button" class="thread-name" onclick={() => b.go(thread)}
+						<button type="button" class="thread-name" onclick={() => b.choose(key, thread)}
 							>{thread === 'inbox' ? 'conversation' : thread}</button
 						>
 					{/if}
@@ -146,133 +154,139 @@
 </div>
 
 <style>
+	/* Made stands at every width, as on the phone */
 	.made {
-		display: none;
+		display: block;
+		padding: 8px 10px 16px;
 	}
-	@media (max-width: 799px) {
-		.made {
-			display: block;
-			padding: 8px 10px 16px;
-		}
-		.made > * {
-			flex: none;
-		}
-		.search {
-			width: 100%;
-			min-height: 44px;
-			border: 1px solid #ccc;
-			padding: 0 9px;
-			font: inherit;
-		}
-		.chips {
-			display: flex;
-			gap: 6px;
-			margin: 8px -10px 0;
-			padding: 0 10px 4px;
-			overflow-x: auto;
-			white-space: nowrap;
-			scrollbar-width: none;
-		}
-		/* .brd .overview button clears borders and colours on every button; these read as buttons */
-		.made .chips button {
-			display: inline-flex;
-			min-height: 32px;
-			flex: none;
-			align-items: center;
-			gap: 3px;
-			border: 1px solid #ccc;
-			padding: 3px 7px;
-			font-size: 12px;
-		}
-		.made .chips button[aria-pressed='true'] {
-			background: #171717;
-			color: #fff;
-			border-color: #222;
-		}
-		.day {
-			margin: 14px 0 2px;
-			font-size: 13px;
-			font-weight: 600;
-		}
+	.made > * {
+		flex: none;
+	}
+	.search {
+		width: 100%;
+		min-height: 44px;
+		border: 1px solid #ccc;
+		padding: 0 9px;
+		font: inherit;
+	}
+	.chips {
+		display: flex;
+		gap: 6px;
+		margin: 8px -10px 0;
+		padding: 0 10px 4px;
+		overflow-x: auto;
+		white-space: nowrap;
+		scrollbar-width: none;
+	}
+	/* .brd .overview button clears borders and colours on every button; these read as buttons */
+	.made .chips button {
+		display: inline-flex;
+		min-height: 32px;
+		flex: none;
+		align-items: center;
+		gap: 3px;
+		border: 1px solid #ccc;
+		padding: 3px 7px;
+		font-size: 12px;
+	}
+	.made .chips button[aria-pressed='true'] {
+		background: #171717;
+		color: #fff;
+		border-color: #222;
+	}
+	.day {
+		margin: 14px 0 2px;
+		font-size: 13px;
+		font-weight: 600;
+	}
+	.made-row {
+		position: relative;
+		border-bottom: 1px solid #ddd;
+		border-left: 3px solid var(--thread-colour);
+		padding: 8px 76px 8px 7px;
+		font-size: 13px;
+	}
+	.made-head {
+		display: flex;
+		align-items: center;
+		gap: 5px;
+		min-width: 0;
+	}
+	.made-head b {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.kind {
+		color: #666;
+		flex: none;
+	}
+	.closure,
+	.evidence {
+		font-size: 12px;
+		color: #666;
+		overflow-wrap: anywhere;
+	}
+	.evidence {
+		display: block;
+	}
+	.meta {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding-top: 2px;
+		color: #666;
+		font-size: 12px;
+	}
+	.meta button,
+	.trail button {
+		min-height: 30px;
+	}
+	.made .meta .thread-name {
+		color: var(--thread-colour);
+		font-weight: 600;
+	}
+	.trail {
+		display: flex;
+		flex-wrap: nowrap;
+		align-items: center;
+		min-width: 0;
+		column-gap: 4px;
+		margin-top: 2px;
+		font-size: 12px;
+	}
+	.trail > * {
+		flex: none;
+	}
+	.trail button {
+		text-decoration: underline;
+		text-underline-offset: 2px;
+	}
+	.made .trail .trail-wish {
+		flex: 0 1 auto;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.made .made-row .correct {
+		position: absolute;
+		top: 50%;
+		right: 0;
+		transform: translateY(-50%);
+		min-height: 36px;
+		border: 1px solid #ccc;
+		padding: 0 9px;
+		font-size: 12px;
+	}
+	.made .made-row.selected {
+		outline: 2px solid #1f5fd1;
+		outline-offset: -2px;
+		background: #f4f7fd;
+	}
+	@media (min-width: 800px) {
 		.made-row {
-			position: relative;
-			border-bottom: 1px solid #ddd;
-			border-left: 3px solid var(--thread-colour);
-			padding: 8px 76px 8px 7px;
-			font-size: 13px;
-		}
-		.made-head {
-			display: flex;
-			align-items: center;
-			gap: 5px;
-			min-width: 0;
-		}
-		.made-head b {
-			overflow: hidden;
-			text-overflow: ellipsis;
-			white-space: nowrap;
-		}
-		.kind {
-			color: #666;
-			flex: none;
-		}
-		.closure,
-		.evidence {
-			font-size: 12px;
-			color: #666;
-			overflow-wrap: anywhere;
-		}
-		.evidence {
-			display: block;
-		}
-		.meta {
-			display: flex;
-			align-items: center;
-			gap: 8px;
-			padding-top: 2px;
-			color: #666;
-			font-size: 12px;
-		}
-		.meta button,
-		.trail button {
-			min-height: 30px;
-		}
-		.made .meta .thread-name {
-			color: var(--thread-colour);
-			font-weight: 600;
-		}
-		.trail {
-			display: flex;
-			flex-wrap: nowrap;
-			align-items: center;
-			min-width: 0;
-			column-gap: 4px;
-			margin-top: 2px;
-			font-size: 12px;
-		}
-		.trail > * {
-			flex: none;
-		}
-		.trail button {
-			text-decoration: underline;
-			text-underline-offset: 2px;
-		}
-		.made .trail .trail-wish {
-			flex: 0 1 auto;
-			min-width: 0;
-			overflow: hidden;
-			text-overflow: ellipsis;
-			white-space: nowrap;
-		}
-		.made .made-row .correct {
-			position: absolute;
-			top: 50%;
-			right: 0;
-			transform: translateY(-50%);
-			min-height: 36px;
-			border: 1px solid #ccc;
-			padding: 0 9px;
-			font-size: 12px;
+			cursor: pointer;
 		}
 	}
 </style>

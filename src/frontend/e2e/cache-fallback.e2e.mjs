@@ -30,7 +30,7 @@ for (const broken of ['shape', 'json']) {
 			});
 			const n = B.requests.length;
 			await B.page.reload();
-			await B.page.waitForSelector('.brd .column.threadcol', { state: 'attached' });
+			await B.page.waitForSelector('.brd:not([data-partial]) #overview', { state: 'attached' });
 			assert.ok(B.requests.slice(n).includes('/v1/loom/thread/alpha'));
 			await B.page.waitForFunction(async () => {
 				const c = await caches.open('brnrd-board');
@@ -58,7 +58,7 @@ for (const method of ['put', 'match', 'open']) {
 				};
 			}, method);
 			await B.page.reload();
-			await B.page.waitForSelector('.brd .column.threadcol', { state: 'attached' });
+			await B.page.waitForSelector('.brd:not([data-partial]) #overview', { state: 'attached' });
 			await B.page.waitForTimeout(200);
 			assert.deepEqual(B.errors, []);
 		} finally {

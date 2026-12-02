@@ -20,7 +20,7 @@ for (const [name, browserType] of [
 			await B.page.locator('#say').fill('Link to &w-alpha0000000');
 			await held;
 			await B.page.reload();
-			await B.page.waitForSelector('.brd .column.threadcol', { state: 'attached' });
+			await B.page.waitForSelector('.brd:not([data-partial]) #overview', { state: 'attached' });
 			assert.deepEqual(B.errors, []);
 		} finally {
 			await B.close();

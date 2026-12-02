@@ -8,7 +8,7 @@ import { open } from './harness.mjs';
 import { at, fixture, reindex } from './fixture.mjs';
 
 const PHONE = { width: 390, height: 844 };
-// the conversation column stands from 800 px; a phone opens the brnrd chat as its own screen instead (chat.e2e.mjs)
+// the brnrd chat stands as a column from 800 px; a phone opens it as its own screen instead (chat.e2e.mjs)
 const MID = { width: 1000, height: 844 };
 const chat = (page) => page.getByRole('region', { name: 'brnrd', exact: true });
 const chatAtNewest = (page) =>
@@ -298,11 +298,6 @@ function long() {
 	inbox.letters = [...filler, ...inbox.letters];
 	return reindex(parts);
 }
-const pane = (page, col) =>
-	page.evaluate((col) => {
-		const p = document.querySelector(`[data-column="${col}"] .messages`);
-		return { top: p.scrollTop, end: p.scrollHeight - p.clientHeight - p.scrollTop < 40 };
-	}, col);
 const inView = (page, sel) =>
 	page.evaluate((sel) => {
 		const e = [...document.querySelectorAll(sel)].at(-1);
@@ -311,8 +306,22 @@ const inView = (page, sel) =>
 		return r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth;
 	}, sel);
 
-test('at 1000px the conversation opens at its newest, even with a scroll saved weeks back', async () => {
-	const B = await open({ viewport: MID, parts: long() });
+// the brnrd chat's history: 300 messages in its conversation page
+function chatty() {
+	const parts = fixture();
+	parts['conversation/0'] = Array.from({ length: 300 }, (_, i) => ({
+		id: `letter:mine:chat${i}`,
+		at: at(-1000 + i),
+		threads: ['inbox'],
+		from: i % 2 ? 's-inbox/x' : 'person:ada',
+		person: !(i % 2),
+		body: `a message in the chat, number ${i}`
+	}));
+	return reindex(parts);
+}
+
+test('at 1000px the chat opens at its newest, even with a scroll saved weeks back', async () => {
+	const B = await open({ viewport: MID, parts: chatty() });
 	try {
 		const { page } = B;
 		await page.addInitScript(() => {
@@ -324,41 +333,12 @@ test('at 1000px the conversation opens at its newest, even with a scroll saved w
 			);
 		});
 		await page.reload();
-		await page.waitForSelector('.brd:not([data-partial]) [data-column="inbox"]', {
-			state: 'attached'
-		});
-		await page.evaluate(() => window.__board.go('inbox'));
+		await page.locator('.brd:not([data-partial]) .desk-chat [data-letter]').first().waitFor();
 		await page.waitForFunction(() => {
-			const p = document.querySelector('[data-column="inbox"] .messages');
+			const p = document.querySelector('.desk-chat .messages');
 			return p.scrollHeight - p.clientHeight - p.scrollTop < 40;
 		});
-		assert.ok(await inView(page, '[data-column="inbox"] [data-letter="s-test-hote7/a8"]'));
-	} finally {
-		await B.close();
-	}
-});
-
-test('at 1000px two small jumps reach the top and the newest letter', async () => {
-	const B = await open({ viewport: MID, parts: long() });
-	try {
-		const { page } = B;
-		await page.evaluate(() => window.__board.go('inbox'));
-		const col = page.locator('[data-column="inbox"]');
-		await col.getByRole('button', { name: 'to the top' }).click();
-		await page.waitForFunction(
-			() => document.querySelector('[data-column="inbox"] .messages').scrollTop < 40
-		);
-		// the oldest letter held: the page holds the newest 200 of 316
-		assert.ok(await inView(page, '[data-letter="letter:mine:old116"]'));
-		await page.waitForTimeout(500);
-		assert.ok((await pane(page, 'inbox')).top < 40, 'the jump loads nothing older under him');
-		await col.getByRole('button', { name: 'to the top' }).waitFor({ state: 'detached' });
-		await col.getByRole('button', { name: 'to the newest letter' }).click();
-		await page.waitForFunction(() => {
-			const p = document.querySelector('[data-column="inbox"] .messages');
-			return p.scrollHeight - p.clientHeight - p.scrollTop < 40;
-		});
-		await col.getByRole('button', { name: 'to the newest letter' }).waitFor({ state: 'detached' });
+		assert.ok(await inView(page, '.desk-chat [data-letter="letter:mine:chat299"]'));
 	} finally {
 		await B.close();
 	}
@@ -427,7 +407,7 @@ test('at 390px send in the conversation opened from a thread stays in the conver
 	}
 });
 
-test('the jumps leave the conversation where it stands: thread to thread on a phone, and still there on a desktop', async () => {
+test('the jumps leave the conversation where it stands: thread to thread on a phone', async () => {
 	const B = await open({ viewport: PHONE, parts: long() });
 	try {
 		const { page } = B;
@@ -449,12 +429,6 @@ test('the jumps leave the conversation where it stands: thread to thread on a ph
 			await page.waitForTimeout(400);
 			assert.equal(await page.evaluate(() => window.__board.opened), id);
 		}
-		await page.setViewportSize({ width: 1440, height: 900 });
-		await page.evaluate(() => window.__board.go('inbox'));
-		await page.locator('[data-column="inbox"]').getByRole('button', { name: 'to the top' }).click();
-		await page.waitForFunction(
-			() => document.querySelector('[data-column="inbox"] .messages').scrollTop < 40
-		);
 	} finally {
 		await B.close();
 	}
