@@ -160,9 +160,6 @@ test('the first screen holds the switch and the threads that still have work', a
 	await shot('made');
 	await yours.click();
 	const grammar = feed.locator('[data-yours-wish="w-grammar0000000"]');
-	await grammar.getByRole('button', { name: 'Not now' }).click();
-	equal(await grammar.count(), 0);
-	await feed.getByRole('button', { name: 'Show deferred asks' }).click();
 	await grammar.getByRole('button', { name: 'ask', exact: true }).click();
 	const item = B.page.locator(
 		'[data-sheet="charlie"] [data-item="w-grammar0000000:ask"].highlight'

@@ -34,6 +34,9 @@
 	);
 	const text = $derived(owns ? b.draft : '');
 	const answering = $derived(owns ? b.answering : null);
+	const answerLine = $derived(
+		answering ? b.lists.asks.find(({ call }) => call.wish === answering)?.call.line : undefined
+	);
 	const target = $derived(
 		box
 			? owns
@@ -318,6 +321,18 @@
 			}}><i></i></button
 		>
 	{/if}
+	{#if answering}
+		<div class="answer-context">
+			<span id={'answer-context' + sfx}>Answering: {answerLine || answering}</span>
+			<button
+				type="button"
+				onclick={() => {
+					b.answering = null;
+					b.keep();
+				}}>cancel</button
+			>
+		</div>
+	{/if}
 	<form
 		id={'compose' + sfx}
 		onsubmit={(e) => {
@@ -331,6 +346,7 @@
 		<span class="say-wrap"
 			><textarea
 				id={'say' + sfx}
+				aria-describedby={answering ? 'answer-context' + sfx : undefined}
 				rows="1"
 				bind:this={ta}
 				value={text}
@@ -341,7 +357,11 @@
 					b.writing = true;
 					expanded = true;
 				}}
-				placeholder={target && target !== 'inbox' ? 'write in ' + target + '…' : 'write to brnrd…'}
+				placeholder={answering
+					? 'write your answer…'
+					: target && target !== 'inbox'
+						? 'write in ' + target + '…'
+						: 'write to brnrd…'}
 				oninput={(e) => typed(e.currentTarget.value)}
 				onkeydown={(e) => {
 					if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
@@ -371,13 +391,6 @@
 				onclick={stash}>stash</button
 			>{/if}
 		<button disabled={b.sendingMessage}>send</button>
-		{#if answering}<button
-				type="button"
-				onclick={() => {
-					b.answering = null;
-					b.keep();
-				}}>cancel</button
-			>{/if}
 		{#if b.sendError}<span class="err" role="status">{b.sendError}</span>{:else if b.draftNote}<span
 				class="note"
 				role="status">{b.draftNote}</span
@@ -444,3 +457,25 @@
 		</dialog>
 	{/if}
 </div>
+
+<style>
+	.answer-context {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+		padding: 4px 8px;
+	}
+	.answer-context span {
+		min-width: 0;
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		overflow: hidden;
+		overflow-wrap: anywhere;
+	}
+	.answer-context button {
+		padding: 4px 8px;
+		border: 1px solid currentColor;
+	}
+</style>
