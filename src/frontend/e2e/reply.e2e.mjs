@@ -56,7 +56,10 @@ const swipe = async (B, locator) => {
 		x = box.x + box.width - 24;
 	await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
 	for (let i = 1; i <= 6; i++)
-		await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x - i * 20, y }] });
+		await cdp.send('Input.dispatchTouchEvent', {
+			type: 'touchMove',
+			touchPoints: [{ x: x - i * 20, y }]
+		});
 	await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
 	await cdp.detach();
 };
@@ -67,7 +70,9 @@ const selectIn = (locator) =>
 		return String(getSelection()).length;
 	});
 const menuRefused = (locator) =>
-	locator.evaluate((el) => !el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+	locator.evaluate(
+		(el) => !el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+	);
 const openChat = async (B) => {
 	await B.page.locator('#compose .face').click();
 	await chat(B).waitFor();
@@ -91,7 +96,10 @@ test('a long press on my message or on his keeps the text to copy and starts no 
 	for (const message of [mine(B), his]) {
 		ok((await selectIn(message)) > 3, 'text selected');
 		await hold(B, message);
-		ok(String(await B.page.evaluate(() => String(getSelection()))).length > 3, 'the selection stays');
+		ok(
+			String(await B.page.evaluate(() => String(getSelection()))).length > 3,
+			'the selection stays'
+		);
 		equal(await menuRefused(message), false, "the phone's own menu is not refused");
 		equal(await quote(B).count(), 0, 'a hold starts no reply');
 	}
