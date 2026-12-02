@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import gzip
 import json
+import re
 import time
 from urllib.parse import quote
 from datetime import datetime, timezone
@@ -222,6 +223,7 @@ async def loom_letter(request: Request, db: Session = Depends(get_db)) -> JSONRe
             delivery_id=None if saving else data.get("delivery_id") or None,
             from_draft=None if saving else data.get("from_draft") or None,
             aside=not saving and data.get("aside") is True,
+            files=[] if saving else data.get("files") or [],
             ask_action=None if saving else data.get("ask_action"),
             ask_request=None if saving else data.get("ask_request"),
         )
@@ -241,6 +243,39 @@ async def loom_letter(request: Request, db: Session = Depends(get_db)) -> JSONRe
     native = ":".join(quote(str(origin.get(k) or ""), safe="") for k in ("platform", "user_id", "message_id"))
     # An aside's thread is named by the loom when it takes the letter; the board finds it on the next index.
     return JSONResponse({"id": native, "thread": payload.thread, **({"aside": True} if payload.aside else {})})
+
+
+@router.post("/files", dependencies=[Depends(home_access.session_gate)])
+async def loom_file(request: Request, db: Session = Depends(get_db)) -> JSONResponse:
+    """One file for a letter: the raw bytes, typed by ``Content-Type``, named by ``?name=``.
+
+    Answers ``{file, name, mime, size}``; the letter then names ``file`` in its ``files``. The bytes wait in RAM
+    (``web_files``) until the loom's relay fetches them through the event's attachment route. The cap is the one
+    that route already enforces for a Telegram picture, so a file accepted here is one the loom can fetch.
+    """
+    account_id = _account_id(request, db)
+    if account_id is None or db.get(Account, account_id) is None:
+        return JSONResponse({"error": "unauthenticated"}, status_code=401)
+    cap_mb = max(1, int(request.app.state.settings.telegram_media_max_mb))
+    cap = cap_mb * 1024 * 1024
+    declared = request.headers.get("content-length")
+    if declared and declared.isdecimal() and int(declared) > cap:
+        return JSONResponse({"error": f"a file is at most {cap_mb} MB"}, status_code=413)
+    content = bytearray()
+    async for chunk in request.stream():
+        content.extend(chunk)
+        if len(content) > cap:
+            return JSONResponse({"error": f"a file is at most {cap_mb} MB"}, status_code=413)
+    if not content:
+        return JSONResponse({"error": "an empty file"}, status_code=400)
+    from brnrd.web_files import clean_name
+    from brr.loom.runtime.attachment import sniff
+    declared_type = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
+    mime = sniff(bytes(content[:64])) or (declared_type if re.fullmatch(r"[a-z]+/[a-z0-9.+-]+", declared_type)
+                                          else "application/octet-stream")
+    name = clean_name(request.query_params.get("name"))
+    token = request.app.state.web_files.put(account_id, name, mime, bytes(content))
+    return JSONResponse({"file": token, "name": name, "mime": mime, "size": len(content)})
 
 
 #: The one publish lane a loom's board rides (`PUT /v1/daemons/loom{,/parts}`).
