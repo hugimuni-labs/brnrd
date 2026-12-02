@@ -294,9 +294,14 @@ def test_a_file_attached_on_brnrd_dev_reaches_the_loom_as_the_letters_blob(clien
     route = f"/v1/daemons/events/{event['event_id']}/attachments/0"
     fetched = client.get(route, headers=relay_headers)
     assert fetched.status_code == 200 and fetched.content == shot
-    other, _ = _account(client, login="mallory")
+    other, other_session = _account(client, login="mallory")
     stranger = _relay_token(client, other, _repo(client, other, name="mallory"))
     assert client.get(route, headers=stranger).status_code == 404
+    # Another account's session cannot put Arseni's file on its own letter either.
+    _signed_in(client, other_session)
+    stolen = client.post("/v1/loom/letters", json={"body": "mine now", "files": [held["file"]]})
+    assert stolen.status_code == 410
+    _signed_in(client, None)
 
     class Through(FakeClient):
         """The relay's download, through the server's own route with the daemon's token."""
