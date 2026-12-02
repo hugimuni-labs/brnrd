@@ -153,6 +153,22 @@ def test_an_agree_is_a_notice_on_the_wishs_thread_and_the_inbox_owed_by_nobody(o
     assert owed(owner, "first") == [] and owed(owner, "inbox") == [inbox]
 
 
+def test_an_agree_on_a_settled_thread_reaches_the_inbox_once(owner):
+    # Live, 2026-12-02: the notice to the closed thread climbed to the inbox and
+    # sat beside the inbox's own, the same verdict twice.
+    from brr.loom.runtime.lifecycle import main_snapshot
+    from brr.loom.runtime.owners import active_owners
+    wish(owner)
+    readme = owner.thread_dir("first") / "README.md"
+    readme.write_text(readme.read_text().replace("status: open", "status: settled"))
+    relay.pull_once(owner, FakeClient([verdict()]), 0)
+    assert kinds(owner, "wish.verdict")[0].data["as"] == "accepted"
+    notices = [f for f in kinds(owner, "letter") if f.data.get("notice") and "verdict: agree" in f.data["body"]]
+    assert [f.data["to"] for f in notices] == ["thread:inbox"]
+    assert [f.action for f in active_owners(read_facts(owner), main_snapshot(owner)) if f.action == "climb"] == []
+    assert owed(owner, "inbox") == notices
+
+
 def test_a_correct_is_owed_on_the_wishs_thread_and_only_noticed_by_the_inbox(owner):
     wish(owner)
     event = verdict(word="correct")
