@@ -163,35 +163,3 @@
 		{/if}
 	{/if}
 </article>
-
-<style>
-	article {
-		position: relative;
-	}
-	/* a desktop pointer: the reply control shows on hover or keyboard focus; a phone has the press and the swipe */
-	.reply-to {
-		position: absolute;
-		top: 4px;
-		right: 4px;
-		width: 26px;
-		height: 26px;
-		padding: 0;
-		border: 1px solid #c9c1b5;
-		border-radius: 13px;
-		background: #fff;
-		color: #60584d;
-		opacity: 0;
-	}
-	article:hover .reply-to,
-	.reply-to:focus-visible {
-		opacity: 1;
-	}
-	@media not ((hover: hover) and (pointer: fine)) {
-		.reply-to:not(:focus-visible) {
-			width: 1px;
-			height: 1px;
-			overflow: hidden;
-			clip-path: inset(50%);
-		}
-	}
-</style>
