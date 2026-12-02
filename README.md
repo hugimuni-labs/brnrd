@@ -64,6 +64,38 @@ You need git, a signed-in `claude` or `codex` on PATH, and `gh` signed in if
 the resident should back up its memory or open PRs. The full walk is at
 [Install](https://hugimuni-labs.github.io/brnrd/getting-started/install/#run-the-loom).
 
+## Check how much of your plan could go unused
+
+With a signed-in Claude Code or Codex CLI on PATH, run:
+
+```bash
+uvx brnrd plan-check
+```
+
+This runs your signed-in `claude` and `codex` once each to read quota. They
+may update their usual state, and the check sends no prompt. Claude opens
+`/usage` in an empty workspace with tools disabled. Codex uses the
+`account/rateLimits/read` app-server request. brnrd needs no account or loom
+home, and saves quota readings only in the local cache.
+
+A first run shows what's left and how much could lapse if you stop using
+the plan now. Run it again at least 30 minutes later, before the same
+window resets, to estimate what could lapse if the observed pace continues.
+The estimate is a percentage of that quota window. Two readings across a
+reset cannot tell you how much actually went unused.
+
+A first run on 2 December 2026:
+
+```text
+Claude Code:
+  Session: 9% left, resets in 1h 47m. 9% could lapse if usage stops.
+  Week: 35% left, resets in 2d 13h. 35% could lapse if usage stops.
+  Week (Fable): 30% left, resets in 2d 13h. 30% could lapse if usage stops.
+Codex:
+  Session: 55% left, resets in 2h 10m. 55% could lapse if usage stops.
+  Week: 48% left, resets in 6d 6h. 48% could lapse if usage stops.
+```
+
 ## ✦ How it works
 
 ```text
