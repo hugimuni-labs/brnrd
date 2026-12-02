@@ -135,6 +135,10 @@ def test_npm_server_installs_at_import_and_launches_offline(tmp_path, monkeypatc
     assert capsys.readouterr().out.splitlines() == [pin]
     assert "growth/adder" in kits.wake_text(root)
     monkeypatch.setenv("BRNRD_ROOM", str(room))
+    monkeypatch.delenv("BRNRD_SAY", raising=False)
+    assert cli(["mcp", "tools", pin]) == 1
+    assert capsys.readouterr().err.rstrip().endswith(
+        f'e.g. BRNRD_SAY="look · mcp tools {pin} · LETTER_ID" brnrd runtime mcp tools {pin}')
     owner_letter(Home(root), "p-test/use", f"mcp use {pin}")
     monkeypatch.setenv("BRNRD_SAY", f"look · mcp tools {pin} · p-test/use")
     assert cli(["mcp", "tools", pin]) == 0

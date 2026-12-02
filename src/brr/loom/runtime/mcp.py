@@ -16,7 +16,7 @@ import time
 from . import audit, grants, kits, mark, mcp_install
 from .home import home_for, home_of_room, strand_of_room
 from .mcp_stdio import Connection, LIMIT, ProtocolError, decode
-from .refusals import Parser, refuse
+from .refusals import MARK, Parser, refuse
 
 TOOL_NAME = re.compile(r"[A-Za-z0-9_.-]{1,128}")
 LAUNCHERS = {"npx", "npm", "pnpm", "pnpx", "yarn", "bunx", "uvx", "uv", "pip", "pipx",
@@ -173,7 +173,10 @@ def operate(room, server, action, tool, arguments):
             journal("refused")
         except OSError as exc:
             raise ValueError(f"MCP audit unavailable ({exc}). {instruction}") from None
-        raise ValueError(f"{instruction} (receipt {receipt})")
+        command = f"brnrd runtime mcp {action} {server.pin}" + (f" {tool}" if tool else "")
+        if action == "call":
+            command += " --input FILE"  # the digest above is this same input
+        raise ValueError(f"{instruction} (receipt {receipt}){MARK}BRNRD_SAY=\"{reach} · {target} · LETTER_ID\" {command}")
     command = server.command()
     (room / "tmp").mkdir(exist_ok=True)
     journal("pending")
