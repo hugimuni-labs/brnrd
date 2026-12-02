@@ -58,8 +58,8 @@ def test_a_final_act_cites_a_letter_of_the_owners(facts, cited, granted):
     assert (letter_for(facts, cited, OWNER) is not None) is granted
 
 
-def _room(tmp_path, facts=()):
-    _repo(tmp_path / "self", {"people/arseni/agreement.md": "a\n", "README.md": "self\n"})
+def _room(tmp_path, facts=(), agreement="a\n"):
+    _repo(tmp_path / "self", {"people/arseni/agreement.md": agreement, "README.md": "self\n"})
     room = tmp_path / "rooms" / STRAND
     (room / "port" / "in").mkdir(parents=True)
     (room / "port" / "out").mkdir()
@@ -210,3 +210,48 @@ def test_one_final_gh_act_with_no_wall_is_one_receipt(tmp_path, monkeypatch):
     assert proc.returncode == 0, proc.stderr
     receipts = [f for f in read_facts(home) if f.kind == "guard.granted"]
     assert [(f.data["target"], f.data["letter"]) for f in receipts] == [("merge of 12", "cloud:telegram:1:2610")]
+
+
+AGREEMENT = """# Agreement with arseni
+
+## Merges {#merges}
+
+The self merges its own PRs when it read the whole diff ("self-merge, yes", 07-16).
+"he merges" in a thread spec is a default, not a rule [4514, 10-19].
+
+## Tests {#tests}
+
+Run the tests the change touches [dily, 10-04; 9999].
+"""
+
+
+@pytest.mark.parametrize("cited,granted", [
+    # His standing sentence is 200 days old: the agreement's section names it.
+    ("agreement#merges", True),
+    ("2988 agreement#merges", True),
+    # The bare number alone is still only a letter of the last 30 days.
+    ("4514", False),
+    # A section that cites no letter of his grants nothing, nor a section that is not there.
+    ("agreement#tests", False),
+    ("agreement#nowhere", False),
+])
+def test_a_standing_grant_is_cited_by_its_agreement_section(tmp_path, monkeypatch, cited, granted):
+    monkeypatch.setenv("BRNRD_THREAD", "ta")
+    monkeypatch.setenv("BRNRD_WALL", "1")
+    room, home = _room(tmp_path, [_letter("cloud:telegram:1:4514", "he merges is a default, not a rule", days=200),
+                                  _letter("cloud:telegram:1:9999", "x", sender="person:sasha", days=200)],
+                       agreement=AGREEMENT)
+    said = json.loads(execute("pre", room, _call(
+        "Bash", command=f'BRNRD_SAY="final · merge brnrd#2988 · {cited}" gh pr merge 2988')))["hookSpecificOutput"]
+    assert (said["permissionDecision"] == "allow") is granted, said
+    if granted:
+        assert "by cloud:telegram:1:4514 (" in said["additionalContext"]
+    else:
+        assert "agreement#<section>" in said["permissionDecisionReason"]
+
+
+def test_a_standing_number_matches_at_any_age_only_when_the_agreement_cites_it():
+    old = [_letter("cloud:telegram:1:4514", "default, not a rule", days=200)]
+    assert letter_for(old, "agreement#merges", OWNER, standing={"4514"}) is not None
+    assert letter_for(old, "agreement#merges", OWNER, standing=set()) is None
+    assert letter_for(old, "agreement#merges", OWNER, standing={"4515"}) is None
