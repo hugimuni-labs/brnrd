@@ -655,7 +655,7 @@ def test_a_held_send_on_brnrd_dev_opens_its_own_thread_through_the_relay(client,
         assert first == f"aside refused for {letter.id} from person:ada: {REFUSED}; it landed here"
 
 
-@pytest.mark.parametrize("action", ["your-call", "later"])
+@pytest.mark.parametrize("action", ["your-call", "later", "reopen"])
 def test_a_phone_ask_action_reaches_the_ledger_through_the_cloud_relay(client, tmp_path, action):
     import connector_support as relay
     from brr.daemon2.facts import Fact
@@ -668,6 +668,7 @@ def test_a_phone_ask_action_reaches_the_ledger_through_the_cloud_relay(client, t
     _signed_in(client, session)
     payload = {"body": "Please make a decision about this ask.", "thread": "inbox",
                "wish": "w-abc123", "ask_action": action, "ask_request": "same-request"}
+    close = "wish.verdict:same-request"
     for invalid in ({"wish": None}, {"verdict": "agree"}, {"aside": True}, {"ask_request": None}):
         assert client.post("/v1/loom/letters", json=payload | invalid).status_code == 400
     sent = client.post("/v1/loom/letters", json=payload)
@@ -686,13 +687,23 @@ def test_a_phone_ask_action_reaches_the_ledger_through_the_cloud_relay(client, t
         "wish": payload["wish"], "from": "resident", "thread": "inbox", "line": "Pick an approach?",
         "parent": "w-parent", "says": [],
     }))
+    if action == "reopen":
+        append(home, Fact(kind="wish.verdict", by="strand:s-aaaa-test", id=close,
+                          data={"wish": payload["wish"], "as": "accepted",
+                                "evidence": "implied", "ref": "Checked the result"}))
     relay.pull_once(home, FakeClient(events, cursor=len(events)), 0)
     facts = read_facts(home)
     [source] = [f for f in facts if f.kind == "source"]
     assert source.id.endswith(":" + sent.json()["id"])
     assert source.data["ask_action"] == action and source.data["text"] == payload["body"]
     ask = wishes(facts)[payload["wish"]]
-    if action == "later":
+    if action == "reopen":
+        assert ask.open and ask.verdict is None
+        [reopened] = [f for f in facts if f.kind == "wish.reopened"]
+        assert reopened.data["close"] == close
+        [wake] = [f for f in facts if f.kind == "letter"]
+        assert wake.data["to"] == "thread:inbox" and "reopened" in wake.data["body"]
+    elif action == "later":
         assert ask.open and ask.deferred_until > 0
         assert sum(f.kind == "ask.deferred" for f in facts) == 1
         assert not any(f.kind == "letter" for f in facts)

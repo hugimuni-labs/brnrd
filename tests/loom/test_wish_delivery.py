@@ -101,3 +101,39 @@ def test_person_wish_without_a_reply_channel_reports_no_send(ledger):
                   "--line", "Finished", "--deliver"])
     assert result.returncode == 0, result.stderr
     assert "not delivered: no reply channel for the wish" in result.stdout.splitlines()
+
+
+def test_implied_close_sends_one_line_and_keeps_the_resident_as_writer(ledger):
+    from brr.loom.runtime.ask_actions import apply_ask_action, resident_close
+
+    home, _ = ledger
+    seat = _seat(home, "inbox", "s-aaaa-face")
+    (home.root / "loom/config.toml").write_text('connectors = ["relay"]\n')
+    source, letter = _relayed("telegram")
+    append(home, source)
+    append(home, replace(letter, data=dict(letter.data, to="thread:inbox")))
+    ident = command(home, seat, "wish", "new", "--line", "A result", "--say", letter.id)
+    command(home, seat, "wish", ident, "--result", "url:https://example.com/result",
+            "--line", "Finished", "--deliver")
+
+    for _ in range(2):
+        command(home, seat, "wish", ident, "--accept", "implied", "--ref", "Checked on the phone")
+        _ingest(home)
+    facts = read_facts(home)
+    close = resident_close(wishes(facts)[ident])
+    assert close and close["ref"] == "Checked on the phone" and close["writer"] == "strand:s-aaaa-face"
+    [receipt] = [f for f in facts if f.kind == "letter" and f.data.get("body", "").startswith("I closed")]
+    assert receipt.data["to"] == "channel:relay/telegram:42"
+    assert receipt.data["body"] == f"I closed &{ident} (A result) because it was done. Say if it needs more work."
+
+    for request in ("first", "first", "second"):
+        apply_ask_action(home, ident, "reopen", request_id=request, close=close["id"])
+    facts = read_facts(home)
+    assert wishes(facts)[ident].state == "delivered"
+    assert sum(f.kind == "wish.reopened" for f in facts) == 1
+    [wake] = [f for f in facts if f.kind == "letter" and f.data.get("body", "").startswith("The person reopened")]
+    assert wake.data["to"] == "thread:inbox" and wake.data["links"] == [ident]
+
+    command(home, seat, "wish", ident, "--accept", "implied", "--ref", "Checked again")
+    apply_ask_action(home, ident, "reopen", request_id="first", close=close["id"])
+    assert wishes(read_facts(home))[ident].state == "accepted"

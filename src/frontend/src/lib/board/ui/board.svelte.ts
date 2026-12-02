@@ -1,3 +1,4 @@
+import { residentClose } from '../item.ts';
 // The board's live state: the parts Store, what the person has opened, the outline and the composer. One instance
 // per page, handed to every component by context; the logic it calls is the tested modules one level up.
 import { getContext, setContext, tick } from 'svelte';
@@ -24,7 +25,7 @@ export class Unsent extends Error {}
 // A send the server answered and turned down: its words are shown, and nothing is tried again.
 export class Refused extends Error {}
 // Short, so the phone's write box keeps its width beside it; the next keystroke clears it.
-type AskAction = 'your-call' | 'later';
+type AskAction = 'your-call' | 'later' | 'reopen';
 type AskReceipt = { action: AskAction; until: number };
 const ASK_RECEIPTS = 'board.ask-receipts';
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
@@ -861,38 +862,42 @@ export class Board {
 		if (!this.model || this.model.partial || (!this.askReceipts.size && !this.askErrors.size))
 			return;
 		const active = allCalls(this.model.threads).filter((call) => call.actionable && !call.closed);
+		const pending = new Set(this.model.wishes.filter(residentClose).map((w) => w.wish));
+		const visible = (wish: string) =>
+			pending.has(wish) || active.some((call) => call.wish === wish);
 		let changed = false;
 		for (const [wish, receipt] of this.askReceipts) {
-			if (
-				!active.some((call) => call.wish === wish) ||
-				(receipt.until && receipt.until <= Date.now())
-			)
+			if (!visible(wish) || (receipt.until && receipt.until <= Date.now()))
 				changed = this.askReceipts.delete(wish) || changed;
 		}
-		for (const wish of this.askErrors.keys())
-			if (!active.some((call) => call.wish === wish)) this.askErrors.delete(wish);
+		for (const wish of this.askErrors.keys()) if (!visible(wish)) this.askErrors.delete(wish);
 		if (changed) this.#keepAskReceipts();
 	}
 	askReceipt(wish: string): string {
 		const receipt = this.askReceipts.get(wish);
 		if (!receipt) return '';
 		if (receipt.action === 'your-call') return 'Handed back to brnrd';
+		if (receipt.action === 'reopen') return 'Reopen sent to brnrd';
 		const date = new Intl.DateTimeFormat(undefined, {
 			dateStyle: 'medium',
 			timeZone: 'UTC'
 		}).format(receipt.until);
 		return 'Put off until ' + date;
 	}
-	async actOnAsk(wish: string, thread: string, action: AskAction) {
+	async actOnAsk(wish: string, thread: string, action: AskAction, close?: string) {
 		if (this.sending.has(wish) || this.askReceipts.has(wish)) return;
 		this.sending.add(wish);
 		this.askErrors.delete(wish);
 		const key = wish + ':' + action;
-		const request = this.#askRequests.get(key) ?? crypto.randomUUID();
+		const request =
+			close?.replace(/^wish\.verdict:/, '') ?? this.#askRequests.get(key) ?? crypto.randomUUID();
 		this.#askRequests.set(key, request);
 		try {
-			const body =
-				action === 'your-call' ? 'Your call. Please make the decision.' : 'Ask me again in a week.';
+			const body = {
+				'your-call': 'Your call. Please make the decision.',
+				later: 'Ask me again in a week.',
+				reopen: 'Please reopen this wish.'
+			}[action];
 			await this.post(body, { wish, thread, ask_action: action, ask_request: request });
 			this.#askRequests.delete(key);
 			if (this.fresh === wish) this.fresh = null;

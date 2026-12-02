@@ -299,7 +299,7 @@ def ingest(home, name, fm, attachments, authorize=None):
 
 def _ingest_ask_action(home, name, fm, facts, source, source_id, action, authorize):
     """The typed action binds to the ask without becoming an ordinary person reply."""
-    from .ask_actions import apply_ask_action, check_action
+    from .ask_actions import action_message_id, apply_ask_action, check_action, resident_close
     from .board import person_of
     from .connector_ownership import require
     from .lifecycle import main_snapshot
@@ -316,7 +316,22 @@ def _ingest_ask_action(home, name, fm, facts, source, source_id, action, authori
         if not sender.startswith("person:"):
             return
         found = wishes(facts)
-        head = waits_on(found, main_snapshot(home), include_deferred=True).get(wish)
+        close = None
+        if action == "reopen":
+            from .project import reply_channels
+
+            item = found.get(wish)
+            if not (close := resident_close(item)):
+                return
+            chats = reply_channels(facts, home)
+            target = next((chats[s.letter] for s in reversed(item.says) if s.letter in chats), None)
+            head = person_dm(home, target) if target else "operator"
+            token = close["id"].removeprefix("wish.verdict:")
+            expected = action_message_id(wish, action, token)
+            if fm["id"].rsplit(":", 1)[-1] != expected:
+                return
+        else:
+            head = waits_on(found, main_snapshot(home), include_deferred=True).get(wish)
         if head == "operator":
             try:
                 head = "person:" + person_of(home, None)[0]
@@ -329,9 +344,11 @@ def _ingest_ask_action(home, name, fm, facts, source, source_id, action, authori
             "origin": f"{name}:{fm['id']}", "platform": platform, "chat": chat, "channel": fm["to"],
             "from": sender, "text": fm["body"], "to": f"thread:{found[wish].thread}", "blobs": [],
             "label": {"taint": False, "audience": ["self"]}, "wish": wish, "ask_action": action,
+            **({"close": close["id"]} if close else {}),
         }))
     require(home, name, authorize)
-    apply_ask_action(home, source.data["wish"], action, request_id=source.id)
+    apply_ask_action(home, source.data["wish"], action, request_id=source.id,
+                     close=source.data.get("close"))
 
 
 def heard(home, letter_id, data):

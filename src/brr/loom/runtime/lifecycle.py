@@ -106,23 +106,40 @@ def land(room: Path, message: str, edit: Callable[[Path], dict[str, str]]) -> No
         raise PortError(outcome.stderr or f"landing {outcome.status}: {', '.join(outcome.files)}")
 
 
+def _with_status(text: str, status: str) -> str:
+    parse_readme(text)
+    lines = text.splitlines(keepends=True)
+    for i in range(1, lines.index("---\n", 1)):
+        if lines[i].split(":", 1)[0].strip() == "status":
+            lines[i] = f"status: {status}\n"
+            break
+    changed = "".join(lines)
+    parse_readme(changed)
+    return changed
+
+
 def land_status(room: Path, thread: str, status: str, message: str) -> None:
     check_thread_id(thread)
 
     def edit(clone):
         path = f"threads/{thread}/README.md"
-        text = (clone / path).read_text()
-        parse_readme(text)
-        lines = text.splitlines(keepends=True)
-        for i in range(1, lines.index("---\n", 1)):
-            if lines[i].split(":", 1)[0].strip() == "status":
-                lines[i] = f"status: {status}\n"
-                break
-        changed = "".join(lines)
-        parse_readme(changed)
-        return {path: changed}
+        return {path: _with_status((clone / path).read_text(), status)}
 
     land(room, message, edit)
+
+
+def reopen_from_board(home: Home, thread: str, wish: str) -> None:
+    """An explicit reopen also brings a settled thread back so it can wake."""
+    from .selfrepo import land_files
+
+    if read_thread(home, thread).get("status") not in CLOSED:
+        return
+    check_thread_id(thread)
+    path = f"threads/{thread}/README.md"
+    clone = home.root / "self"
+    text = git(clone, "show", f"main:{path}").stdout
+    land_files(home.root, {path: _with_status(text, "open")},
+               f"Reopen {thread} at the person's request on {wish}.\n\n")
 
 
 def frontmatter_text(value: str) -> str:
