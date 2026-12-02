@@ -83,11 +83,12 @@ const sheet = () => B.page.locator('[data-sheet="bravo"]');
 const close = () => sheet().getByRole('button', { name: 'back to the overview' }).click();
 
 test('a phone mounts only the conversation and the thread the reader opens', async () => {
+	await B.page.locator('.fixed.inset-0.z-100').waitFor({ state: 'detached' });
 	equal(await B.page.locator('#board .threadcol').count(), 0);
 	const width = await B.page.locator('#board').evaluate((p) => [p.scrollWidth, p.clientWidth]);
 	equal(width[0], width[1] * 2);
-	await B.page.locator('#board').hover({ position: { x: 200, y: 200 } });
-	await B.page.mouse.wheel(1400, 0);
+	// Try to scroll much further than the conversation. The native scroller clamps at its only neighbour.
+	await B.page.locator('#board').evaluate((p) => p.scrollTo({ left: 1400, behavior: 'instant' }));
 	await B.page.waitForFunction(() => {
 		const p = document.getElementById('board');
 		return p.scrollLeft === p.clientWidth;

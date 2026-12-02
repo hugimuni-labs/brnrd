@@ -94,6 +94,7 @@ const shot = async (name, height) => {
 const box = (sel) => B.page.locator(sel).first().boundingBox();
 
 test('the first screen holds the switch and the threads that still have work', async () => {
+	await B.page.waitForFunction(() => document.getElementById('board').scrollLeft === 0);
 	const board = await box('#board');
 	const pane = await box('#overview');
 	equal(Math.round(pane.x), 0, 'the overview is the first screen, not the inbox');
@@ -190,22 +191,6 @@ test('the first screen holds the switch and the threads that still have work', a
 	ok(shown >= 4, `${shown} thread lines on the first screen`);
 });
 
-test('returning from the highlighted wish lands on the same scroll of the overview', async () => {
-	await B.page.setViewportSize({ width: 390, height: 360 });
-	const pane = B.page.locator('#overview .messages');
-	await pane.evaluate((p) => (p.scrollTop = p.scrollHeight));
-	const y = await pane.evaluate((p) => p.scrollTop);
-	ok(y > 0, 'the overview scrolls in a short window');
-	await B.page.locator('#overview [data-thread="delta"]').click();
-	await B.page.waitForSelector('[data-column="delta"]');
-	await B.page
-		.locator(`[data-column="${await B.page.evaluate(() => window.__board.opened)}"] .home`)
-		.click();
-	await B.page.waitForTimeout(200);
-	equal(await pane.evaluate((p) => p.scrollTop), y);
-	await B.page.setViewportSize({ width: 390, height: 844 });
-});
-
 const x = () => B.page.evaluate(() => document.querySelector('#board').scrollLeft);
 const until = (fn, arg) => B.page.waitForFunction(fn, arg, { timeout: 5000 });
 
@@ -213,9 +198,10 @@ test('a Work row opens the sheet and ‹ or browser back returns to the same Wor
 	await B.page.setViewportSize({ width: 390, height: 360 });
 	const pane = B.page.locator('#overview .messages');
 	await pane.evaluate((p) => (p.scrollTop = p.scrollHeight));
+	const last = B.page.locator('#overview [data-work-rows] [data-thread="echo"]');
+	await last.scrollIntoViewIfNeeded();
 	const y = await pane.evaluate((p) => p.scrollTop);
 	ok(y > 0, 'the overview scrolls in a short window');
-	const last = B.page.locator('#overview [data-work-rows] [data-thread="echo"]');
 	const id = await last.getAttribute('data-thread');
 	for (const back of ['tap', 'browser']) {
 		await last.click();

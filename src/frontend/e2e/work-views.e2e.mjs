@@ -22,7 +22,10 @@ test('work views stay in reach on a phone and preserve the activity board', asyn
 	try {
 		const { page } = B;
 		await page.locator('[data-phone-goal="paid-subscriptions"]').click();
-		await page.getByRole('button', { name: 'Work', exact: true }).click();
+		await page
+			.getByRole('navigation', { name: 'Board places' })
+			.getByRole('button', { name: /Work/ })
+			.click();
 		await page.getByRole('button', { name: 'Goal details' }).click();
 		await page.getByRole('region', { name: 'Goals', exact: true }).locator('summary').click();
 		equal(await page.getByText('Researching live projects').isVisible(), true);
@@ -102,9 +105,9 @@ test('a goal shows its linked work and opens its ask and its latest delivery', a
 	try {
 		const { page } = B;
 		const nav = page.getByRole('navigation', { name: 'Work views' });
-		// on a phone a goal name opens the goals; the buttons show once a view is open
+		await page.locator('[data-phone-goal="growth"]').click();
 		await page.locator('[data-phone-place="work"]').click();
-		await page.locator('#overview [data-goal="growth"]').click();
+		await page.getByRole('button', { name: 'Goal details' }).click();
 		equal(
 			await page
 				.getByRole('region', { name: 'Goals', exact: true })

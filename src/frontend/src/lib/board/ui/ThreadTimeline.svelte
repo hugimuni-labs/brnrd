@@ -172,7 +172,8 @@
 	}
 	img {
 		display: block;
-		max-width: 100%;
+		width: 100%;
+		aspect-ratio: 16 / 9;
 		max-height: 45vh;
 		object-fit: contain;
 	}

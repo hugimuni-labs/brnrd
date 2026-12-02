@@ -216,7 +216,19 @@
 		goto(resolve('/') + '?thing=' + encodeURIComponent(id));
 	// The conversation opens at its newest letter (his phone, 2026-11-30: it opened weeks back, mid-chain).
 	const messages = (id: string) => column(id)?.querySelector<HTMLElement>('.messages');
+	const overviewMessages = () => main?.querySelector<HTMLElement>('#overview .messages');
+	let overviewTop: number | undefined;
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- history visits read this only after mount
 	const returnTop = new Map<string, number>();
+	const restoreOverview = () => {
+		const top = overviewTop;
+		overviewTop = undefined;
+		if (top === undefined) return;
+		void flushed().then(() => {
+			const pane = overviewMessages();
+			if (pane) pane.scrollTop = top;
+		});
+	};
 	const toNewest = (id: string) => {
 		const pane = messages(id);
 		if (pane) pane.scrollTop = pane.scrollHeight;
@@ -238,7 +250,9 @@
 		const phone = matchMedia(PHONE).matches;
 		const leavingSheet = b.sheet;
 		const asSheet = phone && isThread(id);
-		const here = phone && (o?.push || asSheet) ? (leavingSheet ?? centred()) : null;
+		const from = phone ? (leavingSheet ?? centred()) : null;
+		const here = o?.push || asSheet ? from : null;
+		if (asSheet && !from) overviewTop = overviewMessages()?.scrollTop;
 		if (leavingSheet && leavingSheet !== id) {
 			const pane = messages(leavingSheet);
 			if (pane) returnTop.set(leavingSheet, pane.scrollTop);
@@ -262,7 +276,7 @@
 		const back = { overview: id, sheet: asSheet ? true : undefined };
 		if (page.state.conversation) {
 			replaceState('', back);
-		} else if (asSheet && !leavingSheet && !centred() && page.state.overview) {
+		} else if (asSheet && !from && page.state.overview) {
 			replaceState('', { overview: undefined });
 			pushState('', back);
 		} else if (here && here !== id) {
@@ -295,6 +309,7 @@
 			b.opened = null;
 			b.sheet = null;
 			toOverview();
+			restoreOverview();
 		}
 	};
 	// A pull down on the sheet's grip closes it. A small move snaps back.
@@ -387,6 +402,7 @@
 			b.opened = null;
 			b.sheet = null;
 			toOverview();
+			restoreOverview();
 		} else if (now && (now !== left || !!sheet !== !!leftSheet))
 			// A shallow history entry can restore a column or a sheet.
 			untrack(() => {
@@ -428,14 +444,13 @@
 		const x = b.place.x;
 		// a phone's restored scroll decides which column is on the screen, not the restored `opened`
 		flushed().then(() => {
-			if (main && x) main.scrollLeft = x;
+			if (main) main.scrollLeft = x;
 			settleScreen();
 		});
 	});
 	onMount(() => {
 		// e2e reads the board's state here (src/frontend/e2e), as the board.html proofs read its globals
 		(window as unknown as { __board?: Board }).__board = b;
-		b.load();
 		const phone = matchMedia(PHONE);
 		const wide = matchMedia(WIDE);
 		const widened = () => (b.wide = wide.matches);
@@ -449,6 +464,7 @@
 			settleScreen();
 		};
 		resized();
+		b.load();
 		phone.addEventListener('change', resized);
 		const faces = setInterval(() => tick++, 400);
 		const off = b.connect();
