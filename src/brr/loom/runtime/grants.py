@@ -164,6 +164,10 @@ def judge(room: Path, what: str, cited: str) -> Judged:
                               f"(a bare number names only a letter of the last {RECENT_DAYS} days; an older one, "
                               f"its full id). Ask: `brnrd runtime ask \"{what}?\" --for <w-id> --rec \"yes\"`; "
                               f"the person's answer is the letter the mark then cites."), what)
+    if what.startswith(("mcp tools ", "mcp call ")) and what not in {
+        line.strip() for line in grant.words.splitlines()
+    }:
+        return Judged(False, f"refused: {grant.letter} does not authorize the exact MCP scope:\n{what}", what)
     return Judged(True, f"granted: {what} (final) by {grant.said()}", what, grant)
 
 

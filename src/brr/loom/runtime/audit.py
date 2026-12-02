@@ -512,6 +512,27 @@ def _warn(home: Home) -> None:
         pass  # Even reporting a failed append must not fail the caller.
 
 
+def record_mcp(home: Home, event: dict) -> None:
+    """Commit a digest-only MCP receipt regardless of optional hook capture."""
+    if problem := _event_problem(event):
+        raise ValueError(problem)
+    try:
+        endpoint = json.loads(_endpoint(home).read_bytes())
+    except FileNotFoundError:
+        journal = Journal(home)
+        try:
+            journal.append({"kind": "tool", "event": event})
+        finally:
+            journal.close()
+        return
+    raw = canonical({"token": endpoint["token"], "event": event}) + b"\n"
+    with socket.create_connection(("127.0.0.1", endpoint["port"]), timeout=2) as conn:
+        conn.sendall(raw)
+        with conn.makefile("rb") as stream:
+            if stream.readline(4) != b"ok\n":
+                raise OSError("no durable MCP journal acknowledgement")
+
+
 def note(room: Path, stdin_text: str, phase: str, mark: dict | None = None, *, grant: dict | None = None) -> None:
     home = None
     try:
