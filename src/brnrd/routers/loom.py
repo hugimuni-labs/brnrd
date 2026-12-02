@@ -221,6 +221,7 @@ async def loom_letter(request: Request, db: Session = Depends(get_db)) -> JSONRe
             verdict=None if saving else data.get("verdict") or None,
             delivery_id=None if saving else data.get("delivery_id") or None,
             from_draft=None if saving else data.get("from_draft") or None,
+            aside=not saving and data.get("aside") is True,
         )
     except ValidationError as exc:
         return JSONResponse({"error": exc.errors(include_url=False, include_context=False)[0]["msg"]}, status_code=400)
@@ -236,7 +237,8 @@ async def loom_letter(request: Request, db: Session = Depends(get_db)) -> JSONRe
     # board's pending echo resolves into it wherever routing lands it, not only on the thread it was sent to.
     origin = json.loads(queued.reply_to or "{}")
     native = ":".join(quote(str(origin.get(k) or ""), safe="") for k in ("platform", "user_id", "message_id"))
-    return JSONResponse({"id": native, "thread": payload.thread})
+    # An aside's thread is named by the loom when it takes the letter; the board finds it on the next index.
+    return JSONResponse({"id": native, "thread": payload.thread, **({"aside": True} if payload.aside else {})})
 
 
 #: The one publish lane a loom's board rides (`PUT /v1/daemons/loom{,/parts}`).

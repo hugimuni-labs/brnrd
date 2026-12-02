@@ -615,6 +615,8 @@ class LoomLetterPost(BaseModel):
     verdict: Literal["agree", "correct"] | None = None
     delivery_id: str | None = Field(default=None, pattern=r"^wish\.result:[A-Za-z0-9_.:-]{1,128}$")
     from_draft: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    # Held send, aside: the loom opens a small thread of its own for it, never the inbox (brr aside.py).
+    aside: bool = False
 
     @field_validator("text")
     @classmethod
@@ -627,6 +629,8 @@ class LoomLetterPost(BaseModel):
     def _verdict_names_its_wish(self) -> "LoomLetterPost":
         if (self.wish is None) != (self.verdict is None):
             raise ValueError("wish and verdict come together")
+        if self.aside and self.wish:
+            raise ValueError("an aside is a new letter, not a verdict")
         if self.delivery_id and not self.verdict:
             raise ValueError("a delivery id needs a verdict")
         return self
