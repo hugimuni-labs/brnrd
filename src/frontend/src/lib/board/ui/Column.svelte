@@ -8,11 +8,10 @@
 	// on top (a press on the heading grows it over the column), the history with its tapes, the now-line while a body runs.
 	import { tick } from 'svelte';
 	import type { Letter, Thread } from '../types.ts';
-	import { dur, hue, secs, short, stepText } from '../text.ts';
+	import { dur, hue, secs, short, stepText, threadColour } from '../text.ts';
 	import { liveOf, what } from '../tape.ts';
 
 	import LetterTree from './LetterTree.svelte';
-	import YouAndMe from './YouAndMe.svelte';
 	import Ledger from './Ledger.svelte';
 	import Calls from './Calls.svelte';
 	import Ref from './Ref.svelte';
@@ -25,9 +24,10 @@
 	const B = $derived(t.board || {});
 	// A thread drawn as a sheet: rolled up over the first screen on a phone, the third column when three stand.
 	const chatSheet = $derived(!inbox && b.sheet === t.id);
+	const colour = $derived(chatSheet ? threadColour(t.id) : hue(t.id));
 	const sheeted = $derived(chatSheet || (!inbox && b.third === t.id));
 	const sheetCard = $derived.by(() => {
-		if (!sheeted) return;
+		if (!sheeted || (chatSheet && !b.sheetWish)) return;
 		const wishes = new Set(b.model?.wishes.filter((w) => w.thread === t.id).map((w) => w.wish));
 		const mine = [...b.lists.asks, ...b.lists.judge].filter(
 			(card) =>
@@ -84,31 +84,27 @@
 		/* only the inbox reads in time and sticks to its newest; a thread opens at its top, the wish that waits first */
 		const bottom = inbox && (first || pane.scrollHeight - pane.clientHeight - pane.scrollTop < 40);
 		first = false;
-		if (at != null) tick().then(() => pane && (pane.scrollTop = at));
+		if (at != null && !chatSheet) tick().then(() => pane && (pane.scrollTop = at));
 		else if (bottom) tick().then(() => pane && (pane.scrollTop = pane.scrollHeight));
 	});
-	// The sheet and ordinary column share a scroll box but render different content.
-	// Keep the sheet's position across a trip to the conversation and back.
-	let sheetTop: number | undefined;
+	// A sheet opens at its newest, or where its reader left it for the conversation (Board keeps that in returnTop).
+	// When an item was opened directly, openThing scrolls to it after this paint.
 	$effect.pre(() => {
-		const length = letters.length;
-		if (!pane) return;
-		const scroll = pane;
-		if (!chatSheet) {
-			if (openedChat) sheetTop = scroll.scrollTop;
+		void letters.length;
+		if (!chatSheet || !pane) {
 			openedChat = false;
 			return;
 		}
-		if (!openedChat && length > 0) {
-			openedChat = true;
-			const top = sheetTop;
-			if (top != null) tick().then(() => (scroll.scrollTop = top));
-			else if (!sheetCard) tick().then(() => (scroll.scrollTop = scroll.scrollHeight));
-			return;
-		}
+		if (b.model?.partial && !b.store.threads.has(t.id)) return;
+		const scroll = pane;
 		const near = scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop < 50;
-		if (openedChat && near && !fetchingOlder)
+		const back = openedChat ? undefined : b.returnTop.get(t.id);
+		if (back !== undefined) {
+			b.returnTop.delete(t.id);
+			tick().then(() => (scroll.scrollTop = back));
+		} else if (!sheetCard && (!openedChat || (near && !fetchingOlder)))
 			tick().then(() => (scroll.scrollTop = scroll.scrollHeight));
+		openedChat = true;
 	});
 	// A pane that shrinks (the plan grows over the column, the composer grows) keeps a reader at the bottom there, rather
 	// than cutting the last letter mid-sentence (wvut8 4).
@@ -183,7 +179,7 @@
 	class:stall={B.stall}
 	data-column={t.id}
 	data-b={inbox ? '' : bst(t)}
-	style:--h={hue(t.id)}
+	style:--h={colour}
 	onmouseenter={() => !inbox && (b.hovered = t.id)}
 	onmouseleave={() => b.hovered === t.id && (b.hovered = null)}
 >
@@ -257,6 +253,7 @@
 				<CallCard
 					call={sheetCall}
 					thread={t.id}
+					{colour}
 					goal={sheetCard.goal}
 					sending={b.sending.has(sheetCall.wish)}
 					onPick={() =>
@@ -291,11 +288,7 @@
 						{b.loading.has(t.id) ? 'Loading…' : 'Older messages'}
 					</button>
 				{/if}
-				<details class="sheet-outline">
-					<summary>Wishes</summary>
-					<RenderScope name="Ledger"><Ledger {t} {letters} /></RenderScope>
-				</details>
-				<div class="sheet-letters"><YouAndMe {letters} events={t.activity ?? []} /></div>
+				<RenderScope name="Ledger"><Ledger {t} {letters} chronological /></RenderScope>
 			{:else}
 				<RenderScope name="Ledger"><Ledger {t} {letters} /></RenderScope>
 			{/if}
@@ -340,7 +333,7 @@
 				</div>{/if}
 		{/if}
 	</div>
-	{#if now}
+	{#if now && !chatSheet}
 		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 		<div class="nowbar" onclick={() => pane && (pane.scrollTop = pane.scrollHeight)}>
 			<b

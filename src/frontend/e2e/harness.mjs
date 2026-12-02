@@ -84,10 +84,15 @@ export async function open({
 	page.on('request', (r) => requests.push(new URL(r.url()).pathname));
 	try {
 		await page.goto(new URL(path, base).href);
-		await page.waitForSelector(ready, {
-			timeout: 60_000,
-			...(ready === READY ? { state: 'attached' } : {})
-		});
+		await page.waitForSelector(
+			ready === READY && viewport.width < 800
+				? '.brd:not([data-partial]) [data-column="inbox"]'
+				: ready,
+			{
+				timeout: 60_000,
+				...(ready === READY ? { state: 'attached' } : {})
+			}
+		);
 		if (opened && viewport.width >= 800 && ready === READY) await show(page, opened);
 	} catch (e) {
 		// a page that never got ready must not leave its browser and servers holding the test process open

@@ -7,12 +7,12 @@
 	import Rounds from './Rounds.svelte';
 	import { judgedDeliveries } from '../item.ts';
 	import type { Wish } from '../types.ts';
-	import { hm } from '../text.ts';
+	import { hm, threadColour } from '../text.ts';
 	import { board } from './board.svelte.ts';
 
-	let { place = $bindable() }: { place: PlaceMark } = $props();
+	let { place = $bindable(), picked = $bindable() }: { place: PlaceMark; picked: string | null } =
+		$props();
 	const b = board();
-	let picked = $state<string | null>(null);
 	let newestFirst = $state(false);
 	const goals = $derived(b.model?.goals ?? []);
 	const wishes = $derived(b.model?.wishes ?? []);
@@ -48,12 +48,6 @@
 	const tabs = $derived<PlaceMark[]>(
 		made.length || place === 'made' ? ['yours', 'work', 'made'] : ['yours', 'work']
 	);
-	const colours = ['#566d35', '#79498a', '#31725e', '#665346', '#58636a'];
-	function threadColour(thread: string) {
-		let hash = 0;
-		for (const c of thread) hash = (hash * 31 + c.charCodeAt(0)) >>> 0;
-		return colours[hash % colours.length];
-	}
 	function source(w: Wish | undefined) {
 		// Prefer a person's source, and keep the cited letter if only the resident's words gave rise to the wish.
 		const cited = (w?.says ?? []).map((s) => byLetter.get(s.id)).filter((l) => l != null);
@@ -108,8 +102,11 @@
 {#if place === 'yours'}
 	<div class="messages phone-feed" aria-label="Yours">
 		{#if picked}
-			<button type="button" class="clear" onclick={() => (picked = null)}
-				>Clear goal · {picked}</button
+			<button
+				type="button"
+				class="clear"
+				onclick={() => (picked = null)}
+				aria-label="Clear goal · {picked}">{picked} ×</button
 			>
 		{/if}
 		{#each goals.filter((g) => !picked || g.id === picked) as goal (goal.id)}
@@ -171,15 +168,7 @@
 					{/if}
 					<div class="actions">
 						{#if ask}
-							<button
-								type="button"
-								onclick={() => {
-									b.fresh = null;
-									b.startAnswer(call.wish);
-									// Focus within the tap so mobile Safari can open the keyboard.
-									document.querySelector<HTMLTextAreaElement>('#compose #say')?.focus();
-								}}>Answer</button
-							>
+							<button type="button" onclick={() => b.startPhoneAnswer(call.wish)}>Answer</button>
 						{:else}
 							<button
 								type="button"
@@ -198,7 +187,7 @@
 		{#if !current}<p>Nothing waiting for you.</p>{/if}
 	</div>
 {:else if place === 'made'}
-	<Made {made} colour={threadColour} />
+	<Made {made} />
 {/if}
 
 <style>

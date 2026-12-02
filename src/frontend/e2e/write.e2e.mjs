@@ -99,20 +99,23 @@ for (const browserType of [chromium, webkit]) {
 		const B = await open({ browserType, viewport: { width: 390, height: 844 }, hasTouch: true });
 		try {
 			await B.page.locator('[data-phone-place="work"]').click();
-			const tag = B.page.locator('#overview [data-work-tree] [data-tag="charlie"]');
+			const tag = B.page.locator('#overview [data-work-rows] [data-tag="charlie"]');
 			await tag.waitFor();
 			await tag.tap({ timeout: 5000 });
 			const panel = B.page.locator('[data-sheet="charlie"]');
 			await panel.locator('#compose').waitFor({ timeout: 5000 });
 			assert.equal(await label(B), 'in charlie');
-			assert.match(await panel.locator('.sheet-call').textContent(), /which parser grammar/);
-			assert.ok(await panel.locator('.sheet-letters [data-letter]').count());
+			assert.match(
+				await panel.locator('[data-item="w-charlie0000000:ask"]').textContent(),
+				/which parser grammar/
+			);
+			assert.ok(await panel.locator('.timeline [data-letter]').count());
 			const sent = await sendText(B, 'written inside the sheet', panel);
 			assert.equal(sent.thread, 'charlie');
 			assert.equal(sent.body, 'written inside the sheet');
 			const sw = await B.page.locator('#overview .phone-places').boundingBox();
 			const sheet = await B.page.locator('[data-sheet="charlie"]').boundingBox();
-			assert.ok(sw && sheet && sw.y + sw.height <= sheet.y + 2, 'the switch stays above the sheet');
+			assert.ok(sw && sheet && sheet.y <= 1, 'the sheet occupies the viewport');
 			assert.equal(await B.page.evaluate(() => document.getElementById('board').scrollLeft), 0);
 			await B.page.waitForFunction(() => !document.querySelector('.fixed.inset-0.z-100'));
 			const grip = await B.page.locator('[data-sheet="charlie"] [data-grip]').boundingBox();
@@ -123,33 +126,6 @@ for (const browserType of [chromium, webkit]) {
 			await B.page.mouse.up();
 			await B.page.waitForFunction(() => !window.__board.sheet);
 			assert.equal(await B.page.evaluate(() => document.getElementById('board').scrollLeft), 0);
-			assert.deepEqual(B.errors, []);
-		} finally {
-			await B.close();
-		}
-	});
-	test(`${browserType.name()}: at 390px a swipe from the overview moves the label and the posted thread`, async () => {
-		const B = await open({ browserType, viewport: { width: 390, height: 844 } });
-		try {
-			assert.equal(await label(B), 'to brnrd');
-			assert.equal(await B.page.locator('[data-sheet]').count(), 0);
-			// Land the horizontal scroller on the same snap point as a swipe.
-			await B.page.evaluate(() => {
-				const board = document.querySelector('#board');
-				const column = board.querySelector('[data-column="bravo"]');
-				board.scrollTo({
-					left:
-						board.scrollLeft +
-						column.getBoundingClientRect().left -
-						board.getBoundingClientRect().left,
-					behavior: 'instant'
-				});
-			});
-			await B.page.waitForFunction(() => window.__board.onScreen === 'bravo');
-			assert.equal(await B.page.locator('[data-sheet]').count(), 0);
-			assert.equal(await label(B), 'in bravo');
-			const sent = await sendText(B, 'written after the swipe');
-			assert.equal(sent.thread, 'bravo');
 			assert.deepEqual(B.errors, []);
 		} finally {
 			await B.close();
@@ -241,7 +217,7 @@ test('a restored answer keeps its words and does not focus the box on arrival', 
 			);
 		}, CHARLIE);
 		await B.page.reload();
-		await B.page.waitForSelector('.brd:not([data-partial]) .column.threadcol', {
+		await B.page.waitForSelector('.brd:not([data-partial]) [data-column="inbox"]', {
 			state: 'attached'
 		});
 		assert.equal(await B.page.locator('#say').inputValue(), 'half an answer');

@@ -14,6 +14,7 @@
 	let {
 		call,
 		thread,
+		colour = undefined,
 		goal = undefined,
 		sending = false,
 		opened = false,
@@ -32,6 +33,7 @@
 	}: {
 		call: Call;
 		thread: string;
+		colour?: string;
 		goal?: string;
 		sending?: boolean;
 		opened?: boolean;
@@ -65,7 +67,7 @@
 	data-wish={call.wish}
 	data-kind={call.kind}
 	data-thread={thread}
-	style:--h={hue(thread)}
+	style:--h={colour ?? hue(thread)}
 	title={call.line}
 	onclick={(e) => {
 		if ((e.target as HTMLElement).closest('button, a')) return;

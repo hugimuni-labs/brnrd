@@ -14,6 +14,7 @@
 	import { board } from './board.svelte.ts';
 	import FocusCards from './FocusCards.svelte';
 	import WorkTree from './WorkTree.svelte';
+	import PhoneWork from './PhoneWork.svelte';
 	import PhonePlaces from './PhonePlaces.svelte';
 	import type { PlaceMark } from '../../marks.ts';
 
@@ -38,11 +39,7 @@
 			card.call.delivery_id
 		);
 	};
-	// A goal on a desktop is picked like a name: the middle shows it and its wishes. A phone opens the goals view.
-	const pickGoal = (id: string) => {
-		if (matchMedia('(min-width: 800px)').matches) b.opened = 'goal:' + id;
-		else onCalls('goals');
-	};
+	const pickGoal = (id: string) => (b.opened = 'goal:' + id);
 	const treeIds = $derived(new Set(b.work.groups.flatMap((g) => g.threads.map((t) => t.id))));
 	const aside = $derived(order.filter((id) => id !== 'inbox' && !treeIds.has(id)));
 	const hidden = $derived(BOARD_STATES.filter((s) => !b.filters.has(s) && counts[s]));
@@ -51,6 +48,7 @@
 
 	let pane: HTMLElement | undefined = $state();
 	let place = $state<PlaceMark>('yours');
+	let picked = $state<string | null>(null);
 	let phone = $state(false);
 	onMount(() => {
 		const width = matchMedia('(max-width: 799px)');
@@ -73,7 +71,8 @@
 
 <section class="overview" id="overview" aria-label="overview">
 	{#if phone}
-		<PhonePlaces bind:place />
+		<PhonePlaces bind:place bind:picked />
+		{#if place === 'work'}<PhoneWork bind:picked onGoalDetails={() => onCalls('goals')} />{/if}
 	{:else}
 		<FocusCards
 			place={b.lens}
@@ -97,8 +96,8 @@
 			onOpen={(card) => b.openCall(card.call, card.thread)}
 		/>
 	{/if}
-	{#if phone || b.lens === 'work'}
-		<div class="messages overview-work" class:phone-work={place === 'work'} bind:this={pane}>
+	{#if !phone && b.lens === 'work'}
+		<div class="messages overview-work" bind:this={pane}>
 			<WorkTree
 				groups={b.work.groups}
 				opened={b.opened}
@@ -146,11 +145,3 @@
 		</div>
 	{/if}
 </section>
-
-<style>
-	@media (max-width: 799px) {
-		.overview-work:not(.phone-work) {
-			display: none;
-		}
-	}
-</style>

@@ -65,14 +65,17 @@ test('a new account sees setup and moves to its hosted board when the computer p
 			state = 'granted';
 			await B.page.locator('[data-consent="waiting"]').waitFor({ timeout: 8000 });
 			B.loom.set(fixture());
-			await B.page.waitForSelector('.brd .column.threadcol', { state: 'attached', timeout: 8000 });
+			await B.page.waitForSelector('.brd [data-column="inbox"]', {
+				state: 'attached',
+				timeout: 8000
+			});
 
 			await B.page.goto(new URL('/account', B.base).href);
 			const boardLink = header.getByRole('link', { name: '‹ board' });
 			await boardLink.waitFor();
 			assert.equal(await header.getByText(boardHint, { exact: true }).count(), 0);
 			await boardLink.click();
-			await B.page.waitForSelector('.brd .column.threadcol', { state: 'attached' });
+			await B.page.waitForSelector('.brd [data-column="inbox"]', { state: 'attached' });
 			assert.deepEqual(B.errors, []);
 		} finally {
 			await B.close();

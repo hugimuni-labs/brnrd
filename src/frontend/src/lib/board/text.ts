@@ -7,6 +7,13 @@ export const hue = (id: string): string => {
 	return `hsl(${h} 60% 40%)`;
 };
 
+const THREAD_COLOURS = ['#566d35', '#79498a', '#31725e', '#665346', '#58636a'];
+export const threadColour = (id: string): string => {
+	let hash = 0;
+	for (const c of id) hash = (hash * 31 + c.charCodeAt(0)) >>> 0;
+	return THREAD_COLOURS[hash % THREAD_COLOURS.length];
+};
+
 // '2026-10-27T10:21:00Z' → '10-27 10:21'
 export const hm = (at?: string | null): string => (at ? at.slice(5, 16).replace('T', ' ') : '');
 

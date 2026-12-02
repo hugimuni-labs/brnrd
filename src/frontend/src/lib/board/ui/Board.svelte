@@ -207,14 +207,28 @@
 	// place with its scroll). A row tap there pushes one shallow entry, so the browser's back and the back button in any column's
 	// heading both return; the overview stays mounted, so its scroll is where he left it.
 	const PHONE = '(max-width: 799px)';
+	let narrow = $state(false);
+	const slots = $derived(narrow ? [INBOX, ...(b.sheet ? [b.sheet] : [])] : order);
 	const column = (id: string) => document.querySelector(`[data-column="${CSS.escape(id)}"]`);
 	// On a desktop a row opens its thread as the one column beside the overview (everything | thread | item).
 	const goToThing = (id: string) =>
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve the route before adding its query
 		goto(resolve('/') + '?thing=' + encodeURIComponent(id));
 	// The conversation opens at its newest letter (his phone, 2026-11-30: it opened weeks back, mid-chain).
+	const messages = (id: string) => column(id)?.querySelector<HTMLElement>('.messages');
+	const overviewMessages = () => main?.querySelector<HTMLElement>('#overview .messages');
+	let overviewTop: number | undefined;
+	const restoreOverview = () => {
+		const top = overviewTop;
+		overviewTop = undefined;
+		if (top === undefined) return;
+		void flushed().then(() => {
+			const pane = overviewMessages();
+			if (pane) pane.scrollTop = top;
+		});
+	};
 	const toNewest = (id: string) => {
-		const pane = column(id)?.querySelector<HTMLElement>('.messages');
+		const pane = messages(id);
 		if (pane) pane.scrollTop = pane.scrollHeight;
 	};
 	b.go = async (id, o) => {
@@ -232,10 +246,16 @@
 		workView = null;
 		// where a send leaves from: the column on the screen, so back returns to it
 		const phone = matchMedia(PHONE).matches;
-		const here = o?.push && phone ? (b.sheet ?? centred()) : null;
 		const leavingSheet = b.sheet;
-		// A send from a swiped column stays on that column.
-		const asSheet = phone && id !== INBOX && id !== SETTLED && (leavingSheet === id || here !== id);
+		const asSheet = phone && isThread(id);
+		const from = phone ? (leavingSheet ?? centred()) : null;
+		const here = o?.push || asSheet ? from : null;
+		if (asSheet && !from) overviewTop = overviewMessages()?.scrollTop;
+		if (leavingSheet && leavingSheet !== id) {
+			const pane = messages(leavingSheet);
+			if (pane) b.returnTop.set(leavingSheet, pane.scrollTop);
+		}
+		if (asSheet && id !== leavingSheet) b.returnTop.delete(id);
 		if (o?.push && here === id && !asSheet) {
 			if (id === INBOX) toNewest(id);
 			return;
@@ -254,6 +274,9 @@
 		const back = { overview: id, sheet: asSheet ? true : undefined };
 		if (page.state.conversation) {
 			replaceState('', back);
+		} else if (asSheet && !from && page.state.overview) {
+			replaceState('', { overview: undefined });
+			pushState('', back);
 		} else if (here && here !== id) {
 			const leaving = { overview: here, sheet: leavingSheet === here ? true : undefined };
 			if (page.state.overview) replaceState('', leaving);
@@ -284,6 +307,7 @@
 			b.opened = null;
 			b.sheet = null;
 			toOverview();
+			restoreOverview();
 		}
 	};
 	// A pull down on the sheet's grip closes it. A small move snaps back.
@@ -376,6 +400,7 @@
 			b.opened = null;
 			b.sheet = null;
 			toOverview();
+			restoreOverview();
 		} else if (now && (now !== left || !!sheet !== !!leftSheet))
 			// A shallow history entry can restore a column or a sheet.
 			untrack(() => {
@@ -413,25 +438,27 @@
 		const x = b.place.x;
 		// a phone's restored scroll decides which column is on the screen, not the restored `opened`
 		flushed().then(() => {
-			if (main && x) main.scrollLeft = x;
+			if (main) main.scrollLeft = x;
 			settleScreen();
 		});
 	});
 	onMount(() => {
 		// e2e reads the board's state here (src/frontend/e2e), as the board.html proofs read its globals
 		(window as unknown as { __board?: Board }).__board = b;
-		b.load();
 		const phone = matchMedia(PHONE);
 		const wide = matchMedia(WIDE);
 		const widened = () => (b.wide = wide.matches);
 		wide.addEventListener('change', widened);
 		const resized = () => {
-			if (!phone.matches && b.sheet) {
+			narrow = phone.matches;
+			if (!narrow && b.sheet) {
 				b.sheet = null;
 				if (page.state.sheet) replaceState('', { overview: page.state.overview });
 			}
 			settleScreen();
 		};
+		resized();
+		b.load();
 		phone.addEventListener('change', resized);
 		const faces = setInterval(() => tick++, 400);
 		const off = b.connect();
@@ -618,8 +645,7 @@
 						>{:else if middle === 'stream'}<RenderScope name="Stream"
 							><Stream {order} now={streamNow} /></RenderScope
 						>{/if}{/if}
-				{#each order as id (id)}
-					<!-- a desktop shows only the opened one; a phone shows them all in a row -->
+				{#each slots as id (id)}
 					<div
 						class="slot"
 						class:opened={id === middle}
@@ -666,7 +692,7 @@
 			view === 'board' && !workView ? openConversation : undefined
 		)}
 	{/if}
-	{#if view === 'board'}<RenderScope name="Activity"><Activity /></RenderScope>{/if}
+	{#if view === 'board' && !narrow}<RenderScope name="Activity"><Activity /></RenderScope>{/if}
 	<footer>
 		{#if view === 'board'}goals and threads · what waits in the middle / pick a goal or a name to
 			open it / the counts bring back what waits /
