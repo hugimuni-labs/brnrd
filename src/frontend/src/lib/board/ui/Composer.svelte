@@ -99,6 +99,62 @@
 		void b.saveDraft(true);
 		ta?.focus();
 	};
+	// Held send (self threads/aside): about half a second on the button opens send and aside; a tap sends as ever.
+	// A right click, the menu key or an arrow key on the button opens the same menu without a long press.
+	const HOLD_MS = 500;
+	let menu = $state(false);
+	let sendWrap: HTMLSpanElement | undefined = $state();
+	let holdTimer: ReturnType<typeof setTimeout> | undefined;
+	let held = false;
+	const openMenu = (focus = false) => {
+		if (answering || b.sendingMessage) return;
+		menu = true;
+		if (focus)
+			void tick().then(() =>
+				sendWrap?.querySelector<HTMLButtonElement>('[role=menuitem]')?.focus()
+			);
+	};
+	const closeMenu = (refocus = false) => {
+		menu = false;
+		if (refocus) sendWrap?.querySelector<HTMLButtonElement>('.send')?.focus();
+	};
+	const holdStart = (e: PointerEvent) => {
+		held = false;
+		if (e.button !== 0) return;
+		clearTimeout(holdTimer);
+		holdTimer = setTimeout(() => {
+			held = true;
+			openMenu();
+		}, HOLD_MS);
+	};
+	const holdEnd = () => clearTimeout(holdTimer);
+	const sendAs = (aside: boolean) => {
+		closeMenu();
+		if (owns) void b.send(box ? mine : thread, aside ? { aside } : undefined);
+	};
+	const menuKey = (e: KeyboardEvent) => {
+		const items = [...(sendWrap?.querySelectorAll<HTMLButtonElement>('[role=menuitem]') ?? [])];
+		const at = items.indexOf(document.activeElement as HTMLButtonElement);
+		if (e.key === 'Escape') {
+			e.preventDefault();
+			closeMenu(true);
+		} else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+			e.preventDefault();
+			items[(at + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
+		}
+	};
+	$effect(() => {
+		if (!menu) return;
+		const away = (e: Event) => {
+			if (sendWrap && !sendWrap.contains(e.target as Node)) menu = false;
+		};
+		document.addEventListener('pointerdown', away, true);
+		document.addEventListener('focusin', away, true);
+		return () => {
+			document.removeEventListener('pointerdown', away, true);
+			document.removeEventListener('focusin', away, true);
+		};
+	});
 	// A clear upward swipe that starts on the box stashes it (his ask, 2026-11-30). Only when the box has nothing
 	// further down to scroll to, so a swipe that reads a long message is never taken; sideways and slow drags are
 	// scrolls too. The button stays for everyone else.
@@ -386,11 +442,54 @@
 				type="button"
 				class="keep-draft"
 				aria-label="Stash this message"
-				title="Put this message aside with your drafts and start another; tap it there to come back"
+				title="Keep this message with your drafts and start another; tap it there to come back"
 				disabled={b.sendingMessage}
 				onclick={stash}>stash</button
 			>{/if}
-		<button disabled={b.sendingMessage}>send</button>
+		<span class="send-wrap" bind:this={sendWrap}
+			><button
+				class="send"
+				disabled={b.sendingMessage}
+				aria-haspopup="menu"
+				aria-expanded={menu}
+				title="send; hold for aside"
+				onpointerdown={holdStart}
+				onpointerup={holdEnd}
+				onpointerleave={holdEnd}
+				onpointercancel={holdEnd}
+				onclick={(e) => {
+					// the click that ends a long press opened the menu; it sends nothing. A tap with the menu open shuts it.
+					if (held) e.preventDefault();
+					else if (menu) {
+						e.preventDefault();
+						menu = false;
+					}
+					held = false;
+				}}
+				oncontextmenu={(e) => {
+					e.preventDefault();
+					openMenu(true);
+				}}
+				onkeydown={(e) => {
+					if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+						e.preventDefault();
+						openMenu(true);
+					}
+				}}>send</button
+			>{#if menu}<span
+					class="send-menu"
+					role="menu"
+					aria-label="send as"
+					tabindex="-1"
+					onkeydown={menuKey}
+					><button type="button" role="menuitem" onclick={() => sendAs(false)}>send</button><button
+						type="button"
+						role="menuitem"
+						title="its own small thread, not through the inbox"
+						onclick={() => sendAs(true)}>aside</button
+					></span
+				>{/if}</span
+		>
 		{#if b.sendError}<span class="err" role="status">{b.sendError}</span>{:else if b.draftNote}<span
 				class="note"
 				role="status">{b.draftNote}</span

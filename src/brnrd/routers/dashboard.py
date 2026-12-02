@@ -1486,6 +1486,8 @@ def enqueue_loom_letter(request: Request, db: Session, account: Account, payload
         reply_to.update(draft)
     if payload.from_draft:
         reply_to["from_draft"] = payload.from_draft
+    if payload.aside:
+        reply_to["aside"] = True
     return inbox_service.enqueue(db, repo_id=repo_id, body=payload.text,
                                  source=inbox_service.LOOM_DRAFT_SOURCE if draft else "web", reply_to=reply_to)
 

@@ -593,3 +593,63 @@ def test_draft_events_are_only_visible_to_the_opted_in_relay(client):
         draft_seq = draft.seq
         inbox.gc_events(db, now=now, force=True)
         assert db.get(Event, draft_seq) is None
+
+
+def _aside_home(tmp_path, login):
+    from brr.loom.runtime.home import Home
+    home = Home(tmp_path, install="aaaa")
+    home.thread_dir("inbox").mkdir(parents=True)
+    (home.thread_dir("inbox") / "README.md").write_text("---\nid: inbox\nstatus: open\ntense: plan\n---\n# inbox\n")
+    person = home.root / "self/people/ada"
+    person.mkdir(parents=True)
+    (person / "channels.toml").write_text(f'channels = ["relay:loom:{login}"]\n')
+    return home
+
+
+@pytest.mark.parametrize("fuelled", [True, False])
+def test_a_held_send_on_brnrd_dev_opens_its_own_thread_through_the_relay(client, tmp_path, monkeypatch, fuelled):
+    """The flag rides the POST body, the relay's reply_to and the drop file to the intake: an aside that lost
+    it on the way would land in the inbox, the failure the aside exists to remove."""
+    import connector_support as relay
+    from brr.loom.runtime import adapters
+    from brr.loom.runtime.aside import REFUSED
+    from brr.loom.runtime.ledger import read_facts
+    from test_loom_relay import FakeClient
+
+    def choose(home):
+        if not fuelled:
+            raise ValueError("send: --spend found no eligible engine")
+        return "codex"
+    monkeypatch.setattr(adapters, "spend_choice", choose)
+    headers, session = _account(client)
+    relay_headers = _relay_token(client, headers, _repo(client, headers))
+    _signed_in(client, session)
+    assert client.post("/v1/loom/letters", json={"body": "x", "aside": True, "wish": "w-abc123",
+                                                 "verdict": "agree"}).status_code == 400
+    sent = client.post("/v1/loom/letters", json={"body": "Draft the launch post for Friday", "aside": True})
+    assert sent.status_code == 200, sent.text
+    assert sent.json()["aside"] is True
+    _signed_in(client, None)
+    events = client.get("/v1/daemons/inbox", params={"wait": 0}, headers=relay_headers).json()["events"]
+    event, = events
+    assert event["reply_to"]["aside"] is True
+    home = _aside_home(tmp_path, event["reply_to"]["user_id"])
+    relay.pull_once(home, FakeClient(events, cursor=1), 0)
+
+    facts = read_facts(home)
+    letter, = [f for f in facts if f.kind == "letter" and f.data.get("from") == "person:ada"]
+    assert letter.id.endswith(":" + sent.json()["id"])
+    notice, = [f for f in facts if f.kind == "letter" and f.data.get("from") == "loom"]
+    assert notice.data["to"] == "thread:inbox" and notice.data["notice"] is True
+    first = notice.data["body"].splitlines()[0]
+    if fuelled:
+        assert letter.data["to"] == "thread:draft-the-launch-post"
+        readme = (home.thread_dir("draft-the-launch-post") / "README.md").read_text()
+        assert "opened-by: person:ada\n" in readme
+        assert (home.thread_dir("draft-the-launch-post") / "seat").read_text() == "body: codex\n"
+        assert first == "aside draft-the-launch-post opened by person:ada: Draft the launch post for Friday"
+    else:
+        # Too late to refuse to the composer: it lands in the inbox, and the inbox is told why.
+        assert letter.data["to"] == "thread:inbox"
+        assert not home.thread_dir("draft-the-launch-post").exists()
+        assert first == f"aside refused for {letter.id} from person:ada: {REFUSED}; it landed here"

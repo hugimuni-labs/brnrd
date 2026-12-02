@@ -162,6 +162,15 @@ def ingest(home, name, fm, attachments, authorize=None):
             to = f'thread:{owner.thread}'
         if not home.routable(to.removeprefix('thread:')):
             to = f'thread:{home.main_thread()}'
+        # An aside skips the inbox: its own small thread, opened by the person (aside.py).
+        aside, refused = None, None
+        if fm.get('aside') == 'yes' and sender.startswith('person:') and not fm.get('verdict'):
+            from .aside import AsideRefused, open_aside
+            try:
+                aside = open_aside(home, facts, source_id, sender, fm['body'])
+                to = f'thread:{aside}'
+            except AsideRefused as exc:
+                refused, to = str(exc), f'thread:{home.main_thread()}'
         blobs, blob_ids = [], []
         for index, path in enumerate(attachments):
             payload = path.read_bytes()
@@ -188,6 +197,10 @@ def ingest(home, name, fm, attachments, authorize=None):
                 data["from_draft"] = draft_id
         if fm.get('re'):
             data['re'] = fm['re']
+        if aside:
+            data['aside'] = aside
+        if refused:
+            data['aside_refused'] = refused
         for key in ('wake', 'wish', 'verdict', 'delivery_id'):
             if fm.get(key):
                 data[key] = fm[key]
@@ -231,7 +244,15 @@ def ingest(home, name, fm, attachments, authorize=None):
                           after=(source.id,), data=fields))
         # Most letters are the inbox's. Reading the ledger again to learn that
         # is the cost the review refused: the letter's own `to` already says.
-        if 'verdict' not in fields and fields.get('to') != f'thread:{home.main_thread()}':
+        if data.get('aside') or data.get('aside_refused'):
+            from .aside import line
+            from .loom import notice
+            what = (line(data['aside'], sender, data['text']) if data.get('aside') else
+                    f"aside refused for {letter_id} from {sender}: {data['aside_refused']}; it landed here")
+            notice(home, read_facts(home), 'aside', letter_id, what,
+                   'nothing owed: the aside answers the person itself' if data.get('aside')
+                   else 'answer the letter here, as any other', thread=home.main_thread(), passive=True)
+        elif 'verdict' not in fields and fields.get('to') != f'thread:{home.main_thread()}':
             from .loom import route_header
             fresh = read_facts(home)
             route_header(home, fresh, next(f for f in fresh if f.id == letter_id),

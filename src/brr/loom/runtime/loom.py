@@ -1416,6 +1416,11 @@ def _over(home: Home, thread: str, facts, strand: str | None) -> dict:
     hears = door(home, opener) if opener.startswith("thread:") else None
     allocated = allocation(facts, thread, opener, sender_threads(facts),
                            int(load_config(home.root).thread_budget), hears) if hears else None
+    if hears is None:
+        # An aside is opened by a person with a fixed allocation; the inbox hears its overrun.
+        from .aside import budget as aside_budget
+        if (fixed := aside_budget(facts, thread)) is not None:
+            hears, allocated = home.main_thread(), fixed
     out = {"budget": budget_text(spent, allocated), "line": "", "spent": spent,
            "allocated": allocated, "door": hears, "boot": None}
     if allocated and spent > allocated:

@@ -1316,8 +1316,11 @@ class Parts:
 
     def send(self, body: str, typed_by: str | None = None, wish: str | None = None,
              verdict: str | None = None, delivery_id: str | None = None,
-             thread: str | None = None, from_draft: str | None = None) -> dict:
+             thread: str | None = None, from_draft: str | None = None, aside: bool = False) -> dict:
         """One letter as the person, dropped where the channel's own letters land.
+
+        ``aside`` asks the intake for a thread of its own instead of ``thread`` (aside.py). It is refused
+        here, before anything is dropped, when no engine has fuel: the composer keeps the text.
 
         ``wish`` ties it to the wish a call names; ``verdict`` is agree or correct, as the relay writes
         them: an agree on a delivered wish is the intake's own acceptance (connector.ingest), a correct
@@ -1338,6 +1341,12 @@ class Parts:
         from .drafts import ID
         if from_draft and not re.fullmatch(ID, from_draft):
             raise ValueError("invalid from_draft")
+        if aside:
+            if wish or verdict:
+                raise ValueError("an aside is a new letter, not a verdict")
+            from .aside import engine
+            engine(self.home)
+            return self._send(body, typed_by, None, None, None, None, from_draft, aside=True)
         if wish and verdict and not from_draft:
             with self.changed:
                 again = self.said.get((wish, verdict, delivery_id))
@@ -1379,7 +1388,7 @@ class Parts:
 
     def _send(self, body: str, typed_by: str | None, wish: str | None, verdict: str | None,
               delivery_id: str | None = None, thread: str | None = None,
-              from_draft: str | None = None) -> dict:
+              from_draft: str | None = None, aside: bool = False) -> dict:
         instance, user = person_channel(self.home, self.person)
         lands = thread or self.home.main_thread()
         # A retry of Send names the same letter, even before its ledger echo.
@@ -1391,6 +1400,7 @@ class Parts:
         drop.mkdir(parents=True, exist_ok=True)
         fields = {"kind": "letter", "id": ident, "to": user, "from": user, "thread": lands,
                   **({"from_draft": from_draft} if from_draft else {}),
+                  **({"aside": "yes"} if aside else {}),
                   **({"delivery_id": delivery_id} if delivery_id else {}),
                   **({"wish": wish} if wish else {}), **({"verdict": verdict} if wish and verdict else {})}
         if typed_by:
@@ -1400,7 +1410,8 @@ class Parts:
                 self.typed_path.parent.mkdir(parents=True, exist_ok=True)
                 atomic_write(self.typed_path, json.dumps(typed))
         atomic_write(drop / f"{ident}.md", _front(fields, body))
-        return {"id": f"letter:{instance}:{ident}", "thread": lands}
+        # An aside's thread is named at the intake; the board finds it on the next index.
+        return {"id": f"letter:{instance}:{ident}", "thread": lands, **({"aside": True} if aside else {})}
 
     def run(self) -> None:
         while not self.stop.is_set():
@@ -1874,7 +1885,7 @@ def handler(parts: Parts, port: int, spa=spa_root):
                 wish, verdict = data.get("wish") or None, data.get("verdict") or None
                 sent = parts.send(str(data["body"]), data.get("typed_by") or None, wish, verdict,
                                   data.get("delivery_id") or None, data.get("thread") or None,
-                                  data.get("from_draft") or None)
+                                  data.get("from_draft") or None, data.get("aside") is True)
             except (ValueError, KeyError, TypeError, AttributeError, LookupError) as exc:
                 raw = json.dumps({"error": str(exc)}).encode()
                 self.send_response(HTTPStatus.BAD_REQUEST)
