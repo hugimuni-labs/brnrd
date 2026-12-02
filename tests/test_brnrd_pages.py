@@ -598,3 +598,24 @@ def test_a_version_keeps_the_time_its_bytes_first_arrived_whatever_the_loom_re_p
         made = version.made_at.replace(tzinfo=timezone.utc)
     assert abs((made - first).total_seconds()) < 1
     assert first.strftime("%Y-%m-%d %H:%MZ") in client.get(f"/p/{token}").text
+
+
+def test_a_replace_keeps_no_version_of_what_the_link_showed(client):
+    from brr.loom.runtime.pages import REPLACE_HEADER
+    headers, _session = _account(client)
+    relay = _relay_token(client, headers, _repo(client, headers))
+    token = _token()
+    for body in (b"<p>one</p>", b"<p>a mistake</p>"):
+        assert _put(client, relay, token, body).status_code == 200
+    fixed = b"<p>fixed</p>"
+    put = client.put(f"/v1/daemons/pages/{token}", content=fixed, headers={
+        **relay, "Content-Type": "text/html", "X-Page-Name": "drawing",
+        "X-Page-Sha": hashlib.sha256(fixed).hexdigest(), REPLACE_HEADER: "none"})
+    assert put.status_code == 200, put.text
+    # the mistake is gone from every link and the fixed page takes its number; the version before it stays
+    assert _versions(client, token) == [1]
+    page = client.get(f"/p/{token}")
+    assert page.content.startswith(fixed) and b"a mistake" not in page.content
+    assert client.get(f"/p/{token}", params={"v": "1"}).content.startswith(b"<p>one</p>")
+    assert client.get(f"/p/{token}", params={"v": "2"}).content == page.content
+    assert client.get(f"/p/{token}", params={"v": "3"}).status_code == 404

@@ -1859,6 +1859,8 @@ async def put_page(token: str, request: Request, principal: Principal = Depends(
     """Store one HTML page under its capability token. A withheld activity lane drops the repo's pages."""
     import hashlib
 
+    from brr.loom.runtime.pages import REPLACE_HEADER
+
     from .pages import drop_pages, page_put_checks, read_capped, store_page
     page_put_checks(token, request.headers.get("content-type"), request.headers.get("content-length"),
                     request.headers.get("x-page-name"), request.headers.get("x-page-sha"))
@@ -1877,7 +1879,8 @@ async def put_page(token: str, request: Request, principal: Principal = Depends(
     name = request.headers.get("x-page-name") or ""
     await anyio.to_thread.run_sync(
         lambda: store_page(db, token=token, account_id=principal.account_id, repo_id=principal.repo_id,
-                           name=name, sha=sha, body=body))
+                           name=name, sha=sha, body=body,
+                           keep=request.headers.get(REPLACE_HEADER, "").lower() != "none"))
     return {"ok": True}
 
 

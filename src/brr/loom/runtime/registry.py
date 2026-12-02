@@ -129,7 +129,7 @@ REGISTRY = (
     # What the loopback saw on an accepted POST. Never the body; an overview joins on letter.
     _kind("board.post",        "board",   "origin route letter wish? verdict?",           "loom",        "machine"),
     # A live page. The token is the capability; a later fact with the same token revokes it or replaces the bytes.
-    _kind("page",              "page",    "thread name sha token made revoked?",              "strand",      "global"),
+    _kind("page",              "page",    "thread name sha token made revoked? replace?",              "strand",      "global"),
 )
 
 KINDS = {row.kind: row for row in REGISTRY}

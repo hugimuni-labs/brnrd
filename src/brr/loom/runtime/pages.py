@@ -34,6 +34,8 @@ WITHHELD = "the publish lane withheld it"
 TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{43}")
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,80}")
 SHA_RE = re.compile(r"[0-9a-f]{64}")
+# On a PUT: "none" keeps no earlier version of the body it replaces (page --replace).
+REPLACE_HEADER = "X-Page-Keep"
 
 # One tuple, so the browser test and both servers cannot drift apart.
 # One line per header: the browser test reads these strings out of this file.
@@ -78,6 +80,8 @@ class Page:
     token: str
     made: str
     revoked: bool
+    # --replace: the cloud keeps no earlier version of the body this one replaces
+    replace: bool = False
 
 
 @dataclass(frozen=True)
@@ -126,6 +130,7 @@ def _pages(facts) -> list[Page]:
             token=token,
             made=str(data.get("made") or ""),
             revoked=bool(data.get("revoked")),
+            replace=bool(data.get("replace")),
         ))
     return found
 
@@ -218,10 +223,12 @@ def _store(home, path: Path) -> tuple[str, bytes]:
 
 
 def _record(home, strand: str, *, thread: str, name: str, sha: str, token: str,
-            made: str, revoked: bool = False) -> None:
+            made: str, revoked: bool = False, replace: bool = False) -> None:
     data = {"thread": thread, "name": name, "sha": sha, "token": token, "made": made}
     if revoked:
         data["revoked"] = True
+    if replace:
+        data["replace"] = True
     append(home, Fact(kind="page", by=f"strand:{strand}", id="page:" + mint(12), data=data))
 
 
@@ -244,7 +251,7 @@ def _gate(home):
 
 
 def _transmit(state, token: str, *, method: str, body: bytes | None = None,
-              name: str | None = None, sha: str | None = None):
+              name: str | None = None, sha: str | None = None, replace: bool = False):
     from brr.gates import cloud
     headers = {"Authorization": f"Bearer {state['token']}"}
     url = state["brnrd_url"].rstrip("/") + "/v1/daemons/pages/" + token
@@ -252,6 +259,8 @@ def _transmit(state, token: str, *, method: str, body: bytes | None = None,
         headers["Content-Type"] = "text/html; charset=utf-8"
         headers["X-Page-Sha"] = sha or ""
         headers["X-Page-Name"] = name or ""
+        if replace:
+            headers[REPLACE_HEADER] = "none"
         return cloud._send("PUT", url, data=body, headers=headers, timeout=60)
     return cloud._send("DELETE", url, headers=headers, timeout=60)
 
@@ -269,10 +278,10 @@ def _judge(resp, *, delete: bool = False) -> str:
 
 
 def _push(state, token: str, *, method: str, body: bytes | None = None,
-          name: str | None = None, sha: str | None = None) -> str:
+          name: str | None = None, sha: str | None = None, replace: bool = False) -> str:
     """The verb's push. A failure leaves the local fact; the loom pushes again."""
     try:
-        resp = _transmit(state, token, method=method, body=body, name=name, sha=sha)
+        resp = _transmit(state, token, method=method, body=body, name=name, sha=sha, replace=replace)
     except Exception:
         return "failed"
     return _judge(resp, delete=method == "DELETE")
@@ -303,8 +312,11 @@ def _finish(home, token: str, result: str, name: str) -> Published:
     return Published(done.url, name, token, done.note, done.problem)
 
 
-def publish_file(home, room: Path, raw: str, name: str | None = None) -> Published:
-    """Store ``raw``, keep the token when this thread and name already has one, and push."""
+def publish_file(home, room: Path, raw: str, name: str | None = None, *, replace: bool = False) -> Published:
+    """Store ``raw``, keep the token when this thread and name already has one, and push.
+
+    ``replace`` takes back what the link showed: the cloud keeps no earlier version of it.
+    """
     path = Path(os.path.expanduser(raw)).resolve()
     strand, thread = _room_thread(home, room)
     chosen = _name_of(path, name)
@@ -313,9 +325,10 @@ def publish_file(home, room: Path, raw: str, name: str | None = None) -> Publish
     previous = page_named(facts, thread, chosen)
     token = previous.token if previous is not None and not previous.revoked else secrets.token_urlsafe(32)
     made = _stamp()
-    _record(home, strand, thread=thread, name=chosen, sha=sha, token=token, made=made)
+    _record(home, strand, thread=thread, name=chosen, sha=sha, token=token, made=made, replace=replace)
     state = _gate(home)
-    result = _push(state, token, method="PUT", body=body, name=chosen, sha=sha) if state else "absent"
+    result = (_push(state, token, method="PUT", body=body, name=chosen, sha=sha, replace=replace)
+              if state else "absent")
     return _finish(home, token, result, chosen)
 
 
@@ -379,7 +392,8 @@ def sync_cloud(home, state: dict, sent: dict, gone: set) -> None:
         body = _blob(home, page.sha)
         if body is None:
             continue
-        resp = _transmit(state, token, method="PUT", body=body, name=page.name, sha=page.sha)
+        resp = _transmit(state, token, method="PUT", body=body, name=page.name, sha=page.sha,
+                         replace=page.replace)
         if not (200 <= resp.status_code < 300):
             err = RuntimeError(f"PUT /v1/daemons/pages -> {resp.status_code}")
             err.status_code = resp.status_code  # type: ignore[attr-defined]
@@ -402,6 +416,8 @@ def main(argv: list[str]) -> int:
     parser.add_argument("path", nargs="?", help="an .html file, everything inline, at most 2 MB")
     parser.add_argument("--name", help="the slug; republishing the same thread and name keeps the token")
     parser.add_argument("--revoke", action="store_true", help="kill the token for --name")
+    parser.add_argument("--replace", action="store_true",
+                        help="take back what the link showed: keep no earlier version of it")
     parser.add_argument("--room")
     args = parser.parse_args(argv)
     try:
@@ -417,7 +433,7 @@ def main(argv: list[str]) -> int:
         else:
             if not args.path:
                 parser.error("a file is required")
-            published = publish_file(home, room, args.path, args.name)
+            published = publish_file(home, room, args.path, args.name, replace=args.replace)
         if published.problem and not published.url:
             raise PageError(published.problem)
     except (PageError, ValueError, OSError) as exc:

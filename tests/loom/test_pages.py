@@ -300,3 +300,30 @@ def test_two_identical_page_refusals_are_one_loom_log_line(tmp_path, monkeypatch
     lines = (home.root / "loom" / "loom.log").read_text().splitlines()
     assert len(lines) == 2
     assert page.token not in lines[1]
+
+
+def test_replace_takes_back_the_link_and_a_later_push_still_says_so(tmp_path, monkeypatch, capsys):
+    """page --replace: the PUT asks the cloud to keep no earlier version, and so does the re-push after a restart."""
+    from brr.loom.runtime.pages import REPLACE_HEADER
+    home, room = _home(tmp_path)
+    puts = []
+
+    def fake(method, url, **kwargs):
+        if method == "PUT":
+            puts.append(kwargs.get("headers", {}).get(REPLACE_HEADER))
+        return _Resp(200)
+
+    monkeypatch.setattr("brr.gates.cloud._load_state_from_dir",
+                        lambda _dir: {"brnrd_url": "https://brnrd.test", "token": "t"})
+    monkeypatch.setattr("brr.gates.cloud._send", fake)
+    pusher = Pusher(SimpleNamespace(home=home, parts={}, hashes={}, changed=None))
+    for text, extra in (("<p>one</p>", ()), ("<p>a mistake</p>", ()), ("<p>fixed</p>", ("--replace",))):
+        assert _run(room, _html(tmp_path, "drawing.html", text), *extra) == 0
+        pusher._put(tmp_path, {}, {}, True)
+    capsys.readouterr()
+    assert puts == [None, None, "none"]
+    # a restart: a new pusher's sent map is empty, so it pushes the live page again, still a replace
+    Pusher(SimpleNamespace(home=home, parts={}, hashes={}, changed=None))._put(tmp_path, {}, {}, True)
+    assert puts == [None, None, "none", "none"]
+    [page] = fold_pages(read_facts(home)).values()
+    assert page.replace
