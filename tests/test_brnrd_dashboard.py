@@ -20,6 +20,19 @@ from brnrd.routers.accounts import account_for_github_identity, issue_session_to
 _client = brnrd_client
 
 
+def _threaded_client(tmp_path, **overrides):
+    """A client whose background GitHub refresh can run beside the request.
+
+    The dashboard GET starts the refresh thread and keeps querying on its own
+    session (dashboard.py, `dashboard_repos_api`). On `sqlite:///:memory:`
+    `db.make_engine` pins a `StaticPool`, so both threads drive one SQLite
+    handle at once: under load that raised `InterfaceError: bad parameter or
+    other API misuse` in the thread and `IndexError` from a clobbered cursor
+    in the request (CI run 46953014202; about 1 in 160 locally at 16-way).
+    A file gives each session its own connection, as Postgres does."""
+    return _client(database_url=f"sqlite:///{tmp_path / 'dashboard.db'}", **overrides)
+
+
 def _login(client: TestClient, *, github_id: str = "12345", login: str = "Gurio") -> str:
     with client.app.state.SessionLocal() as db:
         account = account_for_github_identity(
@@ -377,12 +390,13 @@ def test_dashboard_repos_api_distinguishes_a_daemon_that_registered_and_never_ra
     assert row["daemon_label"] == "Paired, never started"
 
 
-def test_dashboard_repos_api_never_syncs_installations_inline(monkeypatch):
+def test_dashboard_repos_api_never_syncs_installations_inline(monkeypatch, tmp_path):
     """#885: installation sync used to run inline on this GET — a paginated
     App-API repo listing plus per-repo collaborator checks, the reported
     ~minute page load. It must now happen on a background thread with its
     own DB session, never blocking the response."""
-    client = _client(
+    client = _threaded_client(
+        tmp_path,
         github_app_id="123",
         github_app_private_key_b64="cHJpdmF0ZSBrZXk=",
     )
@@ -411,10 +425,11 @@ def test_dashboard_repos_api_never_syncs_installations_inline(monkeypatch):
     assert account_id == _account_id(client)
 
 
-def test_dashboard_repos_api_background_sync_is_single_flight(monkeypatch):
+def test_dashboard_repos_api_background_sync_is_single_flight(monkeypatch, tmp_path):
     """A second GET while a sync is already running for the account must not
     start a second one (#885 single-flight)."""
-    client = _client(
+    client = _threaded_client(
+        tmp_path,
         github_app_id="123",
         github_app_private_key_b64="cHJpdmF0ZSBrZXk=",
     )
