@@ -252,7 +252,7 @@ export type Index = {
 	fuel?: Fuel[];
 	// the resident's installs, the one leading inbox first (absent until a router fact is heard)
 	machines?: Machine[];
-	// the rail's face frames by 'running' / 'idle' (brr.emotes.for_telemetry)
+	// the inbox mood animation and resting face
 	faces?: Record<string, string[]>;
 	wishes: Record<string, Record<string, number>>;
 	// absent once those wishes ride in the unthreaded part; kept for an index that still sends them

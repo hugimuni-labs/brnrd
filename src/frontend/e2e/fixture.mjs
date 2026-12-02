@@ -295,8 +295,8 @@ export function fixture() {
 		],
 		threads: [indexThread(inbox), ...threads.map((t) => indexThread(t, counts[t.id]))],
 		faces: {
-			running: ['brnrd', 'brvrd', 'br^rd', 'brvrd', 'brnrd'],
-			idle: ['brnrd', 'b-n-d', 'brnrd']
+			running: ['b°O°d', 'b°o°d', 'b·_·d'],
+			idle: ['b-_-d']
 		},
 		fuel: [
 			{

@@ -196,8 +196,26 @@ def test_a_wish_ships_in_its_thread_part_and_the_index_keeps_counts(parts):
     assert "w-fast" not in json.dumps(rest)
     web = next(t for t in index["threads"] if t["id"] == "web")
     assert web["row"] == [["w-fast", "open"]] and "w-fast" not in json.dumps({k: v for k, v in web.items() if k != "row"})
-    assert index["faces"]["running"][0] == index["faces"]["idle"][0] == "brnrd"  # the rail's faces, at rest on the name
+    assert index["faces"]["idle"] == ["b-_-d"]
+    assert index["faces"]["running"][0] == "b°O°d"
     assert len(index["faces"]["running"]) > 1
+
+
+def test_index_uses_the_inbox_bodys_decided_face(parts):
+    inbox = parts.home.main_thread()
+    strand = "s-aaaa-inbox"
+    append(parts.home, Fact(kind="router", by="loom:aaaa", data={"gen": 1}))
+    append(parts.home, Fact(kind="lease", by="loom:aaaa", data={
+        "thread": inbox, "strand": strand, "gen": 1, "install": "aaaa", "router_gen": 1,
+        "shell": "fake", "core": "fake", "repos": []}))
+    append(parts.home, Fact(kind="face", by=f"strand:{strand}", data={
+        "strand": strand, "gen": 1, "face": "b°O°d"}))
+    assert parts.step()
+    assert parts.parts["index"]["faces"]["running"][0] == "b°O°d"
+    append(parts.home, Fact(kind="face", by=f"strand:{strand}", data={
+        "strand": strand, "gen": 1, "face": "b^‿^d"}))
+    assert parts.step()
+    assert parts.parts["index"]["faces"]["running"][0] == "b^‿^d"
 
 
 def test_letter_has_one_annotation_per_wish_with_multiple_says(parts):

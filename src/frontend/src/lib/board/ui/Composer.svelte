@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { threadColour } from '../text.ts';
 	import { board } from './board.svelte.ts';
 	import Mark from '../../Mark.svelte';
 	import CallCard from './CallCard.svelte';
@@ -45,6 +46,11 @@
 				: mine
 			: (b.draftThread ?? thread ?? b.onScreen ?? undefined)
 	);
+	const threadTarget = $derived(target && target !== 'inbox' ? target : null);
+	const leaveThread = () => {
+		b.retargetDraft('inbox');
+		if (thread && thread !== 'inbox') b.home();
+	};
 	const typed = (value: string) => {
 		b.force = false;
 		if (box && !owns) void b.saveDraft(true);
@@ -390,8 +396,17 @@
 			>
 		</div>
 	{/if}
+	{#if !box && threadTarget && !answering}
+		<div class="composer-address" style:--address-colour={threadColour(threadTarget)}>
+			<span id="compose-address">to: {threadTarget}</span>
+			{#if !b.armed}
+				<button type="button" aria-label={'Leave ' + threadTarget} onclick={leaveThread}>×</button>
+			{/if}
+		</div>
+	{/if}
 	<form
 		id={'compose' + sfx}
+		style:--address-colour={threadTarget ? threadColour(threadTarget) : undefined}
 		onsubmit={(e) => {
 			e.preventDefault();
 			if (owns) b.send(box ? mine : thread);
@@ -405,7 +420,11 @@
 		<span class="say-wrap"
 			><textarea
 				id={'say' + sfx}
-				aria-describedby={answering ? 'answer-context' + sfx : undefined}
+				aria-describedby={answering
+					? 'answer-context' + sfx
+					: !box && threadTarget
+						? 'compose-address'
+						: undefined}
 				rows="1"
 				bind:this={ta}
 				value={text}
@@ -562,6 +581,33 @@
 </div>
 
 <style>
+	.composer-address {
+		display: none;
+	}
+	@media (max-width: 799px) {
+		.composer-address {
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			padding-inline: 8px;
+			color: var(--address-colour);
+			border-inline-start: 3px solid var(--address-colour);
+			background: color-mix(in srgb, var(--address-colour) 7%, white);
+			font-weight: 700;
+		}
+		.composer-address span {
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
+		}
+		.composer-address button {
+			min-width: 44px;
+			min-height: 44px;
+		}
+		.composer-address + form {
+			border-inline-start: 3px solid var(--address-colour);
+		}
+	}
 	.answer-context {
 		display: flex;
 		align-items: center;

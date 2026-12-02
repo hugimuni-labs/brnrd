@@ -15,6 +15,22 @@ export type TimelineNode = Entry & {
 };
 type News = Entry & { news: true };
 
+export function timelineWishes(own: Wish[], wishes: Wish[]): Wish[] {
+	const ids = new Set(own.map((w) => w.wish));
+	return [...own, ...wishes.filter((w) => w.parent && ids.has(w.parent) && !ids.has(w.wish))];
+}
+
+export function timelineLetters(wishes: Wish[], letters: Letter[], byId: Map<string, Letter>) {
+	const known = new Map(letters.map((l) => [l.id, byId.get(l.id) ?? l]));
+	for (const w of wishes) {
+		for (const id of [...(w.letters ?? []), ...(w.says ?? []).map((s) => s.id)]) {
+			const l = byId.get(id);
+			if (l && !known.has(id)) known.set(id, l);
+		}
+	}
+	return [...known.values()];
+}
+
 export function timeline(
 	t: Thread,
 	wishes: Wish[],

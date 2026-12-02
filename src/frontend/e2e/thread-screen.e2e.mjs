@@ -92,21 +92,32 @@ test('a phone mounts no conversation column, only the thread the reader opens', 
 	await B.page.locator('#board').evaluate((p) => p.scrollTo({ left: 1400, behavior: 'instant' }));
 	equal(await B.page.locator('#board').evaluate((p) => p.scrollLeft), 0);
 	await tab('Work').click();
-	await work().getByRole('button', { name: /bravo/ }).click();
+	await work().locator('[data-thread="bravo"]').click();
 	equal(await B.page.locator('#board .threadcol').count(), 1);
 	await close();
-	await work().getByRole('button', { name: /bravo/ }).waitFor();
+	await work().locator('[data-thread="bravo"]').waitFor();
 	equal(await B.page.locator('#board .threadcol').count(), 0);
 });
 
 test('Work keeps one compact row per thread, with its newest bead at the left', async () => {
 	await tab('Work').click();
-	const alpha = work().getByRole('button', { name: /alpha/ });
+	const alpha = work().locator('[data-thread="alpha"]');
 	await alpha.waitFor({ timeout: 3000 });
-	deepEqual(
-		await alpha.locator('[data-kind]').evaluateAll((marks) => marks.map((m) => m.dataset.kind)),
-		['wish', 'verdict']
+	const beadKinds = (marks) => marks.evaluateAll((items) => items.map((m) => m.dataset.kind));
+	const rowKinds = await beadKinds(alpha.locator('.beads [data-kind]'));
+	await alpha.click();
+	const history = B.page.locator('[data-sheet="alpha"] [aria-label="Thread history"]');
+	await history.waitFor();
+	const threadKinds = await beadKinds(history.locator('.thread-node > [data-kind]'));
+	ok(
+		threadKinds.includes('letter') && threadKinds.some((kind) => kind !== 'letter'),
+		JSON.stringify(threadKinds)
 	);
+	deepEqual(rowKinds, threadKinds.slice(-6).reverse());
+	await B.page
+		.locator('[data-sheet="alpha"]')
+		.getByRole('button', { name: 'back to the overview' })
+		.click();
 	ok(await alpha.getByText('working').isVisible());
 	ok(await alpha.locator('time[datetime]').isVisible());
 	ok(await work().getByText('to judge', { exact: true }).isVisible());
@@ -172,10 +183,10 @@ test('one goal narrows both places and clearing from Work resets Yours', async (
 	const clear = work().getByRole('button', { name: 'Clear goal · growth' });
 	await clear.waitFor({ timeout: 3000 });
 	equal(await work().locator('[data-thread]').count(), 1);
-	ok(await work().getByRole('button', { name: /bravo/ }).isVisible());
+	ok(await work().locator('[data-thread="bravo"]').isVisible());
 	await shot('goal-picked');
 	await clear.click();
-	ok(await work().getByRole('button', { name: /alpha/ }).isVisible());
+	ok(await work().locator('[data-thread="alpha"]').isVisible());
 	await tab(/Yours/).click();
 	ok((await yours.locator('article').count()) > 1);
 });
@@ -200,4 +211,22 @@ test('the same thread colour follows a name from Yours into the opened thread', 
 		.getByText('bravo', { exact: true });
 	equal(await workName.evaluate((e) => getComputedStyle(e).color), colour);
 	equal(B.errors.length, 0, B.errors.join('\n'));
+});
+
+test('picking a thread changes the visible destination and the route of an existing draft', async () => {
+	await tab('Work').click();
+	await B.page.locator('#say').fill('Already typing when I picked a thread');
+	await work().locator('[data-thread="alpha"]').click();
+	const opened = B.page.locator('[data-sheet="alpha"]');
+	await opened.getByText('to: alpha', { exact: true }).waitFor();
+	equal(await opened.locator('#say').inputValue(), 'Already typing when I picked a thread');
+	await opened.getByRole('button', { name: 'Leave alpha' }).click();
+	await opened.waitFor({ state: 'detached' });
+	equal(await B.page.locator('#say').inputValue(), 'Already typing when I picked a thread');
+	await tab('Work').click();
+	await work().locator('[data-thread="alpha"]').click();
+	await opened.getByText('to: alpha', { exact: true }).waitFor();
+	await opened.locator('button.send').click();
+	await opened.getByText('Already typing when I picked a thread', { exact: true }).waitFor();
+	equal(B.loom.sent.at(-1).thread, 'alpha');
 });

@@ -847,8 +847,18 @@ def thread_body(thread: dict) -> dict:
     return {k: v for k, v in thread.items() if k != "id"}
 
 
-# The rail's face per strand state, the frames a working or resting strand plays (board.html read these off board.py).
-FACES = {s: list(emotes.for_telemetry(s).frames) for s in ("idle", "running")}
+# The composer and chat share the inbox body's face.
+RESTING_FACE = "b-_-d"
+AWAKE_FACE = "b°O°d"
+
+
+def mood_frames(face: str) -> list[str]:
+    for name in emotes.VOCABULARY:
+        mood = emotes.lookup(name)
+        for sequence in mood.sequences:
+            if face in sequence:
+                return [face, *sequence]
+    return [face]
 
 
 def machines_of(home: Home, facts) -> list[dict]:
@@ -1012,6 +1022,7 @@ def compute(home: Home, facts, config, tools: dict, live: dict, person: str | No
     from .asks import Beads
     from .idle import active_goals
     from .drafts import board_drafts
+    from .faces import faces
 
     lap = laps("rc")
     snap, raw, letters, told = board_threads(home, facts, config, person, typed)
@@ -1065,10 +1076,12 @@ def compute(home: Home, facts, config, tools: dict, live: dict, person: str | No
     hashes = {name: digest(part) for name, part in parts.items()}
     lap("hash")
     rows = wish_rows(threads, told)
+    worn = faces(facts).get(inbox, {}).get("face") if kind_facts(facts, "face") else None
+    mood = {"idle": [RESTING_FACE], "running": mood_frames(worn or AWAKE_FACE)}
     index = {"v": 1, **{k: v for k, v in snap.items() if k not in {"at", "log"}},
              "threads": [index_thread(t, counts.get(t["id"]), by_thread.get(t["id"]), rows.get(t["id"])) for t in threads],
              "activity": [e for e in all_activity if e["kind"] != "opened"][:ACTIVITY],
-             "wishes": counts, **identity, "person_names": person_names(home.root / "self"), "parts": hashes, "faces": FACES}
+             "wishes": counts, **identity, "person_names": person_names(home.root / "self"), "parts": hashes, "faces": mood}
     if machines := machines_of(home, facts):
         index["machines"] = machines
     found = told_of(facts)
