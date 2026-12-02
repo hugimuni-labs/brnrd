@@ -1,12 +1,4 @@
-"""Install a published npm MCP server into a kit version at import, once, at a reviewed pin.
-
-A kit author writes the package, its exact version and the registry's sha512
-integrity. ``kit import`` runs npm with lifecycle scripts off into the kit
-version's own directory, refuses unless the lock records exactly that version
-and integrity for the top package and an integrity for every fetched
-dependency, and writes ``install.json`` naming node and the entry file. A launch
-reads only that record: nothing is resolved or fetched when a body calls a tool.
-"""
+"""Stage reviewed npm and PyPI MCP packages during kit import."""
 
 from __future__ import annotations
 
@@ -17,6 +9,8 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+
+from . import mcp_pypi
 
 NPM = re.compile(
     r"((?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*)"
@@ -29,14 +23,14 @@ TIMEOUT = 600
 
 
 def pin(spec: dict) -> tuple[str, str] | None:
-    """(package, version) for an npm entry, None for a local executable entry."""
+    """(package, version) for a package entry, None for a local executable entry."""
+    if "pypi" in spec:
+        return mcp_pypi.pin(spec)
     if "npm" not in spec:
         return None
     if set(spec) - FIELDS:
         raise ValueError("an npm MCP entry takes id, npm, integrity, bin and args only")
-    from .kits import NAME
-    if not isinstance(spec.get("id"), str) or not NAME.fullmatch(spec["id"]):
-        raise ValueError("an npm MCP entry needs an \"id\" of lowercase letters, digits and hyphens")
+    check_id(spec, "npm")
     match = NPM.fullmatch(spec["npm"]) if isinstance(spec["npm"], str) else None
     if not match:
         raise ValueError("an npm MCP entry needs \"npm\": \"package@exact.version\"")
@@ -51,6 +45,21 @@ def pin(spec: dict) -> tuple[str, str] | None:
     if spec.get("transport", "stdio") != "stdio":
         raise ValueError("only stdio MCP servers are available")
     return match.group(1), match.group(2)
+
+
+def check_id(spec: dict, kind: str) -> None:
+    from .kits import NAME
+    if not isinstance(spec.get("id"), str) or not NAME.fullmatch(spec["id"]):
+        raise ValueError(f'{kind} MCP entry needs an "id" of lowercase letters, digits and hyphens')
+
+
+def install_dir(payload: Path, spec: dict) -> Path:
+    base = payload / "mcp"
+    target = base / spec["id"]
+    if base.is_symlink() or target.resolve().parent != base.resolve():
+        raise ValueError("kit import: an MCP server id must name one directory inside the kit")
+    target.mkdir(parents=True)
+    return target
 
 
 def _digest(path: Path) -> str:
@@ -95,8 +104,14 @@ def _verify(target: Path, spec: dict, name: str, version: str) -> str:
 
 
 def install(payload: Path, specs: list) -> None:
-    """Install every npm entry under ``payload/mcp/<id>``; a refusal leaves nothing behind."""
-    entries = [(spec, found) for spec in specs if isinstance(spec, dict) and (found := pin(spec))]
+    """Install every package entry under ``payload/mcp/<id>``; a refusal leaves nothing behind."""
+    entries = []
+    for spec in specs:
+        if isinstance(spec, dict) and (found := pin(spec)):
+            if "pypi" in spec:
+                mcp_pypi.install(install_dir(payload, spec), spec, *found)
+            else:
+                entries.append((spec, found))
     if not entries:
         return
     npm, node = shutil.which("npm"), shutil.which("node")
@@ -105,11 +120,7 @@ def install(payload: Path, specs: list) -> None:
     env = dict(os.environ, npm_config_ignore_scripts="true", npm_config_update_notifier="false",
                npm_config_fund="false", npm_config_audit="false")
     for spec, (name, version) in entries:
-        base = (payload / "mcp").resolve()
-        target = payload / "mcp" / spec["id"]
-        if target.resolve().parent != base:
-            raise ValueError("kit import: an MCP server id must name one directory inside the kit")
-        target.mkdir(parents=True)
+        target = install_dir(payload, spec)
         (target / "package.json").write_text('{"private": true}\n', encoding="utf-8")
         done = subprocess.run(
             [npm, "install", "--prefix", str(target), "--ignore-scripts", "--omit=dev",
@@ -126,8 +137,10 @@ def install(payload: Path, specs: list) -> None:
 
 
 def command(base: Path, spec: dict) -> list[str]:
-    """The argv for an installed npm entry, from local files only."""
+    """The argv for an installed package entry, from local files only."""
     target = base / "mcp" / spec["id"]
+    if "pypi" in spec:
+        return mcp_pypi.command(target, spec)
     try:
         record = json.loads((target / "install.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
