@@ -115,7 +115,7 @@ async def read_capped(request: Request) -> bytes:
 
 
 def store_page(db: Session, *, token: str, account_id: str, repo_id: str | None,
-               name: str, sha: str, body: bytes) -> None:
+               name: str, sha: str, body: bytes, keep: bool = True) -> None:
     """Insert or replace one token. A token another account already holds is a 404.
 
     Expired rows for this account go first, so they do not consume the cap.
@@ -139,6 +139,9 @@ def store_page(db: Session, *, token: str, account_id: str, repo_id: str | None,
                 detail=f"an account holds at most {PAGE_ACCOUNT_CAP} live pages")
         row = LivePage(token=token, account_id=account_id)
         db.add(row)
+    elif not keep:
+        # a take-back: the link shows only the new body; every kept version goes, whatever the sha
+        drop_versions(db, [token])
     elif row.sha != sha and row.body is not None:
         _keep_version(db, row)
     row.account_id = account_id

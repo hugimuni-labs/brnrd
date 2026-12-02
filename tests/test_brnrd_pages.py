@@ -598,3 +598,34 @@ def test_a_version_keeps_the_time_its_bytes_first_arrived_whatever_the_loom_re_p
         made = version.made_at.replace(tzinfo=timezone.utc)
     assert abs((made - first).total_seconds()) < 1
     assert first.strftime("%Y-%m-%d %H:%MZ") in client.get(f"/p/{token}").text
+
+
+def test_a_replace_leaves_nothing_but_the_new_body_under_the_link(client):
+    from brr.loom.runtime.pages import REPLACE_HEADER
+    headers, _session = _account(client)
+    relay = _relay_token(client, headers, _repo(client, headers))
+    token = _token()
+    for body in (b"<p>one</p>", b"<p>a mistake</p>"):
+        assert _put(client, relay, token, body).status_code == 200
+    fixed = b"<p>fixed</p>"
+    put = client.put(f"/v1/daemons/pages/{token}", content=fixed, headers={
+        **relay, "Content-Type": "text/html", "X-Page-Name": "drawing",
+        "X-Page-Sha": hashlib.sha256(fixed).hexdigest(), REPLACE_HEADER: "none"})
+    assert put.status_code == 200, put.text
+    # a take-back: no version is kept, the link shows only the fixed page, and it is v1
+    assert _versions(client, token) == []
+    page = client.get(f"/p/{token}")
+    assert page.content == fixed
+    # numbered as a first body: ?v=1 is the fixed page itself, and nothing earlier is reachable
+    assert client.get(f"/p/{token}", params={"v": "1"}).content == fixed
+    assert client.get(f"/p/{token}", params={"v": "2"}).status_code == 404
+    assert b"one" not in page.content and b"mistake" not in page.content
+    # the loom re-pushes after a restart: still the one body, nothing to delete
+    again = client.put(f"/v1/daemons/pages/{token}", content=fixed, headers={
+        **relay, "Content-Type": "text/html", "X-Page-Name": "drawing",
+        "X-Page-Sha": hashlib.sha256(fixed).hexdigest(), REPLACE_HEADER: "none"})
+    assert again.status_code == 200 and _versions(client, token) == []
+    # a plain republish after it keeps "fixed" as a version again
+    assert _put(client, relay, token, b"<p>next</p>").status_code == 200
+    assert _versions(client, token) == [1]
+    assert client.get(f"/p/{token}", params={"v": "1"}).content.startswith(fixed)
