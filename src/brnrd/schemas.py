@@ -617,6 +617,8 @@ class LoomLetterPost(BaseModel):
     from_draft: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$")
     # Held send, aside: the loom opens a small thread of its own for it, never the inbox (brr aside.py).
     aside: bool = False
+    ask_action: Literal["your-call", "later"] | None = None
+    ask_request: str | None = None
 
     @field_validator("text")
     @classmethod
@@ -627,6 +629,10 @@ class LoomLetterPost(BaseModel):
 
     @model_validator(mode="after")
     def _verdict_names_its_wish(self) -> "LoomLetterPost":
+        from brr.loom.runtime.ask_actions import action_message_id
+        if action_message_id(self.wish, self.ask_action, self.ask_request, verdict=self.verdict,
+                             aside=self.aside, from_draft=self.from_draft, delivery_id=self.delivery_id):
+            return self
         if (self.wish is None) != (self.verdict is None):
             raise ValueError("wish and verdict come together")
         if self.aside and self.wish:

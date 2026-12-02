@@ -151,3 +151,44 @@ def test_boundary_reads_the_outbox_once_for_all_asks(ledger, monkeypatch):
     band = _pull(home, facts, "work", STRAND, seat)["band"]
     assert "Merge #12?" in band and "Merge #13?" in band
     assert len(scans) == 1
+
+
+def test_a_successor_sees_when_a_put_off_ask_returns(body, capsys, monkeypatch):
+    import time
+
+    from brr.loom.runtime.__main__ import main
+    from brr.loom.runtime.ask_actions import apply_ask_action
+    from test_wish_tree import render, wake
+
+    home, seat = body
+    root = person_wish(home, seat, "Ship the parser")
+    ident = command(home, seat, "ask", "Merge #12?", "--for", root)
+    start = datetime(2030, 1, 1, tzinfo=timezone.utc)
+    expiry = start + timedelta(days=7)
+    apply_ask_action(home, ident, "later", request_id="first", now=start.timestamp())
+    clock = expiry.timestamp() - 1
+    monkeypatch.setattr(time, "time", lambda: clock)
+    line = "put off by the person until 2030-01-08 00:00:00Z"
+
+    def run(*args):
+        assert main([args[0], "--room", str(seat), *args[1:]]) == 0
+        return capsys.readouterr().out
+
+    band = next(row for row in render(home).splitlines() if row.startswith("asks: "))
+    assert f'asks: {ident} "Merge #12?" {line}, do not ask again before then' == band
+    assert f"{ident} · {line} · Merge #12?" in wake(seat)
+    for args in (("asks",), ("wishes",), ("wishes", "--all")):
+        out = run(*args)
+        assert f"put off\n{ident} · {line} · Merge #12?" in out
+        assert "their word moves:" not in out
+    assert ident not in run("wishes", "--queues")
+
+    clock = expiry.timestamp()
+    band = next(row for row in render(home).splitlines() if row.startswith("asks: "))
+    assert f'asks: {ident} live blocks {root} "Merge #12?"' in band
+    assert f"{ident} · heard · Merge #12?" in wake(seat)
+    for args in (("asks",), ("wishes", "--all")):
+        out = run(*args)
+        assert line not in out
+        assert f"{ident} · heard · Merge #12? · - · their word moves:" in out
+    assert ident in run("wishes", "--queues")

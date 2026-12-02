@@ -252,7 +252,7 @@ def calls_of(threads: list[dict], told: dict, facts=()) -> dict[str, list[dict]]
     for ident, head in waits.items():
         w = told[ident]
         if not head.startswith("thread:") and w.state != "delivered":
-            call = {"kind": "ask", "wish": ident, "line": w.line, "waits": head,
+            call = {"kind": "ask", "wish": ident, "line": w.line, "waits": head, "actionable": True,
                     "at": _iso(raised.get(ident, w.at)), "raised": raised.get(ident, w.at)}
             if parent := told.get(w.parent):
                 call["parent"] = parent.id
@@ -611,8 +611,9 @@ def board_threads(home: Home, facts, config, person: str | None = None, typed: d
             continue
         left[w.thread] = left.get(w.thread, 0) + 1
     from .waits import parker, unresolved
+    now = time.time()
     for wish, read in unresolved(raw, facts):
-        if read.get("by") == "person":
+        if read.get("by") == "person" or wish.deferred(now):
             continue
         thread = parker(home, facts, wish, read)
         at = _iso(read["at"])
@@ -622,7 +623,6 @@ def board_threads(home: Home, facts, config, person: str | None = None, typed: d
     from .owners import unanswered_by_thread
     marks = thread_marks(snap.get("threads") or [], raw, unanswered_by_thread(facts, main_snapshot(home)))
     lap("marks")
-    now = time.time()
     person_owed = _person_owed(facts, home)
     lap("owed")
     for t in snap.get("threads") or []:
@@ -1186,6 +1186,7 @@ class Parts:
         self.bead_deltas: dict[str, dict] = {}  # previous beads hash → delta, for GET ?since=
         self.revision = None
         self.verdict_deadline: float | None = None
+        self.ask_deadline: float | None = None
         self.taped, self.tape_at = False, None  # a tape move not shown yet; when the last one was
         self.usage = None  # loom/usage stamp at the last fuel read; the status line reads those files live
         # Which strand typed a letter through the board: the board's own note, outside the self repo.
@@ -1212,10 +1213,17 @@ class Parts:
                     main_tip(repo) if (repo / ".git").exists() else "")
         now = time.monotonic()
         usage = self._usage_stamp()
-        verdict_aged = self.verdict_deadline is not None and self.verdict_deadline < time.time()
-        if revision != self.revision or typed or verdict_aged or not self.parts:
+        wall = time.time()
+        verdict_aged = self.verdict_deadline is not None and self.verdict_deadline < wall
+        ask_due = self.ask_deadline is not None and self.ask_deadline <= wall
+        if revision != self.revision or typed or verdict_aged or ask_due or not self.parts:
             self.revision, self.taped, self.tape_at = revision, False, now
             with projection_cache(self.cache), probe("recompute"):
+                self.ask_deadline = min(
+                    (w.deferred_until for w in told_of(facts).values()
+                     if w.sender == "resident" and w.deferred(wall) and w.open),
+                    default=None,
+                )
                 parts = compute(self.home, facts, self.config_of(), self.tape.tools, self.tape.live, self.person,
                                 self.typed)
             self.verdict_deadline = min(
@@ -1316,7 +1324,8 @@ class Parts:
 
     def send(self, body: str, typed_by: str | None = None, wish: str | None = None,
              verdict: str | None = None, delivery_id: str | None = None,
-             thread: str | None = None, from_draft: str | None = None, aside: bool = False) -> dict:
+             thread: str | None = None, from_draft: str | None = None, aside: bool = False, *,
+             ask_action: str | None = None, ask_request: str | None = None) -> dict:
         """One letter as the person, dropped where the channel's own letters land.
 
         ``aside`` asks the intake for a thread of its own instead of ``thread`` (aside.py). It is refused
@@ -1341,6 +1350,11 @@ class Parts:
         from .drafts import ID
         if from_draft and not re.fullmatch(ID, from_draft):
             raise ValueError("invalid from_draft")
+        from .ask_actions import action_message_id
+        ask_id = action_message_id(wish, ask_action, ask_request, verdict=verdict,
+                                   aside=aside, from_draft=from_draft)
+        if ask_id:
+            return self._send(body, typed_by, wish, None, thread=thread, ask_action=ask_action, native=ask_id)
         if aside:
             if wish or verdict:
                 raise ValueError("an aside is a new letter, not a verdict")
@@ -1388,19 +1402,21 @@ class Parts:
 
     def _send(self, body: str, typed_by: str | None, wish: str | None, verdict: str | None,
               delivery_id: str | None = None, thread: str | None = None,
-              from_draft: str | None = None, aside: bool = False) -> dict:
+              from_draft: str | None = None, aside: bool = False, *,
+              ask_action: str | None = None, native: str | None = None) -> dict:
         instance, user = person_channel(self.home, self.person)
         lands = thread or self.home.main_thread()
         # A retry of Send names the same letter, even before its ledger echo.
         from .drafts import send_id
 
-        native = send_id(from_draft, body) if from_draft else f"board-{mint(10)}"
+        native = native or (send_id(from_draft, body) if from_draft else f"board-{mint(10)}")
         ident = f"{user}:{native}"
         drop = self.home.root / "loom/connectors" / instance / "state/in"
         drop.mkdir(parents=True, exist_ok=True)
         fields = {"kind": "letter", "id": ident, "to": user, "from": user, "thread": lands,
                   **({"from_draft": from_draft} if from_draft else {}),
                   **({"aside": "yes"} if aside else {}),
+                  **({"ask_action": ask_action} if ask_action else {}),
                   **({"delivery_id": delivery_id} if delivery_id else {}),
                   **({"wish": wish} if wish else {}), **({"verdict": verdict} if wish and verdict else {})}
         if typed_by:
@@ -1885,7 +1901,8 @@ def handler(parts: Parts, port: int, spa=spa_root):
                 wish, verdict = data.get("wish") or None, data.get("verdict") or None
                 sent = parts.send(str(data["body"]), data.get("typed_by") or None, wish, verdict,
                                   data.get("delivery_id") or None, data.get("thread") or None,
-                                  data.get("from_draft") or None, data.get("aside") is True)
+                                  data.get("from_draft") or None, data.get("aside") is True,
+                                  ask_action=data.get("ask_action"), ask_request=data.get("ask_request"))
             except (ValueError, KeyError, TypeError, AttributeError, LookupError) as exc:
                 raw = json.dumps({"error": str(exc)}).encode()
                 self.send_response(HTTPStatus.BAD_REQUEST)

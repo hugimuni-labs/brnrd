@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 
 from .person_names import label as person_label
@@ -69,17 +70,20 @@ def render_graph(edges: list[Edge], by: str = "thread", only: str | None = None)
 
 def asks(facts, main: dict, thread: str | None = None, everything: bool = False, *,
          install: str, person_names: dict[str, str] | None = None) -> str:
-    """Four buckets over every thread, settled ones included."""
+    """Ask and work rows over every thread, settled ones included."""
     holder = fold(facts).holder
     told = wishes(facts)
     found = told.values()
-    heads = waits_on(told, main)
+    now = time.time()
+    heads = waits_on(told, main, now=now)
     mine = lambda t: thread is None or t == thread  # noqa: E731
     buckets = {
         "in hand": [f"{t} · {holder[t][0]} · plan {plan_word(told, t)}" for t, d in sorted(main.items())
                     if mine(t) and t in holder and d.get("status") not in CLOSED],
-        "yours": [wish_line(w) + waits_word(person_label(heads[w.id], person_names)) for w in found
+        "yours": [wish_line(w, now=now) + waits_word(person_label(heads[w.id], person_names)) for w in found
                   if mine(w.thread) and w.id in heads],
+        "put off": [wish_line(w, now=now) for w in found
+                    if mine(w.thread) and w.sender == "resident" and w.open and w.deferred(now)],
         "unanswered": [f"{t} · {i}" for t, ids in sorted(unanswered_by_thread(facts, main).items())
                        if mine(t) for i in ids],
         "done": [f"{t} · {kind} {ref} — {line}" for t, d in sorted(main.items()) if mine(t)

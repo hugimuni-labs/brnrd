@@ -179,6 +179,7 @@ export function fixture() {
 				{
 					kind: 'ask',
 					wish: 'w-charlie0000000',
+					actionable: true,
 					line: 'which parser grammar?',
 					at: at(15),
 					waits: 'ada',
