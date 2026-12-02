@@ -2197,6 +2197,18 @@
 	.brd #compose button {
 		padding-inline: 8px;
 	}
+	/* From the second line (Composer's `multi`) the box is a row of its own and the buttons one row beneath it, in the
+	   same order: the face and + at the left, stash and send at the right. */
+	.brd #compose.multi {
+		flex-wrap: wrap;
+	}
+	.brd #compose.multi .say-wrap {
+		order: -1;
+		flex-basis: 100%;
+	}
+	.brd #compose.multi .attach {
+		margin-right: auto;
+	}
 }
 
 /* the conversation's two jumps, to the top and the newest letter, held at the bottom right of its pane as it

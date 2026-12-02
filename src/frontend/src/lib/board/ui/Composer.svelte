@@ -191,6 +191,10 @@
 	// The box grows with the text up to six lines, then scrolls inside itself. A pane above it that was at its end
 	// stays at its end, so the letter he is answering does not slide under the growing box.
 	const LINES = 6;
+	// From the second line the box takes a row of its own and the buttons go under it (a phone, board.css): at 390 px
+	// they left it 45% of the width, 14 characters a line (his phone, 2026-12-02 14:33Z). It goes back only when the
+	// box empties, so a text that fits one wide line does not flip the row back and forth.
+	let multi = $state(false);
 	const fit = () => {
 		if (!ta) return;
 		const before = ta.offsetHeight;
@@ -206,6 +210,8 @@
 		const pad = parseFloat(css.paddingTop) + parseFloat(css.paddingBottom);
 		const cap = parseFloat(css.lineHeight) * LINES + pad + border;
 		ta.style.height = Math.min(ta.scrollHeight + border, cap) + 'px';
+		if (!ta.value.trim()) multi = false;
+		else if (ta.scrollHeight + border > parseFloat(css.lineHeight) + pad + border + 4) multi = true;
 		const grew = ta.offsetHeight - before;
 		if (grew) for (const el of held) el.scrollTop += grew;
 	};
@@ -213,6 +219,11 @@
 		void text;
 		void ta;
 		fit();
+	});
+	$effect(() => {
+		// the row moved: the box has a new width, so its height is measured again
+		void multi;
+		void tick().then(fit);
 	});
 	$effect(() => {
 		addEventListener('resize', fit);
@@ -413,6 +424,7 @@
 		</div>{/if}
 	<form
 		id={'compose' + sfx}
+		class:multi
 		onsubmit={(e) => {
 			e.preventDefault();
 			if (owns) b.send(box ? mine : thread);
