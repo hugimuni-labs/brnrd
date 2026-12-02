@@ -17,7 +17,9 @@ titles, last first, and only then is cut from its end; each cut says so: it
 is the one part the waking body can fix, so it never costs a letter. The
 identity, the stance, the notes, the people in hand and the occasion are never
 cut; a person's page renders capped at PAGE_CAP, and the recent topics at
-TOPICS_CAP, each with a receipt. When LOOM_SIZES names a file, the bytes of
+TOPICS_CAP, each with a receipt. A wake still over folds the topics, then the
+loom's `waiting:` lines, then its repos and kits, then the pages in hand, each to a
+receipt. When LOOM_SIZES names a file, the bytes of
 each part the recipe printed are written there as JSON, for the wake gauge.
 """
 
@@ -468,8 +470,36 @@ def fit_tree(fixed: str, lines: list[str], limit: int) -> str:
     return block
 
 
+def fold_waits(loom: str) -> str:
+    """The loom part with its ``waiting:`` lines folded to one receipt where they stood.
+    A park is the loom's own record and the port prints every one at the first tool
+    boundary, so this fold loses nothing a body cannot read back at once."""
+    lines = loom.splitlines(keepends=True)
+    waits = [i for i, line in enumerate(lines) if line.startswith("waiting: ")]
+    if len(waits) < 2:
+        return loom
+    size = sum(len(lines[i].encode("utf-8")) for i in waits)
+    note = (f"[the wake folded {len(waits)} waiting lines, {size} bytes, to fit; "
+            f"the port lists every park at the first tool boundary]\n")
+    if size <= len(note.encode("utf-8")):
+        return loom
+    gone = set(waits[1:])
+    return "".join(note if i == waits[0] else line for i, line in enumerate(lines) if i not in gone)
+
+
+def fold_repos(loom: str, extra: str) -> str:
+    """The loom part with the ``LOOM_REPOS`` text at its end folded to a receipt."""
+    note = ("[the wake folded the repos and kits to fit; `brnrd runtime lib list` and "
+            "`brnrd runtime kit list` print them]\n")
+    if not extra or not loom.endswith(ensure_nl(extra)) or len(extra.encode("utf-8")) <= len(note.encode("utf-8")):
+        return loom
+    return loom[: len(loom) - len(ensure_nl(extra))] + note
+
+
 SQUEEZE = (
     ("topics", "## Topics\n[the wake folded this section to fit; topics/ is whole on disk]\n"),
+    ("loom", ""),
+    ("repos", ""),
     ("people", "## People\n[the wake folded the pages in hand to fit; people/<name>/page.md is whole on disk]\n"),
 )
 
@@ -490,6 +520,7 @@ def main() -> None:
         loom = loom_path.read_text(encoding="utf-8")
     except UnicodeDecodeError as exc:
         die(f"LOOM_PART: not utf-8: {exc}")
+    extra = ""
     repos = os.environ.get("LOOM_REPOS")
     if repos:
         repo_path = Path(repos)
@@ -517,12 +548,16 @@ def main() -> None:
         return
     if total > limit:
         parts = fixed_parts(root, thread, loom, owed, total - limit, limit)
-    # Past the README, the topics and then the person pages fold to a receipt:
-    # both are one read away on disk, and a wake that refuses costs a letter.
+    # Past the README, the topics, the parks, the repos and then the person pages fold to a
+    # receipt: each is one read away, and a wake that refuses costs the whole README.
     for name, receipt in SQUEEZE:
         if sum(len(text.encode("utf-8")) for text in parts.values()) <= limit:
             break
-        if parts[name]:
+        if name == "loom":
+            parts[name] = fold_waits(parts[name])
+        elif name == "repos":
+            parts["loom"] = fold_repos(parts["loom"], extra)
+        elif parts[name]:
             parts[name] = receipt
     head, tail = split(parts)
     fixed = head + tail

@@ -919,3 +919,49 @@ def test_the_seed_recipe_folds_topics_before_refusing_and_keeps_the_page_in_hand
     # The tree's omitted receipt is outside the budget by design (fit_tree).
     receiptless = re.sub(r"^omitted \d+ entries; each is one read away\n", "", folded.stdout, flags=re.M)
     assert len(receiptless.encode("utf-8")) <= limit
+
+
+def test_the_seed_recipe_folds_the_parks_then_the_repos_before_refusing(tmp_path: Path) -> None:
+    # The inbox woke minimal at 2026-12-02 15:58Z: its uncut parts ran 558B over, and the
+    # thirteen waiting lines alone would have covered it.
+    home = tmp_path / "home"
+    assert cli(["init", "--home", str(home), "--person", "arseni"]).returncode == 0
+    self_dir = home / "self"
+    write_thread(self_dir, "w-1", "The w-1 headline")
+    commit(self_dir, "thread")
+    clone = selfrepo.room(home, "s1")
+    owed = tmp_path / "owed.json"
+    owed.write_text(json.dumps([{"id": "p-arseni/ab12", "from": "person:arseni", "body": "hi\n"}]),
+                    encoding="utf-8")
+    part = tmp_path / "part"
+    part.write_text("strand s1 · thread w-1\n" + "".join(
+        f"waiting: pr:o/r#{i} · park number {i} " + "w" * 60 + "\n" for i in range(13)), encoding="utf-8")
+    repos = tmp_path / "repos"
+    repos.write_text("".join(f"repo r{i}; for: " + "r" * 120 + "\n" for i in range(15)), encoding="utf-8")
+    env = {"LOOM_PART": str(part), "LOOM_REPOS": str(repos)}
+    sizes = tmp_path / "sizes.json"
+    full = wake(clone, "w-1", owed, LOOM_BUDGET_BYTES="100000", LOOM_SIZES=str(sizes), **env)
+    assert full.returncode == 0, full.stderr
+    assert full.stdout.count("waiting: ") == 13 and "repo r14;" in full.stdout
+    parts = json.loads(sizes.read_text())
+    fixed = sum(size for name, size in parts.items() if name != "tree")
+    assert parts["readme"] < 300
+
+    # Over by less than the parks give: the parks fold to one receipt, the repos stay.
+    folded = wake(clone, "w-1", owed, LOOM_BUDGET_BYTES=str(fixed - 600), **env)
+    assert folded.returncode == 0, folded.stderr
+    assert "[the wake folded 13 waiting lines," in folded.stdout
+    assert "waiting: " not in folded.stdout
+    assert "repo r14;" in folded.stdout and "hi\n" in folded.stdout
+
+    # Over by more than the parks give: the repos fold after them.
+    both = wake(clone, "w-1", owed, LOOM_BUDGET_BYTES=str(fixed - 2000), **env)
+    assert both.returncode == 0, both.stderr
+    assert "[the wake folded 13 waiting lines," in both.stdout
+    assert "[the wake folded the repos and kits to fit;" in both.stdout
+    assert "repo r" not in both.stdout and "hi\n" in both.stdout
+
+    # Over by more than every fold gives: the refusal stays.
+    refused = wake(clone, "w-1", owed, LOOM_BUDGET_BYTES=str(fixed - 4500), **env)
+    assert refused.returncode == 3, refused.stdout
+    assert "over budget" in refused.stderr
