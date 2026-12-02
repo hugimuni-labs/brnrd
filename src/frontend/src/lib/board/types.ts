@@ -6,6 +6,8 @@ type Verdict = {
 	as: string;
 	at: string;
 	evidence?: string;
+	writer?: string;
+	id?: string;
 	ref?: string;
 	delivery_id?: string;
 };

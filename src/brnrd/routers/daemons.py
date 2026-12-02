@@ -1792,6 +1792,15 @@ def event_attachment(event_id: str, index: int, request: Request, principal: Pri
         _touch_daemon(db, principal)
         media_type = str(info.get("mime_type") or pointer.get("mime_type") or "application/octet-stream")
         return Response(content=content, media_type=media_type)
+    if platform == "web":
+        # A file picked on the board: the bytes wait in RAM until this fetch (web_files), never on disk.
+        token = str(pointer.get("token") or "")
+        held = request.app.state.web_files.get(token, principal.account_id)
+        if held is None:
+            raise HTTPException(status_code=404, detail="web attachment expired")
+        request.app.state.web_files.fetched(token)
+        _touch_daemon(db, principal)
+        return Response(content=held.content, media_type=held.mime)
     if platform != "telegram":
         raise HTTPException(status_code=502, detail="unsupported attachment platform")
     if not settings.telegram_bot_token:

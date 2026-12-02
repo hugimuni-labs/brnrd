@@ -247,6 +247,82 @@ def test_a_board_letter_id_is_the_tail_of_the_ledger_letter_the_loom_files(clien
     assert sent["id"] != letter.data["id"] and letter.data["id"].endswith(":" + sent["id"])
 
 
+def test_a_file_attached_on_brnrd_dev_reaches_the_loom_as_the_letters_blob(client, tmp_path):
+    """POST /v1/loom/files, then a letter naming it: the event carries a web pointer, the daemon's attachment route
+    serves the same bytes to the relay (and to no other account), and the loom files them as the letter's blob with
+    the attachment line a Telegram picture gets. Nothing is written to the database but the pointer."""
+    import hashlib
+    import connector_support as relay
+    from brr.loom.runtime.home import Home
+    from brr.loom.runtime.port import letter_attachments
+    from brr.loom.runtime.ledger import read_facts
+    from test_loom_relay import FakeClient, kinds
+    import struct
+    import zlib
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    # A 4x3 PNG, as a phone's screenshot is one.
+    shot = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 4, 3, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress((b"\x00" + b"\x00\xff\x00" * 4) * 3)) + chunk(b"IEND", b""))
+    headers, session = _account(client)
+    relay_headers = _relay_token(client, headers, _repo(client, headers))
+    _signed_in(client, None)
+    assert client.post("/v1/loom/files", content=shot).status_code == 401
+    _signed_in(client, session)
+    assert client.post("/v1/loom/files", content=b"").status_code == 400
+    big = client.post("/v1/loom/files", content=b"\0" * ((10 << 20) + 1), headers={"Content-Type": "image/png"})
+    assert big.status_code == 413 and "at most 10 MB" in big.json()["error"]
+    gone = client.post("/v1/loom/letters", json={"body": "see", "files": ["x" * 32]})
+    assert gone.status_code == 410 and "attach it again" in gone.json()["error"]
+
+    put = client.post("/v1/loom/files", params={"name": "../IMG_0001.PNG"}, content=shot,
+                      headers={"Content-Type": "application/octet-stream"})
+    assert put.status_code == 200, put.text
+    held = put.json()
+    assert (held["name"], held["mime"], held["size"]) == ("IMG_0001.PNG", "image/png", len(shot))
+    sent = client.post("/v1/loom/letters", json={"body": "", "files": [held["file"]]})
+    assert sent.status_code == 200, sent.text
+    _signed_in(client, None)
+
+    events = client.get("/v1/daemons/inbox", params={"wait": 0}, headers=relay_headers).json()["events"]
+    event, = events
+    pointer, = event["attachments"]
+    assert pointer == {"platform": "web", "token": held["file"], "filename": "IMG_0001.PNG",
+                       "mime_type": "image/png", "file_size": len(shot), "kind": "photo"}
+    route = f"/v1/daemons/events/{event['event_id']}/attachments/0"
+    fetched = client.get(route, headers=relay_headers)
+    assert fetched.status_code == 200 and fetched.content == shot
+    other, other_session = _account(client, login="mallory")
+    stranger = _relay_token(client, other, _repo(client, other, name="mallory"))
+    assert client.get(route, headers=stranger).status_code == 404
+    # Another account's session cannot put Arseni's file on its own letter either.
+    _signed_in(client, other_session)
+    stolen = client.post("/v1/loom/letters", json={"body": "mine now", "files": [held["file"]]})
+    assert stolen.status_code == 410
+    _signed_in(client, None)
+
+    class Through(FakeClient):
+        """The relay's download, through the server's own route with the daemon's token."""
+
+        def download_attachment(self, ident, index, dest):
+            got = client.get(f"/v1/daemons/events/{ident}/attachments/{index}", headers=relay_headers)
+            dest.write_bytes(got.content)
+            return got.status_code == 200
+
+    home = Home(tmp_path, install="aaaa")
+    home.thread_dir("inbox").mkdir(parents=True)
+    (home.thread_dir("inbox") / "README.md").write_text("---\nid: inbox\nstatus: open\ntense: plan\n---\n# inbox\n")
+    relay.pull_once(home, Through(events, cursor=1), 0)
+    letter, = kinds(home, "letter")
+    assert letter.data["id"].endswith(":" + sent.json()["id"])
+    sha = hashlib.sha256(shot).hexdigest()
+    assert (home.root / "blobs" / sha).read_bytes() == shot
+    line, = letter_attachments(home.root, read_facts(home))[letter.id]
+    assert line.startswith("attachment: photo (image/png · 4x3 · ") and f"blobs/{sha}.png · part of this letter" in line
+
+
 def test_the_loom_pusher_lands_only_moved_parts_through_the_cloud(client, monkeypatch, tmp_path):
     """brr's Pusher against this app: the first push lands every part, the next only the moved one."""
     import threading
@@ -655,7 +731,7 @@ def test_a_held_send_on_brnrd_dev_opens_its_own_thread_through_the_relay(client,
         assert first == f"aside refused for {letter.id} from person:ada: {REFUSED}; it landed here"
 
 
-@pytest.mark.parametrize("action", ["your-call", "later"])
+@pytest.mark.parametrize("action", ["your-call", "later", "reopen"])
 def test_a_phone_ask_action_reaches_the_ledger_through_the_cloud_relay(client, tmp_path, action):
     import connector_support as relay
     from brr.daemon2.facts import Fact
@@ -668,6 +744,7 @@ def test_a_phone_ask_action_reaches_the_ledger_through_the_cloud_relay(client, t
     _signed_in(client, session)
     payload = {"body": "Please make a decision about this ask.", "thread": "inbox",
                "wish": "w-abc123", "ask_action": action, "ask_request": "same-request"}
+    close = "wish.verdict:same-request"
     for invalid in ({"wish": None}, {"verdict": "agree"}, {"aside": True}, {"ask_request": None}):
         assert client.post("/v1/loom/letters", json=payload | invalid).status_code == 400
     sent = client.post("/v1/loom/letters", json=payload)
@@ -686,13 +763,23 @@ def test_a_phone_ask_action_reaches_the_ledger_through_the_cloud_relay(client, t
         "wish": payload["wish"], "from": "resident", "thread": "inbox", "line": "Pick an approach?",
         "parent": "w-parent", "says": [],
     }))
+    if action == "reopen":
+        append(home, Fact(kind="wish.verdict", by="strand:s-aaaa-test", id=close,
+                          data={"wish": payload["wish"], "as": "accepted",
+                                "evidence": "implied", "ref": "Checked the result"}))
     relay.pull_once(home, FakeClient(events, cursor=len(events)), 0)
     facts = read_facts(home)
     [source] = [f for f in facts if f.kind == "source"]
     assert source.id.endswith(":" + sent.json()["id"])
     assert source.data["ask_action"] == action and source.data["text"] == payload["body"]
     ask = wishes(facts)[payload["wish"]]
-    if action == "later":
+    if action == "reopen":
+        assert ask.open and ask.verdict is None
+        [reopened] = [f for f in facts if f.kind == "wish.reopened"]
+        assert reopened.data["close"] == close
+        [wake] = [f for f in facts if f.kind == "letter"]
+        assert wake.data["to"] == "thread:inbox" and "reopened" in wake.data["body"]
+    elif action == "later":
         assert ask.open and ask.deferred_until > 0
         assert sum(f.kind == "ask.deferred" for f in facts) == 1
         assert not any(f.kind == "letter" for f in facts)

@@ -3,6 +3,7 @@
 	import { board } from './board.svelte.ts';
 	import { CLAMP_LINES, dayLabel, timeLabel } from '../youandme.ts';
 	import { byAt, dated } from '../text.ts';
+	import Thumbs from './Thumbs.svelte';
 	import type { Activity, Letter } from '../types.ts';
 
 	let {
@@ -47,9 +48,10 @@
 			>
 				<button type="button" class="say" aria-expanded={open} onclick={() => toggle(letter.id)}>
 					<span class="at">{timeLabel(letter.at, b.now)}</span>
-					<span class="body" class:clamp={!open}>{letter.body}</span>
+					{#if letter.body}<span class="body" class:clamp={!open}>{letter.body}</span>{/if}
 					{#if !open && long(letter.body)}<span class="more">More</span>{/if}
 				</button>
+				{#if letter.person}<Thumbs id={letter.id} />{/if}
 				{#if open}
 					<div class="details">
 						{#if letter.threads?.length}<span>{letter.threads.join(', ')}</span>{/if}

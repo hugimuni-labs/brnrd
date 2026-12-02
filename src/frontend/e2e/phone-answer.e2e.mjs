@@ -149,3 +149,55 @@ test('phone ask cards acknowledge both actions, keep feedback on reload, and sho
 	}
 	equal(B.errors.length, 0, B.errors.join('\n'));
 });
+
+test('Made distinguishes who closed the work and reopens the resident close at 390px', async (t) => {
+	const parts = fixture();
+	const alpha = parts['thread/alpha'];
+	const foxtrot = parts['thread/foxtrot'];
+	const person = foxtrot.wishes[0];
+	person.state = 'accepted';
+	person.verdict = { as: 'accepted', at: '2026-07-26T14:10:00Z', writer: 'person:ada' };
+	person.results = [{ delivered: true, kind: 'doc', line: 'Work you accepted' }];
+	const resident = {
+		...alpha.wishes[0],
+		wish: 'w-resident001',
+		line: 'Work the resident checked',
+		state: 'accepted',
+		results: [{ delivered: true, kind: 'pr', line: 'Work brnrd closed' }],
+		verdict: {
+			as: 'accepted',
+			at: '2026-07-26T14:11:00Z',
+			evidence: 'implied',
+			ref: 'Verified in the running build',
+			writer: 'strand:s-test-alpha0',
+			id: 'wish.verdict:checked'
+		}
+	};
+	alpha.wishes.push(resident);
+	reindex(parts);
+	const B = await open({ parts, viewport: { width: 390, height: 844 }, hasTouch: true });
+	t.after(() => B.close());
+	const page = B.page;
+	await page.getByRole('heading', { name: 'Work to judge' }).first().waitFor();
+	await page.getByRole('heading', { name: 'Things only you have' }).first().waitFor();
+	await page.getByRole('heading', { name: 'News', exact: true }).waitFor();
+	await page.locator('[data-phone-place="made"]').tap();
+	const human = page.locator('[data-made-wish="' + person.wish + '"]');
+	const closed = page.locator('[data-made-wish="' + resident.wish + '"]');
+	await human.getByText('agreed', { exact: true }).waitFor();
+	await closed.getByText('Verified in the running build').waitFor();
+	const reopen = closed.getByRole('button', { name: 'Reopen', exact: true });
+	await reopen.tap({ trial: true });
+	const shots = process.env.BRNRD_ASK_SHOTS;
+	if (shots) await page.screenshot({ path: join(shots, 'made-390.png'), animations: 'disabled' });
+	const post = page.waitForRequest(
+		(r) => r.method() === 'POST' && new URL(r.url()).pathname === '/v1/loom/letters'
+	);
+	await reopen.tap();
+	const payload = (await post).postDataJSON();
+	equal(payload.wish, resident.wish);
+	equal(payload.ask_action, 'reopen');
+	equal(payload.ask_request, 'checked');
+	await closed.getByRole('status').getByText('Reopen sent to brnrd').waitFor();
+	equal(B.errors.length, 0, B.errors.join('\n'));
+});

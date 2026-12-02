@@ -57,6 +57,8 @@ PUSH_HISTORY = 500  # newest letters, and the same cap on each strand's tape
 PARTS_CAP = 4_000_000  # raw gzip body; the server refuses a larger one before gunzip
 LABEL = 80  # characters of a bead's label
 PLAN_CAP = 2048  # the inbox README's own rule for its Plan; the loom enforces no cap
+UPLOAD_MAX = 10 << 20  # one file, the cloud's cap too (telegram_media_max_mb): one limit on both boards
+UPLOADS_HELD = 64 << 20  # every file put and not yet sent
 BEAD_DELTAS = 8  # previous beads hashes a ?since= GET can still patch from
 CITE_CAP = 20  # newest letter ids that name topics/<id>, any thread
 TOPIC_QUOTE = 200  # characters of the newest entry, for unfold
@@ -268,7 +270,7 @@ def calls_of(threads: list[dict], told: dict, facts=()) -> dict[str, list[dict]]
         home = next((t for t in (opened.get(w.id), w.thread) if t in live), "inbox")
         result = [r for r in w.results if r.get("delivered")][-1]
         calls.setdefault(home, []).append({"kind": "verdict", "wish": w.id, "line": w.line, "ref": result.get("ref"),
-                                           "result": result.get("line"), "delivery_id": result.get("delivery_id"), "at": _iso(result["at"]), "raised": result["at"]})
+                                           "result": result.get("line"), "delivery_id": result.get("delivery_id"), "at": _iso(result["at"]), "raised": max(result["at"], w.reopened_at)})
     for c in (c for cs in calls.values() for c in cs):
         if (w := told.get(c["wish"])) and w.heard_at:
             c["touched_at"] = _iso(w.heard_at)
@@ -452,7 +454,7 @@ def letters_of(facts, typed: dict | None = None, told: dict | None = None) -> tu
                           results=[{k: _iso(v) if k == "at" else v for k, v in r.items()
                                     if k in {"kind", "ref", "line", "delivered", "at", "delivery_id"}} for r in w.results],
                           verdict={k: _iso(v) if k == "at" else v for k, v in w.verdict.items()
-                                   if k in {"as", "evidence", "ref", "at", "delivery_id"}} if w.verdict else None))
+                                   if k in {"as", "evidence", "ref", "at", "delivery_id", "writer", "id"}} if w.verdict else None))
         for ident in dict.fromkeys(s["id"] for s in says):
             answered.setdefault(ident, []).append(entry)
     # Chatter: letters a reply or note cites as wanting nothing (send --chatter).
@@ -1207,6 +1209,26 @@ class Parts:
         self.changed = threading.Condition()
         self.stop = threading.Event()
         self.said: dict[tuple[str, str, str | None], tuple[float, dict]] = {}  # (wish, verdict) -> (when, the answer sent)
+        # Files the page put (POST /v1/loom/files), by token, until a letter names them: RAM only, the oldest out first.
+        self.uploads: dict[str, tuple[str, str, bytes]] = {}
+
+    def upload(self, name: str | None, mime: str | None, content: bytes) -> dict:
+        """Hold one file for the next letter that names it; the answer is the token the letter carries."""
+        from .attachment import sniff
+        if not content:
+            raise ValueError("an empty file")
+        if len(content) > UPLOAD_MAX:
+            raise ValueError(f"a file is at most {UPLOAD_MAX >> 20} MB")
+        clean = re.sub(r"[^A-Za-z0-9._ -]+", "_", (name or "").replace("\\", "/").rsplit("/", 1)[-1]).strip(" .")[:100]
+        declared = (mime or "").split(";")[0].strip().lower()
+        kind = sniff(content[:64]) or (declared if re.fullmatch(r"[a-z]+/[a-z0-9.+-]+", declared)
+                                       else "application/octet-stream")
+        token = mint(24)
+        with self.changed:
+            while self.uploads and sum(len(c) for _, _, c in self.uploads.values()) + len(content) > UPLOADS_HELD:
+                self.uploads.pop(next(iter(self.uploads)))
+            self.uploads[token] = (clean or "file", kind, content)
+        return {"file": token, "name": clean or "file", "mime": kind, "size": len(content)}
 
     @counted("board")
     def step(self) -> bool:
@@ -1338,8 +1360,11 @@ class Parts:
     def send(self, body: str, typed_by: str | None = None, wish: str | None = None,
              verdict: str | None = None, delivery_id: str | None = None,
              thread: str | None = None, from_draft: str | None = None, aside: bool = False, *,
-             ask_action: str | None = None, ask_request: str | None = None) -> dict:
+             ask_action: str | None = None, ask_request: str | None = None, files: list[str] | None = None) -> dict:
         """One letter as the person, dropped where the channel's own letters land.
+
+        ``files`` are tokens ``upload`` answered: they go beside the letter, where a connector puts a picture's
+        bytes, so the intake stores them as the letter's blobs (connector.drain).
 
         ``aside`` asks the intake for a thread of its own instead of ``thread`` (aside.py). It is refused
         here, before anything is dropped, when no engine has fuel: the composer keeps the text.
@@ -1348,8 +1373,13 @@ class Parts:
         them: an agree on a delivered wish is the intake's own acceptance (connector.ingest), a correct
         is the letter itself. A done on an ask goes as agree too; the intake stamps nothing on an ask.
         """
-        if not body.strip():
+        files = list(files or ())
+        if not body.strip() and not files:
             raise ValueError("empty letter")
+        if len(files) > 10 or any(not isinstance(f, str) or f not in self.uploads for f in files):
+            raise ValueError("a file is gone from the board: attach it again")
+        if files and ask_action:
+            raise ValueError("an answer to an ask carries no file")
         if wish and not re.fullmatch(r"w-[a-z0-9]{6,16}", wish):
             raise ValueError("wish is a wish id")
         if verdict not in (None, "agree", "correct"):
@@ -1373,16 +1403,16 @@ class Parts:
                 raise ValueError("an aside is a new letter, not a verdict")
             from .aside import engine
             engine(self.home)
-            return self._send(body, typed_by, None, None, None, None, from_draft, aside=True)
+            return self._send(body, typed_by, None, None, None, None, from_draft, aside=True, files=files)
         if wish and verdict and not from_draft:
             with self.changed:
                 again = self.said.get((wish, verdict, delivery_id))
                 if again and time.monotonic() - again[0] < VERDICT_REPEAT_S:
                     return again[1]
-                sent = self._send(body, typed_by, wish, verdict, delivery_id, thread)
+                sent = self._send(body, typed_by, wish, verdict, delivery_id, thread, files=files)
                 self.said[(wish, verdict, delivery_id)] = (time.monotonic(), sent)
                 return sent
-        return self._send(body, typed_by, wish, verdict, delivery_id, thread, from_draft)
+        return self._send(body, typed_by, wish, verdict, delivery_id, thread, from_draft, files=files)
 
     def draft(self, data: dict) -> dict:
         from .drafts import fields as draft_fields
@@ -1416,7 +1446,7 @@ class Parts:
     def _send(self, body: str, typed_by: str | None, wish: str | None, verdict: str | None,
               delivery_id: str | None = None, thread: str | None = None,
               from_draft: str | None = None, aside: bool = False, *,
-              ask_action: str | None = None, native: str | None = None) -> dict:
+              ask_action: str | None = None, native: str | None = None, files: list[str] | None = None) -> dict:
         instance, user = person_channel(self.home, self.person)
         lands = thread or self.home.main_thread()
         # A retry of Send names the same letter, even before its ledger echo.
@@ -1438,6 +1468,17 @@ class Parts:
                 typed[f"letter:{instance}:{ident}"] = typed_by
                 self.typed_path.parent.mkdir(parents=True, exist_ok=True)
                 atomic_write(self.typed_path, json.dumps(typed))
+        if files:
+            from .attachment import _EXT
+            folder = drop / f"{ident}.d"
+            folder.mkdir(exist_ok=True)
+            with self.changed:
+                held = [self.uploads.pop(token) for token in files if token in self.uploads]
+            for index, (name, mime, content) in enumerate(held):
+                # The extension types the blob (connector.ingest guesses the mime from the name).
+                ext = Path(name).suffix[1:].lower()
+                ext = ext if ext.isalnum() else _EXT.get(mime, "")
+                atomic_write(folder / (f"{index}.{ext}" if ext else str(index)), content)
         atomic_write(drop / f"{ident}.md", _front(fields, body))
         # An aside's thread is named at the intake; the board finds it on the next index.
         return {"id": f"letter:{instance}:{ident}", "thread": lands, **({"aside": True} if aside else {})}
@@ -1900,6 +1941,9 @@ def handler(parts: Parts, port: int, spa=spa_root):
                     or (self.headers.get("Sec-Fetch-Site") or "").strip() != "same-origin"):
                 self.send_error(HTTPStatus.FORBIDDEN, "origin")
                 return
+            if urlsplit(self.path).path == "/v1/loom/files":
+                self._upload()
+                return
             if (self.headers.get("Content-Type") or "").split(";")[0].strip() != "application/json":
                 self.send_error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
                 return
@@ -1915,7 +1959,8 @@ def handler(parts: Parts, port: int, spa=spa_root):
                 sent = parts.send(str(data["body"]), data.get("typed_by") or None, wish, verdict,
                                   data.get("delivery_id") or None, data.get("thread") or None,
                                   data.get("from_draft") or None, data.get("aside") is True,
-                                  ask_action=data.get("ask_action"), ask_request=data.get("ask_request"))
+                                  ask_action=data.get("ask_action"), ask_request=data.get("ask_request"),
+                                  files=data.get("files") or None)
             except (ValueError, KeyError, TypeError, AttributeError, LookupError) as exc:
                 raw = json.dumps({"error": str(exc)}).encode()
                 self.send_response(HTTPStatus.BAD_REQUEST)
@@ -1932,6 +1977,26 @@ def handler(parts: Parts, port: int, spa=spa_root):
                 if parts.log:
                     parts.log(parts.home, f"board: {type(exc).__name__}: {exc}")
             self._json(sent)
+
+        def _upload(self):
+            # Raw bytes, typed by Content-Type: not a CORS-safelisted type for an image, and the Origin and
+            # Sec-Fetch-Site gate above already ran, so only the page puts a file.
+            length = int(self.headers.get("Content-Length") or 0)
+            try:
+                if length > UPLOAD_MAX:
+                    raise ValueError(f"a file is at most {UPLOAD_MAX >> 20} MB")
+                name = (parse_qs(urlsplit(self.path).query).get("name") or [""])[0]
+                held = parts.upload(name, self.headers.get("Content-Type"), self.rfile.read(length))
+            except ValueError as exc:
+                raw = json.dumps({"error": str(exc)}).encode()
+                self.send_response(HTTPStatus.REQUEST_ENTITY_TOO_LARGE if length > UPLOAD_MAX else HTTPStatus.BAD_REQUEST)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+            self._json(held)
 
         def _events(self):
             self.send_response(HTTPStatus.OK)

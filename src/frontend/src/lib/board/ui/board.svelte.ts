@@ -1,3 +1,4 @@
+import { residentClose } from '../item.ts';
 // The board's live state: the parts Store, what the person has opened, the outline and the composer. One instance
 // per page, handed to every component by context; the logic it calls is the tested modules one level up.
 import { getContext, setContext, tick } from 'svelte';
@@ -15,6 +16,7 @@ import { DEFAULT_STATES, readFilters } from '../order.ts';
 import { EMPTY, PLACE, paneScroll, readPlace, type Place } from '../place.ts';
 
 import { DRAFT_PAUSE_MS, DRAFTS_KEY, postDraft, readDrafts, type LocalDraft } from '../drafts.ts';
+import { FILES_MAX, pastedName, putFile, tooBig, type Attached, type Thumb } from '../files.ts';
 
 const KEY = Symbol('board');
 
@@ -24,7 +26,7 @@ export class Unsent extends Error {}
 // A send the server answered and turned down: its words are shown, and nothing is tried again.
 export class Refused extends Error {}
 // Short, so the phone's write box keeps its width beside it; the next keystroke clears it.
-type AskAction = 'your-call' | 'later';
+type AskAction = 'your-call' | 'later' | 'reopen';
 type AskReceipt = { action: AskAction; until: number };
 const ASK_RECEIPTS = 'board.ask-receipts';
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
@@ -62,6 +64,12 @@ export class Board {
 	error = $state('');
 	// letters sent from here that the ledger has not shown yet
 	pending = $state<Letter[]>([]);
+	// Files in the write box, and the pictures each letter sent from this page carried, by the id the send answered.
+	// The bytes live on the loom; this page shows its own for as long as it stays open.
+	attached = $state<Attached[]>([]);
+	// A file the box turned down, said above the box: the send row has no width for it on a phone.
+	fileNote = $state('');
+	sentFiles = new SvelteMap<string, Thumb[]>();
 	// The first screen's switch, and the one projection its counts and lists share.
 	lens = $state<FocusPlace>('work');
 	// The ask that arrived after the first whole model: its position bulges, and the card opens over the write box.
@@ -719,6 +727,30 @@ export class Board {
 		this.focusAsk++;
 		this.keep();
 	}
+	attach(files: Iterable<File>, pasted = false) {
+		const next = [...this.attached];
+		this.fileNote = '';
+		for (const picked of files) {
+			const file = pasted ? new File([picked], pastedName(picked), { type: picked.type }) : picked;
+			const big = tooBig(file);
+			if (big) {
+				this.fileNote = big;
+				continue;
+			}
+			if (next.length >= FILES_MAX) {
+				this.fileNote = `at most ${FILES_MAX} files on one message`;
+				break;
+			}
+			next.push({ id: crypto.randomUUID(), file, url: URL.createObjectURL(file) });
+		}
+		this.attached = next;
+	}
+	unattach(id: string) {
+		const gone = this.attached.find((a) => a.id === id);
+		if (gone) URL.revokeObjectURL(gone.url);
+		this.fileNote = '';
+		this.attached = this.attached.filter((a) => a.id !== id);
+	}
 	async post(
 		body: string,
 		extra: {
@@ -730,6 +762,7 @@ export class Board {
 			aside?: boolean;
 			ask_action?: AskAction;
 			ask_request?: string;
+			files?: string[];
 		}
 	) {
 		let r: Response;
@@ -772,7 +805,8 @@ export class Board {
 	// no verdict and names no thread.
 	async send(screen?: string, o?: { aside?: boolean }) {
 		const body = this.draft;
-		if (!body.trim() || this.sendingMessage) return;
+		const files = this.attached;
+		if ((!body.trim() && !files.length) || this.sendingMessage) return;
 		const aside = !!o?.aside;
 		const answer = aside ? null : this.answering;
 		const armed = aside ? null : this.armed;
@@ -798,6 +832,10 @@ export class Board {
 			}
 			this.force = false;
 			const verdict = answer ? { wish: answer, verdict: 'agree' } : armedVerdict(armed, body);
+			// The files go first, once: a retry of the letter names the same tokens.
+			const put: string[] = [];
+			for (const a of files) put.push(await putFile(BASE, a.file));
+			const carried = put.length ? { files: put } : {};
 			const went = () => this.model?.closed_drafts?.includes(from_draft);
 			let sent: { id?: string; thread?: string } = {};
 			for (let attempt = 0; ; attempt++) {
@@ -805,12 +843,13 @@ export class Board {
 					sent = await this.post(
 						body,
 						aside
-							? { from_draft, aside }
+							? { from_draft, aside, ...carried }
 							: {
 									...verdict,
 									thread,
 									from_draft,
-									delivery_id: !answer && verdict.wish ? delivery_id : undefined
+									delivery_id: !answer && verdict.wish ? delivery_id : undefined,
+									...carried
 								}
 					);
 					break;
@@ -824,6 +863,18 @@ export class Board {
 				}
 			}
 			this.sendError = '';
+			if (files.length) {
+				if (sent.id)
+					this.sentFiles.set(
+						sent.id,
+						files.map((a) => ({
+							url: a.url,
+							name: a.file.name,
+							image: a.file.type.startsWith('image/')
+						}))
+					);
+				this.attached = this.attached.filter((a) => !files.includes(a));
+			}
 			const sameDraft = this.draftId === from_draft;
 			if (sameDraft) {
 				this.draftId = undefined;
@@ -868,38 +919,42 @@ export class Board {
 		if (!this.model || this.model.partial || (!this.askReceipts.size && !this.askErrors.size))
 			return;
 		const active = allCalls(this.model.threads).filter((call) => call.actionable && !call.closed);
+		const pending = new SvelteSet(this.model.wishes.filter(residentClose).map((w) => w.wish));
+		const visible = (wish: string) =>
+			pending.has(wish) || active.some((call) => call.wish === wish);
 		let changed = false;
 		for (const [wish, receipt] of this.askReceipts) {
-			if (
-				!active.some((call) => call.wish === wish) ||
-				(receipt.until && receipt.until <= Date.now())
-			)
+			if (!visible(wish) || (receipt.until && receipt.until <= Date.now()))
 				changed = this.askReceipts.delete(wish) || changed;
 		}
-		for (const wish of this.askErrors.keys())
-			if (!active.some((call) => call.wish === wish)) this.askErrors.delete(wish);
+		for (const wish of this.askErrors.keys()) if (!visible(wish)) this.askErrors.delete(wish);
 		if (changed) this.#keepAskReceipts();
 	}
 	askReceipt(wish: string): string {
 		const receipt = this.askReceipts.get(wish);
 		if (!receipt) return '';
 		if (receipt.action === 'your-call') return 'Handed back to brnrd';
+		if (receipt.action === 'reopen') return 'Reopen sent to brnrd';
 		const date = new Intl.DateTimeFormat(undefined, {
 			dateStyle: 'medium',
 			timeZone: 'UTC'
 		}).format(receipt.until);
 		return 'Put off until ' + date;
 	}
-	async actOnAsk(wish: string, thread: string, action: AskAction) {
+	async actOnAsk(wish: string, thread: string, action: AskAction, close?: string) {
 		if (this.sending.has(wish) || this.askReceipts.has(wish)) return;
 		this.sending.add(wish);
 		this.askErrors.delete(wish);
 		const key = wish + ':' + action;
-		const request = this.#askRequests.get(key) ?? crypto.randomUUID();
+		const request =
+			close?.replace(/^wish\.verdict:/, '') ?? this.#askRequests.get(key) ?? crypto.randomUUID();
 		this.#askRequests.set(key, request);
 		try {
-			const body =
-				action === 'your-call' ? 'Your call. Please make the decision.' : 'Ask me again in a week.';
+			const body = {
+				'your-call': 'Your call. Please make the decision.',
+				later: 'Ask me again in a week.',
+				reopen: 'Please reopen this wish.'
+			}[action];
 			await this.post(body, { wish, thread, ask_action: action, ask_request: request });
 			this.#askRequests.delete(key);
 			if (this.fresh === wish) this.fresh = null;

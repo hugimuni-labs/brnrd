@@ -8,6 +8,7 @@
 	import { wishWord } from '../item.ts';
 	import Mark from '../../Mark.svelte';
 	import Chips from './Chips.svelte';
+	import Thumbs from './Thumbs.svelte';
 	import { board } from './board.svelte.ts';
 	let { l, col, inbox }: { l: Letter; col: string; inbox: boolean } = $props();
 	const b = board();
@@ -108,6 +109,7 @@
 					quoteOpen = !quoteOpen;
 				}}>{q[0]}</span
 			>{/if}
+		{#if l.person}<Thumbs id={l.id} />{/if}
 		<div class="body"><Chips text={q[1]} /></div>
 		{#if l.page}
 			<!-- eslint-disable svelte/no-navigation-without-resolve -- an external page: the link is the key -->

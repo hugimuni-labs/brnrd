@@ -65,6 +65,81 @@
 	}
 </script>
 
+{#snippet callRows(rows: typeof cards)}
+	{#each rows as { call, thread } (call.wish + ':' + (call.delivery_id ?? ''))}
+		{@const ask = call.kind === 'ask'}
+		{@const receipt = ask ? b.askReceipt(call.wish) : ''}
+		{@const own = byWish.get(call.wish)}
+		{@const w = (ask && call.parent ? byWish.get(call.parent) : undefined) ?? own}
+		{@const name = own?.thread || thread}
+		{@const artifact = strip(call, wishes)}
+		<article class:ask style:--thread-colour={threadColour(name)} data-yours-wish={call.wish}>
+			<div class="card-head">
+				<span
+					><Mark m={ask ? { kind: 'ask', state: 'open' } : { kind: 'delivery', state: 'open' }} />
+					<span>{ask ? kindWord('ask') : WORDS.judge}</span></span
+				>
+				<button type="button" class="thread-name" onclick={() => b.go(name)}
+					>{name === 'inbox' ? 'conversation' : name}</button
+				>
+			</div>
+			{@render trail(w, ask ? 'ask' : 'delivery', () => b.openCall(call, thread))}
+			<p>{call.line}</p>
+			{#if call.result && call.result !== call.line && !artifact}<p class="support">
+					{call.result}
+				</p>{/if}
+			{#if !ask}<Rounds w={own} />{/if}
+			{#if artifact}
+				<div class="phone-result">
+					<ResultStrip
+						strip={artifact}
+						onOpen={() => {
+							b.sheetWish = call.wish;
+							b.go(name);
+						}}
+					/>
+				</div>
+			{/if}
+			<div class="actions">
+				{#if receipt}
+					<p class="ask-feedback" role="status">{receipt}</p>
+				{:else if ask}
+					<button
+						type="button"
+						disabled={b.sending.has(call.wish)}
+						onclick={() => b.startPhoneAnswer(call.wish)}>Answer</button
+					>
+					{#if call.actionable}
+						<button
+							type="button"
+							disabled={b.sending.has(call.wish)}
+							onclick={() => b.actOnAsk(call.wish, name, 'your-call')}>Your call</button
+						>
+						<button
+							type="button"
+							disabled={b.sending.has(call.wish)}
+							onclick={() => b.actOnAsk(call.wish, name, 'later')}>Later</button
+						>
+					{/if}
+				{:else}
+					<button
+						type="button"
+						data-act="agree"
+						disabled={b.sending.has(call.wish)}
+						onclick={() => b.answer(call.wish, 'agree', call.delivery_id)}>Agree</button
+					>
+					<button type="button" onclick={() => b.answer(call.wish, 'correct', call.delivery_id)}
+						>Correct</button
+					>
+				{/if}
+			</div>
+			{#if ask && b.askErrors.get(call.wish)}
+				<p class="ask-feedback ask-error" role="alert">{b.askErrors.get(call.wish)}</p>
+			{/if}
+		</article>
+	{/each}
+{/snippet}
+
 {#snippet trail(w: Wish | undefined, item: string, open: () => void)}
 	{@const letter = source(w)}
 	<div class="trail">
@@ -88,7 +163,13 @@
 			type="button"
 			data-phone-place={tab}
 			aria-pressed={place === tab}
-			onclick={() => {
+			onclick={(e) => {
+				// A tap on the place he is already in takes its list back to the top.
+				if (place === tab)
+					e.currentTarget
+						.closest('#overview')
+						?.querySelector('.messages')
+						?.scrollTo({ top: 0, behavior: 'smooth' });
 				if (tab !== 'yours') newestFirst = false;
 				place = tab;
 			}}
@@ -131,82 +212,32 @@
 					</button>
 				{/if}
 			</div>
-			{#each newestFirst ? [...rows].reverse() : rows as { call, thread } (call.wish + ':' + (call.delivery_id ?? ''))}
-				{@const ask = call.kind === 'ask'}
-				{@const receipt = ask ? b.askReceipt(call.wish) : ''}
-				{@const own = byWish.get(call.wish)}
-				{@const w = (ask && call.parent ? byWish.get(call.parent) : undefined) ?? own}
-				{@const name = own?.thread || thread}
-				{@const artifact = strip(call, wishes)}
-				<article class:ask style:--thread-colour={threadColour(name)} data-yours-wish={call.wish}>
-					<div class="card-head">
-						<span
-							><Mark
-								m={ask ? { kind: 'ask', state: 'open' } : { kind: 'delivery', state: 'open' }}
-							/>
-							<span>{ask ? kindWord('ask') : WORDS.judge}</span></span
-						>
-						<button type="button" class="thread-name" onclick={() => b.go(name)}
-							>{name === 'inbox' ? 'conversation' : name}</button
-						>
-					</div>
-					{@render trail(w, ask ? 'ask' : 'delivery', () => b.openCall(call, thread))}
-					<p>{call.line}</p>
-					{#if call.result && call.result !== call.line && !artifact}<p class="support">
-							{call.result}
-						</p>{/if}
-					{#if !ask}<Rounds w={own} />{/if}
-					{#if artifact}
-						<div class="phone-result">
-							<ResultStrip
-								strip={artifact}
-								onOpen={() => {
-									b.sheetWish = call.wish;
-									b.go(name);
-								}}
-							/>
-						</div>
-					{/if}
-					<div class="actions">
-						{#if receipt}
-							<p class="ask-feedback" role="status">{receipt}</p>
-						{:else if ask}
-							<button
-								type="button"
-								disabled={b.sending.has(call.wish)}
-								onclick={() => b.startPhoneAnswer(call.wish)}>Answer</button
-							>
-							{#if call.actionable}
-								<button
-									type="button"
-									disabled={b.sending.has(call.wish)}
-									onclick={() => b.actOnAsk(call.wish, name, 'your-call')}>Your call</button
-								>
-								<button
-									type="button"
-									disabled={b.sending.has(call.wish)}
-									onclick={() => b.actOnAsk(call.wish, name, 'later')}>Later</button
-								>
-							{/if}
-						{:else}
-							<button
-								type="button"
-								data-act="agree"
-								disabled={b.sending.has(call.wish)}
-								onclick={() => b.answer(call.wish, 'agree', call.delivery_id)}>Agree</button
-							>
-							<button type="button" onclick={() => b.answer(call.wish, 'correct', call.delivery_id)}
-								>Correct</button
-							>
-						{/if}
-					</div>
-					{#if ask && b.askErrors.get(call.wish)}
-						<p class="ask-feedback ask-error" role="alert">{b.askErrors.get(call.wish)}</p>
-					{/if}
-				</article>
+			{#each ['verdict', 'ask'] as kind (kind)}
+				{@const lane = (newestFirst ? [...rows].reverse() : rows).filter(
+					({ call }) => call.kind === kind
+				)}
+				{#if lane.length}
+					<h4 class="call-group">
+						{kind === 'verdict' ? 'Work to judge' : 'Things only you have'}
+					</h4>
+					{@render callRows(lane)}
+				{/if}
 			{/each}
 		{/each}
 		{#if !current}<p>Nothing waiting for you.</p>{/if}
+		{#if made.length}
+			<div class="list-heading">
+				<h3>News</h3>
+				<button type="button" class="order-toggle" onclick={() => (place = 'made')}>See Made</button
+				>
+			</div>
+			{#each made.slice(0, 3) as row (row.w.wish + row.at + (row.result.delivery_id ?? ''))}
+				<p class="news-line">
+					{row.resident ? 'brnrd closed' : 'Made'} · {row.w.thread ?? 'conversation'} · {row.result
+						.line || row.w.line}
+				</p>
+			{/each}
+		{/if}
 	</div>
 {:else if place === 'made'}
 	<Made {made} />
@@ -218,6 +249,12 @@
 		display: none;
 	}
 	@media (max-width: 799px) {
+		.call-group,
+		.news-line {
+			margin: 8px 0 4px;
+			color: #666;
+			font-size: 13px;
+		}
 		.phone-places {
 			display: flex;
 			padding: 8px 10px;
@@ -349,6 +386,16 @@
 			border: 1px solid #ccc;
 			color: inherit;
 			font-size: 11px;
+		}
+		/* The card breaks long words anywhere, so the two labels must not shrink to a letter a line. */
+		.phone-result :global(.rs-kind),
+		.phone-result :global(.rs-go) {
+			flex: none;
+			white-space: nowrap;
+		}
+		.phone-result :global(.rs-line) {
+			min-width: 0;
+			text-align: left;
 		}
 		.phone-result :global(.rs-go) {
 			margin-left: auto;

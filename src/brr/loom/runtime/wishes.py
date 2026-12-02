@@ -92,6 +92,7 @@ class Wish:
     # The last time a person's letter named the wish (a stamp, or a verdict letter):
     # one after the delivery means they looked, so it stays delivered and never expires.
     heard_at: str = ""
+    reopened_at: str = ""
     # Rank is the person's alone: the letter a wish was said in, and each later
     # letter of theirs that moved it to the top. Pick is the resident's.
     said_at: str = ""
@@ -170,7 +171,7 @@ def wishes(facts: Iterable[Fact]) -> dict[str, Wish]:
     found: dict[str, Wish] = {}
     for fact in ordered:
         if fact.kind not in {"wish", "wish.read", "wish.result", "wish.verdict", "wish.left",
-                             "wish.top", "wish.pick", "wish.goal", "ask.deferred"}:
+                             "wish.top", "wish.pick", "wish.goal", "ask.deferred", "wish.reopened"}:
             continue
         d = fact.data
         ident = d["wish"]
@@ -199,7 +200,12 @@ def wishes(facts: Iterable[Fact]) -> dict[str, Wish]:
                 if not wish.deferred(at):
                     wish.deferred_until = at + d["seconds"]
                 continue
-            if fact.kind == "wish.read":
+            if fact.kind == "wish.reopened":
+                if (wish.verdict or {}).get("id") != d["close"]:
+                    continue
+                wish.verdict = None
+                wish.reopened_at = fact.at
+            elif fact.kind == "wish.read":
                 wish.reading = d["reading"]
                 wish.reads.append(dict(d, at=fact.at, writer=fact.by))
             elif fact.kind == "wish.result":
@@ -220,7 +226,7 @@ def wishes(facts: Iterable[Fact]) -> dict[str, Wish]:
                 # A left is the plan, not news on the wish: its age stays the last stamp's.
                 continue
             else:
-                wish.verdict = dict(d, at=fact.at, writer=fact.by)
+                wish.verdict = dict(d, at=fact.at, writer=fact.by, id=fact.id)
         wish.at = fact.at
     asked = [w for w in found.values() if w.sender == "resident"]
     if asked:
@@ -241,7 +247,7 @@ def wishes(facts: Iterable[Fact]) -> dict[str, Wish]:
         scope = (wish.verdict or {}).get("delivery_id")
         if scope and scope != delivery_id(wish):
             wish.verdict = None
-        wish.heard_at = max([named.get(wish.id, ""), *(s["at"] for s in wish.stamps
+        wish.heard_at = max([named.get(wish.id, ""), wish.reopened_at, *(s["at"] for s in wish.stamps
                              if any(i in letters and _person(letters[i]) for i in s["letters"]))])
         if wish.sender == "person":
             wish.said_at = min((letters[s.letter].at for s in wish.says
@@ -319,7 +325,7 @@ WISH_KINDS = ("wish", "wish.read", "wish.result", "wish.verdict", "wish.left", "
               # A merged result reads delivered only by the commit the loom runs: without
               # loom.started here, told() keeps a finished wish granting and Next build.
               "loom.started",
-              "letter", "lease", "ask.deferred")
+              "letter", "lease", "ask.deferred", "wish.reopened")
 
 
 def told(facts) -> dict[str, Wish]:
