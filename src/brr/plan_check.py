@@ -12,9 +12,13 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import Literal
 
 from . import usage_samples
 from .runner_auth_health import credential_fingerprint
+
+# Codex re-expresses the same live reset on each read and can differ by a second.
+_CODEX_RESET_TOLERANCE_SECONDS = 120
 
 
 def _read_json(path: Path) -> dict:
@@ -25,37 +29,36 @@ def _read_json(path: Path) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def _claude_logged_in() -> bool:
+def _claude_logged_in(config: Path, *, custom: bool) -> bool:
     # Even `claude auth status` initializes ~/.claude.json on an empty HOME.
     # Require completed onboarding and a saved account before checking credential
     # metadata. This also keeps an unrelated macOS keychain entry from making an
     # empty profile look signed in.
-    override = os.environ.get("CLAUDE_CONFIG_DIR")
-    config = Path(override).expanduser() if override else Path.home()
-    profile = _read_json(config / ".claude.json")
+    profile = _read_json((config if custom else Path.home()) / ".claude.json")
     if profile.get("hasCompletedOnboarding") is not True or not profile.get("oauthAccount"):
         return False
 
-    credentials = (config if override else config / ".claude") / ".credentials.json"
+    credentials = config / ".credentials.json"
     oauth = _read_json(credentials).get("claudeAiOauth")
     if isinstance(oauth, dict) and oauth.get("accessToken"):
         return True
-    if not override and sys.platform == "darwin":
+    if not custom and sys.platform == "darwin":
         stamp = credential_fingerprint("claude")
         return bool(stamp and stamp.startswith("keychain:"))
     return False
 
 
-def _codex_logged_in() -> bool:
+def _codex_sign_in(config: Path) -> Literal["plan", "api-key"] | None:
     # Even `codex login status` creates the arg0 shim directory. Check the
     # subscription login file or macOS Keychain metadata without starting Codex.
-    config = Path(os.environ.get("CODEX_HOME") or "~/.codex").expanduser()
     auth = _read_json(config / "auth.json")
     tokens = auth.get("tokens")
     if isinstance(tokens, dict) and tokens.get("access_token") and tokens.get("refresh_token"):
-        return True
+        return "plan"
+    if auth.get("OPENAI_API_KEY") and not tokens:
+        return "api-key"
     if sys.platform != "darwin" or not config.is_dir():
-        return False
+        return None
 
     # Codex's direct keyring backend uses the canonical home to scope the item.
     try:
@@ -65,9 +68,9 @@ def _codex_logged_in() -> bool:
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             timeout=5, check=False,
         )
-        return result.returncode == 0
+        return "plan" if result.returncode == 0 else None
     except (OSError, subprocess.SubprocessError):
-        return False
+        return None
 
 
 def _read_quota(shell: str) -> dict | None:
@@ -156,12 +159,19 @@ def _show_windows(cache: Path, shell: str, label: str, levels: dict) -> None:
     if not isinstance(historical, list):
         historical = []
     carry = []
+    tolerance = _CODEX_RESET_TOLERANCE_SECONDS if shell == "codex" else 0
     print(f"{label}:")
     for row in windows:
         name, left, reset = row["name"], row["left"], row["reset"]
-        old = next((item for item in historical
-                    if isinstance(item, dict) and item.get("name") == name
-                    and item.get("reset") == reset), {})
+        old = {}
+        if reset is not None:
+            for item in historical:
+                if not isinstance(item, dict) or item.get("name") != name:
+                    continue
+                old_reset = _number(item.get("reset"))
+                if old_reset is not None and abs(old_reset - reset) <= tolerance:
+                    old = item
+                    break
         old_left = _number(old.get("left"))
         # Keep the older point during quick rechecks so they don't postpone the
         # first estimate. Each window can reset independently.
@@ -193,8 +203,19 @@ def run() -> None:
         if shutil.which(shell) is None:
             print(f"{label}: not installed.")
             continue
-        signed_in = _claude_logged_in() if shell == "claude" else _codex_logged_in()
+        if shell == "claude":
+            override = os.environ.get("CLAUDE_CONFIG_DIR")
+            config = Path(override or "~/.claude").expanduser().resolve()
+            signed_in = _claude_logged_in(config, custom=bool(override))
+        else:
+            config = Path(os.environ.get("CODEX_HOME") or "~/.codex").expanduser().resolve()
+            sign_in = _codex_sign_in(config)
+            if sign_in == "api-key":
+                print("Codex: API key sign-in has no plan quota to read.")
+                continue
+            signed_in = sign_in == "plan"
         if not signed_in:
-            print(f"{label}: not signed in.")
+            print(f"{label}: no saved sign-in found in {config}. "
+                  f"Run {shell} once and sign in, then try again.")
             continue
         _show_windows(cache, shell, label, _read_quota(shell) or {})

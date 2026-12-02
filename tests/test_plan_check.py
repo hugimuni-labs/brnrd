@@ -38,9 +38,26 @@ def test_empty_home_skips_onboarding(tmp_path, monkeypatch, capsys):
     _provider(binaries, "codex", "from pathlib import Path\n(Path.home() / '.codex').mkdir()\n")
     main(["plan-check"])
     assert capsys.readouterr().out.splitlines() == [
-        "Claude Code: not signed in.", "Codex: not signed in.",
+        f"Claude Code: no saved sign-in found in {home / '.claude'}. "
+        "Run claude once and sign in, then try again.",
+        f"Codex: no saved sign-in found in {home / '.codex'}. "
+        "Run codex once and sign in, then try again.",
     ]
     assert list(home.iterdir()) == []
+
+
+def test_codex_api_key_has_no_plan_quota(tmp_path, monkeypatch, capsys):
+    home, binaries = _isolated(tmp_path, monkeypatch)
+    config = home / "custom-codex"
+    config.mkdir()
+    monkeypatch.setenv("CODEX_HOME", str(config))
+    (config / "auth.json").write_text('{"OPENAI_API_KEY":"fake"}')
+    _provider(binaries, "codex", "from pathlib import Path\nPath('invoked').touch()\n")
+
+    main(["plan-check"])
+
+    assert "Codex: API key sign-in has no plan quota to read." in capsys.readouterr().out
+    assert not (tmp_path / "invoked").exists()
 
 
 def _codex_sign_in(home):
@@ -69,10 +86,10 @@ sys.stdin.read()
     at = int(time.time())
     reset = at + 7200
 
-    def quota(used):
+    def quota(used, resets_at=reset):
         (tmp_path / "quota.json").write_text(json.dumps({
             "id": 2, "result": {"rateLimits": {"secondary": {
-                "usedPercent": used, "windowDurationMins": 10080, "resetsAt": reset,
+                "usedPercent": used, "windowDurationMins": 10080, "resetsAt": resets_at,
             }}},
         }))
 
@@ -89,9 +106,15 @@ sys.stdin.read()
     previous["at"] = previous["windows"][0]["at"] = at - 3600
     sample.write_text(json.dumps(previous))
 
-    quota(30)
+    quota(30, reset + 1)
     main(["plan-check"])
     assert "about 50% could lapse at the measured pace" in capsys.readouterr().out
+
+    quota(2, reset + 7 * 86400)
+    main(["plan-check"])
+    rolled_over = capsys.readouterr().out
+    assert "98% could lapse if usage stops" in rolled_over
+    assert "measured pace" not in rolled_over
     assert _tree(home) == before
 
 
