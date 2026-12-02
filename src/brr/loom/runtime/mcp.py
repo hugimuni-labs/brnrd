@@ -13,10 +13,10 @@ import signal
 from tempfile import TemporaryDirectory
 import time
 
-from . import audit, grants, kits, mark
+from . import audit, grants, kits, mark, mcp_install
 from .home import home_for, home_of_room, strand_of_room
 from .mcp_stdio import Connection, LIMIT, ProtocolError, decode
-from .refusals import Parser, refuse
+from .refusals import MARK, Parser, refuse
 
 TOOL_NAME = re.compile(r"[A-Za-z0-9_.-]{1,128}")
 LAUNCHERS = {"npx", "npm", "pnpm", "pnpx", "yarn", "bunx", "uvx", "uv", "pip", "pipx",
@@ -30,6 +30,7 @@ class Server:
     version: str
     spec: dict
     needs_keys: bool
+    base: Path
 
     @property
     def pin(self):
@@ -42,10 +43,13 @@ class Server:
     def command(self):
         if self.spec.get("transport", "stdio") != "stdio" or "url" in self.spec:
             raise ValueError("only stdio MCP servers are available")
-        if set(self.spec) - {"id", "transport", "command", "args", "key", "keys"}:
+        if mcp_install.pin(self.spec):
+            command, *args = mcp_install.command(self.base, self.spec)
+        elif set(self.spec) - {"id", "transport", "command", "args", "key", "keys"}:
             raise ValueError("reviewed MCP entry contains unsupported launcher fields")
-        command = self.spec.get("command")
-        args = self.spec.get("args", [])
+        else:
+            command = self.spec.get("command")
+            args = self.spec.get("args", [])
         if (not isinstance(command, str) or not Path(command).is_absolute()
                 or not isinstance(args, list)
                 or any(not isinstance(arg, str) or "\0" in arg for arg in [command, *args])):
@@ -62,12 +66,12 @@ class Server:
 def servers(root: Path, installed=None):
     # Draft discoveries are inert. Only entries in the reviewed launcher list
     # participate, including manifests signed before the draft verb existed.
-    for _, data, _ in kits._installed(root) if installed is None else installed:
+    for path, data, _ in kits._installed(root) if installed is None else installed:
         for spec in data["mcp_servers"]:
             ident = spec.get("id") if isinstance(spec, dict) else None
             if isinstance(ident, str) and kits.NAME.fullmatch(ident):
                 yield Server(f"{data['id']}/{ident}", data["source"]["commit"], spec,
-                             bool(data["requirements"].get("keys")))
+                             bool(data["requirements"].get("keys")), path.parent)
 
 
 def select(root: Path, name: str):
@@ -169,7 +173,10 @@ def operate(room, server, action, tool, arguments):
             journal("refused")
         except OSError as exc:
             raise ValueError(f"MCP audit unavailable ({exc}). {instruction}") from None
-        raise ValueError(f"{instruction} (receipt {receipt})")
+        command = f"brnrd runtime mcp {action} {server.pin}" + (f" {tool}" if tool else "")
+        if action == "call":
+            command += " --input FILE"  # the digest above is this same input
+        raise ValueError(f"{instruction} (receipt {receipt}){MARK}BRNRD_SAY=\"{reach} · {target} · LETTER_ID\" {command}")
     command = server.command()
     (room / "tmp").mkdir(exist_ok=True)
     journal("pending")

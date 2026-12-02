@@ -63,8 +63,15 @@ def _manifest(path: Path, unsigned: bool = False) -> tuple[dict, list[str]]:
                 if not SKILL_FILE.fullmatch(file) or not file.startswith(f"skills/{name}/"):
                     raise ValueError("kit files must be Markdown within their skill")
                 files.append(file)
-        if len(files) < 2 or len(files) != len(set(files)):
-            raise ValueError("expected at least one skill and unique file paths")
+        if (len(files) < 2 and not data["mcp_servers"]) or len(files) != len(set(files)):
+            raise ValueError("expected at least one skill or MCP server and unique file paths")
+        from .mcp_install import pin
+        for spec in data["mcp_servers"]:
+            if isinstance(spec, dict):
+                pin(spec)
+        ids = [spec.get("id") for spec in data["mcp_servers"] if isinstance(spec, dict)]
+        if len(ids) != len(set(map(repr, ids))):
+            raise ValueError("each MCP server in a kit needs its own id")
     except (AttributeError, KeyError, TypeError) as exc:
         raise ValueError("invalid kit manifest") from exc
     return data, files
@@ -136,6 +143,8 @@ def _install(root: Path, manifest: Path) -> Path:
             destination = payload / file
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_bytes(content)
+        from .mcp_install import install
+        install(payload, data["mcp_servers"])
         (payload / "manifest.json").write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
         try:
             payload.rename(target)
