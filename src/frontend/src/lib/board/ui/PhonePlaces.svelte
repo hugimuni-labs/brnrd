@@ -88,7 +88,13 @@
 			type="button"
 			data-phone-place={tab}
 			aria-pressed={place === tab}
-			onclick={() => {
+			onclick={(e) => {
+				// A tap on the place he is already in takes its list back to the top.
+				if (place === tab)
+					e.currentTarget
+						.closest('#overview')
+						?.querySelector('.messages')
+						?.scrollTo({ top: 0, behavior: 'smooth' });
 				if (tab !== 'yours') newestFirst = false;
 				place = tab;
 			}}
