@@ -103,6 +103,10 @@ class Wish:
     def deferred(self, now: float) -> bool:
         return now < self.deferred_until
 
+    def deferral_line(self) -> str:
+        until = datetime.fromtimestamp(self.deferred_until, timezone.utc)
+        return f"put off by the person until {until:%Y-%m-%d %H:%M:%SZ}"
+
     @property
     def ranked_at(self) -> str:
         """When the person last put this wish on top; empty: never, so it is idle."""
@@ -601,8 +605,10 @@ def waits_word(head: str) -> str:
     return f" · their word moves: {head}"
 
 
-def wish_line(wish: Wish) -> str:
+def wish_line(wish: Wish, *, now: float | None = None) -> str:
     state = wish.state
+    if wish.sender == "resident" and state not in SHUT and wish.deferred(time.time() if now is None else now):
+        state = wish.deferral_line()
     if wish.origin == "derived":
         state += ", derived"
     if wish.unconfirmed():

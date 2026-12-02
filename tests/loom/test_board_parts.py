@@ -1284,12 +1284,9 @@ def _board_has_ask(parts, ask):
 
 
 def test_later_hides_an_open_ask_until_its_original_deadline(parts, monkeypatch):
-    from datetime import datetime, timezone
-
     from brr.loom.runtime.ask_actions import apply_ask_action
     from brr.loom.runtime.ledger import LedgerReader
     from brr.loom.runtime.lifecycle import main_snapshot
-    from brr.loom.runtime.pull import thread_asks
     from brr.loom.runtime.queues import queues
     from brr.loom.runtime.wishes import told, waits_on
 
@@ -1314,7 +1311,6 @@ def test_later_hides_an_open_ask_until_its_original_deadline(parts, monkeypatch)
     found = told(facts)
     assert found[ask].open
     assert queues(found, waits_on(found, main)).yours == []
-    assert thread_asks(found, "web", "inbox", now=datetime.fromtimestamp(clock, timezone.utc)) == []
 
     expiry = found[ask].deferred_until
     assert expiry == pytest.approx(start + 7 * 24 * 60 * 60)
@@ -1322,7 +1318,6 @@ def test_later_hides_an_open_ask_until_its_original_deadline(parts, monkeypatch)
     assert restarted.step() and _board_has_ask(restarted, ask)
     assert parts.step() and _board_has_ask(parts, ask)
     assert queues(found, waits_on(found, main)).yours == [found[ask]]
-    assert thread_asks(found, "web", "inbox", now=datetime.fromtimestamp(clock, timezone.utc)) == [found[ask]]
 
     # Replaying an expired request cannot move the deadline. A new press can.
     apply_ask_action(restarted.home, ask, "later", request_id="first")

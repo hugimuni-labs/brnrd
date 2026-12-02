@@ -770,7 +770,7 @@ def _ask_arguments(parser):
 def cmd_wishes(args):
     try:
         home, _by, _thread = _context(args)
-        buckets = {name: [] for name in ("in hand", "asks (yours)", "delivered", "heard", "done")}
+        buckets = {name: [] for name in ("in hand", "asks (yours)", "put off", "delivered", "heard", "done")}
         from .lifecycle import main_snapshot
         told = wishes(read_facts(home))
         now = time.time()
@@ -782,13 +782,13 @@ def cmd_wishes(args):
             return 0
         rows = sorted(told.values(), key=lambda w: (w.at, w.id), reverse=True)
         for w in rows:
-            if w.open and w.sender == "resident" and w.deferred(now):
-                continue
             if (args.thread and w.thread != args.thread) or (not args.all and not w.open):
                 continue
             bucket = ("done" if not w.open else "asks (yours)" if w.sender == "resident" else
                       "delivered" if w.state == "delivered" else "heard" if w.state == "heard" else "in hand")
-            buckets[bucket].append(wish_line(w) + (waits_word(heads[w.id]) if w.id in heads else ""))
+            if bucket == "asks (yours)" and w.deferred(now):
+                bucket = "put off"
+            buckets[bucket].append(wish_line(w, now=now) + (waits_word(heads[w.id]) if w.id in heads else ""))
         for name, lines in buckets.items():
             if lines:
                 print(name + "\n" + "\n".join(lines))
