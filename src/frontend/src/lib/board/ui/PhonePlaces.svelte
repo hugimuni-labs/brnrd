@@ -345,7 +345,8 @@
 			flex-wrap: wrap;
 			gap: 8px;
 		}
-		.actions button {
+		.actions button,
+		.phone-feed .clear {
 			padding: 6px 9px;
 			border: 1px solid #aaa;
 		}

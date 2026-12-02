@@ -12,6 +12,11 @@ test('a phone tap names the ask, focuses the answer, and sends it on that wish',
 	const composer = page.locator('#compose').locator('..');
 	const context = composer.locator('#answer-context');
 	const say = composer.locator('#say');
+	await page.locator('[data-phone-goal="growth"]').tap();
+	const clear = page.getByRole('button', { name: 'Clear goal · growth' });
+	equal(await clear.evaluate((button) => getComputedStyle(button).borderTopWidth), '1px');
+	await clear.tap();
+
 	await answer.waitFor();
 	equal(await ask.getByRole('button', { name: 'Not now' }).count(), 0);
 	equal(await page.getByRole('button', { name: 'Show deferred asks' }).count(), 0);
