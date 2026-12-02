@@ -104,3 +104,40 @@ def test_wish_on_a_channel_letter_without_a_picture_does_what_it_did(person, tmp
     assert [f for f in facts if f.kind == "wish.result"] == before
     stamps = [f for f in facts if f.kind == "wish" and f.data.get("wish") == wish]
     assert len(stamps) == 2 and letter in {s["letter"] for s in stamps[-1].data["says"]}
+
+
+def _page_facts(home):
+    return [f for f in read_facts(home) if f.kind == "page"]
+
+
+def test_a_refused_page_send_publishes_nothing_and_the_retry_publishes_once(person, tmp_path):
+    """send --page publishes before the letter is written; an ambiguous round is refused before that."""
+    home, seat = person
+    config = home.root / "loom/config.toml"
+    config.write_text(config.read_text() + 'board_port = "4777"\n')
+    letter, wishes = _said(home, seat, "A first screen", "A second screen")
+    page = tmp_path / "screen.html"
+    page.write_text("<html><p>round one</p></html>")
+    said = command(home, seat, "send", "--to", "channel:mine/42", "--re", letter,
+                   "--page", str(page), "which one", ok=False)
+    assert "--wish <w-id>" in said
+    assert _page_facts(home) == [] and _rounds(home) == []
+    ident = command(home, seat, "send", "--to", "channel:mine/42", "--re", letter,
+                    "--page", str(page), "--wish", wishes[0], "this one")
+    assert len(_page_facts(home)) == 1
+    assert _rounds(home) == [(wishes[0], ident, "this one")]
+
+
+def test_a_shut_wish_takes_no_round_and_does_not_make_the_letter_ambiguous(person, tmp_path):
+    home, seat = person
+    letter, (done, open_) = _said(home, seat, "A first screen", "A second screen")
+    command(home, seat, "wish", done, "--accept", "word")
+    # one shut, one open: the open one takes the round, nothing refused
+    ident = command(home, seat, "send", "--to", "channel:mine/42", "--re", letter,
+                    "--attach", _picture(tmp_path), "round one")
+    assert _rounds(home) == [(open_, ident, "round one")]
+    command(home, seat, "wish", open_, "--accept", "word")
+    # every wish it cites is shut: the picture goes and no round hangs on a closed wish
+    assert command(home, seat, "send", "--to", "channel:mine/42", "--re", letter,
+                   "--attach", _picture(tmp_path, "late.png"), "a late picture")
+    assert [w for w, _r, _l in _rounds(home)] == [open_]

@@ -1073,6 +1073,39 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
     return letter_id
 
 
+def _round_wishes(facts, answers: str) -> list[str]:
+    """The open wishes whose says cite the letter a picture answers: the candidates for its round.
+
+    A shut wish (accepted, dropped, expired, answered) takes no new round.
+    """
+    from .wishes import SHUT, wishes
+    return sorted(w.id for w in wishes(facts).values()
+                  if w.state not in SHUT and answers in {say.letter for say in w.says})
+
+
+def _ambiguous(answers: str, found: list[str]) -> str:
+    return (f"send: this picture answers {answers}, which open wishes {', '.join(found)} cite; "
+            f"name its round's wish: --wish <w-id>")
+
+
+def round_refusal(room: Path, *, to: str, re: str | None, named: bool, chatter: bool, triage: bool) -> None:
+    """Refuse an ambiguous round before anything is published (send --page publishes before write_send).
+
+    Called by the send verb with what the send names; write_send makes the same check again.
+    """
+    if not is_channel(to) or not re or named or chatter or triage:
+        return
+    from .dispositions import letter_index
+    from .ledger import read_facts
+    facts = read_facts(home_of_room(Path(room)))
+    answers = _full_re(Path(room), re)
+    if answers not in letter_index(facts):
+        return
+    found = _round_wishes(facts, answers)
+    if len(found) > 1:
+        raise PortError(_ambiguous(answers, found))
+
+
 def _inferred_round(facts, answers: str, letter_id: str, sender: str, body: str,
                     attach: str | None, page) -> list:
     """The round a picture or page makes when the send names no wish.
@@ -1081,13 +1114,11 @@ def _inferred_round(facts, answers: str, letter_id: str, sender: str, body: str,
     written, since a picture can be chatter. Two or more: refused, naming them.
     """
     from .registry import admit
-    from .wishes import wishes
-    found = sorted(w.id for w in wishes(facts).values() if answers in {say.letter for say in w.says})
+    found = _round_wishes(facts, answers)
     if not found:
         return []
     if len(found) > 1:
-        raise PortError(f"send: this picture answers {answers}, which wishes {', '.join(found)} cite; "
-                        f"name its round's wish: --wish <w-id>")
+        raise PortError(_ambiguous(answers, found))
     shown = page[1] if page else (attach or "").partition(" ")[2]
     line = next((l.strip() for l in body.splitlines() if l.strip() and not l.startswith("http")), shown)[:160]
     fact = Fact(kind="wish.result", by="strand:" + sender, id="wish.result:" + mint(12),
