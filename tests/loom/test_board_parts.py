@@ -1498,3 +1498,55 @@ def test_a_file_put_on_the_board_becomes_the_letters_blob_with_its_attachment_li
         parts.stop.set()
         server.shutdown()
         server.server_close()
+
+
+def test_a_retried_send_with_a_file_answers_the_same_letter_and_files_it_once(parts):
+    """The board retries a send whose answer was lost under the same draft id: the second post names tokens the
+    first already spent, and it is the same letter, not a refusal and not a second blob."""
+    from brr.loom.runtime.connector import drain
+    root = parts.home.root
+    (root / "loom/config.toml").write_text('connectors = ["mine=fake"]\n')
+    (root / "self/people/ada").mkdir(parents=True)
+    (root / "self/people/ada/channels.toml").write_text('channels = ["mine:42"]\n')
+    parts.step()
+    server = serve(parts, 0)
+    port = server.server_address[1]
+    try:
+        held = json.loads(put(port, _png(), "a.png", **page(port))[1])
+        letter = {"body": "see", "files": [held["file"]], "from_draft": "draft-retry"}
+        first = post(port, letter, **page(port))
+        again = post(port, letter, **page(port))
+        assert first[0] == again[0] == 200, again
+        assert json.loads(first[1])["id"] == json.loads(again[1])["id"]
+        drain(parts.home, "mine", root / "loom/connectors/mine/state/in", {})
+        facts = read_facts(parts.home)
+        assert len([f for f in facts if f.kind == "letter"]) == 1
+        assert len([f for f in facts if f.kind == "blob"]) == 1
+        # Another letter cannot take a spent file.
+        status, body = post(port, {"body": "mine", "files": [held["file"]]}, **page(port))
+        assert status == 400 and b"attach it again" in body
+    finally:
+        parts.stop.set()
+        server.shutdown()
+        server.server_close()
+
+
+def test_an_upload_with_a_bad_length_is_a_400(parts):
+    server = serve(parts, 0)
+    port = server.server_address[1]
+    try:
+        for length in ("-5", "lots"):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn.putrequest("POST", "/v1/loom/files?name=x.png", skip_host=True)
+            for key, value in {"Host": f"127.0.0.1:{port}", "Content-Type": "image/png",
+                               "Content-Length": length, **page(port)}.items():
+                conn.putheader(key, value)
+            conn.endheaders()
+            resp = conn.getresponse()
+            assert resp.status == 400, (length, resp.status)
+            conn.close()
+        assert parts.uploads == {}
+    finally:
+        parts.stop.set()
+        server.shutdown()
+        server.server_close()
