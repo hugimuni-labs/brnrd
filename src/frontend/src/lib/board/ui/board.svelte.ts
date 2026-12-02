@@ -24,6 +24,11 @@ export class Unsent extends Error {}
 // A send the server answered and turned down: its words are shown, and nothing is tried again.
 export class Refused extends Error {}
 // Short, so the phone's write box keeps its width beside it; the next keystroke clears it.
+type AskAction = 'your-call' | 'later';
+type AskReceipt = { action: AskAction; until: number };
+const ASK_RECEIPTS = 'board.ask-receipts';
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
 const ASIDE_SENT = 'aside sent';
 const GATEWAY = new Set([502, 503, 504]);
 // How long a send waits before it tries again: 1 s, doubling, at most 15 s.
@@ -73,6 +78,9 @@ export class Board {
 	);
 	// wishes whose done/agree is in flight: the button shows it at once and takes no second press (10099)
 	sending = new SvelteSet<string>();
+	#askRequests = new SvelteMap<string, string>();
+	askReceipts = new SvelteMap<string, AskReceipt>();
+	askErrors = new SvelteMap<string, string>();
 	showAll = $state(local('board.showInternal', '0') === '1');
 	// opened things, by key (board.html's opened, wopen, fopen, epOpen, beatOpen, stopen, copen, dissected)
 	open = new SvelteSet<string>();
@@ -175,6 +183,12 @@ export class Board {
 		this.onRefused = onRefused;
 		this.store = new Store(remembering(get), rememberIndex);
 		if (typeof window !== 'undefined') {
+			try {
+				for (const [wish, receipt] of JSON.parse(sessionStorage.getItem(ASK_RECEIPTS) || '[]'))
+					this.askReceipts.set(wish, receipt);
+			} catch {
+				// The receipt still works on this page when storage is unavailable.
+			}
 			this.place = readPlace(localStorage.getItem(PLACE));
 			if (this.place.opened) this.opened = this.place.opened;
 			// the last page's parts: the board paints now, and load() syncs it against the index
@@ -243,6 +257,7 @@ export class Board {
 				else if (this.beads && !this.store.beads) this.beads = await this.store.loadBeads();
 			}
 			this.reconcileDrafts();
+			this.#reconcileAsks();
 			this.land();
 			// eslint-disable-next-line svelte/prefer-svelte-reactivity -- a temporary, not state
 			this.heard = new Date().toISOString();
@@ -703,6 +718,8 @@ export class Board {
 			thread?: string;
 			from_draft?: string;
 			aside?: boolean;
+			ask_action?: AskAction;
+			ask_request?: string;
 		}
 	) {
 		let r: Response;
@@ -722,7 +739,7 @@ export class Board {
 		if (!r.ok)
 			throw new Refused('not sent: ' + (j.error || j.detail || `the server said ${r.status}`));
 		// An aside lands in a thread the loom names as it takes the letter: no pending copy in the conversation.
-		if (extra.aside) return j;
+		if (extra.aside || extra.ask_action) return j;
 		this.pending = [
 			...this.pending.filter((l) => l.id !== j.id),
 			{
@@ -829,6 +846,64 @@ export class Board {
 		document
 			.querySelector(`[data-column="${CSS.escape(col)}"] [data-letter="${CSS.escape(id)}"]`)
 			?.scrollIntoView({ block: 'end', behavior: 'instant' });
+	}
+	#keepAskReceipts() {
+		try {
+			sessionStorage.setItem(ASK_RECEIPTS, JSON.stringify([...this.askReceipts]));
+		} catch {
+			// Storage is optional.
+		}
+	}
+	#reconcileAsks() {
+		if (!this.model || this.model.partial || (!this.askReceipts.size && !this.askErrors.size))
+			return;
+		const active = allCalls(this.model.threads).filter((call) => call.actionable && !call.closed);
+		let changed = false;
+		for (const [wish, receipt] of this.askReceipts) {
+			if (
+				!active.some((call) => call.wish === wish) ||
+				(receipt.until && receipt.until <= Date.now())
+			)
+				changed = this.askReceipts.delete(wish) || changed;
+		}
+		for (const wish of this.askErrors.keys())
+			if (!active.some((call) => call.wish === wish)) this.askErrors.delete(wish);
+		if (changed) this.#keepAskReceipts();
+	}
+	askReceipt(wish: string): string {
+		const receipt = this.askReceipts.get(wish);
+		if (!receipt) return '';
+		if (receipt.action === 'your-call') return 'Handed back to brnrd';
+		const date = new Intl.DateTimeFormat(undefined, {
+			dateStyle: 'medium',
+			timeZone: 'UTC'
+		}).format(receipt.until);
+		return 'Put off until ' + date;
+	}
+	async actOnAsk(wish: string, thread: string, action: AskAction) {
+		if (this.sending.has(wish) || this.askReceipts.has(wish)) return;
+		this.sending.add(wish);
+		this.askErrors.delete(wish);
+		const key = wish + ':' + action;
+		const request = this.#askRequests.get(key) ?? crypto.randomUUID();
+		this.#askRequests.set(key, request);
+		try {
+			const body =
+				action === 'your-call' ? 'Your call. Please make the decision.' : 'Ask me again in a week.';
+			await this.post(body, { wish, thread, ask_action: action, ask_request: request });
+			this.#askRequests.delete(key);
+			if (this.fresh === wish) this.fresh = null;
+			this.askReceipts.set(wish, { action, until: action === 'later' ? Date.now() + WEEK_MS : 0 });
+			this.#keepAskReceipts();
+		} catch (e) {
+			if (!cancelled(e))
+				this.askErrors.set(
+					wish,
+					e instanceof Unsent ? 'not sent: ' + e.message : (e as Error).message
+				);
+		} finally {
+			this.sending.delete(wish);
+		}
 	}
 	// A call's buttons: done/agree goes at once, correct arms the composer.
 	async answer(wish: string, act: 'done' | 'agree' | 'correct', delivery_id?: string) {

@@ -1268,3 +1268,137 @@ def test_unsent_drafts_use_the_connector_but_carry_no_authority(parts, capsys):
         parts.stop.set()
         server.shutdown()
         server.server_close()
+
+
+def _board_ask(parts):
+    append(parts.home, Fact(kind="wish", by="strand:s-test-web001", id="w-ask", data={
+        "wish": "w-ask", "says": [], "from": "resident", "line": "Which approach?", "thread": "web",
+        "parent": "w-parent",
+    }))
+    return "w-ask"
+
+
+def _board_has_ask(parts, ask):
+    return any(call["wish"] == ask
+               for call in parts.parts["thread/web"]["board"].get("calls", []))
+
+
+def test_later_hides_an_open_ask_until_its_original_deadline(parts, monkeypatch):
+    from brr.loom.runtime.ask_actions import apply_ask_action
+    from brr.loom.runtime.ledger import LedgerReader
+    from brr.loom.runtime.lifecycle import main_snapshot
+    from brr.loom.runtime.queues import queues
+    from brr.loom.runtime.wishes import told, waits_on
+
+    start = time.time()
+    clock = start
+    monkeypatch.setattr(time, "time", lambda: clock)
+    ask = _board_ask(parts)
+    assert parts.step() and _board_has_ask(parts, ask)
+
+    apply_ask_action(parts.home, ask, "later", request_id="first")
+    assert parts.step() and not _board_has_ask(parts, ask)
+
+    # A new board rebuilds the same projection from disk.
+    restarted = Parts(Home(parts.home.root), parts.config_of)
+    restarted.reader = LedgerReader()
+    clock = start + 24 * 60 * 60
+    apply_ask_action(restarted.home, ask, "later", request_id="first")
+    apply_ask_action(restarted.home, ask, "later", request_id="stale-device")
+    assert restarted.step() and not _board_has_ask(restarted, ask)
+    facts = restarted.reader.now(restarted.home)
+    main = main_snapshot(restarted.home)
+    found = told(facts)
+    assert found[ask].open
+    assert queues(found, waits_on(found, main)).yours == []
+
+    expiry = found[ask].deferred_until
+    assert expiry == pytest.approx(start + 7 * 24 * 60 * 60)
+    clock = expiry
+    assert restarted.step() and _board_has_ask(restarted, ask)
+    assert parts.step() and _board_has_ask(parts, ask)
+    assert queues(found, waits_on(found, main)).yours == [found[ask]]
+
+    # Replaying an expired request cannot move the deadline. A new press can.
+    apply_ask_action(restarted.home, ask, "later", request_id="first")
+    apply_ask_action(restarted.home, ask, "later", request_id="stale-device")
+    assert not restarted.step()
+    assert _board_has_ask(restarted, ask)
+    apply_ask_action(restarted.home, ask, "later", request_id="second")
+    assert restarted.step() and not _board_has_ask(restarted, ask)
+
+
+def test_your_call_closes_the_ask_and_owes_one_letter_to_its_owner(parts):
+    from brr.loom.runtime.ask_actions import apply_ask_action
+    from brr.loom.runtime.threads import _table_inputs
+    from brr.loom.runtime.lifecycle import main_snapshot
+    from brr.loom.runtime.wishes import told
+
+    ask = _board_ask(parts)
+    assert parts.step() and _board_has_ask(parts, ask)
+    apply_ask_action(parts.home, ask, "your-call", request_id="first")
+    apply_ask_action(Home(parts.home.root), ask, "your-call", request_id="first")
+    apply_ask_action(parts.home, ask, "your-call", request_id="second")
+
+    facts = read_facts(parts.home)
+    [letter] = [f for f in facts if f.kind == "letter" and f.data.get("closes_ask") == ask]
+    assert "The decision is yours: Which approach?" in letter.data["body"]
+    assert told(facts)[ask].answer == letter.id
+    owed = _table_inputs(facts, main_snapshot(parts.home))[3]
+    assert letter in owed["web"]
+    assert parts.step() and not _board_has_ask(parts, ask)
+
+
+@pytest.mark.parametrize("action", ["your-call", "later"])
+def test_loopback_ask_action_post_uses_the_connector_intake(parts, action):
+    from brr.loom.runtime.connector import drain
+    from brr.loom.runtime.wishes import told
+
+    root = parts.home.root
+    (root / "loom/config.toml").write_text('connectors = ["mine=fake"]\n')
+    person = root / "self/people/ada"
+    person.mkdir(parents=True)
+    (person / "channels.toml").write_text('channels = ["mine:42"]\n')
+    append(parts.home, Fact(kind="wish", by="strand:s-test-web001", id="w-abc123", data={
+        "wish": "w-abc123", "says": [], "from": "resident", "line": "Which approach?", "thread": "web",
+        "parent": "w-parent",
+    }))
+    assert parts.step() and _board_has_ask(parts, "w-abc123")
+    server = serve(parts, 0)
+    try:
+        port = server.server_address[1]
+        data = {"body": "A decision about the ask.", "thread": "web", "wish": "w-abc123",
+                "ask_action": action, "ask_request": "same-request"}
+        assert post(port, data | {"ask_request": None}, **page(port))[0] == 400
+        assert post(port, data | {"verdict": "agree"}, **page(port))[0] == 400
+        bob = root / "self/people/bob"
+        bob.mkdir()
+        (bob / "channels.toml").write_text('channels = ["mine:43"]\n')
+        parts.person = "bob"
+        assert post(port, data, **page(port))[0] == 200
+        drain(parts.home, "mine", root / "loom/connectors/mine/state/in")
+        assert not any(f.kind == "source" for f in read_facts(parts.home))
+        parts.person = "ada"
+
+        ids = []
+        for _ in range(2):
+            status, body = post(port, data, **page(port))
+            assert status == 200, body
+            ids.append(json.loads(body)["id"])
+            drain(parts.home, "mine", root / "loom/connectors/mine/state/in")
+        facts = read_facts(parts.home)
+        [source] = [f for f in facts if f.kind == "source"]
+        assert ids[0] == ids[1] == source.id.replace("source:", "letter:", 1)
+        ask = told(facts)[data["wish"]]
+        if action == "later":
+            assert ask.open and ask.deferred_until > time.time()
+            assert sum(f.kind == "ask.deferred" for f in facts) == 1
+            assert not any(f.kind == "letter" for f in facts)
+        else:
+            [handback] = [f for f in facts if f.kind == "letter"]
+            assert handback.data["to"] == "thread:web" and ask.answer == handback.id
+        assert parts.step() and not _board_has_ask(parts, ask.id)
+    finally:
+        parts.stop.set()
+        server.shutdown()
+        server.server_close()

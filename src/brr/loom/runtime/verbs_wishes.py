@@ -6,6 +6,7 @@ import json
 import os
 import re
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -769,10 +770,11 @@ def _ask_arguments(parser):
 def cmd_wishes(args):
     try:
         home, _by, _thread = _context(args)
-        buckets = {name: [] for name in ("in hand", "asks (yours)", "delivered", "heard", "done")}
+        buckets = {name: [] for name in ("in hand", "asks (yours)", "put off", "delivered", "heard", "done")}
         from .lifecycle import main_snapshot
         told = wishes(read_facts(home))
-        heads = waits_on(told, main_snapshot(home))
+        now = time.time()
+        heads = waits_on(told, main_snapshot(home), now=now)
         if args.queues:
             from .queues import queues, render, render_idle
             found = queues(told, heads)
@@ -784,7 +786,9 @@ def cmd_wishes(args):
                 continue
             bucket = ("done" if not w.open else "asks (yours)" if w.sender == "resident" else
                       "delivered" if w.state == "delivered" else "heard" if w.state == "heard" else "in hand")
-            buckets[bucket].append(wish_line(w) + (waits_word(heads[w.id]) if w.id in heads else ""))
+            if bucket == "asks (yours)" and w.deferred(now):
+                bucket = "put off"
+            buckets[bucket].append(wish_line(w, now=now) + (waits_word(heads[w.id]) if w.id in heads else ""))
         for name, lines in buckets.items():
             if lines:
                 print(name + "\n" + "\n".join(lines))

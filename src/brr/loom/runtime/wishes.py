@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import posixpath
 import re
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Iterable
@@ -87,6 +88,7 @@ class Wish:
     # cites it, replies to a letter that raised it, or is stamped on it.
     answer: str = ""
     answered_by: str = "reply"
+    deferred_until: float = 0
     # The last time a person's letter named the wish (a stamp, or a verdict letter):
     # one after the delivery means they looked, so it stays delivered and never expires.
     heard_at: str = ""
@@ -97,6 +99,13 @@ class Wish:
     pick: dict | None = None
     # The goal this wish serves, by its file name under the self's goals/; empty: none named.
     goal: str = ""
+
+    def deferred(self, now: float) -> bool:
+        return now < self.deferred_until
+
+    def deferral_line(self) -> str:
+        until = datetime.fromtimestamp(self.deferred_until, timezone.utc)
+        return f"put off by the person until {until:%Y-%m-%d %H:%M:%SZ}"
 
     @property
     def ranked_at(self) -> str:
@@ -143,6 +152,7 @@ class Wish:
             > timedelta(days=60))
 
 
+ASK_DEFERRAL = 7 * 24 * 60 * 60
 EXPIRES = timedelta(days=3)
 # A request nobody owes anything on any more: in no queue, done for its thread.
 SHUT = frozenset({"accepted", "dropped", "expired", "answered"})
@@ -160,7 +170,7 @@ def wishes(facts: Iterable[Fact]) -> dict[str, Wish]:
     found: dict[str, Wish] = {}
     for fact in ordered:
         if fact.kind not in {"wish", "wish.read", "wish.result", "wish.verdict", "wish.left",
-                             "wish.top", "wish.pick", "wish.goal"}:
+                             "wish.top", "wish.pick", "wish.goal", "ask.deferred"}:
             continue
         d = fact.data
         ident = d["wish"]
@@ -183,6 +193,12 @@ def wishes(facts: Iterable[Fact]) -> dict[str, Wish]:
             if ident not in found:
                 continue
             wish = found[ident]
+            if fact.kind == "ask.deferred":
+                at = datetime.fromisoformat(fact.at).timestamp()
+                # A second press on a stale device must not extend an active deferral.
+                if not wish.deferred(at):
+                    wish.deferred_until = at + d["seconds"]
+                continue
             if fact.kind == "wish.read":
                 wish.reading = d["reading"]
                 wish.reads.append(dict(d, at=fact.at, writer=fact.by))
@@ -273,7 +289,7 @@ def _answer(asked: list[Wish], letters: dict, ordered: list[Fact]) -> None:
         for link in links:
             linking.setdefault(link, []).append(ident)
     for ask in asked:
-        if ask.answered_by != "reply":
+        if ask.id in closed or ask.answered_by != "reply":
             ask.answer = closed.get(ask.id, "")
             continue
 
@@ -303,7 +319,7 @@ WISH_KINDS = ("wish", "wish.read", "wish.result", "wish.verdict", "wish.left", "
               # A merged result reads delivered only by the commit the loom runs: without
               # loom.started here, told() keeps a finished wish granting and Next build.
               "loom.started",
-              "letter", "lease")
+              "letter", "lease", "ask.deferred")
 
 
 def told(facts) -> dict[str, Wish]:
@@ -315,7 +331,8 @@ def told(facts) -> dict[str, Wish]:
 ONBOARDING_WISH = 'brnrd knows the person it works for'
 
 
-def waits_on(found: dict[str, Wish], main: dict) -> dict[str, str]:
+def waits_on(found: dict[str, Wish], main: dict, *, now: float | None = None,
+             include_deferred: bool = False) -> dict[str, str]:
     """Who each open ask waits on, derived and never stored.
 
     An ask is an open wish a resident made, on the thread that asked. It waits
@@ -331,11 +348,14 @@ def waits_on(found: dict[str, Wish], main: dict) -> dict[str, str]:
         w.id: w for w in found.values()
         if w.open and w.sender == "resident" and (w.parent or w.line != ONBOARDING_WISH)
     }
+    now = time.time() if now is None else now
     onward: dict[tuple[str, str], Wish] = {}
     for w in asks.values():
         onward.setdefault((w.thread, w.parent), w)
     heads: dict[str, str] = {}
     for ask in asks.values():
+        if not include_deferred and ask.deferred(now):
+            continue
         seen, current = set(), ask
         while True:
             seen.add(current.id)
@@ -586,8 +606,10 @@ def waits_word(head: str) -> str:
     return f" · their word moves: {head}"
 
 
-def wish_line(wish: Wish) -> str:
+def wish_line(wish: Wish, *, now: float | None = None) -> str:
     state = wish.state
+    if wish.sender == "resident" and state not in SHUT and wish.deferred(time.time() if now is None else now):
+        state = wish.deferral_line()
     if wish.origin == "derived":
         state += ", derived"
     if wish.unconfirmed():

@@ -222,6 +222,8 @@ async def loom_letter(request: Request, db: Session = Depends(get_db)) -> JSONRe
             delivery_id=None if saving else data.get("delivery_id") or None,
             from_draft=None if saving else data.get("from_draft") or None,
             aside=not saving and data.get("aside") is True,
+            ask_action=None if saving else data.get("ask_action"),
+            ask_request=None if saving else data.get("ask_request"),
         )
     except ValidationError as exc:
         return JSONResponse({"error": exc.errors(include_url=False, include_context=False)[0]["msg"]}, status_code=400)

@@ -9,6 +9,7 @@ keyword match asks for it (prompts-remake, letter 10095).
 
 from __future__ import annotations
 
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -62,19 +63,27 @@ def _age(at: str, now: datetime) -> str:
 
 def band_line(facts, found: dict, thread: str, main: str, room: Path | None = None,
               closed=frozenset(), now: datetime | None = None) -> str:
-    """``asks:`` with each open ask, stale and moved first. Ages end each item, so
-    the jack's ageless compare says it again only when a flavour changes."""
+    """Put-off asks come first, then active asks ordered by flavour.
+    The jack ignores the active rows’ ages when detecting a change."""
     from .wishes import _short
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.fromtimestamp(time.time(), timezone.utc)
     order = {"stale": 0, "moved": 1, "live": 2}
     asks = thread_asks(found, thread, main)
     if not asks:
         return ""
-    raised = last_raises(facts, room, {ask.id for ask in asks}) if room is not None else {}
+    at = now.timestamp()
+    active, items = [], []
+    for ask in asks:
+        if ask.deferred(at):
+            where = f" on {ask.thread}" if thread == main else ""
+            items.append(f'{ask.id}{where} "{_short(ask.line, 50)}" {ask.deferral_line()}, '
+                         'do not ask again before then')
+        else:
+            active.append(ask)
+    raised = last_raises(facts, room, {ask.id for ask in active}) if room is not None and active else {}
     relevant = facts if isinstance(facts, LedgerView) else kind_facts(facts, *MOVES)
-    rows = [(ask, *flavour(relevant, ask, found, room, closed, raised=raised)) for ask in asks]
+    rows = [(ask, *flavour(relevant, ask, found, room, closed, raised=raised)) for ask in active]
     rows.sort(key=lambda row: order[row[1]])
-    items = []
     for ask, kind, why in rows[:BAND]:
         where = f" on {ask.thread}" if thread == main else ""
         what = f" ({why})" if why else f" blocks {ask.parent}" if ask.parent else ""

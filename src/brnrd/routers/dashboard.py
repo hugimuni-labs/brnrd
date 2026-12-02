@@ -1458,6 +1458,7 @@ async def dashboard_loom_letter(request: Request, db: Session = Depends(get_db))
 def enqueue_loom_letter(request: Request, db: Session, account: Account, payload: schemas.LoomLetterPost,
                         *, draft: dict | None = None):
     """Queue one letter for the relay to deliver to a loom thread: the event, or a 409 response."""
+    from brr.loom.runtime.ask_actions import action_message_id
     from brr.loom.runtime.drafts import send_id
 
     repo_id = _loom_letter_repo_id(db, account.id)
@@ -1470,15 +1471,19 @@ def enqueue_loom_letter(request: Request, db: Session, account: Account, payload
     limits.raise_if_denied(
         limits.check_event_admission(db, request.app.state.settings, account, body=payload.text, draft=draft is not None)
     )
+    ask_id = action_message_id(payload.wish, payload.ask_action, payload.ask_request)
     reply_to: dict[str, Any] = {
         "platform": "loom",
         "thread": payload.thread,
-        "message_id": send_id(payload.from_draft, payload.text) if payload.from_draft else ids.loom_letter_id(),
+        "message_id": ask_id or (send_id(payload.from_draft, payload.text) if payload.from_draft
+                                 else ids.loom_letter_id()),
         "user_id": account.github_login,
     }
     if payload.body:
         reply_to["body"] = payload.body
-    if payload.wish:
+    if payload.ask_action:
+        reply_to.update(wish=payload.wish, ask_action=payload.ask_action)
+    elif payload.wish:
         reply_to.update(wish=payload.wish, verdict=payload.verdict)
     if payload.delivery_id:
         reply_to["delivery_id"] = payload.delivery_id
