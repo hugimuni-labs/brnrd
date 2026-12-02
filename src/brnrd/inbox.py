@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from brr.channels.telegram import TRUNCATION_MARKER, trim_to_limit, utf16_len
 
 from . import github_summons, ids
-from .models import Event, LivePage
+from .models import Event, LivePage, LivePageVersion
 
 
 @dataclass
@@ -1022,6 +1022,12 @@ def gc_events(
     db.execute(
         delete(LivePage)
         .where(LivePage.expires_at <= now)
+        .execution_options(synchronize_session=False)
+    )
+    # Earlier versions live as long as their page: any left without one go.
+    db.execute(
+        delete(LivePageVersion)
+        .where(LivePageVersion.token.not_in(select(LivePage.token)))
         .execution_options(synchronize_session=False)
     )
     db.commit()

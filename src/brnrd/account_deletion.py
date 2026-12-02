@@ -55,6 +55,7 @@ from .models import (
     GitHubInstallation,
     GitHubInstalledRepo,
     LivePage,
+    LivePageVersion,
     LoomPart,
     PairRequest,
     Repo,
@@ -226,6 +227,7 @@ def delete_account(db: Session, settings: Settings, account: Account) -> Deletio
     )
     # No foreign key (see LivePage): the bytes still go with the account.
     db.execute(delete(LivePage).where(LivePage.account_id == account_id))
+    db.execute(delete(LivePageVersion).where(LivePageVersion.account_id == account_id))
     _delete_where_any(
         DaemonRepo,
         _in(DaemonRepo.daemon_id, daemon_ids),
