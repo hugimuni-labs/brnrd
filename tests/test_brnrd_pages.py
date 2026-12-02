@@ -574,3 +574,27 @@ def test_a_withheld_lane_drops_the_earlier_versions_too():
     from brnrd.models import LivePageVersion
     from brnrd.publish_scope import _purge_targets
     assert ("activity", "repo", LivePageVersion, None) in _purge_targets()
+
+
+def test_a_version_keeps_the_time_its_bytes_first_arrived_whatever_the_loom_re_pushes(client):
+    """The loom's sent map lives in memory: after a restart it pushes every live page again."""
+    from brnrd.models import LivePageVersion
+    headers, _session = _account(client)
+    relay = _relay_token(client, headers, _repo(client, headers))
+    token = _token()
+    assert _put(client, relay, token, b"<p>a</p>").status_code == 200
+    first = datetime.now(timezone.utc) - timedelta(hours=5)
+    with client.app.state.SessionLocal() as db:
+        db.get(LivePage, token).expires_at = first + timedelta(days=30)
+        db.commit()
+    # a restart re-pushes the same bytes: the page's time stays the first arrival's
+    assert _put(client, relay, token, b"<p>a</p>").status_code == 200
+    with client.app.state.SessionLocal() as db:
+        kept = db.get(LivePage, token).expires_at
+    assert abs((kept.replace(tzinfo=timezone.utc) - (first + timedelta(days=30))).total_seconds()) < 1
+    assert _put(client, relay, token, b"<p>b</p>").status_code == 200
+    with client.app.state.SessionLocal() as db:
+        [version] = db.query(LivePageVersion).filter(LivePageVersion.token == token).all()
+        made = version.made_at.replace(tzinfo=timezone.utc)
+    assert abs((made - first).total_seconds()) < 1
+    assert first.strftime("%Y-%m-%d %H:%MZ") in client.get(f"/p/{token}").text

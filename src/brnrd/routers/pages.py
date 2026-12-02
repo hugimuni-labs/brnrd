@@ -127,6 +127,9 @@ def store_page(db: Session, *, token: str, account_id: str, repo_id: str | None,
     if row is not None and row.account_id != account_id:
         db.commit()
         raise HTTPException(status_code=404, detail="not found")
+    # The same bytes again (the loom re-pushes every live page after a restart) change nothing:
+    # the page's time, and so its expiry and its version's time, is when its bytes first arrived.
+    fresh = row is None or row.sha != sha
     if row is None:
         held = db.query(LivePage).filter(LivePage.account_id == account_id).count()
         if held >= PAGE_ACCOUNT_CAP:
@@ -143,7 +146,8 @@ def store_page(db: Session, *, token: str, account_id: str, repo_id: str | None,
     row.name = name
     row.sha = sha
     row.body = body
-    row.expires_at = datetime.now(timezone.utc) + timedelta(days=PAGE_DAYS)
+    if fresh:
+        row.expires_at = datetime.now(timezone.utc) + timedelta(days=PAGE_DAYS)
     db.commit()
 
 
