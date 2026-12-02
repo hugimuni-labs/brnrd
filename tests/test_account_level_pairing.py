@@ -415,7 +415,8 @@ def test_message_on_account_route_with_no_repos_is_refused_out_loud(env):
     _post(client, _message(1003, "do the thing", message_id=2))
 
     assert _events(app) == []
-    assert "nowhere to run" in sends[-1]["text"]
+    assert sends[-1]["text"].startswith("brnrd · automatic notice\n")
+    assert "This message was not queued." in sends[-1]["text"]
 
 
 # ── resolution: pin → sole → recency → updated_at ────────────────────

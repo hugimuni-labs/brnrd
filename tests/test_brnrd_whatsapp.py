@@ -898,7 +898,8 @@ def test_account_code_pairs_without_a_repo_and_resolves_later(env):
     _post(client, _message("15550001111", "do the thing", message_id="wamid.t2"))
     with app.state.SessionLocal() as db:
         assert list(db.execute(select(Event)).scalars()) == []
-    assert "nowhere to run" in sends[-1]["text"]
+    assert sends[-1]["text"].startswith("brnrd · automatic notice\n")
+    assert "This message was not queued." in sends[-1]["text"]
 
     # A repo appears; the same route now resolves without re-pairing.
     repo_id = _repo(client, headers, "late")
