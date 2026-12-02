@@ -30,7 +30,7 @@ jobs:
       - name: Install
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[dev]"
+          python -m pip install -e ".[dev]" uv
       # Per-test times ride along as an artifact: what a slow suite spends is
       # read from here, not guessed (the daemon-tests cut measured with it).
       # `-n 4` matches ubuntu-latest's 4 vCPUs on a public repo (ci-speed,

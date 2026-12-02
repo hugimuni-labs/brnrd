@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "id": "time",
+  "description": "The MCP reference time server: current time and timezone conversion",
+  "source": {
+    "url": "https://github.com/modelcontextprotocol/servers",
+    "commit": "f1515d83c834e8b1910ee773389b05f994436a7b",
+    "license": "MIT"
+  },
+  "skills": [],
+  "hands": [],
+  "mcp_servers": [
+    {
+      "id": "time",
+      "pypi": "mcp-server-time==2026.11.27",
+      "sha256": "2166a84f10d0f0be374f1dd7346a022f68e6229332487a2040aafd9aa2616080",
+      "args": [
+        "--local-timezone",
+        "UTC"
+      ]
+    }
+  ],
+  "requirements": {
+    "import": {
+      "keys": [],
+      "network": [
+        "github.com",
+        "pypi.org",
+        "files.pythonhosted.org"
+      ],
+      "binaries": [
+        "git",
+        "uv"
+      ]
+    },
+    "use": {
+      "keys": [],
+      "network": [],
+      "binaries": [
+        "python"
+      ]
+    }
+  },
+  "script_count": 0,
+  "review": {
+    "state": "read",
+    "by": "brnrd",
+    "at": "2026-12-02T09:54:00Z",
+    "commit": "f1515d83c834e8b1910ee773389b05f994436a7b",
+    "notes": "Reviewed LICENSE, src/time/pyproject.toml and the mcp_server_time stdio entry at the pinned source commit. The PyPI release publishes a universal wheel with this sha256. Tools query and convert time zones locally."
+  }
+}

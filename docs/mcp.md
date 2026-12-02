@@ -17,6 +17,21 @@ The version is exact and the integrity is the registry's (`npm view PACKAGE@VERS
 
 `kit import` installs the package into the kit version's directory under `mcp/<id>/`, with lifecycle scripts off. It refuses, and installs nothing, unless the lock holds that exact version with that integrity and every dependency was installed from a package carrying a sha512 integrity (no links, no git sources). Import honours the account's npm configuration, such as a private registry or a proxy; lifecycle scripts stay off whatever it says, so no package code runs at import. Dependencies resolve once, at import, within the ranges the package declares; the lock written then is the record, and its digest is checked at every launch. A launch runs `node` and the package's bin entry from that directory and fetches nothing, so it works with no network. Import needs `node`, `npm` and network access to GitHub and the registry. Use needs only `node`.
 
+[examples/kits/time.json](../examples/kits/time.json) lists the published PyPI Time server:
+
+```json
+{
+  "id": "time",
+  "pypi": "mcp-server-time==2026.11.27",
+  "sha256": "2166a84f10d0f0be374f1dd7346a022f68e6229332487a2040aafd9aa2616080",
+  "args": ["--local-timezone", "UTC"]
+}
+```
+
+Use the SHA-256 from the release's wheel file details on PyPI. For a release with a wheel per platform, list the SHA-256 of each approved wheel in an array. Import chooses the best compatible approved wheel for the current Python and platform, then hashes the bytes before installing. Use `"bin"` to select a console script when the wheel declares several.
+
+PyPI import needs `uv`, GitHub and PyPI access. It refuses packages or dependencies that need a source build. Dependencies resolve once at import and are installed alongside the server in the kit version's `mcp/<id>/site/` directory. The author pin covers the server wheel. No package code runs during import. Each launch uses the recorded Python interpreter and installed console entry from local files, with no package manager or network fetch. Reimport into a clean kit directory when moving between platforms or changing the Python interpreter.
+
 A local executable entry uses an ID, an absolute executable path and literal arguments.
 
 ```json
