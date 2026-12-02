@@ -123,6 +123,9 @@ def pull_once(drop, state, client, cursor, failures=None):
                     if not re.fullmatch(ID, origin["from_draft"]):
                         raise ValueError("relay: invalid from_draft")
                     fields["from_draft"] = origin["from_draft"]
+                if origin.get("aside") is True:
+                    # Held send, aside: the intake opens a thread of its own (aside.py), never the inbox.
+                    fields["aside"] = "yes"
             if thread:
                 fields['thread'] = thread
             if wake:
