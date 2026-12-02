@@ -26,7 +26,7 @@ export class Unsent extends Error {}
 // A send the server answered and turned down: its words are shown, and nothing is tried again.
 export class Refused extends Error {}
 // Short, so the phone's write box keeps its width beside it; the next keystroke clears it.
-type AskAction = 'your-call' | 'later' | 'reopen';
+type AskAction = 'your-call' | 'later' | 'reopen' | 'done' | 'decline';
 type AskReceipt = { action: AskAction; until: number };
 const ASK_RECEIPTS = 'board.ask-receipts';
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
@@ -933,32 +933,46 @@ export class Board {
 	askReceipt(wish: string): string {
 		const receipt = this.askReceipts.get(wish);
 		if (!receipt) return '';
-		if (receipt.action === 'your-call') return 'Handed back to brnrd';
+		if (receipt.action === 'your-call') return 'Recommendation accepted';
 		if (receipt.action === 'reopen') return 'Reopen sent to brnrd';
+		if (receipt.action === 'done') return 'Done sent to brnrd';
+		if (receipt.action === 'decline') return 'Declined';
 		const date = new Intl.DateTimeFormat(undefined, {
 			dateStyle: 'medium',
 			timeZone: 'UTC'
 		}).format(receipt.until);
 		return 'Put off until ' + date;
 	}
-	async actOnAsk(wish: string, thread: string, action: AskAction, close?: string) {
+	async actOnAsk(wish: string, thread: string, action: AskAction, scope?: string) {
 		if (this.sending.has(wish) || this.askReceipts.has(wish)) return;
 		this.sending.add(wish);
 		this.askErrors.delete(wish);
 		const key = wish + ':' + action;
-		const request =
-			close?.replace(/^wish\.verdict:/, '') ?? this.#askRequests.get(key) ?? crypto.randomUUID();
+		const request = scope?.split(':').at(-1) ?? this.#askRequests.get(key) ?? crypto.randomUUID();
 		this.#askRequests.set(key, request);
 		try {
 			const body = {
 				'your-call': 'Your call. Please make the decision.',
 				later: 'Ask me again in a week.',
-				reopen: 'Please reopen this wish.'
+				reopen: 'Please reopen this wish.',
+				done: 'Done.',
+				decline: "I'm not doing it."
 			}[action];
 			await this.post(body, { wish, thread, ask_action: action, ask_request: request });
 			this.#askRequests.delete(key);
 			if (this.fresh === wish) this.fresh = null;
-			this.askReceipts.set(wish, { action, until: action === 'later' ? Date.now() + WEEK_MS : 0 });
+			const until =
+				action === 'later' ? Date.now() + WEEK_MS : action === 'done' ? Date.now() + 5000 : 0;
+			const receipt = { action, until };
+			this.askReceipts.set(wish, receipt);
+			if (action === 'done') {
+				setTimeout(() => {
+					if (this.askReceipts.get(wish)?.until === until) {
+						this.askReceipts.delete(wish);
+						this.#keepAskReceipts();
+					}
+				}, 5000);
+			}
 			this.#keepAskReceipts();
 		} catch (e) {
 			if (!cancelled(e))
