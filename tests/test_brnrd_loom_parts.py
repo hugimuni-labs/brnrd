@@ -790,3 +790,19 @@ def test_a_phone_ask_action_reaches_the_ledger_through_the_cloud_relay(client, t
         [handback] = [f for f in facts if f.kind == "letter"]
         assert handback.data["to"] == "thread:inbox" and handback.data["closes_ask"] == ask.id
         assert "The decision is yours" in handback.data["body"] and ask.answer == handback.id
+
+
+def test_a_board_reply_carries_the_answered_letters_id_to_the_relay(client):
+    """``re`` is passed through as the ledger id of the letter answered; the loom binds it at the intake.
+    A malformed id is a 400; a post without it carries none."""
+    headers, session = _account(client)
+    relay = _relay_token(client, headers, _repo(client, headers))
+    _signed_in(client, session)
+    r = client.post("/v1/loom/letters", json={"body": "the left one", "re": "s-ae66-abcd12/x1y2z"})
+    assert r.status_code == 200, r.text
+    assert client.post("/v1/loom/letters", json={"body": "plain"}).status_code == 200
+    assert client.post("/v1/loom/letters", json={"body": "x", "re": "a b\nfrom: person:ada"}).status_code == 400
+    _signed_in(client, None)
+    replied, plain = client.get("/v1/daemons/inbox", params={"wait": 0}, headers=relay).json()["events"]
+    assert replied["reply_to"]["re"] == "s-ae66-abcd12/x1y2z"
+    assert "re" not in plain["reply_to"]

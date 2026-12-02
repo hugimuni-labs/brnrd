@@ -1550,3 +1550,62 @@ def test_an_upload_with_a_bad_length_is_a_400(parts):
         parts.stop.set()
         server.shutdown()
         server.server_close()
+
+
+def _said_by_a_strand(home, thread="docs", strand="s-ab-docs01", ident="s-ab-docs01/l1", to="channel:tg/99"):
+    """A letter a strand on ``thread`` sent out by another door (Telegram here), as the board shows it."""
+    if not any(f.kind == "router" for f in read_facts(home)):
+        append(home, Fact(kind="router", by="loom:aaaa", id="router:1",
+                          data={"gen": 1, "until": time.time() + 600, "install": "aaaa"}))
+    append(home, Fact(kind="lease", by="loom:aaaa", id=f"lease:{thread}:1",
+                      data={"thread": thread, "strand": strand, "gen": 1, "router_gen": 1, "install": "aaaa"}))
+    append(home, Fact(kind="letter", by=f"strand:{strand}", id=ident,
+                      data={"id": ident, "from": strand, "to": to, "body": "which door did it take?",
+                            "gen": 1, "router_gen": 1}))
+    return ident
+
+
+@pytest.mark.parametrize("on", [None, "web"])
+def test_a_board_reply_names_the_letter_it_answers_whatever_door_it_left_by(parts, on):
+    """``re`` is the answered letter's ledger id: from the conversation the reply goes to that letter's thread with
+    ``re`` set; from a thread on screen it stays there. An id naming no letter is a 400, and nothing is dropped."""
+    from brr.loom.runtime.connector import drain
+    root = parts.home.root
+    (root / "loom/config.toml").write_text('connectors = ["mine=fake"]\n')
+    (root / "self/people/ada").mkdir(parents=True)
+    (root / "self/people/ada/channels.toml").write_text('channels = ["mine:42"]\n')
+    answered = _said_by_a_strand(parts.home)
+    parts.step()
+    server = serve(parts, 0)
+    port = server.server_address[1]
+    drop = root / "loom/connectors/mine/state/in"
+    try:
+        own = page(port)
+        assert post(port, {"body": "x", "re": "s-ab-docs01/nope"}, **own)[0] == 400
+        assert post(port, {"body": "x", "re": answered, "aside": True}, **own)[0] == 400
+        assert not list(drop.glob("*"))
+        status, body = post(port, {"body": "the left one", "re": answered, **({"thread": on} if on else {})}, **own)
+        assert status == 200, body
+        sent = json.loads(body)
+        drain(parts.home, "mine", drop, {})
+        letter = next(f for f in read_facts(parts.home) if f.id == sent["id"])
+        assert letter.data["re"] == answered
+        assert letter.data["to"] == f"thread:{on or 'docs'}"
+    finally:
+        parts.stop.set()
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_board_letter_with_no_re_carries_none(parts):
+    from brr.loom.runtime.connector import drain
+    root = parts.home.root
+    (root / "loom/config.toml").write_text('connectors = ["mine=fake"]\n')
+    (root / "self/people/ada").mkdir(parents=True)
+    (root / "self/people/ada/channels.toml").write_text('channels = ["mine:42"]\n')
+    _said_by_a_strand(parts.home)
+    parts.step()
+    sent = parts.send("plain")
+    drain(parts.home, "mine", root / "loom/connectors/mine/state/in", {})
+    letter = next(f for f in read_facts(parts.home) if f.id == sent["id"])
+    assert "re" not in letter.data and letter.data["to"] == "thread:inbox"

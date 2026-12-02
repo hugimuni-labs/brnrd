@@ -145,16 +145,18 @@ def ingest(home, name, fm, attachments, authorize=None):
     if action is not None:
         _ingest_ask_action(home, name, fm, facts, source, source_id, action, authorize)
         return
-    binding = reply_for_message(facts, source.data['channel'] if source else fm['to'],
-                                source.data.get('re') if source else fm.get('re'))
+    answered = source.data.get('re') if source else fm.get('re')
+    binding = (reply_for_letter(facts, answered)
+               or reply_for_message(facts, source.data['channel'] if source else fm['to'], answered))
     if source is None:
         platform, chat = channel_parts(fm['to'], home)
         raw_sender = fm.get('from', '')
         sender = _sender(home, platform, raw_sender.partition(':')[2]
                          if raw_sender.startswith(platform + ':') else None)
         clean = clean_accepts(home.root / 'self', fm['kind'], fm.get('refs', '').split(), fm['body'])
-        # A connector may name the thread a letter was written on; else route it.
-        to = (f"thread:{fm['thread']}" if fm.get('thread') else
+        # A connector may name the thread a letter was written on; else route it. A reply written in the
+        # conversation (the main thread) goes where the letter it answers lives, as a chat's reply does.
+        to = (f"thread:{fm['thread']}" if fm.get('thread') and not (binding and fm['thread'] == home.main_thread()) else
               route_bare(facts, f'{platform}/{chat}', binding[1] if binding else None,
                          home.main_thread()))
         # A bare yes in reply to a delivery letter is the agree it asked for.
@@ -522,6 +524,29 @@ def _agree(facts, letter, body) -> dict:
     found = wishes(facts)
     delivered = [i for i in letter.data.get('links') or () if i in found and found[i].state in {'delivered', 'expired'}]
     return {'verdict': 'agree', 'wish': delivered[0]} if len(delivered) == 1 else {}
+
+
+def reply_for_letter(facts, letter_id):
+    """The letter a ledger id names and its thread: the board answers the letter it shows, whatever door it left by.
+
+    A letter of a strand lives in that strand's thread, one the loom wrote in the home thread, a person's in the
+    thread it was sent to. None when no accepted letter has that id (a channel's native id falls to the receipts).
+    """
+    if not letter_id:
+        return None
+    ordered = union(facts)
+    letter = next((f for f in fold(ordered).accepted
+                   if f.kind == 'letter' and str(f.data.get('id') or f.id) == str(letter_id)), None)
+    if letter is None:
+        return None
+    if letter.by.startswith('strand:'):
+        thread = sender_threads(ordered).get(letter.by.removeprefix('strand:'))
+    elif letter.by.startswith('loom:'):
+        thread = HOME_THREAD
+    else:
+        to = str(letter.data.get('to') or '')
+        thread = to.removeprefix('thread:') if to.startswith('thread:') else None
+    return letter, thread
 
 
 def reply_for_message(facts, channel, message_id):
