@@ -139,7 +139,10 @@ def store_page(db: Session, *, token: str, account_id: str, repo_id: str | None,
                 detail=f"an account holds at most {PAGE_ACCOUNT_CAP} live pages")
         row = LivePage(token=token, account_id=account_id)
         db.add(row)
-    elif row.sha != sha and row.body is not None and keep:
+    elif not keep:
+        # a take-back: the link shows only the new body; every kept version goes, whatever the sha
+        drop_versions(db, [token])
+    elif row.sha != sha and row.body is not None:
         _keep_version(db, row)
     row.account_id = account_id
     row.repo_id = repo_id

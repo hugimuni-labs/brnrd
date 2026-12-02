@@ -34,7 +34,7 @@ WITHHELD = "the publish lane withheld it"
 TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{43}")
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,80}")
 SHA_RE = re.compile(r"[0-9a-f]{64}")
-# On a PUT: "none" keeps no earlier version of the body it replaces (page --replace).
+# On a PUT: "none" deletes every earlier version of the page (page --replace).
 REPLACE_HEADER = "X-Page-Keep"
 
 # One tuple, so the browser test and both servers cannot drift apart.
@@ -80,7 +80,7 @@ class Page:
     token: str
     made: str
     revoked: bool
-    # --replace: the cloud keeps no earlier version of the body this one replaces
+    # --replace: the cloud deletes every earlier version; the link shows only this body
     replace: bool = False
 
 
@@ -315,7 +315,8 @@ def _finish(home, token: str, result: str, name: str) -> Published:
 def publish_file(home, room: Path, raw: str, name: str | None = None, *, replace: bool = False) -> Published:
     """Store ``raw``, keep the token when this thread and name already has one, and push.
 
-    ``replace`` takes back what the link showed: the cloud keeps no earlier version of it.
+    ``replace`` takes back what the link showed: the cloud deletes every earlier version, and
+    the new body is the only thing under the link.
     """
     path = Path(os.path.expanduser(raw)).resolve()
     strand, thread = _room_thread(home, room)
@@ -417,7 +418,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--name", help="the slug; republishing the same thread and name keeps the token")
     parser.add_argument("--revoke", action="store_true", help="kill the token for --name")
     parser.add_argument("--replace", action="store_true",
-                        help="take back what the link showed: keep no earlier version of it")
+                        help="the link shows only this: every earlier version is deleted")
     parser.add_argument("--room")
     args = parser.parse_args(argv)
     try:
