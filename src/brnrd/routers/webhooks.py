@@ -88,12 +88,11 @@ _PAIR_CODE_EXPIRED_TEXT = "This pairing code expired — run brnrd account conne
 # right below it is #1486's fix for the other case: a paired account whose
 # daemon has gone quiet.
 _NO_RUNNER_TEXT = (
-    "I'm bound to this chat but no brnrd of yours is online right now, so "
-    "nothing is listening for this message yet. Run brnrd account connect "
-    "on the machine you want to run agents from (it pairs and starts "
-    "brnrd), with claude or codex installed and logged in so it has a "
-    "runner to use — brnrd runners doctor checks that. Your message is "
-    "saved; I'll answer once your brnrd is online."
+    "brnrd · automatic notice\n"
+    "Your message is saved. No brnrd has checked in for this account yet. "
+    "Run brnrd account connect on the computer you want to use. It pairs and starts brnrd. "
+    "Install and sign in to Claude or Codex on that computer. "
+    "Run brnrd runners doctor to check the setup. The reply comes when your brnrd is online."
 )
 # #1486 — a *paired* account whose daemon has gone quiet (asleep, offline,
 # rebooting) is a completely different situation from never-paired, and
@@ -104,20 +103,19 @@ _NO_RUNNER_TEXT = (
 # `brnrd runners doctor`, nothing to run. Waiting is the correct fix, and
 # the queue already does that on its own.
 _STALE_DAEMON_TEXT = (
-    "I'm bound to this chat, but your brnrd {last_seen_label} and isn't "
-    "reachable right now — could be asleep, offline, or between reboots. "
-    "Nothing to do on your end: your message is saved and I'll answer the "
-    "moment it checks back in."
+    "brnrd · automatic notice\n"
+    "Your message is saved. The brnrd on your computer {last_seen_label} and is not answering right now. "
+    "It may be asleep, offline or restarting. Nothing to do: the reply comes when it is back."
 )
 # #1457 — an account-level pairing succeeded but the account has no repos,
 # so a task message has no project to run against. The message is NOT
 # queued (an event needs a repo lane for a daemon to drain) — say the drop
 # out loud rather than letting a silent success-shape imply delivery.
 _NO_REPO_YET_TEXT = (
-    "I hear you — but no project is connected to your account yet, so I "
-    "have nowhere to run. Connect a repository at brnrd.dev (or install "
-    "the CLI and run brnrd in a checkout on your computer). Messages sent "
-    "before that aren't queued, so resend once it's connected."
+    "brnrd · automatic notice\n"
+    "No project is connected to your account yet. Connect a repository at brnrd.dev "
+    "or install the CLI and run brnrd in a checkout on your computer. "
+    "This message was not queued. Resend it once a project is connected."
 )
 _BACKLOG_GRACE = timedelta(seconds=1)
 
@@ -296,6 +294,8 @@ def _enqueue_telegram_event(db: Session, parsed: tg.ParsedMessage, *, repo_id: s
 # dashboard's batched capability scan, not a per-message check on the
 # webhook's synchronous hot path.
 _DAEMON_ONLINE_AFTER = timedelta(minutes=2)
+# A brief gap can be an update restart. Keep it quiet while the queue waits.
+_STALE_DAEMON_NOTICE_AFTER = timedelta(minutes=10)
 
 
 def _account_daemon_status(db: Session, account_id: str) -> tuple[bool, datetime | None]:
@@ -867,7 +867,7 @@ def _handle_start(db: Session, settings, parsed: tg.ParsedMessage, code: str) ->
         # one step (connect a project) that stands between here and work.
         target = _route_target_repo(db, existing)
         if target is None:
-            _reply(settings, parsed, f"Paired with {login}'s brnrd account — this chat now reaches your resident. " + _NO_REPO_YET_TEXT)
+            _reply(settings, parsed, f"Paired with {login}'s brnrd account — this chat now reaches your resident.\n\n" + _NO_REPO_YET_TEXT)
         else:
             _reply(settings, parsed, f"Paired with {login}'s brnrd account. Send me tasks anytime — I'll route them to the right project (currently '{target.repo_full_name}'; /repo owner/name pins one, /repo auto un-pins).")
         return
@@ -1061,7 +1061,7 @@ def _handle_whatsapp_pair(
         # here, so the confirmation names the auto-routing only.
         target = _route_target_repo(db, existing)
         if target is None:
-            _wa_reply(settings, parsed, f"Paired with {login}'s brnrd account — this chat now reaches your resident. " + _NO_REPO_YET_TEXT)
+            _wa_reply(settings, parsed, f"Paired with {login}'s brnrd account — this chat now reaches your resident.\n\n" + _NO_REPO_YET_TEXT)
         else:
             _wa_reply(settings, parsed, f"Paired with {login}'s brnrd account. Send me tasks anytime — I'll route them to the right project (currently '{target.repo_full_name}').")
         return
@@ -1316,7 +1316,7 @@ def telegram_webhook(request: Request, payload: dict, x_telegram_bot_api_secret_
             # about not handing that case the never-paired remedy.
             if last_seen_at is None:
                 _reply(settings, parsed, _NO_RUNNER_TEXT)
-            else:
+            elif datetime.now(timezone.utc) - last_seen_at >= _STALE_DAEMON_NOTICE_AFTER:
                 _reply(settings, parsed, _STALE_DAEMON_TEXT.format(last_seen_label=_last_seen_label(last_seen_at)))
     return {"ok": True}
 
