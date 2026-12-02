@@ -283,7 +283,8 @@ test('chromium: at 390px the corner mark has a 44 by 44 hit area and keeps its o
 			cy = r.y + r.height / 2;
 		// the loading cover lifts first
 		await B.page.waitForFunction(
-			([x, y]) => document.elementFromPoint(x, y)?.className === 'say-expand',
+			([x, y]) =>
+				document.elementFromPoint(x, y) === document.querySelector('#compose .say-expand'),
 			[cx, cy]
 		);
 		for (const [dx, dy] of [
@@ -292,16 +293,18 @@ test('chromium: at 390px the corner mark has a 44 by 44 hit area and keeps its o
 			[0, 30]
 		]) {
 			const hit = await B.page.evaluate(
-				([x, y]) => document.elementFromPoint(x, y)?.className,
+				([x, y]) =>
+					document.elementFromPoint(x, y) === document.querySelector('#compose .say-expand'),
 				[cx + dx, cy + dy]
 			);
-			assert.equal(hit, 'say-expand', `a press ${dx},${dy} from the mark's centre lands on it`);
+			assert.equal(hit, true, `a press ${dx},${dy} from the mark's centre lands on it`);
 		}
 		const away = await B.page.evaluate(
-			([x, y]) => document.elementFromPoint(x, y)?.className,
+			([x, y]) =>
+				document.elementFromPoint(x, y) === document.querySelector('#compose .say-expand'),
 			[cx, cy + 36]
 		);
-		assert.notEqual(away, 'say-expand', '36 px below its centre is not the mark');
+		assert.equal(away, false, '36 px below its centre is not the mark');
 		assert.deepEqual(B.errors, []);
 	} finally {
 		await B.close();
