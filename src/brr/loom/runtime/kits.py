@@ -166,10 +166,15 @@ ADD_LINE = (
 
 
 def wake_text(root: Path) -> str:
+    installed = list(_installed(root))
     lines = [
         f"kit {data['id']} @ {data['source']['commit'][:12]} — {data['description']}"
-        for _, data, _ in _installed(root)
+        for _, data, _ in installed
     ]
+    from .mcp import servers
+    names = sorted({server.name for server in servers(root, installed)})
+    if names:
+        lines.append("MCP servers (use `brnrd runtime mcp list` for versions): " + ", ".join(names))
     if not lines:
         return "\n" + ADD_LINE
     return "\nInstalled kits (use `brnrd runtime kit list` for file paths)\n" + "\n".join(lines) + "\n" + ADD_LINE

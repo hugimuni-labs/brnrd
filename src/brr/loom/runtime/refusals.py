@@ -101,6 +101,7 @@ VERB: dict[str, str] = {
     "init": "init --person <name>",
     "wake": "wake --room <room> --thread <thread>",
     "kit": "kit import <manifest.json>",
+    "mcp": "mcp list",
     "lib": 'lib add <name> <url> --kind known --whose <person> --for "why"',
     "send-self": "send-self --room .",
     "publish": "publish <repo>",

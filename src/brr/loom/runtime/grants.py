@@ -149,6 +149,17 @@ def refused(home, strand: str, gen: int | None, thread: str, cls: str, target: s
                              data={"strand": strand, "gen": gen, "thread": thread, "class": cls, "target": target}))
 
 
+def mcp_scopes(what: str) -> tuple[str, ...]:
+    """Owner scopes that cover an exact MCP mark, broadest first."""
+    action = what.split()
+    if len(action) < 3 or action[0] != "mcp" or action[1] not in ("tools", "call"):
+        return ()
+    server = f"mcp use {action[2]}"
+    if action[1] == "call" and len(action) == 5:
+        return server, f"mcp call {action[2]} {action[3]}"
+    return (server,)
+
+
 def judge(room: Path, what: str, cited: str) -> Judged:
     """The verdict for one act marked final in ``room``; nothing is written."""
     from .home import home_of_room
@@ -164,6 +175,10 @@ def judge(room: Path, what: str, cited: str) -> Judged:
                               f"(a bare number names only a letter of the last {RECENT_DAYS} days; an older one, "
                               f"its full id). Ask: `brnrd runtime ask \"{what}?\" --for <w-id> --rec \"yes\"`; "
                               f"the person's answer is the letter the mark then cites."), what)
+    scopes = mcp_scopes(what)
+    if scopes and not set(scopes).intersection(line.strip() for line in grant.words.splitlines()):
+        return Judged(False, f"refused: {grant.letter} does not cover this MCP act. Ask for one scope line:\n"
+                      + "\n".join(scopes), what)
     return Judged(True, f"granted: {what} (final) by {grant.said()}", what, grant)
 
 
