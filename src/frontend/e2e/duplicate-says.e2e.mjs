@@ -11,6 +11,8 @@ for (const browserType of [chromium, webkit]) {
 		const l = parts['thread/inbox'].letters.find((l) => l.id === 'letter:mine:100');
 		const w = parts['thread/alpha'].wishes[0];
 		l.wishes = [w, { ...w }];
+		// the brnrd chat reads the conversation's pages: the letter is on its first
+		parts['conversation/0'] = [l];
 		const B = await open({ parts: reindex(parts), browserType });
 		try {
 			await B.page.addInitScript(() => {

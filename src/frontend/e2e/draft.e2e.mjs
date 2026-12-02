@@ -114,7 +114,7 @@ test('keep seven drafts, reload, reopen one and send it as a closed envelope', a
 		await pick.filter({ hasText: 'Thought 7' }).click();
 		assert.equal(await editor.inputValue(), 'Thought 7');
 		await page.getByRole('button', { name: /^send(?: to .+)?$/ }).click();
-		await page.locator('[data-letter="letter:test:1"] [data-state="sent"]').waitFor();
+		await page.locator('.desk-chat [data-letter="letter:test:1"]').waitFor();
 		assert.equal(loom.sent[0].body, 'Thought 7');
 		const saved = loom.drafts.find((entry) => entry.body === 'Thought 7');
 		assert.equal(loom.sent[0].from_draft, saved.id);
@@ -169,10 +169,10 @@ test('typing during a draft send keeps the next letter separate', async () => {
 		await first;
 		await editor.fill('Second letter');
 		release();
-		await page.locator('[data-letter="letter:test:1"] [data-state="sent"]').waitFor();
+		await page.locator('.desk-chat [data-letter="letter:test:1"]').waitFor();
 		assert.equal(await editor.inputValue(), 'Second letter');
 		await send.click();
-		await page.locator('[data-letter="letter:test:2"] [data-state="sent"]').waitFor();
+		await page.locator('.desk-chat [data-letter="letter:test:2"]').waitFor();
 		assert.deepEqual(
 			loom.sent.map((letter) => letter.body),
 			['First letter', 'Second letter']

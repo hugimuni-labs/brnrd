@@ -87,6 +87,8 @@ export async function open({
 			timeout: 60_000,
 			...(ready === READY ? { state: 'attached' } : {})
 		});
+		// the boot frames cover the page for a moment: a click before they go lands on them
+		await page.locator('[data-boot]').waitFor({ state: 'detached', timeout: 10_000 });
 		if (opened && viewport.width >= 800 && ready === READY) await show(page, opened);
 	} catch (e) {
 		// a page that never got ready must not leave its browser and servers holding the test process open

@@ -113,7 +113,8 @@ for (const browserType of [chromium, webkit]) {
 
 			assert.equal(await B.page.locator('#say').inputValue(), 'keep my draft');
 			assert.ok(
-				logged.some((s) => s.includes('Ledger')),
+				// Made reads the same deliveries in the places column, so its scope may be the one that throws first
+				logged.some((s) => /Board: (Overview|Ledger)/.test(s)),
 				`component absent: ${logged}`
 			);
 			assert.equal(await B.page.locator('[data-board-error]').count(), 0);
