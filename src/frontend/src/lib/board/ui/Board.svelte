@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { Letter } from '../types.ts';
 	import { timelineWishes } from '../timeline.ts';
-	import { allCalls, callsForThread } from '../calls.ts';
+	import { allCalls, callKey, callsForThread } from '../calls.ts';
 	import ThreadTimeline from './ThreadTimeline.svelte';
 	import { threadColour } from '../text.ts';
 	import HomeAccess from '../../HomeAccess.svelte';
@@ -41,7 +41,7 @@
 	import Stack from './Stack.svelte';
 	import Composer from './Composer.svelte';
 	import Overview from './Overview.svelte';
-	import YoursCard, { callKey } from './YoursCard.svelte';
+	import YoursCard from './YoursCard.svelte';
 	import Activity from './Activity.svelte';
 	import { Board, provide } from './board.svelte.ts';
 	import type { Held } from '../cache.ts';
@@ -91,13 +91,19 @@
 	const historyWishes = $derived.by(() => {
 		const wishes = b.model?.wishes ?? [];
 		return timelineWishes(
-			wishes.filter((wish) => wish.says?.some((say) => conversationIds.has(say.id))),
+			wishes.filter(
+				(wish) =>
+					wish.says?.some((say) => conversationIds.has(say.id)) ||
+					(b.activeVerdictTrace?.thread === INBOX && wish.wish === b.activeVerdictTrace.wish)
+			),
 			wishes
 		);
 	});
 	const historyCalls = $derived(
-		callsForThread(inbox, historyWishes, allCalls(b.model?.threads ?? [])).filter((call) =>
-			historyWishes.some((wish) => wish.wish === call.wish)
+		callsForThread(inbox, historyWishes, allCalls(b.model?.threads ?? [])).filter(
+			(call) =>
+				historyWishes.some((wish) => wish.wish === call.wish) ||
+				(b.activeVerdictTrace?.thread === INBOX && callKey(call) === b.selected)
 		)
 	);
 	const settled = $derived(sorted.filter((t) => bst(t) === 'settled'));
@@ -143,8 +149,7 @@
 	const pickedCall = $derived(
 		narrow || b.selectedThread || !b.selected?.startsWith('call:')
 			? null
-			: ([...b.lists.asks, ...b.lists.judge].find(({ call }) => callKey(call) === b.selected) ??
-					null)
+			: (b.lists.asks.find(({ call }) => callKey(call) === b.selected) ?? null)
 	);
 	let copied = $state('');
 	async function copyStep(step: string) {

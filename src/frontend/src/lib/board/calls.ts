@@ -4,6 +4,8 @@
 import type { Call, Letter, Result, Thread, Wish } from './types.ts';
 import type { MarkRef } from '../marks.ts';
 
+export const callKey = (call: Call) => 'call:' + call.wish + ':' + (call.delivery_id ?? '');
+
 type Answer = { verdict: string; at?: string; pending: boolean };
 
 export function answered(c: Call, pending: Letter[]): Answer | null {

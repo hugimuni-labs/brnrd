@@ -7,7 +7,7 @@ import { ancestors, BASE, cancelled, getJSON, oneAtATime, Store, type Beads } fr
 import type { BoardState, Call, Draft, Letter, Model } from '../types.ts';
 import { normalize, panelIds, resolveRef } from '../bead.ts';
 
-import { allCalls, armedVerdict, correctDraft, verdictLetter } from '../calls.ts';
+import { allCalls, armedVerdict, callKey, correctDraft, verdictLetter } from '../calls.ts';
 import { focusLists } from '../focus.ts';
 import { byAt, dated, refTokens } from '../text.ts';
 import { threadWishes, unechoed } from '../ledger.ts';
@@ -111,9 +111,39 @@ export class Board {
 	// the thread, so the mark goes when another way opens another thread.
 	selected = $state<string | null>(null);
 	selectedThread = $state<string | null>(null);
+	verdictTrace = $state<{ key: string; thread: string; wish: string; item: string } | null>(null);
+	activeVerdictTrace = $derived(
+		this.verdictTrace?.key === this.selected ? this.verdictTrace : null
+	);
 	choose(key: string, thread: string | null) {
 		this.sheetWish = null;
-		if (thread) void this.go(thread);
+		this.verdictTrace = null;
+		const verdict = this.phone
+			? undefined
+			: this.lists.judge.find(({ call }) => callKey(call) === key);
+		if (verdict) {
+			const { call } = verdict;
+			const wish = this.model?.wishes.find((wish) => wish.wish === call.wish);
+			const threads = this.model?.threads ?? [];
+			const home =
+				[wish?.thread, thread, verdict.thread].find(
+					(id) => id !== 'inbox' && threads.some((candidate) => candidate.id === id)
+				) ??
+				threads.find(
+					(candidate) =>
+						candidate.id !== 'inbox' &&
+						candidate.opened_for?.some((opened) => opened.wish === call.wish)
+				)?.id;
+			thread = home ?? 'inbox';
+			this.conversationWish = null;
+			this.verdictTrace = {
+				key,
+				thread,
+				wish: call.wish,
+				item: call.delivery_id ?? call.wish + ':delivery'
+			};
+		}
+		if (thread && !(verdict && thread === 'inbox')) void this.go(thread);
 		if (this.phone) return;
 		if (thread === 'inbox' && key.startsWith('call:')) this.opened = null;
 		this.selected = key;

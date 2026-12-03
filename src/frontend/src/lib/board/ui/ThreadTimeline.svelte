@@ -42,6 +42,21 @@
 	);
 	const hasLinks = $derived(Object.values(graph).some(([parent]) => parent !== null));
 	const trail = $derived(selected && graph[selected] ? provenanceTrail(graph, selected) : null);
+	$effect(() => {
+		const request = b.activeVerdictTrace;
+		if (!provenance || !b.wide || request?.thread !== t.id) return;
+		selected = request.item;
+		let current = true;
+		void tick().then(() => {
+			if (!current) return;
+			list
+				?.querySelector(`[data-trace-node="${CSS.escape(request.item)}"]`)
+				?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+		});
+		return () => {
+			current = false;
+		};
+	});
 	function trace(id: string) {
 		selected = id === selected ? null : id;
 	}

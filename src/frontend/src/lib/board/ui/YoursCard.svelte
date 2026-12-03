@@ -1,16 +1,10 @@
-<script lang="ts" module>
-	import type { Call as C } from '../types.ts';
-	/** The key a picked Yours card is held by (board.selected). */
-	export const callKey = (call: C) => 'call:' + call.wish + ':' + (call.delivery_id ?? '');
-</script>
-
 <script lang="ts">
 	// One card of Yours: an ask or a delivery to judge, its trail (the letter it came from, the wish it moves) and its
 	// buttons. The places list draws it; a desktop draws the same card in the thread column when the picked one
 	// belongs to no thread (`pane`). The tag names the thread a card lives in, so a card with none carries no tag.
 	import Mark from '../../Mark.svelte';
 	import { kindWord, WORDS } from '../../marks.ts';
-	import { strip } from '../calls.ts';
+	import { callKey, strip } from '../calls.ts';
 	import ResultStrip from './ResultStrip.svelte';
 	import Rounds from './Rounds.svelte';
 	import type { Call, Wish } from '../types.ts';
@@ -94,7 +88,10 @@
 				onclick={() => b.choose(key, name)}>{name}</button
 			>{/if}
 	</div>
-	{@render trail(w, ask ? 'ask' : 'delivery', () => b.openCall(call, thread))}
+	{@render trail(w, ask ? 'ask' : 'delivery', () => {
+		if (!b.phone && !ask) b.choose(key, name);
+		else void b.openCall(call, thread);
+	})}
 	<p>{call.line}</p>
 	{#if pane && call.why}<p class="support">{call.why}</p>{/if}
 	{#if call.result && call.result !== call.line && !artifact}<p class="support">
