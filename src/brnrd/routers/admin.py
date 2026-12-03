@@ -85,6 +85,37 @@ def _funnel_row(row: dict[str, Any], campaigns: list[str]) -> str:
     )
 
 
+_ACCOUNT_COLUMNS = (
+    ("github_login", "GitHub login"),
+    ("signed_up", "Signed up"),
+    ("first_computer_connected", "First computer connected"),
+    ("last_daemon_sighting", "Last daemon sighting"),
+    ("repos_connected", "Repos connected"),
+    ("chat_paired", "Chat paired"),
+    ("messages_from_person", "Messages from the person"),
+    ("last_message", "Last message recorded"),
+    ("first_paid_invoice", "First paid invoice recorded"),
+    ("stopped_at", "Stopped at"),
+)
+
+
+def _accounts_table(rows: list[dict[str, Any]]) -> str:
+    head = "".join(f'<th scope="col">{label}</th>' for _, label in _ACCOUNT_COLUMNS)
+    body = []
+    for row in rows:
+        cells = "".join(
+            f"<td>{escape(str(row[key])) if row[key] is not None else '—'}</td>"
+            for key, _ in _ACCOUNT_COLUMNS
+        )
+        body.append(f"<tr>{cells}</tr>")
+    if not body:
+        body.append(f'<tr><td colspan="{len(_ACCOUNT_COLUMNS)}">No signups in this window.</td></tr>')
+    return (
+        '<div class="metrics-table"><table aria-label="Accounts">'
+        f"<thead><tr>{head}</tr></thead><tbody>{''.join(body)}</tbody></table></div>"
+    )
+
+
 def _metrics_payload(request: Request, db: Session) -> dict[str, Any]:
     _admin_or_404(request, db)
     return funnel.build(db, request.app.state.settings)
@@ -160,6 +191,12 @@ def metrics(request: Request, db: Session = Depends(get_db)) -> HTMLResponse:
       <tbody>{''.join(_funnel_row(row, campaigns) for row in payload['days'])}</tbody>
     </table>
   </div>
+  <h2>Accounts</h2>
+  <p>Signups in the weekly window, newest first. Times are UTC. Message totals cover retained messages
+    received via web, Telegram or WhatsApp. For accounts with both chat platforms, the newest paired route
+    is shown. A daemon sighting or a retained message from the person at least 72 hours after the first
+    connection counts as a return here.</p>
+  {_accounts_table(payload['accounts'])}
   <h2>Views by path and referrer</h2>
   <p>The last {funnel.DAILY_DAYS} days. Recognized bots are in their own column.</p>
   <div class="metrics-table">
