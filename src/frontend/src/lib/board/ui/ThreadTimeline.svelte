@@ -28,6 +28,7 @@
 	const known = $derived(timelineLetters(wishes, letters, b.model?.byId ?? new Map()));
 	const nodes = $derived(timeline(t, wishes, known, calls, b.pending));
 
+	const gutterWidth = 28;
 	let selected = $state<string | null>(null);
 	let list = $state<HTMLOListElement>();
 	let paths = $state.raw<{ to: string; d: string; ancestor: boolean; split: boolean }[]>([]);
@@ -39,6 +40,7 @@
 				)
 			: {}
 	);
+	const hasLinks = $derived(Object.values(graph).some(([parent]) => parent !== null));
 	const trail = $derived(selected && graph[selected] ? provenanceTrail(graph, selected) : null);
 	function trace(id: string) {
 		selected = id === selected ? null : id;
@@ -80,7 +82,10 @@
 	$effect(() => {
 		const element = list;
 		const edges = trail?.edges;
-		if (!element || !edges) return;
+		if (!element || !edges?.length) {
+			paths = [];
+			return;
+		}
 		let current = true;
 		let observer: ResizeObserver | undefined;
 		void tick().then(() => {
@@ -106,10 +111,10 @@
 						const lane = active.findIndex((end) => end <= low);
 						const index = lane < 0 ? active.length : lane;
 						active[index] = Math.max(edge.start, edge.end);
-						const x = Math.max(4, 40 - index * 7);
+						const x = Math.max(2, gutterWidth - 6 - index * 5);
 						return {
 							...edge,
-							d: `M 52 ${edge.start} H ${x} V ${edge.end} H 52`
+							d: `M ${gutterWidth} ${edge.start} H ${x} V ${edge.end} H ${gutterWidth}`
 						};
 					});
 			};
@@ -127,10 +132,16 @@
 
 <svelte:document onkeydown={clearTrace} />
 
-<ol class="timeline" class:traceable={provenance} bind:this={list} aria-label="Thread history">
-	{#if trail}
+<ol
+	class="timeline"
+	class:traceable={provenance}
+	style:padding-left={hasLinks ? gutterWidth + 'px' : undefined}
+	bind:this={list}
+	aria-label="Thread history"
+>
+	{#if trail?.edges.length}
 		<li class="trace-lines" aria-hidden="true">
-			<svg width="54" height="100%">
+			<svg width={gutterWidth + 2} height="100%">
 				{#each paths as path (path.to)}
 					<path d={path.d} class:ancestor={path.ancestor} class:split={path.split} />
 				{/each}
@@ -290,9 +301,6 @@
 		padding: 4px 0;
 		display: grid;
 		gap: 7px;
-	}
-	.timeline.traceable {
-		padding-left: 52px;
 	}
 	.thread-node {
 		display: grid;

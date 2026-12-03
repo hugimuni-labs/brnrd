@@ -59,12 +59,18 @@ const dimmed = (timeline) => timeline.locator('.trace-dim');
 
 async function layout(timeline) {
 	return timeline.evaluate((list) => {
-		const top = list.getBoundingClientRect().top;
+		const bounds = list.getBoundingClientRect();
 		return Array.from(list.children)
 			.filter((row) => !row.classList.contains('trace-lines'))
 			.map((row) => {
 				const rect = row.getBoundingClientRect();
-				return [row.dataset.traceNode ?? row.textContent, rect.top - top, rect.height, rect.width];
+				return [
+					row.dataset.traceNode ?? row.textContent,
+					rect.left - bounds.left,
+					rect.top - bounds.top,
+					rect.height,
+					rect.width
+				];
 			});
 	});
 }
@@ -89,6 +95,10 @@ for (const browserType of [chromium, webkit]) {
 			const reply = row(timeline, 'alpha', 1);
 			await reply.waitFor();
 			const before = await layout(timeline);
+			const padding = await timeline.evaluate((list) =>
+				parseFloat(getComputedStyle(list).paddingLeft)
+			);
+			assert.ok(padding > 0 && padding < 52, 'linked rows reserve a narrower gutter at rest');
 			await shot(B.page, browserType, 'main-conversation');
 
 			await mark(reply).click();
@@ -173,3 +183,32 @@ for (const browserType of [chromium, webkit]) {
 		}
 	});
 }
+
+test('a conversation without links stays flush when a letter is selected', async () => {
+	const parts = fixture();
+	const letters = conversation('delta', 60).map((letter) => ({ ...letter, re: undefined }));
+	parts['conversation/0'] = letters;
+	const B = await open({ parts: reindex(parts), viewport: { width: 1280, height: 860 } });
+	try {
+		const timeline = B.page
+			.getByRole('region', { name: 'Main conversation timeline' })
+			.locator('.timeline');
+		const reply = row(timeline, 'delta', 1);
+		await reply.waitFor();
+		const before = await layout(timeline);
+		assert.ok(
+			before.every(([, left]) => left === 0),
+			'unlinked rows start at the left edge'
+		);
+		await mark(reply).click();
+		assert.equal(await mark(reply).getAttribute('aria-pressed'), 'true');
+		assert.equal(await timeline.locator('.trace-lines').count(), 0);
+		assert.deepEqual(await layout(timeline), before);
+		await B.page.keyboard.press('Escape');
+		assert.equal(await selected(timeline).count(), 0);
+		assert.deepEqual(await layout(timeline), before);
+		assert.deepEqual(B.errors, []);
+	} finally {
+		await B.close();
+	}
+});
