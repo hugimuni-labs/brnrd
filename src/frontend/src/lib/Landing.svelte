@@ -48,7 +48,7 @@
 
 	// Arseni's call (letter 5257) made the returned pull request the hook. The buyer he accepted on 2026-11-27 holds
 	// work that is partly code and much not, so the hook is the checkable result; a pull request is one kind of it.
-	const HERO_HEADLINE = 'Message it the work. Come back to a result you can check.';
+	const HERO_HEADLINE = 'Keep Claude Code or Codex working while you are away.';
 
 	interface DeckStep {
 		index: string;
@@ -139,9 +139,9 @@
 				{HERO_HEADLINE}
 			</h1>
 			<p class="mt-5 max-w-2xl text-base leading-relaxed text-stone-300 sm:text-lg">
-				Write to brnrd from Telegram, WhatsApp, or GitHub. A resident on your own machine keeps a
-				thread per piece of work, keeps going while you are elsewhere with the AI tools you already
-				pay for, and shows what it actually did: a pull request, a file, or a written answer.
+				Send a job from Telegram, WhatsApp, or GitHub. brnrd runs it on your machine with your
+				existing coding subscription, remembers where the work stands, and brings you back a result
+				you can inspect.
 			</p>
 
 			<div class="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">

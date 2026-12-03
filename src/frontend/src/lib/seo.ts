@@ -1,7 +1,7 @@
 export const SITE_ORIGIN = 'https://brnrd.dev';
-export const HOME_TITLE = 'brnrd — a resident that keeps your work moving, on your machine';
+export const HOME_TITLE = 'brnrd — Keep Claude Code and Codex working on your machine';
 export const HOME_DESCRIPTION =
-	'brnrd is an open-source resident for your own machine. Message it work from Telegram, WhatsApp or GitHub; it keeps each thread going while you are away, using the AI tools you already pay for, and returns results you can check.';
+	'Send coding work from your phone. brnrd runs Claude Code or Codex on your machine, keeps track across sessions, and returns a pull request or another result you can check.';
 export const SOCIAL_IMAGE = `${SITE_ORIGIN}/brr-banner.png`;
 
 const INDEXABLE_EXACT_PATHS = new Set([

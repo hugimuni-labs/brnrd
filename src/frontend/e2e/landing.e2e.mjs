@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { chromium, webkit } from 'playwright';
 import { open } from './harness.mjs';
 
-const HEADLINE = 'Message it the work. Come back to a result you can check.';
+const HEADLINE = 'Keep Claude Code or Codex working while you are away.';
 const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
 
 let B;
