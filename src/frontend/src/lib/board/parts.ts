@@ -135,6 +135,55 @@ function gaugeBit(
 export const awake = (p: Presence | undefined): boolean =>
 	p?.state === 'working' || p?.state === 'holding';
 
+// The seat in the conversation bar (his 12400): the engine, its model, its state. The model is the lease's core as a
+// person would say it (claude/fable → Claude Fable, codex/gpt-6.1-sol → Codex GPT-6.1-Sol); with no core the engine
+// alone. An empty seat shows only its resting state: no engine, no model.
+const ENGINES: Record<string, string> = {
+	claude: 'Claude',
+	codex: 'Codex',
+	grok: 'Grok',
+	vibe: 'Vibe',
+	gemini: 'Gemini'
+};
+const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
+export function modelWord(shell: string, core: string): string {
+	let bare = core.replace(/-\d{8}$/u, '');
+	if (bare.toLowerCase().startsWith(shell.toLowerCase() + '-')) bare = bare.slice(shell.length + 1);
+	if (/^gpt-/iu.test(bare))
+		return bare
+			.split('-')
+			.map((part, i) => (i ? capital(part) : 'GPT'))
+			.join('-');
+	// a bare version (grok-4.7 under grok) or a family with a dashed version (fable-5-2 → Fable 5.2)
+	const m = /^([a-z]+)?((?:-?\d+(?:\.\d+)*)+)?$/iu.exec(bare);
+	if (!m) return bare;
+	const family = m[1] ? capital(m[1].toLowerCase()) : '';
+	const version = m[2] ? m[2].replace(/^-/u, '').split('-').join('.') : '';
+	return [family, version].filter(Boolean).join(' ');
+}
+export function seatParts(p: Presence | undefined): {
+	engine: string;
+	model: string;
+	state: string;
+} {
+	if (!p) return { engine: '', model: '', state: '' };
+	if (!awake(p))
+		return {
+			engine: '',
+			model: '',
+			state: !p.state || p.state === 'empty' || p.state === 'idle' ? 'resting' : p.state
+		};
+	const body = p.body || p.shell || '';
+	const cut = body.indexOf('/');
+	const shell = cut < 0 ? body : body.slice(0, cut);
+	const core = cut < 0 ? '' : body.slice(cut + 1);
+	return {
+		engine: shell ? (ENGINES[shell.toLowerCase()] ?? capital(shell)) : '',
+		model: shell && core ? modelWord(shell, core) : '',
+		state: p.state ?? ''
+	};
+}
+
 // The resident row, as sentences. Empty when the index has no presence yet.
 export function residentText(p: Presence | undefined, fuel: Fuel[] | undefined): string[] {
 	if (!p) return [];

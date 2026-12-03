@@ -15,7 +15,14 @@
 	import { site } from '$lib/site';
 	import './board.css';
 	import { arrange, bst, byThread, SETTLED, sortThreads, wanted } from '../order.ts';
-	import { headerFuel, leadName, machinesTitle, residentClosed, residentText } from '../parts.ts';
+	import {
+		headerFuel,
+		leadName,
+		machinesTitle,
+		residentClosed,
+		residentText,
+		seatParts
+	} from '../parts.ts';
 	import { barGauge } from '../../loomSnapshot.ts';
 	import FuelMarks from '../../FuelMarks.svelte';
 	import { INBOX } from '../sides.ts';
@@ -163,6 +170,8 @@
 		if (!page.state.conversation) pushState('', { ...page.state, conversation: true });
 	};
 	const closed = $derived(residentClosed(b.model?.presence, b.model?.fuel));
+	// who is in the seat, after the name in the conversation bar (his 12400)
+	const seat = $derived(seatParts(b.model?.presence));
 	// Closed until he taps. A newer snapshot updates the words and leaves this open.
 	let residentOpen = $state(false);
 	// A newer page (v44hse5kpf, 4912; his steer 4a46d017): never reloaded for him. A tiny `update` mark beside the
@@ -509,6 +518,17 @@
 	});
 </script>
 
+{#snippet seatLine()}
+	{#if seat.state}<span
+			class="seat-who"
+			data-seat
+			title={[seat.engine, seat.model, seat.state].filter(Boolean).join(' · ')}
+			>{#if seat.engine}<span class="seat-engine">· {seat.engine}</span>{#if seat.model}<span
+						class="seat-model">&nbsp;{seat.model}</span
+					>{/if}{/if}<span class="seat-state">&nbsp;· {seat.state}</span></span
+		>{/if}
+{/snippet}
+
 {#snippet composer(thread?: string, box?: string, onPull?: () => void)}
 	<RenderScope name="Composer"><Composer {thread} {box} {onPull} /></RenderScope>
 {/snippet}
@@ -631,6 +651,7 @@
 							<div class="chat-head">
 								<Face onclick={() => void b.go(INBOX)} />
 								<h2>brnrd</h2>
+								{@render seatLine()}
 							</div>
 							{#if b.conversationWish}<div class="conversation-wish">
 									<button
@@ -695,6 +716,7 @@
 			<div class="chat-head">
 				<button type="button" class="home" aria-label="Back" onclick={() => b.home()}>‹</button>
 				<h2>brnrd</h2>
+				{@render seatLine()}
 				<Face onclick={() => void openChat()} />
 			</div>
 			<ConversationSheet />

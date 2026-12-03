@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { awake, residentClosed, residentText } from './parts.ts';
+import { awake, residentClosed, residentText, seatParts } from './parts.ts';
 import type { Fuel, Presence } from './types.ts';
 
 const fuel: Fuel[] = [
@@ -187,4 +187,28 @@ describe('awake', () => {
 			assert.equal(awake(state ? { state } : {}), false);
 		assert.equal(awake(undefined), false);
 	});
+});
+
+it('the seat names the engine and its model as a person says them, and an empty seat only its rest', () => {
+	const seat = (body: string, state = 'working') => seatParts({ state, body });
+	assert.deepEqual(seat('claude/fable'), { engine: 'Claude', model: 'Fable', state: 'working' });
+	assert.deepEqual(seat('claude/opus', 'holding'), {
+		engine: 'Claude',
+		model: 'Opus',
+		state: 'holding'
+	});
+	assert.equal(seat('claude/claude-fable-5-2').model, 'Fable 5.2');
+	assert.equal(seat('claude/claude-haiku-4-5-20251001').model, 'Haiku 4.5');
+	assert.equal(seat('codex/gpt-6.1-sol').model, 'GPT-6.1-Sol');
+	assert.deepEqual(seat('grok/grok-4.7'), { engine: 'Grok', model: '4.7', state: 'working' });
+	// the harness picks the model: the engine alone
+	assert.deepEqual(seat('claude'), { engine: 'Claude', model: '', state: 'working' });
+	// nobody in the seat: the resting state, no engine and no model, though the last body is known
+	assert.deepEqual(seatParts({ state: 'empty', last_body: 'claude/fable', shell: 'claude' }), {
+		engine: '',
+		model: '',
+		state: 'resting'
+	});
+	assert.equal(seatParts({ state: 'parked', last_body: 'claude/fable' }).state, 'parked');
+	assert.deepEqual(seatParts(undefined), { engine: '', model: '', state: '' });
 });

@@ -2729,6 +2729,34 @@
 	font-size: 22px;
 	cursor: pointer;
 }
+/* who is in the seat, after the name in the conversation bar (his 12400): small and grey, on one line. Where the bar is
+   short, the state goes first, then the model; the engine stays. */
+.brd .chat-head {
+	container: seat-bar / inline-size;
+}
+.brd .chat-head .seat-who {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	color: #8a857c;
+	font-size: 12px;
+	font-weight: 400;
+}
+.brd .conversation-sheet .chat-head:has(.seat-who) h2 {
+	flex: 0 0 auto;
+}
+@container seat-bar (max-width: 330px) {
+	.brd .chat-head .seat-engine ~ .seat-state {
+		display: none;
+	}
+}
+@container seat-bar (max-width: 270px) {
+	.brd .chat-head .seat-model {
+		display: none;
+	}
+}
 /* the resident's face (Face.svelte): ink and moving while a body works, grey and still when none does */
 .brd .face {
 	flex: 0 0 auto;
