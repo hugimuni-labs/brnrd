@@ -19,7 +19,8 @@
 	});
 </script>
 
-<section class="overview" id="overview" aria-label="overview">
+<!-- the list: it takes the desktop's keys (deskKeys.ts), so it can hold the focus -->
+<section class="overview" id="overview" aria-label="overview" tabindex="-1">
 	<PhonePlaces bind:place bind:picked />
 	{#if place === 'work'}<PhoneWork bind:picked onGoalDetails={() => onCalls('goals')} />{/if}
 </section>

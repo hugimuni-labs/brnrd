@@ -181,6 +181,10 @@
 	box-shadow: 5px 0 0 #0000000a;
 }
 /* Distance one, the overview: the first column on a desktop, the first screen on a phone. */
+/* the list holds the focus for the desktop's keys (deskKeys.ts); the picked item carries the mark */
+.brd #overview:focus {
+	outline: none;
+}
 .brd #overview {
 	flex: 0 0 260px;
 	min-width: 0;

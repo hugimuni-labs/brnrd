@@ -159,6 +159,8 @@
 					{:else}
 						<button
 							type="button"
+							data-act="answer"
+							title="Answer (r)"
 							disabled={b.sending.has(call.wish)}
 							onclick={() => b.startPhoneAnswer(call.wish)}>Answer</button
 						>
@@ -182,11 +184,15 @@
 					<button
 						type="button"
 						data-act="agree"
+						title="Agree (a)"
 						disabled={b.sending.has(call.wish)}
 						onclick={() => b.answer(call.wish, 'agree', call.delivery_id)}>Agree</button
 					>
-					<button type="button" onclick={() => b.answer(call.wish, 'correct', call.delivery_id)}
-						>Correct</button
+					<button
+						type="button"
+						data-act="correct"
+						title="Correct (c)"
+						onclick={() => b.answer(call.wish, 'correct', call.delivery_id)}>Correct</button
 					>
 				{/if}
 			</div>
