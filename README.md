@@ -66,11 +66,15 @@ the resident should back up its memory or open PRs. The full walk is at
 
 ## Check how much of your plan could go unused
 
-With a signed-in Claude Code or Codex CLI on PATH, run:
+With [uv](https://docs.astral.sh/uv/), git, and a signed-in Claude Code or
+Codex CLI on PATH, run:
 
 ```bash
-uvx brnrd plan-check
+uvx --from git+https://github.com/hugimuni-labs/brnrd brnrd plan-check
 ```
+
+It builds this repository in a throwaway environment and installs nothing
+on PATH. If brnrd is already installed, `brnrd plan-check` is the same check.
 
 This runs your signed-in `claude` and `codex` once each to read quota. They
 may update their usual state, and the check sends no prompt. Claude opens

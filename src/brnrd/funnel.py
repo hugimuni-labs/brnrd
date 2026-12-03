@@ -175,6 +175,7 @@ def _signup_rows(db: Session, start: dt.datetime, end: dt.datetime) -> MappingRe
             messages.with_only_columns(func.max(Event.created_at)).scalar_subquery().label("last_message"),
             select(func.min(ledger.created_at)).where(ledger.account_id == Account.id, ledger.op == _PAID_OP)
             .scalar_subquery().label("first_paid_invoice"),
+            Account.deleted_at.label("account_deleted"),
         )
         .where(Account.created_at >= start, Account.created_at < end)
         .order_by(Account.created_at.desc(), Account.id)
@@ -186,7 +187,12 @@ def _account_row(signup: RowMapping) -> dict[str, Any]:
     row["github_login"] = row["github_login"] or None
     row["chat_paired"] = row["chat_paired"] or "none"
     row["stopped_at"] = _stopped_at(row)
-    for key in ("signed_up", "first_computer_connected", "last_daemon_sighting", "last_message", "first_paid_invoice"):
+    if row["account_deleted"] is not None:
+        # Deletion erases the login, computers, repos, routes and messages, so
+        # the step read from what is left is a floor, not where the person stopped.
+        row["stopped_at"] = f"deleted, at least: {row['stopped_at']}"
+    for key in ("signed_up", "first_computer_connected", "account_deleted", "last_daemon_sighting", "last_message",
+                "first_paid_invoice"):
         stamp = _naive(row[key])
         row[key] = stamp.isoformat(timespec="minutes") + "Z" if stamp is not None else None
     return row
