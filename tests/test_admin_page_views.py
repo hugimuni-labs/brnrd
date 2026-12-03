@@ -113,11 +113,14 @@ def test_metrics_uses_operator_gate_and_renders_fourteen_utc_days(tmp_path):
         db.add(PageViewCount(day=oldest, path="/learn/oldest", referer_host="", ua_family="chrome", status=200, views=1))
         db.add(PageViewCount(day=oldest - dt.timedelta(days=1), path="/learn/outside", referer_host="", ua_family="chrome", status=200, views=1))
         db.commit()
+    # The campaign visits come from a client with no session: a signed-in request is not counted.
+    visitor = TestClient(client.app)
     for ua in ("Chrome/120", "Twitterbot/1.0"):
-        client.get(
+        visitor.get(
             "/hi", headers={"referer": "https://t.co/private", "user-agent": ua},
             follow_redirects=False,
         )
+    client.get("/hi", headers={"referer": "https://t.co/private", "user-agent": "Chrome/120"}, follow_redirects=False)
 
     response = client.get("/metrics")
     assert response.status_code == 200
@@ -126,7 +129,8 @@ def test_metrics_uses_operator_gate_and_renders_fourteen_utc_days(tmp_path):
     assert response.text.count("<th scope='row'>") == 22
     year, week, _ = today.isocalendar()
     assert f"{year}-W{week:02d}" in response.text
-    # Landing 8 (bots left out), /hi 1, signups 1 (the operator's login is left out).
+    # Landing 8 (bots left out), /hi 1 (the bot and the signed-in operator's click left out), signups 1 (the
+    # operator's login is left out).
     assert f"<th scope='row'>{today}</th><td>8</td><td>1</td><td>1</td><td>0</td><td>0</td><td>0</td><td>0</td>" in response.text
     assert f"<th scope='row'>{oldest}</th><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td>" in response.text
     assert "<td>/hi</td><td>t.co</td><td>1</td><td>1</td>" in response.text

@@ -10,8 +10,8 @@ What is stored, and what is not — the whole privacy argument is this table:
 
 It is a *counter*, not a log. There is no row per visit, so nothing at rest can
 be replayed into a visitor's trail. No IP address (never read), no query string
-(dropped before the path is normalised), no cookie (never set or read), no
-user id, no full user-agent (reduced to a coarse family), no full referer (only
+(dropped before the path is normalised), no cookie set and no cookie's value
+read (see "Signed-in requests" below), no user id, no full user-agent (reduced to a coarse family), no full referer (only
 its host). Nothing leaves this database, so no sub-processor is added: the
 counter rides the managed PostgreSQL the app already uses. A container
 filesystem is not state on this deployment (``deploy/runtime-contract.md``), so
@@ -26,6 +26,14 @@ mint rows. A campaign path counts only its 302. ``/hi`` is always one;
 row: a download of the
 script, which counts bots and people reading it as well as installs.
 Signed-in surfaces are never touched.
+
+Signed-in requests: ``/`` is the landing for a stranger and the board for a
+signed-in person, one document for both, so until 2026-12-03 every board open
+was counted as a landing view. A request that carries the session cookie is
+now not counted at all, on any path. Only the cookie's presence is tested; its
+value is not read here, nothing about it is stored, and the result is one
+request fewer in the counter. Counts before that date include the team's own
+board opens and cannot be corrected: the table never knew which they were.
 
 Limit, stated: a CDN in front of the origin can answer a cacheable page
 without this process ever seeing the request, so counts are a floor on
@@ -152,10 +160,12 @@ class PageViewMiddleware:
 
     def __init__(
         self, app: ASGIApp, *, factory: sessionmaker, campaigns: frozenset[str] = frozenset({PROMO_PATH}),
+        session_cookie: str = "brnrd_session",
     ) -> None:
         self.app = app
         self.factory = factory
         self.campaigns = campaigns
+        self._signed_in = re.compile(rb"(?:^|;)\s*" + re.escape(session_cookie.encode("latin-1")) + rb"=[^;\s]")
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http" or scope.get("method") != "GET":
@@ -179,6 +189,9 @@ class PageViewMiddleware:
         if status not in counted_statuses:
             return
         headers = {k: v for k, v in scope.get("headers") or ()}
+        # A signed-in person opening the board is not a visit to the landing.
+        if any(k == b"cookie" and self._signed_in.search(v) for k, v in scope.get("headers") or ()):
+            return
         try:
             await anyio.to_thread.run_sync(
                 lambda: record_view(
