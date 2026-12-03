@@ -43,7 +43,9 @@ from __future__ import annotations
 import calendar
 import json
 import os
+import queue
 import subprocess
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -165,6 +167,22 @@ def _probe_env(env: dict[str, str] | None = None) -> dict[str, str]:
     return base
 
 
+def _read_rate_limit_reply(stdout, reply: queue.Queue) -> None:
+    try:
+        # The server can interleave unsolicited notifications with the reply.
+        for line in stdout:
+            try:
+                message = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(message, dict) and message.get("id") == 2:
+                reply.put(message)
+                return
+    except (OSError, ValueError):
+        pass
+    reply.put(None)
+
+
 def probe_rate_limits(
     *,
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
@@ -209,27 +227,16 @@ def probe_rate_limits(
             proc.stdin.write(json.dumps(message) + "\n")
         proc.stdin.flush()
 
-        # The server interleaves unsolicited notifications (config warnings,
-        # remote-control status) with responses; read until our id lands.
-        while time.monotonic() < deadline:
-            line = proc.stdout.readline()
-            if not line:
-                return None
-            try:
-                message = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if not isinstance(message, dict) or message.get("id") != 2:
-                continue
-            if "error" in message:
-                return None
-            result = message.get("result")
-            if not isinstance(result, dict):
-                return None
-            levels = parse_rate_limits(result)
-            return levels if "quota" in levels else None
-        return None
-    except (OSError, ValueError, AssertionError):
+        reply: queue.Queue = queue.Queue()
+        threading.Thread(
+            target=_read_rate_limit_reply, args=(proc.stdout, reply), daemon=True,
+        ).start()
+        message = reply.get(timeout=max(0.0, deadline - time.monotonic()))
+        if message is None or "error" in message:
+            return None
+        levels = parse_rate_limits(message.get("result"))
+        return levels if "quota" in levels else None
+    except (OSError, ValueError, AssertionError, queue.Empty):
         return None
     finally:
         if proc is not None:

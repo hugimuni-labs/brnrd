@@ -216,6 +216,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = parser.add_subparsers(dest="command", required=True, metavar="<command>")
 
+    p = sub.add_parser(
+        "plan-check", help="check unused Claude Code and Codex quota",
+        description=(
+            "Runs your signed-in claude and codex once each to read quota. "
+            "They may update their usual state, and the check sends no prompt."
+        ),
+    )
+    p.set_defaults(func=cmd_plan_check)
+
     p = sub.add_parser("init", help="set up a repo for brnrd")
     p.add_argument("url", nargs="?", default=None, help="clone URL (optional)")
     # #507: `brnrd init` is one verb. The interview wake is what init *is*
@@ -1681,6 +1690,12 @@ def _maybe_repo_root() -> Path | None:
         return _repo_root()
     except (RuntimeError, SystemExit):
         return None
+
+
+def cmd_plan_check(args):
+    from .plan_check import run
+
+    run()
 
 
 def cmd_init(args):
