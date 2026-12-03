@@ -191,6 +191,36 @@
 
 	<section
 		class="ignite mt-16 sm:mt-20"
+		style="--ignite-delay: 180ms"
+		aria-labelledby="landing-comparison"
+	>
+		<h2 id="landing-comparison" class="eyebrow">when to use brnrd</h2>
+		<ul class="panel mt-5 divide-y divide-stone-800">
+			<li class="px-4 py-3 sm:grid sm:grid-cols-[15rem_1fr] sm:gap-4">
+				<h3 class="font-mono text-sm font-semibold text-amber-100">Claude Code Remote Control</h3>
+				<p class="text-sm leading-relaxed text-stone-300">
+					Use it to steer your Claude Code session from your phone. brnrd carries work across
+					sessions.
+				</p>
+			</li>
+			<li class="px-4 py-3 sm:grid sm:grid-cols-[15rem_1fr] sm:gap-4">
+				<h3 class="font-mono text-sm font-semibold text-amber-100">OpenClaw</h3>
+				<p class="text-sm leading-relaxed text-stone-300">
+					It’s a self-hosted assistant in your chats. brnrd can hand work from Claude Code to Codex
+					when quota runs out.
+				</p>
+			</li>
+			<li class="px-4 py-3 sm:grid sm:grid-cols-[15rem_1fr] sm:gap-4">
+				<h3 class="font-mono text-sm font-semibold text-amber-100">Hermes Agent</h3>
+				<p class="text-sm leading-relaxed text-stone-300">
+					It learns from past sessions. brnrd keeps its memory in a Git repo you can read.
+				</p>
+			</li>
+		</ul>
+	</section>
+
+	<section
+		class="ignite mt-16 sm:mt-20"
 		style="--ignite-delay: 200ms"
 		aria-label="how work moves through brnrd"
 	>
