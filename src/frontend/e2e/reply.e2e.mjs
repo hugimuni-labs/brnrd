@@ -186,7 +186,8 @@ test("an ask's answer wins the box and the send over a reply", async () => {
 test('on a desktop pointer the reply control shows on hover and from the keyboard, and a held mouse selects text', async (t) => {
 	const D = await open({ parts: talk(), viewport: { width: 1280, height: 900 } });
 	t.after(() => D.close());
-	const letter = D.page.locator('[data-column="inbox"] article.letter.resident').first();
+	// a desktop's chat is the phone's, standing beside the places (desk-flow)
+	const letter = D.page.locator(`.desk-chat article[data-letter="${MINE}"]`);
 	await letter.waitFor();
 	const id = await letter.getAttribute('data-letter');
 	const words = (await letter.locator('.body').innerText()).slice(0, 12);

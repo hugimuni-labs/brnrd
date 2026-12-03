@@ -255,13 +255,17 @@ test('a jump opens its wish above the conversation; another jump or the close cl
 });
 
 test('a ref to a strand stays where the board is and says so on the ref', async () => {
+	// a result naming a strand, in bravo's timeline: the brnrd chat draws its letters as plain words
 	const parts = fixture();
-	const reply = parts['thread/inbox'].letters.find((l) => l.from?.startsWith('s-test-brav'));
-	reply.body = 'handed to s-test-zulu90/x1abc for the rest';
-	const B = await open({ parts: reindex(parts) });
+	parts['thread/bravo'].wishes[0].results = [
+		{ ref: 's-test-zulu90/x1abc', kind: 'doc', line: 'handed on', at: at(50), delivered: true }
+	];
+	const B = await open({ parts: reindex(parts), opened: 'bravo' });
 	try {
 		const before = await B.page.evaluate(() => window.__board.opened);
-		const ref = B.page.locator('.desk-chat button.ref').filter({ hasText: 's-test-zulu90/x1abc' });
+		const ref = B.page
+			.locator('[data-column="bravo"] button.ref')
+			.filter({ hasText: 's-test-zulu90/x1abc' });
 		await ref.click();
 		await ref.filter({ hasText: 'not on the board' }).waitFor();
 		assert.equal(await B.page.evaluate(() => window.__board.opened), before);
@@ -277,12 +281,12 @@ test('a ref to a strand stays where the board is and says so on the ref', async 
 
 for (const browserType of [chromium, webkit]) {
 	test(`${browserType.name()}: render recovery clears a poisoned place once and does not loop`, async () => {
-		const B = await open({ browserType });
+		// A steps field that is not a list throws only in alpha's own column: the places draw without it. Served from
+		// the first load, so a paint from chromium's cache holds the same parts as the server.
+		const parts = fixture();
+		parts['thread/alpha'].steps = 42;
+		const B = await open({ browserType, parts: reindex(parts) });
 		try {
-			// A steps field that is not a list throws only in alpha's own column: the places draw without it.
-			const parts = fixture();
-			parts['thread/alpha'].steps = 42;
-			B.loom.set(reindex(parts));
 			await B.page.addInitScript(() => {
 				if (!sessionStorage.getItem('board.recovered'))
 					localStorage.setItem(
