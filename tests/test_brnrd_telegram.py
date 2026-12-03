@@ -509,7 +509,8 @@ def test_no_daemon_online_gets_a_nudge_and_still_enqueues(env):
     )
     assert r.status_code == 200
     assert sends
-    assert "no brnrd of yours" in sends[0]["text"].lower()
+    assert sends[0]["text"].startswith("brnrd · automatic notice\n")
+    assert "No brnrd has checked in for this account yet." in sends[0]["text"]
     assert "account connect" in sends[0]["text"]
 
     with app.state.SessionLocal() as db:
@@ -573,15 +574,33 @@ def test_a_daemon_parked_in_its_long_poll_reads_online(env, monkeypatch):
     assert seen == [True], "a daemon inside its long-poll must read online to the webhook"
 
 
-def test_stale_daemon_heartbeat_names_last_seen_and_no_remedy(env):
-    """#1486 — the live incident: a *paired* account whose daemon has gone
-    quiet (asleep, offline, rebooting) is not the same as never-paired, and
-    every remedy `_NO_RUNNER_TEXT` names is destructive against a working
-    install that only needs to be left alone. Measured 2026-08-18: the
-    maintainer re-ran `brnrd account connect` on a healthy laptop because
-    this branch used to hand out that exact instruction. The negative
-    assertion on `account connect` is the whole point of the issue — this
-    reply must never suggest re-pairing a live account."""
+@pytest.mark.parametrize(
+    ("quiet_for", "expected_notices"),
+    [
+        pytest.param(timedelta(minutes=2, seconds=30), [], id="brief-restart"),
+        pytest.param(
+            timedelta(minutes=6),
+            [
+                "brnrd · automatic notice\n"
+                "Your message is saved. The brnrd on your computer last checked in 6 minutes ago "
+                "and is not answering right now. It may be asleep, offline or restarting. "
+                "Nothing to do: the reply comes when it is back."
+            ],
+            id="away-for-six-minutes",
+        ),
+        pytest.param(
+            timedelta(hours=1),
+            [
+                "brnrd · automatic notice\n"
+                "Your message is saved. The brnrd on your computer last checked in 1 hour ago "
+                "and is not answering right now. It may be asleep, offline or restarting. "
+                "Nothing to do: the reply comes when it is back."
+            ],
+            id="away-for-an-hour",
+        ),
+    ],
+)
+def test_stale_daemon_heartbeat_still_enqueues(env, quiet_for, expected_notices):
     app, client, sends = env
     acc = _account(client)
     rid = _repo(client, acc)
@@ -597,7 +616,7 @@ def test_stale_daemon_heartbeat_names_last_seen_and_no_remedy(env):
     # doesn't flip a flag announcing its own absence.
     with app.state.SessionLocal() as db:
         daemon = db.execute(select(Daemon)).scalar_one()
-        daemon.last_seen_at = datetime.now(timezone.utc) - timedelta(minutes=6)
+        daemon.last_seen_at = datetime.now(timezone.utc) - quiet_for
         db.commit()
 
     r = client.post(
@@ -606,22 +625,7 @@ def test_stale_daemon_heartbeat_names_last_seen_and_no_remedy(env):
         headers=_HDR,
     )
     assert r.status_code == 200
-    assert sends
-    text = sends[0]["text"]
-    assert "account connect" not in text, (
-        "the stale-heartbeat branch must never hand out the pairing remedy — "
-        "re-pairing a live account to fix a sleeping laptop is strictly worse "
-        "than waiting, and is exactly the live incident #1486 reports (the "
-        f"reply sent was: {text!r})"
-    )
-    assert "runners doctor" not in text, (
-        "no remedy at all is correct here, not a different remedy "
-        f"(the reply sent was: {text!r})"
-    )
-    assert "6 minutes ago" in text, (
-        "the reply must name when the daemon was last seen as a fact the "
-        f"reader can act on, not just claim it's unreachable (got: {text!r})"
-    )
+    assert [send["text"] for send in sends] == expected_notices
 
     with app.state.SessionLocal() as db:
         event = db.execute(select(Event).where(Event.source == "telegram")).scalar_one()
