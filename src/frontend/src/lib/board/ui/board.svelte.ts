@@ -107,13 +107,15 @@ export class Board {
 	phone = $state(false);
 	// The item he picked on a desktop's places (desk-flow): a Yours card, a Work row, a Made row or a News line, by
 	// key. Its thread is what stands in the thread column; an item without one (a News line) leaves that column as
-	// it was. `selectedThread` is that thread, so the mark goes when another way opens another thread.
+	// it was. A Yours card in no thread (the conversation's) stands there itself (Board.svelte). `selectedThread` is
+	// the thread, so the mark goes when another way opens another thread.
 	selected = $state<string | null>(null);
 	selectedThread = $state<string | null>(null);
 	choose(key: string, thread: string | null) {
 		this.sheetWish = null;
 		if (thread) void this.go(thread);
 		if (this.phone) return;
+		if (thread === 'inbox' && key.startsWith('call:')) this.opened = null;
 		this.selected = key;
 		// the conversation is the chat's own column, never the thread column's
 		this.selectedThread = thread === 'inbox' ? null : thread;

@@ -1,13 +1,9 @@
 <script lang="ts">
 	import Mark from '../../Mark.svelte';
-	import { kindWord, placeWord, WORDS, type PlaceMark } from '../../marks.ts';
-	import { strip } from '../calls.ts';
-	import ResultStrip from './ResultStrip.svelte';
+	import { placeWord, type PlaceMark } from '../../marks.ts';
+	import YoursCard from './YoursCard.svelte';
 	import Made from './Made.svelte';
-	import Rounds from './Rounds.svelte';
 	import { judgedDeliveries } from '../item.ts';
-	import type { Wish } from '../types.ts';
-	import { hm, threadColour } from '../text.ts';
 	import { board } from './board.svelte.ts';
 
 	let { place = $bindable(), picked = $bindable() }: { place: PlaceMark; picked: string | null } =
@@ -25,8 +21,6 @@
 	}
 	const goals = $derived(b.model?.goals ?? []);
 	const wishes = $derived(b.model?.wishes ?? []);
-	const byWish = $derived(new Map(wishes.map((w) => [w.wish, w])));
-	const byLetter = $derived(new Map(b.letters.map((l) => [l.id, l])));
 	// How long a thing has sat: since it arrived, or since his last letter about it when that came later.
 	// A letter of his from before it arrived is not a touch of it.
 	const sat = (c: { at: string; touched_at?: string }) =>
@@ -57,17 +51,6 @@
 	const tabs = $derived<PlaceMark[]>(
 		made.length || place === 'made' ? ['yours', 'work', 'made'] : ['yours', 'work']
 	);
-	function source(w: Wish | undefined) {
-		// Prefer a person's source, and keep the cited letter if only the resident's words gave rise to the wish.
-		const cited = (w?.says ?? []).map((s) => byLetter.get(s.id)).filter((l) => l != null);
-		const roots = cited.map((l) => (l.re ? (byLetter.get(l.re) ?? l) : l));
-		return (
-			roots.find((l) => l.person) ??
-			cited.find((l) => l.person) ??
-			cited[0] ??
-			w?.letters?.map((id) => byLetter.get(id)).find((l) => l?.person)
-		);
-	}
 	// A desktop picks a card by a click anywhere on it that is not one of its buttons or links (desk-flow §3).
 	const onCard = (e: MouseEvent, key: string, thread: string) => {
 		if (b.phone || (e.target as Element).closest('button, a, input, textarea, select, label'))
@@ -82,142 +65,8 @@
 
 {#snippet callRows(rows: typeof cards)}
 	{#each rows as { call, thread } (call.wish + ':' + (call.delivery_id ?? ''))}
-		{@const ask = call.kind === 'ask'}
-		{@const receipt = ask ? b.askReceipt(call.wish) : ''}
-		{@const own = byWish.get(call.wish)}
-		{@const w = (ask && call.parent ? byWish.get(call.parent) : undefined) ?? own}
-		{@const name = own?.thread || thread}
-		{@const artifact = strip(call, wishes)}
-		{@const key = 'call:' + call.wish + ':' + (call.delivery_id ?? '')}
-		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-		<article
-			class:ask
-			class:selected={b.selected === key}
-			style:--thread-colour={threadColour(name)}
-			data-yours-wish={call.wish}
-			data-key={key}
-			onclick={(e) => onCard(e, key, name)}
-		>
-			<div class="card-head">
-				<span
-					><Mark m={ask ? { kind: 'ask', state: 'open' } : { kind: 'delivery', state: 'open' }} />
-					<span>{ask ? kindWord('ask') : WORDS.judge}</span></span
-				>
-				<button type="button" class="thread-name" onclick={() => b.choose(key, name)}
-					>{name === 'inbox' ? 'conversation' : name}</button
-				>
-			</div>
-			{@render trail(w, ask ? 'ask' : 'delivery', () => b.openCall(call, thread))}
-			<p>{call.line}</p>
-			{#if call.result && call.result !== call.line && !artifact}<p class="support">
-					{call.result}
-				</p>{/if}
-			{#if !ask}<Rounds w={own} />{/if}
-			{#if artifact}
-				<div class="phone-result">
-					<ResultStrip
-						strip={artifact}
-						onOpen={() => {
-							b.sheetWish = call.wish;
-							b.go(name);
-						}}
-					/>
-				</div>
-			{/if}
-			{#if call.ask_type === 'action'}
-				<ol class="ask-steps">
-					{#each call.steps ?? [] as step, index (index)}
-						<li>
-							<pre>{step}</pre>
-							<button
-								type="button"
-								aria-label="Copy step {index + 1}"
-								onclick={() => copyStep(step)}>Copy</button
-							>
-						</li>
-					{/each}
-				</ol>
-			{:else if call.ask_type === 'choice'}
-				<p class="support">brnrd recommends {call.rec}</p>
-			{/if}
-			<div class="actions">
-				{#if receipt}
-					<p class="ask-feedback" role="status">{receipt}</p>
-				{:else if ask}
-					{#if call.actionable && call.ask_type === 'action'}
-						<button
-							type="button"
-							disabled={b.sending.has(call.wish)}
-							onclick={() => b.actOnAsk(call.wish, name, 'done', call.presentation)}>Done</button
-						>
-						<button
-							type="button"
-							disabled={b.sending.has(call.wish)}
-							onclick={() => b.actOnAsk(call.wish, name, 'decline', call.presentation)}
-							>Not doing it</button
-						>
-					{:else}
-						<button
-							type="button"
-							data-act="answer"
-							title="Answer (r)"
-							disabled={b.sending.has(call.wish)}
-							onclick={() => b.startPhoneAnswer(call.wish)}>Answer</button
-						>
-						{#if call.actionable && call.ask_type === 'choice'}
-							<button
-								type="button"
-								disabled={b.sending.has(call.wish)}
-								onclick={() => b.actOnAsk(call.wish, name, 'your-call', call.presentation)}
-								>Your call</button
-							>
-						{/if}
-					{/if}
-					{#if call.actionable}
-						<button
-							type="button"
-							disabled={b.sending.has(call.wish)}
-							onclick={() => b.actOnAsk(call.wish, name, 'later')}>Later</button
-						>
-					{/if}
-				{:else}
-					<button
-						type="button"
-						data-act="agree"
-						title="Agree (a)"
-						disabled={b.sending.has(call.wish)}
-						onclick={() => b.answer(call.wish, 'agree', call.delivery_id)}>Agree</button
-					>
-					<button
-						type="button"
-						data-act="correct"
-						title="Correct (c)"
-						onclick={() => b.answer(call.wish, 'correct', call.delivery_id)}>Correct</button
-					>
-				{/if}
-			</div>
-			{#if ask && b.askErrors.get(call.wish)}
-				<p class="ask-feedback ask-error" role="alert">{b.askErrors.get(call.wish)}</p>
-			{/if}
-		</article>
+		<YoursCard {call} {thread} onCopy={copyStep} onPick={onCard} />
 	{/each}
-{/snippet}
-
-{#snippet trail(w: Wish | undefined, item: string, open: () => void)}
-	{@const letter = source(w)}
-	<div class="trail">
-		{#if letter}
-			<button type="button" onclick={() => b.openThing(letter.id)}>letter {hm(letter.at)}</button>
-			<span aria-hidden="true">·</span>
-		{/if}
-		{#if w}
-			<button type="button" class="trail-wish" title={w.line} onclick={() => b.openThing(w.wish)}
-				>wish “{w.line}”</button
-			>
-			<span aria-hidden="true">·</span>
-		{/if}
-		<button type="button" onclick={open}>{item}</button>
-	</div>
 {/snippet}
 
 <nav class="phone-places" aria-label="Board places">
@@ -304,8 +153,9 @@
 					data-key={key}
 					onclick={() => !b.phone && b.choose(key, null)}
 				>
-					{row.resident ? 'brnrd closed' : 'Made'} · {row.w.thread ?? 'conversation'} · {row.result
-						.line || row.w.line}
+					{row.resident ? 'brnrd closed' : 'Made'} ·{#if row.w.thread && row.w.thread !== 'inbox'}
+						{row.w.thread} ·{/if}
+					{row.result.line || row.w.line}
 				</p>
 			{/each}
 		{/if}
@@ -315,20 +165,6 @@
 {/if}
 
 <style>
-	.ask-steps {
-		margin: 8px 0;
-		padding-inline-start: 1.5em;
-	}
-	.ask-steps pre {
-		margin: 4px 0;
-		white-space: pre-wrap;
-		overflow-wrap: anywhere;
-		user-select: text;
-	}
-	.ask-steps button {
-		min-height: 36px;
-		text-decoration: underline;
-	}
 	/* The phone's places stand at every width: the first screen on a phone, the first column on a desktop. */
 	.call-group,
 	.news-line {
@@ -403,123 +239,18 @@
 		grid-row: 1;
 		align-self: center;
 	}
-	.phone-goal small,
-	.trail {
+	.phone-goal small {
 		color: #555;
 	}
-	.phone-feed article {
-		border: 1px solid #ddd;
-		border-left: 4px solid var(--thread-colour);
-		padding: 10px;
-		margin: 0 0 9px;
-		overflow-wrap: anywhere;
-	}
-	.card-head {
-		display: flex;
-		justify-content: space-between;
-		align-items: baseline;
-		flex-wrap: wrap;
-		gap: 4px 10px;
-		font-size: 12px;
-	}
-	.card-head .thread-name {
-		color: var(--thread-colour);
-		font-weight: 700;
-	}
-	.trail {
-		display: flex;
-		align-items: baseline;
-		gap: 2px 6px;
-		margin-top: 6px;
-		font-size: 11px;
-	}
-	.trail button {
-		min-height: 34px;
-		white-space: nowrap;
-		text-decoration: underline;
-	}
-	.trail .trail-wish {
-		overflow: hidden;
-		text-overflow: ellipsis;
-		min-width: 0;
-	}
-	.card-head button {
-		min-height: 28px;
-	}
-	.phone-feed article p {
-		margin: 8px 0;
-		white-space: pre-wrap;
-	}
-	.phone-feed article.ask {
-		background: #fdeeec;
-		--mark-paper: #fdeeec;
-	}
-	.phone-feed .support {
-		color: #555;
-	}
-	.phone-result :global(.result-strip) {
-		display: flex;
-		width: 100%;
-		gap: 5px;
-		align-items: baseline;
-		padding: 6px;
-		margin-bottom: 8px;
-		border: 1px solid #ccc;
-		color: inherit;
-		font-size: 11px;
-	}
-	/* The card breaks long words anywhere, so the two labels must not shrink to a letter a line. */
-	.phone-result :global(.rs-kind),
-	.phone-result :global(.rs-go) {
-		flex: none;
-		white-space: nowrap;
-	}
-	.phone-result :global(.rs-line) {
-		min-width: 0;
-		text-align: left;
-	}
-	.phone-result :global(.rs-go) {
-		margin-left: auto;
-	}
-	.ask-feedback {
-		margin: 0;
-		font-weight: 600;
-	}
-	.ask-error {
-		margin-top: 8px;
-		color: #a5221b;
-	}
-	.actions {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 8px;
-	}
-	.actions button,
 	.phone-feed .clear {
 		padding: 6px 9px;
 		border: 1px solid #aaa;
-	}
-	.actions button:first-child {
-		border-color: #171717;
-		background: #171717;
-		color: white;
-		font-weight: 700;
-	}
-	.ask .actions button:first-child {
-		border-color: #a5221b;
-		background: #a5221b;
-	}
-	/* the item he picked on a desktop: its thread stands in the thread column */
-	.phone-feed article.selected {
-		outline: 2px solid #1f5fd1;
-		outline-offset: 1px;
 	}
 	.news-line.selected {
 		background: #eef3fc;
 		color: #171717;
 	}
 	@media (min-width: 800px) {
-		.phone-feed article:not(.selected),
 		.news-line {
 			cursor: pointer;
 		}
