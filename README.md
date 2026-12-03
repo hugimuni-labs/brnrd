@@ -7,7 +7,7 @@
 
 <p align="center">
   <strong>Message it the work. Come back to a result you can check.</strong><br>
-  brnrd runs the loom on the machine you leave on. Tell it the outcome once. It starts the agent sessions on the CLI plans you already have, keeps a thread per piece of work, and comes back with a pull request, a file, or a written answer.
+  brnrd keeps Claude Code or Codex working on the machine you leave on, reachable from your phone. Tell it the outcome once. The loom starts sessions on the CLI plans you already have, keeps a thread per piece of work, and comes back with a pull request, a file, or a written answer.
 </p>
 
 <p align="center">
@@ -181,6 +181,8 @@ still ships for existing installs; new installs need only the loom.
 this repo, re-measured by `scripts/receipt_line.py`). The loom, its threads
 and wishes, quota pacing and follow-main are what this repo runs on every
 day. The web board shows what each thread is doing and what it needs from you.
+Multi-machine failover and a setup a non-developer can finish unaided are
+still being built.
 
 If you want a quiet appliance, wait. If you want a coworker that lives on your
 machine and answers your phone, and you'll report the sharp edges: welcome in.
