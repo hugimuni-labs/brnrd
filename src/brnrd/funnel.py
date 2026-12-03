@@ -1,4 +1,4 @@
-"""Weekly growth counts from records the server already keeps.
+"""Weekly growth counts and signup milestones from existing server records.
 
 Visits and script downloads are the page-view counters (no row per visitor).
 Signups, install finished, day-3 return and paid subscriptions are distinct
@@ -22,17 +22,19 @@ import datetime as dt
 from typing import Any
 
 from sqlalchemy import func, select
+from sqlalchemy.engine import MappingResult, RowMapping
 from sqlalchemy.orm import Session
 
 from .config import Settings
 from .inbox import LOOM_DRAFT_SOURCE
-from .models import Account, BillingLedgerEntry, Daemon, Event, Repo
+from .models import Account, BillingLedgerEntry, ChannelRoute, Daemon, Event, Repo
 from .page_views import INSTALL_PATH, PageViewCount
 
 DAILY_DAYS = 14
 WEEKLY_WEEKS = 8
 DAY3 = dt.timedelta(days=3)
 _PAID_OP = "grant_subscriber_monthly"
+_PERSON_MESSAGE_SOURCES = ("telegram", "whatsapp", "web")
 
 NOTES = {
     "landing": (
@@ -105,7 +107,7 @@ def _day(value: Any) -> dt.date | None:
     return None
 
 
-def _returned(anchor: dt.datetime, *marks: Any) -> bool:
+def _returned(anchor: dt.datetime | None, *marks: Any) -> bool:
     start = _naive(anchor)
     if start is None:
         return False
@@ -127,6 +129,67 @@ def _blank(campaigns: tuple[str, ...]) -> dict[str, Any]:
 
 def _row(period: str, bucket: dict[str, Any]) -> dict[str, Any]:
     return {"period": period, **bucket, "campaigns": dict(bucket["campaigns"])}
+
+
+def _stopped_at(row: dict[str, Any]) -> str:
+    if row["first_paid_invoice"] is not None:
+        return "paid"
+    if _returned(row["first_computer_connected"], row["last_daemon_sighting"], row["last_message"]):
+        return "returned after 72 h"
+    if row["messages_from_person"]:
+        return "first message"
+    if row["chat_paired"] != "none":
+        return "chat paired"
+    if row["repos_connected"]:
+        return "repo connected"
+    if row["first_computer_connected"] is not None:
+        return "computer connected"
+    return "signed up"
+
+
+def _signup_rows(db: Session, start: dt.datetime, end: dt.datetime) -> MappingResult:
+    """Read each milestone independently so multiple related rows cannot inflate counts."""
+    ledger = BillingLedgerEntry
+    route = ChannelRoute
+    messages = (
+        select(Event.created_at)
+        .join(Repo, Repo.id == Event.repo_id)
+        .where(Repo.account_id == Account.id, Event.source.in_(_PERSON_MESSAGE_SOURCES))
+        .correlate(Account)
+    )
+    return db.execute(
+        select(
+            Account.github_login.label("github_login"),
+            Account.created_at.label("signed_up"),
+            Account.home_trial_started_at.label("first_computer_connected"),
+            select(func.max(Daemon.last_seen_at)).where(Daemon.account_id == Account.id)
+            .scalar_subquery().label("last_daemon_sighting"),
+            select(func.count(Repo.id)).where(Repo.account_id == Account.id)
+            .scalar_subquery().label("repos_connected"),
+            select(route.platform).where(
+                route.account_id == Account.id,
+                route.paired_principal_id.is_not(None),
+                route.platform.in_(("telegram", "whatsapp")),
+            ).order_by(route.created_at.desc(), route.id).limit(1).scalar_subquery().label("chat_paired"),
+            messages.with_only_columns(func.count(Event.seq)).scalar_subquery().label("messages_from_person"),
+            messages.with_only_columns(func.max(Event.created_at)).scalar_subquery().label("last_message"),
+            select(func.min(ledger.created_at)).where(ledger.account_id == Account.id, ledger.op == _PAID_OP)
+            .scalar_subquery().label("first_paid_invoice"),
+        )
+        .where(Account.created_at >= start, Account.created_at < end)
+        .order_by(Account.created_at.desc(), Account.id)
+    ).mappings()
+
+
+def _account_row(signup: RowMapping) -> dict[str, Any]:
+    row = dict(signup)
+    row["github_login"] = row["github_login"] or None
+    row["chat_paired"] = row["chat_paired"] or "none"
+    row["stopped_at"] = _stopped_at(row)
+    for key in ("signed_up", "first_computer_connected", "last_daemon_sighting", "last_message", "first_paid_invoice"):
+        stamp = _naive(row[key])
+        row[key] = stamp.isoformat(timespec="minutes") + "Z" if stamp is not None else None
+    return row
 
 
 def build(db: Session, settings: Settings, *, today: dt.date | None = None) -> dict[str, Any]:
@@ -165,12 +228,12 @@ def build(db: Session, settings: Settings, *, today: dt.date | None = None) -> d
     def keep(login: str | None) -> bool:
         return (login or "").lower() not in excluded
 
-    for created, login in db.execute(
-        select(Account.created_at, Account.github_login).where(Account.created_at >= start, Account.created_at < end)
-    ):
-        slot = _day(created)
-        if slot in counts and keep(login):
+    accounts = []
+    for signup in _signup_rows(db, start, end):
+        slot = _day(signup["signed_up"])
+        if slot in counts and keep(signup["github_login"]):
             counts[slot]["signups"] += 1
+            accounts.append(_account_row(signup))
 
     ledger = BillingLedgerEntry
     for login, received in db.execute(
@@ -252,5 +315,6 @@ def build(db: Session, settings: Settings, *, today: dt.date | None = None) -> d
         "tag_on_account": False,
         "days": days,
         "weeks": weeks,
+        "accounts": accounts,
         "notes": NOTES,
     }
