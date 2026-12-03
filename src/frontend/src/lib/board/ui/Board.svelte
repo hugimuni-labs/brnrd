@@ -1,4 +1,9 @@
 <script lang="ts">
+	import type { Letter } from '../types.ts';
+	import { timelineWishes } from '../timeline.ts';
+	import { allCalls, callsForThread } from '../calls.ts';
+	import ThreadTimeline from './ThreadTimeline.svelte';
+	import { threadColour } from '../text.ts';
 	import HomeAccess from '../../HomeAccess.svelte';
 	import { personLabel } from '../sides.ts';
 	import RenderScope from './RenderScope.svelte';
@@ -80,7 +85,21 @@
 	const by = $derived(byThread(b.letters));
 	const sorted = $derived(sortThreads(b.model?.threads || [], by));
 	const byId = $derived(new Map(sorted.map((t) => [t.id, t])));
+	let conversationLetters = $state.raw<Letter[]>();
+	const conversationIds = $derived(new Set(conversationLetters?.map((letter) => letter.id)));
 	const inbox = $derived(b.model?.threads.find((t) => t.id === INBOX) || { id: INBOX });
+	const historyWishes = $derived.by(() => {
+		const wishes = b.model?.wishes ?? [];
+		return timelineWishes(
+			wishes.filter((wish) => wish.says?.some((say) => conversationIds.has(say.id))),
+			wishes
+		);
+	});
+	const historyCalls = $derived(
+		callsForThread(inbox, historyWishes, allCalls(b.model?.threads ?? [])).filter((call) =>
+			historyWishes.some((wish) => wish.wish === call.wish)
+		)
+	);
 	const settled = $derived(sorted.filter((t) => bst(t) === 'settled'));
 
 	let order = $state<string[]>([]);
@@ -661,7 +680,7 @@
 										onclick={() => (b.conversationWish = null)}>×</button
 									><Ledger t={inbox} letters={[]} only={b.conversationWish} />
 								</div>{/if}
-							<ConversationSheet />
+							<ConversationSheet onTimelineLetters={(letters) => (conversationLetters = letters)} />
 							{#if twin && !conversationOpen}{@render composer(
 									shown ? INBOX : undefined,
 									'conv'
@@ -678,9 +697,20 @@
 									pane
 									onCopy={copyStep}
 								/>
-							</section>{:else}<p class="desk-none">
-								Pick a card or a row: its thread stands here.
-							</p>{/if}{/if}{/if}
+							</section>{:else}<section
+								class="desk-ask inbox-history"
+								aria-label="Main conversation timeline"
+								style:--h={threadColour(INBOX)}
+							>
+								<h2>Main conversation</h2>
+								<ThreadTimeline
+									t={inbox}
+									letters={conversationLetters ?? by.get(INBOX) ?? []}
+									provenance
+									wishes={historyWishes}
+									calls={historyCalls}
+								/>
+							</section>{/if}{/if}{/if}
 				{#each slots as id (id)}
 					<div
 						class="slot"

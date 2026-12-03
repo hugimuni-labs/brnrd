@@ -180,7 +180,7 @@ test('agree and correct in the outline post the wish, the verdict and the delive
 test('two deliveries on one wish read in order, and only the newest carries the buttons', async () => {
 	const B = await open({ parts: twoDeliveries(), opened: 'bravo' });
 	try {
-		await B.page.locator(`[data-column="bravo"] .timeline [data-wish="${BRAVO}"]`).waitFor();
+		await B.page.locator('[data-column="bravo"] .timeline > [data-item="d-2"]').waitFor();
 		const rows = B.page.locator('[data-column="bravo"] .timeline > [data-item^="d-"]');
 		assert.deepEqual(await rows.evaluateAll((rs) => rs.map((r) => r.dataset.item)), ['d-1', 'd-2']);
 		assert.equal(await rows.nth(0).locator('[data-act]').count(), 0);

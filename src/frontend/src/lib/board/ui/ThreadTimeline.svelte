@@ -1,8 +1,10 @@
 <script lang="ts">
+	import { tick } from 'svelte';
+	import { provenanceGraph, provenanceTrail } from '../provenance.ts';
 	import Mark from '../../Mark.svelte';
 	import { kindWord, label } from '../../marks.ts';
 	import { resultStrip } from '../calls.ts';
-	import { timeline, timelineLetters } from '../timeline.ts';
+	import { timeline, timelineLetters, type TimelineNode } from '../timeline.ts';
 	import { timeLabel } from '../youandme.ts';
 	import type { Call, Letter, Thread, Wish } from '../types.ts';
 	import Ref from './Ref.svelte';
@@ -13,22 +15,131 @@
 		t,
 		wishes,
 		letters,
-		calls
+		calls,
+		provenance = false
 	}: {
 		t: Thread;
 		wishes: Wish[];
 		letters: Letter[];
 		calls: Call[];
+		provenance?: boolean;
 	} = $props();
 	const b = board();
 	const known = $derived(timelineLetters(wishes, letters, b.model?.byId ?? new Map()));
 	const nodes = $derived(timeline(t, wishes, known, calls, b.pending));
+
+	let selected = $state<string | null>(null);
+	let list = $state<HTMLOListElement>();
+	let paths = $state.raw<{ to: string; d: string; ancestor: boolean; split: boolean }[]>([]);
+	const graph = $derived(
+		provenance
+			? provenanceGraph(
+					nodes.filter((n): n is TimelineNode => 'mark' in n),
+					wishes
+				)
+			: {}
+	);
+	const trail = $derived(selected && graph[selected] ? provenanceTrail(graph, selected) : null);
+	function trace(id: string) {
+		selected = id === selected ? null : id;
+	}
+
+	function clearTrace(event: KeyboardEvent) {
+		if (
+			event.key !== 'Escape' ||
+			event.defaultPrevented ||
+			!trail ||
+			!list?.getClientRects().length ||
+			(event.target instanceof Element &&
+				event.target.closest(
+					'input, textarea, select, [contenteditable], dialog, .write-page, [role="menu"]'
+				))
+		)
+			return;
+		selected = null;
+		event.preventDefault();
+	}
+
+	$effect(() => {
+		const element = list;
+		if (!provenance || !element) return;
+		// Keep text selectable and let disclosures, links and action buttons handle their own clicks.
+		const pickRow = (event: MouseEvent) => {
+			if (!(event.target instanceof Element) || event.target.closest('button, a, summary')) return;
+			const row = event.target.closest<HTMLElement>('[data-trace-node]');
+			const id = row?.dataset.traceNode;
+			if (id && !element.ownerDocument.getSelection()?.toString()) {
+				trace(id);
+				row.querySelector<HTMLButtonElement>('.trace-mark')?.focus({ preventScroll: true });
+			}
+		};
+		element.addEventListener('click', pickRow);
+		return () => element.removeEventListener('click', pickRow);
+	});
+
+	$effect(() => {
+		const element = list;
+		const edges = trail?.edges;
+		if (!element || !edges) return;
+		let current = true;
+		let observer: ResizeObserver | undefined;
+		void tick().then(() => {
+			if (!current) return;
+			const rows = Array.from(element.querySelectorAll<HTMLElement>('[data-trace-node]'));
+			const update = () => {
+				const y = new Map(
+					rows.map((row) => [
+						row.dataset.traceNode,
+						row.offsetTop + (row.querySelector('.trace-mark')?.clientHeight ?? 24) / 2
+					])
+				);
+				const active: number[] = [];
+				paths = edges
+					.map((edge) => {
+						const start = y.get(edge.from) ?? 0;
+						const end = y.get(edge.to) ?? 0;
+						return { ...edge, start, end };
+					})
+					.sort((a, b) => Math.min(a.start, a.end) - Math.min(b.start, b.end))
+					.map((edge) => {
+						const low = Math.min(edge.start, edge.end);
+						const lane = active.findIndex((end) => end <= low);
+						const index = lane < 0 ? active.length : lane;
+						active[index] = Math.max(edge.start, edge.end);
+						const x = Math.max(4, 40 - index * 7);
+						return {
+							...edge,
+							d: `M 52 ${edge.start} H ${x} V ${edge.end} H 52`
+						};
+					});
+			};
+			observer = new ResizeObserver(update);
+			observer.observe(element);
+			for (const row of rows) observer.observe(row);
+			update();
+		});
+		return () => {
+			current = false;
+			observer?.disconnect();
+		};
+	});
 </script>
 
-<ol class="timeline" aria-label="Thread history">
+<svelte:document onkeydown={clearTrace} />
+
+<ol class="timeline" class:traceable={provenance} bind:this={list} aria-label="Thread history">
+	{#if trail}
+		<li class="trace-lines" aria-hidden="true">
+			<svg width="54" height="100%">
+				{#each paths as path (path.to)}
+					<path d={path.d} class:ancestor={path.ancestor} class:split={path.split} />
+				{/each}
+			</svg>
+		</li>
+	{/if}
 	{#each nodes as n (n.id)}
 		{#if 'news' in n}
-			<li class="news">
+			<li class="news" class:trace-dim={!!trail}>
 				<Mark m={{ kind: 'letter', state: 'loom' }} />
 				<span>{n.line}</span>
 				<time datetime={n.at}>{timeLabel(n.at, b.now)}</time>
@@ -39,11 +150,26 @@
 				class="thread-node"
 				class:outline-wish={!!n.wish}
 				class:highlight={b.highlight === (n.item ?? n.id)}
+				class:trace-parent={trail?.parents.has(n.id)}
+				class:trace-selected={trail && selected === n.id}
+				class:trace-dim={trail && !trail.visible.has(n.id)}
+				data-trace-node={provenance ? n.id : undefined}
 				data-letter={n.letter?.id}
 				data-wish={n.wish}
 				data-item={n.item}
 			>
-				<Mark m={n.mark} />
+				{#if provenance}
+					<button
+						type="button"
+						class="trace-mark"
+						aria-label={'Trace ' +
+							kindWord(n.mark.kind) +
+							': ' +
+							(n.line.split('\n')[0].slice(0, 100) || 'Attachment')}
+						aria-pressed={selected === n.id}
+						onclick={() => trace(n.id)}><Mark m={n.mark} /></button
+					>
+				{:else}<Mark m={n.mark} />{/if}
 				<div class="node">
 					<div class="meta">
 						<span
@@ -60,7 +186,7 @@
 							<summary>{n.line.split('\n')[0].slice(0, 100)}…</summary>
 							<p>{n.line}</p>
 						</details>
-					{:else}<p>{n.line}</p>{/if}
+					{:else}<p>{n.line || (n.letter ? 'Attachment' : '')}</p>{/if}
 					{#if result}
 						{#if result.kind === 'link'}
 							<ResultStrip strip={result} />
@@ -105,12 +231,68 @@
 </ol>
 
 <style>
+	.trace-lines {
+		position: absolute;
+		inset: 0 auto 0 0;
+		pointer-events: none;
+	}
+	.trace-lines path {
+		stroke: #83917e;
+		stroke-width: 2;
+		fill: none;
+	}
+	.trace-lines .ancestor {
+		stroke: #7d8c99;
+		stroke-width: 3;
+	}
+	.trace-lines .split {
+		stroke-dasharray: 2 5;
+		stroke-linecap: round;
+	}
+	.trace-mark {
+		display: grid;
+		place-items: center;
+		padding: 3px 0;
+		border: 0;
+		background: none;
+		color: inherit;
+		cursor: pointer;
+	}
+	.trace-parent .node {
+		background: color-mix(in srgb, var(--h), white 94%);
+	}
+	.trace-selected .node {
+		background: color-mix(in srgb, var(--h), white 86%);
+		outline: 1px solid var(--h);
+	}
+	.trace-dim {
+		opacity: 0.55;
+	}
+	.traceable .thread-node {
+		cursor: pointer;
+	}
+	.traceable .thread-node:hover,
+	.traceable .thread-node:focus-within {
+		opacity: 1;
+	}
+	.traceable .thread-node:hover .trace-mark,
+	.trace-mark:focus-visible {
+		outline: 1px solid var(--h);
+		outline-offset: 2px;
+	}
+	.traceable .thread-node:hover .node {
+		outline: 1px solid var(--h);
+	}
 	.timeline {
+		position: relative;
 		list-style: none;
 		margin: 0;
 		padding: 4px 0;
 		display: grid;
 		gap: 7px;
+	}
+	.timeline.traceable {
+		padding-left: 52px;
 	}
 	.thread-node {
 		display: grid;

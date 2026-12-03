@@ -232,7 +232,7 @@
 {/snippet}
 
 {#if chronological}
-	<ThreadTimeline {t} {letters} wishes={chronologicalWishes} {calls} />
+	<ThreadTimeline {t} {letters} wishes={chronologicalWishes} {calls} provenance={!b.phone} />
 {:else}
 	<div class="lg">
 		{#each L.sections as section (section.k)}

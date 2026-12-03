@@ -48,15 +48,12 @@ for (const browserType of [chromium, webkit]) {
 				assert.equal(await page.locator(sel).count(), 0, `${sel} is cut`);
 			assert.doesNotMatch(await page.locator('footer').innerText(), /what waits in the middle/);
 			assert.ok(await page.locator('footer [data-page-version]').isVisible(), 'the version stays');
-			// the chat, with its face and its box, and one quiet line where the thread will stand
+			// the chat, with its face and its box, and the main conversation timeline where the thread will stand
 			const chat = await box(B, '#board > .desk-chat');
 			assert.match(await page.locator('.desk-chat .chat-head').innerText(), /brnrd/);
 			assert.ok(await page.locator('.desk-chat .chat-head .face').isVisible(), 'the face');
 			assert.ok(await page.locator('.desk-chat #say').isVisible(), "the chat's box");
-			assert.equal(
-				(await page.locator('#board > .desk-none').innerText()).trim(),
-				'Pick a card or a row: its thread stands here.'
-			);
+			assert.ok(await page.getByRole('region', { name: 'Main conversation timeline' }).isVisible());
 			const first = await box(B, '#overview');
 			assert.ok(Math.abs(first.width - 390) < 1, `the places are 390 wide: ${first.width}`);
 			assert.ok(Math.abs(chat.width - 400) < 1, `the chat is 400 wide: ${chat.width}`);
@@ -67,7 +64,7 @@ for (const browserType of [chromium, webkit]) {
 			await card.locator('p').first().click();
 			await page.locator(`${thread}[data-column="bravo"]`).waitFor();
 			assert.match(await card.getAttribute('class'), /selected/, 'the card carries the mark');
-			assert.equal(await page.locator('#board > .desk-none').count(), 0);
+			assert.equal(await page.locator('[aria-label="Main conversation timeline"]').count(), 0);
 			const third = await box(B, '#board > .slot.opened');
 			assert.ok(chat.x + chat.width <= third.x + 1 && third.width > 500, 'the thread at the right');
 			assert.ok(await page.locator(`${thread} .timeline`).isVisible(), "the phone's timeline");
@@ -101,9 +98,9 @@ for (const browserType of [chromium, webkit]) {
 				await page.locator('#overview .work-row[data-thread="alpha"]').getAttribute('class'),
 				/selected/
 			);
-			// Esc closes the thread: the quiet line again, no mark
+			// Esc closes the thread: the main conversation timeline returns, no mark
 			await page.keyboard.press('Escape');
-			await page.locator('#board > .desk-none').waitFor();
+			await page.locator('[aria-label="Main conversation timeline"]').waitFor();
 			assert.equal(await page.evaluate(() => window.__board.selected), null);
 			assert.deepEqual(B.errors, []);
 		} finally {
@@ -122,7 +119,11 @@ for (const browserType of [chromium, webkit]) {
 				chat.x >= first.x + first.width - 1 && chat.x + chat.width > 1000,
 				'the chat fills the rest'
 			);
-			assert.equal(await page.locator('#board > .desk-none').count(), 0, 'no quiet line here');
+			assert.equal(
+				await page.locator('[aria-label="Main conversation timeline"]').count(),
+				0,
+				'no third column at this width'
+			);
 			assert.ok(await page.locator('.desk-chat #say').isVisible(), "the chat's box, in its column");
 
 			// a card: its thread takes the chat's place

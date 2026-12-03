@@ -63,14 +63,18 @@ test('at 1280 a threadless Yours card has no tag, and picking it stands the ask 
 			await page.locator('#overview [data-yours-wish="w-charlie0000000"] .thread-name').innerText(),
 			'charlie'
 		);
-		// a fresh page: nothing picked, the quiet line
-		await page.locator('#board > .desk-none').waitFor();
+		// a fresh page: nothing picked, the main conversation timeline
+		await page.locator('[aria-label="Main conversation timeline"]').waitFor();
 		const shots = process.env.BRNRD_LOOSE_SHOTS;
 		// pick it by a click on its sentence
 		await card(B).locator('p').first().click();
-		const pane = page.locator('#board > .desk-ask');
+		const pane = page.locator('#board > .desk-ask[aria-label="the picked card"]');
 		await pane.waitFor();
-		assert.equal(await page.locator('#board > .desk-none').count(), 0, 'no Pick a card line');
+		assert.equal(
+			await page.locator('[aria-label="Main conversation timeline"]').count(),
+			0,
+			'the timeline gives way to the picked card'
+		);
 		assert.match(await card(B).getAttribute('class'), /selected/, 'the card carries the mark');
 		const asked = pane.locator(`[data-picked-wish="${LOOSE}"]`);
 		assert.equal((await asked.locator('p').first().innerText()).trim(), QUESTION, 'in full');
@@ -108,10 +112,10 @@ test('at 1280 a threadless Yours card has no tag, and picking it stands the ask 
 		await card(B).locator('p').first().click();
 		await pane.waitFor();
 		assert.equal(await page.locator('#board > .slot.opened').count(), 0, 'the thread closed');
-		// Esc lets it go: the quiet line again
+		// Esc lets it go: the main conversation timeline returns
 		await page.locator('#overview').focus();
 		await page.keyboard.press('Escape');
-		await page.locator('#board > .desk-none').waitFor();
+		await page.locator('[aria-label="Main conversation timeline"]').waitFor();
 		assert.equal(await pane.count(), 0);
 		assert.deepEqual(B.errors, []);
 	} finally {
@@ -129,7 +133,11 @@ test('at 390 the threadless card has no tag either, and the phone flow is otherw
 		await card(B).waitFor();
 		assert.equal(await card(B).locator('.thread-name').count(), 0);
 		assert.ok(await card(B).getByRole('button', { name: 'Answer', exact: true }).isVisible());
-		assert.equal(await B.page.locator('.desk-ask').count(), 0, 'no right column on a phone');
+		assert.equal(
+			await B.page.locator('.desk-ask[aria-label="the picked card"]').count(),
+			0,
+			'no right column on a phone'
+		);
 		if (process.env.BRNRD_LOOSE_SHOTS)
 			await B.page.screenshot({ path: join(process.env.BRNRD_LOOSE_SHOTS, 'after-390.png') });
 		assert.deepEqual(B.errors, []);
