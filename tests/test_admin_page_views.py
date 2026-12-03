@@ -6,6 +6,7 @@ import datetime as dt
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from brnrd.app import create_app
 from brnrd.config import Settings
@@ -381,6 +382,7 @@ def test_accounts_table_matches_private_json_and_funnel_cohort(accounts_client):
         "messages_from_person": 2,
         "last_message": "2026-11-23T12:05Z",
         "first_paid_invoice": None,
+        "account_deleted": None,
         "stopped_at": "first message",
     }
     assert rows["return"]["last_daemon_sighting"] == "2026-11-26T12:01Z"
@@ -391,3 +393,27 @@ def test_accounts_table_matches_private_json_and_funnel_cohort(accounts_client):
         assert f"<tr>{cells}</tr>" in page.text
     for private in ("hidden@example.test", "private-chat-principal", "private-token"):
         assert private not in response.text and private not in page.text
+
+
+def test_deleted_account_row_says_it_was_deleted(accounts_client):
+    from brnrd import account_deletion
+    from brnrd.models import Account
+
+    app = accounts_client.app
+    with app.state.SessionLocal() as db:
+        account = db.execute(select(Account).where(Account.github_login == "chat")).scalar_one()
+        account_deletion.delete_account(db, app.state.settings, account)
+        db.commit()
+
+    payload = accounts_client.get("/v1/admin/metrics").json()
+    page = accounts_client.get("/metrics").text
+    deleted = [row for row in payload["accounts"] if row["account_deleted"] is not None]
+    assert len(deleted) == 1 and len(payload["accounts"]) == 8
+    row = deleted[0]
+    assert row["github_login"] is None
+    assert row["signed_up"] == "2026-11-23T12:00Z"
+    assert row["first_computer_connected"] == "2026-11-23T12:01Z"
+    # The repo, the paired route and the daemon rows are erased with the account.
+    assert (row["repos_connected"], row["chat_paired"]) == (0, "none")
+    assert row["stopped_at"] == "deleted, at least: computer connected"
+    assert f"<td>{row['account_deleted']}</td><td>deleted, at least: computer connected</td>" in page

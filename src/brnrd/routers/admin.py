@@ -95,6 +95,7 @@ _ACCOUNT_COLUMNS = (
     ("messages_from_person", "Messages from the person"),
     ("last_message", "Last message recorded"),
     ("first_paid_invoice", "First paid invoice recorded"),
+    ("account_deleted", "Account deleted"),
     ("stopped_at", "Stopped at"),
 )
 
@@ -195,7 +196,9 @@ def metrics(request: Request, db: Session = Depends(get_db)) -> HTMLResponse:
   <p>Signups in the weekly window, newest first. Times are UTC. Message totals cover retained messages
     received via web, Telegram or WhatsApp. For accounts with both chat platforms, the newest paired route
     is shown. A daemon sighting or a retained message from the person at least 72 hours after the first
-    connection counts as a return here.</p>
+    connection counts as a return here. A deleted account has no login: deletion erases its computers, repos,
+    chat routes and messages, so its row keeps only the signup, first connection and invoice times, and the
+    step shown is the least it reached.</p>
   {_accounts_table(payload['accounts'])}
   <h2>Views by path and referrer</h2>
   <p>The last {funnel.DAILY_DAYS} days. Recognized bots are in their own column.</p>
