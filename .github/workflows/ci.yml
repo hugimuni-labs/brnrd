@@ -107,9 +107,9 @@ jobs:
   frontend:
     name: Frontend tests
     runs-on: ubuntu-latest
-    # A hung browser test must not hold main for six hours. The whole job takes about 20 minutes. On 2026-12-02 the apt mirror took 22 minutes to hand over webkit's
-    # libraries (brnrd#2970, run 46794955359) and the job was cut with 109 tests passed and none failed.
-    timeout-minutes: 50
+    # Browser dependency installation can take 35 minutes on a slow apt mirror.
+    # Give the browser suite its own deadline so installation cannot spend it.
+    timeout-minutes: 85
     permissions:
       contents: read
     defaults:
@@ -134,14 +134,17 @@ jobs:
           npx svelte-kit sync
           npm run check
       # The board over synthetic parts (e2e/fixture.mjs): vite dev + headless chromium.
-      - name: Board e2e
+      - name: Install Board e2e browsers
+        timeout-minutes: 45
         run: |
           # --with-deps fetches fonts with apt; when the Ubuntu mirrors do not resolve (2026-11-11,
           # three hours), install the browser alone: the runner image already has what the shell needs.
           # webkit: e2e/cache-fallback.e2e.mjs runs in Safari's engine
           npx playwright install --with-deps chromium webkit --only-shell \
             || npx playwright install chromium webkit --only-shell
-          npm run e2e
+      - name: Board e2e
+        timeout-minutes: 30
+        run: npm run e2e
 
   launcher:
     name: npm launcher package
