@@ -30,7 +30,7 @@
 
 	let selected = $state<string | null>(null);
 	let list = $state<HTMLOListElement>();
-	let paths = $state.raw<{ d: string; ancestor: boolean; split: boolean }[]>([]);
+	let paths = $state.raw<{ to: string; d: string; ancestor: boolean; split: boolean }[]>([]);
 	const graph = $derived(
 		provenance
 			? provenanceGraph(
@@ -40,13 +40,42 @@
 			: {}
 	);
 	const trail = $derived(selected && graph[selected] ? provenanceTrail(graph, selected) : null);
-	const shown = $derived(trail ? nodes.filter((n) => trail.visible.has(n.id)) : nodes);
-
-	async function trace(id: string | null) {
+	function trace(id: string) {
 		selected = id === selected ? null : id;
-		await tick();
-		if (selected) list?.parentElement?.scrollTo(0, 0);
 	}
+
+	function clearTrace(event: KeyboardEvent) {
+		if (
+			event.key !== 'Escape' ||
+			event.defaultPrevented ||
+			!trail ||
+			!list?.getClientRects().length ||
+			(event.target instanceof Element &&
+				event.target.closest(
+					'input, textarea, select, [contenteditable], dialog, .write-page, [role="menu"]'
+				))
+		)
+			return;
+		selected = null;
+		event.preventDefault();
+	}
+
+	$effect(() => {
+		const element = list;
+		if (!provenance || !element) return;
+		// Keep text selectable and let disclosures, links and action buttons handle their own clicks.
+		const pickRow = (event: MouseEvent) => {
+			if (!(event.target instanceof Element) || event.target.closest('button, a, summary')) return;
+			const row = event.target.closest<HTMLElement>('[data-trace-node]');
+			const id = row?.dataset.traceNode;
+			if (id && !element.ownerDocument.getSelection()?.toString()) {
+				trace(id);
+				row.querySelector<HTMLButtonElement>('.trace-mark')?.focus({ preventScroll: true });
+			}
+		};
+		element.addEventListener('click', pickRow);
+		return () => element.removeEventListener('click', pickRow);
+	});
 
 	$effect(() => {
 		const element = list;
@@ -58,7 +87,12 @@
 			if (!current) return;
 			const rows = Array.from(element.querySelectorAll<HTMLElement>('[data-trace-node]'));
 			const update = () => {
-				const y = new Map(rows.map((row) => [row.dataset.traceNode, row.offsetTop + 12]));
+				const y = new Map(
+					rows.map((row) => [
+						row.dataset.traceNode,
+						row.offsetTop + (row.querySelector('.trace-mark')?.clientHeight ?? 24) / 2
+					])
+				);
 				const active: number[] = [];
 				paths = edges
 					.map((edge) => {
@@ -73,10 +107,14 @@
 						const index = lane < 0 ? active.length : lane;
 						active[index] = Math.max(edge.start, edge.end);
 						const x = Math.max(4, 40 - index * 7);
-						return { ...edge, d: `M 52 ${edge.start} H ${x} V ${edge.end} H 52` };
+						return {
+							...edge,
+							d: `M 52 ${edge.start} H ${x} V ${edge.end} H 52`
+						};
 					});
 			};
 			observer = new ResizeObserver(update);
+			observer.observe(element);
 			for (const row of rows) observer.observe(row);
 			update();
 		});
@@ -87,22 +125,21 @@
 	});
 </script>
 
-{#if trail}<button type="button" class="all-items" onclick={() => trace(null)}
-		>← All timeline items</button
-	>{/if}
-<ol class="timeline" class:tracing={!!trail} bind:this={list} aria-label="Thread history">
+<svelte:document onkeydown={clearTrace} />
+
+<ol class="timeline" class:traceable={provenance} bind:this={list} aria-label="Thread history">
 	{#if trail}
 		<li class="trace-lines" aria-hidden="true">
 			<svg width="54" height="100%">
-				{#each paths as path}
+				{#each paths as path (path.to)}
 					<path d={path.d} class:ancestor={path.ancestor} class:split={path.split} />
 				{/each}
 			</svg>
 		</li>
 	{/if}
-	{#each shown as n (n.id)}
+	{#each nodes as n (n.id)}
 		{#if 'news' in n}
-			<li class="news">
+			<li class="news" class:trace-dim={!!trail}>
 				<Mark m={{ kind: 'letter', state: 'loom' }} />
 				<span>{n.line}</span>
 				<time datetime={n.at}>{timeLabel(n.at, b.now)}</time>
@@ -114,7 +151,8 @@
 				class:outline-wish={!!n.wish}
 				class:highlight={b.highlight === (n.item ?? n.id)}
 				class:trace-parent={trail?.parents.has(n.id)}
-				class:trace-selected={selected === n.id}
+				class:trace-selected={trail && selected === n.id}
+				class:trace-dim={trail && !trail.visible.has(n.id)}
 				data-trace-node={provenance ? n.id : undefined}
 				data-letter={n.letter?.id}
 				data-wish={n.wish}
@@ -124,14 +162,16 @@
 					<button
 						type="button"
 						class="trace-mark"
-						aria-label={'Trace ' + kindWord(n.mark.kind)}
+						aria-label={'Trace ' +
+							kindWord(n.mark.kind) +
+							': ' +
+							(n.line.split('\n')[0].slice(0, 100) || 'Attachment')}
 						aria-pressed={selected === n.id}
 						onclick={() => trace(n.id)}><Mark m={n.mark} /></button
 					>
 				{:else}<Mark m={n.mark} />{/if}
 				<div class="node">
 					<div class="meta">
-						{#if trail?.origin === n.id && n.letter}<strong>First linked letter ·</strong>{/if}
 						<span
 							>{n.mark.kind === 'ask' && n.mark.state === 'done'
 								? 'ask answered'
@@ -191,23 +231,18 @@
 </ol>
 
 <style>
-	.timeline {
-		position: relative;
-	}
-	.timeline.tracing {
-		padding-left: 52px;
-	}
 	.trace-lines {
 		position: absolute;
 		inset: 0 auto 0 0;
 		pointer-events: none;
 	}
 	.trace-lines path {
-		stroke: var(--h);
+		stroke: #83917e;
 		stroke-width: 2;
 		fill: none;
 	}
 	.trace-lines .ancestor {
+		stroke: #7d8c99;
 		stroke-width: 3;
 	}
 	.trace-lines .split {
@@ -230,21 +265,34 @@
 		background: color-mix(in srgb, var(--h), white 86%);
 		outline: 1px solid var(--h);
 	}
-	.all-items {
-		margin: 0 0 8px;
-		color: var(--h);
-		background: white;
-		border: 1px solid currentColor;
-		padding: 4px 8px;
+	.trace-dim {
+		opacity: 0.55;
+	}
+	.traceable .thread-node {
 		cursor: pointer;
 	}
-
+	.traceable .thread-node:hover,
+	.traceable .thread-node:focus-within {
+		opacity: 1;
+	}
+	.traceable .thread-node:hover .trace-mark,
+	.trace-mark:focus-visible {
+		outline: 1px solid var(--h);
+		outline-offset: 2px;
+	}
+	.traceable .thread-node:hover .node {
+		outline: 1px solid var(--h);
+	}
 	.timeline {
+		position: relative;
 		list-style: none;
 		margin: 0;
 		padding: 4px 0;
 		display: grid;
 		gap: 7px;
+	}
+	.timeline.traceable {
+		padding-left: 52px;
 	}
 	.thread-node {
 		display: grid;
