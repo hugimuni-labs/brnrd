@@ -231,6 +231,7 @@ test('at 900 wide a quiet and a settled thread open from their Work rows', async
 	await rows.getByRole('button', { name: /quiet$/ }).click();
 	await rows.locator('[data-thread="foxtrot"]').click();
 	await B.page.locator('#board > .slot.opened [data-column="foxtrot"]').waitFor();
+	await rows.getByRole('button', { name: /settled$/ }).click();
 	await rows.locator('[data-thread="golf"]').click();
 	await B.page.locator('#board > .slot.opened [data-column="golf"]').waitFor();
 	equal(await B.page.locator('[data-column="foxtrot"]').count(), 0, 'one thread at a time');

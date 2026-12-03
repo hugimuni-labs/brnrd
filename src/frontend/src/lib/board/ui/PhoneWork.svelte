@@ -2,6 +2,7 @@
 	import Mark from '../../Mark.svelte';
 	import { allCalls, callsForThread } from '../calls.ts';
 	import { threadWishes } from '../ledger.ts';
+	import { residentClose } from '../item.ts';
 	import { timeline, timelineLetters, timelineWishes, type TimelineNode } from '../timeline.ts';
 	import { bst, byThread, sortThreads } from '../order.ts';
 	import { hm, threadColour } from '../text.ts';
@@ -14,6 +15,7 @@
 	}: { picked: string | null; onGoalDetails: () => void } = $props();
 	const b = board();
 	let showQuiet = $state(false);
+	let showSettled = $state(false);
 	const threads = $derived(sortThreads(b.model?.threads ?? [], new Map()));
 	const wishes = $derived(b.model?.wishes ?? []);
 	const byWish = $derived(new Map(wishes.map((w) => [w.wish, w])));
@@ -54,14 +56,18 @@
 	);
 	const stateWord = (t: Thread) => {
 		const status = bst(t);
-		if (status === 'settled') return 'done';
+		if (status === 'settled') return 'settled';
 		if (judging.has(t.id) || t.row?.some(([, mark]) => mark === 'due')) return 'to judge';
 		if (status === 'seated') return 'working';
 		if (status === 'quiet') return 'quiet';
 		return 'waiting';
 	};
-	const active = $derived(visible.filter((t) => stateWord(t) !== 'quiet'));
+	// Live threads first, asides among them; quiet and settled each wait behind a control at the end (design.md §3).
+	const active = $derived(visible.filter((t) => !['quiet', 'settled'].includes(stateWord(t))));
 	const quiet = $derived(visible.filter((t) => stateWord(t) === 'quiet'));
+	const settled = $derived(visible.filter((t) => stateWord(t) === 'settled'));
+	// A settled thread whose last close was the resident's own carries Reopen, as Made does.
+	const reopenable = (t: Thread) => related(t).findLast((w) => residentClose(w));
 </script>
 
 {#snippet row(t: Thread)}
@@ -101,6 +107,24 @@
 			</span>
 		{/if}
 	</button>
+	{#if stateWord(t) === 'settled'}
+		{@const w = reopenable(t)}
+		{#if w}
+			<div class="reopen" data-reopen={t.id}>
+				{#if b.askReceipt(w.wish)}
+					<p role="status">{b.askReceipt(w.wish)}</p>
+				{:else}
+					<button
+						type="button"
+						disabled={b.sending.has(w.wish)}
+						onclick={() => b.actOnAsk(w.wish, w.thread ?? t.id, 'reopen', w.verdict?.id)}
+						>Reopen</button
+					>
+				{/if}
+				{#if b.askErrors.get(w.wish)}<p role="alert">{b.askErrors.get(w.wish)}</p>{/if}
+			</div>
+		{/if}
+	{/if}
 {/snippet}
 
 <div class="messages phone-work" aria-label="Work" data-work-rows>
@@ -124,6 +148,17 @@
 			onclick={() => (showQuiet = !showQuiet)}>{showQuiet ? '−' : '+'} {quiet.length} quiet</button
 		>
 		{#if showQuiet}{#each quiet as t (t.id)}{@render row(t)}{/each}{/if}
+	{/if}
+	{#if settled.length}
+		<button
+			type="button"
+			class="quiet-toggle"
+			data-settled-toggle
+			aria-expanded={showSettled}
+			onclick={() => (showSettled = !showSettled)}
+			>{showSettled ? '−' : '+'} {settled.length} settled</button
+		>
+		{#if showSettled}{#each settled as t (t.id)}{@render row(t)}{/each}{/if}
 	{/if}
 	{#if !visible.length}<p>No threads here.</p>{/if}
 </div>
@@ -187,6 +222,21 @@
 	}
 	.beads > span {
 		display: flex;
+		background: #fff;
+	}
+	.phone-work .reopen {
+		display: flex;
+		gap: 8px;
+		align-items: center;
+		padding: 0 8px 7px 11px;
+		border-bottom: 1px solid #ddd;
+		font-size: 12px;
+	}
+	.phone-work .reopen button {
+		min-height: 32px;
+		padding: 0 10px;
+		border: 1px solid #bbb;
+		border-radius: 4px;
 		background: #fff;
 	}
 	.phone-work .quiet-toggle,
