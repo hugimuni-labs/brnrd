@@ -6,16 +6,14 @@
 <p align="center"><strong>Local agents go brr. From anywhere.</strong></p>
 
 <p align="center">
-  <strong>A resident for the machine you leave on: Claude Code or Codex, kept at work 24/7, reachable from your phone.</strong><br>
-  brnrd runs the loom, a small service that wakes your coding agent with its own memory, hands it the letters you send from Telegram, WhatsApp or brnrd.dev, and keeps every piece of work in a thread until it lands. No API key: it runs the CLI subscriptions you already have. It leaves receipts: commits, PRs, a README you can read.
+  <strong>Message it the work. Come back to a result you can check.</strong><br>
+  brnrd runs the loom on the machine you leave on. Tell it the outcome once. It starts the agent sessions on the CLI plans you already have, keeps a thread per piece of work, and comes back with a pull request, a file, or a written answer.
 </p>
 
 <p align="center">
   <strong>3,810 commits on main · 3,051 by the resident · 2,039 merged PRs · since March 2026 · as of 2026-12-02.</strong><br>
   <sub>This repo is built with brnrd, by brnrd; the git log is the demo.</sub>
 </p>
-
-https://github.com/user-attachments/assets/2357758c-fa35-47ba-92b1-f02d51c338e3
 
 <p align="center">
   <img src="https://img.shields.io/badge/status-alpha-f59e0b" alt="alpha">
@@ -32,14 +30,15 @@ a place to come back to. A session ends and takes everything with it.
 **brnrd gives it a seat: a memory in git, a queue of work, and a line to you.**
 
 Write from your phone. The resident reads it, opens a thread, does the work,
-and answers in the same chat with a branch, a PR or a sourced answer. Close the
-laptop lid on the desk, not the one in your bag.
+and answers in the same chat with a branch, a PR or a sourced answer. Leave
+the machine running and take the phone.
 
 brnrd is **not another coding agent.** It runs the one you chose, on your
 machine, under your accounts.
 
-**Reach it from Telegram, WhatsApp, brnrd.dev or a page on this machine.** Or
-run your own Telegram bot, with more locally managed connectors coming.
+**Reach it from Telegram, WhatsApp, GitHub or brnrd.dev.** On this machine,
+use the local board or pair your own Telegram bot. The local runtime is free.
+For hosted reach, see [pricing](https://brnrd.dev/pricing).
 
 ## ✦ Install
 
@@ -50,7 +49,8 @@ brnrd setup
 
 The first line clones `main` to `~/.brnrd/src`, installs it editable in a
 separate Python environment, and puts the launcher on PATH. It fetches the
-matching board build; Node is needed only to build your own frontend changes.
+matching board build when available; Node is needed only to build the board
+from source.
 `brnrd setup` picks the AI and the doors, pairs them, and waits for your first
 message to reach the resident.
 
@@ -60,8 +60,9 @@ it, and migrates an existing loom service with status readback. A new
 install leaves service setup to `brnrd setup`. `--dev` remains an alias.
 The resident receives offers from green `main` commits and chooses when to merge.
 
-You need git, a signed-in `claude` or `codex` on PATH, and `gh` signed in if
-the resident should back up its memory or open PRs. The full walk is at
+You need git and at least one signed-in agent CLI on PATH: Claude Code
+(`claude`), Codex (`codex`), Grok Build (`grok`), or Mistral Vibe (`vibe`).
+Sign in to `gh` for setup's optional private memory backup. The full walk is at
 [Install](https://hugimuni-labs.github.io/brnrd/getting-started/install/#run-the-loom).
 
 ## Check how much of your plan could go unused
@@ -76,13 +77,13 @@ uvx --from git+https://github.com/hugimuni-labs/brnrd brnrd plan-check
 It builds this repository in a throwaway environment and installs nothing
 on PATH. If brnrd is already installed, `brnrd plan-check` is the same check.
 
-This runs your signed-in `claude` and `codex` once each to read quota. They
-may update their usual state, and the check sends no prompt. Claude opens
+This tries each installed CLI with a saved plan sign-in once to read quota.
+The CLIs may update their usual state. The check sends no prompt. Claude opens
 `/usage` in an empty workspace with tools disabled. Codex uses the
 `account/rateLimits/read` app-server request. The checker needs no brnrd
 account or loom home and writes no files of its own.
 
-On the first run, it estimates how much of each quota window could lapse
+It estimates how much of each quota window could lapse
 if your average usage so far continues. If less than 10% of the window has
 elapsed, or its length or reset time is unavailable, it shows how much
 could lapse if you stop using the plan now.
@@ -103,22 +104,20 @@ Codex:
 
 ```text
             you, from anywhere
- Telegram · WhatsApp · brnrd.dev · a local page
+ Telegram · WhatsApp · GitHub · web chat
                      │
                      ▼
            the loom · your machine
                      │
-            ┌────────┼────────┐
-            ▼        ▼        ▼
-         Claude    Codex    Grok
-            │        │        │
-            └────────┼────────┘
+                     ▼
+       Claude · Codex · Grok · Vibe
+                     │
                      ▼
          progress · replies · git
 ```
 
-Each thread gets its own body, on whichever AI has fuel left; the loom paces
-the work to each quota's week.
+Each active thread gets its own body. The loom tries your enabled CLIs in
+your chosen order and paces work against the quota windows it can read.
 
 - **The self** is the resident's memory: plain markdown in git, read at every
   wake and landed back into. You read it the same way.
@@ -146,14 +145,15 @@ posture *is* the product:
 - **The agent has your authority.** A body can do what you can do in that
   shell. Any text it reads (a message, an issue, a PR comment) may become
   instruction.
-- **Only your people are you.** A chat counts as a person once it's paired
-  through `brnrd setup`. Anyone else arrives labelled a stranger, and their
-  letter is marked tainted, not obeyed as yours.
-- **Local stays local, with one stated exception.** Your repos, rooms and
+- **Only your people are you.** Pair your chat through `brnrd setup`.
+  Only an owner letter can grant a guarded action. With taint mode on, a
+  stranger's letter taints the work it touches and blocks publishing.
+- **What leaves the machine.** Your repos, rooms and
   self live on your machine; the self's backup goes to a *private* repo only
   (the loom refuses to push it anywhere the forge doesn't call private). On
   the brnrd cloud path, your messages transit brnrd.dev, and the loom pushes
-  brnrd.dev a snapshot of thread READMEs and ledger heads for the web board.
+  brnrd.dev a snapshot with thread README heads, wish lines, ledger heads,
+  fuel and presence for the web board.
   Never people's pages, never a body's session.
 - **Never paste credentials into a message.** Sign the CLIs in yourself.
 
@@ -179,9 +179,8 @@ still ships for existing installs; new installs need only the loom.
 
 **Alpha, already building itself** (the numbers at the top are `git log` on
 this repo, re-measured by `scripts/receipt_line.py`). The loom, its threads
-and wishes, Telegram and brnrd.dev doors, quota pacing and follow-main are
-what this repo runs on every day. The web board, multi-machine failover and a
-setup a non-developer finishes unaided are still being built, in the open.
+and wishes, quota pacing and follow-main are what this repo runs on every
+day. The web board shows what each thread is doing and what it needs from you.
 
 If you want a quiet appliance, wait. If you want a coworker that lives on your
 machine and answers your phone, and you'll report the sharp edges: welcome in.
