@@ -109,7 +109,9 @@ test('a new letter patches beads; the part is not fetched whole again', async ()
 test('a settled thread opens from its Work row', async () => {
 	await B.page.locator('#overview [data-phone-place="work"]').click();
 	const row = B.page.locator('#overview .work-row[data-thread="golf"]');
-	assert.match(await row.innerText(), /done/);
+	assert.equal(await row.count(), 0, 'settled threads wait behind their control');
+	await B.page.locator('#overview [data-settled-toggle]').click();
+	assert.match(await row.innerText(), /settled/);
 	await row.click();
 	await B.page.locator('#board > .slot.opened [data-column="golf"]').waitFor();
 	await B.page.locator('#overview [data-phone-place="yours"]').click();
