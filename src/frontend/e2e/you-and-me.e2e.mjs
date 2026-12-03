@@ -131,7 +131,7 @@ test('a message with no words draws in the chat at 1280px and 390px', async () =
 			if (viewport.width < 800)
 				await page.getByRole('button', { name: 'Open brnrd', exact: true }).click();
 			const bare = page.locator('article[data-letter="in-bare"]');
-			await bare.waitFor();
+			await bare.waitFor({ timeout: 10_000 });
 			assert.equal(await bare.locator('.more').count(), 0);
 			assert.equal(await page.getByText('The board could not be drawn').count(), 0);
 			assert.deepEqual(B.errors, []);
