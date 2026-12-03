@@ -32,7 +32,7 @@
 						type="button"
 						class="reply"
 						data-reply={reply.id}
-						onclick={() => b.openThing(reply.id)}>you: {clip(reply.body)}</button
+						onclick={() => b.openThing(reply.id)}>you: {clip(reply.body ?? '')}</button
 					>
 				{/each}
 			</li>

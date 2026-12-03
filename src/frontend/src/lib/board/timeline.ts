@@ -57,7 +57,7 @@ export function timeline(
 			nodes.push({
 				id: letter.id,
 				at: letter.at,
-				line: letter.body,
+				line: letter.body ?? '',
 				letter,
 				mark: {
 					kind: 'letter',

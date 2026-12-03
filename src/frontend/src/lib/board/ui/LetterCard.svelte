@@ -157,7 +157,9 @@
 								''
 							)}</b
 						>
-						{hm(x!.at)}<br />{String(x!.body).replace(/\s+/g, ' ').slice(0, 140)}
+						{hm(x!.at)}<br />{String(x!.body ?? '')
+							.replace(/\s+/g, ' ')
+							.slice(0, 140)}
 					</div>{:else}<div class="dim">none yet</div>{/each}
 			</div>
 		{/if}
