@@ -130,7 +130,10 @@ test('typing stays local until five seconds of quiet', async () => {
 	const board = await open();
 	try {
 		const { page, loom } = board;
+		// An installed clock still runs with real time. Paused, only runFor moves it: on a slow runner the
+		// real milliseconds after runFor(4999) used to reach the fifth second and save the draft early.
 		await page.clock.install();
+		await page.clock.pauseAt(Date.now() + 1000);
 		await page.locator('#say').fill('a few words');
 		await page.clock.runFor(4000);
 		await page.locator('#say').fill('a few more words');
