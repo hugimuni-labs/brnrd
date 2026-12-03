@@ -201,11 +201,14 @@ test('on a desktop pointer the reply control shows on hover and from the keyboar
 		id
 	);
 	// a mouse held still on the text, then dragged, selects it and starts no reply
+	// along the first line: the message wraps in the desk chat, and a drag along the gap between two lines starts and
+	// ends at the same character
 	const box = await letter.locator('.body').boundingBox();
-	await D.page.mouse.move(box.x + 4, box.y + box.height / 2);
+	const line = box.y + 10;
+	await D.page.mouse.move(box.x + 4, line);
 	await D.page.mouse.down();
 	await D.page.waitForTimeout(700);
-	await D.page.mouse.move(box.x + box.width - 4, box.y + box.height / 2, { steps: 8 });
+	await D.page.mouse.move(box.x + box.width - 4, line, { steps: 8 });
 	await D.page.mouse.up();
 	ok((await D.page.evaluate(() => String(getSelection()))).length > 3, 'text is selected');
 	equal(await D.page.locator('.reply-context').count(), 0);
