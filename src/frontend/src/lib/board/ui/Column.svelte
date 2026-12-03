@@ -22,10 +22,11 @@
 	let { t, inbox = false, letters }: { t: Thread; inbox?: boolean; letters: Letter[] } = $props();
 	const b = board();
 	const B = $derived(t.board || {});
-	// A thread drawn as a sheet: rolled up over the first screen on a phone, the third column when three stand.
-	const chatSheet = $derived(!inbox && b.sheet === t.id);
+	// A thread drawn as the phone's thread screen: rolled up over the first screen on a phone, the thread column on a
+	// desktop (desk-flow: the same chronological timeline at every width).
+	const chatSheet = $derived(!inbox && (b.sheet === t.id || b.third === t.id));
 	const colour = $derived(chatSheet ? threadColour(t.id) : hue(t.id));
-	const sheeted = $derived(chatSheet || (!inbox && b.third === t.id));
+	const sheeted = $derived(chatSheet);
 	const sheetCard = $derived.by(() => {
 		if (!sheeted || (chatSheet && !b.sheetWish)) return;
 		const wishes = new Set(b.model?.wishes.filter((w) => w.thread === t.id).map((w) => w.wish));
@@ -199,7 +200,11 @@
 					class="shut"
 					aria-label="close the thread"
 					title="close the thread"
-					onclick={() => (b.opened = null)}>×</button
+					onclick={() => {
+						b.opened = null;
+						b.selected = null;
+						b.selectedThread = null;
+					}}>×</button
 				>{/if}{#if t.url}<a
 					class="forge"
 					href={t.url}

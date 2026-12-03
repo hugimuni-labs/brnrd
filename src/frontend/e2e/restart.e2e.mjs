@@ -7,7 +7,6 @@ import assert from 'node:assert/strict';
 import { open } from './harness.mjs';
 import { at, fixture, reindex } from './fixture.mjs';
 
-const BRAVO = 'w-bravo0000000';
 const MANY = 60;
 
 // charlie long enough to scroll in a short viewport
@@ -34,24 +33,21 @@ before(
 after(() => B?.close());
 
 const ready = () =>
-	B.page.waitForSelector('.brd .column.threadcol', { state: 'attached', timeout: 60_000 });
-const col = () => B.page.locator('[data-column="charlie"] .messages');
+	B.page.waitForSelector('.brd:not([data-partial]) #overview', {
+		state: 'attached',
+		timeout: 60_000
+	});
 const since = (n) => B.requests.slice(n).filter((p) => p.startsWith('/v1/loom/'));
 const place = () => B.page.evaluate(() => JSON.parse(localStorage.getItem('board.place')));
 
 test('the board remembers its parts, and where he stands a second after he moves', async () => {
 	await B.show('bravo');
-	await B.page.locator(`[data-column="bravo"] [data-wish="${BRAVO}"] .outline-head`).click();
-	await B.page.locator(`[data-column="bravo"] [data-wish="${BRAVO}"] .outline-head`).click();
-	// a desktop shows one thread beside the overview: the place keeps which, in place of a sideways scroll
+	// a desktop shows one thread beside the places and the chat: the place keeps which, in place of a sideways scroll
 	await B.show('charlie');
-	await col().evaluate((p) => (p.scrollTop = 100));
 
 	await B.page.waitForTimeout(1300);
 	const p = await place();
-	assert.ok(p.open.includes('lf:charlie|w-charlie0000000'));
 	assert.equal(p.opened, 'charlie');
-	assert.equal(p.y.charlie, 100);
 	assert.equal(await B.page.evaluate(() => localStorage.getItem('board.cached')), '1');
 	assert.ok(await B.page.evaluate(() => caches.has('brnrd-board')));
 });
@@ -68,8 +64,8 @@ test('a restart paints from the cache, fetches no thread part again, and lands w
 		[],
 		'no thread part was fetched again'
 	);
-	await B.page.locator('[data-column="charlie"]').waitFor();
-	assert.equal(await col().evaluate((p) => p.scrollTop), 100);
+	// the thread he had open stands again; like the phone's thread screen it opens at its newest
+	await B.page.locator('#board > .slot.opened [data-column="charlie"]').waitFor();
 	assert.deepEqual(B.errors, []);
 });
 

@@ -68,6 +68,12 @@
 			w?.letters?.map((id) => byLetter.get(id)).find((l) => l?.person)
 		);
 	}
+	// A desktop picks a card by a click anywhere on it that is not one of its buttons or links (desk-flow §3).
+	const onCard = (e: MouseEvent, key: string, thread: string) => {
+		if (b.phone || (e.target as Element).closest('button, a, input, textarea, select, label'))
+			return;
+		b.choose(key, thread);
+	};
 	function age(moved: string) {
 		const n = Math.max(0, Math.floor((Date.now() - Date.parse(moved)) / 86_400_000));
 		return n ? `${n} ${n === 1 ? 'day' : 'days'} still` : 'moved today';
@@ -82,13 +88,22 @@
 		{@const w = (ask && call.parent ? byWish.get(call.parent) : undefined) ?? own}
 		{@const name = own?.thread || thread}
 		{@const artifact = strip(call, wishes)}
-		<article class:ask style:--thread-colour={threadColour(name)} data-yours-wish={call.wish}>
+		{@const key = 'call:' + call.wish + ':' + (call.delivery_id ?? '')}
+		<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+		<article
+			class:ask
+			class:selected={b.selected === key}
+			style:--thread-colour={threadColour(name)}
+			data-yours-wish={call.wish}
+			data-key={key}
+			onclick={(e) => onCard(e, key, name)}
+		>
 			<div class="card-head">
 				<span
 					><Mark m={ask ? { kind: 'ask', state: 'open' } : { kind: 'delivery', state: 'open' }} />
 					<span>{ask ? kindWord('ask') : WORDS.judge}</span></span
 				>
-				<button type="button" class="thread-name" onclick={() => b.go(name)}
+				<button type="button" class="thread-name" onclick={() => b.choose(key, name)}
 					>{name === 'inbox' ? 'conversation' : name}</button
 				>
 			</div>
@@ -275,7 +290,14 @@
 				>
 			</div>
 			{#each made.slice(0, 3) as row (row.w.wish + row.at + (row.result.delivery_id ?? ''))}
-				<p class="news-line">
+				{@const key = 'news:' + row.w.wish + ':' + row.at}
+				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+				<p
+					class="news-line"
+					class:selected={b.selected === key}
+					data-key={key}
+					onclick={() => !b.phone && b.choose(key, null)}
+				>
 					{row.resident ? 'brnrd closed' : 'Made'} · {row.w.thread ?? 'conversation'} · {row.result
 						.line || row.w.line}
 				</p>
@@ -301,189 +323,199 @@
 		min-height: 36px;
 		text-decoration: underline;
 	}
-	.phone-places,
-	.phone-feed {
-		display: none;
+	/* The phone's places stand at every width: the first screen on a phone, the first column on a desktop. */
+	.call-group,
+	.news-line {
+		margin: 8px 0 4px;
+		color: #666;
+		font-size: 13px;
 	}
-	@media (max-width: 799px) {
-		.call-group,
+	.phone-places {
+		display: flex;
+		padding: 8px 10px;
+		gap: 8px;
+		border-bottom: 1px solid #ccc;
+	}
+	.phone-places button {
+		display: flex;
+		flex: 1;
+		align-items: center;
+		justify-content: center;
+		gap: 5px;
+		border: 1px solid #ccc;
+		padding: 8px 4px;
+		white-space: nowrap;
+	}
+	.phone-places button[aria-pressed='true'] {
+		background: #171717;
+		color: #fff;
+		border-color: #222;
+		font-weight: 700;
+	}
+	.phone-feed.messages {
+		display: block;
+	}
+	.phone-feed h3 {
+		font-size: 13px;
+		margin: 14px 0 7px;
+	}
+	.list-heading {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		margin: 8px 0 2px;
+	}
+	.list-heading h3 {
+		margin: 0;
+	}
+	.list-heading .order-toggle {
+		min-height: 28px;
+		color: #555;
+		font-size: 11px;
+		text-decoration: underline;
+	}
+	.phone-feed .phone-goal {
+		display: grid;
+		width: 100%;
+		grid-template-columns: minmax(0, 1fr) auto;
+		gap: 4px 8px;
+		padding: 9px 0;
+		border-bottom: 1px solid #ddd;
+	}
+	.goal-stands {
+		grid-row: 2;
+		grid-column: 1 / -1;
+		font-size: 13px;
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		overflow: hidden;
+	}
+	.phone-goal small {
+		grid-column: 2;
+		grid-row: 1;
+		align-self: center;
+	}
+	.phone-goal small,
+	.trail {
+		color: #555;
+	}
+	.phone-feed article {
+		border: 1px solid #ddd;
+		border-left: 4px solid var(--thread-colour);
+		padding: 10px;
+		margin: 0 0 9px;
+		overflow-wrap: anywhere;
+	}
+	.card-head {
+		display: flex;
+		justify-content: space-between;
+		align-items: baseline;
+		flex-wrap: wrap;
+		gap: 4px 10px;
+		font-size: 12px;
+	}
+	.card-head .thread-name {
+		color: var(--thread-colour);
+		font-weight: 700;
+	}
+	.trail {
+		display: flex;
+		align-items: baseline;
+		gap: 2px 6px;
+		margin-top: 6px;
+		font-size: 11px;
+	}
+	.trail button {
+		min-height: 34px;
+		white-space: nowrap;
+		text-decoration: underline;
+	}
+	.trail .trail-wish {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		min-width: 0;
+	}
+	.card-head button {
+		min-height: 28px;
+	}
+	.phone-feed article p {
+		margin: 8px 0;
+		white-space: pre-wrap;
+	}
+	.phone-feed article.ask {
+		background: #fdeeec;
+		--mark-paper: #fdeeec;
+	}
+	.phone-feed .support {
+		color: #555;
+	}
+	.phone-result :global(.result-strip) {
+		display: flex;
+		width: 100%;
+		gap: 5px;
+		align-items: baseline;
+		padding: 6px;
+		margin-bottom: 8px;
+		border: 1px solid #ccc;
+		color: inherit;
+		font-size: 11px;
+	}
+	/* The card breaks long words anywhere, so the two labels must not shrink to a letter a line. */
+	.phone-result :global(.rs-kind),
+	.phone-result :global(.rs-go) {
+		flex: none;
+		white-space: nowrap;
+	}
+	.phone-result :global(.rs-line) {
+		min-width: 0;
+		text-align: left;
+	}
+	.phone-result :global(.rs-go) {
+		margin-left: auto;
+	}
+	.ask-feedback {
+		margin: 0;
+		font-weight: 600;
+	}
+	.ask-error {
+		margin-top: 8px;
+		color: #a5221b;
+	}
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+	}
+	.actions button,
+	.phone-feed .clear {
+		padding: 6px 9px;
+		border: 1px solid #aaa;
+	}
+	.actions button:first-child {
+		border-color: #171717;
+		background: #171717;
+		color: white;
+		font-weight: 700;
+	}
+	.ask .actions button:first-child {
+		border-color: #a5221b;
+		background: #a5221b;
+	}
+	/* the item he picked on a desktop: its thread stands in the thread column */
+	.phone-feed article.selected {
+		outline: 2px solid #1f5fd1;
+		outline-offset: 1px;
+	}
+	.news-line.selected {
+		background: #eef3fc;
+		color: #171717;
+	}
+	@media (min-width: 800px) {
+		.phone-feed article:not(.selected),
 		.news-line {
-			margin: 8px 0 4px;
-			color: #666;
-			font-size: 13px;
-		}
-		.phone-places {
-			display: flex;
-			padding: 8px 10px;
-			gap: 8px;
-			border-bottom: 1px solid #ccc;
-		}
-		.phone-places button {
-			display: flex;
-			flex: 1;
-			align-items: center;
-			justify-content: center;
-			gap: 5px;
-			border: 1px solid #ccc;
-			padding: 8px 4px;
-			white-space: nowrap;
-		}
-		.phone-places button[aria-pressed='true'] {
-			background: #171717;
-			color: #fff;
-			border-color: #222;
-			font-weight: 700;
-		}
-		.phone-feed.messages {
-			display: block;
-		}
-		.phone-feed h3 {
-			font-size: 13px;
-			margin: 14px 0 7px;
-		}
-		.list-heading {
-			display: flex;
-			align-items: center;
-			justify-content: space-between;
-			margin: 8px 0 2px;
-		}
-		.list-heading h3 {
-			margin: 0;
-		}
-		.list-heading .order-toggle {
-			min-height: 28px;
-			color: #555;
-			font-size: 11px;
-			text-decoration: underline;
-		}
-		.phone-feed .phone-goal {
-			display: grid;
-			width: 100%;
-			grid-template-columns: minmax(0, 1fr) auto;
-			gap: 4px 8px;
-			padding: 9px 0;
-			border-bottom: 1px solid #ddd;
-		}
-		.goal-stands {
-			grid-row: 2;
-			grid-column: 1 / -1;
-			font-size: 13px;
-			display: -webkit-box;
-			-webkit-box-orient: vertical;
-			-webkit-line-clamp: 2;
-			line-clamp: 2;
-			overflow: hidden;
-		}
-		.phone-goal small {
-			grid-column: 2;
-			grid-row: 1;
-			align-self: center;
-		}
-		.phone-goal small,
-		.trail {
-			color: #555;
-		}
-		.phone-feed article {
-			border: 1px solid #ddd;
-			border-left: 4px solid var(--thread-colour);
-			padding: 10px;
-			margin: 0 0 9px;
-			overflow-wrap: anywhere;
-		}
-		.card-head {
-			display: flex;
-			justify-content: space-between;
-			align-items: baseline;
-			flex-wrap: wrap;
-			gap: 4px 10px;
-			font-size: 12px;
-		}
-		.card-head .thread-name {
-			color: var(--thread-colour);
-			font-weight: 700;
-		}
-		.trail {
-			display: flex;
-			align-items: baseline;
-			gap: 2px 6px;
-			margin-top: 6px;
-			font-size: 11px;
-		}
-		.trail button {
-			min-height: 34px;
-			white-space: nowrap;
-			text-decoration: underline;
-		}
-		.trail .trail-wish {
-			overflow: hidden;
-			text-overflow: ellipsis;
-			min-width: 0;
-		}
-		.card-head button {
-			min-height: 28px;
-		}
-		.phone-feed article p {
-			margin: 8px 0;
-			white-space: pre-wrap;
-		}
-		.phone-feed article.ask {
-			background: #fdeeec;
-			--mark-paper: #fdeeec;
-		}
-		.phone-feed .support {
-			color: #555;
-		}
-		.phone-result :global(.result-strip) {
-			display: flex;
-			width: 100%;
-			gap: 5px;
-			align-items: baseline;
-			padding: 6px;
-			margin-bottom: 8px;
-			border: 1px solid #ccc;
-			color: inherit;
-			font-size: 11px;
-		}
-		/* The card breaks long words anywhere, so the two labels must not shrink to a letter a line. */
-		.phone-result :global(.rs-kind),
-		.phone-result :global(.rs-go) {
-			flex: none;
-			white-space: nowrap;
-		}
-		.phone-result :global(.rs-line) {
-			min-width: 0;
-			text-align: left;
-		}
-		.phone-result :global(.rs-go) {
-			margin-left: auto;
-		}
-		.ask-feedback {
-			margin: 0;
-			font-weight: 600;
-		}
-		.ask-error {
-			margin-top: 8px;
-			color: #a5221b;
-		}
-		.actions {
-			display: flex;
-			flex-wrap: wrap;
-			gap: 8px;
-		}
-		.actions button,
-		.phone-feed .clear {
-			padding: 6px 9px;
-			border: 1px solid #aaa;
-		}
-		.actions button:first-child {
-			border-color: #171717;
-			background: #171717;
-			color: white;
-			font-weight: 700;
-		}
-		.ask .actions button:first-child {
-			border-color: #a5221b;
-			background: #a5221b;
+			cursor: pointer;
 		}
 	}
 </style>

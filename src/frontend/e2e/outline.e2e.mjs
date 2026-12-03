@@ -47,27 +47,13 @@ function conversationFixture() {
 	return reindex(parts);
 }
 
-test('conversation shows sent and processed envelopes with the reply and wish under their source', async () => {
-	const B = await open({ parts: conversationFixture() });
+// The conversation's envelopes (sent, processed, the reply and wish under their source) were the inbox column's, which
+// no width draws since desk-flow; the brnrd chat reads the conversation parts (chat.e2e, you-and-me.e2e).
+test('a letter written in a thread reads sent in its timeline, never born processed', async () => {
+	const B = await open({ parts: conversationFixture(), opened: 'bravo' });
 	try {
-		const col = B.page.locator('[data-column="inbox"]');
-		const source = col.locator('[data-letter="' + sourceId + '"]');
-		assert.equal(await source.locator('svg.mark').getAttribute('data-state'), 'processed');
-		const pending = col.locator('[data-letter="letter:mine:pending"]');
-		assert.equal(await pending.locator('svg.mark').getAttribute('data-state'), 'sent');
-		await B.show('bravo');
 		const written = B.page.locator('[data-column="bravo"] [data-letter="letter:mine:in-bravo"]');
 		assert.equal(await written.locator('svg.mark').getAttribute('data-state'), 'sent');
-		await B.show('inbox');
-		const branch = col
-			.locator('.chat > div')
-			.filter({ has: B.page.locator('[data-letter="' + sourceId + '"]') });
-		await branch
-			.locator('[data-letter="s-test-alph1/reply"] .body')
-			.getByText('The parser is ready to review.', { exact: true })
-			.waitFor();
-		await branch.getByText(/became:.*alpha/).click();
-		await B.page.locator('[data-column="alpha"] .outline-wish.highlight').waitFor();
 		assert.deepEqual(B.errors, []);
 	} finally {
 		await B.close();

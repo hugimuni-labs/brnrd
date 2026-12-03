@@ -52,14 +52,26 @@
 				data-letter={letter.id}
 				use:replyGesture={mine(letter) ? () => b.startReply(letter) : null}
 			>
-				<button type="button" class="say" aria-expanded={open} onclick={() => toggle(letter.id)}>
+				<!-- a div, not a button: a held mouse selects text in a div in every engine, and in no WebKit button -->
+				<div
+					class="say"
+					role="button"
+					tabindex="0"
+					aria-expanded={open}
+					onclick={() => String(getSelection() ?? '') || toggle(letter.id)}
+					onkeydown={(e) => {
+						if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
+						e.preventDefault();
+						toggle(letter.id);
+					}}
+				>
 					<span class="at">{timeLabel(letter.at, b.now)}</span>
 					{#if letter.person && letter.re && answered(letter.re)}<span class="quote-line"
 							>{answered(letter.re)}</span
 						>{/if}
 					{#if letter.body}<span class="body" class:clamp={!open}>{letter.body}</span>{/if}
 					{#if !open && long(letter.body)}<span class="more">More</span>{/if}
-				</button>
+				</div>
 				{#if letter.person}<Thumbs id={letter.id} />{/if}
 				{#if mine(letter)}<button
 						type="button"
@@ -168,6 +180,8 @@
 		border: 0;
 		background: transparent;
 		cursor: pointer;
+		user-select: text;
+		-webkit-user-select: text;
 	}
 	.at,
 	.day,

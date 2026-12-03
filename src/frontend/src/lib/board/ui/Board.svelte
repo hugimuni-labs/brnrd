@@ -12,24 +12,13 @@
 	import { version } from '$app/environment';
 	import { site } from '$lib/site';
 	import './board.css';
-	import {
-		arrange,
-		BOARD_STATES,
-		bst,
-		byThread,
-		SETTLED,
-		sortThreads,
-		STATE_LABEL,
-		wanted
-	} from '../order.ts';
-	import type { BoardState } from '../types.ts';
+	import { arrange, bst, byThread, SETTLED, sortThreads, wanted } from '../order.ts';
 	import { headerFuel, leadName, machinesTitle, residentClosed, residentText } from '../parts.ts';
 	import { barGauge } from '../../loomSnapshot.ts';
 	import FuelMarks from '../../FuelMarks.svelte';
 	import { INBOX } from '../sides.ts';
-	import { hue } from '../text.ts';
-	import { allCalls, answered } from '../calls.ts';
 	import Column from './Column.svelte';
+	import Ledger from './Ledger.svelte';
 	import ConversationSheet from './ConversationSheet.svelte';
 	import Face from './Face.svelte';
 	import Topics from './Topics.svelte';
@@ -38,9 +27,6 @@
 	import Stack from './Stack.svelte';
 	import Composer from './Composer.svelte';
 	import Overview from './Overview.svelte';
-	import Desk from './Desk.svelte';
-	import Stream from './Stream.svelte';
-	import { minuteOf } from '../stream.ts';
 	import Activity from './Activity.svelte';
 	import { Board, provide } from './board.svelte.ts';
 	import type { Held } from '../cache.ts';
@@ -60,6 +46,11 @@
 	// Three columns from 1200 px (slice 5). Read once here, kept by a listener below.
 	const WIDE = '(min-width: 1200px)';
 	b.wide = typeof matchMedia === 'function' && matchMedia(WIDE).matches;
+	// A phone shows one screen at a time; from 800 px the places, the chat and the picked thread stand side by side
+	// (desk-flow, layout A). Read here too, so a phone's first paint is a phone's.
+	const PHONE = '(max-width: 799px)';
+	let narrow = $state(typeof matchMedia === 'function' && matchMedia(PHONE).matches);
+	b.phone = untrack(() => narrow);
 	// A new ask bulges the asks position. The first whole model only seeds the set, so a cold load does not pop every ask.
 	let seenAsks: Set<string> | null = null;
 	$effect(() => {
@@ -76,30 +67,10 @@
 			else if (b.fresh && !ids.includes(b.fresh)) b.fresh = null;
 		});
 	});
-	const stateDescription = {
-		seated: 'Work in progress',
-		'your-call': 'Waits for your reply',
-		waiting: 'Waiting on a step',
-		mine: 'Work is blocked',
-		quiet: 'No work underway',
-		settled: 'Thread closed'
-	};
-
 	const by = $derived(byThread(b.letters));
 	const sorted = $derived(sortThreads(b.model?.threads || [], by));
 	const byId = $derived(new Map(sorted.map((t) => [t.id, t])));
 	const inbox = $derived(b.model?.threads.find((t) => t.id === INBOX) || { id: INBOX });
-	const counts = $derived.by(() => {
-		const counts = Object.fromEntries(BOARD_STATES.map((state) => [state, 0])) as Record<
-			BoardState,
-			number
-		>;
-		for (const thread of sorted) {
-			const state = bst(thread);
-			counts[state]++;
-		}
-		return counts;
-	});
 	const settled = $derived(sorted.filter((t) => bst(t) === 'settled'));
 
 	let order = $state<string[]>([]);
@@ -133,34 +104,29 @@
 		void tick;
 		return Date.now();
 	});
-	// The top bar's two counts (board-focus design, the desktop): a tap there brings what waits back to the middle.
-	const waiting = $derived(
-		allCalls(b.model?.threads ?? []).filter((c) => !c.stale && !answered(c, b.pending))
-	);
-	const asks = $derived(waiting.filter((c) => c.kind === 'ask').length);
-	// The middle on a desktop: what waits (the desk), a goal (the desk, picked), or one column; with nothing waiting
-	// and nothing picked, the stream of everything (Stream.svelte). Once the desk is up it stays
-	// until he picks something else: answering the last call must not swap the middle under the card that still says
-	// sending (the inbox's jrq6p). Plain, not $state: only this derivation reads it, and it reruns on what moves it.
-	let deskHeld = false;
-	const middle = $derived.by(() => {
-		const o = b.opened;
-		// the conversation has its own column when three stand; it is never the third one
-		if (o?.startsWith('goal:') || (o && order.includes(o) && !(b.wide && o === INBOX))) {
-			deskHeld = false;
-			return o;
-		}
-		if (waiting.length) deskHeld = true;
-		return deskHeld ? 'desk' : 'stream';
-	});
-	// the stream's clock: a number that changes once a minute, so the 400 ms face tick does not re-lay the middle
-	// ($derived passes on only a changed value)
-	const streamNow = $derived(minuteOf(fuelNow));
+	// The thread column on a desktop (desk-flow): the thread of what he picked, else none. From 1200 px it stands
+	// beside the chat; under 1200 it takes the chat's place until he closes it.
+	const shown = $derived(isThread(b.opened) ? b.opened : null);
 	$effect(() => {
-		b.third = b.wide && isThread(middle) ? middle : null;
+		b.third = !narrow ? shown : null;
 	});
+	// another way into another thread (a trail, a jump) moves the mark off the item he picked
+	$effect(() => {
+		if (b.selectedThread && b.opened !== b.selectedThread)
+			untrack(() => {
+				b.selected = null;
+				b.selectedThread = null;
+			});
+	});
+	// the chat's column: always from 1200 px, under it only while no thread stands
+	const chatShown = $derived(!narrow && (b.wide || !shown));
+	const closeThread = () => {
+		b.opened = null;
+		b.selected = null;
+		b.selectedThread = null;
+	};
 	// two write boxes on a desktop's board: the conversation's and the opened thread's (Composer's `box`)
-	const twin = $derived(b.wide && view === 'board' && !workView);
+	const twin = $derived(!narrow && view === 'board' && !workView);
 	const resident = $derived(residentText(b.model?.presence, b.model?.fuel));
 	const conversationOpen = $derived(!!page.state.conversation && !workView && view === 'board');
 	const openConversation = () => {
@@ -207,11 +173,9 @@
 	// A phone shows one column at a time and the overview is the first (board-focus design: Back returns to the last
 	// place with its scroll). A row tap there pushes one shallow entry, so the browser's back and the back button in any column's
 	// heading both return; the overview stays mounted, so its scroll is where he left it.
-	const PHONE = '(max-width: 799px)';
-	let narrow = $state(false);
 	// The brnrd chat is never a column on a phone: it opens as its own screen (the conversation sheet), so the board
 	// does not scroll sideways there at all.
-	const slots = $derived(narrow ? (b.sheet ? [b.sheet] : []) : order);
+	const slots = $derived(narrow ? (b.sheet ? [b.sheet] : []) : shown ? [shown] : []);
 	const column = (id: string) => document.querySelector(`[data-column="${CSS.escape(id)}"]`);
 	// On a desktop a row opens its thread as the one column beside the overview (everything | thread | item).
 	const goToThing = (id: string) =>
@@ -258,6 +222,15 @@
 		// where a send leaves from: the column on the screen, so back returns to it
 		const phone = matchMedia(PHONE).matches;
 		if (phone && id === INBOX) return openChat();
+		// a desktop's chat is a column of its own: under 1200 px it comes back in the thread's place
+		if (!phone && id === INBOX) {
+			if (!b.wide) closeThread();
+			await flushed();
+			const pane = main?.querySelector<HTMLElement>('.desk-chat .messages');
+			if (pane) pane.scrollTop = pane.scrollHeight;
+			settleScreen();
+			return;
+		}
 		const leavingSheet = b.sheet;
 		const asSheet = phone && isThread(id);
 		const from = phone ? (leavingSheet ?? centred()) : null;
@@ -363,8 +336,9 @@
 			})?.dataset.column ?? null
 		);
 	};
-	const isThread = (id: string | null | undefined): id is string =>
-		!!id && id !== INBOX && id !== SETTLED && byId.has(id);
+	function isThread(id: string | null | undefined): id is string {
+		return !!id && id !== INBOX && id !== SETTLED && byId.has(id);
+	}
 	// What is on the screen is where a message goes (Board.onScreen): the middle on a desktop, the centred column on a
 	// phone; nothing on /topics or behind a work view.
 	let showing = $state<string | null>(null);
@@ -376,11 +350,11 @@
 					? null
 					: matchMedia(PHONE).matches
 						? centred()
-						: middle;
+						: shown;
 		b.onScreen = isThread(showing) ? showing : null;
 	}
 	$effect(() => {
-		void middle;
+		void shown;
 		void workView;
 		void order;
 		void main;
@@ -402,9 +376,10 @@
 		if (rest) clearTimeout(rest);
 		rest = setTimeout(() => ((rest = null), phoneColumn()), 150);
 	}
-	// Leaving the conversation closes the wish a jump opened above it.
+	// Leaving the conversation closes the wish a jump opened above it: on a desktop, a thread taking the screen.
 	$effect(() => {
-		if (showing !== INBOX) untrack(() => (b.conversationWish = null));
+		if (narrow ? showing !== INBOX : !!shown || !chatShown)
+			untrack(() => (b.conversationWish = null));
 	});
 	let left: string | undefined;
 	let leftSheet: boolean | undefined;
@@ -466,6 +441,7 @@
 		wide.addEventListener('change', widened);
 		const resized = () => {
 			narrow = phone.matches;
+			b.phone = narrow;
 			if (!narrow && b.sheet) {
 				b.sheet = null;
 				if (page.state.sheet) replaceState('', { overview: page.state.overview });
@@ -478,6 +454,15 @@
 		const faces = setInterval(() => tick++, 400);
 		const off = b.connect();
 		const hide = () => document.hidden && remember();
+		// Esc closes the thread on a desktop (desk-flow §3); in a box, a menu or the writing page it is theirs
+		const escape = (e: KeyboardEvent) => {
+			if (e.key !== 'Escape' || e.defaultPrevented || narrow || view !== 'board' || workView)
+				return;
+			const at = e.target as HTMLElement | null;
+			if (at?.closest('input, textarea, select, [contenteditable], dialog, .write-page')) return;
+			if (b.opened || b.selected) closeThread();
+		};
+		window.addEventListener('keydown', escape);
 		document.addEventListener('visibilitychange', hide);
 		window.addEventListener('pagehide', remember);
 		return () => {
@@ -492,6 +477,7 @@
 			off();
 			document.removeEventListener('visibilitychange', hide);
 			window.removeEventListener('pagehide', remember);
+			window.removeEventListener('keydown', escape);
 		};
 	});
 </script>
@@ -573,20 +559,9 @@
 			><input type="checkbox" bind:checked={b.showAll} onchange={() => b.persist()} /> show internal</label
 		>
 	</header>
-	{#if view === 'board'}
-		<!-- the top bar's counts stand on a desktop even with no resident line; a phone without one shows no bar -->
+	{#if view === 'board' && narrow}
+		<!-- the phone's seat line; a desktop has the chat's own column instead (desk-flow §4) -->
 		<div id="resident" class:bare={!resident.length}>
-			<button
-				type="button"
-				id="waits"
-				class:on={middle === 'desk'}
-				title="waits for you"
-				onclick={() => (b.opened = null)}
-				><span class="ov-asks" class:none={!asks}>asks {asks}</span> ·
-				<span class="ov-ready" class:none={waiting.length === asks}
-					>to judge {waiting.length - asks}</span
-				></button
-			>
 			<button
 				type="button"
 				class="seat-conversation"
@@ -620,50 +595,36 @@
 	{#if view === 'board'}
 		<WorkViews bind:view={workView} />
 		<div hidden={!!workView} class="board-columns">
-			<div id="filters" role="group" aria-labelledby="filter-label">
-				<span id="filter-label">Show threads</span>
-				{#each BOARD_STATES as state (state)}
-					<button
-						type="button"
-						aria-label={`${STATE_LABEL[state]} ${counts[state]}`}
-						aria-describedby={`filter-description-${state}`}
-						title={stateDescription[state]}
-						aria-pressed={b.filters.has(state)}
-						onclick={() => b.filter(state)}
-					>
-						{STATE_LABEL[state]} <span>{counts[state]}</span>
-						<small id={`filter-description-${state}`}>{stateDescription[state]}</small>
-					</button>
-				{/each}
-			</div>
-			<nav id="tabs" aria-label="columns">
-				{#each order as id (id)}<a
-						href="#{id}"
-						style:--h={hue(id)}
-						onclick={(e) => {
-							e.preventDefault();
-							void b.go(id);
-						}}>{id === SETTLED ? STATE_LABEL.settled : id === INBOX ? 'conversation' : id}</a
-					>{/each}
-			</nav>
 			<main id="board" bind:this={main} onscrollcapture={scrolled} onscrollend={phoneColumn}>
 				{#if !b.model}<div class="empty">{b.error || 'loading the board'}</div>{:else}<RenderScope
-						name="Overview"
-						><Overview
-							{order}
-							{counts}
-							settled={settled.length}
-							onCalls={(v) => (workView = v)}
-						/></RenderScope
-					>{#if middle === 'desk' || middle.startsWith('goal:')}<RenderScope name="Desk"
-							><Desk goal={middle.startsWith('goal:') ? middle.slice(5) : null} /></RenderScope
-						>{:else if middle === 'stream'}<RenderScope name="Stream"
-							><Stream {order} now={streamNow} /></RenderScope
-						>{/if}{/if}
+						name="Overview"><Overview onCalls={(v) => (workView = v)} /></RenderScope
+					>{#if chatShown}
+						<section class="desk-chat" aria-label="brnrd">
+							<div class="chat-head">
+								<Face onclick={() => void b.go(INBOX)} />
+								<h2>brnrd</h2>
+							</div>
+							{#if b.conversationWish}<div class="conversation-wish">
+									<button
+										type="button"
+										class="close"
+										aria-label="close the wish"
+										onclick={() => (b.conversationWish = null)}>×</button
+									><Ledger t={inbox} letters={[]} only={b.conversationWish} />
+								</div>{/if}
+							<ConversationSheet />
+							{#if twin && !conversationOpen}{@render composer(
+									shown ? INBOX : undefined,
+									'conv'
+								)}{/if}
+						</section>
+					{/if}{#if !narrow && b.wide && !shown}<p class="desk-none">
+							Pick a card or a row: its thread stands here.
+						</p>{/if}{/if}
 				{#each slots as id (id)}
 					<div
 						class="slot"
-						class:opened={id === middle}
+						class:opened={id === shown}
 						class:conv={id === INBOX}
 						class:as-sheet={b.sheet === id}
 						data-sheet={b.sheet === id ? id : undefined}
@@ -678,11 +639,7 @@
 								><Column t={byId.get(id)!} letters={by.get(id) || []} /></RenderScope
 							>{/if}
 						{#if b.sheet === id && !workView && !conversationOpen}{@render composer(id)}{/if}
-						{#if twin && !conversationOpen && id === INBOX}{@render composer(
-								b.third ? INBOX : undefined,
-								'conv',
-								openConversation
-							)}{:else if twin && !conversationOpen && id === b.third}{@render composer(
+						{#if twin && !conversationOpen && id === b.third}{@render composer(
 								undefined,
 								'thread'
 							)}{/if}
@@ -713,10 +670,8 @@
 	{/if}
 	{#if view === 'board' && !narrow}<RenderScope name="Activity"><Activity /></RenderScope>{/if}
 	<footer>
-		{#if view === 'board'}goals and threads · what waits in the middle / pick a goal or a name to
-			open it / the counts bring back what waits /
-		{:else}topics · tap a page to unfold its newest entry /
-		{/if} <span data-page-version>{version.slice(0, 8)}</span>
+		{#if view !== 'board'}topics · tap a page to unfold its newest entry /{/if}
+		<span data-page-version>{version.slice(0, 8)}</span>
 		{#if $site?.tree && $site.tree !== version}
 			/
 			<!-- eslint-disable svelte/no-navigation-without-resolve -- reload this document, including its query -->

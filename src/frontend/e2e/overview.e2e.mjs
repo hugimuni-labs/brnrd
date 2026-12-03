@@ -1,5 +1,5 @@
 // At 390 px the overview opens on Yours, groups its calls, and opens the linked items.
-// Work returns to the same scroll when a sheet closes. The desktop keeps its filters and activity.
+// Work returns to the same scroll when a sheet closes. The desktop shows the same places, and keeps its activity line.
 import { after, before, test } from 'node:test';
 import { deepEqual, equal, ok } from 'node:assert/strict';
 import { open } from './harness.mjs';
@@ -224,34 +224,33 @@ test('a Work row opens the sheet and ‹ or browser back returns to the same Wor
 	await B.page.setViewportSize({ width: 390, height: 844 });
 });
 
-test('quiet and settled columns still open from the filter set', async () => {
+test('at 900 wide a quiet and a settled thread open from their Work rows', async () => {
 	await B.page.setViewportSize({ width: 900, height: 800 });
-	await B.page.locator('#overview .ov-fold-line').click();
-	const press = (name) => B.page.locator('#overview .ov-filters button', { hasText: name }).click();
-	await press('Quiet');
-	await B.page.locator('#overview .ov-fold [data-thread="foxtrot"] .chip').click();
-	await B.page.waitForSelector('[data-column="foxtrot"]');
-	await press('Settled');
-	await B.page.locator('#overview .ov-fold [data-thread="~settled"] .chip').click();
-	await B.page.waitForSelector('[data-column="~settled"]');
-	await press('Quiet');
-	await press('Settled');
-	await B.page.waitForSelector('[data-column="foxtrot"]', { state: 'detached' });
-	equal(await B.page.locator('[data-column="~settled"]').count(), 0);
+	await B.page.locator('#overview [data-phone-place="work"]').click();
+	const rows = B.page.locator('#overview [data-work-rows]');
+	await rows.getByRole('button', { name: /quiet$/ }).click();
+	await rows.locator('[data-thread="foxtrot"]').click();
+	await B.page.locator('#board > .slot.opened [data-column="foxtrot"]').waitFor();
+	await rows.locator('[data-thread="golf"]').click();
+	await B.page.locator('#board > .slot.opened [data-column="golf"]').waitFor();
+	equal(await B.page.locator('[data-column="foxtrot"]').count(), 0, 'one thread at a time');
+	await B.page.keyboard.press('Escape');
+	await B.page.locator('#board > .desk-chat').waitFor();
 });
 
-test('at 900 wide the overview and the one thread it opened stand side by side, the thread whole', async () => {
+test('at 900 wide the places and the one thread picked stand side by side, the thread whole', async () => {
 	await B.page.setViewportSize({ width: 900, height: 800 });
 	for (const id of ['#filters', '#rail', '#tabs'])
 		equal(await B.page.locator(id).isVisible(), false, `${id} is off a desktop`);
-	await B.page.locator('#overview [data-thread="alpha"] .chip').click();
+	await B.page.locator('#overview [data-phone-place="work"]').click();
+	await B.page.locator('#overview [data-work-rows] [data-thread="alpha"]').click();
 	await B.page.locator('[data-column="alpha"]').waitFor();
 	equal(await B.page.locator('[data-column="alpha"] h2 .home').isVisible(), false);
 	ok(
 		await B.page
-			.locator('#overview [data-thread="alpha"]')
-			.evaluate((li) => li.classList.contains('opened')),
-		'its line is marked as the one opened'
+			.locator('#overview [data-work-rows] [data-thread="alpha"]')
+			.evaluate((row) => row.classList.contains('selected')),
+		'its row is marked as the one picked'
 	);
 	const seen = await B.page.evaluate(() => {
 		const ov = document.querySelector('#overview').getBoundingClientRect();
@@ -268,10 +267,14 @@ test('at 900 wide the overview and the one thread it opened stand side by side, 
 			shown: shown.length
 		};
 	});
-	ok(seen.left >= seen.ov - 1, `alpha starts after the overview: ${JSON.stringify(seen)}`);
+	ok(seen.left >= seen.ov - 1, `alpha starts after the places: ${JSON.stringify(seen)}`);
 	ok(seen.right <= 900, `the column ends at ${seen.right}`);
 	ok(seen.both, `alpha is whole: ${JSON.stringify(seen)}`);
-	equal(seen.shown, 1, 'one thread column beside the overview');
+	equal(seen.shown, 1, 'one thread column beside the places');
+	equal(await B.page.locator('.desk-chat').count(), 0, 'the chat gave way to it');
+	await B.page.keyboard.press('Escape');
+	await B.page.locator('.desk-chat').waitFor();
+	await B.page.locator('#overview [data-phone-place="yours"]').click();
 	await B.page.setViewportSize({ width: 390, height: 844 });
 	await B.page.evaluate(() => (document.querySelector('#board').scrollLeft = 0));
 });

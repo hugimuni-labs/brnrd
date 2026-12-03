@@ -22,10 +22,10 @@ test('open returns only once a late thread part has painted its letter', async (
 	parts['thread/charlie'].count++;
 	const B = await open({ parts: reindex(parts), lag: { 'thread/charlie': 800 } });
 	try {
-		// no wait between: the late part must already be in, or charlie's folds hold nothing to open
+		// no wait between: the late part must already be in, or charlie's timeline holds nothing yet
 		await B.show('charlie');
 		const id = await B.page.$eval(
-			`[data-column="charlie"] article.letter[data-letter="${LINK}"]`,
+			`[data-column="charlie"] [data-letter="${LINK}"]`,
 			(a) => a.dataset.letter
 		);
 		assert.equal(id, LINK);

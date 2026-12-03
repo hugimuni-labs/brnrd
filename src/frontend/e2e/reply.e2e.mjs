@@ -186,7 +186,8 @@ test("an ask's answer wins the box and the send over a reply", async () => {
 test('on a desktop pointer the reply control shows on hover and from the keyboard, and a held mouse selects text', async (t) => {
 	const D = await open({ parts: talk(), viewport: { width: 1280, height: 900 } });
 	t.after(() => D.close());
-	const letter = D.page.locator('[data-column="inbox"] article.letter.resident').first();
+	// a desktop's chat is the phone's, standing beside the places (desk-flow)
+	const letter = D.page.locator(`.desk-chat article[data-letter="${MINE}"]`);
 	await letter.waitFor();
 	const id = await letter.getAttribute('data-letter');
 	const words = (await letter.locator('.body').innerText()).slice(0, 12);
@@ -200,11 +201,14 @@ test('on a desktop pointer the reply control shows on hover and from the keyboar
 		id
 	);
 	// a mouse held still on the text, then dragged, selects it and starts no reply
+	// along the first line: the message wraps in the desk chat, and a drag along the gap between two lines starts and
+	// ends at the same character
 	const box = await letter.locator('.body').boundingBox();
-	await D.page.mouse.move(box.x + 4, box.y + box.height / 2);
+	const line = box.y + 10;
+	await D.page.mouse.move(box.x + 4, line);
 	await D.page.mouse.down();
 	await D.page.waitForTimeout(700);
-	await D.page.mouse.move(box.x + box.width - 4, box.y + box.height / 2, { steps: 8 });
+	await D.page.mouse.move(box.x + box.width - 4, line, { steps: 8 });
 	await D.page.mouse.up();
 	ok((await D.page.evaluate(() => String(getSelection()))).length > 3, 'text is selected');
 	equal(await D.page.locator('.reply-context').count(), 0);

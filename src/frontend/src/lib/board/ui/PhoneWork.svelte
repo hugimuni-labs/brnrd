@@ -78,9 +78,10 @@
 		style:--thread-colour={threadColour(t.id)}
 		data-thread={t.id}
 		data-tag={t.id}
+		class:selected={b.selected === 'thread:' + t.id}
 		onclick={() => {
 			b.sheetWish = null;
-			b.go(t.id);
+			b.choose('thread:' + t.id, t.id);
 		}}
 	>
 		<span class="row-head">
@@ -138,6 +139,11 @@
 		padding: 7px 8px;
 		border-bottom: 1px solid #ddd;
 		border-left: 3px solid var(--thread-colour);
+	}
+	.phone-work .work-row.selected {
+		outline: 2px solid #1f5fd1;
+		outline-offset: -2px;
+		background: #f4f7fd;
 	}
 	.goal-filter {
 		display: flex;

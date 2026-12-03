@@ -1,105 +1,156 @@
-// Slice 5 of the first screen: from 1200 px three columns stand side by side, the first the phone screen whole at 390,
-// the second the conversation, always open, the third the one opened thread drawn as the phone's sheet is drawn. The
-// switch turns the first column only. Below 1200 the desktop is what it was.
+// The desktop board on the phone flow (desk-flow, layout A). From 1200 px three columns stand side by side: the phone's
+// places (Yours, Work, Made) at 390, the brnrd chat at 400, and the thread of whatever he picked, drawn as the phone's
+// thread screen. From 800 to 1199 the places and one column: the chat, or the picked thread until Esc or its close
+// brings the chat back. Whatever he picks on any place, its thread is what stands; a News line has none and leaves it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium, webkit } from 'playwright';
 import { open } from './harness.mjs';
-import { at, fixture, reindex } from './fixture.mjs';
 
-const WIDE = { width: 1280, height: 420 };
-// the conversation and charlie each with forty more letters, so that both panes have somewhere to scroll to
-function manyLetters() {
-	const parts = fixture();
-	for (const id of ['inbox', 'charlie']) {
-		const part = parts['thread/' + id];
-		const seed = part.letters[0];
-		for (let i = 0; i < 40; i++)
-			part.letters.push({
-				...seed,
-				id: `s-test-many/${id}${i}`,
-				at: at(50 + i),
-				body: `a later letter, number ${i + 1}, so that the pane has to scroll`,
-				shown: undefined,
-				wishes: undefined
-			});
-		part.count = part.letters.length;
-	}
-	return reindex(parts);
-}
 const box = async (B, sel) => {
 	const b = await B.page.locator(sel).first().boundingBox();
 	assert.ok(b, `${sel} has a box`);
 	return b;
 };
-const sameBox = (a, b, what) => {
-	for (const k of ['x', 'y', 'width', 'height'])
-		assert.ok(Math.abs(a[k] - b[k]) < 1, `${what}: ${k} ${a[k]} -> ${b[k]}`);
+// a Work row, as a person picks it: the Work place, then the row
+const pickRow = async (B, id) => {
+	await B.page.locator('#overview [data-phone-place="work"]').click();
+	await B.page.locator(`#overview .work-row[data-thread="${id}"]`).click();
+	await B.page.locator(`#board > .slot.opened [data-column="${id}"]`).waitFor();
 };
-// scrollTop is set by script because a wheel's distance is the browser's choice; the click that follows is real
-const scroll = (B, sel, top) =>
-	B.page
-		.locator(sel)
-		.first()
-		.evaluate((el, top) => (el.scrollTop = top), top);
-const scrolled = (B, sel) =>
-	B.page
-		.locator(sel)
-		.first()
-		.evaluate((el) => el.scrollTop);
+const thread = '#board > .slot.opened .column.threadcol';
+const shownThread = (B) =>
+	B.page.evaluate(
+		() => document.querySelector('#board > .slot.opened [data-column]')?.dataset.column ?? null
+	);
 
 for (const browserType of [chromium, webkit]) {
-	test(`${browserType.name()}: at 1280px three columns stand side by side, the first 390 wide, and the switch turns the first only`, async () => {
-		const B = await open({ browserType, parts: manyLetters(), viewport: WIDE, opened: null });
+	test(`${browserType.name()}: at 1440px the places, the chat and the picked thread stand side by side`, async () => {
+		const B = await open({ browserType, viewport: { width: 1440, height: 900 } });
 		try {
-			await B.page.locator('#overview [data-focus-switch]').waitFor();
-			// open a thread by its tag in the first column, as a person does
-			await B.page.locator('#overview [data-work-tree] [data-tag="charlie"]').click();
-			const third = B.page.locator('#board > .slot.opened [data-column="charlie"]');
-			await third.waitFor();
-			const first = await box(B, '#overview');
-			const second = await box(B, '#board > .slot.conv [data-column="inbox"]');
-			const thirdBox = await box(B, '#board > .slot.opened [data-column="charlie"]');
-			assert.ok(Math.abs(first.width - 390) < 1, `the first column is 390 wide: ${first.width}`);
+			const page = B.page;
+			// the places, as on a phone: Yours with its cards, Work, Made
+			for (const place of ['yours', 'work', 'made'])
+				assert.ok(await page.locator(`#overview [data-phone-place="${place}"]`).isVisible(), place);
 			assert.ok(
-				first.x + first.width <= second.x + 1,
-				'the conversation stands right of the first'
+				await page.locator('#overview [data-yours-wish]').first().isVisible(),
+				'Yours cards'
 			);
-			assert.ok(second.x + second.width <= thirdBox.x + 1, 'the thread stands right of it');
-			assert.ok(thirdBox.width > 300 && second.width > 300, 'both are wide enough to read');
+			// the old desktop is gone: no switch, no tree, no waits bar, no help line
+			for (const sel of [
+				'[data-focus-switch]',
+				'[data-work-tree]',
+				'#resident',
+				'#waits',
+				'#filters',
+				'#tabs'
+			])
+				assert.equal(await page.locator(sel).count(), 0, `${sel} is cut`);
+			assert.doesNotMatch(await page.locator('footer').innerText(), /what waits in the middle/);
+			assert.ok(await page.locator('footer [data-page-version]').isVisible(), 'the version stays');
+			// the chat, with its face and its box, and one quiet line where the thread will stand
+			const chat = await box(B, '#board > .desk-chat');
+			assert.match(await page.locator('.desk-chat .chat-head').innerText(), /brnrd/);
+			assert.ok(await page.locator('.desk-chat .chat-head .face').isVisible(), 'the face');
+			assert.ok(await page.locator('.desk-chat #say').isVisible(), "the chat's box");
 			assert.equal(
-				await B.page.locator('[data-sheet]').count(),
-				0,
-				'a tap on a tag opens no sheet here'
+				(await page.locator('#board > .desk-none').innerText()).trim(),
+				'Pick a card or a row: its thread stands here.'
 			);
-			// both panes have somewhere to scroll to, and sit away from the top
-			const conv = '[data-column="inbox"] .messages',
-				thr = '[data-column="charlie"] .messages';
-			await scroll(B, conv, 30);
-			await scroll(B, thr, 20);
-			const before = {
-				conv: await box(B, '#board > .slot.conv'),
-				thr: await box(B, '#board > .slot.opened'),
-				convTop: await scrolled(B, conv),
-				thrTop: await scrolled(B, thr),
-				first: await box(B, '#overview')
-			};
-			assert.ok(before.convTop > 0 && before.thrTop > 0, 'the two panes are scrolled');
-			const lists = [];
-			for (const place of ['asks', 'judge', 'work']) {
-				await B.page.locator(`#overview [data-place="${place}"]`).click();
-				await B.page.waitForFunction(
-					(p) => document.querySelector(`#overview [data-place="${p}"]`)?.ariaPressed === 'true',
-					place
-				);
-				lists.push(await B.page.locator('#overview').innerHTML());
-				sameBox(before.first, await box(B, '#overview'), place + ': the first column');
-				sameBox(before.conv, await box(B, '#board > .slot.conv'), place + ': the conversation');
-				sameBox(before.thr, await box(B, '#board > .slot.opened'), place + ': the thread');
-				assert.equal(await scrolled(B, conv), before.convTop, place + ': the conversation scroll');
-				assert.equal(await scrolled(B, thr), before.thrTop, place + ': the thread scroll');
-			}
-			assert.notEqual(lists[0], lists[1], 'pressing asks changed what the first column shows');
+			const first = await box(B, '#overview');
+			assert.ok(Math.abs(first.width - 390) < 1, `the places are 390 wide: ${first.width}`);
+			assert.ok(Math.abs(chat.width - 400) < 1, `the chat is 400 wide: ${chat.width}`);
+			assert.ok(first.x + first.width <= chat.x + 1, 'the chat stands right of the places');
+
+			// a click on a Yours card (not its buttons) picks it, marks it, and its thread stands on the right
+			const card = page.locator('#overview [data-yours-wish="w-bravo0000000"]');
+			await card.locator('p').first().click();
+			await page.locator(`${thread}[data-column="bravo"]`).waitFor();
+			assert.match(await card.getAttribute('class'), /selected/, 'the card carries the mark');
+			assert.equal(await page.locator('#board > .desk-none').count(), 0);
+			const third = await box(B, '#board > .slot.opened');
+			assert.ok(chat.x + chat.width <= third.x + 1 && third.width > 500, 'the thread at the right');
+			assert.ok(await page.locator(`${thread} .timeline`).isVisible(), "the phone's timeline");
+			assert.ok(
+				await page.locator('#board > .slot.opened #say-thread').isVisible(),
+				"the thread's box"
+			);
+			assert.ok(await page.locator('.desk-chat').isVisible(), 'the chat stays');
+			assert.equal(await page.locator('[data-sheet]').count(), 0, 'no phone sheet');
+			assert.equal(await page.evaluate(() => window.__board.selected), 'call:w-bravo0000000:');
+
+			// a News line has no thread: it is marked, and the thread stays
+			const news = page.locator('#overview .news-line').first();
+			await news.click();
+			assert.match(await news.getAttribute('class'), /selected/);
+			assert.equal(await shownThread(B), 'bravo', 'the thread column is as it was');
+			assert.doesNotMatch(await card.getAttribute('class'), /selected/, 'one mark at a time');
+
+			// the ask's thread name picks that card
+			await page.locator('#overview [data-yours-wish="w-charlie0000000"] .thread-name').click();
+			await page.locator(`${thread}[data-column="charlie"]`).waitFor();
+			assert.match(
+				await page.locator('#overview [data-yours-wish="w-charlie0000000"]').getAttribute('class'),
+				/selected/
+			);
+
+			// a Work row puts its thread there, and stays marked
+			await pickRow(B, 'alpha');
+			assert.equal(await shownThread(B), 'alpha');
+			assert.match(
+				await page.locator('#overview .work-row[data-thread="alpha"]').getAttribute('class'),
+				/selected/
+			);
+			// Esc closes the thread: the quiet line again, no mark
+			await page.keyboard.press('Escape');
+			await page.locator('#board > .desk-none').waitFor();
+			assert.equal(await page.evaluate(() => window.__board.selected), null);
+			assert.deepEqual(B.errors, []);
+		} finally {
+			await B.close();
+		}
+	});
+
+	test(`${browserType.name()}: at 1024px one column beside the places: the chat, or the picked thread until Esc`, async () => {
+		const B = await open({ browserType, viewport: { width: 1024, height: 768 } });
+		try {
+			const page = B.page;
+			const first = await box(B, '#overview');
+			assert.ok(first.width >= 340 && first.width <= 390, `the places: ${first.width}`);
+			const chat = await box(B, '#board > .desk-chat');
+			assert.ok(
+				chat.x >= first.x + first.width - 1 && chat.x + chat.width > 1000,
+				'the chat fills the rest'
+			);
+			assert.equal(await page.locator('#board > .desk-none').count(), 0, 'no quiet line here');
+			assert.ok(await page.locator('.desk-chat #say').isVisible(), "the chat's box, in its column");
+
+			// a card: its thread takes the chat's place
+			await page.locator('#overview [data-yours-wish="w-bravo0000000"] p').first().click();
+			await page.locator(`${thread}[data-column="bravo"]`).waitFor();
+			assert.equal(await page.locator('.desk-chat').count(), 0, 'the chat gave way');
+			const col = await box(B, '#board > .slot.opened');
+			assert.ok(col.x >= first.x + first.width - 1 && col.x + col.width > 1000, 'one column');
+			assert.ok(await page.locator('#board > .slot.opened #say-thread').isVisible(), 'its box');
+			assert.equal(await page.locator('[data-sheet]').count(), 0, 'no phone sheet');
+
+			// Esc brings the chat back and clears the mark
+			await page.keyboard.press('Escape');
+			await page.locator('.desk-chat').waitFor();
+			assert.equal(await page.locator('#board > .slot.opened').count(), 0);
+			assert.equal(
+				await page.locator('#overview [data-yours-wish].selected').count(),
+				0,
+				'no mark left'
+			);
+
+			// a Work row; then a News line leaves that thread standing; the close control brings the chat back
+			await pickRow(B, 'charlie');
+			await page.locator('#overview [data-phone-place="yours"]').click();
+			await page.locator('#overview .news-line').first().click();
+			assert.equal(await shownThread(B), 'charlie', 'a News line leaves the thread');
+			await page.locator(`${thread} h2 .shut`).click();
+			await page.locator('.desk-chat').waitFor();
 			assert.deepEqual(B.errors, []);
 		} finally {
 			await B.close();
@@ -107,35 +158,24 @@ for (const browserType of [chromium, webkit]) {
 	});
 }
 
-// the width the layout starts at, and the one just under it, where the desktop is what it was
-test('chromium: at 1200px three columns stand, at 1199px the one-column desktop does', async () => {
+// The phone does not move: a card's thread name opens the thread as a sheet, a tap on the card itself opens nothing.
+test('chromium: at 390px a card opens its thread as a sheet, as before', async () => {
 	const B = await open({
 		browserType: chromium,
-		viewport: { width: 1200, height: 700 },
-		opened: null
+		viewport: { width: 390, height: 844 },
+		hasTouch: true
 	});
 	try {
-		await B.page.locator('#overview [data-work-tree] [data-tag="charlie"]').click();
-		await B.page.locator('#board > .slot.opened [data-column="charlie"]').waitFor();
-		const first = await box(B, '#overview');
-		const second = await box(B, '#board > .slot.conv [data-column="inbox"]');
-		const third = await box(B, '#board > .slot.opened [data-column="charlie"]');
-		assert.ok(Math.abs(first.width - 390) < 1, `1200: the first is 390 wide: ${first.width}`);
-		assert.ok(first.x + first.width <= second.x + 1 && second.x + second.width <= third.x + 1);
-		assert.ok(third.width >= 400, `1200: the thread column is 400 or more wide: ${third.width}`);
-		await B.page.setViewportSize({ width: 1199, height: 700 });
-		await B.page.waitForFunction(() => !window.__board.wide);
-		const old = await box(B, '#overview');
-		assert.ok(Math.abs(old.width - 300) < 1, `1199: the first is today's 300: ${old.width}`);
-		assert.equal(
-			await B.page.locator('[data-column="inbox"]').isVisible(),
-			false,
-			'1199: the conversation is not a second column beside the opened thread'
-		);
-		assert.ok(
-			await B.page.locator('[data-column="charlie"]').isVisible(),
-			'1199: the thread shows'
-		);
+		const page = B.page;
+		assert.equal(await page.locator('.desk-chat').count(), 0, 'no chat column on a phone');
+		const card = page.locator('#overview [data-yours-wish="w-bravo0000000"]');
+		await card.locator('p').first().click();
+		await page.waitForTimeout(300);
+		assert.equal(await page.locator('[data-sheet]').count(), 0, 'a tap on the card opens nothing');
+		assert.doesNotMatch(await card.getAttribute('class'), /selected/, 'and marks nothing');
+		await card.locator('.thread-name').click();
+		await page.locator('[data-sheet="bravo"] [data-column="bravo"]').waitFor();
+		assert.ok(await page.locator('[data-sheet="bravo"] .timeline').isVisible(), 'its timeline');
 		assert.deepEqual(B.errors, []);
 	} finally {
 		await B.close();
@@ -152,13 +192,12 @@ const waitSent = async (B, before) => {
 };
 for (const browserType of [chromium, webkit]) {
 	test(`${browserType.name()}: at 1280px the conversation and the thread each have a box, one live text, and no id stands twice`, async () => {
-		const B = await open({ browserType, viewport: TALL, opened: null });
+		const B = await open({ browserType, viewport: TALL });
 		try {
-			await B.page.locator('#overview [data-work-tree] [data-tag="charlie"]').click();
-			await B.page.locator('#board > .slot.opened [data-column="charlie"]').waitFor();
+			await pickRow(B, 'charlie');
 			const page = B.page;
 			assert.equal(await page.locator('#say').count(), 1, 'one bare box at this width');
-			assert.equal(await page.locator('#board > .slot.conv #say').count(), 1);
+			assert.equal(await page.locator('#board > .desk-chat #say').count(), 1);
 			assert.equal(await page.locator('#board > .slot.opened #say-thread').count(), 1);
 			const dup = await page.evaluate(() => {
 				const seen = new Set(),
@@ -181,9 +220,9 @@ for (const browserType of [chromium, webkit]) {
 			await page.keyboard.type('Asked in charlie.');
 			assert.equal(await conv.inputValue(), '', 'the conversation box lets go of the text');
 			assert.equal(await thr.inputValue(), 'Asked in charlie.');
-			const kept = page.locator('#board > .slot.conv .draft-count');
+			const kept = page.locator('#board > .desk-chat .draft-count');
 			await kept.click();
-			const shelf = page.locator('#board > .slot.conv .draft-shelf');
+			const shelf = page.locator('#board > .desk-chat .draft-shelf');
 			assert.match(await shelf.innerText(), /1 kept/);
 			assert.match(await shelf.innerText(), /Asked in the conversation\./);
 			assert.equal(
@@ -217,10 +256,9 @@ for (const browserType of [chromium, webkit]) {
 	});
 
 	test(`${browserType.name()}: at 1280px a page opened from the other box sends nothing and leaves the first box's text`, async () => {
-		const B = await open({ browserType, viewport: TALL, opened: null });
+		const B = await open({ browserType, viewport: TALL });
 		try {
-			await B.page.locator('#overview [data-work-tree] [data-tag="charlie"]').click();
-			await B.page.locator('#board > .slot.opened [data-column="charlie"]').waitFor();
+			await pickRow(B, 'charlie');
 			const page = B.page;
 			await page.locator('#say').click();
 			await page.keyboard.type('Waiting in the conversation.');
@@ -242,10 +280,9 @@ for (const browserType of [chromium, webkit]) {
 	});
 
 	test(`${browserType.name()}: at 1280px the writing page carries its own box's text and sends to its own thread`, async () => {
-		const B = await open({ browserType, viewport: TALL, opened: null });
+		const B = await open({ browserType, viewport: TALL });
 		try {
-			await B.page.locator('#overview [data-work-tree] [data-tag="charlie"]').click();
-			await B.page.locator('#board > .slot.opened [data-column="charlie"]').waitFor();
+			await pickRow(B, 'charlie');
 			const page = B.page;
 			await page.locator('#say-thread').click();
 			await page.keyboard.type('From the thread box.');
@@ -317,13 +354,11 @@ for (const browserType of [chromium, webkit]) {
 	test(`${browserType.name()}: at 1261px both forms keep their text area wide with a kept draft and a typed character`, async () => {
 		const B = await open({
 			browserType,
-			viewport: { width: 1261, height: 871 },
-			opened: null
+			viewport: { width: 1261, height: 871 }
 		});
 		try {
 			const page = B.page;
-			await page.locator('#overview [data-work-tree] [data-tag="charlie"]').click();
-			await page.locator('#board > .slot.opened [data-column="charlie"]').waitFor();
+			await pickRow(B, 'charlie');
 			const conv = page.locator('#say'),
 				thr = page.locator('#say-thread');
 			const wide = async (what) => {

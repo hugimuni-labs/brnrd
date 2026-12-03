@@ -1,5 +1,5 @@
 // History (design §D4): a thread part ships its newest 200 letters; the thread's "older letters" button loads the 200
-// before the oldest it holds (into the folds under its wishes), and a new letter does not drop what came in.
+// before the oldest it holds (into its timeline), and a new letter does not drop what came in.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { open } from './harness.mjs';
@@ -40,7 +40,7 @@ const held = () =>
 	);
 
 test('a thread holds a window of its letters, and its older button loads the ones before its oldest', async () => {
-	await col().locator('.letter').first().waitFor();
+	await col().locator('[data-letter]').first().waitFor();
 	const first = await held();
 	assert.ok(
 		first.length > 0 && first.length < OLD,
@@ -48,13 +48,13 @@ test('a thread holds a window of its letters, and its older button loads the one
 	);
 	assert.ok(!first.includes(id(0)));
 	const anchor = first[0];
-	await col().locator('button.older').click();
+	await col().locator('button.chat-page').click();
 	await col()
 		.locator(`[data-letter="${id(0)}"]`)
 		.waitFor({ state: 'attached' });
 	assert.equal((await held()).length, OLD);
 	assert.ok(asked.some((u) => u.includes(`/thread/charlie?before=${encodeURIComponent(anchor)}`)));
-	assert.equal(await col().locator('.older').count(), 0, 'nothing older is left to load');
+	assert.equal(await col().locator('.chat-page').count(), 0, 'nothing older is left to load');
 });
 
 test('a new letter on the thread keeps the history a reader scrolled in', async () => {

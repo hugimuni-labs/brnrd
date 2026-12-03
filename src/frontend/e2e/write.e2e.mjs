@@ -71,7 +71,7 @@ test('on /topics the write bar reads the conversation and sends there, whatever 
 		await B.page.waitForURL(
 			(u) => u.pathname === '/' && u.searchParams.get('thing') === 'thread:inbox'
 		);
-		await B.page.waitForSelector('[data-column="inbox"]');
+		await B.page.waitForSelector('.desk-chat');
 		await B.page.waitForTimeout(300);
 		assert.equal(await B.page.locator('#say').inputValue(), '');
 		assert.deepEqual(B.errors, []);
@@ -80,12 +80,13 @@ test('on /topics the write bar reads the conversation and sends there, whatever 
 	}
 });
 
-test('on a desktop a thread filtered out of the middle is not the target: the conversation is', async () => {
+test('on a desktop a thread closed with Esc is not the target: the conversation is', async () => {
 	const B = await open({ opened: 'bravo' });
 	try {
 		assert.equal(await label(B, '-thread'), 'in bravo');
-		await B.page.evaluate(() => window.__board.filter('your-call'));
+		await B.page.keyboard.press('Escape');
 		await B.page.waitForFunction(() => window.__board.onScreen === null);
+		await B.page.locator('[data-column="bravo"]').waitFor({ state: 'detached' });
 		assert.equal(await label(B), 'to brnrd');
 		const sent = await sendText(B, 'not for bravo');
 		assert.equal(sent.thread, undefined);
@@ -136,7 +137,8 @@ for (const browserType of [chromium, webkit]) {
 test('agree and correct in the outline post the wish, the verdict and the delivery they judge', async () => {
 	const B = await open({ parts: twoDeliveries(), opened: 'bravo' });
 	try {
-		const wish = B.page.locator(`[data-column="bravo"] .outline-wish[data-wish="${BRAVO}"]`);
+		// the thread's timeline: the call's buttons stand on the newest delivery
+		const wish = B.page.locator('[data-column="bravo"] .timeline [data-item="d-2"]');
 		await wish.locator('[data-act="agree"]').click();
 		for (let i = 0; i < 100 && !B.loom.sent.length; i++) await B.page.waitForTimeout(50);
 		const agreed = B.loom.sent.at(-1);
@@ -178,8 +180,8 @@ test('agree and correct in the outline post the wish, the verdict and the delive
 test('two deliveries on one wish read in order, and only the newest carries the buttons', async () => {
 	const B = await open({ parts: twoDeliveries(), opened: 'bravo' });
 	try {
-		const wish = B.page.locator(`[data-column="bravo"] [data-wish="${BRAVO}"]`);
-		const rows = wish.locator('.outline-children > [data-item^="d-"]');
+		await B.page.locator(`[data-column="bravo"] .timeline [data-wish="${BRAVO}"]`).waitFor();
+		const rows = B.page.locator('[data-column="bravo"] .timeline > [data-item^="d-"]');
 		assert.deepEqual(await rows.evaluateAll((rs) => rs.map((r) => r.dataset.item)), ['d-1', 'd-2']);
 		assert.equal(await rows.nth(0).locator('[data-act]').count(), 0);
 		assert.equal(await rows.nth(1).locator('[data-act="agree"]').count(), 1);
@@ -231,7 +233,7 @@ test('a restored answer keeps its words and does not focus the box on arrival', 
 test('a jump opens its wish above the conversation; another jump or the close clears it', async () => {
 	const B = await open();
 	try {
-		const column = B.page.locator('[data-column="inbox"]');
+		const column = B.page.locator('.desk-chat');
 		await B.page.evaluate((w) => window.__board.openThing(w, 'inbox'), BRAVO);
 		await column.locator('.conversation-wish').waitFor();
 		await column.locator('.conversation-wish .close').click();
@@ -253,14 +255,16 @@ test('a jump opens its wish above the conversation; another jump or the close cl
 });
 
 test('a ref to a strand stays where the board is and says so on the ref', async () => {
+	// a result naming a strand, in bravo's timeline: the brnrd chat draws its letters as plain words
 	const parts = fixture();
-	const reply = parts['thread/inbox'].letters.find((l) => l.from?.startsWith('s-test-brav'));
-	reply.body = 'handed to s-test-zulu90/x1abc for the rest';
-	const B = await open({ parts: reindex(parts) });
+	parts['thread/bravo'].wishes[0].results = [
+		{ ref: 's-test-zulu90/x1abc', kind: 'doc', line: 'handed on', at: at(50), delivered: true }
+	];
+	const B = await open({ parts: reindex(parts), opened: 'bravo' });
 	try {
 		const before = await B.page.evaluate(() => window.__board.opened);
 		const ref = B.page
-			.locator('[data-column="inbox"] button.ref')
+			.locator('[data-column="bravo"] button.ref')
 			.filter({ hasText: 's-test-zulu90/x1abc' });
 		await ref.click();
 		await ref.filter({ hasText: 'not on the board' }).waitFor();
@@ -277,12 +281,12 @@ test('a ref to a strand stays where the board is and says so on the ref', async 
 
 for (const browserType of [chromium, webkit]) {
 	test(`${browserType.name()}: render recovery clears a poisoned place once and does not loop`, async () => {
-		const B = await open({ browserType });
+		// A steps field that is not a list throws only in alpha's own column: the places draw without it. Served from
+		// the first load, so a paint from chromium's cache holds the same parts as the server.
+		const parts = fixture();
+		parts['thread/alpha'].steps = 42;
+		const B = await open({ browserType, parts: reindex(parts) });
 		try {
-			// An invalid result time throws only inside alpha's open wish (its history line); a closed one draws.
-			const parts = fixture();
-			parts['thread/alpha'].wishes[0].results = [{ ref: 'bad-time', at: 42 }];
-			B.loom.set(reindex(parts));
 			await B.page.addInitScript(() => {
 				if (!sessionStorage.getItem('board.recovered'))
 					localStorage.setItem(
@@ -294,22 +298,20 @@ for (const browserType of [chromium, webkit]) {
 			await B.page.waitForFunction(
 				() =>
 					sessionStorage.getItem('board.recovered') === '1' &&
-					!!document.querySelector('.brd .column.threadcol'),
+					!!document.querySelector('.brd:not([data-partial]) #overview'),
 				null,
 				{ timeout: 20000 }
 			);
 			const p = await B.page.evaluate(() => JSON.parse(localStorage.getItem('board.place')));
-			assert.deepEqual(p.open, []);
+			assert.deepEqual([p.open, p.opened], [[], null]);
 			assert.equal(await B.page.locator('[data-board-error]').count(), 0);
 			// A failure the place does not cause: the same tab shows the fallback once, and no reload loop.
 			await B.page.goto(B.base);
-			await B.page.waitForSelector('.brd .column.threadcol', { state: 'attached' });
+			await B.page.waitForSelector('.brd:not([data-partial]) #overview', { state: 'attached' });
 			let loads = 0;
 			B.page.on('load', () => loads++);
-			// read by every paint of the thread's outline, open or shut
-			parts['thread/alpha'].steps = 42;
-			B.loom.set(reindex(parts));
-			await B.page.evaluate(() => window.__board.load());
+			// the same column opened again in this tab: the recovery is spent
+			await B.page.evaluate(() => window.__board.go('alpha'));
 			await B.page.waitForSelector('[data-board-error]', { timeout: 20000 });
 			await B.page.waitForTimeout(1500);
 			assert.equal(loads, 0, 'no reload after the one recovery');

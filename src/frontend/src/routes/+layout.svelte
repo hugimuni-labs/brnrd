@@ -79,6 +79,7 @@
 
 {#if booting}
 	<div
+		data-boot
 		class="fixed inset-0 z-100 flex items-center justify-center bg-[#0c0906] transition-opacity duration-300"
 	>
 		<span class={`boot-glitch ${flicker ? 'is-flicker' : ''}`}>{FRAMES[frameIndex]}</span>
