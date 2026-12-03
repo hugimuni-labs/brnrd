@@ -82,9 +82,8 @@
 					where brnrd fits
 				</p>
 				<p class="mt-2 text-sm leading-relaxed text-stone-400">
-					brnrd keeps persistent identity, project context and routing above bounded coding-harness
-					runs. The open-source resident executes on your machine; brnrd.dev is an optional control
-					plane for hosted reach and coordination.
+					{topic.relationship ??
+						'brnrd keeps persistent identity, project context and routing above bounded coding-harness runs. The open-source resident executes on your machine; brnrd.dev is an optional control plane for hosted reach and coordination.'}
 				</p>
 				<div class="mt-4 flex flex-wrap gap-4 font-mono text-[11px]">
 					<a class="text-sky-400 underline underline-offset-2" href={resolve('/')}>see brnrd →</a>
