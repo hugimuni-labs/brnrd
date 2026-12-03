@@ -2,6 +2,7 @@
 	import HomeAccess from '../../HomeAccess.svelte';
 	import { personLabel } from '../sides.ts';
 	import RenderScope from './RenderScope.svelte';
+	import { deskKey } from './deskKeys.ts';
 	// The board (design §C): every thread as a column, the overview on the left, a thread on the right, the composer
 	// below. Data is the loom's parts (design §D1), live over SSE; the order moves at most once per 10 s and holds while
 	// the pointer is on a thread column (order.ts arrange).
@@ -454,13 +455,11 @@
 		const faces = setInterval(() => tick++, 400);
 		const off = b.connect();
 		const hide = () => document.hidden && remember();
-		// Esc closes the thread on a desktop (desk-flow §3); in a box, a menu or the writing page it is theirs
+		// The desktop's keyboard (desk-flow §3, deskKeys.ts); a phone has none
 		const escape = (e: KeyboardEvent) => {
-			if (e.key !== 'Escape' || e.defaultPrevented || narrow || view !== 'board' || workView)
-				return;
-			const at = e.target as HTMLElement | null;
-			if (at?.closest('input, textarea, select, [contenteditable], dialog, .write-page')) return;
-			if (b.opened || b.selected) closeThread();
+			if (narrow || view !== 'board' || workView) return;
+			const c = { selected: b.selected, open: !!(b.opened || b.selected), close: closeThread };
+			if (deskKey(e, c)) e.preventDefault();
 		};
 		window.addEventListener('keydown', escape);
 		document.addEventListener('visibilitychange', hide);

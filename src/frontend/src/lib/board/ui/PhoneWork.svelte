@@ -78,6 +78,7 @@
 		style:--thread-colour={threadColour(t.id)}
 		data-thread={t.id}
 		data-tag={t.id}
+		data-key={'thread:' + t.id}
 		class:selected={b.selected === 'thread:' + t.id}
 		onclick={() => {
 			b.sheetWish = null;
