@@ -63,9 +63,23 @@ export async function rememberIndex(index: Index): Promise<void> {
 	await remember(`${BASE}/index`, index);
 }
 
+// The board's last loom line (`loom 14:49Z · 17 letters · as ada`), for the account page (desk-flow §4): brnrd.dev's
+// top bar no longer carries it. It names the person, so a sign-out forgets it with the parts.
+const LOOM_LINE = 'board.loomLine';
+export function rememberLoomLine(line: string) {
+	try {
+		localStorage.setItem(LOOM_LINE, line);
+	} catch {
+		/* a full storage keeps the last line */
+	}
+}
+export const loomLine = () =>
+	typeof localStorage === 'undefined' ? null : localStorage.getItem(LOOM_LINE);
+
 export async function forget(): Promise<void> {
 	try {
 		localStorage.removeItem(FLAG);
+		localStorage.removeItem(LOOM_LINE);
 		if (typeof caches !== 'undefined') await caches.delete(NAME);
 	} catch {
 		/* nothing held */
