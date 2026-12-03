@@ -2,6 +2,8 @@ import json
 import sys
 import time
 
+import pytest
+
 from brr.cli import main
 
 
@@ -13,8 +15,7 @@ def _provider(directory, name, body):
 
 def _tree(root):
     return {path.relative_to(root): path.read_bytes() if path.is_file() else None
-            for path in root.rglob("*")
-            if path.relative_to(root).parts[0] != "cache"}
+            for path in root.rglob("*")}
 
 
 def _isolated(tmp_path, monkeypatch):
@@ -66,9 +67,13 @@ def _codex_sign_in(home):
     auth.write_text('{"tokens":{"access_token":"fake","refresh_token":"fake"}}')
 
 
-def test_cache_only_and_estimate_from_same_window(
-    tmp_path, monkeypatch, capsys, _no_codex_app_server_probe,
-):
+_RESIDENT_LINE = (
+    "A brnrd resident spends quota that would lapse on work you have queued: https://brnrd.dev"
+)
+
+
+@pytest.fixture
+def codex_reply(tmp_path, monkeypatch, _no_codex_app_server_probe):
     from brr import codex_usage
 
     monkeypatch.setattr(codex_usage, "probe_rate_limits", _no_codex_app_server_probe)
@@ -83,39 +88,43 @@ for expected in ("initialize", "initialized", "account/rateLimits/read"):
 print(open("quota.json").read(), flush=True)
 sys.stdin.read()
 """)
-    at = int(time.time())
-    reset = at + 7200
 
-    def quota(used, resets_at=reset):
-        (tmp_path / "quota.json").write_text(json.dumps({
-            "id": 2, "result": {"rateLimits": {"secondary": {
-                "usedPercent": used, "windowDurationMins": 10080, "resetsAt": resets_at,
-            }}},
-        }))
+    def reply(result):
+        (tmp_path / "quota.json").write_text(json.dumps({"id": 2, "result": result}))
+
+    return home, reply
+
+
+@pytest.mark.parametrize(("used", "remaining_minutes", "length_minutes", "expected", "pitch"), [
+    (20, 2 * 1440, 10080, "At this week's pace about 72% lapses unused.", True),
+    (20, 0.98 * 10080, 10080, "80% could lapse if usage stops.", False),
+    (90, 2 * 1440, 10080, "At this week's pace about 0% lapses unused.", False),
+    (20, None, 10080, "80% could lapse if usage stops.", False),
+    (20, 2 * 1440, None, "80% could lapse if usage stops.", False),
+    (20, 30, 300, "At this session's pace about 78% lapses unused.", False),
+])
+def test_first_run_projection_and_pitch(codex_reply, capsys, used, remaining_minutes,
+                                        length_minutes, expected, pitch):
+    home, reply = codex_reply
+    resets_at = None if remaining_minutes is None else time.time() + remaining_minutes * 60
+    reply({"rateLimits": {"secondary": {
+        "usedPercent": used, "windowDurationMins": length_minutes, "resetsAt": resets_at,
+    }}})
 
     before = _tree(home)
-    quota(20)
     main(["plan-check"])
-    first = capsys.readouterr().out
-    assert "Claude Code: not installed." in first
-    assert "80% left" in first
-    assert "80% could lapse if usage stops" in first
-    cache = home / "cache"
-    sample, = cache.rglob("*.json")
-    previous = json.loads(sample.read_text())
-    previous["at"] = previous["windows"][0]["at"] = at - 3600
-    sample.write_text(json.dumps(previous))
-
-    quota(30, reset + 1)
-    main(["plan-check"])
-    assert "about 50% could lapse at the measured pace" in capsys.readouterr().out
-
-    quota(2, reset + 7 * 86400)
-    main(["plan-check"])
-    rolled_over = capsys.readouterr().out
-    assert "98% could lapse if usage stops" in rolled_over
-    assert "measured pace" not in rolled_over
+    output = capsys.readouterr().out
+    assert "Claude Code: not installed." in output
+    assert expected in output
+    assert output.endswith(f"\n\n{_RESIDENT_LINE}\n") if pitch else _RESIDENT_LINE not in output
     assert _tree(home) == before
+
+
+def test_null_app_server_result(codex_reply, capsys):
+    _, reply = codex_reply
+    reply(None)
+    main(["plan-check"])
+    assert "Codex: quota unavailable" in capsys.readouterr().out
 
 
 def test_silent_app_server_times_out(

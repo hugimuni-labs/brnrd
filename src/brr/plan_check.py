@@ -1,4 +1,4 @@
-"""One-shot quota readings and a local comparison with the previous reading."""
+"""Read quota and project unused capacity from the current window."""
 
 from __future__ import annotations
 
@@ -9,16 +9,14 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 from typing import Literal
 
-from . import usage_samples
 from .runner_auth_health import credential_fingerprint
 
-# Codex re-expresses the same live reset on each read and can differ by a second.
-_CODEX_RESET_TOLERANCE_SECONDS = 120
+_SESSION_MINUTES = 300
+_WEEK_MINUTES = 7 * 24 * 60
 
 
 def _read_json(path: Path) -> dict:
@@ -80,7 +78,7 @@ def _read_quota(shell: str) -> dict | None:
         except ImportError:
             return None
 
-        return capture_levels()
+        return capture_levels(packaged_workspace=True)
     from .codex_usage import probe_rate_limits
 
     return probe_rate_limits()
@@ -92,28 +90,32 @@ def _number(value):
     return None
 
 
-def _windows(shell: str, levels: dict, now: float) -> list[dict]:
+def _windows(shell: str, levels: dict) -> list[tuple]:
     rows = []
 
-    def add(name, used, reset):
+    def add(name, used, reset, minutes):
         used, reset = _number(used), _number(reset)
         if used is not None:
-            rows.append({"name": name, "left": min(100, max(0, 100 - used)),
-                         "reset": reset if reset is not None and reset > now else None})
+            rows.append((name, min(100, max(0, used)), reset, minutes))
 
     if shell == "claude":
-        for key, name in (("session", "Session"), ("week", "Week")):
-            add(name, levels.get(f"{key}_used_percentage"), levels.get(f"{key}_resets_at"))
+        for key, name, minutes in (
+            ("session", "Session", _SESSION_MINUTES),
+            ("week", "Week", _WEEK_MINUTES),
+        ):
+            add(name, levels.get(f"{key}_used_percentage"),
+                levels.get(f"{key}_resets_at"), minutes)
         for model, bucket in (levels.get("week_models") or {}).items():
-            add(f"Week ({model})", bucket.get("used_percentage"), bucket.get("resets_at"))
+            add(f"Week ({model})", bucket.get("used_percentage"),
+                bucket.get("resets_at"), _WEEK_MINUTES)
     else:
         quota = levels.get("quota") or {}
         for slot in ("primary", "secondary"):
-            minutes = quota.get(f"{slot}_window_minutes")
-            name = {300: "Session", 10080: "Week"}.get(minutes)
+            minutes = _number(quota.get(f"{slot}_window_minutes"))
+            name = {_SESSION_MINUTES: "Session", _WEEK_MINUTES: "Week"}.get(minutes)
             if name is None:
-                name = f"{minutes:g} min" if minutes else slot.capitalize()
-            add(name, quota.get(f"{slot}_used_percent"), quota.get(f"{slot}_resets_at"))
+                name = f"{minutes:g} min" if minutes and minutes > 0 else slot.capitalize()
+            add(name, quota.get(f"{slot}_used_percent"), quota.get(f"{slot}_resets_at"), minutes)
     return rows
 
 
@@ -126,79 +128,35 @@ def _duration(seconds: float) -> str:
     return f"{days}d {hours}h" if days else f"{hours}h {minutes}m"
 
 
-def _save(path: Path, sample: dict) -> None:
-    try:
-        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", dir=path.parent, delete=False,
-        ) as handle:
-            tmp = Path(handle.name)
-            try:
-                json.dump(sample, handle)
-                handle.close()
-                tmp.replace(path)
-            finally:
-                tmp.unlink(missing_ok=True)
-    except OSError:
-        # Even with an unwritable cache the live reading is useful.
-        pass
-
-
-def _show_windows(cache: Path, shell: str, label: str, levels: dict) -> None:
-    now = time.time()
-    windows = _windows(shell, levels, now)
+def _show_windows(shell: str, label: str, levels: dict) -> bool:
+    windows = _windows(shell, levels)
     if not windows:
         print(f"{label}: quota unavailable. Check your CLI sign-in and try again.")
-        return
+        return False
 
-    at = usage_samples.observed_at(levels, now)
-    path = cache / f"{shell}.json"
-    previous = _read_json(path)
-    old_at = _number(previous.get("at"))
-    historical = previous.get("windows")
-    if not isinstance(historical, list):
-        historical = []
-    carry = []
-    tolerance = _CODEX_RESET_TOLERANCE_SECONDS if shell == "codex" else 0
+    now = time.time()
+    weekly_lapse = False
     print(f"{label}:")
-    for row in windows:
-        name, left, reset = row["name"], row["left"], row["reset"]
-        old = {}
-        if reset is not None:
-            for item in historical:
-                if not isinstance(item, dict) or item.get("name") != name:
-                    continue
-                old_reset = _number(item.get("reset"))
-                if old_reset is not None and abs(old_reset - reset) <= tolerance:
-                    old = item
-                    break
-        old_left = _number(old.get("left"))
-        # Keep the older point during quick rechecks so they don't postpone the
-        # first estimate. Each window can reset independently.
-        baseline_at = _number(old.get("at"))
-        span = at - baseline_at if baseline_at is not None else -1
-        can_compare = (
-            reset is not None and old_left is not None
-            and 0 <= span and 0 <= old_left <= 100
-        )
-        min_span = usage_samples.BURN_MIN_SPAN_MINUTES * 60
-        carry.append(old if can_compare and span < min_span else {**row, "at": at})
-        reset_text = "reset time unavailable" if reset is None else f"resets in {_duration(reset - now)}"
-        if can_compare and span >= min_span:
-            burn_per_second = max(0, old_left - left) / span
-            unused = max(0, left - burn_per_second * (reset - at))
-            lapse = f"about {unused:.0f}% could lapse at the measured pace"
-        else:
-            lapse = f"{left:g}% could lapse if usage stops"
+    for name, used, reset, minutes in windows:
+        left = 100 - used
+        remaining = max(0, reset - now) if reset and reset > 0 else None
+        reset_text = "reset time unavailable" if remaining is None else f"resets in {_duration(remaining)}"
+        lapse = f"{left:g}% could lapse if usage stops"
+        if remaining is not None and minutes and minutes > 0:
+            length = minutes * 60
+            elapsed = max(0, min(length, length - remaining))
+            if elapsed >= length * 0.1:
+                unused = max(0, 100 - used / (elapsed / length))
+                period = {_SESSION_MINUTES: "session", _WEEK_MINUTES: "week"}.get(minutes, "window")
+                lapse = f"At this {period}'s pace about {unused:.0f}% lapses unused"
+                if minutes == _WEEK_MINUTES and unused >= 10:
+                    weekly_lapse = True
         print(f"  {name}: {left:g}% left, {reset_text}. {lapse}.")
-    if old_at is None or at >= old_at:
-        _save(path, {"at": at, "windows": carry})
+    return weekly_lapse
 
 
 def run() -> None:
-    cache_root = os.environ.get("XDG_CACHE_HOME")
-    cache = (Path(cache_root) if cache_root and Path(cache_root).is_absolute()
-             else Path.home() / ".cache") / "brnrd" / "plan-check"
+    weekly_lapse = False
     for shell, label in (("claude", "Claude Code"), ("codex", "Codex")):
         if shutil.which(shell) is None:
             print(f"{label}: not installed.")
@@ -218,4 +176,7 @@ def run() -> None:
             print(f"{label}: no saved sign-in found in {config}. "
                   f"Run {shell} once and sign in, then try again.")
             continue
-        _show_windows(cache, shell, label, _read_quota(shell) or {})
+        if _show_windows(shell, label, _read_quota(shell) or {}):
+            weekly_lapse = True
+    if weekly_lapse:
+        print("\nA brnrd resident spends quota that would lapse on work you have queued: https://brnrd.dev")

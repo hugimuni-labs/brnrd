@@ -75,25 +75,24 @@ uvx brnrd plan-check
 This runs your signed-in `claude` and `codex` once each to read quota. They
 may update their usual state, and the check sends no prompt. Claude opens
 `/usage` in an empty workspace with tools disabled. Codex uses the
-`account/rateLimits/read` app-server request. brnrd needs no account or loom
-home, and saves quota readings only in the local cache.
+`account/rateLimits/read` app-server request. The checker needs no brnrd
+account or loom home and writes no files of its own.
 
-A first run shows what's left and how much could lapse if you stop using
-the plan now. Run it again at least 30 minutes later, before the same
-window resets, to estimate what could lapse if the observed pace continues.
-The estimate is a percentage of that quota window. Two readings across a
-reset cannot tell you how much actually went unused.
+On the first run, it estimates how much of each quota window could lapse
+if your average usage so far continues. If less than 10% of the window has
+elapsed, or its length or reset time is unavailable, it shows how much
+could lapse if you stop using the plan now.
 
-A first run on 2 December 2026:
+A first run on 3 December 2026:
 
 ```text
 Claude Code:
-  Session: 9% left, resets in 1h 47m. 9% could lapse if usage stops.
-  Week: 35% left, resets in 2d 13h. 35% could lapse if usage stops.
-  Week (Fable): 30% left, resets in 2d 13h. 30% could lapse if usage stops.
+  Session: 93% left, resets in 4h 49m. 93% could lapse if usage stops.
+  Week: 34% left, resets in 2d 11h. At this week's pace about 0% lapses unused.
+  Week (Fable): 28% left, resets in 2d 11h. At this week's pace about 0% lapses unused.
 Codex:
-  Session: 55% left, resets in 2h 10m. 55% could lapse if usage stops.
-  Week: 48% left, resets in 6d 6h. 48% could lapse if usage stops.
+  Session: 26% left, resets in 13m. At this session's pace about 23% lapses unused.
+  Week: 43% left, resets in 6d 4h. At this week's pace about 0% lapses unused.
 ```
 
 ## ✦ How it works
