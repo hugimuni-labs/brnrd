@@ -199,21 +199,22 @@
 			<li class="px-4 py-3 sm:grid sm:grid-cols-[15rem_1fr] sm:gap-4">
 				<h3 class="font-mono text-sm font-semibold text-amber-100">Claude Code Remote Control</h3>
 				<p class="text-sm leading-relaxed text-stone-300">
-					Use it to steer your Claude Code session from your phone. brnrd carries work across
-					sessions.
+					Steers a Claude Code session you started, from your phone. brnrd starts the sessions
+					itself: name an outcome once and it keeps the work going until it lands.
 				</p>
 			</li>
 			<li class="px-4 py-3 sm:grid sm:grid-cols-[15rem_1fr] sm:gap-4">
 				<h3 class="font-mono text-sm font-semibold text-amber-100">OpenClaw</h3>
 				<p class="text-sm leading-relaxed text-stone-300">
-					It’s a self-hosted assistant in your chats. brnrd can hand work from Claude Code to Codex
-					when quota runs out.
+					A self-hosted assistant that lives in your chats. brnrd runs on the Claude Code and Codex
+					plans you already pay for, and moves a job from one to the other when quota runs out.
 				</p>
 			</li>
 			<li class="px-4 py-3 sm:grid sm:grid-cols-[15rem_1fr] sm:gap-4">
 				<h3 class="font-mono text-sm font-semibold text-amber-100">Hermes Agent</h3>
 				<p class="text-sm leading-relaxed text-stone-300">
-					It learns from past sessions. brnrd keeps its memory in a Git repo you can read.
+					A general agent that remembers you and learns from past sessions. brnrd works in your
+					repos and hands back pull requests and files, with its memory in a Git repo you can read.
 				</p>
 			</li>
 		</ul>
