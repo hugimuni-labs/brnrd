@@ -99,6 +99,7 @@ export function timeline(
 				id,
 				item,
 				at: result.at ?? '',
+				wish: w.wish,
 				line: result.line ?? call?.line ?? w.line,
 				mark: { kind: 'delivery', state: mark.kind === 'verdict' ? 'done' : 'open' },
 				result,
@@ -124,6 +125,7 @@ export function timeline(
 			id: item,
 			item,
 			at: call.at,
+			wish: call.wish,
 			line: call.line,
 			mark: { kind: 'delivery', state: answer ? 'done' : 'open' },
 			call: !answer && !call.stale ? call : undefined
