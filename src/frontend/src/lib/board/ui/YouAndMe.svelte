@@ -20,7 +20,8 @@
 		].sort(byAt)
 	);
 	const opened = new SvelteSet<string>();
-	const long = (body: string) => body.split('\n').length > CLAMP_LINES || body.length > 200;
+	// the loom sends no `body` for a letter with no words (a picture alone): nothing to clamp
+	const long = (body = '') => body.split('\n').length > CLAMP_LINES || body.length > 200;
 	const toggle = (id: string) => (opened.has(id) ? opened.delete(id) : opened.add(id));
 	const eventLabel: Record<Activity['kind'], string> = {
 		delivered: 'Result sent',

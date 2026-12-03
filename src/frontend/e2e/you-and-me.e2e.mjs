@@ -110,3 +110,33 @@ test('The brnrd chat at 1280px stands beside the places, starts at the newest, a
 		await B.close();
 	}
 });
+
+// His 12404: the loom leaves `body` out of a letter with no words, and the chat must still draw.
+test('a message with no words draws in the chat at 1280px and 390px', async () => {
+	const parts = talk();
+	parts['conversation/1'].push({
+		id: 'in-bare',
+		at: at(212),
+		from: 'person:ada',
+		person: true,
+		threads: ['inbox']
+	});
+	for (const viewport of [
+		{ width: 1280, height: 844 },
+		{ width: 390, height: 844 }
+	]) {
+		const B = await open({ parts: structuredClone(parts), viewport });
+		try {
+			const { page } = B;
+			if (viewport.width < 800)
+				await page.getByRole('button', { name: 'Open brnrd', exact: true }).click();
+			const bare = page.locator('article[data-letter="in-bare"]');
+			await bare.waitFor();
+			assert.equal(await bare.locator('.more').count(), 0);
+			assert.equal(await page.getByText('The board could not be drawn').count(), 0);
+			assert.deepEqual(B.errors, []);
+		} finally {
+			await B.close();
+		}
+	}
+});
