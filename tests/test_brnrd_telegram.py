@@ -579,6 +579,16 @@ def test_a_daemon_parked_in_its_long_poll_reads_online(env, monkeypatch):
     [
         pytest.param(timedelta(minutes=2, seconds=30), [], id="brief-restart"),
         pytest.param(
+            timedelta(minutes=6),
+            [
+                "brnrd · automatic notice\n"
+                "Your message is saved. The brnrd on your computer last checked in 6 minutes ago "
+                "and is not answering right now. It may be asleep, offline or restarting. "
+                "Nothing to do: the reply comes when it is back."
+            ],
+            id="away-for-six-minutes",
+        ),
+        pytest.param(
             timedelta(hours=1),
             [
                 "brnrd · automatic notice\n"

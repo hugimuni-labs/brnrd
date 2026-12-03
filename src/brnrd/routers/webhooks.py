@@ -294,8 +294,8 @@ def _enqueue_telegram_event(db: Session, parsed: tg.ParsedMessage, *, repo_id: s
 # dashboard's batched capability scan, not a per-message check on the
 # webhook's synchronous hot path.
 _DAEMON_ONLINE_AFTER = timedelta(minutes=2)
-# A brief gap can be an update restart. Keep it quiet while the queue waits.
-_STALE_DAEMON_NOTICE_AFTER = timedelta(minutes=10)
+# Give an update restart time to finish, then tell the sender their message is saved.
+_STALE_DAEMON_NOTICE_AFTER = timedelta(minutes=5)
 
 
 def _account_daemon_status(db: Session, account_id: str) -> tuple[bool, datetime | None]:
