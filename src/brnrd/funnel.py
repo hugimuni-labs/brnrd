@@ -39,7 +39,9 @@ _PERSON_MESSAGE_SOURCES = ("telegram", "whatsapp", "web")
 NOTES = {
     "landing": (
         "Origin GETs of /, recognized bots left out. Requests, not distinct people. "
-        "A campaign path redirects home, so those visitors are in this count as well."
+        "A campaign path redirects home, so those visitors are in this count as well. "
+        "Signed-in requests are left out from 2026-12-03; before that, every board open by a "
+        "signed-in person was counted here."
     ),
     "campaigns": (
         "Origin GETs of each campaign path, recognized bots left out. The path is "

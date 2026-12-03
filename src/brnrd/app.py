@@ -148,6 +148,7 @@ def create_app(
         PageViewMiddleware,
         factory=app.state.SessionLocal,
         campaigns=frozenset(settings.campaign_paths),
+        session_cookie=settings.session_cookie,
     )
     # The forwarder is the seam where a response body leaves brnrd
     # without being persisted. Default dispatches through a per-platform
