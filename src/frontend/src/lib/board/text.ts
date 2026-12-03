@@ -47,7 +47,7 @@ export function splitQuote(l: Letter, byId: Map<string, Letter>): [string | null
 	}
 	if (l.person && l.re) {
 		const q = byId.get(l.re) || byId.get('letter:' + l.re);
-		if (q && q.id !== l.id) return [q.body, b];
+		if (q && q.id !== l.id) return [q.body ?? '', b];
 	}
 	return [null, b];
 }

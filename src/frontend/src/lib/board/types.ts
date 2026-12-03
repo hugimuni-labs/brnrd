@@ -57,7 +57,8 @@ export type Letter = {
 	at: string;
 	from: string;
 	to?: string;
-	body: string;
+	// absent when the letter has no words: the loom drops an empty field from a row
+	body?: string;
 	re?: string;
 	person?: boolean;
 	notice?: boolean;
