@@ -3,6 +3,7 @@
 	import { personLabel } from '../sides.ts';
 	import RenderScope from './RenderScope.svelte';
 	import { deskKey } from './deskKeys.ts';
+	import { rememberLoomLine } from '../cache.ts';
 	// The board (design §C): every thread as a column, the overview on the left, a thread on the right, the composer
 	// below. Data is the loom's parts (design §D1), live over SSE; the order moves at most once per 10 s and holds while
 	// the pointer is on a thread column (order.ts arrange).
@@ -121,6 +122,16 @@
 	});
 	// the chat's column: always from 1200 px, under it only while no thread stands
 	const chatShown = $derived(!narrow && (b.wide || !shown));
+	const cloud = $derived($site?.deployment === 'cloud');
+	const loomLine = $derived(
+		`loom ${b.heard.slice(11, 19)}Z · ${b.letters.length} letters · as ${
+			personLabel('person:' + (b.model?.person || ''), b.model?.person_names) || '?'
+		}`
+	);
+	// the account page shows the last loom line it can read (LOOM_LINE in cache.ts)
+	$effect(() => {
+		if (b.heard) rememberLoomLine(loomLine);
+	});
 	const closeThread = () => {
 		b.opened = null;
 		b.selected = null;
@@ -532,31 +543,32 @@
 				>leads <b>{leadName(b.model?.machines)}</b></span
 			>
 		{/if}
-		<span id="open" style="color:#d33">{b.letters.filter((l) => l.open).length} open</span>
-		<!-- who is reading, and on brnrd.dev their account beside the name (his 11408: not trailing after
-		     everything); a local loom has no subscription, so no link -->
+		<!-- brnrd.dev keeps the top bar to what the phone keeps: the loom line and `show internal` are on the
+		     account page (desk-flow §4, his 12371). A local loom has no account page, so they stay here. -->
 		<span id="me">
-			<span class="dim" id="at"
-				>loom {b.heard.slice(11, 19)}Z · {b.letters.length} letters · as {personLabel(
-					'person:' + (b.model?.person || ''),
-					b.model?.person_names
-				) || '?'}</span
-			>
-			{#if $site?.deployment === 'cloud'}
+			{#if cloud}
 				<a id="account" class="topics-link" href={resolve('/account')}>account</a>
 				<HomeAccess compact />
+			{:else}
+				<span class="dim" id="at">{loomLine}</span>
 			{/if}
 		</span>
-		<span id="live" class="dim" class:off={b.live === 'offline'}>{b.error || b.live}</span>
+		<!-- only a board that is not live says so -->
+		<span
+			id="live"
+			class="dim"
+			class:off={b.live === 'offline'}
+			hidden={!b.error && b.live === 'live'}>{b.error || b.live}</span
+		>
 		{#if b.newer}<button
 				id="update"
 				class:loud={!!b.error}
 				title="load the newer page (your message stays)"
 				onclick={update}>update</button
 			>{/if}
-		<label id="internal" class="dim"
-			><input type="checkbox" bind:checked={b.showAll} onchange={() => b.persist()} /> show internal</label
-		>
+		{#if !cloud}<label id="internal" class="dim"
+				><input type="checkbox" bind:checked={b.showAll} onchange={() => b.persist()} /> show internal</label
+			>{/if}
 	</header>
 	{#if view === 'board' && narrow}
 		<!-- the phone's seat line; a desktop has the chat's own column instead (desk-flow §4) -->
