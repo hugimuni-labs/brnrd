@@ -680,7 +680,7 @@
 										onclick={() => (b.conversationWish = null)}>×</button
 									><Ledger t={inbox} letters={[]} only={b.conversationWish} />
 								</div>{/if}
-							<ConversationSheet bind:timelineLetters={conversationLetters} />
+							<ConversationSheet onTimelineLetters={(letters) => (conversationLetters = letters)} />
 							{#if twin && !conversationOpen}{@render composer(
 									shown ? INBOX : undefined,
 									'conv'

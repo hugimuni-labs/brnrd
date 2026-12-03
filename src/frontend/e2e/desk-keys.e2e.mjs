@@ -85,7 +85,7 @@ for (const browserType of [chromium, webkit]) {
 
 			// Esc in the list closes the thread and the mark
 			await page.keyboard.press('Escape');
-			await page.locator('#board > .desk-none').waitFor();
+			await page.locator('[aria-label="Main conversation timeline"]').waitFor();
 			assert.equal(await selected(B), null);
 			assert.deepEqual(B.errors, []);
 		} finally {

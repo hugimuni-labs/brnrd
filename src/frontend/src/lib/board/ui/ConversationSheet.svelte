@@ -4,7 +4,7 @@
 	import { board } from './board.svelte.ts';
 	import YouAndMe from './YouAndMe.svelte';
 
-	let { timelineLetters = $bindable<Letter[]>() } = $props();
+	let { onTimelineLetters }: { onTimelineLetters?: (letters: Letter[]) => void } = $props();
 	const b = board();
 	const pages = $derived(b.model?.conversation ?? []);
 	let first = $state<number | null>(null);
@@ -40,7 +40,7 @@
 		return [...rows.values()];
 	});
 	$effect(() => {
-		timelineLetters = letters;
+		onTimelineLetters?.(letters);
 	});
 	const earliest = $derived(first ?? pages.length - 1);
 	// a traced letter belongs to the visit that traced it; a conversation column, where one stands, keeps its own
