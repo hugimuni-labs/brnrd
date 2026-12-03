@@ -18,6 +18,7 @@
 	import FuelMarks from '../../FuelMarks.svelte';
 	import { INBOX } from '../sides.ts';
 	import Column from './Column.svelte';
+	import Ledger from './Ledger.svelte';
 	import ConversationSheet from './ConversationSheet.svelte';
 	import Face from './Face.svelte';
 	import Topics from './Topics.svelte';
@@ -375,9 +376,10 @@
 		if (rest) clearTimeout(rest);
 		rest = setTimeout(() => ((rest = null), phoneColumn()), 150);
 	}
-	// Leaving the conversation closes the wish a jump opened above it.
+	// Leaving the conversation closes the wish a jump opened above it: on a desktop, a thread taking the screen.
 	$effect(() => {
-		if (showing !== INBOX) untrack(() => (b.conversationWish = null));
+		if (narrow ? showing !== INBOX : !!shown || !chatShown)
+			untrack(() => (b.conversationWish = null));
 	});
 	let left: string | undefined;
 	let leftSheet: boolean | undefined;
@@ -602,6 +604,14 @@
 								<Face onclick={() => void b.go(INBOX)} />
 								<h2>brnrd</h2>
 							</div>
+							{#if b.conversationWish}<div class="conversation-wish">
+									<button
+										type="button"
+										class="close"
+										aria-label="close the wish"
+										onclick={() => (b.conversationWish = null)}>×</button
+									><Ledger t={inbox} letters={[]} only={b.conversationWish} />
+								</div>{/if}
 							<ConversationSheet />
 							{#if twin && !conversationOpen}{@render composer(
 									shown ? INBOX : undefined,
