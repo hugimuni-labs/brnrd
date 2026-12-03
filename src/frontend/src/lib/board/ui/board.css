@@ -3055,6 +3055,15 @@
 		min-height: 0;
 		padding: 0;
 	}
+	/* a picked Yours card in no thread stands where its thread would */
+	.brd #board > .desk-ask {
+		flex: 1 1 0;
+		min-width: 0;
+		max-width: 720px;
+		margin: 0;
+		padding: 20px 24px;
+		overflow: auto;
+	}
 	.brd #board > .desk-none {
 		flex: 1 1 0;
 		min-width: 0;

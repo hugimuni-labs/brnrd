@@ -29,6 +29,7 @@
 	import Stack from './Stack.svelte';
 	import Composer from './Composer.svelte';
 	import Overview from './Overview.svelte';
+	import YoursCard, { callKey } from './YoursCard.svelte';
 	import Activity from './Activity.svelte';
 	import { Board, provide } from './board.svelte.ts';
 	import type { Held } from '../cache.ts';
@@ -112,9 +113,25 @@
 	$effect(() => {
 		b.third = !narrow ? shown : null;
 	});
+	// A Yours card in no thread (the conversation's ask) stands in the thread column itself, until a thread takes it.
+	const pickedCall = $derived(
+		narrow || b.selectedThread || !b.selected?.startsWith('call:')
+			? null
+			: ([...b.lists.asks, ...b.lists.judge].find(({ call }) => callKey(call) === b.selected) ??
+					null)
+	);
+	let copied = $state('');
+	async function copyStep(step: string) {
+		try {
+			await navigator.clipboard.writeText(step);
+			copied = 'Step copied';
+		} catch {
+			copied = 'Copy failed. Select the step text to copy it.';
+		}
+	}
 	// another way into another thread (a trail, a jump) moves the mark off the item he picked
 	$effect(() => {
-		if (b.selectedThread && b.opened !== b.selectedThread)
+		if ((b.selectedThread && b.opened !== b.selectedThread) || (pickedCall && shown))
 			untrack(() => {
 				b.selected = null;
 				b.selectedThread = null;
@@ -629,9 +646,20 @@
 									'conv'
 								)}{/if}
 						</section>
-					{/if}{#if !narrow && b.wide && !shown}<p class="desk-none">
-							Pick a card or a row: its thread stands here.
-						</p>{/if}{/if}
+					{/if}{#if !narrow && b.wide && !shown}{#if pickedCall}<section
+								class="desk-ask"
+								aria-label="the picked card"
+							>
+								{#if copied}<p role="status">{copied}</p>{/if}
+								<YoursCard
+									call={pickedCall.call}
+									thread={pickedCall.thread}
+									pane
+									onCopy={copyStep}
+								/>
+							</section>{:else}<p class="desk-none">
+								Pick a card or a row: its thread stands here.
+							</p>{/if}{/if}{/if}
 				{#each slots as id (id)}
 					<div
 						class="slot"
