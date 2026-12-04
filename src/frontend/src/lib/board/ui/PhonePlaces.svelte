@@ -1,6 +1,7 @@
 <script lang="ts">
 	import Mark from '../../Mark.svelte';
 	import { placeWord, type PlaceMark } from '../../marks.ts';
+	import { callKey } from '../calls.ts';
 	import YoursCard from './YoursCard.svelte';
 	import Made from './Made.svelte';
 	import { judgedDeliveries } from '../item.ts';
@@ -53,7 +54,10 @@
 	);
 	// A desktop picks a card by a click anywhere on it that is not one of its buttons or links (desk-flow §3).
 	const onCard = (e: MouseEvent, key: string, thread: string) => {
-		if (b.phone || (e.target as Element).closest('button, a, input, textarea, select, label'))
+		if (
+			(b.phone && !b.lists.judge.some(({ call }) => callKey(call) === key)) ||
+			(e.target as Element).closest('button, a, input, textarea, select, label')
+		)
 			return;
 		b.choose(key, thread);
 	};

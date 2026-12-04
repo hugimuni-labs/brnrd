@@ -159,8 +159,8 @@ for (const browserType of [chromium, webkit]) {
 	});
 }
 
-// The phone does not move: a card's thread name opens the thread as a sheet, a tap on the card itself opens nothing.
-test('chromium: at 390px a card opens its thread as a sheet, as before', async () => {
+// The phone does not move: an ask card's thread name opens the thread as a sheet, a tap on the card itself opens nothing.
+test('chromium: at 390px an ask card opens its thread as a sheet, as before', async () => {
 	const B = await open({
 		browserType: chromium,
 		viewport: { width: 390, height: 844 },
@@ -169,14 +169,14 @@ test('chromium: at 390px a card opens its thread as a sheet, as before', async (
 	try {
 		const page = B.page;
 		assert.equal(await page.locator('.desk-chat').count(), 0, 'no chat column on a phone');
-		const card = page.locator('#overview [data-yours-wish="w-bravo0000000"]');
+		const card = page.locator('#overview [data-yours-wish="w-charlie0000000"]');
 		await card.locator('p').first().click();
 		await page.waitForTimeout(300);
 		assert.equal(await page.locator('[data-sheet]').count(), 0, 'a tap on the card opens nothing');
 		assert.doesNotMatch(await card.getAttribute('class'), /selected/, 'and marks nothing');
 		await card.locator('.thread-name').click();
-		await page.locator('[data-sheet="bravo"] [data-column="bravo"]').waitFor();
-		assert.ok(await page.locator('[data-sheet="bravo"] .timeline').isVisible(), 'its timeline');
+		await page.locator('[data-sheet="charlie"] [data-column="charlie"]').waitFor();
+		assert.ok(await page.locator('[data-sheet="charlie"] .timeline').isVisible(), 'its timeline');
 		assert.deepEqual(B.errors, []);
 	} finally {
 		await B.close();

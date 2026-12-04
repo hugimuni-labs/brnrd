@@ -89,7 +89,7 @@
 			>{/if}
 	</div>
 	{@render trail(w, ask ? 'ask' : 'delivery', () => {
-		if (!b.phone && !ask) b.choose(key, name);
+		if (!ask) b.choose(key, name);
 		else void b.openCall(call, thread);
 	})}
 	<p>{call.line}</p>

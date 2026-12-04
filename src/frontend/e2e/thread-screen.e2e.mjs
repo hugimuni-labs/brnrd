@@ -112,7 +112,7 @@ test('Work keeps one compact row per thread, with its newest bead at the left', 
 	await alpha.click();
 	const history = B.page.locator('[data-sheet="alpha"] [aria-label="Thread history"]');
 	await history.waitFor();
-	const threadKinds = await beadKinds(history.locator('.thread-node > [data-kind]'));
+	const threadKinds = await beadKinds(history.locator('.thread-node > .trace-mark > [data-kind]'));
 	ok(
 		threadKinds.includes('letter') && threadKinds.some((kind) => kind !== 'letter'),
 		JSON.stringify(threadKinds)

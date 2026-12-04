@@ -1,12 +1,15 @@
 <script lang="ts">
 	import { tick } from 'svelte';
-	import { provenanceGraph, provenanceTrail } from '../provenance.ts';
+	import { provenanceGraph } from '../provenance.ts';
 	import Mark from '../../Mark.svelte';
 	import { kindWord, label } from '../../marks.ts';
 	import { resultStrip } from '../calls.ts';
 	import { timeline, timelineLetters, type TimelineNode } from '../timeline.ts';
 	import { timeLabel } from '../youandme.ts';
 	import type { Call, Letter, Thread, Wish } from '../types.ts';
+	import TimelineActions from './TimelineActions.svelte';
+	import TraceLines from './TraceLines.svelte';
+	import { gutterWidth, TimelineTrace } from './timelineTrace.svelte.ts';
 	import Ref from './Ref.svelte';
 	import ResultStrip from './ResultStrip.svelte';
 	import { board } from './board.svelte.ts';
@@ -28,10 +31,7 @@
 	const known = $derived(timelineLetters(wishes, letters, b.model?.byId ?? new Map()));
 	const nodes = $derived(timeline(t, wishes, known, calls, b.pending));
 
-	const gutterWidth = 28;
-	let selected = $state<string | null>(null);
 	let list = $state<HTMLOListElement>();
-	let paths = $state.raw<{ to: string; d: string; ancestor: boolean; split: boolean }[]>([]);
 	const graph = $derived(
 		provenance
 			? provenanceGraph(
@@ -40,12 +40,12 @@
 				)
 			: {}
 	);
-	const hasLinks = $derived(Object.values(graph).some(([parent]) => parent !== null));
-	const trail = $derived(selected && graph[selected] ? provenanceTrail(graph, selected) : null);
+	const trace = new TimelineTrace(() => graph);
+	const trail = $derived(trace.trail);
 	$effect(() => {
 		const request = b.activeVerdictTrace;
-		if (!provenance || !b.wide || request?.thread !== t.id) return;
-		selected = request.item;
+		if (!provenance || !(b.wide || b.phone) || request?.thread !== t.id) return;
+		trace.selected = request.item;
 		let current = true;
 		void tick().then(() => {
 			if (!current) return;
@@ -57,10 +57,6 @@
 			current = false;
 		};
 	});
-	function trace(id: string) {
-		selected = id === selected ? null : id;
-	}
-
 	function clearTrace(event: KeyboardEvent) {
 		if (
 			event.key !== 'Escape' ||
@@ -73,7 +69,7 @@
 				))
 		)
 			return;
-		selected = null;
+		trace.selected = null;
 		event.preventDefault();
 	}
 
@@ -86,62 +82,12 @@
 			const row = event.target.closest<HTMLElement>('[data-trace-node]');
 			const id = row?.dataset.traceNode;
 			if (id && !element.ownerDocument.getSelection()?.toString()) {
-				trace(id);
+				trace.toggle(id);
 				row.querySelector<HTMLButtonElement>('.trace-mark')?.focus({ preventScroll: true });
 			}
 		};
 		element.addEventListener('click', pickRow);
 		return () => element.removeEventListener('click', pickRow);
-	});
-
-	$effect(() => {
-		const element = list;
-		const edges = trail?.edges;
-		if (!element || !edges?.length) {
-			paths = [];
-			return;
-		}
-		let current = true;
-		let observer: ResizeObserver | undefined;
-		void tick().then(() => {
-			if (!current) return;
-			const rows = Array.from(element.querySelectorAll<HTMLElement>('[data-trace-node]'));
-			const update = () => {
-				const y = new Map(
-					rows.map((row) => [
-						row.dataset.traceNode,
-						row.offsetTop + (row.querySelector('.trace-mark')?.clientHeight ?? 24) / 2
-					])
-				);
-				const active: number[] = [];
-				paths = edges
-					.map((edge) => {
-						const start = y.get(edge.from) ?? 0;
-						const end = y.get(edge.to) ?? 0;
-						return { ...edge, start, end };
-					})
-					.sort((a, b) => Math.min(a.start, a.end) - Math.min(b.start, b.end))
-					.map((edge) => {
-						const low = Math.min(edge.start, edge.end);
-						const lane = active.findIndex((end) => end <= low);
-						const index = lane < 0 ? active.length : lane;
-						active[index] = Math.max(edge.start, edge.end);
-						const x = Math.max(2, gutterWidth - 6 - index * 5);
-						return {
-							...edge,
-							d: `M ${gutterWidth} ${edge.start} H ${x} V ${edge.end} H ${gutterWidth}`
-						};
-					});
-			};
-			observer = new ResizeObserver(update);
-			observer.observe(element);
-			for (const row of rows) observer.observe(row);
-			update();
-		});
-		return () => {
-			current = false;
-			observer?.disconnect();
-		};
 	});
 </script>
 
@@ -150,19 +96,11 @@
 <ol
 	class="timeline"
 	class:traceable={provenance}
-	style:padding-left={hasLinks ? gutterWidth + 'px' : undefined}
+	style:padding-left={trace.hasLinks ? gutterWidth + 'px' : undefined}
 	bind:this={list}
 	aria-label="Thread history"
 >
-	{#if trail?.edges.length}
-		<li class="trace-lines" aria-hidden="true">
-			<svg width={gutterWidth + 2} height="100%">
-				{#each paths as path (path.to)}
-					<path d={path.d} class:ancestor={path.ancestor} class:split={path.split} />
-				{/each}
-			</svg>
-		</li>
-	{/if}
+	{#if trail?.edges.length}<TraceLines {list} edges={trail.edges} />{/if}
 	{#each nodes as n (n.id)}
 		{#if 'news' in n}
 			<li class="news" class:trace-dim={!!trail}>
@@ -177,7 +115,7 @@
 				class:outline-wish={!!n.wish}
 				class:highlight={b.highlight === (n.item ?? n.id)}
 				class:trace-parent={trail?.parents.has(n.id)}
-				class:trace-selected={trail && selected === n.id}
+				class:trace-selected={trail && trace.selected === n.id}
 				class:trace-dim={trail && !trail.visible.has(n.id)}
 				data-trace-node={provenance ? n.id : undefined}
 				data-letter={n.letter?.id}
@@ -192,8 +130,9 @@
 							kindWord(n.mark.kind) +
 							': ' +
 							(n.line.split('\n')[0].slice(0, 100) || 'Attachment')}
-						aria-pressed={selected === n.id}
-						onclick={() => trace(n.id)}><Mark m={n.mark} /></button
+						aria-pressed={trace.selected === n.id}
+						aria-expanded={b.phone && n.letter ? trace.selected === n.id : undefined}
+						onclick={() => trace.toggle(n.id)}><Mark m={n.mark} /></button
 					>
 				{:else}<Mark m={n.mark} />{/if}
 				<div class="node">
@@ -207,7 +146,15 @@
 						>
 						{#if n.at}<time datetime={n.at}>{timeLabel(n.at, b.now)}</time>{/if}
 					</div>
-					{#if n.letter && (n.line.length > 200 || n.line.split('\n').length > 3)}
+					{#if b.phone && n.letter}
+						<p class="phone-letter">{n.line || 'Attachment'}</p>
+						{#if trace.selected === n.id}
+							<div class="expanded-letter">
+								<p>{n.line || 'Attachment'}</p>
+								<small>{n.letter.id}</small>
+							</div>
+						{/if}
+					{:else if n.letter && (n.line.length > 200 || n.line.split('\n').length > 3)}
 						<details>
 							<summary>{n.line.split('\n')[0].slice(0, 100)}…</summary>
 							<p>{n.line}</p>
@@ -226,30 +173,7 @@
 							</div>
 						{/if}
 					{/if}
-					{#if n.call}
-						{@const call = n.call}
-						<div class="actions">
-							{#if call.kind === 'ask'}
-								<button
-									type="button"
-									data-act="answer"
-									onclick={() => b.startPhoneAnswer(call.wish)}>answer</button
-								>
-							{:else}
-								<button
-									type="button"
-									data-act="agree"
-									disabled={b.sending.has(call.wish)}
-									onclick={() => b.answer(call.wish, 'agree', call.delivery_id)}>agree</button
-								>
-								<button
-									type="button"
-									data-act="correct"
-									onclick={() => b.answer(call.wish, 'correct', call.delivery_id)}>correct</button
-								>
-							{/if}
-						</div>
-					{/if}
+					{#if n.call}<TimelineActions call={n.call} />{/if}
 				</div>
 			</li>
 		{/if}
@@ -257,24 +181,6 @@
 </ol>
 
 <style>
-	.trace-lines {
-		position: absolute;
-		inset: 0 auto 0 0;
-		pointer-events: none;
-	}
-	.trace-lines path {
-		stroke: #83917e;
-		stroke-width: 2;
-		fill: none;
-	}
-	.trace-lines .ancestor {
-		stroke: #7d8c99;
-		stroke-width: 3;
-	}
-	.trace-lines .split {
-		stroke-dasharray: 2 5;
-		stroke-linecap: round;
-	}
 	.trace-mark {
 		display: grid;
 		place-items: center;
@@ -324,6 +230,27 @@
 		align-items: start;
 		margin: 0;
 	}
+	.phone-letter {
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 6;
+		line-clamp: 6;
+		overflow: hidden;
+	}
+	.node:has(.expanded-letter) {
+		position: relative;
+		z-index: 1;
+	}
+	.expanded-letter {
+		position: absolute;
+		inset: calc(100% - 1px) -1px auto -2px;
+		max-height: 36vh;
+		overflow: auto;
+		background: white;
+		border: 1px solid #ddd;
+		padding: 6px 8px;
+		overflow-wrap: anywhere;
+	}
 	.node {
 		border: 1px solid #ddd;
 		border-left: 2px solid var(--h);
@@ -349,15 +276,6 @@
 	p {
 		margin: 3px 0 0;
 		white-space: pre-wrap;
-	}
-	.actions {
-		display: flex;
-		gap: 6px;
-		margin-top: 6px;
-	}
-	.actions button {
-		padding: 5px 8px;
-		border: 1px solid #aaa;
 	}
 	.timeline-result {
 		display: grid;

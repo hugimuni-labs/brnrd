@@ -1,0 +1,96 @@
+<script lang="ts">
+	import { tick } from 'svelte';
+	import type { provenanceTrail } from '../provenance.ts';
+	import { gutterWidth } from './timelineTrace.svelte.ts';
+
+	let {
+		list,
+		edges,
+		tag = 'li'
+	}: {
+		list: HTMLElement | undefined;
+		edges: ReturnType<typeof provenanceTrail>['edges'];
+		tag?: 'li' | 'div';
+	} = $props();
+	let paths = $state.raw<{ to: string; d: string; ancestor: boolean; split: boolean }[]>([]);
+	$effect(() => {
+		const element = list;
+		const links = edges;
+		if (!element || !links.length) {
+			paths = [];
+			return;
+		}
+		let current = true;
+		let observer: ResizeObserver | undefined;
+		void tick().then(() => {
+			if (!current) return;
+			const rows = Array.from(element.querySelectorAll<HTMLElement>('[data-trace-node]'));
+			const update = () => {
+				const top = element.getBoundingClientRect().top;
+				const y = new Map(
+					rows.map((row) => {
+						const anchor = row.querySelector('.trace-mark') ?? row;
+						const bounds = anchor.getBoundingClientRect();
+						return [row.dataset.traceNode, bounds.top - top + Math.min(bounds.height, 24) / 2];
+					})
+				);
+				const active: number[] = [];
+				paths = links
+					.map((edge) => ({
+						...edge,
+						start: y.get(edge.from) ?? 0,
+						end: y.get(edge.to) ?? 0
+					}))
+					.sort((a, b) => Math.min(a.start, a.end) - Math.min(b.start, b.end))
+					.map((edge) => {
+						const low = Math.min(edge.start, edge.end);
+						const lane = active.findIndex((end) => end <= low);
+						const index = lane < 0 ? active.length : lane;
+						active[index] = Math.max(edge.start, edge.end);
+						const x = Math.max(2, gutterWidth - 6 - index * 5);
+						return {
+							...edge,
+							d: `M ${gutterWidth} ${edge.start} H ${x} V ${edge.end} H ${gutterWidth}`
+						};
+					});
+			};
+			observer = new ResizeObserver(update);
+			observer.observe(element);
+			for (const row of rows) observer.observe(row);
+			update();
+		});
+		return () => {
+			current = false;
+			observer?.disconnect();
+		};
+	});
+</script>
+
+<svelte:element this={tag} class="trace-lines" aria-hidden="true">
+	<svg width={gutterWidth + 2} height="100%">
+		{#each paths as path (path.to)}
+			<path d={path.d} class:ancestor={path.ancestor} class:split={path.split} />
+		{/each}
+	</svg>
+</svelte:element>
+
+<style>
+	.trace-lines {
+		position: absolute;
+		inset: 0 auto 0 0;
+		pointer-events: none;
+	}
+	path {
+		stroke: #83917e;
+		stroke-width: 2;
+		fill: none;
+	}
+	.ancestor {
+		stroke: #7d8c99;
+		stroke-width: 3;
+	}
+	.split {
+		stroke-dasharray: 2 5;
+		stroke-linecap: round;
+	}
+</style>
