@@ -70,4 +70,6 @@ brnrd passes the credential value to the server through its environment. In ordi
 
 A body runs as your login user. On macOS, Keychain trusts the Python executable that saved the item. In our test, the same Python read the item from a body shell without a prompt or a brnrd grant. The macOS `security` tool prompted for approval instead. Choosing **Always Allow** grants that tool ongoing access to the item. The scope, mark and redaction protect ordinary brnrd use. A body that deliberately queries the OS credential store can act outside those controls. We have yet to measure direct credential-store access from a body on Linux.
 
+With marks enabled and the sandbox available, the macOS Claude shell policy denies direct file reads under `~/Library/Keychains`. The [Claude Bash sandbox](https://code.claude.com/docs/en/sandboxing) applies this rule to sandboxed shell commands and their children. Keychain API access remains a separate boundary. The loom’s Codex launcher runs without a shell sandbox.
+
 Give the server a key with the narrowest rights the provider offers. If you suspect the key was exposed, revoke it with the provider.
