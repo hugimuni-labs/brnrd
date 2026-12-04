@@ -9,6 +9,11 @@ COPY src/frontend/ ./
 RUN npm run build
 
 
+# uv only reads uv.lock during the build (mounted below); it does not ship in
+# the image.
+FROM ghcr.io/astral-sh/uv:0.11.26 AS uv
+
+
 FROM python:3.12-slim AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -22,13 +27,25 @@ WORKDIR /app
 
 ARG BRNRD_BUILD_COMMIT=""
 
-COPY pyproject.toml README.md LICENSE LICENSE-OVERVIEW.md ./
+COPY pyproject.toml uv.lock README.md LICENSE LICENSE-OVERVIEW.md ./
 COPY packaging/pypi/README.md ./packaging/pypi/README.md
 COPY src/brr ./src/brr
 COPY src/brnrd ./src/brnrd
 COPY scripts/stamp_build_info.py ./scripts/stamp_build_info.py
-RUN python -m pip install --no-cache-dir ".[backend,postgres]" \
-    && rm -rf /app/src
+# Install exactly what uv.lock pins, hash-checked, then the project itself with
+# no dependency resolution of its own. Before this, `pip install
+# ".[backend,postgres]"` resolved fresh on every build: opentelemetry-api
+# 1.46.0 came out at 17:20Z on 2026-12-04, the 17:59Z build took it, and
+# brnrd.dev returned 500 on every path (#3020). A dependency now changes only
+# when a commit changes uv.lock (`uv lock --upgrade-package <name>`), and CI's
+# lock check fails when pyproject.toml and uv.lock disagree.
+RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
+    uv export --frozen --no-dev --no-emit-project \
+        --extra backend --extra postgres -o /tmp/requirements.txt \
+    && python -m pip install --no-cache-dir --require-hashes -r /tmp/requirements.txt \
+    && python -m pip install --no-cache-dir --no-deps . \
+    && python -m pip check \
+    && rm -rf /app/src /tmp/requirements.txt
 
 # Stamp the installed package with the build identity (BRNRD_BUILD_COMMIT
 # build arg -> three-line build_info.txt) so /v1/stats/version can answer
