@@ -1,5 +1,5 @@
-import queries from './searchQueries.json';
-import { SITE_ORIGIN, canonicalUrl } from './seo';
+import queries from './searchQueries.json' with { type: 'json' };
+import { SITE_ORIGIN, canonicalUrl } from './seo.ts';
 
 const answered = queries.flatMap(({ query, page, answer, useAsDescription }) =>
 	page && answer ? [{ query, page, answer, useAsDescription }] : []

@@ -19,6 +19,7 @@ async function renderRoute(): Promise<ReturnType<typeof render>> {
 		name: 'FaqPage'
 	});
 	const runnable = compiled.js.code
+		.replace(/'\$lib\/searchMetadata'/g, "'./searchMetadata.ts'")
 		.replace(/'\$lib\/faq'/g, "'./faq.ts'")
 		.replace(/import\s*\{[^}]*\}\s*from\s*'\$app\/paths';/, 'const resolve = (path) => path;');
 	writeFileSync(generated, runnable);

@@ -27,6 +27,7 @@ async function renderRoute(): Promise<ReturnType<typeof render>> {
 	const compiled = compile(source, { generate: 'server', runes: true, name: 'PricingPage' });
 	const generated = join(here, '.pricingRoute.generated.mjs');
 	const runnable = compiled.js.code
+		.replace(/'\$lib\/searchMetadata'/g, "'./searchMetadata.ts'")
 		.replace(/'\$lib\/pricing'/g, "'./pricing.ts'")
 		.replace(/'\$lib\/accountPage'/g, "'./accountPage.ts'")
 		.replace(/'\$lib\/legalNotice'/g, "'./legalNotice.ts'")
