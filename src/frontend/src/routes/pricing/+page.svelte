@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { searchMetadata } from '$lib/searchMetadata';
 	import { onMount } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { isComplete as legalNoticeIsComplete } from '$lib/legalNotice';
@@ -31,24 +32,18 @@
 	let live = $derived(formatPrice(pricing?.public_monthly));
 	let premiumMonthly = $derived(live ?? '€12');
 	let taxNote = $derived(taxNoteFor(live ? pricing?.public_monthly : null));
+	const description =
+		searchMetadata('/pricing')?.description ??
+		'The whole brnrd resident is free on your machine, with every guard and receipt. Premium is reach: brnrd.dev, Telegram and the GitHub App, at €12 a month.';
 </script>
 
 <svelte:head>
 	<title>pricing · brnrd</title>
-	<meta
-		name="description"
-		content="The whole brnrd resident is free on your machine, with every guard and receipt. Premium is reach: brnrd.dev, Telegram and the GitHub App, at €12 a month."
-	/>
+	<meta name="description" content={description} />
 	<meta property="og:title" content="pricing · brnrd" />
-	<meta
-		property="og:description"
-		content="The whole brnrd resident is free on your machine, with every guard and receipt. Premium is reach: brnrd.dev, Telegram and the GitHub App, at €12 a month."
-	/>
+	<meta property="og:description" content={description} />
 	<meta name="twitter:title" content="pricing · brnrd" />
-	<meta
-		name="twitter:description"
-		content="The whole brnrd resident is free on your machine, with every guard and receipt. Premium is reach: brnrd.dev, Telegram and the GitHub App, at €12 a month."
-	/>
+	<meta name="twitter:description" content={description} />
 	<!-- canonical + og:url come from +layout.svelte (hasCanonicalMeta) -->
 </svelte:head>
 

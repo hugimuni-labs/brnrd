@@ -2,6 +2,8 @@
 	import { onMount } from 'svelte';
 	import { browser } from '$app/environment';
 	import { site, loadSite, cloudOnly } from '$lib/site';
+	import JsonLd from '$lib/JsonLd.svelte';
+	import { searchMetadata } from '$lib/searchMetadata';
 	import { page } from '$app/state';
 	import './layout.css';
 	import { markBooted } from '$lib/boot';
@@ -15,6 +17,7 @@
 	let indexable = $derived(isIndexablePath(currentPath));
 	let canonicalMeta = $derived(hasCanonicalMeta(currentPath));
 	let canonical = $derived(canonicalUrl(currentPath));
+	let search = $derived(searchMetadata(currentPath));
 
 	// Boot glitch (kb/design-brand-visual-language.md §3): a real spec,
 	// named in enough detail to be checkable, never built until this pass.
@@ -66,6 +69,9 @@
 <svelte:document onclickcapture={(e) => outbound(e)} />
 
 <svelte:head>
+	{#if search}
+		<JsonLd data={search.application} />
+	{/if}
 	{#if canonicalMeta}
 		<link rel="canonical" href={canonical} />
 		<meta property="og:url" content={canonical} />

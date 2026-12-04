@@ -11,9 +11,9 @@ population was empty of third parties, so no re-acceptance was owed).
 
 Hash snapshot:
 
-- Date: 2026-12-02
+- Date: 2026-12-04
 - Source revision (parent of this export-only change):
-  `3ba6722e34d99abee0e20e33c2b196c9d44dd050`
+  `c1cb70a9ae424c6637c510dae9da97c481f463f5`
 - Algorithm: SHA-256 over raw repository file bytes
 - Machine-readable list: [`SHA256SUMS`](SHA256SUMS)
 - Verification from the repository root:
@@ -48,7 +48,7 @@ hashes below remain authoritative for the snapshot if a deployed page changes.
 | Data Processing Agreement | [`docs/legal/dpa.md`](../dpa.md) | `8eb7514717dad028926dd6e7279f98813409ccbcac1ae32ff1fe1240b93b1680` |
 | Article 30 record of processing | [`docs/legal/art-30-record.md`](../art-30-record.md) | `84d3186f7cf3263cf67d5377aca4d6a94fc56facf0416710cfc0390abb4c446f` |
 | Driven data-flow and trust inventory | [`SECURITY.md`](../../../SECURITY.md) | `bbf16df63b52bdf49b8793223047a5fa6177fe7720bc092bcc56489892d32a99` |
-| Pricing and offer page | [`src/frontend/src/routes/pricing/+page.svelte`](../../../src/frontend/src/routes/pricing/+page.svelte) | `10a539ce8369818ab026f69c4f72fdfac477a401675bee9e17e064a72f09e278` |
+| Pricing and offer page | [`src/frontend/src/routes/pricing/+page.svelte`](../../../src/frontend/src/routes/pricing/+page.svelte) | `3c89948486684dfaa91c96bf32be7d7784fb4a059ad4345b13d1fe1003b52b0a` |
 | MIT license | [`LICENSE`](../../../LICENSE) | `3101d42b24f94e634de450ea11eca86b144900590896948376f67936acf02d92` |
 | License boundary overview | [`LICENSE-OVERVIEW.md`](../../../LICENSE-OVERVIEW.md) | `37ed3bb589c5b2a46bcb4a674548d49d433efdda573c003332f7c13405ada0d8` |
 

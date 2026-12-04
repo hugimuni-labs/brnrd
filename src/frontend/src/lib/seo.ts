@@ -1,7 +1,5 @@
 export const SITE_ORIGIN = 'https://brnrd.dev';
 export const HOME_TITLE = 'brnrd — Keep Claude Code and Codex working on your machine';
-export const HOME_DESCRIPTION =
-	'Send coding work from your phone. brnrd runs Claude Code or Codex on your machine, keeps track across sessions, and returns a pull request or another result you can check.';
 export const SOCIAL_IMAGE = `${SITE_ORIGIN}/brr-banner.png`;
 
 const INDEXABLE_EXACT_PATHS = new Set([
