@@ -99,7 +99,7 @@ def _env_csv_lower(name: str) -> tuple[str, ...]:
 CAMPAIGN_RESERVED_SEGMENTS = frozenset({
     "account", "ascii", "auth", "beta-hosted-execution", "booth", "brand-bench",
     "config-approve", "connect", "dashboard", "docs", "faq", "garage", "healthz",
-    "install", "learn", "legal-notice", "log", "login", "logo-bench", "logout",
+    "install", "learn", "legal-notice", "llms.txt", "log", "login", "logo-bench", "logout",
     "metrics", "new", "pricing", "privacy", "r", "redoc", "static",
     "sub-processors", "terms", "topics", "v1", "websummit",
 })
