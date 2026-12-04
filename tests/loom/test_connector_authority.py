@@ -1,5 +1,6 @@
 """Exercise the caller boundaries with real Git/local fences and fake wires."""
 from pathlib import Path
+import shlex
 import subprocess
 
 import pytest
@@ -103,6 +104,79 @@ def test_owner_holder_receives_sends_and_loss_fences_all_boundaries(pair, wires)
     assert len(effects) == before
     assert not any(f.id == 'letter:telegram:after-loss' for f in read_facts(a))
     inputs.close()
+
+
+@pytest.mark.parametrize('independent', [False, True])
+def test_shared_lease_and_mine_admission_during_forge_token_outage(
+        tmp_path, wires, monkeypatch, independent):
+    remote = tmp_path / 'self.git'
+    subprocess.run(['git', 'init', '--bare', '-q', str(remote)], check=True)
+    home = machine(tmp_path / 'home', 'aaaa', ('mine=telegram',))
+    forge_token = tmp_path / 'forge-token'
+    forge_token.write_text('echo minted-token')
+    set_value(home.root, 'forge_token', 'command: sh ' + shlex.quote(str(forge_token)))
+    set_value(home.root, 'lease_mode', 'strict')
+    credential = tmp_path / 'lease-token'
+    credential.write_text('bot-token')
+    if independent:
+        set_value(home.root, 'lease_token', f'file: {credential}')
+    ownership.migrate(home)
+
+    # Stand in for GitHub at the transport edge. All reads and CAS pushes
+    # run against a real Git remote after the HTTPS auth lane selects a token.
+    url = 'https://example.test/self'
+    run = subprocess.run
+    token = 'bot-token' if independent else 'minted-token'
+
+    def transport(args, **kw):
+        if args[0] == 'git' and url in args:
+            assert kw['env']['BRNRD_FORGE_TOKEN'] == token
+            assert kw['env']['GIT_CONFIG_NOSYSTEM'] == '1'
+            args = [str(remote) if arg == url else arg for arg in args]
+        return run(args, **kw)
+
+    monkeypatch.setattr(subprocess, 'run', transport)
+    router = Router(home)
+    now = [100.0]
+    router.gate.clock = lambda: now[0]
+    router.begin_tick(read_facts(home))
+    assert router.armed()
+    generation = router.gate_lease.gen
+
+    # The mint command exits as it does on a server error. Renew within the
+    # original TTL, then try delivery exactly when that original lease expired.
+    forge_token.write_text('echo "forge-token: HTTP 500" >&2; exit 1')
+    now[0] += 60
+    router.begin_tick(read_facts(home))
+    assert router.armed()
+    now[0] += 120
+    router.begin_tick(read_facts(home))
+
+    inputs = connector.Inputs(home, authorize=router.armed)
+    try:
+        letter = drop(home, 'mine')
+        inputs.step()
+        assert router.armed() is independent
+        assert letter.exists() is not independent
+        facts = read_facts(home)
+        assert any(f.id == 'letter:mine:one' for f in facts) is independent
+        assert any(f.kind == 'lease.fenced' for f in facts) is not independent
+
+        if independent:
+            assert router.gate_lease.gen == generation
+            # Loss of the independent credential still fences at strict
+            # expiry, even if the usual forge credential is usable again.
+            credential.unlink()
+            forge_token.write_text('echo minted-token')
+            blocked = drop(home, 'mine', 'after-loss')
+            now[0] += 180
+            router.begin_tick(read_facts(home))
+            inputs.step()
+            assert not router.armed()
+            assert blocked.exists()
+            assert any(f.kind == 'lease.fenced' for f in read_facts(home))
+    finally:
+        inputs.close()
 
 
 def test_lease_holder_cannot_use_copied_direct_bot_but_relay_still_works(pair, wires):

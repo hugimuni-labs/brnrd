@@ -104,7 +104,7 @@ def remote_command(source: str, tail: list[str], forge_token: str | None,
         try:
             token = resolve_secret(forge_token)
         except ConfigError as exc:
-            raise PublishError(f"publish: forge_token {forge_token}: {exc}") from None
+            raise PublishError(f"Git credential unavailable: {exc}") from None
         host = parts.hostname + (f":{parts.port}" if parts.port else "")
         env["GIT_CONFIG_GLOBAL"] = os.devnull
         env["GIT_CONFIG_NOSYSTEM"] = "1"
