@@ -3215,7 +3215,8 @@ def _reexec(bodies, inputs) -> None:
 
 def _lease_settings(config):
     # These values are captured by gate_for and Router at construction.
-    return (config.lease_remote, config.lease_mode, config.router_ttl, config.forge_token)
+    return (config.lease_remote, config.lease_mode, config.router_ttl,
+            config.lease_token or config.forge_token)
 
 
 def _read_usage(home, usage) -> None:

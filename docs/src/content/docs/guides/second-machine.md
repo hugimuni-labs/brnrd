@@ -34,6 +34,24 @@ Restart the loom. Each install's ledger then travels on its own
 `refs/ledger/<install>` ref of the self. A machine without `lease_remote`
 leads only itself and shares no ledger.
 
+### Keep the lease independent of brnrd.dev
+
+On each machine that should route letters during a brnrd.dev outage, give a
+dedicated GitHub bot a token with contents read and write access to the self
+repository. Store it in a private local file and set its source in that
+machine's `<home>/loom/config.toml`:
+
+```toml
+lease_token = "file: ~/.config/brnrd/lease-token"
+```
+
+The loom uses this token for shared lease and ledger Git operations over
+HTTPS. Without this setting it uses the usual forge credential. A configured
+lease token has no fallback, so replace it before it expires or is revoked.
+The loom reads the file on each Git operation. Keep strict mode enabled.
+If GitHub is unreachable or rejects renewal until the lease expires, the
+holder stops routing. If it sees a newer holder, it steps down immediately.
+
 ## 2. The new machine
 
 1. Install brnrd and the harnesses you use, and log each one in. Check them:

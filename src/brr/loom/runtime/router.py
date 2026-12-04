@@ -95,9 +95,14 @@ def gate_for(home: Home, config: LoomConfig):
         repo.mkdir(parents=True, exist_ok=True)
         subprocess.run(["git", "init", "--bare", "-q", str(repo)], check=True)
 
+    token_source = config.lease_token or config.forge_token
+
     def git(tail):
         try:
-            args, env, _lane, _note = remote_command(remote, tail, config.forge_token)
+            args, env, _lane, _note = remote_command(
+                remote, tail, token_source,
+                token_key="lease_token" if config.lease_token else "forge_token",
+            )
         except PublishError as exc:
             return subprocess.CompletedProcess(tail, 128, "", str(exc))
         try:
