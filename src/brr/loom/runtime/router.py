@@ -99,7 +99,10 @@ def gate_for(home: Home, config: LoomConfig):
 
     def git(tail):
         try:
-            args, env, _lane, _note = remote_command(remote, tail, token_source)
+            args, env, _lane, _note = remote_command(
+                remote, tail, token_source,
+                token_key="lease_token" if config.lease_token else "forge_token",
+            )
         except PublishError as exc:
             return subprocess.CompletedProcess(tail, 128, "", str(exc))
         try:

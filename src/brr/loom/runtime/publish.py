@@ -78,7 +78,8 @@ def push_command(source: str, branch: str, forge_token: str | None,
     return remote_command(source, ["push", "--", source, refspec], forge_token)
 
 
-def remote_command(source: str, tail: list[str], forge_token: str | None,
+def remote_command(source: str, tail: list[str], forge_token: str | None, *,
+                   token_key: str = "forge_token",
                    ) -> tuple[list[str], dict[str, str], str, str]:
     """``(git arguments, environment, lane, note)`` for one git call that
     talks to ``source``; ``tail`` is the call itself (``push``, ``ls-remote``,
@@ -104,7 +105,7 @@ def remote_command(source: str, tail: list[str], forge_token: str | None,
         try:
             token = resolve_secret(forge_token)
         except ConfigError as exc:
-            raise PublishError(f"Git credential unavailable: {exc}") from None
+            raise PublishError(f"publish: {token_key} {forge_token}: {exc}") from None
         host = parts.hostname + (f":{parts.port}" if parts.port else "")
         env["GIT_CONFIG_GLOBAL"] = os.devnull
         env["GIT_CONFIG_NOSYSTEM"] = "1"
