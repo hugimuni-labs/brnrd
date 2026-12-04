@@ -82,6 +82,45 @@ async function shot(page, browserType, name) {
 }
 
 for (const browserType of [chromium, webkit]) {
+	test(`${browserType.name()}: a verdict picked at 1280 opens its delivery trace beside the chat`, async () => {
+		const parts = fixture();
+		const wish = parts['thread/bravo'].wishes[0];
+		wish.thread = 'inbox'; // The thread was opened for a wish kept in the main conversation.
+		const delivery = 'd-fixture-bravo';
+		wish.results[0].delivery_id = delivery;
+		const verdict = parts['thread/inbox'].board.calls.find((call) => call.wish === wish.wish);
+		verdict.delivery_id = delivery;
+		const B = await open({
+			parts: reindex(parts),
+			browserType,
+			viewport: { width: 1280, height: 860 }
+		});
+		try {
+			const chat = B.page.locator('.desk-chat');
+			const card = B.page.locator(`#overview [data-yours-wish="${wish.wish}"]`);
+			await card.getByText(verdict.line, { exact: true }).click();
+			const timeline = B.page.locator('#board > .slot.opened [data-column="bravo"] .timeline');
+			const picked = timeline.locator(`[data-trace-node="${delivery}"]`);
+			await picked.locator('.trace-mark[aria-pressed="true"]').waitFor();
+			assert.equal(await timeline.locator(`[data-wish="${wish.wish}"].trace-parent`).count(), 1);
+			const ancestors = timeline.locator('.trace-lines path.ancestor');
+			await ancestors.first().waitFor({ state: 'attached' });
+			assert.equal(await ancestors.count(), 2);
+			assert.ok((await dimmed(timeline).count()) > 0);
+			assert.ok(await picked.getByRole('button', { name: 'agree', exact: true }).isVisible());
+			assert.ok(await picked.getByRole('button', { name: 'correct', exact: true }).isVisible());
+			assert.ok(await chat.isVisible());
+			assert.equal(await chat.locator('.conversation-wish').count(), 0);
+			assert.equal(await B.page.getByRole('region', { name: 'the picked card' }).count(), 0);
+			await B.page.keyboard.press('Escape');
+			assert.equal(await selected(timeline).count(), 0);
+			assert.ok(await timeline.isVisible());
+			assert.deepEqual(B.errors, []);
+		} finally {
+			await B.close();
+		}
+	});
+
 	test(`${browserType.name()}: main conversation traces ancestry and forks, keeping every row in place`, async () => {
 		const B = await open({
 			parts: provenanceFixture(),

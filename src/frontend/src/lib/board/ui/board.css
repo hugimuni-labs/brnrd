@@ -2124,6 +2124,12 @@
 	position: relative;
 	border-bottom: 1px solid #eee;
 }
+.brd .desk-chat .conversation-wish .outline-row:has(button[data-act]) {
+	flex-wrap: wrap;
+}
+.brd .desk-chat .conversation-wish .outline-row:has(button[data-act]) .outline-text {
+	flex-basis: calc(100% - 32px);
+}
 .brd .conversation-wish > .close {
 	position: absolute;
 	top: 2px;
