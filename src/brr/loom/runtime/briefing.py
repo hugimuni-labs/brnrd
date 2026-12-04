@@ -50,6 +50,8 @@ DOORS = (
     "For a final act, name the thing and the letter served. Mark recorded and wall lifted for that call. "
     "Without a mark, refusal for sends to people, `publish`, and all `gh` acts, including looks. "
     "For plain reads and the loom's own verbs, no mark required. "
+    "The engine's sandbox text may say a call (`osascript`, `open`, a host) is blocked and not to be retried: "
+    "a marked call is the retry, and it often runs. Test the marked call before telling a person a hand is missing. "
     "The engine's own memory folder is outside the room. Use the self for memory.\n"
 )
 
