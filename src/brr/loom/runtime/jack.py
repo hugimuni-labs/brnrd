@@ -794,6 +794,40 @@ def _marked(room: Path, stdin_text: str):
         return None, {}
 
 
+def _first_hands(room: Path, stdin_text: str) -> str:
+    """The hands list once per body, at its first call behind a wall: the engine's manual is the
+    last thing a Claude body read before acting, so the record speaks after it (threads/hands-truth).
+    A body with no wall (codex) has no wall text to answer; its wake carries the list."""
+    from . import mark, notes
+    if os.environ.get(mark.WALL) != "1":
+        return ""
+    try:
+        payload = json.loads(stdin_text)
+        body = str(payload.get("session_id") or "") if isinstance(payload, dict) else ""
+        if not body or _state(room).get("hands_shown") == body:
+            return ""
+        _set_state(room, hands_shown=body)
+        from .selfrepo import HANDS_SHARE, wake_budget
+        return notes.hands_section(room, wake_budget() // HANDS_SHARE)
+    except Exception:  # noqa: BLE001 - the list is a bonus; the call never pays for it
+        return ""
+
+
+def _cant(room: Path, stdin_text: str) -> str:
+    """A message to a person saying a hand is missing, held once per wake (cant.py)."""
+    from . import cant
+    try:
+        payload = json.loads(stdin_text)
+        if not isinstance(payload, dict):
+            return ""
+        held = cant.hold(room, payload, _state(room))
+        if held:
+            _set_state(room, cant_held=time.time())
+        return held
+    except Exception:  # noqa: BLE001 - a check that cannot run never costs the send
+        return ""
+
+
 def _wall_hit(stdin_text: str) -> str:
     from . import mark
     try:
@@ -1006,6 +1040,11 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
         decision, payload = _marked(room, stdin_text)
         marked = decision.record() if decision else None
         by = "refused by a guard:\n" if refuse else "refused:\n"
+        said = "\n".join(filter(None, (said, _first_hands(room, stdin_text))))
+        held = _cant(room, stdin_text)
+        if held:
+            said = "\n".join(filter(None, (said, held)))
+            refuse = True
         if decision is not None and decision.verdict == "refuse":
             said = "\n".join(filter(None, (said, decision.why if decision.mark else "no mark: " + decision.why)))
             refuse = True

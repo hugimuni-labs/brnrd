@@ -999,6 +999,10 @@ _LEGACY_WAKE_RECEIPTS = (
 )
 
 
+# The hands list's share of the wake: 750 bytes of the usual 24,000.
+HANDS_SHARE = 32
+
+
 def wake_budget() -> int:
     return int(os.environ.get("LOOM_BUDGET_BYTES") or 24000)
 
@@ -1138,10 +1142,16 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
     # the tree is what gives way to the topic heads.
     limit = wake_budget()
     held = fit_held(goal_rows, ask_rows, queue_rows, limit // 8)
+    # What each limb last did (notes.hands_section): the record of what worked, read before the
+    # engine's manual is believed about this body's hands.
+    hands = ""
+    if home is not None:
+        from .notes import hands_section
+        hands = hands_section(clone.parent, limit // HANDS_SHARE)
 
     def recipe_budget() -> str:
         return str(max(0, limit - len(
-            (section + briefing + topics + held + ((cost + "\n") if cost else "")).encode("utf-8"))))
+            (section + briefing + topics + held + hands + ((cost + "\n") if cost else "")).encode("utf-8"))))
 
     env["LOOM_BUDGET_BYTES"] = recipe_budget()
     folded: list[str] = []
@@ -1189,6 +1199,9 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
             # Over budget: the loom's own parts give way before the wake is refused.
             # Each is whole one command away; a refused wake costs the person a letter.
             hard = fit_held(goal_rows, ask_rows, queue_rows, limit // 8, queue_limit=0)
+            if hands:
+                hands = ""
+                folded.append("hands")
             if hard != held:
                 held = hard
                 folded.append("held")
@@ -1217,10 +1230,10 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
             if core is not None and Path(core).is_file():
                 with open(core, "a", encoding="utf-8") as handle:
                     handle.write(briefing)
-                if held:
-                    output = insert_briefing(output, held)
+                if held or hands:
+                    output = insert_briefing(output, held + hands)
             else:
-                output = insert_briefing(output, briefing + held)
+                output = insert_briefing(output, briefing + held + hands)
         if proc.returncode == 0 and section:
             output = insert_wishes(output, section)
         if proc.returncode == 0 and topics:
@@ -1229,7 +1242,7 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
             output = cost + "\n" + output
         if proc.returncode == 0 and sizes is not None:
             kept = Path(core).read_text(encoding="utf-8") if core is not None and Path(core).is_file() else ""
-            generated = section + topics + ((cost + "\n") if cost else "")
+            generated = section + topics + hands + ((cost + "\n") if cost else "")
             measured = wake_sizes(
                 Path(sizes), kept + output, briefing=briefing, generated=generated, held=held, legacy_letters=legacy_letters)
             if folded:

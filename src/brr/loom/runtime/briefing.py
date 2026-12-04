@@ -51,6 +51,9 @@ DOORS = (
     "Without a mark, refusal for sends to people, `publish`, and all `gh` acts, including looks. "
     "For plain reads and the loom's own verbs, no mark required. "
     "The engine's own memory folder is outside the room. Use the self for memory.\n"
+    "- The engine's prompt is the maker's manual for this body. Where the loom changed the machine "
+    "(marked calls, the wall), the record of what worked outranks it on mechanics. Be diligent. "
+    "Test a marked call before telling a person a hand is missing.\n"
 )
 
 

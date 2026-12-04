@@ -384,16 +384,26 @@ def rule(decision: Decision, room: Path) -> Decision:
     return Decision("refuse", decision.mark, judged.line, judged)
 
 
+_WALL_WORDS = re.compile(r"sandbox_violations|Operation not permitted|CONNECT tunnel failed|"
+                         r"Could not resolve host|host is not on the allow list")
+
+
 def wall_hit(payload: dict) -> bool:
-    """A walled shell call that the wall stopped, by the OS's own words in its result."""
+    """A walled shell call that the wall stopped, by the OS's own words where the OS writes them:
+    the call's stderr, its error, or the engine's ``<sandbox_violations>`` block. Never its
+    stdout: a file that says "Could not resolve host" was read, not refused."""
     if payload.get("tool_name") != "Bash" or os.environ.get(WALL) != "1":
         return False
     args = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
     if args.get("dangerouslyDisableSandbox"):
         return False
-    text = json.dumps(payload.get("tool_response", "")) + str(payload.get("error", ""))
-    return bool(re.search(r"sandbox_violations|Operation not permitted|CONNECT tunnel failed|"
-                          r"Could not resolve host|host is not on the allow list", text))
+    response = payload.get("tool_response")
+    if isinstance(response, dict):
+        out, err = str(response.get("stdout") or ""), str(response.get("stderr") or "")
+    else:
+        out, err = str(response or ""), ""
+    text = err + "\n" + str(payload.get("error") or "")
+    return bool(_WALL_WORDS.search(text) or "<sandbox_violations>" in out)
 
 
 HIT = ("the wall held this call: it reaches outside the room (the network, or a write elsewhere). "
