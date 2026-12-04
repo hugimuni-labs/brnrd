@@ -352,6 +352,7 @@
 			);
 	};
 	b.home = () => {
+		if (b.phone) b.verdictTrace = null;
 		if (page.state.conversation || page.state.overview) history.back();
 		else {
 			b.opened = null;
@@ -448,6 +449,10 @@
 	$effect(() => {
 		const now = page.state.overview;
 		const sheet = page.state.sheet;
+		if (leftSheet && !sheet)
+			untrack(() => {
+				if (b.phone && b.verdictTrace?.thread !== INBOX) b.verdictTrace = null;
+			});
 		if (left && !now) {
 			b.opened = null;
 			b.sheet = null;

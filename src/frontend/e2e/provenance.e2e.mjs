@@ -81,15 +81,110 @@ async function shot(page, browserType, name) {
 		await page.screenshot({ path: join(dir, `${name}.png`), animations: 'disabled' });
 }
 
+function verdictFixture() {
+	const parts = fixture();
+	const wish = parts['thread/bravo'].wishes[0];
+	wish.thread = 'inbox'; // The thread was opened for a wish kept in the main conversation.
+	const delivery = 'd-fixture-bravo';
+	wish.results[0].delivery_id = delivery;
+	const verdict = parts['thread/inbox'].board.calls.find((call) => call.wish === wish.wish);
+	verdict.delivery_id = delivery;
+	return { parts, wish, verdict, delivery };
+}
+
 for (const browserType of [chromium, webkit]) {
+	test(`${browserType.name()}: at 390 a reply expands and traces in both phone conversations`, async () => {
+		const B = await open({
+			parts: provenanceFixture(),
+			browserType,
+			hasTouch: true,
+			viewport: { width: 390, height: 844 }
+		});
+		try {
+			const page = B.page;
+			const seat = page.getByRole('button', { name: 'Open brnrd', exact: true });
+			await seat.tap();
+			const chat = page.locator('.conversation-sheet .you');
+			const reply = row(chat, 'alpha', 1);
+			await reply.waitFor();
+			const before = await layout(chat);
+			await reply.locator('.say').tap();
+			assert.equal(await reply.locator('.say').getAttribute('aria-expanded'), 'true');
+			assert.ok(await reply.locator('.details').isVisible());
+			assert.match(await row(chat, 'alpha', 0).getAttribute('class'), /trace-parent/);
+			assert.match(await row(chat, 'alpha', 5).getAttribute('class'), /trace-dim/);
+			await chat.locator('.trace-lines path').first().waitFor({ state: 'attached' });
+			assert.deepEqual(await layout(chat), before);
+			await reply.locator('.say').tap();
+			assert.equal(await reply.locator('.say').getAttribute('aria-expanded'), 'false');
+			assert.equal(await dimmed(chat).count(), 0);
+			await reply.locator('.say').tap();
+			await page.getByRole('button', { name: 'Back', exact: true }).tap();
+			await chat.waitFor({ state: 'detached' });
+			await seat.tap();
+			await reply.waitFor();
+			assert.equal(await reply.locator('.say').getAttribute('aria-expanded'), 'false');
+			await page.getByRole('button', { name: 'Back', exact: true }).tap();
+			await chat.waitFor({ state: 'detached' });
+			await page.locator('#overview [data-phone-place="work"]').tap();
+			await page.locator('#overview .work-row[data-thread="alpha"]').tap();
+			const thread = page.locator('[data-sheet="alpha"] .timeline');
+			const threadReply = row(thread, 'alpha', 1);
+			await threadReply.waitFor();
+			const threadBefore = await layout(thread);
+			await threadReply
+				.getByText('I reproduced the issue with a blank header.', { exact: true })
+				.tap();
+			assert.equal(await mark(threadReply).getAttribute('aria-expanded'), 'true');
+			assert.ok(await threadReply.locator('.expanded-letter').isVisible());
+			assert.match(await row(thread, 'alpha', 0).getAttribute('class'), /trace-parent/);
+			assert.match(await row(thread, 'alpha', 5).getAttribute('class'), /trace-dim/);
+			assert.deepEqual(await layout(thread), threadBefore);
+			assert.deepEqual(B.errors, []);
+		} finally {
+			await B.close();
+		}
+	});
+
+	test(`${browserType.name()}: at 390 tapping a verdict opens its thread with the delivery selected`, async () => {
+		const { parts, wish, verdict, delivery } = verdictFixture();
+		parts['conversation/0'] = parts['thread/inbox'].letters.filter((letter) =>
+			wish.letters.includes(letter.id)
+		);
+		const B = await open({
+			parts: reindex(parts),
+			browserType,
+			hasTouch: true,
+			viewport: { width: 390, height: 844 }
+		});
+		try {
+			const card = B.page.locator(`#overview [data-yours-wish="${wish.wish}"]`);
+			await card.getByText(verdict.line, { exact: true }).tap();
+			const thread = B.page.locator('[data-sheet="bravo"] .timeline');
+			const target = thread.locator(`[data-trace-node="${delivery}"]`);
+			await target.locator('.trace-mark[aria-pressed="true"]').waitFor();
+			assert.ok(await target.getByRole('button', { name: 'agree', exact: true }).isVisible());
+			assert.ok(await target.getByRole('button', { name: 'correct', exact: true }).isVisible());
+			assert.equal(await thread.locator('.trace-parent').count(), 2);
+			assert.ok((await dimmed(thread).count()) > 0);
+			await mark(target).tap();
+			assert.equal(await selected(thread).count(), 0);
+			assert.equal(await dimmed(thread).count(), 0);
+			await B.page.getByRole('button', { name: 'back to the overview' }).tap();
+			await thread.waitFor({ state: 'detached' });
+			await B.page.getByRole('button', { name: 'Open brnrd', exact: true }).tap();
+			const chatDelivery = B.page.locator(`.conversation-sheet [data-item="${delivery}"]`);
+			await chatDelivery.getByRole('button', { name: /bravo done/ }).tap();
+			await target.locator('.trace-mark[aria-pressed="true"]').waitFor();
+
+			assert.deepEqual(B.errors, []);
+		} finally {
+			await B.close();
+		}
+	});
+
 	test(`${browserType.name()}: a verdict picked at 1280 opens its delivery trace beside the chat`, async () => {
-		const parts = fixture();
-		const wish = parts['thread/bravo'].wishes[0];
-		wish.thread = 'inbox'; // The thread was opened for a wish kept in the main conversation.
-		const delivery = 'd-fixture-bravo';
-		wish.results[0].delivery_id = delivery;
-		const verdict = parts['thread/inbox'].board.calls.find((call) => call.wish === wish.wish);
-		verdict.delivery_id = delivery;
+		const { parts, wish, verdict, delivery } = verdictFixture();
 		const B = await open({
 			parts: reindex(parts),
 			browserType,

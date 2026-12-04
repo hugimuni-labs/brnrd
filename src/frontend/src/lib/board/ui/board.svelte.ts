@@ -113,14 +113,12 @@ export class Board {
 	selectedThread = $state<string | null>(null);
 	verdictTrace = $state<{ key: string; thread: string; wish: string; item: string } | null>(null);
 	activeVerdictTrace = $derived(
-		this.verdictTrace?.key === this.selected ? this.verdictTrace : null
+		this.phone || this.verdictTrace?.key === this.selected ? this.verdictTrace : null
 	);
 	choose(key: string, thread: string | null) {
 		this.sheetWish = null;
 		this.verdictTrace = null;
-		const verdict = this.phone
-			? undefined
-			: this.lists.judge.find(({ call }) => callKey(call) === key);
+		const verdict = this.lists.judge.find(({ call }) => callKey(call) === key);
 		if (verdict) {
 			const { call } = verdict;
 			const wish = this.model?.wishes.find((wish) => wish.wish === call.wish);
@@ -143,7 +141,7 @@ export class Board {
 				item: call.delivery_id ?? call.wish + ':delivery'
 			};
 		}
-		if (thread && !(verdict && thread === 'inbox')) void this.go(thread);
+		if (thread && (this.phone || !(verdict && thread === 'inbox'))) void this.go(thread);
 		if (this.phone) return;
 		if (thread === 'inbox' && key.startsWith('call:')) this.opened = null;
 		this.selected = key;
