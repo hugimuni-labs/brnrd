@@ -73,6 +73,12 @@ brnrd = ["LICENSE", "static/*.css", "legal/*.txt"]
 [project.optional-dependencies]
 backend = [
   "fastapi>=0.110",
+  # fastapi's built-in request telemetry calls opentelemetry's
+  # `_logs.get_logger(name, version, provider, schema_url=...)`; 1.46.0
+  # (2026-12-04) narrowed that signature, so every request 500s with a
+  # TypeError. The Docker image installs unlocked, and the first build after
+  # that release took brnrd.dev down. Lift this when fastapi catches up.
+  "opentelemetry-api<1.46",
   "uvicorn>=0.27",
   "sqlalchemy>=2.0",
   "httpx>=0.27",
