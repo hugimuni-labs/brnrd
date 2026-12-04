@@ -4,7 +4,8 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { site, loadSite } from '$lib/site';
-	import { HOME_DESCRIPTION, HOME_TITLE, SOCIAL_IMAGE } from '$lib/seo';
+	import { searchMetadata } from '$lib/searchMetadata';
+	import { HOME_TITLE, SOCIAL_IMAGE } from '$lib/seo';
 	import { onMount } from 'svelte';
 	import Board from '$lib/board/ui/Board.svelte';
 	import BoardRecovery from '$lib/board/ui/BoardRecovery.svelte';
@@ -113,16 +114,17 @@
 			document.documentElement.classList.remove('board');
 		};
 	});
+	const description = searchMetadata('/')?.description;
 </script>
 
 <svelte:head>
 	<title>{HOME_TITLE}</title>
-	<meta name="description" content={HOME_DESCRIPTION} />
+	<meta name="description" content={description} />
 	<meta property="og:title" content={HOME_TITLE} />
-	<meta property="og:description" content={HOME_DESCRIPTION} />
+	<meta property="og:description" content={description} />
 	<meta property="og:image" content={SOCIAL_IMAGE} />
 	<meta name="twitter:title" content={HOME_TITLE} />
-	<meta name="twitter:description" content={HOME_DESCRIPTION} />
+	<meta name="twitter:description" content={description} />
 	<meta name="twitter:image" content={SOCIAL_IMAGE} />
 </svelte:head>
 

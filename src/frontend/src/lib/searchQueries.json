@@ -1,0 +1,239 @@
+[
+	{
+		"id": 1,
+		"query": "run Claude Code overnight",
+		"page": "/learn/run-coding-agents-overnight",
+		"answer": "Hand off a scoped Claude Code or Codex job to brnrd overnight on an awake, online Mac or Linux machine, then check the result in the morning."
+	},
+	{
+		"id": 2,
+		"query": "run Codex CLI overnight",
+		"page": "/learn/run-coding-agents-overnight",
+		"answer": "Sign in to Codex CLI on the machine running brnrd, leave it awake and online, and send a scoped job before bed."
+	},
+	{
+		"id": 3,
+		"query": "coding agent keeps working between sessions",
+		"page": "/learn/persistent-coding-agents",
+		"answer": "brnrd saves unfinished coding work in its thread so a later agent session can pick it up."
+	},
+	{
+		"id": 4,
+		"query": "use my Claude subscription from my phone",
+		"page": "/pricing",
+		"answer": "Send brnrd work from a connected phone and it runs the Claude Code CLI signed in to your existing plan on your computer."
+	},
+	{
+		"id": 5,
+		"query": "persistent memory for a coding agent",
+		"page": "/learn/persistent-coding-agents",
+		"answer": "brnrd preserves project knowledge, decisions and unfinished work in files between agent sessions."
+	},
+	{
+		"id": 6,
+		"query": "run Claude Code in background after closing terminal",
+		"page": "/learn/run-coding-agents-overnight",
+		"answer": "Once brnrd is set up, its local daemon can keep running Claude Code after you close the terminal, while the host stays awake and online."
+	},
+	{
+		"id": 7,
+		"query": "keep Codex running when I disconnect",
+		"page": "/learn/run-coding-agents-overnight",
+		"answer": "brnrd runs Codex on your computer, so leaving the chat or disconnecting your phone leaves the local run going while the host stays awake and online."
+	},
+	{
+		"id": 8,
+		"query": "schedule Claude Code tasks on my Mac",
+		"page": "/learn/run-coding-agents-overnight",
+		"answer": "Use a timed brnrd runtime message to hand a Claude Code task to a local thread later, with your Mac awake and Claude Code configured."
+	},
+	{
+		"id": 9,
+		"query": "schedule Codex CLI tasks on my computer",
+		"page": "/learn/run-coding-agents-overnight",
+		"answer": "Use a timed brnrd runtime message to hand a task to a thread using your configured local Codex CLI, with the computer awake at run time."
+	},
+	{
+		"id": 10,
+		"query": "have an AI agent open a pull request while I sleep",
+		"page": "/learn/run-coding-agents-overnight",
+		"answer": "Leave brnrd a scoped coding job and GitHub access to push a branch and open a pull request while your machine stays awake."
+	},
+	{
+		"id": 11,
+		"query": "send coding tasks to my Mac from my phone",
+		"page": "/learn/remote-coding-agents",
+		"answer": "Send and steer local coding jobs from your phone through a connected channel while brnrd runs the coding CLI beside the repo on your own computer."
+	},
+	{
+		"id": 12,
+		"query": "control Claude Code from iPhone",
+		"page": "/learn/remote-coding-agents",
+		"answer": "From your iPhone, use connected Telegram or brnrd.dev to steer a brnrd thread running Claude Code on your computer."
+	},
+	{
+		"id": 13,
+		"query": "use Codex CLI from phone",
+		"page": "/learn/remote-coding-agents",
+		"answer": "Send a job from a connected phone to brnrd and it can run your signed-in Codex CLI on your computer."
+	},
+	{
+		"id": 14,
+		"query": "run local coding agents remotely",
+		"page": "/learn/remote-coding-agents",
+		"answer": "brnrd routes remote messages to a local daemon that runs the coding agent beside your checkout."
+	},
+	{
+		"id": 15,
+		"query": "monitor Claude Code from phone",
+		"page": "/learn/remote-coding-agents",
+		"answer": "Follow progress and read results from brnrd in the connected conversation while Claude Code runs on your computer."
+	},
+	{
+		"id": 16,
+		"query": "approve Claude Code changes from phone",
+		"outOfScope": "The query calls for native Claude Code permission prompts on a phone."
+	},
+	{
+		"id": 17,
+		"query": "resume Claude Code with context after restart",
+		"page": "/learn/persistent-coding-agents",
+		"answer": "After a session ends, brnrd can start a Claude Code run with the durable project and task context it recorded."
+	},
+	{
+		"id": 18,
+		"query": "keep Codex context between sessions",
+		"page": "/learn/persistent-coding-agents",
+		"answer": "brnrd stores task context in the thread so a later Codex run can pick up where the previous session left off."
+	},
+	{
+		"id": 19,
+		"query": "coding agent that remembers decisions across sessions",
+		"page": "/learn/persistent-coding-agents",
+		"answer": "brnrd records decisions and remaining work so later coding sessions can use them."
+	},
+	{
+		"id": 20,
+		"query": "coding agent that follows up after CI finishes",
+		"page": "/learn/agent-orchestration",
+		"answer": "brnrd can park a coding thread on GitHub checks and wake it when they finish."
+	},
+	{
+		"id": 21,
+		"query": "coding agent that waits for PR review",
+		"page": "/learn/agent-orchestration",
+		"answer": "brnrd can wait for GitHub pull request feedback and resume the thread when a review message arrives."
+	},
+	{
+		"id": 22,
+		"query": "run Claude Code and Codex on same repo",
+		"page": "/learn/agent-orchestration",
+		"answer": "brnrd can run configured Claude Code and Codex jobs for the same repository in separate checkouts, with changes reviewed before merging."
+	},
+	{
+		"id": 23,
+		"query": "manage multiple local coding agents",
+		"page": "/learn/agent-orchestration",
+		"answer": "Give each coding job its own brnrd thread and checkout to run multiple local agents and review their results separately."
+	},
+	{
+		"id": 24,
+		"query": "AI coding agent task board for multiple repos",
+		"page": "/faq",
+		"answer": "brnrd tracks work across repositories in one board, with a separate thread and checkout for each job."
+	},
+	{
+		"id": 25,
+		"query": "agent that picks up the next task from a goal",
+		"page": "/learn/persistent-coding-agents",
+		"answer": "A brnrd resident can consult a recorded goal and remaining work in a later session to choose its next authorized step."
+	},
+	{
+		"id": 26,
+		"query": "self hosted coding agent using Claude Max subscription",
+		"page": "/pricing",
+		"answer": "Run brnrd on your own machine with Claude Code already signed in to your Claude Max plan."
+	},
+	{
+		"id": 27,
+		"query": "use ChatGPT subscription with local Codex automation",
+		"page": "/pricing",
+		"answer": "brnrd invokes the local Codex CLI using the ChatGPT plan you signed in with there."
+	},
+	{
+		"id": 28,
+		"query": "Claude Code Remote Control alternative",
+		"page": "/",
+		"answer": "Use brnrd to hand off a Claude Code job from your phone and follow the same thread across bounded local sessions."
+	},
+	{
+		"id": 29,
+		"query": "OpenClaw alternative for coding",
+		"page": "/faq",
+		"answer": "For coding handoffs, brnrd runs your existing coding tools locally and tracks outcomes for you to accept or send back."
+	},
+	{
+		"id": 30,
+		"query": "Hermes Agent alternative for coding",
+		"page": "/faq",
+		"answer": "brnrd uses the coding subscriptions you already pay for and keeps the assistant's memory in a folder you own."
+	},
+	{
+		"id": 31,
+		"query": "Happy Coder alternative",
+		"outOfScope": "The public pages lack a Happy Coder comparison or migration guide."
+	},
+	{
+		"id": 32,
+		"query": "OpenAI Codex cloud alternative for local repos",
+		"page": "/learn/remote-coding-agents",
+		"answer": "Keep the repository on your own machine and use brnrd to dispatch work to your local Codex CLI from a connected channel."
+	},
+	{
+		"id": 33,
+		"query": "Cursor background agents alternative for local repos",
+		"page": "/learn/remote-coding-agents",
+		"answer": "Keep the checkout and coding-agent execution on your own computer with brnrd, and send tasks remotely through a connected channel."
+	},
+	{
+		"id": 34,
+		"query": "hand off a client repo upgrade to an AI coding agent",
+		"page": "/learn/agent-orchestration",
+		"answer": "Name the client repository, upgrade and checks in a brnrd thread, and ask for a pull request with the test result."
+	},
+	{
+		"id": 35,
+		"query": "get a migration runbook from a repo with an AI agent",
+		"page": "/learn/agent-orchestration",
+		"answer": "Ask brnrd to inspect an authorized repository and return a migration runbook with findings you can review in the thread."
+	},
+	{
+		"id": 36,
+		"query": "delegate work to an AI agent on my own machine",
+		"useAsDescription": true,
+		"page": "/",
+		"answer": "Send coding work from your phone. brnrd runs Claude Code or Codex on your machine, keeps track across sessions, and returns a pull request or another result you can check."
+	},
+	{
+		"id": 37,
+		"query": "Zozo HQ alternative for local coding agents",
+		"outOfScope": "The public pages lack a Zozo HQ comparison or migration guide."
+	},
+	{
+		"id": 38,
+		"query": "Cline alternative for working across sessions",
+		"page": "/learn/persistent-coding-agents",
+		"answer": "For work that spans coding sessions, brnrd keeps decisions and unfinished tasks in durable local files."
+	},
+	{
+		"id": 39,
+		"query": "Aider alternative for overnight coding",
+		"page": "/learn/run-coding-agents-overnight",
+		"answer": "For an overnight coding handoff, send a scoped job to brnrd before bed and leave the machine with Claude Code or Codex awake and online."
+	},
+	{
+		"id": 40,
+		"query": "Ante coding agent alternative",
+		"outOfScope": "The public pages lack an Ante comparison or migration guide."
+	}
+]

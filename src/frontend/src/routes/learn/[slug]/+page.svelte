@@ -1,21 +1,25 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import { searchMetadata } from '$lib/searchMetadata';
 	import { SOCIAL_IMAGE } from '$lib/seo';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
 	let topic = $derived(data.topic);
+	let description = $derived(
+		searchMetadata(`/learn/${topic.slug}`)?.description ?? topic.description
+	);
 	let pageTitle = $derived(`${topic.title} · brnrd`);
 </script>
 
 <svelte:head>
 	<title>{pageTitle}</title>
-	<meta name="description" content={topic.description} />
+	<meta name="description" content={description} />
 	<meta property="og:title" content={pageTitle} />
-	<meta property="og:description" content={topic.description} />
+	<meta property="og:description" content={description} />
 	<meta property="og:image" content={SOCIAL_IMAGE} />
 	<meta name="twitter:title" content={pageTitle} />
-	<meta name="twitter:description" content={topic.description} />
+	<meta name="twitter:description" content={description} />
 </svelte:head>
 
 <div class="mx-auto max-w-3xl p-5 sm:p-6">
