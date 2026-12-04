@@ -64,6 +64,6 @@ test('the production build publishes every supported search answer', async (t) =
 
 	assert.deepEqual(
 		[...ids],
-		Array.from({ length: 40 }, (_, index) => index + 1)
+		Array.from({ length: 45 }, (_, index) => index + 1)
 	);
 });

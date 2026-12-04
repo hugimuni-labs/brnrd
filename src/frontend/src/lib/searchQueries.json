@@ -235,5 +235,35 @@
 		"id": 40,
 		"query": "Ante coding agent alternative",
 		"outOfScope": "The public pages lack an Ante comparison or migration guide."
+	},
+	{
+		"id": 41,
+		"query": "persistent AI agent that remembers across sessions",
+		"page": "/learn/persistent-coding-agents",
+		"answer": "brnrd keeps decisions, project context and unfinished work in files a later session can read."
+	},
+	{
+		"id": 42,
+		"query": "agent with long-term memory for coding",
+		"page": "/learn/persistent-coding-agents",
+		"answer": "brnrd records coding decisions, project knowledge and work still to do in durable files on your machine."
+	},
+	{
+		"id": 43,
+		"query": "alternative to Hermes Agent",
+		"page": "/faq",
+		"answer": "For work you want to delegate and review, brnrd keeps a local record of what you asked, uses the coding tools you already pay for, and returns a result you can accept or send back."
+	},
+	{
+		"id": 44,
+		"query": "AI that keeps working between conversations",
+		"page": "/learn/persistent-coding-agents",
+		"answer": "On an awake host, brnrd can resume an assigned job in a new coding session using the thread’s recorded progress and remaining work."
+	},
+	{
+		"id": 45,
+		"query": "self-hosted agent running on your own machine with Claude Code or Codex",
+		"page": "/learn/remote-coding-agents",
+		"answer": "Install brnrd on your Mac or Linux machine and have it run your signed-in Claude Code or Codex CLI beside your checkout."
 	}
 ]
