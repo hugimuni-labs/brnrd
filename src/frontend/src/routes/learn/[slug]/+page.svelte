@@ -88,6 +88,7 @@
 									{#each section.comparison as { tool, url, workflow } (tool)}
 										<tr class="border-t border-stone-800 align-top">
 											<th scope="row" class="py-2 pr-3 font-normal">
+												<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an external source -->
 												<a href={url} class="text-sky-400 underline underline-offset-2">{tool}</a>
 											</th>
 											<td class="py-2">{workflow}</td>
