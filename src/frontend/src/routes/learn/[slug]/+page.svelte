@@ -73,6 +73,29 @@
 								{/each}
 							</ul>
 						{/if}
+						{#if section.comparison}
+							<table
+								class="mt-5 w-full table-fixed text-left text-sm text-stone-400"
+								aria-labelledby={`section-${section.heading.toLowerCase().replaceAll(/[^a-z0-9]+/g, '-')}`}
+							>
+								<thead class="text-stone-300">
+									<tr>
+										<th scope="col" class="w-1/3 py-2 pr-3">Tool</th>
+										<th scope="col" class="py-2">Workflow</th>
+									</tr>
+								</thead>
+								<tbody>
+									{#each section.comparison as { tool, url, workflow } (tool)}
+										<tr class="border-t border-stone-800 align-top">
+											<th scope="row" class="py-2 pr-3 font-normal">
+												<a href={url} class="text-sky-400 underline underline-offset-2">{tool}</a>
+											</th>
+											<td class="py-2">{workflow}</td>
+										</tr>
+									{/each}
+								</tbody>
+							</table>
+						{/if}
 					</section>
 				{/each}
 			</div>

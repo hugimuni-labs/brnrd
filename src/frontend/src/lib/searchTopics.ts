@@ -2,6 +2,7 @@ export type SearchTopicSection = {
 	heading: string;
 	paragraphs: string[];
 	bullets?: string[];
+	comparison?: { tool: string; url: string; workflow: string }[];
 };
 
 export type SearchTopic = {
@@ -210,24 +211,103 @@ export const SEARCH_TOPICS: SearchTopic[] = [
 	},
 	{
 		slug: 'agent-orchestration',
-		title: 'Agent orchestration above coding harnesses',
+		title: 'How to manage multiple coding agents locally',
 		description:
-			'Agent orchestration coordinates identity, routing, concurrency, context and receipts across bounded coding-agent runs without requiring a new universal execution harness.',
-		kicker: 'architecture',
-		lede: 'Orchestration becomes useful when one agent session is no longer the whole system. Work may arrive from several surfaces, target several repositories, spawn bounded workers, require different harnesses, and need to return to the thread that asked.',
+			'Manage multiple coding agents locally with Git worktrees, or use brnrd to carry Claude Code and Codex jobs across sessions and return pull requests.',
+		kicker: 'workflow',
+		lede: 'To manage multiple coding agents locally, give each independent task its own Git worktree and run its agent session there. A session manager lets you switch between those jobs and review their diffs. For work you want to hand off across sessions, brnrd is a resident on your machine that keeps track of each job and can return a pull request. You can steer it from your phone through Telegram or brnrd.dev.',
+		relationship:
+			'For pull requests, give brnrd access to the project and permission to push a branch and open a PR on GitHub. Keep the machine awake and online while it works.',
 		sections: [
 			{
-				heading: 'What belongs in the orchestration layer',
+				heading: 'Run independent tasks side by side',
 				paragraphs: [
-					'The orchestration layer should own the concerns that survive any individual run: persistent identity, project resolution, durable context, routing, concurrency policy, scheduling, steering and receipts.',
-					'The execution harness should remain good at the bounded job it already knows how to do: inspect the checkout, use tools, edit files, run tests and reason about the task.'
+					'Start from the same base branch and give each task a worktree with its own branch. For example, have one agent fix a dashboard bug and another update CLI help. Scope each task, run the relevant checks in its worktree, and review the diffs before merging. Worktrees keep edits apart while agents run.',
+					'Changes that touch the same code can still conflict at merge time. If one task needs an API change from another, merge the prerequisite first or agree on the interface before starting both.'
 				]
 			},
 			{
-				heading: 'Harness-agnostic does not mean lowest-common-denominator',
+				heading: 'Compare tools for managing coding agents',
 				paragraphs: [
-					'A useful orchestrator can expose a small common contract while still allowing provider-specific strengths underneath. The goal is not to erase Codex, Claude Code or future harnesses into identical boxes; it is to stop the rest of the system from being trapped inside one of them.',
-					'brnrd calls the persistent coordinating identity a resident and bounded delegated workers strands. The vocabulary is unusual; the separation of responsibilities is conventional systems design.'
+					'For independent jobs you plan to supervise yourself, choose how you want to open sessions and review changes, such as a terminal UI or a desktop workspace.',
+					'For a job you want to leave running while away from your desk, check how the tool preserves the task and where it sends questions and results.'
+				],
+				comparison: [
+					{
+						tool: 'Crew',
+						url: 'https://getcrew.sh/guides/commands/',
+						workflow: 'Groups Git worktrees into workspaces and launches Claude Code in them.'
+					},
+					{
+						tool: 'cctakt',
+						url: 'https://github.com/taiki3/cctakt#readme',
+						workflow:
+							'Terminal UI that dispatches Claude Code workers into separate worktrees and shows changes for review.'
+					},
+					{
+						tool: 'Tumux (formerly tumuxi)',
+						url: 'https://github.com/tlepoid/tumux#readme',
+						workflow: 'Terminal UI for running coding agent sessions in parallel.'
+					},
+					{
+						tool: 'Workbench',
+						url: 'https://github.com/nswai983/workbench#readme',
+						workflow: 'CLI that runs background coding tasks, one agent per worktree.'
+					},
+					{
+						tool: 'Parallel Code',
+						url: 'https://parallelcode.app/',
+						workflow:
+							'Desktop workspace for running agents side by side with a worktree per task and diff review.'
+					},
+					{
+						tool: 'Claude Squad',
+						url: 'https://github.com/smtg-ai/claude-squad#readme',
+						workflow:
+							'Terminal manager for coding agents such as Claude Code and Codex, with tmux sessions and separate Git worktrees.'
+					},
+					{
+						tool: 'Nimbalyst',
+						url: 'https://www.nimbalyst.com/docs/developer-features/worktrees/',
+						workflow:
+							'Runs agent sessions on separate branches with a worktree and reviewable diff for each.'
+					},
+					{
+						tool: 'Conductor',
+						url: 'https://www.conductor.build/docs/concepts/parallel-agents',
+						workflow:
+							'Runs parallel agents in separate workspaces, each with its own branch and worktree.'
+					},
+					{
+						tool: 'Polyscope',
+						url: 'https://getpolyscope.com/',
+						workflow:
+							'Runs a team of agents in parallel on a Mac and can start multiple agents from one prompt.'
+					},
+					{
+						tool: 'Warp',
+						url: 'https://docs.warp.dev/guides/agent-workflows/how-to-run-multiple-ai-coding-agents/',
+						workflow: 'Documents running parallel agents in dedicated Git worktrees.'
+					},
+					{
+						tool: 'JetBrains Air',
+						url: 'https://www.jetbrains.com/help/air/air-in-ides-start-a-session.html',
+						workflow:
+							'Offers a local worktree mode for running parallel agent tasks in separate checkouts.'
+					},
+					{
+						tool: 'brnrd',
+						url: 'https://github.com/hugimuni-labs/brnrd#readme',
+						workflow:
+							'Keeps a thread per job across local CLI sessions, takes steering from phone or Telegram, and can send back a PR.'
+					}
+				]
+			},
+			{
+				heading: 'Hand off work that spans sessions',
+				paragraphs: [
+					'With brnrd set up on a Mac or Linux machine, send a separate job for each outcome. For example, ask it to fix a dashboard bug, run the dashboard tests, and send back a PR. In another thread, ask it to update the CLI help and report the checks it ran. Name the repository in each request.',
+					'brnrd runs the configured coding CLI on your machine. It records decisions, progress and remaining work in the thread so a later session can pick up the same job. If it asks for a decision, reply in the thread from your phone. When a job returns a PR, review the diff and checks before merging.'
 				]
 			}
 		]
