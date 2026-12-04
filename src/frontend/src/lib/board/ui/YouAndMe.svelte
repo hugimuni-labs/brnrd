@@ -209,7 +209,6 @@
 		line-height: 1.4;
 	}
 	.you.traced {
-		margin-inline-start: 22px;
 		padding-inline-start: var(--trace-gutter);
 	}
 	.trace-parent .say {
