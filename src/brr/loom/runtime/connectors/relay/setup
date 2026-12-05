@@ -39,6 +39,9 @@ try:
     status = cloud.await_pair(url, pair, timeout_s=float(os.environ.get('BRNRD_PAIR_TIMEOUT', 600)))
 except TimeoutError:
     sys.exit('The approval link was not approved in time; nothing was saved. Run brnrd setup again.')
+except KeyboardInterrupt:
+    # Ctrl-C skips this door: setup, in the same terminal, says so and asks what next.
+    sys.exit(130)
 state = dict(brnrd_url=url, token=status['daemon_token'], account_id=status.get('account_id'),
              repo_id=status.get('repo_id'), daemon_name=socket.gethostname() or 'loom',
              capabilities=caps, since=0)
