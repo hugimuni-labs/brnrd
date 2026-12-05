@@ -21,9 +21,9 @@ from pathlib import Path
 
 from . import notes
 from .home import atomic_write, home_of_room
-from .kits import _installed
 
 SHOWN = "kits-shown.json"
+CACHE = "kit-notes.json"
 AT_ONCE = 3
 HEAD_CAP = 8 * 1024
 _FIELD = re.compile(r"([A-Za-z][\w-]*):\s*(.*)")
@@ -69,6 +69,7 @@ def skill_notes(root: Path) -> dict[str, notes.Note]:
     """``{kit/skill: note}``; the note's path is the file to open and its head the kit's boot line.
 
     Of two installed versions of a kit the most recently reviewed one speaks."""
+    from .kits import _installed
     installed = sorted(_installed(root), key=lambda row: str(row[1]["review"].get("at", "")), reverse=True)
     seen_kits: set[str] = set()
     out: dict[str, notes.Note] = {}
@@ -90,9 +91,36 @@ def skill_notes(root: Path) -> dict[str, notes.Note]:
     return out
 
 
+def _cached(room: Path, root: Path) -> dict[str, notes.Note]:
+    """:func:`skill_notes`, kept in the room's port until a manifest changes: this runs at
+    every tool call, and reading the kits afresh cost 45-110 ms of each."""
+    stamp = []
+    for path in sorted((root / "kits").glob("*/*/manifest.json")):
+        try:
+            stamp.append([str(path), path.stat().st_mtime_ns])
+        except OSError:
+            continue
+    if not stamp:
+        return {}
+    cache = Path(room) / "port" / CACHE
+    try:
+        kept = json.loads(cache.read_text())
+        if kept["stamp"] == stamp:
+            return {k: notes.Note(p, h, tuple(w)) for k, (p, h, w) in kept["skills"].items()}
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    skills = skill_notes(root)
+    try:
+        atomic_write(cache, json.dumps({"stamp": stamp, "skills": {
+            k: [n.path, n.head, list(n.phrases)] for k, n in skills.items()}}) + "\n")
+    except OSError:
+        pass
+    return skills
+
+
 def shown(room: Path, gen: int, acts: list[notes.Act]) -> str:
     """The lines for skills these acts name that this body gen has not heard, recorded as heard."""
-    skills = skill_notes(home_of_room(Path(room)).root)
+    skills = _cached(room, home_of_room(Path(room)).root)
     if not skills:
         return ""
     record = Path(room) / "port" / SHOWN
