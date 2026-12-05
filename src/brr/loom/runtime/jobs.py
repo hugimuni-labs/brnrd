@@ -1,0 +1,92 @@
+"""Start a command in its own session and park on its exit marker."""
+
+import argparse
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from brr.daemon2.facts import Fact
+from .home import atomic_write, mint
+from .ledger import append, read_facts
+from .refusals import Parser, refuse
+from .verbs_wishes import _context, _declare, _wait
+from .waits import SETTLED
+from .wishes import wishes
+
+# The pipe keeps the command behind its ledger write. EOF without a line means
+# the launcher failed before committing the park.
+_RUN = r"""
+read -r start || exit 125
+exit_path=$1
+shift
+("$@") </dev/null
+printf '%s\n' "$?" > "$exit_path.pending" && mv -- "$exit_path.pending" "$exit_path"
+"""
+
+
+def main(argv):
+    parser = Parser(verb="job", prog="brnrd runtime job")
+    parser.add_argument("--room", help=argparse.SUPPRESS)
+    parser.add_argument("--wish", required=True)
+    parser.add_argument("--name", help="label for the wait")
+    parser.add_argument("command", nargs=argparse.REMAINDER, metavar="-- COMMAND [ARG ...]")
+    args = parser.parse_args(argv)
+    try:
+        if len(args.command) < 2 or args.command[0] != "--":
+            raise ValueError("use -- followed by a command and its arguments")
+        args.home = None
+        home, by, thread = _context(args)
+        if thread is None or not home.routable(thread):
+            raise ValueError("start the job from a thread room")
+        facts = read_facts(home)
+        wish = wishes(facts).get(args.wish)
+        if wish is None or wish.state in SETTLED:
+            raise ValueError(f"no open wish {args.wish}")
+        name = " ".join((args.name or Path(args.command[1]).name).split())
+        root = home.root / "loom" / "jobs"
+        root.mkdir(parents=True, exist_ok=True)
+        folder = Path(tempfile.mkdtemp(dir=root))
+        log, exit_path = folder / "output.log", folder / "exit"
+        wait = _wait(home, facts, wish.id, f"file:{exit_path}", None, thread=thread, writer=by)
+        with log.open("wb") as stream:
+            proc = subprocess.Popen(
+                ["/bin/sh", "-c", _RUN, "brnrd job", str(exit_path), *args.command[1:]],
+                stdin=subprocess.PIPE, stdout=stream, stderr=subprocess.STDOUT,
+                start_new_session=True, bufsize=0,
+            )
+        with proc.stdin:
+            wait["job"] = {"pid": proc.pid, "install": home.install_id()}
+            append(home, Fact(kind="wish.read", by=by, id="wish.read:" + mint(12), data={
+                "wish": wish.id, "reading": f"waiting: job {name}", "by": "resident",
+                "thread": thread, "wait": wait,
+            }))
+            try:
+                proc.stdin.write(b"start\n")
+            except BrokenPipeError:
+                # The park is already committed. The observer reports the death.
+                pass
+        _declare(args, "park")
+        print(f"pid: {proc.pid}\nlog: {log}\nexit: {exit_path}")
+        return 0
+    except (OSError, ValueError, RuntimeError) as exc:
+        return refuse("job", exc)
+
+
+def alive(pid: int) -> bool:
+    try:
+        if sys.platform.startswith("linux"):
+            # A detached process can be a zombie under a non-reaping PID 1.
+            # /proc also gives the session ID in the same read.
+            fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+            return fields[0] not in {"Z", "X"} and int(fields[3]) == pid
+        return os.getsid(pid) == pid
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+    except PermissionError:
+        return True
+
+
+def mark_death(path: Path) -> None:
+    atomic_write(path, "125 job died without an exit code\n")
