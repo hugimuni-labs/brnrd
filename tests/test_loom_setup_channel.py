@@ -112,6 +112,7 @@ def test_setup_shows_the_local_page_once_after_service(tmp_path, monkeypatch, ca
 
 
 def test_setup_only_suggests_adding_doors_once(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(setup_channel, 'offers', lambda *a: [])
     monkeypatch.setattr(setup_channel, '_choose_doors', lambda *a: ['relay', 'web'])
     pair = setup_channel.pair
 
