@@ -7,6 +7,17 @@ from pathlib import Path
 import sys
 
 
+def _hands_off(resolved: Path) -> bool:
+    """The npm launcher that ships install.sh: it runs this install, then hands every call to its shim.
+
+    Not a second installation (install.sh draws the same line). An older launcher, one with no
+    install.sh beside it, installs its own copy from PyPI and still counts.
+    """
+    package = resolved.parent.parent
+    return (resolved.name == "brnrd.js" and package.name == "brnrd"
+            and (package / "install.sh").is_file() and (package / "package.json").is_file())
+
+
 def warn_multiple_installations() -> None:
     """Name PATH entries by resolved executable; never run or modify them.
 
@@ -19,7 +30,9 @@ def warn_multiple_installations() -> None:
         candidate = Path(directory or os.curdir) / "brnrd"
         try:
             if candidate.is_file() and os.access(candidate, os.X_OK):
-                found.setdefault(candidate.resolve(), candidate.absolute())
+                resolved = candidate.resolve()
+                if not _hands_off(resolved):
+                    found.setdefault(resolved, candidate.absolute())
         except (OSError, RuntimeError):
             continue
     if len(found) < 2:
