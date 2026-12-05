@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import json
 
-from brr.loom.runtime import kit_notes, notes
-from brr.loom.runtime.jack import execute
+from brr.loom.runtime import jack, kit_notes, notes
+from brr.loom.runtime.jack import attend_letters, execute
 from brr.loom.runtime.ledger import read_facts
 
 from test_notes import _body, _call, _context
@@ -95,3 +95,28 @@ def test_phrases_come_from_the_declared_name_and_list_not_lone_ordinary_words():
     note = notes.Note("p", "h", got)
     assert notes.touched([note], notes.prose_act("please review the diff")) == []
     assert notes.touched([note], notes.prose_act("Draft a Cold Email today"))
+
+
+def test_a_letter_that_arrives_at_attend_shows_the_skill(tmp_path, monkeypatch):
+    home, room = _body(tmp_path, monkeypatch)
+    try:
+        _kit(home)
+        execute("start", room, "{}")
+        _letter(room, "How is our cold email going?")
+        assert "kit growth has a skill" in attend_letters(room)
+    finally:
+        _kill(read_facts(home))
+
+
+def test_a_letter_that_wakes_a_stopped_body_shows_the_skill(tmp_path, monkeypatch):
+    home, room = _body(tmp_path, monkeypatch)
+    try:
+        _kit(home)
+        execute("start", room, "{}")
+        _letter(room, "How is our cold email going?")
+        monkeypatch.setattr(jack, "_stop_block", lambda *args: "")
+        monkeypatch.setattr(jack, "_rest_hold", lambda *args: "")
+        said = execute("stop", room, "{}")
+        assert "How is our cold email going?" in said and "kit growth has a skill" in said
+    finally:
+        _kill(read_facts(home))
