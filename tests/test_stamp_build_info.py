@@ -111,11 +111,60 @@ def test_the_container_image_calls_the_one_stamper():
     )
 
 
+def _publish_workflow() -> dict:
+    import yaml
+
+    return yaml.safe_load(
+        (REPO_ROOT / ".github" / "workflows" / "publish-container.yml").read_text(encoding="utf-8")
+    )
+
+
+def _step(job: dict, name: str) -> dict:
+    (step,) = [s for s in job["steps"] if s.get("name") == name]
+    return step
+
+
 def test_publish_workflow_still_passes_the_build_commit():
-    workflow = (
-        REPO_ROOT / ".github" / "workflows" / "publish-container.yml"
-    ).read_text(encoding="utf-8")
-    assert "BRNRD_BUILD_COMMIT=${{ github.sha }}" in workflow
+    """The image is stamped with the commit CI tested, not main's newest.
+
+    Publishing runs on ``workflow_run`` (after CI), where ``github.sha`` is
+    the default branch's newest commit; the tested one is the run's
+    ``head_sha``. Stamp, tag and checkout must all name the same commit.
+    """
+    workflow = _publish_workflow()
+    assert workflow["env"]["SOURCE_SHA"] == "${{ github.event.workflow_run.head_sha || github.sha }}"
+    build = workflow["jobs"]["build"]
+    assert "BRNRD_BUILD_COMMIT=${{ env.SOURCE_SHA }}" in _step(build, "Build canonical image")["with"]["build-args"]
+    assert build["steps"][0]["with"]["ref"] == "${{ env.SOURCE_SHA }}"
+    assert workflow["jobs"]["deploy"]["steps"][0]["with"]["ref"] == "${{ env.SOURCE_SHA }}"
+
+
+def test_publish_waits_for_green_ci_and_a_serving_image():
+    """2026-12-04: an image shipped while main's backend suite was red, and
+    it 500'd on every path. Publishing now follows CI success only, and the
+    built image must serve before anything is pushed."""
+    workflow = _publish_workflow()
+    triggers = workflow[True]  # PyYAML reads the bare `on:` key as True
+    assert "push" not in triggers
+    assert triggers["workflow_run"] == {"workflows": ["CI"], "types": ["completed"], "branches": ["main"]}
+    build = workflow["jobs"]["build"]
+    assert "github.event.workflow_run.conclusion == 'success'" in build["if"]
+    names = [s.get("name") for s in build["steps"]]
+    assert names.index("Build canonical image") < names.index("Smoke-test the image") < names.index("Push canonical image")
+    assert _step(build, "Build canonical image")["with"]["push"] is False
+    smoke = _step(build, "Smoke-test the image")["run"]
+    assert "/healthz" in smoke and "/v1/stats/version" in smoke
+    # a pull request builds and smoke-tests, and publishes nothing
+    for name in ("Log in to GHCR", "Push canonical image", "Mirror image to Scaleway Container Registry"):
+        assert "github.event_name != 'pull_request'" in _step(build, name)["if"]
+    assert "github.event_name != 'pull_request'" in workflow["jobs"]["deploy"]["if"]
+
+
+def test_image_installs_from_the_lock():
+    dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+    assert "uv export --frozen" in dockerfile
+    assert "--require-hashes" in dockerfile
+    assert 'pip install --no-cache-dir ".[backend' not in dockerfile
 
 
 def test_publish_workflow_deploy_tail_is_guarded_and_loud():
