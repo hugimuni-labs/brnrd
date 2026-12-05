@@ -119,8 +119,12 @@ each open wish as done, left and the steers since. A Plan row that cites a wish 
 receipt still grants it, and a pull request opened on a thread with one open
 wish is that wish's result. A person may block the molt until they resolve an ask or wish: set it from
 their letter with `block --cites <letter> --until <w-id>`. `molt` refuses while
-it stands, and lifts it on their answer or accept, never on a result or a
-verdict a body records. `settle` refuses while a delivered wish
+it stands. A block on an ask lifts when they reply to the message that asked,
+accept on the board, or run `block --lift` at their own terminal; a message that
+is not a reply to it lifts nothing, even a plain yes. A block on a wish lifts on
+their accept or that command only. Nothing a body records lifts it. Tell the
+person that in one line when you set the block, and again when a plain letter of
+theirs arrives while it stands. `settle` refuses while a delivered wish
 awaits a verdict; `--hand-to <thread>` moves those to a thread that will carry
 them. Heard and working wishes stay with their thread.
 

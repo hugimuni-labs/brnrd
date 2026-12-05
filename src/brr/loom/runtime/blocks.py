@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from brr.daemon2.facts import Fact
 
-from .home import mint
+from .home import is_channel, mint
 from .ledger import read_facts
 from .wishes import _person, wishes
 
@@ -43,7 +43,9 @@ def _resolved(facts, letters, wish, setting: Fact) -> bool:
         if letter.at <= since or not _person(letter) or _name(letter.data["from"]) != them:
             continue
         re = str(letter.data.get("re") or "")
-        if re == wish.id or re in raising or wish.id in (letter.data.get("links") or ()):
+        # ``wish`` is the connector's: a board press or verdict on this ask.
+        if (re == wish.id or re in raising or letter.data.get("wish") == wish.id
+                or wish.id in (letter.data.get("links") or ())):
             return True
     return False
 
@@ -74,15 +76,36 @@ def describe(facts, block: Fact) -> str:
             f"{what} {block.data['until']}{line}; set by their letter {block.data['letter']}")
 
 
+def how(facts, block: Fact) -> str:
+    """The exact acts that lift ``block``, in words a body can pass on to the person."""
+    facts = list(facts)
+    until = block.data["until"]
+    wish = wishes(facts).get(until)
+    terminal = f"run `brnrd runtime block --lift {block.id}` at their own terminal"
+    if wish is None or wish.sender != "resident":
+        return (f"It lifts when they accept {until} on the board (offered once it is delivered), "
+                f"or {terminal}. No reply lifts it.")
+    if any(until in (f.data.get("links") or ()) and is_channel(str(f.data.get("to", "")))
+           for f in _letters(facts).values()):
+        return (f"It lifts when they reply to the message that asked, accept on the board, or {terminal}. "
+                "A message that is not a reply to it lifts nothing, even a plain yes.")
+    return (f"No message to them carries {until}, so there is nothing to reply to: "
+            f"it lifts when they accept on the board, or {terminal}.")
+
+
+TELL = ("Tell them that in one line now, and again when a message of theirs that is not such a reply "
+        "arrives while the block stands.")
+
+
 def refusal(facts, thread: str) -> str | None:
     """What the molt verb says while a block stands on ``thread``, or nothing."""
     facts = list(facts)
     found = standing(facts, thread)
     if not found:
         return None
-    return ("molt: blocked by a person:\n" + "\n".join("  " + describe(facts, b) for b in found)
-            + "\nIt lifts when they answer the ask or accept the wish. Your own result, or your record "
-              "of their yes, does not lift it. Keep this seat:"
+    return ("molt: blocked by a person:\n"
+            + "\n".join(f"  {describe(facts, b)}\n    {how(facts, b)}" for b in found)
+            + "\nYour own result, or your record of their yes, does not lift it. Keep this seat:"
               '\n  e.g. brnrd runtime hold --why "molt blocked until <id>; <what is mid-way>"')
 
 

@@ -3,9 +3,15 @@
 import pytest
 
 from brr.daemon2.facts import Fact
+from brr.loom.runtime.ask_actions import apply_ask_action
 from brr.loom.runtime.blocks import standing
+from brr.loom.runtime.board import Parts
+from brr.loom.runtime.config import load_config
+from brr.loom.runtime.connector import addressed, ingest
 from brr.loom.runtime.home import mint
 from brr.loom.runtime.ledger import append, inject_letter, read_facts
+from brr.loom.runtime.port import fact_from_port, parse_frontmatter
+from brr.loom.runtime.wishes import wishes
 from test_wishes import cli, command, heard, ledger  # noqa: F401  (fixture)
 
 
@@ -106,4 +112,80 @@ def test_a_block_naming_the_unknown_is_refused_when_set(ledger):
         "id": "s-aaaa-test/own", "to": "thread:work", "body": "block myself", "from": "s-aaaa-test"}))
     assert "not a person's letter" in command(
         home, seat, "block", "--cites", "s-aaaa-test/own", "--until", wish, ok=False)
+    assert standing(read_facts(home)) == []
+
+
+def person_home(home):
+    (home.root / "loom/config.toml").write_text('connectors = ["mine=fake"]\n')
+    (home.root / "self/people/ada").mkdir(parents=True)
+    (home.root / "self/people/ada/channels.toml").write_text('channels = ["mine:42"]\n')
+
+
+def telegram(home, native, body="Hold the molt", **more):
+    ingest(home, "mine", dict(id=native, kind="letter", to="channel:mine/42",
+                              body=body, thread="work", **{"from": "mine:42"}, **more), [])
+    return f"letter:mine:{native}"
+
+
+def asked(home, seat, *shape):
+    """The real path: ``ask`` mails them, the loom takes the mail and the platform receipts it."""
+    wish = heard(home, seat, "Ship the thing")
+    ask = command(home, seat, "ask", "Delete the old data?", "--for", wish, "--rec", "yes", *shape)
+    command(home, seat, "wish", wish, "--left", "wait for the answer")
+    [path] = (seat / "port/out").glob("*.md")
+    mail = fact_from_port(parse_frontmatter(path.read_text()), "s-aaaa-test", 1, room=seat)
+    path.unlink()
+    append(home, mail)
+    append(home, Fact(kind="speech.part", by="loom:aaaa", id="part:1", data={
+        "key": mail.data["id"], "channel": mail.data["to"], "receipt": {"message_id": "42:900"}}))
+    return wish, ask, mail
+
+
+def test_only_a_reply_to_the_message_that_asked_lifts_it(ledger):
+    home, seat = ledger
+    person_home(home)
+    _, ask, mail = asked(home, seat)
+    letter = telegram(home, "1")
+    said = cli(["block", "--room", str(seat), "--cites", letter, "--until", ask])
+    assert said.returncode == 0, said.stderr
+    assert "reply to the message that asked" in said.stderr and "Tell them" in said.stderr
+    telegram(home, "2", "yes")
+    assert standing(read_facts(home))
+    assert "even a plain yes" in molt(seat).stderr
+    reply = telegram(home, "3", "yes", re="42:900")
+    [landed] = [f for f in read_facts(home) if f.id == reply]
+    assert landed.data["re"] == mail.data["id"] != ask
+    assert standing(read_facts(home)) == []
+
+
+def test_an_ask_no_message_carries_says_there_is_nothing_to_reply_to(ledger):
+    home, seat = ledger
+    *_, block = blocked_on_ask(home, seat)  # no channel, so the ask mails nobody
+    said = molt(seat).stderr
+    assert "nothing to reply to" in said and f"block --lift {block}" in said
+
+
+@pytest.mark.parametrize("kind,action", [("action", "done"), ("action", "decline"), ("choice", "your-call")])
+def test_a_board_press_on_a_typed_ask_lifts_it(ledger, kind, action):
+    home, seat = ledger
+    person_home(home)
+    shape = ["--ask-type", kind] + (["--step", "Open it"] if kind == "action" else [])
+    _, ask, _ = asked(home, seat, *shape)
+    command(home, seat, "block", "--cites", telegram(home, "1"), "--until", ask)
+    presentation = wishes(read_facts(home))[ask].presentation
+    source = Fact(kind="source", by="loom:aaaa", id="source:mine:press", data={
+        "from": "person:ada", "to": "thread:work", "channel": "channel:mine/42",
+        "label": {"taint": False, "audience": ["self"]}, "presentation": presentation})
+    apply_ask_action(home, ask, action, request_id=source.id, source=source)
+    assert standing(read_facts(home)) == []
+
+
+def test_a_board_verdict_on_the_ask_lifts_it(ledger):
+    home, seat = ledger
+    person_home(home)
+    _, ask, _ = asked(home, seat)
+    command(home, seat, "block", "--cites", telegram(home, "1"), "--until", ask)
+    Parts(home, lambda: load_config(home.root), person="ada").send("agreed", wish=ask, verdict="agree")
+    [drop] = (home.root / "loom/connectors/mine/state/in").glob("*.md")
+    ingest(home, "mine", addressed("mine", parse_frontmatter(drop.read_text())), [])
     assert standing(read_facts(home)) == []
