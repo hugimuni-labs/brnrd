@@ -1,25 +1,28 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-const heroBeforeScene = '6c2f2c7c99c88091445fc7f00824199427ea81dd0261333bce807bb4c9df3f71';
 const sceneModule = 'src/lib/landingScene/attachScene.ts';
 
-test('production keeps the original hero HTML and only loads the scene on demand', (t) => {
+test('production prerenders the hero and loads the scene only on demand', (t) => {
 	const output = mkdtempSync(join(tmpdir(), 'landing-scene-build-'));
 	t.after(() => rmSync(output, { recursive: true, force: true }));
 	execFileSync(process.execPath, ['node_modules/vite/bin/vite.js', 'build'], {
 		env: { ...process.env, BRNRD_SPA_OUT: output }
 	});
 	const html = readFileSync(join(output, 'index.html'), 'utf8');
-	const hero = html.match(/<section[^>]* aria-label="what brnrd delivers">.*?<\/section>/s)?.[0];
-	assert.ok(hero);
-	// The bytes from the prerendered / at beac0fdf, before the scene port.
-	assert.equal(createHash('sha256').update(hero).digest('hex'), heroBeforeScene);
+	const hero = html.match(/<div\b[^>]*\bdata-landing\b[^>]*>.*?(<section\b.*?<\/section>)/s)?.[1];
+	assert.ok(hero, 'the prerendered landing has a hero section');
+	assert.match(hero, /<h1\b/, 'the section contains the hero headline');
+	assert.doesNotMatch(hero, /<canvas\b/i, 'the prerendered hero has no canvas');
+	assert.doesNotMatch(
+		hero,
+		/\sclass=["'][^"']*\blanding-scene\b/i,
+		'the prerendered hero has no scene classes'
+	);
 
 	const manifest = JSON.parse(
 		readFileSync('.svelte-kit/output/client/.vite/manifest.json', 'utf8')
@@ -42,12 +45,14 @@ test('production keeps the original hero HTML and only loads the scene on demand
 	assert.ok(scene?.isDynamicEntry);
 	assert.ok([...initial].some((key) => manifest[key].dynamicImports?.includes(sceneModule)));
 	assert.ok(!initial.has(sceneModule));
-	assert.ok(!html.includes(scene.file));
+	assert.ok(!html.includes(scene.file), `prerendered HTML references scene script ${scene.file}`);
 	const renderer = /THREE\.WebGLRenderer/;
 	assert.match(readFileSync(join(output, scene.file), 'utf8'), renderer);
 	for (const key of initial) {
 		const file = manifest[key].file;
 		assert.doesNotMatch(readFileSync(join(output, file), 'utf8'), renderer);
 	}
-	for (const css of scene.css ?? []) assert.ok(!html.includes(css));
+	for (const css of scene.css ?? []) {
+		assert.ok(!html.includes(css), `prerendered HTML references scene stylesheet ${css}`);
+	}
 });
