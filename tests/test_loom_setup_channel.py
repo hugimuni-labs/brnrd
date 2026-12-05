@@ -780,6 +780,43 @@ def test_cloud_setup_offers_backup_and_app_and_brnrd_asks_what_was_left_off(tmp_
     assert setup_channel.LATER['repo'] not in lines and 'board' not in setup_channel.LATER
 
 
+@pytest.mark.parametrize('outcome', ['skipped', 'failed', 'paired'])
+def test_cloud_app_offer_follows_pairing(tmp_path, monkeypatch, capsys, outcome):
+    import io
+    from brr.loom.runtime.ledger import read_facts
+    from brr.loom.runtime.wishes import wishes
+
+    events = []
+
+    def pair(home, kind, name, person, **kwargs):
+        if kind == 'relay':
+            if outcome == 'skipped':
+                raise KeyboardInterrupt
+            if outcome == 'failed':
+                raise TimeoutError('cloud did not pair')
+        events.append(('paired', kind))
+        return f'{kind}:local'
+
+    monkeypatch.setattr(setup_channel, 'pair', pair)
+    monkeypatch.setattr('webbrowser.open', lambda url: events.append(('open', url)))
+    monkeypatch.setattr('sys.stdout.isatty', lambda: True)
+    monkeypatch.setattr('sys.stdin', io.StringIO('\n\n\n'))
+    assert setup_channel.main(['--home', str(tmp_path), '--person', 'ada', '--wait', '0']) == 0
+
+    expected = [('paired', 'web')]
+    if outcome == 'paired':
+        expected = [('paired', 'relay'), *expected, ('open', setup_channel.APP_URL)]
+    assert events == expected
+    out = capsys.readouterr().out
+    app_lines = [line for line in out.splitlines() if setup_channel.APP_URL in line]
+    if outcome == 'paired':
+        assert len(app_lines) == 1 and 'Next,' in app_lines[0] and '✓' not in app_lines[0]
+    else:
+        assert not app_lines
+    lines = {wish.line for wish in wishes(read_facts(Home(tmp_path))).values()}
+    assert (setup_channel.LATER['app'] in lines) == (outcome != 'paired')
+
+
 def test_an_own_bot_setup_offers_only_the_backup(tmp_path):
     from brr.loom.runtime.selfrepo import init_self
     home = home_at(tmp_path)
