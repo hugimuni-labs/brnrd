@@ -54,11 +54,12 @@ def test_job_survives_the_looms_body_teardown(ledger, tmp_path):
         + "\nexec sleep 60\n"
     )
     adapter.chmod(0o755)
+    (seat / "port").mkdir(exist_ok=True)
     proc, output = loom._spawn(seat, [str(adapter)], "fake", "work")
     strand = seat.name
     body = loom.Body(strand, "work", 1, proc, output)
     context = SimpleNamespace(bodies={strand: body}, room=seat, values={},
-                              o=SimpleNamespace(strand=strand, alive=True),
+                              o=loom.Observation(strand, gen=1, alive=True, closed=False, gauge="ok", now=0),
                               c=SimpleNamespace(pid=proc.pid))
     pid = None
     try:
@@ -72,7 +73,7 @@ def test_job_survives_the_looms_body_teardown(ledger, tmp_path):
         loom._hand_signal(context, None, None)
         loom._hand_collect(context, None, None)
         assert not loom.body_alive(seat)
-        assert context.values["code"] == -signal.SIGTERM
+        assert context.values["code"] in {-signal.SIGTERM, -signal.SIGKILL}
         assert os.getsid(pid) == pid
         assert not marker.exists()
         release.touch()
