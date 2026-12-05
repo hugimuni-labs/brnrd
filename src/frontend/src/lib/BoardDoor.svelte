@@ -3,6 +3,7 @@
 	import HomeAccess from '$lib/HomeAccess.svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
 	import { site, loadSite } from '$lib/site';
 	import { searchMetadata } from '$lib/searchMetadata';
 	import { HOME_TITLE, SOCIAL_IMAGE } from '$lib/seo';
@@ -10,6 +11,7 @@
 	import Board from '$lib/board/ui/Board.svelte';
 	import BoardRecovery from '$lib/board/ui/BoardRecovery.svelte';
 	import Landing from '$lib/Landing.svelte';
+	import { mountLandingScene } from '$lib/landingScene/mount';
 	import { BASE, leaving, probeBoard } from '$lib/board/parts';
 	import { cached, forget, restore, type Held } from '$lib/board/cache';
 
@@ -114,6 +116,12 @@
 			document.documentElement.classList.remove('board');
 		};
 	});
+	let landing = $state<HTMLDivElement>();
+	$effect(() => {
+		if (mode !== 'anon' || view !== 'board' || page.url.searchParams.get('scene') !== '1') return;
+		const content = landing?.firstElementChild;
+		if (content instanceof HTMLElement) return mountLandingScene(content);
+	});
 	const description = searchMetadata('/')?.description;
 </script>
 
@@ -129,7 +137,7 @@
 </svelte:head>
 
 {#if mode === 'anon' || (mode === '?' && !holding && $site?.deployment !== 'loopback')}
-	<div data-landing class="contents"><Landing live={mode === 'anon'} /></div>
+	<div bind:this={landing} data-landing class="contents"><Landing live={mode === 'anon'} /></div>
 {:else if mode === 'board'}
 	<svelte:boundary
 		onerror={(error) => {
