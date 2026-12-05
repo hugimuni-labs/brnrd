@@ -3,6 +3,7 @@
 import os
 import shlex
 import signal
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -101,6 +102,18 @@ def test_killed_job_writes_an_exit_marker_and_wakes_its_thread(ledger, tmp_path)
         wait_until(lambda: "job started" in log.read_text(), 10, "job did not start")
         assert told(home) == []
         os.kill(pid, signal.SIGKILL)
+
+        def launcher_dead():
+            state = subprocess.run(
+                ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True,
+            ).stdout.strip()
+            return not state or state.startswith("Z")
+
+        wait_until(launcher_dead, 10, "launcher did not die")
+        assert told(home) == []
+        assert not marker.exists()
+        stop_job(pid)
+
         # Observe through the same file-wait pass as the loom tick.
         letters = []
 

@@ -75,14 +75,27 @@ def main(argv):
 
 
 def alive(pid: int) -> bool:
+    if sys.platform.startswith("linux"):
+        # A detached process can be a zombie under a non-reaping PID 1.
+        # A worker can also outlive the session leader that started it.
+        for stat in Path("/proc").glob("[0-9]*/stat"):
+            try:
+                fields = stat.read_bytes().rsplit(b")", 1)[1].split()
+                if fields[0] not in {b"Z", b"X"} and int(fields[3]) == pid:
+                    return True
+            except PermissionError:
+                try:
+                    if os.getsid(int(stat.parent.name)) == pid:
+                        return True
+                except ProcessLookupError:
+                    pass
+            except (FileNotFoundError, ProcessLookupError):
+                pass
+        return False
     try:
-        if sys.platform.startswith("linux"):
-            # A detached process can be a zombie under a non-reaping PID 1.
-            # /proc also gives the session ID in the same read.
-            fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
-            return fields[0] not in {"Z", "X"} and int(fields[3]) == pid
-        return os.getsid(pid) == pid
-    except (FileNotFoundError, ProcessLookupError):
+        os.killpg(pid, 0)
+        return True
+    except ProcessLookupError:
         return False
     except PermissionError:
         return True
