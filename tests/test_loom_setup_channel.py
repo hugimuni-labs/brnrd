@@ -121,7 +121,10 @@ def test_setup_pairs_without_a_harness_and_skips_first_letter(
     assert fake_service == []
     output = capsys.readouterr().out
     assert 'Say hello' not in output
-    assert 'Install Claude Code or Codex, then run brnrd setup channel' in output
+    assert (
+        'Install Claude Code (https://claude.com/claude-code) or Codex '
+        '(https://developers.openai.com/codex/cli/), then run brnrd setup channel to start brnrd.'
+    ) in output
 
     monkeypatch.setattr(service, '_defaults', lambda: [('codex', '')])
     monkeypatch.setattr(shutil, 'which', lambda shell: '/bin/codex' if shell == 'codex' else None)

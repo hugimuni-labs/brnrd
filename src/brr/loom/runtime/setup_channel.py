@@ -1045,7 +1045,8 @@ def main(argv=None):
         before = _loom_settings(home)
         has_harness = _choose_body(home)
         if not has_harness:
-            print('  Install Claude Code or Codex, then run brnrd setup channel to start brnrd.')
+            print('  Install Claude Code (https://claude.com/claude-code) or Codex '
+                  '(https://developers.openai.com/codex/cli/), then run brnrd setup channel to start brnrd.')
         doors = [args.kind] if args.kind else _choose_doors(home, kinds)
         if not doors:
             _ok('every door still reaches you; nothing to connect')
