@@ -132,12 +132,17 @@ def test_an_expired_link_is_refused(parts, door):
     assert call(door, "POST", f"/login/{old}", Origin=f"https://{NAME}")[0] == 403
 
 
-def test_failed_logins_are_rate_limited(parts, door):
+def test_bad_codes_are_rate_limited_and_a_good_link_still_signs_in(parts, door):
+    # A stranger who knows the address sends wrong codes: they get 429, the owner does not get locked out.
     for _ in range(reach.FAILS):
         assert call(door, "POST", "/login/not-a-link", Origin=f"https://{NAME}")[0] == 403
+    assert call(door, "POST", "/login/not-a-link", Origin=f"https://{NAME}")[0] == 429
     good = reach.Store(parts.home.root).mint()
-    assert call(door, "POST", f"/login/{good}", Origin=f"https://{NAME}")[0] == 429
-    assert call(door, "GET", f"/login/{good}")[0] == 429
+    assert call(door, "GET", f"/login/{good}")[0] == 200
+    status, headers, _ = call(door, "POST", f"/login/{good}", Origin=f"https://{NAME}")
+    assert status == 303
+    cookie = re.match(r"brnrd_reach=([^;]+);", headers["Set-Cookie"]).group(1)
+    assert call(door, "GET", "/v1/loom/index", Cookie=f"brnrd_reach={cookie}")[0] == 200
 
 
 def test_a_login_post_from_another_site_is_refused(parts, door):

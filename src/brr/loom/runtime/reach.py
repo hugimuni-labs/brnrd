@@ -9,8 +9,9 @@ Nothing but the login answers without a session:
 - the POST sets a 30-day session cookie (HttpOnly, Secure, SameSite=Lax);
 - links and sessions are kept as sha256 hashes under ``<home>/loom/reach/`` (a 0700 folder), never in the
   self repo or the ledger; ``brnrd reach logout`` ends every session;
-- failed logins are rate limited: after ``FAILS`` in ``WINDOW`` seconds every login answer is 429 until
-  the window passes.
+- failed logins are rate limited: after ``FAILS`` bad codes in ``WINDOW`` seconds a bad code is answered
+  429 until the window passes. A good link always signs in, so a stranger's wrong guesses cannot lock the
+  owner out (a 24-byte code cannot be guessed anyway).
 
 Behind the login the request goes to the same board handler as the loopback (``board.handler``), with
 its Host and Origin checks bound to the reach names. The docs page is docs/src/content/docs/guides/reach.md.
@@ -35,7 +36,7 @@ from pathlib import Path
 COOKIE = "brnrd_reach"
 SESSION_DAYS = 30
 LINK_TTL = 600  # seconds a login link stays good
-FAILS = 10  # failed logins per WINDOW before every login answer is 429
+FAILS = 10  # bad codes per WINDOW before a bad code is answered 429 (a good one always passes)
 WINDOW = 600
 DEFAULT_PORT = 4778
 # Headers a reverse proxy or tunnel adds. The loopback board refuses a request carrying any of them: a tunnel
@@ -227,17 +228,17 @@ class Door:
                     and not self.origin_ok(request.headers.get("Origin"), request.headers.get("Host")):
                 request.send_error(HTTPStatus.FORBIDDEN, "origin")
                 return False
-            if self._limited(now):
-                self._page(request, "<p>Too many tries. Wait ten minutes, then make a new link.</p>",
-                           HTTPStatus.TOO_MANY_REQUESTS)
-                return False
             code = path.removeprefix("/login").removeprefix("/")
             if not code:
                 self._page(request, "<p>To sign in, run this on the computer where brnrd runs:</p>"
                                     "<p><code>brnrd reach link</code></p><p>Then open the link it shows on this phone.</p>")
             elif method == "POST":
+                # The spend comes first: the limit answers only bad codes, so it can never lock out the owner.
                 session = self.store.spend(code, now)
-                if session is None:
+                if session is None and self._limited(now):
+                    self._page(request, "<p>Too many wrong links. Wait ten minutes, then make a new link.</p>",
+                               HTTPStatus.TOO_MANY_REQUESTS)
+                elif session is None:
                     self._failed(now)
                     self._page(request, "<p>This link was already used or has expired.</p>"
                                         "<p>Run <code>brnrd reach link</code> again for a new one.</p>",
