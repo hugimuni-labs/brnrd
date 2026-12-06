@@ -118,7 +118,7 @@
 	});
 	let landing = $state<HTMLDivElement>();
 	$effect(() => {
-		if (mode !== 'anon' || view !== 'board' || page.url.searchParams.get('scene') !== '1') return;
+		if (mode !== 'anon' || view !== 'board' || page.url.searchParams.get('scene') === '0') return;
 		const content = landing?.firstElementChild;
 		if (content instanceof HTMLElement) return mountLandingScene(content);
 	});

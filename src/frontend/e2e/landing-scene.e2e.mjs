@@ -9,7 +9,7 @@ after(() => harness?.close());
 const canvas = 'canvas[data-landing-scene]';
 const hero = '[data-landing] section[aria-label="what brnrd delivers"]';
 
-async function landing(t, { flag = true, reducedMotion = 'no-preference', webgl = true } = {}) {
+async function landing(t, { optOut = false, reducedMotion = 'no-preference', webgl = true } = {}) {
 	const context = await harness.browser.newContext({
 		viewport: { width: 1440, height: 900 },
 		reducedMotion
@@ -55,7 +55,7 @@ async function landing(t, { flag = true, reducedMotion = 'no-preference', webgl 
 	);
 	await page.route('**/v1/stats/support', (route) => route.fulfill({ json: {} }));
 	const anonymous = page.waitForRequest('**/v1/stats/support');
-	await page.goto(new URL(flag ? '?scene=1' : '/', harness.base).href);
+	await page.goto(new URL(optOut ? '?scene=0' : '/', harness.base).href);
 	await anonymous;
 	await page.locator('[data-boot]').waitFor({ state: 'detached' });
 	await page.waitForFunction(
@@ -70,7 +70,7 @@ async function landing(t, { flag = true, reducedMotion = 'no-preference', webgl 
 	return { page, errors, requests };
 }
 
-test('the flag renders a real WebGL frame behind the hero', async (t) => {
+test('the anonymous landing renders a real WebGL frame behind the hero', async (t) => {
 	const { page, errors } = await landing(t);
 	await page.locator(canvas).waitFor();
 	assert.ok(await page.evaluate(() => window.sceneDraws > 0));
@@ -83,7 +83,7 @@ test('the flag renders a real WebGL frame behind the hero', async (t) => {
 });
 
 for (const [name, options, contexts] of [
-	['default landing', { flag: false }, 0],
+	['opted out landing', { optOut: true }, 0],
 	['reduced motion', { reducedMotion: 'reduce' }, 0],
 	['unavailable WebGL', { webgl: false }, 2]
 ]) {
@@ -96,3 +96,23 @@ for (const [name, options, contexts] of [
 		assert.ok(!requests.some((path) => path.endsWith('/landingScene/attachScene.ts')));
 	});
 }
+
+test('the playground loads settings from its hash and can export and restore them', async (t) => {
+	const page = await harness.browser.newPage({ viewport: { width: 900, height: 650 } });
+	t.after(() => page.close());
+	await page.goto(new URL('/landing-playground#session=0.25&copy=false&real=0', harness.base).href);
+	await page.getByText('Scene playground', { exact: true }).waitFor();
+	assert.equal(await page.locator('meta[name=robots]').getAttribute('content'), 'noindex,nofollow');
+	assert.equal(await page.getByRole('heading').count(), 0);
+	await page.getByText('Show settings as text', { exact: true }).click();
+	const settings = page.getByRole('textbox', { name: 'Scene settings JSON' });
+	const values = JSON.parse(await settings.inputValue());
+	assert.equal(values.session, 0.25);
+	assert.equal(values.real, 0);
+	assert.equal(values.slabs, 96);
+	assert.equal(values.body, 'iris');
+	await settings.fill(JSON.stringify({ session: 0.657, copy: true, real: 2.29 }));
+	await page.getByRole('button', { name: 'Load settings' }).click();
+	await page.getByRole('heading', { name: /Keep Claude Code/ }).waitFor();
+	assert.equal(new URL(page.url()).hash, '');
+});
