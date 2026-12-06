@@ -118,8 +118,8 @@
 		<div class="body"><Chips text={q[1]} /></div>
 		{#if l.pendingNote && l.away !== undefined}
 			<p class="away" data-testid="away">
-				Your computer is not connected{l.away ? ` (last seen ${hm(l.away)})` : ''}. This message waits
-				for it, up to two days.
+				Your computer is not connected{l.away ? ` (last seen ${hm(l.away)})` : ''}. This message
+				waits for it, up to two days.
 			</p>
 		{/if}
 		{#if l.page}
