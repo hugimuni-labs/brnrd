@@ -84,6 +84,25 @@ test('tokens, projects and threads are said to be never priced', async () => {
 	ok(/Tokens, projects, threads/.test(html), 'the never-priced list lost a member');
 });
 
+test('the settled rule is on the page, and no promise the product cannot keep', async () => {
+	const { body: html } = await renderRoute();
+	ok(html.includes('What runs on your machine is free'), 'the one-line rule is missing');
+	ok(html.includes('a tunnel you set up'), 'free does not name reaching your own machine');
+	ok(html.includes('14 days'), 'the trial is not on the page');
+	ok(html.includes('if you cannot pay'), 'the cannot-pay line is missing');
+	ok(html.includes('mailto:security@hugimuni.fr'), 'the cannot-pay line has no address');
+	ok(html.includes('You both get a month'), 'the hand referral is missing');
+	// Nothing here exists yet: no command, no sync, no work with the laptop closed.
+	ok(
+		!/brnrd tunnel|brnrd reach/i.test(html),
+		'the page names a tunnel command that does not exist'
+	);
+	ok(
+		!/\bsync|laptop (is )?closed|hosted memory/i.test(html),
+		'the page claims a service that does not exist'
+	);
+});
+
 test('the page carries a search description and its own og/twitter head', async () => {
 	const { head } = await renderRoute();
 	ok(head.includes('name="description"'), 'pricing has no meta description');
