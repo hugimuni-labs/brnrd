@@ -38,6 +38,18 @@ This page reflects the public command tree printed by the installed CLI on
 The retired top-level spellings `auth`, `bind`, `setup`, `add`, and `connect`
 are not aliases. Use the noun-first commands above.
 
+## Your board on your phone
+
+The board on your phone through a tunnel you run (Tailscale, cloudflared, ngrok), with a sign-in in front. See [Your board on your phone](../../guides/reach/).
+
+| Command | Purpose |
+|---|---|
+| `brnrd reach on <name> [--port N]` | Serve the guarded board on 127.0.0.1 for your tunnel's HTTPS name (default port 4778); restart the loom after. |
+| `brnrd reach link [--host <name>] [--no-qr]` | Print a one-use sign-in link and its QR code, good for 10 minutes. |
+| `brnrd reach logout` | Sign out every device and cancel unused links. |
+| `brnrd reach status` | Show the port, the names, and how many devices are signed in. |
+| `brnrd reach off` | Turn the guarded board off after the next loom restart. |
+
 ## Daemon lifecycle
 
 | Command | Purpose |

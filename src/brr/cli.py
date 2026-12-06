@@ -1603,6 +1603,13 @@ def main(argv: list[str] | None = None) -> None:
             if code:
                 raise SystemExit(code)
             return
+        if raw[:1] == ["reach"]:
+            # `brnrd reach`: the board on your own phone, through a tunnel you run.
+            from .loom.runtime.reach import main as reach
+            code = reach(raw[1:])
+            if code:
+                raise SystemExit(code)
+            return
         if raw[:2] == ["loom", "check"]:
             from .loom.runtime.check import run
             return run(raw[2:])
