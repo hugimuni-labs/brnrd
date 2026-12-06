@@ -357,3 +357,37 @@ def test_a_message_expired_unread_tells_its_sender(env, monkeypatch):
     sent.clear()
     client.put('/v1/daemons/activity', json={'records': []}, headers=headers)
     assert sent == []  # told once: the row is closed
+
+
+def test_an_expiry_notice_that_fails_keeps_the_words_for_the_next_sweep(env, monkeypatch):
+    """The sender is told before the body goes; a failed send drops nothing (the inbox's 5jsv1)."""
+    from datetime import datetime, timedelta, timezone
+    from brnrd import inbox
+    app, client, _, _ = env
+    acc = _account(client)
+    rid = _repo(client, acc)
+    _pair_telegram(client, acc, rid)
+    headers = _daemon_headers(client, acc, rid)
+    assert client.post('/v1/webhooks/telegram', json=_tg_message(555, 'still mine', message_id=101),
+                       headers=_TG_HDR).status_code == 200
+    with app.state.SessionLocal() as db:
+        event = db.execute(select(Event).where(Event.body == 'still mine')).scalar_one()
+        event.created_at = datetime.now(timezone.utc) - timedelta(hours=49)
+        db.commit()
+    def down(*a, **kw):
+        raise RuntimeError('telegram down')
+    monkeypatch.setattr('brnrd.platforms.telegram.send_message', down)
+    inbox.reset_gc_throttle()
+    assert client.put('/v1/daemons/activity', json={'records': []}, headers=headers).status_code == 200
+    with app.state.SessionLocal() as db:
+        event = db.execute(select(Event).where(Event.event_id == event.event_id)).scalar_one()
+        assert (event.status, event.body) == (Event.STATUS_QUEUED, 'still mine')
+    sent = []
+    monkeypatch.setattr('brnrd.platforms.telegram.send_message',
+                        lambda token, chat, text, **kw: sent.append(chat))
+    inbox.reset_gc_throttle()
+    client.put('/v1/daemons/activity', json={'records': []}, headers=headers)
+    assert sent == ['555']
+    with app.state.SessionLocal() as db:
+        event = db.execute(select(Event).where(Event.event_id == event.event_id)).scalar_one()
+        assert event.status == Event.STATUS_RESPONDED and event.body is None

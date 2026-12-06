@@ -563,13 +563,13 @@ def put_activity(request: Request, payload: schemas.ActivityReport, principal: P
     # module constant, so an operator override takes effect on the very
     # next tick with no redeploy of `inbox.py` itself.
     settings = request.app.state.settings
-    expired = inbox_service.gc_events(
+    inbox_service.gc_events(
         db,
         stale_event_horizon=timedelta(
             hours=settings.inbox_stale_event_horizon_hours,
         ),
+        tell=functools.partial(_tell_expired, settings),
     )
-    _tell_expired(settings, expired or ())
     now = datetime.now(timezone.utc)
     db.execute(
         delete(ActivityRecord).where(
@@ -866,24 +866,23 @@ _EXPIRED_TEXT = (
 )
 
 
-def _tell_expired(settings, origins) -> None:
-    """Tell each Telegram sender whose message expired unread; best effort, never the sweep's failure."""
-    if not settings.telegram_bot_token:
-        return
+def _tell_expired(settings, origin) -> bool:
+    """Tell a Telegram sender their message expired unread. False only when a notice was owed and did not go."""
+    if origin.get('platform') != 'telegram' or not origin.get('chat_id') or not settings.telegram_bot_token:
+        return True  # Nobody this cloud can tell; the row closes as before.
     from ..platforms import telegram as tg
     hours = settings.inbox_stale_event_horizon_hours
     wait = "two days" if hours == 48 else f"{hours:g} hours"
-    for origin in origins:
-        if origin.get('platform') != 'telegram' or not origin.get('chat_id'):
-            continue
-        try:
-            message = origin.get('message_id')
-            topic = origin.get('topic_id')
-            tg.send_message(settings.telegram_bot_token, origin['chat_id'], _EXPIRED_TEXT.format(wait=wait),
-                            topic_id=int(topic) if topic else None,
-                            reply_to_message_id=int(message) if message else None, timeout=5)
-        except Exception:
-            logger.warning('expired-message notice failed chat=%s', origin.get('chat_id'))
+    try:
+        message = origin.get('message_id')
+        topic = origin.get('topic_id')
+        tg.send_message(settings.telegram_bot_token, origin['chat_id'], _EXPIRED_TEXT.format(wait=wait),
+                        topic_id=int(topic) if topic else None,
+                        reply_to_message_id=int(message) if message else None, timeout=5)
+    except Exception:
+        logger.warning('expired-message notice failed chat=%s; kept for the next sweep', origin.get('chat_id'))
+        return False
+    return True
 
 
 def _letter_presence(settings, origin, verb, on):

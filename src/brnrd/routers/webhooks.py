@@ -298,6 +298,25 @@ _DAEMON_ONLINE_AFTER = timedelta(minutes=2)
 _STALE_DAEMON_NOTICE_AFTER = timedelta(minutes=5)
 
 
+def _first_waiting_in_chat(db: Session, repo_id: str, chat_id: str, since: datetime | None) -> bool:
+    """Whether the message just queued is the only one waiting from this chat since the machine went quiet.
+
+    The offline notice is said once per quiet stretch, not on every message (the inbox's 5jsv1):
+    a second message from the same chat while the first still waits gets no notice of its own.
+    """
+    query = select(Event.reply_to).where(
+        Event.repo_id == repo_id, Event.source == "telegram", Event.status == Event.STATUS_QUEUED)
+    if since is not None:
+        query = query.where(Event.created_at > since)
+    waiting = 0
+    for blob in db.execute(query.order_by(Event.seq.desc()).limit(200)).scalars():
+        if str(inbox_service.decode_reply_to(blob).get("chat_id")) == str(chat_id):
+            waiting += 1
+            if waiting > 1:
+                return False
+    return True
+
+
 def _account_daemon_status(db: Session, account_id: str) -> tuple[bool, datetime | None]:
     """(is a daemon online now, most recent heartbeat across the account's daemons).
 
@@ -1305,7 +1324,9 @@ def telegram_webhook(request: Request, payload: dict, x_telegram_bot_api_secret_
             # never-paired case `_NO_RUNNER_TEXT` was always meant for;
             # otherwise it's a paired daemon gone quiet, and #1486 is exactly
             # about not handing that case the never-paired remedy.
-            if last_seen_at is None:
+            if not _first_waiting_in_chat(db, repo.id, parsed.chat_id, last_seen_at):
+                pass  # Told once for this quiet stretch; the rest wait without a notice each.
+            elif last_seen_at is None:
                 _reply(settings, parsed, _NO_RUNNER_TEXT)
             elif datetime.now(timezone.utc) - last_seen_at >= _STALE_DAEMON_NOTICE_AFTER:
                 _reply(settings, parsed, _STALE_DAEMON_TEXT.format(last_seen_label=_last_seen_label(last_seen_at)))

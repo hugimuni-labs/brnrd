@@ -632,6 +632,29 @@ def test_stale_daemon_heartbeat_still_enqueues(env, quiet_for, expected_notices)
         assert event.body == "do the thing"  # still queued — a daemon that wakes up drains it
 
 
+def test_the_offline_notice_is_said_once_while_the_machine_is_quiet(env):
+    """Three messages to a quiet machine draw one notice, not three (the inbox's 5jsv1)."""
+    app, client, sends = env
+    acc = _account(client)
+    rid = _repo(client, acc)
+    code = _tg_pair_code(client, acc, rid)
+    client.post("/v1/webhooks/telegram", json=_message(555, f"/start {code}"), headers=_HDR)
+    sends.clear()
+    dmn = _daemon_headers(client, acc, rid)
+    _register_daemon(client, dmn)
+    with app.state.SessionLocal() as db:
+        daemon = db.execute(select(Daemon)).scalar_one()
+        daemon.last_seen_at = datetime.now(timezone.utc) - timedelta(minutes=6)
+        db.commit()
+    for n, text in enumerate(("one", "two", "three")):
+        assert client.post("/v1/webhooks/telegram", json=_message(555, text, message_id=50 + n),
+                           headers=_HDR).status_code == 200
+    assert len([s for s in sends if "not answering right now" in s["text"]]) == 1
+    assert len(sends) == 1
+    with app.state.SessionLocal() as db:
+        assert len(db.execute(select(Event).where(Event.source == "telegram")).scalars().all()) == 3
+
+
 @pytest.mark.parametrize("reply_target", [None, 17])
 def test_bound_chat_message_enqueues_with_reply_to(env, reply_target):
     app, client, _ = env
