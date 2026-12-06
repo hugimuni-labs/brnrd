@@ -1,111 +1,127 @@
-// The playground exports these keys as one JSON object. The product supplies its own
-// scroll position and always displays the existing headline.
-export interface SceneSettings {
-	seed: number;
-	slabs: number;
-	hMin: number;
-	hMax: number;
-	thick: number;
-	width: number;
-	spacing: number;
-	irregular: number;
-	avenue: number;
-	nearSlab: boolean;
-	clear: boolean;
-	inscribed: number;
-	glyphs: number;
-	body: 'assemblies' | 'rings' | 'recursive';
-	order: number;
-	broken: number;
-	blocks: number;
-	fat: number;
-	size: number;
-	dist: number;
-	height: number;
-	offAxis: number;
-	tilt: number;
-	spin: number;
-	core: number;
-	glow: number;
-	pieces: 'casts' | 'real pieces';
-	minor: number;
-	threads: number;
-	threadGlow: number;
-	arc: number;
-	world: 'lines' | 'structures' | 'both' | 'nothing';
-	worldAmount: number;
-	apW: number;
-	apH: number;
-	apPower: number;
-	lightY: number;
-	light: number;
-	fill: number;
-	ambient: number;
-	haze: number;
-	grain: number;
-	exposure: number;
-	session: number;
-	fov: number;
-	copy: boolean;
-}
-
-export const sceneSettings: SceneSettings = {
+export const sceneSettings = {
 	seed: 7,
-	// slabs: the self
-	slabs: 46,
-	hMin: 18,
-	hMax: 150,
+	slabs: 96,
+	hMin: 21,
+	hMax: 212,
 	thick: 3.5,
 	width: 26,
 	spacing: 1,
 	irregular: 0.35,
-	avenue: 26,
+	avenue: 56,
 	nearSlab: true,
 	clear: true,
-	inscribed: 0.5,
-	glyphs: 0.55,
-	// resonance: one session
-	body: 'assemblies',
-	order: 6,
-	broken: 0.45,
-	blocks: 96,
-	fat: 0.5,
-	size: 84,
-	dist: 400,
-	height: 165,
-	offAxis: 105,
-	tilt: 62,
-	spin: 1,
-	core: 0.34,
+	inscribed: 0.71,
+	glyphs: 0.64,
+	writing: 'marks',
+	slab: '#aa7942',
+	slabLum: 0.12,
+	slabRough: 0.48,
+	top: 0.9,
+	topH: 200,
+	body: 'iris',
+	rings: 4,
+	bl: 0.65,
+	bw: 0.56,
+	bt: 0.42,
+	lean: 27,
+	leanPace: 1.5,
+	leanSwing: 0.7,
+	leanWave: 0.5,
+	orbit: 3.21,
+	o1: 1.2,
+	o2: -0.7,
+	o3: 0.5,
+	o4: -0.4,
+	o5: 0.3,
+	o6: -0.25,
+	apart: 35,
+	precess: 2.38,
+	shut: 0.32,
+	turn: 1.59,
+	step: 29,
+	depth: 0,
+	order: 12,
+	broken: 0.3,
+	blocks: 178,
+	fat: 0.54,
+	size: 60,
+	dist: 513,
+	height: 166,
+	offAxis: 0,
+	tilt: 77,
+	spin: 0.81,
+	core: 0.19,
 	glow: 0.26,
 	pieces: 'casts',
+	cast: '#232323',
+	stone: 0.85,
+	matter: 'obsidian',
+	mirror: 2.6,
+	polish: 0.1,
+	dashes: 0,
+	dashSize: 1,
+	dashSoft: 0.6,
+	real: 2.29,
+	realEvery: 2,
 	minor: 2,
-	// threads: attention
-	threads: 14,
-	threadGlow: 0.9,
-	arc: 0.35,
-	// floor: the world
+	solo: 'all',
+	hover: true,
+	stir: 0,
+	rIn: 0.38,
+	rOut: 1,
+	bunch: 1,
+	coreN: 12,
+	coreFat: 1,
+	coreLen: 1,
+	coreIn: 0.56,
+	coreGlow: 1,
+	coreForm: 'coil',
+	coreTurns: 8,
+	coreSpin: 0.5,
+	coreUp: 0.1,
+	coreRing: 0.45,
+	coreTint: 0.6,
+	coreCol: '#c5ab7c',
+	n1: 0,
+	n2: 0,
+	n3: 0,
+	n4: 0,
+	n5: 0,
+	n6: 0,
+	threads: 38,
+	threadTo: 'centre',
+	sky: 1.15,
+	comb: 4,
+	square: 0.5,
+	bundle: 1,
+	uneven: 0.8,
+	fan: 0.14,
+	threadGlow: 0.93,
+	arc: 0.49,
+	knot: 0.56,
+	rope: 1,
 	world: 'lines',
-	worldAmount: 0.6,
-	// light: you
+	worldAmount: 0.89,
+	floor: 'flat',
+	gloss: 0.31,
+	tile: 5,
+	lineW: 0.3,
+	lineScale: 1.3,
+	pave: 0.55,
+	paveScale: 1,
 	apW: 2.2,
-	apH: 170,
+	apH: 65,
 	apPower: 3.2,
-	lightY: 34,
-	light: 4.2,
-	fill: 0.6,
-	ambient: 0.04,
+	lightY: 61,
+	light: 4.5,
+	fill: 0.61,
+	ambient: 0.05,
 	haze: 0.5,
-	grain: 0.35,
-	exposure: 1.1,
-	// session
-	session: 0.55,
-	// camera
+	grain: 0.18,
+	exposure: 1.04,
+	session: 0.657,
 	fov: 46,
-	copy: true
+	copy: true,
+	story: false
 };
-
-export const presenceCamera = {
-	position: [-9, 3.2, 74],
-	target: [44, 74, -300]
-} as const;
+export type SceneSettings = typeof sceneSettings;

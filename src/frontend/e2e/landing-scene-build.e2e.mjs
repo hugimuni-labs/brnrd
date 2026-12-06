@@ -46,12 +46,27 @@ test('production prerenders the hero and loads the scene only on demand', (t) =>
 	assert.ok([...initial].some((key) => manifest[key].dynamicImports?.includes(sceneModule)));
 	assert.ok(!initial.has(sceneModule));
 	assert.ok(!html.includes(scene.file), `prerendered HTML references scene script ${scene.file}`);
-	const renderer = /THREE\.WebGLRenderer/;
-	assert.match(readFileSync(join(output, scene.file), 'utf8'), renderer);
-	for (const key of initial) {
-		const file = manifest[key].file;
-		assert.doesNotMatch(readFileSync(join(output, file), 'utf8'), renderer);
+	const sceneGraph = new Set();
+	function collectScene(key) {
+		if (sceneGraph.has(key)) return;
+		sceneGraph.add(key);
+		for (const imported of manifest[key].imports ?? []) collectScene(imported);
 	}
+	collectScene(sceneModule);
+	const renderer = /THREE\.WebGLRenderer/;
+	const renderedSource = (key) => readFileSync(join(output, manifest[key].file), 'utf8');
+	assert.ok([...sceneGraph].some((key) => renderer.test(renderedSource(key))));
+	for (const key of initial) assert.doesNotMatch(renderedSource(key), renderer);
+
+	const playgroundModule = 'src/routes/landing-playground/playground.ts';
+	assert.ok(manifest[playgroundModule]?.isDynamicEntry);
+	for (const key of [...initial, ...sceneGraph]) {
+		assert.ok(!manifest[key].dynamicImports?.includes(playgroundModule));
+		assert.doesNotMatch(renderedSource(key), /lil-gui/);
+	}
+	const playgroundHtml = readFileSync(join(output, 'landing-playground.html'), 'utf8');
+	assert.match(playgroundHtml, /<meta name="robots" content="noindex,nofollow"/);
+
 	for (const css of scene.css ?? []) {
 		assert.ok(!html.includes(css), `prerendered HTML references scene stylesheet ${css}`);
 	}
