@@ -1013,6 +1013,34 @@ def wake_budget() -> int:
     return int(os.environ.get("LOOM_BUDGET_BYTES") or 24000)
 
 
+#: The two files a wake never cuts, as the recipe prints them.
+WAKE_CORE = ("core/identity.md", "memory/stance.md")
+
+
+def core_bytes(clone: Path) -> int:
+    """Bytes the identity and the stance take in a wake, under the recipe's own headings."""
+    total = 0
+    for rel in WAKE_CORE:
+        try:
+            text = (clone / rel).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        total += len(f"## {rel}\n{text}".encode("utf-8")) + (0 if text.endswith("\n") else 1)
+    return total
+
+
+def core_room(clone: Path) -> int:
+    """What the default budget leaves outside itself: the identity and the stance.
+
+    Nothing can cut them, so counting them inside the 24,000 let a longer identity
+    starve the wake: at 13.8 kB of core a 4.7 kB carry already left no room for the
+    README, the wishes or the tree, and the body woke minimal (inbox gen 624,
+    2026-12-06). The default budget is for what a wake varies. An explicit
+    ``LOOM_BUDGET_BYTES`` stays a hard total.
+    """
+    return 0 if os.environ.get("LOOM_BUDGET_BYTES") else core_bytes(clone)
+
+
 def minimal_wake(clone: Path, thread: str, owed: Path, loom_part: Path, repos: Path | None,
                  why: str, home=None) -> tuple[str, str]:
     """``(core, occasion)`` built by the loom alone, for a wake no recipe could build.
@@ -1155,8 +1183,10 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
         from .notes import hands_section
         hands = hands_section(clone.parent, limit // HANDS_SHARE)
 
+    spare = core_room(clone)
+
     def recipe_budget() -> str:
-        return str(max(0, limit - len(
+        return str(max(0, limit + spare - len(
             (section + briefing + topics + held + hands + ((cost + "\n") if cost else "")).encode("utf-8"))))
 
     env["LOOM_BUDGET_BYTES"] = recipe_budget()

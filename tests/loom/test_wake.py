@@ -331,6 +331,35 @@ def test_installed_wake_rewords_existing_recipe_receipts_without_changing_letter
     assert old not in before and letters.strip() == letter
 
 
+def test_the_default_budget_leaves_the_identity_and_the_stance_outside_itself(tmp_path: Path, monkeypatch) -> None:
+    """A long identity must not starve the wake: inbox gen 624 woke minimal at 13.8 kB of core."""
+    from io import StringIO
+
+    home = tmp_path / "home"
+    assert cli(["init", "--home", str(home)]).returncode == 0
+    self_dir = home / "self"
+    write_thread(self_dir, "w-1", "Headline")
+    identity = self_dir / "core" / "identity.md"
+    identity.write_text(identity.read_text(encoding="utf-8") + "\n" + ("who wakes, at length. " * 1000) + "\n",
+                        encoding="utf-8")
+    readme = self_dir / "threads" / "w-1" / "README.md"
+    readme.write_text(readme.read_text(encoding="utf-8") + "\n## Now\n\nNOW-MARKER " + ("y" * 3000) + "\n",
+                      encoding="utf-8")
+    commit(self_dir, "a long identity and a README with a now")
+    clone = selfrepo.room(home, "s-aaaa-long")
+    core = selfrepo.core_bytes(clone)
+    assert core > 22000
+    monkeypatch.delenv("LOOM_BUDGET_BYTES", raising=False)
+    assert selfrepo.core_room(clone) == core
+    out = StringIO()
+    assert selfrepo.run_wake(clone, "w-1", stdout=out) == 0
+    assert "NOW-MARKER" in out.getvalue()
+    # An explicit budget stays a hard total: the same self no longer fits it.
+    monkeypatch.setenv("LOOM_BUDGET_BYTES", "24000")
+    assert selfrepo.core_room(clone) == 0
+    assert selfrepo.run_wake(clone, "w-1", stdout=StringIO(), stderr=StringIO()) == 3
+
+
 def test_budget_cuts_the_tree_and_refuses_a_fat_identity(tmp_path: Path) -> None:
     home = tmp_path / "home"
     assert cli(["init", "--home", str(home)]).returncode == 0
