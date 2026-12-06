@@ -30,7 +30,9 @@ def test_jack_measures_wake_and_first_post_that_shows_a_letter(body, monkeypatch
     # An empty post still marks the previous tool boundary.
     clock.time = lambda: base + 10
     clock.monotonic = lambda: 110
-    assert "At wake" not in jack.execute("post", room, "{}")
+    after = jack.execute("post", room, "{}")
+    # Not shown again: only the owed reminder speaks its head (Arseni's 12620).
+    assert f"- {wake} ·" not in after and after.count("At wake") <= 1
 
     late = append(home, Fact(kind="letter", by="loom:aaaa", id="loom/late", at=_at(base + 30),
                              data={"id": "loom/late", "from": "loom", "to": "thread:work",

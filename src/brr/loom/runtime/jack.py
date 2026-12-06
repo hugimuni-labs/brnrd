@@ -1011,7 +1011,7 @@ def _speech(letter, ident: str, age: int, heard: bool = False) -> str:
     """A person's owed letter as speech: who, where, when, their words, and the send that answers.
 
     The clock is the backstop, never the headline: a body hears a person talking
-    before it hears that it owes them (his 12620, 2026-12-06). Once ``heard`` (a
+    before it hears that it owes them (Arseni's 12620, 2026-12-06). Once ``heard`` (a
     boundary or an earlier refusal showed the letter whole) the words shrink to
     their head: the status line, not the letter again.
     """
