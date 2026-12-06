@@ -52,6 +52,10 @@ def steps(facts):
                 for ident in d.get('ids') or ():
                     add(ident, 'booted', fact, at=max(timestamp(start), timestamp(fact)),
                         strand=d['strand'], gen=d['gen'])
+                # The body's next call after the words were displayed: it has read them.
+                for ident in d.get('read') or ():
+                    add(ident, 'read', fact, at=max(timestamp(start), timestamp(fact)),
+                        strand=d['strand'], gen=d['gen'])
     for row in rows.values():
         letter = letters[row['letter']]
         source = sources.get(letter.data.get('cites'))

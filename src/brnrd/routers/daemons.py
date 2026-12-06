@@ -894,15 +894,19 @@ def loom_presence(request: Request, operations: list[schemas.LetterPresence] = B
     """Authorize each event against its owning account, then use its stored origin."""
     if len(operations) > 100:
         raise HTTPException(status_code=422, detail='at most 100 presence operations')
+    failed = []
     for op in operations:
         event = _account_event(db, principal, op.event_id)
         if event is None:
+            failed.append(f'{op.event_id} {op.verb}: unknown event')
             continue
         try:
             _letter_presence(request.app.state.settings, inbox_service.reply_to_of(event), op.verb, op.on)
-        except Exception:
+        except Exception as exc:
             logger.warning('letter presence failed event=%s verb=%s', op.event_id, op.verb)
-    return {'ok': True}
+            failed.append(f'{op.event_id} {op.verb}: {type(exc).__name__}: {str(exc)[:200]}')
+    # The loom logs what failed: a mark nobody sees must not fail silently.
+    return {'ok': not failed, 'failed': failed}
 
 
 @router.post("/loom/typing")

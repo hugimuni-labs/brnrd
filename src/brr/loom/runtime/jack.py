@@ -282,7 +282,34 @@ def _shown(room: Path, parsed: Boundary, boundary: dict, displayed: list[str]) -
         "---\n"
     )
     atomic_write(room / "port" / "out" / f"{stem}.md", text)
-    _set_state(room, receipted={"gen": parsed.gen, "ids": sorted(receipted.union(parsed.ids))})
+    unread = set(_state(room).get("unread") or ()) | set(displayed)
+    _set_state(room, receipted={"gen": parsed.gen, "ids": sorted(receipted.union(parsed.ids))},
+               unread=sorted(unread))
+
+
+def _read(room: Path) -> None:
+    """The body's first call after a boundary displayed letters: it has read them.
+
+    One receipt per display, written at the next pre. The loom turns it into the
+    ``read`` step, which is when a person's chat starts showing typing (Arseni's
+    12620: eyes when the letter is shown, typing when the body reads it).
+    """
+    state = _state(room)
+    unread = state.get("unread") or []
+    if not unread or state.get("reincarnated"):
+        return
+    try:
+        parsed = parse_boundary(_boundary_text(room))
+    except PortError:
+        return
+    if not parsed.strand:
+        return
+    stem = mint(5)
+    atomic_write(room / "port" / "out" / f"{stem}.md", (
+        "---\nkind: shown\n"
+        f"id: {parsed.strand}/{stem}\nstrand: {parsed.strand}\ngen: {parsed.gen}\n"
+        f"ids: {' '.join(unread)}\nread: {' '.join(unread)}\n---\n"))
+    _set_state(room, unread=[])
 
 
 LEFT_EVERY = 60.0
@@ -1127,6 +1154,7 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
         # Not a boundary: letters wait for the call's result. A delegate's
         # call is guarded too, since the act is the strand's.
         said, refuse = _guard_warnings(room, "pre", stdin_text)
+        _soft(room, _read, room)
         first, first_refuse = _first_word(room, stdin_text, refuse=True)
         said = "\n".join(filter(None, (first, said, _notes_at(room, stdin_text), _kits_at_call(room, stdin_text))))
         refuse = refuse or first_refuse

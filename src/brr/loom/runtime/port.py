@@ -1427,7 +1427,8 @@ def fact_from_port(fm: dict[str, str], strand: str, gen: int | None,
             raise PortError(f"shown {fact_id} has no gen")
         return Fact(
             kind="shown", by=f"strand:{strand}", id=fact_id,
-            data={"strand": owner, "gen": int(fm["gen"]), "ids": fm.get("ids", "").split()},
+            data={"strand": owner, "gen": int(fm["gen"]), "ids": fm.get("ids", "").split(),
+                  **({"read": fm["read"].split()} if fm.get("read") else {})},
         )
     if kind == "left-asked":
         # The jack refused a stop on these wishes; once asked, the next stop passes.

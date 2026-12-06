@@ -192,7 +192,8 @@ def test_cloud_chat_target_parses_and_rejects():
     assert daemons_router._cloud_chat_target("") is None
 
 
-def test_first_word_acknowledges_admitted_telegram_without_model(env, monkeypatch):
+def test_admission_marks_nothing_in_the_chat(env, monkeypatch):
+    """The cloud holding a message says nothing about the resident (Arseni's 12620, 12628)."""
     app, client, _, _ = env
     acc = _account(client)
     rid = _repo(client, acc)
@@ -202,28 +203,9 @@ def test_first_word_acknowledges_admitted_telegram_without_model(env, monkeypatc
     monkeypatch.setattr('brnrd.platforms.telegram.send_chat_action', lambda *a, **kw: actions.append(('typing', a[1:])))
     response = client.post('/v1/webhooks/telegram', json=_tg_message(555, 'check it', message_id=100), headers=_TG_HDR)
     assert response.status_code == 200
-    assert actions == [('seen', ('555', 100)), ('typing', ('555',))]
+    assert actions == []
     with app.state.SessionLocal() as db:
         assert db.execute(select(Event).where(Event.body == 'check it')).scalar_one()
-    actions.clear()
-    client.post('/v1/webhooks/telegram', json=_tg_message(555, 'intruder', message_id=101, user_id=999), headers=_TG_HDR)
-    assert actions == []
-
-
-def test_first_word_ack_failure_preserves_letter_and_attempts_typing(env, monkeypatch):
-    app, client, _, _ = env
-    acc = _account(client)
-    rid = _repo(client, acc)
-    _pair_telegram(client, acc, rid)
-    def fail(*a, **kw):
-        raise RuntimeError('reaction unavailable')
-    actions = []
-    monkeypatch.setattr('brnrd.platforms.telegram.mark_seen', fail)
-    monkeypatch.setattr('brnrd.platforms.telegram.send_chat_action', lambda *a, **kw: actions.append(a[1]))
-    assert client.post('/v1/webhooks/telegram', json=_tg_message(555, 'saved', message_id=100), headers=_TG_HDR).status_code == 200
-    assert actions == ['555']
-    with app.state.SessionLocal() as db:
-        assert db.execute(select(Event).where(Event.body == 'saved')).scalar_one()
 
 
 def test_typing_endpoint_authorizes_paired_chat(env, monkeypatch):
@@ -271,8 +253,11 @@ def test_letter_presence_authorizes_event_and_preserves_origin(env, monkeypatch)
     monkeypatch.setattr(daemons_router, '_last_typing_sent', {})
     operations = [dict(event_id=e, verb='seen') for e in ('mine', 'theirs', 'missing')]
     operations += [dict(event_id='mine', verb='working', on=True), dict(event_id='mine', verb='working', on=False)]
-    assert client.post('/v1/daemons/loom/presence', json=operations, headers=headers).status_code == 200
+    answer = client.post('/v1/daemons/loom/presence', json=operations, headers=headers)
+    assert answer.status_code == 200
     assert calls == [('seen', ('555', '12')), ('working', ('555',))]
+    # Another account's event and a missing one read the same: unknown, never whose.
+    assert answer.json() == {'ok': False, 'failed': ['theirs seen: unknown event', 'missing seen: unknown event']}
     assert client.post('/v1/daemons/loom/presence', json=operations).status_code == 401
     assert client.post('/v1/daemons/loom/presence', json=operations * 21, headers=headers).status_code == 422
     assert client.post('/v1/daemons/loom/presence', json=[dict(event_id='mine', verb='send')], headers=headers).status_code == 422
@@ -322,5 +307,6 @@ def test_presence_transport_failure_is_best_effort(env, monkeypatch):
         db.add(Event(event_id='fail', repo_id=rid, reply_to='{"platform":"telegram","chat_id":"555","message_id":"12"}'))
         db.commit()
     monkeypatch.setattr('brnrd.platforms.telegram.mark_seen', lambda *a, **kw: (_ for _ in ()).throw(RuntimeError('offline')))
-    assert client.post('/v1/daemons/loom/presence', headers=headers,
-                       json=[dict(event_id='fail', verb='seen')]).status_code == 200
+    answer = client.post('/v1/daemons/loom/presence', headers=headers, json=[dict(event_id='fail', verb='seen')])
+    assert answer.status_code == 200
+    assert answer.json() == {'ok': False, 'failed': ['fail seen: RuntimeError: offline']}

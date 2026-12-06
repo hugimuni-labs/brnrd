@@ -1,4 +1,10 @@
-"""Loom-owned feedback worker: bounded snapshots, no platform I/O on a tick."""
+"""Loom-owned feedback worker: bounded snapshots, no platform I/O on a tick.
+
+Each mark says one true thing (Arseni's 12620, 12628, 2026-12-06): 👀 once a
+body has been shown the letter, typing once that body has read it, until its
+first word, its end, or ``TYPING_CAP``. Admission alone shows nothing: the
+cloud admitting a message says nothing about the resident.
+"""
 import json
 import subprocess
 import threading
@@ -13,6 +19,9 @@ from .ledger import LedgerView, kind_facts
 # redone only when one of them grows: a renewal or a body's tool trace is not news.
 KINDS = ('letter', 'source', 'note', 'wish', 'shown', 'body.started', 'letter.presence',
          'body.exited', 'body.stopped', 'attempt.ended')
+
+#: A body that reads and never answers stops showing typing after this long; 👀 stays.
+TYPING_CAP = 300.0
 
 
 def _revision(facts):
@@ -34,6 +43,7 @@ class Presence:
         self.revision = None
         self.seen = set()
         self.working = {}
+        self.said = {}
 
     def update(self, facts, *, armed=True):
         if not armed:
@@ -49,39 +59,44 @@ class Presence:
         facts = observe(self.home, facts)
         self.revision = _revision(facts)
         rows = [f.data for f in kind_facts(facts, 'letter.presence')]
-        admitted = {r['letter']: r for r in rows if r['step'] == 'admitted' and r.get('channel')}
-        self.seen.update(ident for ident, row in admitted.items() if row["at"] < self.began)
+        local = {(f.data.get('strand'), f.data.get('gen')) for f in kind_facts(facts, 'body.started')
+                 if f.by == f'loom:{self.home.install_id()}'}
+        shown = {}
+        for r in rows:
+            if r['step'] == 'booted' and r.get('channel') and (r.get('strand'), r.get('gen')) in local:
+                shown.setdefault(r['letter'], r)
+        self.seen.update(ident for ident, row in shown.items() if row["at"] < self.began)
         answered = {r['letter'] for r in rows if r['step'] == 'first-word'}
         ended = {(f.data.get('strand'), f.data.get('gen'))
                  for f in kind_facts(facts, 'body.exited', 'body.stopped', 'attempt.ended')}
-        local = {(f.data.get('strand'), f.data.get('gen')) for f in kind_facts(facts, 'body.started')
-                 if f.by == f'loom:{self.home.install_id()}'}
-        working = {r['letter']: r for r in rows if r['step'] == 'booted' and r.get('channel')
+        working = {r['letter']: r for r in rows if r['step'] == 'read' and r.get('channel')
                    and r['letter'] not in answered and (r.get('strand'), r.get('gen')) not in ended
                    and (r.get('strand'), r.get('gen')) in local}
         with self.lock:
-            self.snapshot = admitted, working
-        if self.thread is None and admitted:
+            self.snapshot = shown, working
+        if self.thread is None and shown:
             self.thread = threading.Thread(target=self.run, daemon=True, name='connector-presence')
             self.thread.start()
 
     def flush(self):
         with self.lock:
-            admitted, working = self.snapshot
+            shown, working = self.snapshot
         if time.monotonic() - self.updated > 10:
             working = {}  # A stalled loom cannot keep claiming a body is working.
+        now = time.time()
+        working = {k: r for k, r in working.items() if now - r['at'] < TYPING_CAP}
         batches = {}
         def put(verb, row, **extra):
             instance = row['channel'].removeprefix('channel:').split('/', 1)[0]
             batches.setdefault(instance, []).append(dict(verb=verb, letter=row, **extra))
-        for ident in admitted.keys() - self.seen:
-            put('seen', admitted[ident])
+        for ident in shown.keys() - self.seen:
+            put('seen', shown[ident])
         for ident in self.working.keys() - working.keys():
             put('working', self.working[ident], on=False)
         for row in working.values():
             put('working', row, on=True)
         # Best effort: one attempt for seen, typing renewed on the next snapshot.
-        self.seen.update(admitted)
+        self.seen.update(shown)
         self.working = working
         names = instances(self.home)
         for name, operations in batches.items():
@@ -93,11 +108,26 @@ class Presence:
                     from .connector_ownership import allowed
                     if not allowed(self.home, name, self.authorize):
                         continue
-                    subprocess.run([str(command)], input=json.dumps(operations), text=True,
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                   env=environment(self.home, name), timeout=8, check=False)
-            except Exception:
-                pass  # Never hold up admission or the body for a presence signal.
+                    done = subprocess.run([str(command)], input=json.dumps(operations), text=True,
+                                          stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                          env=environment(self.home, name), timeout=8, check=False)
+                    if done.returncode or (done.stderr or '').strip():
+                        self.failed(name, f"exit {done.returncode}: {(done.stderr or '').strip()}")
+            except Exception as exc:
+                # Never hold up admission or the body for a presence signal; say it, once.
+                self.failed(name, f"{type(exc).__name__}: {exc}")
+
+    def failed(self, name, why):
+        """One loom-log line per distinct failure: a mark nobody sees must not fail silently."""
+        line = why.splitlines()[-1][:300] if why.strip() else why
+        if self.said.get(name) == line:
+            return
+        self.said[name] = line
+        try:
+            from .loom import _log
+            _log(self.home, f"presence: {name}: {line}")
+        except Exception:
+            pass
 
     def run(self):
         while not self.stop.is_set():
