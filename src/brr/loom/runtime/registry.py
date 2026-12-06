@@ -95,7 +95,7 @@ REGISTRY = (
     # Read by the body's table, owned elsewhere, not enforced here.
     _kind("lease",             "thread",  "thread strand gen install router_gen shell core repos parent? pin? body_source?", "loom", "global", once=True),
     _kind("released",          "thread",  "thread strand gen why install router_gen?",        "loom",        "global",  once=True),
-    _kind("shown",             "letter",  "strand gen ids wait?",                                   "loom strand", "global"),
+    _kind("shown",             "letter",  "strand gen ids wait? read?",                             "loom strand", "global"),
     _kind("reincarnate",              "letter",  "strand gen why fresh? cites? carry? friction?",    "strand",      "global"),
     # What cost a body, and the sink it went to (friction.py); an own wish names it back.
     _kind("friction",          "friction", "line sink thread strand version install at? gen? wish? home?", "strand", "global"),
