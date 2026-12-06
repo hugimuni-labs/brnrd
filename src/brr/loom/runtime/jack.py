@@ -212,6 +212,7 @@ def attend_letters(room: Path) -> str:
         shown = parse_boundary(news)
         _shown(room, shown, _boundary_reading(room, "attend"), shown.ids)
         _set_state(room, told=sorted(set(state.get("told", [])) | set(shown.ids)))
+        news = _with(news, _kits_in_letters(room, news))
     return news
 
 
@@ -378,7 +379,7 @@ def _block(room: Path, text: str, parsed: Boundary) -> str:
     if parsed.ids:
         _shown(room, parsed, boundary, _displayed_ids(text))
     _working(room, stop_blocks=count + 1)
-    return _json({"decision": "block", "reason": text})
+    return _json({"decision": "block", "reason": _with(text, _kits_in_letters(room, text))})
 
 
 def _working(room: Path, **state) -> None:
@@ -901,6 +902,49 @@ def _notes_at(room: Path, stdin_text: str) -> str:
         return ""
 
 
+def _kits_at_call(room: Path, stdin_text: str) -> str:
+    """Kit skills this call's act names, once per body gen (kit_notes.py)."""
+    try:
+        from . import notes
+        payload = json.loads(stdin_text)
+        if not isinstance(payload, dict) or not payload.get("tool_name"):
+            return ""
+        return _kits(room, parse_boundary(_boundary_text(room)).gen, [notes.act(payload)])
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _kits_in_letters(room: Path, news: str, wishes: bool = False) -> str:
+    """Kit skills named by the letters this boundary shows, and at a start by the thread's wish lines."""
+    try:
+        from . import notes
+        parsed = parse_boundary(news)
+        texts = [letter.body for letter in parsed.letters]
+        thread = os.environ.get("BRNRD_THREAD") or ""
+        if wishes and thread:
+            readme = room / "self" / "threads" / thread / "README.md"
+            if readme.is_file():
+                front = readme.read_text(encoding="utf-8").split("\n---", 1)[0]
+                texts += [line.partition(":")[2] for line in front.splitlines() if line.startswith("wish-")]
+        gen = parsed.gen or parse_boundary(_boundary_text(room)).gen
+        return _kits(room, gen, [notes.prose_act(text) for text in texts])
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _kits(room: Path, gen: int, acts: list) -> str:
+    """A kit line that cannot be built never costs the call or the letter."""
+    try:
+        from .kit_notes import shown
+        return shown(room, gen, acts)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _with(text: str, extra: str) -> str:
+    return text.rstrip("\n") + "\n" + extra + "\n" if extra else text
+
+
 def _saw(room: Path, stdin_text: str) -> None:
     """A marked call's end, for its notes' record: worked, or blocked and why (notes.saw)."""
     from . import notes
@@ -1035,7 +1079,7 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
         # call is guarded too, since the act is the strand's.
         said, refuse = _guard_warnings(room, "pre", stdin_text)
         first, first_refuse = _first_word(room, stdin_text, refuse=True)
-        said = "\n".join(filter(None, (first, said, _notes_at(room, stdin_text))))
+        said = "\n".join(filter(None, (first, said, _notes_at(room, stdin_text), _kits_at_call(room, stdin_text))))
         refuse = refuse or first_refuse
         decision, payload = _marked(room, stdin_text)
         marked = decision.record() if decision else None
@@ -1133,7 +1177,8 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
         if later:
             text = later + text
         boundary = _boundary_reading(room, "wake")
-        if not (parsed.ids or opened or plan or broken or left or later or _boundary_line(text, "held next: ")):
+        text = _with(text, _kits_in_letters(room, _boundary_text(room), wishes=True))
+        if not (_boundary_line(text, "kit ") or parsed.ids or opened or plan or broken or left or later or _boundary_line(text, "held next: ")):
             return ""
         if parsed.ids:
             _shown(room, parsed, boundary, parsed.ids)
@@ -1172,6 +1217,7 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
             return _json({"hookSpecificOutput": {"hookEventName": hook, "additionalContext": "\n".join(
                 filter(None, (later, guarded, paused, over, left, people)))}})
         text = later + news if later else news
+        text = _with(text, _kits_in_letters(room, news))
         if people:
             text = text.rstrip("\n") + "\n" + people + "\n"
         if over:

@@ -1,0 +1,46 @@
+.landing-scene-active {
+	position: relative;
+	isolation: isolate;
+}
+
+.landing-scene-layer {
+	position: absolute;
+	z-index: -1;
+	inset-block-start: 0;
+	left: 50%;
+	transform: translateX(-50%);
+	overflow: clip;
+	pointer-events: none;
+}
+
+.landing-scene-viewport {
+	position: sticky;
+	top: 0;
+	mask-image: linear-gradient(black 80%, transparent);
+}
+
+.landing-scene-viewport canvas,
+.landing-scene-grain {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+}
+
+.landing-scene-grain {
+	mix-blend-mode: overlay;
+}
+
+/* The stage can put lit stone behind any line of the existing foreground. */
+.landing-scene-viewport::after {
+	content: '';
+	position: absolute;
+	inset: 0;
+	background: linear-gradient(
+		90deg,
+		transparent,
+		rgb(0 0 0 / 74%) max(0px, calc(50% - 450px)),
+		rgb(0 0 0 / 74%) min(100%, calc(50% + 450px)),
+		transparent
+	);
+}
