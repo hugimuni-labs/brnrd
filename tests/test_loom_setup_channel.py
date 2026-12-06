@@ -99,6 +99,54 @@ def test_setup_runs_service_before_say_hello(tmp_path, monkeypatch, fake_service
         assert f'brnrd loom install --home {tmp_path}' in out
 
 
+@pytest.mark.parametrize('wait', ['0', '600'])
+def test_setup_shows_the_local_page_once_after_service(tmp_path, monkeypatch, capfd, wait):
+    monkeypatch.setattr(setup_channel, 'first_letter', lambda *a, **kw: None)
+    assert setup_channel.main(['channel', '--home', str(tmp_path), '--kind', 'web',
+                               '--person', 'ada', '--wait', wait]) == 0
+    out = capfd.readouterr().out
+    url = f'http://127.0.0.1:{load_config(tmp_path).board_port}'
+    assert 'brnrd loom install' not in out
+    assert out.count(url) == 1
+    assert out.index('brnrd is running') < out.index(url)
+
+
+def test_setup_only_suggests_adding_doors_once(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(setup_channel, 'offers', lambda *a: [])
+    monkeypatch.setattr(setup_channel, '_choose_doors', lambda *a: ['relay', 'web'])
+    pair = setup_channel.pair
+
+    def connect(home, kind, *args, **kwargs):
+        if kind == 'relay':
+            raise ValueError('cloud unavailable')
+        return pair(home, kind, *args, **kwargs)
+
+    monkeypatch.setattr(setup_channel, 'pair', connect)
+    assert setup_channel.main(['--home', str(tmp_path), '--person', 'ada', '--wait', '0']) == 0
+    assert capsys.readouterr().out.count('brnrd setup channel') == 1
+
+
+def test_setup_prints_service_receipt_only_on_failure(tmp_path, monkeypatch, capsys):
+    from brr.loom.runtime import service
+    home = home_at(tmp_path)
+    before = setup_channel._loom_settings(home)
+    code = 1
+
+    def run(argv):
+        print('pid: test service receipt')
+        return code
+
+    monkeypatch.setattr(service, 'main', run)
+    with pytest.raises(ValueError, match='brnrd could not start'):
+        setup_channel._run_loom(home, before)
+    assert 'pid: test service receipt' in capsys.readouterr().out
+    code = 0
+    setup_channel._run_loom(home, before)
+    out = capsys.readouterr().out
+    assert 'pid: test service receipt' not in out
+    assert 'brnrd is running' in out
+
+
 def home_at(tmp_path):
     (tmp_path / 'loom').mkdir()
     return Home(tmp_path, 'aaaa')
@@ -986,8 +1034,9 @@ def test_the_web_door_needs_no_code_and_its_page_is_the_link_and_the_board_write
     home = home_at(tmp_path)
     init_self(tmp_path, person='ada')
     setup_channel._enroll(home, 'fake', 'desk', 'ada', ['desk:42'])
-    links = []
-    assert setup_channel.pair(home, 'web', 'web', 'ada', links=links) == 'web:local'
+    links, output = [], []
+    assert setup_channel.pair(home, 'web', 'web', 'ada', links=links, out=output.append) == 'web:local'
+    assert all('saved' not in line for line in output)
     port = load_config(tmp_path).board_port
     assert port and port.isdigit()
     assert links == [('In your browser', f'http://127.0.0.1:{port}')]
