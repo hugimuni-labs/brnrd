@@ -78,10 +78,13 @@ test('premium is a founding price with the lock written on the page', async () =
 	ok(!/\bline-through\b/.test(html), 'a price rendered with strikethrough styling');
 });
 
-test('tokens, projects and threads are said to be never priced', async () => {
+test('tokens, projects and threads are said to be not priced, with no "never"', async () => {
 	const { body: html } = await renderRoute();
-	ok(html.includes('never priced'), 'the never-priced line is missing');
-	ok(/Tokens, projects, threads/.test(html), 'the never-priced list lost a member');
+	ok(html.includes('not priced'), 'the not-priced line is missing');
+	ok(/Tokens, projects, threads/.test(html), 'the not-priced list lost a member');
+	// Credits or a cloud machine may be sold one day (his 12680): the page
+	// says what is true today and promises nothing about forever.
+	ok(!/never (priced|meters|for your tokens)/i.test(html), 'the page still promises "never"');
 });
 
 test('the settled rule is on the page, and no promise the product cannot keep', async () => {
