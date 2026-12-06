@@ -104,8 +104,9 @@ Read this before you turn reach on.
 - **Sessions last 30 days.** Then the phone must sign in again.
 - **You can sign out every device at once:** `brnrd reach logout`. Do this
   if you lose a phone. It also cancels unused links.
-- **Wrong tries are limited.** After 10 failed sign-ins in 10 minutes, sign-in
-  stops for 10 minutes.
+- **Wrong tries are limited.** After 10 wrong links in 10 minutes, further
+  wrong links are refused for 10 minutes. A good link from `brnrd reach link`
+  always signs in, so someone sending wrong links cannot lock you out.
 - **Links and sessions stay on this computer.** brnrd keeps only their hashes,
   in `loom/reach/` in your brnrd home, readable only by you. They are never
   written to your self repository or sent anywhere.
