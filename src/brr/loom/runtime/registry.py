@@ -53,7 +53,7 @@ def _kind(kind: str, resource: str, fields: str, writer: str, scope: str, once: 
     return Kind(kind, resource, tuple(fields.split()), tuple(writer.split()), scope, once)
 
 
-CLOSED = ("body", "wish", "pr", "loom", "board", "rest", "draft", "page")
+CLOSED = ("body", "wish", "pr", "loom", "board", "rest", "draft", "page", "block")
 ROLES = ("loom", "strand", "person")
 SCOPES = ("global", "machine")
 
@@ -99,6 +99,9 @@ REGISTRY = (
     _kind("reincarnate",              "letter",  "strand gen why fresh? cites? carry? friction?",    "strand",      "global"),
     # What cost a body, and the sink it went to (friction.py); an own wish names it back.
     _kind("friction",          "friction", "line sink thread strand version install at? gen? wish? home?", "strand", "global"),
+    # A person's hold on the molt (blocks.py): the body sets it from their letter.
+    _kind("block.set",         "block",   "thread strand until letter",                     "strand",      "global"),
+    _kind("block.lifted",      "block",   "block",                                          "person",      "global"),
     _kind("hold",              "letter",  "strand gen why context",                           "strand",      "global"),
     _kind("rest.why",          "rest",    "strand gen why wishes",                            "strand",      "global"),
     _kind("guard.granted",     "letter",  "strand gen thread class target letter wish",       "strand",      "global"),

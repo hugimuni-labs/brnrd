@@ -410,6 +410,54 @@ def _hold(argv: list[str]) -> int:
     return 0
 
 
+def _block(argv: list[str]) -> int:
+    """``block``: a person's "no molt until this is resolved", set by a body from their
+    letter. With no flags, the standing blocks. ``--lift`` is the operator's alone."""
+    from .blocks import TELL, describe, how, lift_block, set_block, standing
+    from .ledger import read_facts
+    from .lifecycle import own_thread
+    parser = Parser(verb="block", prog="brnrd runtime block")
+    parser.add_argument("--room")
+    parser.add_argument("--home")
+    parser.add_argument("--cites", metavar="LETTER_ID", help="the person's letter that asks for the block")
+    parser.add_argument("--until", metavar="ID", help="the ask or wish they must resolve first")
+    parser.add_argument("--lift", metavar="BLOCK_ID", help="operator only, outside a room")
+    args = parser.parse_args(argv)
+    try:
+        in_room = bool(args.room or os.environ.get("BRNRD_ROOM"))
+        if in_room and args.home:
+            raise PortError("block: --home is not allowed inside a strand room")
+        room = _room(args.room) if in_room else None
+        home = home_of_room(room) if in_room else Home(resolve_home(args.home)[0])
+        if args.lift:
+            if args.cites or args.until:
+                raise PortError("block: --lift goes alone")
+            if in_room:
+                raise PortError(
+                    "block: --lift is not a body's to run. It is the person's, at their own terminal; "
+                    "`block` with no flags lists what else lifts each one.")
+            ident = lift_block(home, args.lift).id
+        elif args.cites or args.until:
+            if not (args.cites and args.until):
+                raise PortError("block: --cites and --until go together")
+            if not in_room:
+                raise PortError("block: --cites and --until are set from the thread's room")
+            ident = set_block(home, strand=strand_of_room(room), thread=own_thread(room),
+                              letter=args.cites, until=args.until).id
+            block = next((b for b in standing(read_facts(home)) if b.id == ident), None)
+            if block is not None:
+                # The id alone is stdout; the words for the person go beside it.
+                sys.stderr.write(f"{how(read_facts(home), block)}\n{TELL}\n")
+        else:
+            facts = read_facts(home)
+            ident = "\n".join(f"{describe(facts, b)}\n  {how(facts, b)}"
+                              for b in standing(facts)) or "no standing blocks"
+    except (PortError, SelfError, ValueError, OSError) as exc:
+        return refuse("block", exc)
+    sys.stdout.write(ident + "\n")
+    return 0
+
+
 def _settle(argv: list[str]) -> int:
     from .lifecycle import settle
     parser = Parser(verb="settle", prog="python -m brr.loom.runtime settle")

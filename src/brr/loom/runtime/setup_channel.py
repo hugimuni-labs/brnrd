@@ -1,5 +1,6 @@
 """Pair a named channel by driving exactly the folder's in/out contract."""
 import argparse
+import io
 import json
 import os
 import re
@@ -9,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import redirect_stdout
 from pathlib import Path
 
 from brr import style
@@ -157,7 +159,6 @@ def _bind(home, kind, name, person, folder, env, chats, *, timeout, out, qr, lin
         out(f"your brnrd.dev chat ({chat.get('who') or chat['from']}) is saved for {person}")
     for chat in chats:
         if chat.get('platform') == 'web':
-            out(f"your page is {chat['link']}; saved it for {person}")
             continue
         where = PLATFORMS.get(chat.get('platform'), chat.get('platform') or kind)
         out(f"your {where} chat is bound to your brnrd account (as {chat.get('who') or chat['from']}); "
@@ -549,6 +550,8 @@ def _walk_doors(home, doors, kinds, connect):
     missed = [k for k in dict.fromkeys(tried) if k not in done]
     if done == {'web'} and missed:
         print(f"  {style.dot()} brnrd reaches you on the page for now; add more: brnrd setup channel")
+    elif missed:
+        print(f"  {style.dot()} brnrd setup channel connects the rest later.")
     return paired, missed
 
 
@@ -775,11 +778,6 @@ def _take_offers(home, picked, rows, login, repo=SELF_REPO):
                 picked = picked - {'repo'}
                 continue
             _ok(f"memory backs up to {url.removesuffix('.git')}" + ('' if pushed else ' (first push waits for the loom)'))
-        elif key == 'app':
-            _ok(f"install the GitHub App: {APP_URL}")
-            if sys.stdout.isatty():
-                import webbrowser
-                webbrowser.open(APP_URL)
     return [key for key, _, _ in rows if key not in picked]
 
 
@@ -1010,8 +1008,14 @@ def _run_loom(home, before):
             command.append('--dev')
     else:
         command = ['restart' if running and changed else 'start']
-    if service.main(command):
-        raise ValueError('brnrd could not start; run `brnrd loom status` to see why')
+    receipt = io.StringIO()
+    try:
+        with redirect_stdout(receipt):
+            if service.main(command):
+                raise ValueError('brnrd could not start; run `brnrd loom status` to see why')
+    except (Exception, SystemExit):
+        print(receipt.getvalue(), end='')
+        raise
     _ok('restarted brnrd so the page opens' if command == ['restart']
         else 'brnrd is running')
 
@@ -1076,27 +1080,42 @@ def main(argv=None):
             _step('brnrd will also')
             picked = checklist(rows)
         left = _take_offers(home, picked, rows, login, repo)
-        onboarding_asks(home, also=[LATER[key] for key in left])
         links = []
+        relay_paired = False
 
         def connect(kind):
-            return pair(home, kind, args.name or _channel_name(home, kind), person, timeout=args.timeout, links=links)
-        if args.kind:  # one door named on the command line: it connects or setup says why
-            _step(f"Connect {_label(args.kind)}")
-            paired, missed = [connect(args.kind)], []
-        else:
-            paired, missed = _walk_doors(home, doors, kinds, connect)
-        if missed:
-            print(f"  {style.dot()} brnrd setup channel connects the rest later.")
+            nonlocal relay_paired
+            chat = pair(home, kind, args.name or _channel_name(home, kind), person, timeout=args.timeout, links=links)
+            if kind == 'relay':
+                relay_paired = True
+            return chat
+
+        try:
+            if args.kind:  # one door named on the command line: it connects or setup says why
+                _step(f"Connect {_label(args.kind)}")
+                paired = [connect(args.kind)]
+            else:
+                paired, _ = _walk_doors(home, doors, kinds, connect)
+        finally:
+            if 'app' in picked and not relay_paired:
+                left.append('app')
+            onboarding_asks(home, also=[LATER[key] for key in left])
+        if 'app' in picked and relay_paired:
+            print(f"  {style.dot()} Next, if you want brnrd.dev to reach your repos: install the GitHub App at {APP_URL}")
+            if sys.stdout.isatty():
+                import webbrowser
+                webbrowser.open(APP_URL)
         if not has_harness:
             return 0
         if any(paired):
             _run_loom(home, before)
-        if any(paired) and args.wait > 0:
-            _step('Say hello: send brnrd any message in ' + ('one of your chats' if len(links) > 1 else 'that chat'))
+            if args.wait > 0:
+                _step('Say hello: send brnrd any message in ' + ('one of your chats' if len(links) > 1 else 'that chat'))
             for where, link in links:
-                print(f"    {where}: {style.accent(link)}")
-            first_letter(home, person, timeout=args.wait)
+                if args.wait > 0 or where == PLATFORMS['web']:
+                    print(f"    {where}: {style.accent(link)}")
+            if args.wait > 0:
+                first_letter(home, person, timeout=args.wait)
     except (ValueError, OSError, TimeoutError, subprocess.SubprocessError, SelfError) as exc:
         raise SystemExit(str(exc)) from None
     except KeyboardInterrupt:

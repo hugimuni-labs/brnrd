@@ -1181,6 +1181,11 @@ def write_reincarnate(room: Path, why: str, *, fresh: bool = False,
         from .friction import check as check_friction
         friction = dict(friction, **dict(zip(("line", "at"), check_friction(
             home, friction["line"], friction.get("sink"), friction.get("at")))))
+    from .blocks import refusal as blocked
+    # Before anything lands, and for --fresh too: a person said not yet.
+    said = blocked(facts, thread)
+    if said:
+        raise PortError(said)
     from .wishes import owed_lefts, wishes
     owed = owed_lefts(wishes(facts), facts, thread, strand)
     if owed:

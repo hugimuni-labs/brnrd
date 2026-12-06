@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import PORT, home, link, port
+from common import PORT, home, port
 from brr.loom.runtime.config import seed_config, set_value
 
 
@@ -21,4 +21,3 @@ def free(wanted):
 if port() is None:
     seed_config(home())
     set_value(home(), 'board_port', str(free(PORT)))
-    print(f'  The page opens at {link(port())} once brnrd runs (brnrd loom install).')

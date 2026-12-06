@@ -313,6 +313,12 @@ def shell_act(command: str) -> Act:
     return Act(frozenset(verbs), text)
 
 
+def prose_act(text: str) -> Act:
+    """A letter or a wish line as the matcher reads it: every word counts as named, since
+    prose has no program to be the verb."""
+    return Act(frozenset(w.lower() for w in re.findall(r"[A-Za-z][A-Za-z0-9_-]*", text)), text)
+
+
 def act(payload: dict) -> Act:
     """What a call does: its command's verbs and objects, a file's path, a page's host; never
     its result, a message it carries or a pattern it searches for."""

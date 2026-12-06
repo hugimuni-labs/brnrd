@@ -99,6 +99,56 @@ def test_setup_runs_service_before_say_hello(tmp_path, monkeypatch, fake_service
         assert f'brnrd loom install --home {tmp_path}' in out
 
 
+@pytest.mark.parametrize('wait', ['0', '600'])
+def test_setup_shows_the_local_page_once_after_service(tmp_path, monkeypatch, capfd, wait):
+    monkeypatch.setattr(setup_channel, '_choose_body', lambda *a: True)
+    monkeypatch.setattr(setup_channel, 'first_letter', lambda *a, **kw: None)
+    assert setup_channel.main(['channel', '--home', str(tmp_path), '--kind', 'web',
+                               '--person', 'ada', '--wait', wait]) == 0
+    out = capfd.readouterr().out
+    url = f'http://127.0.0.1:{load_config(tmp_path).board_port}'
+    assert 'brnrd loom install' not in out
+    assert out.count(url) == 1
+    assert out.index('brnrd is running') < out.index(url)
+
+
+def test_setup_only_suggests_adding_doors_once(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(setup_channel, '_choose_body', lambda *a: True)
+    monkeypatch.setattr(setup_channel, 'offers', lambda *a: [])
+    monkeypatch.setattr(setup_channel, '_choose_doors', lambda *a: ['relay', 'web'])
+    pair = setup_channel.pair
+
+    def connect(home, kind, *args, **kwargs):
+        if kind == 'relay':
+            raise ValueError('cloud unavailable')
+        return pair(home, kind, *args, **kwargs)
+
+    monkeypatch.setattr(setup_channel, 'pair', connect)
+    assert setup_channel.main(['--home', str(tmp_path), '--person', 'ada', '--wait', '0']) == 0
+    assert capsys.readouterr().out.count('brnrd setup channel') == 1
+
+
+def test_setup_prints_service_receipt_only_on_failure(tmp_path, monkeypatch, capsys):
+    from brr.loom.runtime import service
+    home = home_at(tmp_path)
+    before = setup_channel._loom_settings(home)
+    code = 1
+
+    def run(argv):
+        print('pid: test service receipt')
+        return code
+
+    monkeypatch.setattr(service, 'main', run)
+    with pytest.raises(ValueError, match='brnrd could not start'):
+        setup_channel._run_loom(home, before)
+    assert 'pid: test service receipt' in capsys.readouterr().out
+    code = 0
+    setup_channel._run_loom(home, before)
+    out = capsys.readouterr().out
+    assert 'pid: test service receipt' not in out
+    assert 'brnrd is running' in out
+
+
 def home_at(tmp_path):
     (tmp_path / 'loom').mkdir()
     return Home(tmp_path, 'aaaa')
@@ -197,6 +247,50 @@ def test_group_or_spoofed_identity_never_pairs(tmp_path):
     with pytest.raises(TimeoutError):
         setup_channel.pair(home, 'fake', 'desk', 'ada', timeout=.1, out=send_code)
     assert load_config(tmp_path).connectors == ()
+
+
+def test_ctrl_c_while_the_approval_link_waits_skips_without_a_traceback(tmp_path):
+    """Setup says 'Ctrl-C skips this one'; the cloud door's sign-in wait then ends quietly."""
+    import http.server
+    import signal
+    import threading
+
+    class Pending(http.server.BaseHTTPRequestHandler):
+        def _send(self, doc):
+            raw = json.dumps(doc).encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get('Content-Length') or 0))
+            self._send({'pair_code': 'BR-T', 'pair_url': 'http://approve.example/BR-T', 'poll_secret': 's'})
+
+        def do_GET(self):
+            self._send({'status': 'pending'})
+
+        def log_message(self, *_):
+            pass
+
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Pending)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    home = home_at(tmp_path)
+    subprocess.run(['git', 'init', '-q', str(tmp_path / 'self')], check=True)
+    env = dict(connector.environment(home, 'cloud'), BRNRD_URL=f'http://127.0.0.1:{server.server_port}')
+    child = subprocess.Popen([str(Path(setup_channel.__file__).parent / 'connectors/relay/setup')],
+                             env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        assert 'Open http://approve.example/BR-T' in child.stdout.readline()
+        child.send_signal(signal.SIGINT)
+        _out, err = child.communicate(timeout=30)
+    finally:
+        child.kill()
+        server.shutdown()
+    assert child.returncode == 130
+    assert 'Traceback' not in err and 'KeyboardInterrupt' not in err
+    assert load_config(tmp_path).relay_state is None  # nothing saved
 
 
 def test_relay_setup_signs_in_and_writes_the_gate_the_relay_reads(tmp_path):
@@ -814,6 +908,43 @@ def test_cloud_setup_offers_backup_and_app_and_brnrd_asks_what_was_left_off(tmp_
     assert setup_channel.LATER['repo'] not in lines and 'board' not in setup_channel.LATER
 
 
+@pytest.mark.parametrize('outcome', ['skipped', 'failed', 'paired'])
+def test_cloud_app_offer_follows_pairing(tmp_path, monkeypatch, capsys, outcome):
+    import io
+    from brr.loom.runtime.ledger import read_facts
+    from brr.loom.runtime.wishes import wishes
+
+    events = []
+
+    def pair(home, kind, name, person, **kwargs):
+        if kind == 'relay':
+            if outcome == 'skipped':
+                raise KeyboardInterrupt
+            if outcome == 'failed':
+                raise TimeoutError('cloud did not pair')
+        events.append(('paired', kind))
+        return f'{kind}:local'
+
+    monkeypatch.setattr(setup_channel, 'pair', pair)
+    monkeypatch.setattr('webbrowser.open', lambda url: events.append(('open', url)))
+    monkeypatch.setattr('sys.stdout.isatty', lambda: True)
+    monkeypatch.setattr('sys.stdin', io.StringIO('\n\n\n'))
+    assert setup_channel.main(['--home', str(tmp_path), '--person', 'ada', '--wait', '0']) == 0
+
+    expected = [('paired', 'web')]
+    if outcome == 'paired':
+        expected = [('paired', 'relay'), *expected, ('open', setup_channel.APP_URL)]
+    assert events == expected
+    out = capsys.readouterr().out
+    app_lines = [line for line in out.splitlines() if setup_channel.APP_URL in line]
+    if outcome == 'paired':
+        assert len(app_lines) == 1 and 'Next,' in app_lines[0] and '✓' not in app_lines[0]
+    else:
+        assert not app_lines
+    lines = {wish.line for wish in wishes(read_facts(Home(tmp_path))).values()}
+    assert (setup_channel.LATER['app'] in lines) == (outcome != 'paired')
+
+
 def test_an_own_bot_setup_offers_only_the_backup(tmp_path):
     from brr.loom.runtime.selfrepo import init_self
     home = home_at(tmp_path)
@@ -939,8 +1070,9 @@ def test_the_web_door_needs_no_code_and_its_page_is_the_link_and_the_board_write
     home = home_at(tmp_path)
     init_self(tmp_path, person='ada')
     setup_channel._enroll(home, 'fake', 'desk', 'ada', ['desk:42'])
-    links = []
-    assert setup_channel.pair(home, 'web', 'web', 'ada', links=links) == 'web:local'
+    links, output = [], []
+    assert setup_channel.pair(home, 'web', 'web', 'ada', links=links, out=output.append) == 'web:local'
+    assert all('saved' not in line for line in output)
     port = load_config(tmp_path).board_port
     assert port and port.isdigit()
     assert links == [('In your browser', f'http://127.0.0.1:{port}')]
