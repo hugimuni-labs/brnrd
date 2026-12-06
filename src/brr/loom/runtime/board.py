@@ -1836,9 +1836,23 @@ def spa_file(root: Path, url_path: str) -> Path | None:
     return shell if shell.is_file() else None
 
 
-def handler(parts: Parts, port: int, spa=spa_root):
+def handler(parts: Parts, port: int, spa=spa_root, door=None):
+    """The board's request handler. Bare, it is the loopback: our own loopback names only, and nothing a
+    tunnel or proxy forwarded. With ``door`` (``reach.Door``) it is the reach port: the door's names, its
+    sign-in in front of every request, and the page's https origin for a write."""
+    from .reach import forwarded
     hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
     origins = {f"http://{host}" for host in hosts}
+
+    def host_ok(headers) -> bool:
+        if door is not None:
+            return door.host_ok(headers.get("Host"))
+        return headers.get("Host") in hosts and not forwarded(headers)
+
+    def origin_ok(headers) -> bool:
+        if door is not None:
+            return door.origin_ok(headers.get("Origin"), headers.get("Host"))
+        return headers.get("Origin") in origins
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -1864,8 +1878,10 @@ def handler(parts: Parts, port: int, spa=spa_root):
             self.wfile.write(raw)
 
         def do_GET(self):
-            if self.headers.get("Host") not in hosts:  # DNS rebinding: only our own loopback names
+            if not host_ok(self.headers):  # DNS rebinding: only our own names; a forwarded request is not local
                 self.send_error(HTTPStatus.FORBIDDEN, "host")
+                return
+            if door is not None and not door.admit(self):
                 return
             url = urlsplit(self.path)
             # Before the SPA fallback: an unknown token is 404, not 200.html.
@@ -1959,8 +1975,12 @@ def handler(parts: Parts, port: int, spa=spa_root):
             # cannot set them. A client that omits either is not the page. A foreign page cannot send
             # application/json without a preflight we never answer. Same gate for every POST on this server.
             origin = self.headers.get("Origin")
-            if (self.headers.get("Host") not in hosts or origin not in origins
-                    or (self.headers.get("Sec-Fetch-Site") or "").strip() != "same-origin"):
+            if not host_ok(self.headers):
+                self.send_error(HTTPStatus.FORBIDDEN, "host")
+                return
+            if door is not None and not door.admit(self):
+                return
+            if not origin_ok(self.headers) or (self.headers.get("Sec-Fetch-Site") or "").strip() != "same-origin":
                 self.send_error(HTTPStatus.FORBIDDEN, "origin")
                 return
             if urlsplit(self.path).path == "/v1/loom/files":

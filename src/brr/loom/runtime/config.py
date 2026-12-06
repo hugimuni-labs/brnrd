@@ -156,6 +156,12 @@ KEYS: tuple[Key, ...] = (
         choices=("contested", "strict")),
     Key("board_port", "text", None,
         "Loopback port the board's parts are served on (127.0.0.1); unset, the board is off. Read at start."),
+    Key("reach_port", "text", None,
+        "Loopback port of the guarded board a tunnel you run forwards to (127.0.0.1; `brnrd reach on` sets it); "
+        "every request needs a sign-in from `brnrd reach link`. Unset, it is off. Read at start."),
+    Key("reach_hosts", "text", None,
+        "The HTTPS names the guarded board answers on, comma separated (your tunnel's address, e.g. "
+        "mac.tail1234.ts.net); a leading dot matches any name under it. Read at start."),
 )
 BY_NAME = {k.name: k for k in KEYS}
 

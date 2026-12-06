@@ -149,7 +149,10 @@ def test_a_call_at_the_board_is_held_until_it_is_marked(walled):
     """An unmarked call to the board port, or a write that names /v1/loom/, is held with the wall's
     own text. A marked one is lifted and the mark is on the record. A read of another port stays in."""
     home, place = walled
-    (home.root / "loom/config.toml").write_text('board_port = "4767"\n')
+    (home.root / "loom/config.toml").write_text('board_port = "4767"\nreach_port = "4768"\n')
+    # The reach port is the same board behind a sign-in: a body's call at it is held too.
+    out = _out(jack.execute("pre", place, _bash("curl -sS -X POST http://127.0.0.1:4768/login/x")))
+    assert out["permissionDecision"] == "deny" and mark.HIT in out["permissionDecisionReason"]
     curl = ("curl -sS -X POST -H 'Host: 127.0.0.1:4767' -H 'Content-Type: application/json' "
             "-d '{}' http://127.0.0.1:4767/v1/loom/letters")
     out = _out(jack.execute("pre", place, _bash(curl)))

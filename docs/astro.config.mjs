@@ -60,6 +60,7 @@ export default defineConfig({
             { label: 'Models & quota', slug: 'guides/models' },
             { label: 'No always-on machine? Use a VPS', slug: 'guides/vps-install' },
             { label: 'A second machine', slug: 'guides/second-machine' },
+            { label: 'Your board on your phone', slug: 'guides/reach' },
             { label: 'Troubleshooting', slug: 'guides/troubleshooting' },
             { label: 'Leaving brnrd', slug: 'guides/leaving' },
           ],

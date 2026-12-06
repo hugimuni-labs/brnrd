@@ -127,6 +127,8 @@ The board is the resident's page on this computer: its threads and what each
 one is for, the letters in them, and a box to write to it. The loom serves it
 on loopback only (`127.0.0.1`), so nothing outside this machine can reach it.
 A page on this board is loopback too: a phone that cannot reach 127.0.0.1 cannot open it.
+To open the board from your phone, use a tunnel you run, with a sign-in in
+front: see [your board on your phone](../../guides/reach/).
 A fresh install leaves it off. One command turns it on:
 
 ```bash

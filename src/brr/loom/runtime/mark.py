@@ -463,15 +463,16 @@ _LOOM_WRITE = re.compile(
     r"\b(?:POST|PUT|PATCH|DELETE)\b|(?:^|[\s\"'])(?:-d|--data(?:-raw|-binary|-urlencode)?|--json|-F|--form)(?:\s|=|$)")
 
 
-def _board_port(room: Path) -> str | None:
-    """The configured loopback port, or None when the board is off or the home cannot be read."""
+def _board_ports(room: Path) -> set[str]:
+    """The configured loopback ports the board answers on (``board_port``, and ``reach_port`` behind its
+    sign-in), empty when both are off or the home cannot be read."""
     try:
         from .config import load_config
         from .home import home_of_room
-        port = load_config(home_of_room(Path(room)).root).board_port
+        config = load_config(home_of_room(Path(room)).root)
     except Exception:  # noqa: BLE001 - a port we cannot read is not a port we refuse on
-        return None
-    return str(port) if port else None
+        return set()
+    return {str(port) for port in (config.board_port, config.reach_port) if port}
 
 
 def _addresses_board(command: str, room: Path) -> bool:
@@ -479,8 +480,7 @@ def _addresses_board(command: str, room: Path) -> bool:
 
     The heredoc body is a letter's words, not the call. A GET of the route is a read and stays in."""
     head = command.split("<<", 1)[0]
-    port = _board_port(room)
-    if port and port in _LOOPBACK_PORT.findall(head):
+    if _board_ports(room) & set(_LOOPBACK_PORT.findall(head)):
         return True
     return "/v1/loom/" in head and _LOOM_WRITE.search(head) is not None
 

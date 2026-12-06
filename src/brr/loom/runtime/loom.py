@@ -3235,6 +3235,16 @@ def _serve_board(board, port):
     return server
 
 
+def _serve_reach(board, port, hosts):
+    from .reach import parse_hosts, serve
+    try:
+        server = serve(board, int(port), parse_hosts(hosts))
+    except (OSError, ValueError, OverflowError) as exc:
+        raise RuntimeError(f"reach port {port}: {exc}") from exc
+    _log(board.home, f"reach: serving 127.0.0.1:{server.server_address[1]} for {hosts}, sign-in required")
+    return server
+
+
 def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         tick: float = 0.2, stop=None, install: str | None = None) -> None:
     if tick <= 0:
@@ -3244,7 +3254,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
     held = _hold_loop(home, stop)
     if held is None:
         return
-    inputs = board = shell = audit_writer = None
+    inputs = board = shell = reach = audit_writer = None
     bodies: dict[str, Body] = {}
     try:
         if stop is not None and stop.is_set():
@@ -3287,12 +3297,12 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         github = CredentialCheck(home, _log)
         from .snapshot import Publisher
         publisher = Publisher(home, _log, functools.partial(health.guard, backoff=False))
-        board_port = None
+        board_port = reach_port = None
         spa = None
         pusher = None
         # The board's parts feed the loopback (board_port) and the cloud (its gate); both read at start.
         from .gates import state_dir
-        if config.board_port or state_dir(home.root, config):
+        if config.board_port or config.reach_port or state_dir(home.root, config):
             from .board import Parts, Pusher
             board = Parts(home, lambda: load_config(home.root), _log)
             threading.Thread(target=board.run, name="board", daemon=True).start()
@@ -3303,7 +3313,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         from .spabuild import SpaBuild
         frontend = Path(__file__).resolve().parents[3] / "frontend"
         managed_prefix = install_entry.prefix().parent.resolve() == (install_entry.root() / 'envs').resolve()
-        if (config.board_port or managed_prefix) and (frontend / "package.json").is_file() and not os.environ.get("BRNRD_FRONTEND_DIR"):
+        if (config.board_port or config.reach_port or managed_prefix) and (frontend / "package.json").is_file() and not os.environ.get("BRNRD_FRONTEND_DIR"):
             spa = SpaBuild(frontend, lambda text: _log(home, text))
         if config.board_port:  # read at start: a port change waits for the next re-exec
             board_port = config.board_port
@@ -3313,6 +3323,14 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
                 shell = _serve_board(board, board_port)
 
             health.guard("board", start_board)
+        if config.reach_port:  # read at start, as the board's port
+            reach_port, reach_hosts = config.reach_port, config.reach_hosts
+
+            def start_reach():
+                nonlocal reach
+                reach = _serve_reach(board, reach_port, reach_hosts)
+
+            health.guard("reach", start_reach)
         from .mirror import Mirror
         mirror = Mirror(home, _log)
         from .library import Keeper
@@ -3395,6 +3413,8 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
                 health.guard("reap", reaper.step, backoff=False)
                 if board_port and shell is None:
                     health.guard("board", start_board)
+                if reach_port and reach is None:
+                    health.guard("reach", start_reach)
                 if spa is not None:  # the board's build follows the checkout; a failed one stays degraded
                     health.guard("spa", spa.step, functools.partial(_idle, home), backoff=False)
                 # Capture asked for and absent (failed start, append stopped the writer) stays degraded.
@@ -3426,9 +3446,10 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
             audit_writer.close()
         if board is not None:
             board.stop.set()
-        if shell is not None:
-            shell.shutdown()
-            shell.server_close()
+        for server in (shell, reach):
+            if server is not None:
+                server.shutdown()
+                server.server_close()
         if inputs is not None:
             inputs.close()
         fcntl.flock(held, fcntl.LOCK_UN)

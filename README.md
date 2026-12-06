@@ -37,8 +37,11 @@ brnrd is **not another coding agent.** It runs the one you chose, on your
 machine, under your accounts.
 
 **Reach it from Telegram, WhatsApp, GitHub or brnrd.dev.** On this machine,
-use the local board or pair your own Telegram bot. The local runtime is free.
-For hosted reach, see [pricing](https://brnrd.dev/pricing).
+use the local board or pair your own Telegram bot. Open the same board on your
+phone through a tunnel you run, such as Tailscale: see
+[your board on your phone](https://hugimuni-labs.github.io/brnrd/guides/reach/).
+Everything that runs on your machine is free, including reaching it yourself.
+For hosted reach through brnrd.dev, see [pricing](https://brnrd.dev/pricing).
 
 ## ✦ Install
 
