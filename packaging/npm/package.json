@@ -1,6 +1,6 @@
 {
   "name": "brnrd",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "description": "Installer for brnrd, a local runner that keeps Claude Code or Codex work moving across sessions and lets you hand off coding tasks from your phone.",
   "keywords": [
     "ai",
