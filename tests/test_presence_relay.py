@@ -310,3 +310,22 @@ def test_presence_transport_failure_is_best_effort(env, monkeypatch):
     answer = client.post('/v1/daemons/loom/presence', headers=headers, json=[dict(event_id='fail', verb='seen')])
     assert answer.status_code == 200
     assert answer.json() == {'ok': False, 'failed': ['fail seen: RuntimeError: offline']}
+
+
+def test_presence_failure_text_leaves_the_cloud_redacted(env, monkeypatch):
+    app, client, _, _ = env
+    acc = _account(client)
+    rid = _repo(client, acc)
+    headers = _daemon_headers(client, acc, rid)
+    with app.state.SessionLocal() as db:
+        db.add(Event(event_id='leak', repo_id=rid, reply_to='{"platform":"telegram","chat_id":"555","message_id":"12"}'))
+        db.commit()
+    bot = '123456789:' + 'A' * 35
+    gh = 'ghs_' + 'b' * 36
+    why = f'POST https://api.telegram.org/bot{bot}/setMessageReaction failed; Authorization: Bearer EAAG{"c" * 40}; {gh}'
+    monkeypatch.setattr('brnrd.platforms.telegram.mark_seen', lambda *a, **kw: (_ for _ in ()).throw(RuntimeError(why)))
+    answer = client.post('/v1/daemons/loom/presence', headers=headers, json=[dict(event_id='leak', verb='seen')])
+    [line] = answer.json()['failed']
+    assert line.startswith('leak seen: RuntimeError: POST https://api.telegram.org/bot<redacted>')
+    for secret in (bot, gh, 'EAAG'):
+        assert secret not in line

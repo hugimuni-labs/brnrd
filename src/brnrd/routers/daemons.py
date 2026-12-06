@@ -904,7 +904,10 @@ def loom_presence(request: Request, operations: list[schemas.LetterPresence] = B
             _letter_presence(request.app.state.settings, inbox_service.reply_to_of(event), op.verb, op.on)
         except Exception as exc:
             logger.warning('letter presence failed event=%s verb=%s', op.event_id, op.verb)
-            failed.append(f'{op.event_id} {op.verb}: {type(exc).__name__}: {str(exc)[:200]}')
+            # The cloud holds shared bot credentials: its exception text leaves only redacted.
+            from brr.redact import redact_detail
+            detail = redact_detail(_safe_detail(str(exc)))[:200]
+            failed.append(f'{op.event_id} {op.verb}: {type(exc).__name__}: {detail}')
     # The loom logs what failed: a mark nobody sees must not fail silently.
     return {'ok': not failed, 'failed': failed}
 
