@@ -775,11 +775,6 @@ def _take_offers(home, picked, rows, login, repo=SELF_REPO):
                 picked = picked - {'repo'}
                 continue
             _ok(f"memory backs up to {url.removesuffix('.git')}" + ('' if pushed else ' (first push waits for the loom)'))
-        elif key == 'app':
-            _ok(f"install the GitHub App: {APP_URL}")
-            if sys.stdout.isatty():
-                import webbrowser
-                webbrowser.open(APP_URL)
     return [key for key, _, _ in rows if key not in picked]
 
 
@@ -1070,16 +1065,31 @@ def main(argv=None):
             _step('brnrd will also')
             picked = checklist(rows)
         left = _take_offers(home, picked, rows, login, repo)
-        onboarding_asks(home, also=[LATER[key] for key in left])
         links = []
+        relay_paired = False
 
         def connect(kind):
-            return pair(home, kind, args.name or _channel_name(home, kind), person, timeout=args.timeout, links=links)
-        if args.kind:  # one door named on the command line: it connects or setup says why
-            _step(f"Connect {_label(args.kind)}")
-            paired, missed = [connect(args.kind)], []
-        else:
-            paired, missed = _walk_doors(home, doors, kinds, connect)
+            nonlocal relay_paired
+            chat = pair(home, kind, args.name or _channel_name(home, kind), person, timeout=args.timeout, links=links)
+            if kind == 'relay':
+                relay_paired = True
+            return chat
+
+        try:
+            if args.kind:  # one door named on the command line: it connects or setup says why
+                _step(f"Connect {_label(args.kind)}")
+                paired, missed = [connect(args.kind)], []
+            else:
+                paired, missed = _walk_doors(home, doors, kinds, connect)
+        finally:
+            if 'app' in picked and not relay_paired:
+                left.append('app')
+            onboarding_asks(home, also=[LATER[key] for key in left])
+        if 'app' in picked and relay_paired:
+            print(f"  {style.dot()} Next, if you want brnrd.dev to reach your repos: install the GitHub App at {APP_URL}")
+            if sys.stdout.isatty():
+                import webbrowser
+                webbrowser.open(APP_URL)
         if missed:
             print(f"  {style.dot()} brnrd setup channel connects the rest later.")
         if any(paired):
