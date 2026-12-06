@@ -209,7 +209,7 @@ def test_a_new_self_wakes_as_the_product_character_and_init_says_it_is_editable(
     home = tmp_path / "home"
     made = cli(["init", "--home", str(home)])
     assert made.returncode == 0, made.stderr
-    assert "core/identity.md is who brnrd is" in made.stdout and "Edit it or replace it" in made.stdout
+    assert "core/identity.md says who brnrd is" in made.stdout and "Edit it or replace it" in made.stdout
     character = selfrepo.identity_source().read_text(encoding="utf-8")
     assert "the other seat in the cockpit" in character
     self_dir = home / "self"
@@ -229,7 +229,7 @@ def test_a_new_self_wakes_as_the_product_character_and_init_says_it_is_editable(
     assert "placeholder" not in core.read_text(encoding="utf-8")
 
     again = cli(["init", "--home", str(home)])
-    assert again.stdout.startswith("self already exists") and "is who brnrd is" not in again.stdout
+    assert again.stdout.startswith("self already exists") and "says who brnrd is" not in again.stdout
 
 
 def test_the_loom_briefing_wakes_after_the_stance_within_the_budget(tmp_path: Path) -> None:

@@ -1355,3 +1355,25 @@ def test_relay_binding_accepts_the_verified_browser_chat_alone(tmp_path, monkeyp
     ) == 'relay:loom:ada'
     assert setup_channel.instances(home)['relay'] == 'relay'
     assert links == [('brnrd.dev', 'https://brnrd.dev')]
+
+
+def test_a_first_setup_names_the_identity_file_in_plain_words_and_the_edit_it_asks_for_is_read(
+        tmp_path, monkeypatch, capsys):
+    """F-G of the stranger walk: the third screen said 'now this self's' and 'the next wake says the new thing'."""
+    import subprocess
+    from brr.loom.runtime.selfrepo import ensure_room
+    monkeypatch.setattr(setup_channel, '_choose_body', lambda *a: True)
+    monkeypatch.setattr(setup_channel, 'offers', lambda *a: [])
+    monkeypatch.setattr(setup_channel, '_choose_doors', lambda *a: ['web'])
+    assert setup_channel.main(['--home', str(tmp_path), '--person', 'ada', '--wait', '0']) == 0
+    identity = tmp_path.resolve() / 'self' / 'core' / 'identity.md'
+    lines = [line for line in capsys.readouterr().out.splitlines() if 'identity.md' in line]
+    assert len(lines) == 1 and str(identity) in lines[0], lines
+    for word in ('wake', "self's", 'loom'):
+        assert word not in lines[0].replace(str(tmp_path.resolve()), ''), lines[0]
+    # The line says: edit, commit there, and brnrd reads it when it next starts work. Do exactly that.
+    identity.write_text('# a resident of my own\n')
+    subprocess.run(['git', '-C', str(identity.parents[1]), '-c', 'user.name=t', '-c', 'user.email=t@t',
+                    'commit', '-qam', 'mine'], check=True)
+    room, _ = ensure_room(tmp_path, 'first')
+    assert (room / 'core' / 'identity.md').read_text() == '# a resident of my own\n'
