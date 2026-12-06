@@ -409,3 +409,21 @@ def test_readme_and_install_page_lead_with_the_curl_line():
     start = readme.index('## ✦ Install')
     window = readme[start:readme.index('\n## ', start + 1)]
     assert window.split('```bash\n', 1)[1].splitlines()[0] == line
+
+
+@pytest.mark.skipif(shutil.which('node') is None, reason='node is not installed')
+@pytest.mark.parametrize('argv,next_line', [(('setup',), False), ((), True), (('--version',), True)])
+def test_the_npm_first_run_says_next_brnrd_setup_only_when_setup_is_not_already_starting(room, argv, next_line):
+    """F-N of the stranger walk: `npx brnrd setup` printed 'Next: brnrd setup' while setup was starting."""
+    tmp, binary, env = room
+    package = tmp / 'npm/lib/node_modules/brnrd'
+    (package / 'bin').mkdir(parents=True)
+    npm = Path(__file__).parents[1] / 'packaging/npm'
+    shutil.copy(npm / 'bin/brnrd.js', package / 'bin/brnrd.js')
+    shutil.copy(npm / 'package.json', package / 'package.json')
+    shutil.copy(SCRIPT, package / 'install.sh')
+    result = subprocess.run([shutil.which('node'), str(package / 'bin/brnrd.js'), *argv], env=env,
+                            text=True, capture_output=True, timeout=60)
+    assert 'installing v' in result.stderr, result.stderr  # the launcher ran the real installer, dry
+    assert 'Add to your shell profile' in result.stdout, result.stdout + result.stderr
+    assert ('/bin/brnrd setup' in result.stdout) is next_line, result.stdout

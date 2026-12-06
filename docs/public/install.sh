@@ -3,6 +3,7 @@
 # --dev and BRNRD_INSTALL_DEV remain accepted aliases. Reruns never move HEAD.
 # BRNRD_REF=vX.Y.Z clones that release (the npm launcher passes its own version) and sets
 # git config brnrd.update stable in the new checkout, so the loom follows releases; default: main.
+# BRNRD_INSTALL_THEN=setup (the npm launcher, about to run setup) leaves out the closing "Next: brnrd setup".
 set -eu
 dry=${BRNRD_INSTALL_DRY_RUN:-0}
 for arg in "$@"; do
@@ -178,7 +179,8 @@ else
   UV_TOOL_BIN_DIR="${ROOT}/bin" "$uvbin" tool update-shell </dev/null || warn 'Shell profile not changed; add the PATH line below if needed.'
 fi
 show "Add to your shell profile: export PATH=\"${ROOT}/bin:\$PATH\""
-show "Next: ${ROOT}/bin/brnrd setup"
+# The npm launcher names the command it runs next; when that is setup, setup is already starting.
+[ "${BRNRD_INSTALL_THEN:-}" = setup ] || show "Next: ${ROOT}/bin/brnrd setup"
 # The service now runs the checkout; the person's shell must too, or it is service new, CLI old.
 if [ "$dry" = 1 ]; then
   show 'check which brnrd a fresh login shell runs'

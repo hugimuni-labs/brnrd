@@ -20,7 +20,7 @@ from .config import load_config, read_array, seed_config, set_value
 from .connector import addressed, environment, instances
 from .home import Home, atomic_write, channel_parts, resolve_home
 from .port import _front, parse_frontmatter
-from .selfrepo import IDENTITY_NOTE, SelfError, init_self, restore_self
+from .selfrepo import SelfError, identity_note, init_self, restore_self
 
 
 def _door(folder, env, code=None):
@@ -1073,7 +1073,7 @@ def main(argv=None):
             person = _person_id(getpass.getuser())
         # A letter lands only on a thread on the self's main: seed it before pairing.
         if init_self(home.root, person=person).startswith('initialized '):
-            _ok(IDENTITY_NOTE)
+            _ok(identity_note(home.root / 'self'))
         rows = offers(home, 'relay' if 'relay' in doors else doors[0], login, why, repo)
         picked = set()
         if rows:

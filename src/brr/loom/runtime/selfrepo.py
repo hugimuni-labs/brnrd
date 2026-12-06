@@ -72,8 +72,14 @@ def identity_source() -> Path:
     return Path(__file__).resolve().parents[2] / "prompts" / "identity-core.md"
 
 
-IDENTITY_NOTE = ("core/identity.md is who brnrd is: the product's character, now this self's. "
-                 "Edit it or replace it; the next wake says the new thing.")
+def identity_note(self_dir: Path) -> str:
+    """What a newcomer is told once the self is seeded, in their words, not the loom's.
+
+    A room clones the self's main, so an edit counts once it is committed there;
+    every wake then reads ``core/identity.md`` whole, from that clone.
+    """
+    return (f"{self_dir / 'core' / 'identity.md'} says who brnrd is. Edit it or replace it, "
+            f"then commit the change in {self_dir}; brnrd reads it again each time it starts work.")
 
 
 def _env_without_pin() -> dict[str, str]:
@@ -395,7 +401,7 @@ def init_self(home: Path, person: str | None = None, remote: str | None = None) 
         shutil.rmtree(aside, ignore_errors=True)
     seed_config(home)
     sha = git(self_dir, "rev-parse", "--short", "HEAD").stdout.strip()
-    return f"initialized {self_dir} {sha}\n{IDENTITY_NOTE}"
+    return f"initialized {self_dir} {sha}\n{identity_note(self_dir)}"
 
 
 def restore_self(home: Path, remote: str) -> str:
