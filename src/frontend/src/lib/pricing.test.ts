@@ -90,7 +90,7 @@ test('the settled rule is on the page, and no promise the product cannot keep', 
 	ok(html.includes('a tunnel you set up'), 'free does not name reaching your own machine');
 	ok(html.includes('14 days'), 'the trial is not on the page');
 	ok(html.includes('if you cannot pay'), 'the cannot-pay line is missing');
-	ok(html.includes('mailto:security@hugimuni.fr'), 'the cannot-pay line has no address');
+	ok(html.includes('mailto:support@hugimuni.fr'), 'the cannot-pay line has no address');
 	ok(html.includes('You both get a month'), 'the hand referral is missing');
 	// Nothing here exists yet: no command, no sync, no work with the laptop closed.
 	ok(

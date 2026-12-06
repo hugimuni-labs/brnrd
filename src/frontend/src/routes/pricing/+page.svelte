@@ -10,8 +10,8 @@
 	import { fetchPricing, formatPrice, taxNoteFor, type PricingFigures } from '$lib/pricing';
 	import { ACCOUNT_PATH } from '$lib/accountPage';
 
-	// The address this site already gives for questions (privacy, terms).
-	const CONTACT = 'security@hugimuni.fr';
+	// The support address (his review of #3036, 2026-12-06).
+	const CONTACT = 'support@hugimuni.fr';
 
 	// Pricing (his go 10242, 2026-11-05; brnrd-self threads/pricing/design.md):
 	// price what costs us, the deployment; never the trust product or the
@@ -172,7 +172,7 @@
 			</p>
 			<h2 class="eyebrow mt-6">bring someone</h2>
 			<p class="mt-2 text-sm leading-relaxed text-stone-400">
-				Someone you brought subscribes. You write to the same address. You both get a month.
+				Someone you brought subscribes. You write to the same address. You both get a month. b¬ᴗ¬d
 			</p>
 		</section>
 
