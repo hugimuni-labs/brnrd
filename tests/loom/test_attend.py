@@ -108,7 +108,10 @@ def test_attended_letter_is_shown_once_even_before_the_loom_drains(body, capsys)
     assert f"letters · {ident}" in capsys.readouterr().out
     shown = [parse_frontmatter(p.read_text()) for p in (room / "port/out").glob("*.md")]
     assert any(row.get("kind") == "shown" and row.get("ids") == ident for row in shown)
-    assert "Only show these words once" not in jack.execute("post", room, "{}")
+    after = jack.execute("post", room, "{}")
+    # The letter is not shown again; the reminder above the clock speaks its head (his 12620).
+    assert f"- {ident} ·" not in after
+    assert after.count("Only show these words once") == 1
     assert main(["attend", "--for", "0.05s"]) == 0
     assert capsys.readouterr().out == "attend: nothing in 0.05s\n"
 
