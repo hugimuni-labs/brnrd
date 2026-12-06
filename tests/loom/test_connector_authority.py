@@ -2,6 +2,7 @@
 from pathlib import Path
 import shlex
 import subprocess
+import time
 
 import pytest
 
@@ -69,7 +70,7 @@ def drop(home, name, ident='one'):
 
 def pending_presence(home, name, authorize):
     worker = Presence(home, authorize=authorize)
-    row = dict(channel=f'channel:{name}/42', chat='42', native='one')
+    row = dict(channel=f'channel:{name}/42', chat='42', native='one', at=time.time())
     worker.snapshot = {'one': row}, {'one': row}
     return worker
 
