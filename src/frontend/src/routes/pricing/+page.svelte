@@ -10,12 +10,17 @@
 	import { fetchPricing, formatPrice, taxNoteFor, type PricingFigures } from '$lib/pricing';
 	import { ACCOUNT_PATH } from '$lib/accountPage';
 
+	// The support address (his review of #3036, 2026-12-06).
+	const CONTACT = 'support@hugimuni.fr';
+
 	// Pricing (his go 10242, 2026-11-05; brnrd-self threads/pricing/design.md):
 	// price what costs us, the deployment; never the trust product or the
 	// user's fuel. Two tiers: the whole local product free, reach at €12/mo
 	// per person, a founding price locked for a live subscription. Stripe
 	// Price objects stay authoritative at checkout — this page is the offer,
-	// not the invoice.
+	// not the invoice. Settled rule, 2026-12-06 (brnrd-self threads/pricing-rule/
+	// design.md): what runs on your machine is free, reaching it yourself
+	// through your own tunnel included; what runs on ours is paid.
 	let pricing = $state<PricingFigures | null>(null);
 
 	const legalNoticeReady = legalNoticeIsComplete();
@@ -34,7 +39,7 @@
 	let taxNote = $derived(taxNoteFor(live ? pricing?.public_monthly : null));
 	const description =
 		searchMetadata('/pricing')?.description ??
-		'The whole brnrd resident is free on your machine, with every guard and receipt. Premium is reach: brnrd.dev, Telegram and the GitHub App, at €12 a month.';
+		'What runs on your machine is free, with every guard and receipt. What runs on ours is paid: brnrd.dev, Telegram and the GitHub App, at €12 a month.';
 </script>
 
 <svelte:head>
@@ -76,12 +81,12 @@
 				id="pricing-title"
 				class="mt-2 font-mono text-2xl font-semibold tracking-tight text-amber-100 md:text-3xl"
 			>
-				The resident is free. Reach is premium.
+				What runs on your machine is free. What runs on ours is paid.
 			</h1>
 			<p class="mt-4 max-w-2xl text-sm leading-relaxed text-stone-400">
 				brnrd runs on your machine with the agent CLI and model subscription you already pay for. We
-				charge for what costs us money, the hosted reach, and never for your tokens, your projects,
-				or the guards that make it safe to hand work over.
+				charge for the reach we keep running, and never for your tokens, your projects, or the
+				guards that make it safe to hand work over.
 			</p>
 		</section>
 
@@ -95,12 +100,19 @@
 				>
 					<h3 id="free-title" class="eyebrow">free</h3>
 					<p class="mt-2 font-mono text-2xl font-semibold text-amber-100">€0</p>
-					<p class="font-mono text-[11px] text-ink-quiet">the whole local product · one person</p>
+					<p class="font-mono text-[11px] text-ink-quiet">
+						what runs on your machine · free, forever
+					</p>
 					<ul class="mt-5 space-y-2 text-sm text-stone-400">
 						<li>the loom on your machine, on your own fuel</li>
 						<li>your own GitHub, unlimited repositories and threads</li>
 						<li>the local board</li>
 						<li>every guard and every receipt</li>
+						<li>
+							reaching your own machine yourself, through a tunnel you set up: a private network
+							such as Tailscale, or a public tunnel. Our servers are not in that path. A guide is
+							coming.
+						</li>
 					</ul>
 					<div class="mt-auto pt-6">
 						<pre
@@ -116,7 +128,7 @@
 					aria-labelledby="premium-title"
 					data-pricing-plan="premium"
 				>
-					<h3 id="premium-title" class="eyebrow">premium</h3>
+					<h3 id="premium-title" class="eyebrow">premium · what runs on ours</h3>
 					<p class="mt-2 font-mono text-2xl font-semibold text-amber-100">
 						{premiumMonthly}<span class="text-sm text-ink-quiet">/mo per person</span>
 					</p>
@@ -126,13 +138,16 @@
 					</p>
 					<ul class="mt-5 space-y-2 text-sm text-stone-400">
 						<li>everything in free</li>
+						<li>the ready-made reach, kept running for you</li>
 						<li>brnrd.dev: your board from anywhere, phone included</li>
 						<li>the Telegram bot, through the hosted relay</li>
-						<li>the managed GitHub App identity</li>
+						<li>the GitHub identity we manage for you</li>
+						<li>several machines, when that ships</li>
 					</ul>
 					<p class="mt-4 text-xs leading-relaxed text-ink-quiet">
-						One repository stays free on brnrd.dev while brnrd is early. Cancel and the founding
-						price goes with the subscription.
+						Try it free for 14 days. The clock starts when your computer first connects. No card.
+						One plan, one price per person. Cancel and the founding price goes with the
+						subscription.
 					</p>
 					<div class="mt-auto pt-6">
 						<!-- after the sign-in, the page with the subscribe button, not the board -->
@@ -146,6 +161,19 @@
 					</div>
 				</article>
 			</div>
+		</section>
+
+		<section class="mt-10 max-w-2xl" aria-labelledby="cannot-pay-title">
+			<h2 id="cannot-pay-title" class="eyebrow">if you cannot pay</h2>
+			<p class="mt-2 text-sm leading-relaxed text-stone-400">
+				Want the reach and cannot pay for it? Write to
+				<a class="text-sky-400 underline" href={`mailto:${CONTACT}`}>{CONTACT}</a>
+				and you get it.
+			</p>
+			<h2 class="eyebrow mt-6">bring someone</h2>
+			<p class="mt-2 text-sm leading-relaxed text-stone-400">
+				Someone you brought subscribes. You write to the same address. You both get a month. b¬ᴗ¬d
+			</p>
 		</section>
 
 		<section class="mt-10 max-w-2xl" aria-labelledby="never-title">
