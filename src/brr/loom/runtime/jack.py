@@ -1003,6 +1003,40 @@ def _lib_changes(room: Path) -> str:
         return ""
 
 
+#: Words shown whole up to this many characters; a longer letter shows its head and where the rest is.
+SPOKEN = 400
+
+
+def _speech(letter, ident: str, age: int, heard: bool = False) -> str:
+    """A person's owed letter as speech: who, where, when, their words, and the send that answers.
+
+    The clock is the backstop, never the headline: a body hears a person talking
+    before it hears that it owes them (his 12620, 2026-12-06). Once ``heard`` (a
+    boundary or an earlier refusal showed the letter whole) the words shrink to
+    their head: the status line, not the letter again.
+    """
+    reply = letter.reply if letter is not None else ""
+    who = (letter.sender if letter is not None else "").split(":", 1)[-1].removeprefix("p-") or "someone"
+    who = who[:1].upper() + who[1:]
+    where = ""
+    if reply.startswith("channel:"):
+        where = " on " + reply.removeprefix("channel:").split("/", 1)[-1].split(":", 1)[0]
+    when = "just now" if age < 60 else f"{age // 60} min ago"
+    words = " ".join((letter.body if letter is not None else "").split())
+    limit = 80 if heard else SPOKEN
+    rest = ""
+    if len(words) > limit:
+        words = words[:limit - (0 if heard else 100)].rstrip() + "…"
+        rest = f" (whole: brnrd runtime letter {ident})"
+    line = (f"{who}{where}, {when}: \u201c{words}\u201d{rest}" if words
+            else f"{who}{where}, {when}, wrote {ident}")
+    send = f'brnrd runtime send --re {ident} --to {reply} "…"' if reply and reply != "-" else ""
+    tail = f"live chat, {who} is waiting for you" if where else f"{who} is waiting for you"
+    if age > 60:
+        tail += f", no word back for {age} s"
+    return line + "\n  " + tail + (": " + send if send else "")
+
+
 def _first_word(room: Path, stdin_text: str = "", *, refuse: bool = False) -> tuple[str, bool]:
     """A live clock, independent of the loom's cached rendering; one refusal per letter."""
     from datetime import datetime
@@ -1014,18 +1048,30 @@ def _first_word(room: Path, stdin_text: str = "", *, refuse: bool = False) -> tu
         return "", False
     done = answered(room)
     late = []
+    waiting = []
+    letters = {letter.id: letter for letter in parsed.letters}
     for ident, at in parsed.first_words.items():
         if ident in done or ident not in parsed.ids:
             continue
         age = max(0, int(time.time() - datetime.fromisoformat(at).timestamp()))
+        waiting.append((ident, age))
         if age > 60:
             late.append((ident, age))
-    text = "\n".join(f"owed {ident} for {age} s: one line to the person first, saying what you will do"
-                     for ident, age in late)
+    # A pre is not a boundary: it speaks only once the clock runs, and words a refusal must carry.
+    spoken = waiting if not refuse else late
+    # A start or post shows the letter whole in its own block; a pre shows no letters,
+    # so a refusal is where the words come whole, once.
+    heard = set(_state(room).get("heard") or ())
+    text = "\n".join(_speech(letters.get(ident), ident, age, not refuse or ident in heard)
+                     for ident, age in spoken)
+    if refuse and spoken and not heard.issuperset(ident for ident, _ in spoken):
+        _set_state(room, heard=sorted(heard | {ident for ident, _ in spoken}))
     if not refuse:
         return text, False
+    tool = ""
     try:
         payload = json.loads(stdin_text or "{}")
+        tool = str(payload.get("tool_name") or "")
         args = payload.get("tool_input") or {}
         command = args.get("command", args.get("cmd", ""))
         words = shlex.split(command)
@@ -1035,7 +1081,10 @@ def _first_word(room: Path, stdin_text: str = "", *, refuse: bool = False) -> tu
     sending = (len(words) >= 3 and Path(words[0]).name == "brnrd" and words[1:3] == ["runtime", "send"])
     sending |= (len(words) >= 4 and Path(words[0]).name in {"python", "python3"}
                 and words[1:4] == ["-m", "brr.loom.runtime", "send"])
-    if sending:
+    # Reading what the person sent, a photo included, is how a reply starts: never held for one.
+    reading = tool == "Read" or (len(words) >= 3 and Path(words[0]).name == "brnrd"
+                                 and words[1:3] == ["runtime", "letter"])
+    if sending or reading:
         return text, False
     refused = set(_state(room).get("first_word_refused", []))
     overdue = [ident for ident, age in late if age > 120 and ident not in refused]
