@@ -34,7 +34,7 @@ except Exception as exc:
 try:
     # The link is printed inside the try: a Ctrl-C the moment it shows is the same skip as one mid-wait.
     # A web page opens in this computer's browser: a QR code is only for a link into an app.
-    print(f"  Open {pair['pair_url']} and sign in to approve this computer.", flush=True)
+    print(f"  Open {pair['pair_url']} and sign in with GitHub to approve this computer.", flush=True)
     print(f"  Only approve a code you started yourself: the page shows {pair['pair_code']}"
           f" for {body.get('os_user', '?')} on {body.get('hostname', '?')}.", flush=True)
     status = cloud.await_pair(url, pair, timeout_s=float(os.environ.get('BRNRD_PAIR_TIMEOUT', 600)))

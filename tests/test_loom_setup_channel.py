@@ -65,7 +65,7 @@ def test_setup_runs_service_before_say_hello(tmp_path, monkeypatch, fake_service
     monkeypatch.setattr(service, '_installed_home', lambda *a: installed_home)
     monkeypatch.setattr(service, '_lock_held', lambda *a: running)
     monkeypatch.setattr(service, '_brr_source', lambda: tmp_path if dev else None)
-    monkeypatch.setattr(setup_channel, '_choose_body', lambda *a: None)
+    monkeypatch.setattr(setup_channel, '_choose_body', lambda *a: True)
     def pair(home, *a, **kw):
         if changed == 'cloud':
             gates = home.root / 'loom/gates'
@@ -101,6 +101,7 @@ def test_setup_runs_service_before_say_hello(tmp_path, monkeypatch, fake_service
 
 @pytest.mark.parametrize('wait', ['0', '600'])
 def test_setup_shows_the_local_page_once_after_service(tmp_path, monkeypatch, capfd, wait):
+    monkeypatch.setattr(setup_channel, '_choose_body', lambda *a: True)
     monkeypatch.setattr(setup_channel, 'first_letter', lambda *a, **kw: None)
     assert setup_channel.main(['channel', '--home', str(tmp_path), '--kind', 'web',
                                '--person', 'ada', '--wait', wait]) == 0
@@ -112,6 +113,7 @@ def test_setup_shows_the_local_page_once_after_service(tmp_path, monkeypatch, ca
 
 
 def test_setup_only_suggests_adding_doors_once(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(setup_channel, '_choose_body', lambda *a: True)
     monkeypatch.setattr(setup_channel, 'offers', lambda *a: [])
     monkeypatch.setattr(setup_channel, '_choose_doors', lambda *a: ['relay', 'web'])
     pair = setup_channel.pair
@@ -150,6 +152,40 @@ def test_setup_prints_service_receipt_only_on_failure(tmp_path, monkeypatch, cap
 def home_at(tmp_path):
     (tmp_path / 'loom').mkdir()
     return Home(tmp_path, 'aaaa')
+
+
+def test_setup_pairs_without_a_harness_and_skips_first_letter(
+    tmp_path, monkeypatch, fake_service, capsys,
+):
+    from brr.loom.runtime import service
+
+    hello = []
+    monkeypatch.setattr(setup_channel, 'first_letter', lambda *a, **kw: hello.append(kw['timeout']))
+
+    assert setup_channel.main(['--home', str(tmp_path), '--kind', 'web', '--person', 'ada']) == 0
+
+    port = load_config(tmp_path).board_port
+    assert port
+    assert setup_channel.door_states(Home(tmp_path))['web'][1] is True
+    assert hello == []
+    assert fake_service == []
+    output = capsys.readouterr().out
+    assert 'Say hello' not in output
+    assert (
+        'Install Claude Code (https://claude.com/claude-code) or Codex '
+        '(https://developers.openai.com/codex/cli/), then run brnrd setup channel to start brnrd.'
+    ) in output
+
+    monkeypatch.setattr(service, '_defaults', lambda: [('codex', '')])
+    monkeypatch.setattr(shutil, 'which', lambda shell: '/bin/codex' if shell == 'codex' else None)
+    monkeypatch.setattr(service, '_windows', lambda *_: [])
+    monkeypatch.setattr(setup_channel, 'checklist', lambda *a, **kw: set())
+
+    assert setup_channel.main(['channel', '--home', str(tmp_path), '--person', 'ada']) == 0
+
+    assert service._body_choice(tmp_path) == 'codex'
+    assert fake_service == [['install', '--home', str(tmp_path)]]
+    assert load_config(tmp_path).board_port == port
 
 
 def test_pair_sets_connectors_on_the_template_line_and_keeps_the_rest(tmp_path):
@@ -299,7 +335,7 @@ def test_relay_setup_signs_in_and_writes_the_gate_the_relay_reads(tmp_path):
     finally:
         server.shutdown()
     assert done.returncode == 0, done.stderr
-    assert 'Open http://approve.example/BR-T and sign in' in done.stdout
+    assert 'Open http://approve.example/BR-T and sign in with GitHub to approve this computer.' in done.stdout
     assert 'Only approve a code you started yourself: the page shows BR-T for ' in done.stdout
     assert 'Signed in to brnrd.dev' in done.stdout
     # Bound to the home's self repo, which has no remote: the server makes a local repo for it.

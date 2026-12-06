@@ -866,13 +866,14 @@ def _read_fuel(root, shells, read, timeout=FUEL_TIMEOUT):
     return {shell: found.get(shell, SLOW) for shell in shells}
 
 
-def _choose_body(home):
+def _choose_body(home) -> bool:
     """The harnesses brnrd thinks with, best first: every one setup knows, found or not, with its fuel.
 
     Found ones are numbered in the person's order (``bodies.order``), else
     ``bodies/order``'s. Enter keeps it; typed numbers are the new order, and
     one left out is switched off. The first is ``model.default``; the loom
-    falls down the list when it is missing or out of fuel.
+    falls down the list when it is missing or out of fuel. Return whether
+    setup found a harness on PATH.
     """
     from .adapters import _preferences, body_label, body_order, default_order, parse_body, set_order
     from .service import _body_choice, _defaults, _windows, _write_body
@@ -919,9 +920,7 @@ def _choose_body(home):
         print(f"    {len(found)}. {shell}: {fuel}" + (style.dim(' (off)') if shell in off else ''))
     if not found:
         # Like the daemon-era runner rung: say it, keep going; pairing does not need it.
-        print(f"  {style.cross()} No AI harness is on PATH: install Claude Code "
-              '(https://claude.com/claude-code) or Codex, then run brnrd setup again')
-        return
+        return False
     # Enter keeps the order, the one already set first, else the first with fuel; the ones off stay off.
     keep = [i for i, shell in enumerate(found) if shell not in off]
     if (not current or parse_body(current)[0] not in found
@@ -950,6 +949,8 @@ def _choose_body(home):
     if len(order) > 1:
         print(f"  {style.dim('then ' + ', '.join(order[1:]) + ' when ' + head + ' is out of fuel or missing')}")
     print(f"  {style.dim('Change it any time: brnrd setup, or bodies.order in loom/preferences.toml.')}")
+
+    return True
 
 
 def _status(home):
@@ -1034,7 +1035,7 @@ def main(argv=None):
                         help='seconds to wait for brnrd to answer your first message; 0 skips')
     args = parser.parse_args(argv)
     # Pair the home the operator controls with loom status/where/install.
-    from .service import _service_home
+    from .service import _lock_held, _service_home
     home = Home(_service_home(args.home)[0])
     bundled = Path(__file__).parent / 'connectors'
     kinds = sorted({p.name for root in (bundled, home.root / 'loom/connectors')
@@ -1046,10 +1047,15 @@ def main(argv=None):
         return 0
     try:
         before = _loom_settings(home)
-        _choose_body(home)
+        has_harness = _choose_body(home)
+        if not has_harness:
+            print('  Install Claude Code (https://claude.com/claude-code) or Codex '
+                  '(https://developers.openai.com/codex/cli/), then run brnrd setup channel to start brnrd.')
         doors = [args.kind] if args.kind else _choose_doors(home, kinds)
         if not doors:
             _ok('every door still reaches you; nothing to connect')
+            if has_harness and not _lock_held(home.root):
+                _run_loom(home, before)
             return 0
         if not args.kind:
             for kind in doors:
@@ -1099,6 +1105,8 @@ def main(argv=None):
             if sys.stdout.isatty():
                 import webbrowser
                 webbrowser.open(APP_URL)
+        if not has_harness:
+            return 0
         if any(paired):
             _run_loom(home, before)
             if args.wait > 0:
