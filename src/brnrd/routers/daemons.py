@@ -563,12 +563,13 @@ def put_activity(request: Request, payload: schemas.ActivityReport, principal: P
     # module constant, so an operator override takes effect on the very
     # next tick with no redeploy of `inbox.py` itself.
     settings = request.app.state.settings
-    inbox_service.gc_events(
+    expired = inbox_service.gc_events(
         db,
         stale_event_horizon=timedelta(
             hours=settings.inbox_stale_event_horizon_hours,
         ),
     )
+    _tell_expired(settings, expired or ())
     now = datetime.now(timezone.utc)
     db.execute(
         delete(ActivityRecord).where(
@@ -855,6 +856,34 @@ def put_loom(doc: dict[str, Any] = Body(...), principal: Principal = Depends(adm
 _MAX_PARTS_GZIP = 4_000_000
 _MAX_PARTS_BYTES = 40_000_000
 _PART_KEY = re.compile(r"^(index|beads|topics|unthreaded|conversation/[0-9]{1,10}|thread/[A-Za-z0-9._-]{1,180})$")
+
+
+#: Said to a person whose message waited past the horizon unread (Arseni's 12610, the inbox's 4lrn1).
+_EXPIRED_TEXT = (
+    "brnrd · automatic notice\n"
+    "This message was not delivered: the brnrd on your computer did not come back within {wait}, "
+    "and a message waits that long at most. Please send it again when your computer is on."
+)
+
+
+def _tell_expired(settings, origins) -> None:
+    """Tell each Telegram sender whose message expired unread; best effort, never the sweep's failure."""
+    if not settings.telegram_bot_token:
+        return
+    from ..platforms import telegram as tg
+    hours = settings.inbox_stale_event_horizon_hours
+    wait = "two days" if hours == 48 else f"{hours:g} hours"
+    for origin in origins:
+        if origin.get('platform') != 'telegram' or not origin.get('chat_id'):
+            continue
+        try:
+            message = origin.get('message_id')
+            topic = origin.get('topic_id')
+            tg.send_message(settings.telegram_bot_token, origin['chat_id'], _EXPIRED_TEXT.format(wait=wait),
+                            topic_id=int(topic) if topic else None,
+                            reply_to_message_id=int(message) if message else None, timeout=5)
+        except Exception:
+            logger.warning('expired-message notice failed chat=%s', origin.get('chat_id'))
 
 
 def _letter_presence(settings, origin, verb, on):

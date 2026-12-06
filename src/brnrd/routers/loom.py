@@ -242,8 +242,13 @@ async def loom_letter(request: Request, db: Session = Depends(get_db)) -> JSONRe
     # board's pending echo resolves into it wherever routing lands it, not only on the thread it was sent to.
     origin = json.loads(queued.reply_to or "{}")
     native = ":".join(quote(str(origin.get(k) or ""), safe="") for k in ("platform", "user_id", "message_id"))
+    # Whether the machine is there to take it: the board says so plainly when it is not (Arseni's 12610).
+    from .webhooks import _account_daemon_status
+    online, last_seen_at = _account_daemon_status(db, account_id)
+    machine = {"online": online, "last_seen_at": last_seen_at.isoformat() if last_seen_at else None}
     # An aside's thread is named by the loom when it takes the letter; the board finds it on the next index.
-    return JSONResponse({"id": native, "thread": payload.thread, **({"aside": True} if payload.aside else {})})
+    return JSONResponse({"id": native, "thread": payload.thread, "machine": machine,
+                         **({"aside": True} if payload.aside else {})})
 
 
 @router.post("/files", dependencies=[Depends(home_access.session_gate)])
