@@ -68,6 +68,8 @@ def _bound(folder, env):
     if not (isinstance(rows, list) and all(isinstance(r, dict) and isinstance(r.get('from'), str)
                                            and r['from'] for r in rows)):
         why = (result.stderr.strip().splitlines() or [f'bound exited {result.returncode}'])[-1]
+        if why.startswith('brnrd.dev refused'):
+            raise ValueError(why)
         raise ValueError(f'Could not read which chats are bound: {why}')
     return rows
 
@@ -445,6 +447,31 @@ def _step(label):
 
 def _ok(text):
     print(f"  {style.check()} {text}")
+
+
+def old_daemon_installed() -> str | None:
+    """The old service's unit, if its file is on this machine. Does not start or stop it."""
+    from brr.daemon_install import linux, macos
+    if linux.supported() and linux.unit_path().is_file():
+        return linux.SERVICE_UNIT
+    if sys.platform == 'darwin' and macos.plist_path(label=macos.LABEL).is_file():
+        return macos.LABEL
+    return None
+
+
+def _offer_remove_old_daemon():
+    """Ask once to remove the pre-loom service. No is an answer; setup goes on."""
+    found = old_daemon_installed()
+    if not found:
+        return
+    print(f"  An old brnrd service is installed ({found}). It is the service from before the loom.")
+    answer = _ask('Remove it?')
+    if answer.lower() in ('y', 'yes'):
+        from brr import daemon_install
+        daemon_install.uninstall(prompt_linger=False, assume_yes_disable_linger=True)
+        _ok('removed the old service')
+    else:
+        print('  Left the old service in place.')
 
 
 def _ask(question, default=''):
@@ -1231,6 +1258,7 @@ def main(argv=None):
     if args.step is None and not args.kind and _status(home) is not None:
         return 0
     try:
+        _offer_remove_old_daemon()
         before = _loom_settings(home)
         has_harness = _choose_body(home)
         if not has_harness:

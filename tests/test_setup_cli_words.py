@@ -222,3 +222,47 @@ def test_the_front_door_and_the_loom_name_setup_ai():
     assert gate_code == 0
     assert 'brnrd setup channel' in gate_out
     assert 'brnrd setup ai' in gate_out
+
+
+def test_the_old_install_refuses_beside_a_loom_home(tmp_path, monkeypatch):
+    """`brnrd daemon install` stops before the old service when a loom home is here."""
+    root = _home(tmp_path)
+    monkeypatch.delenv('BRNRD_HOME', raising=False)
+    monkeypatch.setattr('brr.loom.runtime.home.found_homes', lambda: [root.resolve()])
+    called = []
+    monkeypatch.setattr('brr.daemon_install.install', lambda **kw: called.append(kw) or 0)
+    code, out, err = _run(['daemon', 'install'])
+    text = out + err
+    assert called == []
+    assert code != 0
+    assert 'nothing was installed' in text
+    assert 'brnrd setup channel' in text
+    assert str(root.resolve()) in text
+    assert 'account connect' not in text
+
+
+def test_the_old_connect_refuses_beside_a_loom_home_without_a_checkout(tmp_path, monkeypatch):
+    """`brnrd account connect` stops before asking for a git folder."""
+    root = _home(tmp_path)
+    monkeypatch.delenv('BRNRD_HOME', raising=False)
+    monkeypatch.setattr('brr.loom.runtime.home.found_homes', lambda: [root.resolve()])
+    monkeypatch.chdir(tmp_path)
+    code, out, err = _run(['account', 'connect'])
+    text = out + err
+    assert code != 0
+    assert 'nothing was installed' in text
+    assert 'brnrd setup channel' in text
+    assert 'not a git' not in text.lower()
+    assert 'account connect' not in text
+
+
+def test_the_old_install_still_runs_when_no_loom_home_is_present(tmp_path, monkeypatch):
+    """No loom home: the verb still installs the old service."""
+    monkeypatch.delenv('BRNRD_HOME', raising=False)
+    monkeypatch.setattr('brr.loom.runtime.home.found_homes', lambda: [])
+    called = []
+    monkeypatch.setattr('brr.daemon_install.install', lambda **kw: called.append(True) or 0)
+    code, out, err = _run(['daemon', 'install'])
+    assert called == [True]
+    assert code == 0
+    assert 'brnrd setup channel' not in out + err

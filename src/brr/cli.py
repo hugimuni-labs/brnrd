@@ -7509,7 +7509,34 @@ def cmd_daemon_status(args):
     return daemon_install.status(direct_brr_dir=_maybe_brr_dir())
 
 
+def _loom_home_beside() -> Path | None:
+    """A loom home already on this machine. The old daemon must not install beside it."""
+    from .loom.runtime.home import found_homes, is_home
+    env = os.environ.get("BRNRD_HOME")
+    if env:
+        path = Path(env).expanduser()
+        if is_home(path):
+            return path.resolve()
+    found = found_homes()
+    return found[0] if found else None
+
+
+def _refuse_old_daemon_beside_loom() -> None:
+    """The old connect and install stop here. The loom calls the install library itself."""
+    home = _loom_home_beside()
+    if home is None:
+        return
+    import sys
+    sys.stderr.write(
+        "This command installs the old brnrd service. A loom home is already here "
+        f"({home}), so nothing was installed.\n"
+        "Run `brnrd setup channel` to link a chat or brnrd.dev.\n"
+    )
+    raise SystemExit(1)
+
+
 def cmd_daemon_install(args):
+    _refuse_old_daemon_beside_loom()
     from . import daemon_install
     return daemon_install.install(
         no_start=args.no_start,
@@ -7554,6 +7581,7 @@ def cmd_brnrd_connect(args):
 
     from .gates import cloud
 
+    _refuse_old_daemon_beside_loom()
     repo_root = _repo_root()
     brr_dir = _brr_dir_for_repo(repo_root)
     url = args.url_option or args.url or os.environ.get("BRNRD_URL", "https://brnrd.dev")
