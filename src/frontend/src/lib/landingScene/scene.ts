@@ -1698,11 +1698,75 @@ vec3 obsEnv(vec3 d) {
 	const CORET = { value: new T.Vector4(0.77, 0.67, 0.49, 0.6) };
 	const KEY = { value: new T.Vector3(0, 0, 1) },
 		KEYW = new T.Vector3(-0.55, -0.5, 0.67).normalize();
+	/* the stones' stage, on its own clock: scroll picks the goal, never the frame (P27).
+	   built is (drop, 0) or (lay, 1); shed is (drop, 1) or (lay, 0). Going down, built to shed
+	   is the drop and shed to built is the laying; going up plays the same edge in reverse.
+	   A new goal mid-way turns the running motion round (P28). */
+	const DROP_S = 1.1,
+		LAY_S = 2.5,
+		DEAL = 0.16; // one stone's share of the laying
+	const STAGE = { kind: 'lay' as 'drop' | 'lay', p: 1, goal: 1 };
+	let dealt: { w: World; at: Float32Array } | undefined;
+	function stage(goal: 'built' | 'shed', forward = true, snap = false) {
+		const S = STAGE,
+			still = S.p === S.goal && (S.p === 0 || S.p === 1);
+		if (still) {
+			const built = S.kind === 'drop' ? S.p === 0 : S.p === 1;
+			if (built === (goal === 'built')) return;
+			if (goal === 'shed') {
+				S.kind = forward ? 'drop' : 'lay';
+				S.p = forward ? 0 : 1;
+			} else {
+				S.kind = forward ? 'lay' : 'drop';
+				S.p = forward ? 0 : 1;
+			}
+		}
+		S.goal = (goal === 'built') === (S.kind === 'lay') ? 1 : 0;
+		if (snap) S.p = S.goal;
+	}
+	function stageAt(kind: 'drop' | 'lay', p: number) {
+		STAGE.kind = kind;
+		STAGE.p = STAGE.goal = clamp(p, 0, 1);
+	}
+	function stageStep(dt: number) {
+		const S = STAGE,
+			k = dt / (S.kind === 'drop' ? DROP_S : LAY_S);
+		S.p = S.p < S.goal ? Math.min(S.goal, S.p + k) : Math.max(S.goal, S.p - k);
+	}
+	// each stone's turn in the laying: orbit by orbit from the centre out, round each orbit in order
+	function dealOrder(w: World) {
+		if (dealt?.w === w) return dealt.at;
+		const ring = new Map<number, number[]>();
+		const rad = new Map<number, number>();
+		w.blocks.forEach((b, i) => {
+			if (b.core || !b.hp) return;
+			const key = w.groups[b.g].ring ?? b.g;
+			(ring.get(key) ?? ring.set(key, []).get(key)!).push(i);
+			rad.set(key, (rad.get(key) ?? 0) + Math.hypot(b.p.x, b.p.z));
+		});
+		const rings = [...ring.keys()].sort(
+			(a, b) => rad.get(a)! / ring.get(a)!.length - rad.get(b)! / ring.get(b)!.length
+		);
+		const at = new Float32Array(w.blocks.length);
+		const order = rings.flatMap((k) =>
+			ring.get(k)!.sort((a, b) => {
+				const A = w.blocks[a].p,
+					B = w.blocks[b].p;
+				return Math.atan2(A.z, A.x) - Math.atan2(B.z, B.x);
+			})
+		);
+		order.forEach((i, n) => (at[i] = order.length > 1 ? n / (order.length - 1) : 0));
+		dealt = { w, at };
+		return at;
+	}
 	function frame(time: number) {
 		const w = W;
 		if (!w) return;
 		const u = P.session;
 		const casts = P.pieces === 'casts';
+		const lay = STAGE.kind === 'lay' && STAGE.p < 1,
+			drop = STAGE.kind === 'drop' && STAGE.p > 0 ? STAGE.p : 0,
+			deal = dealOrder(w);
 		for (const s of w.slabs) s.act = 0;
 		// each group keeps its own angle and adds to it, so a speed slider changes the pace and never the place. each orbit of the iris has its own signed drift
 		const dT = time - (w.lastT || 0);
@@ -1809,6 +1873,7 @@ vec3 obsEnv(vec3 d) {
 				const up = smooth((u - 0.1 - b.s * 0.22) / 0.08),
 					down = smooth((u - 0.78 - b.s * 0.13) / 0.06);
 				t = up * (1 - down);
+				if (lay) t *= smooth((STAGE.p - deal[i] * (1 - DEAL)) / DEAL);
 				const e = smooth(t),
 					dist = _p.distanceTo(b.hp);
 				_p.lerpVectors(b.hp, _p, e);
@@ -1825,6 +1890,14 @@ vec3 obsEnv(vec3 d) {
 				} else _m.makeScale(0, 0, 0);
 				w.gm.setMatrixAt(i, _m);
 			} else w.gm.setMatrixAt(i, _m.makeScale(0, 0, 0));
+			if (drop && !b.core) {
+				// the whole wheel lets go at once: each stone falls to the floor and is gone there
+				const f = clamp((drop - b.s * 0.18) / 0.82, 0, 1);
+				_p.y *= 1 - f * f;
+				_q.multiply(_gq.setFromAxisAngle(XAX, f * f * (b.s - 0.5) * 3));
+				_s.multiplyScalar(Math.max(0.0001, 1 - smooth((f - 0.72) / 0.28)));
+				t *= 1 - f;
+			}
 			b.t = t;
 			_m.compose(_p, _q, _s);
 			(b.arc ? w.am : w.im).setMatrixAt(i, _m);
@@ -2418,6 +2491,7 @@ vec3 obsEnv(vec3 d) {
 		P.session = session;
 		const dt = clamp(time - lastTime, 0, 0.1);
 		lastTime = time;
+		stageStep(dt);
 		if (P.story) storyCam(session);
 		camUpdate(dt);
 		camera.updateMatrixWorld();
@@ -2451,5 +2525,16 @@ vec3 obsEnv(vec3 d) {
 		renderer.dispose();
 	}
 
-	return { resize, render, dispose, build, apply, setView, views: Object.keys(VIEWS) };
+	return {
+		resize,
+		render,
+		dispose,
+		build,
+		apply,
+		setView,
+		stage,
+		stageAt,
+		staging: () => STAGE.p !== STAGE.goal,
+		views: Object.keys(VIEWS)
+	};
 }
