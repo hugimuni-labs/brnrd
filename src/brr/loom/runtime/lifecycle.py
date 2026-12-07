@@ -2,6 +2,8 @@
 
 import os
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Callable
 
@@ -13,6 +15,25 @@ from .project import sender_threads
 from .selfrepo import ReadmeError, git, parse_readme, resolve_clone
 
 CLOSED = {"settled", "retired"}
+
+# What a long read calls as it gets past each thread: the tick's lease renewal.
+# A context variable, so the board's threads never renew for a loop that hangs.
+_PROGRESS: ContextVar[Callable[[], None] | None] = ContextVar("progress", default=None)
+
+
+@contextmanager
+def keeping(hook: Callable[[], None]):
+    token = _PROGRESS.set(hook)
+    try:
+        yield
+    finally:
+        _PROGRESS.reset(token)
+
+
+def progressed() -> None:
+    hook = _PROGRESS.get()
+    if hook is not None:
+        hook()
 DONE_KINDS = ("pr", "issue", "doc", "research", "file", "answer", "post", "action")
 
 
@@ -349,6 +370,7 @@ def closing_commit(home: Home, thread: str, tree: tuple[str, dict[str, str]] | N
     blob = blobs.get(path, "")
     key = (str(home.root), thread, blob)
     if key not in _closing:
+        progressed()
         _closing[key] = _closing_commit(home, path)
     return _closing[key]
 
@@ -459,6 +481,7 @@ def main_snapshot(home: Home, tree: tuple[str, dict[str, str]] | None = None) ->
         blobs = {p.relative_to(repo).as_posix(): "" for p in (repo / "threads").glob("*/README.md")}
     result = {}
     for path, blob in blobs.items():
+        progressed()
         parts = path.split("/")
         if len(parts) == 3 and parts[2] == "README.md":
             try:
