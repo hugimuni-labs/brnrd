@@ -513,3 +513,21 @@ def test_the_gauge_counts_inherited_bodies(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(loom, "fold", lambda facts: SimpleNamespace(holder=holder))
     monkeypatch.setattr(loom, "body_alive", lambda room: not room.name.endswith("two"))
     assert loom._live_bodies(home) == 1
+
+
+def test_a_merge_between_two_ticks_reaches_the_watcher(tmp_path: Path) -> None:
+    """The claimed receipts are kept across ticks; a ``pr.merged`` must still rebuild them."""
+    from brr.loom.runtime.ledger import Fact, append
+    from brr.loom.runtime.waits import Watcher
+    root = _home(tmp_path)
+    home, router, bodies = Home(root), Router(Home(root)), {}
+    router.watcher = Watcher()
+    claim = {"thread": "w-1", "repo": "brnrd", "number": 7, "head": "a" * 40}
+    append(home, Fact(kind="pr.opened", by="strand:s-aaaa-test",
+                      data={**claim, "url": "https://github.com/o/r/pull/7"}))
+    tick_once(home, bodies, "fake", "haiku", router)
+    assert router.watcher.prs == {"o/r#7"}
+    append(home, Fact(kind="pr.merged", by="strand:s-aaaa-test", data={**claim, "merge_commit": "b" * 40}))
+    tick_once(home, bodies, "fake", "haiku", router)
+    assert router.watcher.prs == set()
+    assert router.watcher.owners == {"o/r#7": "w-1"}
