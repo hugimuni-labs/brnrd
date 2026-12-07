@@ -426,7 +426,7 @@ def _refused_server():
     return server, seen
 
 
-def test_a_refused_token_is_named_and_relinked_on_yes(tmp_path):
+def test_a_refused_token_is_named_and_relinked_only_on_yes(tmp_path):
     """A 401 is plain words naming the account the gate holds. Yes clears the key and pairs again."""
     from brr.gates import cloud
     server, seen = _refused_server()
