@@ -197,11 +197,12 @@ def _about(about) -> dict:
 class Health:
     """The guard ``run()`` passes each loop step through."""
 
+    #: Called after each step the loop gets past; the loop sets it to the router's ``keep``.
+    progress = None
+
     def __init__(self, home, facts, log):
         self.home, self.log = home, log
         self.install = home.install_id()
-        #: Called after each step the loop gets past; the loop sets it to the router's ``keep``.
-        self.progress = None
         self.streaks: dict[str, Streak] = {}
         self.episodes: dict[str, Episode] = {}
         for fact in open_streaks(facts, self.install):
