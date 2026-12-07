@@ -425,6 +425,12 @@
 		font-size: 0.8rem;
 		color: var(--quiet);
 	}
+	/* a phone already has the layer's own shade under the copy (scene.css); the scrim only tops it up */
+	@media (max-width: 760px) {
+		.scrim::before {
+			background: rgb(7 8 8 / 40%);
+		}
+	}
 	@media (max-width: 640px) {
 		.trail li {
 			grid-template-columns: 1fr;
