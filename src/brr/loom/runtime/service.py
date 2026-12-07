@@ -955,6 +955,8 @@ WEB_SETUP = "brnrd setup channel --kind web --wait 0"
 LOOM_USAGE = (
     "usage: brnrd loom install [--home PATH] [--no-start] [--dry-run] [--dev] | uninstall | start | stop | restart | status | logs | where | config [edit | set KEY VALUE] | check\n"
     "\n"
+    "Add or change the AI: brnrd setup ai\n"
+    "Add or mend a channel: brnrd setup channel\n"
     f"Local board: {WEB_SETUP}\n"
     "Enables the loopback page, prints its URL and starts the loom.\n\n"
     "The loom is the service brnrd's resident runs on. A body's own verbs\n"

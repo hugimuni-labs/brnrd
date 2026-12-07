@@ -948,9 +948,57 @@ def _choose_body(home) -> bool:
     _ok(f"{choice} (kept)" if choice == current else choice)
     if len(order) > 1:
         print(f"  {style.dim('then ' + ', '.join(order[1:]) + ' when ' + head + ' is out of fuel or missing')}")
-    print(f"  {style.dim('Change it any time: brnrd setup, or bodies.order in loom/preferences.toml.')}")
+    print(f"  {style.dim('Change it any time: brnrd setup ai, or bodies.order in loom/preferences.toml.')}")
 
     return True
+
+
+def _sign_in_command(shell, reason):
+    """The login command when ``reason`` is a sign-in failure, else None.
+
+    A fuel check that failed for some other reason is not a sign-in.
+    """
+    text = (reason or '').lower()
+    loginish = any(word in text for word in (
+        'not logged', 'not signed', 'sign in', '/login', 'log in', 'login',
+    ))
+    grok_auth = shell == 'grok' and any(bit in text for bit in (
+        '401', 'access key', 'auth.json',
+    ))
+    if not loginish and not grok_auth:
+        return None
+    return {
+        'claude': 'run claude, then /login',
+        'codex': 'run codex login',
+        'grok': 'run grok login',
+    }.get(shell, f'sign in to {shell}')
+
+
+def _say_harnesses(home):
+    """Installed harnesses left out of the order, and ones that are not signed in."""
+    from .adapters import _preferences, default_order
+    from .service import _windows
+    chosen = _preferences(home)[1].get('bodies.order')
+    order = list(chosen) if isinstance(chosen, list) else None
+    installed = [shell for shell in default_order() if shutil.which(shell)]
+    if not installed:
+        return
+    readings = _read_fuel(home.root, installed, _windows)
+    for shell in installed:
+        if order is not None and shell not in order:
+            print(f"  {style.dot()} {shell} is installed and not in the order: brnrd setup ai")
+        reading = readings.get(shell, SLOW)
+        if reading is SLOW or isinstance(reading, list):
+            continue
+        command = _sign_in_command(shell, str(reading or ''))
+        if command:
+            print(f"  {style.dot()} {shell} is not signed in: {command}")
+
+
+def _say_next():
+    """The two commands a set-up home can run next, dark door or not."""
+    print(f"  {style.dim('Change or add the AI: brnrd setup ai')}")
+    print(f"  {style.dim('Add or mend a channel: brnrd setup channel')}")
 
 
 def _status(home):
@@ -967,11 +1015,10 @@ def _status(home):
     if body:
         _ok(f"thinks with {body}")
     else:
-        print(f"  {style.cross()} no AI chosen yet: run brnrd setup channel")
-    dark = False
+        print(f"  {style.cross()} no AI chosen yet: run brnrd setup ai")
+    _say_harnesses(home)
     for name, (_kind, live, what) in door_states(home).items():
         if live is False:
-            dark = True
             print(f"  {style.cross()} talks over {name}, but {what}: brnrd setup channel connects it again")
         else:
             _ok(f"talks over {name}" + (f" ({what})" if what else ''))
@@ -979,8 +1026,7 @@ def _status(home):
         _ok('running')
     else:
         print(f"  {style.dot()} not running: start it with `brnrd loom install`")
-    if not dark:
-        print(f"  {style.dim('Add or mend a door: brnrd setup channel. Change the AI: brnrd setup channel.')}")
+    _say_next()
     return 0
 
 
@@ -1020,20 +1066,54 @@ def _run_loom(home, before):
         else 'brnrd is running')
 
 
-def main(argv=None):
+def build_setup_parser(*, add_help=True):
+    """The `brnrd setup` parser. `-h` and `setup help` both print this."""
     parser = argparse.ArgumentParser(
         prog='brnrd setup',
-        epilog='Local loom board: brnrd setup channel --kind web --wait 0 '
-               '(enable the loopback page, print its URL and start the loom).')
-    parser.add_argument('step', nargs='?', choices=['channel'])
-    parser.add_argument('--home')
-    parser.add_argument('--kind')
-    parser.add_argument('--name')
-    parser.add_argument('--person')
-    parser.add_argument('--timeout', type=float, default=180)
-    parser.add_argument('--wait', type=float, default=600,
-                        help='seconds to wait for brnrd to answer your first message; 0 skips')
+        description=(
+            'Set up brnrd, or change what is already set up.\n'
+            '\n'
+            'Steps:\n'
+            '  ai       choose which AI brnrd thinks with\n'
+            '  channel  add or mend a door, and reconnect a chat\n'
+            '\n'
+            'Omit the step on a set-up home to see where things stand.\n'
+            'Omit it on a new home to run first setup.'
+        ),
+        epilog=(
+            'First setup: brnrd setup\n'
+            'Add or change the AI: brnrd setup ai\n'
+            'Reconnect a chat: brnrd setup channel\n'
+            'Local board: brnrd setup channel --kind web --wait 0'
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        add_help=add_help,
+    )
+    parser.add_argument(
+        'step', nargs='?',
+        help='ai, channel, or help; omit it to see this home or to run first setup',
+    )
+    parser.add_argument('--home', help='loom home to use; default is the one the loom service runs')
+    parser.add_argument('--kind', help='connect this one door and skip the door menu')
+    parser.add_argument('--name', help='name for the new channel')
+    parser.add_argument('--person', help='person folder to pair as')
+    parser.add_argument(
+        '--timeout', type=float, default=180,
+        help='seconds to wait while a door pairs',
+    )
+    parser.add_argument(
+        '--wait', type=float, default=600,
+        help='seconds to wait for brnrd to answer the first message; 0 skips',
+    )
+    return parser
+
+
+def main(argv=None):
+    parser = build_setup_parser()
     args = parser.parse_args(argv)
+    if args.step not in (None, 'ai', 'channel'):
+        parser.print_help()
+        raise SystemExit(0 if args.step == 'help' else 2)
     # Pair the home the operator controls with loom status/where/install.
     from .service import _lock_held, _service_home
     home = Home(_service_home(args.home)[0])
@@ -1043,6 +1123,17 @@ def main(argv=None):
     from brr import __version__
     print(f"{style.bold('brnrd')} {style.dim(__version__)} {style.dim('· guided setup')}")
     print(f"{style.dim('home:')} {style.accent(str(home.root))}")
+    if args.step == 'ai':
+        try:
+            if not _choose_body(home):
+                print('  Install Claude Code (https://claude.com/claude-code) or Codex '
+                      '(https://developers.openai.com/codex/cli/), then run brnrd setup ai.')
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            raise SystemExit(str(exc)) from None
+        except KeyboardInterrupt:
+            print()
+            raise SystemExit('Stopped; nothing past the last ✓ was changed.') from None
+        return 0
     if args.step is None and not args.kind and _status(home) is not None:
         return 0
     try:

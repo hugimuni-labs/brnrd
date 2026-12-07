@@ -159,7 +159,7 @@ def add_parser(sub):
     parser = sub.add_parser("mcp-key", help="save a kit's MCP key in the OS credential store")
     parser.add_argument("server", help="kit/server (use @commit if ambiguous)")
     parser.add_argument("key", help="environment variable name declared by the server")
-    parser.add_argument("--home")
+    parser.add_argument("--home", help="loom home whose credential store gets the key")
     parser.set_defaults(func=write_key)
 
 
