@@ -18,6 +18,7 @@ that was told and then stays up ``CLEAR_AFTER`` seconds ends with one passive
 from __future__ import annotations
 
 import re
+import sys
 import threading
 import time
 import traceback
@@ -199,6 +200,8 @@ class Health:
     def __init__(self, home, facts, log):
         self.home, self.log = home, log
         self.install = home.install_id()
+        #: Called after each step the loop gets past; the loop sets it to the router's ``keep``.
+        self.progress = None
         self.streaks: dict[str, Streak] = {}
         self.episodes: dict[str, Episode] = {}
         for fact in open_streaks(facts, self.install):
@@ -227,7 +230,8 @@ class Health:
         watchdog = None
         if overrun is not None:
             begun = time.monotonic()
-            watchdog = threading.Timer(overrun, self._overran, (step, overrun, about))
+            watchdog = threading.Timer(overrun, self._overran,
+                                       (step, overrun, about, threading.get_ident()))
             watchdog.daemon = True
             watchdog.start()
         try:
@@ -252,12 +256,19 @@ class Health:
                 if late is not None:
                     self._passed(step + ".overrun", late,
                                  {"seconds": round(time.monotonic() - begun, 3), **_about(about)})
+            if self.progress is not None and step != "keep":
+                self.guard("keep", self.progress, backoff=False)
 
-    def _overran(self, step: str, limit: float, about) -> None:
+    def _overran(self, step: str, limit: float, about, ident: int) -> None:
+        # Where the step is while it is still there: an overrun with no stack names no cause.
+        frame = sys._current_frames().get(ident)
+        stack = [f"{Path(f.filename).name}:{f.lineno}:{f.name}"
+                 for f in traceback.extract_stack(frame, limit=12)] if frame is not None else []
+        self.log(self.home, f"overrun: {step} at " + " < ".join(reversed(stack)))
         try:
             raise TimeoutError(f"{step} still running after {limit:g}s, past the router lease")
         except TimeoutError as exc:
-            self._failed(step + ".overrun", exc, backoff=False, extra={"seconds": limit, **_about(about)})
+            self._failed(step + ".overrun", exc, backoff=False, extra={"seconds": limit, "stack": stack, **_about(about)})
 
     def _failed(self, step: str, exc: Exception, backoff: bool, extra: dict | None = None) -> None:
         error = f"{type(exc).__name__}: {exc}"[:300]
