@@ -1,0 +1,368 @@
+"""A stopped call dies with its body. A live body's stopped call survives the reap.
+
+The body-end case goes through a real loom: the jack pauses a setsid parent,
+the body kills that parent while it is stopped, the sleep is reparented to
+pid 1 still in state T, and the body's own exit has to finish it. The sweep
+goes through ``Reaper._pass``.
+"""
+
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+from brr import pause
+from brr.daemon2.facts import Fact
+from brr.loom.runtime import pausing, reap
+from brr.loom.runtime.home import Home
+from brr.loom.runtime.ledger import append, inject_letter, read_facts
+
+from _step import Loom, wait_until, write_thread
+from test_lifecycle import bodies
+
+
+def test_the_modules_under_test_are_this_checkout():
+    root = Path(__file__).resolve().parents[2]
+    assert Path(reap.__file__).resolve().is_relative_to(root / "src")
+    assert Path(pausing.__file__).resolve().is_relative_to(root / "src")
+
+
+def _stat(pid: int) -> str:
+    out = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
+    return out.stdout.strip()[:1]
+
+
+def _ppid(pid: int) -> int:
+    out = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True)
+    text = out.stdout.strip()
+    return int(text) if text.isdigit() else 0
+
+
+def _footprint(pid: int) -> str:
+    """How much the stopped process holds, before the pass removes it.
+
+    Linux CI has no `footprint`. ``VmRSS`` is the resident size there.
+    macOS reports the `Footprint:` line, e.g. `976 KB`.
+    """
+    status = Path(f"/proc/{pid}/status")
+    if status.is_file():
+        for line in status.read_text(errors="replace").splitlines():
+            if line.startswith("VmRSS:"):
+                return line.split(":", 1)[1].strip()
+        return ""
+    tool = Path("/usr/bin/footprint")
+    if not tool.is_file():
+        return ""
+    out = subprocess.run([str(tool), "-p", str(pid), "--noCategories"],
+                         capture_output=True, text=True, check=False)
+    found = re.search(r"Footprint:\s+(\S+\s+\S+)", out.stdout)
+    return found.group(1) if found else ""
+
+
+def _gone(pid: int) -> bool:
+    return _stat(pid) in ("", "Z")
+
+
+def _kill(pid: int) -> None:
+    for sig in (signal.SIGCONT, signal.SIGKILL):
+        try:
+            os.kill(pid, sig)
+        except (ProcessLookupError, PermissionError):
+            return
+
+
+def _wait(predicate, timeout: float = 5.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.05)
+    return predicate()
+
+
+def _write(path: Path, text: str) -> None:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+    os.write(fd, text.encode())
+    os.close(fd)
+
+
+# Parent calls setsid and forks; the child execs sleep in that session, then
+# the parent is stopped and killed. The sleep stays T, ppid 1, in the dead
+# leader's group. That is the leak.
+_ORPHAN = """
+import os, sys, time
+os.setsid()
+child = os.fork()
+if child == 0:
+    fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+    os.write(fd, str(os.getpid()).encode())
+    os.close(fd)
+    os.execv("/bin/sleep", ["sleep", "300"])
+fd = os.open(sys.argv[2], os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+os.write(fd, str(os.getpid()).encode())
+os.close(fd)
+time.sleep(300)
+"""
+
+_HOLDER = """
+import fcntl, os, sys, time
+os.setsid()
+fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o644)
+fcntl.flock(fd, fcntl.LOCK_EX)
+child = os.fork()
+if child == 0:
+    os.setsid()
+    out = os.open(sys.argv[2], os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+    os.write(out, str(os.getpid()).encode())
+    os.close(out)
+    os.execv("/bin/sleep", ["sleep", "300"])
+out = os.open(sys.argv[3], os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+os.write(out, str(os.getpid()).encode())
+os.close(out)
+time.sleep(300)
+"""
+
+
+def _spawn(script: str, *args: str) -> subprocess.Popen:
+    return subprocess.Popen([sys.executable, "-c", script, *args])
+
+
+def _read_pid(path: Path) -> int:
+    assert _wait(lambda: path.is_file() and path.stat().st_size > 0), f"no pid in {path.name}"
+    return int(path.read_text())
+
+
+def _started(pid: int) -> float:
+    found = next((proc.started_at for proc in pause.list_all_processes() if proc.pid == pid), None)
+    assert found is not None, pid
+    return found
+
+
+def _lstart(pid: int) -> str:
+    out = subprocess.run(["ps", "-ww", "-p", str(pid), "-o", "lstart="],
+                         capture_output=True, text=True, check=False,
+                         env={**os.environ, "LC_ALL": "C"})
+    text = out.stdout.strip()
+    assert text, pid
+    return text
+
+
+def _orphan(directory: Path) -> tuple[int, int, float, str]:
+    """Stop a setsid parent and its sleep, kill the parent. Return sleep, leader, start, lstart."""
+    directory.mkdir(parents=True, exist_ok=True)
+    child_file, leader_file = directory / "child", directory / "leader"
+    proc = _spawn(_ORPHAN, str(child_file), str(leader_file))
+    try:
+        sleep_pid, leader = _read_pid(child_file), _read_pid(leader_file)
+        started, lstart = _started(leader), _lstart(leader)
+        os.kill(leader, signal.SIGSTOP)
+        os.kill(sleep_pid, signal.SIGSTOP)
+        assert _wait(lambda: _stat(sleep_pid) == "T" and _stat(leader) == "T")
+        os.kill(leader, signal.SIGKILL)
+        proc.wait(timeout=5)
+        assert _wait(lambda: _stat(sleep_pid) == "T" and _ppid(sleep_pid) == 1), (
+            f"sleep {_stat(sleep_pid)} ppid {_ppid(sleep_pid)}")
+        assert os.getpgid(sleep_pid) == leader and os.getsid(sleep_pid) == leader
+        return sleep_pid, leader, started, lstart
+    except Exception:
+        _kill(proc.pid)
+        raise
+
+
+def _record(port: Path, leader: int, started: float) -> None:
+    now = time.time()
+    pause.write_paused_record(port, [{
+        "pid": leader, "argv": "python setsid-parent", "started_at": started,
+        "stopped_at": now, "resumes_at": now + 600,
+        "pgid": leader, "sid": leader, "groups": [leader], "sessions": [leader],
+    }])
+
+
+def _begin(home: Home, strand: str, pid: int, lstart: str, *, at: float | None = None) -> None:
+    when = datetime.fromtimestamp(time.time() if at is None else at, timezone.utc).isoformat()
+    append(home, Fact(
+        kind="body.started", by="loom:0001", id=f"body.started:{strand}:1", at=when,
+        data={"strand": strand, "gen": 1, "pid": pid, "shell": "fake", "core": "test",
+              "readme": "x", "lstart": lstart}))
+
+
+def _etime(pid: int) -> int:
+    rows = pause.stopped_processes() or []
+    return next((row.age for row in rows if row.pid == pid), -1)
+
+
+def test_a_body_ending_kills_the_stopped_sleep_its_parent_left(tmp_path, monkeypatch):
+    """The recorded setsid parent is already dead when the body exits.
+
+    Today's release only SIGCONTs a pid that still matches, so the sleep
+    stays T under pid 1. The body's exit is the real caller.
+    """
+    monkeypatch.setattr(pausing, "MIN_AGE", 0.4)
+    root = tmp_path / "home"
+    write_thread(root, "work", "Worker", "work", wait="30")
+    started, seen, go = root / "started", root / "seen", root / "go"
+    child_file, parent_file = root / "child.pid", root / "parent.pid"
+    work = root / "work.py"
+    _write(work, _ORPHAN)
+    bodies(root, f'''import os, signal, subprocess, sys, time
+from pathlib import Path
+from brr.loom.runtime.fakebody import Ctx
+ctx = Ctx(Path(sys.argv[1]))
+own = ctx.thread
+for letter in ctx.owed():
+    ctx.send(f"thread:{{own}}", note="on it", re=letter.id)
+while ctx.jack("post").letters:
+    time.sleep(0.03)
+time.sleep(0.2)
+child_file, parent_file = Path({str(child_file)!r}), Path({str(parent_file)!r})
+subprocess.Popen(["/bin/sh", "-c", ": fake-tool-wrapper; {sys.executable} {str(work)!r} "
+                  + str(child_file) + " " + str(parent_file)])
+while not (child_file.is_file() and parent_file.is_file() and child_file.stat().st_size
+           and parent_file.stat().st_size):
+    time.sleep(0.02)
+ctx.handoff({str(started)!r}, "1")
+paused = ctx.room / "port" / ".paused.json"
+while not paused.is_file():
+    time.sleep(0.02)
+os.kill(int(parent_file.read_text()), signal.SIGKILL)
+ctx.handoff({str(seen)!r}, child_file.read_text())
+while not Path({str(go)!r}).exists():
+    time.sleep(0.05)
+''')
+    (root / "loom/bodies/fake/jack").write_text("hooks\n")
+    (root / "loom/bodies/fake/pause").write_text("fake-tool-wrapper\n")
+    inject_letter(root, to="thread:work", body="run the long check")
+    loom = Loom(root)
+    child = None
+    loom.start()
+    try:
+        wait_until(started.exists, 20, loom.dump)
+        time.sleep(0.3)
+        inject_letter(root, to="thread:work", body="stop: wrong branch")
+        wait_until(seen.exists, 20, loom.dump)
+        child = int(seen.read_text())
+        assert _wait(lambda: _stat(child) == "T" and _ppid(child) == 1), (
+            f"orphan shape {_stat(child)} ppid {_ppid(child)}")
+        before = _footprint(child)
+        print(f"FOOTPRINT body-end before {before}", flush=True)
+        assert before, "footprint returned nothing for the stopped sleep"
+        go.write_text("1")
+        wait_until(lambda: any(fact.kind == "released" for fact in loom.facts()), 20, loom.dump)
+        assert _gone(child), f"stopped sleep {child} outlived the body ({_stat(child)}); footprint was {before}"
+    finally:
+        go.write_text("1")
+        if child is not None:
+            _kill(child)
+        loom.halt()
+    assert not loom.errors
+
+
+def test_the_reap_pass_kills_a_gone_bodys_stopped_child_and_spares_a_live_one(tmp_path, monkeypatch):
+    """``Reaper._pass`` is the caller. An unrecorded sleep is not the loom's."""
+    monkeypatch.setattr(reap, "floor", lambda path: (1 << 62, 1))
+    home = Home(tmp_path / "home", install="0001")
+    pause_room, sess_room, live_room = (home.room(name) for name in ("0001-pause", "0001-sess", "0001-live"))
+    for room in (pause_room, sess_room, live_room):
+        (room / "port").mkdir(parents=True)
+    kill: list[int] = []
+    holder = None
+    try:
+        pause_sleep, pause_leader, pause_started, _lstart_pause = _orphan(tmp_path / "pause")
+        kill.append(pause_sleep)
+        _record(pause_room / "port", pause_leader, pause_started)
+        sess_sleep, sess_leader, _started_sess, sess_lstart = _orphan(tmp_path / "sess")
+        kill.append(sess_sleep)
+        # The sleep forked after the leader. The fact has to be that old, or a
+        # sweep that skips a process older than the body would spare this one.
+        _begin(home, "0001-sess", sess_leader, sess_lstart, at=_started_sess)
+
+        holder = _spawn(_HOLDER, str(live_room / ".body"), str(tmp_path / "live-child"), str(tmp_path / "live-holder"))
+        live_child = _read_pid(tmp_path / "live-child")
+        live_pid = _read_pid(tmp_path / "live-holder")
+        kill.append(live_child)
+        os.kill(live_child, signal.SIGSTOP)
+        assert _wait(lambda: _stat(live_child) == "T")
+        assert os.getsid(live_child) == live_child  # left the holder's session
+        _record(live_room / "port", live_child, _started(live_child))
+        _begin(home, "0001-live", live_pid, _lstart(live_pid))
+
+        stranger = subprocess.Popen(["/bin/sleep", "300"]).pid
+        kill.append(stranger)
+        os.kill(stranger, signal.SIGSTOP)
+        assert _wait(lambda: _stat(stranger) == "T")
+
+        before_pause, before_sess = _footprint(pause_sleep), _footprint(sess_sleep)
+        print(f"FOOTPRINT sweep pause-before {before_pause} sess-before {before_sess}", flush=True)
+        assert before_pause and before_sess
+        reaper = reap.Reaper(home, lambda *_: None)
+        reaper._pass()
+        assert reaper.failing is None, reaper.failing
+        assert _gone(pause_sleep), (
+            f"dead pause group still {_stat(pause_sleep)}; footprint was {before_pause}")
+        assert _gone(sess_sleep), (
+            f"dead body.started session still {_stat(sess_sleep)}; footprint was {before_sess}")
+        assert _stat(live_child) == "T", f"live body's stopped child was {_stat(live_child)}"
+        assert _stat(stranger) == "T", f"unrecorded sleep was {_stat(stranger)}"
+        facts = [fact for fact in read_facts(home) if fact.kind == "loom.stopped"]
+        assert {fact.data.get("pid") for fact in facts} == {pause_sleep, sess_sleep}
+        for fact in facts:
+            assert fact.by == "loom:0001" and fact.data["install"] == "0001"
+            assert fact.data["command"] == "sleep"
+            assert isinstance(fact.data["age"], int) and fact.data["age"] >= 0
+    finally:
+        for pid in kill:
+            _kill(pid)
+        if holder is not None and holder.poll() is None:
+            _kill(holder.pid)
+            holder.wait(timeout=5)
+
+
+def _run_started(tmp_path: Path, strand: str, *, at: float | None, wait_older: bool) -> tuple[str, list]:
+    """One dead body's session, through ``Reaper._pass``. Returns the sleep's state and its facts."""
+    home = Home(tmp_path / "home", install="0001")
+    (home.room(strand) / "port").mkdir(parents=True)
+    kill: list[int] = []
+    try:
+        sleep_pid, leader, _started_at, lstart = _orphan(tmp_path / strand)
+        kill.append(sleep_pid)
+        if wait_older:
+            assert _wait(lambda: _etime(sleep_pid) >= 2, timeout=8), _etime(sleep_pid)
+        _begin(home, strand, leader, lstart, at=at)
+        reaper = reap.Reaper(home, lambda *_: None)
+        reaper._pass()
+        assert reaper.failing is None, reaper.failing
+        state = _stat(sleep_pid)
+        facts = [fact for fact in read_facts(home)
+                 if fact.kind == "loom.stopped" and fact.data.get("pid") == sleep_pid]
+        return state, facts
+    finally:
+        for pid in kill:
+            _kill(pid)
+
+
+def test_the_reap_pass_spares_a_stopped_process_older_than_its_session(tmp_path, monkeypatch):
+    """The session id is a dead body pid, and this process started before that body.
+
+    A reused pid makes the numbers match. The process is older than the fact,
+    so it is not that body's child.
+    """
+    monkeypatch.setattr(reap, "floor", lambda path: (1 << 62, 1))
+    state, facts = _run_started(tmp_path, "0001-older", at=None, wait_older=True)
+    assert state == "T", state
+    assert facts == []
+
+
+def test_the_reap_pass_spares_a_stopped_process_behind_an_expired_fact(tmp_path, monkeypatch):
+    """A ``body.started`` fact older than the room's life does not name a session.
+
+    The sleep started after that fact, so age alone would not spare it.
+    """
+    monkeypatch.setattr(reap, "floor", lambda path: (1 << 62, 1))
+    at = time.time() - reap.ROOM_AGE - reap.EVERY - 60
+    state, facts = _run_started(tmp_path, "0001-expired", at=at, wait_older=False)
+    assert state == "T", state
+    assert facts == []

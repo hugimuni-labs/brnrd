@@ -74,6 +74,17 @@ class ProcInfo:
     command: str
 
 
+@dataclass(frozen=True)
+class Stopped:
+    """One process in state T. ``command`` is the kernel's short name, not argv."""
+
+    pid: int
+    pgid: int
+    sid: int
+    age: int
+    command: str
+
+
 def _run_ps(args: list[str]) -> str:
     try:
         completed = subprocess.run(
@@ -354,6 +365,7 @@ def pause_run_children(
     for child in candidates:
         if child.pid in stopped_pids:
             continue
+        members: list[int] = []
         for proc in _subtree_deepest_first(child, all_procs):
             if proc.pid in stopped_pids:
                 continue
@@ -364,6 +376,7 @@ def pause_run_children(
             except PermissionError:
                 continue
             stopped_pids.add(proc.pid)
+            members.append(proc.pid)
         records.append(
             {
                 "pid": child.pid,
@@ -371,6 +384,7 @@ def pause_run_children(
                 "started_at": child.started_at,
                 "stopped_at": now,
                 "resumes_at": now + cap_seconds,
+                **stopped_identity(child.pid, members),
             }
         )
     if not records:
@@ -548,17 +562,191 @@ def drop_pids(
     return dropped
 
 
-def release_all(outbox_dir: Path) -> list[dict[str, Any]]:
-    """Unconditional SIGCONT + clear — the run-end / terminal-status path.
+def stopped_identity(root: int, members: list[int]) -> dict[str, Any]:
+    """The group and session of ``root``, and of every process just stopped under it.
 
-    A run ending while a pause record is still on disk is a leak (spec step
-    5): the process it stopped has no daemon left to ever resume it. This
-    is the one call every terminal-status branch must make, regardless of
-    *how* the run ended (done, failed, stopped, crashed, swept as a
-    zombie) — same "unconditional cleanup" shape as
-    `_run_worker_and_finalize`'s own `finally:` block.
+    Stored on the pause record. A child whose parent has died is reparented
+    to init and is no longer found by walking parents, but it keeps this
+    group and session, which is how a later end still names it.
     """
-    return resume_pids(outbox_dir)
+    groups: set[int] = set()
+    sessions: set[int] = set()
+    root_pgid = root_sid = None
+    for pid in dict.fromkeys([root, *members]):
+        try:
+            pgid, sid = os.getpgid(pid), os.getsid(pid)
+        except OSError:
+            continue
+        groups.add(pgid)
+        sessions.add(sid)
+        if pid == root:
+            root_pgid, root_sid = pgid, sid
+    found: dict[str, Any] = {"groups": sorted(groups), "sessions": sorted(sessions)}
+    if root_pgid is not None:
+        found["pgid"] = root_pgid
+    if root_sid is not None:
+        found["sid"] = root_sid
+    return found
+
+
+def _integers(values) -> set[int]:
+    found = set()
+    for value in values:
+        if isinstance(value, bool) or not isinstance(value, int):
+            continue
+        if value > 1:
+            found.add(value)
+    return found
+
+
+def recorded_ownership(records: list[dict[str, Any]]) -> tuple[set[int], set[int]]:
+    """Process groups and sessions named by pause records."""
+    groups: set[int] = set()
+    sessions: set[int] = set()
+    for record in records:
+        groups |= _integers([record.get("pgid"), *(record.get("groups") or ())])
+        sessions |= _integers([record.get("sid"), *(record.get("sessions") or ())])
+    return groups, sessions
+
+
+def process_gone(pid: int) -> bool:
+    """True when ``pid`` is not a live process. A permission error means it is."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except OSError:
+        return False
+    return False
+
+
+def _etime_seconds(text: str) -> int:
+    try:
+        days, clock = text.split("-", 1) if "-" in text else ("0", text)
+        parts = [int(piece) for piece in clock.split(":")]
+    except ValueError:
+        return 0
+    if len(parts) == 3:
+        seconds = parts[0] * 3600 + parts[1] * 60 + parts[2]
+    elif len(parts) == 2:
+        seconds = parts[0] * 60 + parts[1]
+    elif len(parts) == 1:
+        seconds = parts[0]
+    else:
+        return 0
+    return int(days) * 86400 + seconds
+
+
+def stopped_processes() -> list[Stopped] | None:
+    """Every process in state T. None when the snapshot could not be read.
+
+    One ``ps``, and ``getsid`` only for the stopped rows: macOS ``ps`` prints
+    the session column as 0. The command column is ``ucomm``, never argv.
+    """
+    if not _POSIX_CAPABLE:
+        return []
+    try:
+        out = subprocess.run(
+            ["ps", "-ax", "-o", "pid=,pgid=,stat=,etime=,ucomm="],
+            capture_output=True, text=True, timeout=10, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if out.returncode != 0:
+        return None
+    found: list[Stopped] = []
+    for line in out.stdout.splitlines():
+        parts = line.split(None, 4)
+        if len(parts) < 5 or not parts[2].startswith("T"):
+            continue
+        try:
+            pid, pgid = int(parts[0]), int(parts[1])
+        except ValueError:
+            continue
+        if pid <= 1:
+            continue
+        try:
+            sid = os.getsid(pid)
+        except OSError:
+            continue
+        # maxsplit keeps the padding ps puts on ucomm; the fact wants the name.
+        found.append(Stopped(pid, pgid, sid, _etime_seconds(parts[3]), parts[4].strip()[:32]))
+    return found
+
+
+def owned_stopped(
+    records: list[dict[str, Any]], groups: set[int], sessions: set[int],
+    snapshot: list[ProcInfo] | None = None,
+) -> tuple[set[int], set[int]]:
+    """Groups and sessions this pause may reap.
+
+    A leader that is dead has not been reused. A leader that is alive is
+    ours only when it is still the recorded process. Anything else shares
+    the group with a runner, and killing the group would take the runner.
+    """
+    snapshot = list_all_processes() if snapshot is None else snapshot
+    matched = {proc.pid for record in records if (proc := _record_process(record, snapshot)) is not None}
+    return ({group for group in groups if process_gone(group) or group in matched},
+            {session for session in sessions if process_gone(session) or session in matched})
+
+
+def cont_kill(pids: set[int]) -> None:
+    """SIGCONT, then SIGKILL. A stopped process keeps other signals pending."""
+    for pid in pids:
+        if pid <= 1:
+            continue
+        for sig in (signal.SIGCONT, signal.SIGKILL):
+            try:
+                os.kill(pid, sig)
+            except (ProcessLookupError, PermissionError):
+                break
+
+
+def terminate_paused(records: list[dict[str, Any]]) -> None:
+    """Continue, then kill, the recorded pids, their children, and stopped
+    members of the groups and sessions this pause owns.
+
+    Parent-pid walks miss a child that was reparented to init after its
+    stopped parent died. The group stored at the stop still names it.
+    Only state T is taken from a group, so a running leader that shares
+    the group is not signalled.
+    """
+    if not records or not _POSIX_CAPABLE:
+        return
+    snapshot = list_all_processes()
+    targets: set[int] = set()
+    groups, sessions = recorded_ownership(records)
+    for record in records:
+        proc = _record_process(record, snapshot)
+        if proc is None:
+            continue
+        targets.add(proc.pid)
+        targets.update(item.pid for item in descendants(proc.pid, snapshot))
+    owned_groups, owned_sessions = owned_stopped(records, groups, sessions, snapshot)
+    if owned_groups or owned_sessions:
+        rows = stopped_processes()
+        if rows:
+            targets.update(row.pid for row in rows if row.pgid in owned_groups or row.sid in owned_sessions)
+    cont_kill(targets)
+
+
+def release_all(outbox_dir: Path) -> list[dict[str, Any]]:
+    """Continue, then terminate, what this pause stopped, and clear the record.
+
+    A run ending while a pause record is still on disk has nobody left to
+    resume it (spec step 5). SIGCONT alone leaves the work running, and a
+    recorded pid that has already died leaves its stopped children in
+    state T under init. This is the one call every terminal path makes,
+    however the run ended.
+    """
+    if not _POSIX_CAPABLE:
+        return []
+    records = read_paused_record(outbox_dir)
+    if not records:
+        return []
+    terminate_paused(records)
+    clear_paused_record(outbox_dir)
+    return records
 
 
 def overdue_records(

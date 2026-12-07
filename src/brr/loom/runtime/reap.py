@@ -25,6 +25,12 @@ what macOS purges on demand (``important``); below the disk floor
 ``disk`` raises, so the guard opens a degradation, and the pass runs at once;
 a pass that ends still under the floor prunes the package caches (``PRUNE``)
 and writes ``loom.pruned`` with the bytes it freed, which the gauge shows.
+The same pass kills a stopped process whose body is gone. Ownership is the
+process group or session recorded when the call was paused, or the session
+of a ``body.started`` pid that died inside ``STARTED_AGE``. A member of that
+session is taken only when it is no older than the fact. A live body's stopped
+call, and any process the loom did not record, is left alone. Each kill
+writes ``loom.stopped`` with the pid, its age and its command name.
 The pass runs off the loop: ``leftovers`` fetches into every room it reads.
 A tree is removed in a niced child, so the walk is not this process's CPU and
 does not hold its GIL; a child that cannot be spawned raises, which the pass
@@ -57,6 +63,12 @@ from pathlib import Path
 
 EVERY = 3600
 ROOM_AGE = 7 * 86400
+# A body.started fact older than this does not name a session the sweep may
+# kill. A room is removed on the pass after ROOM_AGE from release, and this
+# pass is hourly, so a fact older than that has outlived every room that
+# could still hold the body's pause file. The ledger keeps the pid for
+# months, and macOS reuses pids under 100000 inside that longer life.
+STARTED_AGE = ROOM_AGE + EVERY
 CLONE_AGE = 2 * 86400
 BROKEN_AGE = 14 * 86400
 LOG_MAX = 20 * 1024 * 1024
@@ -543,6 +555,105 @@ class Reaper:
                                data={"install": install, "ran": ran, "bytes": freed}))
         self.log(self.home, f"prune: {', '.join(ran)} freed {freed / 1024 ** 3:.2f} GB")
 
+    def _sweep_stopped(self, facts) -> None:
+        """Kill state-T processes whose owning body is gone.
+
+        One ``ps`` of stopped rows, not a tick. A room whose body still holds
+        ``.body``, and a ``body.started`` pid that is still that process, put
+        their groups and sessions on the live side. Live wins over dead when
+        a number is in both. A dead body's session comes from ``body.started``
+        only while the fact is inside ``STARTED_AGE``, and a stopped member of
+        it only when the member is no older than the fact. The ledger keeps
+        every body pid, and a reused pid must not kill a process that started
+        before that body, or one named by a fact that has outlived the room.
+        The pause file of a dead room is cleared only once none of its groups
+        or sessions still has a stopped member.
+        """
+        from brr import pause
+        from brr.daemon2.facts import Fact
+        from .ledger import append
+        from .loom import _ps_field, body_alive
+        rooms = self.home.root / "rooms"
+        if not rooms.is_dir():
+            return
+        live_pgid: set[int] = set()
+        live_sid: set[int] = set()
+        dead_groups: set[int] = set()
+        dead_sessions: set[int] = set()
+        dead_ports: list[tuple[Path, set[int], set[int]]] = []
+        for room in sorted(rooms.iterdir()):
+            if not room.is_dir() or room.name.startswith("."):
+                continue
+            records = pause.read_paused_record(room / "port")
+            groups, sessions = pause.recorded_ownership(records)
+            if body_alive(room):
+                live_pgid |= groups
+                live_sid |= sessions
+                continue
+            if not records:
+                continue
+            owned_groups, owned_sessions = pause.owned_stopped(records, groups, sessions)
+            dead_groups |= owned_groups
+            dead_sessions |= owned_sessions
+            dead_ports.append((room / "port", owned_groups, owned_sessions))
+        now = time.time()
+        # sid -> age of the youngest dead body.started still inside STARTED_AGE.
+        # The pid is the sid: a body is its own session (start_new_session).
+        started_ages: dict[int, float] = {}
+        for fact in facts:
+            if fact.kind != "body.started":
+                continue
+            try:
+                pid = int(fact.data.get("pid"))
+            except (TypeError, ValueError):
+                continue
+            if pid <= 1:
+                continue
+            if not pause.process_gone(pid):
+                if _ps_field(pid, "lstart") != fact.data.get("lstart"):
+                    continue
+                try:
+                    live_sid.add(os.getsid(pid))
+                    live_pgid.add(os.getpgid(pid))
+                except OSError:
+                    live_sid.add(pid)
+                continue
+            try:
+                fact_age = now - _seconds(fact.at)
+            except (TypeError, ValueError):
+                continue
+            if fact_age < 0 or fact_age > STARTED_AGE:
+                continue
+            held = started_ages.get(pid)
+            if held is None or fact_age < held:
+                started_ages[pid] = fact_age
+        dead_groups -= live_pgid
+        dead_sessions -= live_sid
+        if not dead_groups and not dead_sessions and not started_ages:
+            return
+        rows = pause.stopped_processes()
+        if rows is None:
+            return
+        victims = [row for row in rows if row.pgid not in live_pgid and row.sid not in live_sid
+                   and (row.pgid in dead_groups or row.sid in dead_sessions
+                        or (row.sid in started_ages and row.age <= started_ages[row.sid]))]
+        pause.cont_kill({row.pid for row in victims})
+        left = pause.stopped_processes()
+        if left is None:
+            return
+        gone = {row.pid for row in victims} - {row.pid for row in left}
+        install = self.home.install_id()
+        for row in victims:
+            if row.pid not in gone:
+                continue
+            append(self.home, Fact(
+                kind="loom.stopped", by=f"loom:{install}",
+                data={"install": install, "pid": row.pid, "age": row.age, "command": row.command}))
+        for port, groups, sessions in dead_ports:
+            if any(row.pgid in groups or row.sid in sessions for row in left):
+                continue
+            pause.clear_paused_record(port)
+
     def reap(self) -> None:
         from .project import projection_cache
         # One replay of this pass's facts, shared by every room and clone it judges.
@@ -562,6 +673,7 @@ class Reaper:
         if not rooms.is_dir():
             return
         facts = read_facts(home)
+        self._sweep_stopped(facts)
         # A room.reaped fact finishes its path only until the strand is leased again:
         # a reopened thread wakes its latest strand into a fresh room at that path.
         leased = {str(f.data.get("strand")): i for i, f in enumerate(facts) if f.kind == "lease"}

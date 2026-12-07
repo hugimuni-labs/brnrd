@@ -954,6 +954,8 @@ def _collect_exit(body: Body) -> int | None:
     except subprocess.TimeoutExpired:
         pass
     try:
+        # Continue, then kill, so a stopped member of this group does not stay in state T.
+        os.killpg(body.proc.pid, signal.SIGCONT)
         os.killpg(body.proc.pid, signal.SIGKILL)
     except OSError:
         pass
@@ -1085,7 +1087,13 @@ def _signal_group(pid: int, sig: int) -> None:
 
 
 def _end_group(pid: int) -> None:
-    """SIGTERM, then SIGKILL if the group is still there."""
+    """Continue the group, then SIGTERM, then SIGKILL if it is still there.
+
+    A stopped member of the body's own group ignores SIGTERM until it is
+    continued. A setsid child is another group; release finishes that from
+    the pause record.
+    """
+    _signal_group(pid, signal.SIGCONT)
     _signal_group(pid, signal.SIGTERM)
     deadline = time.monotonic() + 0.4
     while time.monotonic() < deadline:

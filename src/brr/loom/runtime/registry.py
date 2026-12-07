@@ -121,6 +121,7 @@ REGISTRY = (
     _kind("loom.recovered",    "loom",    "install step since count last episode? told? grade? up? seconds? bodies?", "loom",        "machine"),
     _kind("loom.moved",        "loom",    "install from to merges started mode? own?",                   "loom",        "global"),
     _kind("loom.pruned",       "loom",    "install ran bytes",                                "loom",        "machine"),
+    _kind("loom.stopped",      "loom",    "install pid age command",                          "loom",        "machine"),
     _kind("lease.fenced",      "loom",    "install gen why",                                  "loom",        "global"),
     _kind("lease.handed",      "loom",    "install gen prefer to",                            "loom",        "global",  once=True),
     _kind("machines.name",     "loom",    "install name",                                    "loom",        "global"),
