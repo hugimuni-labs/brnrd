@@ -487,3 +487,29 @@ def test_live_observation_window_never_delays_an_exit(tmp_path, monkeypatch):
         tick_once(home, bodies, "fake", "haiku", router)
         events = {fact.kind for fact in read_facts(home) if fact.data.get("strand") == strand}
         assert {"body.exited", "port.drained", "released"} <= events
+
+
+def test_a_tick_walks_the_mail_once_however_many_threads(tmp_path: Path, monkeypatch) -> None:
+    """reap-cost 2026-12-07: route walked every open letter once per thread, 300 times a tick."""
+    from brr.loom.runtime import router as router_module
+    root = _home(tmp_path)
+    home, router, bodies = Home(root), Router(Home(root)), {}
+    tick_once(home, bodies, "fake", "haiku", router)
+    walks = []
+    real = router_module.mail_by_thread
+    monkeypatch.setattr(router_module, "mail_by_thread", lambda *a: walks.append(1) or real(*a))
+    tick_once(home, bodies, "fake", "haiku", router)
+    assert walks == [1]
+
+
+def test_the_gauge_counts_inherited_bodies(tmp_path: Path, monkeypatch) -> None:
+    """After a re-exec the loop holds no ``Body`` for the bodies it inherited; they still run."""
+    from types import SimpleNamespace
+
+    from brr.loom.runtime import loom
+    home = Home(_home(tmp_path))
+    holder = {"w-1": (f"s-{home.install_id()}-one", 1), "w-2": (f"s-{home.install_id()}-two", 1),
+              "w-3": ("s-zzzz-away", 1)}
+    monkeypatch.setattr(loom, "fold", lambda facts: SimpleNamespace(holder=holder))
+    monkeypatch.setattr(loom, "body_alive", lambda room: not room.name.endswith("two"))
+    assert loom._live_bodies(home) == 1

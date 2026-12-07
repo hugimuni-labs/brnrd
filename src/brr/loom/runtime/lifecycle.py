@@ -337,14 +337,15 @@ def effects(home: Home, stamps, reopened) -> list[str]:
 _closing: dict[tuple[str, str, str], tuple[str, str, str]] = {}
 
 
-def closing_commit(home: Home, thread: str) -> tuple[str, str, str]:
+def closing_commit(home: Home, thread: str, tree: tuple[str, dict[str, str]] | None = None) -> tuple[str, str, str]:
     """The commit that last changed the status line: (sha, why, writing strand).
 
     The loom asks on every tick, and the search walks the README's whole
-    history, so the answer is kept per README blob on main.
+    history, so the answer is kept per README blob on main. A loop over many
+    threads passes the ``main_tree`` it read once.
     """
     path = f"threads/{thread}/README.md"
-    _, blobs = main_tree(home.root / "self")
+    _, blobs = tree or main_tree(home.root / "self")
     blob = blobs.get(path, "")
     key = (str(home.root), thread, blob)
     if key not in _closing:
@@ -368,9 +369,12 @@ _SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 
 
 _TIPS = {}
+#: Each repo's two ref files as strings: the tick asks hundreds of times, and building the
+#: two ``Path`` objects cost more than the two stats.
+_REF_FILES: dict = {}
 
 
-def _ref_stat(path: Path):
+def _ref_stat(path: str):
     try:
         st = os.stat(path)
     except OSError:
@@ -383,7 +387,10 @@ def main_tip(repo: Path) -> str:
     tick asks many times, and a git process each time was most of its cost.
     The ref files are reread only when one is replaced or rewritten: git
     renames a new ref into place, so its inode or mtime always moves."""
-    key = (_ref_stat(repo / ".git/refs/heads/main"), _ref_stat(repo / ".git/packed-refs"))
+    files = _REF_FILES.get(repo)
+    if files is None:
+        files = _REF_FILES[repo] = (str(repo / ".git/refs/heads/main"), str(repo / ".git/packed-refs"))
+    key = (_ref_stat(files[0]), _ref_stat(files[1]))
     cached = _TIPS.get(repo)
     if cached and cached[0] == key and (key[0] or key[1]):
         return cached[1]

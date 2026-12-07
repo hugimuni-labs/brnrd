@@ -301,12 +301,19 @@ def active_owners(facts, main):
     return [fate for fate in table.values() if not fate.done]
 
 
+def mail_by_thread(facts, main) -> dict:
+    """Mail a current or next reader must see, by thread: one walk for a loop over every thread."""
+    found: dict = {}
+    for f in active_owners(facts, main):
+        if (not f.done and f.owner in {'body', 'loom', 'opener'} and f.action not in {'unroutable', 'climb'}
+                and (f.action != 'drain' or f.owner == 'body')):
+            found.setdefault(f.thread, []).append(f.letter)
+    return found
+
+
 def letters_for(facts, main, thread):
     """Mail a current or next reader on this thread must see."""
-    return [f.letter for f in active_owners(facts, main)
-            if not f.done and f.thread == thread and f.owner in {'body', 'loom', 'opener'}
-            and f.action not in {'unroutable', 'climb'}
-            and (f.action != 'drain' or f.owner == 'body')]
+    return mail_by_thread(facts, main).get(thread, [])
 
 
 def plan_citations(text: str) -> tuple[str, ...]:
