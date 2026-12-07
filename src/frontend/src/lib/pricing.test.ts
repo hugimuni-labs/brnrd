@@ -26,7 +26,23 @@ async function renderRoute(): Promise<ReturnType<typeof render>> {
 	const source = readFileSync(routePath, 'utf8');
 	const compiled = compile(source, { generate: 'server', runes: true, name: 'PricingPage' });
 	const generated = join(here, '.pricingRoute.generated.mjs');
+	// The page wears the scene's band (SceneBand.svelte): compile it beside the
+	// route so the nav and the head render in these assertions too, not a stub.
+	const band = compile(readFileSync(join(here, 'SceneBand.svelte'), 'utf8'), {
+		generate: 'server',
+		runes: true,
+		name: 'SceneBand'
+	});
+	const bandGenerated = join(here, '.pricingBand.generated.mjs');
+	writeFileSync(
+		bandGenerated,
+		band.js.code.replace(
+			/import\s*\{[^}]*\}\s*from\s*'\$app\/paths';/,
+			'const resolve = (path) => path;'
+		)
+	);
 	const runnable = compiled.js.code
+		.replace(/'\$lib\/SceneBand\.svelte'/g, "'./.pricingBand.generated.mjs'")
 		.replace(/'\$lib\/searchMetadata'/g, "'./searchMetadata.ts'")
 		.replace(/'\$lib\/pricing'/g, "'./pricing.ts'")
 		.replace(/'\$lib\/accountPage'/g, "'./accountPage.ts'")
@@ -39,10 +55,14 @@ async function renderRoute(): Promise<ReturnType<typeof render>> {
 		return render(module.default);
 	} finally {
 		rmSync(generated, { force: true });
+		rmSync(bandGenerated, { force: true });
 	}
 }
 
-after(() => rmSync(join(here, '.pricingRoute.generated.mjs'), { force: true }));
+after(() => {
+	rmSync(join(here, '.pricingRoute.generated.mjs'), { force: true });
+	rmSync(join(here, '.pricingBand.generated.mjs'), { force: true });
+});
 
 test('the paid tier on /pricing carries a tax disclosure, in euros', async () => {
 	const { body: html } = await renderRoute();

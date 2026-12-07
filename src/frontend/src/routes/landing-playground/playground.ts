@@ -152,6 +152,10 @@ export function mountPlayground(
 		'Low is a clean mirror, high is a soft one'
 	);
 	tip(
+		fq.add(P, 'smear', 0, 2, 0.01).name('Smear up close'),
+		'How much a reflection softens as its stone fills the screen. 0 is the old sharp mirror'
+	);
+	tip(
 		fq.add(P, 'real', 0, 3, 0.01).name('Neighbours'),
 		'The real stones and letters around, mirrored and dimmed. 0 is off and costs nothing'
 	);

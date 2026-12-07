@@ -1,17 +1,14 @@
 import { whenBooted } from '$lib/boot';
+// The page reads whole before and without the scene (F2): the poster stands behind it, and the canvas
+// replaces the poster only after its first good frame. Reduced motion keeps the poster (F4).
 export function mountLandingScene(content: HTMLElement): () => void {
 	const motion = matchMedia('(prefers-reduced-motion: reduce)');
-	const hero = content.querySelector<HTMLElement>('section');
-	const comparison = hero?.nextElementSibling;
-	const headline = hero?.querySelector('h1');
-	if (!headline || !(comparison instanceof HTMLElement)) return () => {};
-	const endSection = comparison;
+	if (!content.querySelector('[data-step]')) return () => {};
 
 	let pending = 0;
 	let stop: (() => void) | undefined;
 	let generation = 0;
 	let ready = false;
-	const reveal = new MutationObserver(update);
 	function reset() {
 		generation++;
 		cancelAnimationFrame(pending);
@@ -21,9 +18,7 @@ export function mountLandingScene(content: HTMLElement): () => void {
 
 	function update() {
 		reset();
-		// The intro curtain and the headline reveal both run before the scene.
-		// typeReveal keeps aria-label on the heading until its plain text settles.
-		if (!ready || motion.matches || headline?.hasAttribute('aria-label')) return;
+		if (!ready || motion.matches) return;
 		const attempt = generation;
 		// Leave a paint before fetching or compiling the backdrop.
 		pending = requestAnimationFrame(() => {
@@ -47,7 +42,7 @@ export function mountLandingScene(content: HTMLElement): () => void {
 		try {
 			const { attachScene } = await import('./attachScene');
 			if (attempt !== generation || motion.matches) return;
-			stop = attachScene(content, endSection, canvas, context, release);
+			stop = attachScene(content, canvas, context, release);
 		} catch (error) {
 			if (attempt !== generation) return;
 			reset();
@@ -55,7 +50,6 @@ export function mountLandingScene(content: HTMLElement): () => void {
 		}
 	}
 
-	reveal.observe(headline, { attributes: true, attributeFilter: ['aria-label'] });
 	motion.addEventListener('change', update);
 	const cancelBoot = whenBooted(() => {
 		ready = true;
@@ -63,7 +57,6 @@ export function mountLandingScene(content: HTMLElement): () => void {
 	});
 	return () => {
 		cancelBoot();
-		reveal.disconnect();
 		motion.removeEventListener('change', update);
 		reset();
 	};
