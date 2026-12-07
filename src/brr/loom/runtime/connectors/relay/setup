@@ -4,8 +4,8 @@
 The handshake is ``cloud.start_pair`` / ``cloud.await_pair``, bound to the home's
 self repo. Its state lands in ``<home>/loom/gates/``, and ``relay_state`` is set
 to ``<home>/loom`` so the relay's in/out read it. A saved key the server still
-accepts is left alone. A key it refuses is said in plain words and, on yes,
-replaced. A key the server does not answer is left alone.
+accepts is left alone. A key it refuses is said in plain words. Enter replaces
+it; n leaves it. A key the server does not answer is left alone.
 """
 import json
 import os
@@ -55,12 +55,14 @@ if held is not None:
     if not _key_refused(state):
         sys.exit(0)
     print('  ' + refused_link(state), flush=True)
-    print('  Link this computer again? A new approval code will show.', flush=True)
+    print('  Enter links this computer again. n leaves the saved key.', flush=True)
     try:
         answer = sys.stdin.readline()
     except KeyboardInterrupt:
         sys.exit(130)
-    if not answer.strip().lower().startswith('y'):
+    # A bare Enter is a newline. End of input is empty, and that is not a yes.
+    word = answer.strip().lower()
+    if answer == '' or word.startswith('n'):
         sys.exit('The saved key was left in place. brnrd.dev still refuses it, so this door did not connect.')
     _drop_refused_key(held)
 url = os.environ.get('BRNRD_URL', 'https://brnrd.dev').rstrip('/')
