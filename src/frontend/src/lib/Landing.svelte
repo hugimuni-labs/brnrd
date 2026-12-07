@@ -10,6 +10,8 @@
 	// 2026-12-07). Every slide is plain HTML that reads whole with the scene off: the scene behind it
 	// only changes what it attends to as a slide comes into view (landingScene/mount.ts).
 	let copied = $state(false);
+	// a phone's nav gets its own ground once the page has left the hero's dark top
+	let scrollY = $state(0);
 	let copyTimer: ReturnType<typeof setTimeout> | undefined;
 	async function copyInstall() {
 		try {
@@ -61,8 +63,10 @@
 	];
 </script>
 
+<svelte:window bind:scrollY />
+
 <div class="story">
-	<header class="nav">
+	<header class="nav" class:grounded={scrollY > 8}>
 		<a href={resolve('/')} class="mark" aria-label="brnrd home">brnrd</a>
 		<nav aria-label="site">
 			<a href={DOCS_URL} rel="external">docs</a>
@@ -221,6 +225,22 @@
 		gap: 1rem;
 		padding: 1.1rem clamp(1.25rem, 5vw, 4rem);
 		background: linear-gradient(rgb(7 8 8 / 80%), transparent);
+	}
+	/* the ground sits behind the nav's own content and runs past its lower edge to fade out there */
+	.nav::before {
+		content: '';
+		position: absolute;
+		z-index: -1;
+		inset: 0 0 -1.5rem;
+		background: linear-gradient(rgb(7 8 8 / 94%) calc(100% - 2.5rem), transparent);
+		opacity: 0;
+		transition: opacity 0.3s ease;
+		pointer-events: none;
+	}
+	@media (max-width: 760px) {
+		.nav.grounded::before {
+			opacity: 1;
+		}
 	}
 	.mark {
 		font-size: 1.25rem;
