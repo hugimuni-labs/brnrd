@@ -239,4 +239,7 @@ def board_rows(wish) -> dict:
         {"n": r["n"], "words": r["words"], "state": r["state"], "source": source_line(r),
          **({"ref": r["ref"]} if r.get("ref") else {}),
          **({"met_by": "checked" if r.get("verified") else "word"} if r["state"] == "met" else {}),
-         **({"by_row": r["by_row"]} if r.get("by_row") else {})} for r in order]}
+         **({"by_row": r["by_row"]} if r.get("by_row") else {}),
+         # the letter a row came from, for the board to tie each letter to what it changed (his 12798)
+         **({"letter": r["source"]["letter"]} if (r.get("source") or {}).get("letter") else {}),
+         **({"at": r["at"]} if r.get("at") else {})} for r in order]}

@@ -13,7 +13,16 @@
 	import Ref from './Ref.svelte';
 	import ResultStrip from './ResultStrip.svelte';
 	import { board } from './board.svelte.ts';
-	import { leftFor, wishRowsTitle } from '../needs.ts';
+	import {
+		changeLine,
+		leftFor,
+		letterChanges,
+		rowLetters,
+		wishRowsTitle,
+		type Pick
+	} from '../needs.ts';
+	import WishTop from './WishTop.svelte';
+	import type { Need } from '../types.ts';
 
 	let {
 		t,
@@ -33,6 +42,30 @@
 	const needsOf = $derived(
 		new Map((b.model?.wishes ?? []).filter((w) => w.needs?.total).map((w) => [w.wish, w]))
 	);
+	const wishOf = $derived(new Map((b.model?.wishes ?? []).map((w) => [w.wish, w])));
+	// what each letter changed on a wish: its rows, the rows it rewrote, a new headline (his 12798)
+	const changes = $derived(letterChanges(b.model?.wishes ?? []));
+	// the thread's own wishes on top, always open as their rows (his 12809); never on the conversation
+	const tops = $derived(
+		t.id === 'inbox'
+			? []
+			: (t.opened_for ?? [])
+					.map((o) => wishOf.get(o.wish))
+					.filter((w): w is Wish => !!w && !w.verdict && !!(w.needs?.total || (w.versions?.length ?? 0) > 1))
+	);
+	let picked = $state<Pick | null>(null);
+	const pickLetter = (id: string) =>
+		(picked = picked?.kind === 'letter' && picked.letter === id ? null : { kind: 'letter', letter: id });
+	// a picked row lights the letters behind it; a picked letter lights the rows it wrote or rewrote
+	const litLetters = $derived.by(() => {
+		if (picked?.kind !== 'row') return new Set<string>();
+		const p = picked;
+		const rows = wishOf.get(p.wish)?.needs?.rows ?? [];
+		const row = rows.find((r) => r.n === p.n);
+		return row ? rowLetters(rows, row) : new Set<string>();
+	});
+	const litRow = (w: Wish, row: Need) =>
+		picked?.kind === 'letter' && rowLetters(w.needs?.rows ?? [], row).has(picked.letter);
 	const known = $derived(timelineLetters(wishes, letters, b.model?.byId ?? new Map()));
 	const nodes = $derived(timeline(t, wishes, known, calls, b.pending));
 
@@ -98,6 +131,8 @@
 
 <svelte:document onkeydown={clearTrace} />
 
+{#each tops as w (w.wish)}<WishTop {w} bind:picked lit={litRow} />{/each}
+
 <ol
 	class="timeline"
 	class:traceable={provenance}
@@ -122,6 +157,8 @@
 				class:trace-parent={trail?.parents.has(n.id)}
 				class:trace-selected={trail && trace.selected === n.id}
 				class:trace-dim={trail && !trail.visible.has(n.id)}
+				class:wish-lit={!!n.letter && litLetters.has(n.letter.id)}
+				class:wish-picked={!!n.letter && picked?.kind === 'letter' && picked.letter === n.letter.id}
 				data-trace-node={provenance ? n.id : undefined}
 				data-letter={n.letter?.id}
 				data-wish={n.wish}
@@ -171,6 +208,18 @@
 							<p>{n.line}</p>
 						</details>
 					{:else}<p>{n.line || (n.letter ? 'Attachment' : '')}</p>{/if}
+					{#if n.letter && changes.get(n.letter.id)}
+						{#each changes.get(n.letter.id)! as c (c.wish)}
+							<button
+								type="button"
+								class="letter-change"
+								data-wish={c.wish}
+								aria-pressed={picked?.kind === 'letter' && picked.letter === n.letter.id}
+								onclick={() => pickLetter(n.letter!.id)}
+								><span>→ wish:</span> {changeLine(c)}</button
+							>
+						{/each}
+					{/if}
 					{#if n.result?.not_yet?.length}
 						{@const left = leftFor(needsOf.get(n.wish ?? ''), n.result.not_yet)}
 						<p class="not-yet">{`for later: ${left}`}</p>

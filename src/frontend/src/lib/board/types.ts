@@ -32,6 +32,9 @@ export type Need = {
 	ref?: string;
 	met_by?: 'checked' | 'word';
 	by_row?: number;
+	// the letter the row came from, and when (his 12798: each letter shows what it changed)
+	letter?: string;
+	at?: string;
 };
 export type Needs = {
 	total: number;
@@ -61,6 +64,8 @@ export type Wish = {
 	parent?: string;
 	yours?: boolean;
 	needs?: Needs | null;
+	// the headline's versions, oldest first, when it changed: each with the letters of the stamp that set it
+	versions?: { at: string; line: string; letters: string[] }[];
 };
 
 export type DraftComment = { id: string; body: string; at: string };

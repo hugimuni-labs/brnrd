@@ -89,6 +89,8 @@ class Wish:
     # The person's requirements, by row number (needs.py): kept, never replaced whole like a left.
     needs: dict[int, dict] = field(default_factory=dict)
     stamps: list[dict] = field(default_factory=list)
+    # The headline's versions, oldest first: each line a stamp set, with the letters that stamp carried (his 12798).
+    lines: list[dict] = field(default_factory=list)
     # An ask's answer: the first letter of whoever it waits on that replies to it,
     # cites it, replies to a letter that raised it, or is stamped on it.
     answer: str = ""
@@ -189,6 +191,9 @@ def wishes(facts: Iterable[Fact]) -> dict[str, Wish]:
             for say in read_says(d.get("says")):
                 if say not in wish.says:
                     wish.says.append(say)
+            if not wish.lines or wish.lines[-1]["line"] != d["line"]:
+                wish.lines.append({"at": fact.at, "line": d["line"],
+                                   "letters": [say.letter for say in read_says(d.get("says"))]})
             wish.sender, wish.line, wish.thread = d["from"], d["line"], d["thread"]
             wish.parent = d.get("parent") or wish.parent
             wish.rec = d.get("rec") or wish.rec
