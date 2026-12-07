@@ -89,12 +89,16 @@ def pause_call(port: Path, body_pid: int, pattern: re.Pattern, since: float) -> 
         # A brnrd verb takes the ledger lock: stopped, it would hold every writer.
         if not work or any(pause._looks_like_brnrd(p.command) for p in pause.descendants(shell.pid, procs)):
             continue
+        stopped: dict[int, list[int]] = {}
         for child in work:
+            stopped[child.pid] = []
             for proc in pause._subtree_deepest_first(child, pause.descendants(child.pid, procs)):
                 try:
                     os.kill(proc.pid, signal.SIGSTOP)
                 except (ProcessLookupError, PermissionError):
                     pass
+                else:
+                    stopped[child.pid].append(proc.pid)
         kept = _keep(port, work[0].pid)
         try:
             os.kill(shell.pid, signal.SIGKILL)
@@ -104,7 +108,8 @@ def pause_call(port: Path, body_pid: int, pattern: re.Pattern, since: float) -> 
                 pause._signal_with_subtree(child.pid, signal.SIGCONT, procs)
             continue
         records += [{"pid": child.pid, "argv": child.command, "started_at": child.started_at,
-                     "stopped_at": now, "resumes_at": now + CAP, "output": kept} for child in work]
+                     "stopped_at": now, "resumes_at": now + CAP, "output": kept,
+                     **pause.stopped_identity(child.pid, stopped[child.pid])} for child in work]
     if records:
         pause.write_paused_record(port, records)
     return records

@@ -218,14 +218,17 @@ def test_drop_terminates_a_cooperative_process(chain, tmp_path):
 
 
 def test_release_all_clears_the_record(chain, tmp_path):
-    child, _ = _child_and_grandchild(chain.pid)
+    """The run ending terminates the stopped tree. The root, which was never paused, stays."""
+    child, grandchild = _child_and_grandchild(chain.pid)
     since = time.time() - 60
     pause.pause_run_children(
         runner_pid=chain.pid, since_ts=since, outbox_dir=tmp_path, cap_seconds=600,
     )
     pause.release_all(tmp_path)
     assert pause.read_paused_record(tmp_path) == []
-    assert _wait_until(lambda: _ps_state(child.pid) in ("S", "R"))
+    assert _wait_until(lambda: _ps_state(child.pid) in ("", "Z"))
+    assert _wait_until(lambda: _ps_state(grandchild.pid) in ("", "Z"))
+    assert _ps_state(chain.pid) not in ("", "Z", "T")
 
 
 def test_resume_refuses_a_reused_pid_record(tmp_path):
