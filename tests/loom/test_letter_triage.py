@@ -92,7 +92,7 @@ def test_a_held_letter_grants_nothing_and_the_second_path_does(ledger):
     assert letter_for(facts, asked, owner) is None
     # His answer through the second path, stamped on the wish, is the grant.
     again = inject_letter(home.root, to="thread:work", body="yes, delete rooms/a")
-    assert send(seat, "--re", again, "--wish", wish.id, "ok").returncode == 0
+    assert send(seat, "--re", again, "--wish", wish.id, "--no-need", "ok").returncode == 0
     assert letter_for(read_facts(home), again, owner).letter == again
 
 
