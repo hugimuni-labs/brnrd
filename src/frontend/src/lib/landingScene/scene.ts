@@ -1347,8 +1347,10 @@ vec3 obsEnv(vec3 d) {
       float texA = 1.5708 / uCubeN;
       float pixA = max(max(length(dFdx(rW)), length(dFdy(rW))), 1e-6);
       float mag = texA / pixA;
-      float platePx = 1.0 / max(length(fwidth(vLoc)), 1e-4);
-      float near = smoothstep(30.0, 160.0, platePx) * uSmear;
+      /* the face's long side in pixels: the axis along the normal does not change across a face, so it is masked out */
+      vec3 fwL = fwidth(vLoc) + abs(vLocN) * 1e3;
+      float platePx = 1.0 / max(min(fwL.x, min(fwL.y, fwL.z)), 1e-4);
+      float near = smoothstep(40.0, 220.0, platePx) * uSmear;
       float lod = max(-log2(mag) + 2.0 * uPolish, near * (2.0 + log2(max(mag, 1.0))));
       envC += textureCubeLodEXT(uCube, rW, lod).rgb * uReal;
 #else
