@@ -1,12 +1,15 @@
-// The thread's wish on top of its page (his 12798, 12809): always open as its rows on a desktop, rows and letters
-// lighting each other, and a line saying where rows no longer on the list went. On a phone the thread still opens at
-// its newest letters, and the wish rides over them as one pinned line that opens to its rows on a tap.
+// The thread's wish on top of its page, read as a record (his 12809, 12822, 12824). It is one pinned line until
+// tapped, at every width. Open, its rows are numbered 1 to n on screen and met rows fold to one line. A tapped row
+// stands alone with its story (asked, reworded, the earlier words struck) and draws its line to the letters behind
+// it, the newest scrolled in under the pin. A letter says what it changed in the screen's numbers.
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { open } from './harness.mjs';
 import { fixture, reindex } from './fixture.mjs';
 
-const LETTER = 's-test-brav1/a2';
+const ASKED = 's-test-brav1/a2';
+// the newest filler letter rewords rows 1 and 2 as rows 5 and 6
+const REWORDED = 's-test-brav1/f29';
 const parts = () => {
 	const p = fixture();
 	const wish = p['thread/bravo'].wishes[0];
@@ -18,17 +21,17 @@ const parts = () => {
 		proposed: 0,
 		checked: 1,
 		rows: [
-			{ n: 1, words: 'one screen', state: 'changed', by_row: 5, letter: LETTER },
-			{ n: 2, words: 'a link', state: 'changed', by_row: 6, letter: LETTER },
-			{ n: 3, words: 'a film', state: 'dropped', letter: LETTER },
-			{ n: 4, words: 'the headline', state: 'met', met_by: 'checked', letter: LETTER },
-			{ n: 5, words: 'six screens', state: 'open', letter: LETTER },
-			{ n: 6, words: 'a playground link', state: 'open', letter: LETTER }
+			{ n: 1, words: 'one screen', state: 'changed', by_row: 5, letter: ASKED },
+			{ n: 2, words: 'a link', state: 'changed', by_row: 6, letter: ASKED },
+			{ n: 3, words: 'a film', state: 'dropped', letter: ASKED },
+			{ n: 4, words: 'the headline', state: 'met', met_by: 'checked', letter: ASKED },
+			{ n: 5, words: 'six screens', state: 'open', letter: REWORDED },
+			{ n: 6, words: 'a playground link', state: 'open', letter: REWORDED }
 		]
 	};
 	// enough letters that the pane scrolls, so the pin is seen holding over them
 	const t = p['thread/bravo'];
-	const base = t.letters.find((l) => l.id === LETTER);
+	const base = t.letters.find((l) => l.id === ASKED);
 	for (let i = 0; i < 30; i++)
 		t.letters.push({
 			...base,
@@ -49,45 +52,101 @@ const show = async (page) => {
 	await top.waitFor({ state: 'attached' });
 	return top;
 };
+const letter = (id) => B.page.locator(`[data-column="bravo"] [data-letter="${id}"]`);
+// a letter in the pane's view below the pinned wish; with under, within a line of the pin's bottom
+const inSight = ({ id, under }) => {
+	const l = document.querySelector(`[data-column="bravo"] [data-letter="${id}"]`);
+	const pin = l?.closest('.timeline')?.querySelector('.wish-tops');
+	const pane = l?.closest('.messages');
+	if (!l || !pin || !pane) return false;
+	const box = l.getBoundingClientRect();
+	const gap = box.top - pin.getBoundingClientRect().bottom;
+	return gap >= 0 && box.bottom <= pane.getBoundingClientRect().bottom && (!under || gap < 40);
+};
+const texts = (l) => l.evaluateAll((xs) => xs.map((x) => x.innerText.trim()));
 
-test('on a desktop the wish sits open as its rows, and a row and its letter light each other', async () => {
+test('on a desktop the wish is one line until tapped, then its rows numbered 1 to n', async () => {
 	B = await open({ viewport: { width: 1440, height: 900 }, parts: parts() });
 	const top = await show(B.page);
-	assert.equal(await top.locator('.wish-pin').isVisible(), false);
-	assert.deepEqual(
-		await top
-			.locator(':scope .wish-body > .wish-top-rows > li')
-			.evaluateAll((l) => l.map((x) => x.dataset.row)),
-		['5', '6']
-	);
+	const pin = top.locator('.wish-pin');
+	assert.match(await pin.innerText(), /1\/3\s+bravo happens/);
+	assert.equal(await pin.getAttribute('aria-expanded'), 'false');
+	assert.equal(await top.locator('.wish-body').isVisible(), false);
+	await pin.click();
+	const live = top.locator(':scope .wish-body > .wish-top-rows > li');
+	assert.deepEqual(await live.evaluateAll((l) => l.map((x) => x.dataset.row)), ['5', '6']);
+	// ledger rows 5 and 6 read as 2 and 3: the met row 4 is 1, and rows 1 to 3 live only in histories
+	assert.deepEqual(await texts(live.locator('.row-pick .n')), ['2', '3']);
 	assert.equal(await top.locator('.rows-met summary').innerText(), '1 met');
-	assert.match(
-		await top.locator('.rows-gone').innerText(),
-		/^rows 1, 2 rewritten as later rows; row 3 dropped; a row's earlier words open under it on a tap$/
+	assert.equal(await top.locator('.rows-gone').count(), 0);
+	// each letter says what it changed, in the screen's numbers
+	assert.equal(
+		(await letter(ASKED).locator('.letter-change').innerText()).replace(/\s+/g, ' '),
+		'→ wish: added row 1 · added rows 2, 3, reworded since · added a row since dropped'
 	);
+	assert.equal(
+		(await letter(REWORDED).locator('.letter-change').innerText()).replace(/\s+/g, ' '),
+		'→ wish: reworded rows 2, 3'
+	);
+});
+
+test('a tapped row stands alone with its story and draws its line to its letters', async () => {
+	const top = B.page.locator('[data-column="bravo"] .wish-top[data-wish="w-bravo0000000"]');
 	await top.locator('li[data-row="5"] .row-pick').click();
-	assert.match(
-		await top.locator('li[data-row="5"] .row-earlier').innerText(),
-		/one screen\s+row 1/
-	);
-	await B.page.locator(`[data-column="bravo"] [data-letter="${LETTER}"].wish-lit`).waitFor();
-	const change = B.page.locator(`[data-column="bravo"] [data-letter="${LETTER}"] .letter-change`);
-	assert.match(await change.innerText(), /added rows 1 \(now 5\), 2 \(now 6\), 3, 4/);
-	await change.click();
+	const rows = top.locator(':scope .wish-body > .wish-top-rows > li');
+	assert.deepEqual(await rows.evaluateAll((l) => l.map((x) => x.dataset.row)), ['5']);
+	const story = top.locator('li[data-row="5"] .row-story > li');
+	const steps = await texts(story);
+	assert.equal(steps.length, 2, steps.join(' | '));
+	assert.match(steps[0], /^asked\b/);
+	assert.match(steps[1], /^reworded\b.*step 29 landed/);
+	assert.equal(await story.nth(0).locator('del').innerText(), 'one screen');
+	assert.equal(await top.locator('.all-rows').innerText(), 'all 3 rows');
+	assert.equal(await top.locator('.rows-met').count(), 0);
+	// the two letters behind it are lit, the rest dimmed, and lines run to them through the gutter
+	await letter(ASKED).and(B.page.locator('.wish-lit')).waitFor();
+	await letter(REWORDED).and(B.page.locator('.wish-lit')).waitFor();
+	assert.match(await letter('s-test-brav1/f5').getAttribute('class'), /trace-dim/);
+	await B.page
+		.locator('[data-column="bravo"] .trace-lines path.ancestor')
+		.nth(1)
+		.waitFor({ state: 'attached' });
+	// the newest letter behind it is scrolled in just under the pin
+	// the newest letter behind it is in sight below the pin: here the pane's own end, so it cannot rise further
+	await B.page.waitForFunction(inSight, { id: REWORDED, under: false });
+	if (process.env.HEAD_SHOTS)
+		await B.page.screenshot({ path: `${process.env.HEAD_SHOTS}/wish-top-row.png` });
+	await top.locator('.all-rows').click();
+	assert.deepEqual(await rows.evaluateAll((l) => l.map((x) => x.dataset.row)), ['5', '6']);
+	assert.equal(await B.page.locator('[data-column="bravo"] .trace-lines path.ancestor').count(), 0);
+});
+
+test('a row whose letters are far up the thread scrolls its newest letter in just under the pin', async () => {
+	const top = B.page.locator('[data-column="bravo"] .wish-top[data-wish="w-bravo0000000"]');
+	await top.locator('.rows-met summary').click();
+	await top.locator('li[data-row="4"] .row-pick').click();
+	const steps = await texts(top.locator('li[data-row="4"] .row-story > li'));
+	assert.match(steps.at(-1), /^met, checked against a file$/);
+	await B.page.waitForFunction(inSight, { id: ASKED, under: true });
+	await top.locator('.all-rows').click();
+});
+
+test('a picked letter lights the rows it wrote', async () => {
+	const top = B.page.locator('[data-column="bravo"] .wish-top[data-wish="w-bravo0000000"]');
+	await letter(REWORDED).locator('.letter-change').click();
+	await top.locator('li[data-row="5"].lit').waitFor();
 	await top.locator('li[data-row="6"].lit').waitFor();
 	await B.close();
 	B = undefined;
 });
 
-test('on a phone the wish is one pinned line over the newest letters, and a tap opens its rows', async () => {
+test('on a phone the pin holds over the newest letters, and a tap opens its rows', async () => {
 	B = await open({ viewport: { width: 390, height: 844 }, hasTouch: true, parts: parts() });
 	const top = await show(B.page);
 	const pin = top.locator('.wish-pin');
 	await pin.waitFor();
-	assert.match(await pin.innerText(), /1\/3\s+bravo happens/);
 	assert.equal(await pin.getAttribute('aria-expanded'), 'false');
 	assert.equal(await top.locator('.wish-body').isVisible(), false);
-	// the pane opened at its newest letters, and the pin still sits at its top
 	const pane = await top.evaluate((el) => {
 		const m = el.closest('.messages');
 		return {
