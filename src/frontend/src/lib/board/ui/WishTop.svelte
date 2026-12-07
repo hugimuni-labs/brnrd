@@ -113,7 +113,7 @@
 					<li>
 						<span class="verb">{step.verb}</span>{#if step.at}{' ' +
 								when(step.at)}{/if}{#if step.letter}{DOT}<a
-								class="from"
+								class="row-letter"
 								href={'#' + step.letter}
 								onclick={(e) => (e.preventDefault(), pickLetter(step.letter!))}
 								>{excerpt(step.letter)}</a

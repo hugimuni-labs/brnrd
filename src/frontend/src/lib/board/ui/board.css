@@ -3376,8 +3376,7 @@
 	color: #2f7d32;
 	cursor: pointer;
 }
-.brd .wish-top .from,
-.brd .timeline .from {
+.brd .wish-top .row-letter {
 	color: inherit;
 	text-decoration: underline dotted;
 }
