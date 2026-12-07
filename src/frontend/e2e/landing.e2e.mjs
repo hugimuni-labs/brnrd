@@ -144,18 +144,30 @@ for (const [engine, browserType] of [
 				const text = await page.locator('pre[aria-label="install brnrd"]').innerText();
 				assert.equal(text.replace(/^\$\s*/, '').trim(), INSTALL);
 				// The button is server-rendered before it hydrates: press until the handler is there.
-				const copied = page.getByRole('status').getByText('Install command copied');
-				for (let i = 0; i < 60 && !((await copied.isVisible()) || (await copied.count())); i++) {
+				// The status clears 1.5 s after a press, so it is caught in the page the moment it shows.
+				const said = () =>
+					page
+						.waitForFunction(
+							() =>
+								document.querySelector('[role="status"]')?.textContent === 'Install command copied',
+							null,
+							{ timeout: 1000 }
+						)
+						.then(
+							() => true,
+							() => false
+						);
+				let seen = false;
+				for (let i = 0; i < 40 && !seen; i++) {
 					await page.locator('[data-copy-install]').click();
-					await page.waitForTimeout(300);
+					seen = await said();
 				}
-				const written = () =>
+				assert.ok(seen, 'the status said "Install command copied" after a press');
+				const written =
 					engine === 'chromium'
-						? page.evaluate(() => navigator.clipboard.readText())
-						: page.evaluate(() => window.__clip);
-				await copied.waitFor({ state: 'attached' });
-				assert.equal(await written(), INSTALL);
-				assert.equal(await page.getByRole('status').innerText(), 'Install command copied');
+						? await page.evaluate(() => navigator.clipboard.readText())
+						: await page.evaluate(() => window.__clip);
+				assert.equal(written, INSTALL);
 				const h = (await page.locator('[data-copy-install]').boundingBox()).height;
 				assert.ok(h >= 44, `copy button is ${h}px high`);
 				await ctx.close();
