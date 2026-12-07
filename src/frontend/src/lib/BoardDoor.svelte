@@ -137,7 +137,7 @@
 </svelte:head>
 
 {#if mode === 'anon' || (mode === '?' && !holding && $site?.deployment !== 'loopback')}
-	<div bind:this={landing} data-landing class="contents"><Landing live={mode === 'anon'} /></div>
+	<div bind:this={landing} data-landing class="contents"><Landing /></div>
 {:else if mode === 'board'}
 	<svelte:boundary
 		onerror={(error) => {

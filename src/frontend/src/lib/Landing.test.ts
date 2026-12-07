@@ -37,6 +37,7 @@ async function renderLanding(): Promise<string> {
 		.replace(/'\$lib\/transitions'/g, "'./transitions.ts'")
 		.replace(/'\$lib\/supportMatrix'/g, "'./supportMatrix.ts'")
 		.replace(/'\$lib\/login'/g, "'./login.ts'")
+		.replace(/'\$lib\/landingStory'/g, "'./landingStory.ts'")
 		.replace(/import\s*\{[^}]*\}\s*from\s*'\$app\/paths';/, 'const resolve = (path) => path;');
 	writeFileSync(generated, runnable);
 	try {
@@ -49,47 +50,56 @@ async function renderLanding(): Promise<string> {
 
 after(() => rmSync(generated, { force: true }));
 
-// The fold is headline, install line, sign in, and the proof (threads/landing
-// in brnrd-self, phase 2). The proof is brnrd's own board, not a scripted
-// exchange: the hook is several tracks of work moving at once, each one
-// followable. The 2026-09-06 hero's demo button left with the exchange.
-test('the fold is the install line, sign in, and the board', async () => {
+// The landing is five slides agreed with Arseni on 2026-12-07 (brnrd-self threads/landing-story).
+// Each is plain HTML with an anchor, so the page reads whole with the scene off (P36) and every
+// slide is reachable by a link (P29).
+test('the five slides render in order, each with its anchor and its headline', async () => {
 	const html = await renderLanding();
+	const order = [
+		['id="presence"', 'Intelligence that carries work forward.'],
+		['id="continuity"', 'Your agents change. Your context stays.'],
+		['id="multiplicity"', 'Many minds. One continuing context.'],
+		['id="work"', 'Give it a wish. Follow what becomes of it.'],
+		['id="start"', 'Let your work continue.']
+	];
+	let at = 0;
+	for (const [anchor, headline] of order) {
+		const next = html.indexOf(anchor, at);
+		ok(next > at, `${anchor} renders after the slide before it`);
+		ok(html.indexOf(headline, next) > next, `${headline} sits in ${anchor}`);
+		at = next;
+	}
+	ok(html.includes('Open source · local-first'), 'the trust line (W4)');
+});
+
+// Install is reachable from the nav, not buried under the artwork (P40).
+test('install is in the nav and on the last slide', async () => {
+	const html = await renderLanding();
+	ok(html.includes('href="#install"'));
+	ok(html.includes('id="install"'));
 	ok(
 		html.includes('curl -fsSL https://brnrd.dev/install | sh'),
 		'the install line pipes the served installer'
 	);
-	ok(html.includes('>sign in</a'));
-	ok(html.includes('src="/board.jpg"'), 'the proof is the board shot');
 	ok(!html.includes('npm install -g brnrd'), 'no npm route the README does not document');
 });
 
-// The command-deck strip: three real beats (assign / work / receipt), not an
-// invented progress meter. Pins that all three render together so a future
-// edit can't drop one silently.
-test('the how-work-moves strip renders all three real beats', async () => {
+// Nothing the old page linked to is orphaned by the rebuild.
+test('every link the old landing carried still renders', async () => {
 	const html = await renderLanding();
-	for (const verb of ['assign', 'work', 'receipt']) {
-		ok(html.includes(`>${verb}</span>`), `"${verb}" step renders`);
-	}
+	for (const href of ['/pricing', '/faq', '/login', '/terms', '/privacy'])
+		ok(html.includes(`href="${href}"`), href);
+	ok(html.includes('docs.brnrd.dev') || html.includes('getting-started/install/'), 'docs');
+	ok(html.includes('github.com/'), 'github');
+	ok(html.includes('SECURITY.md'), 'security');
 });
 
-// The install, reach, and legal surfaces are unchanged by the hero
-// redesign — this pins that the redesign didn't quietly drop any of them.
-test('install, reach, and legal surfaces still render', async () => {
+// The work slide follows one real wish: its receipt links the real pull request, and no number on it
+// is invented (P24).
+test('the work slide follows a real pull request', async () => {
 	const html = await renderLanding();
-	ok(html.includes('id="install"'));
-	ok(html.includes('same platforms, different topology'));
-	ok(html.includes('href="/terms"'));
-	ok(html.includes('href="/privacy"'));
-});
-
-// The loom (2026-10): a letter lands on a thread, a strand works it, a
-// receipt comes back. The daemon-era nouns (paired daemon, routes bringing
-// work, strands as bounded workers) described a product that no longer runs.
-test('the landing speaks the loom, not the daemon', async () => {
-	const html = (await renderLanding()).toLowerCase();
-	for (const noun of ['letter', 'thread', 'strand', 'receipt']) ok(html.includes(noun), noun);
+	ok(html.includes('/pull/3039"'));
+	for (const word of ['wish', 'thread', 'strand', 'receipt']) ok(html.includes(word), word);
 	for (const stale of ['daemon', 'paired', 'routes bring work', 'bounded workers'])
-		ok(!html.includes(stale), `"${stale}" is gone`);
+		ok(!html.toLowerCase().includes(stale), `"${stale}" is gone`);
 });

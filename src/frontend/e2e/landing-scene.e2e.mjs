@@ -7,7 +7,7 @@ before(async () => (harness = await open()));
 after(() => harness?.close());
 
 const canvas = 'canvas[data-landing-scene]';
-const hero = '[data-landing] section[aria-label="what brnrd delivers"]';
+const hero = '[data-landing] section#presence';
 
 async function landing(t, { optOut = false, reducedMotion = 'no-preference', webgl = true } = {}) {
 	const context = await harness.browser.newContext({
@@ -53,15 +53,12 @@ async function landing(t, { optOut = false, reducedMotion = 'no-preference', web
 	await page.route('**/v1/site', (route) =>
 		route.fulfill({ json: { deployment: 'cloud', tree: null, features: [] } })
 	);
-	await page.route('**/v1/stats/support', (route) => route.fulfill({ json: {} }));
-	const anonymous = page.waitForRequest('**/v1/stats/support');
 	await page.goto(new URL(optOut ? '?scene=0' : '/', harness.base).href);
-	await anonymous;
 	await page.locator('[data-boot]').waitFor({ state: 'detached' });
 	await page.waitForFunction(
 		(selector) =>
 			document.querySelector(selector)?.textContent.trim() ===
-			'Keep Claude Code or Codex working while you are away.',
+			'Intelligence that carries work forward.',
 		`${hero} h1`
 	);
 	await page.evaluate(
@@ -75,7 +72,7 @@ test('the anonymous landing renders a real WebGL frame behind the hero', async (
 	await page.locator(canvas).waitFor();
 	assert.ok(await page.evaluate(() => window.sceneDraws > 0));
 	assert.equal(await page.evaluate(() => window.sceneStartedUnderIntro), false);
-	await page.locator(hero).getByRole('button', { name: 'copy' }).click();
+	await page.locator('[data-landing] [data-copy-install]').click();
 	assert.deepEqual(errors, []);
 	await page.emulateMedia({ reducedMotion: 'reduce' });
 	await page.locator(canvas).waitFor({ state: 'detached' });
