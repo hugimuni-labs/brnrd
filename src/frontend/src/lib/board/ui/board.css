@@ -864,6 +864,25 @@
 .brd .heading .plan {
 	text-decoration: underline dotted;
 }
+/* rows m/t (wish rows): a thin bar, solid for rows met against a check, pale for rows met on word */
+.brd .heading .rows {
+	color: #777;
+	white-space: nowrap;
+}
+.brd .heading .rows i {
+	display: inline-block;
+	width: 3em;
+	height: 4px;
+	margin-left: 0.35em;
+	vertical-align: middle;
+	border-radius: 2px;
+	background: linear-gradient(
+		to right,
+		var(--h) var(--met),
+		color-mix(in srgb, var(--h) 40%, transparent) var(--met) var(--word),
+		#ddd var(--word)
+	);
+}
 .brd .lg {
 	font-size: 12px;
 	white-space: normal;

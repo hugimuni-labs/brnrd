@@ -21,6 +21,25 @@ export type Result = {
 };
 type Say = { id: string; quote: string; cites: string };
 
+// A requirement row (wish.need), as board.py's board_rows sends it.
+export type Need = {
+	n: number;
+	words: string;
+	state: 'open' | 'proposed' | 'met' | 'dropped' | 'changed';
+	source?: string;
+	ref?: string;
+	met_by?: 'checked' | 'word';
+	by_row?: number;
+};
+export type Needs = {
+	total: number;
+	met: number;
+	open: number;
+	proposed: number;
+	checked?: number;
+	rows: Need[];
+};
+
 export type Wish = {
 	wish: string;
 	line: string;
@@ -39,6 +58,7 @@ export type Wish = {
 	goal?: string;
 	parent?: string;
 	yours?: boolean;
+	needs?: Needs | null;
 };
 
 export type DraftComment = { id: string; body: string; at: string };

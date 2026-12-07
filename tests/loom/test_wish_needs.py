@@ -135,3 +135,18 @@ def test_the_board_data_carries_counts_for_the_bar(ledger):
     data = board_rows(wishes(read_facts(home))[ident])
     assert {k: data[k] for k in ("total", "met", "open", "proposed")} == {"total": 2, "met": 1, "open": 0, "proposed": 1}
     assert [r["n"] for r in data["rows"]] == [2, 1]
+
+
+def test_the_bar_tells_a_checked_row_from_one_met_on_word(ledger, tmp_path):
+    from brr.loom.runtime.needs import board_rows
+    home, seat = ledger
+    ident = heard(home, seat, "Make the landing")
+    for words in ("a", "b"):
+        command(home, seat, "wish", ident, "--need", words, "--source", "f")
+    shipped = tmp_path / "landing.html"
+    shipped.write_text("<h1>")
+    command(home, seat, "wish", ident, "--need", "1", "--met", f"file:{shipped}")
+    command(home, seat, "wish", ident, "--need", "2", "--met", "letter:x")
+    data = board_rows(wishes(read_facts(home))[ident])
+    assert (data["met"], data["checked"]) == (2, 1)
+    assert {r["n"]: r["met_by"] for r in data["rows"]} == {1: "checked", 2: "word"}
