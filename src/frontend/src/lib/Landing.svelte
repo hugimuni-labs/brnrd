@@ -145,25 +145,27 @@
 	<section id="start" data-step="start" class="slide" aria-labelledby="h-start">
 		<div class="copy wide">
 			<p class="label">{slideNumber('start')} / start</p>
-			<h2 id="h-start">Let your work continue.</h2>
-			<div class="columns">
-				<div>
-					<h3>On your machine</h3>
-					<p>
-						The loom runs locally on macOS or Linux, with your repos, your credentials and the agent
-						CLIs on the plans you already pay for.
-					</p>
-				</div>
-				<div>
-					<h3>Your memory</h3>
-					<p>Plain markdown in a git repository you can read, diff and keep.</p>
-				</div>
-				<div>
-					<h3>Hosted, if you want it</h3>
-					<p>
-						brnrd.dev carries letters from Telegram, WhatsApp or GitHub to your loom and shows its
-						board.
-					</p>
+			<div class="scrim">
+				<h2 id="h-start">Let your work continue.</h2>
+				<div class="columns">
+					<div>
+						<h3>On your machine</h3>
+						<p>
+							The loom runs locally on macOS or Linux, with your repos, your credentials and the
+							agent CLIs on the plans you already pay for.
+						</p>
+					</div>
+					<div>
+						<h3>Your memory</h3>
+						<p>Plain markdown in a git repository you can read, diff and keep.</p>
+					</div>
+					<div>
+						<h3>Hosted, if you want it</h3>
+						<p>
+							brnrd.dev carries letters from Telegram, WhatsApp or GitHub to your loom and shows its
+							board.
+						</p>
+					</div>
 				</div>
 			</div>
 			<div id="install" class="install">
@@ -311,6 +313,25 @@
 		font-size: 0.85rem;
 		color: var(--quiet);
 	}
+	/* Start sits where the camera looks down the lit hall: a soft local shade keeps every column on
+	   dark stone without dimming the scene around it (the Work slide dims the whole layer) */
+	#start {
+		overflow-x: clip;
+	}
+	.scrim {
+		position: relative;
+		z-index: 0;
+	}
+	.scrim::before {
+		content: '';
+		position: absolute;
+		z-index: -1;
+		inset: -2rem -6rem -2.5rem;
+		/* heavier on the right, where the hall's light falls */
+		background: linear-gradient(90deg, rgb(7 8 8 / 70%), rgb(7 8 8 / 92%) 60%);
+		filter: blur(2rem);
+		pointer-events: none;
+	}
 	.flat .copy {
 		width: 100%;
 		padding: clamp(1.25rem, 3vw, 2.5rem);
@@ -403,6 +424,12 @@
 		padding: 2rem clamp(1.25rem, 8vw, 8rem) 3rem;
 		font-size: 0.8rem;
 		color: var(--quiet);
+	}
+	/* a phone already has the layer's own shade under the copy (scene.css); the scrim only tops it up */
+	@media (max-width: 760px) {
+		.scrim::before {
+			background: rgb(7 8 8 / 40%);
+		}
 	}
 	@media (max-width: 640px) {
 		.trail li {
