@@ -125,7 +125,7 @@ export type Pick = { kind: 'row'; wish: string; n: number } | { kind: 'letter'; 
 // A row and the rows it rewrote, newest first: row 4, then row 1 it replaced, and so on back.
 export function rowChain(rows: Need[], row: Need): Need[] {
 	const out = [row];
-	for (let cur = row; ; ) {
+	for (let cur = row; ;) {
 		const old = rows.find((o) => o.by_row === cur.n && !out.includes(o));
 		if (!old) return out;
 		out.push(old);

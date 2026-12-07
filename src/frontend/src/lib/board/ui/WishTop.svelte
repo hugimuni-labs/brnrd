@@ -26,8 +26,11 @@
 	// the headline a picked letter moved: the version it set and the one before it
 	const moved = $derived.by(() => {
 		if (picked?.kind !== 'letter') return null;
-		const i = versions.findIndex((v, k) => k > 0 && v.letters.includes(picked!.letter));
-		return i > 0 ? { before: versions[i - 1].line, after: versions[i].line, at: versions[i].at } : null;
+		const letter = picked.letter;
+		const i = versions.findIndex((v, k) => k > 0 && v.letters.includes(letter));
+		return i > 0
+			? { before: versions[i - 1].line, after: versions[i].line, at: versions[i].at }
+			: null;
 	});
 	const lastMove = $derived(
 		[...versions].reverse().find((v, k) => k < versions.length - 1 && v.letters.length)
@@ -47,7 +50,11 @@
 				? null
 				: { kind: 'row', wish: w.wish, n: r.n });
 	const pickLetter = (id: string) =>
-		(picked = picked?.kind === 'letter' && picked.letter === id ? null : { kind: 'letter', letter: id });
+		(picked =
+			picked?.kind === 'letter' && picked.letter === id ? null : { kind: 'letter', letter: id });
+	// the separators kept as values: a template's own spaces would wrap them away
+	const FROM = ' · from ';
+	const BY = ' · by ';
 	const stateWord = (r: Need) => (r.state === 'proposed' ? 'waits on you' : r.state);
 </script>
 
@@ -58,7 +65,7 @@
 			<span class="n">{r.n}</span><span class="words">{r.words}</span>
 		</button>
 		<small
-			><span class="row-state">{stateWord(r)}</span>{#if r.letter}{' · from '}<a
+			><span class="row-state">{stateWord(r)}</span>{#if r.letter}{FROM}<a
 					class="from"
 					href={'#' + r.letter}
 					onclick={(e) => (e.preventDefault(), pickLetter(r.letter!))}>{excerpt(r.letter)}</a
@@ -72,7 +79,7 @@
 						<li>
 							<del>{old.words}</del>
 							<small
-								>{'row ' + old.n}{#if old.letter}{' · by '}<a
+								>{'row ' + old.n}{#if old.letter}{BY}<a
 										class="from"
 										href={'#' + old.letter}
 										onclick={(e) => (e.preventDefault(), pickLetter(old.letter!))}
@@ -99,8 +106,7 @@
 				type="button"
 				class="versions"
 				aria-pressed={picked?.kind === 'letter' && lastMove.letters.includes(picked.letter)}
-				onclick={() => pickLetter(lastMove.letters[0])}
-				>headline: {versions.length} versions</button
+				onclick={() => pickLetter(lastMove.letters[0])}>headline: {versions.length} versions</button
 			>
 		{/if}
 	</div>

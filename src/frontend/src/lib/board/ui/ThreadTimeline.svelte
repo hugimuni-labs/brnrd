@@ -51,11 +51,15 @@
 			? []
 			: (t.opened_for ?? [])
 					.map((o) => wishOf.get(o.wish))
-					.filter((w): w is Wish => !!w && !w.verdict && !!(w.needs?.total || (w.versions?.length ?? 0) > 1))
+					.filter(
+						(w): w is Wish =>
+							!!w && !w.verdict && !!(w.needs?.total || (w.versions?.length ?? 0) > 1)
+					)
 	);
 	let picked = $state<Pick | null>(null);
 	const pickLetter = (id: string) =>
-		(picked = picked?.kind === 'letter' && picked.letter === id ? null : { kind: 'letter', letter: id });
+		(picked =
+			picked?.kind === 'letter' && picked.letter === id ? null : { kind: 'letter', letter: id });
 	// a picked row lights the letters behind it; a picked letter lights the rows it wrote or rewrote
 	const litLetters = $derived.by(() => {
 		if (picked?.kind !== 'row') return new Set<string>();
