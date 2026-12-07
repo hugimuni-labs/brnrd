@@ -2905,7 +2905,7 @@ LIVE_OBSERVE_EVERY = 0.8
 _live_observation_time = time.monotonic
 
 
-def _advance_bodies(home, bodies, facts, choice, *, reader=None, observations=None):
+def _advance_bodies(home, bodies, facts, choice, *, reader=None, observations=None, keep=None):
     from .router import install_of
     holders = {strand: (thread, gen) for thread, (strand, gen) in fold(facts).holder.items()}
     observations = observations if observations is not None else {}
@@ -2913,6 +2913,8 @@ def _advance_bodies(home, bodies, facts, choice, *, reader=None, observations=No
         del observations[strand]
     now = _live_observation_time()
     for strand in holders.keys() | bodies.keys():
+        if keep is not None:
+            keep()
         if install_of(strand) == home.install_id():
             if strand in holders:
                 thread, gen = holders[strand]
@@ -2998,7 +3000,12 @@ def tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
     from .router import Router
     if router is None:
         router = Router(home)
-    lap = laps("tick")
+    timed = laps("tick")
+
+    def lap(stage: str) -> None:
+        timed(stage)
+        router.keep()
+
     _unstick(home)
     facts = router.reader.refresh(home)
     lap("read")
@@ -3018,7 +3025,7 @@ def tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
         render_stats = _RENDER_STATS.set({})
         try:
             facts = _advance_bodies(home, bodies, facts, (adapter, core), reader=router.reader,
-                                    observations=router.live_observations)
+                                    observations=router.live_observations, keep=router.keep)
         finally:
             _RENDER_STATS.reset(render_stats)
         lap("bodies")
@@ -3399,6 +3406,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
                 return
             with tick_config(home.root, config, config_stamp), tick_inputs():
                 router.config = config
+                health.progress = router.keep
                 github.step(config.forge_token)
                 if time.monotonic() >= next_usage:
                     health.guard("usage", _read_usage, home, usage, backoff=False)

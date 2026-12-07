@@ -390,6 +390,41 @@ class Router:
         self.granting = self.caught_up and self._window()
         return facts
 
+    def keep(self) -> None:
+        """Renew a lease already held, from a point the loop has just got past.
+
+        ``begin_tick`` renews once a tick, and a tick on a swapping machine ran
+        nine minutes (2026-12-07): the lease lapsed under a live loom and every
+        send to a person was refused. Called between stages, bodies, threads and
+        loop steps, never from a timer, so a loom that hangs inside one of them
+        stops renewing and expires as a dead one does. Takes nothing and records
+        nothing: a loss closes local authority and the next ``begin_tick`` fences.
+        """
+        if self.lease is None:
+            return
+        if self.gate is None:
+            if self.lease.until - self.clock() > float(self.config.router_ttl) * 2 / 3:
+                return
+        else:
+            if (self.gate_lease is None or self._gate_at is None
+                    or self.gate.clock() - self._gate_at < self.gate_ttl / 3):
+                return
+            self._gate_at = self.gate.clock()
+            renewed = self.gate.renew(self.gate_lease, self.gate_ttl)
+            if renewed is None or not self.gate.authorize(renewed):
+                self._gate_at = None  # the next begin_tick asks again, and fences
+                self.granting = False
+                if self.lease is not None:
+                    self.authority.release(self.lease)
+                return
+            self.gate_lease = renewed
+        # A cooperative handback inside the renew has already dropped the local lease.
+        if self.lease is None:
+            return
+        ttl = self._local_ttl()
+        if ttl > 0:
+            self.lease = self.authority.renew(self.lease, ttl) or self.lease
+
     def _local_ttl(self) -> float:
         ttl = float(self.config.router_ttl)
         if self.gate is not None and self.gate.strict and self.gate_lease is not None:
@@ -473,6 +508,10 @@ class Router:
         # main and the mail are read once for the pass, the mail again only after an append.
         main, mail, mailed = None, {}, None
         for thread in threads:
+            if holding:
+                self.keep()
+                if self.lease is None:
+                    break
             if read_thread(thread).get("status") in CLOSED:
                 continue
             # armed() takes the lease's lock: asked before each write, not for every thread a tick passes over.
@@ -559,6 +598,8 @@ class Router:
         # Clone/start is slow under load; doing it inside the grant loop burned
         # the skew window so later threads never got a lease this generation.
         for strand, thread, gen, choice, declared in pending:
+            if holding:
+                self.keep()
             facts = _start(home, strand, thread, gen, bodies, facts, choice,
                            repos=declared, reader=self.reader)
         if not holding or not self.armed():
