@@ -59,3 +59,15 @@
 	background: rgb(7 8 8 / 60%);
 	border: 1px solid rgb(236 236 232 / 16%);
 }
+
+/* a phone's Start slide is taller than the screen, so "Get started" (#start) comes to rest with its
+   buttons along the bottom edge. There the control lives in the nav's second row, beside the mark,
+   where no slide comes to rest */
+@media (max-width: 760px) {
+	.landing-scene-pause {
+		top: 2.65rem;
+		right: auto;
+		bottom: auto;
+		left: 5.75rem;
+	}
+}
