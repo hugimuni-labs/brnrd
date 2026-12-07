@@ -1,1 +1,6 @@
-{}
+{
+  "src/frontend/static/landing-poster.jpg": {
+    "max_bytes": 16384,
+    "reason": "The landing's first paint: a still of the scene under the canvas until WebGL draws, and the whole background where it cannot"
+  }
+}
