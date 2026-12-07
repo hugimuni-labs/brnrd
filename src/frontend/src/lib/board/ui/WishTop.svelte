@@ -1,5 +1,5 @@
 <script lang="ts">
-	// A thread's wish on top of its page, read as the record of a request and its revisions (his 12809, 12822). It
+	// A thread's wish on top of its page, read as the record of a request and its revisions (12809, 12822). It
 	// is one line until tapped: the count and the headline. Open, its rows are plain numbered lines, 1 to n on screen
 	// (12824), and met rows fold to one line. A tapped row opens its short chain: when it was asked, each rewording
 	// with the earlier words struck, and where it stands now; the timeline draws its line to the letters behind it.

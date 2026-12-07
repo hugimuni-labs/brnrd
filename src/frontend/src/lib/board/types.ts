@@ -32,7 +32,7 @@ export type Need = {
 	ref?: string;
 	met_by?: 'checked' | 'word';
 	by_row?: number;
-	// the letter the row came from, and when (his 12798: each letter shows what it changed)
+	// the letter the row came from, and when (12798: each letter shows what it changed)
 	letter?: string;
 	at?: string;
 };

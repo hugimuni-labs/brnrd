@@ -1,4 +1,4 @@
-// The thread's wish on top of its page, read as a record (his 12809, 12822, 12824). It is one pinned line until
+// The thread's wish on top of its page, read as a record (12809, 12822, 12824). It is one pinned line until
 // tapped, at every width. Open, its rows are numbered 1 to n on screen and met rows fold to one line. A tapped row
 // stands alone with its story (asked, reworded, the earlier words struck) and draws its line to the letters behind
 // it, the newest scrolled in under the pin. A letter says what it changed in the screen's numbers.

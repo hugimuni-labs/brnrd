@@ -1,6 +1,6 @@
 import type { Need, Wish } from './types.ts';
 
-// A thread's requirement rows, summed over the wishes it still holds open (his 12736: rows as x/y where the wish
+// A thread's requirement rows, summed over the wishes it still holds open (12736: rows as x/y where the wish
 // belongs). A met row is checked when the loom verified its ref, else it was met on someone's word.
 export type ThreadRows = {
 	met: number;
@@ -59,7 +59,7 @@ export function rowsTitle(r: ThreadRows): string {
 	return [head, ...r.waiting.map((row) => `${row.n}. [${row.state}] ${row.words}`)].join('\n');
 }
 
-// What one letter changed on a wish (his 12798): the rows it added, the old rows those rewrote, and whether it said the
+// What one letter changed on a wish (12798): the rows it added, the old rows those rewrote, and whether it said the
 // wish or set a new headline. A letter stamped onto the wish that did none of these asked nothing new of it.
 export type LetterChange = {
 	wish: string;
@@ -105,7 +105,7 @@ export function letterChanges(wishes: Wish[]): Map<string, LetterChange[]> {
 	return out;
 }
 
-// The rows on screen, numbered 1 to n in the ledger's order (his 12824): a rewritten or dropped row keeps its ledger
+// The rows on screen, numbered 1 to n in the ledger's order (12824): a rewritten or dropped row keeps its ledger
 // number only inside the history of the row that replaced it.
 export function shownRows(rows: Need[]): Need[] {
 	return rows
@@ -148,7 +148,7 @@ export function changeLine(c: LetterChange, at: (n: number) => number | null = (
 	return parts.length ? parts.join(' · ') : 'asked nothing new';
 }
 
-// What the thread page has picked (his 12809): a row of a wish, or a letter. Each lights what it touched.
+// What the thread page has picked (12809): a row of a wish, or a letter. Each lights what it touched.
 export type Pick = { kind: 'row'; wish: string; n: number } | { kind: 'letter'; letter: string };
 
 // A row and the rows it rewrote, newest first: row 4, then row 1 it replaced, and so on back.

@@ -28,7 +28,7 @@
 			const rows = Array.from(element.querySelectorAll<HTMLElement>('[data-trace-node]'));
 			const update = () => {
 				const box = element.getBoundingClientRect();
-				// a row of the pinned wish is reached inside the box, on its own left edge (his 12832); a letter
+				// a row of the pinned wish is reached inside the box, on its own left edge (12832); a letter
 				// scrolled up under the pin is out of sight, and draws no line into the box
 				const pin =
 					element.querySelector('.wish-tops')?.getBoundingClientRect().bottom ?? -Infinity;

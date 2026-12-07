@@ -89,7 +89,7 @@ class Wish:
     # The person's requirements, by row number (needs.py): kept, never replaced whole like a left.
     needs: dict[int, dict] = field(default_factory=dict)
     stamps: list[dict] = field(default_factory=list)
-    # The headline's versions, oldest first: each line a stamp set, with the letters that stamp carried (his 12798).
+    # The headline's versions, oldest first: each line a stamp set, with the letters that stamp carried (12798).
     lines: list[dict] = field(default_factory=list)
     # An ask's answer: the first letter of whoever it waits on that replies to it,
     # cites it, replies to a letter that raised it, or is stamped on it.

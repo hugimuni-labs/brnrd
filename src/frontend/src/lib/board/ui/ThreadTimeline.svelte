@@ -44,9 +44,9 @@
 		new Map((b.model?.wishes ?? []).filter((w) => w.needs?.total).map((w) => [w.wish, w]))
 	);
 	const wishOf = $derived(new Map((b.model?.wishes ?? []).map((w) => [w.wish, w])));
-	// what each letter changed on a wish: its rows, the rows it rewrote, a new headline (his 12798)
+	// what each letter changed on a wish: its rows, the rows it rewrote, a new headline (12798)
 	const changes = $derived(letterChanges(b.model?.wishes ?? []));
-	// the thread's own wishes on top, always open as their rows (his 12809); never on the conversation
+	// the thread's own wishes on top, always open as their rows (12809); never on the conversation
 	const tops = $derived(
 		t.id === 'inbox'
 			? []
@@ -72,7 +72,7 @@
 	});
 	const litRow = (w: Wish, row: Need) =>
 		picked?.kind === 'letter' && rowLetters(w.needs?.rows ?? [], row).has(picked.letter);
-	// a picked row's line runs from the row, through the gutter, to each letter behind it (his 12822)
+	// a picked row's line runs from the row, through the gutter, to each letter behind it (12822)
 	const rowEdges = $derived.by(() => {
 		// a picked letter: one line from it to each row it touched, in the thread's own wishes
 		if (picked?.kind === 'letter') {
@@ -91,7 +91,7 @@
 			.filter((n): n is TimelineNode => 'mark' in n && !!n.letter && litLetters.has(n.letter.id))
 			.map((n) => ({ from, to: n.id, ancestor: true, split: false }));
 	});
-	// letters speak in the numbers on screen, not the ledger's (his 12824)
+	// letters speak in the numbers on screen, not the ledger's (12824)
 	const numbers = $derived(
 		new Map([...wishOf].map(([id, w]) => [id, screenNumber(w.needs?.rows ?? [])]))
 	);

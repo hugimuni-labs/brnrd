@@ -2778,7 +2778,7 @@
 	font-size: 22px;
 	cursor: pointer;
 }
-/* who is in the seat, after the name in the conversation bar (his 12400): small and grey, on one line. Where the bar is
+/* who is in the seat, after the name in the conversation bar (12400): small and grey, on one line. Where the bar is
    short, the state goes first, then the model; the engine stays. */
 .brd .chat-head {
 	container: seat-bar / inline-size;
@@ -3298,7 +3298,7 @@
 	}
 }
 /* The thread's wish on top, one line until tapped; under a letter, what it changed on the wish; a pick lights
-   what it touched (his 12798, 12809, 12822). */
+   what it touched (12798, 12809, 12822). */
 .brd .wish-top {
 	margin: 0;
 	padding: 0;
@@ -3407,7 +3407,7 @@
 .brd .thread-node.wish-picked .node {
 	outline: 1px solid var(--h);
 }
-/* The wish is one line until tapped, at every width (his 12822): the count and the headline, pinned over the
+/* The wish is one line until tapped, at every width (12822): the count and the headline, pinned over the
    letters as the pane scrolls. The pane's top padding is 16px on a desktop and 12px on a phone. */
 .brd .wish-tops {
 	position: sticky;
