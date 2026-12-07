@@ -22,6 +22,17 @@
 		rows.filter((r) => r.state === 'open' || r.state === 'proposed').sort((a, c) => a.n - c.n)
 	);
 	const met = $derived(rows.filter((r) => r.state === 'met').sort((a, c) => a.n - c.n));
+	// rows no longer on the list keep their numbers, so a list that starts at 4 says where 1 to 3 went
+	const gone = (state: Need['state']) =>
+		rows
+			.filter((r) => r.state === state)
+			.map((r) => r.n)
+			.sort((a, c) => a - c);
+	const rewritten = $derived(gone('changed'));
+	const dropped = $derived(gone('dropped'));
+	const nums = (ns: number[]) => `row${ns.length > 1 ? 's' : ''} ${ns.join(', ')}`;
+	// on a phone the wish is one pinned line over the newest letters, opening to its rows on a tap
+	let open = $state(false);
 	const versions = $derived(w.versions ?? []);
 	// the headline a picked letter moved: the version it set and the one before it
 	const moved = $derived.by(() => {
@@ -31,6 +42,10 @@
 		return i > 0
 			? { before: versions[i - 1].line, after: versions[i].line, at: versions[i].at }
 			: null;
+	});
+	// a picked letter that touched this wish opens it, so what it lit is in sight
+	$effect(() => {
+		if (picked?.kind === 'letter' && (moved || rows.some((r) => lit(w, r)))) open = true;
 	});
 	const lastMove = $derived(
 		[...versions].reverse().find((v, k) => k < versions.length - 1 && v.letters.length)
@@ -96,36 +111,60 @@
 	</li>
 {/snippet}
 
-<section class="wish-top" data-wish={w.wish} aria-label="The wish, now">
-	<div class="meta">
+<section class="wish-top" class:open data-wish={w.wish} aria-label="The wish, now">
+	<button
+		type="button"
+		class="wish-pin"
+		aria-expanded={open}
+		aria-controls={'wish-top-' + w.wish}
+		onclick={() => (open = !open)}
+	>
 		<Mark m={wishMark(w)} />
-		<span>wish</span>
-		{#if w.needs?.total}<span class="outline-rows">rows {w.needs.met}/{w.needs.total}</span>{/if}
-		{#if lastMove}
-			<button
-				type="button"
-				class="versions"
-				aria-pressed={picked?.kind === 'letter' && lastMove.letters.includes(picked.letter)}
-				onclick={() => pickLetter(lastMove.letters[0])}>headline: {versions.length} versions</button
-			>
+		{#if w.needs?.total}<span class="pin-count">{w.needs.met}/{w.needs.total}</span>{/if}
+		<span class="pin-line">{w.line}</span>
+	</button>
+	<div class="wish-body" id={'wish-top-' + w.wish}>
+		<div class="meta">
+			<Mark m={wishMark(w)} />
+			<span>wish</span>
+			{#if w.needs?.total}<span class="outline-rows">rows {w.needs.met}/{w.needs.total}</span>{/if}
+			{#if lastMove}
+				<button
+					type="button"
+					class="versions"
+					aria-pressed={picked?.kind === 'letter' && lastMove.letters.includes(picked.letter)}
+					onclick={() => pickLetter(lastMove.letters[0])}
+					>headline: {versions.length} versions</button
+				>
+			{/if}
+		</div>
+		<p class="wish-line">{w.line}</p>
+		{#if moved}
+			<div class="headline-moved">
+				<small>this letter moved the headline, {timeLabel(moved.at, b.now)}; before it:</small>
+				<del>{moved.before}</del>
+			</div>
+		{/if}
+		<ol class="wish-top-rows">
+			{#each live as r (r.n)}{@render rowItem(r)}{/each}
+		</ol>
+		{#if met.length}
+			<details class="rows-met">
+				<summary>{met.length} met</summary>
+				<ol class="wish-top-rows">
+					{#each met as r (r.n)}{@render rowItem(r)}{/each}
+				</ol>
+			</details>
+		{/if}
+		{#if rewritten.length || dropped.length}
+			<p class="rows-gone">
+				{[
+					rewritten.length ? `${nums(rewritten)} rewritten as later rows` : '',
+					dropped.length ? `${nums(dropped)} dropped` : ''
+				]
+					.filter(Boolean)
+					.join('; ')}; a row's earlier words open under it on a tap
+			</p>
 		{/if}
 	</div>
-	<p class="wish-line">{w.line}</p>
-	{#if moved}
-		<div class="headline-moved">
-			<small>this letter moved the headline, {timeLabel(moved.at, b.now)}; before it:</small>
-			<del>{moved.before}</del>
-		</div>
-	{/if}
-	<ol class="wish-top-rows">
-		{#each live as r (r.n)}{@render rowItem(r)}{/each}
-	</ol>
-	{#if met.length}
-		<details class="rows-met">
-			<summary>{met.length} met</summary>
-			<ol class="wish-top-rows">
-				{#each met as r (r.n)}{@render rowItem(r)}{/each}
-			</ol>
-		</details>
-	{/if}
 </section>

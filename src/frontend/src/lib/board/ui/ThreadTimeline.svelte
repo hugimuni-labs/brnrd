@@ -135,7 +135,11 @@
 
 <svelte:document onkeydown={clearTrace} />
 
-{#each tops as w (w.wish)}<WishTop {w} bind:picked lit={litRow} />{/each}
+{#if tops.length}
+	<div class="wish-tops">
+		{#each tops as w (w.wish)}<WishTop {w} bind:picked lit={litRow} />{/each}
+	</div>
+{/if}
 
 <ol
 	class="timeline"

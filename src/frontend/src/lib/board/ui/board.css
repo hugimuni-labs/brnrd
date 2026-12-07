@@ -3437,3 +3437,78 @@
 .brd .thread-node.wish-picked .node {
 	outline: 1px solid var(--h);
 }
+.brd .wish-top .rows-gone {
+	margin: 4px 0 0;
+	color: #595959;
+	font-size: 11px;
+}
+/* On a phone the thread opens at its newest letters; the wish rides over them as one pinned line, the count and
+   the headline, and a tap opens its rows under it (the inbox's pick, 2026-12-07). The pane's top padding is 12px. */
+.brd .wish-pin {
+	display: none;
+}
+@media (max-width: 799px) {
+	.brd .wish-tops {
+		position: sticky;
+		top: -12px;
+		z-index: 3;
+		background: #fff;
+	}
+	.brd .wish-top {
+		margin: 0 0 6px;
+		padding: 0;
+	}
+	.brd .wish-pin {
+		display: flex;
+		gap: 6px;
+		align-items: baseline;
+		width: 100%;
+		min-height: 40px;
+		padding: 8px;
+		border: 0;
+		background: none;
+		font: inherit;
+		text-align: left;
+		color: inherit;
+		cursor: pointer;
+	}
+	.brd .wish-pin .pin-count {
+		flex: none;
+		font-size: 12px;
+		color: #595959;
+		font-variant-numeric: tabular-nums;
+	}
+	.brd .wish-pin .pin-line {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		white-space: nowrap;
+		text-overflow: ellipsis;
+	}
+	.brd .wish-pin::after {
+		content: '▾';
+		flex: none;
+		color: #595959;
+	}
+	.brd .wish-top.open .wish-pin::after {
+		content: '▴';
+	}
+	.brd .wish-top.open .pin-line {
+		white-space: normal;
+	}
+	/* open, the pin already carries the headline and the count: the body keeps only the versions button */
+	.brd .wish-top .meta > :not(.versions),
+	.brd .wish-top .wish-body > .wish-line {
+		display: none;
+	}
+	.brd .wish-top .wish-body {
+		display: none;
+	}
+	.brd .wish-top.open .wish-body {
+		display: block;
+		max-height: 60vh;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		padding: 0 8px 8px;
+	}
+}
