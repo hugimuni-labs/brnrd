@@ -1,9 +1,13 @@
 import { createScene } from './scene';
+import { SLIDES } from '$lib/landingStory';
+import { sceneSettings } from './settings';
 import './scene.css';
 
+// The scene stands fixed behind the page. Scroll changes what it attends to, never its time (P27):
+// the slide nearest the middle of the viewport picks the camera view, whether the stones stand, and
+// how dim the scene is. Ambient motion runs on the clock, and transitions run on their own.
 export function attachScene(
 	content: HTMLElement,
-	endSection: HTMLElement,
 	canvas: HTMLCanvasElement,
 	context: WebGLRenderingContext | WebGL2RenderingContext,
 	release: () => void
@@ -11,47 +15,65 @@ export function attachScene(
 	const layer = document.createElement('div');
 	layer.className = 'landing-scene-layer';
 	layer.setAttribute('aria-hidden', 'true');
-	const viewport = document.createElement('div');
-	viewport.className = 'landing-scene-viewport';
 	const grain = document.createElement('div');
 	grain.className = 'landing-scene-grain';
-	viewport.append(canvas, grain);
-	layer.append(viewport);
+	layer.append(canvas, grain);
+	const pause = document.createElement('button');
+	pause.type = 'button';
+	pause.className = 'landing-scene-pause';
+	pause.textContent = 'pause motion';
 
 	const scene = createScene(canvas, context, grain);
+	// pictures of a transition at a set point (e2e/zz-strip.mjs); never in a build
+	if (import.meta.env.DEV) Object.assign(window, { landingScene: scene });
 	let frame = 0;
 	let visible = true;
 	let disposed = false;
+	let paused = false;
 	let width = 0;
 	let height = 0;
-	let end = 1;
-	const start = performance.now();
+	let clock = 0;
+	let last = performance.now();
+	let step = -1;
+	const sections = SLIDES.map((s) => content.querySelector<HTMLElement>(`[data-step="${s.id}"]`));
 
 	function resize() {
-		const viewportWidth = document.documentElement.clientWidth;
-		const viewportHeight = window.innerHeight;
-		const contentTop = content.getBoundingClientRect().top + scrollY;
-		const sectionBottom = endSection.getBoundingClientRect().bottom + scrollY;
-		end = Math.max(1, sectionBottom - viewportHeight);
-		layer.style.width = `${viewportWidth}px`;
-		layer.style.height = `${sectionBottom - contentTop}px`;
-		viewport.style.height = `${viewportHeight}px`;
-		if (width !== viewportWidth || height !== viewportHeight) {
-			width = viewportWidth;
-			height = viewportHeight;
-			scene.resize(width, height);
+		const w = document.documentElement.clientWidth;
+		const h = window.innerHeight;
+		if (w !== width || h !== height) {
+			width = w;
+			height = h;
+			scene.resize(w, h);
 		}
 	}
 
-	function draw(now: number) {
-		const session = Math.min(1, Math.max(0, scrollY / end));
-		scene.render((now - start) / 1000, session);
+	function choose() {
+		const middle = window.innerHeight / 2;
+		let next = 0;
+		sections.forEach((section, i) => {
+			if (section && section.getBoundingClientRect().top <= middle) next = i;
+		});
+		if (next === step) return;
+		const first = step < 0;
+		const slide = SLIDES[next];
+		scene.setView(slide.view, first);
+		scene.stage(slide.stones, next > step, first);
+		layer.dataset.step = slide.id;
+		layer.classList.toggle('dim', !!slide.dim);
+		step = next;
+		schedule();
 	}
 
 	function tick(now: number) {
 		frame = 0;
 		try {
-			draw(now);
+			clock += Math.min(0.1, (now - last) / 1000);
+			last = now;
+			scene.render(clock, sceneSettings.session);
+			if (!layer.classList.contains('ready')) {
+				layer.classList.add('ready');
+				content.classList.add('landing-scene-active');
+			}
 			schedule();
 		} catch (error) {
 			dispose();
@@ -60,12 +82,22 @@ export function attachScene(
 	}
 
 	function schedule() {
-		if (!disposed && !frame && visible && !document.hidden) {
+		if (!disposed && !frame && visible && !paused && !document.hidden) {
+			last = performance.now();
 			frame = requestAnimationFrame(tick);
 		}
 	}
 
-	const layout = new ResizeObserver(resize);
+	function toggle() {
+		paused = !paused;
+		pause.textContent = paused ? 'play motion' : 'pause motion';
+		pause.setAttribute('aria-pressed', String(paused));
+		if (paused) {
+			cancelAnimationFrame(frame);
+			frame = 0;
+		} else schedule();
+	}
+
 	const intersection = new IntersectionObserver(([entry]) => {
 		visible = entry.isIntersecting;
 		if (visible) schedule();
@@ -79,12 +111,14 @@ export function attachScene(
 		if (disposed) return;
 		disposed = true;
 		cancelAnimationFrame(frame);
-		layout.disconnect();
 		intersection.disconnect();
 		window.removeEventListener('resize', resize);
+		window.removeEventListener('scroll', choose);
 		document.removeEventListener('visibilitychange', schedule);
 		canvas.removeEventListener('webglcontextlost', dispose);
+		pause.removeEventListener('click', toggle);
 		layer.remove();
+		pause.remove();
 		content.classList.remove('landing-scene-active');
 		scene.dispose();
 		release();
@@ -92,16 +126,16 @@ export function attachScene(
 
 	try {
 		resize();
-		draw(performance.now());
+		choose();
 		canvas.dataset.landingScene = '';
-		content.classList.add('landing-scene-active');
 		content.prepend(layer);
+		content.append(pause);
 		canvas.addEventListener('webglcontextlost', dispose);
+		pause.addEventListener('click', toggle);
 		window.addEventListener('resize', resize);
+		window.addEventListener('scroll', choose, { passive: true });
 		document.addEventListener('visibilitychange', schedule);
-		layout.observe(content);
-		layout.observe(endSection);
-		intersection.observe(layer);
+		intersection.observe(content);
 		schedule();
 	} catch (error) {
 		dispose();

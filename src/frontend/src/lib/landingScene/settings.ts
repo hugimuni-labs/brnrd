@@ -58,6 +58,7 @@ export const sceneSettings = {
 	matter: 'obsidian',
 	mirror: 2.6,
 	polish: 0.1,
+	smear: 1,
 	dashes: 0,
 	dashSize: 1,
 	dashSoft: 0.6,
