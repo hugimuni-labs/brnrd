@@ -296,6 +296,13 @@ def pair(home, kind, name, person, *, timeout=180, out=print, qr=None, env=None,
                     out(f"Start was pressed without the code; send {door['code'] if door else code} in that chat."
                         + ('' if asked.returncode == 0 else ' (The chat could not be told.)'))
                     continue
+                if direct and _pairing_refused(body):
+                    # The server refused this chat: it is already paired to
+                    # another account. Stop with those words. Do not enrol.
+                    path.unlink()
+                    if path.with_suffix('.d').exists():
+                        shutil.rmtree(path.with_suffix('.d'))
+                    raise ValueError(body.strip())
                 if not _says_code(body, code):
                     continue
                 if not direct:
@@ -380,9 +387,10 @@ def first_letter(home, person, *, timeout=600, out=print, running=None, sleep=ti
         replies = {f.id: f.data.get('from') for f in facts if f.kind == 'letter'
                    and f.data.get('from') in reading and f.data.get('re') in new}
         for fact in facts:
+            key = fact.data.get('key')
             if (fact.kind == 'speech' and fact.data.get('state') == 'sent'
-                    and fact.data.get('key') in replies):
-                strand = replies[fact.data['key']]
+                    and key in replies and _answer_observed(facts, key)):
+                strand = replies[key]
                 out(f"  {style.check()} brnrd answered in that chat ({strand})")
                 return strand
         for fact in facts:
@@ -692,6 +700,70 @@ def _repo_url(login, name):
     return f'https://github.com/{login}/{name}.git'
 
 
+def _pairing_refused(body):
+    """The server's own refusal: this chat stays on the account that holds it."""
+    text = (body or '').strip()
+    return 'already paired' in text and 'revoke this chat' in text
+
+
+def _answer_observed(facts, key):
+    """A sent speech the person could see: a chat receipt, or a ledger-kept page.
+
+    Telegram, WhatsApp and GitHub count only with a message id. The local
+    page, the hosted board and the test double keep the reply on the ledger
+    and record no chat id; a sent speech to one of those is the reply.
+    """
+    sent = any(fact.kind == 'speech' and fact.data.get('state') == 'sent'
+               and fact.data.get('key') == key for fact in facts)
+    if not sent:
+        return False
+    if any(fact.kind == 'speech.part' and fact.data.get('key') == key
+           and (fact.data.get('receipt') or {}).get('message_id') not in (None, '')
+           for fact in facts):
+        return True
+    letter = next((fact for fact in facts if fact.kind == 'letter' and fact.id == key), None)
+    to = str((letter.data.get('to') if letter else '') or '')
+    _head, _, rest = to.partition('/')
+    platform = rest.split(':', 1)[0] if rest else ''
+    return platform not in ('telegram', 'whatsapp', 'github')
+
+
+def _origin_url(self_dir):
+    from .selfrepo import git
+    found = git(self_dir, 'remote', 'get-url', 'origin', check=False)
+    return found.stdout.strip() if found.returncode == 0 else ''
+
+
+def _same_place(left, right):
+    def norm(value):
+        return (value or '').strip().rstrip('/').removesuffix('.git')
+    return bool(norm(left)) and norm(left) == norm(right)
+
+
+def _remote_main(url):
+    """The sha of ``url``'s ``main``, or '' when the repo is empty."""
+    found = _gh_git('ls-remote', '--heads', url, 'main')
+    if found.returncode != 0:
+        raise ValueError(f"could not read {url.removesuffix('.git')}: "
+                         + (found.stderr.strip().splitlines() or ['git ls-remote failed'])[-1])
+    line = found.stdout.strip().split()
+    return line[0] if line else ''
+
+
+def _is_ancestor(self_dir, sha):
+    """True when ``sha`` is already in this self and is an ancestor of ``main``.
+
+    No fetch: a check must not change the remote.
+    """
+    if not sha:
+        return False
+    from .selfrepo import git
+    have = git(self_dir, 'cat-file', '-e', sha + '^{commit}', check=False)
+    if have.returncode != 0:
+        return False
+    return git(self_dir, 'merge-base', '--is-ancestor', sha, 'main', check=False).returncode == 0
+
+
 def _holds_a_self(url):
     """Has ``url`` a ``main``? An empty repo is adoptable; one with history is a self already."""
     found = _gh_git('ls-remote', '--heads', url, 'main')
@@ -753,16 +825,26 @@ def back_up_self(home, login, repo=SELF_REPO):
     from .selfrepo import git
     found = home_link._repo_view(login, repo)
     url = _repo_url(login, repo)
+    self_dir = home.root / 'self'
     if found and str(found.get('visibility', '')).upper() != 'PRIVATE':
         raise ValueError(f'{login}/{repo} exists and is not private; brnrd never pushes its memory there')
-    if found and _holds_a_self(url):
-        raise ValueError(f'{login}/{repo} already holds a self; brnrd never pushes over it')
+    origin = _origin_url(self_dir)
+    remote = _remote_main(url) if found else ''
+    # This install's own backup: the origin is already that repo, or the
+    # remote main is an ancestor of local main. Say so and change nothing.
+    if _same_place(origin, url) or (remote and _is_ancestor(self_dir, remote)):
+        return url, True, True
+    if found and remote:
+        raise ValueError(
+            f"{login}/{repo} already holds a self, and it is not this install's. "
+            f"It may be another install of yours. Look at https://github.com/{login}/{repo} "
+            f"before replacing it. This install did not push.")
     if not found:
         home_link._repo_create(login, repo)
-    git(home.root / 'self', 'remote', 'add', 'origin', url)
-    pushed = git(home.root / 'self', '-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential',
+    git(self_dir, 'remote', 'add', 'origin', url)
+    pushed = git(self_dir, '-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential',
                  'push', '-u', 'origin', 'main', check=False)
-    return url, pushed.returncode == 0
+    return url, pushed.returncode == 0, False
 
 
 def _take_offers(home, picked, rows, login, repo=SELF_REPO):
@@ -772,12 +854,16 @@ def _take_offers(home, picked, rows, login, repo=SELF_REPO):
             continue
         if key == 'repo':
             try:
-                url, pushed = back_up_self(home, login, repo)
+                url, pushed, already = back_up_self(home, login, repo)
             except (ValueError, OSError, subprocess.SubprocessError, RuntimeError) as exc:
                 print(f"  {style.cross()} backup not set up: {exc}")
                 picked = picked - {'repo'}
                 continue
-            _ok(f"memory backs up to {url.removesuffix('.git')}" + ('' if pushed else ' (first push waits for the loom)'))
+            if already:
+                _ok(f"already backed up to {url.removesuffix('.git')}")
+            else:
+                _ok(f"memory backs up to {url.removesuffix('.git')}"
+                    + ('' if pushed else ' (first push waits for the loom)'))
     return [key for key, _, _ in rows if key not in picked]
 
 

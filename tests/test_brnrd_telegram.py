@@ -163,6 +163,51 @@ def test_webhook_fails_closed_on_a_non_ascii_secret_header(env):
     assert r.status_code == 403, r.text
 
 
+def test_start_on_a_chat_paired_to_another_account_names_the_way_out(env):
+    app, client, sends = env
+    old = _account(client)
+    old_repo = _repo(client, old, name="oldhome")
+    old_code = _tg_pair_code(client, old, old_repo)
+    assert client.post(
+        "/v1/webhooks/telegram", json=_message(555, f"/start {old_code}"), headers=_HDR
+    ).status_code == 200
+    new = brnrd_account_headers(
+        client.app, github_id="999", login="strayunicorn", email="sasha@example.com"
+    )
+    new_repo = _repo(client, new, name="newhome")
+    code = "PK-NEWR"
+    with app.state.SessionLocal() as db:
+        repo = db.get(Repo, new_repo)
+        db.add(TgPairCode(
+            id=ids.tg_pair_code_id(),
+            code=code,
+            account_id=repo.account_id,
+            repo_id=new_repo,
+            relay_text=code,
+            expires_at=datetime.now(timezone.utc) + timedelta(seconds=600),
+        ))
+        db.commit()
+        holder = db.get(Repo, old_repo).account_id
+    before = len(sends)
+    assert client.post(
+        "/v1/webhooks/telegram", json=_message(555, f"/start {code}"), headers=_HDR
+    ).status_code == 200
+    assert len(sends) == before + 1
+    text = sends[-1]["text"]
+    assert "already paired" in text and "revoke this chat" in text
+    assert "o…t" in text and "octocat" not in text
+    with app.state.SessionLocal() as db:
+        binding = db.execute(
+            select(ChannelRoute).where(ChannelRoute.channel_id == "555")
+        ).scalar_one()
+        assert binding.repo_id == old_repo and binding.account_id == holder
+        minted = db.execute(select(TgPairCode).where(TgPairCode.code == code)).scalar_one()
+        assert minted.consumed is False
+        bodies = [row.body or "" for row in db.execute(
+            select(Event).where(Event.repo_id == new_repo)).scalars()]
+    assert any("revoke this chat" in body for body in bodies)
+
+
 def test_start_binds_chat_and_confirms(env):
     app, client, sends = env
     acc = _account(client)

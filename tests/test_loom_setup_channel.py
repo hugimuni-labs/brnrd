@@ -966,7 +966,8 @@ def test_the_backup_adopts_only_a_private_repo(tmp_path, monkeypatch):
         setup_channel.back_up_self(home, 'ada')
     monkeypatch.setattr(home_link, '_repo_view', lambda owner, name: None)
     monkeypatch.setattr(home_link, '_repo_create', lambda owner, name: created.append(f'{owner}/{name}'))
-    url, _pushed = setup_channel.back_up_self(home, 'ada')
+    url, _pushed, already = setup_channel.back_up_self(home, 'ada')
+    assert already is False
     assert created == ['ada/brnrd-self'] and url == 'https://github.com/ada/brnrd-self.git'
     got = subprocess.run(['git', '-C', str(tmp_path / 'self'), 'remote', 'get-url', 'origin'],
                          capture_output=True, text=True).stdout.strip()
@@ -999,6 +1000,88 @@ def test_a_new_install_restores_the_memory_its_backup_holds(tmp_path, monkeypatc
     assert (self_dir / '.git/hooks/pre-receive').is_file()
     # The restored self has its origin, so the backup offer is gone.
     assert setup_channel.offers(home, 'telegram', 'ada') == []
+
+
+def test_a_second_run_whose_origin_is_the_backup_changes_nothing(tmp_path, monkeypatch, capsys):
+    """A repeated setup finds this install's own backup and leaves it there."""
+    from brr import home_link
+    from brr.loom.runtime.selfrepo import init_self
+    home = home_at(tmp_path)
+    init_self(tmp_path, person='ada')
+    remote = tmp_path / 'remote.git'
+    self_dir = tmp_path / 'self'
+    subprocess.run(['git', 'clone', '-q', '--bare', str(self_dir), str(remote)], check=True)
+    subprocess.run(['git', '-C', str(self_dir), 'remote', 'add', 'origin', str(remote)], check=True)
+    tip = subprocess.run(['git', '-C', str(remote), 'rev-parse', 'main'],
+                         capture_output=True, text=True, check=True).stdout
+    monkeypatch.setattr(home_link, '_repo_view', lambda owner, name: {'visibility': 'PRIVATE'})
+    monkeypatch.setattr(setup_channel, '_repo_url', lambda login, name: str(remote))
+    url, pushed, already = setup_channel.back_up_self(home, 'ada')
+    assert already is True and pushed is True and url == str(remote)
+    assert subprocess.run(['git', '-C', str(remote), 'rev-parse', 'main'],
+                          capture_output=True, text=True, check=True).stdout == tip
+    assert subprocess.run(['git', '-C', str(self_dir), 'remote', 'get-url', 'origin'],
+                          capture_output=True, text=True, check=True).stdout.strip() == str(remote)
+    setup_channel._take_offers(home, {'repo'}, [('repo', 'backup', 'why')], 'ada')
+    said = capsys.readouterr().out
+    assert 'already backed up to' in said and 'backup not set up' not in said
+
+    other = tmp_path / 'other'
+    other.mkdir()
+    init_self(other, person='ada')
+    bare = tmp_path / 'ancestor.git'
+    subprocess.run(['git', 'clone', '-q', '--bare', str(other / 'self'), str(bare)], check=True)
+    monkeypatch.setattr(setup_channel, '_repo_url', lambda login, name: str(bare))
+    _url, _pushed, ancestor = setup_channel.back_up_self(Home(other, 'aaaa'), 'ada')
+    assert ancestor is True
+    assert subprocess.run(['git', '-C', str(other / 'self'), 'remote'],
+                          capture_output=True, text=True).stdout.strip() == ''
+
+
+def test_a_chat_reply_with_no_message_id_is_not_called_answered(tmp_path):
+    """A speech marked sent, with no chat receipt, is not a reply the person saw."""
+    from brr.daemon2.facts import Fact
+    from brr.loom.runtime.ledger import append
+    home = home_at(tmp_path)
+    (tmp_path / 'self/people/ada').mkdir(parents=True)
+    said = []
+
+    def plant(_wait):
+        if said:
+            time.sleep(2)
+            return
+        append(home, Fact(kind='letter', by='person:ada', id='hello', data={
+            'id': 'hello', 'from': 'person:ada', 'body': 'hey'}))
+        append(home, Fact(kind='shown', by='loom:aaaa', id='s-1/shown', data={
+            'strand': 's-1', 'gen': '1', 'ids': ['hello']}))
+        append(home, Fact(kind='letter', by='strand:s-1', id='s-1/answer', data={
+            'id': 's-1/answer', 'from': 's-1', 're': 'hello',
+            'to': 'channel:relay/telegram:555', 'body': 'hello'}))
+        append(home, Fact(kind='speech', by='loom:aaaa', id='speech:sent:s-1/answer', data={
+            'key': 's-1/answer', 'state': 'sent'}))
+
+    with pytest.raises(TimeoutError, match='no reply was delivered'):
+        setup_channel.first_letter(home, 'ada', timeout=3, out=said.append,
+                                   running=lambda: True, sleep=plant)
+    assert not any('answered in that chat' in line for line in said)
+
+
+def test_a_pairing_refusal_stops_setup_with_those_words(tmp_path):
+    home = home_at(tmp_path)
+    state = Path(connector.environment(home, 'desk')['BRNRD_STATE'])
+    words = ("This chat is already paired to o…t's account. "
+             "On that account's board, open Telegram and WhatsApp and revoke this chat. "
+             "This setup did not move it.")
+
+    def drop(_line):
+        (state / 'in').mkdir(parents=True, exist_ok=True)
+        (state / 'in' / 'nope.md').write_text(_front(
+            dict(kind='letter', id='nope', to='42', **{'from': '42'}), words))
+
+    with pytest.raises(ValueError, match='revoke this chat'):
+        setup_channel.pair(home, 'fake', 'desk', 'ada', timeout=2, out=drop)
+    assert not (tmp_path / 'self/people/ada/channels.toml').exists()
+    assert not (state / 'in' / 'nope.md').exists()
 
 
 def test_a_declined_restore_backs_up_to_a_new_name_and_never_pushes_over_the_old(tmp_path, monkeypatch):
