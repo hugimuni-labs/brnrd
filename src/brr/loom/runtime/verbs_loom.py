@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import gc
 import json
 import os
 import sys
@@ -50,10 +51,18 @@ def _loom(argv: list[str]) -> int:
         choice = _require_body(Path(args.home).expanduser().resolve())
         from .adapters import parse_body
         adapter, core = parse_body(choice)
-    run_loom(
-        args.home, adapter=adapter, core=core, tick=args.tick,
-        install=args.install,
-    )
+    # The board rebuilds many short-lived containers over a long-lived ledger.
+    # A larger young-generation budget cuts repeated scans of that live heap.
+    thresholds = gc.get_threshold()
+    if 0 < thresholds[0] < 7000:
+        gc.set_threshold(7000, *thresholds[1:])
+    try:
+        run_loom(
+            args.home, adapter=adapter, core=core, tick=args.tick,
+            install=args.install,
+        )
+    finally:
+        gc.set_threshold(*thresholds)
     return 0
 
 
@@ -129,8 +138,12 @@ class _Wish(argparse.Action):
 def _send(argv: list[str]) -> int:
     parser = Parser(verb="send", prog="python -m brr.loom.runtime send")
     parser.add_argument("--room")
-    parser.add_argument("--to", required=True)
+    parser.add_argument("--to")
     parser.add_argument("--re")
+    parser.add_argument("--forward", action="store_true",
+                        help="move the --re letter to --to; the body stays the original")
+    parser.add_argument("--off-topic", action="store_true",
+                        help="send the --re letter back to the inbox; no --to")
     parser.add_argument("--note")
     parser.add_argument("--wish", action=_Wish, default=None, help='w-id or new:"<line>"')
     parser.add_argument("--says", action=_Wish, help='"quote" or <letter id>:"quote"; never refused')
@@ -155,6 +168,10 @@ def _send(argv: list[str]) -> int:
     parser.add_argument("--clean", action="store_true")
     parser.add_argument("--kind", default=None)
     parser.add_argument("--ref", action=_Wish, default=None, help="after --wish: kind:ref; before: a clean ref")
+    parser.add_argument("--attach", metavar="PATH",
+                        help="a letter to a channel carries this file: a picture as a photo, else a document")
+    parser.add_argument("--page", metavar="PATH",
+                        help="publish this HTML file and put its URL on the letter")
     parser.add_argument("body", nargs="?")
     # --chatter=<id>,… names the letters; a bare --chatter never eats the body after it.
     args = parser.parse_args([part for arg in argv for part in (
@@ -164,8 +181,36 @@ def _send(argv: list[str]) -> int:
     branches = [(b, v) for b, v in (("correction", args.correction), ("silent", args.silent),
                                      ("held", args.hold)) if v is not None]
     echo: list[str] = []
+    published = None
     room = _room(args.room)
     try:
+        if args.re and args.re.startswith("draft:"):
+            if args.note is None or any(arg not in {"re", "note", "room", "to"} and value
+                                        for arg, value in vars(args).items()) or args.to:
+                raise PortError("send: a draft accepts only --re draft:<id> --note")
+            from .drafts import comment
+            from .home import home_of_room
+            sys.stdout.write(comment(home_of_room(room), strand_of_room(room), args.re, args.note) + "\n")
+            return 0
+        if args.forward or args.off_topic:
+            if args.forward and args.off_topic:
+                raise PortError("send: one move: --forward or --off-topic")
+            if not args.re:
+                raise PortError("send: --re names the letter a move sends on")
+            if args.off_topic and args.to:
+                raise PortError("send: --off-topic has no --to; the inbox is the destination")
+            if args.forward and not args.to:
+                raise PortError("send: --forward needs --to thread:<id>")
+            if _move_extras(args):
+                raise PortError("send: a move sends the letter as it is; drop the body and the other flags")
+            from .intake import forward, off_topic
+            sender = strand_of_room(room)
+            moved = (off_topic(room, sender, args.re) if args.off_topic
+                     else forward(room, sender, args.re, args.to))
+            sys.stdout.write(moved + "\n")
+            return 0
+        if not args.to:
+            raise PortError("send: --to is required")
         if len(branches) > 1:
             raise PortError("send: one branch per letter: --correction, --silent or --hold")
         if args.at is not None and args.reopen is not None:
@@ -179,21 +224,60 @@ def _send(argv: list[str]) -> int:
                     or args.repo or args.spend or args.may_deliver):
                 raise PortError("send: --reopen supplies the letter text; drop the body, --note, --spend and --may-deliver")
             land_status(room, thread_of(args.to), "open", f"reopen {thread_of(args.to)}")
+        attach = None
+        if args.attach is not None:
+            from .home import home_of_room, is_channel
+            if not is_channel(args.to) or args.note is not None:
+                raise PortError("send --attach: a file goes only on a letter to a channel")
+            from .verbs_wishes import store_host_file
+            stored = store_host_file(home_of_room(room), args.attach)
+            attach = f"{stored['sha256']} {stored['name']}"
+        body = args.reopen if args.reopen is not None else args.body or ""
+        page = None
+        published = None
+        if args.page is not None:
+            if args.note is not None:
+                raise PortError("send: --page is a letter, not a --note")
+            # an ambiguous round is refused before the page is published: a version is permanent
+            from .port import round_refusal
+            round_refusal(room, to=args.to, re=args.re, named=bool(args.wish), chatter=chatter is not None,
+                          triage=bool(branches))
+            from .home import home_of_room, is_channel
+            from .pages import publish_file
+            published = publish_file(home_of_room(room), room, args.page)
+            if published.problem and not published.url:
+                raise PortError(published.problem)
+            if is_channel(args.to):
+                body = f"{body}\n{published.url}".strip()
+            page = (published.url, published.name)
         letter_id = write_send(
-            room, to=args.to, sender=strand_of_room(room), body=args.reopen if args.reopen is not None else args.body or "",
+            room, to=args.to, sender=strand_of_room(room), body=body,
             re=args.re, note=args.note, clean=args.clean, kind=args.kind,
             refs=tuple(args.ref or ()), body_choice=args.body_choice, spend=args.spend,
             repo_sources=args.repo, at=args.at, may_deliver=args.may_deliver,
             wish=args.wish, budget=None if args.budget is None else parse_tokens(args.budget),
             chatter=chatter, ask_for=args.ask_for, triage=branches[0] if branches else None,
-            echo=echo, reopen=args.reopen is not None,
+            echo=echo, reopen=args.reopen is not None, attach=attach, page=page,
         )
     except (PortError, SelfError, ValueError, OSError) as exc:
         return refuse("send", exc)
     sys.stdout.write(letter_id + "\n")
     # stdout stays the letter id; the graph this send wrote goes beside it.
     sys.stderr.write("".join(line + "\n" for line in echo))
+    if published is not None and published.url:
+        sys.stderr.write(published.url + "\n")
+        if published.note:
+            sys.stderr.write(published.note + "\n")
     return 0
+
+
+def _move_extras(args) -> bool:
+    """A forward or a return carries the letter that already exists."""
+    return bool(args.body or args.note or args.wish or args.chatter or args.chatter_of
+                or args.correction or args.silent or args.hold or args.ask_for
+                or args.reopen or args.at or args.body_choice or args.spend
+                or args.may_deliver or args.repo or args.budget or args.clean
+                or args.kind or args.ref or args.attach or args.page)
 
 
 def _molt(argv: list[str]) -> int:
@@ -205,9 +289,17 @@ def _molt(argv: list[str]) -> int:
     handover.add_argument("--why", help="leave a text note instead of a carry file")
     parser.add_argument("--fresh", action="store_true", help="start from main (requires --why)")
     parser.add_argument("--cites", metavar="LETTER_ID", help="the letter on this thread it answers: its receipt")
+    from .friction import SINKS
+    parser.add_argument("--friction", metavar="LINE", help="what cost this gen most, recorded as brnrd runtime friction")
+    parser.add_argument("--sink", choices=SINKS, help="where the friction went (with --friction)")
+    parser.add_argument("--at", help="the path in the self that carries it (with --friction)")
     args = parser.parse_args(argv)
     try:
         room = _room(args.room)
+        if (args.sink or args.at) and not args.friction:
+            raise PortError("--sink and --at describe a --friction")
+        friction = ({"line": args.friction, "sink": args.sink, "at": args.at}
+                    if args.friction is not None else None)
         fresh = args.fresh
         carry = None
         if args.carry is not None:
@@ -221,7 +313,7 @@ def _molt(argv: list[str]) -> int:
             why = args.why
             if not fresh:
                 sys.stderr.write(_stakes(room))
-        fact_id = write_reincarnate(room, why, fresh=fresh, carry=carry, cites=args.cites)
+        fact_id = write_reincarnate(room, why, fresh=fresh, carry=carry, cites=args.cites, friction=friction)
     except (PortError, SelfError, ValueError, OSError) as exc:
         return refuse("molt", exc)
     if not fresh:
@@ -315,6 +407,54 @@ def _hold(argv: list[str]) -> int:
     except (PortError, SelfError, ValueError, OSError) as exc:
         return refuse("hold", exc)
     sys.stdout.write(fact.id + "\n")
+    return 0
+
+
+def _block(argv: list[str]) -> int:
+    """``block``: a person's "no molt until this is resolved", set by a body from their
+    letter. With no flags, the standing blocks. ``--lift`` is the operator's alone."""
+    from .blocks import TELL, describe, how, lift_block, set_block, standing
+    from .ledger import read_facts
+    from .lifecycle import own_thread
+    parser = Parser(verb="block", prog="brnrd runtime block")
+    parser.add_argument("--room")
+    parser.add_argument("--home")
+    parser.add_argument("--cites", metavar="LETTER_ID", help="the person's letter that asks for the block")
+    parser.add_argument("--until", metavar="ID", help="the ask or wish they must resolve first")
+    parser.add_argument("--lift", metavar="BLOCK_ID", help="operator only, outside a room")
+    args = parser.parse_args(argv)
+    try:
+        in_room = bool(args.room or os.environ.get("BRNRD_ROOM"))
+        if in_room and args.home:
+            raise PortError("block: --home is not allowed inside a strand room")
+        room = _room(args.room) if in_room else None
+        home = home_of_room(room) if in_room else Home(resolve_home(args.home)[0])
+        if args.lift:
+            if args.cites or args.until:
+                raise PortError("block: --lift goes alone")
+            if in_room:
+                raise PortError(
+                    "block: --lift is not a body's to run. It is the person's, at their own terminal; "
+                    "`block` with no flags lists what else lifts each one.")
+            ident = lift_block(home, args.lift).id
+        elif args.cites or args.until:
+            if not (args.cites and args.until):
+                raise PortError("block: --cites and --until go together")
+            if not in_room:
+                raise PortError("block: --cites and --until are set from the thread's room")
+            ident = set_block(home, strand=strand_of_room(room), thread=own_thread(room),
+                              letter=args.cites, until=args.until).id
+            block = next((b for b in standing(read_facts(home)) if b.id == ident), None)
+            if block is not None:
+                # The id alone is stdout; the words for the person go beside it.
+                sys.stderr.write(f"{how(read_facts(home), block)}\n{TELL}\n")
+        else:
+            facts = read_facts(home)
+            ident = "\n".join(f"{describe(facts, b)}\n  {how(facts, b)}"
+                              for b in standing(facts)) or "no standing blocks"
+    except (PortError, SelfError, ValueError, OSError) as exc:
+        return refuse("block", exc)
+    sys.stdout.write(ident + "\n")
     return 0
 
 

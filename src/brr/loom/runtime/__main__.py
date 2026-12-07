@@ -14,14 +14,19 @@ VERBS = {
     "send": ("verbs_loom", "_send"),
     "settle": ("verbs_loom", "_settle"),
     "molt": ("verbs_loom", "_molt"),
+    "block": ("verbs_loom", "_block"),
+    "friction": ("friction", "main"),
     "hold": ("verbs_loom", "_hold"),
     "rest": ("verbs_loom", "_rest"),
     "jack": ("verbs_loom", "_jack"),
     "attend": ("attend", "main"),
+    "letter": ("intake", "main"),
+    "drafts": ("intake", "drafts"),
     "letter-wait": ("letter_wait", "main"),
     "resume": ("verbs_loom", "_resume"),
     "drop": ("verbs_loom", "_drop"),
     "wish": ("verbs_wishes", "_wish"),
+    "job": ("jobs", "main"),
     "wishes": ("verbs_wishes", "_wishes"),
     "ask": ("verbs_wishes", "_ask"),
     "recall": ("verbs_wishes", "_recall"),
@@ -36,8 +41,11 @@ VERBS = {
     "gauge": ("gauge", "main"),
     "trust": ("trust", "main"),
     "lib": ("verbs_self", "cmd_lib"),
+    "kit": ("kits", "main"),
+    "mcp": ("mcp", "main"),
     "send-self": ("verbs_merge", "main"),
     "publish": ("publish", "main"),
+    "page": ("pages", "main"),
     "update": ("update", "main"),
     "forge-token": ("gates", "main"),
     "mark": ("mark", "main"),
@@ -51,16 +59,22 @@ SUMMARY = {
     "scars": "scar displays and failures over the last seven days",
     "send": "send a letter: a reply (--re), a note, a new thread, a timer (--at)",
     "wish": "what is left on a wish (--left), its result, a park (--wait)",
+    "job": "start a detached command and park its wish until the command exits",
     "ask": "ask a person for a decision or an act, --for the wish it unblocks",
     "recall": "the topic pages (with heads) and threads closest to some words",
     "settle": "close a thread whose work is done",
     "molt": "end the context and carry a file across",
+    "block": "a person's hold on the molt, until they resolve an ask or wish",
+    "friction": "record what cost you and where it went: a scar, a fit, or upstream",
     "hold": "keep the seat past the context mark, naming what would die",
     "rest": "give a reason to rest with runnable work",
     "send-self": "land this room's self commits on main",
     "publish": "push a project branch and record its pull request",
+    "page": "publish one HTML file at a capability URL, or revoke it",
     "update": "take an offered code update, or hold it with --why",
     "lib": "the library: folders and repos the self works in",
+    "kit": "import reviewed kits and list installed files",
+    "mcp": "list, inspect and call reviewed kit MCP servers",
     "threads": "every thread, who owes it and what can start it",
     "asks": "what is in hand, asked and unanswered, over every thread",
     "wishes": "the wishes of a thread",
@@ -82,6 +96,8 @@ SUMMARY = {
     "loom": "the loom process itself (loom machinery)",
     "jack": "a body's hook (loom machinery)",
     "attend": "wait warm on letters or the board",
+    "letter": "print a letter by id and record the read, including a letter this strand does not hold",
+    "drafts": "list open drafts or print a draft by id and record the read",
     "letter-wait": "read how long letters waited for a thread’s boundaries",
     "merge-driver": "git merge driver for the self (loom machinery)",
 }
@@ -98,6 +114,9 @@ def main(argv: list[str] | None = None) -> int:
     if argv[:1] in (["-h"], ["--help"], ["help"]):
         sys.stdout.write(usage())
         return 0
+    if argv[:1] == ["_gh"]:
+        from .forge_origin import main as gh_main
+        return gh_main(argv[1:])
     target = VERBS.get("molt" if argv[0] == "reincarnate" else argv[0]) if argv else None
     if target is None:
         if argv:

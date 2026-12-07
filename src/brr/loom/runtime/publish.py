@@ -78,7 +78,8 @@ def push_command(source: str, branch: str, forge_token: str | None,
     return remote_command(source, ["push", "--", source, refspec], forge_token)
 
 
-def remote_command(source: str, tail: list[str], forge_token: str | None,
+def remote_command(source: str, tail: list[str], forge_token: str | None, *,
+                   token_key: str = "forge_token",
                    ) -> tuple[list[str], dict[str, str], str, str]:
     """``(git arguments, environment, lane, note)`` for one git call that
     talks to ``source``; ``tail`` is the call itself (``push``, ``ls-remote``,
@@ -104,7 +105,7 @@ def remote_command(source: str, tail: list[str], forge_token: str | None,
         try:
             token = resolve_secret(forge_token)
         except ConfigError as exc:
-            raise PublishError(f"publish: forge_token {forge_token}: {exc}") from None
+            raise PublishError(f"publish: {token_key} {forge_token}: {exc}") from None
         host = parts.hostname + (f":{parts.port}" if parts.port else "")
         env["GIT_CONFIG_GLOBAL"] = os.devnull
         env["GIT_CONFIG_NOSYSTEM"] = "1"
@@ -565,7 +566,7 @@ class Claimed:
 
 #: The line a pull request's body carries once ``publish --pr`` recorded it.
 #: A linked footer still starts here, so ``sign`` and ``verify.with_line`` keep matching old and new bodies.
-_FOOTER = re.compile(r"^Opened by resident brnrd\b", re.M)
+_FOOTER = re.compile(r"^(?:Opened by resident brnrd\b|Attributed to .+ · install [0-9a-f]{4}\b)", re.M)
 #: Wish ids a footer names before it counts the rest.
 _WISHES = 3
 #: The cloud dashboard. A configured gate means this install's board is there.
@@ -646,18 +647,12 @@ def _link(label: str, url: str) -> str:
     return f"[{label}]({url})"
 
 
-def footer(who: _Caller) -> str:
-    """Whose the pull request is: the resident, the person its wishes came from,
-    the install, the thread and its wishes, read from the ledger.
-
-    The thread name and each verified wish id are links when a dashboard base
-    exists. The request text stays off the line. No verified wish: plain text,
-    the same as no base.
-    """
+def wish_provenance(facts, thread: str) -> tuple[list, list[str], set[str]]:
+    """The thread’s person wishes, their public names and verified wish IDs."""
     from .wishes import told
-    found = [w for w in told(who.facts).values() if w.thread == who.thread and w.sender == "person"]
+    found = [w for w in told(facts).values() if w.thread == thread and w.sender == "person"]
     found.sort(key=lambda w: w.born)
-    letters = {str(f.data.get("id", f.id)): f for f in who.facts if f.kind == "letter"}
+    letters = {str(f.data.get("id", f.id)): f for f in facts if f.kind == "letter"}
     people: list[str] = []
     for wish in found:
         for say in wish.says:
@@ -666,7 +661,18 @@ def footer(who: _Caller) -> str:
             name = str(letters[say.letter].data.get("from") or "").removeprefix("person:")
             if name not in people:
                 people.append(name)
-    verified = _verified_ids(found, letters)
+    return found, people, _verified_ids(found, letters)
+
+
+def footer(who: _Caller) -> str:
+    """Whose the pull request is: the resident, the person its wishes came from,
+    the install, the thread and its wishes, read from the ledger.
+
+    The thread name and each verified wish id are links when a dashboard base
+    exists. The request text stays off the line. No verified wish: plain text,
+    the same as no base.
+    """
+    found, people, verified = wish_provenance(who.facts, who.thread)
     base = dashboard_base(who.home) if verified else None
     thread = _link(who.thread, _thread_url(base, who.thread)) if base else who.thread
     parts = ["Opened by resident brnrd" + (f" for {', '.join(people)}" if people else ""),
@@ -685,13 +691,17 @@ def sign(body: str, line: str, who: str) -> str:
     """``body`` with ``line`` above its brnrd marker, once: a body that carries
     a footer already is left as it is. No marker: the line and one, at the end."""
     from .comments import MARK, _MARKED
-    if _FOOTER.search(body):
+    content = body.rstrip()
+    marker = MARK.format(who=who)
+    for match in _MARKED.finditer(content):
+        before = content[:match.start()].rstrip()
+        if _FOOTER.match(before.rsplit("\n", 1)[-1]):
+            return body  # Also keep a signed body with text appended below its marker.
+        if match.end() == len(content):
+            content, marker = before, body[match.start():]
+    if _FOOTER.match(content.rsplit("\n", 1)[-1]):
         return body
-    found = list(_MARKED.finditer(body))
-    if not found:
-        return body.rstrip() + ("\n\n" if body.strip() else "") + line + "\n\n" + MARK.format(who=who)
-    at = found[-1].start()
-    return body[:at].rstrip() + ("\n\n" if body[:at].strip() else "") + line + "\n\n" + body[at:]
+    return content + ("\n\n" if content else "") + line + "\n\n" + marker
 
 
 def _sign_pr(who: _Caller, source: str, number: int) -> str:

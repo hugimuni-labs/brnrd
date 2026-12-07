@@ -378,6 +378,52 @@ class LoomPart(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, index=True)
 
 
+class LivePage(Base):
+    """One HTML page a loom published (`PUT /v1/daemons/pages/<token>`).
+
+    Its own table, made by ``create_all``, with no foreign key: a startup
+    ``ALTER`` on ``tokens`` or ``accounts`` held ACCESS EXCLUSIVE across live
+    requests (the #2523 outage). Account deletion deletes these rows by
+    ``account_id``. The activity lane still applies, so a withdrawn consent
+    deletes the bytes by ``repo_id``.
+    """
+
+    __publish_lane__ = "activity"
+    __publish_purge__ = "repo"
+
+    __tablename__ = "live_pages"
+    token: Mapped[str] = mapped_column(String(64), primary_key=True)
+    account_id: Mapped[str] = mapped_column(String(64), index=True)
+    repo_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    name: Mapped[str] = mapped_column(String(81))
+    sha: Mapped[str] = mapped_column(String(64))
+    body: Mapped[bytes] = mapped_column(LargeBinary)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class LivePageVersion(Base):
+    """An earlier body of a live page, kept when a republish replaced it.
+
+    Its own table for the reason ``LivePage`` is: ``create_all`` makes it and
+    no startup ``ALTER`` runs. ``n`` counts versions of one token from 1; the
+    live row is the newest and is not here. It lives as long as its page: a
+    revoke, an expiry, a withheld lane or an account deletion takes it too,
+    and the hourly sweep drops any left without its page.
+    """
+
+    __publish_lane__ = "activity"
+    __publish_purge__ = "repo"
+
+    __tablename__ = "live_page_versions"
+    token: Mapped[str] = mapped_column(String(64), primary_key=True)
+    n: Mapped[int] = mapped_column(Integer, primary_key=True)
+    account_id: Mapped[str] = mapped_column(String(64), index=True)
+    repo_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    sha: Mapped[str] = mapped_column(String(64))
+    body: Mapped[bytes] = mapped_column(LargeBinary)
+    made_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class DaemonRepo(Base):
     """A repo served by a machine-scoped daemon, with repo-local readings."""
 
@@ -468,6 +514,22 @@ class Event(Base):
     # bytes through GET /v1/daemons/events/{event_id}/attachments/{index}.
     # Cleared alongside ``body`` when the event closes or its body ages out.
     attachments_json: Mapped[str] = mapped_column(Text, default="[]")
+
+
+class TelegramHold(Base):
+    """Bounded inbound overflow awaiting a fresh inbox sequence."""
+
+    __tablename__ = "telegram_holds"
+    __table_args__ = (UniqueConstraint("account_id", "chat_id", "message_id"),)
+    seq: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    account_id: Mapped[str] = mapped_column(String(64), index=True)
+    repo_id: Mapped[str] = mapped_column(String(64), index=True)
+    chat_id: Mapped[str] = mapped_column(String(64))
+    message_id: Mapped[int] = mapped_column(BigInteger)
+    body: Mapped[str] = mapped_column(Text)
+    reply_to: Mapped[str] = mapped_column(Text)
+    attachments_json: Mapped[str] = mapped_column(Text)
+    retry_at: Mapped[datetime] = mapped_column(DateTime)
 
 
 class ChannelRoute(Base):

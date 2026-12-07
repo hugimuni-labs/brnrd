@@ -509,7 +509,8 @@ def test_no_daemon_online_gets_a_nudge_and_still_enqueues(env):
     )
     assert r.status_code == 200
     assert sends
-    assert "no brnrd of yours" in sends[0]["text"].lower()
+    assert sends[0]["text"].startswith("brnrd · automatic notice\n")
+    assert "No brnrd has checked in for this account yet." in sends[0]["text"]
     assert "account connect" in sends[0]["text"]
 
     with app.state.SessionLocal() as db:
@@ -573,15 +574,33 @@ def test_a_daemon_parked_in_its_long_poll_reads_online(env, monkeypatch):
     assert seen == [True], "a daemon inside its long-poll must read online to the webhook"
 
 
-def test_stale_daemon_heartbeat_names_last_seen_and_no_remedy(env):
-    """#1486 — the live incident: a *paired* account whose daemon has gone
-    quiet (asleep, offline, rebooting) is not the same as never-paired, and
-    every remedy `_NO_RUNNER_TEXT` names is destructive against a working
-    install that only needs to be left alone. Measured 2026-08-18: the
-    maintainer re-ran `brnrd account connect` on a healthy laptop because
-    this branch used to hand out that exact instruction. The negative
-    assertion on `account connect` is the whole point of the issue — this
-    reply must never suggest re-pairing a live account."""
+@pytest.mark.parametrize(
+    ("quiet_for", "expected_notices"),
+    [
+        pytest.param(timedelta(minutes=2, seconds=30), [], id="brief-restart"),
+        pytest.param(
+            timedelta(minutes=6),
+            [
+                "brnrd · automatic notice\n"
+                "Your message is saved. The brnrd on your computer last checked in 6 minutes ago "
+                "and is not answering right now. It may be asleep, offline or restarting. "
+                "Nothing to do: the reply comes when it is back."
+            ],
+            id="away-for-six-minutes",
+        ),
+        pytest.param(
+            timedelta(hours=1),
+            [
+                "brnrd · automatic notice\n"
+                "Your message is saved. The brnrd on your computer last checked in 1 hour ago "
+                "and is not answering right now. It may be asleep, offline or restarting. "
+                "Nothing to do: the reply comes when it is back."
+            ],
+            id="away-for-an-hour",
+        ),
+    ],
+)
+def test_stale_daemon_heartbeat_still_enqueues(env, quiet_for, expected_notices):
     app, client, sends = env
     acc = _account(client)
     rid = _repo(client, acc)
@@ -597,7 +616,7 @@ def test_stale_daemon_heartbeat_names_last_seen_and_no_remedy(env):
     # doesn't flip a flag announcing its own absence.
     with app.state.SessionLocal() as db:
         daemon = db.execute(select(Daemon)).scalar_one()
-        daemon.last_seen_at = datetime.now(timezone.utc) - timedelta(minutes=6)
+        daemon.last_seen_at = datetime.now(timezone.utc) - quiet_for
         db.commit()
 
     r = client.post(
@@ -606,22 +625,7 @@ def test_stale_daemon_heartbeat_names_last_seen_and_no_remedy(env):
         headers=_HDR,
     )
     assert r.status_code == 200
-    assert sends
-    text = sends[0]["text"]
-    assert "account connect" not in text, (
-        "the stale-heartbeat branch must never hand out the pairing remedy — "
-        "re-pairing a live account to fix a sleeping laptop is strictly worse "
-        "than waiting, and is exactly the live incident #1486 reports (the "
-        f"reply sent was: {text!r})"
-    )
-    assert "runners doctor" not in text, (
-        "no remedy at all is correct here, not a different remedy "
-        f"(the reply sent was: {text!r})"
-    )
-    assert "6 minutes ago" in text, (
-        "the reply must name when the daemon was last seen as a fact the "
-        f"reader can act on, not just claim it's unreachable (got: {text!r})"
-    )
+    assert [send["text"] for send in sends] == expected_notices
 
     with app.state.SessionLocal() as db:
         event = db.execute(select(Event).where(Event.source == "telegram")).scalar_one()
@@ -760,6 +764,188 @@ def test_media_group_album_coalesces_into_one_event(env):
     telegram_events = [e for e in drained["events"] if e.get("body") == "look at these"]
     assert len(telegram_events) == 1
     assert len(telegram_events[0]["attachments"]) == 3
+
+
+@pytest.mark.parametrize(
+    ("burst_limit", "daily_limit", "notice"),
+    [(2, 100, "burst limit"), (100, 2, "daily event limit")],
+)
+def test_album_uses_one_free_slot_after_each_item_is_drained(
+    monkeypatch, burst_limit, daily_limit, notice,
+):
+    app, client, sends = _make_client(
+        monkeypatch, limit_free_events_per_minute=burst_limit, limit_free_events_per_day=daily_limit,
+        home_gate_member_github_logins=(), limit_telegram_held_events=0,
+    )
+    acc = _account(client)
+    rid = _repo(client, acc)
+    code = _tg_pair_code(client, acc, rid)
+    client.post("/v1/webhooks/telegram", json=_message(555, f"/start {code}"), headers=_HDR)
+    dmn = _daemon_headers(client, acc, rid)
+    cursor = 0
+
+    def post_and_drain(update):
+        assert client.post("/v1/webhooks/telegram", json=update, headers=_HDR).status_code == 200
+        return client.get(
+            "/v1/daemons/inbox", params={"since": cursor, "wait": 0}, headers=dmn,
+        ).json()
+
+    def finish(event):
+        assert client.post(
+            "/v1/daemons/responses",
+            json={"event_id": event["event_id"], "body_markdown": "received", "status": "done"},
+            headers=dmn,
+        ).status_code == 200
+
+    drained = post_and_drain(_message(555, "https://example.com", message_id=50))
+    cursor = drained["cursor"]
+    finish(drained["events"][0])
+
+    for message_id in range(51, 55):
+        update = _message(555, "", message_id=message_id)
+        msg = update["message"]
+        del msg["text"]
+        file_id = f"file-{message_id}"
+        msg["photo"] = [{"file_id": file_id, "width": 900, "height": 600}]
+        msg["media_group_id"] = "album-burst"
+        drained = post_and_drain(update)
+        assert len(drained["events"]) == 1
+        [event] = drained["events"]
+        assert [attachment["file_id"] for attachment in event["attachments"]] == [file_id]
+        cursor = drained["cursor"]
+        finish(event)
+
+    with app.state.SessionLocal() as db:
+        statuses = db.scalars(select(Event.status).where(Event.source == "telegram")).all()
+        assert statuses == [Event.STATUS_RESPONDED] * 5
+
+    denied = post_and_drain(_message(555, "new task", message_id=55))
+    assert denied["events"] == []
+    assert any(
+        reply["reply_to_message_id"] == 55
+        and "I couldn’t take this message" in reply["text"]
+        and notice in reply["text"]
+        for reply in sends
+    )
+
+
+def _hold_test_clock(monkeypatch):
+    from brnrd import limits, models
+
+    now = datetime.now(timezone.utc)
+
+    class TestDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz) if tz is not None else now.astimezone().replace(tzinfo=None)
+
+    # Keep the SQLAlchemy timestamp defaults and the admission cutoff on the same clock.
+    monkeypatch.setattr(models, "datetime", TestDatetime)
+    monkeypatch.setattr(limits, "naive_utcnow", lambda: now.replace(tzinfo=None))
+
+    def advance(delta):
+        nonlocal now
+        now += delta
+
+    return advance
+
+
+def test_burst_held_photo_delivers_once_after_window_and_advanced_cursor(monkeypatch):
+    from brnrd import inbox
+
+    app, client, sends = _make_client(
+        monkeypatch, limit_free_events_per_minute=1, limit_telegram_held_events=1,
+        home_gate_member_github_logins=(),
+    )
+    acc = _account(client)
+    rid = _repo(client, acc)
+    code = _tg_pair_code(client, acc, rid)
+    client.post("/v1/webhooks/telegram", json=_message(555, f"/start {code}"), headers=_HDR)
+    dmn = _daemon_headers(client, acc, rid)
+    advance_clock = _hold_test_clock(monkeypatch)
+
+    def poll(since):
+        response = client.get(
+            "/v1/daemons/inbox", params={"since": since, "wait": 0}, headers=dmn,
+        )
+        assert response.status_code == 200
+        return response.json()
+
+    client.post("/v1/webhooks/telegram", json=_message(555, "first", message_id=50), headers=_HDR)
+    first = poll(0)
+    assert [e["body"] for e in first["events"]] == ["first"]
+
+    photo = _message(555, "", message_id=51)
+    del photo["message"]["text"]
+    photo["message"]["caption"] = "screenshot"
+    photo["message"]["photo"] = [{"file_id": "held-photo", "width": 900, "height": 600}]
+    for _ in range(2):  # webhook retry does not spend another hold slot
+        assert client.post("/v1/webhooks/telegram", json=photo, headers=_HDR).status_code == 200
+    overflow = _message(555, "too much", message_id=52)
+    assert client.post("/v1/webhooks/telegram", json=overflow, headers=_HDR).status_code == 200
+    assert any(s["reply_to_message_id"] == 51 and "kept this message" in s["text"] for s in sends)
+    assert any(s["reply_to_message_id"] == 52 and "couldn’t take this message" in s["text"] for s in sends)
+    assert poll(first["cursor"])["events"] == []
+
+    # An internal enqueue advances the shared sequence while the photo waits.
+    with app.state.SessionLocal() as db:
+        inbox.enqueue(db, repo_id=rid, body="later event")
+    later = poll(first["cursor"])
+    assert [e["body"] for e in later["events"]] == ["later event"]
+
+    advance_clock(timedelta(seconds=61))
+    released = poll(later["cursor"])
+    assert released["cursor"] > later["cursor"]
+    [event] = released["events"]
+    assert event["body"] == "screenshot"
+    assert [attachment["file_id"] for attachment in event["attachments"]] == ["held-photo"]
+    assert event["reply_to"]["message_id"] == 51
+    assert poll(released["cursor"])["events"] == []
+
+
+def test_burst_held_album_delivers_as_one_event(monkeypatch):
+    _, client, sends = _make_client(
+        monkeypatch, limit_free_events_per_minute=1, limit_telegram_held_events=3,
+        home_gate_member_github_logins=(),
+    )
+    acc = _account(client)
+    rid = _repo(client, acc)
+    code = _tg_pair_code(client, acc, rid)
+    client.post("/v1/webhooks/telegram", json=_message(555, f"/start {code}"), headers=_HDR)
+    dmn = _daemon_headers(client, acc, rid)
+    advance_clock = _hold_test_clock(monkeypatch)
+
+    def poll(since):
+        response = client.get(
+            "/v1/daemons/inbox", params={"since": since, "wait": 0}, headers=dmn,
+        )
+        assert response.status_code == 200
+        return response.json()
+
+    client.post("/v1/webhooks/telegram", json=_message(555, "first", message_id=50), headers=_HDR)
+    first = poll(0)
+    assert [event["body"] for event in first["events"]] == ["first"]
+    for message_id in range(51, 54):
+        photo = _message(555, "", message_id=message_id)
+        del photo["message"]["text"]
+        photo["message"]["media_group_id"] = "held-album"
+        photo["message"]["photo"] = [{"file_id": f"photo-{message_id}", "width": 900, "height": 600}]
+        if message_id == 52:
+            photo["message"]["caption"] = "screenshots"
+        assert client.post("/v1/webhooks/telegram", json=photo, headers=_HDR).status_code == 200
+        assert any(s["reply_to_message_id"] == message_id and "kept this message" in s["text"] for s in sends)
+    assert poll(first["cursor"])["events"] == []
+
+    advance_clock(timedelta(seconds=61))
+    released = poll(first["cursor"])
+    assert released["cursor"] > first["cursor"]
+    [event] = released["events"]
+    assert event["body"] == "screenshots"
+    assert [attachment["file_id"] for attachment in event["attachments"]] == [
+        "photo-51", "photo-52", "photo-53",
+    ]
+    assert event["reply_to"]["message_id"] == 51
+    assert poll(released["cursor"])["events"] == []
 
 
 def test_merged_album_item_stays_deliverable_after_an_interleaved_drain(env):

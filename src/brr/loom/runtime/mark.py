@@ -93,6 +93,8 @@ def parse(text: str | None, *, what: str = "", owed: tuple[str, ...] = ()) -> tu
         given_for, inferred = " ".join(owed), inferred + ["for"]
     if reach == "change" and back.lower() in _NONE:
         return None, "a change says how it is put back; if it cannot be, it is final"
+    if reach == "final" and re.search(r"\bdraft:", given_for):
+        return None, "a draft cannot authorize a final act"
     if reach == "final" and back.lower() not in _NONE:
         return None, f"a final act has no way back; if {back!r} puts it back, it is a change"
     if reach != "change":
@@ -382,16 +384,26 @@ def rule(decision: Decision, room: Path) -> Decision:
     return Decision("refuse", decision.mark, judged.line, judged)
 
 
+_WALL_WORDS = re.compile(r"sandbox_violations|Operation not permitted|CONNECT tunnel failed|"
+                         r"Could not resolve host|host is not on the allow list")
+
+
 def wall_hit(payload: dict) -> bool:
-    """A walled shell call that the wall stopped, by the OS's own words in its result."""
+    """A walled shell call that the wall stopped, by the OS's own words where the OS writes them:
+    the call's stderr, its error, or the engine's ``<sandbox_violations>`` block. Never its
+    stdout: a file that says "Could not resolve host" was read, not refused."""
     if payload.get("tool_name") != "Bash" or os.environ.get(WALL) != "1":
         return False
     args = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
     if args.get("dangerouslyDisableSandbox"):
         return False
-    text = json.dumps(payload.get("tool_response", "")) + str(payload.get("error", ""))
-    return bool(re.search(r"sandbox_violations|Operation not permitted|CONNECT tunnel failed|"
-                          r"Could not resolve host|host is not on the allow list", text))
+    response = payload.get("tool_response")
+    if isinstance(response, dict):
+        out, err = str(response.get("stdout") or ""), str(response.get("stderr") or "")
+    else:
+        out, err = str(response or ""), ""
+    text = err + "\n" + str(payload.get("error") or "")
+    return bool(_WALL_WORDS.search(text) or "<sandbox_violations>" in out)
 
 
 HIT = ("the wall held this call: it reaches outside the room (the network, or a write elsewhere). "
@@ -451,15 +463,16 @@ _LOOM_WRITE = re.compile(
     r"\b(?:POST|PUT|PATCH|DELETE)\b|(?:^|[\s\"'])(?:-d|--data(?:-raw|-binary|-urlencode)?|--json|-F|--form)(?:\s|=|$)")
 
 
-def _board_port(room: Path) -> str | None:
-    """The configured loopback port, or None when the board is off or the home cannot be read."""
+def _board_ports(room: Path) -> set[str]:
+    """The configured loopback ports the board answers on (``board_port``, and ``reach_port`` behind its
+    sign-in), empty when both are off or the home cannot be read."""
     try:
         from .config import load_config
         from .home import home_of_room
-        port = load_config(home_of_room(Path(room)).root).board_port
+        config = load_config(home_of_room(Path(room)).root)
     except Exception:  # noqa: BLE001 - a port we cannot read is not a port we refuse on
-        return None
-    return str(port) if port else None
+        return set()
+    return {str(port) for port in (config.board_port, config.reach_port) if port}
 
 
 def _addresses_board(command: str, room: Path) -> bool:
@@ -467,8 +480,7 @@ def _addresses_board(command: str, room: Path) -> bool:
 
     The heredoc body is a letter's words, not the call. A GET of the route is a read and stays in."""
     head = command.split("<<", 1)[0]
-    port = _board_port(room)
-    if port and port in _LOOPBACK_PORT.findall(head):
+    if _board_ports(room) & set(_LOOPBACK_PORT.findall(head)):
         return True
     return "/v1/loom/" in head and _LOOM_WRITE.search(head) is not None
 

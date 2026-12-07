@@ -30,7 +30,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from .dispositions import letter_index
+from .dispositions import letter_index, triaged
 from .config import read_array
 from .connector import instances
 from .ledger import kind_facts
@@ -40,8 +40,9 @@ from .lifecycle import CLOSED, main_snapshot
 from .person_names import names as person_names
 from .project import cached_projection, fold, is_notice, projection_cache, sender_threads
 from .snapshot import _iso, assemble
-from .wishes import EXPIRES, Say, receipt, told as told_of, waits_on, wishes
+from .wishes import EXPIRES, Say, _person, receipt, told as told_of, waits_on, wishes
 from . import tooltrace
+from .tally import counted, laps, probe
 from brr import emotes
 
 TICK = 0.25  # seconds between stats of the ledger and the rooms; a still home costs a few stats
@@ -51,8 +52,13 @@ VERDICT_REPEAT_S = 600
 TAPE = 1.0  # a tape alone moves the board at most once per this: its tool calls coalesce, nothing else recomputes
 TOOLS = 120  # tool lines kept per strand
 LETTERS = 200  # letters per thread part; older ones by ?before=
+# What a push stores. GET serves LETTERS and pages only the stored rows, so this is the history brnrd.dev can reach.
+PUSH_HISTORY = 500  # newest letters, and the same cap on each strand's tape
+PARTS_CAP = 4_000_000  # raw gzip body; the server refuses a larger one before gunzip
 LABEL = 80  # characters of a bead's label
 PLAN_CAP = 2048  # the inbox README's own rule for its Plan; the loom enforces no cap
+UPLOAD_MAX = 10 << 20  # one file, the cloud's cap too (telegram_media_max_mb): one limit on both boards
+UPLOADS_HELD = 64 << 20  # every file put and not yet sent
 BEAD_DELTAS = 8  # previous beads hashes a ?since= GET can still patch from
 CITE_CAP = 20  # newest letter ids that name topics/<id>, any thread
 TOPIC_QUOTE = 200  # characters of the newest entry, for unfold
@@ -248,8 +254,10 @@ def calls_of(threads: list[dict], told: dict, facts=()) -> dict[str, list[dict]]
     for ident, head in waits.items():
         w = told[ident]
         if not head.startswith("thread:") and w.state != "delivered":
-            call = {"kind": "ask", "wish": ident, "line": w.line, "waits": head,
+            call = {"kind": "ask", "wish": ident, "line": w.line, "waits": head, "actionable": True,
                     "at": _iso(raised.get(ident, w.at)), "raised": raised.get(ident, w.at)}
+            if w.ask_type:
+                call.update(ask_type=w.ask_type, steps=w.steps, rec=w.rec, presentation=w.presentation)
             if parent := told.get(w.parent):
                 call["parent"] = parent.id
                 call["blocks"] = parent.line
@@ -264,14 +272,45 @@ def calls_of(threads: list[dict], told: dict, facts=()) -> dict[str, list[dict]]
         home = next((t for t in (opened.get(w.id), w.thread) if t in live), "inbox")
         result = [r for r in w.results if r.get("delivered")][-1]
         calls.setdefault(home, []).append({"kind": "verdict", "wish": w.id, "line": w.line, "ref": result.get("ref"),
-                                           "result": result.get("line"), "delivery_id": result.get("delivery_id"), "at": _iso(result["at"]), "raised": result["at"]})
+                                           "result": result.get("line"), "delivery_id": result.get("delivery_id"), "at": _iso(result["at"]), "raised": max(result["at"], w.reopened_at)})
     for c in (c for cs in calls.values() for c in cs):
+        if (w := told.get(c["wish"])) and w.heard_at:
+            c["touched_at"] = _iso(w.heard_at)
         at = c.pop("raised")
         v = max((v for scope in {None, c.get("delivery_id")}
                  if (v := said.get((c["wish"], scope)))), key=lambda v: v["at"], default=None)
         if v and v["at"] > at:
             c["closed"] = {"verdict": v["verdict"], "letter": v["letter"], "at": _iso(v["at"])}
+    rank_asks([c for cs in calls.values() for c in cs if c["kind"] == "ask" and not c.get("closed")], told)
     return calls
+
+
+def goal_held(wish, told: dict) -> str:
+    """The goal an ask holds up: the first ``wish --goal`` on it or up its parents; ``""`` for none."""
+    seen = set()
+    while wish is not None and wish.id not in seen:
+        if wish.goal:
+            return wish.goal
+        seen.add(wish.id)
+        wish = told.get(wish.parent)
+    return ""
+
+
+def _since(at: str) -> str:
+    return at[5:16].replace("T", " ") + "Z" if len(at) >= 16 else at
+
+
+def rank_asks(asks: list[dict], told: dict) -> None:
+    """The resident's order for the person's open asks, in place (letter 12064): ``rank`` 1 is the one to
+    answer first, and ``why`` says in one line what it holds. An ask that holds a goal comes before an ask
+    that holds only a wish; within each, the oldest first."""
+    held = {c["wish"]: goal_held(told.get(c["wish"]), told) for c in asks}
+    asks.sort(key=lambda c: (not held[c["wish"]], c["at"], c["wish"]))
+    for n, c in enumerate(asks, 1):
+        goal = held[c["wish"]]
+        what = f"holds the {goal} goal" if goal else "holds only its wish, no goal"
+        c["rank"] = n
+        c["why"] = f"{'first: ' if n == 1 else ''}{what}; open since {_since(c['at'])}"
 
 
 def verdict_deadline(call: dict) -> float | None:
@@ -398,6 +437,10 @@ def letters_of(facts, typed: dict | None = None, told: dict | None = None) -> tu
             stamps.append({"stamp": w.verdict["as"], "at": _iso(w.verdict["at"])})
         entry = {"wish": w.id, "line": w.line, "state": w.state, "origin": w.origin,
                  "thread": w.thread, "stamps": stamps}
+        # What it serves and what it unblocks (wish --goal; an ask's parent), and whether a person asked for it:
+        # a say of theirs, or a say that replies to one of theirs (design: goals hold yours and the resident's own).
+        links = {"goal": w.goal or None, "parent": w.parent or None,
+                 "yours": any(_asked(index, ident) for ident, *_ in map(_say, w.says)) or None}
         # Each say as the loom placed it: a span, the whole letter, or a quote it could not find in the letter.
         says = []
         for ident, offset, size, quote in map(_say, w.says):
@@ -408,11 +451,12 @@ def letters_of(facts, typed: dict | None = None, told: dict | None = None) -> tu
                 says.append({"id": ident, "quote": body[offset:], "cites": "whole"})
             else:
                 says.append({"id": ident, "quote": body[offset:offset + size], "cites": "span"})
-        every.append(dict(entry, at=_iso(heard.get(w.id, w.at)), says=says, sender=w.sender,
+        every.append(dict(entry, **{k: v for k, v in links.items() if v}, at=_iso(heard.get(w.id, w.at)),
+                          says=says, sender=w.sender,
                           results=[{k: _iso(v) if k == "at" else v for k, v in r.items()
                                     if k in {"kind", "ref", "line", "delivered", "at", "delivery_id"}} for r in w.results],
                           verdict={k: _iso(v) if k == "at" else v for k, v in w.verdict.items()
-                                   if k in {"as", "evidence", "ref", "at", "delivery_id"}} if w.verdict else None))
+                                   if k in {"as", "evidence", "ref", "at", "delivery_id", "writer", "id"}} if w.verdict else None))
         for ident in dict.fromkeys(s["id"] for s in says):
             answered.setdefault(ident, []).append(entry)
     # Chatter: letters a reply or note cites as wanting nothing (send --chatter).
@@ -421,6 +465,15 @@ def letters_of(facts, typed: dict | None = None, told: dict | None = None) -> tu
         if f.kind in {"letter", "note"}:
             for ident in f.data.get("chatter") or ():
                 chattered.setdefault(str(ident), []).append(str(f.data.get("id") or f.id))
+    filed = triaged(facts)
+    # A note that cites a letter took it off the owed list: a body's settle (``send --re … --note``), or the loom's
+    # own note on a verdict press ("an agree is a notice: no reply owed").
+    noted = {str(f.data["re"]): True for f in facts if f.kind == "note" and f.data.get("re")}
+    # A loom command the person typed ("wake codex", "continue on claude"): the loom acted on it and disposed of it as a wake.
+    # A composer's chosen body has its own id (``<letter>#wake``) and leaves the letter's text owed, so it is not here.
+    commanded = {str(d["id"]): True for f in facts if f.kind == "letter.disposed"
+                 for d in f.data.get("dispositions") or () if d.get("id")
+                 and str(d.get("reason") or "").startswith("wake:") and "#" not in str(d["id"])}
     rows = []
     for f in state.accepted:
         if f.kind != "letter":
@@ -441,17 +494,41 @@ def letters_of(facts, typed: dict | None = None, told: dict | None = None) -> tu
                "re": d.get("re"), "wish": d.get("wish"), "shown": shown.get(ident),
                "delivery_id": d.get("delivery_id"), "verdict": d.get("verdict"),
                "sent": sent.get(ident), "wishes": answered.get(ident), "chatter": chattered.get(ident),
-               "open": _person_side(sender) and not (answered.get(ident) or chattered.get(ident)),
+               "triage": filed.get(ident),
                "typed_by": (typed or {}).get(ident)}
+        page = d.get("page")
+        if (isinstance(page, dict) and isinstance(page.get("url"), str) and page.get("url")
+                and isinstance(page.get("name"), str) and page.get("name")):
+            row["page"] = {"url": page["url"], "name": page["name"]}
         rows.append({k: v for k, v in row.items() if v not in (None, "", [], False)})
     # What answers a letter: the letters whose re names it (replies, routes, notes).
     answers: dict[str, list] = {}
+    ids = {row["id"] for row in rows}
+    resident_replies = set()
     for row in rows:
-        if row.get("re"):
-            answers.setdefault(str(row["re"]), []).append(row["id"])
+        if parent := row.get("re"):
+            parent = str(parent)
+            if parent not in ids and f"letter:{parent}" in ids:
+                parent = f"letter:{parent}"
+            answers.setdefault(parent, []).append(row["id"])
+            if not row.get("person") and not row.get("notice") and row["from"] != "loom":
+                resident_replies.add(parent)
+    # Processed (the marks' one rule, the web reads only this flag): a person letter that became a wish, got a
+    # resident reply, was closed as chatter, was filed by a triage branch (silent, held, correction), or was
+    # settled by a note. A loom notice in reply is not one of these. A cite may name the letter without its
+    # ``letter:`` prefix; it counts the same.
+    def cited(table: dict, ident: str):
+        return table.get(ident) or (table.get(ident.removeprefix("letter:")) if ident.startswith("letter:") else None)
     for row in rows:
         if row["id"] in answers:
             row["answers"] = answers[row["id"]]
+        ident = row["id"]
+        if row.get("person") and (row.get("wishes") or ident in resident_replies
+                                  or cited(chattered, ident) or cited(filed, ident) or cited(noted, ident)
+                                  or cited(commanded, ident)):
+            row["processed"] = True
+        elif row.get("person"):
+            row["open"] = True  # the same rule read the other way: the stamp and the mark never disagree
     # A wish's letters: the ones its says cite, then every letter whose re reaches one of them, in time order.
     # Walked over a reply map, not rows × wishes: a reply joins when it comes after what it answers,
     # and a cited letter takes its replies whenever they came.
@@ -475,6 +552,18 @@ def letters_of(facts, typed: dict | None = None, told: dict | None = None) -> tu
     return rows, every
 
 
+def _asked(index: dict, ident: str) -> bool:
+    """A person wrote ``ident``, or ``ident`` replies to a letter a person wrote: one step up, no further."""
+    letter = index.get(ident)
+    if letter is None:
+        return False
+    if _person(letter):
+        return True
+    re_ = str(letter.data.get("re") or "")
+    up = index.get(re_) or index.get(f"letter:{re_}")
+    return up is not None and _person(up)
+
+
 def _person_owed(facts, home: Home) -> dict[str, bool]:
     """Threads whose owed letters include one from a person.
 
@@ -490,16 +579,22 @@ def _person_owed(facts, home: Home) -> dict[str, bool]:
 
 def board_threads(home: Home, facts, config, person: str | None = None, typed: dict | None = None) -> tuple[dict, dict, list, dict]:
     """``(snapshot, told, letters, wish rows)``: snapshot v1 with each thread's board state, steps and opening."""
+    lap = laps("bt")
     raw = told_of(facts)  # the projection the beads read too: one union of the wish facts per change
+    lap("told")
     snap = assemble(home, facts, config, told=raw)
+    lap("assemble")
     root = home.root / "self"
     main_name = home.main_thread()
     for t in snap.get("threads") or []:
         t["steps"] = steps_of(root, t["id"])
         if t.get("plan") and (size := plan_bytes(root, t["id"])) is not None:
             t["plan"] = dict(t["plan"], bytes=size, **({"cap": PLAN_CAP} if t["id"] == main_name else {}))
+    lap("steps")
     letters, told = letters_of(facts, typed, raw)
+    lap("letters")
     calls = calls_of(snap.get("threads") or [], raw, facts)
+    lap("calls")
     opened = {}  # a thread opens with its first letter or lease, whichever came first: idle keeps that place (4921)
     ends = {}  # strand → its last body's (cause, at)
     for f in facts:
@@ -513,18 +608,27 @@ def board_threads(home: Home, facts, config, person: str | None = None, typed: d
             opened[name] = f.at
         if f.kind == "attempt.ended":
             ends[f.data.get("strand")] = (f.data.get("cause"), _iso(f.at))
+    lap("scan")
     left, parked = {}, {}
     for w in raw.values():
         if not w.open or w.state == "delivered":
             continue
         left[w.thread] = left.get(w.thread, 0) + 1
-        read = next((r for r in reversed(w.reads) if r.get("by") != "person"), None)
-        if read and str(read.get("reading", "")).startswith("waiting:") and _iso(read["at"]) > parked.get(w.thread, ("",))[0]:
-            parked[w.thread] = (_iso(read["at"]), read["reading"], w.id)
+    from .waits import parker, unresolved
+    now = time.time()
+    for wish, read in unresolved(raw, facts):
+        if read.get("by") == "person" or wish.deferred(now):
+            continue
+        thread = parker(home, facts, wish, read)
+        at = _iso(read["at"])
+        if at > parked.get(thread, ("",))[0]:
+            parked[thread] = (at, read["reading"], wish.id)
+    lap("waits")
     from .owners import unanswered_by_thread
     marks = thread_marks(snap.get("threads") or [], raw, unanswered_by_thread(facts, main_snapshot(home)))
-    now = time.time()
+    lap("marks")
     person_owed = _person_owed(facts, home)
+    lap("owed")
     for t in snap.get("threads") or []:
         last = ((t.get("strands") or [{}])[-1]).get("id")
         at, why, wid = parked.get(t["id"], (None, None, None))
@@ -534,6 +638,7 @@ def board_threads(home: Home, facts, config, person: str | None = None, typed: d
             t["board"].update(marks.get(t["id"], {}))
         if t["id"] in opened:
             t["opened_at"] = _iso(opened[t["id"]])
+    lap("state")
     return snap, raw, letters, told
 
 
@@ -655,7 +760,75 @@ _INDEX_THREAD = ("id", "title", "status", "last_at", "opened_at")
 _INDEX_BOARD = ("state", "since", "stall")
 
 
-def index_thread(thread: dict, counts: dict | None, letters: list | None = None) -> dict:
+ROW = 10  # wishes on a thread's overview row, newest kept
+LIVE_ROW = {"heard", "read", "scoped", "granting", "delivered"}  # a wish still moving, the overview's ○
+
+
+def wish_rows(threads: list[dict], told: list[dict]) -> dict[str, list[list[str]]]:
+    """Each open thread's overview row (board-focus design, distance one): its newest ``ROW`` wishes, oldest first,
+    each ``[id, mark]`` with mark one of open, asked (an ask to the person hangs on it), due (a delivery waits
+    on the person's verdict) and agreed.
+
+    A wish sits on the row of the thread opened for it, else the one it was said on. An ask is not a mark of its
+    own: it marks the wish it blocks. Dropped, declined, answered and expired wishes are left out; a delivery
+    nobody judged in time is not a verdict to give.
+    """
+    home = {}
+    for t in threads:
+        for o in t.get("opened_for") or []:
+            home.setdefault(o["wish"], t["id"])
+    cards = [c for t in threads for c in (t.get("board") or {}).get("calls") or ()]
+    live = [c for c in cards if not c.get("closed") and not c.get("stale")]
+    asked = {c.get("parent") or c.get("wish") for c in live if c["kind"] == "ask"}
+    due = {c["wish"] for c in live if c["kind"] == "verdict"}
+    agreed = {c["wish"] for c in cards if (c.get("closed") or {}).get("verdict") == "agree"}
+    shown = {t["id"] for t in threads if t.get("status") not in CLOSED}
+    rows: dict[str, list] = {}
+    for w in sorted(told, key=lambda w: (w.get("at") or "", w["wish"])):
+        if w.get("parent") and w.get("sender") == "resident":
+            continue
+        ident, state = w["wish"], w.get("state")
+        mark = ("asked" if ident in asked else "due" if ident in due
+                else "agreed" if state == "accepted" or ident in agreed
+                else "open" if state in LIVE_ROW else None)
+        name = home.get(ident) if home.get(ident) in shown else w.get("thread")
+        if mark and name in shown:
+            rows.setdefault(name, []).append([ident, mark])
+    return {name: row[-ROW:] for name, row in rows.items()}
+
+
+ACTIVITY = 20  # newest events on the activity list
+
+
+def activity_of(facts, told: list[dict], limit: int | None = ACTIVITY) -> list[dict]:
+    """The board's activity list, newest first, from facts already in the ledger: a delivery, the person's
+    verdict, an ask to them, a merged pull request. Each is ``{at, kind, line, wish?, thread?}``."""
+    events = []
+    by_id = {w["wish"]: w for w in told}
+    for w in told:
+        for r in w.get("results") or ():
+            if r.get("delivered"):
+                events.append({"at": r["at"], "kind": "delivered", "wish": w["wish"], "thread": w.get("thread"),
+                               "line": r.get("line") or w["line"]})
+        if w.get("parent") and w.get("sender") == "resident":
+            events.append({"at": w["at"], "kind": "ask", "wish": w["wish"], "thread": w.get("thread"),
+                           "line": w["line"]})
+    for (wish, _), v in verdict_letters(facts)[1].items():
+        if wish in by_id:
+            events.append({"at": _iso(v["at"]), "kind": v["verdict"], "wish": wish,
+                           "thread": by_id[wish].get("thread"), "line": by_id[wish]["line"]})
+    for f in kind_facts(facts, "pr.merged", "pr.opened"):
+        if limit is not None and f.kind == "pr.opened":
+            continue
+        d = f.data or {}
+        events.append({"at": _iso(f.at), "kind": f.kind.removeprefix("pr."), "thread": d.get("thread"),
+                       "line": f"{d.get('repo') or ''}#{d.get('number') or ''}"})
+    events.sort(key=lambda e: e["at"] or "", reverse=True)
+    return [{k: v for k, v in e.items() if v} for e in events[:limit]]
+
+
+def index_thread(thread: dict, counts: dict | None, letters: list | None = None,
+                 wishes: list | None = None) -> dict:
     """A thread row on the index: id, title, status, the board's sort keys, wish counts, last_at, opened_at, letter_at.
 
     The row carries every key the column order sorts by: the board state, ``since`` (Needs you), ``stall``
@@ -668,6 +841,8 @@ def index_thread(thread: dict, counts: dict | None, letters: list | None = None)
     row["board"] = {k: board[k] for k in _INDEX_BOARD if board.get(k) not in (None, "")}
     if counts:
         row["counts"] = counts
+    if wishes:
+        row["row"] = wishes
     return {k: v for k, v in row.items() if v not in (None, "", [], {})}
 
 
@@ -676,8 +851,18 @@ def thread_body(thread: dict) -> dict:
     return {k: v for k, v in thread.items() if k != "id"}
 
 
-# The rail's face per strand state, the frames a working or resting strand plays (board.html read these off board.py).
-FACES = {s: list(emotes.for_telemetry(s).frames) for s in ("idle", "running")}
+# The composer and chat share the inbox body's face.
+RESTING_FACE = "b-_-d"
+AWAKE_FACE = "b°O°d"
+
+
+def mood_frames(face: str) -> list[str]:
+    for name in emotes.VOCABULARY:
+        mood = emotes.lookup(name)
+        for sequence in mood.sequences:
+            if face in sequence:
+                return [face, *sequence]
+    return [face]
 
 
 def machines_of(home: Home, facts) -> list[dict]:
@@ -726,7 +911,8 @@ def machines_of(home: Home, facts) -> list[dict]:
 GOAL_STALL = 24 * 3600
 
 
-def goal_progress(goals: list[dict], told: dict, waits: dict[str, str], now: float | None = None) -> list[dict]:
+def goal_progress(goals: list[dict], told: dict, waits: dict[str, str], now: float | None = None,
+                  *, facts=None) -> list[dict]:
     """Each active goal with what the ledger says about the work linked to it (``wish --goal``).
 
     ``waits`` is ``waits_on``: who each open ask waits on. ``progress``: the linked wishes counted by
@@ -742,7 +928,7 @@ def goal_progress(goals: list[dict], told: dict, waits: dict[str, str], now: flo
     for wish in told.values():
         if wish.goal:
             groups.setdefault(wish.goal, []).append(wish)
-    plans = wish_plans({w.id: w for group in groups.values() for w in group if w.open})
+    plans = wish_plans({w.id: w for group in groups.values() for w in group if w.open}, facts)
     held = {told[i].parent for i in waits if i in told and told[i].state != "delivered"}
     out = []
     for goal in goals:
@@ -776,6 +962,59 @@ def goal_progress(goals: list[dict], told: dict, waits: dict[str, str], now: flo
     return out
 
 
+def goal_blocker(goals: list[dict], told: dict, waits: dict[str, str], thread: str, home_thread: str) -> str:
+    """What holds the top goal, said first in a wake's next lines (letter 12062): the home thread's is the
+    first active goal; another thread's is the first goal one of its open wishes serves, else nothing.
+
+    A goal every live wish of which waits on the person names its oldest ask; one with a runnable step
+    names that step; otherwise an open ask, else the goal's own ``now:``."""
+    from .wishes import _short
+
+    rows = goal_progress(goals, told, waits)
+    if thread != home_thread:
+        served = {goal_held(w, told) for w in told.values() if w.thread == thread and w.open
+                  and w.state != "delivered"}
+        rows = [row for row in rows if row["id"] in served]
+    if not rows:
+        return ""
+    goal = rows[0]
+    asks = sorted(goal["asks"], key=lambda a: (a["at"], a["wish"]))
+    if asks and (goal["blocked"] or not goal.get("move")):
+        return f"goal {goal['id']} waits on ask {asks[0]['wish']}: {_short(asks[0]['line'], 80)}"
+    if move := goal.get("move"):
+        return f"goal {goal['id']} · ready {move['wish']}: {_short(move['step'], 80)}"
+    return f"goal {goal['id']} · now: {_short(goal['now'], 80)}"
+
+
+CONVERSATION_PAGE = 50
+
+
+def conversation_parts(home: Home, person: str | None, letters: list[dict]) -> dict[str, list[dict]]:
+    """Page the enrolled person's letters and direct resident replies before applying any thread limits."""
+    from .connector import person_dm
+
+    if not person:
+        return {}
+    sender = f"person:{person}"
+    channels = {
+        row["to"] for row in letters
+        if not row.get("person") and str(row.get("to", "")).startswith("channel:")
+    }
+    direct = {channel for channel in channels if person_dm(home, channel) == sender}
+    fields = ("id", "at", "from", "to", "body", "person", "threads", "re", "page")
+    rows = [
+        {key: row[key] for key in fields if key in row}
+        for row in letters
+        if not row.get("notice") and (
+            row["from"] == sender or
+            (not row.get("person") and row["from"] != "loom" and row.get("to") in direct)
+        )
+    ]
+    rows.sort(key=lambda row: (row["at"], row["id"]))
+    return {f"conversation/{i // CONVERSATION_PAGE}": rows[i:i + CONVERSATION_PAGE]
+            for i in range(0, len(rows), CONVERSATION_PAGE)}
+
+
 def compute(home: Home, facts, config, tools: dict, live: dict, person: str | None = None,
             typed: dict | None = None) -> dict[str, dict]:
     """Every part by name. The index is hashes, counts and short rows; fat rows ride in their own part.
@@ -786,9 +1025,17 @@ def compute(home: Home, facts, config, tools: dict, live: dict, person: str | No
     """
     from .asks import Beads
     from .idle import active_goals
+    from .drafts import board_drafts
+    from .faces import faces
+
+    lap = laps("rc")
     snap, raw, letters, told = board_threads(home, facts, config, person, typed)
+    lap("threads")
+    identity = _as(home, person)
+    if identity["person"]:
+        snap.update(board_drafts(facts, identity["person"], letters))
     threads = snap.get("threads") or []
-    parts: dict[str, dict] = {}
+    parts = conversation_parts(home, identity["person"], letters)
     by_thread: dict[str, list] = {}
     for row in letters:
         for name in row.get("threads") or ():
@@ -802,6 +1049,13 @@ def compute(home: Home, facts, config, tools: dict, live: dict, person: str | No
     main = main_snapshot(home)
     walker = Beads(facts, main)
     inbox = home.main_thread()
+    activities: dict[str, list[dict]] = {}
+    lap("conversations")
+    all_activity = activity_of(facts, told, limit=None)
+    lap("activity")
+    for event in all_activity:
+        if thread := event.get("thread"):
+            activities.setdefault(thread, []).append(event)
     for t in threads:
         mine = by_thread.get(t["id"], [])
         wished_here = wished.get(t["id"], [])
@@ -811,23 +1065,34 @@ def compute(home: Home, facts, config, tools: dict, live: dict, person: str | No
             "id": t["id"], "count": len(mine), "letters": mine, "wishes": wished_here,
             **taped(t, tools, live)}
         if t["id"] != inbox:
+            if events := activities.get(t["id"]):
+                part["activity"] = events
             part["chain"] = chain_of(walker, chain_starts(walker, t, mine, wished_here))
         parts[f"thread/{t['id']}"] = part
+    lap("chains")
     parts["beads"] = beads_of(facts, main, walker)
+    lap("beads")
     parts["topics"] = topics_of(home.root / "self", letters)
+    lap("topics")
     loose = [row for name, rows in wished.items() if name not in known for row in rows]
     if loose:
         parts["unthreaded"] = loose
     hashes = {name: digest(part) for name, part in parts.items()}
+    lap("hash")
+    rows = wish_rows(threads, told)
+    worn = faces(facts).get(inbox, {}).get("face") if kind_facts(facts, "face") else None
+    mood = {"idle": [RESTING_FACE], "running": mood_frames(worn or AWAKE_FACE)}
     index = {"v": 1, **{k: v for k, v in snap.items() if k not in {"at", "log"}},
-             "threads": [index_thread(t, counts.get(t["id"]), by_thread.get(t["id"])) for t in threads],
-             "wishes": counts, **_as(home, person), "person_names": person_names(home.root / "self"), "parts": hashes, "faces": FACES}
+             "threads": [index_thread(t, counts.get(t["id"]), by_thread.get(t["id"]), rows.get(t["id"])) for t in threads],
+             "activity": [e for e in all_activity if e["kind"] != "opened"][:ACTIVITY],
+             "wishes": counts, **identity, "person_names": person_names(home.root / "self"), "parts": hashes, "faces": mood}
     if machines := machines_of(home, facts):
         index["machines"] = machines
     found = told_of(facts)
     owners = {t["id"]: {"opened-by": t.get("opened_by"), "status": t.get("status")} for t in threads}
-    index["goals"] = goal_progress(active_goals(home), found, waits_on(found, owners))
+    index["goals"] = goal_progress(active_goals(home), found, waits_on(found, owners), facts=facts)
     parts["index"] = index
+    lap("index")
     return parts
 
 
@@ -938,6 +1203,7 @@ class Parts:
         self.bead_deltas: dict[str, dict] = {}  # previous beads hash → delta, for GET ?since=
         self.revision = None
         self.verdict_deadline: float | None = None
+        self.ask_deadline: float | None = None
         self.taped, self.tape_at = False, None  # a tape move not shown yet; when the last one was
         self.usage = None  # loom/usage stamp at the last fuel read; the status line reads those files live
         # Which strand typed a letter through the board: the board's own note, outside the self repo.
@@ -945,7 +1211,30 @@ class Parts:
         self.changed = threading.Condition()
         self.stop = threading.Event()
         self.said: dict[tuple[str, str, str | None], tuple[float, dict]] = {}  # (wish, verdict) -> (when, the answer sent)
+        # Files the page put (POST /v1/loom/files), by token, until a letter names them: RAM only, the oldest out first.
+        self.uploads: dict[str, tuple[str, str, bytes]] = {}
+        # A file a letter already took, by the draft that sent it: a retry of that send (its answer lost) names it again.
+        self.spent: dict[str, str] = {}
 
+    def upload(self, name: str | None, mime: str | None, content: bytes) -> dict:
+        """Hold one file for the next letter that names it; the answer is the token the letter carries."""
+        from .attachment import sniff
+        if not content:
+            raise ValueError("an empty file")
+        if len(content) > UPLOAD_MAX:
+            raise ValueError(f"a file is at most {UPLOAD_MAX >> 20} MB")
+        clean = re.sub(r"[^A-Za-z0-9._ -]+", "_", (name or "").replace("\\", "/").rsplit("/", 1)[-1]).strip(" .")[:100]
+        declared = (mime or "").split(";")[0].strip().lower()
+        kind = sniff(content[:64]) or (declared if re.fullmatch(r"[a-z]+/[a-z0-9.+-]+", declared)
+                                       else "application/octet-stream")
+        token = mint(24)
+        with self.changed:
+            while self.uploads and sum(len(c) for _, _, c in self.uploads.values()) + len(content) > UPLOADS_HELD:
+                self.uploads.pop(next(iter(self.uploads)))
+            self.uploads[token] = (clean or "file", kind, content)
+        return {"file": token, "name": clean or "file", "mime": kind, "size": len(content)}
+
+    @counted("board")
     def step(self) -> bool:
         """One recompute when the ledger moved, one re-cut of the tapes when only they did, and a fuel splice when
         only ``loom/usage`` moved. True when a part's hash moved.
@@ -963,10 +1252,17 @@ class Parts:
                     main_tip(repo) if (repo / ".git").exists() else "")
         now = time.monotonic()
         usage = self._usage_stamp()
-        verdict_aged = self.verdict_deadline is not None and self.verdict_deadline < time.time()
-        if revision != self.revision or typed or verdict_aged or not self.parts:
+        wall = time.time()
+        verdict_aged = self.verdict_deadline is not None and self.verdict_deadline < wall
+        ask_due = self.ask_deadline is not None and self.ask_deadline <= wall
+        if revision != self.revision or typed or verdict_aged or ask_due or not self.parts:
             self.revision, self.taped, self.tape_at = revision, False, now
-            with projection_cache(self.cache):
+            with projection_cache(self.cache), probe("recompute"):
+                self.ask_deadline = min(
+                    (w.deferred_until for w in told_of(facts).values()
+                     if w.sender == "resident" and w.deferred(wall) and w.open),
+                    default=None,
+                )
                 parts = compute(self.home, facts, self.config_of(), self.tape.tools, self.tape.live, self.person,
                                 self.typed)
             self.verdict_deadline = min(
@@ -1066,15 +1362,34 @@ class Parts:
         return True
 
     def send(self, body: str, typed_by: str | None = None, wish: str | None = None,
-             verdict: str | None = None, delivery_id: str | None = None) -> dict:
-        """One letter as the person into the main thread, dropped where the channel's own letters land.
+             verdict: str | None = None, delivery_id: str | None = None,
+             thread: str | None = None, from_draft: str | None = None, aside: bool = False, *,
+             ask_action: str | None = None, ask_request: str | None = None, files: list[str] | None = None,
+             re_: str | None = None) -> dict:
+        """One letter as the person, dropped where the channel's own letters land.
+
+        ``re_`` is the ledger id of the letter it answers, written as the envelope's ``re`` (the field a chat's
+        reply carries): the intake binds it to that letter whatever door the letter left by (connector
+        ``reply_for_letter``). An id that names no letter in this home is refused here.
+
+        ``files`` are tokens ``upload`` answered: they go beside the letter, where a connector puts a picture's
+        bytes, so the intake stores them as the letter's blobs (connector.drain).
+
+        ``aside`` asks the intake for a thread of its own instead of ``thread`` (aside.py). It is refused
+        here, before anything is dropped, when no engine has fuel: the composer keeps the text.
 
         ``wish`` ties it to the wish a call names; ``verdict`` is agree or correct, as the relay writes
         them: an agree on a delivered wish is the intake's own acceptance (connector.ingest), a correct
         is the letter itself. A done on an ask goes as agree too; the intake stamps nothing on an ask.
         """
-        if not body.strip():
+        files = list(files or ())
+        if not body.strip() and not files:
             raise ValueError("empty letter")
+        if len(files) > 10 or any(not isinstance(f, str) or not (
+                f in self.uploads or (from_draft and self.spent.get(f) == from_draft)) for f in files):
+            raise ValueError("a file is gone from the board: attach it again")
+        if files and ask_action:
+            raise ValueError("an answer to an ask carries no file")
         if wish and not re.fullmatch(r"w-[a-z0-9]{6,16}", wish):
             raise ValueError("wish is a wish id")
         if verdict not in (None, "agree", "correct"):
@@ -1083,15 +1398,55 @@ class Parts:
             raise ValueError("invalid delivery id")
         if typed_by and not re.fullmatch(r"s-[a-z0-9]{2,8}-[a-z0-9]{4,12}", typed_by):
             raise ValueError("typed_by is a strand id")
-        if wish and verdict:
+        if thread is not None and not self.home.routable(thread):
+            raise ValueError("unknown thread")
+        from .drafts import ID
+        if from_draft and not re.fullmatch(ID, from_draft):
+            raise ValueError("invalid from_draft")
+        if re_ is not None:
+            from .connector import reply_for_letter
+            from .ledger import read_facts
+            if aside or ask_action:
+                raise ValueError("an aside or an ask's button answers no letter")
+            if not isinstance(re_, str) or len(re_) > 200 or not reply_for_letter(read_facts(self.home), re_):
+                raise ValueError("re names no letter in this home")
+        from .ask_actions import action_message_id
+        ask_id = action_message_id(wish, ask_action, ask_request, verdict=verdict,
+                                   aside=aside, from_draft=from_draft)
+        if ask_id:
+            return self._send(body, typed_by, wish, None, thread=thread, ask_action=ask_action, native=ask_id)
+        if aside:
+            if wish or verdict:
+                raise ValueError("an aside is a new letter, not a verdict")
+            from .aside import engine
+            engine(self.home)
+            return self._send(body, typed_by, None, None, None, None, from_draft, aside=True, files=files)
+        if wish and verdict and not from_draft:
             with self.changed:
                 again = self.said.get((wish, verdict, delivery_id))
                 if again and time.monotonic() - again[0] < VERDICT_REPEAT_S:
                     return again[1]
-                sent = self._send(body, typed_by, wish, verdict, delivery_id)
+                sent = self._send(body, typed_by, wish, verdict, delivery_id, thread, files=files, re_=re_)
                 self.said[(wish, verdict, delivery_id)] = (time.monotonic(), sent)
                 return sent
-        return self._send(body, typed_by, wish, verdict, delivery_id)
+        return self._send(body, typed_by, wish, verdict, delivery_id, thread, from_draft, files=files, re_=re_)
+
+    def draft(self, data: dict) -> dict:
+        from .drafts import fields as draft_fields
+
+        kind = "draft.dropped" if data.get("drop") is True else "draft"
+        body = "" if kind == "draft.dropped" else data.get("body")
+        fields = draft_fields(kind, data.get("id"), data.get("rev"), body)
+        thread = data.get("thread") or self.home.main_thread()
+        if not self.home.routable(thread):
+            raise ValueError("unknown thread")
+        instance, user = person_channel(self.home, self.person)
+        ident = f"{user}:board-{mint(10)}"
+        drop = self.home.root / "loom/connectors" / instance / "state/in"
+        drop.mkdir(parents=True, exist_ok=True)
+        envelope = dict(fields, kind=kind, id=ident, to=user, thread=thread, **{"from": user})
+        atomic_write(drop / f"{ident}.md", _front(envelope, body))
+        return {"id": data["id"], "thread": thread}
 
     def note_post(self, origin: str, route: str, letter: str, wish: str | None, verdict: str | None) -> None:
         """What this server saw on an accepted POST. Never the body: an overview joins on the letter id."""
@@ -1106,14 +1461,25 @@ class Parts:
                                id="board.post:" + mint(12), data=data))
 
     def _send(self, body: str, typed_by: str | None, wish: str | None, verdict: str | None,
-              delivery_id: str | None = None) -> dict:
+              delivery_id: str | None = None, thread: str | None = None,
+              from_draft: str | None = None, aside: bool = False, *,
+              ask_action: str | None = None, native: str | None = None, files: list[str] | None = None,
+              re_: str | None = None) -> dict:
         instance, user = person_channel(self.home, self.person)
-        lands = self.home.main_thread()
-        ident = f"{user}:board-{mint(10)}"  # a chat-scoped native id, as the connector writes
+        lands = thread or self.home.main_thread()
+        # A retry of Send names the same letter, even before its ledger echo.
+        from .drafts import send_id
+
+        native = native or (send_id(from_draft, body) if from_draft else f"board-{mint(10)}")
+        ident = f"{user}:{native}"
         drop = self.home.root / "loom/connectors" / instance / "state/in"
         drop.mkdir(parents=True, exist_ok=True)
         fields = {"kind": "letter", "id": ident, "to": user, "from": user, "thread": lands,
+                  **({"from_draft": from_draft} if from_draft else {}),
+                  **({"aside": "yes"} if aside else {}),
+                  **({"ask_action": ask_action} if ask_action else {}),
                   **({"delivery_id": delivery_id} if delivery_id else {}),
+                  **({"re": re_} if re_ else {}),
                   **({"wish": wish} if wish else {}), **({"verdict": verdict} if wish and verdict else {})}
         if typed_by:
             with self.changed:
@@ -1121,8 +1487,23 @@ class Parts:
                 typed[f"letter:{instance}:{ident}"] = typed_by
                 self.typed_path.parent.mkdir(parents=True, exist_ok=True)
                 atomic_write(self.typed_path, json.dumps(typed))
+        if files:
+            from .attachment import _EXT
+            folder = drop / f"{ident}.d"
+            folder.mkdir(exist_ok=True)
+            with self.changed:
+                # A retry finds its files already beside the letter: only the ones not yet written go.
+                held = [self.uploads.pop(token) for token in files if token in self.uploads]
+                if from_draft:
+                    self.spent.update(dict.fromkeys(files, from_draft))
+            for index, (name, mime, content) in enumerate(held):
+                # The extension types the blob (connector.ingest guesses the mime from the name).
+                ext = Path(name).suffix[1:].lower()
+                ext = ext if ext.isalnum() else _EXT.get(mime, "")
+                atomic_write(folder / (f"{index}.{ext}" if ext else str(index)), content)
         atomic_write(drop / f"{ident}.md", _front(fields, body))
-        return {"id": f"letter:{instance}:{ident}", "thread": lands}
+        # An aside's thread is named at the intake; the board finds it on the next index.
+        return {"id": f"letter:{instance}:{ident}", "thread": lands, **({"aside": True} if aside else {})}
 
     def run(self) -> None:
         while not self.stop.is_set():
@@ -1138,13 +1519,46 @@ class BoardWithheld(RuntimeError):
     """The cloud refused the board for want of the person's yes (``PUBLISH_WITHHELD_STATUS``): only they give it."""
 
 
+def ship_part(key: str, part):
+    """The copy a push stores. A thread keeps its newest ``PUSH_HISTORY`` letters and the same cap on each tape.
+
+    ``count`` stays the full letter count. Older letters remain on the local loom; brnrd.dev cannot page them.
+    """
+    if not key.startswith("thread/") or not isinstance(part, dict):
+        return part
+    out = dict(part)
+    rows = out.get("letters")
+    if isinstance(rows, list) and len(rows) > PUSH_HISTORY:
+        out["letters"] = rows[-PUSH_HISTORY:]
+    tools = out.get("tools")
+    if isinstance(tools, dict):
+        capped = {}
+        for strand, calls in tools.items():
+            if isinstance(calls, list) and len(calls) > PUSH_HISTORY:
+                capped[strand] = calls[-PUSH_HISTORY:]
+            else:
+                capped[strand] = calls
+        out["tools"] = capped
+    return out
+
+
+def _part_log(parts, message: str) -> None:
+    """One line in the loom log, through the board's logger when it has one."""
+    log = getattr(parts, "log", None)
+    home = getattr(parts, "home", None)
+    if log is None or home is None:
+        return
+    log(home, message)
+
+
 class Pusher:
     """The parts whose hash moved, PUT to the cloud (``/v1/daemons/loom/parts``), at most once per ``EVERY`` s.
 
     The PUT runs on its own thread, one at a time; the cloud answers the hashes it holds, so a restart or a lost
-    push resends exactly what it lacks. Batches stay under ``BATCH`` gzip bytes, the index in the last one, so a
-    reader the new index wakes finds the threads it names. Until a push succeeds again, each step raises the
-    last failure for the loop's guard.
+    push resends exactly what it lacks. A batch stays under ``PARTS_CAP`` gzip bytes, the index in the last one.
+    A 413 is about that body: one over-cap part is named once, a batch of several is recorded and the loop
+    goes on, and the first of those is raised when the step ends. Any other non-2xx raises at once, so a
+    withheld board stays on the path it had. Hashes update for the batches that land.
     """
 
     EVERY, RETRY, BATCH = 3.0, 60.0, 3_000_000
@@ -1160,6 +1574,18 @@ class Pusher:
         self.refused = None
         self.refused_until = 0.0
         self.told: str | None = None
+        #: key -> hash already named as over the cap. Unchanged, the next step does not send it again.
+        self.over: dict[str, str] = {}
+        # sha last accepted by the cloud, and tokens whose revoke the cloud has.
+        # Empty after a restart, so the next push sends every live page again.
+        self.page_sha: dict[str, str] = {}
+        self.page_dead: set[str] = set()
+        # Last ledger fold for pages. At most once per RETRY: the verb already pushed.
+        self.page_looked: float | None = None
+        # A page the cloud refused. Not raised from step, and it does not pace parts.
+        self.page_failing: tuple[Exception, object] | None = None
+        # The last page error already written to the loom log. Cleared on success.
+        self.page_told: str | None = None
 
     def step(self, config) -> None:
         from .gates import state_dir
@@ -1174,54 +1600,121 @@ class Pusher:
         wait = self.RETRY if self.failing else self.EVERY
         if self.refused is not None:
             self._tell_refused(self.refused)
-        if hashes and hashes != self.sent and not busy and now >= self.refused_until and (
-                self.attempted is None or now - self.attempted >= wait):
+        ready = not busy and now >= self.refused_until and (
+            self.attempted is None or now - self.attempted >= wait)
+        parts_due = any(h != self.sent.get(k) and self.over.get(k) != h for k, h in hashes.items())
+        # A pages-only tick must not ride an empty parts batch: that would drop every part.
+        # The fold is once a minute, and only on a tick free to push. An idle loom
+        # does not stat the ledger on every pass to learn that no page moved.
+        pages_due = self._pages_due(now) if ready else False
+        if ready and (parts_due or pages_due):
             self.attempted = now
-            self.worker = threading.Thread(target=self._put, args=(gate, held, hashes),
-                                           name="loom-parts", daemon=True)
+            self.worker = threading.Thread(
+                target=self._put, args=(gate, held, hashes, not parts_due, pages_due),
+                name="loom-parts", daemon=True)
             self.worker.start()
         if self.failing is not None:
             raise self.failing[0].with_traceback(self.failing[1])
 
-    def batches(self, held: dict, hashes: dict) -> list[bytes]:
-        """The gzip bodies of one push: every changed part once, the index last."""
-        keys = sorted(hashes)
-        moved = sorted((k for k in keys if self.sent.get(k) != hashes[k]), key=lambda k: k == "index")
-        bodies, batch, size = [], {}, 0
-        for key in moved:
-            one = len(gzip.compress(json.dumps(held[key], separators=(",", ":")).encode(), 1))
-            if batch and size + one > self.BATCH:
-                bodies.append(batch)
-                batch, size = {}, 0
-            batch[key], size = {"hash": hashes[key], "part": held[key]}, size + one
-        bodies.append(batch)
-        return [gzip.compress(json.dumps({"keys": keys, "parts": b}, separators=(",", ":")).encode(), 6)
-                for b in bodies]
+    def _wrapped(self, keys: list[str], batch: dict) -> bytes:
+        return gzip.compress(json.dumps({"keys": keys, "parts": batch}, separators=(",", ":")).encode(), 6)
 
-    def _put(self, state_dir: Path, held: dict, hashes: dict) -> None:
+    def _withhold(self, key: str, digest: str, nbytes: int) -> None:
+        """Name an over-cap part once. The same hash is not sent again."""
+        if self.over.get(key) == digest:
+            return
+        self.over[key] = digest
+        _part_log(self.parts, f"parts withheld {key}: {nbytes} bytes, over 4 MB")
+
+    def batches(self, held: dict, hashes: dict) -> list[bytes]:
+        """The gzip bodies of one push: every changed part once, the index last, each body under the cap."""
+        keys = sorted(hashes)
+        moved = sorted((k for k in keys if self.sent.get(k) != hashes[k] and self.over.get(k) != hashes[k]),
+                       key=lambda k: k == "index")
+        ready: list[tuple[str, dict, int]] = []
+        for key in moved:
+            part = ship_part(key, held[key])
+            entry = {"hash": hashes[key], "part": part}
+            alone = self._wrapped(keys, {key: entry})
+            if len(alone) > PARTS_CAP:
+                self._withhold(key, hashes[key], len(alone))
+                continue
+            self.over.pop(key, None)
+            ready.append((key, entry, len(alone)))
+        groups, batch, size = [], {}, 0
+        for key, entry, one in ready:
+            if batch and size + one > self.BATCH:
+                groups.append(batch)
+                batch, size = {}, 0
+            batch[key], size = entry, size + one
+        if batch:
+            groups.append(batch)
+        bodies = []
+        for group in groups:
+            raw = self._wrapped(keys, group)
+            if len(raw) <= PARTS_CAP:
+                bodies.append(raw)
+                continue
+            for key, entry in group.items():
+                one = raw if len(group) == 1 else self._wrapped(keys, {key: entry})
+                if len(one) > PARTS_CAP:
+                    self._withhold(key, hashes[key], len(one))
+                else:
+                    bodies.append(one)
+        return bodies
+
+    def _pages_due(self, now: float) -> bool:
+        """True when a page fact is ahead of what this process last pushed.
+
+        At most one ledger fold per RETRY. A non-Home never is. The verb already
+        pushed the page; this look is the retry and the expiry path.
+        """
+        if not isinstance(self.parts.home, Home):
+            return False
+        if self.page_looked is not None and now - self.page_looked < self.RETRY:
+            return False
+        self.page_looked = now
+        from .pages import pages_unsynced
+        return pages_unsynced(self.parts.home, self.page_sha, self.page_dead)
+
+    def _put(self, state_dir: Path, held: dict, hashes: dict, pages_only: bool = False,
+             sync_pages: bool = True) -> None:
         from brr.gates import cloud
         try:
             state = cloud._load_state_from_dir(state_dir)
             if not state.get("brnrd_url") or not state.get("token"):
                 raise RuntimeError("cloud state has no URL or token")
-            url = state["brnrd_url"].rstrip("/") + "/v1/daemons/loom/parts"
-            headers = {"Authorization": f"Bearer {state['token']}", "Content-Type": "application/json",
-                       "Content-Encoding": "gzip"}
-            for body in self.batches(held, hashes):
-                resp = cloud._send("PUT", url, data=body, headers=headers, timeout=60)
-                if not 200 <= resp.status_code < 300:
-                    if (refused := cloud.home_refusal(resp)) is not None:
-                        refused.retry_after = cloud._retry_after_s(resp)
-                        raise refused
-                    err = RuntimeError(f"PUT /v1/daemons/loom/parts -> {resp.status_code}: {resp.text[:200]}")
-                    err.status_code = resp.status_code  # type: ignore[attr-defined]
-                    raise err
-                self.sent = dict(resp.json().get("hashes") or {})
-            self.failing, self.refused, self.told = None, None, None
+            if not pages_only:
+                url = state["brnrd_url"].rstrip("/") + "/v1/daemons/loom/parts"
+                headers = {"Authorization": f"Bearer {state['token']}", "Content-Type": "application/json",
+                           "Content-Encoding": "gzip"}
+                refused_batches = []
+                for body in self.batches(held, hashes):
+                    resp = cloud._send("PUT", url, data=body, headers=headers, timeout=60)
+                    if not 200 <= resp.status_code < 300:
+                        if (refused := cloud.home_refusal(resp)) is not None:
+                            refused.retry_after = cloud._retry_after_s(resp)
+                            raise refused
+                        err = RuntimeError(f"PUT /v1/daemons/loom/parts -> {resp.status_code}: {resp.text[:200]}")
+                        err.status_code = resp.status_code  # type: ignore[attr-defined]
+                        if resp.status_code == 413:
+                            named = list((json.loads(gzip.decompress(body)).get("parts") or {}))
+                            if len(named) == 1:
+                                self._withhold(named[0], hashes.get(named[0], ""), len(body))
+                                continue
+                            refused_batches.append(err)
+                            _part_log(self.parts, str(err).splitlines()[0])
+                            continue
+                        raise err
+                    self.sent = dict(resp.json().get("hashes") or {})
+                if refused_batches:
+                    raise refused_batches[0]
+                self.failing, self.refused, self.told = None, None, None
         except cloud.HomeSubscriptionNeeded as exc:
             # A state only the person changes: no degraded step, one notice, the next push after Retry-After.
             self.failing, self.refused = None, exc
             self.refused_until = time.monotonic() + (exc.retry_after or self.RETRY)
+            return
         except Exception as exc:
             from .snapshot import withheld
             if withheld(exc):
@@ -1229,6 +1722,47 @@ class Pusher:
                 exc = BoardWithheld("board withheld: the person has not said yes to showing it on brnrd.dev;"
                                     " they answer there, signed in")
             self.failing = (exc, exc.__traceback__)
+            return
+        if sync_pages:
+            self._sync_pages(state)
+
+    def _sync_pages(self, state: dict) -> None:
+        """Push pages without pacing or degrading the parts lane.
+
+        A 451 is the activity lane itself, so it stays on the shared failing
+        path. Any other page refusal stays here, and the next parts push still
+        runs at EVERY.
+        """
+        if not isinstance(self.parts.home, Home):
+            return
+        from brr.gates import cloud
+        from .pages import sync_cloud
+        try:
+            sync_cloud(self.parts.home, state, self.page_sha, self.page_dead)
+            self.page_failing = None
+            self.page_told = None
+        except cloud.HomeSubscriptionNeeded as exc:
+            self.failing, self.refused = None, exc
+            self.refused_until = time.monotonic() + (exc.retry_after or self.RETRY)
+        except Exception as exc:
+            from .snapshot import withheld
+            if withheld(exc):
+                exc = BoardWithheld("board withheld: the person has not said yes to showing it on brnrd.dev;"
+                                    " they answer there, signed in")
+                self.failing = (exc, exc.__traceback__)
+                return
+            self.page_failing = (exc, exc.__traceback__)
+            self._tell_page(exc)
+
+    def _tell_page(self, exc: Exception) -> None:
+        """One loom-log line per distinct page error. The route and the status, never the token."""
+        said = str(exc).splitlines()[0]
+        if self.page_told == said:
+            return
+        self.page_told = said
+        log = getattr(self.parts, "log", None)
+        if log is not None:
+            log(self.parts.home, said)
 
 
     def _tell_refused(self, refused) -> None:
@@ -1262,7 +1796,8 @@ def person_of(home: Home, person: str | None) -> tuple[str, str, str]:
             continue
         for entry in sorted(read_array(path, "channels"), key=lambda e: enabled.get(e.partition(":")[0]) != "web"):
             instance, _, user = entry.partition(":")
-            if instance in enabled and user and ":" not in user:
+            own_relay = enabled.get(instance) == "relay" and re.fullmatch(r"loom:[A-Za-z0-9._-]+", user)
+            if instance in enabled and user and (":" not in user or own_relay):
                 channel_parts(f"channel:{instance}/{user}", home)
                 return path.parent.name, instance, user
     raise LookupError("no person with a direct channel on an enabled connector")
@@ -1301,9 +1836,23 @@ def spa_file(root: Path, url_path: str) -> Path | None:
     return shell if shell.is_file() else None
 
 
-def handler(parts: Parts, port: int, spa=spa_root):
+def handler(parts: Parts, port: int, spa=spa_root, door=None):
+    """The board's request handler. Bare, it is the loopback: our own loopback names only, and nothing a
+    tunnel or proxy forwarded. With ``door`` (``reach.Door``) it is the reach port: the door's names, its
+    sign-in in front of every request, and the page's https origin for a write."""
+    from .reach import forwarded
     hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
     origins = {f"http://{host}" for host in hosts}
+
+    def host_ok(headers) -> bool:
+        if door is not None:
+            return door.host_ok(headers.get("Host"))
+        return headers.get("Host") in hosts and not forwarded(headers)
+
+    def origin_ok(headers) -> bool:
+        if door is not None:
+            return door.origin_ok(headers.get("Origin"), headers.get("Host"))
+        return headers.get("Origin") in origins
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -1329,10 +1878,15 @@ def handler(parts: Parts, port: int, spa=spa_root):
             self.wfile.write(raw)
 
         def do_GET(self):
-            if self.headers.get("Host") not in hosts:  # DNS rebinding: only our own loopback names
+            if not host_ok(self.headers):  # DNS rebinding: only our own names; a forwarded request is not local
                 self.send_error(HTTPStatus.FORBIDDEN, "host")
                 return
+            if door is not None and not door.admit(self):
+                return
             url = urlsplit(self.path)
+            # Before the SPA fallback: an unknown token is 404, not 200.html.
+            if url.path.startswith("/p/"):
+                return self._page(url.path.removeprefix("/p/"))
             if url.path == "/v1/site":
                 from .site import frontend_tree
                 return self._json({"deployment": "loopback", "tree": frontend_tree(spa()), "features": []})
@@ -1352,6 +1906,12 @@ def handler(parts: Parts, port: int, spa=spa_root):
                 if part is None:
                     return self._json({"error": "no part beads"})
                 return self._json(part, current)
+            if re.fullmatch(r"conversation/[0-9]{1,10}", path):
+                part = held.get(path)
+                if part is not None:
+                    return self._json(part, hashes[path])
+                self.send_error(HTTPStatus.NOT_FOUND)
+                return
             if path in {"index", "beads", "topics", "unthreaded"} or path.startswith("thread/"):
                 part = held.get(path)
                 if part is None:
@@ -1365,6 +1925,26 @@ def handler(parts: Parts, port: int, spa=spa_root):
             if not url.path.startswith("/v1/"):
                 return self._file(url.path)
             self.send_error(HTTPStatus.NOT_FOUND)
+
+        def _page(self, token: str):
+            """GET /p/<token>. The body is ``not found`` and the token is not in it: the link is the key."""
+            from .pages import page_headers, read_page
+            body = read_page(parts.home, token)
+            if body is None:
+                raw = b"not found"
+                self.send_response(HTTPStatus.NOT_FOUND)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+            self.send_response(HTTPStatus.OK)
+            for name, value in page_headers():
+                self.send_header(name, value)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
 
         def _file(self, url_path: str):
             root = spa()
@@ -1395,21 +1975,34 @@ def handler(parts: Parts, port: int, spa=spa_root):
             # cannot set them. A client that omits either is not the page. A foreign page cannot send
             # application/json without a preflight we never answer. Same gate for every POST on this server.
             origin = self.headers.get("Origin")
-            if (self.headers.get("Host") not in hosts or origin not in origins
-                    or (self.headers.get("Sec-Fetch-Site") or "").strip() != "same-origin"):
+            if not host_ok(self.headers):
+                self.send_error(HTTPStatus.FORBIDDEN, "host")
+                return
+            if door is not None and not door.admit(self):
+                return
+            if not origin_ok(self.headers) or (self.headers.get("Sec-Fetch-Site") or "").strip() != "same-origin":
                 self.send_error(HTTPStatus.FORBIDDEN, "origin")
+                return
+            if urlsplit(self.path).path == "/v1/loom/files":
+                self._upload()
                 return
             if (self.headers.get("Content-Type") or "").split(";")[0].strip() != "application/json":
                 self.send_error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
                 return
-            if self.path != "/v1/loom/letters":
+            if self.path not in {"/v1/loom/letters", "/v1/loom/drafts"}:
                 self.send_error(HTTPStatus.NOT_FOUND)
                 return
             try:
                 data = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 1 << 20)))
+                if self.path == "/v1/loom/drafts":
+                    self._json(parts.draft(data))
+                    return
                 wish, verdict = data.get("wish") or None, data.get("verdict") or None
                 sent = parts.send(str(data["body"]), data.get("typed_by") or None, wish, verdict,
-                                  data.get("delivery_id") or None)
+                                  data.get("delivery_id") or None, data.get("thread") or None,
+                                  data.get("from_draft") or None, data.get("aside") is True,
+                                  ask_action=data.get("ask_action"), ask_request=data.get("ask_request"),
+                                  files=data.get("files") or None, re_=data.get("re") or None)
             except (ValueError, KeyError, TypeError, AttributeError, LookupError) as exc:
                 raw = json.dumps({"error": str(exc)}).encode()
                 self.send_response(HTTPStatus.BAD_REQUEST)
@@ -1418,10 +2011,37 @@ def handler(parts: Parts, port: int, spa=spa_root):
                 self.end_headers()
                 self.wfile.write(raw)
                 return
-            parts.note_post(origin, urlsplit(self.path).path, sent["id"],
-                            wish if isinstance(wish, str) else None,
-                            verdict if isinstance(verdict, str) else None)
+            try:
+                parts.note_post(origin, urlsplit(self.path).path, sent["id"],
+                                wish if isinstance(wish, str) else None,
+                                verdict if isinstance(verdict, str) else None)
+            except Exception as exc:  # the letter landed; its record must not turn the answer into an error
+                if parts.log:
+                    parts.log(parts.home, f"board: {type(exc).__name__}: {exc}")
             self._json(sent)
+
+        def _upload(self):
+            # Raw bytes, typed by Content-Type: not a CORS-safelisted type for an image, and the Origin and
+            # Sec-Fetch-Site gate above already ran, so only the page puts a file.
+            raw_length = (self.headers.get("Content-Length") or "").strip()
+            length = int(raw_length) if raw_length.isdecimal() else -1
+            try:
+                if length < 0:
+                    raise ValueError("a file upload needs its length")
+                if length > UPLOAD_MAX:
+                    raise ValueError(f"a file is at most {UPLOAD_MAX >> 20} MB")
+                name = (parse_qs(urlsplit(self.path).query).get("name") or [""])[0]
+                held = parts.upload(name, self.headers.get("Content-Type"), self.rfile.read(length))
+            except ValueError as exc:
+                raw = json.dumps({"error": str(exc)}).encode()
+                self.send_response(HTTPStatus.REQUEST_ENTITY_TOO_LARGE if length > UPLOAD_MAX else HTTPStatus.BAD_REQUEST)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.wfile.write(raw)
+                return
+            self._json(held)
 
         def _events(self):
             self.send_response(HTTPStatus.OK)
@@ -1451,8 +2071,8 @@ def handler(parts: Parts, port: int, spa=spa_root):
 
 def serve(parts: Parts, port: int, spa=spa_root) -> ThreadingHTTPServer:
     """The loopback shell: GET ``/v1/loom/{index,thread/<id>,beads,topics,unthreaded,events}`` (beads takes ``?since=<hash>``),
-    POST ``/v1/loom/letters``, and every other GET outside ``/v1/`` from the SPA build ``spa()`` names
-    (its ``/`` is the board), on 127.0.0.1."""
+    GET ``/p/<token>`` for a page this home published, POST ``/v1/loom/letters``, and every other GET outside
+    ``/v1/`` from the SPA build ``spa()`` names (its ``/`` is the board), on 127.0.0.1. A page is loopback too."""
     server = ThreadingHTTPServer(("127.0.0.1", port), handler(parts, port, spa))
     server.daemon_threads = True
     if port == 0:  # a test's free port: the Host check needs the bound one

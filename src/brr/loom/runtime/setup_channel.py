@@ -1,5 +1,6 @@
 """Pair a named channel by driving exactly the folder's in/out contract."""
 import argparse
+import io
 import json
 import os
 import re
@@ -9,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import redirect_stdout
 from pathlib import Path
 
 from brr import style
@@ -18,7 +20,7 @@ from .config import load_config, read_array, seed_config, set_value
 from .connector import addressed, environment, instances
 from .home import Home, atomic_write, channel_parts, resolve_home
 from .port import _front, parse_frontmatter
-from .selfrepo import IDENTITY_NOTE, SelfError, init_self, restore_self
+from .selfrepo import SelfError, identity_note, init_self, restore_self
 
 
 def _door(folder, env, code=None):
@@ -157,7 +159,6 @@ def _bind(home, kind, name, person, folder, env, chats, *, timeout, out, qr, lin
         out(f"your brnrd.dev chat ({chat.get('who') or chat['from']}) is saved for {person}")
     for chat in chats:
         if chat.get('platform') == 'web':
-            out(f"your page is {chat['link']}; saved it for {person}")
             continue
         where = PLATFORMS.get(chat.get('platform'), chat.get('platform') or kind)
         out(f"your {where} chat is bound to your brnrd account (as {chat.get('who') or chat['from']}); "
@@ -549,6 +550,8 @@ def _walk_doors(home, doors, kinds, connect):
     missed = [k for k in dict.fromkeys(tried) if k not in done]
     if done == {'web'} and missed:
         print(f"  {style.dot()} brnrd reaches you on the page for now; add more: brnrd setup channel")
+    elif missed:
+        print(f"  {style.dot()} brnrd setup channel connects the rest later.")
     return paired, missed
 
 
@@ -775,11 +778,6 @@ def _take_offers(home, picked, rows, login, repo=SELF_REPO):
                 picked = picked - {'repo'}
                 continue
             _ok(f"memory backs up to {url.removesuffix('.git')}" + ('' if pushed else ' (first push waits for the loom)'))
-        elif key == 'app':
-            _ok(f"install the GitHub App: {APP_URL}")
-            if sys.stdout.isatty():
-                import webbrowser
-                webbrowser.open(APP_URL)
     return [key for key, _, _ in rows if key not in picked]
 
 
@@ -868,13 +866,14 @@ def _read_fuel(root, shells, read, timeout=FUEL_TIMEOUT):
     return {shell: found.get(shell, SLOW) for shell in shells}
 
 
-def _choose_body(home):
+def _choose_body(home) -> bool:
     """The harnesses brnrd thinks with, best first: every one setup knows, found or not, with its fuel.
 
     Found ones are numbered in the person's order (``bodies.order``), else
     ``bodies/order``'s. Enter keeps it; typed numbers are the new order, and
     one left out is switched off. The first is ``model.default``; the loom
-    falls down the list when it is missing or out of fuel.
+    falls down the list when it is missing or out of fuel. Return whether
+    setup found a harness on PATH.
     """
     from .adapters import _preferences, body_label, body_order, default_order, parse_body, set_order
     from .service import _body_choice, _defaults, _windows, _write_body
@@ -921,9 +920,7 @@ def _choose_body(home):
         print(f"    {len(found)}. {shell}: {fuel}" + (style.dim(' (off)') if shell in off else ''))
     if not found:
         # Like the daemon-era runner rung: say it, keep going; pairing does not need it.
-        print(f"  {style.cross()} No AI harness is on PATH: install Claude Code "
-              '(https://claude.com/claude-code) or Codex, then run brnrd setup again')
-        return
+        return False
     # Enter keeps the order, the one already set first, else the first with fuel; the ones off stay off.
     keep = [i for i, shell in enumerate(found) if shell not in off]
     if (not current or parse_body(current)[0] not in found
@@ -952,6 +949,8 @@ def _choose_body(home):
     if len(order) > 1:
         print(f"  {style.dim('then ' + ', '.join(order[1:]) + ' when ' + head + ' is out of fuel or missing')}")
     print(f"  {style.dim('Change it any time: brnrd setup, or bodies.order in loom/preferences.toml.')}")
+
+    return True
 
 
 def _status(home):
@@ -1009,8 +1008,14 @@ def _run_loom(home, before):
             command.append('--dev')
     else:
         command = ['restart' if running and changed else 'start']
-    if service.main(command):
-        raise ValueError('brnrd could not start; run `brnrd loom status` to see why')
+    receipt = io.StringIO()
+    try:
+        with redirect_stdout(receipt):
+            if service.main(command):
+                raise ValueError('brnrd could not start; run `brnrd loom status` to see why')
+    except (Exception, SystemExit):
+        print(receipt.getvalue(), end='')
+        raise
     _ok('restarted brnrd so the page opens' if command == ['restart']
         else 'brnrd is running')
 
@@ -1030,7 +1035,7 @@ def main(argv=None):
                         help='seconds to wait for brnrd to answer your first message; 0 skips')
     args = parser.parse_args(argv)
     # Pair the home the operator controls with loom status/where/install.
-    from .service import _service_home
+    from .service import _lock_held, _service_home
     home = Home(_service_home(args.home)[0])
     bundled = Path(__file__).parent / 'connectors'
     kinds = sorted({p.name for root in (bundled, home.root / 'loom/connectors')
@@ -1042,10 +1047,15 @@ def main(argv=None):
         return 0
     try:
         before = _loom_settings(home)
-        _choose_body(home)
+        has_harness = _choose_body(home)
+        if not has_harness:
+            print('  Install Claude Code (https://claude.com/claude-code) or Codex '
+                  '(https://developers.openai.com/codex/cli/), then run brnrd setup channel to start brnrd.')
         doors = [args.kind] if args.kind else _choose_doors(home, kinds)
         if not doors:
             _ok('every door still reaches you; nothing to connect')
+            if has_harness and not _lock_held(home.root):
+                _run_loom(home, before)
             return 0
         if not args.kind:
             for kind in doors:
@@ -1063,32 +1073,49 @@ def main(argv=None):
             person = _person_id(getpass.getuser())
         # A letter lands only on a thread on the self's main: seed it before pairing.
         if init_self(home.root, person=person).startswith('initialized '):
-            _ok(IDENTITY_NOTE)
+            _ok(identity_note(home.root / 'self'))
         rows = offers(home, 'relay' if 'relay' in doors else doors[0], login, why, repo)
         picked = set()
         if rows:
             _step('brnrd will also')
             picked = checklist(rows)
         left = _take_offers(home, picked, rows, login, repo)
-        onboarding_asks(home, also=[LATER[key] for key in left])
         links = []
+        relay_paired = False
 
         def connect(kind):
-            return pair(home, kind, args.name or _channel_name(home, kind), person, timeout=args.timeout, links=links)
-        if args.kind:  # one door named on the command line: it connects or setup says why
-            _step(f"Connect {_label(args.kind)}")
-            paired, missed = [connect(args.kind)], []
-        else:
-            paired, missed = _walk_doors(home, doors, kinds, connect)
-        if missed:
-            print(f"  {style.dot()} brnrd setup channel connects the rest later.")
+            nonlocal relay_paired
+            chat = pair(home, kind, args.name or _channel_name(home, kind), person, timeout=args.timeout, links=links)
+            if kind == 'relay':
+                relay_paired = True
+            return chat
+
+        try:
+            if args.kind:  # one door named on the command line: it connects or setup says why
+                _step(f"Connect {_label(args.kind)}")
+                paired = [connect(args.kind)]
+            else:
+                paired, _ = _walk_doors(home, doors, kinds, connect)
+        finally:
+            if 'app' in picked and not relay_paired:
+                left.append('app')
+            onboarding_asks(home, also=[LATER[key] for key in left])
+        if 'app' in picked and relay_paired:
+            print(f"  {style.dot()} Next, if you want brnrd.dev to reach your repos: install the GitHub App at {APP_URL}")
+            if sys.stdout.isatty():
+                import webbrowser
+                webbrowser.open(APP_URL)
+        if not has_harness:
+            return 0
         if any(paired):
             _run_loom(home, before)
-        if any(paired) and args.wait > 0:
-            _step('Say hello: send brnrd any message in ' + ('one of your chats' if len(links) > 1 else 'that chat'))
+            if args.wait > 0:
+                _step('Say hello: send brnrd any message in ' + ('one of your chats' if len(links) > 1 else 'that chat'))
             for where, link in links:
-                print(f"    {where}: {style.accent(link)}")
-            first_letter(home, person, timeout=args.wait)
+                if args.wait > 0 or where == PLATFORMS['web']:
+                    print(f"    {where}: {style.accent(link)}")
+            if args.wait > 0:
+                first_letter(home, person, timeout=args.wait)
     except (ValueError, OSError, TimeoutError, subprocess.SubprocessError, SelfError) as exc:
         raise SystemExit(str(exc)) from None
     except KeyboardInterrupt:

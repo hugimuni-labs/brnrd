@@ -2,12 +2,11 @@
 
 A park is a ``wish.read`` whose reading starts ``waiting:``. Its ``wait``
 field is ``{"on": <condition>, "until": <instant>}``, ``on`` absent for a
-prose park. The live wait is the latest read of an open wish with no result
-after it: a result or another read ends it, and a closed wish has none.
-New parks store the destination thread alongside the condition. Every tick
+prose park. Thread-owned parks end on the owner's next read or a closing
+result. Older parks retain the wish-wide cancellation rule. Every tick
 ``observe_waits`` checks the live waits against facts already held and the
 forge states the ``Watcher`` polled off the loop; when one comes true, or its
-``until`` passes, the loom writes one notice to the wish's thread, and that
+``until`` passes, the loom writes one notice to the parking thread, and that
 letter wakes it. The notice's id derives from the read, so it is written once
 on any install, and writing it is the resolution: nothing else is stored.
 
@@ -22,11 +21,9 @@ Conditions, one row each in ``KINDS``, resolve on any terminal outcome:
 - ``cond:<name>[,<name>…]`` or ``cond:all``: stands; ``outcome`` never resolves it.
   Each firing of a named condition (``conditions``) is its own notice to the
   parker's thread, so one park keeps receiving them until it is re-read.
-- ``file:<path>``: the path holds something. A body that starts a long command
-  itself runs ``(cmd; echo $? > <path>) &``, parks on the path and stops; the
-  jack holds it and the notice says what the file says. The shell creates the
-  file before it writes it, so an empty file is still pending. The loom reads the path on
-  its own machine, so it is absolute, and it is the room's machine.
+- ``file:<path>``: the path holds something. An empty file is still pending.
+  The loom reads the absolute path on its own machine. A ``job`` parks on
+  its exit file and adds the launcher PID so the loom can detect its death.
 
 A park that waits on someone (``TURNED``, or prose) also carries a ``turn``
 (config ``turn``): each time one passes while it still waits, the loom judges
@@ -49,7 +46,7 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 from .timers import parse_instant, stored_when
 
@@ -168,7 +165,7 @@ def _main_has_file(repo, tip, path) -> bool:
 
 
 def park(wish, condition: str | None, until: str | None, now: datetime, *, found=None,
-         default: str | None = None, turn: float = 0) -> dict:
+         default: str | None = None, turn: float = 0, owner=None) -> dict:
     """The ``wait`` a new park stores; a prose park backs off over its re-parks.
     A park on someone stores ``turn``, the seconds between its turns, when it is not 0."""
     wait: dict = {}
@@ -180,6 +177,8 @@ def park(wish, condition: str | None, until: str | None, now: datetime, *, found
     else:
         prose = 0
         for read in reversed(wish.reads):
+            if owner is not None and read.get("thread") != owner:
+                continue
             if not read["reading"].startswith("waiting:") or (read.get("wait") or {}).get("on"):
                 break
             prose += 1
@@ -197,20 +196,31 @@ def park(wish, condition: str | None, until: str | None, now: datetime, *, found
     return wait
 
 
+def park_thread(wish, read, facts=None) -> str:
+    thread = read.get("thread") or (read.get("wait") or {}).get("thread")
+    if not thread and facts is not None and read.get("writer", "").startswith("strand:"):
+        from .project import sender_threads
+        thread = sender_threads(facts).get(read["writer"].removeprefix("strand:"))
+    return thread or wish.thread
+
+
 def live(found: dict) -> list[tuple]:
-    """``(wish, read)`` for each open wish whose latest read is a park with a wait, untouched since."""
+    """One active park per thread, with the original rule for unstamped reads."""
     rows = []
     for wish in found.values():
         if not wish.open or not wish.reads:
             continue
-        read = wish.reads[-1]
-        if not read.get("wait") or not read["reading"].startswith("waiting:"):
-            continue
-        if any(result["at"] > read["at"] for result in wish.results):
-            continue
-        rows.append((wish, read))
-    return rows
+        delivered = max((r["at"] for r in wish.results if r["delivered"]), default="")
+        latest = {read["thread"]: read for read in wish.reads if read.get("thread")}
+        rows.extend((wish, read) for read in latest.values()
+                    if read["at"] >= delivered and read.get("wait") and read["reading"].startswith("waiting:"))
 
+        # Do not revive a legacy park cancelled by any later read or result.
+        read = wish.reads[-1]
+        if (not read.get("thread") and read.get("wait") and read["reading"].startswith("waiting:")
+                and not any(result["at"] > read["at"] for result in wish.results)):
+            rows.append((wish, read))
+    return rows
 
 def wish_waiters(home, facts, found: dict, target: str, now: datetime) -> list[tuple]:
     """Open, unresolved parks on a wish, with the thread each would wake."""
@@ -251,13 +261,40 @@ def want(read) -> str:
     return f"{on} since {read['at']}" if on.startswith("ci:") else on
 
 
+def closed_parks(facts):
+    """``gone(read)``: true for a park its own thread recorded and then closed on.
+
+    A settled thread has no body to take a turn or read a notice, and its notices
+    climb to the opener, which cannot clear another thread's park (aside, 2026-12-02:
+    a prose park outlived its settle by a day of two-hourly turns). A thread reopened
+    after its close keeps its parks."""
+    from .ledger import kind_facts
+    closed: dict[str, str] = {}
+    for fact in kind_facts(facts, "thread.closed"):
+        thread = str(fact.data.get("thread") or "")
+        closed[thread] = max(closed.get(thread, ""), str(fact.at))
+    if not closed:
+        return lambda read: False
+    reopened: dict[str, str] = {}
+    for fact in kind_facts(facts, "thread.reopened"):
+        thread = str(fact.data.get("thread") or "")
+        reopened[thread] = max(reopened.get(thread, ""), str(fact.at))
+
+    def gone(read) -> bool:
+        thread = read.get("thread")
+        at = closed.get(thread) if thread else None
+        return bool(at) and at > str(read.get("at", "")) and reopened.get(thread, "") < at
+    return gone
+
+
 def unresolved(found, facts):
-    """Live waits that have yet to produce their terminal notice."""
+    """Live waits that have yet to produce their terminal notice, but a closed thread's own."""
     from .home import notice_id
     from .ledger import LedgerView, kind_facts
     ids = facts.by_id if isinstance(facts, LedgerView) else {f.id for f in kind_facts(facts, "letter")}
+    gone = closed_parks(facts)
     return [(wish, read) for wish, read in live(found)
-            if notice_id("wait", subject(wish, read)) not in ids]
+            if notice_id("wait", subject(wish, read)) not in ids and not gone(read)]
 
 
 def thread_lines(home, facts, thread):
@@ -300,7 +337,7 @@ def _answers(facts, target: str, since: str, replied: str | None = None,
     return None
 
 
-def outcome(wish, read, facts, found: dict, forge: dict, now: datetime, *, self_repo=None) -> str | None:
+def outcome(wish, read, facts, found: dict, forge: dict, now: datetime, *, self_repo=None, home=None) -> str | None:
     """What came true for this park, in words, or None while it still waits."""
     wait = read["wait"]
     on = wait.get("on")
@@ -355,19 +392,50 @@ def outcome(wish, read, facts, found: dict, forge: dict, now: datetime, *, self_
             tip = main_tip(self_repo)
             path = on[5:]
             return f"{on} exists on self main ({tip})" if tip and _main_has_file(self_repo, tip, path) else None
-        try:
-            with open(on[5:], "rb") as handle:
-                head = handle.read(200).decode("utf-8", "replace").strip()
-        except FileNotFoundError:
+        path = Path(on[5:])
+        job = wait.get("job")
+        if job is None:
+            head = _file_head(path)
+        elif home is not None and job["install"] == home.install_id():
+            head = _job_head(home, path, job["pid"])
+            # A local job is observable as long as it runs.
+            return f"{path} exists ({head})" if head else None
+        else:
             head = None
-        except OSError as exc:
-            head = f"unreadable: {exc.strerror}"
         if head:
-            return f"{on[5:]} exists ({head.splitlines()[0]})"
+            return f"{path} exists ({head})"
     until = parse_instant(str(wait.get("until", "")))
     if until is not None and until <= now:
         return f"nothing resolved by {wait['until']}"
     return None
+
+
+def _file_head(path: Path) -> str:
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(200).decode("utf-8", "replace").strip()
+    except FileNotFoundError:
+        return ""
+    except OSError as exc:
+        return f"unreadable: {exc.strerror}"
+    return head.splitlines()[0] if head else ""
+
+
+def _job_head(home, path: Path, pid: int) -> str:
+    from .jobs import alive, mark_death
+
+    if path.name != "exit" or path.parent.parent != home.root / "loom" / "jobs":
+        return "invalid job exit path"
+    head = _file_head(path)
+    if head or alive(pid):
+        return head
+    # The worker may have written its marker between the first read and
+    # the PID check. Once it is gone, its final write is visible.
+    head = _file_head(path)
+    if not head:
+        mark_death(path)
+        head = _file_head(path)
+    return head
 
 
 def _advice(wish, read, resolved: bool, said: str = "") -> str:
@@ -432,17 +500,18 @@ def _turn(home, facts, wish, read, now: datetime, pace, held) -> None:
     if key in _JUDGED:
         return
     _JUDGED.add(key)
-    last = _TURNED.get(wish.thread)
+    thread = parker(home, facts, wish, read)
+    last = _TURNED.get(thread)
     if last is not None and (now - last).total_seconds() < int(read["wait"]["turn"]):
         return
-    if wish.thread in held():
+    if thread in held():
         return
-    said = pace(wish.thread)
+    said = pace(thread)
     if not said:
         return
     from . import idle
     from .loom import notice
-    lines = idle.candidates(home, facts, wish.thread, now=now.timestamp())
+    lines = idle.candidates(home, facts, thread, now=now.timestamp())
     if not lines:
         return
     from .wishes import _short
@@ -453,8 +522,8 @@ def _turn(home, facts, wish, read, now: datetime, pace, held) -> None:
             f"{said}. This thread could move:\n" + "".join(f"  - {line}\n" for line in lines))
     if notice(home, facts, "turn", key, head.rstrip("\n"),
               f"the park stays; its next turn is {nxt}, if the week is still ahead then",
-              thread=wish.thread):
-        _TURNED[wish.thread] = now
+              thread=thread):
+        _TURNED[thread] = now
 
 
 class _Pending:
@@ -556,14 +625,19 @@ def observe_waits(home, facts, armed: bool, forge: dict | None = None, now: date
     def held() -> frozenset:
         from .project import fold
         return frozenset(fold(facts).holder)
+    # The pending index outlives a close (it rebuilds on wish facts), so judge it here too.
+    gone = closed_parks(facts)
     for wish, read in rows:
+        if not read.get("closes_ask") and gone(read):
+            continue
         if read.get("closes_ask"):
             said = outcome(wish, read, facts, found, forge or {}, now, self_repo=home.root / "self")
             if said is not None:
                 notice(home, facts, "ask-closed", wish.id, f"closed &{wish.id}: {said}",
                        "The ask is answered.", thread=wish.thread, closes_ask=wish.id)
             continue
-        said = outcome(wish, read, facts, found, forge or {}, now)
+        options = {"home": home} if read["wait"].get("job") else {}
+        said = outcome(wish, read, facts, found, forge or {}, now, **options)
         if said is None:
             if pace is not None and read["wait"].get("turn"):
                 try:
@@ -589,14 +663,9 @@ def observe_waits(home, facts, armed: bool, forge: dict | None = None, now: date
 
 
 def parker(home, facts, wish, read) -> str:
-    """The recorded destination, with lease lookup for parks written by older installs."""
-    thread = (read.get("wait") or {}).get("thread")
-    if thread is None:
-        from .project import sender_threads
-        writer = str(read.get("writer") or "")
-        if writer.startswith("strand:"):
-            thread = sender_threads(facts).get(writer.removeprefix("strand:"))
-    return thread if thread and home.routable(thread) else wish.thread
+    """The recorded destination, with the wish's thread as a routing fallback."""
+    thread = park_thread(wish, read, facts)
+    return thread if home.routable(thread) else wish.thread
 
 
 class Forge:

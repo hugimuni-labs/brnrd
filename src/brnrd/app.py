@@ -15,8 +15,9 @@ from .db import Base, make_engine, make_session_factory
 from .inbox import Forwarder, make_default_forwarder
 from .migrations import run_startup_migrations
 from .pack_relay import PackRelayStore
+from .web_files import WebFileStore
 from .page_views import PROMO_STATUS, PageViewMiddleware
-from .routers import accounts, admin, billing, config_approval, daemons, dev, github_app, pairing, render, stats, webhooks
+from .routers import accounts, admin, billing, config_approval, daemons, dev, github_app, pairing, pages, render, stats, webhooks
 from .routers import dashboard as dashboard_router
 from .routers import loom as loom_router
 from .routers import repo_actions as repo_actions_router
@@ -147,6 +148,7 @@ def create_app(
         PageViewMiddleware,
         factory=app.state.SessionLocal,
         campaigns=frozenset(settings.campaign_paths),
+        session_cookie=settings.session_cookie,
     )
     # The forwarder is the seam where a response body leaves brnrd
     # without being persisted. Default dispatches through a per-platform
@@ -157,6 +159,8 @@ def create_app(
     # Transient, RAM-only relay for diffense review packs. Never touches
     # the database — brnrd renders a relayed pack, it does not store it.
     app.state.pack_relay = PackRelayStore(default_ttl_s=settings.pack_relay_ttl_s)
+    # Files a person attaches on the board wait here, RAM-only, until the loom pulls them (web_files).
+    app.state.web_files = WebFileStore()
 
     # One list, in registration order — and the same object the SPA fallback
     # reads its namespace set from below (#847). Anything appended here is
@@ -168,6 +172,7 @@ def create_app(
         config_approval.router,
         daemons.router,
         render.router,
+        pages.router,
         webhooks.router,
         github_app.router,
         stats.router,

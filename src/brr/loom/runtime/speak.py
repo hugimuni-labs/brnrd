@@ -33,10 +33,13 @@ def speak(home, router_lease, key, text, *, channel=None, context=None, authoriz
     # A file rides only where the channel takes files; elsewhere the text
     # already names its path on the host.
     attach = fields.pop('attach', None)
+    carried = None  # what became of the file, for the ledger and the sender
     if attach and 'attach' in flags:
         from .port import _blob_of
         fields['attach'] = str(_blob_of(home.root, attach))
         fields['attach-name'] = attach.partition(' ')[2]
+    elif attach:
+        carried = dict(sent=False, why=f'{name} does not carry files')
     authority = LocalLeaseAuthority(home.root / 'ledger/leases', clock=loom_clock)
     if not authority.authorize(router_lease):
         return 'stepped-down', None, []
@@ -71,6 +74,10 @@ def speak(home, router_lease, key, text, *, channel=None, context=None, authoriz
             if not isinstance(result, dict) or not isinstance(result.get('ids'), list) or any(
                     not isinstance(i, (str, int)) or isinstance(i, bool) for i in result['ids']):
                 raise ValueError('out must print {"ids": [message ids]}')
+            said = result.get('attach')
+            if 'attach' in fields and not (isinstance(said, dict) and isinstance(said.get('sent'), bool)):
+                # The text went; an out that cannot say whether the file did is uncertain.
+                raise ValueError('out must print "attach": {"sent": true|false} for a letter with a file')
             return dict(result, status='sent')
         try:
             receipt = receipt if receipt is not None else authority.effect_once(router_lease, safe, run)
@@ -81,11 +88,22 @@ def speak(home, router_lease, key, text, *, channel=None, context=None, authoriz
             return 'unavailable', None, []
         except Exception:  # an intended effect may have reached the person
             status, receipt = 'maybe-sent', {}
-    for n, ident in enumerate(receipt.get('ids', []), 1):
+    ids = receipt.get('ids', [])
+    if isinstance(receipt.get('attach'), dict):
+        carried = dict(sent=receipt['attach']['sent'], why=str(receipt['attach'].get('why') or ''))
+    elif status != 'sent':
+        carried = None
+    for n, ident in enumerate(ids, 1):
+        part = dict(message_id=ident)
+        if n == len(ids) and isinstance(receipt.get('attach'), dict):
+            # The last part is the file, or the note said in its place.
+            part['attach'] = 'sent' if carried['sent'] else 'refused'
         append(home, Fact(kind='speech.part', by=f'loom:{home.install_id()}', id=f'speech.part:{key}#{n}',
-               data=dict(key=key, part=f'{key}#{n}', channel=channel, receipt=dict(message_id=ident))))
+               data=dict(key=key, part=f'{key}#{n}', channel=channel, receipt=part)))
     state = 'intended' if status == 'maybe-sent' else status
+    data = dict(key=key, state=state, router_gen=router_lease.gen, reason=receipt.get('reason', ''))
+    if carried is not None and attach:
+        data['attach'] = dict(carried, name=attach.partition(' ')[2])
     fact = append(home, Fact(kind='speech', by=f'loom:{home.install_id()}', id=f'speech:{state}:{key}',
-                  data=dict(key=key, state=state, router_gen=router_lease.gen,
-                            reason=receipt.get('reason', ''))))
+                  data=data))
     return status, fact, [key] if status == 'maybe-sent' else []

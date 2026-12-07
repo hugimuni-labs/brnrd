@@ -145,12 +145,23 @@ KEYS: tuple[Key, ...] = (
         "The self's https URL whose refs/leases/inbox decides which install routes and runs "
         "connectors, so two machines can share one resident; that lease lasts router_ttl but at "
         "least 180 s. Unset, the router lease is this machine's alone."),
+    Key("lease_token", "secret", None,
+        "An HTTPS token source for the shared inbox lease and ledger shuttle. Use a "
+        "dedicated GitHub bot credential with write access to the self, independent of "
+        "brnrd.dev (for example \"file: ~/.config/brnrd/lease-token\"). "
+        "Unset: use forge_token. A configured source that fails does not fall back."),
     Key("lease_mode", "choice", "contested",
         "contested: a holder that cannot reach lease_remote keeps routing unless a peer's "
         "ledger moved there in the last 10 minutes; strict: it stops at the end of its ttl.",
         choices=("contested", "strict")),
     Key("board_port", "text", None,
         "Loopback port the board's parts are served on (127.0.0.1); unset, the board is off. Read at start."),
+    Key("reach_port", "text", None,
+        "Loopback port of the guarded board a tunnel you run forwards to (127.0.0.1; `brnrd reach on` sets it); "
+        "every request needs a sign-in from `brnrd reach link`. Unset, it is off. Read at start."),
+    Key("reach_hosts", "text", None,
+        "The HTTPS names the guarded board answers on, comma separated (your tunnel's address, e.g. "
+        "mac.tail1234.ts.net); a leading dot matches any name under it. Read at start."),
 )
 BY_NAME = {k.name: k for k in KEYS}
 
@@ -442,8 +453,9 @@ _TICK_CONFIG = ContextVar("loom_tick_config", default=None)
 
 
 @contextmanager
-def tick_config(root, config):
-    token = _TICK_CONFIG.set((Path(root).resolve(), config))
+def tick_config(root, config, stamp=None):
+    root = Path(root)
+    token = _TICK_CONFIG.set((root, root.resolve(), config, stamp))
     try:
         yield
     finally:
@@ -452,8 +464,12 @@ def tick_config(root, config):
 
 def load_config(root: Path | str) -> LoomConfig:
     snapshot = _TICK_CONFIG.get()
-    if snapshot is not None and snapshot[0] == Path(root).resolve():
-        return snapshot[1]
+    if snapshot is not None:
+        from .tick_inputs import once, watch_stamp
+        path = Path(root)
+        if path == snapshot[0] or once("config-root", path, path.resolve) == snapshot[1]:
+            watch_stamp(config_path(path), snapshot[3])
+            return snapshot[2]
     return load_config_report(root)[0]
 
 

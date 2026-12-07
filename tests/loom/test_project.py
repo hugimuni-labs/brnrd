@@ -4,7 +4,7 @@ from brr.daemon2.facts import Fact
 
 from brr.loom.runtime.home import Home
 from brr.loom.runtime.ledger import LedgerConflict, append, read_facts
-from brr.loom.runtime.project import holder, fold
+from brr.loom.runtime.project import fold, holder, sender_threads
 
 STRAND = "s-ab12-aaaaaa"
 OTHER = "s-ab12-bbbbbb"
@@ -32,6 +32,20 @@ def _letter():
         {"id": LETTER, "to": "thread:ta", "body": "ping", "from": "p-test"},
         LETTER, 2,
     )
+
+
+def test_null_generation_door_refusal_leaves_the_writers_projection_readable(tmp_path):
+    home = Home(tmp_path, "ab12")
+    append(home, _lease(STRAND, "ta", 1, 1))
+    refused = _fact("guard.refused", f"strand:{OTHER}", {
+        "class": "final", "gen": None, "strand": OTHER,
+        "target": "comment on #12", "thread": "",
+    }, "guard.refused:unleased", 2)
+    append(home, refused)
+
+    facts = read_facts(home)
+    assert refused.id not in {fact.id for fact in fold(facts).accepted}
+    assert sender_threads(facts) == {STRAND: "ta"}
 
 
 def test_answer_from_a_stale_gen_leaves_the_letter_owed():

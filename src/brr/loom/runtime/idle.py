@@ -146,7 +146,7 @@ def _shared(home, facts, now: float | None) -> dict:
     from .queues import queues
     from .receipts import receipts
     from .threads import pr_cards
-    from .waits import live
+    from .waits import parker, unresolved
     from .wishes import told, waits_on
     now = time.time() if now is None else now
     found = told(facts)
@@ -159,7 +159,8 @@ def _shared(home, facts, now: float | None) -> dict:
     return {
         "now": now, "found": found, "main": main, "q": queues(found, heads),
         "people": _people(facts), "cards": pr_cards(home),
-        "receipts": receipts(facts, home.install_id()), "parked": list(live(found)),
+        "receipts": receipts(facts, home.install_id()), "parked": [(parker(home, facts, wish, read), wish, read)
+                   for wish, read in unresolved(found, facts)],
         "heard": heard,
         "open": [name for name, row in main.items() if row.get("status") not in CLOSED],
     }
@@ -205,6 +206,10 @@ def _park_line(wish, read, now: float) -> str:
 
 def _heard_line(wish) -> str:
     from .wishes import _short
+    if wish.sender == "self":
+        # A friction a body recorded: the resident's own work item, nobody's ask.
+        return (f'own {wish.id}: "{_short(wish.line, 60)}" — build it, move it, or '
+                f'`wish {wish.id} --drop "<why>"`')
     return (f'{wish.id} is heard, never read: "{_short(wish.line, 60)}" — '
             f'`wish {wish.id} --read "<what it asks>"`')
 
@@ -219,7 +224,8 @@ def _quiet_line(row) -> str:
 
 
 def _held(shared, thread: str) -> tuple[list, set[str]]:
-    parked = sorted((row for row in shared["parked"] if row[0].thread == thread), key=lambda row: row[1]["at"])
+    parked = sorted(((wish, read) for owner, wish, read in shared["parked"] if owner == thread),
+                    key=lambda row: row[1]["at"])
     return parked, {wish.id for wish, _ in parked}
 
 
@@ -301,15 +307,28 @@ def candidates(home, facts, thread: str, children=(), now: float | None = None) 
     return _one(shared, thread, children)
 
 
+_GOALS: dict = {}
+
+
 def active_goals(home, tip: str | None = None) -> list[dict[str, str]]:
-    """Read the public fields of active, landed goals."""
+    """Read the public fields of active, landed goals, once per self main tip: every boundary asks."""
     from .lifecycle import main_tip
-    from .selfrepo import ReadmeError, git, parse_frontmatter
 
     repo = home.root / "self"
     if not (repo / ".git").exists():
         return []
     tip = tip or main_tip(repo)
+    key = (str(repo), tip)
+    if key not in _GOALS:
+        if len(_GOALS) > 16:
+            _GOALS.clear()
+        _GOALS[key] = _read_goals(repo, tip)
+    return [dict(goal) for goal in _GOALS[key]]
+
+
+def _read_goals(repo, tip: str) -> list[dict[str, str]]:
+    from .selfrepo import ReadmeError, git, parse_frontmatter
+
     goals = []
     entries = git(repo, "ls-tree", "-z", tip, "goals/").stdout
     for entry in entries.split("\0"):

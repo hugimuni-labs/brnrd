@@ -7,6 +7,13 @@ export const hue = (id: string): string => {
 	return `hsl(${h} 60% 40%)`;
 };
 
+const THREAD_COLOURS = ['#566d35', '#79498a', '#31725e', '#665346', '#58636a'];
+export const threadColour = (id: string): string => {
+	let hash = 0;
+	for (const c of id) hash = (hash * 31 + c.charCodeAt(0)) >>> 0;
+	return THREAD_COLOURS[hash % THREAD_COLOURS.length];
+};
+
 // '2026-10-27T10:21:00Z' → '10-27 10:21'
 export const hm = (at?: string | null): string => (at ? at.slice(5, 16).replace('T', ' ') : '');
 
@@ -33,14 +40,14 @@ export const stepText = (t: string): string =>
 
 // A Telegram reply's quote arrives as a leading '> ' block up to the first blank line; or the letter it answers, by re.
 export function splitQuote(l: Letter, byId: Map<string, Letter>): [string | null, string] {
-	const b = String(l.body);
+	const b = String(l.body ?? '');
 	if (b.startsWith('> ')) {
 		const i = b.indexOf('\n\n');
 		if (i > 0) return [b.slice(2, i), b.slice(i + 2)];
 	}
 	if (l.person && l.re) {
 		const q = byId.get(l.re) || byId.get('letter:' + l.re);
-		if (q && q.id !== l.id) return [q.body, b];
+		if (q && q.id !== l.id) return [q.body ?? '', b];
 	}
 	return [null, b];
 }
@@ -67,7 +74,7 @@ const CHIP = new RegExp(
 
 // A text cut into plain runs and chips; a chip names the bead it opens. board.html did this on escaped HTML;
 // here the component renders the runs, so nothing is ever injected.
-export type Run = { text: string } | { text: string; bead: string; amp: boolean };
+type Run = { text: string } | { text: string; bead: string; amp: boolean };
 export function chips(text: string): Run[] {
 	const s = String(text ?? ''),
 		out: Run[] = [];

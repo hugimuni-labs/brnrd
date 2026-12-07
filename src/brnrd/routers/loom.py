@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import gzip
 import json
+import re
 import time
 from urllib.parse import quote
 from datetime import datetime, timezone
@@ -139,6 +140,11 @@ def loom_unthreaded(request: Request, db: Session = Depends(get_db)) -> Response
     return _read(request, db, "unthreaded")
 
 
+@router.get("/conversation/{number}", dependencies=[Depends(home_access.session_gate)])
+def loom_conversation(number: int, request: Request, db: Session = Depends(get_db)) -> Response:
+    return _read(request, db, f"conversation/{number}")
+
+
 @router.get("/thread/{thread_id}", dependencies=[Depends(home_access.session_gate)])
 def loom_thread(
     thread_id: str, request: Request, before: str | None = None, until: str | None = None,
@@ -188,9 +194,10 @@ async def loom_events(request: Request) -> Response:
     )
 
 
+@router.post("/drafts", dependencies=[Depends(home_access.session_gate)])
 @router.post("/letters", dependencies=[Depends(home_access.session_gate)])
 async def loom_letter(request: Request, db: Session = Depends(get_db)) -> JSONResponse:
-    """The board's composer, as the loopback's: ``{body, wish?, verdict?}`` into the main thread, via the relay."""
+    """The board's composer, as the loopback's: ``{body, wish?, verdict?}`` into a loom thread via the relay."""
     account_id = _account_id(request, db)
     account = db.get(Account, account_id) if account_id else None
     if account is None:
@@ -198,23 +205,78 @@ async def loom_letter(request: Request, db: Session = Depends(get_db)) -> JSONRe
     data = await _json_body(request)
     if not isinstance(data, dict):
         return JSONResponse({"error": "a JSON object"}, status_code=400)
+    # Any well-formed thread id is accepted here: the cloud does not know the loom's threads. The loom's connector
+    # reroutes a thread it does not have to its main thread, the conversation (connector.ingest, home.routable).
+    draft = None
     try:
+        saving = request.url.path.endswith("/drafts")
+        dropping = saving and data.get("drop") is True
+        if saving:
+            from brr.loom.runtime.drafts import fields
+            kind = "draft.dropped" if dropping else "draft"
+            draft = dict(fields(kind, data.get("id"), data.get("rev"), data.get("body")), kind=kind)
         payload = schemas.LoomLetterPost(
-            thread=MAIN_THREAD, text=str(data.get("body") or ""),
-            wish=data.get("wish") or None, verdict=data.get("verdict") or None,
-            delivery_id=data.get("delivery_id") or None,
+            thread=data.get("thread") or MAIN_THREAD,
+            text="drop draft" if dropping else str(data.get("body") or ""),
+            wish=None if saving else data.get("wish") or None,
+            verdict=None if saving else data.get("verdict") or None,
+            delivery_id=None if saving else data.get("delivery_id") or None,
+            from_draft=None if saving else data.get("from_draft") or None,
+            aside=not saving and data.get("aside") is True,
+            files=[] if saving else data.get("files") or [],
+            ask_action=None if saving else data.get("ask_action"),
+            ask_request=None if saving else data.get("ask_request"),
+            re=None if saving else data.get("re") or None,
         )
     except ValidationError as exc:
         return JSONResponse({"error": exc.errors(include_url=False, include_context=False)[0]["msg"]}, status_code=400)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
     # The admission reads and the commit off the event loop, as the parts push is (10099).
-    queued = await asyncio.to_thread(enqueue_loom_letter, request, db, account, payload)
+    queued = await asyncio.to_thread(enqueue_loom_letter, request, db, account, payload, draft=draft)
     if isinstance(queued, JSONResponse):
         return JSONResponse({"error": json.loads(queued.body)["detail"]}, status_code=queued.status_code)
+    if draft:
+        return JSONResponse({"id": draft["draft_id"], "thread": payload.thread})
     # The id the loom's ledger letter ends with (relay `message_id`: platform:login:message_id), so the
     # board's pending echo resolves into it wherever routing lands it, not only on the thread it was sent to.
     origin = json.loads(queued.reply_to or "{}")
     native = ":".join(quote(str(origin.get(k) or ""), safe="") for k in ("platform", "user_id", "message_id"))
-    return JSONResponse({"id": native, "thread": MAIN_THREAD})
+    # An aside's thread is named by the loom when it takes the letter; the board finds it on the next index.
+    return JSONResponse({"id": native, "thread": payload.thread, **({"aside": True} if payload.aside else {})})
+
+
+@router.post("/files", dependencies=[Depends(home_access.session_gate)])
+async def loom_file(request: Request, db: Session = Depends(get_db)) -> JSONResponse:
+    """One file for a letter: the raw bytes, typed by ``Content-Type``, named by ``?name=``.
+
+    Answers ``{file, name, mime, size}``; the letter then names ``file`` in its ``files``. The bytes wait in RAM
+    (``web_files``) until the loom's relay fetches them through the event's attachment route. The cap is the one
+    that route already enforces for a Telegram picture, so a file accepted here is one the loom can fetch.
+    """
+    account_id = _account_id(request, db)
+    if account_id is None or db.get(Account, account_id) is None:
+        return JSONResponse({"error": "unauthenticated"}, status_code=401)
+    cap_mb = max(1, int(request.app.state.settings.telegram_media_max_mb))
+    cap = cap_mb * 1024 * 1024
+    declared = request.headers.get("content-length")
+    if declared and declared.isdecimal() and int(declared) > cap:
+        return JSONResponse({"error": f"a file is at most {cap_mb} MB"}, status_code=413)
+    content = bytearray()
+    async for chunk in request.stream():
+        content.extend(chunk)
+        if len(content) > cap:
+            return JSONResponse({"error": f"a file is at most {cap_mb} MB"}, status_code=413)
+    if not content:
+        return JSONResponse({"error": "an empty file"}, status_code=400)
+    from brnrd.web_files import clean_name
+    from brr.loom.runtime.attachment import sniff
+    declared_type = (request.headers.get("content-type") or "").split(";")[0].strip().lower()
+    mime = sniff(bytes(content[:64])) or (declared_type if re.fullmatch(r"[a-z]+/[a-z0-9.+-]+", declared_type)
+                                          else "application/octet-stream")
+    name = clean_name(request.query_params.get("name"))
+    token = request.app.state.web_files.put(account_id, name, mime, bytes(content))
+    return JSONResponse({"file": token, "name": name, "mime": mime, "size": len(content)})
 
 
 #: The one publish lane a loom's board rides (`PUT /v1/daemons/loom{,/parts}`).

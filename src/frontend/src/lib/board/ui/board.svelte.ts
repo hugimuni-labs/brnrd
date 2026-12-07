@@ -1,23 +1,52 @@
-// The board's live state: the parts Store, what the person has opened, the bead sheet and the composer. One instance
+import { residentClose } from '../item.ts';
+// The board's live state: the parts Store, what the person has opened, the outline and the composer. One instance
 // per page, handed to every component by context; the logic it calls is the tested modules one level up.
-import { getContext, setContext } from 'svelte';
-import { SvelteSet } from 'svelte/reactivity';
-import { BASE, cancelled, getJSON, oneAtATime, Store, type Beads } from '../parts.ts';
-import type { BoardState, Letter, Model } from '../types.ts';
-import { normalize, panelIds, resolveRef, timeline, type Timeline } from '../bead.ts';
-import { allCalls, armedVerdict, correctDraft, verdictLetter } from '../calls.ts';
+import { getContext, setContext, tick } from 'svelte';
+import { SvelteMap, SvelteSet } from 'svelte/reactivity';
+import { ancestors, BASE, cancelled, getJSON, oneAtATime, Store, type Beads } from '../parts.ts';
+import type { BoardState, Call, Draft, Letter, Model } from '../types.ts';
+import { normalize, panelIds, resolveRef } from '../bead.ts';
+
+import { allCalls, armedVerdict, callKey, correctDraft, verdictLetter } from '../calls.ts';
+import { focusLists } from '../focus.ts';
 import { byAt, dated, refTokens } from '../text.ts';
-import { unechoed } from '../ledger.ts';
+import { threadWishes, unechoed } from '../ledger.ts';
 import { forget, rememberIndex, remembering, type Held } from '../cache.ts';
 import { DEFAULT_STATES, readFilters } from '../order.ts';
 import { EMPTY, PLACE, paneScroll, readPlace, type Place } from '../place.ts';
 
+import { DRAFT_PAUSE_MS, DRAFTS_KEY, postDraft, readDrafts, type LocalDraft } from '../drafts.ts';
+import { FILES_MAX, pastedName, putFile, tooBig, type Attached, type Thumb } from '../files.ts';
+
 const KEY = Symbol('board');
+
+// A send whose answer never came: the network failed (Safari says only "Load failed") or a proxy between us gave
+// up. The letter may have landed, so it is tried again under the same send id; the server folds a repeat.
+export class Unsent extends Error {}
+// A send the server answered and turned down: its words are shown, and nothing is tried again.
+export class Refused extends Error {}
+// Short, so the phone's write box keeps its width beside it; the next keystroke clears it.
+type AskAction = 'your-call' | 'later' | 'reopen' | 'done' | 'decline';
+type AskReceipt = { action: AskAction; until: number };
+const ASK_RECEIPTS = 'board.ask-receipts';
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
+const ASIDE_SENT = 'aside sent';
+const GATEWAY = new Set([502, 503, 504]);
+// How long a send waits before it tries again: 1 s, doubling, at most 15 s.
+const retryIn = (attempt: number) => Math.min(15_000, 1000 * 2 ** attempt);
 const local = (k: string, d: string) =>
 	typeof localStorage === 'undefined' ? d : (localStorage.getItem(k) ?? d);
 
 // How often a cold load repaints while its thread parts arrive.
 const PAINT_MS = 250;
+// A sync waits until he has not typed for this long. On a phone every column is drawn, and a letter landing
+// re-renders them: on a production build of the live board at 390 px and 6x CPU one key waited 1.2 s behind it.
+// What he types wins; the board catches up at the next pause.
+const TYPING_QUIET_MS = 1200;
+
+// Roots the conversation mounts at a time (Board.shown); a scroll near the top mounts the next this many.
+export const WINDOW = 100;
 
 export class Board {
 	store: Store;
@@ -35,14 +64,94 @@ export class Board {
 	error = $state('');
 	// letters sent from here that the ledger has not shown yet
 	pending = $state<Letter[]>([]);
+	// Files in the write box, and the pictures each letter sent from this page carried, by the id the send answered.
+	// The bytes live on the loom; this page shows its own for as long as it stays open.
+	attached = $state<Attached[]>([]);
+	// A file the box turned down, said above the box: the send row has no width for it on a phone.
+	fileNote = $state('');
+	sentFiles = new SvelteMap<string, Thumb[]>();
+	// The ask that arrived after the first whole model: its position bulges, and the card opens over the write box.
+	fresh = $state<string | null>(null);
+	lists = $derived(focusLists(this.model?.threads ?? [], this.model?.wishes ?? [], this.pending));
 	// wishes whose done/agree is in flight: the button shows it at once and takes no second press (10099)
 	sending = new SvelteSet<string>();
+	#askRequests = new SvelteMap<string, string>();
+	askReceipts = new SvelteMap<string, AskReceipt>();
+	askErrors = new SvelteMap<string, string>();
 	showAll = $state(local('board.showInternal', '0') === '1');
 	// opened things, by key (board.html's opened, wopen, fopen, epOpen, beatOpen, stopen, copen, dissected)
 	open = new SvelteSet<string>();
-	letterView = new SvelteSet<string>(JSON.parse(local('board.letterview', '[]')));
 	settledOpen = new SvelteSet<string>(JSON.parse(local('board.settledOpen', '[]')));
 	filters = new SvelteSet<BoardState>(readFilters(local('board.filters', '[]')));
+	// One tap from any column back to the overview on a phone, and a row's way into its column; Board.svelte sets both.
+	home: () => void = () => {};
+	// `push`: a send moving the screen to where its letter went; on a phone back returns to the column it left.
+	go: (id: string, o?: { push?: boolean }) => Promise<void> = async () => {};
+	// On a desktop the middle shows one thing beside the overview: what waits for him (null), one thread column (its
+	// id) or one goal and its wishes (`goal:<id>`). A jump to a letter in another thread opens that thread here first.
+	opened = $state<string | null>(null);
+	// On a phone, the thread a tag opened, drawn as a sheet over the first screen. The conversation and the settled
+	// stack are not sheets. Null on a desktop, and null while the first screen is what he sees.
+	sheet = $state<string | null>(null);
+	// The verdict whose strip opened the sheet, so the sheet's card is that one and not the thread's first.
+	sheetWish = $state<string | null>(null);
+	// Where the reader stood in a phone thread they left for the conversation: the thread's column reads it once on return.
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- read once when the column mounts, never rendered
+	returnTop = new Map<string, number>();
+	// Three columns (slice 5): at 1200 px and wider the conversation is always the second column and the opened
+	// thread the third, drawn as the sheet is drawn on a phone. `third` is that thread, null when the third column
+	// shows the desk, a goal or the stream.
+	wide = $state(false);
+	third = $state<string | null>(null);
+	// Under 800 px: the phone, one screen at a time. Board.svelte keeps it.
+	phone = $state(false);
+	// The item he picked on a desktop's places (desk-flow): a Yours card, a Work row, a Made row or a News line, by
+	// key. Its thread is what stands in the thread column; an item without one (a News line) leaves that column as
+	// it was. A Yours card in no thread (the conversation's) stands there itself (Board.svelte). `selectedThread` is
+	// the thread, so the mark goes when another way opens another thread.
+	selected = $state<string | null>(null);
+	selectedThread = $state<string | null>(null);
+	verdictTrace = $state<{ key: string; thread: string; wish: string; item: string } | null>(null);
+	activeVerdictTrace = $derived(
+		this.phone || this.verdictTrace?.key === this.selected ? this.verdictTrace : null
+	);
+	choose(key: string, thread: string | null) {
+		this.sheetWish = null;
+		this.verdictTrace = null;
+		const verdict = this.lists.judge.find(({ call }) => callKey(call) === key);
+		if (verdict) {
+			const { call } = verdict;
+			const wish = this.model?.wishes.find((wish) => wish.wish === call.wish);
+			const threads = this.model?.threads ?? [];
+			const home =
+				[wish?.thread, thread, verdict.thread].find(
+					(id) => id !== 'inbox' && threads.some((candidate) => candidate.id === id)
+				) ??
+				threads.find(
+					(candidate) =>
+						candidate.id !== 'inbox' &&
+						candidate.opened_for?.some((opened) => opened.wish === call.wish)
+				)?.id;
+			thread = home ?? 'inbox';
+			this.conversationWish = null;
+			this.verdictTrace = {
+				key,
+				thread,
+				wish: call.wish,
+				item: call.delivery_id ?? call.wish + ':delivery'
+			};
+		}
+		if (thread && (this.phone || !(verdict && thread === 'inbox'))) void this.go(thread);
+		if (this.phone) return;
+		if (thread === 'inbox' && key.startsWith('call:')) this.opened = null;
+		this.selected = key;
+		// the conversation is the chat's own column, never the thread column's
+		this.selectedThread = thread === 'inbox' ? null : thread;
+	}
+	// The thread whose column is on the screen, or null for the conversation (Board.svelte keeps it: the middle on a
+	// desktop, the column under the pane's centre on a phone, nothing on /topics or a work view). What he writes goes
+	// there; `opened` is only where the board was left, and may be filtered out or not scrolled to.
+	onScreen = $state<string | null>(null);
 	filter(state: BoardState) {
 		if (!this.filters.delete(state)) this.filters.add(state);
 		if (!this.filters.size)
@@ -53,23 +162,50 @@ export class Board {
 			/* Filters still apply for this page when storage is full. */
 		}
 	}
-	grown = new SvelteSet<string>();
 	cunfold = $state(false);
+	cunmark = $state(false);
 	hovered = $state<string | null>(null);
 	// the selected letter and the column it was pressed in (the same letter sits in the inbox and its thread)
 	sel = $state<string | null>(null);
 	selCol = $state<string | null>(null);
-	// the bead sheet
-	beadId = $state<string | null>(null);
-	beadHist = $state<string[]>([]);
+	// the item view's order (Time or Related); switching it never changes which item is open
 	// raw: a deep proxy over 7k beads made every walk a signal read, and each reassignment a new proxy
 	beads = $state.raw<Beads | null>(null);
 	// the composer
 	draft = $state('');
+	draftId = $state<string>();
+	draftThread = $state<string>();
+	draftItems = $state.raw<LocalDraft[]>([]);
+	closedDrafts = $state.raw<string[]>([]);
+	draftsHere = $derived(
+		this.draftItems
+			.filter((d) => !this.onScreen || this.onScreen === 'inbox' || d.thread === this.onScreen)
+			.sort((a, b) => a.at.localeCompare(b.at))
+	);
+	// The drafts a box on a desktop lists: the conversation's holds all of them, a thread's its own.
+	draftsOf(thread: string) {
+		return this.draftItems
+			.filter((d) => thread === 'inbox' || d.thread === thread)
+			.sort((a, b) => a.at.localeCompare(b.at));
+	}
+	#draftTimer: ReturnType<typeof setTimeout> | undefined;
+	#draftPosts = new SvelteSet<string>();
+	#reconciled = false;
+	sendingMessage = $state(false);
+	answering = $state<string | null>(null);
+	// The message of mine a swipe or its reply control picked: its ledger id goes as the letter's `re`
+	// (the loom binds it as a chat's reply), its words as the one quoted line above the box. An ask's answer wins.
+	replying = $state<{ id: string; line: string } | null>(null);
+	// Moves once per press that starts an answer or a correction: the composer focuses then, never on a restored draft
+	// (a focus on load opens the phone's keyboard on arrival).
+	focusAsk = $state(0);
 	armed = $state<string | null>(null);
 	armedDelivery = $state<string | undefined>();
 	force = $state(false);
 	sendError = $state('');
+	// A draft that could not reach the loom stays on this device and is tried again; it is never a send error.
+	draftNote = $state('');
+	#draftRetry: ReturnType<typeof setTimeout> | undefined;
 	// a newer build is out (SvelteKit's version poll); the page takes it unless the box holds a draft in hand
 	newer = $state(false);
 	writing = $state(false);
@@ -92,7 +228,14 @@ export class Board {
 		this.onRefused = onRefused;
 		this.store = new Store(remembering(get), rememberIndex);
 		if (typeof window !== 'undefined') {
+			try {
+				for (const [wish, receipt] of JSON.parse(sessionStorage.getItem(ASK_RECEIPTS) || '[]'))
+					this.askReceipts.set(wish, receipt);
+			} catch {
+				// The receipt still works on this page when storage is unavailable.
+			}
 			this.place = readPlace(localStorage.getItem(PLACE));
+			if (this.place.opened) this.opened = this.place.opened;
 			// the last page's parts: the board paints now, and load() syncs it against the index
 			if (held) {
 				try {
@@ -113,15 +256,16 @@ export class Board {
 			const q = new URLSearchParams(location.search).get('typed_by');
 			if (q) sessionStorage.setItem('board.typedBy', q);
 			this.typedBy = sessionStorage.getItem('board.typedBy') || '';
-			try {
-				const d = JSON.parse(sessionStorage.getItem('board.draft') || 'null');
-				if (d?.body) {
-					this.draft = d.body;
-					this.armed = d.armed || null;
-					this.armedDelivery = d.delivery_id;
-				}
-			} catch {
-				/* a torn draft is no draft */
+			const saved = readDrafts();
+			this.draftItems = saved.items;
+			this.closedDrafts = saved.closed;
+			if (saved.editor) {
+				this.draft = saved.editor.body;
+				this.armed = saved.editor.armed || null;
+				this.armedDelivery = saved.editor.delivery_id;
+				this.answering = saved.editor.answering || null;
+				this.draftId = saved.editor.id;
+				this.draftThread = saved.editor.thread;
 			}
 		}
 	}
@@ -135,7 +279,14 @@ export class Board {
 	// One sync in flight; a load asked meanwhile reruns once after it (oneAtATime).
 	load = oneAtATime(() => this.syncOnce());
 
+	#typedAt = 0;
+	async #typingPause() {
+		for (let left; (left = this.#typedAt + TYPING_QUIET_MS - Date.now()) > 0;)
+			await new Promise((r) => setTimeout(r, left));
+	}
+
 	private async syncOnce() {
+		if (this.model) await this.#typingPause();
 		let painted = 0;
 		// A cold load paints as its parts arrive, at most every PAINT_MS.
 		const arrived = () => {
@@ -150,6 +301,8 @@ export class Board {
 				if (this.store.beads) this.beads = this.store.beads;
 				else if (this.beads && !this.store.beads) this.beads = await this.store.loadBeads();
 			}
+			this.reconcileDrafts();
+			this.#reconcileAsks();
 			this.land();
 			// eslint-disable-next-line svelte/prefer-svelte-reactivity -- a temporary, not state
 			this.heard = new Date().toISOString();
@@ -159,6 +312,13 @@ export class Board {
 		}
 	}
 
+	// The conversation mounts a window of what it holds: the newest `shown` roots, each with its replies, widened to
+	// `reach` (a letter landed on). Every held letter mounted at once was 5000+ letters and 42,000 elements on his phone;
+	// one relayout cost 440 ms (6x throttled), and typing there fell seconds behind (his 12087, 2026-11-30).
+	shown = new SvelteMap<string, number>();
+	reach = new SvelteMap<string, string>();
+	// columns whose reader is scrolled away from the newest: their window's start holds still (LetterTree)
+	away = new SvelteSet<string>();
 	// Scrolled to the top: the 200 letters before the oldest held. One load per thread at a time; true when any came.
 	loading = new SvelteSet<string>();
 	async older(thread: string): Promise<boolean> {
@@ -198,22 +358,15 @@ export class Board {
 		};
 	}
 
-	// Land where the last page stood, once the model is in: the sheet, the selection, the grown columns and opened
+	// Land where the last page stood, once the model is in: the selection and the opened
 	// rows. The columns' scrolls are theirs (Column's first paint); the board's is Board.svelte's.
 	landed = false;
 	land() {
 		if (this.landed || !this.model) return;
 		this.landed = true;
 		const p = this.place;
-		for (const id of p.grown) this.grown.add(id);
 		for (const k of p.open) this.open.add(k);
 		if (p.sel) this.select(p.sel, p.selCol);
-		if (p.bead) {
-			this.beadId = normalize(p.bead, this.model);
-			this.beadHist = p.hist;
-			if (!this.store.beads) void this.wantBeads();
-			else this.beads = this.store.beads;
-		}
 	}
 	// Written as the page hides and after a scroll or a press, so the next page (this phone drops the tab on every
 	// app switch) lands here. Column scrolls are read off the DOM.
@@ -222,19 +375,24 @@ export class Board {
 		const y: Place['y'] = {};
 		for (const c of document.querySelectorAll<HTMLElement>('.brd .column[data-column]')) {
 			const pane = c.querySelector<HTMLElement>('.messages');
-			if (pane)
+			// a column not on the screen (a desktop shows one) keeps the scroll it was left at
+			if (pane && !pane.clientHeight && this.place.y[c.dataset.column!] != null)
+				y[c.dataset.column!] = this.place.y[c.dataset.column!];
+			else if (pane)
 				y[c.dataset.column!] = paneScroll(pane.scrollTop, pane.scrollHeight, pane.clientHeight);
 		}
+		// the overview is a column on the screen and not a thread: its scroll is kept under its own name
+		const ov = document.querySelector<HTMLElement>('.brd #overview .messages');
+		if (ov) y.overview = paneScroll(ov.scrollTop, ov.scrollHeight, ov.clientHeight);
 		const place: Place = {
-			bead: this.beadId,
-			hist: this.beadHist,
 			sel: this.sel,
 			selCol: this.selCol,
-			grown: [...this.grown],
 			open: [...this.open],
 			x: Math.round(document.getElementById('board')?.scrollLeft ?? 0),
+			opened: this.opened,
 			y
 		};
+		this.place = { ...this.place, y };
 		try {
 			localStorage.setItem(PLACE, JSON.stringify(place));
 		} catch {
@@ -247,22 +405,143 @@ export class Board {
 		else set.add(k);
 	}
 	persist() {
-		localStorage.setItem('board.letterview', JSON.stringify([...this.letterView]));
 		localStorage.setItem('board.settledOpen', JSON.stringify([...this.settledOpen]));
 		localStorage.setItem('board.showInternal', this.showAll ? '1' : '0');
 	}
 
-	// The bead sheet (4920): a pressed item, the chain up to its source and what came out of it. A press on the
-	// item it already shows closes it; ‹ walks back.
-	async openBead(id: string, how?: 'back' | 'keep') {
-		id = normalize(id, this.model);
-		if (!how && this.beadId === id) return this.closeBead();
-		if (how !== 'back' && this.beadId && this.beadId !== id)
-			this.beadHist = [...this.beadHist, this.beadId];
-		this.beadId = id;
-		if (this.store.beads) return void (this.beads = this.store.beads);
-		// closed (or moved on) while the part was in flight: the beads are kept, the sheet stays as he left it
-		await this.wantBeads();
+	highlight = $state<string | null>(null);
+	// The wish a jump opened above the conversation; another jump, leaving the conversation or its close button clears it.
+	conversationWish = $state<string | null>(null);
+	// A ref that named nothing the board can show (a strand, a note, a letter paged out of the ledger): the board stays
+	// where it is and the ref says so for a moment.
+	missed = $state<string | null>(null);
+	#missedTimer: ReturnType<typeof setTimeout> | undefined;
+	miss(ref: string) {
+		this.missed = ref;
+		clearTimeout(this.#missedTimer);
+		this.#missedTimer = setTimeout(() => {
+			if (this.missed === ref) this.missed = null;
+		}, 2400);
+	}
+	#navigation = 0;
+	openCall(call: Call, thread: string) {
+		return this.openThing(
+			call.wish,
+			thread === 'inbox' ? undefined : thread,
+			call.kind === 'ask' ? call.wish + ':ask' : (call.delivery_id ?? call.wish + ':delivery')
+		);
+	}
+	async openThing(raw: string, column?: string, item?: string): Promise<boolean> {
+		const navigation = ++this.#navigation;
+		this.conversationWish = null;
+		this.missed = null;
+		const id = normalize(raw, this.model);
+		if (id.startsWith('thread:')) {
+			const name = id.slice(7);
+			if (name !== 'inbox' && !this.model?.threads.some((t) => t.id === name)) {
+				this.miss(raw);
+				return false;
+			}
+			await this.go(name);
+			return true;
+		}
+		const findLetter = () => this.letters.find((l) => l.id === id);
+		let letter = findLetter();
+		let wish = this.model?.wishes.find((w) => w.wish === id);
+		if (!letter && !wish) {
+			await this.wantBeads();
+			if (navigation !== this.#navigation) return false;
+			letter = findLetter();
+			wish = this.model?.wishes.find((w) => w.wish === id);
+		}
+		const trail = !letter && !wish && this.merged ? ancestors(this.merged, id) : [];
+		const home =
+			trail.find((ref) => ref.id.startsWith('thread:'))?.id.slice(7) ??
+			this.model?.threads.find((t) =>
+				t.strands?.some((strand) => trail.some((ref) => ref.id === strand.id))
+			)?.id;
+		const col =
+			column ??
+			wish?.thread ??
+			this.model?.threads.find((t) => t.opened_for?.some((w) => w.wish === id))?.id ??
+			letter?.threads?.find((t) => t !== 'inbox') ??
+			letter?.threads?.[0] ??
+			home ??
+			'inbox';
+		// Resolve before moving: older letters load in the background, and the board goes only where a row exists.
+		while (!wish && !letter && this.store.threads.get(col)?.more) {
+			if (!(await this.older(col)) || navigation !== this.#navigation) break;
+			letter = findLetter();
+		}
+		if (navigation !== this.#navigation) return false;
+		if (!wish && !letter) {
+			this.miss(raw);
+			return false;
+		}
+		await this.go(col);
+		if (navigation !== this.#navigation) return false;
+		const thread = this.model?.threads.find((t) => t.id === col);
+		if (letter && thread && col !== 'inbox') {
+			const tw = threadWishes(
+				thread,
+				this.letters.filter((l) => l.threads?.includes(col)),
+				this.model!.wishes
+			);
+			const containing = tw.W.find(
+				(w) => w.letters?.includes(id) || tw.extra[w.wish]?.includes(id)
+			);
+			if (containing) {
+				this.open.add('w:' + col + '|' + containing.wish);
+				this.open.add('lf:' + col + '|' + containing.wish);
+			} else this.open.add('lf:' + col + '|');
+		}
+		if (wish) {
+			const ask = allCalls(this.model?.threads ?? []).find(
+				(c) => c.kind === 'ask' && (c.wish === id || c.wish + ':ask' === item)
+			);
+			if (ask && !item) item = id + ':ask';
+			const parentId = ask?.parent ?? wish.parent;
+			const parent = parentId && this.model?.wishes.find((w) => w.wish === parentId);
+			const target =
+				parent && (parent.thread === col || thread?.opened_for?.some((w) => w.wish === parent.wish))
+					? parent.wish
+					: id;
+			if (target !== id && !item) item = id + ':ask';
+			if (col === 'inbox') this.conversationWish = target;
+			this.open.add('w:' + col + '|' + target);
+		}
+		this.highlight = null;
+		if (letter && col === 'inbox') this.reach.set(col, id);
+		await tick();
+		if (navigation !== this.#navigation) return false;
+		// no conversation column on a phone or a desktop: a letter in it is shown in the brnrd chat
+		const pane =
+			document.querySelector('[data-column="' + CSS.escape(col) + '"]') ??
+			(col === 'inbox' ? document.querySelector('.conversation-sheet, .desk-chat') : null);
+		const key = CSS.escape(item ?? id);
+		const row =
+			pane?.querySelector(
+				item
+					? '[data-item="' + key + '"]'
+					: wish
+						? '.outline-wish[data-wish="' + key + '"]'
+						: '[data-letter="' + key + '"]'
+			) ?? (wish ? pane?.querySelector('.outline-wish[data-wish="' + CSS.escape(id) + '"]') : null);
+		if (!row) return true;
+		const outline = row.closest<HTMLDetailsElement>('details.sheet-outline');
+		if (outline) outline.open = true;
+		if (letter) {
+			this.select(id, col);
+			this.open.add('l:' + id);
+			await tick();
+			if (navigation !== this.#navigation) return false;
+		}
+		this.highlight = (row as HTMLElement).dataset.item ?? id;
+		row.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+		setTimeout(() => {
+			if (navigation === this.#navigation) this.highlight = null;
+		}, 1800);
+		return true;
 	}
 	// The beads part for a press, a landing or a keystroke, which nobody else awaits. Its rejection ends here: the
 	// page's leave signal cancels reads still in flight, and an unhandled AbortError is a pageerror (webkit-ci).
@@ -273,16 +552,6 @@ export class Board {
 				if (!cancelled(e)) this.error = String(e);
 			}
 		);
-	}
-	back() {
-		const h = [...this.beadHist],
-			id = h.pop();
-		this.beadHist = h;
-		if (id) this.openBead(id, 'back');
-	}
-	closeBead() {
-		this.beadId = null;
-		this.beadHist = [];
 	}
 	select(id: string | null, col: string | null = null) {
 		this.sel = id;
@@ -297,12 +566,12 @@ export class Board {
 		if (!this.beads && !Object.keys(chain).length) return null;
 		return { ...chain, ...(this.beads || {}) };
 	});
-	// What the sheet (or, with it closed, the selection) links to; the item alone until the beads are in.
+	// What the selection links to; the item alone until the beads are in.
 	// The same set again keeps its identity, so a sync that moves nothing near the item re-runs no card.
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- the last answer, not state
 	#linked: ReadonlySet<string> = new Set();
 	linked = $derived.by<ReadonlySet<string>>(() => {
-		const n = panelIds(this.merged || {}, this.beadId || this.sel),
+		const n = panelIds(this.merged || {}, this.sel),
 			o = this.#linked;
 		if (n.size === o.size && [...n].every((x) => o.has(x))) return o;
 		return (this.#linked = n);
@@ -310,20 +579,6 @@ export class Board {
 	isSel(id: string, col: string) {
 		return this.sel === id && this.selCol === col;
 	}
-	// Show a bead on the board: its letter or wish row scrolled into the middle of its column, or the thread's column.
-	locate(id: string) {
-		const q = id.startsWith('thread:')
-			? `[data-column="${CSS.escape(id.slice(7))}"]`
-			: `[data-letter="${CSS.escape(id)}"],[data-wish="${CSS.escape(id)}"]`;
-		const el = document.querySelector(q);
-		el?.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' });
-		if (el?.matches('[data-letter]'))
-			this.select(id, el.closest<HTMLElement>('[data-column]')?.dataset.column ?? null);
-	}
-	timeline = $derived.by((): Timeline | null =>
-		this.beadId && this.merged ? timeline(this.merged, this.model, this.beadId) : null
-	);
-
 	// The composer's &refs, checked against the beads as he types; an unknown one is named before it goes.
 	refs = $derived.by(() =>
 		refTokens(this.draft).map((t) => ({
@@ -331,25 +586,255 @@ export class Board {
 			id: this.merged ? resolveRef(this.merged, this.model, t) : null
 		}))
 	);
+	// Keystrokes update browser storage. The connector sees one revision at a pause or a deliberate save.
 	keep() {
-		if (this.draft)
-			sessionStorage.setItem(
-				'board.draft',
-				JSON.stringify({ body: this.draft, armed: this.armed, delivery_id: this.armedDelivery })
+		try {
+			localStorage.setItem(
+				DRAFTS_KEY,
+				JSON.stringify({
+					items: this.draftItems,
+					closed: this.closedDrafts,
+					editor:
+						this.draft || this.answering
+							? {
+									id: this.draftId,
+									thread: this.draftThread,
+									body: this.draft,
+									armed: this.armed,
+									delivery_id: this.armedDelivery,
+									answering: this.answering
+								}
+							: undefined
+				})
 			);
-		else sessionStorage.removeItem('board.draft');
+		} catch {
+			/* Storage can be unavailable; keep the draft in this page. */
+		}
 	}
-	async post(body: string, extra: { wish?: string; verdict?: string; delivery_id?: string }) {
-		const r = await fetch(`${BASE}/letters`, {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify({ body, ...extra, typed_by: this.typedBy || undefined })
-		});
-		const j = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
+	retargetDraft(thread: string) {
+		if (this.sendingMessage || this.answering || this.armed || !this.draft.trim()) return;
+		if (this.draftThread === thread) return;
+		this.draftThread = thread;
+		this.keep();
+		void this.saveDraft();
+	}
+	typeDraft(body: string, screen?: string) {
+		if (this.draftNote === ASIDE_SENT) this.draftNote = '';
+		this.#typedAt = Date.now();
+		this.draft = body;
+		this.draftThread ??= screen ?? this.onScreen ?? 'inbox';
+		this.keep();
+		clearTimeout(this.#draftTimer);
+		this.#draftTimer = setTimeout(() => void this.saveDraft(), DRAFT_PAUSE_MS);
+	}
+	#putDraft(row: LocalDraft) {
+		this.draftItems = [...this.draftItems.filter((d) => d.id !== row.id), row];
+		this.keep();
+	}
+	async #queueDraft(row: LocalDraft) {
+		const key = row.id + ':' + row.rev;
+		if (row.queued || this.#draftPosts.has(key)) return;
+		this.#draftPosts.add(key);
+		try {
+			await postDraft(row);
+			const current = this.draftItems.find((d) => d.id === row.id);
+			if (current?.rev === row.rev) this.#putDraft({ ...current, queued: true });
+			if (this.draftItems.every((d) => d.queued)) this.draftNote = '';
+		} catch (error) {
+			if (cancelled(error)) return;
+			this.draftNote = 'drafts kept on this device; saving them again shortly';
+			clearTimeout(this.#draftRetry);
+			this.#draftRetry = setTimeout(() => {
+				for (const d of this.draftItems) if (!d.queued) void this.#queueDraft(d);
+			}, 10_000);
+		} finally {
+			this.#draftPosts.delete(key);
+		}
+	}
+	reconcileDrafts() {
+		const model = this.model;
+		if (!model) return;
+		const closed = new SvelteSet(model.closed_drafts ?? []);
+		const local = this.draftItems.filter((d) => !closed.has(d.id));
+		this.closedDrafts = this.closedDrafts.filter((id) => !closed.has(id));
+		const hidden = new SvelteSet(this.closedDrafts);
+		const rows = new SvelteMap(local.map((d) => [d.id, d]));
+		for (const remote of model.drafts ?? []) {
+			if (hidden.has(remote.id)) continue;
+			const held = rows.get(remote.id);
+			if (!held || remote.rev > held.rev) {
+				rows.set(remote.id, { ...remote, queued: true });
+				if (this.draftId === remote.id && (!held || this.draft === held.body))
+					this.draft = remote.body;
+			} else if (remote.rev === held.rev) {
+				const same = held.body === remote.body && held.thread === remote.thread;
+				rows.set(held.id, {
+					...held,
+					comments: remote.comments,
+					queued: same,
+					rev: held.rev + Number(!same)
+				});
+			}
+		}
+		this.draftItems = [...rows.values()];
+		if (!this.sendingMessage && this.draftId && closed.has(this.draftId)) this.clearDraft();
+		this.keep();
+		const first = !this.#reconciled;
+		this.#reconciled = true;
+		for (const row of this.draftItems) {
+			const previous = local.find((d) => d.id === row.id);
+			if (first || previous?.rev !== row.rev) void this.#queueDraft(row);
+		}
+	}
+	async saveDraft(clear = false) {
+		clearTimeout(this.#draftTimer);
+		const body = this.draft.replace(/\n+$/, '');
+		if (this.sendingMessage) return;
+		if (!body.trim()) {
+			if (clear) this.clearDraft();
+			return;
+		}
+		const id = this.draftId ?? crypto.randomUUID();
+		const thread = this.draftThread ?? this.onScreen ?? 'inbox';
+		const previous = this.draftItems.find((d) => d.id === id);
+		this.draftId = id;
+		this.draftThread = thread;
+		const row =
+			previous?.body === body && previous.thread === thread
+				? previous
+				: {
+						id,
+						thread,
+						body,
+						rev: (previous?.rev ?? 0) + 1,
+						// eslint-disable-next-line svelte/prefer-svelte-reactivity -- an immutable timestamp
+						at: new Date().toISOString(),
+						comments: previous?.comments
+					};
+		this.#putDraft(row);
+		if (clear) this.clearDraft();
+		await this.#queueDraft(row);
+	}
+	clearDraft() {
+		clearTimeout(this.#draftTimer);
+		this.draft = '';
+		this.draftId = undefined;
+		this.draftThread = undefined;
+		this.armed = null;
+		this.armedDelivery = undefined;
+		this.answering = null;
+		this.replying = null;
+		this.keep();
+	}
+	pickDraft(row: Draft) {
+		if (row.id === this.draftId) return;
+		void this.saveDraft();
+		this.clearDraft();
+		this.draftId = row.id;
+		this.draftThread = row.thread;
+		this.draft = row.body;
+		this.focusAsk++;
+		this.keep();
+	}
+	async dropDraft(id: string) {
+		if (this.sendingMessage) return;
+		try {
+			await postDraft({ id, drop: true });
+			this.closeDraft(id);
+			if (this.draftId === id) this.clearDraft();
+		} catch (error) {
+			if (!cancelled(error)) this.draftNote = 'not dropped: no answer from brnrd; try again';
+		}
+	}
+	closeDraft(id: string) {
+		this.closedDrafts = [...this.closedDrafts, id];
+		this.draftItems = this.draftItems.filter((d) => d.id !== id);
+		this.keep();
+	}
+	startPhoneAnswer(wish: string) {
+		this.fresh = null;
+		this.startAnswer(wish);
+		// Focus within the tap so mobile Safari can open the keyboard.
+		document.querySelector<HTMLTextAreaElement>('#compose #say')?.focus();
+	}
+	startReply(l: Pick<Letter, 'id' | 'body'>) {
+		this.replying = {
+			id: l.id,
+			line: String(l.body ?? '')
+				.replace(/\s+/g, ' ')
+				.trim()
+		};
+		this.focusAsk++;
+		// Focus within the press so mobile Safari can open the keyboard.
+		document.querySelector<HTMLTextAreaElement>('#compose #say')?.focus();
+	}
+	startAnswer(wish: string) {
+		void this.saveDraft(true);
+		this.armed = null;
+		this.armedDelivery = undefined;
+		this.answering = wish;
+		this.focusAsk++;
+		this.keep();
+	}
+	attach(files: Iterable<File>, pasted = false) {
+		const next = [...this.attached];
+		this.fileNote = '';
+		for (const picked of files) {
+			const file = pasted ? new File([picked], pastedName(picked), { type: picked.type }) : picked;
+			const big = tooBig(file);
+			if (big) {
+				this.fileNote = big;
+				continue;
+			}
+			if (next.length >= FILES_MAX) {
+				this.fileNote = `at most ${FILES_MAX} files on one message`;
+				break;
+			}
+			next.push({ id: crypto.randomUUID(), file, url: URL.createObjectURL(file) });
+		}
+		this.attached = next;
+	}
+	unattach(id: string) {
+		const gone = this.attached.find((a) => a.id === id);
+		if (gone) URL.revokeObjectURL(gone.url);
+		this.fileNote = '';
+		this.attached = this.attached.filter((a) => a.id !== id);
+	}
+	async post(
+		body: string,
+		extra: {
+			wish?: string;
+			verdict?: string;
+			delivery_id?: string;
+			thread?: string;
+			from_draft?: string;
+			aside?: boolean;
+			ask_action?: AskAction;
+			ask_request?: string;
+			files?: string[];
+			re?: string;
+		}
+	) {
+		let r: Response;
+		try {
+			r = await fetch(`${BASE}/letters`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ body, ...extra, typed_by: this.typedBy || undefined })
+			});
+		} catch (e) {
+			if (cancelled(e)) throw e;
+			throw new Unsent('no answer from brnrd');
+		}
+		if (GATEWAY.has(r.status)) throw new Unsent('no answer from brnrd');
+		const j = await r.json().catch(() => ({}));
 		if (r.status === 402) this.onRefused?.();
-		if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+		if (!r.ok)
+			throw new Refused('not sent: ' + (j.error || j.detail || `the server said ${r.status}`));
+		// An aside lands in a thread the loom names as it takes the letter: no pending copy in the conversation.
+		if (extra.aside || extra.ask_action) return j;
 		this.pending = [
-			...this.pending,
+			...this.pending.filter((l) => l.id !== j.id),
 			{
 				id: j.id,
 				// eslint-disable-next-line svelte/prefer-svelte-reactivity -- a local, not state
@@ -366,43 +851,201 @@ export class Board {
 		];
 		return j;
 	}
-	async send() {
+	// `aside`: held send, aside. The letter skips the inbox for a small thread of its own (brr aside.py); it carries
+	// no verdict and names no thread.
+	async send(screen?: string, o?: { aside?: boolean }) {
 		const body = this.draft;
-		if (!body.trim()) return;
+		const files = this.attached;
+		if ((!body.trim() && !files.length) || this.sendingMessage) return;
+		const aside = !!o?.aside;
+		const answer = aside ? null : this.answering;
+		const re = aside || answer ? undefined : this.replying?.id;
+		const armed = aside ? null : this.armed;
+		const delivery_id = this.armedDelivery;
+		// Every letter goes as a draft id, so a retry after a lost answer names the same letter (the server's send_id)
+		// and the ledger's closed_drafts says when it landed.
+		const from_draft = (this.draftId ??= crypto.randomUUID());
+		const on = this.draftThread ?? screen ?? this.onScreen;
+		const thread =
+			on && on !== 'inbox' && this.model?.threads.some((t) => t.id === on) ? on : undefined;
 		this.sendError = '';
+		this.sendingMessage = true;
 		try {
-			this.beads = this.store.beads ?? (await this.store.loadBeads());
+			const tokens = refTokens(body);
+			if (tokens.length) {
+				this.beads = this.store.beads ?? (await this.store.loadBeads());
+				const miss = tokens.filter((token) => !resolveRef(this.merged ?? {}, this.model, token));
+				if (miss.length && !(this.force && this.draft === body)) {
+					this.force = this.draft === body;
+					this.sendError = `no ${miss.map((t) => '&' + t).join(', ')} in the ledger: send again to send it unlinked (the loom tells the thread)`;
+					return;
+				}
+			}
+			this.force = false;
+			const verdict = answer ? { wish: answer, verdict: 'agree' } : armedVerdict(armed, body);
+			// The files go first, once: a retry of the letter names the same tokens.
+			const put: string[] = [];
+			for (const a of files) put.push(await putFile(BASE, a.file));
+			const carried = put.length ? { files: put } : {};
+			const went = () => this.model?.closed_drafts?.includes(from_draft);
+			let sent: { id?: string; thread?: string } = {};
+			for (let attempt = 0; ; attempt++) {
+				try {
+					sent = await this.post(
+						body,
+						aside
+							? { from_draft, aside, ...carried }
+							: {
+									...verdict,
+									thread,
+									from_draft,
+									delivery_id: !answer && verdict.wish ? delivery_id : undefined,
+									...(re ? { re } : {}),
+									...carried
+								}
+					);
+					break;
+				} catch (e) {
+					if (!(e instanceof Unsent)) throw e;
+					// the ledger already shows it: the letter landed and only its answer was lost
+					if (went()) break;
+					this.sendError = 'not sent yet, trying again';
+					await new Promise((r) => setTimeout(r, retryIn(attempt)));
+					if (went()) break;
+				}
+			}
+			this.sendError = '';
+			if (files.length) {
+				if (sent.id)
+					this.sentFiles.set(
+						sent.id,
+						files.map((a) => ({
+							url: a.url,
+							name: a.file.name,
+							image: a.file.type.startsWith('image/')
+						}))
+					);
+				this.attached = this.attached.filter((a) => !files.includes(a));
+			}
+			const sameDraft = this.draftId === from_draft;
+			if (sameDraft) {
+				this.draftId = undefined;
+				this.draftThread = undefined;
+			}
+			if (from_draft) this.closeDraft(from_draft);
+			if (aside) {
+				// It shows as a Work row once the loom has named it; the screen stays where it is.
+				if (sameDraft && this.draft === body) this.clearDraft();
+				else this.keep();
+				this.draftNote = ASIDE_SENT;
+				return;
+			}
+			if (re && this.replying?.id === re) this.replying = null;
+			if (sameDraft && this.draft === body && this.answering === answer && this.armed === armed)
+				this.clearDraft();
+			else this.keep();
+			void this.#showSent(sent.thread ?? thread ?? 'inbox', sent.id);
 		} catch (e) {
-			if (!cancelled(e)) this.sendError = String(e);
-			return;
+			if (!cancelled(e)) this.sendError = (e as Error).message;
+		} finally {
+			this.sendingMessage = false;
 		}
-		const miss = this.refs.filter((r) => !r.id).map((r) => r.t);
-		if (miss.length && !this.force) {
-			this.force = true;
-			this.sendError = `no ${miss.map((t) => '&' + t).join(', ')} in the ledger: send again to send it unlinked (the loom tells the thread)`;
-			return;
-		}
-		this.force = false;
+	}
+	// After a send the board shows where the letter went: the conversation at its newest, or the thread with the
+	// letter in view when it is drawn there.
+	async #showSent(col: string, id?: string) {
+		await this.go(col, { push: true });
+		if (!id || col === 'inbox' || typeof document === 'undefined') return;
+		await tick();
+		document
+			.querySelector(`[data-column="${CSS.escape(col)}"] [data-letter="${CSS.escape(id)}"]`)
+			?.scrollIntoView({ block: 'end', behavior: 'instant' });
+	}
+	#keepAskReceipts() {
 		try {
-			const verdict = armedVerdict(this.armed, body);
-			await this.post(body, {
-				...verdict,
-				delivery_id: verdict.wish ? this.armedDelivery : undefined
-			});
-			this.draft = '';
-			this.armed = null;
-			this.armedDelivery = undefined;
-			this.keep();
+			sessionStorage.setItem(ASK_RECEIPTS, JSON.stringify([...this.askReceipts]));
+		} catch {
+			// Storage is optional.
+		}
+	}
+	#reconcileAsks() {
+		if (!this.model || this.model.partial || (!this.askReceipts.size && !this.askErrors.size))
+			return;
+		const active = allCalls(this.model.threads).filter((call) => call.actionable && !call.closed);
+		const pending = new SvelteSet(this.model.wishes.filter(residentClose).map((w) => w.wish));
+		const visible = (wish: string) =>
+			pending.has(wish) || active.some((call) => call.wish === wish);
+		let changed = false;
+		for (const [wish, receipt] of this.askReceipts) {
+			if (!visible(wish) || (receipt.until && receipt.until <= Date.now()))
+				changed = this.askReceipts.delete(wish) || changed;
+		}
+		for (const wish of this.askErrors.keys()) if (!visible(wish)) this.askErrors.delete(wish);
+		if (changed) this.#keepAskReceipts();
+	}
+	askReceipt(wish: string): string {
+		const receipt = this.askReceipts.get(wish);
+		if (!receipt) return '';
+		if (receipt.action === 'your-call') return 'Recommendation accepted';
+		if (receipt.action === 'reopen') return 'Reopen sent to brnrd';
+		if (receipt.action === 'done') return 'Done sent to brnrd';
+		if (receipt.action === 'decline') return 'Declined';
+		const date = new Intl.DateTimeFormat(undefined, {
+			dateStyle: 'medium',
+			timeZone: 'UTC'
+		}).format(receipt.until);
+		return 'Put off until ' + date;
+	}
+	async actOnAsk(wish: string, thread: string, action: AskAction, scope?: string) {
+		if (this.sending.has(wish) || this.askReceipts.has(wish)) return;
+		this.sending.add(wish);
+		this.askErrors.delete(wish);
+		const key = wish + ':' + action;
+		const request = scope?.split(':').at(-1) ?? this.#askRequests.get(key) ?? crypto.randomUUID();
+		this.#askRequests.set(key, request);
+		try {
+			const body = {
+				'your-call': 'Your call. Please make the decision.',
+				later: 'Ask me again in a week.',
+				reopen: 'Please reopen this wish.',
+				done: 'Done.',
+				decline: "I'm not doing it."
+			}[action];
+			await this.post(body, { wish, thread, ask_action: action, ask_request: request });
+			this.#askRequests.delete(key);
+			if (this.fresh === wish) this.fresh = null;
+			const until =
+				action === 'later' ? Date.now() + WEEK_MS : action === 'done' ? Date.now() + 5000 : 0;
+			const receipt = { action, until };
+			this.askReceipts.set(wish, receipt);
+			if (action === 'done') {
+				setTimeout(() => {
+					if (this.askReceipts.get(wish)?.until === until) {
+						this.askReceipts.delete(wish);
+						this.#keepAskReceipts();
+					}
+				}, 5000);
+			}
+			this.#keepAskReceipts();
 		} catch (e) {
-			this.sendError = (e as Error).message;
+			if (!cancelled(e))
+				this.askErrors.set(
+					wish,
+					e instanceof Unsent ? 'not sent: ' + e.message : (e as Error).message
+				);
+		} finally {
+			this.sending.delete(wish);
 		}
 	}
 	// A call's buttons: done/agree goes at once, correct arms the composer.
 	async answer(wish: string, act: 'done' | 'agree' | 'correct', delivery_id?: string) {
 		if (act === 'correct') {
+			void this.saveDraft(true);
 			this.armed = wish;
 			this.armedDelivery = delivery_id;
 			this.draft = correctDraft(wish);
+			this.answering = null;
+			this.focusAsk++;
 			this.keep();
 			return;
 		}
@@ -412,7 +1055,8 @@ export class Board {
 		try {
 			await this.post(body, { ...v, delivery_id });
 		} catch (e) {
-			this.sendError = (e as Error).message;
+			if (!cancelled(e))
+				this.sendError = e instanceof Unsent ? 'not sent: ' + e.message : (e as Error).message;
 		} finally {
 			this.sending.delete(wish);
 		}

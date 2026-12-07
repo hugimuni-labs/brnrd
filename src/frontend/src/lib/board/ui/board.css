@@ -4,10 +4,7 @@
 .brd .thread-chip,
 .brd .srow,
 .brd .cfold,
-.brd .stp-h,
-.brd .pips,
 .brd .unsettle,
-.brd .from-line,
 .brd .topic-row {
 	font: inherit;
 	background: none;
@@ -20,14 +17,6 @@
 .brd .srow {
 	display: block;
 	width: 100%;
-}
-.brd .stp-h {
-	display: block;
-}
-.brd .lg-end {
-	display: flex;
-	gap: 8px;
-	align-items: center;
 }
 .brd .pad {
 	padding: 2px 6px;
@@ -64,6 +53,58 @@
 /* each item keeps its own width: a gauge row that shrank drew over the open count on a phone */
 .brd header > * {
 	flex-shrink: 0;
+}
+/* Under the header, above Goals. Not inside the 40px header: a sentence does not fit there. */
+.brd #resident {
+	flex-shrink: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	padding: 6px 16px;
+	border-bottom: 1px solid #222;
+	font-size: 12px;
+	line-height: 1.45;
+}
+/* Closed is one line. The plan is what shortens. Who and the pace stay. */
+.brd #resident button.closed {
+	font: inherit;
+	background: none;
+	border: 0;
+	padding: 0;
+	color: inherit;
+	text-align: left;
+	cursor: pointer;
+	display: flex;
+	align-items: baseline;
+	width: 100%;
+	min-width: 0;
+	white-space: nowrap;
+	overflow: hidden;
+}
+.brd #resident button.closed .who {
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.brd #resident button.closed .plan {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.brd #resident button.closed .pace {
+	flex: 0 0 auto;
+}
+.brd #resident button.closed .plan::before,
+.brd #resident button.closed .pace::before {
+	/* A normal space at the start of a nowrap flex item collapses, so the dot sat on the word before it. */
+	content: '\00a0·\00a0';
+}
+.brd #resident .open {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
 }
 .brd #fuel {
 	display: inline-flex;
@@ -116,36 +157,6 @@
 	color: #b00;
 	font-weight: 600;
 }
-.brd #rail {
-	flex-shrink: 0;
-	height: 42px;
-	display: flex;
-	gap: 20px;
-	overflow: auto;
-	white-space: nowrap;
-	padding: 8px 16px;
-	border-bottom: 1px solid #222;
-}
-.brd #rail span {
-	border-bottom: 3px solid var(--h);
-	cursor: pointer;
-}
-.brd #rail i {
-	font-style: normal;
-	display: inline-block;
-	width: 6ch;
-}
-.brd #rail .flash {
-	background: #ffef9a;
-	transition: background 0s;
-}
-.brd #rail span {
-	transition: background 3s;
-}
-.brd #rail .log {
-	color: #777;
-	border: 0;
-}
 .brd #board {
 	display: flex;
 	overflow-x: auto;
@@ -165,9 +176,208 @@
 .brd .column.inbox {
 	flex-basis: 460px;
 	position: sticky;
-	left: 0;
+	left: 260px;
 	z-index: 2;
 	box-shadow: 5px 0 0 #0000000a;
+}
+/* Distance one, the overview: the first column on a desktop, the first screen on a phone. */
+/* the list holds the focus for the desktop's keys (deskKeys.ts); the picked item carries the mark */
+.brd #overview:focus {
+	outline: none;
+}
+.brd #overview {
+	flex: 0 0 260px;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	position: sticky;
+	left: 0;
+	z-index: 3;
+	background: #fff;
+	border-right: 1px solid #aaa;
+	border-top: 5px solid #171717;
+}
+.brd .overview .messages {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	padding: 8px 10px;
+}
+.brd .overview button {
+	font: inherit;
+	color: inherit;
+	background: none;
+	border: 0;
+	padding: 0;
+	cursor: pointer;
+	text-align: left;
+}
+.brd .overview .ov-calls {
+	display: block;
+	width: 100%;
+	padding: 4px 0 8px;
+	border-bottom: 1px solid #222;
+	font-weight: 600;
+}
+.brd .overview .ov-asks {
+	color: #d33;
+}
+.brd .overview .none {
+	color: #999;
+	font-weight: 400;
+}
+.brd .overview .ov-resident {
+	padding: 6px 0;
+	border-bottom: 1px solid #222;
+}
+.brd .overview .ov-goal {
+	width: 100%;
+	display: flex;
+	gap: 10px;
+}
+.brd .overview .ov-goal > span:first-child {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.brd .overview .ov-n.ask {
+	color: #d33;
+}
+.brd .overview .ov-rows {
+	list-style: none;
+	margin: 0;
+	padding: 4px 0 0;
+}
+.brd .overview .ov-rows li {
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	padding: 3px 0 3px 6px;
+	border-left: 3px solid var(--h);
+	margin-bottom: 2px;
+}
+.brd .overview .ov-name {
+	flex: 0 1 auto;
+	min-width: 0;
+	max-width: 50%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.brd .overview .ov-marks {
+	flex: 1;
+	text-align: right;
+	white-space: nowrap;
+	letter-spacing: 1px;
+}
+.brd .overview .ov-marks button {
+	min-width: 1.2em;
+	text-align: center;
+}
+/* a row with one wish says it: the mark, then its line, clipped to the row */
+.brd .overview .ov-marks.said {
+	display: flex;
+	gap: 6px;
+	min-width: 0;
+	text-align: left;
+	letter-spacing: 0;
+}
+.brd .overview .ov-marks .ov-line {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: #555;
+}
+.brd .overview [data-mark='asked'] {
+	color: #d33;
+}
+.brd .overview [data-mark='due'] {
+	color: #1a5fd0;
+	font-weight: 700;
+}
+.brd .overview [data-mark='agreed'] {
+	color: #888;
+}
+.brd .overview .ov-fold {
+	display: none;
+	padding: 8px 0 4px;
+	border-top: 1px solid #ddd;
+	margin-top: 6px;
+}
+.brd .overview .ov-fold-line {
+	width: 100%;
+	color: #666;
+}
+.brd .overview .ov-filters {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	padding-top: 8px;
+}
+.brd .overview .ov-filters button {
+	border: 1px solid #bbb;
+	border-radius: 4px;
+	padding: 4px 8px;
+	color: #666;
+}
+.brd .overview .ov-filters button[aria-pressed='true'] {
+	border-color: #171717;
+	color: #171717;
+	font-weight: 600;
+}
+.brd .column h2 .home {
+	display: none;
+	font: inherit;
+	background: none;
+	border: 0;
+	padding: 0 10px 0 0;
+	cursor: pointer;
+	color: inherit;
+}
+/* Overview, inbox and a full thread column side by side need 260 + 460 + 350 px. Narrower than that, only the
+   overview stays pinned and the inbox scrolls with the threads, so a thread column can be seen whole. */
+@media (min-width: 800px) and (max-width: 1069px) {
+	.brd .column.inbox {
+		position: static;
+		box-shadow: none;
+	}
+}
+.brd #activity {
+	flex-shrink: 0;
+	border-top: 1px solid #ddd;
+	padding: 2px 16px;
+}
+.brd #activity .act-line {
+	display: flex;
+	gap: 8px;
+	align-items: baseline;
+}
+.brd #activity .act-line > span {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.brd #activity button {
+	font: inherit;
+	background: none;
+	border: 0;
+	padding: 0 4px;
+	cursor: pointer;
+	text-align: left;
+	color: inherit;
+}
+.brd #activity ol {
+	list-style: none;
+	margin: 0;
+	padding: 4px 0;
+	max-height: 40dvh;
+	overflow-y: auto;
 }
 .brd .heading {
 	height: 150px;
@@ -220,6 +430,35 @@
 }
 .brd .resident {
 	align-self: flex-start;
+}
+/* a desktop pointer: the reply control shows on hover or keyboard focus; a phone has the press and the swipe */
+.brd .letter.resident {
+	position: relative;
+}
+.brd .letter .reply-to {
+	position: absolute;
+	top: 4px;
+	right: 4px;
+	width: 26px;
+	height: 26px;
+	padding: 0;
+	border: 1px solid #c9c1b5;
+	border-radius: 13px;
+	background: #fff;
+	color: #60584d;
+	opacity: 0;
+}
+.brd .letter:hover .reply-to,
+.brd .letter .reply-to:focus-visible {
+	opacity: 1;
+}
+@media not ((hover: hover) and (pointer: fine)) {
+	.brd .letter .reply-to:not(:focus-visible) {
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+	}
 }
 .brd .letter.notice {
 	background: #fff6ec;
@@ -306,10 +545,13 @@
 }
 .brd #compose textarea {
 	flex: 1;
+	box-sizing: border-box;
+	width: 100%;
 	font: inherit;
 	font-size: 14px;
-	height: 4.6em;
-	resize: vertical;
+	/* the box is one line until the text needs more, six at most (Composer.svelte sets its height) */
+	line-height: 1.4;
+	resize: none;
 	border: 1px solid #bbb;
 	padding: 6px 8px;
 }
@@ -317,10 +559,53 @@
 	font: inherit;
 	padding: 0 18px;
 }
-.brd #compose .err {
+.brd #compose .err,
+.brd #compose .note {
 	color: #b00;
 	font-size: 11px;
 	align-self: center;
+}
+.brd #compose .note {
+	color: #525252;
+}
+/* held send: send and aside, over the send button (Composer.svelte) */
+.brd .send-wrap {
+	position: relative;
+	display: flex;
+}
+.brd .send-wrap > .send {
+	-webkit-touch-callout: none;
+	user-select: none;
+}
+.brd .send-menu {
+	position: absolute;
+	right: 0;
+	bottom: calc(100% + 6px);
+	z-index: 20;
+	display: flex;
+	flex-direction: column;
+	min-width: 112px;
+	background: #fff;
+	border: 1px solid var(--h);
+	box-shadow: 0 2px 8px rgb(0 0 0 / 0.18);
+}
+.brd #compose .send-menu button,
+.brd #compose-thread .send-menu button {
+	min-height: 44px;
+	padding: 0 16px;
+	text-align: left;
+	border: 0;
+	background: #fff;
+}
+.brd #compose .send-menu button + button,
+.brd #compose-thread .send-menu button + button {
+	border-top: 1px solid #ddd;
+}
+.brd #compose .send-menu button:focus-visible,
+.brd #compose-thread .send-menu button:focus-visible,
+.brd #compose .send-menu button:hover,
+.brd #compose-thread .send-menu button:hover {
+	background: #ffef9a;
 }
 .brd .letter.collapsed {
 	white-space: nowrap;
@@ -354,11 +639,12 @@
 	cursor: pointer;
 	user-select: none;
 }
+/* work in progress: a pulsing bar, so ● keeps the one meaning his legend gives it */
 .brd .pulse {
 	display: inline-block;
-	width: 8px;
-	height: 8px;
-	border-radius: 50%;
+	width: 10px;
+	height: 3px;
+	border-radius: 2px;
 	background: var(--h);
 	margin-left: 8px;
 	vertical-align: middle;
@@ -386,46 +672,6 @@
 }
 .brd .typed {
 	color: #a50;
-}
-.brd .wishcard {
-	padding: 9px 10px;
-	border-left: 3px solid var(--t);
-	background: #fafafa;
-}
-.brd .wishcard.done {
-	opacity: 0.6;
-}
-.brd .wishcard .wline {
-	font-size: 12px;
-	margin: 4px 0 6px;
-}
-.brd .wishcard .steps {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 4px;
-	font-size: 10px;
-}
-.brd .wishcard .steps span {
-	border: 1px solid #ccc;
-	padding: 0 4px;
-	border-radius: 3px;
-	color: #aaa;
-}
-.brd .wishcard .steps span.on {
-	border-color: #1a6;
-	color: #1a6;
-}
-.brd .wishcard .steps span.on.delivered {
-	background: #1a6;
-	color: #fff;
-}
-.brd .wishcard .links {
-	margin-top: 6px;
-	font-size: 10px;
-}
-.brd .wishcard .links a {
-	color: var(--t);
-	margin-right: 10px;
 }
 .brd #tabs {
 	display: none;
@@ -495,9 +741,6 @@
 	.brd header::-webkit-scrollbar {
 		display: none;
 	}
-	.brd .column.inbox .wish {
-		display: none;
-	}
 	.brd #at,
 	.brd #internal {
 		display: none;
@@ -513,9 +756,6 @@
 		display: none;
 	}
 	.brd footer {
-		display: none;
-	}
-	.brd #rail {
 		display: none;
 	}
 	.brd #tabs {
@@ -559,7 +799,8 @@
 		overscroll-behavior-x: contain;
 	}
 	.brd .column,
-	.brd .column.inbox {
+	.brd .column.inbox,
+	.brd #overview {
 		flex: 0 0 100vw;
 		scroll-snap-align: start;
 		scroll-snap-stop: always;
@@ -589,450 +830,48 @@
 		display: none;
 	}
 	.brd #compose textarea {
-		height: 2.8em;
 		font-size: 16px;
+		line-height: 1.5;
+		padding-block: 10px;
+	}
+	.brd .overview .messages {
+		font-size: 15px;
+		padding: 10px 14px;
+	}
+	.brd .overview .ov-rows li {
+		padding: 6px 0 6px 8px;
+	}
+	.brd .overview .ov-marks button {
+		min-width: 1.4em;
+	}
+	.brd #activity {
+		display: none;
+	}
+	.brd .overview .ov-fold {
+		display: block;
+	}
+	.brd .column h2 .home {
+		display: inline;
 	}
 }
 .brd .column.threadcol .heading,
 .brd .column.inbox .heading {
 	cursor: pointer;
 }
-.brd .heading .tog,
 .brd .heading .plan {
 	color: #777;
 }
 .brd .heading .plan {
 	text-decoration: underline dotted;
 }
-.brd .wishpane {
-	display: none;
-	flex-direction: column;
-	gap: 10px;
-	margin-bottom: 18px;
-}
-.brd .column.wv .wishpane {
-	display: flex;
-}
-.brd .column.wv .messages {
-	display: flex;
-	flex-direction: column;
-}
-.brd .column.wv .chat {
-	order: -1;
-}
-.brd .column.wv .chat > :not(.live) {
-	display: none;
-}
-.brd .wlft {
-	margin: 6px 0 2px;
-	font-size: 11px;
-}
-.brd .lg-row > .wlft {
-	margin: 2px 6px 6px 6px;
-}
-.brd .wlft h4 {
-	margin: 0 0 2px;
-	font-size: 10px;
-	font-weight: normal;
-	color: #777;
-	text-transform: uppercase;
-	letter-spacing: 0.5px;
-}
-.brd .wlft ol {
-	margin: 0;
-	padding-left: 18px;
-}
-.brd .wlft .steered {
-	margin-top: 3px;
-	color: #a50;
-	font-weight: 600;
-}
-.brd .wc {
-	padding: 9px 10px;
-	border-left: 3px solid var(--t);
-	background: #fafafa;
-	white-space: normal;
-	overflow-wrap: anywhere;
-}
-.brd .wc.done {
-	opacity: 0.7;
-}
-.brd .wc.open {
-	background: #f4f4f4;
-	opacity: 1;
-}
-.brd .wc .wch {
-	cursor: pointer;
-}
-.brd .wc small {
-	color: var(--t);
-	font-size: 10px;
-}
-.brd .wc .wline {
-	font-size: 12px;
-	margin: 4px 0 6px;
-}
-.brd .wc .res {
-	font-size: 11px;
-	margin-top: 6px;
-}
-.brd .wc .res a {
-	color: var(--t);
-}
-.brd .wc .count {
-	font-size: 11px;
-	color: #555;
-	margin-top: 6px;
-}
 .brd .lg {
 	font-size: 12px;
 	white-space: normal;
-}
-.brd .lg-bal {
-	color: #555;
-	font-size: 11px;
-	padding: 0 2px 8px;
-	border-bottom: 1px solid #222;
-	margin-bottom: 4px;
-}
-.brd .lg-bal b {
-	font-weight: normal;
-	color: #171717;
-}
-.brd .lg-bal .owe {
-	color: var(--ember);
-}
-.brd .lg-sec {
-	display: flex;
-	gap: 8px;
-	align-items: center;
-	margin: 12px 0 2px;
-	font-size: 10px;
-	letter-spacing: 1.5px;
-	color: #777;
-}
-.brd .lg-sec::after {
-	content: '';
-	flex: 1;
-	border-top: 1px solid #ddd;
-	order: 1;
-}
-.brd .lg-sec i {
-	font-style: normal;
-	order: 2;
-}
-.brd .lg-sec.waits {
-	color: var(--ember);
-}
-.brd .lg-sec.waits::after {
-	border-color: var(--ember);
-}
-.brd .lg-row {
-	border-left: 3px solid #bbb;
-	margin: 2px 0;
-	background: #fff;
-}
-.brd .lg-row.waits {
-	border-color: var(--ember);
-	background: #e85a2c0d;
-}
-.brd .lg-row.hand.working {
-	border-color: var(--amber);
-}
-.brd .lg-row.hand.world {
-	border-color: var(--ice);
-}
-.brd .lg-row.settled {
-	border-color: #ddd;
-	color: #777;
-}
-.brd .lg-row.assumed {
-	margin-left: 16px;
-	border-left: 2px dashed #aaa;
-	background: none;
-}
-.brd .lg-row.on {
-	outline: 1px solid #999;
-}
-.brd .lg-row.fresh {
-	animation: hold 0.6s steps(1);
 }
 @keyframes hold {
 	0% {
 		background: #d9a44155;
 	}
-}
-.brd .lg-h {
-	display: grid;
-	grid-template-columns: 1fr auto;
-	gap: 8px;
-	align-items: center;
-	padding: 3px 6px;
-	cursor: pointer;
-	min-height: 22px;
-}
-.brd .lg-line {
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
-}
-.brd .lg-row.waits > .lg-h {
-	grid-template-columns: 1fr;
-}
-.brd .lg-row.waits > .lg-h .lg-line {
-	white-space: normal;
-}
-.brd .lg-row.waits > .lg-h > span:last-child {
-	justify-content: flex-end;
-}
-.brd .lg-row.on > .lg-h .lg-line {
-	white-space: normal;
-}
-.brd .lg-tag {
-	font-size: 10px;
-	letter-spacing: 0.5px;
-	color: #888;
-	margin-right: 4px;
-	text-transform: uppercase;
-}
-.brd .lg-tag.as {
-	color: #a50;
-}
-.brd .pips {
-	display: flex;
-	gap: 3px;
-	align-items: center;
-	cursor: pointer;
-	border: 1px solid #ccc;
-	border-radius: 9px;
-	padding: 1px 4px 1px 6px;
-	background: #fff;
-}
-.brd .pips:hover,
-.brd .pips:focus-visible {
-	border-color: #333;
-	background: #f4f4f4;
-	outline: none;
-}
-.brd .pips .pst {
-	font-size: 10px;
-	color: #555;
-	margin-left: 3px;
-	white-space: nowrap;
-}
-.brd .pips .go {
-	color: #999;
-	font-size: 11px;
-	line-height: 9px;
-}
-.brd .pips:hover .go {
-	color: #171717;
-}
-.brd .pip {
-	width: 7px;
-	height: 7px;
-}
-.brd /* One marker (m435g),.brd on the pips and on the panel's stage rows: filled = happened,.brd hollow = not yet,.brd amber = current,.brd red ring = waits on you,.brd a cross or a slash on agreed = dropped or corrected. --ink is the surface's ink. */
-.mk {
-	--ink: #171717;
-	box-sizing: border-box;
-	border: 1.5px solid #aaa;
-	border-radius: 50%;
-	background: none;
-	position: relative;
-}
-.brd .mk.on {
-	background: var(--ink);
-	border-color: var(--ink);
-}
-.brd .mk.cur {
-	background: var(--amber);
-	border-color: var(--amber);
-}
-.brd .mk.wait {
-	border-color: #d33;
-	box-shadow: 0 0 0 1.5px #d33;
-}
-.brd .mk.x,
-.brd .mk.c {
-	background: none;
-	border-color: var(--ink);
-}
-.brd .mk.x::after,
-.brd .mk.c::after {
-	content: '';
-	position: absolute;
-	left: 50%;
-	top: -2px;
-	bottom: -2px;
-	width: 1.5px;
-	margin-left: -0.75px;
-	background: var(--ink);
-	transform: rotate(45deg);
-}
-.brd .mk.x::before {
-	content: '';
-	position: absolute;
-	left: 50%;
-	top: -2px;
-	bottom: -2px;
-	width: 1.5px;
-	margin-left: -0.75px;
-	background: var(--ink);
-	transform: rotate(-45deg);
-}
-.brd .lg-row button[data-act] {
-	font: inherit;
-	font-size: 10px;
-	padding: 0 6px;
-	line-height: 16px;
-	background: none;
-	border: 1px solid #bbb;
-	cursor: pointer;
-}
-.brd .lg-row button[data-act='agree'] {
-	border-color: var(--amber);
-	color: #8a6300;
-}
-.brd .lg-row button[data-act='done'] {
-	background: var(--ember);
-	border-color: var(--ember);
-	color: #fff;
-}
-.brd .lg-row button[data-act]:hover {
-	border-color: #333;
-}
-.brd .lg-st {
-	font-size: 10px;
-	color: #777;
-	min-width: 7ch;
-	text-align: right;
-}
-.brd .lg-row.waits .lg-st {
-	color: var(--ember);
-}
-.brd .lg-v {
-	font-size: 10px;
-	padding: 0 4px;
-	border-radius: 2px;
-	background: #eee;
-}
-.brd .lg-v.agree {
-	background: var(--amber);
-	color: #171717;
-}
-.brd .lg-b {
-	padding: 2px 8px 8px 8px;
-	font-size: 11px;
-}
-.brd .lg-b h4 {
-	margin: 8px 0 3px;
-	font-size: 10px;
-	font-weight: normal;
-	color: #777;
-	text-transform: uppercase;
-	letter-spacing: 0.5px;
-}
-.brd .lg-b .acid {
-	background: var(--acid);
-	color: #171717;
-	padding: 0 4px;
-	border-radius: 2px;
-	font-size: 10px;
-	margin-right: 4px;
-}
-.brd .tool.tape {
-	white-space: normal;
-	color: #555;
-	font-size: 11px;
-	padding: 3px 8px;
-	line-height: 1.35;
-	cursor: pointer;
-}
-.brd .tape .ep-h {
-	display: flex;
-	gap: 6px;
-	align-items: baseline;
-}
-.brd .tape .ep-h .t {
-	color: #999;
-	font-size: 10px;
-}
-.brd .tape .ep-h .s {
-	flex: 1;
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	font-style: italic;
-	color: #444;
-}
-.brd .bar {
-	display: flex;
-	height: 4px;
-	margin: 3px 0 1px;
-	background: #f4f4f4;
-}
-.brd .bar b {
-	display: block;
-	min-width: 1px;
-}
-.brd .bar .r {
-	background: var(--amber);
-}
-.brd .bar .th {
-	background: var(--ice);
-}
-.brd .bar .x {
-	background: var(--ember);
-}
-.brd .bar .o {
-	background: var(--acid);
-	min-width: 3px;
-}
-.brd .beat {
-	margin: 4px 0 0 6px;
-	border-left: 2px solid var(--ice);
-	padding-left: 6px;
-}
-.brd .beat-h {
-	cursor: pointer;
-}
-.brd .beat-h .th {
-	background: var(--ice);
-	color: #24414d;
-	padding: 0 4px;
-	border-radius: 2px;
-	font-size: 10px;
-	margin-right: 4px;
-}
-.brd .beat-h q {
-	quotes: none;
-	font-style: italic;
-	color: #171717;
-}
-.brd .beat-h .n {
-	color: #999;
-	font-size: 10px;
-	display: block;
-}
-.brd .callrow {
-	font-size: 10px;
-	color: #666;
-	padding: 1px 0;
-	cursor: zoom-in;
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
-}
-.brd .callrow.x {
-	color: var(--ember);
-}
-.brd .callrow .o {
-	background: var(--acid);
-	color: #171717;
-	padding: 0 3px;
-	border-radius: 2px;
-	margin-right: 3px;
 }
 .brd .steps {
 	display: flex;
@@ -1056,54 +895,6 @@
 	color: #fff;
 	border-color: #1a6;
 }
-.brd .insp {
-	margin-top: 8px;
-	padding-top: 4px;
-	border-top: 1px dashed #bbb;
-	font-size: 11px;
-}
-.brd .insp h4 {
-	margin: 8px 0 3px;
-	font-size: 10px;
-	font-weight: normal;
-	color: #777;
-	text-transform: uppercase;
-	letter-spacing: 0.5px;
-}
-.brd .say,
-.brd .lrow {
-	margin: 4px 0;
-	padding: 2px 0 2px 8px;
-	border-left: 2px solid var(--h);
-	cursor: pointer;
-}
-.brd .say q {
-	display: block;
-	quotes: none;
-	font-style: italic;
-	color: #171717;
-	white-space: pre-wrap;
-}
-.brd .say.unplaced q {
-	color: #a50;
-}
-.brd .say:not(.on) q {
-	max-height: 4.4em;
-	overflow: hidden;
-	-webkit-mask-image: linear-gradient(#000 60%, transparent);
-	mask-image: linear-gradient(#000 60%, transparent);
-}
-.brd .say.on.whole q {
-	display: none;
-}
-.brd .lrow b {
-	font-weight: normal;
-	color: var(--h);
-}
-.brd .lrow.quiet {
-	opacity: 0.45;
-	font-size: 10px;
-}
 .brd .full {
 	display: none;
 	white-space: pre-wrap;
@@ -1116,14 +907,6 @@
 .brd .on > .full {
 	display: block;
 }
-.brd .toinbox {
-	color: #777;
-	margin-left: 4px;
-	text-decoration: none;
-}
-.brd .wc.loose {
-	--t: #999;
-}
 .brd .letter.sel,
 .brd [data-wish].sel {
 	outline: 2px solid var(--h);
@@ -1133,15 +916,6 @@
 .brd [data-wish].linked {
 	outline: 2px dotted var(--h);
 	outline-offset: 2px;
-}
-.brd #links {
-	position: fixed;
-	left: 0;
-	top: 0;
-	width: 100vw;
-	height: 100dvh;
-	pointer-events: none;
-	z-index: 5;
 }
 .brd .column[data-b='your-call'] {
 	background-image: radial-gradient(#e8a4001f 1px, transparent 1.3px);
@@ -1301,20 +1075,6 @@
 .brd .call:hover {
 	background: #1d1610;
 }
-.brd .call .led {
-	flex: 0 0 9px;
-	height: 9px;
-	background: var(--amber);
-}
-.brd .call.ask .led {
-	background: var(--ember);
-	animation: ask 1.8s ease-in-out infinite;
-}
-@keyframes ask {
-	50% {
-		box-shadow: 0 0 0 3px #e85a2c55;
-	}
-}
 .brd .call .k {
 	font-size: 10px;
 	letter-spacing: 0.16em;
@@ -1398,11 +1158,6 @@
 	padding: 1px 8px;
 	cursor: pointer;
 }
-.brd .call.shut .led {
-	background: none;
-	outline: 1px solid #bbb;
-	outline-offset: -1px;
-}
 .brd .call.shut .k {
 	color: #999;
 }
@@ -1432,7 +1187,6 @@
 	--alarm: #ff2a1a;
 	--wipe: cubic-bezier(0.2, 0.9, 0.1, 1);
 	--cb: 72px;
-	--sheet: clamp(380px, 32vw, 480px);
 }
 .brd .ref {
 	color: #9a6a12;
@@ -1462,361 +1216,16 @@
 .brd #refs .dim {
 	border: 0;
 }
-.brd #bead {
-	position: relative;
-	flex-shrink: 0;
-	height: 0;
-	overflow: hidden;
-	z-index: 6;
-	background: var(--void);
-	color: var(--parch);
-	border-top: 2px solid var(--amber);
-	box-shadow: 0 -18px 48px #0c090655;
-	display: flex;
-	flex-direction: column;
-	font-size: 12px;
-	visibility: hidden;
-	transition:
-		height 0.45s var(--wipe),
-		visibility 0s 0.45s;
-}
-.brd #bead.on {
-	height: min(46vh, 440px);
-	visibility: visible;
-	transition: height 0.45s var(--wipe);
-}
-.brd #bead.loading .bb {
-	opacity: 0.55;
-	transition: opacity 0.3s steps(2);
-}
-.brd #bead.loading .bid::after {
-	content: ' · loading';
-	color: var(--amber);
-	animation: ld 1s steps(2) infinite;
-}
-.brd #bead.updating .bid::after {
-	content: ' · updating';
-	opacity: 0.6;
-}
 @keyframes ld {
 	50% {
 		opacity: 0.35;
 	}
-}
-.brd #bead .bh {
-	display: flex;
-	gap: 12px;
-	align-items: baseline;
-	padding: 7px 12px;
-	border-bottom: 1px solid var(--rule);
-	white-space: nowrap;
-	overflow: hidden;
-}
-.brd #bead .bh b {
-	font-weight: normal;
-	color: var(--amber-hot);
-	overflow: hidden;
-	text-overflow: ellipsis;
-}
-.brd #bead .bh .sp {
-	flex: 1;
-}
-.brd #bead button {
-	font: inherit;
-	font-size: 11px;
-	background: none;
-	color: var(--quiet);
-	border: 1px solid var(--btn);
-	padding: 0 8px;
-	line-height: 20px;
-	cursor: pointer;
-}
-.brd #bead button:hover {
-	color: var(--parch);
-	border-color: var(--parch);
-}
-.brd #bead button:disabled {
-	opacity: 0.3;
-	cursor: default;
-}
-.brd #bead button:focus-visible,
-.brd #bead .bd:focus-visible {
-	outline: 2px solid var(--ice);
-	outline-offset: 2px;
-}
-.brd .lab {
-	font-size: 10px;
-	letter-spacing: 0.2em;
-	text-transform: uppercase;
-	color: var(--mute);
-}
-.brd #bead .bb {
-	flex: 1;
-	min-height: 0;
-	display: grid;
-	grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
-}
-.brd #bead .up,
-.brd #bead .down {
-	overflow-y: auto;
-	padding: 10px 14px 18px;
-	scrollbar-width: thin;
-	scrollbar-color: var(--rule) transparent;
-}
-.brd #bead .down {
-	border-left: 1px solid var(--rule);
-}
-@media (max-width: 799px) {
-	.brd #bead.on {
-		height: min(72dvh, 640px);
-	}
-	.brd #bead .bb {
-		display: block;
-		overflow-y: auto;
-	}
-	.brd #bead .up,
-	.brd #bead .down {
-		overflow: visible;
-	}
-	.brd #bead .down {
-		border-left: 0;
-		border-top: 1px solid var(--rule);
-	}
-}
-@media (min-width: 800px) {
-	.brd #bead {
-		position: fixed;
-		right: 0;
-		top: var(--st, 82px);
-		bottom: var(--sb, 110px);
-		width: var(--sheet);
-		height: auto;
-		border-top: 0;
-		border-left: 2px solid var(--amber);
-		box-shadow: -18px 0 48px #0c090655;
-		transform: translateX(104%);
-		transition:
-			transform 0.4s var(--wipe),
-			visibility 0s 0.4s;
-	}
-	.brd #bead.on {
-		height: auto;
-		transform: none;
-		transition: transform 0.4s var(--wipe);
-	}
-	.brd #bead .bb {
-		display: block;
-		overflow-y: auto;
-		scrollbar-width: thin;
-		scrollbar-color: var(--rule) transparent;
-	}
-	.brd #bead .up,
-	.brd #bead .down {
-		overflow: visible;
-	}
-	.brd #bead .down {
-		border-left: 0;
-		border-top: 1px solid var(--rule);
-	}
-	.brd.sheet #board {
-		margin-right: var(--sheet);
-	}
-	.brd #bead .bh b {
-		flex-shrink: 0;
-	}
-	.brd #bead .bh .rk {
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-	}
-}
-.brd #bead h5 {
-	margin: 12px 0 4px;
-	font-weight: normal;
-}
-.brd #bead h5:first-child {
-	margin-top: 0;
-}
-.brd #bead .none {
-	color: var(--mute);
-	padding: 2px 0 2px 26px;
 }
 .brd .src {
 	margin: 0 0 2px 26px;
 	font-size: 10px;
 	letter-spacing: 0.2em;
 	text-transform: uppercase;
-}
-.brd .src.k-person {
-	color: var(--ice);
-}
-.brd .src.k-loom {
-	color: var(--parch);
-}
-.brd .src.k-unconfirmed {
-	color: var(--ember-hot);
-}
-.brd .src.k-dangling {
-	color: var(--alarm);
-}
-.brd .bd {
-	position: relative;
-	padding: 5px 6px 5px 26px;
-	cursor: pointer;
-	/* the stagger is capped: 55 ms a row held a 25-row wish's last row back for 1.7 s (w-h7ik3bznilu5) */
-	animation: beadin 0.22s var(--wipe) both;
-	animation-delay: calc(min(var(--j, 0), 6) * 25ms);
-}
-@keyframes beadin {
-	from {
-		opacity: 0;
-		transform: translateY(5px);
-	}
-}
-.brd .bd:hover {
-	background: #ffffff0a;
-}
-.brd .up .bd::before {
-	content: '';
-	position: absolute;
-	left: 8px;
-	top: 0;
-	bottom: 0;
-	width: 2px;
-	background: var(--rule);
-}
-.brd .up .bd.root::before {
-	top: 12px;
-}
-.brd .up .bd.me::before {
-	bottom: auto;
-	height: 12px;
-}
-.brd .down .bd::before {
-	content: '';
-	position: absolute;
-	left: 3px;
-	top: 0;
-	bottom: 50%;
-	width: 7px;
-	border-left: 2px solid var(--rule);
-	border-bottom: 2px solid var(--rule);
-}
-.brd .bd i {
-	position: absolute;
-	left: 4px;
-	top: 9px;
-	width: 10px;
-	height: 10px;
-	background: var(--void);
-	border: 1.5px solid var(--quiet);
-}
-.brd .bd.k-person i {
-	border-radius: 50%;
-	background: var(--ice);
-	border-color: var(--ice);
-}
-.brd .bd.k-resident i {
-	background: var(--amber);
-	border-color: var(--amber);
-}
-.brd .bd.k-loom i {
-	background: var(--parch);
-	border-color: var(--parch);
-}
-.brd .bd.k-wish i {
-	border-radius: 50%;
-	border: 2px solid var(--amber);
-	background: var(--void);
-}
-.brd .bd.k-wish.k-done i {
-	background: var(--ice);
-	border-color: var(--ice);
-	opacity: 0.75;
-}
-.brd .bd.k-unconfirmed i {
-	border-style: dashed;
-	border-color: var(--ember-hot);
-}
-.brd .bd.k-thread i {
-	width: 2px;
-	height: 16px;
-	left: 8px;
-	top: 6px;
-	border: 0;
-	background: var(--quiet);
-	box-shadow: 0 0 4px #f3e8d855;
-}
-.brd .bd.k-strand i {
-	transform: rotate(45deg);
-	width: 8px;
-	height: 8px;
-	left: 5px;
-	top: 10px;
-	border-color: var(--amber);
-}
-.brd .bd.k-gone i {
-	opacity: 0.4;
-}
-.brd .bd .t {
-	color: var(--quiet);
-	font-size: 11px;
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
-}
-.brd .bd .t em {
-	font-style: normal;
-	color: var(--mute);
-}
-.brd .bd .e {
-	float: right;
-	margin-left: 8px;
-	color: var(--mute);
-	font-size: 10px;
-	letter-spacing: 0.14em;
-	text-transform: uppercase;
-}
-.brd .bd .x {
-	color: var(--soft);
-	display: -webkit-box;
-	-webkit-line-clamp: 2;
-	-webkit-box-orient: vertical;
-	overflow: hidden;
-	overflow-wrap: anywhere;
-}
-.brd .bd.me {
-	margin: 4px 0;
-	background: var(--panel);
-	outline: 1px solid var(--rule);
-	cursor: default;
-}
-.brd .bd.me i {
-	width: 14px;
-	height: 14px;
-	left: 2px;
-	top: 8px;
-	box-shadow:
-		0 0 4px var(--amber),
-		0 0 18px #d9a44188;
-}
-.brd .bd.me .t {
-	color: var(--parch);
-}
-.brd .bd.me .x {
-	display: block;
-	-webkit-line-clamp: unset;
-	white-space: pre-wrap;
-	max-height: 11.5em;
-	overflow-y: auto;
-	color: var(--parch);
-	margin-top: 3px;
-	scrollbar-width: thin;
-	scrollbar-color: var(--rule) transparent;
-}
-.brd .bd.me .ref,
-.brd #bead .ref {
-	color: var(--amber-hot);
 }
 .brd .strip {
 	display: flex;
@@ -1831,55 +1240,11 @@
 .brd .strip span:hover {
 	text-decoration: underline;
 }
-.brd #bead .chips {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 4px;
-	margin-top: 5px;
-}
-.brd #bead .ch {
-	border: 1px solid var(--btn);
-	padding: 0 5px;
-	color: var(--quiet);
-	cursor: pointer;
-	font-size: 10px;
-}
-.brd #bead .ch:hover {
-	color: var(--parch);
-	border-color: var(--parch);
-}
-.brd #bead .ch.miss {
-	border-color: var(--alarm);
-	color: var(--alarm);
-}
-.brd #bead .miss {
-	color: var(--alarm);
-	padding: 8px 0;
-}
-.brd #bead .res {
-	padding: 3px 0 3px 26px;
-	color: var(--soft);
-	overflow-wrap: anywhere;
-}
-.brd #bead .res a {
-	color: var(--ice);
-}
 @media (prefers-reduced-motion: reduce) {
-	.brd #bead,
-	.brd #bead.on,
-	.brd .bd,
 	.brd .call {
 		transition: none;
 		animation: none;
 	}
-}
-.brd #rail span[data-strand] {
-	cursor: pointer;
-}
-.brd #rail .pulse {
-	width: 6px;
-	height: 6px;
-	margin: 0 4px 0 0;
 }
 .brd #tabs a.quiet {
 	opacity: 0.55;
@@ -1913,18 +1278,10 @@
 .brd .tool.live.run {
 	border-color: #e8a400;
 }
-.brd .tool.live .say {
-	font-style: italic;
-	color: #ddd;
-}
 .brd .tool.live div {
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-}
-.brd #rail em {
-	font-style: normal;
-	color: #e8a400;
 }
 .brd .letter.in {
 	align-self: flex-end;
@@ -1943,7 +1300,7 @@
 .brd .badge.ready {
 	background: #1a8a5a;
 }
-.brd .why.call {
+.brd .why.due {
 	color: #9a6a00;
 	font-weight: 600;
 	border-left: 3px solid #e8a400;
@@ -1956,13 +1313,6 @@
 	cursor: pointer;
 	text-decoration: underline;
 	margin-right: 4px;
-}
-.brd .lrow.me-side,
-.brd .say.me-side {
-	margin-left: 14%;
-	border-left: 0;
-	border-right: 2px solid var(--h);
-	padding: 2px 8px 2px 0;
 }
 .brd .column.threadcol .heading {
 	height: auto;
@@ -1979,24 +1329,6 @@
 	max-height: 30%;
 	overflow-y: auto;
 	scrollbar-width: thin;
-}
-.brd .from-line {
-	display: block;
-	width: 100%;
-	padding: 4px 10px;
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	font-size: 11px;
-	line-height: 16px;
-	color: #444;
-}
-.brd .from-line.open {
-	white-space: pre-wrap;
-	overflow: visible;
-}
-.brd .from-line .th {
-	opacity: 0.65;
 }
 .brd .from-body {
 	margin-top: 4px;
@@ -2021,6 +1353,9 @@
 .brd .topic-row.linked {
 	background: color-mix(in srgb, var(--h) 12%, transparent);
 }
+.brd .topic-row .from-body {
+	display: block;
+}
 .brd .topic-cites {
 	margin-top: 4px;
 }
@@ -2037,33 +1372,6 @@
 	border-bottom: 1px solid #ccc;
 	overscroll-behavior: contain;
 	scrollbar-width: thin;
-}
-.brd .column.threadcol .wishpane {
-	display: flex;
-	margin-bottom: 4px;
-}
-.brd .band .bline {
-	display: none;
-}
-.brd .band.cz {
-	padding: 4px 10px;
-	cursor: pointer;
-}
-.brd .band.cz .wishpane {
-	display: none;
-}
-.brd .band.cz .bline {
-	display: block;
-	white-space: nowrap;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	font-size: 11px;
-}
-.brd .bline .dim {
-	margin-left: 6px;
-}
-.brd .band.cz:hover {
-	background: #fafafa;
 }
 .brd .column.threadcol .band.ex {
 	flex: none;
@@ -2109,22 +1417,14 @@
 	font-size: 11px;
 	white-space: normal;
 }
-.brd .stp-h {
-	font-size: 10px;
-	color: #999;
-	padding: 8px 0 2px 10px;
-}
-.brd .stp-h[data-uk] {
-	cursor: pointer;
-}
 .brd .st {
-	display: flex;
+	display: grid;
+	grid-template-columns: 4ch minmax(0, 1fr);
 	gap: 6px;
 	padding: 2px 0;
 	cursor: pointer;
 }
 .brd .st .sm {
-	flex: 0 0 1.1em;
 	color: #999;
 }
 .brd .st.done {
@@ -2148,101 +1448,6 @@
 	font-size: 10px;
 	margin-left: 4px;
 }
-.brd #bead .rail {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 2px 4px;
-	margin: 4px 0 8px;
-	padding: 4px 0;
-	border-top: 1px solid var(--rule);
-	border-bottom: 1px solid var(--rule);
-}
-.brd #bead .rail .bd.stage {
-	padding: 2px 5px 2px 17px;
-	white-space: nowrap;
-	font-size: 11px;
-}
-.brd #bead .rail .bd.stage i.mk {
-	top: 6px;
-}
-.brd #bead .rail .bd.stage.not {
-	opacity: 0.55;
-}
-.brd #bead .rail em {
-	color: var(--quiet);
-	font-style: normal;
-}
-.brd #bead .rail .bd.stage button[data-act] {
-	font: inherit;
-	font-size: 10px;
-	margin-left: 6px;
-	padding: 0 7px;
-	line-height: 16px;
-	background: none;
-	color: var(--parch);
-	border: 1px solid #5a4a30;
-	cursor: pointer;
-}
-.brd #bead .rail .bd.stage button[data-act]:hover {
-	border-color: var(--parch);
-}
-.brd #bead .rail .bd.stage button[data-act='agree'] {
-	border-color: var(--amber);
-	color: var(--amber);
-}
-.brd #bead .rail .bd.stage button[data-act='done'] {
-	background: var(--ember);
-	border-color: var(--ember);
-	color: var(--void);
-}
-.brd #bead .trace .x a {
-	color: var(--ice);
-}
-.brd #bead .trace .sha {
-	color: var(--amber);
-}
-.brd #bead .trace .x.sl {
-	color: var(--quiet);
-}
-.brd #bead .down:empty {
-	display: none;
-}
-.brd #bead .vb {
-	color: var(--parch);
-}
-.brd #bead .bd i.mk {
-	left: 3px;
-	top: 8px;
-	width: 11px;
-	height: 11px;
-	--ink: var(--parch);
-	border-color: var(--quiet);
-}
-.brd #bead .bd i.mk.on,
-.brd #bead .bd i.mk.x,
-.brd #bead .bd i.mk.c {
-	border-color: var(--ink);
-}
-.brd #bead .bd i.mk.cur {
-	border-color: var(--amber);
-}
-.brd #bead .bd.stage.not .t {
-	color: var(--mute);
-}
-.brd #bead .bd.stage .vb {
-	text-transform: none;
-}
-.brd #bead .bd.hit {
-	background: #ffffff14;
-	transition: background 1.2s;
-}
-.brd .bd.waitv i {
-	border-color: var(--ember);
-}
-.brd .bd.waitv .t,
-.brd .bd.waitv .vb {
-	color: var(--ember-hot);
-}
 .brd .heading .bytes.over {
 	color: #d33;
 }
@@ -2250,6 +1455,10 @@
 /* wvut8 2+3. A letter is a one-line head and two lines of body until a press selects it. Colour at rest is the
    column hue only: the ground is #fff and #fafafa, the hue sits on the column rule, the letter edge and the state
    words; fills, dot grids and the black now-bar go. */
+.brd .letter a.page {
+	display: inline-block;
+	margin-top: 4px;
+}
 .brd .letter .body {
 	display: -webkit-box;
 	-webkit-box-orient: vertical;
@@ -2266,23 +1475,6 @@
 }
 .brd .letter .body {
 	white-space: pre-wrap;
-}
-.brd .wc:not(.open) .wline {
-	display: -webkit-box;
-	-webkit-box-orient: vertical;
-	-webkit-line-clamp: 2;
-	line-clamp: 2;
-	overflow: hidden;
-}
-.brd .lg-sec.waits {
-	color: #171717;
-}
-.brd .lg-sec.waits::after,
-.brd .lg-row.waits {
-	border-color: var(--h);
-}
-.brd .lg-row.waits {
-	background: #fff;
 }
 .brd .letter small {
 	white-space: nowrap;
@@ -2330,11 +1522,11 @@
 .brd .why,
 .brd .red .why,
 .brd .why.mine,
-.brd .why.call,
+.brd .why.due,
 .brd .why.unans {
 	color: #555;
 }
-.brd .why.call {
+.brd .why.due {
 	border-left-color: var(--h);
 }
 .brd .column[data-b='your-call'],
@@ -2429,10 +1621,1636 @@
 	}
 }
 .brd .not-marked,
-.brd .call .k.not-marked,
-.brd .lg-st.not-marked {
+.brd .call .k.not-marked {
 	color: #555;
 	background: #eee;
 	border-radius: 3px;
 	padding: 0 4px;
+}
+
+/* Last in the file, so no later rule for these ids wins. The overview is the first screen on a phone (board-focus
+   design, distance one): its counts line and goal lines open the work views and its rows are the way into a thread,
+   so the work-view buttons (until one is open), the filter tiles and the tab strip leave that screen. */
+@media (max-width: 799px) {
+	.brd nav[aria-label='Work views'].idle,
+	.brd #filters,
+	.brd #tabs {
+		display: none;
+	}
+	/* the settled stack's own 200 px basis comes later than the phone's columns: a full screen, like every column */
+	.brd .column.stack {
+		flex-basis: 100vw;
+	}
+}
+
+/* A desktop (board-focus design, the desktop; his 12001, 12002): the top bar carries the two counts and the resident
+   line across the width; on the left, narrow, the goals then one line per thread, a name and its one most pressing
+   mark (a thread with one wish says it under the name); the middle, wide, is what waits for him with nothing picked,
+   else the goal or the one thread picked; the work-view
+   buttons (until one is open), the filter tiles and the tab strip go, as on a phone. */
+.brd #board > .slot {
+	display: contents;
+}
+.brd #waits,
+.brd .desk,
+.brd .stream {
+	display: none;
+}
+@media (max-width: 799px) {
+	.brd #resident.bare {
+		display: none;
+	}
+}
+@media (min-width: 800px) {
+	.brd nav[aria-label='Work views'].idle,
+	.brd #filters,
+	.brd #tabs,
+	.brd .overview .ov-calls {
+		display: none;
+	}
+	.brd #board > .slot:not(.opened) {
+		display: none;
+	}
+	.brd #resident {
+		flex-direction: row;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 2px 18px;
+	}
+	.brd #resident .open {
+		flex-basis: 100%;
+	}
+	.brd #resident button.closed {
+		flex: 1 1 0;
+		width: auto;
+	}
+	.brd #waits {
+		display: block;
+		flex: 0 0 auto;
+		font: inherit;
+		font-size: 13px;
+		font-weight: 600;
+		background: none;
+		border: 0;
+		border-bottom: 2px solid transparent;
+		padding: 0 0 1px;
+		cursor: pointer;
+		color: inherit;
+	}
+	.brd #waits.on {
+		border-bottom-color: #171717;
+	}
+	.brd #waits .ov-asks {
+		color: #d33;
+	}
+	.brd #waits .none {
+		color: #999;
+		font-weight: 400;
+	}
+	.brd #overview {
+		flex-basis: 360px;
+		border-top: 0;
+	}
+	/* one line per thread: the name, its one mark at the end; one wish's words under the name */
+	.brd .overview .ov-rows li {
+		flex-wrap: wrap;
+		padding: 4px 6px 4px 8px;
+		row-gap: 1px;
+	}
+	.brd .overview .ov-name {
+		flex: 1 1 0;
+		max-width: none;
+	}
+
+	.brd .overview .ov-marks.said {
+		order: 3;
+		flex: 1 0 100%;
+		font-size: 12px;
+	}
+	.brd .overview .ov-goal {
+		padding: 3px 6px;
+	}
+	.brd .overview .ov-goal.opened,
+	.brd .overview .ov-rows li.opened {
+		background: #f2f2f2;
+	}
+	.brd .overview .ov-goal.opened > span:first-child,
+	.brd .overview .ov-rows li.opened .ov-name {
+		font-weight: 600;
+	}
+	.brd #board > .slot > .column,
+	.brd #board > .slot > .column.inbox {
+		flex: 1 1 0;
+		max-width: none;
+		position: static;
+		box-shadow: none;
+	}
+	.brd .overview .ov-fold {
+		display: block;
+	}
+	.brd .desk {
+		display: flex;
+		flex-direction: column;
+		flex: 1 1 0;
+		min-width: 0;
+	}
+	/* the stream of everything: one line of time, each thread a band, the newest at the right */
+	.brd .stream {
+		display: block;
+		flex: 1 1 0;
+		min-width: 0;
+		overflow-y: auto;
+		padding: 14px 24px 24px;
+		--name: 150px;
+	}
+	.brd .stream .st-head {
+		color: #777;
+		font-size: 12px;
+		margin-bottom: 10px;
+	}
+	.brd .stream .st-axis {
+		position: relative;
+		height: 16px;
+		margin-left: var(--name);
+		font-size: 10px;
+		color: #999;
+	}
+	.brd .stream .st-axis span {
+		position: absolute;
+		transform: translateX(-50%);
+	}
+	.brd .stream .st-empty {
+		color: #999;
+		font-size: 12px;
+		padding: 8px 0;
+	}
+	.brd .stream .st-bands {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+	}
+	.brd .stream .st-bands li {
+		display: flex;
+		align-items: center;
+		height: calc(10px + var(--lanes, 1) * 14px);
+		border-bottom: 1px solid #eee;
+	}
+	.brd .stream .st-name {
+		flex: 0 0 var(--name);
+		text-align: left;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		background: none;
+		border: 0;
+		padding: 0 8px 0 0;
+		font: inherit;
+		font-size: 12px;
+		color: #171717;
+		cursor: pointer;
+	}
+	.brd .stream .st-line {
+		position: relative;
+		flex: 1;
+		height: 100%;
+	}
+	.brd .stream .st-tick {
+		position: absolute;
+		top: 0;
+		bottom: 0;
+		border-left: 1px dotted #e4e4e4;
+	}
+	.brd .stream .st-mark {
+		position: absolute;
+		top: calc(5px + var(--lane, 0) * 14px);
+		height: 14px;
+		width: 12px;
+		transform: translateX(-50%);
+		background: none;
+		border: 0;
+		padding: 0 1px;
+		font-size: 12px;
+		line-height: 1;
+		color: #888;
+		cursor: pointer;
+	}
+	/* a wish's moment draws over the letters near it: the wishes are what the board is about */
+	.brd .stream .st-mark.born,
+	.brd .stream .st-mark.delivered,
+	.brd .stream .st-mark.judged {
+		z-index: 2;
+	}
+	.brd .stream .st-mark:hover {
+		z-index: 3;
+	}
+	.brd .desk .messages {
+		flex: 1;
+		min-height: 0;
+		overflow-y: auto;
+		padding: 14px 24px 24px;
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		max-width: 980px;
+	}
+	.brd .desk-h {
+		font-size: 15px;
+		margin: 0 0 4px;
+	}
+	.brd .desk-sub {
+		font-size: 12px;
+		letter-spacing: 0.08em;
+		text-transform: uppercase;
+		color: #666;
+		margin: 10px 0 2px;
+	}
+	.brd .desk .call {
+		font-size: 13px;
+		padding: 8px 10px 8px 12px;
+		border-left: 4px solid var(--h);
+	}
+	.brd .desk .call button {
+		font-size: 12px;
+		line-height: 22px;
+		padding: 0 12px;
+	}
+	.brd .desk .call .more {
+		display: block;
+	}
+	.brd .desk .call.line:not(.detail) {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		padding-top: 4px;
+		padding-bottom: 4px;
+		cursor: pointer;
+	}
+	.brd .desk .call.line:not(.detail) .q {
+		flex: 1;
+		min-width: 0;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.brd .desk .desk-serves {
+		color: var(--quiet);
+		font-size: 12px;
+		margin: 2px 0 4px;
+	}
+	.brd .desk .desk-why {
+		font-size: 12px;
+		margin: 0 0 4px;
+	}
+	.brd .desk .desk-why[data-rank='1'] {
+		font-weight: 600;
+	}
+	.brd .desk .desk-thread {
+		color: var(--parch);
+		border: 0;
+		padding: 0;
+		font-size: inherit;
+		line-height: inherit;
+		text-decoration: underline;
+	}
+	.brd .desk-stands {
+		margin: 0;
+		color: #333;
+	}
+	.brd .desk-goal {
+		display: grid;
+		grid-template-columns: auto 1fr;
+		gap: 2px 12px;
+		margin: 4px 0 8px;
+		font-size: 13px;
+	}
+	.brd .desk-goal dt {
+		color: #666;
+	}
+	.brd .desk-goal dd {
+		margin: 0;
+	}
+	.brd .desk-wishes {
+		list-style: none;
+		margin: 6px 0 0;
+		padding: 0;
+		border-top: 1px solid #ddd;
+	}
+	.brd .desk-wishes button {
+		font: inherit;
+		background: none;
+		border: 0;
+		border-bottom: 1px solid #eee;
+		padding: 5px 2px;
+		width: 100%;
+		text-align: left;
+		cursor: pointer;
+		display: flex;
+		gap: 10px;
+		align-items: baseline;
+	}
+	.brd .desk-wishes .desk-line {
+		flex: 1;
+	}
+	.brd .desk-mark {
+		flex: 0 0 1.2em;
+		text-align: center;
+	}
+	.brd .desk-mark[data-mark='asked'] {
+		color: #d33;
+	}
+	.brd .desk-mark[data-mark='due'] {
+		color: #1a5fd0;
+		font-weight: 700;
+	}
+	.brd .desk-mark[data-mark='agreed'] {
+		color: #888;
+	}
+}
+
+.brd .outline-wish {
+	border-bottom: 1px solid #ddd;
+}
+.brd .outline-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-height: 34px;
+	padding: 4px 6px;
+	width: 100%;
+	text-align: left;
+}
+.brd button.outline-row {
+	border: 0;
+	background: transparent;
+	color: inherit;
+	cursor: pointer;
+}
+.brd button.outline-row:hover {
+	background: #f3f3f3;
+}
+.brd .outline-head {
+	font-weight: 600;
+}
+.brd .outline-text {
+	min-width: 0;
+	flex: 1;
+	overflow-wrap: anywhere;
+}
+.brd .outline-state,
+.brd .outline-text small {
+	color: #666;
+	font-size: 0.85em;
+}
+.brd .outline-children {
+	border-inline-start: 1px solid #d5d5d5;
+	margin-inline-start: 12px;
+	padding-inline-start: 8px;
+	min-width: 0;
+}
+.brd .outline-loose {
+	border-inline-start: 1px dotted #999;
+}
+.brd .outline-history {
+	padding: 6px;
+	color: #666;
+}
+.brd .outline-history summary {
+	cursor: pointer;
+}
+.brd .highlight {
+	outline: 2px solid #9c6b0e;
+	outline-offset: -2px;
+}
+.brd .chat > div,
+.brd .outline-children .letter {
+	width: 100%;
+}
+.brd .letter {
+	--mark-paper: #fff;
+}
+.brd .letter > .mark {
+	margin-inline-end: 6px;
+}
+.brd .desk {
+	--mark-paper: var(--void);
+}
+@media (max-width: 799px) {
+	.brd .overview .messages {
+		display: flex;
+		flex-direction: column;
+	}
+	.brd .ov-rows,
+	.brd .ov-resident {
+		display: contents;
+	}
+	.brd .ov-rows > li[data-thread='inbox'] {
+		order: -2;
+	}
+	.brd .ov-goal {
+		order: -1;
+	}
+	.brd button,
+	.brd .outline-row,
+	.brd .letter,
+	.brd .outline-history summary,
+	.brd #compose textarea {
+		min-height: 44px;
+	}
+	.brd .outline-row {
+		flex-wrap: wrap;
+	}
+	.brd .outline-text {
+		flex-basis: 55%;
+	}
+	.brd .outline-children {
+		margin-inline-start: 6px;
+		padding-inline-start: 6px;
+	}
+}
+
+/* The same counted thread rows stand on both widths. */
+
+.brd .overview .ov-marks {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 4px;
+}
+.brd .overview .ov-marks button[data-row-wish] {
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+	width: auto;
+	padding-inline: 4px;
+}
+.brd .overview .ov-rows > li {
+	min-height: 44px;
+}
+.brd .outline-state > .mark {
+	margin-inline-end: 3px;
+}
+.brd .letter.notice {
+	--mark-paper: #fafafa;
+}
+
+.brd .outline-tag {
+	margin-inline-start: 6px;
+}
+.brd .outline-row button[data-act] {
+	border: 1px solid #b1aa9b;
+	padding: 4px 8px;
+	background: #fff;
+	cursor: pointer;
+}
+.brd .outline-row button[data-act='agree'],
+.brd .outline-row button[data-act='answer'] {
+	border-color: #9c6b0e;
+}
+.brd .outline-row button[data-act]:hover {
+	background: #f8f4ed;
+}
+.brd .overview .ov-rows li {
+	align-items: center;
+}
+.brd .overview .ov-marks:not(.said) {
+	justify-content: flex-end;
+}
+.brd .overview .ov-n:has(.mark[data-kind='move']) {
+	white-space: nowrap;
+}
+
+/* the wish a jump opened above the conversation, with its close */
+.brd .conversation-wish {
+	position: relative;
+	border-bottom: 1px solid #eee;
+}
+.brd .desk-chat .conversation-wish .outline-row:has(button[data-act]) {
+	flex-wrap: wrap;
+}
+.brd .desk-chat .conversation-wish .outline-row:has(button[data-act]) .outline-text {
+	flex-basis: calc(100% - 32px);
+}
+.brd .conversation-wish > .close {
+	position: absolute;
+	top: 2px;
+	right: 4px;
+	z-index: 1;
+	border: 0;
+	background: none;
+	font: inherit;
+	font-size: 14px;
+	cursor: pointer;
+	color: #555;
+}
+.brd .missed {
+	color: #b03030;
+}
+/* the conversation's head is as tall as what it says: a fixed 150 px left an empty band above the calls line */
+@media (min-width: 800px) {
+	.brd .column.inbox .heading {
+		height: auto;
+		max-height: 150px;
+	}
+}
+
+.brd .write-area {
+	flex-shrink: 0;
+}
+.brd .draft-shelf {
+	--draft-row-height: 37px;
+	padding: 4px 16px;
+	border-top: 1px solid #bbb;
+	background: #fff;
+}
+.brd .draft-list {
+	max-height: calc(3 * var(--draft-row-height));
+	overflow-y: auto;
+	overscroll-behavior-y: contain;
+	background: #f8f8f8;
+}
+.brd .draft-total {
+	margin: 0;
+	padding: 4px 8px;
+	color: #525252;
+}
+.brd .draft-live-slot {
+	/* Typing the first character must leave the kept rows where they were. */
+	min-height: var(--draft-row-height);
+}
+.brd .draft-live small {
+	color: #525252;
+}
+.brd .draft-row {
+	display: flex;
+	box-sizing: border-box;
+	height: var(--draft-row-height);
+	border-bottom: 1px solid #eee;
+	gap: 4px;
+}
+.brd .draft-row button,
+.brd .draft-count {
+	color: inherit;
+	background: transparent;
+	border: 0;
+	font: inherit;
+	padding: 4px 8px;
+	min-height: 36px;
+	cursor: pointer;
+}
+.brd .draft-pick,
+.brd .draft-now {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex: 1;
+	min-width: 0;
+	text-align: left;
+}
+.brd .draft-pick span,
+.brd .draft-now span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.brd .draft-pick small,
+.brd .draft-now small {
+	margin-left: auto;
+	white-space: nowrap;
+}
+.brd .draft-drop,
+.brd .draft-count {
+	color: #525252;
+}
+.brd #compose textarea {
+	min-width: 0;
+}
+@media (max-width: 799px) {
+	.brd .draft-shelf {
+		--draft-row-height: 45px;
+		padding-inline: 8px;
+	}
+	.brd .draft-row button,
+	.brd .draft-count {
+		min-height: 44px;
+	}
+	.brd #compose button {
+		padding-inline: 8px;
+	}
+	/* From the second line (Composer's `multi`) the box is a row of its own and the buttons one row beneath it, in the
+	   same order: the face and + at the left, stash and send at the right. */
+	.brd #compose.multi {
+		flex-wrap: wrap;
+	}
+	.brd #compose.multi .say-wrap {
+		order: -1;
+		flex-basis: 100%;
+	}
+	.brd #compose.multi .attach {
+		margin-right: auto;
+	}
+}
+
+/* the conversation's two jumps, to the top and the newest letter, held at the bottom right of its pane as it
+   scrolls. Never a position on the column: the conversation's own sticky place on a desktop, and on a phone its
+   offset, come from .column.inbox (a relative there moved it over the next column, 2026-11-30). */
+.brd .jumps {
+	position: sticky;
+	bottom: 10px;
+	height: 0;
+	z-index: 2;
+}
+.brd .jumps > div {
+	position: absolute;
+	right: 2px;
+	bottom: 0;
+	display: flex;
+	flex-direction: column;
+	align-items: flex-end;
+	gap: 6px;
+}
+.brd .jumps button {
+	font: inherit;
+	font-size: 12px;
+	color: #333;
+	background: #fff;
+	border: 1px solid #bbb;
+	border-radius: 14px;
+	padding: 4px 10px;
+	cursor: pointer;
+	box-shadow: 0 1px 3px rgb(0 0 0 / 0.15);
+}
+
+/* a column's title row: the way back, the thread mark, the name, and the forge at the right edge */
+.brd .column h2 {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	white-space: nowrap;
+}
+.brd .column h2 .name {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.brd .column h2 a.forge {
+	margin-left: auto;
+	padding: 0 4px;
+}
+.brd .column h2 .unsettle {
+	float: none;
+}
+.brd .heading .state .pulse {
+	margin: 0 6px 0 0;
+}
+.brd .heading .state[data-say='due'] .say {
+	color: #9a6a00;
+	font-weight: 600;
+}
+.brd .heading .state[data-say='mine'] .say {
+	color: #3a6fb0;
+}
+@media (max-width: 799px) {
+	.brd .column h2 .home {
+		min-width: 44px;
+		margin: -8px 0 -8px -12px;
+		padding: 8px 0 8px 12px;
+		text-align: left;
+	}
+}
+
+/* First-screen switch and the one card (drawings E1–E3, F5, G4). New selectors, so the
+   dark .call chip and the overview's borderless button reset stay on everything else.
+   .overview button clears background and border; .sw comes later and puts them back. */
+.brd .overview .sw {
+	display: grid;
+	grid-template-columns: 1fr 1fr 1fr;
+	border-bottom: 1px solid #171717;
+	flex: 0 0 auto;
+	background: #fff;
+}
+.brd .overview .sw button {
+	font: inherit;
+	color: #171717;
+	background: #fff;
+	border: 0;
+	border-right: 1px solid #d9d4c8;
+	padding: 8px 10px;
+	text-align: left;
+	cursor: pointer;
+	position: relative;
+	white-space: nowrap;
+}
+.brd .overview .sw button:last-child {
+	border-right: 0;
+}
+.brd .overview .sw b {
+	font-size: 19px;
+	font-weight: 700;
+}
+.brd .overview .sw b svg.mark,
+.brd .call.fcard .goal svg.mark {
+	vertical-align: -0.15em;
+}
+.brd .overview .sw .w {
+	display: block;
+	font-size: 11px;
+	font-weight: 400;
+	color: #666;
+}
+.brd .overview .sw button.hot {
+	background: #fff1f0;
+}
+.brd .overview .sw button.hot b {
+	color: #d33;
+}
+.brd .overview .sw button.on {
+	background: #171717;
+}
+.brd .overview .sw button.on b,
+.brd .overview .sw button.on .w {
+	color: #fff;
+}
+.brd .overview .sw button.bulge {
+	outline: 3px solid #d33;
+	outline-offset: -3px;
+	transform: scale(1.06);
+	background: #ffe1de;
+	z-index: 2;
+}
+.brd .overview .sw button.bulge i {
+	position: absolute;
+	top: 4px;
+	right: 8px;
+	background: #d33;
+	color: #fff;
+	font-style: normal;
+	font-size: 11px;
+	border-radius: 9px;
+	padding: 0 6px;
+}
+.brd .overview .fsub {
+	display: flex;
+	justify-content: space-between;
+	flex: 0 0 auto;
+	padding: 5px 12px;
+	border-bottom: 1px solid #f0c8c4;
+	font-size: 12px;
+	color: #666;
+}
+.brd .overview .focus-list {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+}
+.brd .overview .focus-empty {
+	margin: 8px 12px;
+	color: #666;
+	font-size: 13px;
+}
+.brd .call.fcard {
+	display: block;
+	background: #fff;
+	color: #171717;
+	margin: 5px 12px;
+	border: 1px solid #f0c8c4;
+	border-left: 5px solid #d33;
+	padding: 7px 10px;
+	font-size: 13.5px;
+	line-height: 1.35;
+	cursor: pointer;
+}
+.brd .call.fcard:hover {
+	background: #fff;
+}
+.brd .call.fcard .k {
+	display: flex;
+	justify-content: space-between;
+	gap: 8px;
+	font-size: 12px;
+	letter-spacing: 0;
+	text-transform: none;
+	color: #171717;
+	font-weight: 400;
+}
+.brd .call.fcard .rank {
+	display: inline-block;
+	min-width: 16px;
+	text-align: center;
+	background: #171717;
+	color: #fff;
+	font-size: 11px;
+	margin-right: 4px;
+}
+.brd .call.fcard .goal {
+	color: #666;
+}
+.brd .call.fcard .sentence {
+	margin: 2px 0;
+}
+.brd .call.fcard .why {
+	font-size: 11.5px;
+	color: #666;
+	margin: 0 0 4px;
+}
+.brd .call.fcard .why.desk-why[data-rank='1'] {
+	font-weight: 600;
+}
+.brd .call.fcard button.chip {
+	font: inherit;
+	font-size: inherit;
+	line-height: inherit;
+	color: #171717;
+	background: none;
+	border: 0;
+	border-left: 3px solid var(--h, #999);
+	padding: 0 0 0 5px;
+	cursor: pointer;
+}
+.brd .call.fcard .btns {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin-top: 4px;
+}
+.brd .call.fcard .btns button {
+	font: inherit;
+	font-size: 12.5px;
+	line-height: 1.4;
+	padding: 1px 10px;
+	background: #fff;
+	color: #171717;
+	border: 1px solid #171717;
+	cursor: pointer;
+}
+.brd .call.fcard .btns button.p,
+.brd .call.fcard.ask .btns button[data-act='done'],
+.brd .call.fcard .btns button[data-act='agree'] {
+	background: #171717;
+	color: #fff;
+	border-color: #171717;
+}
+.brd .call.fcard button.later {
+	font: inherit;
+	font-size: 12px;
+	background: none;
+	color: #666;
+	border: 0;
+	padding: 0;
+	cursor: pointer;
+}
+.brd .fresh {
+	padding: 0 8px 6px;
+}
+.brd .fresh .call.fcard {
+	margin: 0;
+	border-color: #171717;
+	box-shadow: 0 -6px 18px #0003;
+}
+
+.brd .tree .wg {
+	display: flex;
+	gap: 8px;
+	align-items: baseline;
+	padding: 9px 12px 3px;
+	font-weight: 700;
+}
+.brd .tree .wg .c {
+	margin-left: auto;
+	font-weight: 400;
+	color: #666;
+}
+.brd .tree .wg.none {
+	color: #666;
+	font-weight: 400;
+}
+.brd .tree button.wg-name {
+	font: inherit;
+	font-weight: 700;
+	background: none;
+	border: 0;
+	padding: 0;
+	color: inherit;
+	cursor: pointer;
+}
+.brd .tree button.wg-name.opened {
+	text-decoration: underline;
+}
+.brd .tree .kids {
+	margin: 0 0 4px 18px;
+	border-left: 1px solid #bbb;
+}
+.brd .tree .tl {
+	display: flex;
+	gap: 10px;
+	align-items: baseline;
+	padding: 6px 12px 6px 10px;
+}
+.brd .tree .tl.opened {
+	background: #f6f1e7;
+}
+.brd .tree button.chip {
+	font: inherit;
+	font-size: inherit;
+	line-height: inherit;
+	color: #171717;
+	background: none;
+	border: 0;
+	border-left: 3px solid var(--h, #999);
+	padding: 0 0 0 5px;
+	cursor: pointer;
+	flex: 0 0 auto;
+}
+.brd .tree .s {
+	color: #666;
+	font-size: 13px;
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.brd .tree .also {
+	color: #888;
+	font-size: 12px;
+	white-space: nowrap;
+}
+.brd .tree .aq {
+	color: #c22;
+	font-weight: 700;
+}
+.brd .tree svg.mark {
+	vertical-align: -0.15em;
+}
+.brd .ov-fold .aside .tl {
+	display: flex;
+	gap: 10px;
+	align-items: baseline;
+	padding: 6px 0;
+}
+.brd .ov-fold .aside .tl.opened {
+	background: #f6f1e7;
+}
+.brd .ov-fold .aside button.chip {
+	font: inherit;
+	font-size: inherit;
+	line-height: inherit;
+	color: #171717;
+	background: none;
+	border: 0;
+	border-left: 3px solid var(--h, #999);
+	padding: 0 0 0 5px;
+	cursor: pointer;
+	flex: 0 0 auto;
+}
+
+/* The opened thread occupies the phone. The conversation remains the neighbouring scroll panel. */
+@media (max-width: 799px) {
+	.brd.sheet-open #overview .messages {
+		opacity: 0.45;
+	}
+	.brd.sheet-open #board > .slot.as-sheet {
+		display: flex;
+		flex-direction: column;
+		position: fixed;
+		z-index: 30;
+		left: 0;
+		right: 0;
+		bottom: 0;
+		top: 0;
+		overscroll-behavior: contain;
+		background: #fff;
+		overflow: hidden;
+	}
+	.brd.sheet-open #board > .slot.as-sheet > .column {
+		flex: 1 1 auto;
+		width: auto;
+		max-width: none;
+		min-height: 0;
+		border-top: 0;
+	}
+	.brd #board > .as-sheet .heading .name {
+		color: var(--h);
+	}
+	.brd #board > .as-sheet .state,
+	.brd #board > .as-sheet .nowbar .stn {
+		color: #595959;
+	}
+	.brd .as-sheet > .write-area {
+		background: white;
+		padding-bottom: env(safe-area-inset-bottom);
+	}
+	.brd .sheet-call {
+		margin-bottom: 12px;
+	}
+	.brd .grip {
+		flex: 0 0 auto;
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		width: 100%;
+		padding: 8px 12px 6px;
+		border: 0;
+		border-bottom: 1px solid #e6e1d6;
+		background: #fff;
+		color: #888;
+		font: inherit;
+		font-size: 11px;
+		cursor: grab;
+		touch-action: none;
+	}
+	.brd .grip i {
+		width: 36px;
+		height: 4px;
+		border-radius: 2px;
+		background: #ccc;
+		display: block;
+	}
+}
+
+/* The conversation and thread use the same pull-up controls. */
+.brd #resident .seat-conversation {
+	display: flex;
+	align-items: baseline;
+	gap: 9px;
+	min-width: 0;
+	max-width: 100%;
+	padding: 2px 0;
+	border: 0;
+	background: transparent;
+	color: inherit;
+	text-align: left;
+	font: inherit;
+	cursor: pointer;
+}
+.brd .seat-face {
+	flex: 0 0 42px;
+	font-weight: 700;
+}
+.brd .seat-line {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.brd .seat-line.working::before {
+	content: '';
+	display: inline-block;
+	width: 6px;
+	height: 6px;
+	margin-right: 7px;
+	border-radius: 50%;
+	background: #c23b30;
+}
+.brd .conversation-sheet {
+	position: fixed;
+	z-index: 31;
+	inset: max(16dvh, 118px) 0 0;
+	display: flex;
+	flex-direction: column;
+	background: #fff;
+	border: 1px solid #25211d;
+	border-bottom: 0;
+	box-shadow: 0 -8px 28px rgb(0 0 0 / 0.2);
+	overflow: hidden;
+}
+.brd .conversation-sheet .chat-head {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	padding: 0 12px 0 10px;
+	border-bottom: 1px solid #e6e1d6;
+}
+.brd .conversation-sheet h2 {
+	flex: 1;
+	margin: 0;
+	font-family: system-ui, sans-serif;
+	font-size: 18px;
+	font-weight: 500;
+}
+.brd .conversation-sheet .chat-head .home {
+	min-width: 44px;
+	min-height: 44px;
+	border: 0;
+	background: none;
+	color: inherit;
+	font-size: 22px;
+	cursor: pointer;
+}
+/* who is in the seat, after the name in the conversation bar (his 12400): small and grey, on one line. Where the bar is
+   short, the state goes first, then the model; the engine stays. */
+.brd .chat-head {
+	container: seat-bar / inline-size;
+}
+.brd .chat-head .seat-who {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	color: #8a857c;
+	font-size: 12px;
+	font-weight: 400;
+}
+.brd .conversation-sheet .chat-head:has(.seat-who) h2 {
+	flex: 0 0 auto;
+}
+@container seat-bar (max-width: 330px) {
+	.brd .chat-head .seat-engine ~ .seat-state {
+		display: none;
+	}
+}
+@container seat-bar (max-width: 270px) {
+	.brd .chat-head .seat-model {
+		display: none;
+	}
+}
+/* the resident's face (Face.svelte): ink and moving while a body works, grey and still when none does */
+.brd .face {
+	flex: 0 0 auto;
+	min-width: 44px;
+	min-height: 44px;
+	padding: 0 4px;
+	border: 0;
+	background: none;
+	color: #6b6358;
+	font: inherit;
+	font-weight: 700;
+	white-space: nowrap;
+	cursor: pointer;
+}
+.brd .face.awake {
+	color: #171717;
+}
+.brd #compose .face {
+	align-self: center;
+	padding: 0 4px;
+}
+.brd .conversation-sheet .grip {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex: 0 0 auto;
+	padding: 8px 22px 6px;
+	border: 0;
+	background: transparent;
+	color: #60584d;
+	font: inherit;
+	font-size: 11px;
+	cursor: grab;
+	touch-action: none;
+}
+.brd .conversation-sheet .grip i,
+.brd .write-grip i {
+	display: block;
+	width: 36px;
+	height: 4px;
+	border-radius: 2px;
+	background: #a59c8e;
+}
+.brd .conversation-sheet .messages {
+	min-height: 0;
+	padding: 0;
+}
+.brd .conversation-sheet > .write-area {
+	padding-bottom: env(safe-area-inset-bottom);
+}
+.brd .chat-page {
+	display: block;
+	margin: 8px auto 0;
+	padding: 8px;
+	border: 0;
+	background: transparent;
+	color: #51493e;
+	text-decoration: underline;
+	cursor: pointer;
+}
+.brd .write-grip {
+	display: grid;
+	place-items: center;
+	width: 100%;
+	min-height: 24px;
+	border: 0;
+	background: transparent;
+	cursor: grab;
+	touch-action: none;
+}
+@media (max-width: 799px) {
+	.brd #resident.bare {
+		display: flex;
+	}
+	.brd #resident button.closed {
+		display: none;
+	}
+	/* a full screen, the way a thread opens */
+	.brd .conversation-sheet {
+		top: 0;
+		border: 0;
+		box-shadow: none;
+	}
+}
+@media (min-width: 800px) {
+	.brd .conversation-sheet {
+		width: min(660px, calc(100vw - 48px));
+		margin-inline: auto;
+	}
+}
+
+/* the box and the corner mark that opens the writing page */
+.brd .say-wrap {
+	position: relative;
+	flex: 1;
+	min-width: 0;
+	display: flex;
+	align-items: flex-end;
+}
+/* the mark sits on the box's top edge, outside the text's flow, so it takes none of the line */
+.brd #compose .say-expand {
+	position: absolute;
+	top: -12px;
+	right: 6px;
+	min-height: 0;
+	width: 30px;
+	height: 22px;
+	line-height: 1;
+	padding: 0;
+	border: 1px solid #bbb;
+	background: #fff;
+	color: #222;
+	cursor: pointer;
+}
+/* the writing page: a dialog in the top layer, so no sheet clips it. Whole screen on a phone */
+.brd .write-page {
+	position: fixed;
+	inset: 0;
+	width: 100%;
+	max-width: none;
+	height: 100dvh;
+	max-height: none;
+	margin: 0;
+	padding: 0;
+	border: 0;
+	background: #fff;
+	color: inherit;
+}
+.brd .write-page[open] {
+	display: flex;
+}
+.brd .write-page::backdrop {
+	background: rgb(0 0 0 / 0.33);
+}
+.brd .wp-body {
+	display: flex;
+	flex-direction: column;
+	flex: 1;
+	min-width: 0;
+	min-height: 0;
+}
+.brd .wp-top,
+.brd .wp-foot {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	padding: 8px 12px;
+	flex: 0 0 auto;
+}
+.brd .wp-top {
+	border-bottom: 1px solid #222;
+	padding-top: max(8px, env(safe-area-inset-top));
+}
+.brd .wp-foot {
+	border-top: 1px solid #ddd;
+	color: #525252;
+	font-size: 12.5px;
+	padding-bottom: max(8px, env(safe-area-inset-bottom));
+}
+.brd .wp-where {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.brd .wp-top button,
+.brd .wp-foot button {
+	font: inherit;
+	min-height: 44px;
+	min-width: 44px;
+	padding: 0 14px;
+	background: #fff;
+	border: 1px solid #222;
+	cursor: pointer;
+}
+.brd .wp-top .wp-back {
+	border-color: transparent;
+	padding-left: 0;
+	text-align: left;
+}
+.brd .wp-top .wp-send {
+	background: #222;
+	color: #fff;
+}
+.brd .wp-top button:disabled,
+.brd .wp-foot button:disabled {
+	opacity: 0.5;
+}
+.brd .write-page textarea.wp-text {
+	flex: 1;
+	min-height: 0;
+	box-sizing: border-box;
+	width: 100%;
+	max-width: 68ch;
+	margin-inline: auto;
+	padding: 14px 16px;
+	border: 0;
+	outline: 0;
+	resize: none;
+	font: inherit;
+	font-size: 16px;
+	line-height: 1.55;
+	background: transparent;
+}
+@media (min-width: 800px) {
+	.brd .write-page {
+		inset: 0;
+		width: min(1080px, calc(100vw - 120px));
+		height: calc(100vh - 60px);
+		margin: auto;
+		border: 2px solid #222;
+		box-shadow: 0 12px 40px rgb(0 0 0 / 0.4);
+	}
+	.brd .write-page textarea.wp-text {
+		padding-block: 22px;
+	}
+}
+
+/* A verdict's result as one strip under the sentence (G5, G7), and the same result opened in the thread's sheet (G6). */
+.brd .call.fcard .result-strip {
+	text-decoration: none;
+	box-sizing: border-box;
+	display: flex;
+	align-items: baseline;
+	gap: 8px;
+	width: 100%;
+	margin: 6px 0 2px;
+	padding: 5px 8px;
+	font: inherit;
+	font-size: 12.5px;
+	text-align: left;
+	color: #171717;
+	background: #fafafa;
+	border: 1px solid #e0e0e0;
+	cursor: pointer;
+}
+.brd .call.fcard .result-strip .rs-kind {
+	color: #171717;
+	font-weight: 600;
+	flex: 0 0 auto;
+}
+.brd .call.fcard .result-strip .rs-line {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	color: #666;
+	font-size: 11.5px;
+}
+.brd .call.fcard .result-strip .rs-go {
+	flex: 0 0 auto;
+	color: #666;
+}
+.brd .sheet-call .opened-result {
+	margin: 8px 0 4px;
+	padding: 8px 10px;
+	border: 1px solid #bbb;
+	background: #fff;
+	font-size: 12.5px;
+	line-height: 1.45;
+	overflow-wrap: anywhere;
+}
+.brd .sheet-call .opened-result p {
+	margin: 4px 0;
+}
+.brd .sheet-call .opened-result img {
+	display: block;
+	max-width: 100%;
+}
+.brd .call.fcard .btns.pinned-btns {
+	position: sticky;
+	bottom: 0;
+	z-index: 1;
+	margin: 6px -10px -7px;
+	padding: 8px 10px;
+	background: #fff;
+	border-top: 1px solid #171717;
+}
+
+/* Three columns (slice 5, desk-flow layout A): from 1200 px the places at 390, the brnrd chat at 400, the picked thread
+   in the rest, drawn as the phone's thread screen, or one quiet line while nothing is picked. Last in the file, so the
+   800 px desktop rules above stand under it. */
+@media (min-width: 1200px) {
+	.brd #overview {
+		flex: 0 0 390px;
+	}
+}
+/* desk-flow, layout A: from 800 px the places, then the brnrd chat or the picked thread, each a column with its own
+   write box; from 1200 px the chat and the thread stand side by side. */
+@media (min-width: 800px) {
+	.brd #board > .desk-chat,
+	.brd #board > .slot.opened {
+		display: flex;
+		flex-direction: column;
+		flex: 1 1 0;
+		min-width: 0;
+		min-height: 0;
+	}
+	.brd #board > .desk-chat {
+		border-right: 1px solid #aaa;
+		background: #fff;
+	}
+	@media (min-width: 1200px) {
+		.brd #board > .desk-chat {
+			flex: 0 0 400px;
+		}
+	}
+	.brd .desk-chat .chat-head {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		flex: 0 0 auto;
+		padding: 0 12px 0 6px;
+		border-bottom: 1px solid #e6e1d6;
+	}
+	.brd .desk-chat h2 {
+		margin: 0;
+		font-size: 15px;
+		font-weight: 700;
+	}
+	.brd .desk-chat .messages {
+		min-height: 0;
+		padding: 0;
+	}
+	/* a picked Yours card in no thread stands where its thread would */
+	.brd #board > .desk-ask {
+		flex: 1 1 0;
+		min-width: 0;
+		max-width: 720px;
+		margin: 0;
+		padding: 20px 24px;
+		overflow: auto;
+	}
+	.brd #board > .desk-none {
+		flex: 1 1 0;
+		min-width: 0;
+		margin: 0;
+		padding: 28px 24px;
+		color: #777;
+	}
+	.brd #board > .slot.opened > .column {
+		flex: 1 1 0;
+		min-height: 0;
+		border-top: 0;
+	}
+	.brd .sheet-call {
+		margin-bottom: 12px;
+	}
+	.brd .column h2 .shut {
+		margin-left: auto;
+		padding: 0 4px;
+		font: inherit;
+		color: inherit;
+		background: none;
+		border: 0;
+		cursor: pointer;
+	}
+	.brd .column h2 .shut + a.forge {
+		margin-left: 0;
+	}
+
+	/* The two write boxes (Composer's `box`): the thread's carries suffixed ids, so the rules keyed on #compose and #refs are
+	   stated again for it. */
+	.brd #compose-thread {
+		flex-shrink: 0;
+		border-top: 5px solid var(--h);
+		padding: 10px 16px;
+		display: flex;
+		gap: 10px;
+		align-items: stretch;
+		background: #fff;
+	}
+	.brd #compose-thread label {
+		color: var(--h);
+		font-weight: bold;
+		align-self: center;
+		white-space: nowrap;
+	}
+	.brd #compose-thread textarea {
+		flex: 1;
+		min-width: 0;
+		box-sizing: border-box;
+		width: 100%;
+		font: inherit;
+		font-size: 14px;
+		line-height: 1.4;
+		resize: none;
+		border: 1px solid #bbb;
+		padding: 6px 8px;
+	}
+	.brd #compose-thread button {
+		font: inherit;
+		padding: 0 18px;
+	}
+	.brd #compose-thread .err,
+	.brd #compose-thread .note {
+		color: #b00;
+		font-size: 11px;
+		align-self: center;
+	}
+	.brd #compose-thread .note {
+		color: #525252;
+	}
+	.brd #compose-thread .say-expand {
+		position: absolute;
+		top: -12px;
+		right: 6px;
+		min-height: 0;
+		width: 30px;
+		height: 22px;
+		line-height: 1;
+		padding: 0;
+		border: 1px solid #bbb;
+		background: #fff;
+		color: #222;
+		cursor: pointer;
+	}
+	.brd #refs-thread:empty {
+		display: none;
+	}
+	.brd #refs-thread {
+		flex-shrink: 0;
+		padding: 4px 16px;
+		font-size: 11px;
+		border-top: 1px solid #eee;
+		display: flex;
+		gap: 6px 14px;
+		flex-wrap: wrap;
+		background: #fff;
+	}
+	.brd #refs-thread .ref.miss {
+		color: #c22;
+		border-bottom-style: solid;
+	}
+	.brd #refs-thread .dim {
+		border: 0;
+	}
+	.brd #board > .desk-chat > .write-area,
+	.brd #board > .slot.opened > .write-area {
+		flex: 0 0 auto;
+	}
+	/* Two boxes share the width, so each form is two rows: the text area alone at the full inner width, then the
+	   label at the left and the buttons at the right with the error or note between. In one row a 400 px form left
+	   the text area 125 px once a draft count and send stood beside it (measured at 1261, 2026-12-01). */
+	.brd #board > .desk-chat #compose,
+	.brd #compose-thread {
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px 10px;
+	}
+	.brd #board > .desk-chat #compose .say-wrap,
+	.brd #compose-thread .say-wrap {
+		order: 0;
+		flex: 1 0 100%;
+	}
+	.brd #board > .desk-chat #compose > label,
+	.brd #compose-thread > label {
+		order: 1;
+		margin-right: auto;
+	}
+	.brd #board > .desk-chat #compose > .err,
+	.brd #board > .desk-chat #compose > .note,
+	.brd #compose-thread > .err,
+	.brd #compose-thread > .note {
+		order: 1;
+		flex: 1 1 0;
+		min-width: 0;
+	}
+	.brd #board > .desk-chat #compose > button,
+	.brd #compose-thread > button {
+		order: 2;
+		min-height: 28px;
+		padding: 0 12px;
+	}
+}
+
+/* A thumb needs 44 by 44 on the corner mark; the mark itself keeps its size. The area reaches down and to both sides,
+   never above the mark: the mark already sits on the composer's top edge. */
+@media (max-width: 799px) {
+	.brd #compose .say-expand::after {
+		content: '';
+		position: absolute;
+		left: 50%;
+		top: 0;
+		width: 44px;
+		height: 44px;
+		transform: translateX(-50%);
+	}
 }

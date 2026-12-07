@@ -438,3 +438,77 @@ def test_a_clone_another_room_borrows_objects_from_goes_only_once_the_borrower_h
     assert not alternates.exists() or str(lender) not in alternates.read_text()
     assert git(borrower, "log", "--oneline", "-1").stdout.strip()
     assert any(line.startswith(f"unlent {lender}") for line in lines)
+
+
+def test_a_large_tree_is_unlinked_outside_the_loom_process(tmp_path, monkeypatch):
+    """In-process rmtree unlinks every file here. The pass's process unlinks none.
+
+    The literal is an empty list, not a fraction of the file count. A child does
+    the walk, so this process's CPU (what the gauge reads) does not include it.
+    """
+    import os
+    home = Home(tmp_path / "home", install="0001")
+    init_self(home.root, person="test")
+    room = _ended(home, "fat", "0001-fat", 8)
+    bulk = room / "bulk"
+    files = 0
+    for i in range(8):
+        directory = bulk / str(i)
+        directory.mkdir(parents=True)
+        for j in range(40):
+            (directory / str(j)).write_text("x")
+            files += 1
+    assert files == 320
+    unlinks = []
+    real = os.unlink
+
+    def counted(path, *args, dir_fd=None, **kwargs):
+        # rmtree's fd walk passes the bare name with dir_fd; a path walk passes the full path.
+        if dir_fd is not None or os.fsdecode(path).startswith(str(bulk)):
+            unlinks.append(os.fsdecode(path))
+        return real(path, *args, dir_fd=dir_fd, **kwargs)
+
+    monkeypatch.setattr(os, "unlink", counted)
+    lines = []
+    reap.Reaper(home, lambda _home, line: lines.append(line))._remove(bulk, "clone", room.name)
+    assert not bulk.exists()
+    assert unlinks == []
+    assert any(line.startswith("reaped clone ") for line in lines)
+    assert _reaped(home)["rooms/0001-fat/bulk"].data["bytes"] > 0
+
+
+def test_judging_clones_folds_the_pass_ledger_once(tmp_path, monkeypatch):
+    """A clone's leftovers used to read the ledger and fold it again.
+
+    The literals are 2 folds (the pass, then the rooms-kept notice, which
+    re-reads after room.reaped facts were appended) and no read of the ledger
+    from leftovers itself. On the in-process pass this fixture folds 12 times.
+    """
+    from brr.loom.runtime import leftovers as leftovers_mod
+    from brr.loom.runtime import project
+    home = Home(tmp_path / "home", install="0001")
+    init_self(home.root, person="test")
+    _project(tmp_path, home, [("0001-a", 3), ("0001-b", 3), ("0001-c", 3),
+                              ("0001-dirty", 8), ("0001-latest", 3)])
+    dirty = home.room("0001-dirty") / "widget"
+    (dirty / "draft.md").write_text("only here")
+    folds, reads = [], []
+    real_fold, real_read = project._fold, leftovers_mod.read_facts
+
+    def counted_fold(facts):
+        folds.append(1)
+        return real_fold(facts)
+
+    def counted_read(asked, *args, **kwargs):
+        reads.append(1)
+        return real_read(asked, *args, **kwargs)
+
+    monkeypatch.setattr(project, "_fold", counted_fold)
+    monkeypatch.setattr(leftovers_mod, "read_facts", counted_read)
+    reap.Reaper(home, lambda *_: None).reap()
+    assert len(folds) == 2
+    assert reads == []
+    assert (dirty / "draft.md").read_text() == "only here"
+    for strand in ("0001-a", "0001-b", "0001-c"):
+        assert not (home.room(strand) / "widget").exists(), strand
+    assert (home.room("0001-latest") / "widget" / ".git").exists()

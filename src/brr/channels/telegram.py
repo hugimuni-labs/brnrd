@@ -297,6 +297,23 @@ def _open_fence(text: str) -> str | None:
     return open_line
 
 
+#: A bot's upload limits: https://core.telegram.org/bots/api#sending-files
+PHOTO_MAX = 10 * 2**20
+DOCUMENT_MAX = 50 * 2**20
+_PHOTO_SUFFIXES = (".jpg", ".jpeg", ".png", ".webp")
+
+
+def file_method(name: str, size: int) -> tuple[str, str]:
+    """``(Bot API method, multipart field)`` for sending a file named *name*.
+
+    A picture Telegram can show inline goes as a photo; anything else, or a
+    picture past the photo limit, goes as a document under its own name.
+    """
+    if name.lower().endswith(_PHOTO_SUFFIXES) and size <= PHOTO_MAX:
+        return "sendPhoto", "photo"
+    return "sendDocument", "document"
+
+
 @dataclass(frozen=True)
 class MessagePolicy:
     """A home's explicit policy for splitting an outbound body."""

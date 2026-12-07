@@ -13,7 +13,7 @@
 		type AccountRead
 	} from '$lib/accountPage';
 	import '$lib/board/ui/board.css';
-	import { forget } from '$lib/board/cache';
+	import { forget, loomLine } from '$lib/board/cache';
 
 	// It wears the board's look (his 11408: the old style was the dashboard's
 	// dark panels): the board's header bar, one column with its top rule, mono
@@ -21,6 +21,18 @@
 	// dashboard and keep its classes; the skin below restyles them here only.
 	let account = $state<AccountRead | null>(null);
 	let board = $state<'checking' | 'ready' | 'missing' | 'refused'>('checking');
+	// What brnrd.dev's top bar no longer carries (desk-flow §4, his 12371): the board's last loom line, and
+	// `show internal`, read by the board when it opens (board.svelte.ts `showAll`).
+	const INTERNAL = 'board.showInternal';
+	let line = $state<string | null>(null);
+	let internal = $state(false);
+	function showInternal(on: boolean) {
+		try {
+			localStorage.setItem(INTERNAL, on ? '1' : '0');
+		} catch {
+			/* a full storage keeps the last choice */
+		}
+	}
 	async function signOut(event: MouseEvent) {
 		event.preventDefault();
 		await forget();
@@ -30,6 +42,8 @@
 	onMount(() => {
 		// the board's page drops the layout's dark scanline overlay the same way
 		document.documentElement.classList.add('board');
+		line = loomLine();
+		internal = localStorage.getItem(INTERNAL) === '1';
 		const back = githubReturn(window.location.search);
 		void readAccount(fetch, back).then((a) => {
 			account = a;
@@ -49,7 +63,7 @@
 <div class="brd acct" data-testid="account">
 	<header class="flex-wrap">
 		{#if board === 'ready'}
-			<a class="topics-link" href={resolve('/')}>← board</a>
+			<a class="topics-link" href={resolve('/')}>‹ board</a>
 		{:else if board === 'missing'}
 			<span class="dim">Your board appears here once a computer connects.</span>
 		{/if}
@@ -105,6 +119,17 @@
 						{/if}
 					</section>
 				{/if}
+				<section id="this-board" aria-label="This board">
+					<h2>This board</h2>
+					<p class="dim" id="at">{line ?? 'The loom line shows here once the board has opened.'}</p>
+					<label id="internal"
+						><input
+							type="checkbox"
+							bind:checked={internal}
+							onchange={() => showInternal(internal)}
+						/> show internal</label
+					>
+				</section>
 				<h2 id="subscription">Subscription</h2>
 				<BillingPanel />
 				<AccountDeletion githubLogin={account.githubLogin} />
@@ -114,6 +139,9 @@
 </div>
 
 <style>
+	#this-board {
+		margin-bottom: 24px;
+	}
 	.acct header {
 		height: auto;
 		min-height: 40px;

@@ -12,9 +12,12 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from brr.grok_usage import LOCAL_KEY_EXPIRED
+
 from .adapters import resolve
 from .home import atomic_write
 from .selfrepo import _env_without_pin
+from .tick_inputs import input_stat, once, read_json
 
 CACHE_TTL = 300
 REFRESH_INTERVAL = 600
@@ -123,6 +126,10 @@ def _refresh(path, script, after=0) -> None:
             pass
         try:
             if attempted:
+                if path.stem == "grok" and error == LOCAL_KEY_EXPIRED:
+                    windows = _exhausted_week(path, at)
+                    if windows:
+                        error = None
                 body = {"at": at, "windows": windows}
                 if error:
                     body["error"] = error
@@ -130,6 +137,9 @@ def _refresh(path, script, after=0) -> None:
                     body["state"] = state
                     if reason:
                         body["reason"] = reason
+                samples = _kept_samples(path, at)
+                if samples:
+                    body["samples"] = samples
                 atomic_write(path, json.dumps(body) + "\n")
         finally:
             if claim is not None:
@@ -159,27 +169,34 @@ def reading(home, shell: str, after: float = 0, *, fresh=False, cached_only=Fals
 
     ``cached_only`` never starts a collector; stale or absent fuel is None.
     """
-    path = (home.root / "loom/usage" / f"{shell}.json").resolve()
-    try:
-        script = resolve(home, shell) / "usage"
-    except ValueError:
+    path = home.root / "loom/usage" / f"{shell}.json"
+
+    def collector():
+        try:
+            script = resolve(home, shell) / "usage"
+        except ValueError:
+            return None
+        return script if script.is_file() else None
+
+    script = once("usage-collector", (home.root, shell), collector)
+    if script is None:
         return {"windows": []}
-    if not script.is_file():
-        return {"windows": []}
+    valid, reading = read_json(path)
     try:
-        reading = json.loads(path.read_text())
         # An exit requires fresh *fuel*, not another failed PTY probe. Keep
         # unknown gauges for the same five-minute TTL so every new start does
         # not wait out the collector timeout while the shell is unavailable.
         # A window that has reset since the reading was taken is not known:
         # at the reset, a 2% reading taken a minute earlier re-parked a body.
-        after = max([after] + [_reset(w) for w in reading["windows"] if _reset(w) <= time.time()])
-        if 0 <= time.time() - reading["at"] < CACHE_TTL and (reading["at"] > after or not fresh and not reading["windows"]):
-            return reading
-    except (OSError, ValueError, KeyError, TypeError):
+        if valid:
+            after = max([after] + [_reset(w) for w in reading["windows"] if _reset(w) <= time.time()])
+            if 0 <= time.time() - reading["at"] < CACHE_TTL and (reading["at"] > after or not fresh and not reading["windows"]):
+                return reading
+    except (ValueError, KeyError, TypeError):
         pass
     if cached_only:
         return None
+    path = once("usage-path", path, path.resolve)
     if _stuck(path) is not None:
         # Unknown, not pending; no second refresh joins the blocked one.
         return {"windows": []}
@@ -195,6 +212,20 @@ def _reset(window) -> float:
         return datetime.fromisoformat(window["resets_at"]).timestamp()
     except (ValueError, TypeError, KeyError):
         return 0
+
+
+def _exhausted_week(path: Path, at: float) -> list[dict]:
+    # Local expiry prevented a billing request. Keep the last confirmed dry
+    # week until its reset. A rejection from billing takes the usual error path.
+    valid, previous = read_json(path)
+    if not valid or not isinstance(previous, dict) or previous.get("error"):
+        return []
+    windows = previous.get("windows")
+    if not isinstance(windows, list):
+        return []
+    return [window for window in windows
+            if isinstance(window, dict) and window.get("name") == "week"
+            and window.get("left_pct") == 0 and _reset(window) > at]
 
 
 def dry_until(home, shell: str):
@@ -294,6 +325,133 @@ def window_text(window):
     return text
 
 
+# A sample younger than this is noise, not an hour's burn.
+_PACE_MIN = 20 * 60
+# Keep two hours, so the hour the line needs is still in the file.
+_SAMPLE_KEEP = 2 * 3600
+
+
+def _sample_row(payload) -> dict | None:
+    """One reading reduced to the time and each window's level."""
+    if not isinstance(payload, dict):
+        return None
+    try:
+        at = float(payload["at"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not math.isfinite(at):
+        return None
+    windows = []
+    for window in payload.get("windows") or []:
+        if not isinstance(window, dict) or not isinstance(window.get("name"), str):
+            continue
+        left = window.get("left_pct")
+        if isinstance(left, bool) or not isinstance(left, (int, float)) or not math.isfinite(left):
+            continue
+        windows.append({"name": window["name"], "left_pct": left})
+    return {"at": at, "windows": windows}
+
+
+def _kept_samples(path, at: float) -> list[dict]:
+    """Earlier readings still inside two hours, including the file about to be replaced."""
+    try:
+        previous = json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return []
+    rows = []
+    if isinstance(previous, dict):
+        for raw in previous.get("samples") or []:
+            if isinstance(raw, dict):
+                row = _sample_row(raw)
+                if row is not None:
+                    rows.append(row)
+        current = _sample_row(previous)
+        if current is not None:
+            rows.append(current)
+    kept = {}
+    for row in rows:
+        if 0 < at - row["at"] <= _SAMPLE_KEEP:
+            kept[row["at"]] = row
+    return [kept[stamp] for stamp in sorted(kept)][-48:]
+
+
+def _session_level(row) -> float | None:
+    for window in row.get("windows") or []:
+        if isinstance(window, dict) and window.get("name") == "session":
+            left = window.get("left_pct")
+            if isinstance(left, (int, float)) and not isinstance(left, bool):
+                return float(left)
+    return None
+
+
+def session_pace(payload, now=None) -> dict | None:
+    """Burn of the session window over the last hour.
+
+    None when the reading has no session window. ``known`` is false until a
+    sample at least twenty minutes old exists: one reading cannot say a burn.
+    ``falling`` is false when the level did not drop. ``about_h`` is the dry
+    time rounded to an hour, so the sentence stays still while a percent ticks.
+    """
+    if not isinstance(payload, dict):
+        return None
+    windows = gauge_windows(payload)
+    if not windows:
+        return None
+    session = next((window for window in windows if window["name"] == "session"), None)
+    if session is None:
+        return None
+    now = time.time() if now is None else now
+    try:
+        read_at = float(payload["at"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    found = []
+    for raw in payload.get("samples") or []:
+        if not isinstance(raw, dict):
+            continue
+        try:
+            stamp = float(raw["at"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        left = _session_level(raw)
+        if left is None or not _PACE_MIN <= now - stamp <= _SAMPLE_KEEP:
+            continue
+        found.append((stamp, left))
+    pace = {"left_pct": session["left_pct"], "read_at": read_at,
+            "resets_at": session.get("resets_at"), "known": False, "falling": False}
+    if not found:
+        return pace
+    old_at, old_left = min(found, key=lambda row: abs((now - row[0]) - 3600))
+    hours = (read_at - old_at) / 3600
+    if hours <= 0:
+        return pace
+    burn = (old_left - session["left_pct"]) / hours
+    pace["known"] = True
+    pace["burn_pct_per_h"] = burn
+    if burn <= 0:
+        return pace
+    dry_h = session["left_pct"] / burn
+    dry_at = read_at + dry_h * 3600
+    reset = _reset(session)
+    pace.update(falling=True, dry_h=dry_h, dry_at=dry_at,
+                about_h=0 if dry_h < 0.5 else max(1, round(dry_h)),
+                before_reset=bool(reset) and dry_at < reset)
+    return pace
+
+
+def session_pace_line(pace) -> str:
+    """The sentence the board and the body's boundary both say."""
+    if not pace:
+        return ""
+    if not pace.get("known"):
+        return "session pace: one reading, burn not known yet"
+    if not pace.get("falling"):
+        return "session pace: not falling"
+    when = "under 1h" if pace.get("about_h") == 0 else f"about {pace['about_h']}h"
+    which = "before" if pace.get("before_reset") else "after"
+    return f"session pace: dry in {when}, {which} the reset"
+
+
 def _past_reset(payload, now: float) -> bool:
     """True when ``at`` is older than the newest reset that has already passed.
 
@@ -305,16 +463,19 @@ def _past_reset(payload, now: float) -> bool:
     return bool(passed) and float(payload["at"]) < max(passed)
 
 
+def usage_files(home):
+    folder = home.root / "loom" / "usage"
+    input_stat(folder)
+    return once("usage-files", folder, lambda: sorted(folder.glob("*.json")))
+
+
 def _shell_readings(home):
-    for path in sorted((home.root / "loom" / "usage").glob("*.json")):
+    for path in usage_files(home):
         name = path.stem
         if not _SHELL_NAME.fullmatch(name):
             continue
-        try:
-            payload = json.loads(path.read_text())
-        except (OSError, ValueError):
-            continue
-        if (windows := gauge_windows(payload)) is not None:
+        valid, payload = read_json(path)
+        if valid and (windows := gauge_windows(payload)) is not None:
             yield name, payload, windows
 
 

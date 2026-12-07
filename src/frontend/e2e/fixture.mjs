@@ -111,6 +111,8 @@ export function fixture() {
 			wishes: [{ wish: wid, thread: id, line: wish.line, state: wstate, stamps: wish.stamps }]
 		});
 		ask.answers = [reply.id];
+		// a resident reply came: the loom's processed flag (board.py)
+		ask.processed = true;
 		if (id === 'alpha') {
 			// an assumed wish beside the derived one, a tape, a body at work right now
 			wishes[id].push({
@@ -177,6 +179,7 @@ export function fixture() {
 				{
 					kind: 'ask',
 					wish: 'w-charlie0000000',
+					actionable: true,
 					line: 'which parser grammar?',
 					at: at(15),
 					waits: 'ada',
@@ -286,10 +289,14 @@ export function fixture() {
 	];
 	return reindex(parts, {
 		v: 1,
+		goals: [
+			{ id: 'growth', stands: '', next: '', now: '', stake: '' },
+			{ id: 'ownership', stands: '', next: '', now: '', stake: '' }
+		],
 		threads: [indexThread(inbox), ...threads.map((t) => indexThread(t, counts[t.id]))],
 		faces: {
-			running: ['brnrd', 'brvrd', 'br^rd', 'brvrd', 'brnrd'],
-			idle: ['brnrd', 'b-n-d', 'brnrd']
+			running: ['b°O°d', 'b°o°d', 'b·_·d'],
+			idle: ['b-_-d']
 		},
 		fuel: [
 			{

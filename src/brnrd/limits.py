@@ -4,9 +4,8 @@ decision ledger 2026-07-21).
 Two distinct kinds of bound, deliberately kept apart:
 
 - **Headroom limits** bind only the free tier and lift entirely for any
-  account with a live subscription (the supporter tier's one concrete
-  entitlement). Decided by :func:`brnrd.billing.entitlements` — enforcement
-  points never inspect subscription state themselves.
+  member account or any account with lifted billing headroom. Membership
+  uses the same allowlist as home access.
 - **Abuse ceilings** bind every tier, sit far above real use, and exist as
   protection, not product.
 
@@ -38,7 +37,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from . import billing
+from . import billing, home_access, inbox
 from .config import Settings
 from .models import Account, Event, Repo
 
@@ -68,7 +67,7 @@ class LimitDecision:
 _ALLOW = LimitDecision(True)
 
 
-def _naive_utcnow() -> datetime:
+def naive_utcnow() -> datetime:
     # Model DateTime columns hold naive UTC (models._utcnow via SQLite).
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
@@ -81,15 +80,42 @@ def _entitlements(db: Session, account: Account | str | None) -> billing.Entitle
         return billing.DEGRADED_ENTITLEMENTS
 
 
-def _account_event_count(db: Session, account_id: str, *, since: datetime) -> int:
+def _account_event_count(db: Session, account_id: str, *, since: datetime, draft: bool = False) -> int:
     return int(
         db.execute(
             select(func.count())
             .select_from(Event)
             .join(Repo, Event.repo_id == Repo.id)
-            .where(Repo.account_id == account_id, Event.created_at >= since)
+            .where(Repo.account_id == account_id, Event.created_at >= since,
+                   (Event.source == inbox.LOOM_DRAFT_SOURCE) if draft else (Event.source != inbox.LOOM_DRAFT_SOURCE))
         ).scalar_one()
     )
+
+
+def _free_window_full(
+    db: Session,
+    account_id: str,
+    *,
+    since: datetime,
+    limit: int,
+    telegram_album: tuple[str, str] | None,
+) -> bool:
+    # Responded rows retain their routing metadata, so a relay drain does
+    # not spend a fresh free slot for each remaining item of an album.
+    rows = db.execute(
+        select(Event.source, Event.reply_to)
+        .join(Repo, Event.repo_id == Repo.id)
+        .where(Repo.account_id == account_id, Event.created_at >= since, Event.source != inbox.LOOM_DRAFT_SOURCE)
+    )
+    albums: set[tuple[str, str]] = set()
+    singles = 0
+    for source, reply_to in rows:
+        meta = inbox.decode_reply_to(reply_to) if source == "telegram" else {}
+        if meta.get("media_group_id") and meta.get("chat_id") is not None:
+            albums.add((str(meta["chat_id"]), str(meta["media_group_id"])))
+        else:
+            singles += 1
+    return telegram_album not in albums and singles + len(albums) >= limit
 
 
 def check_event_admission(
@@ -99,6 +125,8 @@ def check_event_admission(
     *,
     body: str = "",
     attachment_count: int = 0,
+    draft: bool = False,
+    telegram_album: tuple[str, str] | None = None,
 ) -> LimitDecision:
     """May this account enqueue one more inbox event right now?
 
@@ -126,15 +154,17 @@ def check_event_admission(
             status=413,
         )
 
-    now = _naive_utcnow()
-    minute_count = _account_event_count(db, account.id, since=now - timedelta(seconds=60))
+    now = naive_utcnow()
+    minute_start = now - timedelta(minutes=1)
+    minute_count = _account_event_count(db, account.id, since=minute_start, draft=draft)
     if minute_count >= settings.limit_abuse_events_per_minute:
         return LimitDecision(
             False,
             "abuse_event_rate",
             f"Account event-rate ceiling reached ({settings.limit_abuse_events_per_minute}/min); wait a moment and retry.",
         )
-    day_count = _account_event_count(db, account.id, since=now - timedelta(days=1))
+    day_start = now - timedelta(days=1)
+    day_count = _account_event_count(db, account.id, since=day_start, draft=draft)
     if day_count >= settings.limit_abuse_events_per_day:
         return LimitDecision(
             False,
@@ -142,20 +172,25 @@ def check_event_admission(
             f"Account daily event ceiling reached ({settings.limit_abuse_events_per_day}/day); retry tomorrow.",
         )
 
-    ent = _entitlements(db, account)
-    if ent.headroom_lifted:
+    if draft or home_access.is_member(settings, account) or _entitlements(db, account).headroom_lifted:
         return _ALLOW
-    if minute_count >= settings.limit_free_events_per_minute:
+    burst_limit = settings.limit_free_events_per_minute
+    if minute_count >= burst_limit and _free_window_full(
+        db, account.id, since=minute_start, limit=burst_limit, telegram_album=telegram_album,
+    ):
         return LimitDecision(
             False,
             "free_event_burst",
-            f"Free-tier burst limit reached ({settings.limit_free_events_per_minute} events/min); {_UPGRADE_HINT}",
+            f"Free-tier burst limit reached ({burst_limit} events/min); {_UPGRADE_HINT}",
         )
-    if day_count >= settings.limit_free_events_per_day:
+    daily_limit = settings.limit_free_events_per_day
+    if day_count >= daily_limit and _free_window_full(
+        db, account.id, since=day_start, limit=daily_limit, telegram_album=telegram_album,
+    ):
         return LimitDecision(
             False,
             "free_daily_events",
-            f"Free-tier daily event limit reached ({settings.limit_free_events_per_day}/day); {_UPGRADE_HINT}",
+            f"Free-tier daily event limit reached ({daily_limit}/day); {_UPGRADE_HINT}",
         )
     return _ALLOW
 
@@ -178,8 +213,11 @@ def check_repo_connect(db: Session, settings: Settings, account: Account) -> Lim
             f"Connected-repo ceiling reached ({settings.limit_abuse_repos} repos).",
             status=403,
         )
-    ent = _entitlements(db, account)
-    if not ent.headroom_lifted and count >= settings.limit_free_repos:
+    if (
+        count >= settings.limit_free_repos
+        and not home_access.is_member(settings, account)
+        and not _entitlements(db, account).headroom_lifted
+    ):
         return LimitDecision(
             False,
             "free_repo_limit",
@@ -204,7 +242,8 @@ def raise_if_denied(decision: LimitDecision) -> None:
 
 #: Lane -> the ``(settings attribute, window seconds)`` pairs that bound it.
 #: ``sends`` reach a person's chat (or hold memory, ``/pack``); ``reports`` are
-#: the publish loops' PUTs and the relay's presence and typing posts.
+#: the publish loops' PUTs and the relay's presence and typing posts. The two
+#: ``page_*`` lanes bound opening a live page, keyed by token, by the owning account and by one global key.
 CEILING_LANES: dict[str, tuple[tuple[str, int], ...]] = {
     "sends": (
         ("limit_abuse_sends_per_minute", 60),
@@ -212,6 +251,10 @@ CEILING_LANES: dict[str, tuple[tuple[str, int], ...]] = {
         ("limit_abuse_sends_per_day", 86400),
     ),
     "reports": (("limit_abuse_reports_per_minute", 60),),
+    # GET /p/<token>: the key is a token, the page's account, or the one word "global" (routers/pages.py).
+    "page_token": (("limit_abuse_page_token_per_minute", 60),),
+    "page_account": (("limit_abuse_page_account_per_minute", 60),),
+    "page_global": (("limit_abuse_page_global_per_minute", 60),),
 }
 
 _SPAN_WORD = {60: "min", 3600: "hour", 86400: "day"}
@@ -244,14 +287,25 @@ class Ceiling:
         self._last_refused: dict[tuple[str, ...], float] = {}
 
     def admit(self, settings: Settings, account_id: str, lane: str) -> LimitDecision:
-        bounds = [(getattr(settings, attr), span) for attr, span in CEILING_LANES[lane]]
+        return self.admit_all(settings, ((account_id, lane),))
+
+    def admit_all(self, settings: Settings, keys: tuple[tuple[str, str], ...]) -> LimitDecision:
+        """Admit one call against every ``(key, lane)`` or none: a refusal counts in no lane.
+
+        The first full lane, in the order given, names the refusal.
+        """
+        bounds = [
+            (key, lane, getattr(settings, attr), span)
+            for key, lane in keys
+            for attr, span in CEILING_LANES[lane]
+        ]
         with self._lock:
             now = self.clock()
             if len(self._windows) > 50_000:
                 self._prune(now)
-            for limit, span in bounds:
+            for key, lane, limit, span in bounds:
                 index = int(now // span)
-                at, count = self._windows.get((account_id, lane, span), (index, 0))
+                at, count = self._windows.get((key, lane, span), (index, 0))
                 if at == index and count >= limit:
                     word = _SPAN_WORD.get(span, f"{span}s")
                     return LimitDecision(
@@ -261,11 +315,10 @@ class Ceiling:
                         "this install is calling far faster than real use. Wait and retry.",
                         retry_after=max(1, math.ceil((index + 1) * span - now)),
                     )
-            for limit, span in bounds:
+            for key, lane, _limit, span in bounds:
                 index = int(now // span)
-                key = (account_id, lane, span)
-                at, count = self._windows.get(key, (index, 0))
-                self._windows[key] = (index, count + 1 if at == index else 1)
+                at, count = self._windows.get((key, lane, span), (index, 0))
+                self._windows[(key, lane, span)] = (index, count + 1 if at == index else 1)
         return _ALLOW
 
     def first_in_episode(self, settings: Settings, *key: str) -> bool:

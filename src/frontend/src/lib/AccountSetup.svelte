@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { INSTALL_LINE } from './install';
 	import { resolve } from '$app/paths';
 	import { BASE, probeBoard } from './board/parts';
 	import BoardConsent from './BoardConsent.svelte';
@@ -7,7 +8,7 @@
 	import { startVisiblePoll } from './visiblePoll';
 
 	const commands = [
-		'curl -fsSL https://brnrd.dev/install | sh',
+		INSTALL_LINE,
 		'export PATH="$HOME/.brnrd/bin:$PATH"',
 		'brnrd setup channel --kind relay'
 	].join('\n');

@@ -22,7 +22,12 @@ strand has not written the same one (class, target, letter) in the last
 A bare number is the end of a letter id only for a letter of the last
 :data:`RECENT_DAYS` days: the person's Telegram letters ran through the numbers pull
 requests carry now, and "for 2771" meaning the PR must not lean on the person's letter
-2771 of last spring. An older or standing letter is cited by its full id.
+2771 of last spring. An older or standing letter is cited by its full id, or by the
+section of the owner's agreement that cites it: ``agreement#merges`` names every letter the
+``{#merges}`` section of ``people/<name>/agreement.md`` on the self's main cites in brackets
+(``[4514, 10-19]``), at any age. Inside the agreement's brackets a number can only be a
+letter, which is the ambiguity the window guards against; a citation that names no owner
+letter still grants nothing.
 """
 
 from __future__ import annotations
@@ -96,15 +101,63 @@ def owners(self_repo: Path) -> set[str]:
     return set(found)
 
 
-def letter_for(facts: Iterable[Fact], cited: str, owner: set[str], now: datetime | None = None) -> Grant | None:
+_ANCHOR = re.compile(r"^agreement#([A-Za-z0-9_-]+)$")
+
+
+def agreement_cites(self_repo: Path, owner: set[str], anchor: str) -> set[str]:
+    """The letters the ``{#anchor}`` section of each owner's agreement on the self's main
+    cites in brackets: numbers of three digits or more, and full ids. Dates (``10-19``)
+    and stems are not letters here."""
+    from .lifecycle import main_tip
+    from .guards import _git
+    self_repo = Path(self_repo)
+    if not (self_repo / ".git").exists():
+        return set()
+    tip = main_tip(self_repo)
+    found: set[str] = set()
+    for person in sorted(owner):
+        name = person.partition(":")[2]
+        shown = _git(self_repo, "show", f"{tip}:people/{name}/agreement.md")
+        if shown.returncode != 0:
+            continue
+        section: list[str] = []
+        inside = False
+        for line in shown.stdout.splitlines():
+            if line.startswith("## "):
+                inside = f"{{#{anchor}}}" in line
+                continue
+            if inside:
+                section.append(line)
+        for bracket in re.findall(r"\[([^\]]+)\]", "\n".join(section)):
+            for token in re.split(r"[\s,]+", bracket):
+                token = token.strip(".;()")
+                if re.fullmatch(r"\d{3,}", token) or ":" in token or "/" in token:
+                    found.add(token)
+    return found
+
+
+def standing_words(self_repo: Path, cited: str, owner: set[str]) -> set[str]:
+    """What each ``agreement#<anchor>`` word in ``cited`` names (:func:`agreement_cites`)."""
+    found: set[str] = set()
+    for word in re.split(r"[\s,]+", cited or ""):
+        match = _ANCHOR.match(word.strip(".,;()[]"))
+        if match:
+            found |= agreement_cites(self_repo, owner, match.group(1))
+    return found
+
+
+def letter_for(facts: Iterable[Fact], cited: str, owner: set[str], now: datetime | None = None,
+               standing: set[str] = frozenset()) -> Grant | None:
     """The newest owner letter ``cited`` names (a full id, or the number an id of the last
-    :data:`RECENT_DAYS` days ends with), unheld."""
+    :data:`RECENT_DAYS` days ends with), unheld. ``standing`` holds what the owner's
+    agreement cites (:func:`standing_words`): full ids, or numbers matched at any age."""
     from .dispositions import held
     facts = list(facts)
     since = (now or datetime.now(timezone.utc)) - timedelta(days=RECENT_DAYS)
     words = {w.strip(".,;()[]") for w in re.split(r"[\s,]+", cited or "") if w.strip(".,;()[]")}
-    if not words:
+    if not words or any(word.startswith('draft:') for word in words):
         return None
+    words = {word for word in words if not _ANCHOR.match(word)} | set(standing)
     waiting = held(facts)
     stamped = {}
     for f in facts:
@@ -122,7 +175,7 @@ def letter_for(facts: Iterable[Fact], cited: str, owner: set[str], now: datetime
             if not (tail.isdigit() and tail in words):
                 continue
             when = _when(f.at)
-            if when is None or when < since:
+            if tail not in standing and (when is None or when < since):
                 continue
         person = str(f.data.get("from") or "")
         if person not in owner or ident in waiting:
@@ -149,6 +202,21 @@ def refused(home, strand: str, gen: int | None, thread: str, cls: str, target: s
                              data={"strand": strand, "gen": gen, "thread": thread, "class": cls, "target": target}))
 
 
+def mcp_scopes(what: str) -> tuple[str, ...]:
+    """Owner scopes that cover an exact MCP mark, broadest first."""
+    action = what.split()
+    if len(action) < 3 or action[0] != "mcp" or action[1] not in ("tools", "call"):
+        return ()
+    suffix = ""
+    if len(action) >= 6 and action[-3:-1] == ["with", "keys"]:
+        suffix = " " + " ".join(action[-3:])
+        action = action[:-3]
+    server = f"mcp use {action[2]}{suffix}"
+    if action[1] == "call" and len(action) == 5:
+        return server, f"mcp call {action[2]} {action[3]}{suffix}"
+    return (server,)
+
+
 def judge(room: Path, what: str, cited: str) -> Judged:
     """The verdict for one act marked final in ``room``; nothing is written."""
     from .home import home_of_room
@@ -157,13 +225,17 @@ def judge(room: Path, what: str, cited: str) -> Judged:
     home = home_of_room(room)
     owner = owners(home.root / "self")
     facts = read_facts(home)
-    grant = letter_for(facts, cited, owner)
+    grant = letter_for(facts, cited, owner, standing=standing_words(home.root / "self", cited, owner))
     who = " or ".join(sorted(o.partition(":")[2] for o in owner)) or "the owner"
     if grant is None:
         return Judged(False, (f"refused: {what} cannot be undone, and {cited or 'its mark'} names no letter of {who}'s "
                               f"(a bare number names only a letter of the last {RECENT_DAYS} days; an older one, "
-                              f"its full id). Ask: `brnrd runtime ask \"{what}?\" --for <w-id> --rec \"yes\"`; "
+                              f"its full id, or `agreement#<section>` when the owner's agreement cites it). Ask: `brnrd runtime ask \"{what}?\" --for <w-id> --rec \"yes\"`; "
                               f"the person's answer is the letter the mark then cites."), what)
+    scopes = mcp_scopes(what)
+    if scopes and not set(scopes).intersection(line.strip() for line in grant.words.splitlines()):
+        return Judged(False, f"refused: {grant.letter} does not cover this MCP act. Ask for one scope line:\n"
+                      + "\n".join(scopes), what)
     return Judged(True, f"granted: {what} (final) by {grant.said()}", what, grant)
 
 

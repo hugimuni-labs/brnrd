@@ -50,6 +50,25 @@ class FakeClient:
             raise err
         return {"message_id": 1000 + n}
 
+    files: list[tuple] = []
+    file_status: int | None = 0
+
+    def send_file(self, platform, chat, path, name, reply_to=None):
+        self.files = [*self.files, (platform, chat, open(path, "rb").read(), name, reply_to)]
+        if self.file_status != 0:
+            err = RuntimeError(f"brnrd POST /v1/daemons/files -> {self.file_status}")
+            err.status_code = self.file_status
+            raise err
+        return {"platform": platform, "message_id": "2001"}
+
+
+def _blob(home, data=b"\x89PNG board"):
+    import hashlib
+    sha = hashlib.sha256(data).hexdigest()
+    (home.root / "blobs").mkdir(exist_ok=True)
+    (home.root / "blobs" / sha).write_bytes(data)
+    return sha
+
 
 @pytest.fixture
 def client(monkeypatch, home):
@@ -221,3 +240,51 @@ def test_server_refusal_after_a_part_went_is_maybe_sent(home, lease, monkeypatch
                                             channel='channel:relay/whatsapp:42')
     assert status == 'maybe-sent' and unsure == ['s-a/wa2']
     assert len(client.sent) == 2
+
+
+def test_a_file_goes_under_the_text_and_both_parts_are_in_the_receipt(home, lease, client):
+    sha = _blob(home)
+    status, fact, unsure = speak_mod.speak(home, lease, "s-a/pic", "the board", channel="channel:relay/telegram:42",
+                                           context={"attach": f"{sha} board.png"})
+    assert (status, unsure) == ("sent", [])
+    assert client.sent == [{"body_markdown": "the board", "platform": "telegram", "chat_id": "42"}]
+    assert client.files == [("telegram", "42", b"\x89PNG board", "board.png", "1001")]
+    parts = [f.data["receipt"] for f in read_facts(home) if f.kind == "speech.part"]
+    assert parts == [{"message_id": "telegram:42:1001"},
+                     {"message_id": "telegram:42:2001", "attach": "sent"}]
+    assert fact.data["attach"] == {"sent": True, "why": "", "name": "board.png"}
+
+
+@pytest.mark.parametrize("code", [413, 422, 501])
+def test_a_refused_file_is_said_in_the_chat_and_the_letter_stays_sent(home, lease, client, code):
+    client.file_status = code
+    sha = _blob(home)
+    status, fact, unsure = speak_mod.speak(home, lease, "s-a/big", "here", channel="channel:relay/telegram:42",
+                                           context={"attach": f"{sha} big.png"})
+    assert (status, unsure) == ("sent", [])
+    assert [p["body_markdown"] for p in client.sent][1].startswith("big.png did not come through")
+    assert "stays on the host" in client.sent[1]["body_markdown"]
+    # The note's part reads as a refusal, never as the file (s-ae66-s6n3ck/v7bo4).
+    last = [f.data["receipt"] for f in read_facts(home) if f.kind == "speech.part"][-1]
+    assert last["attach"] == "refused"
+    assert fact.data["attach"]["sent"] is False and fact.data["attach"]["name"] == "big.png"
+    assert str(code) in fact.data["attach"]["why"]
+
+
+def test_a_file_upload_with_no_answer_is_maybe_sent_and_never_resent(home, lease, client):
+    client.file_status = None  # connection reset after the bytes went
+    sha = _blob(home)
+    status, _fact, unsure = speak_mod.speak(home, lease, "s-a/lost", "here", channel="channel:relay/telegram:42",
+                                            context={"attach": f"{sha} x.png"})
+    assert status == "maybe-sent" and unsure == ["s-a/lost"]
+    speak_mod.speak(home, lease, "s-a/lost", "here", channel="channel:relay/telegram:42",
+                    context={"attach": f"{sha} x.png"})
+    assert len(client.files) == 1 and len(client.sent) == 1
+
+
+def test_a_github_answer_with_a_file_is_refused_before_any_request(home, lease, client):
+    sha = _blob(home)
+    status, fact, _ = speak_mod.speak(home, lease, "s-a/gh", "hi", channel="channel:relay/github:42",
+                                      context={"re": "ev_1", "attach": f"{sha} x.png"})
+    assert status == "not-sent" and client.sent == [] and client.files == []
+    assert "carries no file" in fact.data["reason"]

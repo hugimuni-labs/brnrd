@@ -99,7 +99,7 @@ def _env_csv_lower(name: str) -> tuple[str, ...]:
 CAMPAIGN_RESERVED_SEGMENTS = frozenset({
     "account", "ascii", "auth", "beta-hosted-execution", "booth", "brand-bench",
     "config-approve", "connect", "dashboard", "docs", "faq", "garage", "healthz",
-    "install", "learn", "legal-notice", "log", "login", "logo-bench", "logout",
+    "install", "landing", "landing-playground", "learn", "legal-notice", "llms.txt", "log", "login", "logo-bench", "logout",
     "metrics", "new", "pricing", "privacy", "r", "redoc", "static",
     "sub-processors", "terms", "topics", "v1", "websummit",
 })
@@ -334,13 +334,13 @@ class Settings:
 
     # Free-tier headroom limits + abuse ceilings (#501 repo-cap half; account
     # decision ledger 2026-07-21). ``limit_free_*`` rows bind only accounts
-    # whose ``billing.entitlements`` has no live subscription — the supporter
-    # tier's one entitlement is lifting exactly these. ``limit_abuse_*`` and
+    # without member access or lifted billing headroom. ``limit_abuse_*`` and
     # ``limit_max_*`` rows bind every tier and sit far above real use:
     # protection, not product. Enforcement lives in ``limits.py``; nothing
     # outside this block carries a limit numeral.
     limit_free_repos: int = _env_int("BRNRD_LIMIT_FREE_REPOS", 1)
-    limit_free_events_per_minute: int = _env_int("BRNRD_LIMIT_FREE_EVENTS_PER_MINUTE", 6)
+    limit_free_events_per_minute: int = _env_int("BRNRD_LIMIT_FREE_EVENTS_PER_MINUTE", 20)
+    limit_telegram_held_events: int = _env_int("BRNRD_LIMIT_TELEGRAM_HELD_EVENTS", 20)
     limit_free_events_per_day: int = _env_int("BRNRD_LIMIT_FREE_EVENTS_PER_DAY", 200)
     limit_abuse_repos: int = _env_int("BRNRD_LIMIT_ABUSE_REPOS", 100)
     limit_abuse_events_per_minute: int = _env_int("BRNRD_LIMIT_ABUSE_EVENTS_PER_MINUTE", 60)
@@ -356,6 +356,18 @@ class Settings:
     limit_abuse_sends_per_hour: int = _env_int("BRNRD_LIMIT_ABUSE_SENDS_PER_HOUR", 400)
     limit_abuse_sends_per_day: int = _env_int("BRNRD_LIMIT_ABUSE_SENDS_PER_DAY", 1000)
     limit_abuse_reports_per_minute: int = _env_int("BRNRD_LIMIT_ABUSE_REPORTS_PER_MINUTE", 2400)
+    # Opening a live page (GET /p/<token>) reads the whole row, up to 2 MB, on every hit.
+    # Per token: an honest reader reloads a few times a minute and a link preview fetches
+    # once, so 30 is about ten times real use. Per account: the pages one account owns, so a
+    # hundred of its pages cannot starve another account's readers. Global: every page
+    # that exists. Only a hit on a page that exists reaches the account and global lanes: an
+    # unknown token costs one primary-key read and must never be a switch a stranger can use
+    # to turn every page off. There is no per-address lane: behind Cloudflare and the
+    # platform router the peer is a proxy, and trusting a forwarded header is its own
+    # decision. Counted in this process like every ceiling.
+    limit_abuse_page_token_per_minute: int = _env_int("BRNRD_LIMIT_ABUSE_PAGE_TOKEN_PER_MINUTE", 30)
+    limit_abuse_page_account_per_minute: int = _env_int("BRNRD_LIMIT_ABUSE_PAGE_ACCOUNT_PER_MINUTE", 120)
+    limit_abuse_page_global_per_minute: int = _env_int("BRNRD_LIMIT_ABUSE_PAGE_GLOBAL_PER_MINUTE", 600)
     # A person is told about a refusal once per episode: an episode ends after
     # this many seconds with no refusal of the same kind.
     limit_abuse_episode_quiet_seconds: int = _env_int("BRNRD_LIMIT_ABUSE_EPISODE_QUIET_SECONDS", 600)

@@ -18,7 +18,7 @@ export const sender = (l: Letter, names?: Record<string, string>): string =>
 
 // once per threads array (a model is new on every sync): every card on the board asks it
 const own = new WeakMap<Thread[], Map<string, Set<string>>>();
-export const ownStrands = (threads: Thread[], col: string): Set<string> => {
+const ownStrands = (threads: Thread[], col: string): Set<string> => {
 	let m = own.get(threads);
 	if (!m) own.set(threads, (m = new Map()));
 	let s = m.get(col);
@@ -42,18 +42,6 @@ export function routes(
 	for (const w of l.wishes || []) if (w.thread) out.push(w.thread);
 	for (const id of l.answers || []) for (const t of byId.get(id)?.threads || []) out.push(t);
 	return [...new Set(out)].filter((t) => t !== INBOX && has(t));
-}
-
-// The ids a tapped letter links to across columns: the letter it answers and the letters answering it.
-export function linked(id: string, letters: Letter[], byId: Map<string, Letter>): Set<string> {
-	const resolve = (re?: string) => (re ? byId.get(re) || byId.get('letter:' + re) : undefined);
-	const l = byId.get(id),
-		ids = new Set([id]);
-	const r = resolve(l?.re);
-	if (r) ids.add(r.id);
-	for (const x of l?.answers || []) ids.add(x);
-	for (const x of letters) if (x.re && resolve(x.re)?.id === id) ids.add(x.id);
-	return ids;
 }
 
 // Colour means the thread, and only the thread (w-k1cbhzog8guq): a resident's letter takes the colour of the thread

@@ -95,9 +95,14 @@ def gate_for(home: Home, config: LoomConfig):
         repo.mkdir(parents=True, exist_ok=True)
         subprocess.run(["git", "init", "--bare", "-q", str(repo)], check=True)
 
+    token_source = config.lease_token or config.forge_token
+
     def git(tail):
         try:
-            args, env, _lane, _note = remote_command(remote, tail, config.forge_token)
+            args, env, _lane, _note = remote_command(
+                remote, tail, token_source,
+                token_key="lease_token" if config.lease_token else "forge_token",
+            )
         except PublishError as exc:
             return subprocess.CompletedProcess(tail, 128, "", str(exc))
         try:
@@ -143,6 +148,7 @@ class Router:
         self.reader = shared_reader(home)
         self.projections = {}
         self.projection_revision = -1
+        self.live_observations: dict[str, tuple] = {}
         self.config = config if config is not None else load_config(home.root)
         self.clock = loom_clock
         self.authority = LocalLeaseAuthority(
@@ -785,6 +791,10 @@ class Router:
                     from .project import reply_channels
                     if event_id and reply_channels(facts).get(fact.data.get("re")) == to:
                         context["re"] = event_id
+                # The chat reads words; the ledger letter keeps its ids and links,
+                # and a reply binds by the platform receipt and those links.
+                from .plain import for_person
+                body = for_person(body)
                 status, speech, unsure = speak(
                     self.home, self.lease, key, body, channel=str(to), context=context,
                     authorize=self.armed,
@@ -799,6 +809,16 @@ class Router:
                 facts.append(offered(self.home, person, key))
             if status == "not-sent":
                 tell("speech-refused", f"was not sent: {speech.data['reason']}", fresh)
+            carried = speech.data.get("attach") if speech is not None else None
+            if status == "sent" and carried and not carried["sent"]:
+                # The text reached the person; the file did not. Only the
+                # drafting thread can send it again or link it instead.
+                from .loom import notice
+                notice(self.home, facts, "file-refused", key,
+                       f"your message {key} to {to} went, but its file {carried['name']} "
+                       f"did not: {carried['why']}",
+                       "send the file again if it still matters, or link it; the text is not resent",
+                       thread=threads.get(fact.by.removeprefix("strand:")), about=fact, passive=True)
             if unsure:
                 tell("maybe-sent", f"may or may not have arrived: letter {', '.join(unsure)} "
                      "was attempted and no receipt came back", fresh)

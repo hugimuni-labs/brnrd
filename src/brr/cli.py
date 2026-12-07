@@ -216,6 +216,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = parser.add_subparsers(dest="command", required=True, metavar="<command>")
 
+    p = sub.add_parser(
+        "plan-check", help="check unused Claude Code and Codex quota",
+        description=(
+            "Runs your signed-in claude and codex once each to read quota. "
+            "They may update their usual state, and the check sends no prompt."
+        ),
+    )
+    p.set_defaults(func=cmd_plan_check)
+
     p = sub.add_parser("init", help="set up a repo for brnrd")
     p.add_argument("url", nargs="?", default=None, help="clone URL (optional)")
     # #507: `brnrd init` is one verb. The interview wake is what init *is*
@@ -320,6 +329,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--timeout", type=float, default=180)
     p.add_argument("--wait", type=float)
     p.set_defaults(func=cmd_setup_channel)
+
+    from .loom.runtime.mcp_keys import add_parser as add_mcp_key_parser
+    add_mcp_key_parser(sub)
 
     gate_help = f"gate name ({', '.join(GATES)})"
 
@@ -1591,6 +1603,13 @@ def main(argv: list[str] | None = None) -> None:
             if code:
                 raise SystemExit(code)
             return
+        if raw[:1] == ["reach"]:
+            # `brnrd reach`: the board on your own phone, through a tunnel you run.
+            from .loom.runtime.reach import main as reach
+            code = reach(raw[1:])
+            if code:
+                raise SystemExit(code)
+            return
         if raw[:2] == ["loom", "check"]:
             from .loom.runtime.check import run
             return run(raw[2:])
@@ -1678,6 +1697,12 @@ def _maybe_repo_root() -> Path | None:
         return _repo_root()
     except (RuntimeError, SystemExit):
         return None
+
+
+def cmd_plan_check(args):
+    from .plan_check import run
+
+    run()
 
 
 def cmd_init(args):
@@ -4261,6 +4286,7 @@ def _resolve_goal_arg(warp_root, raw: str):
 
 def cmd_item_list(args):
     from . import items as items_mod
+    from . import marks as marks_mod
 
     warp_root, err = _item_context()
     if err:
@@ -4268,9 +4294,10 @@ def cmd_item_list(args):
         return 0
     if getattr(args, "all", False):
         for item in items_mod.load_items(warp_root):
-            mark = {"open": "·", "done": "✓", "retired": "✕"}[item.state]
+            mark = marks_mod.glyph(*marks_mod.item_mark(item.type, item.state))
             topics = (" [" + " ".join(item.topics) + "]") if item.topics else ""
-            print(f"{mark} {item.id} {item.type or 'untyped'}{topics} — {item.headline}")
+            retired = " · retired" if item.state == "retired" else ""
+            print(f"{mark} {item.id} {item.type or 'untyped'}{topics}{retired} — {item.headline}")
         return 0
     # `render_index` already puts goals in their own leading band, ahead of
     # ready/held — this list verb and the wake's composed index are the
@@ -4642,9 +4669,10 @@ def _home_root_context():
 
 def _queue_item_line(item) -> str:
     status = str(item.get("status") or "?")
-    mark = {"arrived": "✉", "answered": "✓", "noted": "·", "dropped": "✕"}.get(
-        status, "?"
-    )
+    from . import marks as marks_mod
+
+    # a letter that arrived is sent, not processed yet; answered, noted or dropped, something came of it
+    mark = marks_mod.glyph("letter", "sent" if status == "arrived" else "processed")
     source = str(item.get("source") or "?")
     author = str(item.get("author") or "")
     who = f" {author}" if author else ""

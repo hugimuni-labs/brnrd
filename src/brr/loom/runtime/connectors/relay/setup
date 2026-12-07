@@ -31,14 +31,18 @@ try:
     pair = cloud.start_pair(url, body)
 except Exception as exc:
     sys.exit(f'Could not reach {url}: {exc}')
-# A web page opens in this computer's browser: a QR code is only for a link into an app.
-print(f"  Open {pair['pair_url']} and sign in to approve this computer.", flush=True)
-print(f"  Only approve a code you started yourself: the page shows {pair['pair_code']}"
-      f" for {body.get('os_user', '?')} on {body.get('hostname', '?')}.", flush=True)
 try:
+    # The link is printed inside the try: a Ctrl-C the moment it shows is the same skip as one mid-wait.
+    # A web page opens in this computer's browser: a QR code is only for a link into an app.
+    print(f"  Open {pair['pair_url']} and sign in with GitHub to approve this computer.", flush=True)
+    print(f"  Only approve a code you started yourself: the page shows {pair['pair_code']}"
+          f" for {body.get('os_user', '?')} on {body.get('hostname', '?')}.", flush=True)
     status = cloud.await_pair(url, pair, timeout_s=float(os.environ.get('BRNRD_PAIR_TIMEOUT', 600)))
 except TimeoutError:
     sys.exit('The approval link was not approved in time; nothing was saved. Run brnrd setup again.')
+except KeyboardInterrupt:
+    # Ctrl-C skips this door: setup, in the same terminal, says so and asks what next.
+    sys.exit(130)
 state = dict(brnrd_url=url, token=status['daemon_token'], account_id=status.get('account_id'),
              repo_id=status.get('repo_id'), daemon_name=socket.gethostname() or 'loom',
              capabilities=caps, since=0)

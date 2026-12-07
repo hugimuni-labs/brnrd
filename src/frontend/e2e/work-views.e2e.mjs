@@ -17,37 +17,44 @@ test('work views stay in reach on a phone and preserve the activity board', asyn
 	const delivery = 'wish.result:bravo-v1';
 	parts['thread/inbox'].board.calls.find((call) => call.wish === 'w-bravo0000000').delivery_id =
 		delivery;
+	parts['thread/bravo'].wishes[0].results[0].delivery_id = delivery;
 	const B = await open({ parts, viewport: { width: 390, height: 844 } });
 	try {
 		const { page } = B;
-		const nav = page.getByRole('navigation', { name: 'Work views' });
-		const scroll = await page.locator('#board').evaluate((board) => {
-			board.scrollLeft = 350;
-			return board.scrollLeft;
-		});
-		await nav.getByRole('button', { name: 'Goals', exact: true }).click();
-		await page.locator('summary').click();
+		await page.locator('[data-phone-goal="paid-subscriptions"]').click();
+		await page
+			.getByRole('navigation', { name: 'Board places' })
+			.getByRole('button', { name: /Work/ })
+			.click();
+		await page.getByRole('button', { name: 'Goal details' }).click();
+		await page.getByRole('region', { name: 'Goals', exact: true }).locator('summary').click();
 		equal(await page.getByText('Researching live projects').isVisible(), true);
+		await page.getByRole('button', { name: '‹ Board' }).click();
+		await page.getByRole('button', { name: 'Clear goal · paid-subscriptions' }).click();
 
-		await nav.getByRole('button', { name: 'Needs you 1' }).click();
-		await page.getByRole('button', { name: 'which parser grammar?' }).click();
-		await page.getByRole('button', { name: 'Wish history' }).click();
-		await page.waitForSelector('.brd.sheet');
-		await nav.getByRole('button', { name: 'Ready 1' }).click();
-		await page.getByRole('button', { name: 'bravo happens' }).click();
-		equal(await page.getByText('threads/bravo/README.md', { exact: true }).isVisible(), true);
-
+		await page.locator('[data-phone-place="yours"]').click();
+		await page
+			.locator('#overview [data-yours-wish="w-charlie0000000"] .trail button:last-child')
+			.click();
+		await page.waitForSelector(
+			'[data-column="charlie"] [data-item="w-charlie0000000:ask"].highlight'
+		);
+		await page.locator('[data-column="charlie"] .home').click();
+		await page
+			.locator('#overview [data-yours-wish="w-bravo0000000"] .trail button:last-child')
+			.click();
+		const row = page.locator('[data-column="bravo"] [data-item="wish.result:bravo-v1"]');
+		await row.waitFor();
+		equal(await row.getByText('threads/bravo/README.md').isVisible(), true);
+		await page.locator('[data-column="bravo"] .home').click();
+		await page.waitForFunction(() => !window.__board.sheet);
 		let sent;
 		await page.route('**/v1/loom/letters', async (route) => {
 			sent = route.request().postDataJSON();
 			await route.fulfill({ json: { id: 'loom:ada:review', thread: 'inbox' } });
 		});
-		await page.getByRole('button', { name: 'Accept', exact: true }).click();
-		await page.getByText('Decision · sent').waitFor();
+		await page.locator('#overview [data-yours-wish="w-bravo0000000"] [data-act="agree"]').click();
 		equal(sent.delivery_id, delivery);
-
-		await page.getByRole('button', { name: '← Board' }).click();
-		equal(await page.locator('#board').evaluate((board) => board.scrollLeft), scroll);
 		equal(B.errors.length, 0, B.errors.join('\n'));
 	} finally {
 		await B.close();
@@ -98,22 +105,30 @@ test('a goal shows its linked work and opens its ask and its latest delivery', a
 	try {
 		const { page } = B;
 		const nav = page.getByRole('navigation', { name: 'Work views' });
-		await nav.getByRole('button', { name: 'Goals', exact: true }).click();
-		equal(await page.getByText('waits on you').isVisible(), true);
-		await page.locator('summary').click();
-		equal(await page.getByText('1 heard · 1 delivered', { exact: false }).isVisible(), true);
+		await page.locator('[data-phone-goal="growth"]').click();
+		await page.locator('[data-phone-place="work"]').click();
+		await page.getByRole('button', { name: 'Goal details' }).click();
+		equal(
+			await page
+				.getByRole('region', { name: 'Goals', exact: true })
+				.getByText('waits for you')
+				.isVisible(),
+			true
+		);
+		await page.getByRole('region', { name: 'Goals', exact: true }).locator('summary').click();
+		equal(await page.getByText('1 not started · 1 in work', { exact: false }).isVisible(), true);
 
-		await page.getByRole('button', { name: 'Needs you · which parser grammar?' }).click();
+		await page.getByRole('button', { name: 'Ask · which parser grammar?' }).click();
 		equal(await page.getByRole('heading', { name: 'which parser grammar?' }).isVisible(), true);
 		equal(await page.getByText('Holds up · alpha pilot brief').isVisible(), true);
-		equal(await page.getByRole('button', { name: 'foxtrot outreach · read' }).isVisible(), true);
 		equal(
-			await nav.getByRole('button', { name: 'Needs you 1' }).getAttribute('aria-pressed'),
-			'true'
+			await page.getByRole('button', { name: 'foxtrot outreach · not started' }).isVisible(),
+			true
 		);
+		equal(await nav.getByRole('button', { name: 'Asks 1' }).getAttribute('aria-pressed'), 'true');
 
 		await nav.getByRole('button', { name: 'Goals', exact: true }).click();
-		await page.locator('summary').click();
+		await page.getByRole('region', { name: 'Goals', exact: true }).locator('summary').click();
 		await page.getByRole('button', { name: 'Latest delivery · bravo happens' }).click();
 		equal(await page.getByRole('heading', { name: 'bravo happens' }).isVisible(), true);
 		equal(new URL(page.url()).searchParams.get('delivery'), delivery);
@@ -140,7 +155,9 @@ test('a backlink to a wish opens its waiting review, or its history when none wa
 
 		base.search = '?wish=w-charlie0000000';
 		await page.goto(base.href);
-		await page.waitForSelector('.brd.sheet');
+		await page.waitForSelector(
+			'[data-column="charlie"] [data-item="w-charlie0000000:ask"].highlight'
+		);
 		equal(new URL(page.url()).searchParams.get('delivery'), null);
 		equal(B.errors.length, 0, B.errors.join('\n'));
 	} finally {

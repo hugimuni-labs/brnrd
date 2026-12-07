@@ -1,4 +1,4 @@
-// Every link out of the app opens a new tab (w-lmxpqx5558uf, his 10059): a granting wish's `owner/repo#N` ref is a
+// Every link out of the app opens a new tab (w-lmxpqx5558uf, his 10059): a delivered result's `owner/repo#N` ref is a
 // forge link, and a click on it, or on any outbound anchor without a target of its own, leaves the board where it is.
 import { after, before, test } from 'node:test';
 import { equal, ok } from 'node:assert/strict';
@@ -8,13 +8,16 @@ import { at, fixture, reindex } from './fixture.mjs';
 const PR = 'hugimuni-labs/brnrd#2584',
 	URL_ = 'https://github.com/hugimuni-labs/brnrd/pull/2584';
 
+let thread;
 const home = () => {
 	const parts = fixture();
 	const w = Object.values(parts)
 		.flatMap((p) => p?.wishes || [])
 		.find((x) => x.state === 'granting');
 	ok(w, 'the fixture has a granting wish');
-	w.results.push({ ref: PR, kind: 'pr', line: 'the change', at: at(30) });
+	thread = w.thread;
+	// the thread's timeline shows a result once it is delivered (the phone's thread screen, at every width)
+	w.results.push({ ref: PR, kind: 'pr', line: 'the change', at: at(30), delivered: true });
 	return reindex(parts);
 };
 
@@ -37,8 +40,9 @@ const opensTab = async (sel) => {
 	return tab;
 };
 
-test("a granting wish's PR ref is a link, and it opens a new tab", async () => {
-	const a = B.page.locator(`.brd a[href="${URL_}"]`);
+test('a delivered PR ref is a link, and it opens a new tab', async () => {
+	await B.show(thread);
+	const a = B.page.locator(`[data-column="${thread}"] a[href="${URL_}"]`);
 	ok((await a.count()) > 0, 'the PR ref renders as a forge link');
 	const tab = await opensTab(`.brd a[href="${URL_}"]`);
 	await tab.waitForLoadState();

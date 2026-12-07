@@ -309,7 +309,7 @@ def test_long_poll_route_waits_async_and_offloads_each_db_read(monkeypatch):
     caller_thread = threading.get_ident()
     db_threads = []
 
-    def fake_fetch(session_factory, repo_ids, since, limit=None):
+    def fake_fetch(session_factory, repo_ids, since, limit=None, allow_drafts=False):
         db_threads.append(threading.get_ident())
         return []
 
@@ -388,8 +388,8 @@ def test_long_poll_wakes_on_enqueue(env, monkeypatch):
 
     real_fetch = inbox_service._fetch_since_many_detached
 
-    def observed_fetch(session_factory, repo_ids, since, limit=None):
-        rows = real_fetch(session_factory, repo_ids, since, limit)
+    def observed_fetch(session_factory, repo_ids, since, limit=None, allow_drafts=False):
+        rows = real_fetch(session_factory, repo_ids, since, limit, allow_drafts)
         if not poll_reached_db.is_set():
             first_read_row_count.append(len(rows))
             poll_reached_db.set()
@@ -1747,6 +1747,99 @@ def test_telegram_fresh_send_without_a_bot_token_is_honest_503(monkeypatch):
             _Settings(), {"chat_id": 1}, "hello",
         )
     assert getattr(exc_info.value, "status_code", None) == 503
+
+
+# ── POST /v1/daemons/files — a file to a known chat, the attachment proxy's twin ──
+#
+# Driven from the loom's own relay client: its upload goes through the real
+# FastAPI route and the hosted Telegram glue; only Telegram's HTTP is faked.
+
+
+@pytest.fixture()
+def files_env(tmp_path, monkeypatch):
+    import httpx
+    from brnrd.platforms import telegram as tg
+    import connector_support as relay
+
+    settings = Settings(database_url=f"sqlite:///{tmp_path / 'files.db'}", telegram_bot_token="bot:T")
+    app = create_app(settings, forwarder=CapturingForwarder())
+    client = TestClient(app)
+    acc = _account(client)
+    rid = _repo(client, acc)
+    dmn = _connect(client, acc, rid)
+    enq = client.post("/v1/_dev/enqueue", headers=acc, json={
+        "repo_id": rid, "body": "hi", "reply_to": {"platform": "telegram", "chat_id": 42, "topic_id": 5}})
+    assert enq.status_code == 201, enq.text
+
+    class Telegram:
+        calls: list = []
+        refuse: set = set()
+        broken = False
+
+    def post(url, data=None, files=None, timeout=None, **_):
+        method = url.rsplit("/", 1)[-1]
+        if Telegram.broken:
+            raise httpx.ReadTimeout("no answer")
+        if method in Telegram.refuse:
+            return httpx.Response(400, json={"ok": False, "description": "PHOTO_INVALID_DIMENSIONS"})
+        [(field, (name, content, _type))] = files.items()
+        Telegram.calls.append((method, dict(data), field, name, content))
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": 700 + len(Telegram.calls)}})
+
+    monkeypatch.setattr(tg.httpx, "post", post)
+
+    def wire(method, url, *, params=None, data=None, headers=None, timeout=None, repeat=None):
+        return client.request(method, url, params=params, content=data.read(), headers=headers)
+
+    monkeypatch.setattr(relay.cloud, "_send", wire)
+    token = dmn["Authorization"].removeprefix("Bearer ")
+    monkeypatch.setattr(relay.RelayClient, "_state",
+                        lambda self: {"brnrd_url": "http://testserver", "token": token})
+    return relay.RelayClient(tmp_path), Telegram, tmp_path
+
+
+def test_a_picture_from_the_relay_reaches_telegram_as_a_photo_under_its_text(files_env):
+    relay_client, telegram, tmp = files_env
+    (tmp / "board.png").write_bytes(b"\x89PNG board")
+    ack = relay_client.send_file("telegram", "42", tmp / "board.png", "board.png", reply_to="9")
+    assert ack == {"platform": "telegram", "message_id": "701"}
+    [(method, data, field, name, content)] = telegram.calls
+    assert (method, field, name, content) == ("sendPhoto", "photo", "board.png", b"\x89PNG board")
+    assert data["chat_id"] == "42" and data["message_thread_id"] == "5"
+    assert '"message_id": 9' in data["reply_parameters"]
+
+
+def test_any_other_file_goes_as_a_document_and_a_refused_photo_goes_again_as_one(files_env):
+    relay_client, telegram, tmp = files_env
+    (tmp / "page.html").write_bytes(b"<html>")
+    relay_client.send_file("telegram", "42", tmp / "page.html", "page.html")
+    telegram.refuse = {"sendPhoto"}
+    (tmp / "strip.png").write_bytes(b"\x89PNG strip")
+    relay_client.send_file("telegram", "42", tmp / "strip.png", "strip.png")
+    assert [(m, f, n) for m, _d, f, n, _c in telegram.calls] == [
+        ("sendDocument", "document", "page.html"), ("sendDocument", "document", "strip.png")]
+    assert "reply_parameters" not in telegram.calls[0][1]
+
+
+def _refused(relay_client, path, chat="42", platform="telegram"):
+    with pytest.raises(RuntimeError) as exc:
+        relay_client.send_file(platform, chat, path, path.name)
+    return exc.value.status_code
+
+
+def test_a_file_the_server_cannot_send_is_refused_with_a_status_the_relay_reads(files_env, monkeypatch):
+    relay_client, telegram, tmp = files_env
+    (tmp / "a.txt").write_bytes(b"text")
+    assert _refused(relay_client, tmp / "a.txt", chat="777") == 404  # never a chat of this account
+    assert _refused(relay_client, tmp / "a.txt", platform="whatsapp") == 501
+    monkeypatch.setattr(daemon_routes, "_MAX_FILE_BYTES", 3)
+    assert _refused(relay_client, tmp / "a.txt") == 413
+    monkeypatch.setattr(daemon_routes, "_MAX_FILE_BYTES", 50 * 2**20)
+    telegram.refuse = {"sendDocument"}
+    assert _refused(relay_client, tmp / "a.txt") == 422  # Telegram said no: not sent
+    telegram.refuse, telegram.broken = set(), True
+    assert _refused(relay_client, tmp / "a.txt") == 504  # no answer: maybe sent
+    assert telegram.calls == []
 
 
 # ── whoami: the read that costs nothing (w-71) ───────────────────────────────

@@ -1,0 +1,364 @@
+<script lang="ts">
+	import { SvelteSet } from 'svelte/reactivity';
+	import { board } from './board.svelte.ts';
+	import { CLAMP_LINES, dayLabel, timeLabel } from '../youandme.ts';
+	import { byAt, dated } from '../text.ts';
+	import Thumbs from './Thumbs.svelte';
+	import { replyGesture } from './reply.ts';
+	import type { Activity, Letter } from '../types.ts';
+	import { allCalls, callKey, resultStrip } from '../calls.ts';
+	import { provenanceGraph } from '../provenance.ts';
+	import { timeline, timelineWishes, type TimelineNode } from '../timeline.ts';
+	import { kindWord } from '../../marks.ts';
+	import TraceLines from './TraceLines.svelte';
+	import TimelineActions from './TimelineActions.svelte';
+	import ResultStrip from './ResultStrip.svelte';
+	import { gutterWidth, TimelineTrace } from './timelineTrace.svelte.ts';
+
+	let {
+		letters,
+		events = [],
+		loading = false
+	}: { letters: Letter[]; events?: Activity[]; loading?: boolean } = $props();
+	const b = board();
+	let list = $state<HTMLDivElement>();
+	const phone = $derived(b.phone);
+	const wishes = $derived.by(() => {
+		if (!phone) return [];
+		const ids = new Set(letters.map((letter) => letter.id));
+		const all = b.model?.wishes ?? [];
+		return timelineWishes(
+			all.filter(
+				(wish) =>
+					wish.says?.some((say) => ids.has(say.id)) ||
+					(b.activeVerdictTrace?.thread === 'inbox' && b.activeVerdictTrace.wish === wish.wish)
+			),
+			all
+		);
+	});
+	const nodes = $derived.by(() => {
+		if (!phone) return [];
+		const ids = new Set(wishes.map((wish) => wish.wish));
+		const calls = allCalls(b.model?.threads ?? []).filter(
+			(call) =>
+				ids.has(call.wish) ||
+				(b.activeVerdictTrace?.thread === 'inbox' && b.activeVerdictTrace.key === callKey(call))
+		);
+		return timeline({ id: 'inbox' }, wishes, letters, calls, b.pending).filter(
+			(node): node is TimelineNode => 'mark' in node && dated(node)
+		);
+	});
+	const graph = $derived(provenanceGraph(nodes, wishes));
+	const trace = new TimelineTrace(() => graph);
+	const trail = $derived(trace.trail);
+	$effect(() => {
+		const request = b.activeVerdictTrace;
+		if (phone && request?.thread === 'inbox') trace.selected = request.item;
+	});
+
+	const items = $derived(
+		[
+			...letters.filter(dated).map((letter) => ({ id: letter.id, at: letter.at, letter })),
+			...nodes.filter((node) => !node.letter).map((node) => ({ id: node.id, at: node.at, node })),
+			...events.filter(dated).map((event, i) => ({ id: 'event-' + i, at: event.at, event }))
+		].sort(byAt)
+	);
+	const opened = new SvelteSet<string>();
+	// the loom sends no `body` for a letter with no words (a picture alone): nothing to clamp
+	const long = (body = '') => body.split('\n').length > CLAMP_LINES || body.length > 200;
+	function openItem(node: TimelineNode) {
+		const call = node.call;
+		if (call?.kind === 'verdict' && trace.selected !== node.id) b.choose(callKey(call), null);
+		else toggle(node.id);
+	}
+	function toggle(id: string) {
+		if (phone) trace.toggle(id);
+		else if (opened.has(id)) opened.delete(id);
+		else opened.add(id);
+	}
+	const eventLabel: Record<Activity['kind'], string> = {
+		delivered: 'Result sent',
+		ask: 'Asked you',
+		agree: 'You accepted it',
+		correct: 'You asked for a change',
+		merged: 'Merged',
+		opened: 'Pull request opened'
+	};
+	const day = (at: string) => new Date(at).toDateString();
+	// his reply names my message by `re`: its first words, one line above his own
+	const answered = (re: string) =>
+		(letters.find((l) => l.id === re || l.id === 'letter:' + re) ?? b.model?.byId.get(re))?.body;
+	const mine = (l: Letter) => !l.person && !l.notice && l.from !== 'loom';
+</script>
+
+<div
+	class="you"
+	class:traced={phone && trace.hasLinks}
+	bind:this={list}
+	style:--trace-gutter={gutterWidth + 'px'}
+>
+	{#if trail?.edges.length}<TraceLines {list} edges={trail.edges} tag="div" />{/if}
+	{#each items as item, i (item.id)}
+		{#if i === 0 || day(items[i - 1].at) !== day(item.at)}
+			<div class="day">{dayLabel(item.at, b.now)}</div>
+		{/if}
+		{#if 'letter' in item && item.letter}
+			{@const letter = item.letter}
+			{@const open = phone ? trace.selected === letter.id : opened.has(letter.id)}
+			<article
+				class:his={letter.person}
+				class:open
+				class:trace-parent={trail?.parents.has(letter.id)}
+				class:trace-selected={phone && open}
+				class:trace-dim={trail && !trail.visible.has(letter.id)}
+				data-trace-node={phone ? letter.id : undefined}
+				class:highlight={b.highlight === letter.id}
+				data-letter={letter.id}
+				use:replyGesture={mine(letter) ? () => b.startReply(letter) : null}
+			>
+				<!-- a div, not a button: a held mouse selects text in a div in every engine, and in no WebKit button -->
+				<div
+					class="say"
+					role="button"
+					tabindex="0"
+					aria-expanded={open}
+					onclick={() => String(getSelection() ?? '') || toggle(letter.id)}
+					onkeydown={(e) => {
+						if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
+						e.preventDefault();
+						toggle(letter.id);
+					}}
+				>
+					<span class="at">{timeLabel(letter.at, b.now)}</span>
+					{#if letter.person && letter.re && answered(letter.re)}<span class="quote-line"
+							>{answered(letter.re)}</span
+						>{/if}
+					{#if letter.body}<span class="body" class:clamp={phone || !open}>{letter.body}</span>{/if}
+					{#if (phone || !open) && long(letter.body)}<span class="more">More</span>{/if}
+				</div>
+				{#if letter.person}<Thumbs id={letter.id} />{/if}
+				{#if mine(letter)}<button
+						type="button"
+						class="reply-to"
+						aria-label="Reply to this message"
+						title="Reply to this message"
+						onclick={() => b.startReply(letter)}>↩</button
+					>{/if}
+				{#if open}
+					<div class="details" class:expanded={phone}>
+						{#if phone && long(letter.body)}<p>{letter.body}</p>{/if}
+						{#if letter.threads?.length}<span>{letter.threads.join(', ')}</span>{/if}
+						<span>{letter.id}</span>
+						{#if letter.re}<span>Reply to {letter.re}</span>{/if}
+						{#if letter.page}
+							<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an external live page -->
+							<a href={letter.page.url} target="_blank" rel="noopener noreferrer"
+								>{letter.page.name}</a
+							>
+						{/if}
+					</div>
+				{/if}
+			</article>
+		{:else if 'node' in item && item.node}
+			{@const node = item.node}
+			{@const result = resultStrip(
+				node.result,
+				node.call?.kind === 'verdict' ? node.call : undefined
+			)}
+			<article
+				class="trace-item"
+				data-trace-node={node.id}
+				data-item={node.item}
+				class:trace-parent={trail?.parents.has(node.id)}
+				class:trace-selected={trace.selected === node.id}
+				class:trace-dim={trail && !trail.visible.has(node.id)}
+			>
+				<button
+					type="button"
+					class="say"
+					aria-pressed={trace.selected === node.id}
+					onclick={() => openItem(node)}
+				>
+					<span class="at">{kindWord(node.mark.kind)} · {timeLabel(node.at, b.now)}</span>
+					{node.line}
+				</button>
+				{#if result}<ResultStrip strip={result} />{/if}
+				{#if node.call}<TimelineActions call={node.call} />{/if}
+			</article>
+		{:else if 'event' in item && item.event}
+			<div class="event">
+				<span class="at">{timeLabel(item.at, b.now)}</span>{eventLabel[item.event.kind]}
+			</div>
+		{/if}
+	{:else}
+		<p class="none">{loading ? 'Loading…' : 'No messages yet.'}</p>
+	{/each}
+</div>
+
+<style>
+	.you {
+		position: relative;
+		display: flex;
+		flex-direction: column;
+		gap: 12px;
+		max-width: 62ch;
+		margin: 0 auto;
+		padding: 10px 22px 16px;
+		font-family: system-ui, sans-serif;
+		font-size: 15px;
+		line-height: 1.4;
+	}
+	.you.traced {
+		padding-inline-start: var(--trace-gutter);
+	}
+	.trace-parent .say {
+		background: #f2f4f0;
+	}
+	.trace-selected .say {
+		outline: 1px solid #83917e;
+	}
+	.trace-dim {
+		opacity: 0.55;
+	}
+	.trace-item {
+		border-inline-start: 2px solid #83917e;
+		padding-inline-start: 8px;
+	}
+	.expanded {
+		position: absolute;
+		z-index: 1;
+		inset: 100% 0 auto;
+		background: white;
+		border: 1px solid #ddd;
+		padding: 6px 8px;
+		max-height: 36vh;
+		overflow: auto;
+		text-align: left;
+	}
+	.expanded p {
+		flex-basis: 100%;
+		margin: 0;
+		white-space: pre-wrap;
+		font-size: 15px;
+		letter-spacing: normal;
+	}
+	article {
+		align-self: flex-start;
+		min-width: 0;
+		max-width: 86%;
+		overflow-wrap: anywhere;
+	}
+	article.his {
+		align-self: flex-end;
+		text-align: right;
+	}
+	article {
+		position: relative;
+	}
+	.quote-line {
+		display: block;
+		max-width: 100%;
+		margin-bottom: 2px;
+		padding-left: 7px;
+		border-left: 2px solid #bbb;
+		color: #60584d;
+		font-size: 12px;
+		text-align: left;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	/* a desktop pointer: the reply control shows on hover or keyboard focus; a phone has the swipe */
+	.reply-to {
+		position: absolute;
+		top: 0;
+		right: -28px;
+		width: 26px;
+		height: 26px;
+		padding: 0;
+		border: 1px solid #c9c1b5;
+		border-radius: 13px;
+		background: #fff;
+		color: #60584d;
+		opacity: 0;
+	}
+	article:hover .reply-to,
+	.reply-to:focus-visible {
+		opacity: 1;
+	}
+	@media not ((hover: hover) and (pointer: fine)) {
+		.reply-to:not(:focus-visible) {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+		}
+	}
+	.say {
+		display: block;
+		min-height: 44px;
+		width: 100%;
+		padding: 0;
+		text-align: inherit;
+		font: inherit;
+		color: inherit;
+		border: 0;
+		background: transparent;
+		cursor: pointer;
+		user-select: text;
+		-webkit-user-select: text;
+	}
+	.at,
+	.day,
+	.more,
+	.details {
+		color: #60584d;
+		font-size: 11px;
+		letter-spacing: 0.08em;
+	}
+	.at {
+		display: block;
+		margin-bottom: 2px;
+	}
+	.day {
+		text-align: center;
+		text-transform: uppercase;
+	}
+	.body {
+		display: block;
+		padding: 2px 0 2px 10px;
+		border-left: 2px solid #25211d;
+		text-align: left;
+		white-space: pre-wrap;
+	}
+	.his .body {
+		padding: 8px 12px;
+		background: #ece7df;
+		border: 0;
+		border-radius: 14px 14px 4px 14px;
+	}
+	.body.clamp {
+		display: -webkit-box;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 6;
+		line-clamp: 6;
+		overflow: hidden;
+	}
+	.more {
+		text-transform: uppercase;
+	}
+	.details,
+	.event {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 4px 10px;
+		margin-top: 4px;
+	}
+	.event,
+	.none {
+		color: #60584d;
+		font-size: 13px;
+	}
+</style>

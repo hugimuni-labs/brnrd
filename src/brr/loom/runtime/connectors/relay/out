@@ -4,6 +4,7 @@
 import json
 import sys
 from pathlib import Path
+from urllib.parse import unquote
 
 sys.path.insert(0, str(Path(__file__).parent))
 from common import RelayClient, message_id, read, settings
@@ -23,6 +24,9 @@ def deliver(path, state, client):
         return 3
     if letter.get('edit'):
         print('relay: editing is not supported', file=sys.stderr)
+        return 3
+    if letter.get('attach') and platform == 'github':
+        print('relay: a GitHub answer carries no file; link it instead', file=sys.stderr)
         return 3
     text = letter['body']
     limit = {'telegram': 4000, 'whatsapp': 4096, 'github': 65536}[platform]
@@ -53,8 +57,40 @@ def deliver(path, state, client):
             raise
         if result.get('message_id') not in (None, ''):
             ids.append(message_id(platform, chat, result['message_id']))
-    print(json.dumps(dict(ids=ids)))
+    out = dict(ids=ids)
+    if letter.get('attach'):
+        first = unquote(ids[0].rpartition(':')[2]) if ids else None
+        more, out['attach'] = _attach(letter, platform, chat, first, client)
+        ids.extend(more)
+    print(json.dumps(out))
     return 0
+
+
+def _attach(letter, platform, chat, reply_to, client):
+    """The file under the text it belongs to; a refusal is said in the chat instead.
+
+    The text already went out, so a refused file never makes the letter
+    unsent: the person reads why it stayed on the host, the receipt
+    carries that note's id, and the second value says which one went
+    (``{"sent": false, "why": ...}`` for the note). A failure with no
+    answer stays uncertain.
+    """
+    blob, name = letter['attach'], letter.get('attach-name') or 'file'
+    try:
+        result = client.send_file(platform, chat, blob, name, reply_to=reply_to) or {}
+        said = dict(sent=True)
+    except RuntimeError as exc:
+        code = getattr(exc, 'status_code', None)
+        if code not in (404, 413, 422, 501, 503):
+            raise
+        why = {413: 'it is past the 50 MB a Telegram bot may send',
+               501: f'{platform} cannot carry a file from here yet'}.get(code, 'the platform refused it')
+        print(f'relay: {name}: {exc}', file=sys.stderr)
+        said = dict(sent=False, why=f'{why} ({exc})')
+        result = client.send(dict(body_markdown=f'{name} did not come through: {why}. It stays on the host.',
+                                  platform=platform, chat_id=chat)) or {}
+    ident = result.get('message_id')
+    return ([] if ident in (None, '') else [message_id(platform, chat, ident)]), said
 
 
 if __name__ == '__main__':

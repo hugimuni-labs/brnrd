@@ -2,10 +2,12 @@
 // thread, and beads. Shapes follow board.py; fields the board does not read are left out.
 
 export type Stamp = { stamp: string; at: string; ref?: string; line?: string; by?: string };
-export type Verdict = {
+type Verdict = {
 	as: string;
 	at: string;
 	evidence?: string;
+	writer?: string;
+	id?: string;
 	ref?: string;
 	delivery_id?: string;
 };
@@ -17,7 +19,7 @@ export type Result = {
 	at?: string;
 	delivered?: boolean;
 };
-export type Say = { id: string; quote: string; cites: string };
+type Say = { id: string; quote: string; cites: string };
 
 export type Wish = {
 	wish: string;
@@ -31,45 +33,78 @@ export type Wish = {
 	letters?: string[];
 	results?: Result[];
 	verdict?: Verdict | null;
+	sender?: string;
+	// the goal it serves (wish --goal), the wish an ask unblocks, and whether a person asked for it: a say of theirs,
+	// or one replying to theirs (board.py letters_of)
+	goal?: string;
+	parent?: string;
+	yours?: boolean;
+};
+
+export type DraftComment = { id: string; body: string; at: string };
+export type Draft = {
+	id: string;
+	rev: number;
+	body: string;
+	thread: string;
+	at: string;
+	comments?: DraftComment[];
 };
 
 export type Letter = {
+	draft_comments?: DraftComment[];
 	id: string;
 	at: string;
 	from: string;
 	to?: string;
-	body: string;
+	// absent when the letter has no words: the loom drops an empty field from a row
+	body?: string;
 	re?: string;
 	person?: boolean;
 	notice?: boolean;
 	threads?: string[];
 	typed_by?: string;
 	answers?: string[];
+	processed?: boolean;
 	wishes?: { wish: string; thread?: string; line: string; state: string; stamps: Stamp[] }[];
 	chatter?: string[];
+	// what a body filed it as when it was neither a wish nor chatter: `silent joke`, `held …`, `correction <path>`
+	triage?: string;
 	// each strand that picked the letter up, first sight; a channel send's state
 	shown?: { strand: string; at: string }[];
 	sent?: { state: string; at: string };
 	open?: boolean;
 	// a letter sent from this page that the ledger has not shown yet
 	pendingNote?: boolean;
+	// a live page this letter published: one link, opened in a new tab
+	page?: { url: string; name: string };
 	wish?: string;
 	verdict?: string;
 	delivery_id?: string;
 };
 
 export type Call = {
+	actionable?: boolean;
+	ask_type?: 'action' | 'choice';
+	steps?: string[];
+	rec?: string;
+	presentation?: string;
 	kind: 'ask' | 'verdict';
 	delivery_id?: string;
 	wish: string;
 	line: string;
 	at: string;
+	// Last time the person's letter named the wish (board.py from Wish.heard_at).
+	touched_at?: string;
 	waits?: string;
 	parent?: string;
 	// What the answer holds up, and the work that keeps moving meanwhile (board.py calls_of).
 	blocks?: string;
 	meanwhile?: { wish: string; line: string; state: string }[];
 	next?: string;
+	// An ask's place in the resident's order across the board (1 first) and its one-line reason (board.py rank_asks).
+	rank?: number;
+	why?: string;
 	ref?: string;
 	result?: string;
 	stale?: boolean;
@@ -82,6 +117,7 @@ export type Step = { text: string; wishes: string[]; receipt: string | null };
 export type BoardState = 'seated' | 'your-call' | 'mine' | 'waiting' | 'quiet' | 'settled';
 
 export type Thread = {
+	activity?: Activity[];
 	id: string;
 	title?: string;
 	status?: string;
@@ -96,6 +132,8 @@ export type Thread = {
 	plan?: { done: number; total: number; bytes?: number; cap?: number };
 	// wish counts by state, on the index row; the rows themselves ride in the thread part
 	counts?: Record<string, number>;
+	// the overview's row: the newest ten wishes, oldest first, each an id and what waits on the person
+	row?: [string, RowMark][];
 	board?: {
 		state?: BoardState;
 		since?: string;
@@ -130,12 +168,39 @@ export type Live = {
 	paused_at?: string;
 };
 
-export type Gauge = { window: string; left_pct: number; resets_at?: string };
+type Gauge = { window: string; left_pct: number; resets_at?: string };
+type PresenceLetter = {
+	id: string;
+	filed: 'wish' | 'chatter' | 'open';
+	wish?: string;
+	state?: string;
+};
+// The inbox seat. `now` is the wish line the seat moved last since it was seated (`doing` is `moved`), else the plan's
+// next wish line (`plan`).
+// `wait` names a park, a timer or a letter still owed, and says the next message only when nothing else will wake it.
+export type Presence = {
+	strand?: string;
+	thread?: string;
+	state?: string;
+	since?: string;
+	now?: string;
+	doing?: string;
+	step?: string;
+	owed?: number;
+	body?: string;
+	last_body?: string;
+	shell?: string;
+	letters?: PresenceLetter[];
+	letters_more?: number;
+	wait?: string;
+};
 export type Fuel = {
 	shell: string;
 	gauges: Gauge[];
 	state?: string;
 	error?: string;
+	read_at?: string;
+	pace?: string;
 	initiative_share?: number;
 };
 
@@ -149,7 +214,7 @@ export type Machine = {
 };
 
 export type GoalAsk = { wish: string; line: string; blocks: string; waits: string; at: string };
-export type GoalDelivery = {
+type GoalDelivery = {
 	wish: string;
 	line: string;
 	ref?: string;
@@ -172,14 +237,29 @@ export type Goal = {
 	stalled?: boolean;
 };
 
+// A wish's mark on its thread's overview row (board.py wish_rows).
+export type RowMark = 'open' | 'asked' | 'due' | 'agreed';
+// One line of the activity list, built by the loom from ledger facts (board.py activity_of), newest first.
+export type Activity = {
+	at: string;
+	kind: 'delivered' | 'ask' | 'agree' | 'correct' | 'merged' | 'opened';
+	line: string;
+	wish?: string;
+	thread?: string;
+};
+
 export type Index = {
+	drafts?: Draft[];
+	closed_drafts?: string[];
 	goals?: Goal[];
+	activity?: Activity[];
 	v: number;
 	threads: Thread[];
+	presence?: Presence;
 	fuel?: Fuel[];
 	// the resident's installs, the one leading inbox first (absent until a router fact is heard)
 	machines?: Machine[];
-	// the rail's face frames by 'running' / 'idle' (brr.emotes.for_telemetry)
+	// the inbox mood animation and resting face
 	faces?: Record<string, string[]>;
 	wishes: Record<string, Record<string, number>>;
 	// absent once those wishes ride in the unthreaded part; kept for an index that still sends them
@@ -214,9 +294,13 @@ export type ThreadPart = Partial<Thread> & {
 
 // What the board reads at once, assembled from the parts (parts.ts).
 export type Model = {
+	drafts?: Draft[];
+	closed_drafts?: string[];
 	// Painted from a cold sync before its last part arrived: some threads are still missing.
 	partial?: boolean;
 	goals?: Goal[];
+	activity?: Activity[];
+	conversation?: [string, string][];
 	threads: Thread[];
 	letters: Letter[];
 	byId: Map<string, Letter>;
@@ -224,6 +308,7 @@ export type Model = {
 	tools: Record<string, ToolCall[]>;
 	live: Record<string, Live>;
 	fuel: Fuel[];
+	presence?: Presence;
 	machines: Machine[];
 	faces?: Record<string, string[]>;
 	person: string | null;

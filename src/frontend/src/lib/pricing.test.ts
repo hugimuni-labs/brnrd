@@ -27,6 +27,7 @@ async function renderRoute(): Promise<ReturnType<typeof render>> {
 	const compiled = compile(source, { generate: 'server', runes: true, name: 'PricingPage' });
 	const generated = join(here, '.pricingRoute.generated.mjs');
 	const runnable = compiled.js.code
+		.replace(/'\$lib\/searchMetadata'/g, "'./searchMetadata.ts'")
 		.replace(/'\$lib\/pricing'/g, "'./pricing.ts'")
 		.replace(/'\$lib\/accountPage'/g, "'./accountPage.ts'")
 		.replace(/'\$lib\/legalNotice'/g, "'./legalNotice.ts'")
@@ -77,10 +78,32 @@ test('premium is a founding price with the lock written on the page', async () =
 	ok(!/\bline-through\b/.test(html), 'a price rendered with strikethrough styling');
 });
 
-test('tokens, projects and threads are said to be never priced', async () => {
+test('tokens, projects and threads are said to be not priced, with no "never"', async () => {
 	const { body: html } = await renderRoute();
-	ok(html.includes('never priced'), 'the never-priced line is missing');
-	ok(/Tokens, projects, threads/.test(html), 'the never-priced list lost a member');
+	ok(html.includes('not priced'), 'the not-priced line is missing');
+	ok(/Tokens, projects, threads/.test(html), 'the not-priced list lost a member');
+	// Credits or a cloud machine may be sold one day (his 12680): the page
+	// says what is true today and promises nothing about forever.
+	ok(!/never (priced|meters|for your tokens)/i.test(html), 'the page still promises "never"');
+});
+
+test('the settled rule is on the page, and no promise the product cannot keep', async () => {
+	const { body: html } = await renderRoute();
+	ok(html.includes('What runs on your machine is free'), 'the one-line rule is missing');
+	ok(html.includes('a tunnel you set up'), 'free does not name reaching your own machine');
+	ok(html.includes('14 days'), 'the trial is not on the page');
+	ok(html.includes('if you cannot pay'), 'the cannot-pay line is missing');
+	ok(html.includes('mailto:support@hugimuni.fr'), 'the cannot-pay line has no address');
+	ok(html.includes('You both get a month'), 'the hand referral is missing');
+	// Nothing here exists yet: no command, no sync, no work with the laptop closed.
+	ok(
+		!/brnrd tunnel|brnrd reach/i.test(html),
+		'the page names a tunnel command that does not exist'
+	);
+	ok(
+		!/\bsync|laptop (is )?closed|hosted memory/i.test(html),
+		'the page claims a service that does not exist'
+	);
 });
 
 test('the page carries a search description and its own og/twitter head', async () => {

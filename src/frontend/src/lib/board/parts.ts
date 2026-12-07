@@ -9,6 +9,7 @@ import type {
 	Letter,
 	Machine,
 	Model,
+	Presence,
 	Thread,
 	ThreadPart,
 	Topic,
@@ -66,7 +67,7 @@ export type Beads = Record<
 export type { BeadsDelta };
 type Get = (path: string) => Promise<unknown>;
 
-export function isDelta(got: unknown): got is BeadsDelta {
+function isDelta(got: unknown): got is BeadsDelta {
 	return (
 		!!got &&
 		typeof got === 'object' &&
@@ -111,6 +112,161 @@ export function headerFuel(fuel: Fuel[] | undefined): string {
 		.join('   ');
 }
 
+function hm(iso: string | undefined): string {
+	return iso && iso.length >= 16 ? iso.slice(11, 16) + 'Z' : '';
+}
+
+// A person's cloud letter is letter:cloud:telegram:<chat>:<n>. The open row shows n.
+function letterName(id: string): string {
+	const cut = id.lastIndexOf(':');
+	return cut >= 0 ? id.slice(cut + 1) : id;
+}
+
+function gaugeBit(
+	name: string,
+	gauge: { left_pct: number; resets_at?: string } | undefined
+): string {
+	if (!gauge) return '';
+	const reset = hm(gauge.resets_at);
+	return `${name} ${gauge.left_pct}% left${reset ? `, resets ${reset}` : ''}.`;
+}
+
+// The face is awake while a body holds the inbox seat (working or holding), quiet otherwise.
+export const awake = (p: Presence | undefined): boolean =>
+	p?.state === 'working' || p?.state === 'holding';
+
+// The seat in the conversation bar (his 12400): the engine, its model, its state. The model is the lease's core as a
+// person would say it (claude/fable → Claude Fable, codex/gpt-6.1-sol → Codex GPT-6.1-Sol); with no core the engine
+// alone. An empty seat shows only its resting state: no engine, no model.
+const ENGINES: Record<string, string> = {
+	claude: 'Claude',
+	codex: 'Codex',
+	grok: 'Grok',
+	vibe: 'Vibe',
+	gemini: 'Gemini'
+};
+const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
+export function modelWord(shell: string, core: string): string {
+	let bare = core.replace(/-\d{8}$/u, '');
+	if (bare.toLowerCase().startsWith(shell.toLowerCase() + '-')) bare = bare.slice(shell.length + 1);
+	if (/^gpt-/iu.test(bare))
+		return bare
+			.split('-')
+			.map((part, i) => (i ? capital(part) : 'GPT'))
+			.join('-');
+	// a bare version (grok-4.7 under grok) or a family with a dashed version (fable-5-2 → Fable 5.2)
+	const m = /^([a-z]+)?((?:-?\d+(?:\.\d+)*)+)?$/iu.exec(bare);
+	if (!m) return bare;
+	const family = m[1] ? capital(m[1].toLowerCase()) : '';
+	const version = m[2] ? m[2].replace(/^-/u, '').split('-').join('.') : '';
+	return [family, version].filter(Boolean).join(' ');
+}
+export function seatParts(p: Presence | undefined): {
+	engine: string;
+	model: string;
+	state: string;
+} {
+	if (!p) return { engine: '', model: '', state: '' };
+	if (!awake(p))
+		return {
+			engine: '',
+			model: '',
+			state: !p.state || p.state === 'empty' || p.state === 'idle' ? 'resting' : p.state
+		};
+	const body = p.body || p.shell || '';
+	const cut = body.indexOf('/');
+	const shell = cut < 0 ? body : body.slice(0, cut);
+	const core = cut < 0 ? '' : body.slice(cut + 1);
+	return {
+		engine: shell ? (ENGINES[shell.toLowerCase()] ?? capital(shell)) : '',
+		model: shell && core ? modelWord(shell, core) : '',
+		state: p.state ?? ''
+	};
+}
+
+// The resident row, as sentences. Empty when the index has no presence yet.
+export function residentText(p: Presence | undefined, fuel: Fuel[] | undefined): string[] {
+	if (!p) return [];
+	const lines: string[] = [];
+	const since = hm(p.since);
+	if (p.state === 'working' || p.state === 'holding') {
+		const who = p.body || 'a body';
+		lines.push(
+			`${who} in the seat${since ? ` since ${since}` : ''}${p.wait ? `, ${p.wait}` : ''}.`
+		);
+	} else {
+		const last = (p.last_body || p.body || 'unknown').split('/')[0];
+		const wait = p.wait ? p.wait.charAt(0).toUpperCase() + p.wait.slice(1) : '';
+		lines.push(
+			`Seat empty${since ? ` since ${since}` : ''}. Last engine ${last}.${wait ? ` ${wait}.` : ''}`
+		);
+	}
+	if (p.now) {
+		const step = p.step ? ` The step still on that wish: ${p.step}.` : '';
+		const lead =
+			p.doing === 'moved'
+				? 'On the wish it moved last, not live work'
+				: "Doing the plan's next line, not live work";
+		lines.push(`${lead}: ${p.now}.${step}`);
+	}
+	if (p.letters?.length) {
+		const bits = p.letters.map((letter) => {
+			const name = letterName(letter.id);
+			if (letter.filed === 'wish')
+				return `${name} filed as ${letter.wish || 'a wish'} ${letter.state || ''}`.trim();
+			if (letter.filed === 'chatter') return `${name} chatter`;
+			return `${name} not filed`;
+		});
+		const more = p.letters_more ? ` ${p.letters_more} more not shown.` : '';
+		lines.push(`Letters it has read: ${bits.join('; ')}.${more}`);
+	}
+	const shell = p.shell || (p.body || p.last_body || '').split('/')[0];
+	const row = (fuel ?? []).find((item) => item.shell === shell);
+	if (row) {
+		const session = row.gauges?.find((gauge) => gauge.window === 'session');
+		const week = row.gauges?.find((gauge) => gauge.window === 'week');
+		const read = hm(row.read_at);
+		const pace = row.pace ? ` ${row.pace}.` : '';
+		const taken = read ? ` Reading taken ${read}.` : '';
+		if (!session)
+			lines.push(
+				`No short window. ${gaugeBit('Week', week)}${taken}${pace}`.replace(/\s+/g, ' ').trim()
+			);
+		else
+			lines.push(
+				`${gaugeBit('Session', session)} ${gaugeBit('Week', week)}${taken}${pace}`
+					.replace(/\s+/g, ' ')
+					.trim()
+			);
+	}
+	return lines;
+}
+
+// Closed, the row is one line. The plan is the part that shortens. The pace
+// appears only when this shell's short window runs dry before its reset.
+const PLAN_CUT = 32;
+
+export function residentClosed(
+	p: Presence | undefined,
+	fuel: Fuel[] | undefined
+): { who: string; plan: string; pace: string; line: string } {
+	if (!p) return { who: '', plan: '', pace: '', line: '' };
+	const since = hm(p.since);
+	const who =
+		p.state === 'working' || p.state === 'holding'
+			? `${p.body || 'a body'} in the seat${since ? ` since ${since}` : ''}`
+			: `Seat empty${since ? ` since ${since}` : ''}. Last engine ${(p.last_body || p.body || 'unknown').split('/')[0]}`;
+	const raw = (p.now ?? '').replace(/\s+/g, ' ').trim();
+	const plan = raw.length > PLAN_CUT ? raw.slice(0, PLAN_CUT - 1).trimEnd() + '…' : raw;
+	const shell = p.shell || (p.body || p.last_body || '').split('/')[0];
+	const paceText = (fuel ?? []).find((item) => item.shell === shell)?.pace ?? '';
+	const pace = paceText.includes('before the reset')
+		? paceText.replace(/^session pace:\s*/, '')
+		: '';
+	const line = [who, plan, pace].filter((part) => part).join(' · ');
+	return { who, plan, pace, line };
+}
+
 // The leading machine, and on hover every machine this install has heard of. `seen` is the newest router beat
 // that reached this install, not liveness: a peer's facts come through the shuttle a couple of minutes late.
 export function leadName(machines: Machine[] | undefined): string {
@@ -128,7 +284,7 @@ export function machinesTitle(machines: Machine[] | undefined): string {
 		.join('\n');
 }
 
-export function join(row: Thread, part?: ThreadPart): Thread {
+function join(row: Thread, part?: ThreadPart): Thread {
 	if (!part) return row;
 	const head: Partial<Thread> = {};
 	for (const [k, v] of Object.entries(part))
@@ -138,7 +294,7 @@ export function join(row: Thread, part?: ThreadPart): Thread {
 
 // One letter may sit in several thread parts (its `threads`); the board holds it once.
 // `loose` is the unthreaded part. When the caller omits it, a fixture's index.unthreaded still counts.
-export function assemble(index: Index, threads: Map<string, ThreadPart>, loose?: Wish[]): Model {
+function assemble(index: Index, threads: Map<string, ThreadPart>, loose?: Wish[]): Model {
 	const byId = new Map<string, Letter>(),
 		tools: Model['tools'] = {},
 		live: Model['live'] = {},
@@ -165,6 +321,10 @@ export function assemble(index: Index, threads: Map<string, ThreadPart>, loose?:
 	}
 	return {
 		goals: index.goals,
+		activity: index.activity,
+		conversation: Object.entries(index.parts)
+			.filter(([name]) => name.startsWith('conversation/'))
+			.sort(([a], [b]) => Number(a.slice(13)) - Number(b.slice(13))),
 		threads: index.threads.map((t) => join(t, threads.get(t.id))),
 		letters: [...byId.values()].sort(byAt),
 		byId,
@@ -172,8 +332,11 @@ export function assemble(index: Index, threads: Map<string, ThreadPart>, loose?:
 		tools,
 		live,
 		fuel: [...new Map((index.fuel || []).map((s) => [s.shell, s])).values()],
+		presence: index.presence,
 		machines: index.machines || [],
 		faces: index.faces,
+		drafts: index.drafts,
+		closed_drafts: index.closed_drafts,
 		person: index.person,
 		person_names: index.person_names,
 		via: index.via,
@@ -195,7 +358,7 @@ export function moved(
 
 // A refetched part is the newest window again; the older letters scrolled in before it stay, so a new letter
 // does not drop the history a reader loaded.
-export function keep(was: ThreadPart | undefined, got: ThreadPart): ThreadPart {
+function keep(was: ThreadPart | undefined, got: ThreadPart): ThreadPart {
 	const first = got.letters[0];
 	if (!was || !first || !got.more) return got;
 	const have = new Set(got.letters.map((l) => l.id));
@@ -210,11 +373,7 @@ export function keep(was: ThreadPart | undefined, got: ThreadPart): ThreadPart {
 export const PARTS_AT_ONCE = 4;
 
 // `f` over `items` with at most `n` calls in flight, the results in `items`' order.
-export async function inTurns<T, R>(
-	items: T[],
-	n: number,
-	f: (item: T) => Promise<R>
-): Promise<R[]> {
+async function inTurns<T, R>(items: T[], n: number, f: (item: T) => Promise<R>): Promise<R[]> {
 	const out: R[] = new Array(items.length);
 	let next = 0;
 	const lane = async () => {
@@ -358,7 +517,7 @@ export class Store {
 		this.held.set('beads', want);
 	}
 
-	// Beads load on the first press, then follow the index by patch. One in-flight GET: select and openBead
+	// Beads load on the first press, then follow the index by patch. One in-flight GET: selection and link resolution
 	// both ask, and a second 1 MB fetch is the thing this diet exists to stop.
 	async loadBeads(): Promise<Beads> {
 		if (this.beads) return this.beads;
@@ -375,6 +534,12 @@ export class Store {
 				this.loading = null;
 			});
 		return this.loading;
+	}
+
+	async conversationPage(name: string): Promise<Letter[]> {
+		const got = await this.get(`${BASE}/${name}`);
+		if (!Array.isArray(got)) throw new Error('Invalid conversation page');
+		return got as Letter[];
 	}
 
 	// History: the 200 letters before the oldest one held, or back to `until` (a verdict, bead or link's letter).
@@ -420,7 +585,7 @@ export function ancestors(beads: Beads, id: string): { id: string; edge: string 
 }
 
 // What hangs directly below an item, oldest first. The parent map is inverted once per beads object (a patch makes a
-// new one): a scan of every bead on each press and each selection was most of the sheet's walk.
+// new one): a scan of every bead on each press and each selection was most of panelIds' walk.
 const below = new WeakMap<Beads, Map<string, string[]>>();
 export function children(beads: Beads, id: string): string[] {
 	let m = below.get(beads);

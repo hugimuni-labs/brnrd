@@ -6,6 +6,7 @@ import hashlib
 import fcntl
 import functools
 from contextlib import nullcontext
+from contextvars import ContextVar
 import json
 import os
 import re
@@ -31,6 +32,7 @@ from .health import Health, body_line
 from .roomsense import room_line
 from .library import problem_line
 from .since import since_gone
+from .tally import counted, laps
 from .update import Updater, moved_line, checkout_lock
 from .home import Home, atomic_write, is_channel, mint, notice_id
 from .ledger import LedgerView, kind_facts, LedgerConflict, append, read_facts
@@ -39,6 +41,7 @@ from .port import (
     fact_from_port, fact_from_taint, letter_attachments, letter_replies,
     parse_boundary, parse_frontmatter, render_boundary,
 )
+from .tick_inputs import stat as _stat, tick_inputs, watch_inputs
 from .project import projection_cache, fold, generation, is_notice, reply_channels, sender_threads
 from .owners import active_owners, letters_for, letter_owners
 from .lifecycle import main_snapshot
@@ -182,6 +185,24 @@ def _forge_env(room: Path, env: dict[str, str], *, resolve: bool = True) -> bool
             + _FORGE_DOOR.replace("{brnrd}", shlex.quote(str(entry.shim())))
                          .replace("{endpoint}", shlex.quote(str(room.parent.parent / "loom" / "audit-endpoint.json")))
                          .replace("{room}", shlex.quote(str(room))) +
+            # Keep reads and calls without a supplied body on the direct gh path.
+            'body_flags=\ncase "$1 $2" in\n'
+            '  "pr create"|"pr edit"|"pr comment"|"pr review"|'
+            '"issue create"|"issue edit"|"issue comment") body_flags=body ;;\n'
+            '  "pr close"|"issue close"|"issue reopen") body_flags=comment ;;\n'
+            '  "api "*) body_flags=api ;;\n'
+            'esac\n'
+            'for arg do\n'
+            '  case "${body_flags-} $arg" in\n'
+            '    "body --body"|"body --body="*|"body --body-file"|"body --body-file="*|'
+            '"body -b"*|"body -F"*|'
+            '    "comment --comment"|"comment --comment="*|"comment -c"*|'
+            '    "api --input"|"api --input="*|"api body="*|'
+            '"api --field=body="*|"api --raw-field=body="*|'
+            '"api -Fbody="*|"api -fbody="*|"api -F=body="*|"api -f=body="*)\n'
+            f'      exec {entry.command("_gh", str(room), real_gh)} "$@" ;;\n'
+            '  esac\n'
+            'done\n'
             f"exec {shlex.quote(real_gh)} \"$@\"\n"
         )
         shim = bin_dir / "gh"
@@ -462,7 +483,9 @@ def notice(home: Home, facts: list[Fact], kind: str, subject: str, what: str, ca
            thread: str | None = None, about: Fact | None = None, stands: bool = False,
            taint: bool = False, channel: str | None = None,
            source_strand: str | None = None, passive: bool = False,
-           draft_only: bool = False, supersedes=False, links=(), closes_ask: str | None = None) -> bool | Fact:
+           draft_only: bool = False, supersedes=False, links=(), closes_ask: str | None = None,
+           place: str | None = None, header_for: str | None = None,
+           routes: list | tuple | None = None) -> bool | Fact:
     """The one writer of loom notices: what the loom cannot settle, a body is told.
 
     A notice is an owed letter from ``loom``, so it is shown at every
@@ -504,6 +527,12 @@ def notice(home: Home, facts: list[Fact], kind: str, subject: str, what: str, ca
     if channel is None:
         lines.append("passive: shown once, owed by nobody" if passive
                      else f"settle this notice with a reply or a note, re: {ident}")
+    if place is not None:
+        data["place"] = place
+    if header_for is not None:
+        data["header_for"] = header_for
+    if routes is not None:
+        data["routes"] = list(routes)
     data.update(body="\n".join(lines), label=label.as_dict())
     draft = Fact(kind="letter", by=_by(home), data=data, id=ident)
     if channel is not None:
@@ -539,6 +568,61 @@ def _supersede(home: Home, facts, kind: str, ident: str, covers=True) -> None:
                                  f"letter.disposed:{old}"))
         except LedgerConflict:
             pass
+
+
+_HEADER_CAUSES = frozenset({"paced", "pending", "failed", "settled"})
+
+
+def route_header(home: Home, facts, letter: Fact, rule: str, *, who: str | None = None) -> bool:
+    """One passive inbox line when a rule delivered the letter away from the inbox.
+
+    A verdict stays on ``heard``. A closed thread stays on the climb. The fourth
+    unshown header for one thread replaces that thread's lines with one notice.
+    A later letter replaces that notice, so the inbox still owes one line.
+    ``who`` is the person who wrote, when the letter itself is from the loom.
+    One letter's line names ``brnrd runtime letter``. A folded line names several,
+    so it does not.
+    """
+    from .lifecycle import CLOSED, read_thread
+    from .project import _destination, fold
+
+    thread = _destination(letter.data)
+    if not thread or thread == home.main_thread() or letter.data.get("verdict"):
+        return False
+    if not home.routable(thread) or read_thread(home, thread).get("status") in CLOSED:
+        return False
+    state = fold(facts)
+    shown = {ident for ids in state.shown.values() for ident in ids}
+    pending = [fact for fact in facts
+               if fact.kind == "letter" and fact.data.get("header_for") == thread
+               and fact.id not in state.handled and fact.id not in shown]
+    already: list[str] = []
+    for fact in pending:
+        already.extend(str(item) for item in fact.data.get("routes") or ())
+    ident = str(letter.data.get("id") or letter.id)
+    from .lifecycle import main_snapshot
+    from .owners import thread_axes
+    cause = str(thread_axes(facts, main_snapshot(home)).get(thread, {}).get("cause") or "")
+    cause_bit = f" · {cause}" if cause in _HEADER_CAUSES else ""
+    place = letter.data.get("place")
+    if len(already) >= 3:
+        routes = [*already, ident]
+        what = f"routed {len(routes)} · thread {thread} · {' '.join(routes)}"
+        subject = thread + ":" + ",".join(routes)
+        covers = lambda fact, thread=thread: fact.data.get("header_for") == thread
+    else:
+        routes = [ident]
+        speaker = who or str(letter.data.get("from") or "")
+        shown_place = place if place else "-"
+        what = (f"routed {ident} from {speaker} · place {shown_place} · thread {thread} · {rule}"
+                f"{cause_bit} · open: brnrd runtime letter {ident}")
+        subject = ident
+        covers = False
+    return bool(notice(
+        home, facts, "route", subject, what, "the letter stays on that thread",
+        thread=home.main_thread(), passive=True, header_for=thread, routes=routes,
+        place=str(place) if place else None, supersedes=covers,
+    ))
 
 
 def _closures(home: Home, facts: list[Fact], threads: list[str]) -> list[Fact]:
@@ -740,8 +824,9 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
     repo_text, failures = prepare_repos(home, strand, thread, repos, parent)
     if any((room / name / ".git").exists() for name, _ in repos):
         repo_text += PUBLISH_HINT
-    from . import library
+    from . import kits, library
     repo_text += library.wake_text(home, room)
+    repo_text += kits.wake_text(home.root)
     shelf = library.entries(home)[0]
     if thread == home.main_thread():
         # The seat that talks to the person hears, once, where work landed outside the library.
@@ -763,6 +848,9 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
     if repo_text:
         repo_file = room / "port" / "repos"
         atomic_write(repo_file, repo_text)
+    from .drafts import summary as drafts_summary
+    if line := drafts_summary(facts, strand):
+        part += "\n" + line + "\n"
     core_path = room / "port" / "core.md"
     occasion = _build_wake(home, strand, gen, clone, thread, rows, part, owed_path, part_path,
                            repo_file, core_path)
@@ -1218,7 +1306,7 @@ def _forge(home: Home) -> str:
 def _plan(home: Home, thread: str, facts: list[Fact]) -> str:
     """The thread's wishes, delivered or accepted over all; no wishes, no plan."""
     from .owners import unanswered_by_thread
-    from .wishes import progress, told
+    from .wishes import progress, told, waits_on
     main, plan = main_snapshot(home), progress(told(facts), thread)
     if plan is None and main.get(thread, {}).get("plan_rows") is None:
         # Neither wishes nor a Plan: the thread is not asked for one.
@@ -1227,9 +1315,22 @@ def _plan(home: Home, thread: str, facts: list[Fact]) -> str:
     parts = [f"plan {plan['done']}/{plan['total']}"] if plan else []
     if unanswered:
         parts.append("unanswered: " + ", ".join(unanswered))
-    if plan and plan.get("next"):
-        parts.append(f"next: {plan['next'][:60]}")
+    found = told(facts)
+    blocker = _goal_blocker(home, found, waits_on(found, main), thread)
+    if blocker or plan and plan.get("next"):
+        parts.append(f"next: {blocker[:100] if blocker else plan['next'][:60]}")
     return " · ".join(parts)
+
+
+def _goal_blocker(home, found, waits, thread: str) -> str:
+    """The top goal's blocker for this thread (board.goal_blocker); a self with no goals says nothing."""
+    from .board import goal_blocker
+    from .idle import active_goals
+    try:
+        goals = active_goals(home)
+    except Exception:  # noqa: BLE001 - a goal file that cannot be read never costs the boundary
+        return ""
+    return goal_blocker(goals, found, waits, thread, home.main_thread()) if goals else ""
 
 
 def _left(facts, thread: str, strand: str) -> str:
@@ -1242,15 +1343,15 @@ def _pull(home: Home, facts, thread: str, strand: str, room: Path) -> dict[str, 
     """The asks band and a done thread (requests R4)."""
     from .lifecycle import CLOSED
     from .pull import band_line, done_line
-    from .threads import thread_table
     from .wishes import told
-    found = told(facts)
+
+    found, main = told(facts), home.main_thread()
     try:
-        closed = {row['thread'] for row in thread_table(home, facts) if row['status'] in CLOSED}
+        closed = {name for name, data in main_snapshot(home).items() if data["status"] in CLOSED}
     except (OSError, ValueError, KeyError):
         closed = set()
-    return {"band": band_line(facts, found, thread, home.main_thread(), room, closed),
-            "done": done_line(found, thread, home.main_thread())}
+    return {"band": band_line(facts, found, thread, main, room, closed),
+            "done": done_line(found, thread, main)}
 
 
 def _reply_context(facts, thread: str, letters, room: Path | None = None) -> dict[str, str]:
@@ -1315,6 +1416,11 @@ def _over(home: Home, thread: str, facts, strand: str | None) -> dict:
     hears = door(home, opener) if opener.startswith("thread:") else None
     allocated = allocation(facts, thread, opener, sender_threads(facts),
                            int(load_config(home.root).thread_budget), hears) if hears else None
+    if hears is None:
+        # An aside is opened by a person with a fixed allocation; the inbox hears its overrun.
+        from .aside import budget as aside_budget
+        if (fixed := aside_budget(facts, thread)) is not None:
+            hears, allocated = home.main_thread(), fixed
     out = {"budget": budget_text(spent, allocated), "line": "", "spent": spent,
            "allocated": allocated, "door": hears, "boot": None}
     if allocated and spent > allocated:
@@ -1693,14 +1799,15 @@ def _fenced(home, facts) -> bool:
     return False
 
 
-def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, force=False):
+def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, force=False, alive=None):
     from .config import load_config
     from .lifecycle import CLOSED, closing_commit, read_thread
     from .memory import pressed
     from .usage import fuels, reading
     from types import SimpleNamespace
     now, config, room = time.time(), load_config(home.root), home.room(strand)
-    alive = body_alive(room)
+    if alive is None:
+        alive = body_alive(room)
     state = state_of(facts, strand, gen, alive=alive)
     lease = fact_for(facts, "lease", strand, gen).data
     start = fact_for(facts, "body.started", strand, gen)
@@ -2203,10 +2310,13 @@ def _repaired(facts, strand, gen) -> str:
 # liveness it probed, and the ledger's semantic revision. The clock is the one
 # input no stat sees, so a render is also retired after RENDER_MAX_AGE: ages are
 # said in minutes. A harness's own transcripts are read but not watched: a body's
-# grows at every turn, and the spend read from it keeps its own TTL (spend.TTL).
+# grows at every turn. The spend read keeps its own stamp (spend.claude_spent):
+# a quiet session is not globbed again, and a grown one moves the budget segment.
 RENDER_MAX_AGE = 30.0
 _RENDERS: dict[str, tuple] = {}
 _READING: list = [None]
+_BYTECODE = os.sep + "__pycache__" + os.sep
+_RENDER_STATS = ContextVar("loom_render_stats", default=None)
 
 
 def _note_read(event, args):
@@ -2215,18 +2325,15 @@ def _note_read(event, args):
     if reading is None or reading[0] != threading.get_ident():
         return
     if event in ("open", "os.listdir", "os.scandir") and args and isinstance(args[0], (str, bytes, os.PathLike)):
-        reading[1].add(os.fsdecode(args[0]))
+        path = os.fsdecode(args[0])
+        # A module first imported inside a render opens its source and writes
+        # or reads its bytecode. Neither is an input of the text, and another
+        # process importing the same module rewrites the .pyc under a kept render.
+        if not (path.endswith(".py") or _BYTECODE in path):
+            reading[1].add(path)
 
 
 sys.addaudithook(_note_read)
-
-
-def _stat(path):
-    try:
-        st = os.stat(path)
-    except OSError:
-        return None
-    return st.st_mtime_ns, st.st_size, st.st_ino
 
 
 def _seen_alive(room, alive):
@@ -2238,20 +2345,34 @@ def _seen_alive(room, alive):
 
 def _rendered(facts, key, render):
     """``render()``, or its last text when nothing it read has changed since."""
+    stats = _RENDER_STATS.get()
+
+    def checked_stat(path):
+        if stats is None:
+            return _stat(path)
+        if path not in stats:
+            stats[path] = _stat(path)
+        return stats[path]
+
     prior = _RENDERS.get(key[0])
     if (prior is not None and prior[5] is facts and prior[0] == key
             and time.monotonic() - prior[1] < RENDER_MAX_AGE
-            and all(_stat(path) == stat for path, stat in prior[2].items())
+            and all(checked_stat(path) == stat for path, stat in prior[2].items())
             and all(body_alive(Path(room)) == alive for room, alive in prior[3].items())):
         return prior[4]
     reading = _READING[0] = (threading.get_ident(), set(), {})
     try:
-        text = render()
+        with watch_inputs() as watched:
+            text = render()
     finally:
         _READING[0] = None
     from .spend import claude_projects, codex_home
     unwatched = (str(claude_projects()) + os.sep, str(codex_home()) + os.sep)
-    paths = {path: _stat(path) for path in reading[1] if not path.startswith(unwatched)}
+    paths = {path: _stat(path) for path in reading[1] - watched.keys()
+             if not path.startswith(unwatched)}
+    if stats is not None:
+        stats.update(paths)
+    paths.update(watched)
     _RENDERS[key[0]] = (key, time.monotonic(), paths, reading[2], text, facts)
     return text
 
@@ -2280,16 +2401,26 @@ def _held_boundary(home, facts, main, thread):
     from .wishes import told, waits_on
 
     found = told(facts)
-    queue = queues(found, waits_on(found, main))
+    heads = waits_on(found, main)
+    queue = queues(found, heads)
     parked = {wish.id for wish, _ in unresolved(found, facts)}
     free = movable(queue, thread, parked)
     rest_price = f"{lapsing_fuel(home)} · {len(free)} movable rows"
+    # The top goal's blocker first, then the queue's row (letter 12062): the oldest row is not the move.
+    blocker = _goal_blocker(home, found, heads, thread)
     if free:
         top = free[0]
-        held_next = f"{top.id} · {held_move(top, queue.blocked.get(top.id, []))}"
+        row = f"{top.id} · {held_move(top, queue.blocked.get(top.id, []))}"
+        held_next = f"{blocker} · then {row}" if blocker else row
     else:
-        held_next = f"rest costs {rest_price}"
+        held_next = (f"{blocker} · " if blocker else "") + f"rest costs {rest_price}"
     return {"held_next": held_next, "rest_price": rest_price if free else ""}
+
+
+def _pace_line(home, facts, context) -> str:
+    """Each engine's 5h window in numbers: left, reset, burn by thread, a molt's cost (``burn``)."""
+    from .burn import lines_for
+    return lines_for(home, facts, getattr(context, "shell", "") or "", context.thread)
 
 
 def _render_boundary(home, facts, strand, gen, context):
@@ -2319,6 +2450,7 @@ def _render_boundary(home, facts, strand, gen, context):
         face=proposal_line(proposal),
         idle=_idle_acts(home, facts, strand, context, proposal, opened),
         left=_left(facts, context.thread, strand),
+        pace=_pace_line(home, facts, context),
         **_pull(home, facts, context.thread, strand, home.room(strand)),
         **_budget(home, context.thread, facts, strand),
     )
@@ -2351,10 +2483,10 @@ def _next_wake(home, facts, state, thread: str) -> str:
 
 
 def park_reminders(facts, thread):
-    from .waits import unresolved
+    from .waits import park_thread, unresolved
     from .wishes import told
     return "\n".join(read["wait"]["reminder"] for wish, read in unresolved(told(facts), facts)
-                     if wish.thread == thread and read.get("wait", {}).get("reminder"))
+                     if park_thread(wish, read, facts) == thread and read.get("wait", {}).get("reminder"))
 
 
 def pace_shell(facts, config, thread: str) -> str:
@@ -2766,9 +2898,17 @@ def _advance_body(home, strand, thread, gen, bodies, facts, *, choice=None, forc
     return _execute_body(home, bodies, facts, o, c)
 
 
-def _advance_bodies(home, bodies, facts, choice, *, reader=None):
+LIVE_OBSERVE_EVERY = 0.8
+_live_observation_time = time.monotonic
+
+
+def _advance_bodies(home, bodies, facts, choice, *, reader=None, observations=None):
     from .router import install_of
     holders = {strand: (thread, gen) for thread, (strand, gen) in fold(facts).holder.items()}
+    observations = observations if observations is not None else {}
+    for strand in observations.keys() - holders.keys():
+        del observations[strand]
+    now = _live_observation_time()
     for strand in holders.keys() | bodies.keys():
         if install_of(strand) == home.install_id():
             if strand in holders:
@@ -2779,9 +2919,31 @@ def _advance_bodies(home, bodies, facts, choice, *, reader=None):
                          else next((f for f in reversed(facts) if f.kind == "lease" and f.data.get("strand") == strand), None))
             if lease is not None:
                 d = lease.data
-                if not state_of(facts, strand, d["gen"]).released:
-                    facts = _start(home, strand, d["thread"], d["gen"], bodies, facts, choice,
-                                   reader=reader)
+                thread, gen = d["thread"], d["gen"]
+                state = state_of(facts, strand, gen)
+                if state.released:
+                    continue
+                if (fold(facts).holder.get(thread) == (strand, gen) and state.name == "running"
+                        and body_alive(home.room(strand))):
+                    # This observation can only advance a live generation. Keep
+                    # starts and exits on the locked path with its lease refresh.
+                    observed_facts = facts
+                    revision = facts.semantic_revision if isinstance(facts, LedgerView) else None
+                    prior = observations.get(strand)
+                    # Probe the lock above on every tick, even inside the observation window.
+                    if (revision is not None and prior is not None and prior[0] is facts
+                            and prior[1:3] == (gen, revision) and now < prior[3]):
+                        continue
+                    observations.pop(strand, None)
+                    o, context = _observe_body(home, facts, strand, thread, gen, bodies,
+                                               choice=choice, alive=True)
+                    steady = not TABLE[row_for(facts, o)].commands
+                    facts = _execute_body(home, bodies, facts, o, context)
+                    if steady and revision is not None:
+                        observations[strand] = (observed_facts, gen, revision, now + LIVE_OBSERVE_EVERY)
+                else:
+                    observations.pop(strand, None)
+                    facts = _start(home, strand, thread, gen, bodies, facts, choice, reader=reader)
     return facts
 
 
@@ -2822,6 +2984,7 @@ def _displace(home: Home, facts: list[Fact]) -> None:
                    f" {len(live)} live bodies over max_held {limit:g}")
 
 
+@counted("tick")
 def tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
               router=None) -> None:
     """One read of the ledger, then ingest, route, boundaries, reap.
@@ -2832,17 +2995,30 @@ def tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
     from .router import Router
     if router is None:
         router = Router(home)
+    lap = laps("tick")
     _unstick(home)
     facts = router.reader.refresh(home)
+    lap("read")
     if router.projection_revision != router.reader.revision:
         router.projections.clear()
         router.projection_revision = router.reader.revision
-    with projection_cache(router.projections):
+    with projection_cache(router.projections), tick_inputs():
         facts = router.begin_tick(facts)
+        lap("ingest.begin")
         facts = _ingest(home, facts, router.config.router_ttl)
+        lap("ingest.ports")
         facts = _grant_landed(home, facts)
+        lap("ingest.landed")
         facts = _grant_opened(home, facts)
-        facts = _advance_bodies(home, bodies, facts, (adapter, core), reader=router.reader)
+        lap("ingest.opened")
+        # A shared input needs one cache validation per tick across all boundaries.
+        render_stats = _RENDER_STATS.set({})
+        try:
+            facts = _advance_bodies(home, bodies, facts, (adapter, core), reader=router.reader,
+                                    observations=router.live_observations)
+        finally:
+            _RENDER_STATS.reset(render_stats)
+        lap("bodies")
         presence = getattr(router, "presence", None)
         if presence is not None:
             presence.update(facts, armed=router.armed())
@@ -2857,6 +3033,7 @@ def tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
         facts = observe_conditions(home, facts, router.armed())
         # A fuel collector's error is an ask to the person, with the act that fixes it.
         facts = observe_collectors(home, facts, router.armed())
+        lap("observe")
         if watcher is not None:
             from .comments import claims, observe_comments
             from .receipts import receipts
@@ -2867,8 +3044,11 @@ def tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
             watcher.prs = open_claims(claimed)
             watcher.owners = claims(claimed)
             facts = observe_comments(home, facts, True, watcher.take()) if router.armed() else facts
+        lap("comments")
         facts = router.route(facts, bodies, (adapter, core))
+        lap("route")
         facts = router.speak_out(facts)
+        lap("speak")
 
 
 _GRANTED: dict[Path, str] = {}
@@ -2892,8 +3072,8 @@ def _grant_landed(home: Home, facts: list[Fact]) -> list[Fact]:
 
 def _grant_opened(home: Home, facts: list[Fact]) -> list[Fact]:
     """A pull request opened on a thread with one open wish is that wish's result."""
-    from .wishes import opened_results, told
-    for fact in opened_results(told(facts), kind_facts(facts, "pr.opened"), f"loom:{home.install_id()}"):
+    from .wishes import opened_results_of
+    for fact in opened_results_of(facts, f"loom:{home.install_id()}"):
         facts.append(append(home, fact))
     return facts
 
@@ -2977,8 +3157,11 @@ def _idle(home: Home, young: float | None = None) -> bool:
     (``None``: none open at all): the loom may move its code."""
     limit = IDLE_STALE if young is None else min(young, IDLE_STALE)
     from . import tooltrace
+    from .ledger import shared_reader
     from .router import install_of
-    for strand, _gen in fold(read_facts(home)).holder.values():
+    # The shared view folds only what it has not seen: this runs every LOOK_EVERY seconds
+    # for as long as a checked move waits, and a copied list would be folded whole each time.
+    for strand, _gen in fold(shared_reader(home).now(home)).holder.values():
         room = home.room(strand)
         if install_of(strand) != home.install_id() or not body_alive(room):
             continue
@@ -3032,7 +3215,8 @@ def _reexec(bodies, inputs) -> None:
 
 def _lease_settings(config):
     # These values are captured by gate_for and Router at construction.
-    return (config.lease_remote, config.lease_mode, config.router_ttl, config.forge_token)
+    return (config.lease_remote, config.lease_mode, config.router_ttl,
+            config.lease_token or config.forge_token)
 
 
 def _read_usage(home, usage) -> None:
@@ -3051,6 +3235,16 @@ def _serve_board(board, port):
     return server
 
 
+def _serve_reach(board, port, hosts):
+    from .reach import parse_hosts, serve
+    try:
+        server = serve(board, int(port), parse_hosts(hosts))
+    except (OSError, ValueError, OverflowError) as exc:
+        raise RuntimeError(f"reach port {port}: {exc}") from exc
+    _log(board.home, f"reach: serving 127.0.0.1:{server.server_address[1]} for {hosts}, sign-in required")
+    return server
+
+
 def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         tick: float = 0.2, stop=None, install: str | None = None) -> None:
     if tick <= 0:
@@ -3060,7 +3254,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
     held = _hold_loop(home, stop)
     if held is None:
         return
-    inputs = board = shell = audit_writer = None
+    inputs = board = shell = reach = audit_writer = None
     bodies: dict[str, Body] = {}
     try:
         if stop is not None and stop.is_set():
@@ -3075,8 +3269,10 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         _migrate_gates(home)
         _converge_forge_token(home)
         _refresh_stand_ins(home)
-        from .config import ConfigError, load_config, tick_config
+        from .config import ConfigError, config_path, load_config, tick_config
         from . import usage
+        path = config_path(home.root)
+        config_stamp = _stat(path)
         config = load_config(home.root)
         from . import audit
         audit_writer = audit.start(home, config.audit == "on", doors=config.doors == "on")
@@ -3101,12 +3297,12 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         github = CredentialCheck(home, _log)
         from .snapshot import Publisher
         publisher = Publisher(home, _log, functools.partial(health.guard, backoff=False))
-        board_port = None
+        board_port = reach_port = None
         spa = None
         pusher = None
         # The board's parts feed the loopback (board_port) and the cloud (its gate); both read at start.
         from .gates import state_dir
-        if config.board_port or state_dir(home.root, config):
+        if config.board_port or config.reach_port or state_dir(home.root, config):
             from .board import Parts, Pusher
             board = Parts(home, lambda: load_config(home.root), _log)
             threading.Thread(target=board.run, name="board", daemon=True).start()
@@ -3117,7 +3313,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         from .spabuild import SpaBuild
         frontend = Path(__file__).resolve().parents[3] / "frontend"
         managed_prefix = install_entry.prefix().parent.resolve() == (install_entry.root() / 'envs').resolve()
-        if (config.board_port or managed_prefix) and (frontend / "package.json").is_file() and not os.environ.get("BRNRD_FRONTEND_DIR"):
+        if (config.board_port or config.reach_port or managed_prefix) and (frontend / "package.json").is_file() and not os.environ.get("BRNRD_FRONTEND_DIR"):
             spa = SpaBuild(frontend, lambda text: _log(home, text))
         if config.board_port:  # read at start: a port change waits for the next re-exec
             board_port = config.board_port
@@ -3127,6 +3323,14 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
                 shell = _serve_board(board, board_port)
 
             health.guard("board", start_board)
+        if config.reach_port:  # read at start, as the board's port
+            reach_port, reach_hosts = config.reach_port, config.reach_hosts
+
+            def start_reach():
+                nonlocal reach
+                reach = _serve_reach(board, reach_port, reach_hosts)
+
+            health.guard("reach", start_reach)
         from .mirror import Mirror
         mirror = Mirror(home, _log)
         from .library import Keeper
@@ -3139,9 +3343,13 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         from .memory import MemoryFloor
         memory = MemoryFloor(home)
         cpu = CpuWatch(on_high=sampler.start)
+        from .cpugauge import Gauge
+        cpu_gauge = Gauge(lambda message: _log(home, message), lambda: len(bodies))
         from .receipts import source_root
         updater = Updater(home, _log, source_root())
         router.watcher = Watcher(home.root / "loom" / "prs.json", home.root / "loom" / "pr-comments.json")
+        from .friction import ScarWatch
+        scars = ScarWatch(home, _log)
         from .receipts import record_start
         try:
             # Each start and re-exec: which merged pull requests this code holds.
@@ -3155,12 +3363,15 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
                    f"last healthy commit {recovered['to']}. Failed code remains at {recovered['ref']}.",
                    "inspect the failed commit before taking another update")
         while not (stop is not None and stop.is_set()):
-            try:
-                config = load_config(home.root)
-            except ConfigError as exc:
-                _log(home, str(exc))
-                notice(home, read_facts(home), "config-error", str(home.root), str(exc),
-                       "fix loom/config.toml; the loop is using its last valid config")
+            stamp = _stat(path)
+            if stamp != config_stamp:
+                config_stamp = stamp
+                try:
+                    config = load_config(home.root)
+                except ConfigError as exc:
+                    _log(home, str(exc))
+                    notice(home, read_facts(home), "config-error", str(home.root), str(exc),
+                           "fix loom/config.toml; the loop is using its last valid config")
             if _lease_settings(config) != lease_settings:
                 # Setup may enroll this already-running standalone loom into
                 # a shared self. Never start its new relay on the old authority.
@@ -3168,7 +3379,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
                 _log(home, "lease settings changed; re-executing loom before inputs")
                 _reexec(bodies, inputs)
                 return
-            with tick_config(home.root, config):
+            with tick_config(home.root, config, config_stamp), tick_inputs():
                 router.config = config
                 github.step(config.forge_token)
                 if time.monotonic() >= next_usage:
@@ -3193,13 +3404,17 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
                 health.guard("waits", router.watcher.step, config, router.armed(), backoff=False)
                 health.guard("mirror", mirror.step, config, backoff=False)
                 health.guard("library", keeper.step, backoff=False)
+                health.guard("scars", scars.step, backoff=False)
                 health.guard("sample", sampler.step, backoff=False)
                 health.guard("disk", reaper.disk, backoff=False)
                 health.guard("cpu", cpu.step, backoff=False)
+                health.guard("cpu-gauge", cpu_gauge.step, backoff=False)
                 health.guard("memory", memory.step, backoff=False)
                 health.guard("reap", reaper.step, backoff=False)
                 if board_port and shell is None:
                     health.guard("board", start_board)
+                if reach_port and reach is None:
+                    health.guard("reach", start_reach)
                 if spa is not None:  # the board's build follows the checkout; a failed one stays degraded
                     health.guard("spa", spa.step, functools.partial(_idle, home), backoff=False)
                 # Capture asked for and absent (failed start, append stopped the writer) stays degraded.
@@ -3231,9 +3446,10 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
             audit_writer.close()
         if board is not None:
             board.stop.set()
-        if shell is not None:
-            shell.shutdown()
-            shell.server_close()
+        for server in (shell, reach):
+            if server is not None:
+                server.shutdown()
+                server.server_close()
         if inputs is not None:
             inputs.close()
         fcntl.flock(held, fcntl.LOCK_UN)

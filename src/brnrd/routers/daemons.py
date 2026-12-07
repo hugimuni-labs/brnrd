@@ -10,6 +10,7 @@ import logging
 import mimetypes
 import re
 import time
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import PurePosixPath
 from typing import Any, Callable
@@ -17,6 +18,7 @@ from typing import Any, Callable
 import anyio
 import httpx
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response, status
+from pydantic import ValidationError
 
 from brr.gates.cloud_publisher import PUBLISH_WITHHELD_STATUS
 from sqlalchemy import delete, select
@@ -34,6 +36,7 @@ from .. import (
     run_respawn_requests,
     run_stop_requests,
     schemas,
+    telegram_holds,
     wake_requests,
 )
 from ..activity_records import ACTIVITY_STALE_TTL
@@ -256,6 +259,7 @@ def _account_event(
         .join(Repo, Repo.id == Event.repo_id)
         .where(
             Event.event_id == event_id,
+            Event.source != inbox_service.LOOM_DRAFT_SOURCE,
             Repo.account_id == principal.account_id,
         )
     ).scalar_one_or_none()
@@ -812,6 +816,17 @@ def put_loom(doc: dict[str, Any] = Body(...), principal: Principal = Depends(adm
     """Store the loom snapshot v1 verbatim (threads/inbox/loom-snapshot.md)."""
     if doc.get("v") != 1:
         raise HTTPException(status_code=422, detail="loom snapshot must carry v: 1")
+    # Name the resident-row keys. Validation does not replace the blob: a dump of a
+    # partial model is how a key the model forgot gets dropped on the way to the board.
+    try:
+        if isinstance(doc.get("presence"), dict):
+            schemas.LoomPresenceIn.model_validate(doc["presence"])
+        fuel = doc.get("fuel")
+        if isinstance(fuel, list):
+            for row in fuel:
+                schemas.LoomFuelIn.model_validate(row)
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=exc.errors()) from exc
     blob = json.dumps(doc, separators=(",", ":"))
     if len(blob.encode("utf-8")) > _MAX_LOOM_BYTES:
         raise HTTPException(status_code=413, detail="loom snapshot exceeds 1 MB")
@@ -839,7 +854,7 @@ def put_loom(doc: dict[str, Any] = Body(...), principal: Principal = Depends(adm
 #: set so a thread that left the board leaves the store.
 _MAX_PARTS_GZIP = 4_000_000
 _MAX_PARTS_BYTES = 40_000_000
-_PART_KEY = re.compile(r"^(index|beads|topics|unthreaded|thread/[A-Za-z0-9._-]{1,180})$")
+_PART_KEY = re.compile(r"^(index|beads|topics|unthreaded|conversation/[0-9]{1,10}|thread/[A-Za-z0-9._-]{1,180})$")
 
 
 def _letter_presence(settings, origin, verb, on):
@@ -879,15 +894,22 @@ def loom_presence(request: Request, operations: list[schemas.LetterPresence] = B
     """Authorize each event against its owning account, then use its stored origin."""
     if len(operations) > 100:
         raise HTTPException(status_code=422, detail='at most 100 presence operations')
+    failed = []
     for op in operations:
         event = _account_event(db, principal, op.event_id)
         if event is None:
+            failed.append(f'{op.event_id} {op.verb}: unknown event')
             continue
         try:
             _letter_presence(request.app.state.settings, inbox_service.reply_to_of(event), op.verb, op.on)
-        except Exception:
+        except Exception as exc:
             logger.warning('letter presence failed event=%s verb=%s', op.event_id, op.verb)
-    return {'ok': True}
+            # The cloud holds shared bot credentials: its exception text leaves only redacted.
+            from brr.redact import redact_detail
+            detail = redact_detail(_safe_detail(str(exc)))[:200]
+            failed.append(f'{op.event_id} {op.verb}: {type(exc).__name__}: {detail}')
+    # The loom logs what failed: a mark nobody sees must not fail silently.
+    return {'ok': not failed, 'failed': failed}
 
 
 @router.post("/loom/typing")
@@ -934,10 +956,12 @@ async def put_loom_parts(request: Request, principal: Principal = Depends(admit_
 
 def _drop_loom_parts(principal: Principal, db: Session) -> None:
     """A refusal also drops the copy, as the snapshot does. The daemon row stays: brnrd.dev asks consent of it."""
+    from .pages import drop_pages
     daemon = _current_daemon(db, principal)
     if daemon is None:
         daemon = _upsert_daemon(db, principal, schemas.DaemonRegister(daemon_name=LOOM_DAEMON_NAME))
     db.execute(delete(LoomPart).where(LoomPart.daemon_id == daemon.id))
+    drop_pages(db, principal.account_id, principal.repo_id)
     db.commit()
 
 
@@ -1294,7 +1318,8 @@ def put_run_ledger(payload: schemas.RunLedgerReport, principal: Principal = Depe
 
 
 @router.get("/inbox", response_model=schemas.InboxResponse)
-async def inbox(request: Request, since: int | None = Query(default=None), wait: float | None = Query(default=None), principal: Principal = Depends(home_access.daemon_gate)):
+async def inbox(request: Request, since: int | None = Query(default=None), wait: float | None = Query(default=None),
+                loom_drafts: bool = False, principal: Principal = Depends(home_access.daemon_gate)):
     settings = request.app.state.settings
     since_seq = since if since is not None else 0
     repo_ids, repo_labels, since_seq = await anyio.to_thread.run_sync(
@@ -1313,13 +1338,21 @@ async def inbox(request: Request, since: int | None = Query(default=None), wait:
         request.app.state.SessionLocal,
         principal,
     )
+    @contextmanager
+    def poll_session():
+        with request.app.state.SessionLocal() as db:
+            telegram_holds.release_due(db, settings, principal.account_id, repo_ids)
+            yield db
+
     events = await inbox_service.long_poll_many(
-        request.app.state.SessionLocal,
+        poll_session,
         repo_ids,
         since_seq,
         max_wait_s=max_wait,
         interval_s=settings.inbox_poll_interval_s,
         limit=settings.inbox_page_limit,
+        # A relay that predates drafts would turn them into actionable letters.
+        allow_drafts=loom_drafts,
     )
     cursor = max((e.seq for e in events), default=since_seq)
     await anyio.to_thread.run_sync(
@@ -1430,7 +1463,7 @@ def _most_recent_reply_to(db: Session, account_id: str, platform: str, chat_id: 
         return None
     query = (
         select(Event.reply_to)
-        .where(Event.repo_id.in_(repo_ids))
+        .where(Event.repo_id.in_(repo_ids), Event.source != inbox_service.LOOM_DRAFT_SOURCE)
         # `seq` (autoincrement) as the tiebreak: two events minted within
         # the same `created_at` tick (same-millisecond enqueues, a burst)
         # would otherwise order arbitrarily against each other.
@@ -1555,6 +1588,87 @@ def post_message(
         ) from e
     _touch_daemon(db, principal)
     return schemas.MessageAck(platform=payload.platform, message_id=message_id)
+
+
+#: Telegram's own ceiling for a bot's upload: a larger body is refused unread.
+_MAX_FILE_BYTES = 50 * 1024 * 1024
+
+
+@router.post("/files", response_model=schemas.MessageAck)
+async def post_file(
+    request: Request,
+    platform: str = Query("telegram", min_length=1, max_length=32),
+    chat_id: str = Query(..., min_length=1, max_length=64),
+    name: str = Query(..., min_length=1, max_length=255),
+    reply_to: str | None = Query(None, max_length=64),
+    principal: Principal = Depends(admit_send),
+    db: Session = Depends(get_db),
+):
+    """Send one file to a known account chat: the outbound twin of the attachment proxy.
+
+    The body is the file's bytes. They pass through memory to the platform
+    and are never stored, as an incoming attachment is never stored. The chat
+    must be one an event of this account came from, as for ``/messages``.
+    ``reply_to`` threads the file under a message already sent (the text it
+    belongs to). A picture goes as a photo, anything else as a document.
+    """
+    if platform != "telegram":
+        raise HTTPException(
+            status_code=status.HTTP_501_NOT_IMPLEMENTED,
+            detail=f"platform {platform!r} cannot carry a file yet",
+        )
+    declared = request.headers.get("content-length")
+    if declared and declared.isdecimal() and int(declared) > _MAX_FILE_BYTES:
+        raise HTTPException(status_code=413, detail="file exceeds the 50 MB a Telegram bot may send")
+    chunks, size = [], 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > _MAX_FILE_BYTES:
+            raise HTTPException(status_code=413, detail="file exceeds the 50 MB a Telegram bot may send")
+        chunks.append(chunk)
+    content = b"".join(chunks)
+    if reply_to is not None and not reply_to.isdecimal():
+        raise HTTPException(status_code=422, detail="reply_to is not a Telegram message id")
+    if not content:
+        raise HTTPException(status_code=422, detail="empty file")
+    settings = request.app.state.settings
+
+    def send() -> str:
+        address = _most_recent_reply_to(db, principal.account_id, platform, chat_id)
+        if address is None:
+            raise HTTPException(status_code=404, detail=f"unknown {platform} chat {chat_id!r} for this account")
+        if not settings.telegram_bot_token:
+            raise HTTPException(status_code=503, detail="telegram is not configured on this deployment")
+        from ..platforms import telegram as tg
+        try:
+            message_id = tg.send_file(
+                settings.telegram_bot_token, address["chat_id"], name, content,
+                topic_id=address.get("topic_id") or None,
+                reply_to_message_id=None if reply_to is None else int(reply_to),
+            )
+        except httpx.HTTPError as e:
+            # No answer from Telegram: the file may have arrived. 504 keeps
+            # it uncertain for the daemon. 422 below is Telegram's refusal:
+            # never sent, and a gateway's own 502 cannot be mistaken for it.
+            raise HTTPException(
+                status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                detail=_safe_detail(f"{platform} file send gave no answer: {e}"),
+            ) from e
+        except Exception as e:
+            raise HTTPException(
+                status_code=422,
+                detail=_safe_detail(f"{platform} refused the file: {e}"),
+            ) from e
+        if message_id is None:
+            raise HTTPException(
+                status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+                detail="telegram accepted the file but returned no message id",
+            )
+        _touch_daemon(db, principal)
+        return message_id
+
+    message_id = await anyio.to_thread.run_sync(send)
+    return schemas.MessageAck(platform=platform, message_id=message_id)
 
 
 @router.post("/card", response_model=schemas.CardAck)
@@ -1685,6 +1799,15 @@ def event_attachment(event_id: str, index: int, request: Request, principal: Pri
         _touch_daemon(db, principal)
         media_type = str(info.get("mime_type") or pointer.get("mime_type") or "application/octet-stream")
         return Response(content=content, media_type=media_type)
+    if platform == "web":
+        # A file picked on the board: the bytes wait in RAM until this fetch (web_files), never on disk.
+        token = str(pointer.get("token") or "")
+        held = request.app.state.web_files.get(token, principal.account_id)
+        if held is None:
+            raise HTTPException(status_code=404, detail="web attachment expired")
+        request.app.state.web_files.fetched(token)
+        _touch_daemon(db, principal)
+        return Response(content=held.content, media_type=held.mime)
     if platform != "telegram":
         raise HTTPException(status_code=502, detail="unsupported attachment platform")
     if not settings.telegram_bot_token:
@@ -1744,3 +1867,60 @@ def revoke(principal: Principal = Depends(require_daemon), db: Session = Depends
     token.revoked = True
     db.commit()
     return {"ok": True, "daemons": [d.daemon_name for d in daemons]}
+
+
+@router.put("/pages/{token}")
+async def put_page(token: str, request: Request, principal: Principal = Depends(admit_report),
+                   db: Session = Depends(get_db)):
+    """Store one HTML page under its capability token. A withheld activity lane drops the repo's pages."""
+    import hashlib
+
+    from brr.loom.runtime.pages import REPLACE_HEADER
+
+    from .pages import drop_pages, page_put_checks, read_capped, store_page
+    page_put_checks(token, request.headers.get("content-type"), request.headers.get("content-length"),
+                    request.headers.get("x-page-name"), request.headers.get("x-page-sha"))
+    permitted = functools.partial(publish_scope.lane_permitted, db, repo_id=principal.repo_id, lane="activity")
+    if not await anyio.to_thread.run_sync(permitted):
+        def _drop():
+            drop_pages(db, principal.account_id, principal.repo_id)
+            db.commit()
+        await anyio.to_thread.run_sync(_drop)
+        raise HTTPException(status_code=PUBLISH_WITHHELD_STATUS,
+                            detail="this repo's publish scope withholds the activity lane")
+    body = await read_capped(request)
+    sha = request.headers.get("x-page-sha") or ""
+    if hashlib.sha256(body).hexdigest() != sha:
+        raise HTTPException(status_code=422, detail="X-Page-Sha does not match the body")
+    name = request.headers.get("x-page-name") or ""
+    await anyio.to_thread.run_sync(
+        lambda: store_page(db, token=token, account_id=principal.account_id, repo_id=principal.repo_id,
+                           name=name, sha=sha, body=body,
+                           keep=request.headers.get(REPLACE_HEADER, "").lower() != "none"))
+    return {"ok": True}
+
+
+@router.delete("/pages/{token}")
+async def delete_page(token: str, principal: Principal = Depends(admit_report), db: Session = Depends(get_db)):
+    """Revoke one token. Another account's token is a 404. A withheld lane drops the repo's pages."""
+    from ..models import LivePage
+    from .pages import drop_pages, drop_versions
+    from brr.loom.runtime.pages import token_ok
+    if not token_ok(token):
+        raise HTTPException(status_code=404, detail="not found")
+    permitted = functools.partial(publish_scope.lane_permitted, db, repo_id=principal.repo_id, lane="activity")
+    if not await anyio.to_thread.run_sync(permitted):
+        def _drop():
+            drop_pages(db, principal.account_id, principal.repo_id)
+            db.commit()
+        await anyio.to_thread.run_sync(_drop)
+        raise HTTPException(status_code=PUBLISH_WITHHELD_STATUS,
+                            detail="this repo's publish scope withholds the activity lane")
+    row = db.get(LivePage, token)
+    if row is not None and row.account_id != principal.account_id:
+        raise HTTPException(status_code=404, detail="not found")
+    if row is not None:
+        db.delete(row)
+        drop_versions(db, [token])  # a revoke takes every version
+        db.commit()
+    return Response(status_code=204)

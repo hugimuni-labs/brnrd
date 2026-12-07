@@ -10,8 +10,9 @@ import { fixture, reindex } from './fixture.mjs';
 test('chromium: a reload in the middle of a sync shows the new part, not the cached one', async () => {
 	const B = await open();
 	try {
-		const line = '[data-column="alpha"] .lg-row[data-wish="w-alpha0000000"] .lg-line';
-		const was = await B.page.locator(line).textContent();
+		const line = '[data-column="alpha"] .thread-node[data-wish="w-alpha0000000"] p';
+		await B.show('alpha');
+		const was = await B.page.locator(line).first().textContent();
 		let asked;
 		const inFlight = new Promise((r) => (asked = r));
 		// the new alpha part never answers this page: the reload is what ends its sync
@@ -24,6 +25,8 @@ test('chromium: a reload in the middle of a sync shows the new part, not the cac
 		await B.page.evaluate(async () => (await caches.open('brnrd-board')).match('/v1/loom/index'));
 		await B.page.unroute('**/v1/loom/thread/alpha');
 		await B.page.reload();
+		await B.page.locator('.brd:not([data-partial]) #overview').waitFor();
+		await B.show('alpha');
 		await B.page.waitForFunction(
 			({ line, was }) => {
 				const t = document.querySelector(line)?.textContent;
@@ -32,7 +35,7 @@ test('chromium: a reload in the middle of a sync shows the new part, not the cac
 			{ line, was },
 			{ timeout: 10000 }
 		);
-		assert.match(await B.page.locator(line).textContent(), /alpha after the reload/);
+		assert.match(await B.page.locator(line).first().textContent(), /alpha after the reload/);
 		assert.deepEqual(B.errors, []);
 	} finally {
 		await B.close();

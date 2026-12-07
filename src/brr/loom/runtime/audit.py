@@ -24,6 +24,11 @@ DOMAIN = b"brnrd.audit.entry.v1\0"
 PAYLOAD = b"brnrd.audit.payload.v1\0"
 ZERO = "0" * 64
 DEADLINE = .005
+# The writer's wait for one request's bytes. DEADLINE is a hook's own budget, kept on
+# the hook's side, where missing it fails open; `record_mcp` waits for its ack and
+# fails the call without one, so the writer must not drop a request that is merely
+# late. A connection that never finishes still holds the one writer thread this long.
+SERVE_DEADLINE = 1.0
 MAX_REQUEST = 16384
 
 
@@ -419,7 +424,7 @@ class Writer:
 
     def serve(self, conn: socket.socket) -> None:
         """Only a failed journal append sets self.error; nothing a client sends can."""
-        conn.settimeout(DEADLINE)
+        conn.settimeout(SERVE_DEADLINE)
         raw = b""
         while not raw.endswith(b"\n") and len(raw) < MAX_REQUEST:
             part = conn.recv(MAX_REQUEST - len(raw))
@@ -510,6 +515,27 @@ def _warn(home: Home) -> None:
         sys.stderr.write("audit: capture unavailable; calls continue; journal coverage is incomplete\n")
     except Exception:
         pass  # Even reporting a failed append must not fail the caller.
+
+
+def record_mcp(home: Home, event: dict) -> None:
+    """Commit a digest-only MCP receipt regardless of optional hook capture."""
+    if problem := _event_problem(event):
+        raise ValueError(problem)
+    try:
+        endpoint = json.loads(_endpoint(home).read_bytes())
+    except FileNotFoundError:
+        journal = Journal(home)
+        try:
+            journal.append({"kind": "tool", "event": event})
+        finally:
+            journal.close()
+        return
+    raw = canonical({"token": endpoint["token"], "event": event}) + b"\n"
+    with socket.create_connection(("127.0.0.1", endpoint["port"]), timeout=2) as conn:
+        conn.sendall(raw)
+        with conn.makefile("rb") as stream:
+            if stream.readline(4) != b"ok\n":
+                raise OSError("no durable MCP journal acknowledgement")
 
 
 def note(room: Path, stdin_text: str, phase: str, mark: dict | None = None, *, grant: dict | None = None) -> None:

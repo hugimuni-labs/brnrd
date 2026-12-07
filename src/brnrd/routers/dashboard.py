@@ -306,7 +306,7 @@ def _outbound_event_views(db: Session, repos: list[Repo]) -> list[dict[str, Any]
         return []
     rows = db.execute(
         select(Event)
-        .where(Event.repo_id.in_(repo_ids))
+        .where(Event.repo_id.in_(repo_ids), Event.source != inbox_service.LOOM_DRAFT_SOURCE)
         .order_by(Event.created_at.desc())
     ).scalars()
     out: list[dict[str, Any]] = []
@@ -1455,31 +1455,58 @@ async def dashboard_loom_letter(request: Request, db: Session = Depends(get_db))
     return JSONResponse({"ok": True, "event_id": queued.event_id}, status_code=202)
 
 
-def enqueue_loom_letter(request: Request, db: Session, account: Account, payload: schemas.LoomLetterPost):
+def enqueue_loom_letter(request: Request, db: Session, account: Account, payload: schemas.LoomLetterPost,
+                        *, draft: dict | None = None):
     """Queue one letter for the relay to deliver to a loom thread: the event, or a 409 response."""
+    from brr.loom.runtime.ask_actions import action_message_id
+    from brr.loom.runtime.drafts import send_id
+
     repo_id = _loom_letter_repo_id(db, account.id)
     if repo_id is None:
         return JSONResponse({"detail": "connect a repo first: the loom's relay inbox is repo-scoped"}, status_code=409)
-    if payload.wish and payload.verdict:
+    if payload.wish and payload.verdict and not payload.from_draft:
         again = _same_verdict(db, repo_id, account.github_login, payload.wish, payload.verdict, payload.delivery_id)
         if again is not None:
             return again
+    pointers = []
+    for token in payload.files:
+        held = request.app.state.web_files.get(token, account.id)
+        if held is None:
+            return JSONResponse({"detail": "a file is gone from the server: attach it again"}, status_code=410)
+        kind = "photo" if held.mime.startswith("image/") else "document"
+        pointers.append({"platform": "web", "token": token, "filename": held.name, "mime_type": held.mime,
+                         "file_size": len(held.content), "kind": kind})
     limits.raise_if_denied(
-        limits.check_event_admission(db, request.app.state.settings, account, body=payload.text)
+        limits.check_event_admission(db, request.app.state.settings, account, body=payload.text,
+                                     attachment_count=len(pointers), draft=draft is not None)
     )
+    ask_id = action_message_id(payload.wish, payload.ask_action, payload.ask_request)
     reply_to: dict[str, Any] = {
         "platform": "loom",
         "thread": payload.thread,
-        "message_id": ids.loom_letter_id(),
+        "message_id": ask_id or (send_id(payload.from_draft, payload.text) if payload.from_draft
+                                 else ids.loom_letter_id()),
         "user_id": account.github_login,
     }
     if payload.body:
         reply_to["body"] = payload.body
-    if payload.wish:
+    if payload.ask_action:
+        reply_to.update(wish=payload.wish, ask_action=payload.ask_action)
+    elif payload.wish:
         reply_to.update(wish=payload.wish, verdict=payload.verdict)
     if payload.delivery_id:
         reply_to["delivery_id"] = payload.delivery_id
-    return inbox_service.enqueue(db, repo_id=repo_id, body=payload.text, source="web", reply_to=reply_to)
+    if payload.re and not payload.aside and not payload.ask_action:
+        reply_to["re"] = payload.re
+    if draft:
+        reply_to.update(draft)
+    if payload.from_draft:
+        reply_to["from_draft"] = payload.from_draft
+    if payload.aside:
+        reply_to["aside"] = True
+    return inbox_service.enqueue(db, repo_id=repo_id, body=payload.text,
+                                 source=inbox_service.LOOM_DRAFT_SOURCE if draft else "web", reply_to=reply_to,
+                                 attachments=pointers or None)
 
 
 #: A repeat of the same verdict on the same wish within this window is the same letter (10099: a slow agree
@@ -2019,7 +2046,8 @@ def _enrich_ask_says(payload: dict[str, Any], db: Session, repo_ids: set[str]) -
         event_id: body
         for event_id, body in db.execute(
             select(Event.event_id, Event.body).where(
-                Event.repo_id.in_(repo_ids), Event.event_id.in_(missing)
+                Event.repo_id.in_(repo_ids), Event.event_id.in_(missing),
+                Event.source != inbox_service.LOOM_DRAFT_SOURCE,
             )
         )
         if body

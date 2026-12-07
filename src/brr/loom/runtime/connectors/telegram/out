@@ -6,17 +6,13 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import Refused, call, message_id, reply_id, send_document
-from brr.channels.telegram import split_message
+from common import Refused, call, message_id, reply_id, send_file
+from brr.channels.telegram import DOCUMENT_MAX, split_message
 from brr.loom.runtime.port import parse_frontmatter
 
 
-# A bot's sendDocument limit: https://core.telegram.org/bots/api#senddocument
-DOCUMENT_MAX = 50 * 2**20
-
-
 def deliver(path):
-    ids, first = [], None
+    ids, first, said = [], None, None
     try:
         letter = parse_frontmatter(path.read_text())
         chat = letter['to']
@@ -42,8 +38,10 @@ def deliver(path):
                 note = (f'{name} is {os.path.getsize(blob) / 2**20:.0f} MB, past the 50 MB a Telegram bot '
                         'may send; it stays on the host at the path above.')
                 result = call('sendMessage', dict(chat_id=chat, text=note))
+                said = dict(sent=False, why='it is past the 50 MB a Telegram bot may send')
             else:
-                result = send_document(chat, blob, name, reply_to=first)
+                result = send_file(chat, blob, name, reply_to=first)
+                said = dict(sent=True)
             ids.append(message_id(chat, result['message_id']))
     except Refused as exc:
         print(str(exc), file=sys.stderr)
@@ -51,7 +49,7 @@ def deliver(path):
     except Exception as exc:
         print(f'telegram: {type(exc).__name__}', file=sys.stderr)
         return 1
-    print(json.dumps(dict(ids=ids)))
+    print(json.dumps(dict(ids=ids) if said is None else dict(ids=ids, attach=said)))
     return 0
 
 

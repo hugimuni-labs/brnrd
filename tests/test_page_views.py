@@ -103,6 +103,21 @@ def test_installer_downloads_fold_into_one_install_row(tmp_path):
     }, rows
 
 
+def test_a_signed_in_request_is_not_a_landing_view(tmp_path):
+    # "/" is the landing for a stranger and the board for a signed-in person: one document.
+    app = _app(tmp_path)
+    with TestClient(app) as c:
+        assert c.get("/", headers={"user-agent": CHROME}).status_code == 200
+        assert c.get("/", headers={"user-agent": CHROME, "cookie": "brnrd_session=tok"}).status_code == 200
+        assert c.get("/pricing", headers={"user-agent": CHROME, "cookie": "theme=dark; brnrd_session=tok"}).status_code == 200
+        # another cookie, an empty one and a name that only ends the same are a stranger's
+        assert c.get("/", headers={"user-agent": CHROME, "cookie": "theme=dark"}).status_code == 200
+        assert c.get("/", headers={"user-agent": CHROME, "cookie": "brnrd_session="}).status_code == 200
+        assert c.get("/", headers={"user-agent": CHROME, "cookie": "not_brnrd_session=tok"}).status_code == 200
+    rows = {(r.path, r.views) for r in _rows(app)}
+    assert rows == {("/", 4)}, rows
+
+
 def test_uncounted_requests_leave_no_row(tmp_path):
     app = _app(tmp_path)
     with TestClient(app) as c:

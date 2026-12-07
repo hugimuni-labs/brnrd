@@ -15,6 +15,7 @@ from brr.daemon2.facts import Fact, keep, union
 
 from .home import Home, mint, thread_of
 from .registry import admit, resource_of
+from .tally import counted
 
 
 class LedgerConflict(RuntimeError):
@@ -46,7 +47,7 @@ _LOOM_KINDS = {
     "loom.started", "home.migrated", "loom.degraded", "loom.recovered", "loom.moved", "loom.pruned", "lease.fenced", "lease.handed", "machines.prefer", "machines.pin", "machines.name", "self.healed",
     "update.offered", "update.decided", "update.checked",
     "library.problem", "library.cleared", "place.offered", "interview.offer", "interview.offered",
-    "board.post",
+    "board.post", "draft", "draft.sent", "draft.dropped", "aside",
 }
 
 
@@ -65,6 +66,8 @@ def fact_filename(fact: Fact) -> str:
     """loom.jsonl holds leases, releases, attention, and injected letters."""
     if ((fact.kind in {"source", "blob", "note"} and fact.by.startswith("loom:"))
             or (fact.kind == "note" and fact.by.startswith("person:"))):
+        return "loom.jsonl"
+    if fact.kind == "block.lifted":
         return "loom.jsonl"
     if resource_of(fact.kind) == "wish" and fact.by.startswith(("person:", "loom:")):
         return "loom.jsonl"
@@ -189,6 +192,8 @@ class LedgerView(list):
         self.cache = {}
         self.merged_kinds = {}
         self.semantic_revision = 0
+        # Repairs so far: a key built from kind counts adds it, since a rebuild can shrink a kind.
+        self.rebuilds = 0
         self.reducer = None
         self.delta = ()
         self.reset = True
@@ -272,12 +277,13 @@ class LedgerView(list):
             ordered = union(self, delta, duplicates=duplicates)
             fresh = LedgerView(ordered)
             fresh.duplicates = duplicates
-            prior = self.revision
+            prior, rebuilds = self.revision, self.rebuilds
             self.__dict__.clear()
             self.__dict__.update(fresh.__dict__)
             super().clear()
             super().extend(fresh)
             self.revision = prior + 1
+            self.rebuilds = rebuilds + 1
             self.delta = tuple(ordered)
             self.reset = True
         else:
@@ -321,8 +327,24 @@ class LedgerView(list):
         self.letter_projections[name] = (inputs, counts, result)
         return result
 
-    def project(self, name, inputs, build):
+    def project(self, name, inputs, build, kinds=None):
+        """``build(self)`` once per change to what it reads, else the last result.
+
+        ``kinds`` declares what it reads: ``build`` then gets only those rows, in
+        ledger order, and an append of any other kind (a renewal, a receipt)
+        keeps the result. Without ``kinds`` a name falls back to the table below,
+        then to ``semantic_revision``: any fact but a renewal rebuilds it.
+        """
         from .wishes import WISH_KINDS
+
+        if kinds is not None:
+            kinds = tuple(kinds)
+            revision = tuple(len(self.by_kind[kind]) for kind in kinds)
+            key = (name, inputs)
+            prior = self.cache.get(key)
+            if prior is None or prior[0] != revision:
+                self.cache[key] = (revision, build(kind_facts(self, *kinds)))
+            return self.cache[key][1]
 
         dependencies = {
             'senders': ('lease',),
@@ -330,7 +352,6 @@ class LedgerView(list):
             'attachments': ('source', 'blob', 'letter'),
             'reply-context': ('source', 'letter'),
             'letters-by-sender': ('letter',),
-            'wishes': WISH_KINDS,
         }
         if name == 'body-state':
             revision = len(self.by_body[inputs[:2]])
@@ -440,6 +461,7 @@ class LedgerReader:
             self.seen = (root, marker, now)
             return view
 
+    @counted("scan")
     def _scan(self, root: str) -> LedgerView:
         # Path.glob plus a Path sort costs more than the stats below; keep the parts order.
         names = sorted((directory, name) for directory in _names(root, dirs=True)
@@ -622,6 +644,7 @@ def _heal_tail(path: Path) -> None:
 ON_CONTENDED = None
 
 
+@counted("append")
 def append(home: Home, fact: Fact) -> Fact:
     """Append ``fact``. Same id + same content is a no-op; different content raises.
 

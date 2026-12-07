@@ -5,6 +5,8 @@
 	import { allCalls, answered } from '../calls.ts';
 	import type { Call, Goal, GoalAsk } from '../types.ts';
 	import { board } from './board.svelte.ts';
+	import { wishWord } from '../item.ts';
+	import { mark } from '../../marks.ts';
 	import Ref from './Ref.svelte';
 
 	let { view = $bindable(null) }: { view: 'goals' | 'needs' | 'ready' | null } = $props();
@@ -16,8 +18,8 @@
 	const reviews = $derived(calls.filter((call) => call.kind === 'verdict'));
 	const views = $derived([
 		{ id: 'goals', label: 'Goals' },
-		{ id: 'needs', label: 'Needs you', count: asks.length },
-		{ id: 'ready', label: 'Ready', count: reviews.length }
+		{ id: 'needs', label: 'Asks', count: asks.length },
+		{ id: 'ready', label: 'To judge', count: reviews.length }
 	] as const);
 	let selectedCall = $state<Call | null>(null);
 	const target = $derived(page.url.searchParams.get('delivery'));
@@ -60,15 +62,17 @@
 	});
 
 	// A backlink names the wish (a PR footer, a message): once the board has loaded, it opens the review
-	// waiting on that wish's current delivery, or the wish's history when nothing waits.
+	// waiting on that wish's current delivery, or the wish's history when nothing waits. A cold load's first
+	// model is not loaded: the calls ride on the thread parts, so resolving then opens the bead and never
+	// looks again.
 	const linkedWish = page.url.searchParams.get('wish');
 	let linkResolved = false;
 	$effect(() => {
-		if (linkResolved || !linkedWish || target || !b.model) return;
+		if (linkResolved || !linkedWish || target || !b.model || b.model.partial) return;
 		linkResolved = true;
 		const review = reviews.find((call) => call.wish === linkedWish && call.delivery_id);
 		untrack(() => {
-			if (!review) return b.openBead(linkedWish, 'keep');
+			if (!review) return b.openThing(linkedWish);
 			view = 'ready';
 			select(review);
 		});
@@ -89,8 +93,7 @@
 
 	function openAsk(ask: GoalAsk) {
 		const call = asks.find((c) => c.wish === ask.wish);
-		if (!call) return b.openBead(ask.wish, 'keep');
-		b.closeBead();
+		if (!call) return b.openThing(ask.wish);
 		view = 'needs';
 		select(call);
 	}
@@ -98,8 +101,7 @@
 	function openDelivery(goal: Goal) {
 		const d = goal.delivery;
 		if (!d) return;
-		if (!d.delivery_id) return b.openBead(d.wish, 'keep');
-		b.closeBead();
+		if (!d.delivery_id) return b.openThing(d.wish);
 		view = 'ready';
 		// The live review when it is still waiting, so Accept and Correct act on it; else the record.
 		const live = reviews.find((c) => c.delivery_id === d.delivery_id);
@@ -115,19 +117,30 @@
 	}
 
 	function tally(goal: Goal): string {
-		const counts = Object.entries(goal.progress ?? {});
-		if (!counts.length) return 'No work linked yet';
-		return counts.map(([state, n]) => `${n} ${state}`).join(' · ');
+		const entries = Object.entries(goal.progress ?? {});
+		if (!entries.length) return 'No work linked yet';
+		// the wish's three words, in the order of its life; the stages stay in the outline's history
+		const words = ['open', 'work', 'done'].map(
+			(s) => mark('wish', s as 'open' | 'work' | 'done').word
+		);
+		const by: Record<string, number> = {};
+		for (const [state, n] of entries) {
+			const word = wishWord({ state, verdict: null });
+			by[word] = (by[word] ?? 0) + n;
+		}
+		return words
+			.filter((w) => by[w])
+			.map((w) => `${by[w]} ${w}`)
+			.join(' · ');
 	}
 
 	function switchView(next: typeof view) {
-		b.closeBead();
 		select(null);
 		view = next;
 	}
 </script>
 
-<nav aria-label="Work views">
+<nav aria-label="Work views" class:idle={!view}>
 	{#each views as item (item.id)}
 		<button
 			type="button"
@@ -141,7 +154,7 @@
 
 {#if view}
 	<section aria-label={views.find((item) => item.id === view)?.label}>
-		<button type="button" onclick={() => switchView(null)}>← Board</button>
+		<button type="button" onclick={() => switchView(null)}>‹ Board</button>
 		{#if !b.model}
 			<p>{b.error || 'Loading work…'}</p>
 		{:else if view === 'goals'}
@@ -150,20 +163,20 @@
 				<details>
 					<summary>
 						<strong>{goal.id.replaceAll('-', ' ')}</strong> · {goal.stands}
-						{#if goal.blocked}<em> · waits on you</em>{:else if goal.stalled}<em>
+						{#if goal.blocked}<em> · waits for you</em>{:else if goal.stalled}<em>
 								· stalled</em
 							>{/if}
 					</summary>
 					<p>
 						{tally(goal)}{#if goal.moved}
-							· last move {goal.moved.slice(0, 16).replace('T', ' ')}Z{/if}
+							· last moved {goal.moved.slice(0, 16).replace('T', ' ')}Z{/if}
 					</p>
 					{#if goal.move}
-						<p>Ready · {goal.move.step}</p>
+						<p>My move · {goal.move.step}</p>
 					{/if}
 					{#each goal.asks ?? [] as ask (ask.wish)}
 						<p>
-							<button type="button" onclick={() => openAsk(ask)}>Needs you · {ask.line}</button>
+							<button type="button" onclick={() => openAsk(ask)}>Ask · {ask.line}</button>
 						</p>
 					{/each}
 					{#if goal.delivery}
@@ -194,31 +207,28 @@
 			<button
 				type="button"
 				onclick={() => {
-					b.closeBead();
 					select(null);
-				}}>← {view === 'needs' ? 'Needs you' : 'Ready'}</button
+				}}>‹ {view === 'needs' ? 'Asks' : 'To judge'}</button
 			>
 			<h2>{selected.line}</h2>
 			{#if selected.blocks}<p><strong>Holds up</strong> · {selected.blocks}</p>{/if}
-			{#if selected.next}<p><strong>Next move</strong> · {selected.next}</p>{/if}
+			{#if selected.next}<p><strong>Next</strong> · {selected.next}</p>{/if}
 			{#if selected.meanwhile?.length}
 				<p><strong>Continues meanwhile</strong></p>
 				{#each selected.meanwhile as other (other.wish)}
 					<p>
-						<button type="button" onclick={() => b.openBead(other.wish, 'keep')}
-							>{other.line} · {other.state}</button
+						<button type="button" onclick={() => b.openThing(other.wish)}
+							>{other.line} · {wishWord(other)}</button
 						>
 					</p>
 				{/each}
 			{/if}
 			{#if selected.parent}
-				<button type="button" onclick={() => b.openBead(selected!.parent!, 'keep')}
-					>Related work</button
-				>
+				<button type="button" onclick={() => b.openThing(selected!.parent!)}>Related work</button>
 			{/if}
 			{#if selected.result}<p>{selected.result}</p>{/if}
 			{#if selected.ref}<p><Ref ref={selected.ref} /></p>{/if}
-			<button type="button" onclick={() => b.openBead(selected!.wish, 'keep')}>Wish history</button>
+			<button type="button" onclick={() => b.openThing(selected!.wish)}>Wish history</button>
 			{#if current && (view === 'needs' || current.delivery_id)}
 				<button
 					type="button"
@@ -242,7 +252,7 @@
 				<p>This item is no longer waiting for a decision.</p>
 			{/if}
 		{:else}
-			<h2>{view === 'needs' ? 'Needs you' : 'Ready'}</h2>
+			<h2>{view === 'needs' ? 'Asks' : 'To judge'}</h2>
 			{#each view === 'needs' ? asks : reviews as call (call.wish)}
 				<article>
 					<button type="button" onclick={() => select(call)}>{call.line}</button>

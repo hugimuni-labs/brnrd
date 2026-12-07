@@ -24,6 +24,7 @@ def bot(tmp_path, monkeypatch):
         offsets = []
         failure = None
         downloads = 0
+        refuse = set()
     bot = Bot()
 
     class API(BaseHTTPRequestHandler):
@@ -52,6 +53,8 @@ def bot(tmp_path, monkeypatch):
                 self.reply(dict(ok=True, result=dict(id=1, is_bot=True, username='ada_bot')))
             elif method == 'getFile':
                 self.reply(dict(ok=True, result=dict(file_path='photo.jpg')))
+            elif method in bot.refuse:
+                self.reply(dict(ok=False, error_code=400, description='PHOTO_INVALID_DIMENSIONS'), 400)
             else:
                 if bot.failure is not None and len(bot.sent) >= bot.failure:
                     self.reply(dict(ok=False, error_code=403), 403)
@@ -287,9 +290,26 @@ def test_telegram_setup_interrupted_during_the_check_keeps_the_old_token(bot, mo
     def interrupted(*_args, **_kwargs):
         raise KeyboardInterrupt
     monkeypatch.setattr(urllib.request, 'urlopen', interrupted)
-    with pytest.raises(KeyboardInterrupt):
+    with pytest.raises(SystemExit) as stopped:
         run_setup(bot, monkeypatch, '123:ABC-def_9')
+    assert stopped.value.code == 130  # skipped quietly; setup asks what next
     assert (bot.state / 'token').read_text() == before
+
+
+def test_ctrl_c_at_the_token_prompt_skips_the_door_without_a_traceback(bot):
+    # A stranger who has no BotFather token yet presses Ctrl-C at the prompt, as setup says.
+    import signal
+    child = subprocess.Popen([str(bot.folder / 'setup')], env=bot.env, stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        assert 'BotFather' in child.stdout.readline()
+        time.sleep(0.5)  # the prompt line has no newline; give input() time to block
+        child.send_signal(signal.SIGINT)
+        out, err = child.communicate(timeout=30)
+    finally:
+        child.kill()
+    assert child.returncode == 130
+    assert 'Traceback' not in err and 'KeyboardInterrupt' not in err
 
 
 def test_out_sends_an_attached_file_as_a_document_under_the_text(bot, tmp_path):
@@ -297,12 +317,33 @@ def test_out_sends_an_attached_file_as_a_document_under_the_text(bot, tmp_path):
     blob.write_bytes(b'%PDF the report')
     result = run_out(bot, tmp_path, 'delivered', attach=str(blob), **{'attach-name': 'report.pdf'})
     assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout) == dict(ids=['42:101', '42:102'])
+    assert json.loads(result.stdout) == dict(ids=['42:101', '42:102'], attach=dict(sent=True))
     (method, text), (document, form) = bot.sent
     assert (method, text['text'], document) == ('sendMessage', 'delivered', 'sendDocument')
     body = form['multipart']
     assert b'filename="report.pdf"' in body and b'%PDF the report' in body
     assert b'"message_id": 101' in body  # a reply to the text it belongs to
+
+
+def test_out_sends_an_attached_picture_as_a_photo(bot, tmp_path):
+    blob = tmp_path / 'blob'
+    blob.write_bytes(b'\x89PNG picture')
+    result = run_out(bot, tmp_path, 'the board', attach=str(blob), **{'attach-name': 'board.png'})
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == dict(ids=['42:101', '42:102'], attach=dict(sent=True))
+    assert [m for m, _ in bot.sent] == ['sendMessage', 'sendPhoto']
+    body = bot.sent[1][1]['multipart']
+    assert b'name="photo"; filename="board.png"' in body and b'\x89PNG picture' in body
+
+
+def test_a_picture_telegram_refuses_as_a_photo_goes_as_a_document(bot, tmp_path):
+    bot.refuse = {'sendPhoto'}
+    blob = tmp_path / 'blob'
+    blob.write_bytes(b'\x89PNG a long strip')
+    result = run_out(bot, tmp_path, 'strip', attach=str(blob), **{'attach-name': 'strip.png'})
+    assert result.returncode == 0, result.stderr
+    assert [m for m, _ in bot.sent] == ['sendMessage', 'sendDocument']
+    assert b'name="document"; filename="strip.png"' in bot.sent[1][1]['multipart']
 
 
 def test_out_past_the_bot_limit_says_the_file_stays_on_the_host(bot, tmp_path):
@@ -313,6 +354,8 @@ def test_out_past_the_bot_limit_says_the_file_stays_on_the_host(bot, tmp_path):
     assert result.returncode == 0, result.stderr
     assert [m for m, _ in bot.sent] == ['sendMessage', 'sendMessage']
     assert bot.sent[1][1]['text'].startswith('big.bin is 50 MB, past the 50 MB')
+    assert json.loads(result.stdout)['attach'] == dict(
+        sent=False, why='it is past the 50 MB a Telegram bot may send')
 
 
 def test_a_channel_that_does_not_carry_files_never_sees_the_field(tmp_path, monkeypatch):

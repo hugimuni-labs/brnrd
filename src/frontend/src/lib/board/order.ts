@@ -16,7 +16,7 @@ const RANK: Record<string, number> = {
 
 export const STATE_LABEL = {
 	seated: 'Working',
-	'your-call': 'Needs you',
+	'your-call': 'Waits for you',
 	waiting: 'Waiting',
 	mine: 'Stuck',
 	quiet: 'Quiet',
@@ -40,8 +40,7 @@ export function readFilters(saved: string): readonly BoardState[] {
 
 export const bst = (t: Thread): BoardState => t.board?.state || 'quiet';
 // A thread with work left and no body (4987) sits after the columns that wait on him or on a declared reason.
-export const rank = (t: Thread): number =>
-	bst(t) === 'mine' && t.board?.stall ? 3.5 : RANK[bst(t)];
+const rank = (t: Thread): number => (bst(t) === 'mine' && t.board?.stall ? 3.5 : RANK[bst(t)]);
 
 export function byThread(letters: Letter[]): Map<string, Letter[]> {
 	const by = new Map<string, Letter[]>();
@@ -94,12 +93,12 @@ export function wanted(
 
 export const REORDER = 10000;
 
-// Column order moves at most once per REORDER ms; a new thread takes its sorted place at once. While the bead sheet is
-// open, or a thread column is under the pointer (5095), nothing moves: a new thread joins at the end. `have` is the
+// Column order moves at most once per REORDER ms; a new thread takes its sorted place at once. While a thread column
+// is under the pointer (5095), nothing moves: a new thread joins at the end. `have` is the
 // order on screen; holding to creation order snapped a column that had just moved back to where it was made (4942).
 // `partial`: a cold load still bringing its parts. Its first paint places at once; later paints hold that order (a
 // column's freshness waits on its letters, so each arriving part would move it) until the whole model places.
-export type Hold = { first: boolean; held: boolean; now: number; last: number; partial?: boolean };
+type Hold = { first: boolean; held: boolean; now: number; last: number; partial?: boolean };
 export function arrange(
 	want: string[],
 	have: string[],
