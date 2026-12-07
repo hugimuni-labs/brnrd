@@ -258,14 +258,8 @@ def cmd_wish(args):
                 if result_kind == "host":
                     data.update(store_host_file(home, ref))
                 if args.deliver:
-                    from .needs import held_delivery, row_line
-                    holding, named = held_delivery(found[args.id], args.not_yet)
-                    if holding:
-                        raise ValueError(
-                            f"{args.id} has {len(holding)} waiting row(s) this delivery does not name: "
-                            + " | ".join(row_line(r, 80) for r in holding)
-                            + f". Meet each (wish {args.id} --need <n> --met kind:ref), or name what this "
-                            "delivery leaves: --not-yet " + ",".join(str(r["n"]) for r in holding))
+                    from .needs import refuse_held
+                    named = refuse_held(found[args.id], args.not_yet)
                     if named:
                         data["not_yet"] = [r["n"] for r in named]
                     held = _verified(home, facts, data)

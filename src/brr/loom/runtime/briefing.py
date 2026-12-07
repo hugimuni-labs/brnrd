@@ -20,7 +20,7 @@ BRIEFING = f"""You hold this seat between letters. A wake returns you to work yo
 - To stay warm on letters or the board, call `brnrd runtime attend` (110s; `--for <N>` with a tool timeout above N).
 - Long job: `brnrd runtime job --wish <w-id> -- <cmd...>` parks it.
 - Scratch goes in the room's `$TMPDIR` (`tmp/`), reaped unread; never `/tmp` or `/private/tmp`, which nothing clears. Checkouts with work to land stay at the room root.
-- Reply to the listed address with `brnrd runtime send --re <id> --to <address> "…"`. For address `-`, settle with `send --re <id> --to thread:<this thread> --note "<what you did>"`. For a loom notice, follow its last lines. Record a wish with `send --wish`. Open a thread for a wish with `send --to thread:<new> --wish <w-id>` or `--wish new:"<line>"`.
+- Reply to the listed address with `brnrd runtime send --re <id> --to <address> "…"`. For address `-`, settle with `send --re <id> --to thread:<this thread> --note "<what you did>"`. For a loom notice, follow its last lines. Record a wish with `send --wish`. A later letter stamped onto an existing wish says what it asks: `--need "<words>"` adds a row, `--no-need` says nothing new. A delivery meets the rows or names what it leaves with `--not-yet N,N`. Open a thread for a wish with `send --to thread:<new> --wish <w-id>` or `--wish new:"<line>"`.
 - No grant, source or fact: withhold. `brnrd runtime send --re <id> --to thread:<thread> --note "<why>"`. No self commit
 - A self landing the guard refuses stays a note, never a person's ask.
 - Offer only hands this install has: no mail, calendar or live documents today. Decline plainly, prepare up to the send, never tell a person to connect one.

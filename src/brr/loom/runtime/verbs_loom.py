@@ -124,13 +124,15 @@ class _Wish(argparse.Action):
             namespace.wish = []
         groups = namespace.wish
         if self.dest == "wish":
-            groups.append({"value": value, "says": [], "refs": [], "needs": [], "answered": False, "no_need": False})
+            groups.append({"value": value, "says": [], "refs": [], "needs": [], "answered": False, "no_need": False, "not_yet": None})
         elif self.dest == "ref" and not groups:
             namespace.ref = (namespace.ref or []) + [value]
         elif not groups:
             parser.error(f"{option} binds to the --wish before it")
         elif self.dest in ("answered", "no_need"):
             groups[-1][self.dest] = True
+        elif self.dest == "not_yet":
+            groups[-1]["not_yet"] = value
         else:
             groups[-1][self.dest + ("" if self.dest == "says" else "s")].append(value)
 
@@ -153,6 +155,8 @@ def _send(argv: list[str]) -> int:
                              "to replace row 7; repeat for each")
     parser.add_argument("--no-need", dest="no_need", action=_Wish, nargs=0,
                         help="after --wish: the --re letter asks nothing new of this wish")
+    parser.add_argument("--not-yet", dest="not_yet", metavar="N,N", action=_Wish,
+                        help="after --wish ... --answered: the waiting rows this delivery leaves")
     parser.add_argument("--without", metavar="N,N",
                         help="a forwarded letter's child wish leaves these parent rows out, recorded")
     parser.add_argument("--chatter", action="store_true", help="cites the --re letter as no wish")

@@ -64,7 +64,7 @@ def test_nothing_the_resident_or_another_person_does_lifts_it(ledger):
     home, seat = ledger
     wish, ask, *_, block = blocked_on_ask(home, seat)
     yes = say(home, "sounds fine, I think")
-    command(home, seat, "wish", ask, "--say", yes)
+    command(home, seat, "wish", ask, "--say", yes, "--no-need")
     command(home, seat, "wish", ask, "--result", "url:https://example.com", "--line", "done", "--deliver")
     command(home, seat, "wish", ask, "--accept", "word", "--ref", yes)
     say(home, "yes", re=ask, sender="p-someone")

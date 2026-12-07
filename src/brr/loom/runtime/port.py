@@ -882,7 +882,19 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
             if item.get("answered"):
                 if note is not None:
                     raise PortError("send --answered: a note has no words to be the receipt")
-                refs_of.append({"kind": "letter", "ref": letter_id, "delivered": True})
+                answer = {"kind": "letter", "ref": letter_id, "delivered": True}
+                from .needs import refuse_held
+                from .wishes import wishes as fold
+                held_wish = fold([*facts, stamp, *need_rows]).get(stamp.data["wish"])
+                try:
+                    named = refuse_held(held_wish, item.get("not_yet")) if held_wish is not None else []
+                except ValueError as exc:
+                    raise PortError(f"send --answered: {exc}") from exc
+                if named:
+                    answer["not_yet"] = [r["n"] for r in named]
+                refs_of.append(answer)
+            elif item.get("not_yet"):
+                raise PortError("send: --not-yet names what a delivery leaves; it goes with --answered")
             if pictured:
                 # A picture or page sent to a person is a round of the wish it names.
                 refs_of.append({"kind": "round", "ref": letter_id})
@@ -939,7 +951,8 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
             raise PortError(
                 f"send: {re} is a person letter with no disposition yet; "
                 + (steer + '--wish new:"<line>"' if steer else 'carry one: --wish <w-id>|new:"<line>"')
-                + ' [--says "quote"] [--ref kind:ref] [--answered]; --chatter if it wants nothing;'
+                + ' [--says "quote"] [--ref kind:ref] [--answered [--not-yet N,N]];'
+                + ' a later letter onto a wish adds --need "<words>" or --no-need; --chatter if it wants nothing;'
                 ' --correction <path> if it changes a page, scar or README;'
                 ' --silent joke|test|mistake with one word or a --note;'
                 ' --hold out-of-pattern|sender-mismatch with the check, when it is irreversible and unlike them'

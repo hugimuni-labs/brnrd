@@ -66,6 +66,26 @@ def test_delivery_is_held_by_waiting_rows_unless_it_names_them(ledger, tmp_path)
     command(home, seat, *deliver, "--not-yet", "2")
     result = wishes(read_facts(home))[ident].results[-1]
     assert result["delivered"] and result["not_yet"] == [2]
+    # The letter the loom writes for the delivery says what it leaves, in words.
+    sent = [p.read_text() for p in sorted((seat / "port" / "out").glob("*.md"))]
+    told = [text for text in sent if f"delivered &{ident}" in text]
+    assert told and "\nrows: 1 of 2 met; not in this delivery: 2. the story shots\n" in told[-1], sent
+
+
+def test_an_answered_send_is_held_by_the_same_gate(ledger):
+    home, seat = ledger
+    ident = heard(home, seat, "Make the landing")
+    command(home, seat, "wish", ident, "--need", "the headline", "--source", "mock.html")
+    later = inject_letter(home.root, to="thread:work", body="is it up?")
+    send = ("send", "--re", later, "--to", "thread:other", "--wish", ident, "--no-need", "--answered")
+    refused = command(home, seat, *send, "here it is", ok=False)
+    assert "1 waiting row(s)" in refused and "--not-yet 1" in refused
+    assert not wishes(read_facts(home))[ident].results
+    assert "--answered" in command(home, seat, "send", "--re", later, "--to", "thread:other",
+                                   "--wish", ident, "--no-need", "--not-yet", "1", "ok", ok=False)
+    command(home, seat, *send, "--not-yet", "1", "here it is, the headline next")
+    result = wishes(read_facts(home))[ident].results[-1]
+    assert result["delivered"] and result["not_yet"] == [1]
 
 
 def test_only_a_person_letter_drops_a_row(ledger):

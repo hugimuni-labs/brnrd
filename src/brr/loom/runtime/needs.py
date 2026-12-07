@@ -204,6 +204,20 @@ def held_delivery(wish, not_yet) -> tuple[list[dict], list[dict]]:
     return [r for n, r in rows.items() if n not in named], [rows[n] for n in named]
 
 
+def refuse_held(wish, not_yet) -> list[dict]:
+    """Any result written delivered while rows wait: refused unless the delivery names them.
+    The gate holds by the property, whichever verb writes it (wish --deliver, send --answered).
+    Returns the named rows."""
+    holding, named = held_delivery(wish, not_yet)
+    if holding:
+        raise ValueError(
+            f"{wish.id} has {len(holding)} waiting row(s) this delivery does not name: "
+            + " | ".join(row_line(r, 80) for r in holding)
+            + f". Meet each (wish {wish.id} --need <n> --met kind:ref), or name what this "
+            "delivery leaves: --not-yet " + ",".join(str(r["n"]) for r in holding))
+    return named
+
+
 def delivery_line(wish, named: list[dict]) -> str:
     c = counts(wish)
     if not c["total"]:
