@@ -105,16 +105,45 @@ export function letterChanges(wishes: Wish[]): Map<string, LetterChange[]> {
 	return out;
 }
 
-// One letter's change, in words: 'said it · added rows 1 (now 4), 7, 8 · rewrote row 2 as 5 · new headline'.
-export function changeLine(c: LetterChange): string {
+// The rows on screen, numbered 1 to n in the ledger's order (his 12824): a rewritten or dropped row keeps its ledger
+// number only inside the history of the row that replaced it.
+export function shownRows(rows: Need[]): Need[] {
+	return rows
+		.filter((r) => r.state !== 'changed' && r.state !== 'dropped')
+		.sort((a, b) => a.n - b.n);
+}
+
+// A ledger row's number on screen: the shown row it is now, following its rewrites; null once dropped.
+export function screenNumber(rows: Need[]): (n: number) => number | null {
+	const shown = new Map(shownRows(rows).map((r, i) => [r.n, i + 1]));
+	const by = new Map(rows.map((r) => [r.n, r]));
+	return (n) => {
+		const seen = new Set<number>();
+		for (let r = by.get(n); r && !seen.has(r.n); r = r.by_row ? by.get(r.by_row) : undefined) {
+			seen.add(r.n);
+			if (shown.has(r.n)) return shown.get(r.n)!;
+		}
+		return null;
+	};
+}
+
+const list = (word: string, ns: number[]) =>
+	`${word} row${ns.length > 1 ? 's' : ''} ${ns.join(', ')}`;
+
+// One letter's change, in the screen's numbers: 'said it · added rows 1, 2 · reworded row 3 · new headline'. A row
+// it added that a later letter reworded or dropped says so; a row with no screen number is counted, not numbered.
+export function changeLine(c: LetterChange, at: (n: number) => number | null = (n) => n): string {
 	const parts: string[] = [];
 	if (c.said) parts.push('said it');
-	if (c.added.length)
-		parts.push(
-			`added row${c.added.length > 1 ? 's' : ''} ` +
-				c.added.map(([n, now]) => (now ? `${n} (now ${now})` : `${n}`)).join(', ')
-		);
-	for (const [old, row] of c.rewrote) parts.push(`rewrote row ${old} as ${row}`);
+	const added = c.added.map(([n, since]) => ({ d: at(n), since }));
+	const kept = added.filter((a) => a.d !== null && !a.since).map((a) => a.d!);
+	const moved = added.filter((a) => a.d !== null && a.since).map((a) => a.d!);
+	const gone = added.filter((a) => a.d === null).length;
+	if (kept.length) parts.push(list('added', kept));
+	if (moved.length) parts.push(list('added', moved) + ', reworded since');
+	if (gone) parts.push(`added ${gone === 1 ? 'a row' : gone + ' rows'} since dropped`);
+	const reworded = c.rewrote.map(([, row]) => at(row)).filter((d): d is number => d !== null);
+	if (reworded.length) parts.push(list('reworded', reworded));
 	if (c.headline) parts.push('new headline');
 	return parts.length ? parts.join(' · ') : 'asked nothing new';
 }

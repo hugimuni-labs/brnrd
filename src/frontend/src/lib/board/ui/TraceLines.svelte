@@ -57,11 +57,20 @@
 			observer = new ResizeObserver(update);
 			observer.observe(element);
 			for (const row of rows) observer.observe(row);
+			// a row in the pinned wish moves against the letters as the pane scrolls: its line follows
+			if (rows.some((row) => row.closest('.wish-tops'))) {
+				scroller = element.closest<HTMLElement>('.messages') ?? undefined;
+				scroller?.addEventListener('scroll', update, { passive: true });
+				unscroll = () => scroller?.removeEventListener('scroll', update);
+			}
 			update();
 		});
+		let scroller: HTMLElement | undefined;
+		let unscroll = () => {};
 		return () => {
 			current = false;
 			observer?.disconnect();
+			unscroll();
 		};
 	});
 </script>

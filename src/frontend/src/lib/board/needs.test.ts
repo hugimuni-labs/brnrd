@@ -7,6 +7,7 @@ import {
 	rowChain,
 	rowLetters,
 	rowsTitle,
+	screenNumber,
 	threadRows
 } from './needs.ts';
 import type { Wish } from './types.ts';
@@ -105,8 +106,11 @@ test('a letter says what it changed: rows added, rows rewritten, the wish said, 
 	]);
 	deepEqual(ch.get('l3'), [{ wish: 'w-a', added: [], rewrote: [], headline: true, said: false }]);
 	equal(ch.has('none'), false);
-	equal(changeLine(ch.get('l1')![0]), 'said it · added rows 1 (now 4), 2');
-	equal(changeLine(ch.get('l2')![0]), 'added row 3 (now 5) · rewrote row 1 as 4');
+	// on screen rows 2, 4, 5, 6 read 1 to 4; row 1 lives on as 4 (screen 2), row 3 as 5 (screen 3)
+	const at = screenNumber(w.needs!.rows);
+	deepEqual([1, 2, 3, 4, 5, 6].map(at), [2, 1, 3, 2, 3, 4]);
+	equal(changeLine(ch.get('l1')![0], at), 'said it · added row 1 · added row 2, reworded since');
+	equal(changeLine(ch.get('l2')![0], at), 'added row 3, reworded since · reworded row 2');
 	equal(
 		changeLine({ wish: 'w-a', added: [], rewrote: [], headline: false, said: false }),
 		'asked nothing new'

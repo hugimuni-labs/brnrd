@@ -18,6 +18,7 @@
 		leftFor,
 		letterChanges,
 		rowLetters,
+		screenNumber,
 		wishRowsTitle,
 		type Pick
 	} from '../needs.ts';
@@ -70,6 +71,19 @@
 	});
 	const litRow = (w: Wish, row: Need) =>
 		picked?.kind === 'letter' && rowLetters(w.needs?.rows ?? [], row).has(picked.letter);
+	// a picked row's line runs from the row, through the gutter, to each letter behind it (his 12822)
+	const rowEdges = $derived.by(() => {
+		if (picked?.kind !== 'row') return [];
+		const from = `row:${picked.wish}:${picked.n}`;
+		return nodes
+			.filter((n): n is TimelineNode => 'mark' in n && !!n.letter && litLetters.has(n.letter.id))
+			.map((n) => ({ from, to: n.id, ancestor: true, split: false }));
+	});
+	// letters speak in the numbers on screen, not the ledger's (his 12824)
+	const numbers = $derived(
+		new Map([...wishOf].map(([id, w]) => [id, screenNumber(w.needs?.rows ?? [])]))
+	);
+	const numberOn = (wish: string) => numbers.get(wish) ?? ((n: number) => n);
 	const known = $derived(timelineLetters(wishes, letters, b.model?.byId ?? new Map()));
 	const nodes = $derived(timeline(t, wishes, known, calls, b.pending));
 
@@ -84,6 +98,32 @@
 	);
 	const trace = new TimelineTrace(() => graph);
 	const trail = $derived(trace.trail);
+	const edges = $derived(rowEdges.length ? rowEdges : (trail?.edges ?? []));
+	// one set of lines at a time: a picked row's, or a picked letter's ancestry
+	$effect(() => {
+		if (picked?.kind === 'row') trace.selected = null;
+	});
+	$effect(() => {
+		if (trace.selected) picked = null;
+	});
+	// a tapped row brings its newest letter into sight, so its line ends on something seen
+	$effect(() => {
+		if (picked?.kind !== 'row' || !rowEdges.length) return;
+		const to = rowEdges[rowEdges.length - 1].to;
+		let current = true;
+		void tick().then(() => {
+			const letter = list?.querySelector(`[data-trace-node="${CSS.escape(to)}"]`);
+			const pane = list?.closest<HTMLElement>('.messages');
+			const pin = list?.querySelector('.wish-tops');
+			if (!current || !letter || !pane || !pin) return;
+			// just under the pinned wish, which would otherwise cover it
+			const below = letter.getBoundingClientRect().top - pin.getBoundingClientRect().bottom - 12;
+			pane.scrollBy({ top: below, behavior: 'smooth' });
+		});
+		return () => {
+			current = false;
+		};
+	});
 	$effect(() => {
 		const request = b.activeVerdictTrace;
 		if (!provenance || !(b.wide || b.phone) || request?.thread !== t.id) return;
@@ -120,7 +160,11 @@
 		if (!provenance || !element) return;
 		// Keep text selectable and let disclosures, links and action buttons handle their own clicks.
 		const pickRow = (event: MouseEvent) => {
-			if (!(event.target instanceof Element) || event.target.closest('button, a, summary')) return;
+			if (
+				!(event.target instanceof Element) ||
+				event.target.closest('button, a, summary, .wish-tops')
+			)
+				return;
 			const row = event.target.closest<HTMLElement>('[data-trace-node]');
 			const id = row?.dataset.traceNode;
 			if (id && !element.ownerDocument.getSelection()?.toString()) {
@@ -135,23 +179,22 @@
 
 <svelte:document onkeydown={clearTrace} />
 
-{#if tops.length}
-	<div class="wish-tops">
-		{#each tops as w (w.wish)}<WishTop {w} bind:picked lit={litRow} />{/each}
-	</div>
-{/if}
-
 <ol
 	class="timeline"
 	class:traceable={provenance}
-	style:padding-left={trace.hasLinks ? gutterWidth + 'px' : undefined}
+	style:padding-left={trace.hasLinks || tops.length ? gutterWidth + 'px' : undefined}
 	bind:this={list}
 	aria-label="Thread history"
 >
-	{#if trail?.edges.length}<TraceLines {list} edges={trail.edges} />{/if}
+	{#if edges.length}<TraceLines {list} {edges} />{/if}
+	{#if tops.length}
+		<li class="wish-tops">
+			{#each tops as w (w.wish)}<WishTop {w} bind:picked lit={litRow} />{/each}
+		</li>
+	{/if}
 	{#each nodes as n (n.id)}
 		{#if 'news' in n}
-			<li class="news" class:trace-dim={!!trail}>
+			<li class="news" class:trace-dim={!!trail || !!rowEdges.length}>
 				<Mark m={{ kind: 'letter', state: 'loom' }} />
 				<span>{n.line}</span>
 				<time datetime={n.at}>{timeLabel(n.at, b.now)}</time>
@@ -164,7 +207,8 @@
 				class:highlight={b.highlight === (n.item ?? n.id)}
 				class:trace-parent={trail?.parents.has(n.id)}
 				class:trace-selected={trail && trace.selected === n.id}
-				class:trace-dim={trail && !trail.visible.has(n.id)}
+				class:trace-dim={(trail && !trail.visible.has(n.id)) ||
+					(!!rowEdges.length && !(n.letter && litLetters.has(n.letter.id)))}
 				class:wish-lit={!!n.letter && litLetters.has(n.letter.id)}
 				class:wish-picked={!!n.letter && picked?.kind === 'letter' && picked.letter === n.letter.id}
 				data-trace-node={provenance ? n.id : undefined}
@@ -224,7 +268,7 @@
 								data-wish={c.wish}
 								aria-pressed={picked?.kind === 'letter' && picked.letter === n.letter.id}
 								onclick={() => pickLetter(n.letter!.id)}
-								><span>→ wish:</span> {changeLine(c)}</button
+								><span>→ wish:</span> {changeLine(c, numberOn(c.wish))}</button
 							>
 						{/each}
 					{/if}
