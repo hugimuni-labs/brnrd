@@ -806,6 +806,30 @@ def _whatsapp_display_name(parsed: "wa.ParsedMessage") -> str:
     return parsed.user or parsed.user_id or parsed.chat_id
 
 
+def _mask_login(login: str | None) -> str | None:
+    """First and last character, so a refusal can name a holder without the login."""
+    text = (login or "").strip()
+    if len(text) < 3:
+        return None
+    return f"{text[0]}…{text[-1]}"
+
+
+def _already_paired(account) -> str:
+    """The chat stays where it is. Name the holder and the release, and do not move it."""
+    masked = _mask_login(account.github_login) if account is not None else None
+    if masked:
+        holder = f"{masked}'s account"
+    elif account is not None and account.created_at is not None:
+        holder = f"the account created {account.created_at:%Y-%m-%d}"
+    else:
+        holder = "another account"
+    return (
+        f"This chat is already paired to {holder}. "
+        "On that account's board, open Telegram and WhatsApp and revoke this chat. "
+        "This setup did not move it."
+    )
+
+
 def _handle_start(db: Session, settings, parsed: tg.ParsedMessage, code: str) -> None:
     if parsed.user_id is None:
         # Anonymous admin / channel-post sender_chat — no personal
@@ -831,7 +855,12 @@ def _handle_start(db: Session, settings, parsed: tg.ParsedMessage, code: str) ->
     chat_title = parsed.chat_title or None
     existing = db.execute(select(ChannelRoute).where(ChannelRoute.platform == "telegram", ChannelRoute.channel_id == parsed.chat_id, ChannelRoute.topic_id == topic_id)).scalar_one_or_none()
     if existing is not None and existing.account_id != pc.account_id:
-        _reply(settings, parsed, "This chat/topic is already paired to another account.")
+        # Anyone who can type in the chat could cut the old account off, so
+        # the route stays. The minting loom hears the same sentence.
+        sentence = _already_paired(db.get(Account, existing.account_id))
+        _reply(settings, parsed, sentence)
+        if pc.repo_id is not None:
+            _enqueue_telegram_event(db, parsed, repo_id=pc.repo_id, body=sentence)
         return
     if existing is None:
         existing = ChannelRoute(id=ids.channel_route_id(), platform="telegram", channel_id=parsed.chat_id, topic_id=topic_id, account_id=pc.account_id, repo_id=pc.repo_id, paired_principal_id=str(parsed.user_id), paired_user_display=display, chat_title=chat_title)
@@ -1036,7 +1065,10 @@ def _handle_whatsapp_pair(
     existing = _wa_channel_route(db, parsed)
     if existing is not None and existing.account_id != pc.account_id:
         _wa_audit(trace, "pair_rejected", "reason=bound_elsewhere")
-        _wa_reply(settings, parsed, "This chat is already paired to another account.")
+        sentence = _already_paired(db.get(Account, existing.account_id))
+        _wa_reply(settings, parsed, sentence)
+        if pc.repo_id is not None:
+            _enqueue_whatsapp_event(db, parsed, repo_id=pc.repo_id, body=sentence)
         return
     display = _whatsapp_display_name(parsed)
     if existing is None:

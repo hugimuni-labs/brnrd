@@ -16,6 +16,21 @@ def settings():
     return config, Path(os.environ['BRNRD_STATE']), gates.state_dir(root, config)
 
 
+def refused_link(state) -> str:
+    """What a person reads when brnrd.dev rejects the key this home saved.
+
+    The account is the one stored beside the key. A 401 body does not name
+    a login, and this sentence does not invent one.
+    """
+    account = state.get('account_id') if isinstance(state, dict) else None
+    if isinstance(account, str) and account.strip():
+        who = f"account {account.strip()}"
+    else:
+        who = "it names no account"
+    return (f"brnrd.dev refused this computer's saved link ({who}). "
+            "The saved key was not accepted.")
+
+
 def read(path, default):
     return json.loads(path.read_text()) if path.exists() else default
 

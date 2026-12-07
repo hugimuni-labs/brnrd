@@ -15,13 +15,22 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from common import cloud, settings
+from common import cloud, refused_link, settings
 
 _, _, gate = settings()
 if gate is None:
     sys.exit('not signed in to brnrd.dev')
 state = cloud._load_state_from_dir(gate)
-chats = cloud._request(state['brnrd_url'], 'GET', '/v1/daemons/chats', token=state['token'], retry=False)
+try:
+    chats = cloud._request(state['brnrd_url'], 'GET', '/v1/daemons/chats', token=state['token'], retry=False)
+except cloud.BrnrdAuthError:
+    sys.exit(refused_link(state))
+except cloud.CloudUnavailableError:
+    sys.exit('Could not reach brnrd.dev to read which chats are bound. The saved link was left as it is.')
+except RuntimeError as exc:
+    if getattr(exc, 'status_code', None) in (401, 403):
+        sys.exit(refused_link(state))
+    raise
 links = chats.get('links') or {}
 rows = []
 for chat in chats.get('chats') or ():

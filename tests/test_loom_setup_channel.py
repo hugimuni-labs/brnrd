@@ -378,6 +378,167 @@ def test_relay_setup_signs_in_and_writes_the_gate_the_relay_reads(tmp_path):
     assert cloud._load_state_from_dir(tmp_path / 'loom')['brnrd_url'] == env['BRNRD_URL']
 
 
+def _stale_gate(tmp_path, url, account='acc_sasha'):
+    """A loom gate whose key the server will refuse. The account id is the one the gate holds."""
+    from brr.gates import cloud
+    subprocess.run(['git', 'init', '-q', str(tmp_path / 'self')], check=True)
+    cloud._save_state_to_dir(tmp_path / 'loom', {
+        'brnrd_url': url, 'token': 'stale-key', 'account_id': account,
+    })
+
+
+def _refused_server():
+    """whoami and chats answer 401; a later pair still approves."""
+    import http.server
+    import threading
+    seen = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def _send(self, doc, status=200):
+            raw = json.dumps(doc).encode()
+            self.send_response(status)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def do_GET(self):
+            path = self.path.split('?')[0]
+            seen.append(('GET', path))
+            if path in ('/v1/daemons/whoami', '/v1/daemons/chats'):
+                self._send({'detail': 'invalid token'}, 401)
+                return
+            self._send({'status': 'paired', 'account_id': 'acc_new', 'repo_id': 'repo_new',
+                        'daemon_token': 'bd_new'})
+
+        def do_POST(self):
+            size = int(self.headers.get('Content-Length') or 0)
+            seen.append(('POST', self.path))
+            self.rfile.read(size)
+            self._send({'pair_code': 'BR-T', 'pair_url': 'http://approve.example/BR-T',
+                        'poll_secret': 's'} if self.path == '/v1/accounts/pair' else {})
+
+        def log_message(self, *_):
+            pass
+
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, seen
+
+
+def test_a_refused_token_is_named_and_relinked_only_on_yes(tmp_path):
+    """A 401 is plain words naming the account the gate holds. Yes clears the key and pairs again."""
+    from brr.gates import cloud
+    server, seen = _refused_server()
+    url = f'http://127.0.0.1:{server.server_port}'
+    home = home_at(tmp_path)
+    _stale_gate(tmp_path, url)
+    env = dict(connector.environment(home, 'cloud'), BRNRD_URL=url)
+    script = Path(setup_channel.__file__).parent / 'connectors/relay/setup'
+    try:
+        done = subprocess.run([str(script)], env=env, input='y\n', capture_output=True, text=True, timeout=60)
+    finally:
+        server.shutdown()
+    text = done.stdout + done.stderr
+    assert done.returncode == 0, text
+    assert 'account acc_sasha' in text
+    assert 'saved key was not accepted' in text
+    assert 'Open http://approve.example/BR-T' in done.stdout
+    assert 'account connect' not in text
+    assert 'BrnrdAuthError' not in text
+    assert '-> 401' not in text
+    assert ('POST', '/v1/accounts/pair') in seen
+    assert cloud._load_state_from_dir(tmp_path / 'loom')['token'] == 'bd_new'
+
+
+def test_a_refused_token_stays_when_the_person_says_no(tmp_path):
+    """No leaves the key, does not pair, and does not point at the old connect command."""
+    from brr.gates import cloud
+    server, seen = _refused_server()
+    url = f'http://127.0.0.1:{server.server_port}'
+    home = home_at(tmp_path)
+    _stale_gate(tmp_path, url)
+    env = dict(connector.environment(home, 'cloud'), BRNRD_URL=url)
+    script = Path(setup_channel.__file__).parent / 'connectors/relay/setup'
+    try:
+        done = subprocess.run([str(script)], env=env, input='n\n', capture_output=True, text=True, timeout=60)
+    finally:
+        server.shutdown()
+    text = done.stdout + done.stderr
+    assert done.returncode != 0
+    assert 'account acc_sasha' in text
+    assert 'saved key was not accepted' in text
+    assert 'left in place' in text
+    assert 'account connect' not in text
+    assert 'BrnrdAuthError' not in text
+    assert not any(path == '/v1/accounts/pair' for _, path in seen)
+    assert cloud._load_state_from_dir(tmp_path / 'loom')['token'] == 'stale-key'
+
+
+def test_a_gate_the_server_does_not_answer_is_left_alone(tmp_path):
+    """Unreachable is not a refusal: the key stays and setup says nothing new."""
+    from brr.gates import cloud
+    home = home_at(tmp_path)
+    _stale_gate(tmp_path, 'http://127.0.0.1:1')
+    env = dict(connector.environment(home, 'cloud'), BRNRD_URL='http://127.0.0.1:1')
+    script = Path(setup_channel.__file__).parent / 'connectors/relay/setup'
+    done = subprocess.run([str(script)], env=env, capture_output=True, text=True, timeout=30)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout == ''
+    assert 'account connect' not in done.stderr
+    assert cloud._load_state_from_dir(tmp_path / 'loom')['token'] == 'stale-key'
+
+
+def test_bound_says_a_refused_key_in_plain_words(tmp_path):
+    """The line setup shows for a dark cloud door is the refusal, not the exception class."""
+    server, _seen = _refused_server()
+    url = f'http://127.0.0.1:{server.server_port}'
+    home = home_at(tmp_path)
+    _stale_gate(tmp_path, url)
+    env = connector.environment(home, 'cloud')
+    folder = Path(setup_channel.__file__).parent / 'connectors/relay'
+    try:
+        done = subprocess.run([str(folder / 'bound')], env=env, capture_output=True, text=True, timeout=30)
+        with pytest.raises(ValueError) as raised:
+            setup_channel._bound(folder, env)
+    finally:
+        server.shutdown()
+    text = done.stdout + done.stderr + str(raised.value)
+    assert done.returncode != 0
+    assert 'account acc_sasha' in text
+    assert 'saved key was not accepted' in text
+    assert 'account connect' not in text
+    assert 'BrnrdAuthError' not in text
+    assert '-> 401' not in text
+
+
+def test_setup_offers_to_remove_an_old_daemon_and_the_page_still_connects(tmp_path, monkeypatch, capsys):
+    """A found old service is removed only on yes. The local page is still offered either way."""
+    from brr import daemon_install
+    removed = []
+    monkeypatch.setattr(setup_channel, 'old_daemon_installed', lambda: 'dev.brnrd.brr')
+    monkeypatch.setattr(daemon_install, 'uninstall', lambda **kw: removed.append(kw) or 0)
+    answers = iter(['n', 'yes'])
+    monkeypatch.setattr('builtins.input', lambda prompt='': next(answers))
+
+    assert setup_channel.main(['--home', str(tmp_path), '--kind', 'web', '--person', 'ada', '--wait', '0']) == 0
+    out = capsys.readouterr().out
+    assert 'dev.brnrd.brr' in out
+    assert 'Left the old service in place' in out
+    assert removed == []
+    assert 'account connect' not in out
+    assert load_config(tmp_path).board_port
+
+    other = tmp_path / 'other'
+    other.mkdir()
+    assert setup_channel.main(['--home', str(other), '--kind', 'web', '--person', 'ada', '--wait', '0']) == 0
+    out = capsys.readouterr().out
+    assert 'removed the old service' in out
+    assert removed and removed[0].get('prompt_linger') is False
+    assert 'account connect' not in out
+    assert load_config(other).board_port
+
+
 def test_a_door_with_no_gate_says_so_and_setup_shows_the_plain_code(tmp_path):
     """relay_state set and no cloud.json: the door exits with a line, not a KeyError."""
     home = home_at(tmp_path)
@@ -896,7 +1057,7 @@ def test_cloud_setup_offers_backup_and_app_and_brnrd_asks_what_was_left_off(tmp_
     paired, made = [], []
     monkeypatch.setattr(setup_channel, '_gh_login', lambda: ('ada', ''))
     monkeypatch.setattr(setup_channel, 'backup_repo', lambda home, login: setup_channel.SELF_REPO)
-    monkeypatch.setattr(setup_channel, 'back_up_self', lambda home, login, repo: made.append(login) or ('u', True))
+    monkeypatch.setattr(setup_channel, 'back_up_self', lambda home, login, repo: made.append(login) or ('u', True, False))
     monkeypatch.setattr(setup_channel, 'pair', lambda *a, **kw: paired.append(a[1]))
     # Piped: Enter for the body, then leave the App (2) out.
     monkeypatch.setattr('sys.stdin', io.StringIO('2\n'))
@@ -966,7 +1127,8 @@ def test_the_backup_adopts_only_a_private_repo(tmp_path, monkeypatch):
         setup_channel.back_up_self(home, 'ada')
     monkeypatch.setattr(home_link, '_repo_view', lambda owner, name: None)
     monkeypatch.setattr(home_link, '_repo_create', lambda owner, name: created.append(f'{owner}/{name}'))
-    url, _pushed = setup_channel.back_up_self(home, 'ada')
+    url, _pushed, already = setup_channel.back_up_self(home, 'ada')
+    assert already is False
     assert created == ['ada/brnrd-self'] and url == 'https://github.com/ada/brnrd-self.git'
     got = subprocess.run(['git', '-C', str(tmp_path / 'self'), 'remote', 'get-url', 'origin'],
                          capture_output=True, text=True).stdout.strip()
@@ -978,6 +1140,16 @@ def _backed_up_self(tmp_path, monkeypatch):
     from brr import home_link
     from brr.loom.runtime.selfrepo import init_self
     init_self(tmp_path / 'before', person='ada')
+    # A commit the later seed does not have. Two fresh seeds in the same
+    # second share a hash, and a shared hash is not this install's backup.
+    earlier = tmp_path / 'before' / 'self'
+    (earlier / 'earlier-install.txt').write_text('from another computer\n')
+    subprocess.run(
+        ['git', '-C', str(earlier), '-c', 'user.email=ada@example.com', '-c', 'user.name=Ada',
+         '-c', 'commit.gpgsign=false', 'add', 'earlier-install.txt'], check=True)
+    subprocess.run(
+        ['git', '-C', str(earlier), '-c', 'user.email=ada@example.com', '-c', 'user.name=Ada',
+         '-c', 'commit.gpgsign=false', 'commit', '-m', 'an earlier install'], check=True)
     remote = tmp_path / 'remote' / 'brnrd-self.git'
     subprocess.run(['git', 'clone', '-q', '--bare', str(tmp_path / 'before/self'), str(remote)], check=True)
     monkeypatch.setattr(home_link, '_repo_view',
@@ -1001,16 +1173,108 @@ def test_a_new_install_restores_the_memory_its_backup_holds(tmp_path, monkeypatc
     assert setup_channel.offers(home, 'telegram', 'ada') == []
 
 
-def test_a_declined_restore_backs_up_to_a_new_name_and_never_pushes_over_the_old(tmp_path, monkeypatch):
+def test_a_second_run_whose_origin_is_the_backup_changes_nothing(tmp_path, monkeypatch, capsys):
+    """A repeated setup finds this install's own backup and leaves it there."""
+    from brr import home_link
+    from brr.loom.runtime.selfrepo import init_self
+    home = home_at(tmp_path)
+    init_self(tmp_path, person='ada')
+    remote = tmp_path / 'remote.git'
+    self_dir = tmp_path / 'self'
+    subprocess.run(['git', 'clone', '-q', '--bare', str(self_dir), str(remote)], check=True)
+    subprocess.run(['git', '-C', str(self_dir), 'remote', 'add', 'origin', str(remote)], check=True)
+    tip = subprocess.run(['git', '-C', str(remote), 'rev-parse', 'main'],
+                         capture_output=True, text=True, check=True).stdout
+    monkeypatch.setattr(home_link, '_repo_view', lambda owner, name: {'visibility': 'PRIVATE'})
+    monkeypatch.setattr(setup_channel, '_repo_url', lambda login, name: str(remote))
+    url, pushed, already = setup_channel.back_up_self(home, 'ada')
+    assert already is True and pushed is True and url == str(remote)
+    assert subprocess.run(['git', '-C', str(remote), 'rev-parse', 'main'],
+                          capture_output=True, text=True, check=True).stdout == tip
+    assert subprocess.run(['git', '-C', str(self_dir), 'remote', 'get-url', 'origin'],
+                          capture_output=True, text=True, check=True).stdout.strip() == str(remote)
+    setup_channel._take_offers(home, {'repo'}, [('repo', 'backup', 'why')], 'ada')
+    said = capsys.readouterr().out
+    assert 'already backed up to' in said and 'backup not set up' not in said
+
+    other = tmp_path / 'other'
+    other.mkdir()
+    init_self(other, person='ada')
+    bare = tmp_path / 'ancestor.git'
+    subprocess.run(['git', 'clone', '-q', '--bare', str(other / 'self'), str(bare)], check=True)
+    monkeypatch.setattr(setup_channel, '_repo_url', lambda login, name: str(bare))
+    _url, _pushed, ancestor = setup_channel.back_up_self(Home(other, 'aaaa'), 'ada')
+    assert ancestor is True
+    assert subprocess.run(['git', '-C', str(other / 'self'), 'remote'],
+                          capture_output=True, text=True).stdout.strip() == ''
+
+
+def test_a_chat_reply_with_no_message_id_is_not_called_answered(tmp_path):
+    """A speech marked sent, with no chat receipt, is not a reply the person saw."""
+    from brr.daemon2.facts import Fact
+    from brr.loom.runtime.ledger import append
+    home = home_at(tmp_path)
+    (tmp_path / 'self/people/ada').mkdir(parents=True)
+    said = []
+
+    def plant(_wait):
+        if said:
+            time.sleep(2)
+            return
+        append(home, Fact(kind='letter', by='person:ada', id='hello', data={
+            'id': 'hello', 'from': 'person:ada', 'body': 'hey'}))
+        append(home, Fact(kind='shown', by='loom:aaaa', id='s-1/shown', data={
+            'strand': 's-1', 'gen': '1', 'ids': ['hello']}))
+        append(home, Fact(kind='letter', by='strand:s-1', id='s-1/answer', data={
+            'id': 's-1/answer', 'from': 's-1', 're': 'hello',
+            'to': 'channel:relay/telegram:555', 'body': 'hello'}))
+        append(home, Fact(kind='speech', by='loom:aaaa', id='speech:sent:s-1/answer', data={
+            'key': 's-1/answer', 'state': 'sent'}))
+
+    with pytest.raises(TimeoutError, match='no reply was delivered'):
+        setup_channel.first_letter(home, 'ada', timeout=3, out=said.append,
+                                   running=lambda: True, sleep=plant)
+    assert not any('answered in that chat' in line for line in said)
+
+
+def test_a_pairing_refusal_stops_setup_with_those_words(tmp_path):
+    home = home_at(tmp_path)
+    state = Path(connector.environment(home, 'desk')['BRNRD_STATE'])
+    words = ("This chat is already paired to o…t's account. "
+             "On that account's board, open Telegram and WhatsApp and revoke this chat. "
+             "This setup did not move it.")
+
+    def drop(_line):
+        (state / 'in').mkdir(parents=True, exist_ok=True)
+        (state / 'in' / 'nope.md').write_text(_front(
+            dict(kind='letter', id='nope', to='42', **{'from': '42'}), words))
+
+    with pytest.raises(ValueError, match='revoke this chat'):
+        setup_channel.pair(home, 'fake', 'desk', 'ada', timeout=2, out=drop)
+    assert not (tmp_path / 'self/people/ada/channels.toml').exists()
+    assert not (state / 'in' / 'nope.md').exists()
+
+
+def test_a_declined_restore_backs_up_to_a_new_name_and_never_pushes_over_the_old(tmp_path, monkeypatch, capsys):
     from brr.loom.runtime.selfrepo import init_self
     (tmp_path / 'home').mkdir()
     home = home_at(tmp_path / 'home')
-    _backed_up_self(tmp_path, monkeypatch)
+    sha = _backed_up_self(tmp_path, monkeypatch)
     assert setup_channel.backup_repo(home, 'ada', ask=lambda question, default: 'no') == 'brnrd-self-2'
     assert not (tmp_path / 'home/self').exists()
     init_self(tmp_path / 'home', person='ada')
-    with pytest.raises(ValueError, match='already holds a self'):
+    with pytest.raises(ValueError, match="holds brnrd's memory"):
         setup_channel.back_up_self(home, 'ada', 'brnrd-self')
+    setup_channel._take_offers(home, {'repo'}, [('repo', 'backup', 'why')], 'ada', 'brnrd-self')
+    said = capsys.readouterr().out
+    assert 'backup not set up' not in said
+    assert "ada/brnrd-self holds brnrd's memory from another computer or an earlier install" in said
+    assert 'This install did not push, and its memory stays on this computer.' in said
+    assert 'https://github.com/ada/brnrd-self' in said
+    tipped = subprocess.run(
+        ['git', '-C', str(tmp_path / 'remote' / 'brnrd-self.git'), 'rev-parse', 'main'],
+        capture_output=True, text=True, check=True).stdout.strip()
+    assert tipped == sha
 
 
 def test_a_refused_pairing_answer_says_what_the_person_does():

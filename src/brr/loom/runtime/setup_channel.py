@@ -68,6 +68,8 @@ def _bound(folder, env):
     if not (isinstance(rows, list) and all(isinstance(r, dict) and isinstance(r.get('from'), str)
                                            and r['from'] for r in rows)):
         why = (result.stderr.strip().splitlines() or [f'bound exited {result.returncode}'])[-1]
+        if why.startswith('brnrd.dev refused'):
+            raise ValueError(why)
         raise ValueError(f'Could not read which chats are bound: {why}')
     return rows
 
@@ -296,6 +298,13 @@ def pair(home, kind, name, person, *, timeout=180, out=print, qr=None, env=None,
                     out(f"Start was pressed without the code; send {door['code'] if door else code} in that chat."
                         + ('' if asked.returncode == 0 else ' (The chat could not be told.)'))
                     continue
+                if direct and _pairing_refused(body):
+                    # The server refused this chat: it is already paired to
+                    # another account. Stop with those words. Do not enrol.
+                    path.unlink()
+                    if path.with_suffix('.d').exists():
+                        shutil.rmtree(path.with_suffix('.d'))
+                    raise ValueError(body.strip())
                 if not _says_code(body, code):
                     continue
                 if not direct:
@@ -380,9 +389,10 @@ def first_letter(home, person, *, timeout=600, out=print, running=None, sleep=ti
         replies = {f.id: f.data.get('from') for f in facts if f.kind == 'letter'
                    and f.data.get('from') in reading and f.data.get('re') in new}
         for fact in facts:
+            key = fact.data.get('key')
             if (fact.kind == 'speech' and fact.data.get('state') == 'sent'
-                    and fact.data.get('key') in replies):
-                strand = replies[fact.data['key']]
+                    and key in replies and _answer_observed(facts, key)):
+                strand = replies[key]
                 out(f"  {style.check()} brnrd answered in that chat ({strand})")
                 return strand
         for fact in facts:
@@ -437,6 +447,31 @@ def _step(label):
 
 def _ok(text):
     print(f"  {style.check()} {text}")
+
+
+def old_daemon_installed() -> str | None:
+    """The old service's unit, if its file is on this machine. Does not start or stop it."""
+    from brr.daemon_install import linux, macos
+    if linux.supported() and linux.unit_path().is_file():
+        return linux.SERVICE_UNIT
+    if sys.platform == 'darwin' and macos.plist_path(label=macos.LABEL).is_file():
+        return macos.LABEL
+    return None
+
+
+def _offer_remove_old_daemon():
+    """Ask once to remove the pre-loom service. No is an answer; setup goes on."""
+    found = old_daemon_installed()
+    if not found:
+        return
+    print(f"  An old brnrd service is installed ({found}). It is the service from before the loom.")
+    answer = _ask('Remove it?')
+    if answer.lower() in ('y', 'yes'):
+        from brr import daemon_install
+        daemon_install.uninstall(prompt_linger=False, assume_yes_disable_linger=True)
+        _ok('removed the old service')
+    else:
+        print('  Left the old service in place.')
 
 
 def _ask(question, default=''):
@@ -692,6 +727,70 @@ def _repo_url(login, name):
     return f'https://github.com/{login}/{name}.git'
 
 
+def _pairing_refused(body):
+    """The server's own refusal: this chat stays on the account that holds it."""
+    text = (body or '').strip()
+    return 'already paired' in text and 'revoke this chat' in text
+
+
+def _answer_observed(facts, key):
+    """A sent speech the person could see: a chat receipt, or a ledger-kept page.
+
+    Telegram, WhatsApp and GitHub count only with a message id. The local
+    page, the hosted board and the test double keep the reply on the ledger
+    and record no chat id; a sent speech to one of those is the reply.
+    """
+    sent = any(fact.kind == 'speech' and fact.data.get('state') == 'sent'
+               and fact.data.get('key') == key for fact in facts)
+    if not sent:
+        return False
+    if any(fact.kind == 'speech.part' and fact.data.get('key') == key
+           and (fact.data.get('receipt') or {}).get('message_id') not in (None, '')
+           for fact in facts):
+        return True
+    letter = next((fact for fact in facts if fact.kind == 'letter' and fact.id == key), None)
+    to = str((letter.data.get('to') if letter else '') or '')
+    _head, _, rest = to.partition('/')
+    platform = rest.split(':', 1)[0] if rest else ''
+    return platform not in ('telegram', 'whatsapp', 'github')
+
+
+def _origin_url(self_dir):
+    from .selfrepo import git
+    found = git(self_dir, 'remote', 'get-url', 'origin', check=False)
+    return found.stdout.strip() if found.returncode == 0 else ''
+
+
+def _same_place(left, right):
+    def norm(value):
+        return (value or '').strip().rstrip('/').removesuffix('.git')
+    return bool(norm(left)) and norm(left) == norm(right)
+
+
+def _remote_main(url):
+    """The sha of ``url``'s ``main``, or '' when the repo is empty."""
+    found = _gh_git('ls-remote', '--heads', url, 'main')
+    if found.returncode != 0:
+        raise ValueError(f"could not read {url.removesuffix('.git')}: "
+                         + (found.stderr.strip().splitlines() or ['git ls-remote failed'])[-1])
+    line = found.stdout.strip().split()
+    return line[0] if line else ''
+
+
+def _is_ancestor(self_dir, sha):
+    """True when ``sha`` is already in this self and is an ancestor of ``main``.
+
+    No fetch: a check must not change the remote.
+    """
+    if not sha:
+        return False
+    from .selfrepo import git
+    have = git(self_dir, 'cat-file', '-e', sha + '^{commit}', check=False)
+    if have.returncode != 0:
+        return False
+    return git(self_dir, 'merge-base', '--is-ancestor', sha, 'main', check=False).returncode == 0
+
+
 def _holds_a_self(url):
     """Has ``url`` a ``main``? An empty repo is adoptable; one with history is a self already."""
     found = _gh_git('ls-remote', '--heads', url, 'main')
@@ -742,6 +841,10 @@ def backup_repo(home, login, *, ask=None):
     raise ValueError(f'{login} has {SELF_REPO} up to -19 taken; back up by hand: git remote add origin <url>')
 
 
+class OtherMemory(ValueError):
+    """A private repo that holds a different self. The message is what the person reads."""
+
+
 def back_up_self(home, login, repo=SELF_REPO):
     """A private ``login/<repo>`` as the self's origin, pushed once; the loom's mirror keeps it current.
 
@@ -753,16 +856,26 @@ def back_up_self(home, login, repo=SELF_REPO):
     from .selfrepo import git
     found = home_link._repo_view(login, repo)
     url = _repo_url(login, repo)
+    self_dir = home.root / 'self'
     if found and str(found.get('visibility', '')).upper() != 'PRIVATE':
         raise ValueError(f'{login}/{repo} exists and is not private; brnrd never pushes its memory there')
-    if found and _holds_a_self(url):
-        raise ValueError(f'{login}/{repo} already holds a self; brnrd never pushes over it')
+    origin = _origin_url(self_dir)
+    remote = _remote_main(url) if found else ''
+    # This install's own backup: the origin is already that repo, or the
+    # remote main is an ancestor of local main. Say so and change nothing.
+    if _same_place(origin, url) or (remote and _is_ancestor(self_dir, remote)):
+        return url, True, True
+    if found and remote:
+        raise OtherMemory(
+            f"{login}/{repo} holds brnrd's memory from another computer or an earlier install. "
+            f"This install did not push, and its memory stays on this computer. "
+            f"https://github.com/{login}/{repo}")
     if not found:
         home_link._repo_create(login, repo)
-    git(home.root / 'self', 'remote', 'add', 'origin', url)
-    pushed = git(home.root / 'self', '-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential',
+    git(self_dir, 'remote', 'add', 'origin', url)
+    pushed = git(self_dir, '-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential',
                  'push', '-u', 'origin', 'main', check=False)
-    return url, pushed.returncode == 0
+    return url, pushed.returncode == 0, False
 
 
 def _take_offers(home, picked, rows, login, repo=SELF_REPO):
@@ -772,12 +885,20 @@ def _take_offers(home, picked, rows, login, repo=SELF_REPO):
             continue
         if key == 'repo':
             try:
-                url, pushed = back_up_self(home, login, repo)
+                url, pushed, already = back_up_self(home, login, repo)
+            except OtherMemory as exc:
+                print(f"  {style.cross()} {exc}")
+                picked = picked - {'repo'}
+                continue
             except (ValueError, OSError, subprocess.SubprocessError, RuntimeError) as exc:
                 print(f"  {style.cross()} backup not set up: {exc}")
                 picked = picked - {'repo'}
                 continue
-            _ok(f"memory backs up to {url.removesuffix('.git')}" + ('' if pushed else ' (first push waits for the loom)'))
+            if already:
+                _ok(f"already backed up to {url.removesuffix('.git')}")
+            else:
+                _ok(f"memory backs up to {url.removesuffix('.git')}"
+                    + ('' if pushed else ' (first push waits for the loom)'))
     return [key for key, _, _ in rows if key not in picked]
 
 
@@ -948,9 +1069,57 @@ def _choose_body(home) -> bool:
     _ok(f"{choice} (kept)" if choice == current else choice)
     if len(order) > 1:
         print(f"  {style.dim('then ' + ', '.join(order[1:]) + ' when ' + head + ' is out of fuel or missing')}")
-    print(f"  {style.dim('Change it any time: brnrd setup, or bodies.order in loom/preferences.toml.')}")
+    print(f"  {style.dim('Change it any time: brnrd setup ai, or bodies.order in loom/preferences.toml.')}")
 
     return True
+
+
+def _sign_in_command(shell, reason):
+    """The login command when ``reason`` is a sign-in failure, else None.
+
+    A fuel check that failed for some other reason is not a sign-in.
+    """
+    text = (reason or '').lower()
+    loginish = any(word in text for word in (
+        'not logged', 'not signed', 'sign in', '/login', 'log in', 'login',
+    ))
+    grok_auth = shell == 'grok' and any(bit in text for bit in (
+        '401', 'access key', 'auth.json',
+    ))
+    if not loginish and not grok_auth:
+        return None
+    return {
+        'claude': 'run claude, then /login',
+        'codex': 'run codex login',
+        'grok': 'run grok login',
+    }.get(shell, f'sign in to {shell}')
+
+
+def _say_harnesses(home):
+    """Installed harnesses left out of the order, and ones that are not signed in."""
+    from .adapters import _preferences, default_order
+    from .service import _windows
+    chosen = _preferences(home)[1].get('bodies.order')
+    order = list(chosen) if isinstance(chosen, list) else None
+    installed = [shell for shell in default_order() if shutil.which(shell)]
+    if not installed:
+        return
+    readings = _read_fuel(home.root, installed, _windows)
+    for shell in installed:
+        if order is not None and shell not in order:
+            print(f"  {style.dot()} {shell} is installed and not in the order: brnrd setup ai")
+        reading = readings.get(shell, SLOW)
+        if reading is SLOW or isinstance(reading, list):
+            continue
+        command = _sign_in_command(shell, str(reading or ''))
+        if command:
+            print(f"  {style.dot()} {shell} is not signed in: {command}")
+
+
+def _say_next():
+    """The two commands a set-up home can run next, dark door or not."""
+    print(f"  {style.dim('Change or add the AI: brnrd setup ai')}")
+    print(f"  {style.dim('Add or mend a channel: brnrd setup channel')}")
 
 
 def _status(home):
@@ -967,11 +1136,10 @@ def _status(home):
     if body:
         _ok(f"thinks with {body}")
     else:
-        print(f"  {style.cross()} no AI chosen yet: run brnrd setup channel")
-    dark = False
+        print(f"  {style.cross()} no AI chosen yet: run brnrd setup ai")
+    _say_harnesses(home)
     for name, (_kind, live, what) in door_states(home).items():
         if live is False:
-            dark = True
             print(f"  {style.cross()} talks over {name}, but {what}: brnrd setup channel connects it again")
         else:
             _ok(f"talks over {name}" + (f" ({what})" if what else ''))
@@ -979,8 +1147,7 @@ def _status(home):
         _ok('running')
     else:
         print(f"  {style.dot()} not running: start it with `brnrd loom install`")
-    if not dark:
-        print(f"  {style.dim('Add or mend a door: brnrd setup channel. Change the AI: brnrd setup channel.')}")
+    _say_next()
     return 0
 
 
@@ -1020,20 +1187,54 @@ def _run_loom(home, before):
         else 'brnrd is running')
 
 
-def main(argv=None):
+def build_setup_parser(*, add_help=True):
+    """The `brnrd setup` parser. `-h` and `setup help` both print this."""
     parser = argparse.ArgumentParser(
         prog='brnrd setup',
-        epilog='Local loom board: brnrd setup channel --kind web --wait 0 '
-               '(enable the loopback page, print its URL and start the loom).')
-    parser.add_argument('step', nargs='?', choices=['channel'])
-    parser.add_argument('--home')
-    parser.add_argument('--kind')
-    parser.add_argument('--name')
-    parser.add_argument('--person')
-    parser.add_argument('--timeout', type=float, default=180)
-    parser.add_argument('--wait', type=float, default=600,
-                        help='seconds to wait for brnrd to answer your first message; 0 skips')
+        description=(
+            'Set up brnrd, or change what is already set up.\n'
+            '\n'
+            'Steps:\n'
+            '  ai       choose which AI brnrd thinks with\n'
+            '  channel  add or mend a door, and reconnect a chat\n'
+            '\n'
+            'Omit the step on a set-up home to see where things stand.\n'
+            'Omit it on a new home to run first setup.'
+        ),
+        epilog=(
+            'First setup: brnrd setup\n'
+            'Add or change the AI: brnrd setup ai\n'
+            'Reconnect a chat: brnrd setup channel\n'
+            'Local board: brnrd setup channel --kind web --wait 0'
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        add_help=add_help,
+    )
+    parser.add_argument(
+        'step', nargs='?',
+        help='ai, channel, or help; omit it to see this home or to run first setup',
+    )
+    parser.add_argument('--home', help='loom home to use; default is the one the loom service runs')
+    parser.add_argument('--kind', help='connect this one door and skip the door menu')
+    parser.add_argument('--name', help='name for the new channel')
+    parser.add_argument('--person', help='person folder to pair as')
+    parser.add_argument(
+        '--timeout', type=float, default=180,
+        help='seconds to wait while a door pairs',
+    )
+    parser.add_argument(
+        '--wait', type=float, default=600,
+        help='seconds to wait for brnrd to answer the first message; 0 skips',
+    )
+    return parser
+
+
+def main(argv=None):
+    parser = build_setup_parser()
     args = parser.parse_args(argv)
+    if args.step not in (None, 'ai', 'channel'):
+        parser.print_help()
+        raise SystemExit(0 if args.step == 'help' else 2)
     # Pair the home the operator controls with loom status/where/install.
     from .service import _lock_held, _service_home
     home = Home(_service_home(args.home)[0])
@@ -1043,9 +1244,21 @@ def main(argv=None):
     from brr import __version__
     print(f"{style.bold('brnrd')} {style.dim(__version__)} {style.dim('· guided setup')}")
     print(f"{style.dim('home:')} {style.accent(str(home.root))}")
+    if args.step == 'ai':
+        try:
+            if not _choose_body(home):
+                print('  Install Claude Code (https://claude.com/claude-code) or Codex '
+                      '(https://developers.openai.com/codex/cli/), then run brnrd setup ai.')
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            raise SystemExit(str(exc)) from None
+        except KeyboardInterrupt:
+            print()
+            raise SystemExit('Stopped; nothing past the last ✓ was changed.') from None
+        return 0
     if args.step is None and not args.kind and _status(home) is not None:
         return 0
     try:
+        _offer_remove_old_daemon()
         before = _loom_settings(home)
         has_harness = _choose_body(home)
         if not has_harness:
