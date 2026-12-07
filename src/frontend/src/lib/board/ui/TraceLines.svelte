@@ -45,12 +45,15 @@
 							{
 								y: bounds.top - box.top + Math.min(bounds.height, 24) / 2,
 								x: inWish ? row.getBoundingClientRect().left - box.left : gutterWidth,
-								hidden: inWish ? clipped : bounds.bottom <= pin
+								hidden: inWish ? clipped : bounds.bottom <= pin,
+								inWish
 							}
 						];
 					})
 				);
 				const active: number[] = [];
+				// lines between the wish and the timeline that start at one pick share a lane: one trunk, branching at each end
+				const trunk: Record<string, number> = {};
 				paths = links
 					.map((edge) => ({ ...edge, a: at.get(edge.from), b: at.get(edge.to) }))
 					.filter((edge) => edge.a && edge.b && !edge.a.hidden && !edge.b.hidden)
@@ -58,9 +61,12 @@
 					.sort((a, b) => Math.min(a.start, a.end) - Math.min(b.start, b.end))
 					.map((edge) => {
 						const low = Math.min(edge.start, edge.end);
-						const lane = active.findIndex((end) => end <= low);
+						const key = edge.a!.inWish !== edge.b!.inWish ? edge.from : undefined;
+						const shared = key === undefined ? undefined : trunk[key];
+						const lane = shared ?? active.findIndex((end) => end <= low);
 						const index = lane < 0 ? active.length : lane;
-						active[index] = Math.max(edge.start, edge.end);
+						active[index] = Math.max(active[index] ?? 0, edge.start, edge.end);
+						if (key !== undefined) trunk[key] = index;
 						const x = Math.max(2, gutterWidth - 6 - index * 5);
 						return {
 							...edge,

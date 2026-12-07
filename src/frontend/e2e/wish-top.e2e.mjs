@@ -72,11 +72,14 @@ const endsOnRows = async (top) => {
 		const paths = [...el.closest('.timeline').querySelectorAll('.trace-lines path')];
 		return {
 			ends: paths.map((p) => svg.left + Number(p.getAttribute('d').split(' ').at(-1))),
+			lanes: paths.map((p) => p.getAttribute('d').split(' ')[4]),
 			rows: [...el.querySelectorAll('li[data-row]')].map((r) => r.getBoundingClientRect().left),
 			box: el.getBoundingClientRect().left
 		};
 	});
 	assert.ok(ends.ends.length, 'lines drawn');
+	// one trunk: the lines from one pick share their lane in the gutter, branching only at the rows
+	assert.equal(new Set(ends.lanes).size, 1, `lanes ${ends.lanes}`);
 	for (const x of ends.ends) {
 		assert.ok(x > ends.box, `line ends at ${x}, inside the box from ${ends.box}`);
 		assert.ok(
