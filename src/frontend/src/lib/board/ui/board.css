@@ -884,9 +884,6 @@
 .brd .work-rows-total .rows-yours {
 	color: var(--h);
 }
-.brd .heading .rows-yours {
-	color: var(--h);
-}
 .brd .thread-node .not-yet {
 	color: #777;
 	font-size: 12px;

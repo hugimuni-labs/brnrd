@@ -28,11 +28,11 @@
 		calls: Call[];
 		provenance?: boolean;
 	} = $props();
+	const b = board();
 	// a wish's requirement rows ride on the board's wish, whatever shape the timeline was handed
 	const needsOf = $derived(
 		new Map((b.model?.wishes ?? []).filter((w) => w.needs?.total).map((w) => [w.wish, w]))
 	);
-	const b = board();
 	const known = $derived(timelineLetters(wishes, letters, b.model?.byId ?? new Map()));
 	const nodes = $derived(timeline(t, wishes, known, calls, b.pending));
 
