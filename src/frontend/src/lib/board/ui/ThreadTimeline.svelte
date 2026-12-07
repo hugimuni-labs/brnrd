@@ -118,20 +118,34 @@
 	$effect(() => {
 		if (trace.selected) picked = null;
 	});
-	// a tapped row brings its newest letter into sight, so its line ends on something seen
+	// a tapped row brings its newest letter into sight, and a picked letter stays in sight as the wish opens over
+	// it, so each line ends on something seen: just under the pinned wish, and clear of the composer on a phone
 	$effect(() => {
-		if (picked?.kind !== 'row' || !rowEdges.length) return;
-		const to = rowEdges[rowEdges.length - 1].to;
+		if (!rowEdges.length) return;
+		const to = picked?.kind === 'row' ? rowEdges[rowEdges.length - 1].to : rowEdges[0].from;
 		let current = true;
-		void tick().then(() => {
-			const letter = list?.querySelector(`[data-trace-node="${CSS.escape(to)}"]`);
-			const pane = list?.closest<HTMLElement>('.messages');
-			const pin = list?.querySelector('.wish-tops');
-			if (!current || !letter || !pane || !pin) return;
-			// just under the pinned wish, which would otherwise cover it
-			const below = letter.getBoundingClientRect().top - pin.getBoundingClientRect().bottom - 12;
-			pane.scrollBy({ top: below, behavior: 'smooth' });
-		});
+		// a frame after the update, once the wish has opened to its rows and the pin has its height
+		void tick()
+			.then(() => new Promise(requestAnimationFrame))
+			.then(() => {
+				const letter = list?.querySelector(`[data-trace-node="${CSS.escape(to)}"]`);
+				const pane = list?.closest<HTMLElement>('.messages');
+				const pin = list?.querySelector('.wish-tops');
+				if (!current || !letter || !pane || !pin) return;
+				const box = letter.getBoundingClientRect();
+				const top = pin.getBoundingClientRect().bottom + 12;
+				// the whole write area, its 'to:' line included, where it lies over this pane
+				const area = pane.ownerDocument
+					.getElementById('compose')
+					?.closest('.write-area')
+					?.getBoundingClientRect();
+				const own = pane.getBoundingClientRect();
+				const over = !!area?.height && area.left < own.right && area.right > own.left;
+				const bottom = Math.min(own.bottom, over ? area!.top : own.bottom) - 12;
+				// already wholly in sight between the two: leave the reader where they are
+				if (box.top >= top && box.bottom <= bottom) return;
+				pane.scrollBy({ top: box.top - top, behavior: 'smooth' });
+			});
 		return () => {
 			current = false;
 		};

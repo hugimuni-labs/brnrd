@@ -10,7 +10,9 @@ import { fixture, reindex } from './fixture.mjs';
 const ASKED = 's-test-brav1/a2';
 // the newest filler letter rewords rows 1 and 2 as rows 5 and 6
 const REWORDED = 's-test-brav1/f29';
-const parts = () => {
+// the same rewording, by a letter in the middle of the thread
+const MID = 's-test-brav1/f12';
+const parts = (reworded = REWORDED) => {
 	const p = fixture();
 	const wish = p['thread/bravo'].wishes[0];
 	wish.state = 'granting';
@@ -25,8 +27,8 @@ const parts = () => {
 			{ n: 2, words: 'a link', state: 'changed', by_row: 6, letter: ASKED },
 			{ n: 3, words: 'a film', state: 'dropped', letter: ASKED },
 			{ n: 4, words: 'the headline', state: 'met', met_by: 'checked', letter: ASKED },
-			{ n: 5, words: 'six screens', state: 'open', letter: REWORDED },
-			{ n: 6, words: 'a playground link', state: 'open', letter: REWORDED }
+			{ n: 5, words: 'six screens', state: 'open', letter: reworded },
+			{ n: 6, words: 'a playground link', state: 'open', letter: reworded }
 		]
 	};
 	// enough letters that the pane scrolls, so the pin is seen holding over them
@@ -62,6 +64,26 @@ const inSight = ({ id, under }) => {
 	const box = l.getBoundingClientRect();
 	const gap = box.top - pin.getBoundingClientRect().bottom;
 	return gap >= 0 && box.bottom <= pane.getBoundingClientRect().bottom && (!under || gap < 40);
+};
+// every line ends on a row's own left edge, inside the wish's box (12832)
+const endsOnRows = async (top) => {
+	const ends = await top.evaluate((el) => {
+		const svg = el.closest('.timeline').querySelector('.trace-lines svg').getBoundingClientRect();
+		const paths = [...el.closest('.timeline').querySelectorAll('.trace-lines path')];
+		return {
+			ends: paths.map((p) => svg.left + Number(p.getAttribute('d').split(' ').at(-1))),
+			rows: [...el.querySelectorAll('li[data-row]')].map((r) => r.getBoundingClientRect().left),
+			box: el.getBoundingClientRect().left
+		};
+	});
+	assert.ok(ends.ends.length, 'lines drawn');
+	for (const x of ends.ends) {
+		assert.ok(x > ends.box, `line ends at ${x}, inside the box from ${ends.box}`);
+		assert.ok(
+			ends.rows.some((r) => Math.abs(r - x) < 1),
+			`line ends at ${x} on a row edge ${ends.rows}`
+		);
+	}
 };
 const texts = (l) => l.evaluateAll((xs) => xs.map((x) => x.innerText.trim()));
 
@@ -142,22 +164,7 @@ test('a picked letter lights the rows it wrote', async () => {
 	const lines = B.page.locator('[data-column="bravo"] .trace-lines path');
 	await lines.nth(1).waitFor({ state: 'attached' });
 	assert.equal(await lines.count(), 2);
-	const ends = await top.evaluate((el) => {
-		const svg = el.closest('.timeline').querySelector('.trace-lines svg').getBoundingClientRect();
-		const paths = [...el.closest('.timeline').querySelectorAll('.trace-lines path')];
-		return {
-			ends: paths.map((p) => svg.left + Number(p.getAttribute('d').split(' ').at(-1))),
-			rows: [...el.querySelectorAll('li[data-row]')].map((r) => r.getBoundingClientRect().left),
-			box: el.getBoundingClientRect().left
-		};
-	});
-	for (const x of ends.ends) {
-		assert.ok(x > ends.box, `line ends at ${x}, inside the box from ${ends.box}`);
-		assert.ok(
-			ends.rows.some((r) => Math.abs(r - x) < 1),
-			`line ends at ${x} on a row edge ${ends.rows}`
-		);
-	}
+	await endsOnRows(top);
 	await top.locator('.all-rows').click();
 	await top.locator('.rows-met').waitFor();
 	await B.close();
@@ -189,4 +196,38 @@ test('on a phone the pin holds over the newest letters, and a tap opens its rows
 		await B.page.screenshot({ path: `${process.env.HEAD_SHOTS}/wish-top-phone.png` });
 	await pin.tap();
 	assert.equal(await top.locator('.wish-body').isVisible(), false);
+	await B.close();
+	B = undefined;
+});
+
+test('on a phone a picked letter opens the wish to its rows and stays in sight above the composer', async () => {
+	B = await open({ viewport: { width: 390, height: 844 }, hasTouch: true, parts: parts(MID) });
+	const top = await show(B.page);
+	assert.equal(await top.locator('.wish-pin').getAttribute('aria-expanded'), 'false');
+	// the letter read just under the closed pin, where the opening wish would cover it
+	await letter(MID).evaluate((el) => {
+		const pane = el.closest('.messages');
+		const pin = pane.querySelector('.wish-tops').getBoundingClientRect().bottom;
+		pane.scrollBy({ top: el.getBoundingClientRect().top - pin - 4 });
+	});
+	await letter(MID).locator('.letter-change').tap();
+	await top.locator('li[data-row="5"].lit').waitFor();
+	const lines = B.page.locator('[data-column="bravo"] .trace-lines path');
+	await lines.nth(1).waitFor({ state: 'attached' });
+	assert.equal(await lines.count(), 2);
+	await endsOnRows(top);
+	// below the pinned wish and wholly clear of the composer, once the scroll settles
+	await B.page.waitForFunction((id) => {
+		const l = document.querySelector(`[data-column="bravo"] [data-letter="${id}"]`);
+		const pin = l?.closest('.timeline')?.querySelector('.wish-tops');
+		const compose = document.getElementById('compose')?.closest('.write-area');
+		if (!l || !pin || !compose) return false;
+		const box = l.getBoundingClientRect();
+		return (
+			box.top >= pin.getBoundingClientRect().bottom &&
+			box.bottom <= compose.getBoundingClientRect().top
+		);
+	}, MID);
+	if (process.env.HEAD_SHOTS)
+		await B.page.screenshot({ path: `${process.env.HEAD_SHOTS}/wish-top-phone-letter.png` });
 });

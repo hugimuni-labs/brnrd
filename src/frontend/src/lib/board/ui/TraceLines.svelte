@@ -37,12 +37,15 @@
 						const anchor = row.querySelector('.trace-mark') ?? row;
 						const bounds = anchor.getBoundingClientRect();
 						const inWish = !!row.closest('.wish-tops');
+						// a row scrolled out of the wish's own body is out of sight too
+						const body = inWish ? row.closest('.wish-body')?.getBoundingClientRect() : undefined;
+						const clipped = !!body && (bounds.bottom <= body.top || bounds.top >= body.bottom);
 						return [
 							row.dataset.traceNode,
 							{
 								y: bounds.top - box.top + Math.min(bounds.height, 24) / 2,
 								x: inWish ? row.getBoundingClientRect().left - box.left : gutterWidth,
-								hidden: !inWish && bounds.bottom <= pin
+								hidden: inWish ? clipped : bounds.bottom <= pin
 							}
 						];
 					})

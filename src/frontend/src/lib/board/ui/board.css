@@ -3507,4 +3507,8 @@
 	.brd .wish-tops {
 		top: -12px;
 	}
+	/* room under the open wish for the letter a pick connects it to, above the composer */
+	.brd .wish-top .wish-body {
+		max-height: 40vh;
+	}
 }
