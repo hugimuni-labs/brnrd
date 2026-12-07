@@ -42,7 +42,7 @@ from .port import (
     parse_boundary, parse_frontmatter, render_boundary,
 )
 from .tick_inputs import stat as _stat, tick_inputs, watch_inputs
-from .project import projection_cache, fold, generation, is_notice, reply_channels, sender_threads
+from .project import cached_projection, projection_cache, fold, generation, is_notice, reply_channels, sender_threads
 from .owners import active_owners, letters_for, letter_owners
 from .lifecycle import main_snapshot
 from .timers import observe_due
@@ -626,15 +626,18 @@ def route_header(home: Home, facts, letter: Fact, rule: str, *, who: str | None 
 
 
 def _closures(home: Home, facts: list[Fact], threads: list[str]) -> list[Fact]:
-    from .lifecycle import CLOSED, closing_commit, landed_reader
+    from .lifecycle import CLOSED, closing_commit, landed_reader, main_tree
     writers = sender_threads(facts)
     ids = facts.by_id if isinstance(facts, LedgerView) else {fact.id for fact in facts}
     read_thread = landed_reader(home)
+    tree = None
     for thread in threads:
         data = read_thread(thread)
         if data.get("status") not in CLOSED:
             continue
-        commit, why, writer = closing_commit(home, thread)
+        # main is read once for the pass: ~180 closed threads each asked for it.
+        tree = tree or main_tree(home.root / "self")
+        commit, why, writer = closing_commit(home, thread, tree)
         ident = f"thread.closed:{thread}:{commit}"
         if ident not in ids:
             facts.append(_record(home, "thread.closed", {
@@ -3040,7 +3043,9 @@ def tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
             from .waits import open_claims
             from .wishes import told
             watcher.wants = forge_wants(told(facts), facts)
-            claimed = receipts(facts, home.install_id())
+            install = home.install_id()
+            claimed = cached_projection(facts, "claimed", install, lambda rows: receipts(rows, install),
+                                        kinds=("pr.opened", "pr.merged", "loom.started"))
             watcher.prs = open_claims(claimed)
             watcher.owners = claims(claimed)
             facts = observe_comments(home, facts, True, watcher.take()) if router.armed() else facts
@@ -3136,6 +3141,10 @@ def _hold_loop(home: Home, stop) -> int | None:
     return None
 
 
+#: The board's recomputes take about one part in this of a core, at most (``board.Parts``).
+BOARD_PACE = 10.0
+
+
 #: Seconds between walks of the runtime source for a hand edit.
 SOURCE_EVERY = 5.0
 
@@ -3146,6 +3155,15 @@ def _source_fingerprint():
         (str(p.relative_to(root)), p.stat().st_mtime_ns)
         for p in sorted(root.rglob("*")) if p.is_file() and "__pycache__" not in p.parts
     ]).encode()).hexdigest()
+
+
+def _live_bodies(home: Home) -> int:
+    """This install's bodies that are running. Not ``len(bodies)``, the processes this image
+    started: after a re-exec it holds none of those it inherited, and the gauge read 0."""
+    from .ledger import shared_reader
+    from .router import install_of
+    return sum(install_of(strand) == home.install_id() and body_alive(home.room(strand))
+               for strand, _gen in fold(shared_reader(home).refresh(home)).holder.values())
 
 
 #: An open call older than this is a lost post hook, not a body at work.
@@ -3304,7 +3322,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         from .gates import state_dir
         if config.board_port or config.reach_port or state_dir(home.root, config):
             from .board import Parts, Pusher
-            board = Parts(home, lambda: load_config(home.root), _log)
+            board = Parts(home, lambda: load_config(home.root), _log, pace=BOARD_PACE)
             threading.Thread(target=board.run, name="board", daemon=True).start()
             pusher = Pusher(board)
         # A managed checkout retries missing board assets even before the
@@ -3344,7 +3362,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         memory = MemoryFloor(home)
         cpu = CpuWatch(on_high=sampler.start)
         from .cpugauge import Gauge
-        cpu_gauge = Gauge(lambda message: _log(home, message), lambda: len(bodies))
+        cpu_gauge = Gauge(lambda message: _log(home, message), functools.partial(_live_bodies, home))
         from .receipts import source_root
         updater = Updater(home, _log, source_root())
         router.watcher = Watcher(home.root / "loom" / "prs.json", home.root / "loom" / "pr-comments.json")

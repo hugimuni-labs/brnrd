@@ -21,7 +21,7 @@ from .project import (
     fold, holder, is_notice, reply_channels, sender_threads,
 )
 from .selfrepo import ReadmeError, parse_readme
-from .owners import active_owners, letter_owners, letters_for
+from .owners import active_owners, letter_owners, letters_for, mail_by_thread
 from .lifecycle import main_snapshot
 from .speak import speak
 
@@ -470,6 +470,8 @@ class Router:
         pending = []
         state = fold(facts)
         read_thread = landed_reader(home)
+        # main and the mail are read once for the pass, the mail again only after an append.
+        main, mail, mailed = None, {}, None
         for thread in threads:
             if read_thread(thread).get("status") in CLOSED:
                 continue
@@ -482,7 +484,10 @@ class Router:
                 state = fold(facts)
                 if thread in state.holder:
                     continue
-            letters = [f for f in letters_for(facts, main_snapshot(home), thread) if not f.data.get("notice")]
+            if mailed != len(facts):
+                main = main if main is not None else main_snapshot(home)
+                mailed, mail = len(facts), mail_by_thread(facts, main)
+            letters = [f for f in mail.get(thread, ()) if not f.data.get("notice")]
             from .loom import _wake_choice
             if not letters and not _wake_choice(facts, thread):
                 continue

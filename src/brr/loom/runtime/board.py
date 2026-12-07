@@ -15,6 +15,7 @@ delta so a cloud reader patches without a second 1 MB GET.
 
 from __future__ import annotations
 
+import functools
 import gzip
 import hashlib
 from collections import Counter
@@ -583,7 +584,8 @@ def board_threads(home: Home, facts, config, person: str | None = None, typed: d
     lap = laps("bt")
     raw = told_of(facts)  # the projection the beads read too: one union of the wish facts per change
     lap("told")
-    snap = assemble(home, facts, config, told=raw)
+    # The index carries no log, so none is built (it was a twelfth of a recompute, then dropped).
+    snap = assemble(home, facts, config, told=raw, skip=("log",))
     lap("assemble")
     root = home.root / "self"
     main_name = home.main_thread()
@@ -643,8 +645,14 @@ def board_threads(home: Home, facts, config, person: str | None = None, typed: d
     return snap, raw, letters, told
 
 
+@functools.lru_cache(maxsize=1 << 16)
+def _clipped(text: str) -> str:
+    return " ".join(text.split())[:LABEL]
+
+
 def _label(text) -> str:
-    return " ".join(str(text or "").split())[:LABEL]
+    # Every bead is labelled at every recompute and a body never changes: split each one once.
+    return _clipped(str(text or ""))
 
 
 def _bead_row(beads, ident: str) -> list | None:
@@ -1193,9 +1201,15 @@ class Parts:
     second, and a whole compute is a large share of a core (busy-cpu). It shares the process's ledger
     reader (one fold, not two), but keeps its own projection cache: a board never sees a tick's
     half-written state. ``changed`` wakes the event streams.
+
+    ``pace`` bounds what recomputing may take: after one that used ``c`` CPU seconds, the next waits
+    until ``pace * c`` has passed since it began, so recomputes stay near ``1/pace`` of a core however
+    fast the ledger moves (2026-12-07 00:29Z: 67 in 11 min, 38% of a core). A change in that wait is
+    not lost, it is in the next one. A person's own letter never waits. 0 is no bound.
     """
 
-    def __init__(self, home: Home, config_of, log=None, person: str | None = None):
+    def __init__(self, home: Home, config_of, log=None, person: str | None = None, pace: float = 0.0,
+                 clock=None):
         from .ledger import shared_reader
         self.home, self.config_of, self.log, self.person = home, config_of, log, person
         self.reader, self.cache, self.tape = shared_reader(home), {}, Tools(home)
@@ -1203,6 +1217,9 @@ class Parts:
         self.hashes: dict[str, str] = {}
         self.bead_deltas: dict[str, dict] = {}  # previous beads hash → delta, for GET ?since=
         self.revision = None
+        self.pace, self.clock, self.not_before = pace, clock or (lambda: time.monotonic()), 0.0
+        self.owed = False  # a typed note seen while paced, still to be computed
+        self.heard, self.looked = 0, None  # a person's letters at the last compute; the revision last counted
         self.verdict_deadline: float | None = None
         self.ask_deadline: float | None = None
         self.taped, self.tape_at = False, None  # a tape move not shown yet; when the last one was
@@ -1245,19 +1262,23 @@ class Parts:
         """
         facts = self.reader.refresh(self.home)
         self.taped |= self.tape.read()
-        typed = self._typed()
+        self.owed |= self._typed()
         # semantic_revision: the loom's own router.renewed heartbeat (6 a minute) is no change here.
         from .lifecycle import main_tip
         repo = self.home.root / "self"
         revision = (id(facts), facts.semantic_revision,
                     main_tip(repo) if (repo / ".git").exists() else "")
-        now = time.monotonic()
+        now = self.clock()
         usage = self._usage_stamp()
         wall = time.time()
         verdict_aged = self.verdict_deadline is not None and self.verdict_deadline < wall
         ask_due = self.ask_deadline is not None and self.ask_deadline <= wall
-        if revision != self.revision or typed or verdict_aged or ask_due or not self.parts:
-            self.revision, self.taped, self.tape_at = revision, False, now
+        due = revision != self.revision or self.owed or verdict_aged or ask_due or not self.parts
+        if due and self.parts and now < self.not_before and not self._person_wrote(facts, revision):
+            due = False
+        if due:
+            self.revision, self.taped, self.tape_at, self.owed = revision, False, now, False
+            heard, began = self._person_letters(facts) if self.pace else 0, time.thread_time()
             with projection_cache(self.cache), probe("recompute"):
                 self.ask_deadline = min(
                     (w.deferred_until for w in told_of(facts).values()
@@ -1266,6 +1287,7 @@ class Parts:
                 )
                 parts = compute(self.home, facts, self.config_of(), self.tape.tools, self.tape.live, self.person,
                                 self.typed)
+            self.heard, self.not_before = heard, now + self.pace * (time.thread_time() - began)
             self.verdict_deadline = min(
                 (deadline for name, part in parts.items() if name.startswith("thread/")
                  for call in (part.get("board") or {}).get("calls", [])
@@ -1298,6 +1320,17 @@ class Parts:
             self.parts, self.hashes = parts, hashes
             self.changed.notify_all()
         return True
+
+    @staticmethod
+    def _person_letters(facts) -> int:
+        from .wishes import _person
+        return sum(map(_person, kind_facts(facts, "letter")))
+
+    def _person_wrote(self, facts, revision) -> bool:
+        """A person's letter the last compute did not hold; counted once per ledger change."""
+        if self.looked is None or self.looked[0] != revision:
+            self.looked = revision, self._person_letters(facts) > self.heard
+        return self.looked[1]
 
     def _usage_stamp(self) -> tuple:
         """``(name, mtime_ns, size)`` for each ``loom/usage/*.json``. The status line reads these files at each wake."""
