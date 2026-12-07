@@ -13,6 +13,16 @@
 	// a phone's nav gets its own ground once the page has left the hero's dark top
 	let scrollY = $state(0);
 	let copyTimer: ReturnType<typeof setTimeout> | undefined;
+	// Slides settle into place when a scroll ends near one. Proximity, not mandatory: mandatory traps
+	// a slide taller than the viewport (Work on a phone) and fights a trackpad's momentum.
+	$effect(() => {
+		const root = document.documentElement;
+		const before = root.style.scrollSnapType;
+		root.style.scrollSnapType = 'y proximity';
+		return () => {
+			root.style.scrollSnapType = before;
+		};
+	});
 	async function copyInstall() {
 		try {
 			await navigator.clipboard.writeText(INSTALL_LINE);
@@ -270,6 +280,7 @@
 		align-items: center;
 		padding: 6rem clamp(1.25rem, 8vw, 8rem);
 		scroll-margin-top: 0;
+		scroll-snap-align: start;
 	}
 	.copy {
 		max-width: 34rem;
