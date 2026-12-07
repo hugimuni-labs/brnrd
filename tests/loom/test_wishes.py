@@ -108,7 +108,7 @@ def test_successor_wake_carries_a_standing_ask_after_parent_delivery(ledger):
     assert wake.index("## Held\n") < wake.index(standing) < wake.index("## threads/work/README.md")
 
     followup = inject_letter(home.root, to="thread:work", body="Any update on the pilot?")
-    command(home, seat, "send", "--re", followup, "--to", "thread:work", "--wish", parent,
+    command(home, seat, "send", "--re", followup, "--to", "thread:work", "--wish", parent, "--no-need",
             "--note", f"Qualification is delivered. Waiting for an answer to {ask}.")
     assert view(home, ask).open
 

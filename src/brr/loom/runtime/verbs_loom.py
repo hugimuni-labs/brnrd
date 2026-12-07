@@ -114,7 +114,7 @@ def _attention(argv: list[str]) -> int:
 
 
 class _Wish(argparse.Action):
-    """``--wish`` opens a group; ``--says``, ``--ref`` and ``--answered`` after it bind to it.
+    """``--wish`` opens a group; ``--says``, ``--ref``, ``--answered``, ``--need`` and ``--no-need`` after it bind to it.
 
     A ``--ref`` before any ``--wish`` stays the clean letter's ref.
     """
@@ -124,13 +124,15 @@ class _Wish(argparse.Action):
             namespace.wish = []
         groups = namespace.wish
         if self.dest == "wish":
-            groups.append({"value": value, "says": [], "refs": [], "answered": False})
+            groups.append({"value": value, "says": [], "refs": [], "needs": [], "answered": False, "no_need": False, "not_yet": None})
         elif self.dest == "ref" and not groups:
             namespace.ref = (namespace.ref or []) + [value]
         elif not groups:
             parser.error(f"{option} binds to the --wish before it")
-        elif self.dest == "answered":
-            groups[-1]["answered"] = True
+        elif self.dest in ("answered", "no_need"):
+            groups[-1][self.dest] = True
+        elif self.dest == "not_yet":
+            groups[-1]["not_yet"] = value
         else:
             groups[-1][self.dest + ("" if self.dest == "says" else "s")].append(value)
 
@@ -148,6 +150,15 @@ def _send(argv: list[str]) -> int:
     parser.add_argument("--wish", action=_Wish, default=None, help='w-id or new:"<line>"')
     parser.add_argument("--says", action=_Wish, help='"quote" or <letter id>:"quote"; never refused')
     parser.add_argument("--answered", action=_Wish, nargs=0, help="this send's words are the receipt")
+    parser.add_argument("--need", action=_Wish,
+                        help='after --wish: a requirement the --re letter sets, "<words>", or 7:"<new words>" '
+                             "to replace row 7; repeat for each")
+    parser.add_argument("--no-need", dest="no_need", action=_Wish, nargs=0,
+                        help="after --wish: the --re letter asks nothing new of this wish")
+    parser.add_argument("--not-yet", dest="not_yet", metavar="N,N", action=_Wish,
+                        help="after --wish ... --answered: the waiting rows this delivery leaves")
+    parser.add_argument("--without", metavar="N,N",
+                        help="a forwarded letter's child wish leaves these parent rows out, recorded")
     parser.add_argument("--chatter", action="store_true", help="cites the --re letter as no wish")
     parser.add_argument("--correction", metavar="PATH", help="the --re letter changes this page, scar or README")
     parser.add_argument("--silent", metavar="KIND", help="joke, test or mistake: one word or a --note")
@@ -258,6 +269,7 @@ def _send(argv: list[str]) -> int:
             wish=args.wish, budget=None if args.budget is None else parse_tokens(args.budget),
             chatter=chatter, ask_for=args.ask_for, triage=branches[0] if branches else None,
             echo=echo, reopen=args.reopen is not None, attach=attach, page=page,
+            without=args.without,
         )
     except (PortError, SelfError, ValueError, OSError) as exc:
         return refuse("send", exc)
@@ -273,7 +285,7 @@ def _send(argv: list[str]) -> int:
 
 def _move_extras(args) -> bool:
     """A forward or a return carries the letter that already exists."""
-    return bool(args.body or args.note or args.wish or args.chatter or args.chatter_of
+    return bool(args.body or args.note or args.wish or args.without or args.chatter or args.chatter_of
                 or args.correction or args.silent or args.hold or args.ask_for
                 or args.reopen or args.at or args.body_choice or args.spend
                 or args.may_deliver or args.repo or args.budget or args.clean
