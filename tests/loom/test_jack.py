@@ -154,6 +154,46 @@ def test_stop_blocks_while_letters_are_owed(tmp_path):
     assert list((room / "port" / "out").glob("*.md"))
 
 
+def test_stop_holds_while_a_paused_call_is_undecided(tmp_path, monkeypatch):
+    """A paused record holds the stop with the same text as the post line.
+
+    The second stop, with nothing done, is let through: the other sections
+    release on a repeat, and a body is never trapped. The stop does not
+    clear the record.
+    """
+    from brr.pause import read_paused_record, write_paused_record
+
+    monkeypatch.setenv("BRNRD_STOP_TIMEOUT", "91")
+    room = _room(tmp_path)
+    write_paused_record(room / "port", [{
+        "pid": 4242, "argv": "python check.py",
+        "started_at": 1.0, "stopped_at": 1.0, "resumes_at": 601.0,
+    }])
+    payload = json.loads(execute("stop", room, "{}"))
+    assert payload["decision"] == "block"
+    assert "paused: python check.py" in payload["reason"]
+    assert "`brnrd runtime resume`" in payload["reason"]
+    assert "`brnrd runtime drop`" in payload["reason"]
+    assert read_paused_record(room / "port")
+    assert "Rest held" not in execute("stop", room, "{}")
+
+
+def test_stop_keeps_a_poll_loops_own_paused_text(tmp_path, monkeypatch):
+    from brr.pause import write_paused_record
+
+    monkeypatch.setenv("BRNRD_STOP_TIMEOUT", "91")
+    room = _room(tmp_path)
+    write_paused_record(room / "port", [{
+        "pid": 4242, "argv": "sleep 30",
+        "started_at": 1.0, "stopped_at": 1.0, "resumes_at": 601.0,
+    }])
+    reason = json.loads(execute("stop", room, "{}"))["reason"]
+    assert "paused: sleep 30" in reason
+    assert "`brnrd runtime drop`" in reason
+    assert "`brnrd runtime resume`" not in reason
+    assert "--wait" in reason
+
+
 def test_a_stop_repeats_only_what_was_not_said(tmp_path):
     # A blocked stop used to re-send the whole boundary the body had just read.
     room = _room(tmp_path)

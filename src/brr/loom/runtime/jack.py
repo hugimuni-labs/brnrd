@@ -1427,7 +1427,7 @@ def _stop_block(room: Path, text: str, plan: str) -> str:
     Each miss is a section with its exact command: owed letters, a left in
     room, wishes whose left moved, an end not yet said, a broken guard, a
     kept folder's writes, an irreversible act with no receipt, a known
-    folder touched. The block comes back whole at
+    folder touched, a paused call still undecided. The block comes back whole at
     every stop after a call until it is empty. A stop again with no call and
     the same misses passes: a body that has read the list and cannot clear it
     is never trapped; the wishes asked about become ``left.asked`` facts then,
@@ -1440,6 +1440,7 @@ def _stop_block(room: Path, text: str, plan: str) -> str:
     parsed = parse_boundary(text)
     if parsed.settled is not None:
         return ""
+    paused = describe(read_paused_record(room / "port")).rstrip("\n")
     sections = [
         _letter_miss(room, parsed, answered(room)),
         _left(room, True).rstrip("\n"),
@@ -1448,6 +1449,7 @@ def _stop_block(room: Path, text: str, plan: str) -> str:
         _guard_miss(room),
         _kept_miss(room),
         _receipt_miss(room),
+        paused,
     ]
     sections = [section for section in sections if section]
     state = _state(room)

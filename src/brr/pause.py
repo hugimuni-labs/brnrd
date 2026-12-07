@@ -384,6 +384,7 @@ def pause_run_children(
                 "started_at": child.started_at,
                 "stopped_at": now,
                 "resumes_at": now + cap_seconds,
+                "stopped": _stopped_members(members, all_procs),
                 **stopped_identity(child.pid, members),
             }
         )
@@ -474,17 +475,55 @@ def _signal_with_subtree(pid: int, sig: int, snapshot: list[ProcInfo]) -> None:
             pass
 
 
+def _stopped_members(pids: list[int], snapshot: list[ProcInfo]) -> list[dict[str, Any]]:
+    """Pid and start time of every process this pause just stopped.
+
+    Resume walks parents. A child whose stopped parent has since died is
+    reparented and drops out of that walk, still in state T. This list is
+    how resume still names it. A reused pid fails the start-time match.
+    """
+    by_pid = {proc.pid: proc for proc in snapshot}
+    members = []
+    for pid in pids:
+        proc = by_pid.get(pid)
+        if proc is None or proc.started_at is None or pid <= 1:
+            continue
+        members.append({"pid": pid, "started_at": proc.started_at})
+    return members
+
+
+def _paused_targets(record: dict[str, Any], snapshot: list[ProcInfo]) -> list[int]:
+    """The recorded process, what is under it now, and members still ours."""
+    found: list[int] = []
+    proc = _record_process(record, snapshot)
+    if proc is not None:
+        found.append(proc.pid)
+        found.extend(item.pid for item in descendants(proc.pid, snapshot))
+    for member in record.get("stopped") or []:
+        if isinstance(member, dict) and (same := _record_process(member, snapshot)) is not None:
+            found.append(same.pid)
+    seen: set[int] = set()
+    targets: list[int] = []
+    for pid in found:
+        if pid > 1 and pid not in seen:
+            seen.add(pid)
+            targets.append(pid)
+    return targets
+
+
 def resume_pids(
     outbox_dir: Path, *, only_pid: int | None = None,
 ) -> list[dict[str, Any]]:
-    """SIGCONT every recorded pid (or just *only_pid*) and its subtree,
-    clear what's resumed.
+    """SIGCONT every recorded pid (or just *only_pid*), its subtree, and any
+    stopped member that is still that process. Clear what's resumed.
 
-    Returns the records actually resumed. A pid no longer alive is dropped
-    from the record without complaint — it exited or was reaped while
-    stopped, which is not this call's problem to report. When *only_pid* is
-    given and matches nothing recorded, nothing happens and `[]` returns;
-    the record is left exactly as it was (no phantom clear).
+    Returns the records actually resumed. A pid no longer alive, with no
+    member still matching, is dropped from the record without a signal —
+    it exited or was reaped while stopped, which is not this call's problem
+    to report. A child reparented after that death is still named by the
+    member list and is continued. When *only_pid* is given and matches
+    nothing recorded, nothing happens and `[]` returns; the record is left
+    exactly as it was (no phantom clear).
     """
     if not _POSIX_CAPABLE:
         return []
@@ -499,9 +538,14 @@ def resume_pids(
         if only_pid is not None and pid != only_pid:
             remaining.append(record)
             continue
-        if _record_process(record, snapshot) is None:
+        targets = _paused_targets(record, snapshot)
+        if not targets:
             continue
-        _signal_with_subtree(pid, signal.SIGCONT, snapshot)
+        for target in targets:
+            try:
+                os.kill(target, signal.SIGCONT)
+            except (ProcessLookupError, PermissionError):
+                pass
         resumed.append(record)
     if remaining:
         write_paused_record(outbox_dir, remaining)
@@ -515,9 +559,10 @@ def drop_pids(
     grace_seconds: float = _DROP_GRACE_SECONDS,
 ) -> list[dict[str, Any]]:
     """SIGCONT, then SIGTERM, then (after *grace_seconds*) SIGKILL any
-    survivor — for each recorded pid and its whole subtree. The "give up on
-    this call" verb. Same record semantics as `resume_pids`: only the
-    matched records are dropped and cleared.
+    survivor — for each recorded pid, its subtree, and a stopped member
+    that is still that process. The "give up on this call" verb. Same
+    record semantics as `resume_pids`: only the matched records are
+    dropped and cleared.
     """
     if not _POSIX_CAPABLE:
         return []
@@ -533,11 +578,11 @@ def drop_pids(
         if only_pid is not None and pid != only_pid:
             remaining.append(record)
             continue
-        if _record_process(record, snapshot) is None:
+        owned = _paused_targets(record, snapshot)
+        if not owned:
             continue
         dropped.append(record)
-        targets.add(pid)
-        targets.update(proc.pid for proc in descendants(pid, snapshot))
+        targets.update(owned)
     for pid in targets:
         for sig in (signal.SIGCONT, signal.SIGTERM):
             try:
