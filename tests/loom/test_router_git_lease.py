@@ -266,8 +266,9 @@ def _routing(monkeypatch, threads):
     started = []
     monkeypatch.setattr(router_mod, "_routable", lambda home, facts: list(threads))
     monkeypatch.setattr(router_mod, "main_snapshot", lambda home: {})
-    monkeypatch.setattr(router_mod, "letters_for", lambda facts, snap, thread: [
-        Fact(kind="letter", by="person:operator", id=f"letter:{thread}", data={"to": f"thread:{thread}"})])
+    monkeypatch.setattr(router_mod, "mail_by_thread", lambda facts, snap: {thread: [
+        Fact(kind="letter", by="person:operator", id=f"letter:{thread}", data={"to": f"thread:{thread}"})]
+        for thread in threads})
     monkeypatch.setattr(router_mod, "readme_for", lambda home, thread: None)
     monkeypatch.setattr(router_mod, "heir_of", lambda *a: None)
     monkeypatch.setattr(router_mod.Router, "_unrouted", lambda self, facts, known: facts)
@@ -414,8 +415,8 @@ def test_a_tick_over_quiet_threads_takes_the_lease_lock_only_before_a_write(tmp_
     a.begin_tick(read_facts(home))
     quiet = [f"quiet{n}" for n in range(30)]
     started = _routing(monkeypatch, [*quiet, "work"])
-    monkeypatch.setattr(router_mod, "letters_for", lambda facts, snap, thread: [] if thread in quiet else [
-        Fact(kind="letter", by="person:operator", id=f"letter:{thread}", data={"to": f"thread:{thread}"})])
+    monkeypatch.setattr(router_mod, "mail_by_thread", lambda facts, snap: {"work": [
+        Fact(kind="letter", by="person:operator", id="letter:work", data={"to": "thread:work"})]})
     asked = []
     real = a.authority.authorize
     monkeypatch.setattr(a.authority, "authorize", lambda lease: asked.append(1) or real(lease))
