@@ -107,13 +107,12 @@ test('a tapped row stands alone with its story and draws its line to its letters
 	await letter(ASKED).and(B.page.locator('.wish-lit')).waitFor();
 	await letter(REWORDED).and(B.page.locator('.wish-lit')).waitFor();
 	assert.match(await letter('s-test-brav1/f5').getAttribute('class'), /trace-dim/);
-	await B.page
-		.locator('[data-column="bravo"] .trace-lines path.ancestor')
-		.nth(1)
-		.waitFor({ state: 'attached' });
-	// the newest letter behind it is scrolled in just under the pin
-	// the newest letter behind it is in sight below the pin: here the pane's own end, so it cannot rise further
+	// one line, to the letter in sight: the first letter sits up under the pin, and draws none into the box (12832)
+	const lines = B.page.locator('[data-column="bravo"] .trace-lines path.ancestor');
+	await lines.first().waitFor({ state: 'attached' });
 	await B.page.waitForFunction(inSight, { id: REWORDED, under: false });
+	assert.equal(await lines.count(), 1);
+	// that newest letter is in sight below the pin: here the pane's own end, so it cannot rise further
 	if (process.env.HEAD_SHOTS)
 		await B.page.screenshot({ path: `${process.env.HEAD_SHOTS}/wish-top-row.png` });
 	await top.locator('.all-rows').click();
@@ -136,6 +135,31 @@ test('a picked letter lights the rows it wrote', async () => {
 	await letter(REWORDED).locator('.letter-change').click();
 	await top.locator('li[data-row="5"].lit').waitFor();
 	await top.locator('li[data-row="6"].lit').waitFor();
+	// it opens the wish to those rows only, and one line runs from it into the box to each row's own edge (12832)
+	const rows = top.locator(':scope .wish-body > .wish-top-rows > li');
+	assert.deepEqual(await rows.evaluateAll((l) => l.map((x) => x.dataset.row)), ['5', '6']);
+	assert.equal(await top.locator('.rows-met').count(), 0);
+	const lines = B.page.locator('[data-column="bravo"] .trace-lines path');
+	await lines.nth(1).waitFor({ state: 'attached' });
+	assert.equal(await lines.count(), 2);
+	const ends = await top.evaluate((el) => {
+		const svg = el.closest('.timeline').querySelector('.trace-lines svg').getBoundingClientRect();
+		const paths = [...el.closest('.timeline').querySelectorAll('.trace-lines path')];
+		return {
+			ends: paths.map((p) => svg.left + Number(p.getAttribute('d').split(' ').at(-1))),
+			rows: [...el.querySelectorAll('li[data-row]')].map((r) => r.getBoundingClientRect().left),
+			box: el.getBoundingClientRect().left
+		};
+	});
+	for (const x of ends.ends) {
+		assert.ok(x > ends.box, `line ends at ${x}, inside the box from ${ends.box}`);
+		assert.ok(
+			ends.rows.some((r) => Math.abs(r - x) < 1),
+			`line ends at ${x} on a row edge ${ends.rows}`
+		);
+	}
+	await top.locator('.all-rows').click();
+	await top.locator('.rows-met').waitFor();
 	await B.close();
 	B = undefined;
 });

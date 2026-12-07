@@ -13,6 +13,7 @@
 		tag?: 'li' | 'div';
 	} = $props();
 	let paths = $state.raw<{ to: string; d: string; ancestor: boolean; split: boolean }[]>([]);
+	let width = $state(gutterWidth + 2);
 	$effect(() => {
 		const element = list;
 		const links = edges;
@@ -26,21 +27,31 @@
 			if (!current) return;
 			const rows = Array.from(element.querySelectorAll<HTMLElement>('[data-trace-node]'));
 			const update = () => {
-				const top = element.getBoundingClientRect().top;
-				const y = new Map(
+				const box = element.getBoundingClientRect();
+				// a row of the pinned wish is reached inside the box, on its own left edge (his 12832); a letter
+				// scrolled up under the pin is out of sight, and draws no line into the box
+				const pin =
+					element.querySelector('.wish-tops')?.getBoundingClientRect().bottom ?? -Infinity;
+				const at = new Map(
 					rows.map((row) => {
 						const anchor = row.querySelector('.trace-mark') ?? row;
 						const bounds = anchor.getBoundingClientRect();
-						return [row.dataset.traceNode, bounds.top - top + Math.min(bounds.height, 24) / 2];
+						const inWish = !!row.closest('.wish-tops');
+						return [
+							row.dataset.traceNode,
+							{
+								y: bounds.top - box.top + Math.min(bounds.height, 24) / 2,
+								x: inWish ? row.getBoundingClientRect().left - box.left : gutterWidth,
+								hidden: !inWish && bounds.bottom <= pin
+							}
+						];
 					})
 				);
 				const active: number[] = [];
 				paths = links
-					.map((edge) => ({
-						...edge,
-						start: y.get(edge.from) ?? 0,
-						end: y.get(edge.to) ?? 0
-					}))
+					.map((edge) => ({ ...edge, a: at.get(edge.from), b: at.get(edge.to) }))
+					.filter((edge) => edge.a && edge.b && !edge.a.hidden && !edge.b.hidden)
+					.map((edge) => ({ ...edge, start: edge.a!.y, end: edge.b!.y }))
 					.sort((a, b) => Math.min(a.start, a.end) - Math.min(b.start, b.end))
 					.map((edge) => {
 						const low = Math.min(edge.start, edge.end);
@@ -50,9 +61,11 @@
 						const x = Math.max(2, gutterWidth - 6 - index * 5);
 						return {
 							...edge,
-							d: `M ${gutterWidth} ${edge.start} H ${x} V ${edge.end} H ${gutterWidth}`
+							d: `M ${edge.a!.x} ${edge.start} H ${x} V ${edge.end} H ${edge.b!.x}`
 						};
 					});
+				width =
+					Math.max(gutterWidth, ...[...at.values()].filter((n) => !n.hidden).map((n) => n.x)) + 2;
 			};
 			observer = new ResizeObserver(update);
 			observer.observe(element);
@@ -76,7 +89,7 @@
 </script>
 
 <svelte:element this={tag} class="trace-lines" aria-hidden="true">
-	<svg width={gutterWidth + 2} height="100%">
+	<svg {width} height="100%">
 		{#each paths as path (path.to)}
 			<path d={path.d} class:ancestor={path.ancestor} class:split={path.split} />
 		{/each}
@@ -88,6 +101,8 @@
 		position: absolute;
 		inset: 0 auto 0 0;
 		pointer-events: none;
+		/* over the pinned wish, whose rows its lines reach */
+		z-index: 4;
 	}
 	path {
 		stroke: #83917e;

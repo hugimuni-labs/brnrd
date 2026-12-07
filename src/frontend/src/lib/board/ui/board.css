@@ -3332,7 +3332,8 @@
 }
 .brd .wish-top-rows {
 	list-style: none;
-	margin: 6px 0 0;
+	/* beneath the headline, offset right: the headline is the thing the rows belong to (12832) */
+	margin: 6px 0 0 14px;
 	padding: 0;
 	display: grid;
 	font-size: 12px;

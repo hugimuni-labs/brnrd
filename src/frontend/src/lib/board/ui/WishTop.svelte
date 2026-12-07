@@ -55,6 +55,13 @@
 			? shown.find((r) => r.n === (picked as { n: number }).n)
 			: undefined
 	);
+	// a picked letter opens the wish to the rows it touched, the rest behind 'all N rows' (12832)
+	const touched = $derived(picked?.kind === 'letter' ? shown.filter((r) => lit(w, r)) : []);
+	let wide = $state(false);
+	$effect(() => {
+		void picked;
+		wide = false;
+	});
 	const when = (at: string | undefined) => (at ? timeLabel(at, b.now) : '');
 	const pickRow = (r: Need) =>
 		(picked =
@@ -93,7 +100,7 @@
 		class:lit={lit(w, r)}
 		data-row={r.n}
 		data-row-state={r.state}
-		data-trace-node={isPicked ? `row:${w.wish}:${r.n}` : undefined}
+		data-trace-node={isPicked || lit(w, r) ? `row:${w.wish}:${r.n}` : undefined}
 	>
 		<button type="button" class="row-pick" aria-pressed={isPicked} onclick={() => pickRow(r)}>
 			<span class="n">{number.get(r.n)}</span><span class="words"
@@ -144,13 +151,21 @@
 				<button type="button" class="all-rows" onclick={() => (picked = null)}
 					>all {shown.length} rows</button
 				>
+			{:else if touched.length && !wide}
+				<p class="wish-line">{w.line}</p>
+				<ol class="wish-top-rows">
+					{#each touched as r (r.n)}{@render rowItem(r)}{/each}
+				</ol>
+				<button type="button" class="all-rows" onclick={() => (wide = true)}
+					>all {shown.length} rows</button
+				>
 			{:else}
 				<p class="wish-line">{w.line}</p>
 				<ol class="wish-top-rows">
 					{#each live as r (r.n)}{@render rowItem(r)}{/each}
 				</ol>
 			{/if}
-			{#if met.length && !focus}
+			{#if met.length && !focus && !(touched.length && !wide)}
 				<details class="rows-met">
 					<summary>{met.length} met</summary>
 					<ol class="wish-top-rows">

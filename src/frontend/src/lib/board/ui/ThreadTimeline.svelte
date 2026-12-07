@@ -63,6 +63,7 @@
 			picked?.kind === 'letter' && picked.letter === id ? null : { kind: 'letter', letter: id });
 	// a picked row lights the letters behind it; a picked letter lights the rows it wrote or rewrote
 	const litLetters = $derived.by(() => {
+		if (picked?.kind === 'letter') return new Set([picked.letter]);
 		if (picked?.kind !== 'row') return new Set<string>();
 		const p = picked;
 		const rows = wishOf.get(p.wish)?.needs?.rows ?? [];
@@ -73,6 +74,17 @@
 		picked?.kind === 'letter' && rowLetters(w.needs?.rows ?? [], row).has(picked.letter);
 	// a picked row's line runs from the row, through the gutter, to each letter behind it (his 12822)
 	const rowEdges = $derived.by(() => {
+		// a picked letter: one line from it to each row it touched, in the thread's own wishes
+		if (picked?.kind === 'letter') {
+			const p = picked;
+			const from = nodes.find((n) => 'mark' in n && n.letter?.id === p.letter)?.id;
+			if (!from) return [];
+			return tops.flatMap((w) =>
+				(w.needs?.rows ?? [])
+					.filter((r) => r.state !== 'changed' && r.state !== 'dropped' && litRow(w, r))
+					.map((r) => ({ from, to: `row:${w.wish}:${r.n}`, ancestor: true, split: false }))
+			);
+		}
 		if (picked?.kind !== 'row') return [];
 		const from = `row:${picked.wish}:${picked.n}`;
 		return nodes
