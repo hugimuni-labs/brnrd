@@ -12,8 +12,8 @@ population was empty of third parties, so no re-acceptance was owed).
 Hash snapshot:
 
 - Date: 2026-12-07
-- Source revision (parent of this export-only change):
-  `f17a47479e22f0282219e58ad8acce2910e21de3`
+- Source revision (parent of this pin update):
+  `9e2d9700d98618810227aa7f42cafc5a9b5a1c53`
 - Algorithm: SHA-256 over raw repository file bytes
 - Machine-readable list: [`SHA256SUMS`](SHA256SUMS)
 - Verification from the repository root:
@@ -50,7 +50,7 @@ hashes below remain authoritative for the snapshot if a deployed page changes.
 | Driven data-flow and trust inventory | [`SECURITY.md`](../../../SECURITY.md) | `bbf16df63b52bdf49b8793223047a5fa6177fe7720bc092bcc56489892d32a99` |
 | Pricing and offer page | [`src/frontend/src/routes/pricing/+page.svelte`](../../../src/frontend/src/routes/pricing/+page.svelte) | `90cae2112ef29fa0bf18c49abd730180ff5bdb089b828237d750d2b47d3ef16b` |
 | MIT license | [`LICENSE`](../../../LICENSE) | `3101d42b24f94e634de450ea11eca86b144900590896948376f67936acf02d92` |
-| License boundary overview | [`LICENSE-OVERVIEW.md`](../../../LICENSE-OVERVIEW.md) | `37ed3bb589c5b2a46bcb4a674548d49d433efdda573c003332f7c13405ada0d8` |
+| License boundary overview | [`LICENSE-OVERVIEW.md`](../../../LICENSE-OVERVIEW.md) | `001772b9056df7f6db354e70dc2b214abe0fef3ccbcad87393467a8a47c85f4e` |
 
 ## Load-bearing implementation evidence
 
