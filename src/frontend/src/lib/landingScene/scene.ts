@@ -1184,6 +1184,12 @@ export function createScene(
 			emissiveIntensity: 0,
 			fog: false
 		});
+		// WebGL1 needs these asked for: derivatives and an explicit mip level for the up-close smear
+		// (three reads `extensions` from any material, but types it on ShaderMaterial only)
+		(bmat as unknown as { extensions: Record<string, boolean> }).extensions = {
+			derivatives: true,
+			shaderTextureLOD: true
+		};
 		// the resonance carries its own light: its glow is shaped by a key direction, so the blocks read as solids
 		bmat.onBeforeCompile = (sh) => {
 			sh.uniforms.uKey = KEY;
@@ -1194,6 +1200,8 @@ export function createScene(
 			sh.uniforms.uCube = CUBE;
 			sh.uniforms.uReal = REAL;
 			sh.uniforms.uPolish = POLISH;
+			sh.uniforms.uCubeN = CUBEN;
+			sh.uniforms.uSmear = SMEAR;
 			sh.uniforms.uCore = CORET;
 			NEARU.value = P.size;
 			sh.uniforms.uNear = NEARU;
@@ -1238,6 +1246,8 @@ uniform vec4 uCore;
 uniform samplerCube uCube;
 uniform float uReal;
 uniform float uPolish;
+uniform float uCubeN;
+uniform float uSmear;
 varying float vTint;
 varying vec3 vAx;
 varying vec3 vLoc;
@@ -1330,7 +1340,21 @@ vec3 obsEnv(vec3 d) {
     float sawn = step(1.15 * min(vScl.x, min(vScl.y, vScl.z)), dn);
     float ct = vTint * uCore.a;
     vec3 envC = obsEnv(rW);
-    if (uReal > 0.0) envC += textureCube(uCube, rW, 2.0 * uPolish).rgb * uReal;
+    if (uReal > 0.0) {
+#if __VERSION__ >= 300 || defined(GL_EXT_shader_texture_lod)
+      /* the cube is drawn without antialiasing, so a thin thread in it is a staircase of texels. Far away a plate is a few pixels and the steps vanish; up close the plate magnifies them.
+         A mip bias cannot help there (a magnified sample is clamped to level 0 whatever the bias), so the level is chosen here: the usual one, and a floor that rises with the plate's size on screen. */
+      float texA = 1.5708 / uCubeN;
+      float pixA = max(max(length(dFdx(rW)), length(dFdy(rW))), 1e-6);
+      float mag = texA / pixA;
+      float platePx = 1.0 / max(length(fwidth(vLoc)), 1e-4);
+      float near = smoothstep(30.0, 160.0, platePx) * uSmear;
+      float lod = max(-log2(mag) + 2.0 * uPolish, near * (2.0 + log2(max(mag, 1.0))));
+      envC += textureCubeLodEXT(uCube, rW, lod).rgb * uReal;
+#else
+      envC += textureCube(uCube, rW, 2.0 * uPolish).rgb * uReal;
+#endif
+    }
     /* the real neighbours, as the centre of the wheel sees them one frame ago */ totalEmissiveRadiance += envC * fr * uMirror * uObs * mix(1.0, 0.3, sawn) * mix(vec3(1.0), uCore.rgb * 1.8, ct) + uCore.rgb * 0.045 * ct * uObs;
   }
 }
@@ -1667,6 +1691,8 @@ vec3 obsEnv(vec3 d) {
 	const CUBE = { value: null as T.CubeTexture | null };
 	const REAL = { value: 0 };
 	const POLISH = { value: P.polish };
+	const CUBEN = { value: 1024 };
+	const SMEAR = { value: P.smear };
 	const CORET = { value: new T.Vector4(0.77, 0.67, 0.49, 0.6) };
 	const KEY = { value: new T.Vector3(0, 0, 1) },
 		KEYW = new T.Vector3(-0.55, -0.5, 0.67).normalize();
@@ -1815,6 +1841,7 @@ vec3 obsEnv(vec3 d) {
 			w.bmat.color.setHex(ob ? 0x08090a : 0x8c8c8c);
 			MIRROR.value = P.mirror;
 			POLISH.value = P.polish;
+			SMEAR.value = P.smear;
 			DASH.value.set(P.dashes, Math.max(0.1, P.dashSize), P.dashSoft);
 			_c.set(P.coreCol);
 			CORET.value.set(_c.r, _c.g, _c.b, P.coreTint);
@@ -2352,6 +2379,7 @@ vec3 obsEnv(vec3 d) {
 						minFilter: T.LinearMipmapLinearFilter
 					})
 			);
+			CUBEN.value = cubes[0].width;
 			cubeCamera = new T.CubeCamera(1, 3000, cubes[0]);
 			cubeCamera.coordinateSystem = renderer.coordinateSystem;
 			cubeCamera.updateCoordinateSystem();
