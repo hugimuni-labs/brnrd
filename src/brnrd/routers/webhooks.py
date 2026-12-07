@@ -303,11 +303,13 @@ def _first_waiting_in_chat(db: Session, repo_id: str, chat_id: str, since: datet
 
     The offline notice is said once per quiet stretch, not on every message (the inbox's 5jsv1):
     a second message from the same chat while the first still waits gets no notice of its own.
+    Only messages that came once the notice was due count: one sent in the first minutes of quiet
+    drew no notice, so it must not silence the next (the inbox's srm70).
     """
     query = select(Event.reply_to).where(
         Event.repo_id == repo_id, Event.source == "telegram", Event.status == Event.STATUS_QUEUED)
     if since is not None:
-        query = query.where(Event.created_at > since)
+        query = query.where(Event.created_at >= since + _STALE_DAEMON_NOTICE_AFTER)
     waiting = 0
     for blob in db.execute(query.order_by(Event.seq.desc()).limit(200)).scalars():
         if str(inbox_service.decode_reply_to(blob).get("chat_id")) == str(chat_id):

@@ -568,7 +568,7 @@ def put_activity(request: Request, payload: schemas.ActivityReport, principal: P
         stale_event_horizon=timedelta(
             hours=settings.inbox_stale_event_horizon_hours,
         ),
-        tell=functools.partial(_tell_expired, settings),
+        tell=functools.partial(_tell_expired, settings, {}),
     )
     now = datetime.now(timezone.utc)
     db.execute(
@@ -866,10 +866,16 @@ _EXPIRED_TEXT = (
 )
 
 
-def _tell_expired(settings, origin) -> bool:
-    """Tell a Telegram sender their message expired unread. False only when a notice was owed and did not go."""
+def _tell_expired(settings, sweep, origin) -> bool:
+    """Tell a Telegram sender their message expired unread. False only when a notice was owed and did not go.
+
+    *sweep* is one dict per sweep: after the first failed send, the rest of the sweep calls Telegram
+    no more and keeps its rows for the next one, so a Telegram outage cannot hold a publish for minutes.
+    """
     if origin.get('platform') != 'telegram' or not origin.get('chat_id') or not settings.telegram_bot_token:
         return True  # Nobody this cloud can tell; the row closes as before.
+    if sweep.get('down'):
+        return False
     from ..platforms import telegram as tg
     hours = settings.inbox_stale_event_horizon_hours
     wait = "two days" if hours == 48 else f"{hours:g} hours"
@@ -881,6 +887,7 @@ def _tell_expired(settings, origin) -> bool:
                         reply_to_message_id=int(message) if message else None, timeout=5)
     except Exception:
         logger.warning('expired-message notice failed chat=%s; kept for the next sweep', origin.get('chat_id'))
+        sweep['down'] = True
         return False
     return True
 

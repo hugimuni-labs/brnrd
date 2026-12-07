@@ -391,3 +391,34 @@ def test_an_expiry_notice_that_fails_keeps_the_words_for_the_next_sweep(env, mon
     with app.state.SessionLocal() as db:
         event = db.execute(select(Event).where(Event.event_id == event.event_id)).scalar_one()
         assert event.status == Event.STATUS_RESPONDED and event.body is None
+
+
+def test_one_failed_expiry_notice_stops_the_sweep_calling_telegram(env, monkeypatch):
+    """With Telegram down, a sweep makes one call, not one per row, and every row keeps its words (srm70)."""
+    from datetime import datetime, timedelta, timezone
+    from brnrd import inbox
+    app, client, _, _ = env
+    acc = _account(client)
+    rid = _repo(client, acc)
+    _pair_telegram(client, acc, rid)
+    headers = _daemon_headers(client, acc, rid)
+    for n, text in enumerate(('first kept', 'second kept')):
+        assert client.post('/v1/webhooks/telegram', json=_tg_message(555, text, message_id=201 + n),
+                           headers=_TG_HDR).status_code == 200
+    with app.state.SessionLocal() as db:
+        for event in db.execute(select(Event).where(Event.body.in_(['first kept', 'second kept']))).scalars():
+            event.created_at = datetime.now(timezone.utc) - timedelta(hours=49)
+        db.commit()
+    calls = []
+
+    def down(*a, **kw):
+        calls.append(a)
+        raise RuntimeError('telegram down')
+    monkeypatch.setattr('brnrd.platforms.telegram.send_message', down)
+    inbox.reset_gc_throttle()
+    assert client.put('/v1/daemons/activity', json={'records': []}, headers=headers).status_code == 200
+    assert len(calls) == 1
+    with app.state.SessionLocal() as db:
+        kept = db.execute(select(Event).where(Event.body.in_(['first kept', 'second kept']))).scalars().all()
+        assert sorted(e.body for e in kept) == ['first kept', 'second kept']
+        assert all(e.status == Event.STATUS_QUEUED for e in kept)
