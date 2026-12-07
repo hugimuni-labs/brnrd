@@ -2778,7 +2778,7 @@
 	font-size: 22px;
 	cursor: pointer;
 }
-/* who is in the seat, after the name in the conversation bar (his 12400): small and grey, on one line. Where the bar is
+/* who is in the seat, after the name in the conversation bar (12400): small and grey, on one line. Where the bar is
    short, the state goes first, then the model; the engine stays. */
 .brd .chat-head {
 	container: seat-bar / inline-size;
@@ -3295,5 +3295,219 @@
 		width: 44px;
 		height: 44px;
 		transform: translateX(-50%);
+	}
+}
+/* The thread's wish on top, one line until tapped; under a letter, what it changed on the wish; a pick lights
+   what it touched (12798, 12809, 12822). */
+.brd .wish-top {
+	margin: 0;
+	padding: 0;
+	border: 1px solid #ddd;
+	border-left: 2px solid var(--h);
+	background: color-mix(in srgb, var(--h), white 96%);
+	overflow-wrap: anywhere;
+}
+.brd .wish-top .versions {
+	display: block;
+	margin-top: 6px;
+	border: 0;
+	padding: 0;
+	background: none;
+	color: #595959;
+	font: inherit;
+	text-decoration: underline dotted;
+	cursor: pointer;
+}
+.brd .wish-top .versions[aria-pressed='true'] {
+	color: var(--h);
+}
+.brd .wish-top .headline-moved {
+	margin-top: 4px;
+	padding-left: 6px;
+	border-left: 2px solid #ddd;
+	color: #777;
+}
+.brd .wish-top .headline-moved small {
+	display: block;
+}
+.brd .wish-top-rows {
+	list-style: none;
+	/* beneath the headline, offset right: the headline is the thing the rows belong to (12832) */
+	margin: 6px 0 0 14px;
+	padding: 0;
+	display: grid;
+	font-size: 12px;
+}
+.brd .wish-top-rows > li {
+	padding: 3px 4px;
+	border-top: 1px solid #e6e6e6;
+}
+.brd .wish-top-rows .row-pick {
+	display: grid;
+	grid-template-columns: 1.6em minmax(0, 1fr);
+	gap: 4px;
+	width: 100%;
+	min-height: 0;
+	border: 0;
+	padding: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+.brd .wish-top-rows .n {
+	color: #777;
+	font-variant-numeric: tabular-nums;
+	text-align: right;
+}
+.brd .wish-top-rows > li.lit,
+.brd .wish-top-rows > li.picked {
+	background: color-mix(in srgb, var(--h), white 84%);
+}
+.brd .wish-top-rows > li.picked {
+	outline: 1px solid var(--h);
+}
+.brd .rows-met {
+	margin-top: 4px;
+	font-size: 12px;
+}
+.brd .rows-met summary {
+	color: #2f7d32;
+	cursor: pointer;
+}
+.brd .wish-top .row-letter {
+	color: inherit;
+	text-decoration: underline dotted;
+}
+.brd .letter-change {
+	display: block;
+	margin-top: 3px;
+	border: 0;
+	padding: 0;
+	background: none;
+	color: #595959;
+	font: inherit;
+	font-size: 12px;
+	text-align: left;
+	cursor: pointer;
+}
+.brd .letter-change span {
+	color: var(--h);
+}
+.brd .letter-change[aria-pressed='true'] {
+	color: var(--h);
+	font-weight: 600;
+}
+.brd .thread-node.wish-lit .node,
+.brd .thread-node.wish-picked .node {
+	background: color-mix(in srgb, var(--h), white 86%);
+}
+.brd .thread-node.wish-picked .node {
+	outline: 1px solid var(--h);
+}
+/* The wish is one line until tapped, at every width (12822): the count and the headline, pinned over the
+   letters as the pane scrolls. The pane's top padding is 16px on a desktop and 12px on a phone. */
+.brd .wish-tops {
+	position: sticky;
+	top: -16px;
+	z-index: 3;
+	background: #fff;
+}
+.brd .wish-pin {
+	display: flex;
+	gap: 6px;
+	align-items: baseline;
+	width: 100%;
+	min-height: 36px;
+	padding: 7px 8px;
+	border: 0;
+	background: none;
+	font: inherit;
+	text-align: left;
+	color: inherit;
+	cursor: pointer;
+}
+.brd .wish-pin .pin-count {
+	flex: none;
+	font-size: 12px;
+	color: #595959;
+	font-variant-numeric: tabular-nums;
+}
+.brd .wish-pin .pin-line {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	font-weight: 600;
+}
+.brd .wish-pin::after {
+	content: '▾';
+	flex: none;
+	color: #595959;
+}
+.brd .wish-top.open .wish-pin::after {
+	content: '▴';
+}
+/* a grid item sizes to its unwrapped text unless told otherwise: the one-line headline would widen the timeline */
+.brd .wish-tops,
+.brd .wish-top {
+	min-width: 0;
+}
+.brd .wish-top .wish-line {
+	margin: 0 0 4px;
+	font-size: 12px;
+	color: #444;
+}
+.brd .wish-top .all-rows {
+	display: block;
+	margin-top: 4px;
+	border: 0;
+	padding: 0;
+	background: none;
+	color: #595959;
+	font: inherit;
+	font-size: 12px;
+	text-decoration: underline dotted;
+	cursor: pointer;
+}
+.brd .wish-top .wish-body {
+	max-height: 60vh;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	padding: 0 8px 8px;
+}
+/* a row's story: when it was asked, each rewording with the words it replaced, where it stands */
+.brd .row-story {
+	list-style: none;
+	margin: 2px 0 4px 22px;
+	padding: 0 0 0 8px;
+	border-left: 1px solid #ccc;
+	font-size: 12px;
+	color: #595959;
+}
+.brd .row-story > li {
+	margin: 2px 0;
+}
+.brd .row-story .verb {
+	color: #333;
+}
+.brd .wish-top-rows .row-tag {
+	margin-left: 6px;
+	color: var(--h);
+	font-size: 11px;
+}
+.brd .row-story del {
+	display: block;
+	color: #777;
+}
+@media (max-width: 799px) {
+	.brd .wish-tops {
+		top: -12px;
+	}
+	/* room under the open wish for the letter a pick connects it to, above the composer */
+	.brd .wish-top .wish-body {
+		max-height: 40vh;
 	}
 }

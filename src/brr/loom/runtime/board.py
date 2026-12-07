@@ -455,6 +455,7 @@ def letters_of(facts, typed: dict | None = None, told: dict | None = None) -> tu
         from .needs import board_rows
         every.append(dict(entry, **{k: v for k, v in links.items() if v}, at=_iso(heard.get(w.id, w.at)),
                           says=says, sender=w.sender, needs=board_rows(w) if w.needs else None,
+                          **({"versions": [dict(v, at=_iso(v["at"])) for v in w.lines]} if len(w.lines) > 1 else {}),
                           results=[{k: _iso(v) if k == "at" else v for k, v in r.items()
                                     if k in {"kind", "ref", "line", "delivered", "at", "delivery_id", "not_yet"}} for r in w.results],
                           verdict={k: _iso(v) if k == "at" else v for k, v in w.verdict.items()

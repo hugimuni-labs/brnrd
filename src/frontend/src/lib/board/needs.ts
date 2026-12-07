@@ -1,6 +1,6 @@
 import type { Need, Wish } from './types.ts';
 
-// A thread's requirement rows, summed over the wishes it still holds open (his 12736: rows as x/y where the wish
+// A thread's requirement rows, summed over the wishes it still holds open (12736: rows as x/y where the wish
 // belongs). A met row is checked when the loom verified its ref, else it was met on someone's word.
 export type ThreadRows = {
 	met: number;
@@ -57,4 +57,112 @@ export function rowsTitle(r: ThreadRows): string {
 	const word = r.met - r.checked;
 	const head = `${r.met} of ${r.total} rows met (${r.checked} checked, ${word} on word)`;
 	return [head, ...r.waiting.map((row) => `${row.n}. [${row.state}] ${row.words}`)].join('\n');
+}
+
+// What one letter changed on a wish (12798): the rows it added, the old rows those rewrote, and whether it said the
+// wish or set a new headline. A letter stamped onto the wish that did none of these asked nothing new of it.
+export type LetterChange = {
+	wish: string;
+	// rows it added, a later rewrite of one beside it: [n, the row that rewrote it]
+	added: [number, number | undefined][];
+	// rows of another letter's that this letter's rows rewrote: [old, new]
+	rewrote: [number, number][];
+	headline: boolean;
+	said: boolean;
+};
+
+export function letterChanges(wishes: Wish[]): Map<string, LetterChange[]> {
+	const out = new Map<string, LetterChange[]>();
+	const of = (letter: string, wish: string) => {
+		const list = out.get(letter) ?? [];
+		let c = list.find((x) => x.wish === wish);
+		if (!c) {
+			c = { wish, added: [], rewrote: [], headline: false, said: false };
+			list.push(c);
+			out.set(letter, list);
+		}
+		return c;
+	};
+	for (const w of wishes) {
+		(w.versions ?? []).forEach((v, i) => {
+			for (const letter of v.letters) {
+				const c = of(letter, w.wish);
+				if (i === 0) c.said = true;
+				else c.headline = true;
+			}
+		});
+		const rows = w.needs?.rows ?? [];
+		for (const row of [...rows].sort((a, b) => a.n - b.n)) {
+			if (!row.letter) continue;
+			const c = of(row.letter, w.wish);
+			const old = rows.find((o) => o.by_row === row.n);
+			if (old && old.letter === row.letter) continue;
+			if (old) c.rewrote.push([old.n, row.n]);
+			else c.added.push([row.n, row.state === 'changed' ? row.by_row : undefined]);
+		}
+		for (const say of w.says ?? []) of(say.id, w.wish);
+	}
+	return out;
+}
+
+// The rows on screen, numbered 1 to n in the ledger's order (12824): a rewritten or dropped row keeps its ledger
+// number only inside the history of the row that replaced it.
+export function shownRows(rows: Need[]): Need[] {
+	return rows
+		.filter((r) => r.state !== 'changed' && r.state !== 'dropped')
+		.sort((a, b) => a.n - b.n);
+}
+
+// A ledger row's number on screen: the shown row it is now, following its rewrites; null once dropped.
+export function screenNumber(rows: Need[]): (n: number) => number | null {
+	const shown = new Map(shownRows(rows).map((r, i) => [r.n, i + 1]));
+	const by = new Map(rows.map((r) => [r.n, r]));
+	return (n) => {
+		const seen = new Set<number>();
+		for (let r = by.get(n); r && !seen.has(r.n); r = r.by_row ? by.get(r.by_row) : undefined) {
+			seen.add(r.n);
+			if (shown.has(r.n)) return shown.get(r.n)!;
+		}
+		return null;
+	};
+}
+
+const list = (word: string, ns: number[]) =>
+	`${word} row${ns.length > 1 ? 's' : ''} ${ns.join(', ')}`;
+
+// One letter's change, in the screen's numbers: 'said it · added rows 1, 2 · reworded row 3 · new headline'. A row
+// it added that a later letter reworded or dropped says so; a row with no screen number is counted, not numbered.
+export function changeLine(c: LetterChange, at: (n: number) => number | null = (n) => n): string {
+	const parts: string[] = [];
+	if (c.said) parts.push('said it');
+	const added = c.added.map(([n, since]) => ({ d: at(n), since }));
+	const kept = added.filter((a) => a.d !== null && !a.since).map((a) => a.d!);
+	const moved = added.filter((a) => a.d !== null && a.since).map((a) => a.d!);
+	const gone = added.filter((a) => a.d === null).length;
+	if (kept.length) parts.push(list('added', kept));
+	if (moved.length) parts.push(list('added', moved) + ', reworded since');
+	if (gone) parts.push(`added ${gone === 1 ? 'a row' : gone + ' rows'} since dropped`);
+	const reworded = c.rewrote.map(([, row]) => at(row)).filter((d): d is number => d !== null);
+	if (reworded.length) parts.push(list('reworded', reworded));
+	if (c.headline) parts.push('new headline');
+	return parts.length ? parts.join(' · ') : 'asked nothing new';
+}
+
+// What the thread page has picked (12809): a row of a wish, or a letter. Each lights what it touched.
+export type Pick = { kind: 'row'; wish: string; n: number } | { kind: 'letter'; letter: string };
+
+// A row and the rows it rewrote, newest first: row 4, then row 1 it replaced, and so on back.
+export function rowChain(rows: Need[], row: Need): Need[] {
+	const out = [row];
+	for (let cur = row; ;) {
+		const old = rows.find((o) => o.by_row === cur.n && !out.includes(o));
+		if (!old) return out;
+		out.push(old);
+		cur = old;
+	}
+}
+
+// The letters behind a row: the one that wrote it and those of every row it rewrote.
+export function rowLetters(rows: Need[], row: Need): Set<string> {
+	return new Set(rowChain(rows, row).flatMap((r) => (r.letter ? [r.letter] : [])));
 }
