@@ -869,6 +869,18 @@
 	color: #777;
 	white-space: nowrap;
 }
+.brd .heading .rows-yours {
+	color: var(--h);
+}
+.brd .thread-node .not-yet {
+	color: #777;
+	font-size: 12px;
+}
+.brd .outline-rows {
+	color: #777;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
 .brd .heading .rows i {
 	display: inline-block;
 	width: 3em;

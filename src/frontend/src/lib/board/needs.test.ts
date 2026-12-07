@@ -38,9 +38,10 @@ test("a thread's rows sum its open wishes, and a judged wish leaves the count", 
 			met: rows.met,
 			checked: rows.checked,
 			total: rows.total,
+			yours: rows.yours,
 			waiting: rows.waiting.map((r) => r.n)
 		},
-		{ met: 2, checked: 1, total: 3, waiting: [3] }
+		{ met: 2, checked: 1, total: 3, yours: 0, waiting: [3] }
 	);
 	equal(rowsTitle(rows!), '2 of 3 rows met (1 checked, 1 on word)\n3. [open] six screens');
 });

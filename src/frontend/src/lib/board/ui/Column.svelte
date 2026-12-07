@@ -236,7 +236,10 @@
 					style:--met="{(100 * rows.checked) / rows.total}%"
 					style:--word="{(100 * rows.met) / rows.total}%"
 					>rows {rows.met}/{rows.total}<i aria-hidden="true"></i></span
-				>{/if}{#if inbox && t.plan?.bytes != null && t.plan?.cap}
+				>{#if rows.yours}
+					· <span class="rows-yours" title="proposed rows: each waits on your word"
+						>{rows.yours} yours</span
+					>{/if}{/if}{#if inbox && t.plan?.bytes != null && t.plan?.cap}
 				· <span
 					class="bytes"
 					class:over={t.plan.bytes > t.plan.cap * 0.9}

@@ -18,6 +18,8 @@ export type Result = {
 	line?: string;
 	at?: string;
 	delivered?: boolean;
+	// the waiting rows a delivery named as left for later (--not-yet)
+	not_yet?: number[];
 };
 type Say = { id: string; quote: string; cites: string };
 

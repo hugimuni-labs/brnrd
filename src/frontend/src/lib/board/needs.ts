@@ -6,21 +6,37 @@ export type ThreadRows = {
 	met: number;
 	checked: number;
 	total: number;
+	// proposed rows wait on the person's word: the count that is theirs
+	yours: number;
 	waiting: (Need & { wish: string })[];
 };
 
 export function threadRows(wishes: Wish[], thread: string): ThreadRows | null {
-	const out: ThreadRows = { met: 0, checked: 0, total: 0, waiting: [] };
+	const out: ThreadRows = { met: 0, checked: 0, total: 0, yours: 0, waiting: [] };
 	for (const w of wishes) {
 		if (w.thread !== thread || w.verdict || !w.needs) continue;
 		out.met += w.needs.met;
 		out.checked += w.needs.checked ?? 0;
 		out.total += w.needs.total;
+		out.yours += w.needs.proposed;
 		for (const row of w.needs.rows)
 			if (row.state === 'open' || row.state === 'proposed')
 				out.waiting.push({ ...row, wish: w.wish });
 	}
 	return out.total ? out : null;
+}
+
+// One wish's rows, for its line in the thread's ledger.
+export function wishRowsTitle(w: Wish): string {
+	const n = w.needs;
+	if (!n) return '';
+	const word = n.met - (n.checked ?? 0);
+	return [
+		`${n.met} of ${n.total} rows met (${n.checked ?? 0} checked, ${word} on word)`,
+		...n.rows
+			.filter((row) => row.state === 'open' || row.state === 'proposed')
+			.map((row) => `${row.n}. [${row.state}] ${row.words}`)
+	].join('\n');
 }
 
 export function rowsTitle(r: ThreadRows): string {

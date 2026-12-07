@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { Letter, Thread } from '../types.ts';
 	import { ledger, threadWishes, type LedgerRow } from '../ledger.ts';
+	import { wishRowsTitle } from '../needs.ts';
 	import { deliveries, wishState, verdictMark } from '../item.ts';
 	import { allCalls, answered, callsForThread } from '../calls.ts';
 	import { timelineWishes } from '../timeline.ts';
@@ -129,6 +130,11 @@
 				>{w.line}{#if w.origin === 'derived'}
 					<small class="outline-tag">assumed</small>{/if}</span
 			>
+			{#if w.needs?.total}<span
+					class="outline-rows"
+					class:due={w.needs.met < w.needs.total}
+					title={wishRowsTitle(w)}>{w.needs.met}/{w.needs.total}</span
+				>{/if}
 			<span class="outline-state">{mark('wish', life).word}</span>
 		</button>
 		{#if expanded}
@@ -185,7 +191,11 @@
 					<div class="outline-row" class:highlight={b.highlight === item} data-item={item}>
 						<Mark m={{ kind: 'delivery', state: v.kind === 'delivery' ? 'open' : 'done' }} />
 						<span class="outline-text"
-							>{res.line || call?.line || 'delivery'} <Ref ref={res.ref} /></span
+							>{res.line || call?.line || 'delivery'}
+							<Ref ref={res.ref} />{#if res.not_yet?.length}
+								<small class="outline-tag"
+									>leaves row{res.not_yet.length > 1 ? 's' : ''} {res.not_yet.join(', ')}</small
+								>{/if}</span
 						>
 						<span class="outline-state"
 							>{#if v.kind === 'verdict'}<Mark m={v} />{/if}
