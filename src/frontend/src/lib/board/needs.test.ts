@@ -1,6 +1,14 @@
 import { deepEqual, equal } from 'node:assert/strict';
 import { test } from 'node:test';
-import { leftFor, rowsTitle, threadRows } from './needs.ts';
+import {
+	changeLine,
+	leftFor,
+	letterChanges,
+	rowChain,
+	rowLetters,
+	rowsTitle,
+	threadRows
+} from './needs.ts';
 import type { Wish } from './types.ts';
 
 const wish = (id: string, thread: string, extra: Partial<Wish> = {}): Wish => ({
@@ -55,4 +63,79 @@ test("a delivery names what it leaves in the rows' words, cut to a line", () => 
 	equal(leftFor(w, [3]), 'six screens');
 	equal(leftFor(w, [3, 9]), 'six screens; row 9');
 	equal(leftFor(w, [1], 8), 'the hea…');
+});
+
+test('a letter says what it changed: rows added, rows rewritten, the wish said, a new headline', () => {
+	const w = wish('w-a', 'landing', {
+		versions: [
+			{ at: '2026-12-07T10:00Z', line: 'first', letters: ['l1'] },
+			{ at: '2026-12-07T12:00Z', line: 'second', letters: ['l3'] }
+		],
+		needs: {
+			total: 3,
+			met: 0,
+			open: 3,
+			proposed: 0,
+			rows: [
+				{ n: 1, words: 'old wheel', state: 'changed', by_row: 4, letter: 'l1' },
+				{ n: 2, words: 'six screens', state: 'open', letter: 'l1' },
+				{ n: 3, words: 'kept by its own letter', state: 'changed', by_row: 5, letter: 'l2' },
+				{ n: 4, words: 'new wheel', state: 'open', letter: 'l2' },
+				{ n: 5, words: 'restated', state: 'open', letter: 'l2' },
+				{ n: 6, words: 'no letter', state: 'open' }
+			]
+		}
+	});
+	const ch = letterChanges([w]);
+	deepEqual(ch.get('l1'), [
+		{
+			wish: 'w-a',
+			added: [
+				[1, 4],
+				[2, undefined]
+			],
+			rewrote: [],
+			headline: false,
+			said: true
+		}
+	]);
+	// row 5 rewrote row 3 of the same letter: that is one row, added once, not a rewrite
+	deepEqual(ch.get('l2'), [
+		{ wish: 'w-a', added: [[3, 5]], rewrote: [[1, 4]], headline: false, said: false }
+	]);
+	deepEqual(ch.get('l3'), [{ wish: 'w-a', added: [], rewrote: [], headline: true, said: false }]);
+	equal(ch.has('none'), false);
+	equal(changeLine(ch.get('l1')![0]), 'said it · added rows 1 (now 4), 2');
+	equal(changeLine(ch.get('l2')![0]), 'added row 3 (now 5) · rewrote row 1 as 4');
+	equal(
+		changeLine({ wish: 'w-a', added: [], rewrote: [], headline: false, said: false }),
+		'asked nothing new'
+	);
+});
+
+test('a row chains back through the rows it rewrote, and its letters are theirs too', () => {
+	const rows = [
+		{ n: 1, words: 'a', state: 'changed' as const, by_row: 3, letter: 'l1' },
+		{ n: 2, words: 'b', state: 'open' as const, letter: 'l1' },
+		{ n: 3, words: 'a2', state: 'changed' as const, by_row: 4, letter: 'l2' },
+		{ n: 4, words: 'a3', state: 'open' as const }
+	];
+	deepEqual(
+		rowChain(rows, rows[3]).map((r) => r.n),
+		[4, 3, 1]
+	);
+	deepEqual(
+		rowChain(rows, rows[1]).map((r) => r.n),
+		[2]
+	);
+	deepEqual([...rowLetters(rows, rows[3])], ['l2', 'l1']);
+	// a loop in by_row ends instead of spinning
+	const loop = [
+		{ n: 1, words: 'x', state: 'changed' as const, by_row: 2 },
+		{ n: 2, words: 'y', state: 'changed' as const, by_row: 1 }
+	];
+	deepEqual(
+		rowChain(loop, loop[0]).map((r) => r.n),
+		[1, 2]
+	);
 });
