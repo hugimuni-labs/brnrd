@@ -50,6 +50,10 @@ _TEXTS: dict[str, str] = {}
 
 
 def _iso(value) -> str:
+    # A ledger time is already UTC ISO text: its first 19 characters are the answer. A board
+    # recompute asks ~76,000 times, and parsing and formatting each was a tenth of it.
+    if type(value) is str and len(value) > 19 and value[10] == "T" and value.endswith("+00:00"):
+        return value[:19] + "Z"
     when = (datetime.fromtimestamp(value, timezone.utc) if isinstance(value, (int, float))
             else datetime.fromisoformat(value))
     return when.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -525,10 +529,11 @@ def _raise(step, fn, *args):
     fn(*args)
 
 
-def assemble(home: Home, facts: list, config, guard=_raise, told: dict | None = None) -> dict:
+def assemble(home: Home, facts: list, config, guard=_raise, told: dict | None = None,
+             skip: tuple[str, ...] = ()) -> dict:
     """The snapshot document, ``at`` included; pure reads of what is held.
 
-    Each section runs through ``guard`` as ``publisher.<section>``: the loop's
+    ``skip`` names sections a caller would drop: they are not built. Each section runs through ``guard`` as ``publisher.<section>``: the loop's
     guard leaves a section that raises out of this document and keeps its streak.
     """
     v = View(home, facts, config, told)
@@ -537,6 +542,8 @@ def assemble(home: Home, facts: list, config, guard=_raise, told: dict | None = 
                 "log": log, "wishes": lambda v: _wish_rows(v.told, v.facts)}
     doc = {"v": 1, "at": _iso(time.time())}
     for name, section in sections.items():
+        if name in skip:
+            continue
         guard(f"publisher.{name}", lambda name=name, section=section: doc.__setitem__(name, section(v)))
     return {k: val for k, val in doc.items() if val not in (None, [], {})}
 

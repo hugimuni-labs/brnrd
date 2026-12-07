@@ -3136,6 +3136,10 @@ def _hold_loop(home: Home, stop) -> int | None:
     return None
 
 
+#: The board's recomputes take about one part in this of a core, at most (``board.Parts``).
+BOARD_PACE = 10.0
+
+
 #: Seconds between walks of the runtime source for a hand edit.
 SOURCE_EVERY = 5.0
 
@@ -3304,7 +3308,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         from .gates import state_dir
         if config.board_port or config.reach_port or state_dir(home.root, config):
             from .board import Parts, Pusher
-            board = Parts(home, lambda: load_config(home.root), _log)
+            board = Parts(home, lambda: load_config(home.root), _log, pace=BOARD_PACE)
             threading.Thread(target=board.run, name="board", daemon=True).start()
             pusher = Pusher(board)
         # A managed checkout retries missing board assets even before the

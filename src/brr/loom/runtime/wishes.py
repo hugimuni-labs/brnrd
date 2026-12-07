@@ -397,12 +397,13 @@ def waits_on(found: dict[str, Wish], main: dict, *, now: float | None = None,
 
 def progress(found: dict[str, Wish], thread: str) -> dict | None:
     """A thread's plan is its person wishes: delivered or accepted over all not dropped."""
-    rows = [w for w in found.values() if w.thread == thread and w.sender == "person"
-            and w.state != "dropped"]
+    # ``state`` is worked out on every read: read it once per row.
+    rows = [(w, state) for w in found.values() if w.thread == thread and w.sender == "person"
+            and (state := w.state) != "dropped"]
     if not rows:
         return None
-    plan = {"done": sum(w.state in {"delivered", "accepted", "expired"} for w in rows), "total": len(rows)}
-    waiting = sorted((w for w in rows if w.open and w.state != "delivered"), key=lambda w: w.at)
+    plan = {"done": sum(state in {"delivered", "accepted", "expired"} for _, state in rows), "total": len(rows)}
+    waiting = sorted((w for w, state in rows if state not in SHUT and state != "delivered"), key=lambda w: w.at)
     if waiting:
         plan["next"] = waiting[0].line
     return plan
