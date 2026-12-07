@@ -547,6 +547,14 @@ def _label(kind):
     return CHOICES.get(kind, kind).split(':')[0].split(' (')[0].split(',')[0]
 
 
+def _page_url(home):
+    """The local page's address when that door already reaches the person, else ''."""
+    for _name, (kind, live, what) in door_states(home).items():
+        if kind == 'web' and live and isinstance(what, str) and what.startswith('at http'):
+            return what.removeprefix('at ').strip()
+    return ''
+
+
 def _walk_doors(home, doors, kinds, connect):
     """Connect each ticked door in turn; ``(paired, missed)``. Any one can be skipped, none is a dead end.
 
@@ -554,12 +562,16 @@ def _walk_doors(home, doors, kinds, connect):
     fails or is skipped is missed; the others still reach the person. The page
     on this computer comes last and needs nothing, so with it ticked setup
     always ends connected; switched off and nothing else connected, the list
-    comes back once, with one line, then setup stops.
+    comes back once, with one line, then setup stops. A page that already
+    reaches the person is that ending: its address, not a claim that nothing does.
     """
-    paired, done, tried, again = [], set(), [], True
+    paired, done, tried, again, page = [], set(), [], True, ''
     queue = sorted(doors, key=lambda k: k == 'web')
     while queue or (not done and again and 'web' in kinds and 'web' not in tried):
         if not queue:
+            page = _page_url(home)
+            if page:
+                break
             again = False
             print(f"  {style.dot()} No door connected yet; pick again (the page on this computer needs nothing).")
             queue = sorted(_choose_doors(home, kinds), key=lambda k: k == 'web')
@@ -580,9 +592,12 @@ def _walk_doors(home, doors, kinds, connect):
                 raise
             if answer.startswith('b'):
                 queue = sorted((k for k in _choose_doors(home, kinds) if k not in done), key=lambda k: k == 'web')
-    if not done:
-        raise ValueError('No door was connected, so brnrd cannot reach you yet; run brnrd setup again.')
     missed = [k for k in dict.fromkeys(tried) if k not in done]
+    if not done:
+        if page:
+            print(f"  {style.dot()} brnrd reaches you on the page for now: {page}")
+            return paired, missed
+        raise ValueError('No door was connected, so brnrd cannot reach you yet; run brnrd setup again.')
     if done == {'web'} and missed:
         print(f"  {style.dot()} brnrd reaches you on the page for now; add more: brnrd setup channel")
     elif missed:

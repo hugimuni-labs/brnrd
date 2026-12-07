@@ -34,6 +34,15 @@ MIN_LIFE_ENV = "BRNRD_FORGE_MIN_LIFE"
 MINT_PATH = "/v1/daemons/publishing-credential"
 
 
+def missing_gate(where) -> str:
+    """What a person reads when the cloud key is gone.
+
+    Setup signs the computer in again. The old daemon's ``account connect``
+    is not a command this loom runs.
+    """
+    return f"no cloud gate in {where}: run brnrd setup channel"
+
+
 def connected(state: Path) -> bool:
     """``state/gates`` holds a gate a client can use: cloud.json with a
     brnrd_url, and a token (cloud.token, or the legacy field in cloud.json).
@@ -79,7 +88,7 @@ def forge_token(state: Path, *, request=None, now=time.time, margin: float = MAR
     from brr.gates.cloud_credentials import _atomic_write_private
     gate = cloud._load_state_from_dir(state)
     if not gate.get("brnrd_url") or not gate.get("token"):
-        raise RuntimeError(f"no cloud gate in {state / 'gates'}: run brnrd account connect")
+        raise RuntimeError(missing_gate(state / "gates"))
     cred = (request or cloud._request)(gate["brnrd_url"], "POST", MINT_PATH,
                                        token=gate["token"], timeout=20)
     token = str(cred["token"])
@@ -101,8 +110,7 @@ def main(argv: list[str]) -> int:
         root, _how = resolve_home(home)
         state = state_dir(root, load_config(root))
         if state is None:
-            raise RuntimeError(f"no cloud gate in {root / 'loom' / 'gates'}: "
-                               "run brnrd account connect")
+            raise RuntimeError(missing_gate(root / "loom" / "gates"))
         try:
             margin = max(MARGIN, float(os.environ.get(MIN_LIFE_ENV) or 0))
         except ValueError:

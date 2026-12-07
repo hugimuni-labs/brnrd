@@ -426,7 +426,7 @@ def _refused_server():
     return server, seen
 
 
-def test_a_refused_token_is_named_and_relinked_only_on_yes(tmp_path):
+def test_a_refused_token_is_named_and_relinked_on_yes(tmp_path):
     """A 401 is plain words naming the account the gate holds. Yes clears the key and pairs again."""
     from brr.gates import cloud
     server, seen = _refused_server()
@@ -447,6 +447,30 @@ def test_a_refused_token_is_named_and_relinked_only_on_yes(tmp_path):
     assert 'account connect' not in text
     assert 'BrnrdAuthError' not in text
     assert '-> 401' not in text
+    assert ('POST', '/v1/accounts/pair') in seen
+    assert cloud._load_state_from_dir(tmp_path / 'loom')['token'] == 'bd_new'
+
+
+def test_a_refused_token_is_relinked_when_the_person_presses_enter(tmp_path):
+    """Plain Enter is the rerun: the refused key is not left in place."""
+    from brr.gates import cloud
+    server, seen = _refused_server()
+    url = f'http://127.0.0.1:{server.server_port}'
+    home = home_at(tmp_path)
+    _stale_gate(tmp_path, url)
+    env = dict(connector.environment(home, 'cloud'), BRNRD_URL=url)
+    script = Path(setup_channel.__file__).parent / 'connectors/relay/setup'
+    try:
+        done = subprocess.run([str(script)], env=env, input='\n', capture_output=True, text=True, timeout=60)
+    finally:
+        server.shutdown()
+    text = done.stdout + done.stderr
+    assert done.returncode == 0, text
+    assert 'account acc_sasha' in text
+    assert 'saved key was not accepted' in text
+    assert 'left in place' not in text
+    assert 'Open http://approve.example/BR-T' in done.stdout
+    assert 'account connect' not in text
     assert ('POST', '/v1/accounts/pair') in seen
     assert cloud._load_state_from_dir(tmp_path / 'loom')['token'] == 'bd_new'
 
@@ -473,6 +497,68 @@ def test_a_refused_token_stays_when_the_person_says_no(tmp_path):
     assert 'BrnrdAuthError' not in text
     assert not any(path == '/v1/accounts/pair' for _, path in seen)
     assert cloud._load_state_from_dir(tmp_path / 'loom')['token'] == 'stale-key'
+
+
+def test_a_dropped_key_tells_the_person_to_run_setup_channel(tmp_path, capsys):
+    """Relay in, relay out, and both gate lines: a key that was here and is gone names setup."""
+    from brr.loom.runtime import gates
+    home = home_at(tmp_path)
+    gate = tmp_path / 'loom' / 'gates'
+    gate.mkdir()
+    (gate / 'cloud.json').write_text(json.dumps({'brnrd_url': 'https://brnrd.dev', 'account_id': 'acc_sasha'}))
+    token = gate / 'cloud.token'
+    token.write_text('stale-key\n')
+    token.unlink()
+    (tmp_path / 'loom' / 'config.toml').write_text('name = "brnrd"\n')
+    assert gates.connected(tmp_path / 'loom') is False
+
+    with pytest.raises(RuntimeError, match='run brnrd setup channel') as raised:
+        gates.forge_token(tmp_path / 'loom')
+    assert 'account connect' not in str(raised.value)
+    assert str(gate) in str(raised.value)
+
+    assert gates.main(['--home', str(tmp_path)]) == 1
+    verb = capsys.readouterr().err
+    assert 'forge-token:' in verb
+    assert 'run brnrd setup channel' in verb
+    assert 'account connect' not in verb
+    assert str(gate) in verb
+
+    folder = Path(setup_channel.__file__).parent / 'connectors/relay'
+    env = connector.environment(home, 'relay')
+    letter = tmp_path / 'letter.md'
+    letter.write_text('hello\n')
+    for name in ('in', 'out'):
+        done = subprocess.run([str(folder / name), str(letter)], env=env,
+                              capture_output=True, text=True, timeout=30)
+        text = done.stdout + done.stderr
+        assert done.returncode != 0, text
+        assert 'Traceback' not in text
+        assert 'run brnrd setup channel' in text
+        assert 'account connect' not in text
+        assert 'loom/gates' in text
+
+
+def test_a_failed_relay_on_a_live_page_ends_with_the_page_link(tmp_path, monkeypatch, capsys):
+    """The page already reaches the person. A relay that fails names that page, and setup ends."""
+    import io
+    monkeypatch.setenv('BRNRD_URL', 'http://127.0.0.1:1')
+    assert setup_channel.main(['--home', str(tmp_path), '--kind', 'web', '--person', 'ada', '--wait', '0']) == 0
+    port = load_config(tmp_path).board_port
+    url = f'http://127.0.0.1:{port}'
+    assert setup_channel.door_states(Home(tmp_path))['web'] == ('web', True, f'at {url}')
+    set_value(tmp_path, 'connectors', [*load_config(tmp_path).connectors, 'relay=relay'])
+    monkeypatch.setattr('sys.stdin', io.StringIO('\n\n\n'))
+    capsys.readouterr()
+    try:
+        code = setup_channel.main(['channel', '--home', str(tmp_path), '--person', 'ada', '--wait', '0'])
+    except SystemExit as exc:
+        pytest.fail(f'setup ended with {exc}: {capsys.readouterr().out}')
+    out = capsys.readouterr().out
+    assert code == 0
+    assert 'cannot reach you yet' not in out
+    assert url in out
+    assert 'on the page for now' in out
 
 
 def test_a_gate_the_server_does_not_answer_is_left_alone(tmp_path):

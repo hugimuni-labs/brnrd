@@ -94,7 +94,8 @@ def _attach(letter, platform, chat, reply_to, client):
 
 
 if __name__ == '__main__':
+    from brr.loom.runtime.gates import missing_gate
     config, state, gate = settings()
     if gate is None:
-        sys.exit('relay: no cloud gate in loom/gates: run brnrd account connect')
+        sys.exit('relay: ' + missing_gate('loom/gates'))
     sys.exit(deliver(Path(sys.argv[1]), state, RelayClient(gate)))

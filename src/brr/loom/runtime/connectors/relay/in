@@ -229,9 +229,10 @@ def poll_forever(drop, state, client, lock, stop, log=stamped, clock=time.monoto
 
 
 if __name__ == '__main__':
+    from brr.loom.runtime.gates import missing_gate
     config, state, gate = settings()
     if gate is None:
-        sys.exit('relay: no cloud gate in loom/gates: run brnrd account connect')
+        sys.exit('relay: ' + missing_gate('loom/gates'))
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
