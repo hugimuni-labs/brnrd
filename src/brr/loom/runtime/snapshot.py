@@ -52,7 +52,7 @@ _TEXTS: dict[str, str] = {}
 def _iso(value) -> str:
     # A ledger time is already UTC ISO text: its first 19 characters are the answer. A board
     # recompute asks ~76,000 times, and parsing and formatting each was a tenth of it.
-    if type(value) is str and len(value) > 19 and value[10] == "T" and value.endswith("+00:00"):
+    if type(value) is str and len(value) > 19 and value[10] == "T" and value[19] in ".+" and value.endswith("+00:00"):
         return value[:19] + "Z"
     when = (datetime.fromtimestamp(value, timezone.utc) if isinstance(value, (int, float))
             else datetime.fromisoformat(value))

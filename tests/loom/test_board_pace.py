@@ -82,7 +82,7 @@ def test_no_pace_computes_every_change(paced):
 
 @pytest.mark.parametrize("value", [
     "2026-12-07T07:04:30.031021+00:00", "2026-12-07T07:04:30+00:00", "2026-12-07T09:04:30+02:00",
-    "2026-12-07T07:04:30Z", 1796627070.9,
+    "2026-12-07T07:04:30Z", 1796627070.9, "2026-12-07T07:04+00:00", "2026-12-07T07:04:30.5+00:00",
 ])
 def test_a_shortcut_time_reads_as_the_parsed_one(value):
     when = (datetime.fromtimestamp(value, timezone.utc) if isinstance(value, float)
