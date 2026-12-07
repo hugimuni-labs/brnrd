@@ -681,7 +681,8 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
                echo: list[str] | None = None, reopen: bool = False,
                ask_for: str | None = None, attach: str | None = None,
                triage: tuple[str, str] | None = None, receipt: bool = False,
-               may_deliver: bool = False, page: tuple[str, str] | None = None) -> str:
+               may_deliver: bool = False, page: tuple[str, str] | None = None,
+               without: str | None = None) -> str:
     """Write one letter (or note) into port/out, with the wish stamps it carries.
 
     ``receipt`` is the loom's own letter for a verified delivery (verbs_wishes): its words are
@@ -811,7 +812,7 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         raise PortError(OPEN_NEEDS_WISH)
     stem = mint(5)
     letter_id = f"{sender}/{stem}"
-    wish_stamps, results, cited = [], [], set()
+    wish_stamps, results, cited, need_rows = [], [], set(), []
     letters: dict = {}
     if triage is not None:
         from .dispositions import triage as triage_field
@@ -871,6 +872,10 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
                 stamp = wish_fact(facts, by="strand:" + sender, ident=ident, says=says, line=wished,
                                   thread=opening or (own_thread(Path(room)) if ident == "new" else None))
                 admit(stamp)
+                rows = _need_facts(facts, stamp, item, re, letters, says, sender)
+                for row in rows:
+                    admit(row)
+                need_rows += rows
                 refs_of = [result_of(raw) for raw in item.get("refs") or ()]
             except ValueError as exc:
                 raise PortError(f"send: {exc}") from exc
@@ -916,9 +921,10 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         from .project import sender_threads
         if is_person(letters[re]) and sender_threads(facts).get(sender) == home.main_thread():
             try:
-                carried = _carried(home, facts, wish_stamps, re, thread_of(to), sender)
+                carried, rows = _carried(home, facts, wish_stamps, re, thread_of(to), sender, without=without)
             except ValueError as exc:
                 raise PortError(f"send: {exc}") from exc
+            need_rows += rows
             wish_stamps += carried
             if echo is not None:
                 echo += [f"{s.data['wish']} → thread:{s.data['thread']}" if s.id.startswith("wish:")
@@ -1062,6 +1068,8 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
             append(home, fact)
         for stamp in wish_stamps:
             append(home, stamp)
+        for row in need_rows:
+            append(home, row)
     if results:
         from .ledger import append
         for result in results:
@@ -1127,19 +1135,48 @@ def _inferred_round(facts, answers: str, letter_id: str, sender: str, body: str,
     return [fact]
 
 
-def _carried(home, facts, stamped, re, target, sender) -> list:
+def _need_facts(facts, stamp, item, re, letters, says, sender) -> list:
+    """``--need`` rows for one ``--wish`` group, or the refusal of a first stamp that says none.
+
+    The first stamp of a person's letter onto an existing wish must add a row, change
+    one (``7:"<words>"``) or say the letter asks nothing new of it (``--no-need``)."""
+    from .dispositions import is_person
+    from .needs import birth_facts
+    from .wishes import Wish, wishes
+    needs, no_need = list(item.get("needs") or ()), bool(item.get("no_need"))
+    ident = stamp.data["wish"]
+    if needs and no_need:
+        raise ValueError(f"--wish {ident}: --need or --no-need, not both")
+    if not needs:
+        # A birth is exempt: its line is what the letter asks, and the loom drafts no row from it.
+        if not no_need and stamp.id != ident and re in letters and is_person(letters[re]):
+            known = wishes(facts).get(ident)
+            if known is not None and not any(say.letter == re for say in known.says):
+                raise ValueError(
+                    f"--wish {ident}: the first stamp of {re} onto it says what it asks of the wish: "
+                    '--need "<words>" (a new row), --need <n>:"<words>" (row n changed), '
+                    "or --no-need (it asks nothing new)")
+        return []
+    wish = wishes(facts).get(ident) or Wish(ident)
+    source = says[0].row() if says else {"proposal": True}
+    return birth_facts(wish, needs, by="strand:" + sender, source=source)
+
+
+def _carried(home, facts, stamped, re, target, sender, without=None) -> tuple[list, list]:
     """The home thread forwarding a person letter carries the wish it says.
 
-    The first forward moves the wish to the target thread; a later forward of
-    the same letter, once the wish has left home, makes a child wish there.
+    The first forward moves the wish to the target thread, rows and all; a later
+    forward of the same letter, once the wish has left home, makes a child wish
+    there, which takes the parent's waiting rows (``--without`` leaves some out).
     """
+    from .needs import carried_facts, numbers
     from .registry import admit
     from .verbs_wishes import say_span, wish_fact
     from .wishes import wishes
     seen = [*facts, *stamped]
     known = wishes(seen)
     says_re = {w.id for w in known.values() if any(say.letter == re for say in w.says)}
-    out = []
+    out, rows = [], []
     for ident in sorted(says_re):
         wish = known[ident]
         if wish.parent in says_re or wish.thread == target or any(
@@ -1150,9 +1187,13 @@ def _carried(home, facts, stamped, re, target, sender) -> list:
         else:
             stamp = wish_fact(seen, by="strand:" + sender, ident="new", line=wish.line,
                               thread=target, parent=ident, says=[say_span(re, facts)])
+            for row in carried_facts(wish, stamp.data["wish"], by="strand:" + sender,
+                                     without=numbers(without) if without else ()):
+                admit(row)
+                rows.append(row)
         admit(stamp)
         out.append(stamp)
-    return out
+    return out, rows
 
 
 def write_reincarnate(room: Path, why: str, *, fresh: bool = False,

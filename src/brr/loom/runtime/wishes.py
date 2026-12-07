@@ -1,4 +1,4 @@
-"""Wishes are a projection of four facts, never a second store."""
+"""Wishes are a projection of ledger facts (``wish`` and its ``wish.*`` kinds), never a second store."""
 
 from __future__ import annotations
 
@@ -86,6 +86,8 @@ class Wish:
     origin: str = "derived"
     born: str = ""
     lefts: list[dict] = field(default_factory=list)
+    # The person's requirements, by row number (needs.py): kept, never replaced whole like a left.
+    needs: dict[int, dict] = field(default_factory=dict)
     stamps: list[dict] = field(default_factory=list)
     # An ask's answer: the first letter of whoever it waits on that replies to it,
     # cites it, replies to a letter that raised it, or is stamped on it.
@@ -174,7 +176,8 @@ def wishes(facts: Iterable[Fact]) -> dict[str, Wish]:
     found: dict[str, Wish] = {}
     for fact in ordered:
         if fact.kind not in {"wish", "wish.read", "wish.result", "wish.verdict", "wish.left",
-                             "wish.top", "wish.pick", "wish.goal", "ask.deferred", "wish.reopened", "ask.presentation"}:
+                             "wish.top", "wish.pick", "wish.goal", "ask.deferred", "wish.reopened", "ask.presentation",
+                             "wish.need"}:
             continue
         d = fact.data
         ident = d["wish"]
@@ -206,6 +209,11 @@ def wishes(facts: Iterable[Fact]) -> dict[str, Wish]:
                 wish.steps = d["steps"]
                 wish.rec = d["rec"]
                 wish.presentation = fact.id
+                continue
+            if fact.kind == "wish.need":
+                # A requirement is the plan's contract, not news: the wish's age stays the last stamp's.
+                from .needs import fold
+                fold(wish, fact)
                 continue
             if fact.kind == "ask.deferred":
                 at = datetime.fromisoformat(fact.at).timestamp()
@@ -241,6 +249,8 @@ def wishes(facts: Iterable[Fact]) -> dict[str, Wish]:
             else:
                 wish.verdict = dict(d, at=fact.at, writer=fact.by, id=fact.id)
         wish.at = fact.at
+    from .needs import cross
+    cross(found)
     asked = [w for w in found.values() if w.sender == "resident"]
     if asked:
         _answer(asked, letters, ordered)
@@ -334,7 +344,7 @@ def _answer(asked: list[Wish], letters: dict, ordered: list[Fact]) -> None:
         ask.answer = next((i for i in sorted(near, key=place.__getitem__) if answers(letters[i])), "")
 
 
-WISH_KINDS = ("wish", "wish.read", "wish.result", "wish.verdict", "wish.left", "wish.top", "wish.pick", "wish.goal",
+WISH_KINDS = ("wish", "wish.read", "wish.result", "wish.verdict", "wish.left", "wish.need", "wish.top", "wish.pick", "wish.goal",
               # A merged result reads delivered only by the commit the loom runs: without
               # loom.started here, told() keeps a finished wish granting and Next build.
               "loom.started",
@@ -666,6 +676,11 @@ def wish_tree(wish: Wish, bodies: dict[str, str] | None = None, rows=(), *, plan
     lines = [wish_line(wish)]
     if wish.sender == "resident":
         return lines
+    from .needs import count_line, row_line, waiting
+    if wish.needs:
+        # One count line and the first five waiting rows; the whole list is one read away.
+        lines.append(f"  {count_line(wish)} · whole list: wish {wish.id} --needs")
+        lines += [f"    {row_line(row)}" for row in waiting(wish)[:5]]
     refs = list(dict.fromkeys(r["ref"] for r in wish.results))
     if refs:
         more = f" · +{len(refs) - 5}" if len(refs) > 5 else ""
@@ -690,6 +705,12 @@ def wish_tree(wish: Wish, bodies: dict[str, str] | None = None, rows=(), *, plan
     return lines
 
 
+def _delivered_lines(wish: Wish) -> list[str]:
+    """A delivered wish's one line, and its count line while rows it left wait."""
+    from .needs import count_line, waiting
+    return [wish_line(wish)] + ([f"  {count_line(wish)}"] if waiting(wish) else [])
+
+
 def wake_wishes(facts: Iterable[Fact], thread: str, plan_rows=(), told: dict | None = None) -> str:
     facts = list(facts)
     told = wishes(facts) if told is None else told
@@ -712,7 +733,7 @@ def wake_wishes(facts: Iterable[Fact], thread: str, plan_rows=(), told: dict | N
     # it takes its one line, without the tree, instead of crowding the README out.
     plans = wish_plans({w.id: w for w in rows[:20]}, facts, thread=thread)
     section += "".join(line + "\n" for w in rows[:20]
-                       for line in ([wish_line(w)] if w.state == "delivered" else wish_tree(w, bodies, plan_rows, plan=plans[w.id])))
+                       for line in (_delivered_lines(w) if w.state == "delivered" else wish_tree(w, bodies, plan_rows, plan=plans[w.id])))
     if len(rows) > 20:
         section += f"+{len(rows) - 20} more · wishes --thread {thread}\n"
     return section

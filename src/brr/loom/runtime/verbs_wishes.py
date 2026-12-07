@@ -149,6 +149,20 @@ def _wish_arguments(parser):
                         help="how the person answered this ask: took the rec, changed it, or said never")
     parser.add_argument("--left", action="append", default=[],
                         help="a step still to do; repeat for each, the whole list (or: same)")
+    parser.add_argument("--need", action="append", default=[],
+                        help='a requirement row: "<words>", <n>:"<new words>" to replace row n, '
+                             "or <n> with --met or --dropped")
+    parser.add_argument("--no-need", dest="no_need", action="store_true",
+                        help="with --say: the cited letter asks nothing new of this wish")
+    parser.add_argument("--needs", action="store_true", help="list every requirement row of the wish")
+    parser.add_argument("--met", metavar="KIND:REF", help="with --need <n>: the receipt that meets row n")
+    parser.add_argument("--dropped", action="store_true",
+                        help="with --need <n> and --say <letter>: the person let row n go")
+    parser.add_argument("--proposed", action="store_true",
+                        help="with --need: the row is my proposal, waiting on the person")
+    parser.add_argument("--source", metavar="FILE", help="with --need: the row comes from this file of the person's")
+    parser.add_argument("--not-yet", dest="not_yet", metavar="N,N",
+                        help="with --deliver: waiting rows this delivery does not meet, named to the person")
 
 
 def cmd_wish(args):
@@ -164,6 +178,14 @@ def cmd_wish(args):
             _retype_ask(home, facts, args, by, thread)
             print(args.id)
             return 0
+        if (args.needs or args.met is not None or args.dropped
+                or (args.need and not args.say and not any(x is not None for x in (
+                    args.line, args.sender, args.thread, args.parent)))):
+            return _cmd_needs(home, facts, args, by)
+        if args.not_yet is not None and not args.deliver:
+            raise ValueError("--not-yet goes with --deliver")
+        if (args.proposed or args.source is not None) and not args.need:
+            raise ValueError("--proposed and --source go with --need")
         if args.force and args.drop is None:
             raise ValueError("--force requires --drop")
         if args.goal is not None:
@@ -236,6 +258,16 @@ def cmd_wish(args):
                 if result_kind == "host":
                     data.update(store_host_file(home, ref))
                 if args.deliver:
+                    from .needs import held_delivery, row_line
+                    holding, named = held_delivery(found[args.id], args.not_yet)
+                    if holding:
+                        raise ValueError(
+                            f"{args.id} has {len(holding)} waiting row(s) this delivery does not name: "
+                            + " | ".join(row_line(r, 80) for r in holding)
+                            + f". Meet each (wish {args.id} --need <n> --met kind:ref), or name what this "
+                            "delivery leaves: --not-yet " + ",".join(str(r["n"]) for r in holding))
+                    if named:
+                        data["not_yet"] = [r["n"] for r in named]
                     held = _verified(home, facts, data)
                     if held is not None:
                         left = _held_left(args, facts, by, held, left)
@@ -254,8 +286,15 @@ def cmd_wish(args):
                              "ref": args.ref if args.accept else args.drop})
             fact = Fact(kind=kind, by=by, id=kind + ":" + mint(12), data=data)
         else:
+            if args.need and args.no_need:
+                raise ValueError("--need or --no-need, not both")
+            if args.no_need and not args.say:
+                raise ValueError("--no-need goes with --say <letter>")
+            says = [say_span(s, facts) for s in args.say]
+            if by.startswith("strand:") and args.id != "new" and not args.need and not args.no_need:
+                _first_stamp_says_need(facts, args.id, says)
             fact = wish_fact(facts, by=by, ident=args.id,
-                             says=[say_span(s, facts) for s in args.say], line=args.line,
+                             says=says, line=args.line,
                              thread=args.thread or (thread if args.id == "new" else None), sender=args.sender,
                              parent=args.parent)
         target = fact.data["thread"] if "thread" in fact.data else wishes(facts)[args.id].thread
@@ -286,6 +325,9 @@ def cmd_wish(args):
             if current.verdict or not args.ref or not args.ref.strip():
                 raise ValueError("implied close needs an unjudged wish and --ref evidence")
         append(home, fact)
+        if fact.kind == "wish":
+            for row in _touch_rows(facts, fact, args, by):
+                append(home, row)
         if closing:
             _tell_closed(home, args, current, thread)
         if left is not None:
@@ -313,6 +355,106 @@ def cmd_wish(args):
         return 0
     except (ValueError, OSError, RuntimeError) as exc:
         return refuse("wish", exc)
+
+
+def _first_stamp_says_need(facts, ident, says) -> None:
+    """A strand's first stamp of a person's letter onto a wish names a row or says it carries none."""
+    from .dispositions import is_person, letter_index
+    letters = letter_index(facts)
+    current = wishes(facts).get(ident)
+    for say in says:
+        letter = letters.get(say.letter)
+        if letter is None or not is_person(letter):
+            continue
+        if current is None or not any(s.letter == say.letter for s in current.says):
+            raise ValueError(
+                f"the first stamp of {say.letter} onto {ident} says what it asks of the wish: "
+                '--need "<words>" (a new row), --need <n>:"<words>" (row n changed), '
+                "or --no-need (it asks nothing new)")
+
+
+def _touch_rows(facts, fact, args, by) -> list:
+    """Rows written beside a touch: ``--need`` with ``--say``, and a child's carried rows."""
+    from .needs import birth_facts, carried_facts
+    from .wishes import Wish
+    ident = fact.data["wish"]
+    rows = []
+    if args.need:
+        current = wishes(facts).get(ident) or Wish(ident)
+        says = fact.data.get("says") or []
+        rows += birth_facts(current, args.need, by=by, source=_need_source(args, says),
+                            state="proposed" if args.proposed else "open")
+    if (fact.id == ident and fact.data.get("parent") and fact.data.get("from") != "resident"):
+        parent = wishes(facts).get(fact.data["parent"])
+        if parent is not None and parent.needs:
+            rows += carried_facts(parent, ident, by=by)
+    return rows
+
+
+def _need_source(args, says) -> dict:
+    if says:
+        return says[0] if isinstance(says[0], dict) else Say.read(says[0]).row()
+    if args.source is not None:
+        return {"file": args.source}
+    if args.proposed:
+        return {"proposal": True}
+    raise ValueError("a row names its source: --say <letter>, --source <file of theirs>, or --proposed")
+
+
+def _cmd_needs(home, facts, args, by) -> int:
+    """``--needs`` reads; ``--need`` alone adds rows; ``--need <n> --met|--dropped`` settles one."""
+    from .needs import birth_facts, listing, numbers, state_fact
+    current = wishes(facts).get(args.id)
+    if current is None:
+        raise ValueError(f"no wish {args.id}")
+    others = (args.read, args.result, args.accept, args.drop, args.goal, args.top, args.pick, args.answer,
+              args.wait, args.until, args.not_yet)
+    if args.left or args.deliver or args.clear_wait or args.no_need or any(x is not None for x in others):
+        raise ValueError("--need, --needs, --met and --dropped take no other wish change")
+    if args.needs:
+        if args.need or args.met is not None or args.dropped:
+            raise ValueError("--needs only reads")
+        print(listing(current))
+        return 0
+    if args.met is not None or args.dropped:
+        if args.met is not None and args.dropped:
+            raise ValueError("--met or --dropped, not both")
+        ns = numbers(args.need)
+        if len(ns) != 1 or len(args.need) != 1:
+            raise ValueError("--met and --dropped settle one row: --need <n>")
+        n = ns[0]
+        if args.met is not None:
+            from .verify import check
+            from .dispositions import result_of
+            result = result_of(args.met)
+            row = current.needs.get(n)
+            if row is None:
+                raise ValueError(f"--need {n}: {args.id} has no row {n}")
+            checked = check(home, facts, result["kind"], result["ref"], str(row["words"]))
+            if not checked.ok:
+                raise ValueError(f"--met {args.met}: not borne out: {checked.line}")
+            fact = state_fact(current, n, "met", by=by, ref=f"{result['kind']}:{result['ref']}",
+                              **{"word" if checked.word else "verified": checked.line})
+        else:
+            if len(args.say) != 1:
+                raise ValueError("--dropped names the person's letter that let it go: --say <letter>")
+            say = say_span(args.say[0], facts)
+            from .dispositions import is_person, letter_index
+            letter = letter_index(facts).get(say.letter)
+            if letter is None or not is_person(letter):
+                raise ValueError("--dropped: only a person's letter drops a row")
+            fact = state_fact(current, n, "dropped", by=by, why=f"dropped on {say.letter}")
+        append(home, fact)
+        print(f"{args.id} row {n}: {fact.data['state']}")
+        return 0
+    rows = birth_facts(current, args.need, by=by, source={}, state="proposed" if args.proposed else "open")
+    source = _need_source(args, [])
+    for row in rows:
+        row.data["source"] = source
+    for row in rows:
+        append(home, row)
+    print("\n".join(f"{args.id} row {row.data['n']}" for row in rows))
+    return 0
 
 
 def _answer_fact(args, facts, by):
@@ -512,6 +654,10 @@ def _tell_delivered(home, args, wish, result, thread) -> None:
         home_dir = str(Path.home())
         ref = "~" + ref[len(home_dir):] if ref.startswith(home_dir + "/") else ref
     body = f"delivered &{wish.id}: {wish.line}\n{result['line']}: {ref}\n"
+    from .needs import delivery_line
+    rows = delivery_line(wish, [wish.needs[n] for n in result.get("not_yet") or () if n in wish.needs])
+    if rows:
+        body += rows + "\n"
     for said in (result.get("verified"), result.get("word"), result.get("weakened")):
         # In a chat, the check that only restates the path above ("<path> is on this machine")
         # is the ledger's, not the person's: it stays on the wish.result fact.

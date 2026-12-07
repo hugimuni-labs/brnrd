@@ -154,7 +154,7 @@ def test_a_reply_that_touched_no_wish_says_so_once_and_names_what_the_letter_poi
     assert f"{plain} touched no wish\n" in quiet.stderr
     # A reply that steers a wish touched one: nothing to say.
     steer = inject_letter(home.root, to="thread:work", body="hovered column again")
-    stamped = cli(["send", "--room", str(seat), "--to", "thread:other", "--re", steer, "--wish", old, "ok"])
+    stamped = cli(["send", "--room", str(seat), "--to", "thread:other", "--re", steer, "--wish", old, "--no-need", "ok"])
     assert stamped.returncode == 0 and "touched no wish" not in stamped.stderr
 
 

@@ -194,6 +194,7 @@ def _wish_rows(told, facts) -> list[dict]:
 
     def last(wish):
         return max((_when(r["at"]) for r in wish.results), default=_when(wish.at))
+    from .needs import board_rows
     plans = wish_plans(told, facts)
     rows = []
     for w in sorted(told.values(), key=lambda w: (not w.open, -last(w).timestamp(), w.id))[:WISHES]:
@@ -219,6 +220,8 @@ def _wish_rows(told, facts) -> list[dict]:
             "left": _bare({"steps": left["steps"], "gen": left["gen"], "by": left["by"],
                            "at": _iso(left["at"])}) if left else None,
             "steered": [i for letters in since for i in letters],
+            # The person's requirements: total, met, open and proposed counts for the x/y bar, then the rows.
+            "needs": board_rows(w) if w.needs else None,
             "verdict": _bare({"as": w.verdict["as"], "evidence": w.verdict.get("evidence"),
                               "at": _iso(w.verdict["at"])}) if w.verdict else None,
             "answer": {"verdict": answer.data["verdict"], "at": _iso(answer.at),

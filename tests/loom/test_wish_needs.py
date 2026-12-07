@@ -1,0 +1,117 @@
+"""A wish's requirements as rows (wish.need): written by a stamp, shown at the wake, answered at delivery."""
+from brr.loom.runtime.ledger import inject_letter, read_facts
+from brr.loom.runtime.wishes import wake_wishes, wishes
+from test_wishes import command, heard, ledger  # noqa: F401 - fixture
+
+
+def rows(home, ident):
+    return wishes(read_facts(home))[ident].needs
+
+
+def test_a_stamp_of_a_new_letter_says_what_it_asks(ledger):
+    home, seat = ledger
+    ident = heard(home, seat, "Make the landing")
+    later = inject_letter(home.root, to="thread:work", body="Keep the mock's headline and type")
+    refused = command(home, seat, "send", "--re", later, "--to", "thread:other", "--wish", ident, "on it", ok=False)
+    assert "--need" in refused and "--no-need" in refused
+    command(home, seat, "send", "--re", later, "--to", "thread:other", "--wish", ident,
+            "--need", "the mock's headline and type", "on it")
+    row = rows(home, ident)[1]
+    assert (row["words"], row["state"], row["source"]["letter"]) == ("the mock's headline and type", "open", later)
+    # The same letter again is a reply, not a new say: no row owed.
+    command(home, seat, "send", "--re", later, "--to", "thread:other", "--wish", ident, "still on it")
+    third = inject_letter(home.root, to="thread:work", body="thanks")
+    command(home, seat, "send", "--re", third, "--to", "thread:other", "--wish", ident, "--no-need", "ok")
+    assert len(rows(home, ident)) == 1
+
+
+def test_wish_say_alone_is_held_to_the_same_rule(ledger):
+    home, seat = ledger
+    ident = heard(home, seat, "Make the landing")
+    later = inject_letter(home.root, to="thread:work", body="and the wheel on the first screen")
+    assert "--need" in command(home, seat, "wish", ident, "--say", later, ok=False)
+    command(home, seat, "wish", ident, "--say", later, "--need", "the wheel on the first screen")
+    assert rows(home, ident)[1]["words"] == "the wheel on the first screen"
+
+
+def test_a_change_is_a_new_row_and_the_old_one_stays_readable(ledger):
+    home, seat = ledger
+    ident = heard(home, seat, "Make the landing")
+    command(home, seat, "wish", ident, "--need", "five camera shots", "--proposed")
+    command(home, seat, "wish", ident, "--need", "1:six screens from his handover file",
+            "--source", "brnrd-landing-handover.html")
+    found = rows(home, ident)
+    assert found[1]["state"] == "changed" and found[1]["by_row"] == 2
+    assert found[2]["replaces"] == 1 and found[2]["source"] == {"file": "brnrd-landing-handover.html"}
+    listing = command(home, seat, "wish", ident, "--needs")
+    assert "rows: 1 · 0 met · 1 open" in listing and "[changed] five camera shots · by row 2" in listing
+    assert "no row 9" in command(home, seat, "wish", ident, "--need", "9:words", ok=False)
+    assert "names its source" in command(home, seat, "wish", ident, "--need", "unsourced", ok=False)
+
+
+def test_delivery_is_held_by_waiting_rows_unless_it_names_them(ledger, tmp_path):
+    home, seat = ledger
+    ident = heard(home, seat, "Make the landing")
+    command(home, seat, "wish", ident, "--need", "the headline", "--source", "mock.html")
+    command(home, seat, "wish", ident, "--need", "the story shots", "--source", "mock.html")
+    shipped = tmp_path / "landing.html"
+    shipped.write_text("<h1>")
+    deliver = ("wish", ident, "--result", f"file:{shipped}", "--line", "the landing", "--deliver")
+    refused = command(home, seat, *deliver, ok=False)
+    assert "2 waiting row(s)" in refused and "--not-yet 1,2" in refused
+    command(home, seat, "wish", ident, "--need", "1", "--met", f"file:{shipped}")
+    assert rows(home, ident)[1]["state"] == "met"
+    assert "--not-yet 2" in command(home, seat, *deliver, ok=False)
+    assert "no waiting row 1" in command(home, seat, *deliver, "--not-yet", "1", ok=False)
+    command(home, seat, *deliver, "--not-yet", "2")
+    result = wishes(read_facts(home))[ident].results[-1]
+    assert result["delivered"] and result["not_yet"] == [2]
+
+
+def test_only_a_person_letter_drops_a_row(ledger):
+    home, seat = ledger
+    ident = heard(home, seat, "Make the landing")
+    command(home, seat, "wish", ident, "--need", "a playground", "--proposed")
+    assert "--say" in command(home, seat, "wish", ident, "--need", "1", "--dropped", ok=False)
+    letter = inject_letter(home.root, to="thread:work", body="no playground")
+    command(home, seat, "wish", ident, "--need", "1", "--dropped", "--say", letter)
+    assert rows(home, ident)[1]["state"] == "dropped"
+    assert "rows: 0" in command(home, seat, "wish", ident, "--needs")
+
+
+def test_a_child_takes_the_parents_waiting_rows_and_meets_them_back(ledger):
+    home, seat = ledger
+    parent = heard(home, seat, "Make the landing")
+    command(home, seat, "wish", parent, "--need", "the headline", "--source", "mock.html")
+    command(home, seat, "wish", parent, "--need", "the shots", "--source", "mock.html")
+    command(home, seat, "wish", parent, "--need", "1", "--met", "letter:x")
+    child = command(home, seat, "wish", "new", "--line", "the shots", "--parent", parent, "--thread", "other")
+    carried = rows(home, child)
+    assert list(carried) == [1] and carried[1]["of"] == {"wish": parent, "n": 2}
+    command(home, seat, "wish", child, "--need", "1", "--met", "letter:y")
+    assert rows(home, parent)[2]["state"] == "met" and rows(home, parent)[2]["via"] == child
+
+
+def test_the_wake_shows_a_count_line_and_the_first_waiting_rows(ledger):
+    home, seat = ledger
+    ident = heard(home, seat, "Make the landing")
+    for i in range(7):
+        command(home, seat, "wish", ident, "--need", f"row {i}", "--source", "mock.html")
+    assert "bare number" in command(home, seat, "wish", ident, "--need", "8", "--proposed", ok=False)
+    command(home, seat, "wish", ident, "--need", "a proposal", "--proposed")
+    command(home, seat, "wish", ident, "--need", "1", "--met", "letter:x")
+    section = wake_wishes(read_facts(home), "work")
+    assert f"rows: 8 · 1 met · 6 open · 1 proposed, waiting on the person · whole list: wish {ident} --needs" in section
+    assert "2. [open] row 1" in section and "6. [open] row 5" in section and "7. [open]" not in section
+
+
+def test_the_board_data_carries_counts_for_the_bar(ledger):
+    from brr.loom.runtime.needs import board_rows
+    home, seat = ledger
+    ident = heard(home, seat, "Make the landing")
+    command(home, seat, "wish", ident, "--need", "a", "--source", "f")
+    command(home, seat, "wish", ident, "--need", "b", "--proposed")
+    command(home, seat, "wish", ident, "--need", "1", "--met", "letter:x")
+    data = board_rows(wishes(read_facts(home))[ident])
+    assert {k: data[k] for k in ("total", "met", "open", "proposed")} == {"total": 2, "met": 1, "open": 0, "proposed": 1}
+    assert [r["n"] for r in data["rows"]] == [2, 1]

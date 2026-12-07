@@ -451,8 +451,9 @@ def letters_of(facts, typed: dict | None = None, told: dict | None = None) -> tu
                 says.append({"id": ident, "quote": body[offset:], "cites": "whole"})
             else:
                 says.append({"id": ident, "quote": body[offset:offset + size], "cites": "span"})
+        from .needs import board_rows
         every.append(dict(entry, **{k: v for k, v in links.items() if v}, at=_iso(heard.get(w.id, w.at)),
-                          says=says, sender=w.sender,
+                          says=says, sender=w.sender, needs=board_rows(w) if w.needs else None,
                           results=[{k: _iso(v) if k == "at" else v for k, v in r.items()
                                     if k in {"kind", "ref", "line", "delivered", "at", "delivery_id"}} for r in w.results],
                           verdict={k: _iso(v) if k == "at" else v for k, v in w.verdict.items()

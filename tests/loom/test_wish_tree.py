@@ -80,7 +80,7 @@ def test_a_steer_after_the_left_is_asked_again_and_shown_at_wake(body):
     command(home, seat, "wish", wish, "--left", "freeze hover")
     assert left_line(home) == ""
     steer = inject_letter(home.root, to="thread:work", body="Also while the sheet is open")
-    command(home, seat, "wish", wish, "--say", steer)
+    command(home, seat, "wish", wish, "--say", steer, "--no-need")
     assert left_line(home) == f"left? {wish} (steered: {steer})"
     assert f'steered since: {steer} "Also while the sheet is open"' in wake(seat)
     assert f"{wish} (steered: {steer})" in json.loads(stop(seat))["reason"]
