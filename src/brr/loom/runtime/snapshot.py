@@ -219,7 +219,8 @@ def _wish_rows(told, facts) -> list[dict]:
             "wait": _bare({"on": parked["wait"].get("on"), "since": _iso(parked["at"]),
                            "until": parked["wait"].get("until")}) if parked is not None else None,
             "results": [_bare({"kind": r.get("kind"), "ref": r.get("ref"), "line": r.get("line"),
-                               "delivered": bool(r.get("delivered")), "at": _iso(r["at"])})
+                               "delivered": bool(r.get("delivered")), "at": _iso(r["at"]),
+                               "not_yet": r.get("not_yet")})
                         for r in w.results],
             "left": _bare({"steps": left["steps"], "gen": left["gen"], "by": left["by"],
                            "at": _iso(left["at"])}) if left else None,

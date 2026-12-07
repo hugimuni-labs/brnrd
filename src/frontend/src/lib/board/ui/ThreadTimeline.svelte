@@ -13,6 +13,7 @@
 	import Ref from './Ref.svelte';
 	import ResultStrip from './ResultStrip.svelte';
 	import { board } from './board.svelte.ts';
+	import { leftFor, wishRowsTitle } from '../needs.ts';
 
 	let {
 		t,
@@ -28,6 +29,10 @@
 		provenance?: boolean;
 	} = $props();
 	const b = board();
+	// a wish's requirement rows ride on the board's wish, whatever shape the timeline was handed
+	const needsOf = $derived(
+		new Map((b.model?.wishes ?? []).filter((w) => w.needs?.total).map((w) => [w.wish, w]))
+	);
 	const known = $derived(timelineLetters(wishes, letters, b.model?.byId ?? new Map()));
 	const nodes = $derived(timeline(t, wishes, known, calls, b.pending));
 
@@ -144,6 +149,12 @@
 									? label(n.mark)
 									: kindWord(n.mark.kind)}</span
 						>
+						{#if n.mark.kind === 'wish' && n.wish && needsOf.get(n.wish)}
+							{@const w = needsOf.get(n.wish)!}
+							<span class="outline-rows" title={wishRowsTitle(w)}
+								>rows {w.needs!.met}/{w.needs!.total}</span
+							>
+						{/if}
 						{#if n.at}<time datetime={n.at}>{timeLabel(n.at, b.now)}</time>{/if}
 					</div>
 					{#if b.phone && n.letter}
@@ -160,6 +171,10 @@
 							<p>{n.line}</p>
 						</details>
 					{:else}<p>{n.line || (n.letter ? 'Attachment' : '')}</p>{/if}
+					{#if n.result?.not_yet?.length}
+						{@const left = leftFor(needsOf.get(n.wish ?? ''), n.result.not_yet)}
+						<p class="not-yet">{`for later: ${left}`}</p>
+					{/if}
 					{#if result}
 						{#if result.kind === 'link'}
 							<ResultStrip strip={result} />

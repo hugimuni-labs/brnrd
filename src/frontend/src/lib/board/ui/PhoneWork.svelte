@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { threadRows, rowsTitle } from '../needs.ts';
 	import Mark from '../../Mark.svelte';
 	import { allCalls, callsForThread } from '../calls.ts';
 	import { threadWishes } from '../ledger.ts';
@@ -18,6 +19,8 @@
 	let showSettled = $state(false);
 	const threads = $derived(sortThreads(b.model?.threads ?? [], new Map()));
 	const wishes = $derived(b.model?.wishes ?? []);
+	// his 12736: the rows as x/y, per thread and in all, with what waits on his word
+	const allRows = $derived(threadRows(wishes, null));
 	const byWish = $derived(new Map(wishes.map((w) => [w.wish, w])));
 	const boardCalls = $derived(allCalls(b.model?.threads ?? []));
 	const lettersByThread = $derived(byThread(b.letters));
@@ -72,6 +75,7 @@
 
 {#snippet row(t: Thread)}
 	{@const marks = beads(t)}
+	{@const rows = threadRows(wishes, t.id)}
 	{@const headline = marks[0]?.line || t.activity?.[0]?.line || t.title || t.board?.why}
 	{@const at = [t.last_at, t.letter_at, t.board?.since, t.opened_at, t.activity?.[0]?.at]
 		.filter(Boolean)
@@ -99,6 +103,18 @@
 		<span class="row-detail">
 			<span class="headline">{headline}</span>
 		</span>
+		{#if rows}
+			<span
+				class="work-rows"
+				title={rowsTitle(rows)}
+				style:--h={threadColour(t.id)}
+				style:--met="{(100 * rows.checked) / rows.total}%"
+				style:--word="{(100 * rows.met) / rows.total}%"
+				>rows {rows.met}/{rows.total}<i class="rows-bar" aria-hidden="true"
+				></i>{#if rows.yours}<span class="rows-yours">{` · ${rows.yours} waits on you`}</span
+					>{/if}</span
+			>
+		{/if}
 		{#if marks.length}
 			<span class="beads">
 				{#each marks as { id, mark } (id)}
@@ -128,6 +144,13 @@
 {/snippet}
 
 <div class="messages phone-work" aria-label="Work" data-work-rows>
+	{#if allRows}
+		<p class="work-rows-total" title={rowsTitle(allRows)} style:--h="#8a5a00">
+			{`rows ${allRows.met}/${allRows.total} met across threads`}{#if allRows.yours}<span
+					class="rows-yours">{` · ${allRows.yours} waits on you`}</span
+				>{/if}
+		</p>
+	{/if}
 	{#if picked}
 		<div class="goal-filter">
 			<button

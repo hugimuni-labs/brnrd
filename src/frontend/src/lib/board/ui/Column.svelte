@@ -16,6 +16,7 @@
 	import Calls from './Calls.svelte';
 	import Ref from './Ref.svelte';
 	import { strip } from '../calls.ts';
+	import { rowsTitle, threadRows } from '../needs.ts';
 
 	import { board, WINDOW } from './board.svelte.ts';
 	import { landAt } from '../place.ts';
@@ -39,6 +40,7 @@
 		return mine.find((card) => card.call.wish === b.sheetWish) ?? mine[0];
 	});
 	const strand = $derived((t.strands || []).slice(-1)[0]);
+	const rows = $derived(inbox ? null : threadRows(b.model?.wishes ?? [], t.id));
 	const now = $derived(
 		strand && strand.state === 'working' ? liveOf(strand, b.model?.live || {}) : null
 	);
@@ -226,7 +228,18 @@
 					class:hold={strand.state === 'holding'}
 				></span>{/if}<span class="say">{line.text}</span>{#if t.plan?.total}
 				{line.text ? ' · ' : ''}<span class="plan">plan {t.plan.done}/{t.plan.total}</span
-				>{/if}{#if inbox && t.plan?.bytes != null && t.plan?.cap}
+				>{/if}{#if rows}
+				{line.text || t.plan?.total ? ' · ' : ''}<span
+					class="rows"
+					class:due={rows.met < rows.total}
+					title={rowsTitle(rows)}
+					style:--met="{(100 * rows.checked) / rows.total}%"
+					style:--word="{(100 * rows.met) / rows.total}%"
+					>rows {rows.met}/{rows.total}<i class="rows-bar" aria-hidden="true"></i></span
+				>{#if rows.yours}
+					· <span class="rows-yours" title="proposed rows: each waits on your word"
+						>{rows.yours} waits on you</span
+					>{/if}{/if}{#if inbox && t.plan?.bytes != null && t.plan?.cap}
 				· <span
 					class="bytes"
 					class:over={t.plan.bytes > t.plan.cap * 0.9}

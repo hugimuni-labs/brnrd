@@ -56,7 +56,8 @@ def cross(found: dict) -> None:
             parent = found.get(of["wish"])
             target = parent.needs.get(int(of["n"])) if parent else None
             if target is not None and target["state"] in WAITING:
-                target.update(state="met", ref=row.get("ref"), via=wish.id, settled_at=row.get("settled_at"))
+                target.update(state="met", ref=row.get("ref"), via=wish.id, settled_at=row.get("settled_at"),
+                              **{k: row[k] for k in ("verified", "word") if row.get(k)})
 
 
 def live(wish) -> list[dict]:
@@ -67,7 +68,9 @@ def counts(wish) -> dict:
     rows = live(wish)
     return {"total": len(rows), "met": sum(r["state"] == "met" for r in rows),
             "open": sum(r["state"] == "open" for r in rows),
-            "proposed": sum(r["state"] == "proposed" for r in rows)}
+            "proposed": sum(r["state"] == "proposed" for r in rows),
+            # met against a check (verify.check on the ref) or on someone's word: one bar, two shades
+            "checked": sum(r["state"] == "met" and bool(r.get("verified")) for r in rows)}
 
 
 def waiting(wish) -> list[dict]:
@@ -235,4 +238,5 @@ def board_rows(wish) -> dict:
     return {**counts(wish), "rows": [
         {"n": r["n"], "words": r["words"], "state": r["state"], "source": source_line(r),
          **({"ref": r["ref"]} if r.get("ref") else {}),
+         **({"met_by": "checked" if r.get("verified") else "word"} if r["state"] == "met" else {}),
          **({"by_row": r["by_row"]} if r.get("by_row") else {})} for r in order]}
