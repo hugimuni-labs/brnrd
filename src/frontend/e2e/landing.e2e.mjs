@@ -95,6 +95,23 @@ for (const [engine, browserType] of [
 							configurable: true
 						});
 					});
+				// The status text is cleared 1.5 s after a press. A slow click returns after that,
+				// so the text has to be kept from the moment it appears.
+				await page.addInitScript(() => {
+					window.__installStatus = '';
+					const latch = () => {
+						const t = document.querySelector('[role="status"]')?.textContent || '';
+						if (t) window.__installStatus = t;
+					};
+					const arm = () =>
+						new MutationObserver(latch).observe(document.documentElement, {
+							subtree: true,
+							childList: true,
+							characterData: true
+						});
+					if (document.documentElement) arm();
+					else addEventListener('DOMContentLoaded', arm);
+				});
 				await page.route('**/v1/loom/**', (r) => r.fulfill({ status: 401, body: '{}' }));
 				await page.route('**/v1/dashboard/**', (r) => r.fulfill({ status: 401, body: '{}' }));
 				await page.goto(E.base);
@@ -146,23 +163,11 @@ for (const [engine, browserType] of [
 				const text = await page.locator('pre[aria-label="install brnrd"]').innerText();
 				assert.equal(text.replace(/^\$\s*/, '').trim(), INSTALL);
 				// The button is server-rendered before it hydrates: press until the handler is there.
-				// The status clears 1.5 s after a press, so it is caught in the page the moment it shows.
-				const said = () =>
-					page
-						.waitForFunction(
-							() =>
-								document.querySelector('[role="status"]')?.textContent === 'Install command copied',
-							null,
-							{ timeout: 1000 }
-						)
-						.then(
-							() => true,
-							() => false
-						);
 				let seen = false;
 				for (let i = 0; i < 40 && !seen; i++) {
 					await page.locator('[data-copy-install]').click();
-					seen = await said();
+					seen = await page.evaluate(() => window.__installStatus === 'Install command copied');
+					if (!seen) await new Promise((r) => setTimeout(r, 200));
 				}
 				assert.ok(seen, 'the status said "Install command copied" after a press');
 				const written =
