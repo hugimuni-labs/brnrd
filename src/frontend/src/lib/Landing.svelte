@@ -383,6 +383,9 @@
 		background: rgb(7 8 8 / 70%);
 		border: 1px solid var(--line);
 	}
+	pre code {
+		font: inherit;
+	}
 	.prompt {
 		color: var(--quiet);
 		user-select: none;

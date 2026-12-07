@@ -125,14 +125,16 @@ for (const [engine, browserType] of [
 						sideways: document.documentElement.scrollWidth - innerWidth,
 						lines: (() => {
 							const pre = document.querySelector('pre[aria-label="install brnrd"]');
-							const cs = getComputedStyle(pre);
-							const pad = [
-								'paddingTop',
-								'paddingBottom',
-								'borderTopWidth',
-								'borderBottomWidth'
-							].reduce((n, k) => n + parseFloat(cs[k]), 0);
-							return (pre.getBoundingClientRect().height - pad) / parseFloat(cs.lineHeight);
+							// Line boxes counted by their tops: a font with a taller strut does not add a line.
+							const tops = new Set();
+							const walk = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT);
+							for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+								const range = document.createRange();
+								range.selectNodeContents(t);
+								for (const r of range.getClientRects())
+									if (r.width > 0) tops.add(Math.round(r.top));
+							}
+							return tops.size;
 						})()
 					};
 				});
@@ -140,7 +142,7 @@ for (const [engine, browserType] of [
 				assert.ok(fit.lineIn, 'the install line is inside the viewport');
 				assert.ok(fit.btnIn, 'the copy button is inside the viewport');
 				assert.equal(fit.sideways, 0, 'nothing scrolls sideways');
-				assert.ok(fit.lines <= 2.05, `the install line wraps over ${fit.lines} lines, at most two`);
+				assert.ok(fit.lines <= 2, `the install line wraps over ${fit.lines} lines, at most two`);
 				const text = await page.locator('pre[aria-label="install brnrd"]').innerText();
 				assert.equal(text.replace(/^\$\s*/, '').trim(), INSTALL);
 				// The button is server-rendered before it hydrates: press until the handler is there.
