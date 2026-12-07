@@ -42,8 +42,21 @@ def _ppid(pid: int) -> int:
 
 
 def _footprint(pid: int) -> str:
-    """The `Footprint:` size from `footprint -p`, e.g. `176 KB`."""
-    out = subprocess.run(["/usr/bin/footprint", "-p", str(pid), "--noCategories"],
+    """How much the stopped process holds, before the pass removes it.
+
+    Linux CI has no `footprint`. ``VmRSS`` is the resident size there.
+    macOS reports the `Footprint:` line, e.g. `976 KB`.
+    """
+    status = Path(f"/proc/{pid}/status")
+    if status.is_file():
+        for line in status.read_text(errors="replace").splitlines():
+            if line.startswith("VmRSS:"):
+                return line.split(":", 1)[1].strip()
+        return ""
+    tool = Path("/usr/bin/footprint")
+    if not tool.is_file():
+        return ""
+    out = subprocess.run([str(tool), "-p", str(pid), "--noCategories"],
                          capture_output=True, text=True, check=False)
     found = re.search(r"Footprint:\s+(\S+\s+\S+)", out.stdout)
     return found.group(1) if found else ""
