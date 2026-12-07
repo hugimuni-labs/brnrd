@@ -5,6 +5,12 @@ export function mountLandingScene(content: HTMLElement): () => void {
 	const motion = matchMedia('(prefers-reduced-motion: reduce)');
 	if (!content.querySelector('[data-step]')) return () => {};
 
+	// Fetch the scene's module while the boot curtain plays: it is the page's largest file, and waiting
+	// for the curtain to lift before asking for it only adds the fetch to the time to the first frame.
+	let module: Promise<typeof import('./attachScene')> | undefined;
+	const load = () => (module ??= import('./attachScene'));
+	if (!motion.matches) load().catch(() => (module = undefined));
+
 	let pending = 0;
 	let stop: (() => void) | undefined;
 	let generation = 0;
@@ -40,7 +46,7 @@ export function mountLandingScene(content: HTMLElement): () => void {
 		const release = () => context.getExtension('WEBGL_lose_context')?.loseContext();
 		stop = release;
 		try {
-			const { attachScene } = await import('./attachScene');
+			const { attachScene } = await load();
 			if (attempt !== generation || motion.matches) return;
 			stop = attachScene(content, canvas, context, release);
 		} catch (error) {
