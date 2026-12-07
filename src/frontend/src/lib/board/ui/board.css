@@ -869,6 +869,21 @@
 	color: #777;
 	white-space: nowrap;
 }
+.brd .work-rows {
+	color: #777;
+	font-size: 12px;
+	white-space: nowrap;
+}
+.brd .work-rows-total {
+	margin: 4px 8px 8px;
+	color: #555;
+	font-size: 13px;
+}
+.brd .heading .rows-yours,
+.brd .work-rows .rows-yours,
+.brd .work-rows-total .rows-yours {
+	color: var(--h);
+}
 .brd .heading .rows-yours {
 	color: var(--h);
 }
@@ -881,7 +896,7 @@
 	font-variant-numeric: tabular-nums;
 	white-space: nowrap;
 }
-.brd .heading .rows i {
+.brd .rows-bar {
 	display: inline-block;
 	width: 3em;
 	height: 4px;

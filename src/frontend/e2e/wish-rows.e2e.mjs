@@ -43,7 +43,7 @@ test("the thread's head counts its rows and the ones waiting on his word", async
 	assert.match(await rows.innerText(), /rows 2\/4/);
 	assert.equal(
 		await B.page.locator('[data-column="bravo"] .heading .rows-yours').innerText(),
-		'1 yours'
+		'1 waits on you'
 	);
 	const title = await rows.getAttribute('title');
 	assert.match(title, /^2 of 4 rows met \(1 checked, 1 on word\)\n3\. \[open\] six screens/);
@@ -76,12 +76,33 @@ test('a delivery that leaves rows says which', async () => {
 	await B.page.evaluate(() => window.__board.go('bravo'));
 	const left = B.page.locator('[data-column="bravo"] .thread-node .not-yet').first();
 	await left.waitFor();
-	assert.match(await left.innerText(), /leaves row 3 for later/);
+	assert.match(await left.innerText(), /^for later: six screens from the handover file$/);
 	if (process.env.HEAD_SHOTS)
 		await B.page
 			.locator('[data-column="bravo"] .thread-node:has(.not-yet)')
 			.first()
 			.screenshot({ path: `${process.env.HEAD_SHOTS}/wish-rows-delivery.png` });
+});
+
+test("the Work tab carries each thread's rows and the total, with what waits on him", async () => {
+	await B.page.evaluate(() => window.__board.home());
+	await B.page.locator('#overview [data-phone-place="work"]').first().click();
+	const total = B.page.locator('#overview .work-rows-total');
+	await total.waitFor();
+	assert.equal(
+		(await total.innerText()).replace(/\s+/g, ' ').trim(),
+		'rows 2/4 met across threads · 1 waits on you'
+	);
+	const bravo = B.page.locator('#overview [data-work-rows] [data-thread="bravo"] .work-rows');
+	assert.equal((await bravo.innerText()).replace(/\s+/g, ' ').trim(), 'rows 2/4 · 1 waits on you');
+	assert.equal(await B.page.locator('#overview [data-thread="alpha"] .work-rows').count(), 0);
+	if (process.env.HEAD_SHOTS) {
+		const box = await B.page.locator('#overview [data-work-rows]').boundingBox();
+		await B.page.screenshot({
+			path: `${process.env.HEAD_SHOTS}/wish-rows-work.png`,
+			clip: { x: box.x, y: box.y, width: box.width, height: Math.min(box.height, 320) }
+		});
+	}
 });
 
 test('a thread with no rows shows no count', async () => {

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { Letter, Thread } from '../types.ts';
 	import { ledger, threadWishes, type LedgerRow } from '../ledger.ts';
-	import { wishRowsTitle } from '../needs.ts';
+	import { leftFor, wishRowsTitle } from '../needs.ts';
 	import { deliveries, wishState, verdictMark } from '../item.ts';
 	import { allCalls, answered, callsForThread } from '../calls.ts';
 	import { timelineWishes } from '../timeline.ts';
@@ -193,8 +193,7 @@
 						<span class="outline-text"
 							>{res.line || call?.line || 'delivery'}
 							<Ref ref={res.ref} />{#if res.not_yet?.length}
-								<small class="outline-tag"
-									>leaves row{res.not_yet.length > 1 ? 's' : ''} {res.not_yet.join(', ')}</small
+								<small class="outline-tag">{`for later: ${leftFor(w, res.not_yet)}`}</small
 								>{/if}</span
 						>
 						<span class="outline-state"

@@ -1,6 +1,6 @@
 import { deepEqual, equal } from 'node:assert/strict';
 import { test } from 'node:test';
-import { rowsTitle, threadRows } from './needs.ts';
+import { leftFor, rowsTitle, threadRows } from './needs.ts';
 import type { Wish } from './types.ts';
 
 const wish = (id: string, thread: string, extra: Partial<Wish> = {}): Wish => ({
@@ -48,4 +48,11 @@ test("a thread's rows sum its open wishes, and a judged wish leaves the count", 
 
 test('a thread whose wishes carry no rows shows no count', () => {
 	equal(threadRows([wish('w-a', 'landing', { needs: null })], 'landing'), null);
+});
+
+test("a delivery names what it leaves in the rows' words, cut to a line", () => {
+	const w = wish('w-a', 'landing');
+	equal(leftFor(w, [3]), 'six screens');
+	equal(leftFor(w, [3, 9]), 'six screens; row 9');
+	equal(leftFor(w, [1], 8), 'the hea…');
 });

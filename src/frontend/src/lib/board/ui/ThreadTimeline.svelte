@@ -13,7 +13,7 @@
 	import Ref from './Ref.svelte';
 	import ResultStrip from './ResultStrip.svelte';
 	import { board } from './board.svelte.ts';
-	import { wishRowsTitle } from '../needs.ts';
+	import { leftFor, wishRowsTitle } from '../needs.ts';
 
 	let {
 		t,
@@ -172,10 +172,8 @@
 						</details>
 					{:else}<p>{n.line || (n.letter ? 'Attachment' : '')}</p>{/if}
 					{#if n.result?.not_yet?.length}
-						{@const left = n.result.not_yet}
-						<p class="not-yet">
-							{`leaves row${left.length > 1 ? 's' : ''} ${left.join(', ')} for later`}
-						</p>
+						{@const left = leftFor(needsOf.get(n.wish ?? ''), n.result.not_yet)}
+						<p class="not-yet">{`for later: ${left}`}</p>
 					{/if}
 					{#if result}
 						{#if result.kind === 'link'}

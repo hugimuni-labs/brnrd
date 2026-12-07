@@ -11,10 +11,11 @@ export type ThreadRows = {
 	waiting: (Need & { wish: string })[];
 };
 
-export function threadRows(wishes: Wish[], thread: string): ThreadRows | null {
+// thread null: every thread's open wishes, the Work tab's total
+export function threadRows(wishes: Wish[], thread: string | null): ThreadRows | null {
 	const out: ThreadRows = { met: 0, checked: 0, total: 0, yours: 0, waiting: [] };
 	for (const w of wishes) {
-		if (w.thread !== thread || w.verdict || !w.needs) continue;
+		if ((thread !== null && w.thread !== thread) || w.verdict || !w.needs) continue;
 		out.met += w.needs.met;
 		out.checked += w.needs.checked ?? 0;
 		out.total += w.needs.total;
@@ -24,6 +25,19 @@ export function threadRows(wishes: Wish[], thread: string): ThreadRows | null {
 				out.waiting.push({ ...row, wish: w.wish });
 	}
 	return out.total ? out : null;
+}
+
+// What a delivery left for later (--not-yet), in the rows' own words, each cut to one short line; a number the
+// board does not hold stays a number.
+export function leftFor(w: Wish | undefined, ns: number[], width = 60): string {
+	const byN = new Map((w?.needs?.rows ?? []).map((row) => [row.n, row]));
+	return ns
+		.map((n) => {
+			const words = byN.get(n)?.words.split('\n')[0];
+			if (!words) return `row ${n}`;
+			return words.length > width ? words.slice(0, width - 1).trimEnd() + '…' : words;
+		})
+		.join('; ');
 }
 
 // One wish's rows, for its line in the thread's ledger.

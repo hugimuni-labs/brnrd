@@ -235,10 +235,10 @@
 					title={rowsTitle(rows)}
 					style:--met="{(100 * rows.checked) / rows.total}%"
 					style:--word="{(100 * rows.met) / rows.total}%"
-					>rows {rows.met}/{rows.total}<i aria-hidden="true"></i></span
+					>rows {rows.met}/{rows.total}<i class="rows-bar" aria-hidden="true"></i></span
 				>{#if rows.yours}
 					· <span class="rows-yours" title="proposed rows: each waits on your word"
-						>{rows.yours} yours</span
+						>{rows.yours} waits on you</span
 					>{/if}{/if}{#if inbox && t.plan?.bytes != null && t.plan?.cap}
 				· <span
 					class="bytes"
