@@ -814,6 +814,10 @@ def backup_repo(home, login, *, ask=None):
     raise ValueError(f'{login} has {SELF_REPO} up to -19 taken; back up by hand: git remote add origin <url>')
 
 
+class OtherMemory(ValueError):
+    """A private repo that holds a different self. The message is what the person reads."""
+
+
 def back_up_self(home, login, repo=SELF_REPO):
     """A private ``login/<repo>`` as the self's origin, pushed once; the loom's mirror keeps it current.
 
@@ -835,10 +839,10 @@ def back_up_self(home, login, repo=SELF_REPO):
     if _same_place(origin, url) or (remote and _is_ancestor(self_dir, remote)):
         return url, True, True
     if found and remote:
-        raise ValueError(
-            f"{login}/{repo} already holds a self, and it is not this install's. "
-            f"It may be another install of yours. Look at https://github.com/{login}/{repo} "
-            f"before replacing it. This install did not push.")
+        raise OtherMemory(
+            f"{login}/{repo} holds brnrd's memory from another computer or an earlier install. "
+            f"This install did not push, and its memory stays on this computer. "
+            f"https://github.com/{login}/{repo}")
     if not found:
         home_link._repo_create(login, repo)
     git(self_dir, 'remote', 'add', 'origin', url)
@@ -855,6 +859,10 @@ def _take_offers(home, picked, rows, login, repo=SELF_REPO):
         if key == 'repo':
             try:
                 url, pushed, already = back_up_self(home, login, repo)
+            except OtherMemory as exc:
+                print(f"  {style.cross()} {exc}")
+                picked = picked - {'repo'}
+                continue
             except (ValueError, OSError, subprocess.SubprocessError, RuntimeError) as exc:
                 print(f"  {style.cross()} backup not set up: {exc}")
                 picked = picked - {'repo'}

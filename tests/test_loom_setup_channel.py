@@ -896,7 +896,7 @@ def test_cloud_setup_offers_backup_and_app_and_brnrd_asks_what_was_left_off(tmp_
     paired, made = [], []
     monkeypatch.setattr(setup_channel, '_gh_login', lambda: ('ada', ''))
     monkeypatch.setattr(setup_channel, 'backup_repo', lambda home, login: setup_channel.SELF_REPO)
-    monkeypatch.setattr(setup_channel, 'back_up_self', lambda home, login, repo: made.append(login) or ('u', True))
+    monkeypatch.setattr(setup_channel, 'back_up_self', lambda home, login, repo: made.append(login) or ('u', True, False))
     monkeypatch.setattr(setup_channel, 'pair', lambda *a, **kw: paired.append(a[1]))
     # Piped: Enter for the body, then leave the App (2) out.
     monkeypatch.setattr('sys.stdin', io.StringIO('2\n'))
@@ -979,6 +979,16 @@ def _backed_up_self(tmp_path, monkeypatch):
     from brr import home_link
     from brr.loom.runtime.selfrepo import init_self
     init_self(tmp_path / 'before', person='ada')
+    # A commit the later seed does not have. Two fresh seeds in the same
+    # second share a hash, and a shared hash is not this install's backup.
+    earlier = tmp_path / 'before' / 'self'
+    (earlier / 'earlier-install.txt').write_text('from another computer\n')
+    subprocess.run(
+        ['git', '-C', str(earlier), '-c', 'user.email=ada@example.com', '-c', 'user.name=Ada',
+         '-c', 'commit.gpgsign=false', 'add', 'earlier-install.txt'], check=True)
+    subprocess.run(
+        ['git', '-C', str(earlier), '-c', 'user.email=ada@example.com', '-c', 'user.name=Ada',
+         '-c', 'commit.gpgsign=false', 'commit', '-m', 'an earlier install'], check=True)
     remote = tmp_path / 'remote' / 'brnrd-self.git'
     subprocess.run(['git', 'clone', '-q', '--bare', str(tmp_path / 'before/self'), str(remote)], check=True)
     monkeypatch.setattr(home_link, '_repo_view',
@@ -1084,16 +1094,26 @@ def test_a_pairing_refusal_stops_setup_with_those_words(tmp_path):
     assert not (state / 'in' / 'nope.md').exists()
 
 
-def test_a_declined_restore_backs_up_to_a_new_name_and_never_pushes_over_the_old(tmp_path, monkeypatch):
+def test_a_declined_restore_backs_up_to_a_new_name_and_never_pushes_over_the_old(tmp_path, monkeypatch, capsys):
     from brr.loom.runtime.selfrepo import init_self
     (tmp_path / 'home').mkdir()
     home = home_at(tmp_path / 'home')
-    _backed_up_self(tmp_path, monkeypatch)
+    sha = _backed_up_self(tmp_path, monkeypatch)
     assert setup_channel.backup_repo(home, 'ada', ask=lambda question, default: 'no') == 'brnrd-self-2'
     assert not (tmp_path / 'home/self').exists()
     init_self(tmp_path / 'home', person='ada')
-    with pytest.raises(ValueError, match='already holds a self'):
+    with pytest.raises(ValueError, match="holds brnrd's memory"):
         setup_channel.back_up_self(home, 'ada', 'brnrd-self')
+    setup_channel._take_offers(home, {'repo'}, [('repo', 'backup', 'why')], 'ada', 'brnrd-self')
+    said = capsys.readouterr().out
+    assert 'backup not set up' not in said
+    assert "ada/brnrd-self holds brnrd's memory from another computer or an earlier install" in said
+    assert 'This install did not push, and its memory stays on this computer.' in said
+    assert 'https://github.com/ada/brnrd-self' in said
+    tipped = subprocess.run(
+        ['git', '-C', str(tmp_path / 'remote' / 'brnrd-self.git'), 'rev-parse', 'main'],
+        capture_output=True, text=True, check=True).stdout.strip()
+    assert tipped == sha
 
 
 def test_a_refused_pairing_answer_says_what_the_person_does():
