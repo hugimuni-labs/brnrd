@@ -12,6 +12,7 @@ import signal
 import subprocess
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 from brr import pause
@@ -181,11 +182,17 @@ def _record(port: Path, leader: int, started: float) -> None:
     }])
 
 
-def _begin(home: Home, strand: str, pid: int, lstart: str) -> None:
+def _begin(home: Home, strand: str, pid: int, lstart: str, *, at: float | None = None) -> None:
+    when = datetime.fromtimestamp(time.time() if at is None else at, timezone.utc).isoformat()
     append(home, Fact(
-        kind="body.started", by="loom:0001", id=f"body.started:{strand}:1",
+        kind="body.started", by="loom:0001", id=f"body.started:{strand}:1", at=when,
         data={"strand": strand, "gen": 1, "pid": pid, "shell": "fake", "core": "test",
               "readme": "x", "lstart": lstart}))
+
+
+def _etime(pid: int) -> int:
+    rows = pause.stopped_processes() or []
+    return next((row.age for row in rows if row.pid == pid), -1)
 
 
 def test_a_body_ending_kills_the_stopped_sleep_its_parent_left(tmp_path, monkeypatch):
@@ -269,7 +276,9 @@ def test_the_reap_pass_kills_a_gone_bodys_stopped_child_and_spares_a_live_one(tm
         _record(pause_room / "port", pause_leader, pause_started)
         sess_sleep, sess_leader, _started_sess, sess_lstart = _orphan(tmp_path / "sess")
         kill.append(sess_sleep)
-        _begin(home, "0001-sess", sess_leader, sess_lstart)
+        # The sleep forked after the leader. The fact has to be that old, or a
+        # sweep that skips a process older than the body would spare this one.
+        _begin(home, "0001-sess", sess_leader, sess_lstart, at=_started_sess)
 
         holder = _spawn(_HOLDER, str(live_room / ".body"), str(tmp_path / "live-child"), str(tmp_path / "live-holder"))
         live_child = _read_pid(tmp_path / "live-child")
@@ -310,3 +319,50 @@ def test_the_reap_pass_kills_a_gone_bodys_stopped_child_and_spares_a_live_one(tm
         if holder is not None and holder.poll() is None:
             _kill(holder.pid)
             holder.wait(timeout=5)
+
+
+def _run_started(tmp_path: Path, strand: str, *, at: float | None, wait_older: bool) -> tuple[str, list]:
+    """One dead body's session, through ``Reaper._pass``. Returns the sleep's state and its facts."""
+    home = Home(tmp_path / "home", install="0001")
+    (home.room(strand) / "port").mkdir(parents=True)
+    kill: list[int] = []
+    try:
+        sleep_pid, leader, _started_at, lstart = _orphan(tmp_path / strand)
+        kill.append(sleep_pid)
+        if wait_older:
+            assert _wait(lambda: _etime(sleep_pid) >= 2, timeout=8), _etime(sleep_pid)
+        _begin(home, strand, leader, lstart, at=at)
+        reaper = reap.Reaper(home, lambda *_: None)
+        reaper._pass()
+        assert reaper.failing is None, reaper.failing
+        state = _stat(sleep_pid)
+        facts = [fact for fact in read_facts(home)
+                 if fact.kind == "loom.stopped" and fact.data.get("pid") == sleep_pid]
+        return state, facts
+    finally:
+        for pid in kill:
+            _kill(pid)
+
+
+def test_the_reap_pass_spares_a_stopped_process_older_than_its_session(tmp_path, monkeypatch):
+    """The session id is a dead body pid, and this process started before that body.
+
+    A reused pid makes the numbers match. The process is older than the fact,
+    so it is not that body's child.
+    """
+    monkeypatch.setattr(reap, "floor", lambda path: (1 << 62, 1))
+    state, facts = _run_started(tmp_path, "0001-older", at=None, wait_older=True)
+    assert state == "T", state
+    assert facts == []
+
+
+def test_the_reap_pass_spares_a_stopped_process_behind_an_expired_fact(tmp_path, monkeypatch):
+    """A ``body.started`` fact older than the room's life does not name a session.
+
+    The sleep started after that fact, so age alone would not spare it.
+    """
+    monkeypatch.setattr(reap, "floor", lambda path: (1 << 62, 1))
+    at = time.time() - reap.ROOM_AGE - reap.EVERY - 60
+    state, facts = _run_started(tmp_path, "0001-expired", at=at, wait_older=False)
+    assert state == "T", state
+    assert facts == []
