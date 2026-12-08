@@ -453,8 +453,14 @@ def publishing_credential(
             Repo.account_id == principal.account_id,
             Repo.repo_full_name == payload.repo_full_name,
         )).scalar_one_or_none()
-    if (repo is None and payload is None) or (repo is not None and repo.forge != "github"):
-        raise HTTPException(status_code=404, detail="GitHub repo not found")
+    if repo is None and payload is None:
+        raise HTTPException(status_code=404, detail=(
+            "GitHub repo not found: this daemon is bound to no repo; name one "
+            "(brnrd runtime forge-token --repo OWNER/NAME) that the brnrd GitHub App "
+            "is installed on"))
+    if repo is not None and repo.forge != "github":
+        raise HTTPException(status_code=404, detail=(
+            f"GitHub repo not found: {repo.repo_full_name} is not a GitHub repo"))
     # The App grant can predate a cloud connection. A named checkout must
     # select its account's installation without first becoming a relay Repo.
     requested_name = repo.repo_full_name if repo is not None else payload.repo_full_name
@@ -488,7 +494,9 @@ def publishing_credential(
         ).first()
     if installed is None:
         if repo is None:
-            raise HTTPException(status_code=404, detail="GitHub repo not found")
+            raise HTTPException(status_code=404, detail=(
+                f"GitHub repo not found: no brnrd GitHub App installation on this account "
+                f"covers {requested_name}; install the App on its owner or grant it the repo"))
         raise HTTPException(status_code=409, detail="GitHub App is not installed for this repo")
     installed_repo, installation = installed
     if repo is not None and installed_repo.repo_full_name != repo.repo_full_name:
