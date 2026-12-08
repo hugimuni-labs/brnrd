@@ -5,7 +5,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from brr.daemon2.facts import Fact
-from brr.loom.runtime import cost
 from brr.loom.runtime.ledger import append, read_facts
 from brr.loom.runtime.loom import _ingest
 from brr.loom.runtime.selfrepo import room
@@ -68,7 +67,7 @@ def test_the_delivered_line_carries_the_cost_read_from_the_transcript(ledger, tm
     kept = delivered["cost"]
     # msg_a counted once, not three times; msg_old is before the wish; the subagent is in.
     assert kept["usage"] == {"input": 115, "output": 3_500, "cache_read": 1_900_000, "cache_write": 50_000}
-    assert kept["weighted"] == cost.weighted(kept["usage"]) == 115 + 17_500 + 190_000 + 62_500
+    assert kept["weighted"] == 115 + 5 * 3_500 + 1_900_000 // 10 + 50_000 * 5 // 4 == 270_115
     assert kept["engines"] == ["claude"] and kept["bodies"] == 1 and kept["threads"] == ["worker"]
     [receipt] = [f for f in facts if f.kind == "letter" and
                  f.data.get("body", "").startswith(f"delivered &{ident}:")]
@@ -94,4 +93,5 @@ def test_a_delivery_with_no_readable_body_still_delivers(ledger):
     [delivered] = [r for r in wishes(read_facts(home))[ident].results if r["delivered"]]
     kept = delivered["cost"]
     assert kept["unread"] == ["fake"] and kept["weighted"] == 0 and kept["bodies"] == 1
-    assert cost.line(kept).endswith(" · 1 body · not counted: fake bodies")
+    from brr.loom.runtime.cost import line
+    assert line(kept).endswith(" · 1 body · not counted: fake bodies")
