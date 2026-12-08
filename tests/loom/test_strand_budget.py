@@ -1,7 +1,9 @@
 """A thread's allocation: spend read from the harness, a warning past it, a raise by letter."""
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 
 import pytest
@@ -94,6 +96,38 @@ def test_codex_spend_is_the_rollouts_last_cumulative_total(tmp_path, monkeypatch
         for total in (10_000, 50_000)]
     (day / f"rollout-2026-10-21T00-00-00-{ident}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     assert spend.codex_spent(seat) == 1_000 + 49_000 * 0.1 + 500
+
+
+def test_mail_reaches_the_port_while_allocation_is_blocked(home, tmp_path, monkeypatch):
+    folder = _transcripts(tmp_path / "claude" / "projects", home.room(CHILD))
+    (folder / "s1.jsonl").write_text(_turn("m1", output=500_000))
+    _letter(home, PARENT, "thread:work", "New mail during the overrun.", budget=3_000_000)
+    facts = read_facts(home)
+    letter = next(fact for fact in facts if fact.by == f"strand:{PARENT}")
+    context = SimpleNamespace(thread="work", fuel="", why="")
+    path = home.room(CHILD) / "port/in/boundary.md"
+    entered, resume = Event(), Event()
+    allocation = spend._allocation
+
+    def blocked(*args):
+        entered.set()
+        if not resume.wait(15):
+            raise TimeoutError("test failed to release allocation")
+        return allocation(*args)
+
+    monkeypatch.setattr(spend, "_allocation", blocked)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        render = pool.submit(loom._boundary, home, facts, CHILD, 1, context)
+        try:
+            assert entered.wait(10)
+            assert not render.done()
+            parsed = parse_boundary(path.read_text())
+            assert (parsed.strand, parsed.gen) == (CHILD, 1)
+            assert letter.id in parsed.ids
+        finally:
+            resume.set()
+        render.result(timeout=10)
+    assert letter.id in parse_boundary(path.read_text()).ids
 
 
 def test_past_its_allocation_the_strand_is_warned_at_the_crossing_and_every_5pct_and_the_opener_raises_it(home, tmp_path):

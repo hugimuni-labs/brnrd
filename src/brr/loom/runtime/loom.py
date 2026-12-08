@@ -1413,6 +1413,10 @@ def provenance(letter: Fact, owner: set[str]) -> str:
 def _budget(home: Home, thread: str, facts, strand: str | None = None) -> dict[str, str]:
     """``spent/allocation`` for the status line, and the fact once past it."""
     over = _over(home, thread, facts, strand)
+    return _budget_lines(over)
+
+
+def _budget_lines(over) -> dict[str, str]:
     return {"budget": over["budget"], "over": over["line"]} if over else {}
 
 
@@ -1442,7 +1446,7 @@ def _over(home: Home, thread: str, facts, strand: str | None) -> dict:
     return out
 
 
-def _over_notice(home: Home, facts, thread: str, strand: str) -> None:
+def _over_notice(home: Home, facts, thread: str, strand: str) -> dict[str, str] | None:
     """At the crossing the door hears it once per allocation: a raise then a new breach is news."""
     from .spend import over_notice
     try:
@@ -1452,9 +1456,11 @@ def _over_notice(home: Home, facts, thread: str, strand: str) -> None:
     if over.get("line"):
         what, can = over_notice(thread, over["spent"], over["allocated"], over["boot"])
         notice(home, facts, "over", f"{thread}:{over['allocated']}", what, can, thread=over["door"])
+    return _budget_lines(over)
 
 
 def _release(home, facts, strand, thread, gen):
+    _BOUNDARY_BUDGETS.pop(home.room(strand), None)
     facts.append(_record(home, "released", {
         "thread": thread, "strand": strand, "gen": gen,
         "why": "body ended", "install": home.install_id(),
@@ -2388,15 +2394,37 @@ def _rendered(facts, key, render):
     return text
 
 
+# Keep the last budget display per live room so an unchanged boundary is
+# still a single cached render. A new generation starts without a display.
+_BOUNDARY_BUDGETS: dict[Path, tuple[int, dict[str, str]]] = {}
+
+
 def _boundary(home, facts, strand, gen, context):
-    _over_notice(home, facts, context.thread, strand)
+    room = home.room(strand)
+    budget_gen, budget = _BOUNDARY_BUDGETS.get(room, (gen, {}))
+    prior = budget if budget_gen == gen else {}
+    _write_boundary(home, facts, strand, gen, context, prior)
+
+    # Accounting can read transcripts and rebuild the allocation projection.
+    # Publish mail before either, then refresh the display only if it changed.
+    current = _over_notice(home, facts, context.thread, strand)
+    if current is not None and current != prior:
+        _write_boundary(home, facts, strand, gen, context, current)
+        _BOUNDARY_BUDGETS[room] = (gen, current)
+
+
+def _write_boundary(home, facts, strand, gen, context, budget):
+    def render():
+        return _render_boundary(home, facts, strand, gen, context, budget=budget)
+
     if isinstance(facts, LedgerView):
         # The view is replaced on repair and only appended to otherwise; a
         # renewal is the one append no boundary reads.
-        key = (strand, gen, facts.semantic_revision, context.thread, context.fuel, context.why)
-        text = _rendered(facts, key, lambda: _render_boundary(home, facts, strand, gen, context))
+        key = (strand, gen, facts.semantic_revision, context.thread, context.fuel, context.why,
+               tuple(budget.items()))
+        text = _rendered(facts, key, render)
     else:
-        text = _render_boundary(home, facts, strand, gen, context)
+        text = render()
     path = home.room(strand) / "port/in/boundary.md"
     if not path.is_file() or path.read_text() != text:
         atomic_write(path, text)
@@ -2434,14 +2462,14 @@ def _pace_line(home, facts, context) -> str:
     return lines_for(home, facts, getattr(context, "shell", "") or "", context.thread)
 
 
-def _render_boundary(home, facts, strand, gen, context):
+def _render_boundary(home, facts, strand, gen, context, *, budget=None):
     # One main for the whole render: parked wishes ask it once each otherwise.
     from .home import one_main
     with one_main():
-        return _render_boundary_once(home, facts, strand, gen, context)
+        return _render_boundary_once(home, facts, strand, gen, context, budget=budget)
 
 
-def _render_boundary_once(home, facts, strand, gen, context):
+def _render_boundary_once(home, facts, strand, gen, context, *, budget=None):
     from .threads import thread_table
     main, state = main_snapshot(home), fold(facts)
     owed = letters_for(facts, main, context.thread)
@@ -2470,7 +2498,7 @@ def _render_boundary_once(home, facts, strand, gen, context):
         left=_left(facts, context.thread, strand),
         pace=_pace_line(home, facts, context),
         **_pull(home, facts, context.thread, strand, home.room(strand)),
-        **_budget(home, context.thread, facts, strand),
+        **(_budget(home, context.thread, facts, strand) if budget is None else budget),
     )
     return text
 
