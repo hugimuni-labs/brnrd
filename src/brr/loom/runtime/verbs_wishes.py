@@ -292,8 +292,8 @@ def cmd_wish(args):
             if args.no_need and not args.say:
                 raise ValueError("--no-need goes with --say <letter>")
             if args.no_need and args.id != "new":
-                from .needs import refuse_no_need
-                refuse_no_need(wishes(facts).get(args.id))
+                from .needs import remind_no_need
+                remind_no_need(wishes(facts).get(args.id))
             says = [say_span(s, facts) for s in args.say]
             if by.startswith("strand:") and args.id != "new" and not args.need and not args.no_need:
                 _first_stamp_says_need(facts, args.id, says)

@@ -82,13 +82,17 @@ def born_after(wish, at: str) -> list[dict]:
     return [row for row in waiting(wish) if row["at"] > at]
 
 
-def refuse_no_need(wish) -> None:
-    """A person letter onto a delivered wish is a new row or a verdict, never nothing."""
+def remind_no_need(wish) -> None:
+    """``--no-need`` onto a delivered wish passes, with the two answers printed once.
+
+    A thanks or "any update?" after a delivery asks nothing; a correction does, and
+    12754 (2026-12-07) was one stamped --no-need. The reminder names the row and the
+    verdict at the moment of stamping; it does not judge which the letter is."""
     if wish is not None and wish.state in ("delivered", "expired"):
-        raise ValueError(
-            f"--no-need: {wish.id} is {wish.state}, and a letter after a delivery answers it. "
-            f'Write what it asks as a row (--need "<words>"), or record the verdict '
-            f"(wish {wish.id} --accept word --ref <letter>, or --drop <letter>)")
+        import sys
+        print(f"--no-need on {wish.id} ({wish.state}): if the letter asks for a change, write it "
+              f'as a row (--need "<words>"); if it accepts or drops the work, record the verdict '
+              f"(wish {wish.id} --accept word --ref <letter>, or --drop <letter>)", file=sys.stderr)
 
 
 def count_line(wish) -> str:

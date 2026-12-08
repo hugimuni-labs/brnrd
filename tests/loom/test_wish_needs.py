@@ -1,6 +1,7 @@
 """A wish's requirements as rows (wish.need): written by a stamp, shown at the wake, answered at delivery."""
 from brr.loom.runtime.ledger import inject_letter, read_facts
 from brr.loom.runtime.wishes import wake_wishes, wishes
+from test_wake import cli
 from test_wishes import command, heard, ledger  # noqa: F401 - fixture
 
 
@@ -240,8 +241,8 @@ def test_a_held_cut_names_the_wishes_that_carry_his_rows(ledger):
 
 def test_a_letter_after_delivery_is_work_again_never_nothing(ledger, tmp_path):
     """12754, 2026-12-07: his letter came at 15:36Z after the 06:59Z delivery, was stamped
-    --no-need, and the wish stayed delivered. Now --no-need is refused there, and a row
-    written after the delivery reads the wish as granting until the next delivery."""
+    --no-need, and the wish stayed delivered. Now --no-need there passes with the row and the verdict
+    printed, and a row written after the delivery reads the wish as granting until the next delivery."""
     home, seat = ledger
     ident = heard(home, seat, "Make the landing")
     shipped = tmp_path / "landing.html"
@@ -249,12 +250,13 @@ def test_a_letter_after_delivery_is_work_again_never_nothing(ledger, tmp_path):
     deliver = ("wish", ident, "--result", f"file:{shipped}", "--line", "the landing", "--deliver")
     command(home, seat, *deliver)
     assert wishes(read_facts(home))[ident].state == "delivered"
-    later = inject_letter(home.root, to="thread:work", body="the wheel should turn on scroll")
-    refused = command(home, seat, "send", "--re", later, "--to", "thread:other", "--wish", ident,
-                      "--no-need", "ok", ok=False)
-    assert "is delivered" in refused and "--need" in refused and "--accept" in refused
-    assert "is delivered" in command(home, seat, "wish", ident, "--say", later, "--no-need", ok=False)
+    thanks = inject_letter(home.root, to="thread:work", body="nice, thanks")
+    passed = cli(["send", "--room", str(seat), "--re", thanks, "--to", "thread:other", "--wish", ident,
+                  "--no-need", "ok"])
+    assert passed.returncode == 0, passed.stderr
+    assert f"--no-need on {ident} (delivered)" in passed.stderr and "--accept" in passed.stderr
     assert wishes(read_facts(home))[ident].state == "delivered"
+    later = inject_letter(home.root, to="thread:work", body="the wheel should turn on scroll")
     command(home, seat, "send", "--re", later, "--to", "thread:other", "--wish", ident,
             "--need", "the wheel turns on scroll", "on it")
     assert wishes(read_facts(home))[ident].state == "granting"
