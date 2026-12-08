@@ -44,7 +44,7 @@ from .port import (
 from .tick_inputs import stat as _stat, tick_inputs, watch_inputs
 from .project import cached_projection, projection_cache, fold, generation, is_notice, reply_channels, sender_threads
 from .owners import active_owners, letters_for, letter_owners
-from .lifecycle import main_snapshot
+from .lifecycle import keeping, main_snapshot
 from .timers import observe_due
 from .collectors import observe_collectors
 from .conditions import observe_conditions
@@ -3020,7 +3020,7 @@ def tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
     if router.projection_revision != router.reader.revision:
         router.projections.clear()
         router.projection_revision = router.reader.revision
-    with projection_cache(router.projections), tick_inputs():
+    with projection_cache(router.projections), tick_inputs(), keeping(router.keep):
         facts = router.begin_tick(facts)
         lap("ingest.begin")
         facts = _ingest(home, facts, router.config.router_ttl)
