@@ -59,7 +59,7 @@ test('the five slides render in order, each with its anchor and its headline', a
 		['id="presence"', 'Intelligence that carries work forward.'],
 		['id="continuity"', 'Your agents change. Your context stays.'],
 		['id="multiplicity"', 'Many minds. One continuing context.'],
-		['id="work"', 'Give it a wish. Follow what becomes of it.'],
+		['id="work"', 'Ask once. Get the finished thing back.'],
 		['id="start"', 'Let your work continue.']
 	];
 	let at = 0;
@@ -94,12 +94,12 @@ test('every link the old landing carried still renders', async () => {
 	ok(html.includes('SECURITY.md'), 'security');
 });
 
-// The work slide follows one real wish: its receipt links the real pull request, and no number on it
-// is invented (P24).
-test('the work slide follows a real pull request', async () => {
+// How it works, in three steps (agreed 2026-12-08); its example is plain, and the link under it is a
+// real pull request, so no number on the slide is invented (P24).
+test('the work slide says how it works in three steps and links a real pull request', async () => {
 	const html = await renderLanding();
 	ok(html.includes('/pull/3039"'));
-	for (const word of ['wish', 'thread', 'strand', 'receipt']) ok(html.includes(word), word);
+	for (const step of ['You say', 'It works', 'You get']) ok(html.includes(step), step);
 	for (const stale of ['daemon', 'paired', 'routes bring work', 'bounded workers'])
 		ok(!html.toLowerCase().includes(stale), `"${stale}" is gone`);
 });

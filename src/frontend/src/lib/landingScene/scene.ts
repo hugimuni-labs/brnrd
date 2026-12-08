@@ -2175,8 +2175,9 @@ vec3 obsEnv(vec3 d) {
 			[6, 7, 6],
 			[-70, 48, -150]
 		],
+		// level with the resonances, above the slabs: from 46 up, the slabs hid the others
 		Multiplicity: [
-			[70, 46, 150],
+			[70, 120, 150],
 			[10, 120, -400]
 		],
 		Foundation: [

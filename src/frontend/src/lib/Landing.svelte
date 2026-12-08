@@ -13,14 +13,26 @@
 	// a phone's nav gets its own ground once the page has left the hero's dark top
 	let scrollY = $state(0);
 	let copyTimer: ReturnType<typeof setTimeout> | undefined;
-	// Slides settle into place when a scroll ends near one. Proximity, not mandatory: mandatory traps
-	// a slide taller than the viewport (Work on a phone) and fights a trackpad's momentum.
+	// Slides settle into place. With a mouse or a trackpad, proximity: mandatory fights a trackpad's
+	// momentum. On a touch screen, mandatory and one slide per flick (scroll-snap-stop below):
+	// proximity only catches a scroll that ends close to a slide's top, and a phone flick carries far
+	// past that, so it rarely caught (WebKit at 390x844: a scroll ending 144 px short of a slide
+	// snapped, 312 and 395 px did not). A slide taller than the screen (Work on a phone) also snaps
+	// at its end, and so does the footer, so mandatory traps nothing.
 	$effect(() => {
 		const root = document.documentElement;
 		const before = root.style.scrollSnapType;
-		root.style.scrollSnapType = 'y proximity';
+		const touch = matchMedia('(pointer: coarse)');
+		const apply = () => {
+			root.style.scrollSnapType = touch.matches ? 'y mandatory' : 'y proximity';
+			root.toggleAttribute('data-snap-touch', touch.matches);
+		};
+		apply();
+		touch.addEventListener('change', apply);
 		return () => {
+			touch.removeEventListener('change', apply);
 			root.style.scrollSnapType = before;
+			root.removeAttribute('data-snap-touch');
 		};
 	});
 	async function copyInstall() {
@@ -39,37 +51,19 @@
 	const shells = SHELLS.map((s) => s.label);
 	const shellList = `${shells.slice(0, -1).join(', ')} and ${shells.at(-1)}`;
 
-	// A real wish from brnrd building brnrd. Times are the pull request's own, read from GitHub.
-	const PR = 3039;
-	const WORK = [
-		{
-			word: 'wish',
-			text: 'The seen and typing marks in Telegram should mean something. Both appeared the instant a message was sent.',
-			when: '2026-12-06'
-		},
-		{
-			word: 'thread',
-			text: 'A strand traced each mark to where it was emitted: two places marked a message on arrival, before the resident had read it.',
-			when: '2026-12-06'
-		},
-		{
-			word: 'receipt',
-			text: `Pull request #${PR}: the seen mark when a session is shown the letter, typing once it has read it, failures logged.`,
-			when: '2026-12-06 19:00 UTC',
-			href: `${github}/pull/${PR}`
-		},
-		{
-			word: 'merged',
-			text: 'Merged into main. The thread keeps the decision and the reason for it.',
-			when: '2026-12-06 23:39 UTC',
-			href: `${github}/pull/${PR}`
-		}
-	];
-	const WORDS = [
-		['wish', 'an outcome you name once'],
-		['thread', 'where its work, plan and decisions live'],
-		['strand', 'one agent session working a thread'],
-		['receipt', 'what comes back: a commit, a pull request, a file or a reply']
+	// How it works, in three steps (agreed 2026-12-08). The example is a plain one; the link under it is
+	// a real pull request from brnrd building brnrd.
+	const REAL_PR = `${github}/pull/3039`;
+	const STEPS = [
+		['You say', '“Sign-up emails land in spam. Fix it.”'],
+		[
+			'It works',
+			'Finds the cause, changes the code, runs the tests. If an agent runs out or a session dies, the next one picks up where it stopped.'
+		],
+		[
+			'You get',
+			'A pull request with the fix and the reason, ready to merge. One message when it is done.'
+		]
 	];
 </script>
 
@@ -130,30 +124,24 @@
 
 	<section id="work" data-step="work" class="slide flat" aria-labelledby="h-work">
 		<div class="copy wide">
-			<p class="label">{slideNumber('work')} / the work</p>
-			<h2 id="h-work">Give it a wish. Follow what becomes of it.</h2>
-			<p class="lede">One wish from brnrd building brnrd, as its board followed it.</p>
-			<ol class="trail">
-				{#each WORK as step (step.word)}
+			<p class="label">{slideNumber('work')} / how it works</p>
+			<h2 id="h-work">Ask once. Get the finished thing back.</h2>
+			<p class="lede">
+				You write what you want in chat, like to a colleague. It works on your machine while you do
+				something else.
+			</p>
+			<ol class="steps">
+				{#each STEPS as [who, what], i (who)}
 					<li>
-						<span class="word">{step.word}</span>
-						<p>
-							{#if step.href}<a href={step.href} rel="external">{step.text}</a
-								>{:else}{step.text}{/if}
-						</p>
-						<time>{step.when}</time>
+						<span class="n">{i + 1}</span>
+						<h3>{who}</h3>
+						<p>{what}</p>
 					</li>
 				{/each}
 			</ol>
-			<dl class="words">
-				{#each WORDS as [word, meaning] (word)}
-					<div>
-						<dt>{word}</dt>
-						<dd>{meaning}</dd>
-					</div>
-				{/each}
-			</dl>
+			<p class="small"><a href={REAL_PR} rel="external">See a real one →</a></p>
 		</div>
+		<span class="snap-end" aria-hidden="true"></span>
 	</section>
 
 	<section id="start" data-step="start" class="slide" aria-labelledby="h-start">
@@ -197,6 +185,7 @@
 				<a class="button" href={github} rel="external">GitHub</a>
 			</div>
 		</div>
+		<span class="snap-end" aria-hidden="true"></span>
 	</section>
 
 	<footer>
@@ -275,12 +264,29 @@
 		padding: 0.2rem 0.7rem;
 	}
 	.slide {
+		position: relative;
 		min-height: 100svh;
 		display: flex;
 		align-items: center;
 		padding: 6rem clamp(1.25rem, 8vw, 8rem);
 		scroll-margin-top: 0;
 		scroll-snap-align: start;
+	}
+	/* the hero snaps to the very top, nav included, not to its own edge under the nav */
+	.hero {
+		scroll-margin-top: 100svh;
+	}
+	/* a slide taller than the screen can be read to its end, then left */
+	.snap-end {
+		position: absolute;
+		bottom: 0;
+		left: 0;
+		width: 1px;
+		height: 1px;
+		scroll-snap-align: end;
+	}
+	:global(html[data-snap-touch]) .slide {
+		scroll-snap-stop: always;
 	}
 	.copy {
 		max-width: 34rem;
@@ -369,41 +375,32 @@
 		background: #0d0f0f;
 		border: 1px solid var(--line);
 	}
-	.trail {
-		margin-top: 2rem;
-		border-left: 1px solid var(--line);
-	}
-	.trail li {
+	.steps {
 		display: grid;
-		grid-template-columns: 6rem 1fr auto;
-		gap: 1rem;
-		align-items: baseline;
-		padding: 0.8rem 0 0.8rem 1.2rem;
+		grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+		gap: 1.5rem;
+		margin-top: 2rem;
 	}
-	.trail a {
-		text-decoration: underline;
-		text-underline-offset: 3px;
+	.steps li {
+		padding-top: 1rem;
+		border-top: 1px solid var(--line);
 	}
-	.word,
-	dt {
+	.n {
 		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 		font-size: 0.8rem;
 		color: #c5ab7c;
 	}
-	time {
-		font-size: 0.8rem;
-		color: var(--quiet);
-		white-space: nowrap;
+	.steps h3 {
+		margin-top: 0.4rem;
 	}
-	.words {
-		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
-		gap: 1rem;
-		margin-top: 2rem;
-		padding-top: 1.2rem;
-		border-top: 1px solid var(--line);
-		font-size: 0.9rem;
-		color: var(--quiet);
+	.steps p {
+		margin-top: 0.4rem;
+		color: #cfd2d0;
+		line-height: 1.5;
+	}
+	.flat .small a {
+		text-decoration: underline;
+		text-underline-offset: 3px;
 	}
 	.columns {
 		display: grid;
@@ -449,6 +446,7 @@
 		font-size: 0.85rem;
 	}
 	footer {
+		scroll-snap-align: end;
 		display: flex;
 		flex-wrap: wrap;
 		gap: 1.2rem;
@@ -460,12 +458,6 @@
 	@media (max-width: 760px) {
 		.scrim::before {
 			background: rgb(7 8 8 / 40%);
-		}
-	}
-	@media (max-width: 640px) {
-		.trail li {
-			grid-template-columns: 1fr;
-			gap: 0.3rem;
 		}
 	}
 </style>
