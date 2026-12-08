@@ -9,10 +9,6 @@ export default defineConfig({
     starlight({
       title: 'brnrd',
       description: 'Local coding agents, reachable from anywhere, with continuity across runs.',
-      logo: {
-        src: './src/assets/brr-avatar.png',
-        alt: 'brnrd',
-      },
       favicon: '/brr-avatar.png',
       editLink: {
         baseUrl: 'https://github.com/hugimuni-labs/brnrd/edit/main/docs/src/content/docs/',
@@ -35,6 +31,7 @@ export default defineConfig({
       lastUpdated: true,
       credits: true,
       sidebar: [
+        { label: 'Back to brnrd.dev', link: 'https://brnrd.dev/' },
         { label: 'Home', slug: 'index' },
         {
           label: 'Getting started',
