@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 from typing import Callable
 
-from .home import Home, home_of_room, strand_of_room, check_thread_id
+from .home import Home, home_of_room, strand_of_room, check_thread_id, is_git, pinned
 from .ledger import read_facts
 from .merge import _continue, _rebase, _rebasing, send_to_self
 from .port import PortError
@@ -63,7 +63,7 @@ def read_thread(home: Home, thread: str, ref: str = "main") -> dict:
         # The tick asks this per thread; the pinned snapshot already holds it.
         return dict(main_snapshot(home).get(thread, {}))
     try:
-        if (home.root / "self/.git").exists():
+        if is_git(home.root / "self"):
             proc = git(home.root / "self", "show", f"{ref}:threads/{thread}/README.md", check=False)
             if proc.returncode:
                 return {}
@@ -386,7 +386,12 @@ def main_tip(repo: Path) -> str:
     """The commit main names. Read from the ref itself when it can be: the
     tick asks many times, and a git process each time was most of its cost.
     The ref files are reread only when one is replaced or rewritten: git
-    renames a new ref into place, so its inode or mtime always moves."""
+    renames a new ref into place, so its inode or mtime always moves.
+    Inside :func:`~.home.one_main` the ref is read once for the block."""
+    return pinned(("tip", repo), lambda: _main_tip(repo))
+
+
+def _main_tip(repo: Path) -> str:
     files = _REF_FILES.get(repo)
     if files is None:
         files = _REF_FILES[repo] = (str(repo / ".git/refs/heads/main"), str(repo / ".git/packed-refs"))
@@ -449,7 +454,7 @@ def main_snapshot(home: Home, tree: tuple[str, dict[str, str]] | None = None) ->
     commit landing between two reads cannot split one view across two tips.
     """
     repo = home.root / "self"
-    if (repo / ".git").exists():
+    if is_git(repo):
         ref, blobs = tree or main_tree(repo)
         cached = _MAIN_SNAPSHOTS.get(repo)
         if cached and cached[0] == ref:
@@ -467,7 +472,7 @@ def main_snapshot(home: Home, tree: tuple[str, dict[str, str]] | None = None) ->
                 continue
             if data:
                 result[parts[1]] = data
-    if (repo / ".git").exists():
+    if is_git(repo):
         _MAIN_SNAPSHOTS[repo] = (ref, result)
         for key in [k for k in _READMES if k[0] == repo and blobs.get(f"threads/{k[1]}/README.md") != k[2]]:
             del _READMES[key]

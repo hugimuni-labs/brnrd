@@ -7,6 +7,8 @@ import os
 import re
 import secrets
 import threading
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 _ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789"
@@ -166,7 +168,7 @@ class Home:
         """
         check_thread_id(thread)
         self_dir = self.root / "self"
-        if not (self_dir / ".git").exists():
+        if not is_git(self_dir):
             return True
         from .lifecycle import main_tree
         return f"threads/{thread}/README.md" in main_tree(self_dir)[1]
@@ -178,7 +180,7 @@ class Home:
     def routable(self, thread: object) -> bool:
         """A thread a body can be started on: a valid id with its README on main."""
         try:
-            return (self.on_main(thread) if (self.root / "self/.git").exists()
+            return (self.on_main(thread) if is_git(self.root / "self")
                     else self.thread_exists(thread))
         except ValueError:
             return False
@@ -190,6 +192,44 @@ class Home:
 
 
 HOME_THREAD = "inbox"
+
+#: One view of each self's main for the block that set it (``one_main``):
+#: whether it is a git repo, and the commit main names. Per thread and per
+#: context, so the board thread never reads the tick's pin.
+_PIN: ContextVar[dict | None] = ContextVar("brnrd_main_pin", default=None)
+
+
+@contextmanager
+def one_main():
+    """Every read of main inside the block sees one main, read once.
+
+    A boundary render asks main the same question once per parked wish;
+    inside this block the first answer is the answer. A nested block keeps
+    the outer pin.
+    """
+    if _PIN.get() is not None:
+        yield
+        return
+    token = _PIN.set({})
+    try:
+        yield
+    finally:
+        _PIN.reset(token)
+
+
+def pinned(key, read):
+    """``read()`` once per ``key`` inside :func:`one_main`, every time outside it."""
+    pin = _PIN.get()
+    if pin is None:
+        return read()
+    if key not in pin:
+        pin[key] = read()
+    return pin[key]
+
+
+def is_git(repo: Path) -> bool:
+    """A self with history: ``main`` means a ref, not the files on disk."""
+    return pinned(("git", repo), lambda: (repo / ".git").exists())
 
 
 def check_thread_id(thread: str) -> str:

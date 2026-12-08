@@ -40,6 +40,8 @@ from typing import Iterable
 
 from brr.daemon2.facts import Fact
 
+from .home import is_git
+
 
 RECENT_DAYS = 30
 SAME_ACT = 600
@@ -87,7 +89,7 @@ def owners(self_repo: Path) -> set[str]:
     from .lifecycle import main_tip
     from .guards import _git
     self_repo = Path(self_repo)
-    if not (self_repo / ".git").exists():
+    if not is_git(self_repo):
         return set()
     tip = main_tip(self_repo)
     prior = _OWNERS.get(self_repo)
@@ -111,7 +113,7 @@ def agreement_cites(self_repo: Path, owner: set[str], anchor: str) -> set[str]:
     from .lifecycle import main_tip
     from .guards import _git
     self_repo = Path(self_repo)
-    if not (self_repo / ".git").exists():
+    if not is_git(self_repo):
         return set()
     tip = main_tip(self_repo)
     found: set[str] = set()
