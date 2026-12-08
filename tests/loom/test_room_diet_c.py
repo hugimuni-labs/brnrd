@@ -28,20 +28,37 @@ def test_ending_the_attempt_empties_scratch_and_leaves_what_is_open_or_a_checkou
     (room / "tmp" / "link").symlink_to(room / "self" / "keep.txt")
     held = room / "tmp" / "open.txt"
     held.write_text("still open")
+    # cwd tmp/work holds that directory. The file it has not opened stays.
+    # A symlink inside it stays as a node; resolve() would follow it out.
+    work = room / "tmp" / "work"
+    work.mkdir()
+    (work / "input.txt").write_text("unread")
+    (work / "out").symlink_to(room / "self" / "keep.txt")
     proc = subprocess.Popen(
         [sys.executable, "-c",
          "import sys, time\nf = open(sys.argv[1], 'rb')\n"
          "sys.stdout.write('open\\n'); sys.stdout.flush()\ntime.sleep(120)\n",
          str(held)],
         stdout=subprocess.PIPE, text=True)
+    cwd = subprocess.Popen(
+        [sys.executable, "-c",
+         "import os, sys, time\nos.chdir(sys.argv[1])\n"
+         "sys.stdout.write('open\\n'); sys.stdout.flush()\ntime.sleep(120)\n",
+         str(work)],
+        stdout=subprocess.PIPE, text=True)
     try:
         assert proc.stdout.readline() == "open\n"
+        assert cwd.stdout.readline() == "open\n"
         facts = _end_attempt(home, read_facts(home), "0001-end", "work", 1, 0, [], "done")
     finally:
         proc.kill()
         proc.wait(timeout=5)
+        cwd.kill()
+        cwd.wait(timeout=5)
     assert any(f.kind == "attempt.ended" for f in facts)
     assert not (room / "tmp" / "gone.txt").exists()
+    assert (work / "input.txt").read_text() == "unread"
+    assert (work / "out").is_symlink()
     assert not (room / "tmp" / "sub").exists()
     assert not (room / "tmp" / "link").exists()
     assert (room / "tmp").is_dir() and held.read_text() == "still open"

@@ -442,14 +442,25 @@ def held_under(root: Path, timeout: float = SCRATCH_PROBE) -> set[Path] | None:
     return held
 
 
+def _under_held(path: Path, held_dirs: set[Path]) -> bool:
+    """True when ``path`` is a held directory or sits inside one.
+
+    Parents of a held file are not in ``held_dirs``: ``tmp`` is always one of
+    those parents, and treating it as a subtree root would keep every file.
+    """
+    return any(path == directory or directory in path.parents for directory in held_dirs)
+
+
 def clear_scratch(room: Path) -> None:
     """Empty ``room/tmp`` when the attempt ends.
 
     A path ``held_under`` still finds open stays, and so does each directory
-    above it. ``tmp`` itself stays: it is plumbing. A symlink is unlinked, never
-    followed, so a link at a checkout does not become a delete of the checkout.
-    Nothing outside ``tmp`` is touched. A probe that cannot be read leaves the
-    scratch in place.
+    above it. A held path that is a directory keeps its whole subtree, so a
+    job whose cwd is ``tmp/work`` keeps the files it has not opened. Holding
+    ``tmp`` itself then keeps everything, which is intended. ``tmp`` itself
+    stays: it is plumbing. A symlink is unlinked, never followed, so a link at
+    a checkout does not become a delete of the checkout. Nothing outside
+    ``tmp`` is touched. A probe that cannot be read leaves the scratch in place.
     """
     tmp = room / "tmp"
     if tmp.is_symlink() or not tmp.is_dir():
@@ -458,16 +469,20 @@ def clear_scratch(room: Path) -> None:
     if held is None:
         return
     kept: set[Path] = set()
+    held_dirs: set[Path] = set()
+    tmp_resolved = tmp.resolve()
     for path in held:
         try:
             resolved = path.resolve()
         except OSError:
             continue
         kept.add(resolved)
+        if resolved.is_dir():
+            held_dirs.add(resolved)
         parent = resolved.parent
         while True:
             kept.add(parent)
-            if parent == tmp.resolve() or parent == parent.parent:
+            if parent == tmp_resolved or parent == parent.parent:
                 break
             parent = parent.parent
     for dirpath, dirnames, filenames in os.walk(tmp, topdown=False, followlinks=False):
@@ -478,7 +493,14 @@ def clear_scratch(room: Path) -> None:
                 resolved = path.resolve()
             except OSError:
                 continue
-            if resolved in kept:
+            try:
+                parent_resolved = path.parent.resolve()
+            except OSError:
+                parent_resolved = None
+            # resolve() follows a symlink. The node stays when its parent is
+            # inside a held directory, even if the target is not.
+            if resolved in kept or _under_held(resolved, held_dirs) or (
+                    parent_resolved is not None and _under_held(parent_resolved, held_dirs)):
                 continue
             try:
                 # A symlink is removed as itself. resolve() was only the keep check.
