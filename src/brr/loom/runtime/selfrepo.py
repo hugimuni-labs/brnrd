@@ -981,9 +981,28 @@ def fit_held(goals: list[str], asks: list[str], queue: list[str], budget: int, *
         held += _fit_held_rows(asks, ask_budget - len(ask_help), ask_note, limit=3) + ask_help
     else:
         held += _fit_held_rows(asks, ask_budget, ask_note, limit=3)
-    held += _fit_held_rows(queue, budget - len(held.encode("utf-8")),
+    # A held row with lines under it carries the person's waiting rows (queues.held_rows_for).
+    # A cut never hides those in silence: the wishes it cut that carry them are named, with a count.
+    bearing = [row for row in queue if "\n" in row]
+    worst = _rows_cut_note(bearing)
+    held += _fit_held_rows(queue, budget - len(held.encode("utf-8")) - len(worst.encode("utf-8")),
                            "[Cut {} queue rows. Whole in brnrd runtime wishes.]", limit=queue_limit)
+    held += _rows_cut_note([row for row in bearing if row not in held])
     return held if len(held.encode("utf-8")) <= budget else ""
+
+
+def _rows_cut_note(rows: list[str]) -> str:
+    """``[The person's waiting rows on cut wishes: w-a 2 · w-b 5. Read: wish --needs]``, or nothing."""
+    if not rows:
+        return ""
+    named = " · ".join(f"{row.split()[1]} {sum(1 for line in row.splitlines()[1:] if '. [' in line) + _more(row)}"
+                       for row in rows)
+    return f"[The person's waiting rows on cut wishes: {named}. Read: brnrd runtime wish --needs]\n"
+
+
+def _more(row: str) -> int:
+    last = row.splitlines()[-1].strip()
+    return int(last[1:].split()[0]) if last.startswith("+") and " more: " in last else 0
 
 
 def insert_topics(prompt: str, section: str) -> str:

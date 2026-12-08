@@ -99,7 +99,37 @@ def row_line(row: dict, width: int = 120) -> str:
         tail = f" · by row {row.get('by_row')}"
     elif row["state"] == "dropped" and row.get("why"):
         tail = f" · {row['why']}"
-    return f"{row['n']}. [{row['state']}] {words}{tail}"
+    number = letter_number(row)
+    return f"{row['n']}. [{row['state']}] {words}{tail}" + (f" ({number})" if number else "")
+
+
+def letter_number(row: dict) -> str:
+    """The number a person's letter ends with (``12796``), the way the person names it; "" for a row from a file."""
+    letter = str((row.get("source") or {}).get("letter") or "")
+    return re.split(r"[:/]", letter)[-1] if letter else ""
+
+
+def wake_rows(wish, indent: str = "    ", limit: int = 5) -> list[str]:
+    """Each waiting row, one line, with its letter; past ``limit`` one line says how many more and where."""
+    rows = waiting(wish)
+    lines = [f"{indent}{row_line(row)}" for row in rows[:limit]]
+    if len(rows) > limit:
+        lines.append(f"{indent}+{len(rows) - limit} more: wish {wish.id} --needs")
+    return lines
+
+
+_CITE = re.compile(r"#(\d+)(?:-(\d+))?")
+
+
+def uncited(wish, steps) -> list[dict]:
+    """Waiting rows a left does not carry: a step cites a row as ``#n`` (or ``#n-m``), or by its letter's number."""
+    text = " ".join(steps)
+    cited = set()
+    for match in _CITE.finditer(text):
+        first = int(match.group(1))
+        cited.update(range(first, int(match.group(2) or first) + 1))
+    words = set(re.findall(r"[A-Za-z0-9]+", text))
+    return [row for row in waiting(wish) if row["n"] not in cited and letter_number(row) not in words]
 
 
 def source_line(row: dict) -> str:
@@ -114,6 +144,19 @@ def source_line(row: dict) -> str:
     if row.get("of"):
         return f"carried from {row['of']['wish']} row {row['of']['n']}"
     return "-"
+
+
+def all_waiting(found: dict) -> str:
+    """``wish --needs`` with no id: every waiting row of every person's wish still open or delivered."""
+    blocks = []
+    for wish in sorted(found.values(), key=lambda w: w.id):
+        if wish.sender == "resident" or wish.state in {"accepted", "dropped", "expired", "answered"}:
+            continue
+        rows = waiting(wish)
+        if rows:
+            blocks.append(f"{wish.id} · {wish.state} · {wish.thread} · {count_line(wish)}")
+            blocks += [f"  {row_line(r, 400)}" for r in rows]
+    return "\n".join(blocks) or "no waiting rows on any wish"
 
 
 def listing(wish) -> str:
