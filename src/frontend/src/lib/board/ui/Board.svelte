@@ -24,6 +24,7 @@
 		headerFuel,
 		leadName,
 		machinesTitle,
+		roomLine,
 		residentClosed,
 		residentText,
 		seatParts
@@ -617,6 +618,9 @@
 				<HomeAccess compact />
 			{:else}
 				<span class="dim" id="at">{loomLine}</span>
+				{#if roomLine(b.model?.rooms)}
+					<span class="dim" id="rooms">{roomLine(b.model?.rooms)}</span>
+				{/if}
 			{/if}
 		</span>
 		<!-- only a board that is not live says so -->

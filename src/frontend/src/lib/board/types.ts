@@ -308,6 +308,8 @@ export type Index = {
 	fuel?: Fuel[];
 	// the resident's installs, the one leading inbox first (absent until a router fact is heard)
 	machines?: Machine[];
+	// rooms/ as the last reap pass measured it: count, and bytes. Absent before any pass.
+	rooms?: { count: number; bytes: number };
 	// the inbox mood animation and resting face
 	faces?: Record<string, string[]>;
 	wishes: Record<string, Record<string, number>>;
@@ -359,6 +361,7 @@ export type Model = {
 	fuel: Fuel[];
 	presence?: Presence;
 	machines: Machine[];
+	rooms?: { count: number; bytes: number };
 	faces?: Record<string, string[]>;
 	person: string | null;
 	person_names?: Record<string, string>;

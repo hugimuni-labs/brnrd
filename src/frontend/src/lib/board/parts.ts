@@ -267,6 +267,21 @@ export function residentClosed(
 	return { who, plan, pace, line };
 }
 
+// The header's room count. The loom measured the bytes on the last reap pass; a render does not walk rooms/.
+function roomSize(bytes: number): string {
+	if (bytes >= 1024 ** 3)
+		return `${(bytes / 1024 ** 3).toFixed(bytes >= 10 * 1024 ** 3 ? 0 : 1)} GB`;
+	if (bytes >= 1024 ** 2) return `${Math.round(bytes / 1024 ** 2)} MB`;
+	if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+	return `${bytes} B`;
+}
+
+export function roomLine(rooms: { count: number; bytes: number } | undefined): string {
+	if (!rooms || typeof rooms.count !== 'number' || typeof rooms.bytes !== 'number') return '';
+	const n = rooms.count;
+	return `${n} room${n === 1 ? '' : 's'} · ${roomSize(rooms.bytes)}`;
+}
+
 // The leading machine, and on hover every machine this install has heard of. `seen` is the newest router beat
 // that reached this install, not liveness: a peer's facts come through the shuttle a couple of minutes late.
 export function leadName(machines: Machine[] | undefined): string {
@@ -334,6 +349,7 @@ function assemble(index: Index, threads: Map<string, ThreadPart>, loose?: Wish[]
 		fuel: [...new Map((index.fuel || []).map((s) => [s.shell, s])).values()],
 		presence: index.presence,
 		machines: index.machines || [],
+		rooms: index.rooms,
 		faces: index.faces,
 		drafts: index.drafts,
 		closed_drafts: index.closed_drafts,
