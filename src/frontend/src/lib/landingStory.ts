@@ -15,7 +15,7 @@ export const SLIDES: Slide[] = [
 	// the camera holds the first screen's framing, so the drop is seen where the wheel stood
 	{ id: 'continuity', label: 'continuity', view: 'Presence', stones: 'shed' },
 	{ id: 'multiplicity', label: 'multiplicity', view: 'Multiplicity', stones: 'built' },
-	{ id: 'work', label: 'the work', view: 'Multiplicity', stones: 'built', dim: true },
+	{ id: 'work', label: 'how it works', view: 'Multiplicity', stones: 'built', dim: true },
 	{ id: 'start', label: 'start', view: 'Foundation', stones: 'built' }
 ];
 
