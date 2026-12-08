@@ -546,7 +546,7 @@ def room(home: Path, strand: str, gen: int | None = None, thread: str | None = N
 
 
 def ensure_room(home: Path, strand: str, gen: int | None = None, thread: str | None = None,
-                parent: str | None = None):
+                parent: str | None = None, facts=()):
     """``room`` and the ``room.repaired`` fact it wrote, or None for a sound room."""
     home = Path(home).resolve()
     strand = _segment(strand, "strand")
@@ -556,7 +556,7 @@ def ensure_room(home: Path, strand: str, gen: int | None = None, thread: str | N
     dest = home / "rooms" / strand / "self"
     report = None
     if parent and not dest.exists():
-        adopt_room(home, strand, parent)
+        adopt_room(home, strand, parent, facts)
     if (dest / ".git").exists() or dest.exists():
         report = heal_room(home, strand)
     if not (dest / ".git").exists():
@@ -572,7 +572,19 @@ def ensure_room(home: Path, strand: str, gen: int | None = None, thread: str | N
 ADOPTED = "brnrd-adopted"
 
 
-def adopt_room(home: Path, strand: str, parent: str) -> list[str]:
+def bounced(facts, strand: str) -> bool:
+    """True when an attempt in ``strand``'s room ended in a bounce notice.
+
+    A bounce names the room's path and asks another thread to land what is
+    left there, by that path, whenever it gets to it (often the thread's next
+    body). Such a room is never handed on: it stays where the notice says.
+    """
+    return any(d.get("reason") == "bounced"
+               for f in facts if f.kind == "attempt.ended" and (f.data or {}).get("strand") == strand
+               for d in (f.data or {}).get("dispositions") or ())
+
+
+def adopt_room(home: Path, strand: str, parent: str, facts=()) -> list[str]:
     """Move ``parent``'s clones into ``strand``'s room; return the names moved.
 
     A molt or restart used to cost a fresh checkout of every clone, about
@@ -583,17 +595,29 @@ def adopt_room(home: Path, strand: str, parent: str) -> list[str]:
     scratch. Nothing moves (and the caller clones fresh, seeding as before)
     unless every clone can: no body alive in the parent room, no linked
     worktree, no rebase or merge in progress, and no other clone borrowing
-    its objects. A move is a rename on one filesystem, so a clone is at one
+    its objects. Two proofs come first: ``reap.busy`` (one ``lsof`` and one
+    ``ps``) finds no process with its cwd, an open file or its command line in
+    the parent's room, so a body that outlived its loom keeps its room even
+    when its flock is gone; no attempt in the room ended in a bounce
+    (``bounced``), so a path another thread was told to land from is still
+    there. A probe that fails means a fresh clone. A move is a rename on one filesystem, so a clone is at one
     path or the other, never lost.
     """
     from .home import Home
     from .loom import body_alive
-    from .reap import borrowers, clones
+    from .reap import borrowers, busy, clones
 
     home = Path(home).resolve()
     old = home / "rooms" / _segment(parent, "parent")
     new = home / "rooms" / _segment(strand, "strand")
     if old == new or not (old / "self" / ".git").is_dir() or body_alive(old):
+        return []
+    if bounced(facts, old.name):
+        return []
+    try:
+        if old.name in busy(old.parent):
+            return []
+    except (OSError, subprocess.SubprocessError):
         return []
     found = [old / "self", *clones(old)]
     # A scratch clone in the parent's tmp/ is outside the reaper's borrower scan.

@@ -152,6 +152,16 @@ def _cut_from(dest: Path, thread: str, parent: str | None, name: str | None = No
     return f"origin/{default}" if default else "the default branch"
 
 
+def _adopted_from(room: Path) -> str | None:
+    """The parent whose clones this room took (``selfrepo.adopt_room``), or None."""
+    from .selfrepo import ADOPTED
+    marker = room / "self" / ".git" / ADOPTED
+    try:
+        return marker.read_text(encoding="utf-8").strip() or None
+    except OSError:
+        return None
+
+
 def prepare_repos(home: Home, strand: str, thread: str,
                   declared: list[tuple[str, str]], parent: str | None,
                   ) -> tuple[str, tuple[str, ...]]:
@@ -177,6 +187,9 @@ def prepare_repos(home: Home, strand: str, thread: str,
             continue
         if (dest / ".git").exists():
             line = f"repo {name}: {dest} on loom/{thread}, left as it stands"
+            if parent and _adopted_from(home.room(strand)) == parent:
+                line = (f"repo {name}: {dest} on loom/{thread}, taken from parent {parent} "
+                        "with its commits and edits")
             if failed:
                 line += "; fetch failed"
                 failures.append(line)

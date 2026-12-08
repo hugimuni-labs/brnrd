@@ -5,6 +5,7 @@ a day for 25 threads, each a full checkout of the self and of its repos. The
 heir of a thread's last body now moves that body's clones into its own room.
 """
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -82,3 +83,39 @@ def test_a_parent_with_a_linked_worktree_keeps_its_room(home):
     assert (new / "self" / ".git").stat().st_ino != (old / "self" / ".git").stat().st_ino
     assert git(new / "self", "rev-parse", "HEAD").stdout.strip() == work  # seeded as before
     assert not (new / "self" / "memory/dirty.md").exists()
+
+
+def test_a_live_process_in_the_parent_room_keeps_it(home):
+    # A body that outlived its loom holds no flock the new loom can see; the
+    # proof is the reaper's own probe (reap.busy): a process whose cwd is in
+    # the room keeps it there, and the heir clones fresh.
+    old = parent_room(home)
+    work = git(old / "self", "rev-parse", "HEAD").stdout.strip()
+    orphan = subprocess.Popen(["sleep", "120"], cwd=old / "proj")
+    try:
+        new = start(home, STRAND, 2, PARENT)
+    finally:
+        orphan.kill()
+        orphan.wait()
+
+    assert (old / "self" / "memory/dirty.md").is_file()
+    assert (old / "proj" / ".git").is_dir()
+    assert (new / "self" / ".git").stat().st_ino != (old / "self" / ".git").stat().st_ino
+    assert git(new / "self", "rev-parse", "HEAD").stdout.strip() == work  # seeded as before
+    [seeded] = [f for f in read_facts(Home(home)) if f.kind == "room.seeded"]
+    assert seeded.data["source"] != "adopted"
+
+
+def test_a_bounced_parent_keeps_its_room(home):
+    # A bounce names the room's path for another thread to land from; the room
+    # stays at that path.
+    old = parent_room(home)
+    append(Home(home, install="aaaa"), Fact(kind="attempt.ended", by="loom:aaaa", id=f"attempt.ended:{PARENT}:1", data={
+        "thread": "brnrd", "strand": PARENT, "gen": 1, "ids": ["p-x/1"], "cause": "failed", "code": -9,
+        "dispositions": [{"id": "p-x/1", "outcome": "done", "reason": "bounced",
+                          "successor": {"id": "loom/bounce-1"}}]}))
+
+    new = start(home, STRAND, 2, PARENT)
+
+    assert (old / "self" / "memory/dirty.md").is_file()
+    assert (new / "self" / ".git").stat().st_ino != (old / "self" / ".git").stat().st_ino

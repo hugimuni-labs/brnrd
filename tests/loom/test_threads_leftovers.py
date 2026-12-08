@@ -116,7 +116,7 @@ def test_threads_publish_from_moves_the_commit_to_the_opener(rooms):
     assert sha not in _threads(home, '--left', 'work')
 
 
-def test_threads_molt_successor_inherits_both_repos_but_not_edits(rooms):
+def test_threads_molt_successor_takes_both_repos_with_their_edits(rooms):
     home, room, source = rooms
     own = _note(room / 'self', 'self-inherited')
     project = _note(room / 'widget', 'project-inherited')
@@ -130,9 +130,11 @@ def test_threads_molt_successor_inherits_both_repos_but_not_edits(rooms):
     detail = _threads(home, '--left', 'work')
     assert detail.count(own) == detail.count(project) == 1
     assert str(home.room(successor) / 'self') in detail
-    predecessor = detail.split(str(room / 'self'), 1)[1].split(str(home.room(successor)), 1)[0]
-    assert own not in predecessor and project not in predecessor
-    assert 'not-inherited' in predecessor
+    # The successor took the parent's clones whole (selfrepo.adopt_room): the
+    # uncommitted edit moved with them and nothing is left under the parent.
+    assert str(room / 'self') not in detail
+    assert 'not-inherited' in detail
+    assert not (room / 'self').exists() and not (room / 'widget').exists()
     assert _rows(_threads(home, '--left'))['work']['left'] == '3'
 
 
