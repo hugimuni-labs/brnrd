@@ -184,10 +184,24 @@ show "Add to your shell profile: export PATH=\"${ROOT}/bin:\$PATH\""
 # The service now runs the checkout; the person's shell must too, or it is service new, CLI old.
 if [ "$dry" = 1 ]; then
   show 'check which brnrd a fresh login shell runs'
-else
+elif [ "${BRNRD_SHELL_CHECK:-}" != skip ]; then
+  # brnrd update sets BRNRD_SHELL_CHECK=skip: brnrd doctor and the CLI's start check say the same.
   login=${SHELL:-/bin/sh}
-  found=$(env -i HOME="$HOME" USER="${USER:-}" LOGNAME="${LOGNAME:-}" SHELL="$login" "$login" -lc 'command -v brnrd' </dev/null 2>/dev/null) || found=''
-  found=$(printf '%s\n' "$found" | sed -n '$p')
+  found=''
+  # -i: a new terminal is an interactive login shell, and zsh reads .zshrc only then (where most Macs keep PATH).
+  # An rc file can wait (a tmux attach, a passphrase prompt), so the probe is bounded and killed, and writes to a
+  # file, not a pipe: a child it left behind holding the output cannot keep this installer waiting.
+  probe=$(mktemp "${TMPDIR:-/tmp}/brnrd-shell.XXXXXX" 2>/dev/null) || probe=''
+  if [ -n "$probe" ]; then
+    env -i HOME="$HOME" USER="${USER:-}" LOGNAME="${LOGNAME:-}" SHELL="$login" "$login" -ilc 'command -v brnrd' </dev/null >"$probe" 2>/dev/null &
+    probing=$!
+    ( sleep "${BRNRD_SHELL_CHECK_SECONDS:-20}"; kill -9 "$probing" ) >/dev/null 2>&1 &
+    watchdog=$!
+    wait "$probing" 2>/dev/null || :
+    kill "$watchdog" 2>/dev/null || :
+    found=$(grep '^/' "$probe" | sed -n '$p')
+    rm -f "$probe"
+  fi
   if [ -n "$found" ] && ! [ "$found" -ef "${ROOT}/bin/brnrd" ] && ! { [ -n "$npmshim" ] && [ "$found" -ef "$npmshim" ]; }; then
     show "warning: a new login shell runs ${found}, not ${ROOT}/bin/brnrd: the loom service runs this checkout, but brnrd typed in a shell would run that older install."
     if "$uvbin" tool list </dev/null 2>/dev/null | grep -E '^brnrd([[:space:]]|$)' >/dev/null; then

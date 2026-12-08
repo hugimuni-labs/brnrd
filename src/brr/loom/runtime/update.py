@@ -106,20 +106,24 @@ def slug(url: str) -> str | None:
 class GitHubChecks:
     """A commit's check runs, read with the home's forge token or the machine's gh login."""
 
-    def __init__(self, forge_token: str | None):
-        self.forge_token = forge_token
+    def __init__(self, forge_token: str | None, token: str | None = None):
+        #: ``token``, when given, is the value itself; ``""`` reads a public repository with none.
+        self.forge_token, self.token = forge_token, token
 
     def _token(self) -> str:
+        if self.token is not None:
+            return self.token
         if self.forge_token:
             return resolve_secret(self.forge_token)
         return subprocess.run(["gh", "auth", "token"], capture_output=True, text=True,
                               timeout=20, check=True).stdout.strip()
 
     def _get(self, repo: str, path: str) -> dict:
+        token = self._token()
         req = urllib.request.Request(
             f"https://api.github.com/repos/{repo}/{path}",
-            headers={"Authorization": f"Bearer {self._token()}",
-                     "Accept": "application/vnd.github+json"})
+            headers={"Accept": "application/vnd.github+json",
+                     **({"Authorization": f"Bearer {token}"} if token else {})})
         with urllib.request.urlopen(req, timeout=20) as resp:
             return json.load(resp)
 
@@ -207,6 +211,9 @@ class DevSource:
     def __init__(self, root: Path, forge):
         self.root, self.forge = root, forge
         self.descriptions = {}
+        #: Read each landing pull request's description for the offer. ``brnrd update`` prints none, so it
+        #: turns this off: one request per merged PR spent an anonymous hour's 60 on an install 197 merges behind.
+        self.describe = True
 
     def _git(self, *args: str, check: bool = True) -> str:
         return git(self.root, *args, check=check).stdout.strip()
@@ -262,11 +269,13 @@ class DevSource:
                 continue
             key = (url, number)
             if key not in self.descriptions:
-                try:
-                    data = self.forge.description(url, number)
-                except Exception:
-                    # Descriptive enrichment must never block a green update.
-                    data = {"number": number, "title": subject, "body": ""}
+                data = {"number": number, "title": subject, "body": ""}
+                if self.describe:
+                    try:
+                        data = self.forge.description(url, number)
+                    except Exception:
+                        # Descriptive enrichment must never block a green update.
+                        pass
                 self.descriptions[key] = pull_summary(url, number, data)
             pulls.append(self.descriptions[key])
         return Offer(head, target, tuple(pulls), name)
@@ -658,17 +667,19 @@ def offer_details(pulls):
 
 
 def check_tree(root: Path, home) -> None:
-    """Fresh interpreter, candidate imports and the real home's config; no service starts."""
+    """Fresh interpreter, candidate imports and the real home's config; no service starts.
+    ``home`` None (``brnrd update`` on a machine with no home yet) checks the imports alone."""
     code = """
 import sys
 from pathlib import Path
-root, home = map(Path, sys.argv[1:])
+root = Path(sys.argv[1])
 sys.path.insert(0, str(root / 'src'))
 import brr
 assert Path(brr.__file__).resolve().is_relative_to(root / 'src'), brr.__file__
 from brr.loom.runtime import loom, __main__
 from brr.loom.runtime.config import load_config
-load_config(home)
+if len(sys.argv) > 2:
+    load_config(Path(sys.argv[2]))
 """
     env = os.environ.copy()
     env.pop("PYTHONPATH", None)
@@ -677,12 +688,24 @@ load_config(home)
         # git can give two different sources the same timestamp and byte length.
         with tempfile.TemporaryDirectory(prefix="brnrd-update-check-") as cache:
             result = subprocess.run([sys.executable, "-B", "-X", f"pycache_prefix={cache}",
-                                     "-c", code, str(root.resolve()), str(home.root)],
+                                     "-c", code, str(root.resolve()), *([str(home.root)] if home else [])],
                                     cwd=root, env=env, capture_output=True, text=True, timeout=60)
     except subprocess.TimeoutExpired as exc:
         raise Refused("merged tree check timed out after 60s") from exc
     if result.returncode:
         raise Refused("merged tree check failed: " + (result.stderr or result.stdout).strip())
+
+
+def no_offer(home) -> str:
+    """Why there is nothing to take. A refused cloud key stops every offer, and is said as that:
+    a home on yellowcat sat 720 commits behind main reading only "no open update offer" (2026-12-07)."""
+    from .config import ConfigError, load_config
+    from .gates import REFUSED, key_refused
+    try:
+        refused = key_refused(home.root, load_config(home.root))
+    except ConfigError:
+        refused = False
+    return f"no open update offer: {REFUSED}" if refused else "no open update offer"
 
 
 def decide(home, root, action, why=""):
@@ -700,7 +723,7 @@ def decide(home, root, action, why=""):
             if decided and decided.data["action"] in ("hold", "take"):
                 offered = latest(facts, home, root, "update.offered")
         if offered is None:
-            raise Refused("no open update offer")
+            raise Refused(no_offer(home))
         data = offered.data
         if action == "hold":
             if not why.strip():
@@ -767,7 +790,7 @@ def main(argv=None):
                     held = decided
                     offered = latest(facts, home, root, "update.offered")
             if offered is None:
-                raise Refused("no open update offer")
+                raise Refused(no_offer(home))
             data = dict(offered.data)
             if held is not None:
                 data["held"] = {"why": held.data["why"]}
