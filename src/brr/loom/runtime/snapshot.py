@@ -257,8 +257,13 @@ class View:
         self.ends = {f.data["strand"]: f.data["cause"]
                      for f in self.state.accepted if f.kind == "attempt.ended"}
         self.leases, cores = {}, {}
+        from .ledger import kind_facts
+        # Outside the fold's accepted rows: written by the jack, read only here (seatmodel.py).
+        self.models = {(f.data.get("strand"), f.data.get("gen")): f for f in kind_facts(facts, "seat.model")}
+        self.lease_order = []
         for f in self.state.accepted:
             if f.kind == "lease" and f.data.get("shell"):
+                self.lease_order.append(f)
                 self.leases.setdefault(f.data["thread"], {})[f.data["strand"]] = f
                 if f.data.get("core"):
                     cores.setdefault(f.data["shell"], set()).add(f.data["core"])
@@ -487,6 +492,8 @@ def presence(v: View) -> dict | None:
         if match is not None:
             step = match.left["steps"][0]
     letters, more = _seat_letters(v, strand)
+    from .seatmodel import seat as seat_model
+    model = seat_model(v.models, v.lease_order, strand, lease) if seated else {}
     entry = {
         "strand": strand, "thread": thread,
         "state": word if seated else "empty",
@@ -495,6 +502,7 @@ def presence(v: View) -> dict | None:
         "body": label if seated else None,
         "last_body": None if seated else label,
         "shell": shell or None,
+        **model,
         "letters": letters, "letters_more": more or None,
         "wait": _wake_line(v, thread, row, seated, strand, word),
     }
