@@ -973,9 +973,9 @@ export class Board {
 		if (!this.model || this.model.partial || (!this.askReceipts.size && !this.askErrors.size))
 			return;
 		const active = allCalls(this.model.threads).filter((call) => call.actionable && !call.closed);
-		const pending = new SvelteSet(this.model.wishes
-				.filter((w) => residentClose(w) || answeredInLetter(w))
-				.map((w) => w.wish));
+		const pending = new SvelteSet(
+			this.model.wishes.filter((w) => residentClose(w) || answeredInLetter(w)).map((w) => w.wish)
+		);
 		const visible = (wish: string) =>
 			pending.has(wish) || active.some((call) => call.wish === wish);
 		let changed = false;

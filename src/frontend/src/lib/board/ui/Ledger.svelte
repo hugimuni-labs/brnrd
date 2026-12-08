@@ -181,8 +181,8 @@
 									type="button"
 									data-act="undo"
 									disabled={b.sending.has(ask.wish)}
-									onclick={() =>
-										b.actOnAsk(ask.wish, ask.thread ?? t.id, 'reopen', inLetter.id)}>undo</button
+									onclick={() => b.actOnAsk(ask.wish, ask.thread ?? t.id, 'reopen', inLetter.id)}
+									>undo</button
 								>
 							{/if}
 						{:else}

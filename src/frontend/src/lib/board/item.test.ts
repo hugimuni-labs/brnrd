@@ -67,7 +67,7 @@ test('deliveries come newest first, each with its own verdict or what he said ab
 	equal(ref(verdictMark({ result: {}, said: [] })), 'delivery open');
 });
 
-test('an ask answered in the person\'s letter is undoable, apart from a resident close', () => {
+test("an ask answered in the person's letter is undoable, apart from a resident close", () => {
 	const v = (as: string, evidence: string, writer = 'strand:s-1') => ({
 		verdict: { as, evidence, writer, at: at(5), id: 'wish.verdict:x', ref: 'p-test/abc' }
 	});
