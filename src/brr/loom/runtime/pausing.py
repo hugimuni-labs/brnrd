@@ -109,6 +109,7 @@ def pause_call(port: Path, body_pid: int, pattern: re.Pattern, since: float) -> 
             continue
         records += [{"pid": child.pid, "argv": child.command, "started_at": child.started_at,
                      "stopped_at": now, "resumes_at": now + CAP, "output": kept,
+                     "stopped": pause._stopped_members(stopped[child.pid], procs),
                      **pause.stopped_identity(child.pid, stopped[child.pid])} for child in work]
     if records:
         pause.write_paused_record(port, records)

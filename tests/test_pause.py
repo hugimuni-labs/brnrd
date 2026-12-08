@@ -170,6 +170,67 @@ def test_pause_is_idempotent_when_already_paused(chain, tmp_path):
     assert pause.read_paused_record(tmp_path) == first
 
 
+def test_resume_does_not_continue_a_reused_stopped_member(tmp_path):
+    """A member pid that now belongs to someone else stays untouched."""
+    import os
+    import signal
+
+    proc = subprocess.Popen(["sleep", "30"])
+    try:
+        os.kill(proc.pid, signal.SIGSTOP)
+        assert _wait_until(lambda: _ps_state(proc.pid) == "T")
+        live = next(item for item in pause.list_all_processes() if item.pid == proc.pid)
+        pause.write_paused_record(tmp_path, [{
+            "pid": 2**31 - 1, "argv": "python check.py",
+            "started_at": 1.0, "stopped_at": time.time(), "resumes_at": time.time() + 600,
+            "stopped": [{"pid": proc.pid, "started_at": (live.started_at or 0) - 60}],
+        }])
+        assert pause.resume_pids(tmp_path) == []
+        assert _ps_state(proc.pid) == "T"
+        assert pause.read_paused_record(tmp_path) == []
+    finally:
+        proc.kill()
+        proc.wait(timeout=5)
+
+
+def test_resume_continues_a_stopped_grandchild_after_its_recorded_parent_dies(chain, tmp_path, capsys):
+    """The recorded pid can die and leave its stopped child reparented.
+
+    Resume used to match the zombie, clear the record, and leave the child
+    in state T. The next resume then said nothing was paused.
+    """
+    import os
+    import signal
+
+    from brr.loom.runtime.verbs_loom import _resume
+
+    child, grandchild = _child_and_grandchild(chain.pid)
+    room = tmp_path / "room"
+    port = room / "port"
+    port.mkdir(parents=True)
+    try:
+        assert pause.pause_run_children(
+            runner_pid=chain.pid, since_ts=time.time() - 60, outbox_dir=port, cap_seconds=600,
+        )
+        assert _wait_until(lambda: _ps_state(child.pid) == "T")
+        assert _wait_until(lambda: _ps_state(grandchild.pid) == "T")
+        os.kill(child.pid, signal.SIGKILL)
+        assert _wait_until(lambda: _ps_state(child.pid) in ("", "Z"))
+        assert _ps_state(grandchild.pid) == "T"
+        assert _resume(["--room", str(room)]) == 0
+        out = capsys.readouterr().out
+        assert "nothing paused" not in out
+        assert _wait_until(lambda: _ps_state(grandchild.pid) in ("S", "R"))
+        assert pause.read_paused_record(port) == []
+    finally:
+        for pid in (grandchild.pid,):
+            try:
+                os.kill(pid, signal.SIGCONT)
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+
+
 def test_resume_revives_child_and_grandchild(chain, tmp_path):
     child, grandchild = _child_and_grandchild(chain.pid)
     since = time.time() - 60
