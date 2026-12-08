@@ -1007,15 +1007,22 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         concerns = ask_about(all_wishes(facts), sender_threads(facts).get(sender), links)
     # Only the send verb passes not_answer: the loom's own letters (receipts, relays) are never asked.
     if re in letters and not_answer is not None:
-        from .raises import unsettled
+        from .raises import ask_lines, unsettled
         from .wishes import wishes as all_wishes
         open_asks = unsettled(all_wishes(facts), letters, re,
-                              {*not_answer, *(item["value"] for item in asked)})
+                              {*not_answer, *(item["value"] for item in asked)} - {"all"})
+        if "all" in not_answer:
+            # The judgement stays, the typing goes: 'all' settles every ask listed, and prints them as it passes.
+            not_answer = [a for a in not_answer if a != "all"] + [a.id for a in open_asks]
+            if open_asks and echo is not None:
+                echo += [f"not answering {len(open_asks)} ask(s), each stays open:", *ask_lines(open_asks)]
+            open_asks = []
         if open_asks:
             raise PortError(
-                f"send: {re} replies to a letter that carried open ask(s); say for each whether it answers: "
-                + " | ".join(f"{a.id} \"{a.line[:80]}\"" for a in open_asks)
-                + ". --wish <ask> stamps the letter on it as the answer; --not-answer <ask> if it does not")
+                f"send: {re} replies to a letter that carried {len(open_asks)} open ask(s); say for each whether it answers"
+                " (newest first, oldest last):\n" + "\n".join(ask_lines(open_asks))
+                + "\n--wish <ask> stamps the letter on it as the answer; --not-answer <ask> if it does not;"
+                " --not-answer all for every one listed that it does not answer")
     if misses:
         if echo is not None:
             echo.append(refs_mod.miss_words(misses))

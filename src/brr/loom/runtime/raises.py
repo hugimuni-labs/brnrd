@@ -92,6 +92,22 @@ def unsettled(found: dict, letters: dict, re: str, settled) -> list:
     return out
 
 
+def ask_lines(asks, now: datetime | None = None) -> list[str]:
+    """One line per ask with its age, newest first and oldest last: an ask weeks old reads as stale."""
+    from .threads import _age
+    now = now or datetime.now(timezone.utc)
+
+    def age(ask) -> str:
+        try:
+            born = datetime.fromisoformat(str(ask.born).replace("Z", "+00:00"))
+        except ValueError:
+            return "?"
+        return _age((now - born).total_seconds())
+
+    ordered = sorted(asks, key=lambda a: str(a.born), reverse=True)
+    return [f"  {a.id} · {age(a)} · \"{a.line[:80]}\"" for a in ordered]
+
+
 def capture(facts, *, by: str, thread: str | None, main: str, body: str, links, ask_for: str | None):
     """The ask fact a question to a person makes, or None when it asks nothing new.
 

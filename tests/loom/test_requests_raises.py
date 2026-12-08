@@ -6,6 +6,7 @@ from brr.loom.runtime.ledger import append, inject_letter, read_facts
 from brr.loom.runtime.port import fact_from_port, parse_frontmatter
 from brr.loom.runtime.raises import questions
 from brr.loom.runtime.wishes import wishes
+from test_wake import cli
 from test_wishes import command, ledger  # noqa: F401  (ledger is a fixture)
 
 TO = "channel:mine/42"
@@ -114,3 +115,49 @@ def test_a_reply_to_a_letter_from_a_thread_with_an_open_ask_says_whether_it_answ
     append(home, fact_from_port(sent(seat, passed), "s-aaaa-test", 1))
     command(home, seat, "send", "--re", aside, "--to", TO, "--chatter", "and dessert")
     assert wishes(read_facts(home))[second.id].open
+
+
+def test_not_answer_all_settles_every_listed_ask_and_a_stamp_still_answers(ledger):
+    """sez84, 2026-12-08: the inbox carries a dozen open asks, so a reply typed one
+    --not-answer per ask is a minute per message, typed blind. The refusal lists them
+    one per line with its age, oldest last; 'all' settles each listed one it does not
+    stamp, prints them as it passes, and a second reply to the same letter is not asked."""
+    home, seat = ledger
+    channel(home)
+    person_wish(home, seat, "Ship the parser")
+    for question in ("Cut a?", "Rename b?", "Drop c?"):
+        command(home, seat, "send", "--to", TO, question)
+    first, *rest = sorted(asks(home), key=lambda w: w.born)
+    assert len(rest) == 2
+    status = command(home, seat, "send", "--to", TO, "Where it stands.")
+    fm = sent(seat, status)
+    assert sorted(fm["about"].split()) == sorted(a.id for a in asks(home))
+    append(home, fact_from_port(fm, "s-aaaa-test", 1))
+
+    reply = inject_letter(home.root, to="thread:work", body="yes cut a", re=status)
+    refused = command(home, seat, "send", "--re", reply, "--to", TO, "--chatter", "ok", ok=False)
+    listed = [line for line in refused.splitlines() if line.startswith("  w-")]
+    assert len(listed) == 3 and "--not-answer all" in refused
+
+    result = cli(["send", "--room", str(seat), "--re", reply, "--to", TO,
+                  "--wish", first.id, "--not-answer", "all", "cutting a"])
+    assert result.returncode == 0, result.stderr
+    assert "not answering 2" in result.stderr and all(a.id in result.stderr for a in rest)
+    fm = sent(seat, result.stdout.strip())
+    assert sorted(fm["not_answer"].split()) == sorted(a.id for a in rest)
+    append(home, fact_from_port(fm, "s-aaaa-test", 1))
+    found = wishes(read_facts(home))
+    assert found[first.id].answer == reply
+    assert all(found[a.id].open for a in rest)
+    command(home, seat, "send", "--re", reply, "--to", TO, "--chatter", "and done")
+    assert all(wishes(read_facts(home))[a.id].open for a in rest)
+
+
+def test_the_open_asks_list_puts_the_oldest_last_with_its_age():
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from brr.loom.runtime.raises import ask_lines
+    now = datetime(2026, 12, 8, 19, 0, tzinfo=timezone.utc)
+    old = SimpleNamespace(id="w-old", born="2026-11-15T19:00:00+00:00", line="Merge it?")
+    new = SimpleNamespace(id="w-new", born="2026-12-08T18:00:00+00:00", line="Cut it?")
+    assert ask_lines([old, new], now) == ['  w-new · 1h · "Cut it?"', '  w-old · 23d · "Merge it?"']
