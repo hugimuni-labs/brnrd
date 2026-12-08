@@ -508,17 +508,26 @@ def pin_clone(repo: Path) -> None:
 SPARSE_MEDIA = ("png", "jpg", "jpeg", "gif", "webp", "mp4", "mov", "webm")
 
 
-def sparse_patterns(thread: str | None) -> list[str]:
-    """The room's non-cone sparse-checkout: every path but media, and its own thread whole.
+def sparse_patterns(paths: list[str], thread: str | None) -> list[str]:
+    """The room's non-cone sparse-checkout: everything but the media ``paths`` name.
 
-    The thread line ends in ``/**``: a bare directory line loses to ``!*.png`` on
-    the files inside it. A path outside the patterns stays in the index (git
-    marks it skip-worktree), so a commit from the room never deletes it.
+    Each left-out file is named, never a ``!*.png`` glob: a glob also covers a
+    file the body writes later, and ``git add -A`` refuses a new path outside the
+    definition (rc 1, the image stays untracked). Named, a new image anywhere is
+    inside, and a plain add takes it. A left-out path stays in the index (git
+    marks it skip-worktree), so a commit from the room never deletes it. Media
+    that reaches the room later, by a rebase onto main, is checked out.
     """
-    lines = ["/*", *(f"!*.{ext}" for ext in SPARSE_MEDIA)]
-    if thread:
-        lines.append(f"/threads/{_segment(thread, 'thread')}/**")
+    own = f"threads/{_segment(thread, 'thread')}/" if thread else None
+    lines = ["/*"]
+    for path in paths:
+        if path.rsplit(".", 1)[-1].lower() in SPARSE_MEDIA and not (own and path.startswith(own)):
+            lines.append("!/" + _SPARSE_SPECIAL.sub(r"\\\g<0>", path))
     return lines
+
+
+# gitignore syntax: these match as patterns unless escaped; a trailing space is dropped.
+_SPARSE_SPECIAL = re.compile(r"[*?\[\]\\]|^[#!]| $")
 
 
 def room(home: Path, strand: str, gen: int | None = None, thread: str | None = None) -> Path:
@@ -528,7 +537,7 @@ def room(home: Path, strand: str, gen: int | None = None, thread: str | None = N
     commits), once ``heal_room`` has repaired what a crash left (see there).
     The clone has an empty credential helper. Commit identity is the body's
     environment. A new room is sparse (``sparse_patterns``): media only under
-    ``threads/<thread>/``; ``git sparse-checkout add <dir>`` brings in more.
+    ``threads/<thread>/``; ``git sparse-checkout disable`` brings in the rest.
     """
     return ensure_room(home, strand, gen, thread)[0]
 
@@ -568,8 +577,13 @@ def _create_room(source: Path, dest: Path, strand: str, thread: str | None = Non
     tmp = Path(tempfile.mkdtemp(prefix=f".self-clone-{os.getpid()}-", dir=dest.parent))
     try:
         git(dest.parent, "clone", "--shared", "--no-checkout", str(source), str(tmp))
-        git(tmp, "sparse-checkout", "set", "--no-cone", *sparse_patterns(thread))
+        tree = git(tmp, "ls-tree", "-r", "-z", "--name-only", "HEAD").stdout.split("\0")
+        patterns = sparse_patterns([p for p in tree if p], thread)
+        git(tmp, "sparse-checkout", "set", "--no-cone", "--stdin", input="\n".join(patterns) + "\n")
         git(tmp, "checkout", "-q", "-b", f"strand/{strand}")
+        # A non-quiet ``checkout -b`` from HEAD skips the work tree, and this
+        # clone has none yet: the reset is what fills it.
+        git(tmp, "reset", "-q", "--hard", "HEAD")
         # The README driver lives on the room that rebases, not on the bare self.
         from brr.loom.runtime.merge_driver import install_merge_driver
         install_merge_driver(tmp)

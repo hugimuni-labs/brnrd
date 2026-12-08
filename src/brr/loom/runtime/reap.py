@@ -254,7 +254,7 @@ def left(home, strand: str) -> list[str]:
         if item.edits:
             shown = ", ".join(item.edits[:3]) + (", ..." if len(item.edits) > 3 else "")
             lines.append(f"{where}: {len(item.edits)} paths not committed ({shown}); commit them:"
-                         f" `git -C '{at}' add -A && git -C '{at}' commit -m \"<what>\"`, or discard them:"
+                         f" `git -C '{at}' add --sparse -A && git -C '{at}' commit -m \"<what>\"`, or discard them:"
                          f" `git -C '{at}' stash push -u -m \"<why>\"`")
     return lines
 
