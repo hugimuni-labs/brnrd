@@ -502,18 +502,38 @@ def pin_clone(repo: Path) -> None:
     git(repo, "config", "credential.helper", "")
 
 
-def room(home: Path, strand: str, gen: int | None = None) -> Path:
+# A room checks out no media but its own thread's. Objects were already
+# borrowed (``--shared``); on 2026-12-08 the checkout was 78 MB of a fresh
+# room, 64 MB of it other threads' screenshots, at about 95 rooms a day.
+SPARSE_MEDIA = ("png", "jpg", "jpeg", "gif", "webp", "mp4", "mov", "webm")
+
+
+def sparse_patterns(thread: str | None) -> list[str]:
+    """The room's non-cone sparse-checkout: every path but media, and its own thread whole.
+
+    The thread line ends in ``/**``: a bare directory line loses to ``!*.png`` on
+    the files inside it. A path outside the patterns stays in the index (git
+    marks it skip-worktree), so a commit from the room never deletes it.
+    """
+    lines = ["/*", *(f"!*.{ext}" for ext in SPARSE_MEDIA)]
+    if thread:
+        lines.append(f"/threads/{_segment(thread, 'thread')}/**")
+    return lines
+
+
+def room(home: Path, strand: str, gen: int | None = None, thread: str | None = None) -> Path:
     """``home/rooms/<strand>/self``, a ``--shared`` clone on ``strand/<strand>``.
 
     A room that already exists keeps its commits and edits (a reincarnation keeps its
     commits), once ``heal_room`` has repaired what a crash left (see there).
     The clone has an empty credential helper. Commit identity is the body's
-    environment.
+    environment. A new room is sparse (``sparse_patterns``): media only under
+    ``threads/<thread>/``; ``git sparse-checkout add <dir>`` brings in more.
     """
-    return ensure_room(home, strand, gen)[0]
+    return ensure_room(home, strand, gen, thread)[0]
 
 
-def ensure_room(home: Path, strand: str, gen: int | None = None):
+def ensure_room(home: Path, strand: str, gen: int | None = None, thread: str | None = None):
     """``room`` and the ``room.repaired`` fact it wrote, or None for a sound room."""
     home = Path(home).resolve()
     strand = _segment(strand, "strand")
@@ -525,7 +545,7 @@ def ensure_room(home: Path, strand: str, gen: int | None = None):
     if (dest / ".git").exists() or dest.exists():
         report = heal_room(home, strand)
     if not (dest / ".git").exists():
-        _create_room(source, dest, strand)
+        _create_room(source, dest, strand, thread)
     if report is not None and report.get("aside"):
         _recover_branch(Path(report["aside"]), dest, strand, report)
     pin_clone(dest)
@@ -533,7 +553,7 @@ def ensure_room(home: Path, strand: str, gen: int | None = None):
     return dest, fact
 
 
-def _create_room(source: Path, dest: Path, strand: str) -> None:
+def _create_room(source: Path, dest: Path, strand: str, thread: str | None = None) -> None:
     """Clone beside ``dest`` and rename it in once it is whole.
 
     A crash before the rename leaves only a ``.self-clone-<pid>-*`` sibling,
@@ -547,8 +567,9 @@ def _create_room(source: Path, dest: Path, strand: str) -> None:
             shutil.rmtree(stale, ignore_errors=True)
     tmp = Path(tempfile.mkdtemp(prefix=f".self-clone-{os.getpid()}-", dir=dest.parent))
     try:
-        git(dest.parent, "clone", "--shared", str(source), str(tmp))
-        git(tmp, "checkout", "-b", f"strand/{strand}")
+        git(dest.parent, "clone", "--shared", "--no-checkout", str(source), str(tmp))
+        git(tmp, "sparse-checkout", "set", "--no-cone", *sparse_patterns(thread))
+        git(tmp, "checkout", "-q", "-b", f"strand/{strand}")
         # The README driver lives on the room that rebases, not on the bare self.
         from brr.loom.runtime.merge_driver import install_merge_driver
         install_merge_driver(tmp)
@@ -660,8 +681,14 @@ def heal_room(home: Path, strand: str) -> dict | None:
         if hgit("reset", "-q").returncode != 0:
             return aside("the index could not be rebuilt from HEAD")
         done.append("rebuilt the index from HEAD (work tree untouched)")
+    # A sparse room leaves media out on purpose: skip-worktree is not damage.
+    tags = hgit("ls-files", "-t", "-z")
+    skipped = {row[2:] for row in tags.stdout.split("\0") if row.startswith("S ")} \
+        if tags.returncode == 0 else set()
     missing, emptied = [], []
     for path, mode, size in entries:
+        if path in skipped:
+            continue
         target = dest / path
         if not os.path.lexists(target):
             missing.append(path)
