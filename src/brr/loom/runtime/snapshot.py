@@ -627,6 +627,8 @@ class Publisher:
                            json=doc, retry=False)
             self.failing = None
         except Exception as exc:
+            from .gates import as_loom
+            exc = as_loom(exc)
             # Withheld is the board's condition, said once by the parts pusher (board.BoardWithheld); this push
             # keeps its idle pace and raises nothing, so one missing yes is not a second degraded step.
             # The home gate's refusal is the parts pusher's to tell too (board.Pusher._tell_refused): quiet here.

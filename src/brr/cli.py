@@ -1612,6 +1612,13 @@ def main(argv: list[str] | None = None) -> None:
             if code:
                 raise SystemExit(code)
             return
+        if raw[:1] == ["update"]:
+            # `brnrd update`: this install to its newest green main or release, now, from a terminal.
+            from .loom.runtime.update_now import main as update_now
+            code = update_now(raw[1:])
+            if code:
+                raise SystemExit(code)
+            return
         if raw[:1] == ["reach"]:
             # `brnrd reach`: the board on your own phone, through a tunnel you run.
             from .loom.runtime.reach import main as reach

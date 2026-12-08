@@ -43,6 +43,36 @@ def missing_gate(where) -> str:
     return f"no cloud gate in {where}: run brnrd setup channel"
 
 
+#: What a person reads when brnrd.dev answers this home's cloud key with 401.
+REFUSED = ("brnrd.dev refused this home's cloud key, so the loom cannot read CI and has stopped "
+           "offering updates: run brnrd setup channel")
+
+
+def as_loom(exc):
+    """A 401 the loom raised, said as the loom's fix: ``cloud``'s own hint names the old
+    daemon's ``account connect``, a verb that does not sign a loom home in again."""
+    from brr.gates import cloud
+    if isinstance(exc, cloud.BrnrdAuthError) and cloud._AUTH_HINT in str(exc):
+        return type(exc)(str(exc).replace(cloud._AUTH_HINT, REFUSED))
+    return exc
+
+
+def key_refused(home_root: Path | str, config) -> bool:
+    """brnrd.dev answers this home's cloud key with 401. False with no gate, or on any other
+    failure (offline, 5xx): only a refusal is said as one. A cached forge token still alive asks nothing."""
+    from brr.gates import cloud
+    state = state_dir(home_root, config)
+    if state is None:
+        return False
+    try:
+        forge_token(state)
+    except cloud.BrnrdAuthError:
+        return True
+    except Exception:
+        return False
+    return False
+
+
 def connected(state: Path) -> bool:
     """``state/gates`` holds a gate a client can use: cloud.json with a
     brnrd_url, and a token (cloud.token, or the legacy field in cloud.json).
@@ -89,8 +119,11 @@ def forge_token(state: Path, *, request=None, now=time.time, margin: float = MAR
     gate = cloud._load_state_from_dir(state)
     if not gate.get("brnrd_url") or not gate.get("token"):
         raise RuntimeError(missing_gate(state / "gates"))
-    cred = (request or cloud._request)(gate["brnrd_url"], "POST", MINT_PATH,
-                                       token=gate["token"], timeout=20)
+    try:
+        cred = (request or cloud._request)(gate["brnrd_url"], "POST", MINT_PATH,
+                                           token=gate["token"], timeout=20)
+    except cloud.BrnrdAuthError as exc:
+        raise as_loom(exc) from None
     token = str(cred["token"])
     expires = datetime.fromisoformat(str(cred["expires_at"]).replace("Z", "+00:00")).timestamp()
     _atomic_write_private(cache, json.dumps({"token": token, "expires": expires}) + "\n")

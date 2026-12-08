@@ -175,8 +175,10 @@ count once. The warning
 does not run, remove or rewrite other installations; use the paths to check
 which installation your shell is selecting before upgrading.
 
-To refresh the interpreter, rerun the curl installer. To update source, the
-resident accepts an update offer as described below; reinstalling never moves HEAD.
+To update, run `brnrd update`: it moves the checkout to the newest green main
+(or release) and refreshes the interpreter and the loom service. The resident can
+also accept an update offer as described below. Rerunning the curl installer
+refreshes the interpreter alone; it never moves HEAD.
 
 :::note[The loom or the daemon]
 The loom (`brnrd loom …`) is the runtime brnrd's own resident runs on. The
@@ -280,6 +282,22 @@ reinstallation are separate work. A hold settles the letter; the next green
 tip offers again. While an offer is open a newer green tip updates its target
 without a second letter. How the resident asks or tells its person follows
 their agreement, with no new config setting. `update = "off"` stays off.
+
+### Updating by hand
+
+```bash
+brnrd update
+```
+
+does the same move now, from a terminal, with no running loom, no offer and no
+cloud key. It prints the version before and after, refuses on uncommitted
+tracked edits, stays put on a red or still-running CI, and rolls back a tree
+whose import/config check fails. It reads CI with the home's forge token, else
+this machine's `gh` login, else GitHub's public API with no token (the
+repository is public; GitHub allows 60 such requests an hour). Once the checkout
+has moved it reruns the installer from it, which builds a new interpreter and
+moves the loom service onto it; a developer's checkout with its own environment
+gets its loom service restarted instead.
 
 ### Following releases instead of main
 
