@@ -67,8 +67,8 @@ def _named(data: dict, key: str) -> list[str]:
 def unsettled(found: dict, letters: dict, re: str, settled) -> list:
     """Open asks a reply to the person letter ``re`` must say it answers or not.
 
-    His letter replies to one of ours; the asks that one linked, or was ``about``,
-    are what his words may answer. Each is settled by stamping his letter on it
+    The person's letter replies to one of ours; the asks that one linked, or was
+    ``about``, are what its words may answer. Each is settled by stamping the letter on it
     (``--wish <ask>``: a stamp is the answer), by ``--not-answer <ask>`` now or in
     an earlier reply to the same letter, or by having been answered already."""
     from .dispositions import is_person

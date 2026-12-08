@@ -98,7 +98,7 @@ def test_a_reply_to_a_letter_from_a_thread_with_an_open_ask_says_whether_it_answ
     append(home, fact_from_port(fm, "s-aaaa-test", 1))
 
     agreed = inject_letter(home.root, to="thread:work", body="yes, cut all three", re=cut)
-    refused = command(home, seat, "send", "--re", agreed, "--to", TO, "on it", ok=False)
+    refused = command(home, seat, "send", "--re", agreed, "--to", TO, "--chatter", "on it", ok=False)
     assert ask.id in refused and "--not-answer" in refused and "--wish <ask>" in refused
     command(home, seat, "send", "--re", agreed, "--to", TO, "--wish", ask.id, "on it")
     assert wishes(read_facts(home))[ask.id].answer == agreed
@@ -109,8 +109,8 @@ def test_a_reply_to_a_letter_from_a_thread_with_an_open_ask_says_whether_it_answ
     note = command(home, seat, "send", "--to", TO, "Renames are cheap.")
     append(home, fact_from_port(sent(seat, note), "s-aaaa-test", 1))
     aside = inject_letter(home.root, to="thread:work", body="how was lunch", re=note)
-    assert second.id in command(home, seat, "send", "--re", aside, "--to", TO, "fine", ok=False)
-    passed = command(home, seat, "send", "--re", aside, "--to", TO, "--not-answer", second.id, "fine")
+    assert second.id in command(home, seat, "send", "--re", aside, "--to", TO, "--chatter", "fine", ok=False)
+    passed = command(home, seat, "send", "--re", aside, "--to", TO, "--chatter", "--not-answer", second.id, "fine")
     append(home, fact_from_port(sent(seat, passed), "s-aaaa-test", 1))
-    command(home, seat, "send", "--re", aside, "--to", TO, "and dessert")
+    command(home, seat, "send", "--re", aside, "--to", TO, "--chatter", "and dessert")
     assert wishes(read_facts(home))[second.id].open

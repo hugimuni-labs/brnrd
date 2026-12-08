@@ -136,7 +136,7 @@ def wake_rows(wish, indent: str = "    ", limit: int = 5) -> list[str]:
     return lines
 
 
-# "row #2", never a bare "#2": "PR #2" in a step is a pull request (his note on #3072, 2026-12-08).
+# "row #2", never a bare "#2": "PR #2" in a step is a pull request (the person's note on #3072, 2026-12-08).
 _CITE = re.compile(r"\brows? #(\d+)(?:-(\d+))?", re.IGNORECASE)
 
 
