@@ -502,18 +502,47 @@ def pin_clone(repo: Path) -> None:
     git(repo, "config", "credential.helper", "")
 
 
-def room(home: Path, strand: str, gen: int | None = None) -> Path:
+# A room checks out no media but its own thread's. Objects were already
+# borrowed (``--shared``); on 2026-12-08 the checkout was 78 MB of a fresh
+# room, 64 MB of it other threads' screenshots, at about 95 rooms a day.
+SPARSE_MEDIA = ("png", "jpg", "jpeg", "gif", "webp", "mp4", "mov", "webm")
+
+
+def sparse_patterns(paths: list[str], thread: str | None) -> list[str]:
+    """The room's non-cone sparse-checkout: everything but the media ``paths`` name.
+
+    Each left-out file is named, never a ``!*.png`` glob: a glob also covers a
+    file the body writes later, and ``git add -A`` refuses a new path outside the
+    definition (rc 1, the image stays untracked). Named, a new image anywhere is
+    inside, and a plain add takes it. A left-out path stays in the index (git
+    marks it skip-worktree), so a commit from the room never deletes it. Media
+    that reaches the room later, by a rebase onto main, is checked out.
+    """
+    own = f"threads/{_segment(thread, 'thread')}/" if thread else None
+    lines = ["/*"]
+    for path in paths:
+        if path.rsplit(".", 1)[-1].lower() in SPARSE_MEDIA and not (own and path.startswith(own)):
+            lines.append("!/" + _SPARSE_SPECIAL.sub(r"\\\g<0>", path))
+    return lines
+
+
+# gitignore syntax: these match as patterns unless escaped; a trailing space is dropped.
+_SPARSE_SPECIAL = re.compile(r"[*?\[\]\\]|^[#!]| $")
+
+
+def room(home: Path, strand: str, gen: int | None = None, thread: str | None = None) -> Path:
     """``home/rooms/<strand>/self``, a ``--shared`` clone on ``strand/<strand>``.
 
     A room that already exists keeps its commits and edits (a reincarnation keeps its
     commits), once ``heal_room`` has repaired what a crash left (see there).
     The clone has an empty credential helper. Commit identity is the body's
-    environment.
+    environment. A new room is sparse (``sparse_patterns``): media only under
+    ``threads/<thread>/``; ``git sparse-checkout disable`` brings in the rest.
     """
-    return ensure_room(home, strand, gen)[0]
+    return ensure_room(home, strand, gen, thread)[0]
 
 
-def ensure_room(home: Path, strand: str, gen: int | None = None):
+def ensure_room(home: Path, strand: str, gen: int | None = None, thread: str | None = None):
     """``room`` and the ``room.repaired`` fact it wrote, or None for a sound room."""
     home = Path(home).resolve()
     strand = _segment(strand, "strand")
@@ -525,7 +554,7 @@ def ensure_room(home: Path, strand: str, gen: int | None = None):
     if (dest / ".git").exists() or dest.exists():
         report = heal_room(home, strand)
     if not (dest / ".git").exists():
-        _create_room(source, dest, strand)
+        _create_room(source, dest, strand, thread)
     if report is not None and report.get("aside"):
         _recover_branch(Path(report["aside"]), dest, strand, report)
     pin_clone(dest)
@@ -533,7 +562,7 @@ def ensure_room(home: Path, strand: str, gen: int | None = None):
     return dest, fact
 
 
-def _create_room(source: Path, dest: Path, strand: str) -> None:
+def _create_room(source: Path, dest: Path, strand: str, thread: str | None = None) -> None:
     """Clone beside ``dest`` and rename it in once it is whole.
 
     A crash before the rename leaves only a ``.self-clone-<pid>-*`` sibling,
@@ -547,8 +576,14 @@ def _create_room(source: Path, dest: Path, strand: str) -> None:
             shutil.rmtree(stale, ignore_errors=True)
     tmp = Path(tempfile.mkdtemp(prefix=f".self-clone-{os.getpid()}-", dir=dest.parent))
     try:
-        git(dest.parent, "clone", "--shared", str(source), str(tmp))
-        git(tmp, "checkout", "-b", f"strand/{strand}")
+        git(dest.parent, "clone", "--shared", "--no-checkout", str(source), str(tmp))
+        tree = git(tmp, "ls-tree", "-r", "-z", "--name-only", "HEAD").stdout.split("\0")
+        patterns = sparse_patterns([p for p in tree if p], thread)
+        git(tmp, "sparse-checkout", "set", "--no-cone", "--stdin", input="\n".join(patterns) + "\n")
+        git(tmp, "checkout", "-q", "-b", f"strand/{strand}")
+        # A non-quiet ``checkout -b`` from HEAD skips the work tree, and this
+        # clone has none yet: the reset is what fills it.
+        git(tmp, "reset", "-q", "--hard", "HEAD")
         # The README driver lives on the room that rebases, not on the bare self.
         from brr.loom.runtime.merge_driver import install_merge_driver
         install_merge_driver(tmp)
@@ -660,8 +695,14 @@ def heal_room(home: Path, strand: str) -> dict | None:
         if hgit("reset", "-q").returncode != 0:
             return aside("the index could not be rebuilt from HEAD")
         done.append("rebuilt the index from HEAD (work tree untouched)")
+    # A sparse room leaves media out on purpose: skip-worktree is not damage.
+    tags = hgit("ls-files", "-t", "-z")
+    skipped = {row[2:] for row in tags.stdout.split("\0") if row.startswith("S ")} \
+        if tags.returncode == 0 else set()
     missing, emptied = [], []
     for path, mode, size in entries:
+        if path in skipped:
+            continue
         target = dest / path
         if not os.path.lexists(target):
             missing.append(path)

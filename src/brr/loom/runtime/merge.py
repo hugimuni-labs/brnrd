@@ -130,7 +130,7 @@ def send_to_self(room: str | Path, widening: str | None = None) -> Outcome:
                 "send-self lands commits, and these edits are not committed:\n"
                 + "".join(f"  {path}\n" for path in paths)
                 + "commit them first, then send-self again:\n"
-                f"  git -C {room_path} commit -am \"<what changed>\""
+                f"  git -C {room_path} add --sparse -u && git -C {room_path} commit -m \"<what changed>\""
             )
 
     last = ""

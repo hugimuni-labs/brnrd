@@ -152,7 +152,7 @@ def test_a_clone_that_dies_midway_leaves_no_room(home, monkeypatch):
     real = selfrepo.git
 
     def dying(cwd, *args, **kw):
-        if args[:2] == ("checkout", "-b"):
+        if args[:1] == ("checkout",) and "-b" in args:
             raise selfrepo.SelfError("killed")
         return real(cwd, *args, **kw)
 
