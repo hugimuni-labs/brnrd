@@ -16,6 +16,8 @@ import re
 import shutil
 import subprocess
 import sys
+import time
+import urllib.error
 from pathlib import Path
 
 from . import update
@@ -116,6 +118,7 @@ def run(flag=None) -> int:
         print(f"warning: {REFUSED}. brnrd update reads CI without it.", file=sys.stderr)
     forge, how = ci_reader(config, refused)
     source = update.SOURCES[mode](root, forge)
+    source.describe = False
     if why := source.refusal():
         raise Refused(why)
     before = version(root)
@@ -148,9 +151,29 @@ def run(flag=None) -> int:
     except (Exception, SystemExit) as exc:
         with update.checkout_lock(root):
             _restore(source, root, old, changed)
-        raise Refused(f"refresh failed ({exc}); checkout restored to {old[:8]}") from exc
+        from .install_checkout import managed_source
+        down = "" if managed_source(root) else "; the loom service may be stopped: brnrd loom start"
+        raise Refused(f"refresh failed ({exc}); checkout restored to {old[:8]}{down}") from exc
     print(f"brnrd {before} → {version(root)} ({how_merged} over {own} own commits)")
     return 0
+
+
+def rate_limited(exc: urllib.error.HTTPError) -> str:
+    """GitHub's rate limit in plain words, or ``""`` when this refusal is something else."""
+    headers = exc.headers or {}
+    if not (exc.code == 429 or (exc.code == 403 and (headers.get("X-RateLimit-Remaining") == "0"
+                                                     or headers.get("Retry-After")))):
+        return ""
+    when = "in an hour"
+    try:
+        if headers.get("X-RateLimit-Reset"):
+            when = "after " + time.strftime("%H:%MZ", time.gmtime(int(headers["X-RateLimit-Reset"])))
+        elif headers.get("Retry-After"):
+            when = f"in {int(headers['Retry-After'])} seconds"
+    except ValueError:
+        pass
+    return (f"GitHub rate-limited the CI read (HTTP {exc.code}); nothing moved. Sign in with "
+            f"`gh auth login` (5000 requests an hour), or run brnrd update again {when}.")
 
 
 def main(argv=None) -> int:
@@ -163,6 +186,9 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     try:
         return run(args.home)
+    except urllib.error.HTTPError as exc:
+        print(f"brnrd update: {rate_limited(exc) or exc}", file=sys.stderr)
+        return 1
     except (Refused, subprocess.SubprocessError, OSError, ConfigError, RuntimeError) as exc:
         print(f"brnrd update: {exc}", file=sys.stderr)
         return 1

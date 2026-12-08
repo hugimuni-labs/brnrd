@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from brr import cli
-from brr.loom.runtime import gates, update
+from brr.loom.runtime import gates, update, update_now
 
 
 def _git(cwd, *args):
@@ -25,9 +25,10 @@ def _git(cwd, *args):
 
 class Forge:
     def __init__(self, verdict="green"):
-        self.verdict, self.tokens = verdict, []
+        self.verdict, self.tokens, self.described = verdict, [], []
 
     def description(self, url, number):
+        self.described.append(number)
         return {"number": number, "title": f"Change {number}", "body": ""}
 
     def ran(self, url, sha):
@@ -132,6 +133,56 @@ def test_update_rolls_back_a_tree_that_does_not_import(machine, capsys):
     _git(upstream, "push", "-q", "origin", "main")
     assert update_cli() == 1
     assert "merged tree check failed" in capsys.readouterr().err
+    assert _git(machine["source"], "rev-parse", "HEAD") == machine["old"]
+
+
+def _land(upstream, number):
+    _git(upstream, "switch", "-qc", f"loom/change-{number}")
+    (upstream / f"change-{number}.txt").write_text(f"{number}\n")
+    _git(upstream, "add", "-A")
+    _git(upstream, "commit", "-qm", f"change {number}")
+    _git(upstream, "switch", "-q", "main")
+    _git(upstream, "merge", "-q", "--no-ff", "-m", f"Merge pull request #{number} from o/loom/change-{number}",
+         f"loom/change-{number}")
+    _git(upstream, "push", "-q", "origin", "main")
+
+
+def test_update_reads_no_pull_request_description(machine, capsys):
+    # yellowcat was 197 merges behind: one description request each spent the anonymous hour's 60.
+    for number in (8, 9):
+        _land(machine["upstream"], number)
+    assert update_cli() == 0
+    assert machine["forge"].described == []
+    assert _git(machine["source"], "rev-parse", "HEAD") == _git(machine["upstream"], "rev-parse", "HEAD")
+
+
+def test_a_rate_limit_is_said_in_plain_words(machine, capsys):
+    import email.message
+    import urllib.error
+    headers = email.message.Message()
+    headers["X-RateLimit-Remaining"] = "0"
+    headers["X-RateLimit-Reset"] = "1765155600"  # 2025-12-08 01:00Z
+
+    def limited(url, sha, gates):
+        raise urllib.error.HTTPError(url, 403, "rate limit exceeded", headers, None)
+
+    machine["forge"].judge = limited
+    assert update_cli() == 1
+    err = capsys.readouterr().err
+    assert "GitHub rate-limited the CI read (HTTP 403); nothing moved" in err
+    assert "gh auth login" in err and "after 01:00Z" in err
+    assert _git(machine["source"], "rev-parse", "HEAD") == machine["old"]
+
+
+@pytest.mark.parametrize("failure", [RuntimeError("brnrd loom restart failed"), SystemExit(3)])
+def test_a_failed_refresh_restores_the_checkout(machine, monkeypatch, capsys, failure):
+    def refresh(root):
+        raise failure
+
+    monkeypatch.setattr(update_now, "refresh", refresh)
+    assert update_cli() == 1
+    err = capsys.readouterr().err
+    assert f"refresh failed ({failure}); checkout restored to {machine['old'][:8]}" in err
     assert _git(machine["source"], "rev-parse", "HEAD") == machine["old"]
 
 

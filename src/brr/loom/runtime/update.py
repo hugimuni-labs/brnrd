@@ -211,6 +211,9 @@ class DevSource:
     def __init__(self, root: Path, forge):
         self.root, self.forge = root, forge
         self.descriptions = {}
+        #: Read each landing pull request's description for the offer. ``brnrd update`` prints none, so it
+        #: turns this off: one request per merged PR spent an anonymous hour's 60 on an install 197 merges behind.
+        self.describe = True
 
     def _git(self, *args: str, check: bool = True) -> str:
         return git(self.root, *args, check=check).stdout.strip()
@@ -266,11 +269,13 @@ class DevSource:
                 continue
             key = (url, number)
             if key not in self.descriptions:
-                try:
-                    data = self.forge.description(url, number)
-                except Exception:
-                    # Descriptive enrichment must never block a green update.
-                    data = {"number": number, "title": subject, "body": ""}
+                data = {"number": number, "title": subject, "body": ""}
+                if self.describe:
+                    try:
+                        data = self.forge.description(url, number)
+                    except Exception:
+                        # Descriptive enrichment must never block a green update.
+                        pass
                 self.descriptions[key] = pull_summary(url, number, data)
             pulls.append(self.descriptions[key])
         return Offer(head, target, tuple(pulls), name)
