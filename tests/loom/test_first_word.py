@@ -177,3 +177,31 @@ def test_a_body_woken_by_a_person_hears_them_first(tmp_path, monkeypatch):
     assert lines[0].startswith('now: ')
     assert lines[1] == 'Ada on telegram, just now: “are you there?”'
     assert lines[2].startswith('  live chat, Ada is waiting for you: brnrd runtime send --re p-ada/one')
+
+
+@pytest.mark.parametrize('command', [
+    'BRNRD_SAY="final · reply to Ada · p-ada/one" brnrd runtime send --re p-ada/one --to channel:cloud/telegram:42 "On it"',
+    'brnrd runtime send --re p-ada/one --to channel:cloud/telegram:42 "line one\nline two"',
+    'brnrd runtime send --re p-ada/one --to channel:cloud/telegram:42 "' + 'word ' * 60 + '"',
+])
+def test_an_overdue_letter_never_holds_its_own_reply(tmp_path, monkeypatch, command):
+    """A marked send, a send with a line break, a long send: each is the reply, never held by the clock."""
+    room, _ = setup_boundary(tmp_path, monkeypatch, 121)
+    stdin = json.dumps({'tool_name': 'Bash', 'tool_input': {'command': command}})
+    assert jack._first_word(room, stdin, refuse=True)[1] is False
+
+
+def test_the_refusal_at_two_minutes_carries_the_marked_send(tmp_path, monkeypatch):
+    room, letter = setup_boundary(tmp_path, monkeypatch, 121)
+    from brr.loom.runtime import verbs_loom
+    monkeypatch.setattr(verbs_loom, 'ready_mark', lambda room, ident: f'BRNRD_SAY="final · reply on {ident} · {ident}"')
+    from brr.loom.runtime import grants
+    monkeypatch.setattr(grants, 'refused', lambda *a: None)
+    out = pre(room)
+    assert out['permissionDecision'] == 'deny'
+    assert ('BRNRD_SAY="final · reply on p-ada/one · p-ada/one" brnrd runtime send --re p-ada/one '
+            '--to channel:cloud/telegram:42 "…"') in out['permissionDecisionReason']
+    # Below two minutes nothing is refused, so nothing asks the ledger for a mark.
+    monkeypatch.setattr(verbs_loom, 'ready_mark', lambda *a: pytest.fail('asked below the refusal'))
+    room2, _ = setup_boundary(tmp_path / 'b', monkeypatch, 61)
+    assert 'BRNRD_SAY' not in str(pre(room2))

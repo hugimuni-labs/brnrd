@@ -1050,13 +1050,14 @@ def _lib_changes(room: Path) -> str:
 SPOKEN = 400
 
 
-def _speech(letter, ident: str, age: int, heard: bool = False) -> str:
+def _speech(letter, ident: str, age: int, heard: bool = False, mark: str = "") -> str:
     """A person's owed letter as speech: who, where, when, their words, and the send that answers.
 
     The clock is the backstop, never the headline: a body hears a person talking
     before it hears that it owes them (Arseni's 12620, 2026-12-06). Once ``heard`` (a
     boundary or an earlier refusal showed the letter whole) the words shrink to
-    their head: the status line, not the letter again.
+    their head: the status line, not the letter again. ``mark`` leads the send when a
+    refusal holds the body for this letter: the line runs as printed (seen-marks, qfbik).
     """
     reply = letter.reply if letter is not None else ""
     who = (letter.sender if letter is not None else "").split(":", 1)[-1].removeprefix("p-") or "someone"
@@ -1074,6 +1075,8 @@ def _speech(letter, ident: str, age: int, heard: bool = False) -> str:
     line = (f"{who}{where}, {when}: \u201c{words}\u201d{rest}" if words
             else f"{who}{where}, {when}, wrote {ident}")
     send = f'brnrd runtime send --re {ident} --to {reply} "…"' if reply and reply != "-" else ""
+    if send and mark and reply.startswith("channel:"):
+        send = f"{mark} {send}"
     tail = f"live chat, {who} is waiting for you" if where else f"{who} is waiting for you"
     if age > 60:
         tail += f", no word back for {age} s"
@@ -1105,7 +1108,12 @@ def _first_word(room: Path, stdin_text: str = "", *, refuse: bool = False) -> tu
     # A start or post shows the letter whole in its own block; a pre shows no letters,
     # so a refusal is where the words come whole, once.
     heard = set(_state(room).get("heard") or ())
-    text = "\n".join(_speech(letters.get(ident), ident, age, not refuse or ident in heard)
+    refused = set(_state(room).get("first_word_refused", []))
+    marks = {}
+    if refuse:
+        from .verbs_loom import ready_mark
+        marks = {ident: ready_mark(room, ident) for ident, age in late if age > 120 and ident not in refused}
+    text = "\n".join(_speech(letters.get(ident), ident, age, not refuse or ident in heard, marks.get(ident, ""))
                      for ident, age in spoken)
     if refuse and spoken and not heard.issuperset(ident for ident, _ in spoken):
         _set_state(room, heard=sorted(heard | {ident for ident, _ in spoken}))
@@ -1120,6 +1128,9 @@ def _first_word(room: Path, stdin_text: str = "", *, refuse: bool = False) -> tu
         words = shlex.split(command)
     except (ValueError, TypeError, AttributeError):
         words = []
+    # A marked call names its program after its assignments: BRNRD_SAY="…" brnrd runtime send.
+    while words and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", words[0], re.S):
+        words = words[1:]
     # Only the command itself, never a description or quoted prose mentioning send.
     sending = (len(words) >= 3 and Path(words[0]).name == "brnrd" and words[1:3] == ["runtime", "send"])
     sending |= (len(words) >= 4 and Path(words[0]).name in {"python", "python3"}
@@ -1129,7 +1140,6 @@ def _first_word(room: Path, stdin_text: str = "", *, refuse: bool = False) -> tu
                                  and words[1:3] == ["runtime", "letter"])
     if sending or reading:
         return text, False
-    refused = set(_state(room).get("first_word_refused", []))
     overdue = [ident for ident, age in late if age > 120 and ident not in refused]
     if not overdue:
         return text, False
