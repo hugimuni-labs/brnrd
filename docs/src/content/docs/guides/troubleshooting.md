@@ -93,6 +93,17 @@ loom cannot read CI with it and has stopped offering updates. Run
 `brnrd setup channel` to sign this computer in again; `brnrd update` works
 meanwhile.
 
+## Another brnrd answers
+
+`brnrd doctor` lists every brnrd on this computer: the installed one at
+`~/.brnrd/bin/brnrd`, each on your `PATH`, an old uv tool, pipx, npm or
+installer copy, which one a new terminal runs and which checkout the loom
+service runs. It names the command that removes each other copy and deletes
+nothing itself. `brnrd doctor --fix` writes the `PATH` line for
+`~/.brnrd/bin` to your shell profile, as the installer does. When another
+install shadows this one, any `brnrd` command typed in a terminal says so once
+a day.
+
 ## `brnrd: command not found`
 
 The installer puts the command at `~/.brnrd/bin/brnrd` and ends with the line

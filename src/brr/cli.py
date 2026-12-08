@@ -1571,6 +1571,10 @@ def main(argv: list[str] | None = None) -> None:
                 ["--help"], ["-h"], ["status"], ["install"], ["uninstall"],
                 ["start"], ["stop"], ["restart"], ["logs"]))):
         warn_multiple_installations()
+    elif raw[:1] not in (["runtime"], ["doctor"]):
+        # A person's verb at a terminal: say once a day when another install shadows this one.
+        from .loom.runtime.doctor import warn_shadow
+        warn_shadow()
     # `brnrd do [verbs…] -- <command> [args…]` — split the passthrough command
     # out of argv before argparse ever sees it, rather than fighting
     # argparse's own (subparser-inconsistent) `--` handling with
@@ -1616,6 +1620,13 @@ def main(argv: list[str] | None = None) -> None:
             # `brnrd update`: this install to its newest green main or release, now, from a terminal.
             from .loom.runtime.update_now import main as update_now
             code = update_now(raw[1:])
+            if code:
+                raise SystemExit(code)
+            return
+        if raw[:1] == ["doctor"]:
+            # `brnrd doctor`: every brnrd on this machine, and which one a shell and the service run.
+            from .loom.runtime.doctor import main as doctor
+            code = doctor(raw[1:])
             if code:
                 raise SystemExit(code)
             return

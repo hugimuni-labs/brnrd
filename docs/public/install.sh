@@ -186,8 +186,9 @@ if [ "$dry" = 1 ]; then
   show 'check which brnrd a fresh login shell runs'
 else
   login=${SHELL:-/bin/sh}
-  found=$(env -i HOME="$HOME" USER="${USER:-}" LOGNAME="${LOGNAME:-}" SHELL="$login" "$login" -lc 'command -v brnrd' </dev/null 2>/dev/null) || found=''
-  found=$(printf '%s\n' "$found" | sed -n '$p')
+  found=$(env -i HOME="$HOME" USER="${USER:-}" LOGNAME="${LOGNAME:-}" SHELL="$login" "$login" -ilc 'command -v brnrd' </dev/null 2>/dev/null) || found=''
+  # -i: a new terminal is an interactive login shell, and zsh reads .zshrc only then (where most Macs keep PATH).
+  found=$(printf '%s\n' "$found" | grep '^/' | sed -n '$p')
   if [ -n "$found" ] && ! [ "$found" -ef "${ROOT}/bin/brnrd" ] && ! { [ -n "$npmshim" ] && [ "$found" -ef "$npmshim" ]; }; then
     show "warning: a new login shell runs ${found}, not ${ROOT}/bin/brnrd: the loom service runs this checkout, but brnrd typed in a shell would run that older install."
     if "$uvbin" tool list </dev/null 2>/dev/null | grep -E '^brnrd([[:space:]]|$)' >/dev/null; then
