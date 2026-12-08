@@ -788,3 +788,79 @@ def test_inbox_stop_carries_the_held_move(tmp_path, monkeypatch, plan):
     assert reason.splitlines()[-1] == ("keep going on what you and the person need most now, not on what is next"
                                       " · top held: w-held · Send the draft")
     assert ("rest price: codex week 35%" in reason) == (not plan)
+
+
+def _hook_rows(transcript: Path, *rows: dict) -> None:
+    with transcript.open("a") as handle:
+        for row in rows:
+            handle.write(json.dumps(row) + "\n")
+
+
+def _ran(tool: str) -> dict:
+    return {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": tool}]}}
+
+
+@pytest.mark.parametrize("delivered", [True, False])
+def test_a_letter_whose_post_was_cancelled_is_shown_whole_again(tmp_path, delivered):
+    """seen-marks item 3: a cancelled PostToolUse dropped pong-2, and the next post said `owed … (shown before)`."""
+    room = _room(tmp_path)
+    transcript = tmp_path / "scroll.jsonl"
+    transcript.write_text("")
+    first = _letter("ping-1\nmore")
+    _write(room, [first])
+    execute("start", room, json.dumps({"transcript_path": str(transcript)}))
+    second = Fact(kind="letter", by="strand:s-ab12-bbbbbb", id="p-test/fghij",
+                  data={"id": "p-test/fghij", "to": "thread:ta", "body": "pong-2\nwhole", "from": "s-ab12-bbbbbb"})
+    _write(room, [first, second], shown={"p-test/abcde"})
+    call = {"tool_name": "Bash", "tool_use_id": "t1", "transcript_path": str(transcript)}
+    said = json.loads(execute("post", room, json.dumps(call)))["hookSpecificOutput"]["additionalContext"]
+    assert "pong-2\n  whole" in said
+    attachment = ({"type": "hook_additional_context", "toolUseID": "t1", "hookEvent": "PostToolUse",
+                   "content": [said]} if delivered else
+                  {"type": "hook_cancelled", "toolUseID": "t1", "hookEvent": "PostToolUseFailure"})
+    _hook_rows(transcript, _ran("t1"), {"type": "attachment", "attachment": attachment}, _ran("t2"))
+    # The loom has the shown receipt by now, so the boundary carries pong-2 compact.
+    _write(room, [first, second], shown={"p-test/abcde", "p-test/fghij"})
+    after = execute("post", room, json.dumps(dict(call, tool_use_id="t2")))
+    if delivered:
+        assert after == ""
+    else:
+        again = json.loads(after)["hookSpecificOutput"]["additionalContext"]
+        assert "pong-2\n  whole" in again
+        # Said once: the post after that is quiet again.
+        _hook_rows(transcript, {"type": "attachment", "attachment": {
+            "type": "hook_additional_context", "toolUseID": "t2", "content": [again]}}, _ran("t3"))
+        assert execute("post", room, json.dumps(dict(call, tool_use_id="t3"))) == ""
+
+
+def test_a_post_with_no_scroll_to_read_confirms_as_before(tmp_path):
+    """Codex gives no transcript: what a post showed counts as seen."""
+    room = _room(tmp_path)
+    first = _letter("ping-1\nmore")
+    _write(room, [first])
+    execute("start", room, "{}")
+    second = Fact(kind="letter", by="strand:s-ab12-bbbbbb", id="p-test/fghij",
+                  data={"id": "p-test/fghij", "to": "thread:ta", "body": "pong-2\nwhole", "from": "s-ab12-bbbbbb"})
+    _write(room, [first, second], shown={"p-test/abcde"})
+    assert "pong-2" in execute("post", room, json.dumps({"tool_name": "Bash", "tool_use_id": "t1"}))
+    _write(room, [first, second], shown={"p-test/abcde", "p-test/fghij"})
+    assert execute("post", room, json.dumps({"tool_name": "Bash", "tool_use_id": "t2"})) == ""
+
+
+def test_a_stop_after_a_cancelled_post_shows_its_letters(tmp_path, monkeypatch):
+    monkeypatch.setenv("BRNRD_STOP_TIMEOUT", "91")
+    room = _room(tmp_path)
+    transcript = tmp_path / "scroll.jsonl"
+    transcript.write_text("")
+    first = _letter("ping-1\nmore")
+    _write(room, [first])
+    execute("start", room, json.dumps({"transcript_path": str(transcript)}))
+    second = Fact(kind="letter", by="strand:s-ab12-bbbbbb", id="p-test/fghij",
+                  data={"id": "p-test/fghij", "to": "thread:ta", "body": "pong-2\nwhole", "from": "s-ab12-bbbbbb"})
+    _write(room, [first, second], shown={"p-test/abcde"})
+    execute("post", room, json.dumps({"tool_name": "Bash", "tool_use_id": "t1", "transcript_path": str(transcript)}))
+    _hook_rows(transcript, _ran("t1"), {"type": "attachment", "attachment": {
+        "type": "hook_cancelled", "toolUseID": "t1", "hookEvent": "PostToolUseFailure"}})
+    _write(room, [first, second], shown={"p-test/abcde", "p-test/fghij"})
+    reason = json.loads(execute("stop", room, json.dumps({"transcript_path": str(transcript)})))["reason"]
+    assert "pong-2\n  whole" in reason

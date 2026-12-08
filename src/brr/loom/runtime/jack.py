@@ -216,7 +216,7 @@ def attend_letters(room: Path) -> str:
     return news
 
 
-def _stop_news(room: Path, text: str, parsed: Boundary) -> str:
+def _stop_news(room: Path, text: str, parsed: Boundary, dropped: str | None = None) -> str:
     """What a stop shows: the boundary minus what the wake or a call already said.
 
     A stop that blocked, a letter that woke a held body and a keepalive each
@@ -225,10 +225,12 @@ def _stop_news(room: Path, text: str, parsed: Boundary) -> str:
     spend. A body that has seen no boundary yet still gets it whole. Letters
     already shown come back as their ids on one ``owed:`` line.
     """
+    # Letters a dropped post carried come first, whole, whatever path this stop took.
+    dropped = _undelivered(room, "") if dropped is None else dropped
     state = _state(room)
     if "said" not in state:
-        return "".join(line for line in text.splitlines(keepends=True)
-                       if not line.startswith("<!-- rest price: "))
+        return dropped + "".join(line for line in text.splitlines(keepends=True)
+                                 if not line.startswith("<!-- rest price: "))
     plan = next((line.partition(" · plan ")[2] for line in text.splitlines()
                  if line.startswith("status:")), "")
     news, said, told = _news(text, state, plan != state.get("plan", ""))
@@ -237,7 +239,7 @@ def _stop_news(room: Path, text: str, parsed: Boundary) -> str:
     if not news and parsed.ids and header:
         news = (f"<!-- port {header.group(1)} gen {header.group(2)} · {clock()} · owed  -->\n"
                 f"owed: {' '.join(parsed.ids)} (shown before)\n")
-    return news
+    return dropped + news
 
 
 def _displayed_ids(text: str) -> list[str]:
@@ -459,6 +461,8 @@ def _poll(room: Path, stdin_text: str = '') -> str:
     # body's: the model is not running. A letter still wins, below.
     recorded = _harness_stop(stdin_text) and _rest_recorded(
         room, parse_boundary(_boundary_text(room)))
+    # A post the engine dropped carried letters the body never read: a stop shows them, once.
+    dropped = _undelivered(room, stdin_text)
     while True:
         order = _order(room)
         if _state(room).get("reincarnated") or order == "end":
@@ -492,6 +496,8 @@ def _poll(room: Path, stdin_text: str = '') -> str:
                 _set_state(room, dry=None)
                 deadline = ceiling
         done = answered(room) if parsed.ids else set()
+        if dropped and set(parsed.ids) - done:
+            return _block(room, _stop_news(room, text, parsed, dropped), parsed)
         if (set(parsed.ids) - done if _hand() else
                 any(not letter.compact and letter.id not in done for letter in parsed.letters)):
             return _block(room, _stop_news(room, text, parsed), parsed)
@@ -681,6 +687,69 @@ def _transcript_path(stdin_text: str) -> str:
         return str(json.loads(stdin_text).get("transcript_path") or "")
     except (ValueError, AttributeError, TypeError):
         return ""
+
+
+def _tool_use_id(stdin_text: str) -> str:
+    try:
+        return str(json.loads(stdin_text).get("tool_use_id") or "")
+    except (ValueError, AttributeError, TypeError):
+        return ""
+
+
+def _pending(room: Path, stdin_text: str, letters: list[str]) -> None:
+    """Letters a post showed wait for the scroll to say the body got them.
+
+    The engine can cancel a post hook after it ran (seen-marks item 3: a
+    ``hook_cancelled PostToolUseFailure``); its letters never reached the
+    body, and the next post said ``owed … (shown before)``. With no scroll to
+    read (Codex), what a post showed counts as seen, as before.
+    """
+    tool, path = _tool_use_id(stdin_text), _transcript_path(stdin_text)
+    if tool and path and letters:
+        _set_state(room, pending={"tool": tool, "transcript": path, "letters": letters})
+
+
+def _letter_lines(news: str) -> list[str]:
+    """The letters block of a ``_news`` text: after the bare ``owed:`` line, before the footer."""
+    lines = news.splitlines()
+    if "owed:" not in lines:
+        return []
+    block = lines[lines.index("owed:") + 1:]
+    return [line for line in block if not line.startswith(("wakes at: ", "held next: "))]
+
+
+def _undelivered(room: Path, stdin_text: str) -> str:
+    """The letters a post showed that the scroll says never reached the body, once."""
+    pending = _state(room).get("pending")
+    if not pending or pending.get("tool") == _tool_use_id(stdin_text):
+        return ""
+    _set_state(room, pending=None)
+    tool = pending.get("tool")
+    try:
+        path = Path(pending.get("transcript") or "")
+        with path.open("rb") as handle:
+            handle.seek(max(path.stat().st_size - 400_000, 0))
+            lines = handle.read().decode(errors="replace").splitlines()
+    except (OSError, TypeError, ValueError):
+        return ""
+    seen = False
+    for line in lines:
+        if tool not in line:
+            continue
+        seen = True
+        try:
+            attachment = json.loads(line).get("attachment") or {}
+        except (ValueError, AttributeError):
+            continue
+        if attachment.get("type") == "hook_additional_context" and attachment.get("toolUseID") == tool:
+            return ""
+    # A scroll that never names the call is not this body's; say nothing rather than guess.
+    if not seen:
+        return ""
+    letters = pending.get("letters") or []
+    if not letters:
+        return ""
+    return "not delivered: the engine dropped the call that carried these letters.\nowed:\n" + "\n".join(letters) + "\n"
 
 
 def _keep_transcript(room: Path, stdin_text: str) -> None:
@@ -1312,8 +1381,10 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
         else:
             _set_state(room, left_said=left)
         # Every line is news the first time it appears; only the status line waits on the plan.
+        dropped = _undelivered(room, stdin_text)
         news, said, told = _news(text, state, plan_changed)
-        later = _take_later(room)
+        later = dropped + _take_later(room)
+        _pending(room, stdin_text, _letter_lines(news) + _letter_lines(dropped))
         boundary = _boundary_reading(room, "post", said=said, told=told)
         if not news:
             if parsed.ids:
