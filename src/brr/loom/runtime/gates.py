@@ -105,9 +105,23 @@ def state_dir(home_root: Path | str, config) -> Path | None:
     return state if connected(state) else None
 
 
-def forge_token(state: Path, *, request=None, now=time.time, margin: float = MARGIN) -> str:
-    """A GitHub App token for the forge: cached until ``margin`` before it expires, else minted."""
-    cache = state / "gates" / TOKEN_FILE
+def _cache_name(repo: str | None) -> str:
+    """The default mint keeps ``github.json``; a named repo gets its own file, so a fork's
+    token never answers for the home's own repo (or the other way round)."""
+    if not repo:
+        return TOKEN_FILE
+    return "github." + repo.replace("/", "__") + ".json"
+
+
+def forge_token(state: Path, *, request=None, now=time.time, margin: float = MARGIN,
+                repo: str | None = None) -> str:
+    """A GitHub App token for the forge: cached until ``margin`` before it expires, else minted.
+
+    ``repo`` (``owner/name``) asks for the App installation that covers that repo, e.g. the
+    operator's fork of brnrd, instead of the one bound to this home's daemon. The server
+    authorizes it against this account's own App grants.
+    """
+    cache = state / "gates" / _cache_name(repo)
     try:
         held = json.loads(cache.read_text(encoding="utf-8"))
         if held["token"] and float(held["expires"]) - now() > margin:
@@ -120,8 +134,9 @@ def forge_token(state: Path, *, request=None, now=time.time, margin: float = MAR
     if not gate.get("brnrd_url") or not gate.get("token"):
         raise RuntimeError(missing_gate(state / "gates"))
     try:
+        extra = {"json": {"repo_full_name": repo}} if repo else {}
         cred = (request or cloud._request)(gate["brnrd_url"], "POST", MINT_PATH,
-                                           token=gate["token"], timeout=20)
+                                           token=gate["token"], timeout=20, **extra)
     except cloud.BrnrdAuthError as exc:
         raise as_loom(exc) from None
     token = str(cred["token"])
@@ -131,13 +146,25 @@ def forge_token(state: Path, *, request=None, now=time.time, margin: float = MAR
 
 
 def main(argv: list[str]) -> int:
-    """``brnrd runtime forge-token [--home PATH]``: print the forge token, nothing else."""
+    """``brnrd runtime forge-token [--home PATH] [--repo OWNER/NAME]``: print the forge token,
+    nothing else. ``--repo`` mints for that repo's App installation (a fork, a sibling)."""
     from .home import resolve_home
-    home = None
-    if argv[:1] == ["--home"] and len(argv) == 2:
-        home = argv[1]
-    elif argv:
-        sys.stderr.write("usage: brnrd runtime forge-token [--home PATH]\n")
+    usage = "usage: brnrd runtime forge-token [--home PATH] [--repo OWNER/NAME]\n"
+    home = repo = None
+    args = list(argv)
+    while args:
+        flag = args.pop(0)
+        if flag in ("--home", "--repo") and args:
+            value = args.pop(0)
+            if flag == "--home":
+                home = value
+            else:
+                repo = value
+        else:
+            sys.stderr.write(usage)
+            return 2
+    if repo is not None and (repo.count("/") != 1 or not all(repo.split("/"))):
+        sys.stderr.write(usage)
         return 2
     try:
         root, _how = resolve_home(home)
@@ -148,7 +175,7 @@ def main(argv: list[str]) -> int:
             margin = max(MARGIN, float(os.environ.get(MIN_LIFE_ENV) or 0))
         except ValueError:
             margin = MARGIN
-        print(forge_token(state, margin=margin))
+        print(forge_token(state, margin=margin, repo=repo))
     except Exception as exc:
         sys.stderr.write(f"forge-token: {exc}\n")
         return 1
