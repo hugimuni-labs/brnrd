@@ -77,6 +77,20 @@ def waiting(wish) -> list[dict]:
     return [row for row in live(wish) if row["state"] in WAITING]
 
 
+def born_after(wish, at: str) -> list[dict]:
+    """Waiting rows written after ``at``: what the person asked once the work was handed over."""
+    return [row for row in waiting(wish) if row["at"] > at]
+
+
+def refuse_no_need(wish) -> None:
+    """A person letter onto a delivered wish is a new row or a verdict, never nothing."""
+    if wish is not None and wish.state in ("delivered", "expired"):
+        raise ValueError(
+            f"--no-need: {wish.id} is {wish.state}, and a letter after a delivery answers it. "
+            f'Write what it asks as a row (--need "<words>"), or record the verdict '
+            f"(wish {wish.id} --accept word --ref <letter>, or --drop <letter>)")
+
+
 def count_line(wish) -> str:
     """The wake's one line: ``rows: 41 · 30 met · 7 open · 2 proposed, waiting on the person``."""
     c = counts(wish)

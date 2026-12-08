@@ -236,3 +236,29 @@ def test_a_held_cut_names_the_wishes_that_carry_his_rows(ledger):
     assert f"held {ident}" not in held
     assert f"[The person's waiting rows on cut wishes: {ident} 2. Read: brnrd runtime wish --needs]" in held
     assert len(held.encode("utf-8")) <= 1200
+
+
+def test_a_letter_after_delivery_is_work_again_never_nothing(ledger, tmp_path):
+    """12754, 2026-12-07: his letter came at 15:36Z after the 06:59Z delivery, was stamped
+    --no-need, and the wish stayed delivered. Now --no-need is refused there, and a row
+    written after the delivery reads the wish as granting until the next delivery."""
+    home, seat = ledger
+    ident = heard(home, seat, "Make the landing")
+    shipped = tmp_path / "landing.html"
+    shipped.write_text("<h1>")
+    deliver = ("wish", ident, "--result", f"file:{shipped}", "--line", "the landing", "--deliver")
+    command(home, seat, *deliver)
+    assert wishes(read_facts(home))[ident].state == "delivered"
+    later = inject_letter(home.root, to="thread:work", body="the wheel should turn on scroll")
+    refused = command(home, seat, "send", "--re", later, "--to", "thread:other", "--wish", ident,
+                      "--no-need", "ok", ok=False)
+    assert "is delivered" in refused and "--need" in refused and "--accept" in refused
+    assert "is delivered" in command(home, seat, "wish", ident, "--say", later, "--no-need", ok=False)
+    assert wishes(read_facts(home))[ident].state == "delivered"
+    command(home, seat, "send", "--re", later, "--to", "thread:other", "--wish", ident,
+            "--need", "the wheel turns on scroll", "on it")
+    assert wishes(read_facts(home))[ident].state == "granting"
+    # The next delivery answers the row like any other, and the wish reads delivered again.
+    command(home, seat, "wish", ident, "--need", "1", "--met", f"file:{shipped}")
+    command(home, seat, *deliver)
+    assert wishes(read_facts(home))[ident].state == "delivered"
