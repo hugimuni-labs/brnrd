@@ -25,6 +25,19 @@ class Ownership:
         return self.owner is None
 
 
+def _refs(*values):
+    """Each id a letter's ``re``, ``about`` or ``stands`` names.
+
+    ``about`` is one letter id on a loom notice and a list of wish ids on a send that concerns
+    open asks (``port.send``, 2026-12-08). A list used as a key took the board down for every
+    render after the first such letter.
+    """
+    for value in values:
+        for ref in (value if isinstance(value, (list, tuple)) else (value,)):
+            if isinstance(ref, str) and ref:
+                yield ref
+
+
 def letter_owners(facts, main: dict[str, dict]) -> dict[str, Ownership]:
     """No clock, file, lock, gauge or working checkout is read here.
 
@@ -122,10 +135,9 @@ class OwnerProjection:
                 self.threads[_destination(d)].add(fact.id)
                 self.senders[fact.by.removeprefix('strand:')].add(fact.id)
                 self.sources[d.get('cites')].add(fact.id)
-                for ref in (d.get('re'), d.get('about'), d.get('stands')):
-                    if ref:
-                        self.links[ref].add(fact.id)
-                        self.links[fact.id].add(ref)
+                for ref in _refs(d.get('re'), d.get('about'), d.get('stands')):
+                    self.links[ref].add(fact.id)
+                    self.links[fact.id].add(ref)
                 dirty.add(fact.id)
         for fact in raw + added:
             d = fact.data
@@ -222,7 +234,9 @@ def _letter_owners(facts, main, inputs=None, selected=None):
                 return 'thread:' + sender
             if letter.id in channels:
                 return channels[letter.id]
-            letter = letters.get(letter.data.get('about'))
+            about = letter.data.get('about')
+            # A send that concerns open asks carries a list of wish ids: no letter to walk to.
+            letter = letters.get(about) if isinstance(about, str) else None
         return '-'
 
     candidates = letters.items() if selected is None else ((ident, letters[ident]) for ident in sorted(selected, key=inputs.positions.__getitem__))

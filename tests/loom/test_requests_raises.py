@@ -161,3 +161,26 @@ def test_the_open_asks_list_puts_the_oldest_last_with_its_age():
     old = SimpleNamespace(id="w-old", born="2026-11-15T19:00:00+00:00", line="Merge it?")
     new = SimpleNamespace(id="w-new", born="2026-12-08T18:00:00+00:00", line="Cut it?")
     assert ask_lines([old, new], now) == ['  w-new · 1h · "Cut it?"', '  w-old · 23d · "Merge it?"']
+
+
+def test_the_owner_table_reads_a_letter_about_open_asks(ledger):
+    """2026-12-08 21:52Z: the first delivery from a thread with open asks carried ``about`` as a
+    list of wish ids. ``OwnerProjection.read`` used it as a dict key, and every board render and
+    boundary raised ``unhashable type: 'list'`` from then on, since the fact stays in the ledger."""
+    from brr.loom.runtime.ledger import LedgerView
+    from brr.loom.runtime.lifecycle import main_snapshot
+    from brr.loom.runtime.owners import letter_owners, letters_for
+    home, seat = ledger
+    channel(home)
+    person_wish(home, seat, "Ship the parser")
+    command(home, seat, "send", "--to", TO, "Cut these three?")
+    ask, = asks(home)
+    cut = command(home, seat, "send", "--to", TO, "The cut list: a, b, c.")
+    fact = fact_from_port(sent(seat, cut), "s-aaaa-test", 1)
+    assert fact.data["about"] == [ask.id]
+    append(home, fact)
+    # The loom reads through a LedgerView (its incremental owner projection): that is the path that raised.
+    view = LedgerView(read_facts(home))
+    table = letter_owners(view, main_snapshot(home))
+    assert cut in table
+    letters_for(view, main_snapshot(home), "work")
