@@ -350,19 +350,21 @@ def room_kept(home, facts, strand: str, now: float, force: bool = False,
     return ""
 
 
-def busy(rooms: Path) -> set[str]:
+def busy(rooms: Path, timeout: float = 300) -> set[str]:
     """Rooms some process works in: its cwd, an open file or its command line under the room.
 
     One ``lsof`` and one ``ps`` for the whole pass. A failed probe raises: an
-    unread machine is never read as idle.
+    unread machine is never read as idle. ``timeout`` bounds each probe; a
+    caller on the start path passes a few seconds, since a hung ``lsof``
+    (a dead mount, swap) would hold the tick.
     """
     prefix = str(rooms.resolve()) + os.sep
     plain = str(rooms) + os.sep
-    out = subprocess.run(["lsof", "-n", "-w", "-Fn"], capture_output=True, text=True, timeout=300).stdout
+    out = subprocess.run(["lsof", "-n", "-w", "-Fn"], capture_output=True, text=True, timeout=timeout).stdout
     if not out:
         raise OSError("lsof printed nothing")
     out += subprocess.run(["ps", "-axww", "-o", "command="], capture_output=True, text=True,
-                          check=True, timeout=60).stdout
+                          check=True, timeout=min(timeout, 60)).stdout
     return {match for base in {prefix, plain}
             for match in re.findall(re.escape(base) + r"([^/\s]+)", out)}
 

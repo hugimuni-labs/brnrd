@@ -584,6 +584,10 @@ def bounced(facts, strand: str) -> bool:
                for d in (f.data or {}).get("dispositions") or ())
 
 
+# Seconds each busy probe may take on the start path; a timeout means a fresh clone.
+ADOPT_PROBE = 5
+
+
 def adopt_room(home: Path, strand: str, parent: str, facts=()) -> list[str]:
     """Move ``parent``'s clones into ``strand``'s room; return the names moved.
 
@@ -615,7 +619,7 @@ def adopt_room(home: Path, strand: str, parent: str, facts=()) -> list[str]:
     if bounced(facts, old.name):
         return []
     try:
-        if old.name in busy(old.parent):
+        if old.name in busy(old.parent, timeout=ADOPT_PROBE):
             return []
     except (OSError, subprocess.SubprocessError):
         return []

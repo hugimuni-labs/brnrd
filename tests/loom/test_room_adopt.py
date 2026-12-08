@@ -119,3 +119,26 @@ def test_a_bounced_parent_keeps_its_room(home):
 
     assert (old / "self" / "memory/dirty.md").is_file()
     assert (new / "self" / ".git").stat().st_ino != (old / "self" / ".git").stat().st_ino
+
+
+def test_a_probe_that_times_out_keeps_the_parent_room(home, monkeypatch):
+    # A hung lsof on the start path holds the tick; the probe is bounded, and
+    # a timeout reads as "maybe busy": the heir clones fresh.
+    from brr.loom.runtime import reap
+    from brr.loom.runtime.selfrepo import ADOPT_PROBE
+    old = parent_room(home)
+    asked = []
+
+    def hung(rooms, timeout=300):
+        asked.append(timeout)
+        raise subprocess.TimeoutExpired(["lsof"], timeout)
+
+    monkeypatch.setattr(reap, "busy", hung)
+    new = start(home, STRAND, 2, PARENT)
+
+    assert asked == [ADOPT_PROBE] and ADOPT_PROBE <= 5
+    assert (old / "self" / "memory/dirty.md").is_file()
+    assert (old / "proj" / ".git").is_dir()
+    assert (new / "self" / ".git").stat().st_ino != (old / "self" / ".git").stat().st_ino
+    [seeded] = [f for f in read_facts(Home(home)) if f.kind == "room.seeded"]
+    assert seeded.data["source"] != "adopted"
