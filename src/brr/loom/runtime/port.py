@@ -682,7 +682,7 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
                ask_for: str | None = None, attach: str | None = None,
                triage: tuple[str, str] | None = None, receipt: bool = False,
                may_deliver: bool = False, page: tuple[str, str] | None = None,
-               without: str | None = None) -> str:
+               without: str | None = None, not_answer: tuple[str, ...] | list[str] | None = None) -> str:
     """Write one letter (or note) into port/out, with the wish stamps it carries.
 
     ``receipt`` is the loom's own letter for a verified delivery (verbs_wishes): its words are
@@ -965,7 +965,7 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
             from .project import sender_threads
             echo.append(untouched_line(found, sender_threads(facts).get(sender), re,
                                        str(letters[re].data.get("body") or "")))
-    links, misses = [], []
+    links, misses, concerns = [], [], []
     if refs_mod.tokens(note or body):
         from .ledger import read_facts
         from .lifecycle import main_snapshot
@@ -1002,6 +1002,27 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
             links.append(ask.data["wish"])
             if echo is not None:
                 echo.append(f"ask {ask.data['wish']} under {ask.data['parent']}: {ask.data['line']}")
+        from .raises import about as ask_about
+        from .wishes import wishes as all_wishes
+        concerns = ask_about(all_wishes(facts), sender_threads(facts).get(sender), links)
+    # Only the send verb passes not_answer: the loom's own letters (receipts, relays) are never asked.
+    if re in letters and not_answer is not None:
+        from .raises import ask_lines, unsettled
+        from .wishes import wishes as all_wishes
+        open_asks = unsettled(all_wishes(facts), letters, re,
+                              {*not_answer, *(item["value"] for item in asked)} - {"all"})
+        if "all" in not_answer:
+            # The judgement stays, the typing goes: 'all' settles every ask listed, and prints them as it passes.
+            not_answer = [a for a in not_answer if a != "all"] + [a.id for a in open_asks]
+            if open_asks and echo is not None:
+                echo += [f"not answering {len(open_asks)} ask(s), each stays open:", *ask_lines(open_asks)]
+            open_asks = []
+        if open_asks:
+            raise PortError(
+                f"send: {re} replies to a letter that carried {len(open_asks)} open ask(s); say for each whether it answers"
+                " (newest first, oldest last):\n" + "\n".join(ask_lines(open_asks))
+                + "\n--wish <ask> stamps the letter on it as the answer; --not-answer <ask> if it does not;"
+                " --not-answer all for every one listed that it does not answer")
     if misses:
         if echo is not None:
             echo.append(refs_mod.miss_words(misses))
@@ -1034,6 +1055,10 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         fields["triage"] = triage
     if links:
         fields["links"] = " ".join(links)
+    if concerns:
+        fields["about"] = " ".join(concerns)
+    if not_answer:
+        fields["not_answer"] = " ".join(not_answer)
     if reincarnate:
         fields["reincarnate"] = reincarnate
     if attach:
@@ -1167,7 +1192,8 @@ def _need_facts(facts, stamp, item, re, letters, says, sender) -> list:
         # A birth is exempt: its line is what the letter asks, and the loom drafts no row from it.
         if not no_need and stamp.id != ident and re in letters and is_person(letters[re]):
             known = wishes(facts).get(ident)
-            if known is not None and not any(say.letter == re for say in known.says):
+            if (known is not None and known.sender != "resident"
+                    and not any(say.letter == re for say in known.says)):
                 raise ValueError(
                     f"--wish {ident}: the first stamp of {re} onto it says what it asks of the wish: "
                     '--need "<words>" (a new row), --need <n>:"<words>" (row n changed), '
@@ -1435,6 +1461,10 @@ def fact_from_port(fm: dict[str, str], strand: str, gen: int | None,
             data["triage"] = fm["triage"]
         if fm.get("links"):
             data["links"] = fm["links"].split()
+        if fm.get("about"):
+            data["about"] = fm["about"].split()
+        if fm.get("not_answer"):
+            data["not_answer"] = fm["not_answer"].split()
         if fm.get("edit"):
             data["edit"] = fm["edit"]
         if fm.get("attach"):

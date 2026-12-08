@@ -46,6 +46,68 @@ def _asks(found: dict, links) -> list:
     return [found[i] for i in links if i in found and found[i].open and found[i].sender == "resident"]
 
 
+def about(found: dict, thread: str | None, links) -> list[str]:
+    """The thread's open asks a letter to the person does not already link.
+
+    12805 (2026-12-07) answered an ask by replying to a letter that never named
+    it, so the answer found nothing. A letter to a person from a thread with an
+    open ask carries it as ``about``: a reply to the letter can answer the ask,
+    and the letter is not a raise of it (``last_raises`` reads ``links`` only)."""
+    if thread is None:
+        return []
+    return [w.id for w in found.values()
+            if w.thread == thread and w.open and w.sender == "resident" and w.id not in links]
+
+
+def _named(data: dict, key: str) -> list[str]:
+    value = data.get(key) or ()
+    return value.split() if isinstance(value, str) else [str(v) for v in value]
+
+
+def unsettled(found: dict, letters: dict, re: str, settled) -> list:
+    """Open asks a reply to the person letter ``re`` must say it answers or not.
+
+    The person's letter replies to one of ours; the asks that one linked, or was
+    ``about``, are what its words may answer. Each is settled by stamping the letter on it
+    (``--wish <ask>``: a stamp is the answer), by ``--not-answer <ask>`` now or in
+    an earlier reply to the same letter, or by having been answered already."""
+    from .dispositions import is_person
+    letter = letters.get(re)
+    if letter is None or not is_person(letter):
+        return []
+    parent = str(letter.data.get("re") or "")
+    named = [parent]
+    if parent in letters:
+        named += _named(letters[parent].data, "links") + _named(letters[parent].data, "about")
+    for other in letters.values():
+        if str(other.data.get("re") or "") == re:
+            settled = {*settled, *_named(other.data, "not_answer")}
+    out = []
+    for ident in dict.fromkeys(named):
+        ask = found.get(ident)
+        if (ask is None or not ask.open or ask.sender != "resident" or ident in settled
+                or ask.answer or any(re in s["letters"] for s in ask.stamps)):
+            continue
+        out.append(ask)
+    return out
+
+
+def ask_lines(asks, now: datetime | None = None) -> list[str]:
+    """One line per ask with its age, newest first and oldest last: an ask weeks old reads as stale."""
+    from .threads import _age
+    now = now or datetime.now(timezone.utc)
+
+    def age(ask) -> str:
+        try:
+            born = datetime.fromisoformat(str(ask.born).replace("Z", "+00:00"))
+        except ValueError:
+            return "?"
+        return _age((now - born).total_seconds())
+
+    ordered = sorted(asks, key=lambda a: str(a.born), reverse=True)
+    return [f"  {a.id} · {age(a)} · \"{a.line[:80]}\"" for a in ordered]
+
+
 def capture(facts, *, by: str, thread: str | None, main: str, body: str, links, ask_for: str | None):
     """The ask fact a question to a person makes, or None when it asks nothing new.
 
