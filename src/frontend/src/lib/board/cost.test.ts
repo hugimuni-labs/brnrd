@@ -36,4 +36,8 @@ test('what is left out is said, never folded into a number that looks whole', ()
 	equal(costMissing(deployGap), "not counted: inbox's reading and review");
 	equal(costMissing({ ...deployGap, teller: null, unread: ['grok'] }), 'not counted: grok bodies');
 	equal(costMissing({ ...deployGap, teller: null }), '');
+	equal(
+		costMissing({ ...deployGap, lost: ['codex'] }),
+		"not counted: codex bodies with no record left, inbox's reading and review"
+	);
 });

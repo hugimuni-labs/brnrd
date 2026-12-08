@@ -34,6 +34,7 @@ export function costKinds(c: Cost): string {
 
 export function costMissing(c: Cost): string {
 	const said = (c.unread || []).map((shell) => `${shell} bodies`);
+	said.push(...(c.lost || []).map((shell) => `${shell} bodies with no record left`));
 	if (c.teller) said.push(`${c.teller}'s reading and review`);
 	return said.length ? 'not counted: ' + said.join(', ') : '';
 }

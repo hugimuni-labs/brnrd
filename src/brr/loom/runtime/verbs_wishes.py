@@ -269,7 +269,7 @@ def cmd_wish(args):
                     if held is not None:
                         left = _held_left(args, facts, by, held, left)
                     else:
-                        _cost(home, facts, data)
+                        _cost(home, facts, data, found)
             else:
                 if args.drop is not None and not args.force:
                     waiters = wish_waiters(home, facts, found, args.id, datetime.now(timezone.utc))
@@ -626,12 +626,12 @@ def _delivery_target(home, wish, thread) -> str | None:
     return target
 
 
-def _cost(home, facts, data) -> None:
+def _cost(home, facts, data, found) -> None:
     """What the wish cost, counted from the engines' records, kept on the delivering result.
     A meter never holds a delivery: a failure to count leaves the result without a cost."""
     from . import cost
     try:
-        counted = cost.wish_cost(home, facts, data["wish"])
+        counted = cost.wish_cost(home, facts, data["wish"], found=found)
     except Exception as exc:  # noqa: BLE001
         print(f"wish: cost not counted: {exc}", file=sys.stderr)
         return

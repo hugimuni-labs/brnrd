@@ -80,7 +80,7 @@ def claude_room(room: Path, since: float | None = None, until: float | None = No
     out = {"usage": zero(), "naive": zero(), "messages": 0, "subagent_messages": 0,
            "sessions": 0, "models": set()}
     if not folder.is_dir():
-        return out
+        return dict(out, usage=None)
     files = sorted([*folder.glob("*.jsonl"), *folder.glob("*/subagents/*.jsonl")])
     seen: set = set()
     for path in files:
@@ -144,7 +144,8 @@ def codex_room(room: Path, since: float | None = None, until: float | None = Non
     try:
         text = (Path(room) / "port" / "body.log").read_text(errors="replace")
     except OSError:
-        return out
+        # A reaped room takes the log that names the body's rollouts: no record, not a zero.
+        return dict(out, usage=None)
     engine = zero()
     for line in text.splitlines():
         if '"turn.completed"' in line:
@@ -221,12 +222,13 @@ def wish_threads(home, wish, facts) -> list[str]:
     return [t for t in dict.fromkeys(found) if t and t != home.main_thread()]
 
 
-def wish_cost(home, facts, ident: str, *, until: str | None = None) -> dict | None:
-    """The cost of one wish, or None if there is no such wish."""
+def wish_cost(home, facts, ident: str, *, until: str | None = None, found: dict | None = None) -> dict | None:
+    """The cost of one wish, or None if there is no such wish. ``found``: the caller's
+    ``wishes(facts)``, when it has one (folding the ledger is most of the cost)."""
     from .ledger import kind_facts
     from .wishes import wishes
 
-    found = wishes(facts)
+    found = wishes(facts) if found is None else found
     wish = found.get(ident)
     if wish is None:
         return None
@@ -247,16 +249,9 @@ def wish_cost(home, facts, ident: str, *, until: str | None = None) -> dict | No
         strands.setdefault(lease.data["strand"], {"thread": lease.data["thread"],
                                                    "shell": str(lease.data.get("shell") or ""),
                                                    "gen": lease.data.get("gen"), "at": lease.at})
-    rows, usage, unread = [], zero(), set()
+    rows, usage, unread, lost = [], zero(), set(), set()
     for strand, seat in strands.items():
-        reader = READERS.get(seat["shell"])
-        if reader is None:
-            unread.add(seat["shell"] or "unknown")
-            rows.append({"strand": strand, **seat, "usage": None})
-            continue
-        read = reader(home.room(strand), since, upto)
-        add(usage, read["usage"])
-        rows.append({"strand": strand, **seat, **read})
+        _count(home, strand, seat, (since, upto), rows, usage, unread, lost)
     molts = sum(1 for f in kind_facts(facts, "reincarnate")
                 if f.kind == "reincarnate" and f.data.get("strand") in strands and start <= f.at <= end)
     shared = sorted(w.id for w in found.values()
@@ -271,14 +266,30 @@ def wish_cost(home, facts, ident: str, *, until: str | None = None) -> dict | No
             "teller": teller if teller and teller not in threads else None, "start": start, "end": end,
             "delivered": done is not None and until is None, "seconds": max(0, int((upto or 0) - (since or 0))),
             "bodies": len(strands), "molts": molts, "usage": usage, "weighted": weighted(usage),
-            "raw": raw(usage), "engines": engines, "unread": sorted(unread), "shared": shared,
+            "raw": raw(usage), "engines": engines, "unread": sorted(unread), "lost": sorted(lost), "shared": shared,
             "rows": rows}
+
+
+def _count(home, strand, seat, window, rows, usage, unread, lost) -> None:
+    """One body into the sums: read, or named as a shell with no reader or a record that is gone."""
+    reader = READERS.get(seat["shell"])
+    if reader is None:
+        unread.add(seat["shell"] or "unknown")
+        rows.append({"strand": strand, **seat, "usage": None, "why": "no reader"})
+        return
+    read = reader(home.room(strand), *window)
+    if read["usage"] is None:
+        lost.add(seat["shell"])
+        rows.append({"strand": strand, **seat, **read, "why": "no record left"})
+        return
+    add(usage, read["usage"])
+    rows.append({"strand": strand, **seat, **read})
 
 
 def thread_cost(home, facts, thread: str) -> dict:
     """Every body ever leased for a thread, whole: no window."""
     from .ledger import kind_facts
-    rows, usage, unread, seen = [], zero(), set(), set()
+    rows, usage, unread, lost, seen = [], zero(), set(), set(), set()
     for lease in kind_facts(facts, "lease"):
         strand = lease.data.get("strand")
         if lease.kind != "lease" or lease.data.get("thread") != thread or not strand or strand in seen:
@@ -286,16 +297,9 @@ def thread_cost(home, facts, thread: str) -> dict:
         seen.add(strand)
         seat = {"thread": thread, "shell": str(lease.data.get("shell") or ""), "gen": lease.data.get("gen"),
                 "at": lease.at}
-        reader = READERS.get(seat["shell"])
-        if reader is None:
-            unread.add(seat["shell"] or "unknown")
-            rows.append({"strand": strand, **seat, "usage": None})
-            continue
-        read = reader(home.room(strand))
-        add(usage, read["usage"])
-        rows.append({"strand": strand, **seat, **read})
+        _count(home, strand, seat, (None, None), rows, usage, unread, lost)
     return {"thread": thread, "bodies": len(rows), "usage": usage, "weighted": weighted(usage),
-            "raw": raw(usage), "unread": sorted(unread), "rows": rows,
+            "raw": raw(usage), "unread": sorted(unread), "lost": sorted(lost), "rows": rows,
             "engines": sorted({r["shell"] for r in rows if r.get("usage") is not None and raw(r["usage"])})}
 
 
@@ -314,6 +318,7 @@ def cache_share(usage: dict) -> int:
 
 def not_counted(cost: dict) -> list[str]:
     said = [f"{shell} bodies" for shell in cost.get("unread") or ()]
+    said += [f"{shell} bodies with no record left" for shell in cost.get("lost") or ()]
     if cost.get("teller"):
         said.append(f"{cost['teller']}'s reading and review")
     return said
@@ -341,7 +346,7 @@ def stored(cost: dict) -> dict:
     """What a wish.result keeps: enough for the board row, no transcript re-read."""
     return {"wish": cost["wish"], "usage": dict(cost["usage"]), "weighted": cost["weighted"], "raw": cost["raw"],
             "seconds": cost["seconds"], "bodies": cost["bodies"], "molts": cost["molts"],
-            "engines": cost["engines"], "unread": cost["unread"], "shared": cost["shared"],
+            "engines": cost["engines"], "unread": cost["unread"], "lost": cost["lost"], "shared": cost["shared"],
             "threads": cost["threads"], "teller": cost.get("teller"), "start": cost["start"], "end": cost["end"]}
 
 
@@ -366,7 +371,7 @@ def table(cost: dict) -> str:
     for r in cost["rows"]:
         if r.get("usage") is None:
             grid.append((r["strand"], r["thread"], str(r.get("gen") or ""), r["shell"] or "?", "-",
-                         *("not counted",) + ("",) * 6))
+                         *(f"not counted: {r.get('why') or 'no reader'}",) + ("",) * 6))
             continue
         u = r["usage"]
         naive = weighted(r["naive"]) if r.get("naive") else None

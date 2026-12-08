@@ -106,3 +106,30 @@ def test_a_wish_worked_only_in_the_inbox_carries_no_cost(ledger):
     command(home, seat, "wish", ident, "--result", "url:https://example.com/result", "--line", "Done", "--deliver")
     [delivered] = [r for r in wishes(read_facts(home))[ident].results if r["delivered"]]
     assert "cost" not in delivered
+
+
+def test_a_body_whose_room_was_reaped_is_named_not_read_as_zero(ledger, tmp_path):
+    home, opener = ledger
+    parent = heard(home, opener, "Parent work")
+    ident = command(home, opener, "wish", "new", "--line", "Do the work", "--parent", parent, "--from", "resident")
+    command(home, opener, "send", "--to", "thread:worker", "--wish", ident, "Do the work")
+    # An earlier Codex body of the same thread: its room, and the log naming its rollouts, are gone.
+    append(home, Fact(kind="lease", by="loom:aaaa", data={
+        "thread": "worker", "strand": "s-aaaa-gone", "gen": 1,
+        "install": "aaaa", "router_gen": 1, "shell": "codex", "core": "gpt", "repos": [],
+    }))
+    seat = _claude_seat(home, "worker", "s-aaaa-worker")
+    config = tmp_path / "claude"
+    _transcript(config, seat)
+
+    result = cli(["wish", "--room", str(seat), ident, "--result", "url:https://example.com/result",
+                  "--line", "Finished", "--deliver"], env={"CLAUDE_CONFIG_DIR": str(config)})
+    assert result.returncode == 0, result.stderr
+    _ingest(home)
+    facts = read_facts(home)
+    [delivered] = [r for r in wishes(facts)[ident].results if r["delivered"]]
+    assert delivered["cost"]["lost"] == ["codex"] and delivered["cost"]["weighted"] == 270_115
+    [receipt] = [f for f in facts if f.kind == "letter" and
+                 f.data.get("body", "").startswith(f"delivered &{ident}:")]
+    assert receipt.data["body"].splitlines()[2].endswith(
+        " · 2 bodies · not counted: codex bodies with no record left, work's reading and review")

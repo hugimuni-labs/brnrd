@@ -32,6 +32,8 @@ export type Cost = {
 	molts?: number;
 	engines: string[];
 	unread: string[];
+	// bodies whose engine record is gone (a reaped Codex room): named, never read as zero
+	lost?: string[];
 	shared: string[];
 	teller?: string | null;
 	threads?: string[];
