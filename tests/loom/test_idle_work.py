@@ -204,6 +204,8 @@ def test_the_top_waiting_on_a_person_is_not_offered(ledger, monkeypatch):
     command(home, seat, "wish", wish, "--left", "paint the board blue")
     assert [a.split()[0] for a in idle.candidates(home, read_facts(home), "work")] == [wish]
     # The newer of the park and the left decides: a park on the person after a movable left.
+    # A park on the person stands on an ask (unasked.py), so the board shows her the question.
+    command(home, seat, "ask", "Blue?", "--for", wish, "--rec", "blue")
     command(home, seat, "wish", wish, "--read", "waiting: her word on blue")
     assert idle.candidates(home, read_facts(home), "work") == [
         next(a for a in idle.candidates(home, read_facts(home), "work"))]

@@ -248,6 +248,9 @@ def cmd_wish(args):
                     data["reading"] = "waiting: " + args.read
                 if data["reading"].startswith("waiting:"):
                     data["wait"] = _wait(home, facts, args.id, args.wait, args.until, thread=thread, writer=by)
+                    if by.startswith("strand:"):
+                        from . import unasked
+                        unasked.check(found, args.id, data["wait"].get("on"), data["reading"], unasked.people(facts))
                     _guard_long_park(home, facts, args.id, data["wait"], args.read, thread, by)
             elif args.result is not None:
                 result_kind, sep, ref = args.result.partition(":")

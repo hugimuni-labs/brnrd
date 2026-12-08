@@ -139,5 +139,6 @@ def test_only_a_reading_that_says_what_it_waits_on_is_a_park(ledger, monkeypatch
     command(home, seat, "wish", wish, "--read", "looks hard")
     assert "with no disposition recorded" in jack.execute("stop", seat, "{}")
     (seat / "port/jack-state.json").unlink()
-    command(home, seat, "wish", wish, "--read", "waiting: his answer on the colour")
+    command(home, seat, "wish", wish, "--read", "waiting: his answer on the colour",
+            "--wait", "letter:s-aaaa-test/colr1")
     assert "with no disposition recorded" not in jack.execute("stop", seat, "{}")
