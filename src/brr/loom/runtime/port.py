@@ -304,6 +304,30 @@ def _letter_lines(letter: Fact, reply: str, compact: bool,
 MOVING = frozenset({"working", "holding", "paced", "pending", "unidentified"})
 
 
+@dataclass
+class BoundaryText:
+    """A rendered boundary with slots for the two accounting fields."""
+
+    header: str
+    status: str
+    before_over: str
+    after_over: str
+    _display: tuple[str, str] | None = field(default=None, init=False)
+    _text: str = field(default="", init=False)
+
+    def with_budget(self, budget: str = "", over: str = "") -> str:
+        display = (budget, over)
+        if self._display != display:
+            budget_suffix = f" · {budget}" if budget else ""
+            over_line = f"{over}\n" if over else ""
+            self._text = (
+                f"{self.header}{budget_suffix}{self.status}\n"
+                f"{self.before_over}{over_line}{self.after_over}"
+            )
+            self._display = display
+        return self._text
+
+
 def render_boundary(strand: str, gen: int, thread: str, letters: list[Fact],
                     shown: set[str], sender_threads: dict[str, str], fuel: str = "",
                     settled: str | None = None,
@@ -318,7 +342,8 @@ def render_boundary(strand: str, gen: int, thread: str, letters: list[Fact],
                     done: str = "", room: str = "", cited: str = "", idle: str = "",
                     park_reminder: str = "", next_wake: str = "",
                     waits: tuple[str, ...] | list[str] = (), held_next: str = "",
-                    rest_price: str = "", pace: str = "") -> str:
+                    rest_price: str = "", pace: str = "",
+                    defer_budget: bool = False) -> str | BoundaryText:
     """Shown letters keep their first line, reply context and attachments when compacted.
 
     ``budget`` sits before the plan: the jack compares what follows `` · plan ``,
@@ -332,8 +357,7 @@ def render_boundary(strand: str, gen: int, thread: str, letters: list[Fact],
         f"<!-- port {strand} gen {gen} · {clock()} · owed "
         + " ".join(str(letter.data['id']) for letter in letters) + " -->",
         f"status: thread {thread}"
-        + (f" · {fuel}" if fuel else "") + (f" · {budget}" if budget else "")
-        + (f" · {plan}" if plan else ""),
+        + (f" · {fuel}" if fuel else ""),
         "owed:",
     ]
     lines[2:2] = waits
@@ -361,8 +385,8 @@ def render_boundary(strand: str, gen: int, thread: str, letters: list[Fact],
     if face:
         # Its own line, never after `` · plan``: a proposal is not news that wakes a held body.
         lines.insert(2, face)
-    if over:
-        lines.insert(2, over)
+    over_slot = object()
+    lines.insert(2, over_slot)
     if repaired:
         lines.insert(2, repaired)
     if library:
@@ -416,7 +440,14 @@ def render_boundary(strand: str, gen: int, thread: str, letters: list[Fact],
     if held_next:
         lines.append(f"held next: {held_next}")
     lines.append("")
-    return "\n".join(lines)
+    over_index = lines.index(over_slot)
+    text = BoundaryText(
+        "\n".join(lines[:2]),
+        f" · {plan}" if plan else "",
+        "".join(f"{line}\n" for line in lines[2:over_index]),
+        "\n".join(lines[over_index + 1:]),
+    )
+    return text if defer_budget else text.with_budget(budget, over)
 
 
 def parse_frontmatter(text: str) -> dict[str, str]:
