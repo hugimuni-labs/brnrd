@@ -13,7 +13,7 @@
 
 	// The support address (his review of #3036, 2026-12-06).
 	const CONTACT = 'support@hugimuni.fr';
-	// The guide to reaching your own machine through your own tunnel (#3037).
+	// The guide to reaching your own computer through your own tunnel (#3037).
 	const REACH_GUIDE = 'https://hugimuni-labs.github.io/brnrd/guides/reach/';
 
 	// Pricing (his go 10242, 2026-11-05; brnrd-self threads/pricing/design.md):
@@ -22,7 +22,7 @@
 	// per person, a founding price locked for a live subscription. Stripe
 	// Price objects stay authoritative at checkout — this page is the offer,
 	// not the invoice. Settled rule, 2026-12-06 (brnrd-self threads/pricing-rule/
-	// design.md): what runs on your machine is free, reaching it yourself
+	// design.md): what runs on your computer is free, reaching it yourself
 	// through your own tunnel included; what runs on ours is paid.
 	let pricing = $state<PricingFigures | null>(null);
 
@@ -45,7 +45,7 @@
 	let taxNote = $derived(taxNoteFor(live ? pricing?.public_monthly : null));
 	const description =
 		searchMetadata('/pricing')?.description ??
-		'What runs on your machine is free, with every guard and receipt. What runs on ours is paid: brnrd.dev, Telegram and the GitHub App, at €12 a month.';
+		'What runs on your computer is free, with every guard and receipt. What runs on ours is paid: brnrd.dev, Telegram and the GitHub App, at €12 a month.';
 </script>
 
 <svelte:head>
@@ -63,12 +63,13 @@
 		{#snippet head()}
 			<p class="eyebrow-s">pricing</p>
 			<h1 id="pricing-title">
-				What runs on your machine is free. <span>What runs on ours is paid.</span>
+				What runs on your computer is free. <span>What runs on ours is paid.</span>
 			</h1>
 			<p class="lead">
-				brnrd runs on your machine with the agent CLI and model subscription you already pay for. We
-				charge for the reach we keep running, and not for your tokens, your projects, or the guards
-				that make it safe to hand work over.
+				brnrd runs on your own computer and uses the AI subscription you already pay for. We charge
+				only for the service we keep running so you can reach it from anywhere. We do not charge for
+				how much you use it, for your projects, or for the guards that make it safe to hand work
+				over.
 			</p>
 		{/snippet}
 	</SceneBand>
@@ -82,17 +83,20 @@
 				<article class="plan" aria-labelledby="free-title" data-pricing-plan="free">
 					<h3 id="free-title" class="eyebrow-s">free</h3>
 					<p class="figure">€0</p>
-					<p class="sub">what runs on your machine · free, forever</p>
+					<p class="sub">what runs on your computer · free, forever</p>
 					<ul class="rows">
-						<li>the loom on your machine, on your own fuel</li>
-						<li>your own GitHub, unlimited repositories and threads</li>
-						<li>the local board</li>
-						<li>every guard and every receipt</li>
+						<li>brnrd itself, on your computer, using your own AI subscription</li>
+						<li>your own GitHub account, with unlimited repositories and threads</li>
+						<li>the board on your computer, where you see the work</li>
+						<li>
+							every guard and every receipt: the checks on its work, and the record of what it did
+						</li>
 						<li>
 							<!-- one child: a row is a grid of number and text -->
 							<span>
-								reaching your own machine yourself, through a tunnel you set up: a private network
-								such as Tailscale, or a public tunnel. Our servers are not in that path.
+								reaching your computer from elsewhere on your own, through a tunnel you set up: a
+								private network such as Tailscale, or a public tunnel. Nothing passes through our
+								servers.
 								<a class="link" href={REACH_GUIDE}>The guide.</a>
 							</span>
 						</li>
@@ -113,15 +117,15 @@
 					<p class="sub gold">founding price · locked: no price change for a live subscription</p>
 					<ul class="rows">
 						<li>everything in free</li>
-						<li>the ready-made reach, kept running for you</li>
-						<li>brnrd.dev: your board from anywhere, phone included</li>
-						<li>the Telegram bot, through the hosted relay</li>
-						<li>the GitHub identity we manage for you</li>
-						<li>several machines, when that ships</li>
+						<li>a ready-made way to reach your computer from anywhere, kept running for you</li>
+						<li>brnrd.dev: your board in any browser, on your phone too</li>
+						<li>the Telegram bot, so you can write to brnrd from your phone</li>
+						<li>the GitHub connection, set up and looked after by us</li>
+						<li>several computers, when that is ready</li>
 					</ul>
 					<p class="fine">
-						Try it free for 14 days. The clock starts when your computer first connects. No card.
-						One plan, one price per person. Cancel and the founding price goes with the
+						Try it free for 14 days. The clock starts when your computer first connects. No card
+						needed. One plan, one price per person. If you cancel, the founding price ends with the
 						subscription.
 					</p>
 					<div class="act">
@@ -140,7 +144,7 @@
 			<section aria-labelledby="cannot-pay-title">
 				<h2 id="cannot-pay-title" class="eyebrow-s">if you cannot pay</h2>
 				<p>
-					Want the reach and cannot pay for it? Write to
+					Want to reach brnrd from anywhere and cannot pay for it? Write to
 					<a class="link" href={`mailto:${CONTACT}`}>{CONTACT}</a>
 					and you get it.
 				</p>
@@ -148,16 +152,17 @@
 			<section aria-labelledby="bring-title">
 				<h2 id="bring-title" class="eyebrow-s">bring someone</h2>
 				<p>
-					Someone you brought subscribes. You write to the same address. You both get a month. b¬ᴗ¬d
+					When someone you brought subscribes, write to the same address. You both get a month.
+					b¬ᴗ¬d
 				</p>
 			</section>
 			<section aria-labelledby="never-title">
-				<!-- "not", not "never": credits or a cloud machine may be sold one day, as
+				<!-- "not", not "never": credits or a cloud computer may be sold one day, as
 				     a separate thing a person chooses to buy (his 12680). -->
 				<h2 id="never-title" class="eyebrow-s">not priced</h2>
 				<p>
-					Tokens, projects, threads, and the size of your resident's memory. You bring your own fuel
-					from your model vendor, and brnrd does not meter it.
+					Tokens, projects, threads, and how much brnrd remembers. Tokens are how AI use is counted:
+					you pay your AI provider for them directly, and brnrd does not meter them.
 				</p>
 			</section>
 		</div>
