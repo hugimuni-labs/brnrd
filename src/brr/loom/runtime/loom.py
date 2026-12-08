@@ -1711,6 +1711,11 @@ def _end_attempt(home, facts, strand, thread, gen, code, letters, cause, failure
                 continue
         dispositions.append({"id": ident, "outcome": "operator", "reason":
                              f"failed attempt limit or no opener: {failure or tail}"})
+    try:
+        from .reap import clear_scratch
+        clear_scratch(room)
+    except Exception as exc:  # noqa: BLE001 - leftover scratch beats an attempt that never ends
+        _log(home, f"scratch {strand}: {type(exc).__name__}: {exc}")
     facts.append(_record(home, "attempt.ended", {
         "thread": thread, "strand": strand, "gen": gen, "ids": ids,
         "cause": cause, "code": code, "dispositions": dispositions,
