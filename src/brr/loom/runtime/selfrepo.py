@@ -1338,12 +1338,18 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
     if home is not None:
         from .notes import hands_section
         hands = hands_section(clone.parent, limit // HANDS_SHARE)
+    # What the person granted to stand, with their words (grants.standing): at most eight
+    # lines of 120 chars, never folded, so a body reads them before it says it cannot.
+    grants = ""
+    if home is not None:
+        from .grants import grants_section
+        grants = grants_section(facts)
 
     spare = core_room(clone)
 
     def recipe_budget() -> str:
         return str(max(0, limit + spare - len(
-            (section + briefing + topics + held + hands + ((cost + "\n") if cost else "")).encode("utf-8"))))
+            (section + briefing + topics + held + grants + hands + ((cost + "\n") if cost else "")).encode("utf-8"))))
 
     env["LOOM_BUDGET_BYTES"] = recipe_budget()
     folded: list[str] = []
@@ -1422,10 +1428,10 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
             if core is not None and Path(core).is_file():
                 with open(core, "a", encoding="utf-8") as handle:
                     handle.write(briefing)
-                if held or hands:
-                    output = insert_briefing(output, held + hands)
+                if held or grants or hands:
+                    output = insert_briefing(output, held + grants + hands)
             else:
-                output = insert_briefing(output, briefing + held + hands)
+                output = insert_briefing(output, briefing + held + grants + hands)
         if proc.returncode == 0 and section:
             output = insert_wishes(output, section)
         if proc.returncode == 0 and topics:
@@ -1434,7 +1440,7 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
             output = cost + "\n" + output
         if proc.returncode == 0 and sizes is not None:
             kept = Path(core).read_text(encoding="utf-8") if core is not None and Path(core).is_file() else ""
-            generated = section + topics + hands + ((cost + "\n") if cost else "")
+            generated = section + topics + grants + hands + ((cost + "\n") if cost else "")
             measured = wake_sizes(
                 Path(sizes), kept + output, briefing=briefing, generated=generated, held=held, legacy_letters=legacy_letters)
             if folded:
