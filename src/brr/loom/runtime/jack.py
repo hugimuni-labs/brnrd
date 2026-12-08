@@ -822,6 +822,22 @@ def _marked(room: Path, stdin_text: str):
         return None, {}
 
 
+def _gated(room: Path, stdin_text: str) -> dict | None:
+    """A heavy shell call's input, rewritten to wait for the host's heavy gate (gate.py).
+
+    None leaves the call as it came: not a shell call, not heavy, the gate off
+    (``heavy_limit = 0``), or anything that cannot be read."""
+    from . import gate
+    try:
+        payload = json.loads(stdin_text) if stdin_text and stdin_text.strip() else {}
+        given = payload.get("tool_input") if isinstance(payload, dict) else None
+        if payload.get("tool_name") not in tooltrace.SHELL_TOOLS or not isinstance(given, dict):
+            return None
+        return gate.rewrite(given, home_of_room(room).root, room.name)
+    except Exception:  # noqa: BLE001 - fail open: the call runs ungated
+        return None
+
+
 def _first_hands(room: Path, stdin_text: str) -> str:
     """The hands list once per body, at its first call behind a wall: the engine's manual is the
     last thing a Claude body read before acting, so the record speaks after it (threads/hands-truth).
@@ -1189,10 +1205,16 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
             audit_note(room, stdin_text, "refused", mark=marked, grant=grant)
             return _json({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                                  "permissionDecisionReason": _clocked(by + said)}})
+        gated = _gated(room, stdin_text)
         if decision is not None and decision.verdict == "lift":
             # The wall is lifted for this one call: the engine's own flag, set by the hook, never typed.
-            lifted = dict(payload.get("tool_input") or {}, dangerouslyDisableSandbox=True)
+            lifted = dict(gated or payload.get("tool_input") or {}, dangerouslyDisableSandbox=True)
             out = {"hookEventName": "PreToolUse", "permissionDecision": "allow", "updatedInput": lifted}
+            if said:
+                out["additionalContext"] = said
+            return _json({"hookSpecificOutput": out})
+        if gated is not None:
+            out = {"hookEventName": "PreToolUse", "permissionDecision": "allow", "updatedInput": gated}
             if said:
                 out["additionalContext"] = said
             return _json({"hookSpecificOutput": out})

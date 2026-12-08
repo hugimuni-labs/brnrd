@@ -2,12 +2,14 @@
 
 import argparse
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 from brr.daemon2.facts import Fact
+from . import gate
 from .home import atomic_write, mint
 from .ledger import append, read_facts
 from .refusals import Parser, refuse
@@ -21,6 +23,18 @@ _RUN = r"""
 read -r start || exit 125
 exit_path=$1
 shift
+("$@") </dev/null
+printf '%s\n' "$?" > "$exit_path.pending" && mv -- "$exit_path.pending" "$exit_path"
+"""
+
+# A heavy command (gate.py) waits for a slot after the ledger park, in the
+# detached child: the launcher returns at once and must not hold one.
+_GATED = r"""
+read -r start || exit 125
+exit_path=$1
+take=$2
+shift 2
+__brnrd_gate=$(eval "$take")
 ("$@") </dev/null
 printf '%s\n' "$?" > "$exit_path.pending" && mv -- "$exit_path.pending" "$exit_path"
 """
@@ -50,11 +64,18 @@ def main(argv):
         folder = Path(tempfile.mkdtemp(dir=root))
         log, exit_path = folder / "output.log", folder / "exit"
         wait = _wait(home, facts, wish.id, f"file:{exit_path}", None, thread=thread, writer=by)
+        script = ["/bin/sh", "-c", _RUN, "brnrd job", str(exit_path)]
+        heavy = gate.heavy(shlex.join(args.command[1:]), gate.patterns(home.root)) if gate.limit(home.root) > 0 else None
+        if heavy:
+            take = gate.invocation(home.root, f"{heavy} from {by.removeprefix('strand:')}", "$$")
+            script = ["/bin/sh", "-c", _GATED, "brnrd job", str(exit_path), take]
+        # A job outlives the call that started it, so a slot that call holds is not its own.
+        env = {k: v for k, v in os.environ.items() if k != gate.HELD}
         with log.open("wb") as stream:
             proc = subprocess.Popen(
-                ["/bin/sh", "-c", _RUN, "brnrd job", str(exit_path), *args.command[1:]],
+                [*script, *args.command[1:]],
                 stdin=subprocess.PIPE, stdout=stream, stderr=subprocess.STDOUT,
-                start_new_session=True, bufsize=0,
+                start_new_session=True, bufsize=0, env=env,
             )
         with proc.stdin:
             wait["job"] = {"pid": proc.pid, "install": home.install_id()}

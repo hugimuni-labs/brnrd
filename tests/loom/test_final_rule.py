@@ -160,7 +160,7 @@ def test_under_the_allocation_nothing_is_refused_for_spend(tmp_path, monkeypatch
     monkeypatch.setenv("BRNRD_THREAD", "ta")
     room, _home = _room(tmp_path)
     (room / "port" / "in" / "boundary.md").write_text("status: strand x\n")
-    assert execute("pre", room, _call("Bash", command="uv run pytest")) == ""
+    assert execute("pre", room, _call("Bash", command="uv run ruff check")) == ""
 
 
 def test_a_grant_the_first_word_then_refuses_leaves_no_receipt(tmp_path, monkeypatch):

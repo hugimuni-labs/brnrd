@@ -53,6 +53,9 @@ _USERPASS_RE = re.compile(r"(?<!\S)((?:-u|--user)(?:=|\s*)(?:'[^':]*:|\"[^\":]*:
 _SHORT_P_RE = re.compile(r"(?<!\S)(-p\s*)(?:(['\"])(?:(?!\2).)*\2|(?![\d:]+(?:\s|$)|[-/.~$]|no:)[^\s/'\"]+(?=\s|$))")
 _SENTENCE_RE = re.compile(r"(?<=[.!?:])\s")
 _PRODUCE_TOOLS = frozenset({"Edit", "MultiEdit", "Write", "NotebookEdit", "apply_patch"})
+#: The tool names a body's shell call arrives under. Claude and Codex 0.172 send Bash,
+#: Grok 1.0 run_terminal_command; the rest are older Codex names.
+SHELL_TOOLS = frozenset({"Bash", "exec", "exec_command", "shell", "run_terminal_command"})
 _VERBS = r"(?:send-self|send|publish|wish|ask|settle)\b"
 _PRODUCE_RE = re.compile(
     r"(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:git(?:\s+-C\s+\S+)?\s+commit\b"
@@ -193,7 +196,7 @@ def produces(tool: str, given: object) -> bool:
     if tool in _PRODUCE_TOOLS:
         return True
     command = given.get("command") if isinstance(given, dict) else None
-    if tool not in ("Bash", "exec", "exec_command", "shell") or not isinstance(command, (str, list)):
+    if tool not in SHELL_TOOLS or not isinstance(command, (str, list)):
         return False
     if isinstance(command, list):
         command = " ".join(str(part) for part in command)

@@ -240,12 +240,14 @@ def _looks_like_brnrd(command: str) -> bool:
     This repository itself is named ``brnrd``. Substring matching therefore
     classified ordinary tool calls whose shell command mentioned the checkout
     path as daemon helpers and made pause-on-message silently inert. Match an
-    executable followed by a subcommand (or ``python -m brr``) instead.
+    executable followed by a subcommand (or ``python -m brr``, or a module of it
+    such as ``brr.loom.runtime.gate``, whose waiter a stop would leave holding
+    the host's heavy gate) instead.
     """
     lowered = command.lower()
     return bool(
         re.search(r"(?:^|\s)(?:\S*/)?brnrd\s+[a-z][\w-]*", lowered)
-        or re.search(r"(?:^|\s)(?:\S*/)?python(?:3(?:\.\d+)?)?\s+-m\s+brr(?:\s|$)", lowered)
+        or re.search(r"(?:^|\s)(?:\S*/)?python(?:3(?:\.\d+)?)?\s+-m\s+brr(?:\.[\w.]+)?(?:\s|$)", lowered)
     )
 
 

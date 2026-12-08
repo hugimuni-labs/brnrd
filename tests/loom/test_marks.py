@@ -178,7 +178,7 @@ def test_a_call_at_the_board_is_held_until_it_is_marked(walled):
 def test_no_mark_no_crossing(walled):
     home, place = walled
     # A walled call runs as asked: the wall holds it, nothing to say.
-    assert jack.execute("pre", place, _bash("git status && pytest -q")) == ""
+    assert jack.execute("pre", place, _bash("git status && ls -la")) == ""
     # Asking to leave the wall without a mark is refused, and the refusal says how to mark.
     out = _out(jack.execute("pre", place, _bash("curl https://x.example", dangerouslyDisableSandbox=True)))
     assert out["permissionDecision"] == "deny"
