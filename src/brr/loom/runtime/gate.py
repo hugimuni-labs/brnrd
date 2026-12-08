@@ -76,6 +76,8 @@ def _heads(words: list[str], i: int = 0):
         word, name = words[i], Path(words[i]).name
         if _ASSIGN.match(word):
             i += 1
+        elif name == "command" and words[i + 1:i + 2] in (["-v"], ["-V"]):
+            return  # a lookup runs nothing
         elif name in _LAUNCH or (name in _RUNNERS and words[i + 1:i + 2] == ["run"]):
             i += 2 if name in _RUNNERS else 1
             while i < len(words) and words[i].startswith("-"):
