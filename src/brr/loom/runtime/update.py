@@ -164,9 +164,9 @@ class GitHubChecks:
               now: datetime | None = None) -> tuple[str, str]:
         """(``verdict``, the first red check's name or ``""``), over ``gates`` when given.
 
-        ``since``, a park's time, drops the runs that had concluded before it once
-        any run started at or after it: a park made after ``gh run rerun`` waits
-        for the new attempt, not the old red. With none started since, the first
+        ``since``, a park's time, drops a run that had concluded before it once
+        a run of the same name started at or after it: a park made after ``gh run rerun``
+        waits for the new attempt, not the old red. With none started since, the first
         ``RERUN_GRACE`` seconds read pending (the rerun not yet registered), then
         every run counts, as without ``since``."""
         repo = slug(url)
@@ -178,9 +178,12 @@ class GitHubChecks:
             def before(r, field):
                 moment = _moment(r.get(field))
                 return moment is not None and moment < parked
-            if any(not before(r, "started_at") for r in runs):
-                # A run queued but not started counts as started since: it is the rerun.
-                runs = [r for r in runs if not before(r, "completed_at")]
+            # A run queued but not started counts as started since: it is the rerun.
+            again = {r.get("name") for r in runs if not before(r, "started_at")}
+            if again:
+                # Only a check that ran again drops its old attempt. A deploy main starts after the park
+                # reruns nothing: a806f808 read green over a red shard, on six publishes (2026-12-08).
+                runs = [r for r in runs if not (before(r, "completed_at") and r.get("name") in again)]
             elif ((now or datetime.now(timezone.utc)) - parked).total_seconds() < RERUN_GRACE:
                 return "pending", ""
         # A run with a conclusion is done, even when GitHub left its status in_progress.

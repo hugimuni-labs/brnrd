@@ -213,6 +213,30 @@ def test_a_ci_park_with_no_run_since_judges_what_is_there_after_the_grace(ledger
     assert checks.judge(url, "abc", since=since, now=start) == ("red", "Backend tests")
 
 
+def test_a_ci_park_keeps_a_red_no_run_of_its_name_replaced(monkeypatch):
+    """a806f808, 2026-12-08: a shard failed at 08:23Z, the park came after it, and the publishes main
+    started at 08:49Z made the park read green. Another check starting is no rerun of the red one."""
+    import io
+    from brr.loom.runtime import update
+    runs = [{"name": "Backend shard 3/3", "status": "completed", "conclusion": "failure",
+             "started_at": "2026-12-08T08:18:20Z", "completed_at": "2026-12-08T08:23:26Z"},
+            {"name": "publish", "status": "completed", "conclusion": "success",
+             "started_at": "2026-12-08T08:33:36Z", "completed_at": "2026-12-08T08:34:46Z"},
+            {"name": "publish", "status": "completed", "conclusion": "skipped",
+             "started_at": "2026-12-08T08:49:05Z", "completed_at": "2026-12-08T08:49:05Z"}]
+    monkeypatch.setattr(update.urllib.request, "urlopen",
+                        lambda req, timeout: io.BytesIO(json.dumps({"check_runs": runs}).encode()))
+    checks = update.GitHubChecks("t")
+    monkeypatch.setattr(checks, "_token", lambda: "t")
+    url, since = "https://github.com/o/r.git", "2026-12-08T08:40:00+00:00"
+    now = datetime(2026, 12, 8, 8, 50, tzinfo=timezone.utc)
+    assert checks.judge(url, "abc", since=since, now=now) == ("red", "Backend shard 3/3")
+    # The shard's own rerun, started after the park, is what replaces its red.
+    runs.append({"name": "Backend shard 3/3", "status": "completed", "conclusion": "success",
+                 "started_at": "2026-12-08T09:10:00Z", "completed_at": "2026-12-08T09:14:00Z"})
+    assert checks.judge(url, "abc", since=since, now=now) == ("green", "")
+
+
 def test_a_wish_wait_resolves_on_a_settled_state_or_a_citing_letter(ledger):
     home, seat = ledger
     waiter, target = heard(home, seat, "Waiter"), heard(home, seat, "Target")
