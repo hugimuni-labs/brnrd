@@ -195,6 +195,8 @@ def test_a_parent_room_without_its_branch_does_not_block_the_wake(home):
     parent = "s-aaaa-parent"
     shell = home / "rooms" / parent / "self"
     git(home, "clone", "-q", "--shared", str(home / "self"), str(shell))  # never got strand/<parent>
+    # A linked worktree keeps the room from being handed on whole (adopt_room), so the seed runs.
+    git(shell, "worktree", "add", "-q", str(shell.parent / "tmp" / "wt"), "-b", "side")
     append(loom, Fact(kind="lease", by="loom:aaaa", id="lease:brnrd:1", data={
         "thread": "brnrd", "strand": STRAND, "gen": 1, "parent": parent}))
     facts = read_facts(loom)

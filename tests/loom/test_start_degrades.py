@@ -28,6 +28,9 @@ def _parent_without_its_branch(root):
     (parent / "memory/kept.md").write_text("the parent's work\n")
     git(parent, "add", "memory")
     git(parent, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "parent work")
+    # A linked worktree keeps the room from being handed on whole (adopt_room),
+    # so the successor clones and seeds from the parent: the path under test.
+    git(parent, "worktree", "add", "-q", str(parent.parent / "tmp" / "wt"), "-b", "side")
     return parent
 
 

@@ -776,7 +776,7 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
     repaired: list[Fact] = []
 
     def ensure() -> None:
-        _clone, repair = ensure_room(home.root, strand, gen, thread)
+        _clone, repair = ensure_room(home.root, strand, gen, thread, parent, facts)
         if repair is not None:
             _log(home, f"start {strand}: {repaired_line(repair)}")
             repaired.append(repair)
