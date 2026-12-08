@@ -635,7 +635,8 @@ def _cost(home, facts, data) -> None:
     except Exception as exc:  # noqa: BLE001
         print(f"wish: cost not counted: {exc}", file=sys.stderr)
         return
-    if counted is not None:
+    # A wish worked only in the home thread has no rooms of its own to count: no line, not a zero.
+    if counted is not None and counted["threads"]:
         data["cost"] = cost.stored(counted)
 
 

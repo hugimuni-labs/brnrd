@@ -95,3 +95,14 @@ def test_a_delivery_with_no_readable_body_still_delivers(ledger):
     assert kept["unread"] == ["fake"] and kept["weighted"] == 0 and kept["bodies"] == 1
     from brr.loom.runtime.cost import line
     assert line(kept).endswith(" · 1 body · not counted: fake bodies")
+
+
+def test_a_wish_worked_only_in_the_inbox_carries_no_cost(ledger):
+    from brr.loom.runtime.ledger import inject_letter
+    home, _ = ledger
+    seat = _claude_seat(home, "inbox", "s-aaaa-face")
+    letter = inject_letter(home.root, to="thread:inbox", body="Please: a small thing")
+    ident = command(home, seat, "wish", "new", "--line", "A small thing", "--say", letter)
+    command(home, seat, "wish", ident, "--result", "url:https://example.com/result", "--line", "Done", "--deliver")
+    [delivered] = [r for r in wishes(read_facts(home))[ident].results if r["delivered"]]
+    assert "cost" not in delivered
