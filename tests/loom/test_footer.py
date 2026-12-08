@@ -118,3 +118,28 @@ def test_each_base_renders(base, monkeypatch) -> None:
     line = _footer(monkeypatch, base)
     assert line.startswith("Opened by resident brnrd")
     assert ("http" in line) is (base is not None)
+
+
+@pytest.mark.parametrize("setting", ["off", "on"])
+def test_the_cost_paragraph_sits_above_the_footer_only_when_switched_on(setting, monkeypatch) -> None:
+    import brr.loom.runtime.cost as cost_mod
+    import brr.loom.runtime.wishes as wishes
+    monkeypatch.setattr(wishes, "told", lambda facts: {"w-sign": _wish()})
+    monkeypatch.setattr(publish_mod, "load_config", lambda root: SimpleNamespace(cost_on_pr=setting))
+    counted = {"wish": "w-sign", "usage": {"input": 1, "output": 2, "cache_read": 97, "cache_write": 0},
+               "weighted": 21, "raw": 100, "seconds": 600, "bodies": 1, "threads": ["work"]}
+    monkeypatch.setattr(cost_mod, "wish_cost", lambda home, facts, ident: counted)
+    lines = publish_mod.cost_lines(_who(_letter()))
+    if setting == "off":
+        assert lines == ""
+        return
+    assert lines == "w-sign so far: cost 21 weighted (100 raw, 97% cache reads) · 10m · 1 body\n\n"
+    signed = publish_mod.sign("Fixes it.", lines + "Opened by resident brnrd", "ae66")
+    # The footer stays the last line above the marker, so a second sign leaves the body alone.
+    assert publish_mod.sign(signed, "Opened by resident brnrd", "ae66") == signed
+
+
+def test_the_cost_paragraph_is_off_in_a_fresh_config(tmp_path) -> None:
+    from brr.loom.runtime.config import load_config
+    (tmp_path / "loom").mkdir()
+    assert load_config(tmp_path).cost_on_pr == "off"

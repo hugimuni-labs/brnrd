@@ -687,6 +687,25 @@ def footer(who: _Caller) -> str:
     return " · ".join(parts)
 
 
+def cost_lines(who: _Caller) -> str:
+    """With ``cost_on_pr = "on"``: each open wish's cost so far, a paragraph above the footer.
+    Off by default, and empty on any failure to count: the footer never waits on a meter."""
+    try:
+        if load_config(who.home.root).cost_on_pr != "on":
+            return ""
+        from .cost import line, wish_cost
+        found, _people, _verified = wish_provenance(who.facts, who.thread)
+        named = [w.id for w in found if w.open] or [w.id for w in found]
+        rows = []
+        for ident in named[:_WISHES]:
+            counted = wish_cost(who.home, who.facts, ident)
+            if counted is not None:
+                rows.append(f"{ident} so far: {line(counted)}")
+        return "\n".join(rows) + "\n\n" if rows else ""
+    except Exception:  # noqa: BLE001 - a meter never costs the footer
+        return ""
+
+
 def sign(body: str, line: str, who: str) -> str:
     """``body`` with ``line`` above its brnrd marker, once: a body that carries
     a footer already is left as it is. No marker: the line and one, at the end."""
@@ -714,7 +733,7 @@ def _sign_pr(who: _Caller, source: str, number: int) -> str:
         if forge is None:
             return ""
         old = forge.body(number)
-        new = sign(old, footer(who), who.home.install_id())
+        new = sign(old, cost_lines(who) + footer(who), who.home.install_id())
         if new != old:
             forge.set_body(number, new)
     except Exception as exc:  # noqa: BLE001 - any forge failure is said, not raised
