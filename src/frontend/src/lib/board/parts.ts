@@ -221,7 +221,9 @@ export function seatHover(
 		);
 		if (p?.model_was) {
 			const shell = (p.body || p.shell || '').split('/')[0];
-			lines.push(`New since the last body: it ran ${modelWord(shell, p.model_was)}.`);
+			lines.push(
+				`Model changed: the last body ran ${seat.engine} ${modelWord(shell, p.model_was)}.`
+			);
 		}
 	} else if (seat.state) lines.push(`Seat ${seat.state}`);
 	const choices = bodies?.choices ?? [];

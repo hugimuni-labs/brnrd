@@ -267,7 +267,7 @@ it('the seat hover lists the bodies with their fuel and says how to change it (3
 		text,
 		[
 			'Running: Claude Opus 5.5 (default) · working',
-			'New since the last body: it ran Opus 5.4.',
+			'Model changed: the last body ran Claude Opus 5.4.',
 			'',
 			'Bodies this install can run:',
 			'  Claude (default): session 73% left, week 93% left',
