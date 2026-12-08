@@ -104,7 +104,7 @@ def row_line(row: dict, width: int = 120) -> str:
 
 
 def letter_number(row: dict) -> str:
-    """The number a person's letter ends with (``12796``), the way he names it; "" for a row from a file."""
+    """The number a person's letter ends with (``12796``), the way the person names it; "" for a row from a file."""
     letter = str((row.get("source") or {}).get("letter") or "")
     return re.split(r"[:/]", letter)[-1] if letter else ""
 

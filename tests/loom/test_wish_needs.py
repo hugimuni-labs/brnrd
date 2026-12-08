@@ -234,5 +234,5 @@ def test_a_held_cut_names_the_wishes_that_carry_his_rows(ledger):
     filler = [f"held w-fill{i:02} · work · \"{'x' * 80}\"" for i in range(30)]
     held = fit_held([], [], filler + rows, 1200)
     assert f"held {ident}" not in held
-    assert f"[His waiting rows on cut wishes: {ident} 2. Read: brnrd runtime wish --needs]" in held
+    assert f"[The person's waiting rows on cut wishes: {ident} 2. Read: brnrd runtime wish --needs]" in held
     assert len(held.encode("utf-8")) <= 1200

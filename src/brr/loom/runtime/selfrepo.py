@@ -951,12 +951,12 @@ def fit_held(goals: list[str], asks: list[str], queue: list[str], budget: int, *
 
 
 def _rows_cut_note(rows: list[str]) -> str:
-    """``[His waiting rows on cut wishes: w-a 2 · w-b 5. Read: wish --needs]``, or nothing."""
+    """``[The person's waiting rows on cut wishes: w-a 2 · w-b 5. Read: wish --needs]``, or nothing."""
     if not rows:
         return ""
     named = " · ".join(f"{row.split()[1]} {sum(1 for line in row.splitlines()[1:] if '. [' in line) + _more(row)}"
                        for row in rows)
-    return f"[His waiting rows on cut wishes: {named}. Read: brnrd runtime wish --needs]\n"
+    return f"[The person's waiting rows on cut wishes: {named}. Read: brnrd runtime wish --needs]\n"
 
 
 def _more(row: str) -> int:
