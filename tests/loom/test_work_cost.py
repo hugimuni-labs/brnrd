@@ -133,3 +133,14 @@ def test_a_body_whose_room_was_reaped_is_named_not_read_as_zero(ledger, tmp_path
                  f.data.get("body", "").startswith(f"delivered &{ident}:")]
     assert receipt.data["body"].splitlines()[2].endswith(
         " · 2 bodies · not counted: codex bodies with no record left, work's reading and review")
+
+
+def test_the_window_ends_at_the_newest_delivery_not_the_first_receipt():
+    from brr.loom.runtime.cost import _delivered
+    from brr.loom.runtime.wishes import Wish
+    wish = Wish("w-x", results=[
+        {"at": "2026-12-08T10:17:23+00:00", "delivered": True, "line": "PR #1 opened"},
+        {"at": "2026-12-08T10:20:24+00:00", "delivered": False, "line": "a step"},
+        {"at": "2026-12-08T13:03:51+00:00", "delivered": True, "line": "fixed, live"},
+    ])
+    assert _delivered(wish)["line"] == "fixed, live"

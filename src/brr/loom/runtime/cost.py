@@ -196,7 +196,10 @@ def _first_letter(wish, facts) -> str:
 
 
 def _delivered(wish) -> dict | None:
-    return next((r for r in wish.results if r.get("delivered")), None)
+    """The newest delivered result. The loom also marks a "PR opened" receipt delivered, and a
+    wish can be delivered again after a correction: the work ran until the last of them."""
+    done = [r for r in wish.results if r.get("delivered")]
+    return max(done, key=lambda r: str(r.get("at") or "")) if done else None
 
 
 def leases_all(facts):
