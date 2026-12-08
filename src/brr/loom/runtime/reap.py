@@ -1,8 +1,8 @@
 """``Reaper``: rooms and loom files nothing needs any more, removed with a fact each.
 
 A room goes only when the ledger and git both show its work is held
-elsewhere: its last gen released and drained at least ``FINISHED_AGE`` (a day)
-ago, no
+elsewhere: its last gen released and drained at least ``ROOM_AGE`` ago, or
+``FINISHED_AGE`` (a day) when the room has no checkout left, no
 body holding ``room/.body``, nothing in ``port/out``, no live lease naming it
 ``parent``, nothing at its root but plumbing and checkouts, and ``leftovers`` empty (self commits on home self's main, repo
 commits on their declared source, no dirty paths). A room failing any check
@@ -64,14 +64,16 @@ from pathlib import Path
 
 EVERY = 3600
 ROOM_AGE = 7 * 86400
-# A finished room (the keep-checks below all pass) goes after a day. ``ROOM_AGE``
-# stays the longer window for a stopped-process fact, which must outlive the room.
+# A room with no checkout left goes after a day. A room that still has one keeps
+# ``ROOM_AGE``: a code clone goes at ``CLONE_AGE`` (two days) while self and port
+# stay, and the keep tests pin that week. ``ROOM_AGE`` also stays the window for
+# a stopped-process fact, which must outlive the room.
 FINISHED_AGE = 86400
 # A body.started fact older than this does not name a session the sweep may
-# kill. A finished room is removed on the pass after FINISHED_AGE from release,
-# and this pass is hourly, so a fact older than STARTED_AGE has outlived every
-# room that could still hold the body's pause file. The ledger keeps the pid for
-# months, and macOS reuses pids under 100000 inside that longer life.
+# kill. A room is removed on the pass after its age from release, and this pass
+# is hourly, so a fact older than STARTED_AGE has outlived every room that could
+# still hold the body's pause file. The ledger keeps the pid for months, and
+# macOS reuses pids under 100000 inside that longer life.
 STARTED_AGE = ROOM_AGE + EVERY
 CLONE_AGE = 2 * 86400
 BROKEN_AGE = 14 * 86400
@@ -231,6 +233,14 @@ def floor(path: Path) -> tuple[int, int]:
     return free, max(FLOOR_BYTES, int(total * load_config(path).disk_floor_pct / 100))
 
 
+def _has_checkout(room: Path) -> bool:
+    """True when the room still holds a git dir. A symlink is not one, and an unreadable room is treated as holding one."""
+    try:
+        return any((path / ".git").exists() for path in room.iterdir() if not path.is_symlink())
+    except OSError:
+        return True
+
+
 def loose(room: Path) -> list[str]:
     """Root entries that are neither plumbing nor a checkout: leftovers reads checkouts only."""
     return sorted(p.name for p in room.iterdir() if p.name not in PLUMBING
@@ -329,8 +339,12 @@ def room_kept(home, facts, strand: str, now: float, force: bool = False,
     if not any(f.kind == "port.drained" and f.data.get("strand") == strand
                and int(f.data.get("gen") or 0) == gen for f in facts):
         return f"gen {gen}'s port is not drained"
-    if not force and _thread(facts, strand) not in settled and now - _seconds(released.at) < FINISHED_AGE:
-        return "released less than 1 day ago"
+    # A checkout keeps the week, so a clone can go at two days while self and port
+    # stay. No checkout left (an adoption empties the room to port/ and tmp/) is
+    # the day. The checks above and below are untouched.
+    age = ROOM_AGE if _has_checkout(room) else FINISHED_AGE
+    if not force and _thread(facts, strand) not in settled and now - _seconds(released.at) < age:
+        return "released less than " + ("7 days" if age == ROOM_AGE else "1 day") + " ago"
     if body_alive(room):
         return "a body holds it"
     out = room / "port" / "out"

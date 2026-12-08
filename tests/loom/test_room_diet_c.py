@@ -48,33 +48,39 @@ def test_ending_the_attempt_empties_scratch_and_leaves_what_is_open_or_a_checkou
     assert (room / "self" / "keep.txt").read_text() == "checkout"
 
 
-def test_a_finished_room_goes_after_a_day_and_a_keep_reason_still_keeps_it(tmp_path):
+def test_a_room_with_no_checkout_goes_after_a_day_and_a_keep_reason_still_keeps_it(tmp_path):
     home = Home(tmp_path / "home", install="0001")
     init_self(home.root, person="test")
+    # A checkout keeps the week: two days is inside it, and on main the bare room is inside it too.
     clean = _ended(home, "clean", "0001-clean", 2)
     bare = _ended(home, "bare", "0001-bare", 2)
     shutil.rmtree(bare / "self")
     (bare / "port").mkdir()
     (bare / "tmp").mkdir()
     (bare / "tmp" / "scratch").write_text("left when the checkout was adopted away")
+    held = _ended(home, "held", "0001-held", 0)
+    shutil.rmtree(held / "self")
+    (held / "port").mkdir()
+    (held / "tmp").mkdir()
     young = _ended(home, "young", "0001-young", 0)
     loose = _ended(home, "loose", "0001-loose", 2)
     (loose / "note.md").write_text("only here")
     dirty = _ended(home, "dirty", "0001-dirty", 2)
     (dirty / "self" / "work.md").write_text("not committed")
-    # The day is the only change: two days is inside the old week, so on main both rooms stay.
     lines = []
     reap.Reaper(home, lambda _home, line: lines.append(line)).reap()
-    assert not clean.exists() and not bare.exists()
-    assert young.exists() and (loose / "note.md").exists() and (dirty / "self" / "work.md").exists()
+    assert not bare.exists() and clean.exists() and held.exists() and young.exists()
+    assert (loose / "note.md").exists() and (dirty / "self" / "work.md").exists()
     facts = read_facts(home)
-    released = next(f.at for f in facts if f.kind == "released" and f.data.get("strand") == "0001-young")
-    assert reap.room_kept(home, facts, "0001-young", reap._seconds(released) + reap.FINISHED_AGE - 1
+    clean_at = next(f.at for f in facts if f.kind == "released" and f.data.get("strand") == "0001-clean")
+    held_at = next(f.at for f in facts if f.kind == "released" and f.data.get("strand") == "0001-held")
+    assert reap.room_kept(home, facts, "0001-clean", reap._seconds(clean_at) + reap.ROOM_AGE - 1
+                          ) == "released less than 7 days ago"
+    assert reap.room_kept(home, facts, "0001-held", reap._seconds(held_at) + reap.FINISHED_AGE - 1
                           ) == "released less than 1 day ago"
     assert reap.room_kept(home, read_facts(home), "0001-loose", reap.time.time()).startswith("loose files")
     assert "leftovers" in reap.room_kept(home, read_facts(home), "0001-dirty", reap.time.time())
-    assert any(line.startswith("reap: 2 rooms reaped") for line in lines)
-    # A checkout the adoption left behind is not required: port/ and tmp/ already went with the room.
+    assert any(line.startswith("reap: 1 rooms reaped") for line in lines)
     assert not (home.root / "rooms" / "0001-bare").exists()
 
 

@@ -45,7 +45,7 @@ def test_the_loop_reaps_only_what_is_held_elsewhere(tmp_path, monkeypatch):
     home = Home(tmp_path / "home", install="0001")
     init_self(home.root, person="test")
     done = _ended(home, "done", "0001-done", 8)
-    young = _ended(home, "young", "0001-young", 0)
+    young = _ended(home, "young", "0001-young", 1)
     kept = _ended(home, "kept", "0001-kept", 8)
     (kept / "self" / "work.md").write_text("only here")
     git(kept / "self", "add", "work.md")
@@ -84,7 +84,7 @@ def test_the_loop_reaps_only_what_is_held_elsewhere(tmp_path, monkeypatch):
     assert (kept / "self" / "work.md").exists() and fresh.exists() and young.exists()
     assert (loose / "pr2-body.md").exists()
     assert (home.root / "loom" / "loom.log.1").read_text().startswith("x" * 100)
-    assert "reap: 1 rooms reaped; kept 1 (leftovers in self), 1 (loose files), 1 (released less than 1 day ago)" in log.read_text()
+    assert "reap: 1 rooms reaped; kept 1 (leftovers in self), 1 (loose files), 1 (released less than 7 days ago)" in log.read_text()
 
 
 def test_reap_expires_scar_receipts_without_a_report(tmp_path):
@@ -356,7 +356,7 @@ def test_a_settled_threads_room_goes_at_release_and_a_reopen_wakes_it_into_a_fre
     _commit(home.root / "self", "Settle.\n\nLoom-Label: taint=0; audience=self\n")
     reaper = reap.Reaper(home, lambda *_: None)
     reaper.reap()
-    # Settled: no age, and its latest strand is no reason. Open: the day still holds.
+    # Settled: no age, and its latest strand is no reason. Open: the 7 days still hold.
     assert not done.exists() and young.exists()
 
     # A wish reopens it; the next wake leases the same strand into a fresh room at that path.
@@ -375,7 +375,7 @@ def test_a_pass_folds_the_ledger_once_however_many_rooms_it_reads(tmp_path, monk
     init_self(home.root, person="test")
     strands = [f"0001-old{i}" for i in range(6)]
     for i, strand in enumerate(strands):
-        _ended(home, f"old{i}", strand, 0)
+        _ended(home, f"old{i}", strand, 1)
     write_thread(home.root, "live", "---\nid: live\nstatus: open\ntense: plan\n---\n# live", "quit-now", wait="0")
     append(home, Fact(kind="lease", by="router:0001", id="lease:0001-live",
                       data=dict(thread="live", strand="0001-live", gen=1)))
@@ -384,7 +384,7 @@ def test_a_pass_folds_the_ledger_once_however_many_rooms_it_reads(tmp_path, monk
     facts, now = read_facts(home), time.time()
     alone = {s: reap.room_kept(home, facts, s, now) for s in [*strands, "0001-live"]}
     assert alone["0001-live"] == "it holds its thread"
-    assert set(alone[s] for s in strands) == {"released less than 1 day ago"}
+    assert set(alone[s] for s in strands) == {"released less than 7 days ago"}
 
     folds = []
     real = project._fold
