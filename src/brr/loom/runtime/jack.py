@@ -984,11 +984,51 @@ def _cant(room: Path, stdin_text: str) -> str:
         return ""
 
 
-def _wall_hit(stdin_text: str) -> str:
+def _wall_hit(room: Path, stdin_text: str) -> str:
     from . import mark
     try:
         payload = json.loads(stdin_text)
-        return mark.HIT if isinstance(payload, dict) and mark.wall_hit(payload) else ""
+        if not (isinstance(payload, dict) and mark.wall_hit(payload)):
+            return ""
+        return mark.HIT + "\n" + _refused_hand(room, payload, "wall")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _refused_hand(room: Path, payload: dict | str, by: str) -> str:
+    """``refused: <hand> by <wall|site|guard>`` and that hand's standing grants (grants.refused_hand):
+    the body reads what the person granted before it tells them a hand is missing."""
+    from . import mark
+    from .grants import refused_hand
+    from .ledger import read_facts
+    try:
+        payload = json.loads(payload) if isinstance(payload, str) else payload
+        given = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
+        tool = str(payload.get("tool_name") or "")
+        if tool == "Bash":
+            hand = mark.program(str(given.get("command") or ""))
+        elif tool == "WebFetch":
+            hand = mark.host(str(given.get("url") or ""))
+        else:
+            hand = tool
+        return refused_hand(read_facts(home_of_room(room)), hand, by).rstrip("\n")
+    except Exception:  # noqa: BLE001 - the list is a bonus; the call never pays for it
+        return ""
+
+
+def _site_refused(room: Path, stdin_text: str) -> str:
+    """A marked call that left the room and failed: its hand and grants, once per hand per body."""
+    from . import notes
+    try:
+        payload = json.loads(stdin_text)
+        if not isinstance(payload, dict) or payload.get("hook_event_name") != "PostToolUseFailure":
+            return ""
+        key = notes._hand_key(payload)
+        shown = list(_state(room).get("refused_hands") or ())
+        if not key or key in shown:
+            return ""
+        _set_state(room, refused_hands=shown + [key])
+        return _refused_hand(room, payload, "site")
     except Exception:  # noqa: BLE001
         return ""
 
@@ -1292,6 +1332,7 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
         # Not a boundary: letters wait for the call's result. A delegate's
         # call is guarded too, since the act is the strand's.
         said, refuse = _guard_warnings(room, "pre", stdin_text)
+        guard_refused = refuse
         _soft(room, _read, room)
         first, first_refuse = _first_word(room, stdin_text, refuse=True)
         said = "\n".join(filter(None, (first, said, _notes_at(room, stdin_text), _kits_at_call(room, stdin_text))))
@@ -1306,7 +1347,7 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
             refuse = True
         if decision is not None and decision.verdict == "refuse":
             said = "\n".join(filter(None, (said, decision.why if decision.mark else "no mark: " + decision.why)))
-            refuse = True
+            refuse = guard_refused = True
         elif decision is not None and decision.why:
             said = "\n".join(filter(None, (said, decision.why)))
         if decision is not None and decision.judged is not None and (not refuse or not decision.judged.granted):
@@ -1319,6 +1360,8 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
         tooltrace.note(room, stdin_text, "pre")
         from .audit import note as audit_note
         audit_note(room, stdin_text, "pre", mark=marked)
+        if guard_refused:
+            said = "\n".join(filter(None, (said, _refused_hand(room, payload or stdin_text, "guard"))))
         if refuse:
             # A refused call gets no post hook; its end is written here.
             tooltrace.note(room, stdin_text, "refused")
@@ -1344,7 +1387,7 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
                                              "additionalContext": said}}) if said else ""
     guarded = _guard_warnings(room, "post", stdin_text)[0] if event == "post" else ""
     if event == "post":
-        guarded = "\n".join(filter(None, (guarded, _wall_hit(stdin_text))))
+        guarded = "\n".join(filter(None, (guarded, _wall_hit(room, stdin_text) or _site_refused(room, stdin_text))))
     if event == "post":
         guarded = "\n".join(filter(None, (_first_word(room)[0], guarded)))
     if event == "post":
