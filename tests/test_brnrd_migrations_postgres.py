@@ -168,7 +168,7 @@ def app_client(db, pg_uri):
 
 
 def _locked_relations(engine) -> set[str]:
-    """Tables some *other* session holds a lock on right now."""
+    """Tables some *other* session holds a granted lock on right now."""
     with engine.connect() as conn:
         return set(
             conn.execute(
@@ -180,28 +180,62 @@ def _locked_relations(engine) -> set[str]:
         )
 
 
-def test_a_waiting_inbox_long_poll_holds_no_table_lock(app_client, db):
+def _locks_seen_while_waiting(engine, request_thread, reached_wait, *, samples=10, every_s=0.1):
+    """Every table locked by another session, sampled while the request waits.
+
+    Starts only once ``reached_wait()`` says the request is inside its wait
+    (never after a guessed sleep), and every sample counts only if the
+    request thread is still alive after it, so a request that finished
+    early cannot read as a clean wait.
+    """
+    deadline = time.monotonic() + 15.0
+    while not reached_wait():
+        assert request_thread.is_alive(), "the request ended before reaching its wait"
+        assert time.monotonic() < deadline, "the request never reached its wait"
+        time.sleep(0.02)
+    seen: list[set[str]] = []
+    for _ in range(samples):
+        seen.append(_locked_relations(engine))
+        assert request_thread.is_alive(), "the request stopped waiting before the samples ended"
+        time.sleep(every_s)
+    return seen
+
+
+def test_a_waiting_inbox_long_poll_holds_no_lock_on_tokens(app_client, db, monkeypatch):
+    from brnrd import inbox as inbox_service
+
     client, daemon = app_client
+    entered = threading.Event()
+    real_long_poll = inbox_service.long_poll_many
+
+    async def marked_long_poll(*args, **kwargs):
+        entered.set()
+        return await real_long_poll(*args, **kwargs)
+
+    monkeypatch.setattr(inbox_service, "long_poll_many", marked_long_poll)
     done: dict = {}
 
     def poll():
         done["status"] = client.get(
-            "/v1/daemons/inbox", params={"since": 0, "wait": 2.0}, headers=daemon
+            "/v1/daemons/inbox", params={"since": 0, "wait": 4.0}, headers=daemon
         ).status_code
 
     thread = threading.Thread(target=poll, daemon=True)
     thread.start()
-    time.sleep(1.0)  # well inside the 2 s wait
-    locked = _locked_relations(db)
-    thread.join(10)
+    seen = _locks_seen_while_waiting(db, thread, entered.is_set)
+    thread.join(15)
     assert done == {"status": 200}
-    assert locked == set(), f"a waiting long-poll holds locks on {sorted(locked)}"
+    # The poll's own short reads lock ``events`` for a moment; the defect
+    # was the auth read on ``tokens`` held through the whole wait.
+    assert not any("tokens" in sample for sample in seen), f"tokens held while waiting: {seen}"
 
 
-def test_a_held_refusal_holds_no_table_lock(db, pg_uri):
+def test_a_held_refusal_holds_no_lock_on_tokens(db, pg_uri):
     from datetime import datetime, timedelta
 
-    client, daemon = _daemon_client(pg_uri, home_gate_hold_s=2.0)
+    from brnrd import home_access
+
+    client, daemon = _daemon_client(pg_uri, home_gate_hold_s=4.0)
     with db.begin() as conn:  # a free account whose trial ended: the gate refuses and holds
         conn.execute(
             text("UPDATE accounts SET home_trial_started_at = :t, tier = 'free'"),
@@ -214,11 +248,10 @@ def test_a_held_refusal_holds_no_table_lock(db, pg_uri):
 
     thread = threading.Thread(target=poll, daemon=True)
     thread.start()
-    time.sleep(1.0)  # inside the 2 s hold
-    locked = _locked_relations(db)
-    thread.join(10)
+    seen = _locks_seen_while_waiting(db, thread, lambda: home_access._holds_open > 0)
+    thread.join(15)
     assert done == {"status": 429}
-    assert locked == set(), f"a held refusal holds locks on {sorted(locked)}"
+    assert not any("tokens" in sample for sample in seen), f"tokens held while held: {seen}"
 
 
 def test_a_real_change_on_tokens_lands_while_daemons_long_poll_back_to_back(db, pg_uri, monkeypatch):
