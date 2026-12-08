@@ -93,9 +93,11 @@ def job(home, seat, wish, work, *args):
     return int(fields["pid"]), Path(fields["log"])
 
 
-def test_two_heavy_jobs_from_two_rooms_take_turns(two_rooms, heavy, tmp_path):
+def test_two_heavy_jobs_from_two_rooms_take_turns(two_rooms, heavy, tmp_path, monkeypatch):
     home, seat, other = two_rooms
     work, events = heavy
+    # Started from inside a gated call: a job outlives that call, so its slot is not the job's.
+    monkeypatch.setenv(gate.HELD, "1")
     first, second = tmp_path / "release-a", tmp_path / "release-b"
     a = job(home, seat, heard(home, seat, "Run suite a"), work, "a", str(events), str(first))
     pids = [a[0]]
@@ -229,6 +231,31 @@ def test_a_killed_holder_lets_the_waiter_in(walled, heavy, tmp_path, who):
             proc.communicate()
 
 
+def test_off_prints_nothing_and_a_wait_has_a_ceiling(walled, heavy, tmp_path):
+    home, place = walled
+    work, events = heavy
+    config.set_value(home.root, "heavy_limit", 0)
+    take = gate.invocation(home.root, "pytest from s-x", "$$")
+    off = subprocess.run(["/bin/sh", "-c", f'echo "[$({take})]"'], capture_output=True, text=True, timeout=30)
+    assert off.stdout == "[]\n" and off.stderr == ""
+    config.set_value(home.root, "heavy_limit", 1)
+    config.set_value(home.root, "heavy_wait", 1)
+    first, second = tmp_path / "release-a", tmp_path / "release-b"
+    a = run(rewritten(place, f"{work} a {events} {first}"))
+    try:
+        wait_until(started(events, "a"), 20, events.read_text)
+        second.touch()  # b ends as soon as it starts; a never ends on its own
+        b = subprocess.run(["/bin/sh", "-c", rewritten(place, f"{work} b {events} {second}")],
+                           capture_output=True, text=True, timeout=60)
+        # A hung holder does not stall the next one past heavy_wait: b ran ungated, beside a.
+        assert "past heavy_wait; running ungated" in b.stderr, b.stderr
+        assert lines(events)[:3] == ["start a", "start b", "end b"]
+    finally:
+        first.touch()
+        stop(a.pid)
+        a.communicate()
+
+
 def test_limit_zero_leaves_the_hook_byte_for_byte(walled, heavy, tmp_path, monkeypatch):
     home, place = walled
     work, events = heavy
@@ -271,6 +298,9 @@ def test_a_marked_heavy_call_is_lifted_and_gated(walled, heavy, tmp_path):
     ("git commit -m 'run pytest'", None),
     ("npm run dev", None),
     ("brnrd runtime job --wish w-1 -- pytest", None),
+    ("brnrd runtime job --wish w-1 -- x; pytest -q", "pytest"),
+    ("uv run --with x pytest", "pytest"),
+    ("FOO=1 env -u X vite build", "vite"),
     ("echo 'unbalanced", None),
 ])
 def test_what_counts_as_heavy(line, found):

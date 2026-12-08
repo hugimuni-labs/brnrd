@@ -67,29 +67,32 @@ def _commands(text: str) -> list[list[str]]:
     return out
 
 
-def _head(words: list[str]) -> list[str]:
-    """The words from the program a simple command really runs."""
-    i = 0
+def _heads(words: list[str], i: int = 0):
+    """Each reading of the words from the program a simple command really runs.
+
+    An option after a launcher may or may not take the next word as its value
+    (``uv run --with x pytest``, ``env -u X vite``): both readings are yielded."""
     while i < len(words):
         word, name = words[i], Path(words[i]).name
         if _ASSIGN.match(word):
             i += 1
-        elif name in _LAUNCH:
-            i += 1
+        elif name in _LAUNCH or (name in _RUNNERS and words[i + 1:i + 2] == ["run"]):
+            i += 2 if name in _RUNNERS else 1
             while i < len(words) and words[i].startswith("-"):
+                if "=" not in words[i] and i + 1 < len(words) and not words[i + 1].startswith("-"):
+                    yield from _heads(words, i + 2)
                 i += 1
-        elif name in _RUNNERS and words[i + 1:i + 2] == ["run"]:
-            i += 2
         elif name in _INLINE and words[i + 1:i + 2] == ["-e"]:
             i += 3  # perl -e 'alarm 590; exec @ARGV' python -m pytest
         elif _PYTHON.match(name):
             j = i + 1
             while j < len(words) and words[j].startswith("-") and words[j] != "-m":
                 j += 2 if words[j] in {"-X", "-W"} else 1
-            return words[j + 1:] if words[j:j + 1] == ["-m"] else words[i:]
+            yield words[j + 1:] if words[j:j + 1] == ["-m"] else words[i:]
+            return
         else:
-            return words[i:]
-    return []
+            yield words[i:]
+            return
 
 
 def _fits(words: list[str], pattern: list[str]) -> bool:
@@ -115,14 +118,14 @@ def heavy(command: str, patterns) -> str | None:
     except ValueError:
         return None
     for words in commands:
-        head = _head(words)
-        # brnrd runtime job gates its own child: the launcher returns at once.
-        if head[:3] == ["brnrd", "runtime", "job"] or head[:2] == ["brr.loom.runtime", "job"] \
-                or (head and Path(head[0]).name == "brnrd" and head[1:3] == ["runtime", "job"]):
-            return None
-        for pattern in patterns:
-            if _fits(head, str(pattern).split()):
-                return str(pattern)
+        for head in _heads(words):
+            # brnrd runtime job gates its own child: the launcher returns at once.
+            if head[:2] == ["brr.loom.runtime", "job"] or (
+                    head and Path(head[0]).name == "brnrd" and head[1:3] == ["runtime", "job"]):
+                break
+            for pattern in patterns:
+                if _fits(head, str(pattern).split()):
+                    return str(pattern)
     return None
 
 
@@ -143,12 +146,13 @@ def invocation(home: Path, label: str, pid: str) -> str:
 
 
 def wrap(command: str, home: Path, label: str) -> str:
-    """``command`` behind the gate, run by the same shell, its exit status kept.
+    """``command`` behind the gate, run by the same shell, untouched after it.
 
-    Newlines, not ``;``: a trailing comment or heredoc in ``command`` ends where it did."""
+    The release is the shell's exit, which the holder watches: nothing signals a
+    pid that may by then name another process. A newline, not ``;``, so a heredoc
+    or a comment in ``command`` reads as it did."""
     take = f"{MARK}=$({invocation(home, label, '$$')}); [ -z \"${MARK}\" ] || export {HELD}=1"
-    give = (f"{MARK}_rc=$?; [ -z \"${MARK}\" ] || kill \"${MARK}\" 2>/dev/null; (exit ${MARK}_rc)")
-    return f"{take}\n{command}\n{give}"
+    return f"{take}\n{command}"
 
 
 def rewrite(tool_input: dict, home: Path, room: str) -> dict | None:
@@ -156,7 +160,7 @@ def rewrite(tool_input: dict, home: Path, room: str) -> dict | None:
 
     Off (``heavy_limit`` 0), an unparsable command or a config that does not load: None."""
     try:
-        if limit(home) <= 0 or os.environ.get(HELD):
+        if limit(home) <= 0:
             return None
         found = patterns(home)
     except Exception:  # noqa: BLE001 - a broken config never costs the call
@@ -270,6 +274,11 @@ class _Watch:
             return True
 
 
+def ceiling(home: Path | str) -> float:
+    from .config import load_config
+    return float(load_config(Path(home)).heavy_wait)
+
+
 def hold(home: Path, shell: int, label: str, ready, say=None):
     """Wait for a slot while ``shell`` lives; call ``ready()`` once it is taken. Holding:
     the watch on ``shell`` (the slot stays locked as long as this process lives). Else None.
@@ -282,14 +291,19 @@ def hold(home: Path, shell: int, label: str, ready, say=None):
     while alive():
         want = limit(home)
         if want <= 0:
-            ready()
+            ready(False)
+            return None
+        if time.time() - began > ceiling(home):
+            # One hung holder must not stall every heavy command on the host.
+            say(f"brnrd gate: {label} waited {_age(time.time() - began)}, past heavy_wait; running ungated")
+            ready(False)
             return None
         me["since"] = time.time()
         fd, held = take(root, want, me)
         if fd is not None:
             if told:
                 say(f"brnrd gate: in after {_age(time.time() - began)}, running {label}")
-            ready()
+            ready(True)
             return alive
         if not told:
             first = held[0] if held else {}
@@ -302,8 +316,9 @@ def hold(home: Path, shell: int, label: str, ready, say=None):
 
 
 def main(argv=None) -> int:
-    """Print the holder's pid once a slot is held (nothing when off); the holder lives
-    until the shell ``--pid`` exits or the holder is killed. Fails open: no line, no gate."""
+    """Print the holder's pid once a slot is held; nothing when the gate is off or the
+    wait passed ``heavy_wait``. The holder lives until the shell ``--pid`` exits or
+    the holder is killed. Fails open: no line, no gate."""
     import argparse
     parser = argparse.ArgumentParser(prog="python -m brr.loom.runtime.gate")
     parser.add_argument("--home", required=True)
@@ -318,10 +333,10 @@ def main(argv=None) -> int:
         os.close(read)
         os.setsid()
 
-        def ready():
+        def ready(held):
             null = os.open(os.devnull, os.O_RDWR)
             os.dup2(null, 1)  # $(...) waits for every copy of its pipe to close
-            os.write(write, b"ok")
+            os.write(write, b"ok" if held else b"no")
             os.close(write)
             os.dup2(null, 2)
 

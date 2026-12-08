@@ -163,6 +163,9 @@ KEYS: tuple[Key, ...] = (
         "every room, home and engine of this OS user; the rest wait in line and say what they wait "
         "behind. 0: off, every command runs as it did. Read at each heavy command, so a change "
         "applies to the next one in line."),
+    Key("heavy_wait", "positive", 1200.0,
+        "Seconds a heavy command waits for its turn at most; past it, it runs ungated and says so, "
+        "so one hung holder cannot stall every heavy command on the machine."),
     Key("heavy", "words", DEFAULT_HEAVY,
         "Commands that count as heavy, each the words it starts with after any env, npx, uv run, "
         "python -m or perl -e launcher (options may sit between: npm --prefix web run build). "

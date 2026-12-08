@@ -36,9 +36,7 @@ take=$2
 shift 2
 __brnrd_gate=$(eval "$take")
 ("$@") </dev/null
-code=$?
-[ -z "$__brnrd_gate" ] || kill "$__brnrd_gate" 2>/dev/null
-printf '%s\n' "$code" > "$exit_path.pending" && mv -- "$exit_path.pending" "$exit_path"
+printf '%s\n' "$?" > "$exit_path.pending" && mv -- "$exit_path.pending" "$exit_path"
 """
 
 
@@ -67,15 +65,17 @@ def main(argv):
         log, exit_path = folder / "output.log", folder / "exit"
         wait = _wait(home, facts, wish.id, f"file:{exit_path}", None, thread=thread, writer=by)
         script = ["/bin/sh", "-c", _RUN, "brnrd job", str(exit_path)]
-        heavy = gate.heavy(shlex.join(args.command[1:]), gate.patterns(home.root)) if gate.limit(home.root) > 0 and not os.environ.get(gate.HELD) else None
+        heavy = gate.heavy(shlex.join(args.command[1:]), gate.patterns(home.root)) if gate.limit(home.root) > 0 else None
         if heavy:
             take = gate.invocation(home.root, f"{heavy} from {by.removeprefix('strand:')}", "$$")
             script = ["/bin/sh", "-c", _GATED, "brnrd job", str(exit_path), take]
+        # A job outlives the call that started it, so a slot that call holds is not its own.
+        env = {k: v for k, v in os.environ.items() if k != gate.HELD}
         with log.open("wb") as stream:
             proc = subprocess.Popen(
                 [*script, *args.command[1:]],
                 stdin=subprocess.PIPE, stdout=stream, stderr=subprocess.STDOUT,
-                start_new_session=True, bufsize=0,
+                start_new_session=True, bufsize=0, env=env,
             )
         with proc.stdin:
             wait["job"] = {"pid": proc.pid, "install": home.install_id()}
