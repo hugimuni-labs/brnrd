@@ -706,7 +706,13 @@ def _pending(room: Path, stdin_text: str, letters: list[str]) -> None:
     """
     tool, path = _tool_use_id(stdin_text), _transcript_path(stdin_text)
     if tool and path and letters:
-        _set_state(room, pending={"tool": tool, "transcript": path, "letters": letters})
+        pending = list(_state(room).get("pending") or [])
+        pending.append({"tool": tool, "transcript": path, "letters": letters})
+        _set_state(room, pending=pending[-PENDING_KEPT:])
+
+
+# Calls whose post showed letters and that the scroll has not yet settled.
+PENDING_KEPT = 8
 
 
 def _letter_lines(news: str) -> list[str]:
@@ -718,38 +724,75 @@ def _letter_lines(news: str) -> list[str]:
     return [line for line in block if not line.startswith(("wakes at: ", "held next: "))]
 
 
+def _post_row(row: dict, tool: str, kind: str) -> bool:
+    attachment = row.get("attachment") or {}
+    return (attachment.get("type") == kind and attachment.get("toolUseID") == tool
+            and str(attachment.get("hookEvent") or "").startswith("PostToolUse"))
+
+
+def _arrived(lines: list[str], tool: str) -> bool | None:
+    """Did the post of ``tool`` reach the body? None while the scroll cannot say.
+
+    Only the post's own rows count: the pre hook writes a context row for every
+    call. Dropped needs positive evidence, a cancelled post or a model turn
+    after the call's result with no post row before it; calls in one turn can
+    run their hooks before an earlier call's post row is on disk.
+    """
+    result = False
+    for line in lines:
+        if not result and tool not in line:
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(row, dict):
+            continue
+        if _post_row(row, tool, "hook_additional_context"):
+            return True
+        if _post_row(row, tool, "hook_cancelled"):
+            return False
+        if result and row.get("type") == "assistant":
+            return False
+        content = (row.get("message") or {}).get("content") if row.get("type") == "user" else None
+        if isinstance(content, list) and any(isinstance(part, dict) and part.get("tool_use_id") == tool
+                                             for part in content):
+            result = True
+    return None
+
+
 def _undelivered(room: Path, stdin_text: str) -> str:
     """The letters a post showed that the scroll says never reached the body, once."""
-    pending = _state(room).get("pending")
-    if not pending or pending.get("tool") == _tool_use_id(stdin_text):
+    pending = _state(room).get("pending") or []
+    if isinstance(pending, dict):
+        pending = [pending]
+    current = _tool_use_id(stdin_text)
+    if not pending or all(entry.get("tool") == current for entry in pending):
         return ""
-    _set_state(room, pending=None)
-    tool = pending.get("tool")
-    try:
-        path = Path(pending.get("transcript") or "")
-        with path.open("rb") as handle:
-            handle.seek(max(path.stat().st_size - 400_000, 0))
-            lines = handle.read().decode(errors="replace").splitlines()
-    except (OSError, TypeError, ValueError):
-        return ""
-    seen = False
-    for line in lines:
-        if tool not in line:
+    scrolls: dict[str, list[str]] = {}
+    kept: list[dict] = []
+    dropped: list[str] = []
+    for entry in pending:
+        tool, path = entry.get("tool") or "", entry.get("transcript") or ""
+        if tool == current:
+            kept.append(entry)
             continue
-        seen = True
-        try:
-            attachment = json.loads(line).get("attachment") or {}
-        except (ValueError, AttributeError):
-            continue
-        if attachment.get("type") == "hook_additional_context" and attachment.get("toolUseID") == tool:
-            return ""
-    # A scroll that never names the call is not this body's; say nothing rather than guess.
-    if not seen:
+        if path not in scrolls:
+            try:
+                with Path(path).open("rb") as handle:
+                    handle.seek(max(Path(path).stat().st_size - 400_000, 0))
+                    scrolls[path] = handle.read().decode(errors="replace").splitlines()
+            except (OSError, TypeError, ValueError):
+                scrolls[path] = []
+        verdict = _arrived(scrolls[path], tool) if scrolls[path] else True
+        if verdict is None:
+            kept.append(entry)
+        elif verdict is False:
+            dropped.extend(entry.get("letters") or [])
+    _set_state(room, pending=kept)
+    if not dropped:
         return ""
-    letters = pending.get("letters") or []
-    if not letters:
-        return ""
-    return "not delivered: the engine dropped the call that carried these letters.\nowed:\n" + "\n".join(letters) + "\n"
+    return "not delivered: the engine dropped the call that carried these letters.\nowed:\n" + "\n".join(dropped) + "\n"
 
 
 def _keep_transcript(room: Path, stdin_text: str) -> None:

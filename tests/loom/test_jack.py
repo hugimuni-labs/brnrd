@@ -800,6 +800,16 @@ def _ran(tool: str) -> dict:
     return {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": tool}]}}
 
 
+def _pre(tool: str) -> dict:
+    # The pre hook always says the clock, so every call has a PreToolUse context row.
+    return {"type": "attachment", "attachment": {"type": "hook_additional_context", "toolUseID": tool,
+                                                 "hookEvent": "PreToolUse", "content": ["now: …"]}}
+
+
+def _thought() -> dict:
+    return {"type": "assistant", "message": {"content": [{"type": "text", "text": "next"}]}}
+
+
 @pytest.mark.parametrize("delivered", [True, False])
 def test_a_letter_whose_post_was_cancelled_is_shown_whole_again(tmp_path, delivered):
     """seen-marks item 3: a cancelled PostToolUse dropped pong-2, and the next post said `owed … (shown before)`."""
@@ -818,7 +828,7 @@ def test_a_letter_whose_post_was_cancelled_is_shown_whole_again(tmp_path, delive
     attachment = ({"type": "hook_additional_context", "toolUseID": "t1", "hookEvent": "PostToolUse",
                    "content": [said]} if delivered else
                   {"type": "hook_cancelled", "toolUseID": "t1", "hookEvent": "PostToolUseFailure"})
-    _hook_rows(transcript, _ran("t1"), {"type": "attachment", "attachment": attachment}, _ran("t2"))
+    _hook_rows(transcript, _pre("t1"), _ran("t1"), {"type": "attachment", "attachment": attachment}, _pre("t2"), _ran("t2"))
     # The loom has the shown receipt by now, so the boundary carries pong-2 compact.
     _write(room, [first, second], shown={"p-test/abcde", "p-test/fghij"})
     after = execute("post", room, json.dumps(dict(call, tool_use_id="t2")))
@@ -829,7 +839,8 @@ def test_a_letter_whose_post_was_cancelled_is_shown_whole_again(tmp_path, delive
         assert "pong-2\n  whole" in again
         # Said once: the post after that is quiet again.
         _hook_rows(transcript, {"type": "attachment", "attachment": {
-            "type": "hook_additional_context", "toolUseID": "t2", "content": [again]}}, _ran("t3"))
+            "type": "hook_additional_context", "toolUseID": "t2", "hookEvent": "PostToolUse",
+            "content": [again]}}, _ran("t3"))
         assert execute("post", room, json.dumps(dict(call, tool_use_id="t3"))) == ""
 
 
@@ -859,8 +870,31 @@ def test_a_stop_after_a_cancelled_post_shows_its_letters(tmp_path, monkeypatch):
                   data={"id": "p-test/fghij", "to": "thread:ta", "body": "pong-2\nwhole", "from": "s-ab12-bbbbbb"})
     _write(room, [first, second], shown={"p-test/abcde"})
     execute("post", room, json.dumps({"tool_name": "Bash", "tool_use_id": "t1", "transcript_path": str(transcript)}))
-    _hook_rows(transcript, _ran("t1"), {"type": "attachment", "attachment": {
+    _hook_rows(transcript, _pre("t1"), _ran("t1"), {"type": "attachment", "attachment": {
         "type": "hook_cancelled", "toolUseID": "t1", "hookEvent": "PostToolUseFailure"}})
     _write(room, [first, second], shown={"p-test/abcde", "p-test/fghij"})
     reason = json.loads(execute("stop", room, json.dumps({"transcript_path": str(transcript)})))["reason"]
     assert "pong-2\n  whole" in reason
+
+
+def test_a_post_with_no_row_yet_waits_and_a_turn_past_it_decides(tmp_path):
+    """Calls in one turn: t2's post can run before t1's post row is written. Undecided is not dropped."""
+    room = _room(tmp_path)
+    transcript = tmp_path / "scroll.jsonl"
+    transcript.write_text("")
+    first = _letter("ping-1\nmore")
+    _write(room, [first])
+    execute("start", room, json.dumps({"transcript_path": str(transcript)}))
+    second = Fact(kind="letter", by="strand:s-ab12-bbbbbb", id="p-test/fghij",
+                  data={"id": "p-test/fghij", "to": "thread:ta", "body": "pong-2\nwhole", "from": "s-ab12-bbbbbb"})
+    _write(room, [first, second], shown={"p-test/abcde"})
+    call = {"tool_name": "Bash", "tool_use_id": "t1", "transcript_path": str(transcript)}
+    assert "pong-2" in execute("post", room, json.dumps(call))
+    _write(room, [first, second], shown={"p-test/abcde", "p-test/fghij"})
+    # t1's result is on disk, its post row is not yet: t2 says nothing about it.
+    _hook_rows(transcript, _pre("t1"), _ran("t1"), _pre("t2"), _ran("t2"))
+    assert execute("post", room, json.dumps(dict(call, tool_use_id="t2"))) == ""
+    # A turn went by after t1's result with no post row for it: the engine dropped it.
+    _hook_rows(transcript, _thought(), _pre("t3"), _ran("t3"))
+    again = json.loads(execute("post", room, json.dumps(dict(call, tool_use_id="t3"))))
+    assert "pong-2\n  whole" in again["hookSpecificOutput"]["additionalContext"]
