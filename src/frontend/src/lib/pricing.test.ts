@@ -102,15 +102,17 @@ test('tokens, projects and threads are said to be not priced, with no "never"', 
 	const { body: html } = await renderRoute();
 	ok(html.includes('not priced'), 'the not-priced line is missing');
 	ok(/Tokens, projects, threads/.test(html), 'the not-priced list lost a member');
-	// Credits or a cloud machine may be sold one day (his 12680): the page
+	// Credits or a cloud computer may be sold one day (his 12680): the page
 	// says what is true today and promises nothing about forever.
 	ok(!/never (priced|meters|for your tokens)/i.test(html), 'the page still promises "never"');
 });
 
 test('the settled rule is on the page, and no promise the product cannot keep', async () => {
 	const { body: html } = await renderRoute();
-	ok(html.includes('What runs on your machine is free'), 'the one-line rule is missing');
-	ok(html.includes('a tunnel you set up'), 'free does not name reaching your own machine');
+	ok(html.includes('What runs on your computer is free'), 'the one-line rule is missing');
+	ok(html.includes('a tunnel you set up'), 'free does not name reaching your own computer');
+	// His web chat letter of 2026-12-08: the page says computer, not machine.
+	ok(!/\bmachines?\b/i.test(html), 'the page still says machine');
 	ok(html.includes('14 days'), 'the trial is not on the page');
 	ok(html.includes('if you cannot pay'), 'the cannot-pay line is missing');
 	ok(html.includes('mailto:support@hugimuni.fr'), 'the cannot-pay line has no address');
