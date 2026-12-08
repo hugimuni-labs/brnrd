@@ -155,7 +155,8 @@ def _wish_arguments(parser):
     parser.add_argument("--no-need", dest="no_need", action="store_true",
                         help="with --say: the cited letter asks nothing new of this wish")
     parser.add_argument("--needs", action="store_true", help="list every requirement row of the wish")
-    parser.add_argument("--met", metavar="KIND:REF", help="with --need <n>: the receipt that meets row n")
+    parser.add_argument("--met", metavar="KIND:REF", help="with --need <n>: the receipt that meets row n; "
+                        "on an ask, letter:<id>: the person's letter that answered it, which closes it")
     parser.add_argument("--dropped", action="store_true",
                         help="with --need <n> and --say <letter>: the person let row n go")
     parser.add_argument("--proposed", action="store_true",
@@ -180,6 +181,8 @@ def cmd_wish(args):
             _retype_ask(home, facts, args, by, thread)
             print(args.id)
             return 0
+        if args.met is not None and not args.need and not args.needs and not args.dropped:
+            return _ask_met(home, facts, args, by)
         if (args.needs or args.met is not None or args.dropped
                 or (args.need and not args.say and not any(x is not None for x in (
                     args.line, args.sender, args.thread, args.parent)))):
@@ -464,6 +467,47 @@ def _cmd_needs(home, facts, args, by) -> int:
     for row in rows:
         append(home, row)
     print("\n".join(f"{args.id} row {row.data['n']}" for row in rows))
+    return 0
+
+
+def _ask_met(home, facts, args, by) -> int:
+    """``wish <ask> --met letter:<id>``: the person's own letter answered the ask, so it closes now.
+
+    The close is a verdict ``answered`` on that letter, never a result: a result would wait on the
+    person to grant an answer they gave themselves (#3077). The board shows it with an undo, which
+    reopens the ask. An action ask closes only on a checked act or the person's own "done"."""
+    from .dispositions import is_person, letter_index, resolve
+    others = (args.read, args.result, args.accept, args.drop, args.goal, args.top, args.pick, args.answer,
+              args.wait, args.until, args.not_yet, args.line, args.sender, args.thread, args.parent, args.ref)
+    if args.say or args.left or args.deliver or args.clear_wait or args.no_need or any(x is not None for x in others):
+        raise ValueError("--met letter:<id> on an ask takes no other wish change")
+    ask = wishes(facts).get(args.id)
+    if ask is None:
+        raise ValueError(f"no wish {args.id}")
+    if ask.sender != "resident":
+        raise ValueError("--met settles one row: --need <n> (without --need, --met closes an ask "
+                         "on the person's letter that answered it)")
+    kind, sep, raw = args.met.partition(":")
+    if kind != "letter" or not sep or not raw.strip():
+        raise ValueError(f"--met {args.met}: an ask closes on the person's letter that answered it: --met letter:<id>")
+    if ask.ask_type == "action":
+        raise ValueError(f"{args.id} asks the person to act: it closes on a checked act "
+                         f"(wish {args.id} --accept act --ref <receipt>) or on their own 'done', never on a letter alone")
+    letters = letter_index(facts)
+    ident = resolve(letters, raw.strip())
+    if ident is None:
+        raise ValueError(f"--met {args.met}: no such letter")
+    letter = letters[ident]
+    if not is_person(letter):
+        raise ValueError(f"--met {args.met}: not a person's letter; only their own words answer their ask")
+    if letter.at < ask.born:
+        raise ValueError(f"--met {args.met}: written before {args.id} was asked, so it cannot answer it")
+    if not ask.open:
+        print(f"{args.id} · {ask.state}")
+        return 0
+    append(home, Fact(kind="wish.verdict", by=by, id="wish.verdict:" + mint(12),
+                      data={"wish": args.id, "as": "answered", "evidence": "letter", "ref": ident}))
+    print(f"{args.id} · answered in {ident}")
     return 0
 
 

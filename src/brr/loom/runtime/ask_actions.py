@@ -31,8 +31,11 @@ def answer_matches(ask, action: str, native: str) -> bool:
 
 
 def resident_close(wish) -> dict | None:
+    """A close the resident made on the person's behalf, which the person may undo from the board:
+    an implied acceptance, or an ask answered in the person's own letter (``--met letter:``)."""
     verdict = (wish.verdict or {}) if wish else {}
-    if (verdict.get("as") == "accepted" and verdict.get("evidence") == "implied"
+    shape = (verdict.get("as"), verdict.get("evidence"))
+    if (shape in {("accepted", "implied"), ("answered", "letter")}
             and str(verdict.get("writer", "")).startswith("strand:")):
         return verdict
     return None
@@ -85,6 +88,14 @@ def apply_ask_action(home, wish: str, action: str, *, request_id: str, now: floa
             reopen_from_board(home, ask.thread, wish)
             append(home, Fact(kind="wish.reopened", id=ident, by=f"loom:{home.install_id()}",
                               after=(close,), data={"wish": wish, "close": close}))
+        closed = next((f for f in facts if f.id == close), None)
+        if closed is not None and closed.data.get("as") == "answered":
+            # An undo of "answered in your message": that letter did not settle the ask.
+            notice(home, facts, "wish-reopened", close,
+                   f"The person undid your close of ask {wish} on {closed.data.get('ref')}: {ask.line}",
+                   "Their letter did not answer it; the ask is open again.",
+                   thread=ask.thread, links=(wish,))
+            return
         notice(home, facts, "wish-reopened", close,
                f"The person reopened {wish}: {ask.line}", "Take this wish back in hand.",
                thread=ask.thread, links=(wish,))

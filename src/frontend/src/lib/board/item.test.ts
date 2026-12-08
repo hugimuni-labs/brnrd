@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import { deepEqual, equal } from 'node:assert/strict';
-import { deliveries, verdictMark, wishMark } from './item.ts';
+import { answeredInLetter, deliveries, residentClose, verdictMark, wishMark } from './item.ts';
 import type { MarkRef } from '../marks.ts';
 import type { Letter, Wish } from './types.ts';
 
@@ -65,4 +65,15 @@ test('deliveries come newest first, each with its own verdict or what he said ab
 		['verdict agree', 'verdict correct']
 	);
 	equal(ref(verdictMark({ result: {}, said: [] })), 'delivery open');
+});
+
+test("an ask answered in the person's letter is undoable, apart from a resident close", () => {
+	const v = (as: string, evidence: string, writer = 'strand:s-1') => ({
+		verdict: { as, evidence, writer, at: at(5), id: 'wish.verdict:x', ref: 'p-test/abc' }
+	});
+	const answered = wish('w-ask', v('answered', 'letter'));
+	equal(answeredInLetter(answered)?.ref, 'p-test/abc');
+	equal(residentClose(answered), undefined);
+	equal(answeredInLetter(wish('w-ask', v('answered', 'letter', 'person:ada'))), undefined);
+	equal(answeredInLetter(wish('w-ask', v('accepted', 'implied'))), undefined);
 });
