@@ -36,7 +36,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from . import billing
-from .auth import Principal, account_id_from_session_cookie, get_db, require_daemon
+from .auth import Principal, account_id_from_session_cookie, get_db, release_read, require_daemon
 from .config import Settings
 from .home_trial import TRIAL_LENGTH
 from .models import Account
@@ -144,7 +144,11 @@ def _decide_alone(request: Request, account_id: str) -> HomeAccess:
         return decide(db, request.app.state.settings, account_id)
 
 
-async def daemon_gate(request: Request, principal: Principal = Depends(require_daemon)) -> Principal:
+async def daemon_gate(
+    request: Request,
+    principal: Principal = Depends(require_daemon),
+    db: Session = Depends(get_db),
+) -> Principal:
     """``require_daemon`` behind the home decision, for a device's uploads and relay routes."""
     settings = request.app.state.settings
     access = await run_in_threadpool(_decide_alone, request, principal.account_id)
@@ -156,6 +160,7 @@ async def daemon_gate(request: Request, principal: Principal = Depends(require_d
         hold = max(hold, settings.inbox_long_poll_max_s)
     global _holds_open
     if hold > 0 and _holds_open < settings.home_gate_max_holds:
+        release_read(db, principal)  # nothing reads the session after a refusal
         _holds_open += 1  # one event loop: no lock needed between the check and the increment
         try:
             await asyncio.sleep(hold)

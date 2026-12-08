@@ -40,7 +40,7 @@ from .. import (
     wake_requests,
 )
 from ..activity_records import ACTIVITY_STALE_TTL
-from ..auth import Principal, get_db, require_daemon
+from ..auth import Principal, get_db, release_read, require_daemon
 from ..looms import LOOM_DAEMON_NAME
 from ..models import Account, ActivityRecord, ChannelRoute, Daemon, DaemonRepo, LoomPart, Event, GitHubInstallation, GitHubInstalledRepo, Repo
 from ..platforms import github_app as github_app_client
@@ -1354,8 +1354,12 @@ def put_run_ledger(payload: schemas.RunLedgerReport, principal: Principal = Depe
 
 @router.get("/inbox", response_model=schemas.InboxResponse)
 async def inbox(request: Request, since: int | None = Query(default=None), wait: float | None = Query(default=None),
-                loom_drafts: bool = False, principal: Principal = Depends(home_access.daemon_gate)):
+                loom_drafts: bool = False, principal: Principal = Depends(home_access.daemon_gate),
+                db: Session = Depends(get_db)):
     settings = request.app.state.settings
+    # The auth read must not outlive this line: the wait below is up to 25 s,
+    # and every read after it uses its own short session (auth.release_read).
+    release_read(db, principal)
     since_seq = since if since is not None else 0
     repo_ids, repo_labels, since_seq = await anyio.to_thread.run_sync(
         _inbox_scope,
