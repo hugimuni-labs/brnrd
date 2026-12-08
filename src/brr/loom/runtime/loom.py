@@ -2254,7 +2254,7 @@ def _wake_selection(facts, thread):
     """
     if isinstance(facts, LedgerView):
         key = ("wake-choice", thread)
-        revision = tuple(len(facts.by_kind[k]) for k in ("lease", "letter.disposed", "body.moved"))
+        revision = tuple(len(facts.by_kind[k]) for k in ("lease", "letter.disposed", "body.moved", "reincarnate"))
         prior = facts.cache.get(key)
         if prior is not None and prior[0] == revision:
             return prior[1]
@@ -2268,12 +2268,26 @@ def _uncached_wake_choice(facts, thread):
     from .adapters import parse_body
 
     move = None
-    for f in reversed(facts):
+    moved_at = None
+    chosen = {}  # (strand, gen) -> (age, its newest molt naming a body); a molt names no thread, its lease does
+    for age, f in enumerate(reversed(facts)):
+        if f.kind == "reincarnate" and f.data.get("body"):
+            chosen.setdefault((f.data.get("strand"), f.data.get("gen")), (age, f))
         if f.data.get("thread") == thread:
             if f.kind == "lease":
+                age_molt = chosen.get((f.data.get("strand"), f.data.get("gen")))
+                # The newer of a molt's choice and a move on fuel wins.
+                if age_molt is not None and (moved_at is None or age_molt[0] < moved_at):
+                    molt = age_molt[1]
+                    try:
+                        body = parse_body(molt.data["body"])
+                    except ValueError:
+                        break
+                    why = str(molt.data.get("body_reason") or "").strip()
+                    return *body, "chosen by brnrd" + (f": {why}" if why else "")
                 break
             if f.kind == "body.moved" and move is None:
-                move = (f.data["to_shell"], f.data["to_core"], "quota recovery")
+                move, moved_at = (f.data["to_shell"], f.data["to_core"], "quota recovery"), age
         if f.kind == "letter.disposed" and f.by.startswith("loom:"):
             for d in reversed(f.data.get("dispositions", ())):
                 if d.get("thread") == thread and d.get("body"):

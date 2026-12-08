@@ -101,10 +101,12 @@ class Ctx:
             raise RuntimeError(proc.stderr.strip() or f"send exited {proc.returncode}")
         return proc.stdout.strip()
 
-    def reincarnate(self, why: str, *, fresh: bool = False) -> None:
+    def reincarnate(self, why: str, *, fresh: bool = False, body: str | None = None,
+                    reason: str | None = None) -> None:
         proc = subprocess.run(
             [sys.executable, "-m", "brr.loom.runtime", "reincarnate",
-             "--room", str(self.room), "--why", why, *(["--fresh"] if fresh else [])],
+             "--room", str(self.room), "--why", why, *(["--fresh"] if fresh else []),
+             *(["--body", body] if body else []), *(["--reason", reason] if reason else [])],
             capture_output=True, text=True, env=self.env, cwd=self.room,
         )
         if proc.returncode != 0:

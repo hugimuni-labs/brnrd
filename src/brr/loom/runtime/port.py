@@ -1240,10 +1240,26 @@ def _carried(home, facts, stamped, re, target, sender, without=None) -> tuple[li
 
 def write_reincarnate(room: Path, why: str, *, fresh: bool = False,
                       cites: str | None = None, carry: str | None = None,
-                      friction: dict | None = None) -> str:
-    """Record a molt using the existing reincarnate wire and ledger kind."""
+                      friction: dict | None = None, body: str | None = None,
+                      reason: str | None = None) -> str:
+    """Record a molt using the existing reincarnate wire and ledger kind.
+
+    ``body`` names the successor's ``shell/core`` and ``reason`` says why: the
+    next lease on this thread runs it, and the board says "chosen by brnrd".
+    """
     if not why:
         raise PortError("molt: --why is empty")
+    if body is not None:
+        from .adapters import body_label, parse_body
+        try:
+            body = body_label(*parse_body(body))
+        except ValueError as exc:
+            raise PortError(f"molt: {exc}") from exc
+        reason = " ".join(str(reason or "").split())
+        if not reason:
+            raise PortError('molt: --body needs --reason "<why this body>"')
+    elif reason:
+        raise PortError("molt: --reason explains a --body")
     from .ledger import read_facts
     from .project import sender_threads
     from .merge import send_to_self
@@ -1302,6 +1318,10 @@ def write_reincarnate(room: Path, why: str, *, fresh: bool = False,
         fields["fresh"] = "true"
     if cites:
         fields["cites"] = cites
+    if body is not None:
+        # `body` in a port file is its text; the choice travels as `next_body`.
+        fields["next_body"] = body
+        fields["body_reason"] = reason
     if friction is not None:
         from .friction import room_gen, facts_for
         from .ledger import append
@@ -1531,6 +1551,7 @@ def fact_from_port(fm: dict[str, str], strand: str, gen: int | None,
                   **({"cites": fm["cites"]} if fm.get("cites") else {}),
                   **({"context": int(fm["context"])} if fm.get("context", "").isdigit() else {}),
                   **({"carry": fm["carry"]} if "carry" in fm else {}),
+                  **({"body": fm["next_body"], "body_reason": fm.get("body_reason", "")} if fm.get("next_body") else {}),
                   **({"friction": {"id": fm["friction"], "line": fm.get("friction_line", ""),
                                    "sink": fm.get("friction_sink", "")}} if fm.get("friction") else {})},
         )
