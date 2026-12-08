@@ -255,3 +255,43 @@ def test_a_standing_number_matches_at_any_age_only_when_the_agreement_cites_it()
     assert letter_for(old, "agreement#merges", OWNER, standing={"4514"}) is not None
     assert letter_for(old, "agreement#merges", OWNER, standing=set()) is None
     assert letter_for(old, "agreement#merges", OWNER, standing={"4515"}) is None
+
+
+def test_a_reply_refused_for_its_mark_prints_the_send_that_goes(person, monkeypatch):
+    """seen-marks item 4: the refusal carries the same send, marked, and that line is accepted as printed."""
+    import shlex
+    from test_wishes import command
+    home, seat = person
+    append(home, _letter("cloud:telegram:1:4243", "say yes to the café", sender="person:test"))
+    monkeypatch.setenv("BRNRD_MARKS", "1")
+    args = ("send", "--re", "cloud:telegram:1:4243", "--to", "channel:mine/42", "--chatter", "yes, done")
+    said = command(home, seat, *args, ok=False)
+    ready = next(line for line in said.splitlines() if "ready, the same send with its mark: " in line)
+    line = ready.split("ready, the same send with its mark: ", 1)[1]
+    assert line.startswith('BRNRD_SAY="final · reply on cloud:telegram:1:4243 · cloud:telegram:1:4243" brnrd runtime send ')
+    words = shlex.split(line)
+    monkeypatch.setenv("BRNRD_SAY", words[0].split("=", 1)[1])
+    assert words[1:4] == ["brnrd", "runtime", "send"]
+    assert command(home, seat, *words[3:])  # the printed line goes as it is
+
+
+def test_a_reply_to_a_letter_that_grants_nothing_prints_no_ready_line(person, monkeypatch):
+    from test_wishes import command
+    home, seat = person
+    append(home, _letter("cloud:telegram:1:4244", "hello", sender="person:stranger"))
+    monkeypatch.setenv("BRNRD_MARKS", "1")
+    said = command(home, seat, "send", "--re", "cloud:telegram:1:4244", "--to", "channel:mine/42",
+                   "--chatter", "hi", ok=False)
+    assert "refused at the door" in said and "BRNRD_SAY=\"final · reply on" not in said
+
+
+def test_a_publish_refusal_never_carries_a_ready_line(person, monkeypatch):
+    """A merge, a publish or a delivery names its letter by judgement: no pasted mark (qfbik)."""
+    from brr.loom.runtime.verbs_loom import _ready_reply
+    from types import SimpleNamespace
+    home, seat = person
+    append(home, _letter("cloud:telegram:1:4245", "ship it", sender="person:test"))
+    args = SimpleNamespace(re=None, note=None, to="channel:mine/42", wish=None)
+    assert _ready_reply(seat, args, [], "send: refused at the door: no mark", [], None) == ""
+    args = SimpleNamespace(re="cloud:telegram:1:4245", note=None, to="thread:inbox", wish=None)
+    assert _ready_reply(seat, args, [], "send: refused at the door: no mark", [], None) == ""

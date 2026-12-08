@@ -272,7 +272,7 @@ def _send(argv: list[str]) -> int:
             without=args.without,
         )
     except (PortError, SelfError, ValueError, OSError) as exc:
-        return refuse("send", exc)
+        return refuse("send", f"{exc}{_ready_reply(room, args, argv, exc, branches, chatter)}")
     sys.stdout.write(letter_id + "\n")
     # stdout stays the letter id; the graph this send wrote goes beside it.
     sys.stderr.write("".join(line + "\n" for line in echo))
@@ -281,6 +281,41 @@ def _send(argv: list[str]) -> int:
         if published.note:
             sys.stderr.write(published.note + "\n")
     return 0
+
+
+def ready_mark(room: Path, letter: str) -> str:
+    """The final mark a reply to ``letter`` carries, when that mark would be granted; else "".
+
+    Only for a reply: the letter cited is the letter answered, so naming it takes no judgement
+    (qfbik). A merge, a publish or a delivery names its letter by the body's own judgement."""
+    from .grants import judge
+    what = f"reply on {letter}"
+    try:
+        granted = judge(room, what, letter).granted
+    except Exception:  # noqa: BLE001 - a hint never costs the refusal it rides on
+        return ""
+    return f'BRNRD_SAY="final · {what} · {letter}"' if granted else ""
+
+
+def _ready_reply(room: Path, args, argv: list[str], exc: object, branches: list, chatter) -> str:
+    """A reply to a person refused at the door for its mark: the same send, marked. Printed, never run."""
+    from .home import is_channel
+    if ("refused at the door" not in str(exc) or not args.re or args.note is not None
+            or not is_channel(args.to or "")):
+        return ""
+    mark = ready_mark(room, args.re)
+    if not mark:
+        return ""
+    import shlex
+    line = f"{mark} {shlex.join(['brnrd', 'runtime', 'send', *argv])}"
+    if not (args.wish or chatter is not None or branches):
+        from .dispositions import disposed, is_person
+        facts = read_facts(home_of_room(room))
+        letter = next((f for f in facts if f.kind == "letter" and f.data.get("id") == args.re), None)
+        if letter is not None and is_person(letter) and args.re not in disposed(facts, room):
+            return ("\n  marked, it still needs a disposition (--wish <w-id>|new:\"<line>\", or --chatter): "
+                    + line)
+    return "\n  ready, the same send with its mark: " + line
 
 
 def _move_extras(args) -> bool:
