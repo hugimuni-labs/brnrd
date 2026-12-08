@@ -6,7 +6,7 @@ import time
 from datetime import datetime
 
 from .adapters import body_label
-from .home import Home, thread_of
+from .home import Home, is_git, thread_of
 from .ledger import LedgerView
 from .lifecycle import CLOSED, read_thread, main_snapshot, main_tree, progressed, readme_at
 from .owners import active_owners, letter_owners, thread_axes, unanswered_by_thread
@@ -134,7 +134,7 @@ def thread_table(home: Home, facts: list, opened_by: str | None = None) -> list[
     """
     from .loom import body_alive
     repo = home.root / 'self'
-    versioned = (repo / '.git').exists()
+    versioned = is_git(repo)
     # One read of main feeds both the axes and the rows: a thread opened
     # between two reads would have a row and no axes.
     tip, blobs = main_tree(repo) if versioned else (None, {})

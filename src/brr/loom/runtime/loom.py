@@ -2435,6 +2435,13 @@ def _pace_line(home, facts, context) -> str:
 
 
 def _render_boundary(home, facts, strand, gen, context):
+    # One main for the whole render: parked wishes ask it once each otherwise.
+    from .home import one_main
+    with one_main():
+        return _render_boundary_once(home, facts, strand, gen, context)
+
+
+def _render_boundary_once(home, facts, strand, gen, context):
     from .threads import thread_table
     main, state = main_snapshot(home), fold(facts)
     owed = letters_for(facts, main, context.thread)

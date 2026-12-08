@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 
 from .config import seed_config
+from .home import is_git
 
 # Pinned parent git must not retarget a self. 10-readme does the opposite
 # on purpose: a bare-repo hook finds the repo through GIT_DIR.
@@ -116,7 +117,7 @@ _ORIGIN = re.compile(r"(?:(?:https?|ssh)://)?(?:[^@/]+@)?([^/:@]+)(?::\d+)?[:/](
 
 def forge_threads(self_dir: Path) -> str | None:
     """The self's threads folder on the forge its origin names, credentials dropped."""
-    if not (self_dir / ".git").exists():
+    if not is_git(self_dir):
         return None
     url = git(self_dir, "remote", "get-url", "origin", check=False).stdout.strip()
     m = _ORIGIN.fullmatch(url)
@@ -443,7 +444,7 @@ def heal_home_thread(home: Path) -> str:
     from .home import HOME_THREAD
 
     self_dir = Path(home).resolve() / "self"
-    if not (self_dir / ".git").exists():
+    if not is_git(self_dir):
         raise SelfError(f"no self at {self_dir}")
     path = f"threads/{HOME_THREAD}/README.md"
     if git(self_dir, "cat-file", "-e", f"main:{path}", check=False).returncode == 0:
@@ -464,7 +465,7 @@ def land_files(home: Path, files: dict[str, str], message: str) -> str:
     from .merge import _push_lock
 
     self_dir = Path(home).resolve() / "self"
-    if not (self_dir / ".git").exists():
+    if not is_git(self_dir):
         raise SelfError(f"no self at {self_dir}")
     scratch = Path(tempfile.mkdtemp(prefix="land-", dir=self_dir.parent))
     try:
