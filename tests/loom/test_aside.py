@@ -43,7 +43,7 @@ def test_the_name_is_the_first_words_in_ascii_and_never_an_existing_thread():
 def test_a_held_send_from_the_board_opens_its_own_thread_and_the_inbox_gets_one_line(board, monkeypatch):
     parts, port = board
     root = parts.home.root
-    monkeypatch.setattr(adapters, "spend_choice", lambda home: "codex")
+    monkeypatch.setattr(adapters, "spend_choice", lambda home, **_: "codex")
     status, body = post(port, {"body": "Look at why the e2e run flakes\nmore below", "aside": True,
                                "thread": "web"}, **page(port))
     assert status == 200, body
@@ -80,6 +80,49 @@ def test_with_no_engine_fuelled_the_board_refuses_the_aside_and_drops_nothing(bo
     assert not list(root.glob("loom/connectors/mine/state/in/*"))
 
 
+def _gauge(root, shell, left, *, reset_in):
+    import time
+    from datetime import datetime, timezone
+    path = root / "loom/usage" / f"{shell}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    now = time.time()
+    reset = datetime.fromtimestamp(now + reset_in, timezone.utc).isoformat()
+    path.write_text(json.dumps({"at": now, "windows": [{"name": "week", "left_pct": left, "resets_at": reset}]}))
+
+
+def _spend_home(root, monkeypatch, grok_left):
+    """2026-12-08 19:10Z: burn = [grok, codex], keep = claude; grok above the floor but behind its pace."""
+    monkeypatch.setattr(adapters, "installed_shells", lambda home: ["claude", "codex", "grok"])
+    (root / "loom/preferences.toml").write_text('spend.burn = ["grok", "codex"]\nspend.keep = "claude"\n')
+    day = 86400
+    _gauge(root, "grok", grok_left, reset_in=5.6 * day)  # 20% left with 80% of the week to go: behind pace
+    _gauge(root, "codex", 2, reset_in=1.7 * day)  # under the 3% floor
+    _gauge(root, "claude", 72, reset_in=1.7 * day)  # kept: never spent on an aside
+
+
+def test_an_aside_runs_on_a_burn_engine_above_the_floor_even_behind_its_initiative_pace(board, monkeypatch):
+    parts, port = board
+    root = parts.home.root
+    _spend_home(root, monkeypatch, grok_left=20)
+    with pytest.raises(ValueError, match="initiative pace"):
+        adapters.spend_choice(parts.home)  # send --spend still waits for pace
+    status, body = post(port, {"body": "Check the grok gauge", "aside": True}, **page(port))
+    assert status == 200, body
+    drain(parts.home, "mine", root / "loom/connectors/mine/state/in", {})
+    assert git(root / "self", "show", "main:threads/check-the-grok-gauge/seat").stdout == "body: grok\n"
+    assert parts.home.routable("check-the-grok-gauge")
+
+
+def test_an_aside_with_every_burn_engine_under_the_floor_is_refused(board, monkeypatch):
+    parts, port = board
+    root = parts.home.root
+    _spend_home(root, monkeypatch, grok_left=2)
+    status, body = post(port, {"body": "Check the grok gauge", "aside": True}, **page(port))
+    assert status == 400
+    assert json.loads(body)["error"] == REFUSED
+    assert not list(root.glob("loom/connectors/mine/state/in/*"))
+
+
 def test_an_aside_is_never_a_verdict(board):
     parts, port = board
     status, body = post(port, {"body": "agree", "aside": True, "wish": "w-abc123", "verdict": "agree"},
@@ -91,7 +134,7 @@ def test_a_retried_intake_lands_the_same_thread_once(tmp_path, monkeypatch):
     home = Home(tmp_path)
     (tmp_path / "self/threads/inbox").mkdir(parents=True)
     (tmp_path / "self/threads/inbox/README.md").write_text("---\nid: inbox\nstatus: open\ntense: plan\n---\n# inbox\n")
-    monkeypatch.setattr(adapters, "spend_choice", lambda home: None)
+    monkeypatch.setattr(adapters, "spend_choice", lambda home, **_: None)
     first = open_aside(home, read_facts(home), "source:x:1", "person:ada", "sort the notes")
     again = open_aside(home, read_facts(home), "source:x:1", "person:ada", "sort the notes")
     assert first == again == "sort-the-notes"
@@ -104,7 +147,7 @@ def test_the_inbox_hears_an_asides_overrun(tmp_path, monkeypatch):
     home = Home(tmp_path)
     (tmp_path / "self/threads/inbox").mkdir(parents=True)
     (tmp_path / "self/threads/inbox/README.md").write_text("---\nid: inbox\nstatus: open\ntense: plan\n---\n# inbox\n")
-    monkeypatch.setattr(adapters, "spend_choice", lambda home: None)
+    monkeypatch.setattr(adapters, "spend_choice", lambda home, **_: None)
     thread = open_aside(home, read_facts(home), "source:x:1", "person:ada", "sort the notes")
     monkeypatch.setattr(spend, "thread_spent", lambda home, facts, thread: 3_000_000)
     over = loom._over(home, thread, read_facts(home), None)
