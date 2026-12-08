@@ -24,8 +24,10 @@
 		headerFuel,
 		leadName,
 		machinesTitle,
+		roomLine,
 		residentClosed,
 		residentText,
+		seatHover,
 		seatParts
 	} from '../parts.ts';
 	import { barGauge } from '../../loomSnapshot.ts';
@@ -551,10 +553,12 @@
 	{#if seat.state}<span
 			class="seat-who"
 			data-seat
-			title={[seat.engine, seat.model, seat.state].filter(Boolean).join(' · ')}
+			title={seatHover(b.model?.presence, b.model?.bodies, b.model?.fuel)}
 			>{#if seat.engine}<span class="seat-engine">· {seat.engine}</span>{#if seat.model}<span
 						class="seat-model">&nbsp;{seat.model}</span
-					>{/if}{/if}<span class="seat-state">&nbsp;· {seat.state}</span></span
+					>{/if}{#if seat.how}<span class="seat-how">&nbsp;· {seat.how}</span>{/if}{/if}<span
+				class="seat-state">&nbsp;· {seat.state}</span
+			></span
 		>{/if}
 {/snippet}
 
@@ -617,6 +621,9 @@
 				<HomeAccess compact />
 			{:else}
 				<span class="dim" id="at">{loomLine}</span>
+				{#if roomLine(b.model?.rooms)}
+					<span class="dim" id="rooms">{roomLine(b.model?.rooms)}</span>
+				{/if}
 			{/if}
 		</span>
 		<!-- only a board that is not live says so -->

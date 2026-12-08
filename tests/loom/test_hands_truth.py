@@ -245,7 +245,7 @@ def test_the_hold_passes_a_body_that_tried_and_never_touches_threads_or_notes(tm
 
 # --- 5. the wall's words, only where the OS writes them ----------------------
 
-def test_the_wall_line_reads_stderr_and_the_violations_block_never_stdout(monkeypatch):
+def test_the_wall_line_reads_stderr_and_the_violations_block_never_stdout(monkeypatch, tmp_path):
     monkeypatch.setenv(mark.WALL, "1")
 
     def post(response, **more):
@@ -259,4 +259,4 @@ def test_the_wall_line_reads_stderr_and_the_violations_block_never_stdout(monkey
     assert mark.wall_hit(post({"stdout": "x\n<sandbox_violations>\nnetwork: example.com\n</sandbox_violations>",
                                "stderr": ""}))
     assert mark.wall_hit(post({}, error="Exit code 1\ntouch: /Users/a/x: Operation not permitted"))
-    assert not jack._wall_hit(json.dumps(post({"stdout": "Could not resolve host", "stderr": ""})))
+    assert not jack._wall_hit(tmp_path, json.dumps(post({"stdout": "Could not resolve host", "stderr": ""})))

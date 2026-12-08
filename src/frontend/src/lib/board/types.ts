@@ -239,10 +239,17 @@ export type Presence = {
 	body?: string;
 	last_body?: string;
 	shell?: string;
+	// the model the engine named at its first reply (claude-opus-5-5), and how the body was chosen in plain words
+	model?: string;
+	chosen?: string;
+	// the model the previous body on the same engine and core ran, when it differs: the default moved
+	model_was?: string;
 	letters?: PresenceLetter[];
 	letters_more?: number;
 	wait?: string;
 };
+// The bodies this install can run (snapshot.bodies): `shell` or `shell/core`, the default first.
+export type Bodies = { default?: string; choices?: string[] };
 export type Fuel = {
 	shell: string;
 	gauges: Gauge[];
@@ -305,9 +312,12 @@ export type Index = {
 	v: number;
 	threads: Thread[];
 	presence?: Presence;
+	bodies?: Bodies;
 	fuel?: Fuel[];
 	// the resident's installs, the one leading inbox first (absent until a router fact is heard)
 	machines?: Machine[];
+	// rooms/ as the last reap pass measured it: count, and bytes. Absent before any pass.
+	rooms?: { count: number; bytes: number };
 	// the inbox mood animation and resting face
 	faces?: Record<string, string[]>;
 	wishes: Record<string, Record<string, number>>;
@@ -358,7 +368,9 @@ export type Model = {
 	live: Record<string, Live>;
 	fuel: Fuel[];
 	presence?: Presence;
+	bodies?: Bodies;
 	machines: Machine[];
+	rooms?: { count: number; bytes: number };
 	faces?: Record<string, string[]>;
 	person: string | null;
 	person_names?: Record<string, string>;

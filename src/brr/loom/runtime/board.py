@@ -1098,6 +1098,9 @@ def compute(home: Home, facts, config, tools: dict, live: dict, person: str | No
              "wishes": counts, **identity, "person_names": person_names(home.root / "self"), "parts": hashes, "faces": mood}
     if machines := machines_of(home, facts):
         index["machines"] = machines
+    from .reap import rooms_cached
+    if (measured := rooms_cached(home)) is not None:
+        index["rooms"] = measured
     found = told_of(facts)
     owners = {t["id"]: {"opened-by": t.get("opened_by"), "status": t.get("status")} for t in threads}
     index["goals"] = goal_progress(active_goals(home), found, waits_on(found, owners), facts=facts)

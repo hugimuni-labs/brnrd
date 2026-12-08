@@ -90,6 +90,7 @@ VERB: dict[str, str] = {
     "cost": "cost <w-id>",
     "job": "job --wish <w-id> -- python render.py",
     "ask": 'ask "merge #12?" --for <w-id> --rec "yes" --kind merge',
+    "grant": 'grant --re <letter id> --quote "merge green ones yourself" --hand "gh pr merge" "merge green PRs"',
     "recall": 'recall "wake budget topic heads"',
     "threads": "threads --left",
     "asks": "asks",

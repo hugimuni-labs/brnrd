@@ -1,7 +1,8 @@
 """``Reaper``: rooms and loom files nothing needs any more, removed with a fact each.
 
 A room goes only when the ledger and git both show its work is held
-elsewhere: its last gen released and drained at least ``ROOM_AGE`` ago, no
+elsewhere: its last gen released and drained at least ``ROOM_AGE`` ago, or
+``FINISHED_AGE`` (a day) when the room has no checkout left, no
 body holding ``room/.body``, nothing in ``port/out``, no live lease naming it
 ``parent``, nothing at its root but plumbing and checkouts, and ``leftovers`` empty (self commits on home self's main, repo
 commits on their declared source, no dirty paths). A room failing any check
@@ -63,11 +64,16 @@ from pathlib import Path
 
 EVERY = 3600
 ROOM_AGE = 7 * 86400
+# A room with no checkout left goes after a day. A room that still has one keeps
+# ``ROOM_AGE``: a code clone goes at ``CLONE_AGE`` (two days) while self and port
+# stay, and the keep tests pin that week. ``ROOM_AGE`` also stays the window for
+# a stopped-process fact, which must outlive the room.
+FINISHED_AGE = 86400
 # A body.started fact older than this does not name a session the sweep may
-# kill. A room is removed on the pass after ROOM_AGE from release, and this
-# pass is hourly, so a fact older than that has outlived every room that
-# could still hold the body's pause file. The ledger keeps the pid for
-# months, and macOS reuses pids under 100000 inside that longer life.
+# kill. A room is removed on the pass after its age from release, and this pass
+# is hourly, so a fact older than STARTED_AGE has outlived every room that could
+# still hold the body's pause file. The ledger keeps the pid for months, and
+# macOS reuses pids under 100000 inside that longer life.
 STARTED_AGE = ROOM_AGE + EVERY
 CLONE_AGE = 2 * 86400
 BROKEN_AGE = 14 * 86400
@@ -82,6 +88,11 @@ DISPOSABLE = {"shots", "runs", "cache-probes", "scratch"}
 # Reasons only a body can settle; the rest are the loom's or time's.
 BODY_REASONS = ("loose files", "leftovers in", "a stash in")
 KEPT = "loom/reap-kept.json"
+# The last reap pass's room count and the bytes ``size`` measured for ``rooms/``.
+# The board reads this. It does not walk ``rooms/`` on a render.
+ROOMS_MEASURED = "loom/rooms.json"
+# Bounds the scratch probe the way the adoption probe bounds ``busy``.
+SCRATCH_PROBE = 5
 # Caches a tool rebuilds on its next install; each runs only where its binary is on PATH.
 PRUNE = (("uv", "cache", "prune"), ("npm", "cache", "verify"), ("pip", "cache", "purge"))
 PRUNE_TIMEOUT = 600
@@ -222,6 +233,14 @@ def floor(path: Path) -> tuple[int, int]:
     return free, max(FLOOR_BYTES, int(total * load_config(path).disk_floor_pct / 100))
 
 
+def _has_checkout(room: Path) -> bool:
+    """True when the room still holds a git dir. A symlink is not one, and an unreadable room is treated as holding one."""
+    try:
+        return any((path / ".git").exists() for path in room.iterdir() if not path.is_symlink())
+    except OSError:
+        return True
+
+
 def loose(room: Path) -> list[str]:
     """Root entries that are neither plumbing nor a checkout: leftovers reads checkouts only."""
     return sorted(p.name for p in room.iterdir() if p.name not in PLUMBING
@@ -320,8 +339,12 @@ def room_kept(home, facts, strand: str, now: float, force: bool = False,
     if not any(f.kind == "port.drained" and f.data.get("strand") == strand
                and int(f.data.get("gen") or 0) == gen for f in facts):
         return f"gen {gen}'s port is not drained"
-    if not force and _thread(facts, strand) not in settled and now - _seconds(released.at) < ROOM_AGE:
-        return "released less than 7 days ago"
+    # A checkout keeps the week, so a clone can go at two days while self and port
+    # stay. No checkout left (an adoption empties the room to port/ and tmp/) is
+    # the day. The checks above and below are untouched.
+    age = ROOM_AGE if _has_checkout(room) else FINISHED_AGE
+    if not force and _thread(facts, strand) not in settled and now - _seconds(released.at) < age:
+        return "released less than " + ("7 days" if age == ROOM_AGE else "1 day") + " ago"
     if body_alive(room):
         return "a body holds it"
     out = room / "port" / "out"
@@ -350,19 +373,160 @@ def room_kept(home, facts, strand: str, now: float, force: bool = False,
     return ""
 
 
-def busy(rooms: Path) -> set[str]:
+def rooms_cached(home) -> dict | None:
+    """The last reap pass's ``{count, bytes}`` for ``rooms/``, or None before any pass."""
+    try:
+        data = json.loads((home.root / ROOMS_MEASURED).read_text())
+        return {"count": int(data["count"]), "bytes": int(data["bytes"])}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def measure_rooms(home) -> dict:
+    """Count the rooms and measure ``rooms/`` once, for the board to read back.
+
+    ``size`` is the walk. A render that called it would repeat the walk on every
+    letter, so the pass writes the two numbers and nothing else reads the tree.
+    """
+    from .home import atomic_write
+    rooms = home.root / "rooms"
+    if rooms.is_dir():
+        count = sum(1 for p in rooms.iterdir() if p.is_dir() and not p.name.startswith("."))
+        held = size(rooms)
+    else:
+        count, held = 0, 0
+    found = {"count": count, "bytes": held}
+    atomic_write(home.root / ROOMS_MEASURED, json.dumps(found) + "\n")
+    return found
+
+
+def held_under(root: Path, timeout: float = SCRATCH_PROBE) -> set[Path] | None:
+    """Resolved paths under ``root`` a live process has open or names.
+
+    The same probe as ``busy`` (``lsof -Fn``, then command lines), scoped to
+    ``root`` so a process in a checkout does not count and a hung machine-wide
+    ``lsof`` cannot hold the attempt's end. None when the probe cannot be read:
+    an unread directory is not treated as idle. ``lsof`` exits 1 when nothing
+    under ``root`` is open, and that is an answer.
+    """
+    try:
+        listed = subprocess.run(
+            ["lsof", "-n", "-w", "-Fn", "+D", os.fsdecode(root)],
+            capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if listed.returncode not in (0, 1):
+        return None
+    root_resolved = root.resolve()
+    names = []
+    for line in listed.stdout.splitlines():
+        if line.startswith("n"):
+            names.append(line[1:])
+    try:
+        commands = subprocess.run(
+            ["ps", "-axww", "-o", "command="], capture_output=True, text=True,
+            check=True, timeout=min(timeout, 60))
+    except (OSError, subprocess.SubprocessError):
+        commands = None
+    if commands is not None:
+        for base in {str(root), str(root_resolved)}:
+            names.extend(re.findall(re.escape(base) + r"(?:/[^/\s]+)*", commands.stdout))
+    held: set[Path] = set()
+    for name in names:
+        try:
+            resolved = Path(name).resolve()
+        except OSError:
+            continue
+        if resolved == root_resolved or root_resolved in resolved.parents:
+            held.add(resolved)
+    return held
+
+
+def _under_held(path: Path, held_dirs: set[Path]) -> bool:
+    """True when ``path`` is a held directory or sits inside one.
+
+    Parents of a held file are not in ``held_dirs``: ``tmp`` is always one of
+    those parents, and treating it as a subtree root would keep every file.
+    """
+    return any(path == directory or directory in path.parents for directory in held_dirs)
+
+
+def clear_scratch(room: Path) -> None:
+    """Empty ``room/tmp`` when the attempt ends.
+
+    A path ``held_under`` still finds open stays, and so does each directory
+    above it. A held path that is a directory keeps its whole subtree, so a
+    job whose cwd is ``tmp/work`` keeps the files it has not opened. Holding
+    ``tmp`` itself then keeps everything, which is intended. ``tmp`` itself
+    stays: it is plumbing. A symlink is unlinked, never followed, so a link at
+    a checkout does not become a delete of the checkout. Nothing outside
+    ``tmp`` is touched. A probe that cannot be read leaves the scratch in place.
+    """
+    tmp = room / "tmp"
+    if tmp.is_symlink() or not tmp.is_dir():
+        return
+    held = held_under(tmp)
+    if held is None:
+        return
+    kept: set[Path] = set()
+    held_dirs: set[Path] = set()
+    tmp_resolved = tmp.resolve()
+    for path in held:
+        try:
+            resolved = path.resolve()
+        except OSError:
+            continue
+        kept.add(resolved)
+        if resolved.is_dir():
+            held_dirs.add(resolved)
+        parent = resolved.parent
+        while True:
+            kept.add(parent)
+            if parent == tmp_resolved or parent == parent.parent:
+                break
+            parent = parent.parent
+    for dirpath, dirnames, filenames in os.walk(tmp, topdown=False, followlinks=False):
+        base = Path(dirpath)
+        for name in filenames + dirnames:
+            path = base / name
+            try:
+                resolved = path.resolve()
+            except OSError:
+                continue
+            try:
+                parent_resolved = path.parent.resolve()
+            except OSError:
+                parent_resolved = None
+            # resolve() follows a symlink. The node stays when its parent is
+            # inside a held directory, even if the target is not.
+            if resolved in kept or _under_held(resolved, held_dirs) or (
+                    parent_resolved is not None and _under_held(parent_resolved, held_dirs)):
+                continue
+            try:
+                # A symlink is removed as itself. resolve() was only the keep check.
+                if path.is_symlink() or not path.is_dir():
+                    path.unlink()
+                else:
+                    path.rmdir()
+            except OSError:
+                pass
+
+
+def busy(rooms: Path, timeout: float = 300) -> set[str]:
     """Rooms some process works in: its cwd, an open file or its command line under the room.
 
     One ``lsof`` and one ``ps`` for the whole pass. A failed probe raises: an
-    unread machine is never read as idle.
+    unread machine is never read as idle. ``timeout`` bounds each probe; a
+    caller on the start path passes a few seconds, since a hung ``lsof``
+    (a dead mount, swap) would hold the tick.
     """
     prefix = str(rooms.resolve()) + os.sep
     plain = str(rooms) + os.sep
-    out = subprocess.run(["lsof", "-n", "-w", "-Fn"], capture_output=True, text=True, timeout=300).stdout
+    out = subprocess.run(["lsof", "-n", "-w", "-Fn"], capture_output=True, text=True, timeout=timeout).stdout
     if not out:
         raise OSError("lsof printed nothing")
     out += subprocess.run(["ps", "-axww", "-o", "command="], capture_output=True, text=True,
-                          check=True, timeout=60).stdout
+                          check=True, timeout=min(timeout, 60)).stdout
     return {match for base in {prefix, plain}
             for match in re.findall(re.escape(base) + r"([^/\s]+)", out)}
 
@@ -671,6 +835,7 @@ class Reaper:
             self.scar_due = time.monotonic() + scar_log.DAY
         rooms = home.root / "rooms"
         if not rooms.is_dir():
+            measure_rooms(home)
             return
         facts = read_facts(home)
         self._sweep_stopped(facts)
@@ -729,6 +894,7 @@ class Reaper:
             ", ".join(f"{n} ({why})" for why, n in sorted(kept.items())) or "none"))
         self.log(home, f"reap: {cloned} clones reaped ({freed / 1024 ** 3:.2f} GB); kept " + (
             ", ".join(f"{n} ({why})" for why, n in sorted(held.items())) or "none"))
+        measure_rooms(home)
         self.tell(settle)
 
     def clones(self, room: Path, facts, reaped: set[str], now: float, working: set[str],

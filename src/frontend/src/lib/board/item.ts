@@ -66,6 +66,15 @@ export function residentClose(w: Wish) {
 		: undefined;
 }
 
+// An ask the resident closed on the person's own letter (wish <ask> --met letter:<id>, #3077): the board says
+// "answered in your message at 15:50" and offers an undo, which reopens the ask.
+export function answeredInLetter(w: Wish) {
+	const v = w.verdict;
+	return v?.as === 'answered' && v.evidence === 'letter' && v.writer?.startsWith('strand:')
+		? v
+		: undefined;
+}
+
 // The evident judgments, newest first. Older results rely on their scoped verdict letters.
 export function judgedDeliveries(wishes: Wish[], letters: Letter[]): MadeRow[] {
 	const byWish = new Map<string, Letter[]>();

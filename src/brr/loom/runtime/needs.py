@@ -136,11 +136,12 @@ def wake_rows(wish, indent: str = "    ", limit: int = 5) -> list[str]:
     return lines
 
 
-_CITE = re.compile(r"#(\d+)(?:-(\d+))?")
+# "row #2", never a bare "#2": "PR #2" in a step is a pull request (the person's note on #3072, 2026-12-08).
+_CITE = re.compile(r"\brows? #(\d+)(?:-(\d+))?", re.IGNORECASE)
 
 
 def uncited(wish, steps) -> list[dict]:
-    """Waiting rows a left does not carry: a step cites a row as ``#n`` (or ``#n-m``), or by its letter's number."""
+    """Waiting rows a left does not carry: a step cites a row as ``row #n`` (or ``rows #n-m``), or by its letter's number."""
     text = " ".join(steps)
     cited = set()
     for match in _CITE.finditer(text):

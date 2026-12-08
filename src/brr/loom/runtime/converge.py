@@ -100,6 +100,12 @@ def seed(home: Home, clone: Path, strand: str, parent: str) -> dict:
     """
     source = home.room(parent) / "self"
     data: dict = {"parent": parent, "room": str(source)}
+    from .selfrepo import ADOPTED
+    marker = clone / ".git" / ADOPTED
+    if marker.is_file() and marker.read_text(encoding="utf-8").strip() == parent:
+        # The parent's clone itself, moved here: it already stands where the parent stood.
+        data.update(room=str(clone), source="adopted", sha=_sha(clone, "HEAD"))
+        return data
     errors = []
     fetched = None
     if (source / ".git").exists():

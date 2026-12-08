@@ -695,7 +695,7 @@ def test_a_held_send_on_brnrd_dev_opens_its_own_thread_through_the_relay(client,
     from brr.loom.runtime.ledger import read_facts
     from test_loom_relay import FakeClient
 
-    def choose(home):
+    def choose(home, **_):
         if not fuelled:
             raise ValueError("send: --spend found no eligible engine")
         return "codex"

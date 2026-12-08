@@ -530,7 +530,8 @@ def sparse_patterns(paths: list[str], thread: str | None) -> list[str]:
 _SPARSE_SPECIAL = re.compile(r"[*?\[\]\\]|^[#!]| $")
 
 
-def room(home: Path, strand: str, gen: int | None = None, thread: str | None = None) -> Path:
+def room(home: Path, strand: str, gen: int | None = None, thread: str | None = None,
+         parent: str | None = None) -> Path:
     """``home/rooms/<strand>/self``, a ``--shared`` clone on ``strand/<strand>``.
 
     A room that already exists keeps its commits and edits (a reincarnation keeps its
@@ -538,11 +539,14 @@ def room(home: Path, strand: str, gen: int | None = None, thread: str | None = N
     The clone has an empty credential helper. Commit identity is the body's
     environment. A new room is sparse (``sparse_patterns``): media only under
     ``threads/<thread>/``; ``git sparse-checkout disable`` brings in the rest.
+    With a ``parent`` whose room can be handed on, the new room takes the
+    parent's clones instead of cloning (``adopt_room``).
     """
-    return ensure_room(home, strand, gen, thread)[0]
+    return ensure_room(home, strand, gen, thread, parent)[0]
 
 
-def ensure_room(home: Path, strand: str, gen: int | None = None, thread: str | None = None):
+def ensure_room(home: Path, strand: str, gen: int | None = None, thread: str | None = None,
+                parent: str | None = None, facts=()):
     """``room`` and the ``room.repaired`` fact it wrote, or None for a sound room."""
     home = Path(home).resolve()
     strand = _segment(strand, "strand")
@@ -551,6 +555,8 @@ def ensure_room(home: Path, strand: str, gen: int | None = None, thread: str | N
         raise SelfError(f"no self at {source}; init first")
     dest = home / "rooms" / strand / "self"
     report = None
+    if parent and not dest.exists():
+        adopt_room(home, strand, parent, facts)
     if (dest / ".git").exists() or dest.exists():
         report = heal_room(home, strand)
     if not (dest / ".git").exists():
@@ -560,6 +566,95 @@ def ensure_room(home: Path, strand: str, gen: int | None = None, thread: str | N
     pin_clone(dest)
     fact = _record_repair(home, strand, gen, report) if report else None
     return dest, fact
+
+
+# Written in an adopted self clone's .git: the parent whose room it was.
+ADOPTED = "brnrd-adopted"
+
+
+def bounced(facts, strand: str) -> bool:
+    """True when an attempt in ``strand``'s room ended in a bounce notice.
+
+    A bounce names the room's path and asks another thread to land what is
+    left there, by that path, whenever it gets to it (often the thread's next
+    body). Such a room is never handed on: it stays where the notice says.
+    """
+    return any(d.get("reason") == "bounced"
+               for f in facts if f.kind == "attempt.ended" and (f.data or {}).get("strand") == strand
+               for d in (f.data or {}).get("dispositions") or ())
+
+
+# Seconds each busy probe may take on the start path; a timeout means a fresh clone.
+ADOPT_PROBE = 5
+
+
+def adopt_room(home: Path, strand: str, parent: str, facts=()) -> list[str]:
+    """Move ``parent``'s clones into ``strand``'s room; return the names moved.
+
+    A molt or restart used to cost a fresh checkout of every clone, about
+    95 rooms a day for some 25 threads (2026-12-08). The successor now takes
+    the clones whole, edits and unlanded commits included, and renames the
+    self's ``strand/<parent>`` to ``strand/<strand>``. ``port/`` and ``tmp/``
+    stay with the parent's room: a successor never trusts its predecessor's
+    scratch. Nothing moves (and the caller clones fresh, seeding as before)
+    unless every clone can: no body alive in the parent room, no linked
+    worktree, no rebase or merge in progress, and no other clone borrowing
+    its objects. Two proofs come first: ``reap.busy`` (one ``lsof`` and one
+    ``ps``) finds no process with its cwd, an open file or its command line in
+    the parent's room, so a body that outlived its loom keeps its room even
+    when its flock is gone; no attempt in the room ended in a bounce
+    (``bounced``), so a path another thread was told to land from is still
+    there. A probe that fails means a fresh clone. A move is a rename on one filesystem, so a clone is at one
+    path or the other, never lost.
+    """
+    from .home import Home
+    from .loom import body_alive
+    from .reap import borrowers, busy, clones
+
+    home = Path(home).resolve()
+    old = home / "rooms" / _segment(parent, "parent")
+    new = home / "rooms" / _segment(strand, "strand")
+    if old == new or not (old / "self" / ".git").is_dir() or body_alive(old):
+        return []
+    if bounced(facts, old.name):
+        return []
+    try:
+        if old.name in busy(old.parent, timeout=ADOPT_PROBE):
+            return []
+    except (OSError, subprocess.SubprocessError):
+        return []
+    found = [old / "self", *clones(old)]
+    # A scratch clone in the parent's tmp/ is outside the reaper's borrower scan.
+    scratch = [*old.glob("tmp/*/.git/objects/info/alternates"),
+               *old.glob("tmp/*/*/.git/objects/info/alternates")]
+    for clone in found:
+        if not (clone / ".git").is_dir() or (new / clone.name).exists():
+            return []
+        listed = git(clone, "worktree", "list", "--porcelain", check=False)
+        if listed.returncode != 0 or listed.stdout.count("worktree ") != 1:
+            return []
+        if any((clone / ".git" / name).exists()
+               for name in ("rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD")):
+            return []
+        inside = clone.resolve()
+        if borrowers(Home(home), clone) or any(
+                (alt.parents[1] / line.strip()).resolve().is_relative_to(inside)
+                for alt in scratch for line in alt.read_text().splitlines() if line.strip()):
+            return []
+    self_clone = old / "self"
+    head = git(self_clone, "symbolic-ref", "-q", "--short", "HEAD", check=False).stdout.strip()
+    if head == f"strand/{parent}":
+        if git(self_clone, "branch", "-m", head, f"strand/{strand}", check=False).returncode:
+            return []
+    elif git(self_clone, "checkout", "-q", "-b", f"strand/{strand}", check=False).returncode:
+        return []
+    (self_clone / ".git" / ADOPTED).write_text(parent + "\n", encoding="utf-8")
+    new.mkdir(parents=True, exist_ok=True)
+    moved = []
+    for clone in sorted(found, key=lambda c: c.name != "self"):
+        os.rename(clone, new / clone.name)
+        moved.append(clone.name)
+    return moved
 
 
 def _create_room(source: Path, dest: Path, strand: str, thread: str | None = None) -> None:
@@ -1243,12 +1338,18 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
     if home is not None:
         from .notes import hands_section
         hands = hands_section(clone.parent, limit // HANDS_SHARE)
+    # What the person granted to stand, with their words (grants.standing): at most eight
+    # lines of 120 chars, never folded, so a body reads them before it says it cannot.
+    grants = ""
+    if home is not None:
+        from .grants import grants_section
+        grants = grants_section(facts)
 
     spare = core_room(clone)
 
     def recipe_budget() -> str:
         return str(max(0, limit + spare - len(
-            (section + briefing + topics + held + hands + ((cost + "\n") if cost else "")).encode("utf-8"))))
+            (section + briefing + topics + held + grants + hands + ((cost + "\n") if cost else "")).encode("utf-8"))))
 
     env["LOOM_BUDGET_BYTES"] = recipe_budget()
     folded: list[str] = []
@@ -1327,10 +1428,10 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
             if core is not None and Path(core).is_file():
                 with open(core, "a", encoding="utf-8") as handle:
                     handle.write(briefing)
-                if held or hands:
-                    output = insert_briefing(output, held + hands)
+                if held or grants or hands:
+                    output = insert_briefing(output, held + grants + hands)
             else:
-                output = insert_briefing(output, briefing + held + hands)
+                output = insert_briefing(output, briefing + held + grants + hands)
         if proc.returncode == 0 and section:
             output = insert_wishes(output, section)
         if proc.returncode == 0 and topics:
@@ -1339,7 +1440,7 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
             output = cost + "\n" + output
         if proc.returncode == 0 and sizes is not None:
             kept = Path(core).read_text(encoding="utf-8") if core is not None and Path(core).is_file() else ""
-            generated = section + topics + hands + ((cost + "\n") if cost else "")
+            generated = section + topics + grants + hands + ((cost + "\n") if cost else "")
             measured = wake_sizes(
                 Path(sizes), kept + output, briefing=briefing, generated=generated, held=held, legacy_letters=legacy_letters)
             if folded:

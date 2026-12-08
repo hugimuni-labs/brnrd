@@ -383,8 +383,13 @@ def burn_fuel(home) -> tuple[str, float] | None:
     return None
 
 
-def spend_choice(home) -> str | None:
-    """Pin an eligible engine in spend order when there is a choice of engines."""
+def spend_choice(home, *, paced: bool = True) -> str | None:
+    """Pin an eligible engine in spend order when there is a choice of engines.
+
+    ``paced`` is the resident's own initiative rule (``send --spend``): the engine must also be ahead of
+    its initiative pace. A person's letter, such as an aside, passes ``paced=False``: the first engine in
+    spend order above the fuel floor answers it, behind pace or not. ``spend.keep`` stays reserved either way.
+    """
     import time
 
     from .idle import ahead, share_for
@@ -397,12 +402,12 @@ def spend_choice(home) -> str | None:
     candidates = preferences.get("spend.burn", installed)
     now = time.time()
     for shell, windows in _spend_readings(home, installed, candidates, preferences.get("spend.keep"), now):
-        if ahead({"windows": windows}, now, share=share_for(home, shell)):
+        if not paced or ahead({"windows": windows}, now, share=share_for(home, shell)):
             return shell
     line = fuels(home, installed[0])
     where = f" ({line})" if line else ""
-    raise ValueError(f"send: --spend found no eligible engine above the fuel floor "
-                     f"and ahead of its initiative pace{where}")
+    pace = " and ahead of its initiative pace" if paced else ""
+    raise ValueError(f"send: --spend found no eligible engine above the fuel floor{pace}{where}")
 
 
 def prefer(home, role: str, body: str | None) -> None:

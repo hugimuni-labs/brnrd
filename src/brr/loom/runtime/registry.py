@@ -53,7 +53,7 @@ def _kind(kind: str, resource: str, fields: str, writer: str, scope: str, once: 
     return Kind(kind, resource, tuple(fields.split()), tuple(writer.split()), scope, once)
 
 
-CLOSED = ("body", "wish", "pr", "loom", "board", "rest", "draft", "page", "block")
+CLOSED = ("body", "wish", "pr", "loom", "board", "rest", "draft", "page", "block", "grant")
 ROLES = ("loom", "strand", "person")
 SCOPES = ("global", "machine")
 
@@ -107,10 +107,15 @@ REGISTRY = (
     _kind("rest.why",          "rest",    "strand gen why wishes",                            "strand",      "global"),
     _kind("guard.granted",     "letter",  "strand gen thread class target letter wish",       "strand",      "global"),
     _kind("guard.refused",     "letter",  "strand gen thread class target",                   "strand",      "global"),
+    # A person's standing sentence, kept with their words (grants.check); a final mark cites grant:<id>.
+    _kind("grant.standing",    "grant",   "grant letter person quote hand label thread strand", "strand",     "global"),
+    _kind("grant.dropped",     "grant",   "grant thread strand",                              "strand person", "global"),
     _kind("attempt.ended",     "attempt", "thread strand gen ids cause code dispositions evidence", "loom",  "global",  once=True),
     _kind("wake.sizes",        "wake",    "thread strand gen budget total parts folded?",     "loom",        "global",  once=True),
     # Measured on the wake a molt opened, at its first act that moved something.
     _kind("molt.cost",         "molt",    "thread strand gen opened first_s? tokens reset repeated carry_bytes read_bytes", "loom", "global", once=True),
+    # The model the body's engine named at its first reply (seatmodel.py): with no core, the engine's own default.
+    _kind("seat.model",        "seat",    "thread strand gen shell model",                    "loom",        "global",  once=True),
     _kind("port.drained",      "port",    "thread strand gen",                                "loom",        "global",  once=True),
     _kind("update.offered", "update", "install root offer subject old new own dirty pulls omitted?", "loom", "machine"),
     _kind("update.decided", "update", "install root offer tip action why", "loom", "machine"),
