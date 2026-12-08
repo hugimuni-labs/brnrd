@@ -3,6 +3,7 @@
 // GET /v1/loom/beads?since=<hash>, so a letter does not refetch the whole part. /v1/loom/events sends the index hash
 // whenever it moves.
 import type {
+	Bodies,
 	BeadsDelta,
 	Fuel,
 	Index,
@@ -164,24 +165,77 @@ export function modelWord(shell: string, core: string): string {
 export function seatParts(p: Presence | undefined): {
 	engine: string;
 	model: string;
+	how: string;
 	state: string;
 } {
-	if (!p) return { engine: '', model: '', state: '' };
+	if (!p) return { engine: '', model: '', how: '', state: '' };
 	if (!awake(p))
 		return {
 			engine: '',
 			model: '',
+			how: '',
 			state: !p.state || p.state === 'empty' || p.state === 'idle' ? 'resting' : p.state
 		};
 	const body = p.body || p.shell || '';
 	const cut = body.indexOf('/');
 	const shell = cut < 0 ? body : body.slice(0, cut);
-	const core = cut < 0 ? '' : body.slice(cut + 1);
+	// the model the engine named at its first reply wins over the lease's core: with no core it is the only name
+	const core = p.model || (cut < 0 ? '' : body.slice(cut + 1));
 	return {
 		engine: shell ? (ENGINES[shell.toLowerCase()] ?? capital(shell)) : '',
 		model: shell && core ? modelWord(shell, core) : '',
+		how: p.chosen ?? '',
 		state: p.state ?? ''
 	};
+}
+
+// A body choice (`claude/haiku`, `codex`) as a person says it.
+export function bodyWords(choice: string): string {
+	const cut = choice.indexOf('/');
+	const shell = cut < 0 ? choice : choice.slice(0, cut);
+	const engine = ENGINES[shell.toLowerCase()] ?? capital(shell);
+	return cut < 0 ? engine : `${engine} ${modelWord(shell, choice.slice(cut + 1))}`;
+}
+
+function fuelWords(row: Fuel | undefined): string {
+	if (!row) return 'fuel unknown';
+	if (row.gauges?.length)
+		return row.gauges.map((g) => `${g.window} ${g.left_pct}% left`).join(', ');
+	if (row.state === 'unmetered' && !row.error) return 'unmetered';
+	return 'fuel unknown';
+}
+
+// The hover on the seat (issue 3074): what runs and why, the other bodies this install can run with the fuel each has,
+// and how to change it. A person changes it by asking; there is no switch here on purpose.
+export function seatHover(
+	p: Presence | undefined,
+	bodies: Bodies | undefined,
+	fuel: Fuel[] | undefined
+): string {
+	const seat = seatParts(p);
+	const lines: string[] = [];
+	if (seat.engine) {
+		const name = [seat.engine, seat.model].filter(Boolean).join(' ');
+		lines.push(
+			`Running: ${name}${seat.how ? ` (${seat.how})` : ''}${seat.state ? ` · ${seat.state}` : ''}`
+		);
+		if (p?.model_was) {
+			const shell = (p.body || p.shell || '').split('/')[0];
+			lines.push(`New since the last body: it ran ${modelWord(shell, p.model_was)}.`);
+		}
+	} else if (seat.state) lines.push(`Seat ${seat.state}`);
+	const choices = bodies?.choices ?? [];
+	if (choices.length) {
+		lines.push('', 'Bodies this install can run:');
+		for (const choice of choices) {
+			const shell = choice.split('/')[0];
+			const mark = choice === bodies?.default ? ' (default)' : '';
+			const row = (fuel ?? []).find((f) => f.shell === shell);
+			lines.push(`  ${bodyWords(choice)}${mark}: ${fuelWords(row)}`);
+		}
+	}
+	lines.push('', 'Ask brnrd to change it.');
+	return lines.join('\n');
 }
 
 // The resident row, as sentences. Empty when the index has no presence yet.
@@ -333,6 +387,7 @@ function assemble(index: Index, threads: Map<string, ThreadPart>, loose?: Wish[]
 		live,
 		fuel: [...new Map((index.fuel || []).map((s) => [s.shell, s])).values()],
 		presence: index.presence,
+		bodies: index.bodies,
 		machines: index.machines || [],
 		faces: index.faces,
 		drafts: index.drafts,

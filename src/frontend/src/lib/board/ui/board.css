@@ -2801,6 +2801,11 @@
 .brd .conversation-sheet .chat-head:has(.seat-who) h2 {
 	flex: 0 0 auto;
 }
+@container seat-bar (max-width: 420px) {
+	.brd .chat-head .seat-how {
+		display: none;
+	}
+}
 @container seat-bar (max-width: 330px) {
 	.brd .chat-head .seat-engine ~ .seat-state {
 		display: none;

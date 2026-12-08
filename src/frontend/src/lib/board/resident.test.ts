@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { awake, residentClosed, residentText, seatParts } from './parts.ts';
+import { awake, residentClosed, residentText, seatHover, seatParts } from './parts.ts';
 import type { Fuel, Presence } from './types.ts';
 
 const fuel: Fuel[] = [
@@ -191,24 +191,95 @@ describe('awake', () => {
 
 it('the seat names the engine and its model as a person says them, and an empty seat only its rest', () => {
 	const seat = (body: string, state = 'working') => seatParts({ state, body });
-	assert.deepEqual(seat('claude/fable'), { engine: 'Claude', model: 'Fable', state: 'working' });
+	assert.deepEqual(seat('claude/fable'), {
+		engine: 'Claude',
+		model: 'Fable',
+		how: '',
+		state: 'working'
+	});
 	assert.deepEqual(seat('claude/opus', 'holding'), {
 		engine: 'Claude',
 		model: 'Opus',
+		how: '',
 		state: 'holding'
 	});
 	assert.equal(seat('claude/claude-fable-5-2').model, 'Fable 5.2');
 	assert.equal(seat('claude/claude-haiku-4-5-20251001').model, 'Haiku 4.5');
 	assert.equal(seat('codex/gpt-6.1-sol').model, 'GPT-6.1-Sol');
-	assert.deepEqual(seat('grok/grok-4.7'), { engine: 'Grok', model: '4.7', state: 'working' });
+	assert.deepEqual(seat('grok/grok-4.7'), {
+		engine: 'Grok',
+		model: '4.7',
+		how: '',
+		state: 'working'
+	});
 	// the harness picks the model: the engine alone
-	assert.deepEqual(seat('claude'), { engine: 'Claude', model: '', state: 'working' });
+	assert.deepEqual(seat('claude'), { engine: 'Claude', model: '', how: '', state: 'working' });
 	// nobody in the seat: the resting state, no engine and no model, though the last body is known
 	assert.deepEqual(seatParts({ state: 'empty', last_body: 'claude/fable', shell: 'claude' }), {
 		engine: '',
 		model: '',
+		how: '',
 		state: 'resting'
 	});
 	assert.equal(seatParts({ state: 'parked', last_body: 'claude/fable' }).state, 'parked');
-	assert.deepEqual(seatParts(undefined), { engine: '', model: '', state: '' });
+	assert.deepEqual(seatParts(undefined), { engine: '', model: '', how: '', state: '' });
+});
+
+it('the seat names the model the engine reported, and how the body was chosen (3074)', () => {
+	// no core on the lease: the engine's default, named only by what it reported
+	assert.deepEqual(
+		seatParts({ state: 'working', body: 'claude', model: 'claude-opus-5-5', chosen: 'default' }),
+		{ engine: 'Claude', model: 'Opus 5.5', how: 'default', state: 'working' }
+	);
+	// the reported id wins over the alias on the lease
+	assert.equal(
+		seatParts({ state: 'working', body: 'claude/haiku', model: 'claude-haiku-5-5' }).model,
+		'Haiku 5.5'
+	);
+	assert.equal(
+		seatParts({ state: 'working', body: 'codex', model: 'gpt-6.1-sol' }).model,
+		'GPT-6.1-Sol'
+	);
+});
+
+it('the seat hover lists the bodies with their fuel and says how to change it (3074)', () => {
+	const text = seatHover(
+		{
+			state: 'working',
+			body: 'claude',
+			model: 'claude-opus-5-5',
+			chosen: 'default',
+			model_was: 'claude-opus-5-4'
+		},
+		{ default: 'claude', choices: ['claude', 'claude/haiku', 'codex'] },
+		[
+			{
+				shell: 'claude',
+				gauges: [
+					{ window: 'session', left_pct: 73 },
+					{ window: 'week', left_pct: 93 }
+				]
+			},
+			{ shell: 'codex', gauges: [{ window: 'week', left_pct: 2 }] }
+		]
+	);
+	assert.equal(
+		text,
+		[
+			'Running: Claude Opus 5.5 (default) · working',
+			'New since the last body: it ran Opus 5.4.',
+			'',
+			'Bodies this install can run:',
+			'  Claude (default): session 73% left, week 93% left',
+			'  Claude Haiku: session 73% left, week 93% left',
+			'  Codex: week 2% left',
+			'',
+			'Ask brnrd to change it.'
+		].join('\n')
+	);
+	// an empty seat still says what could run and how to change it
+	assert.equal(
+		seatHover({ state: 'empty' }, undefined, undefined),
+		'Seat resting\n\nAsk brnrd to change it.'
+	);
 });

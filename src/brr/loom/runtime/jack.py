@@ -1356,6 +1356,8 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
         _saw(room, stdin_text)
         from .moltcost import observe as molt_observe
         molt_observe(room, stdin_text)
+        from .seatmodel import observe as model_observe
+        _soft(room, model_observe, room, stdin_text)
         guarded = "\n".join(filter(None, (guarded, _lib_changes(room))))
         _note_tool(room, stdin_text)
         if _delegate_call(stdin_text):

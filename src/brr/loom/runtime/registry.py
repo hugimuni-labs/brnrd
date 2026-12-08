@@ -111,6 +111,8 @@ REGISTRY = (
     _kind("wake.sizes",        "wake",    "thread strand gen budget total parts folded?",     "loom",        "global",  once=True),
     # Measured on the wake a molt opened, at its first act that moved something.
     _kind("molt.cost",         "molt",    "thread strand gen opened first_s? tokens reset repeated carry_bytes read_bytes", "loom", "global", once=True),
+    # The model the body's engine named at its first reply (seatmodel.py): with no core, the engine's own default.
+    _kind("seat.model",        "seat",    "thread strand gen shell model",                    "loom",        "global",  once=True),
     _kind("port.drained",      "port",    "thread strand gen",                                "loom",        "global",  once=True),
     _kind("update.offered", "update", "install root offer subject old new own dirty pulls omitted?", "loom", "machine"),
     _kind("update.decided", "update", "install root offer tip action why", "loom", "machine"),
