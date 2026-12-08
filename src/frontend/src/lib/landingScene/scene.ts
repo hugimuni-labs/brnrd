@@ -1352,7 +1352,21 @@ vec3 obsEnv(vec3 d) {
       float platePx = 1.0 / max(min(fwL.x, min(fwL.y, fwL.z)), 1e-4);
       float near = smoothstep(40.0, 220.0, platePx) * uSmear;
       float lod = max(-log2(mag) + 2.0 * uPolish, near * (2.0 + log2(max(mag, 1.0))));
-      envC += textureCubeLodEXT(uCube, rW, lod).rgb * uReal;
+      /* a coarse level magnified shows its texels as blocks, and a smeared edge as a staircase of them: past level one the lookup is a tent of eight taps a texel of that level apart, so the blocks melt into a gradient */
+      if (lod > 1.0) {
+        vec3 t1 = normalize(cross(rW, abs(rW.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+        vec3 t2 = cross(rW, t1);
+        float tA = texA * exp2(lod) * smoothstep(1.0, 2.0, lod);
+        vec3 acc = textureCubeLodEXT(uCube, rW, lod).rgb * 2.0;
+        for (int i = 0; i < 8; i++) {
+          float a = float(i) * 0.7854 + 0.3927;
+          float r = (i - (i / 2) * 2 == 0) ? 1.0 : 0.55;
+          acc += textureCubeLodEXT(uCube, normalize(rW + tA * r * (cos(a) * t1 + sin(a) * t2)), lod).rgb;
+        }
+        envC += acc * 0.1 * uReal;
+      } else {
+        envC += textureCubeLodEXT(uCube, rW, lod).rgb * uReal;
+      }
 #else
       envC += textureCube(uCube, rW, 2.0 * uPolish).rgb * uReal;
 #endif
