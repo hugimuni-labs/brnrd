@@ -22,7 +22,7 @@ def tool(directory, name, text):
 def room(tmp_path):
     binary = tmp_path / 'bin'
     binary.mkdir()
-    for name in ['grep', 'mktemp', 'mkdir', 'rm', 'sh', 'git', 'sed', 'env', 'id']:
+    for name in ['grep', 'mktemp', 'mkdir', 'rm', 'sh', 'git', 'sed', 'env', 'id', 'sleep']:
         (binary / name).symlink_to(shutil.which(name))
     tool(binary, 'claude', 'exit 0\n')
     tool(binary, 'gh', 'exit 0\n')
@@ -292,6 +292,34 @@ def test_shim_first_on_path_needs_no_warning(room):
     result = run(room, dry=False)
     assert result.returncode == 0, result.stderr
     assert 'uv tool uninstall' not in result.stdout + result.stderr
+
+
+def test_a_login_shell_that_waits_is_killed_at_its_bound(room):
+    # An rc file that waits (a tmux attach, a passphrase prompt) must not hold the installer.
+    import time
+    tmp, binary, env = room
+    checkout(room)
+    # env -i drops TRACE for the login shell: it writes beside it by absolute path.
+    tool(binary, 'loginsh', f'printf "login\\n" >> {tmp / "login"}\nsleep 60 &\nsleep 60\n')
+    env['BRNRD_SHELL_CHECK_SECONDS'] = '1'
+    started = time.monotonic()
+    result = run(room, dry=False)
+    assert result.returncode == 0, result.stderr
+    assert time.monotonic() - started < 20
+    assert (tmp / 'login').read_text() == 'login\n'
+
+
+def test_brnrd_update_skips_the_login_shell_probe(room):
+    tmp, binary, env = room
+    checkout(room)
+    tool(binary, 'loginsh', f'printf "login\\n" >> {tmp / "login"}\n')
+    result = run(room, dry=False)
+    assert result.returncode == 0, result.stderr
+    assert (tmp / 'login').read_text() == 'login\n'  # probed without the word
+    env['BRNRD_SHELL_CHECK'] = 'skip'
+    result = run(room, dry=False)
+    assert result.returncode == 0, result.stderr
+    assert (tmp / 'login').read_text() == 'login\n'  # and not again with it
 
 
 @pytest.mark.parametrize('shape', ['launcher-source', 'current'])

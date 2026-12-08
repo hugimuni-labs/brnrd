@@ -80,7 +80,9 @@ def refresh(root: Path) -> None:
     from .install_checkout import managed_source
     if managed_source(root):
         env = {**os.environ, "BRNRD_DEV_DIR": str(root), "BRNRD_ROOT": str(entry.root()),
-               "BRNRD_INSTALL_THEN": "setup"}
+               "BRNRD_INSTALL_THEN": "setup",
+               # The login-shell probe reads rc files that can wait; brnrd doctor says the same.
+               "BRNRD_SHELL_CHECK": "skip"}
         env.pop("PYTHONPATH", None)
         print("refreshing the interpreter and the loom service: docs/public/install.sh", flush=True)
         subprocess.run(["sh", str(root / "docs" / "public" / "install.sh")], env=env, check=True,
