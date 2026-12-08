@@ -63,9 +63,10 @@ def test_a_room_with_no_checkout_goes_after_a_day_and_a_keep_reason_still_keeps_
     (held / "port").mkdir()
     (held / "tmp").mkdir()
     young = _ended(home, "young", "0001-young", 0)
-    loose = _ended(home, "loose", "0001-loose", 2)
+    # The age is asked first. Eight days is past the week, so these two reach the keep they name.
+    loose = _ended(home, "loose", "0001-loose", 8)
     (loose / "note.md").write_text("only here")
-    dirty = _ended(home, "dirty", "0001-dirty", 2)
+    dirty = _ended(home, "dirty", "0001-dirty", 8)
     (dirty / "self" / "work.md").write_text("not committed")
     lines = []
     reap.Reaper(home, lambda _home, line: lines.append(line)).reap()
