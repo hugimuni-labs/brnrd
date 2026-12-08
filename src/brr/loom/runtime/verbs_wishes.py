@@ -863,7 +863,7 @@ def _left_fact(args, facts, by):
         raise ValueError(
             f"--left drops {len(dropped)} waiting row(s) of the person's on {args.id}: "
             + " | ".join(row_line(r, 80) for r in dropped)
-            + ". Cite each in a step (#n or its letter number), or settle it first: "
+            + ". Cite each in a step (row #n or its letter number), or settle it first: "
             f"wish {args.id} --need <n> --met <kind:ref>, or --dropped --say <their letter>")
     data = {"wish": args.id, "steps": [] if steps == ["same"] else steps,
             "gen": _gen(facts, by.removeprefix("strand:"))}

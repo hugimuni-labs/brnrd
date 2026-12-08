@@ -2,8 +2,8 @@
 import os
 import time
 
-from brr.loom.runtime.ledger import inject_letter, read_facts
-from brr.loom.runtime.port import parse_frontmatter
+from brr.loom.runtime.ledger import append, inject_letter, read_facts
+from brr.loom.runtime.port import fact_from_port, parse_frontmatter
 from brr.loom.runtime.raises import questions
 from brr.loom.runtime.wishes import wishes
 from test_wishes import command, ledger  # noqa: F401  (ledger is a fixture)
@@ -80,3 +80,37 @@ def test_an_unchanged_ask_is_raised_once_a_day_until_the_person_writes(ledger):
     inject_letter(home.root, to="thread:work", body="back now")
     command(home, seat, "send", "--to", TO, f"Merge it? &{ask.id}")
     assert sent(seat, again)["links"].split() == [ask.id]
+
+
+def test_a_reply_to_a_letter_from_a_thread_with_an_open_ask_says_whether_it_answers(ledger):
+    """12805, 2026-12-07: the cut list went to him from a thread with an open ask and
+    linked nothing, so his reply to it answered nothing. Now that letter carries the
+    ask as ``about`` (not a raise), and the body's reply to his letter must say
+    whether it answers: --wish <ask> stamps it as the answer, --not-answer leaves it open."""
+    home, seat = ledger
+    channel(home)
+    person_wish(home, seat, "Ship the parser")
+    command(home, seat, "send", "--to", TO, "Cut these three?")
+    ask, = asks(home)
+    cut = command(home, seat, "send", "--to", TO, "The cut list: a, b, c.")
+    fm = sent(seat, cut)
+    assert fm["about"].split() == [ask.id] and "links" not in fm
+    append(home, fact_from_port(fm, "s-aaaa-test", 1))
+
+    agreed = inject_letter(home.root, to="thread:work", body="yes, cut all three", re=cut)
+    refused = command(home, seat, "send", "--re", agreed, "--to", TO, "on it", ok=False)
+    assert ask.id in refused and "--not-answer" in refused and "--wish <ask>" in refused
+    command(home, seat, "send", "--re", agreed, "--to", TO, "--wish", ask.id, "on it")
+    assert wishes(read_facts(home))[ask.id].answer == agreed
+
+    # A reply that answers nothing says so once; the next reply to the same letter is not asked again.
+    command(home, seat, "send", "--to", TO, "Rename it too?")
+    second = next(w for w in asks(home) if w.open and w.id != ask.id)
+    note = command(home, seat, "send", "--to", TO, "Renames are cheap.")
+    append(home, fact_from_port(sent(seat, note), "s-aaaa-test", 1))
+    aside = inject_letter(home.root, to="thread:work", body="how was lunch", re=note)
+    assert second.id in command(home, seat, "send", "--re", aside, "--to", TO, "fine", ok=False)
+    passed = command(home, seat, "send", "--re", aside, "--to", TO, "--not-answer", second.id, "fine")
+    append(home, fact_from_port(sent(seat, passed), "s-aaaa-test", 1))
+    command(home, seat, "send", "--re", aside, "--to", TO, "and dessert")
+    assert wishes(read_facts(home))[second.id].open

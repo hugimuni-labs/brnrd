@@ -172,11 +172,13 @@ def test_a_left_written_from_memory_cannot_drop_his_rows(ledger):
     assert f"rooms are cleaned when a worker ends ({clean})" in refused and f"({same})" in refused
     assert wishes(read_facts(home))[ident].left is None
     # One cited by number, one by his letter's number: carried.
-    command(home, seat, "wish", ident, "--left", "#1 reaper for finished rooms", "--left", f"room reuse on molt ({same})")
+    # "PR #1" names a pull request, not row 1 (his note on #3072).
+    assert "drops 1" in command(home, seat, "wish", ident, "--left", "PR #1 reaper", "--left", f"reuse ({same})", ok=False)
+    command(home, seat, "wish", ident, "--left", "row #1 reaper for finished rooms", "--left", f"room reuse on molt ({same})")
     # `same` restates a left that carries them; a met row no longer needs a citation.
     command(home, seat, "wish", ident, "--left", "same")
     command(home, seat, "wish", ident, "--need", "1", "--met", "letter:x")
-    command(home, seat, "wish", ident, "--left", "#2 room reuse on molt")
+    command(home, seat, "wish", ident, "--left", "row #2 room reuse on molt")
     assert "drops 1" in command(home, seat, "wish", ident, "--left", "something else", ok=False)
 
 

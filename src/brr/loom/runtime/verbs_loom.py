@@ -160,6 +160,8 @@ def _send(argv: list[str]) -> int:
     parser.add_argument("--without", metavar="N,N",
                         help="a forwarded letter's child wish leaves these parent rows out, recorded")
     parser.add_argument("--chatter", action="store_true", help="cites the --re letter as no wish")
+    parser.add_argument("--not-answer", dest="not_answer", action="append", default=[], metavar="ASK",
+                        help="an open ask the --re letter's thread carried that this person letter does not answer")
     parser.add_argument("--correction", metavar="PATH", help="the --re letter changes this page, scar or README")
     parser.add_argument("--silent", metavar="KIND", help="joke, test or mistake: one word or a --note")
     parser.add_argument("--hold", metavar="WHY", help="out-of-pattern or sender-mismatch: this send is the check")
@@ -269,7 +271,7 @@ def _send(argv: list[str]) -> int:
             wish=args.wish, budget=None if args.budget is None else parse_tokens(args.budget),
             chatter=chatter, ask_for=args.ask_for, triage=branches[0] if branches else None,
             echo=echo, reopen=args.reopen is not None, attach=attach, page=page,
-            without=args.without,
+            without=args.without, not_answer=args.not_answer,
         )
     except (PortError, SelfError, ValueError, OSError) as exc:
         return refuse("send", f"{exc}{_ready_reply(room, args, argv, exc, branches, chatter)}")
