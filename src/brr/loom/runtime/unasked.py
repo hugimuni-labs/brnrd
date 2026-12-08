@@ -4,7 +4,7 @@ The property is who ends the wait. ``pr:``, ``letter:`` and ``wish:`` end on an
 act the loom sees, and ``ci:``, ``file:`` and ``cond:`` on the machine; their
 words name what comes after. An ``at:`` park or a prose park is ended by a clock
 or by nobody, so its words are the only record of what it waits on. When those
-words name a person's act (his pick, his go, Arseni's read, he merges), nothing
+words name a person's act (their pick, their go, Arseni's read, the person merges), nothing
 shows the person they owe it unless an ask stands in the wish's family, or the
 wish is delivered and waits on their verdict in plain view. Such a park is
 refused, and the refusal prints the ask to file (w-mgx92img2j71).
@@ -14,15 +14,21 @@ from __future__ import annotations
 
 import re
 
+from .idle import WAITS_ON
+
+# The pronouns a reading uses for the person, by role, from the one list the loom keeps (idle.WAITS_ON);
+# unpacking fails loudly if that list changes shape.
+_OWNS, _OWNS_OR_OBJ, _, _OBJ, _SUBJ, _SUBJ_F, _ = WAITS_ON.split("|")
+
 #: Waits ended by something other than the words: a person's act the loom sees, or the machine.
 ENDED = ("pr:", "letter:", "wish:", "ci:", "file:", "cond:")
 
-#: A person's act, as a noun after a possessive: "his pick", "Arseni's read".
+#: A person's act, as a noun after a possessive: "<their> pick", "Arseni's read".
 NOUNS = ("word", "words", "go", "yes", "ok", "okay", "nod", "pick", "picks", "answer", "answers", "reply",
          "read", "reading", "reaction", "decision", "call", "choice", "approach", "merge", "review",
          "approval", "verdict", "acceptance", "sign-off", "look", "check", "rehearsal", "feedback",
          "input", "steer", "edits", "comments", "confirmation", "judgement", "judgment")
-#: The same act as a verb: "until he accepts", "and he merges".
+#: The same act as a verb: "until <they> accept", "and the person merges".
 VERBS = ("answers", "replies", "reads", "picks", "decides", "merges", "accepts", "approves", "reviews",
          "says", "chooses", "checks", "looks", "signs", "agrees", "confirms", "rehearses", "responds")
 
@@ -33,28 +39,36 @@ def _alternation(words) -> str:
 
 def _patterns(names: tuple[str, ...]):
     who = "".join(f"|{re.escape(n)}" for n in names)
-    possessive = rf"his|her|(?:the person{who})['’]s"
-    subject = rf"he|she|the person{who}"
-    # Up to two words between: "his explicit go", "his three picks", "Arseni's signed-in rehearsal".
+    possessive = rf"{_OWNS}|{_OWNS_OR_OBJ}|(?:the person{who})['’]s"
+    subject = rf"{_SUBJ}|{_SUBJ_F}|the person{who}"
+    # Up to two words between: "<their> explicit go", "<their> three picks", "Arseni's signed-in rehearsal".
     noun = rf"\b(?:{possessive})\s+(?:[\w-]+\s+){{0,2}}?(?:{_alternation(NOUNS)})\b"
     verb = rf"\b(?:{subject})\s+(?:\w+\s+)?(?:{_alternation(VERBS)})\b"
-    source = rf"\b(?:word|reply|answer|go|yes|ok)\s+from\s+(?:him|her|the person{who})\b"
+    source = rf"\b(?:word|reply|answer|go|yes|ok)\s+from\s+(?:{_OBJ}|{_OWNS_OR_OBJ}|the person{who})\b"
     return [re.compile(p, re.IGNORECASE) for p in (noun, verb, source)]
 
 
-#: A body of this home acting first: "inbox opens the PR and he merges" waits on the inbox, then on him.
+#: A body of this home acting first: "inbox opens the PR and <they> merge" waits on the inbox, then on the person.
 _BODY_FIRST = re.compile(r"\b(?:inbox|worker|the loom)\b", re.IGNORECASE)
+#: The body asking at the park's time: "at the 07:00Z pass file the ask for <their> pick" waits on the body,
+#: which wakes on the clock and files it in the person's day. Read only on an ``at:`` park: a prose park has no time to wake at.
+_ASKS_FIRST = re.compile(r"\b(?:file|files|filing|raise|raises|open|opens)\s+(?:the|an|my)\s+ask\b"
+                         rf"|\bask(?:s|ing)?\s+(?:{_OBJ}|{_OWNS_OR_OBJ}|them|the person)\b", re.IGNORECASE)
 
 
-def person_act(text: str, names=()) -> str | None:
-    """The span of ``text`` naming the person's act it waits on first, or None. ``names``: the home's people."""
+def person_act(text: str, names=(), clock: bool = False) -> str | None:
+    """The span of ``text`` naming the person's act it waits on first, or None. ``names``: the home's people.
+    ``clock``: the park is ``at:`` a time, so a body that says it files the ask then waits on itself."""
     text = text or ""
     names = tuple(n for n in names if n)
     found = [m for p in _patterns(names) if (m := p.search(text))]
     if not found:
         return None
     first = min(found, key=lambda m: m.start())
-    return None if _BODY_FIRST.search(text[:first.start()]) else first.group(0)
+    before = text[:first.start()]
+    if _BODY_FIRST.search(before) or (clock and _ASKS_FIRST.search(before)):
+        return None
+    return first.group(0)
 
 
 def people(facts) -> tuple[str, ...]:
@@ -88,18 +102,22 @@ def check(found: dict, ident: str, on: str | None, reading: str, names=()) -> No
     if on and on.startswith(ENDED):
         return
     wish = found.get(ident)
-    if wish is None or wish.sender == "resident" or wish.state == "delivered":
+    # An ask parked is the ask itself on the board. Own-origin wishes are sender "self" and are checked.
+    if wish is None or (wish.sender == "resident" and wish.parent) or wish.state == "delivered":
         return
-    act = person_act(reading.removeprefix("waiting:").strip(), names)
+    at = bool(on and on.startswith("at:"))
+    act = person_act(reading.removeprefix("waiting:").strip(), names, clock=at)
     if act is None or open_ask(found, ident) is not None:
         return
-    clock = f" --default-at {on[3:]}" if on and on.startswith("at:") else ""
+    clock = f" --default-at {on[3:]}" if at else ""
     what = "a clock" if clock else "nothing the loom watches"
     raise ValueError(
         f"this park waits on a person (\"{act}\"), and nothing on the board shows them they owe it: "
         f"no open ask under {ident}, and its wait is {what}.\n"
         "File the ask; the board shows it with your recommendation, and their reply ends the wait"
         + (" (at the time, you are woken with your rec)" if clock else "")
+        + (". If they are asleep, keep the clock and say the ask is yours to file then, before their act:"
+           f" \"at {on[3:]} file the ask for {act}\" waits on you" if clock else "")
         + ". Or wait on what the loom can see: pr:<owner/repo>#N, letter:<id>, wish:<ask id>."
         + " If the work is done and only their verdict is left, deliver it (--result … --deliver):"
         " the board shows a delivery as theirs to judge."

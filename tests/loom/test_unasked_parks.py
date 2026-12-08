@@ -2,7 +2,11 @@
 import re
 
 from brr.loom.runtime.ledger import read_facts
-from brr.loom.runtime.unasked import person_act
+from types import SimpleNamespace
+
+import pytest
+
+from brr.loom.runtime.unasked import check, person_act
 from brr.loom.runtime.wishes import wishes
 from test_wishes import command, heard, ledger  # noqa: F401 - fixture
 
@@ -17,6 +21,8 @@ def test_a_clock_park_on_his_pick_is_refused_with_the_ask_to_file(ledger):
     refused = command(home, seat, "wish", ident, "--read", TONIGHT,
                       "--wait", "at:2030-01-01T07:00:00Z", ok=False)
     assert "his pick" in refused and "no open ask" in refused
+    # The night route is named: the ask is the body's to file at the park's time.
+    assert '"at 2030-01-01T07:00:00Z file the ask for his pick" waits on you' in refused
     # The refusal ends with the ask to file, copyable, keeping the park's time as the ask's default.
     example = refused.rsplit("e.g. ", 1)[1]
     assert re.match(rf'brnrd runtime ask ".+\?" --for {ident} --rec ".+" --default-at 2030-01-01T07:00:00Z', example)
@@ -72,3 +78,27 @@ def test_the_words_that_name_his_act():
                  # The inbox acts first; the wait is on it, and his merge comes after.
                  "inbox opens the PR from loom/install-line 6474feaa and he merges"):
         assert not person_act(text, names), text
+
+
+def test_a_night_park_that_files_the_ask_at_its_time_waits_on_the_body(ledger):
+    home, seat = ledger
+    ident = heard(home, seat, "Free disk space")
+    night = "waiting: at the 07:00Z pass file the ask for his pick of list B, in his day"
+    command(home, seat, "wish", ident, "--read", night, "--wait", "at:2030-01-01T07:00:00Z")
+    # With no clock to wake on, the same words wait on nobody: refused.
+    other = heard(home, seat, "Draw the pictures")
+    refused = command(home, seat, "wish", other, "--read", night, ok=False)
+    assert "his pick" in refused
+
+
+def _wish(ident, sender, parent=None):
+    return SimpleNamespace(id=ident, sender=sender, parent=parent, state="heard", open=True)
+
+
+def test_only_an_ask_is_skipped_an_own_wish_on_his_word_is_checked():
+    reading = "waiting: his word on the pictures"
+    ask = {"w-p": _wish("w-p", "person"), "w-a": _wish("w-a", "resident", parent="w-p")}
+    check(ask, "w-a", None, reading)  # the ask is itself the board's record
+    for wish in (_wish("w-o", "self"), _wish("w-o", "resident")):  # own-origin; onboarding (no parent)
+        with pytest.raises(ValueError, match="his word"):
+            check({"w-o": wish}, "w-o", None, reading)
