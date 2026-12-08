@@ -142,14 +142,17 @@ jobs:
           docker tag "$GHCR_IMAGE:${{ steps.image.outputs.tag }}" "$SCW_REGISTRY_IMAGE:${{ steps.image.outputs.tag }}"
           docker push "$SCW_REGISTRY_IMAGE:${{ steps.image.outputs.tag }}"
 
-  # Constrained: at most one rollout per ref in flight at a time, and a
-  # superseded one is cancelled outright (#1039 — four builds in three
-  # minutes overlapped freely and prod ended up serving whichever deploy
-  # step finished last, with no relationship to commit order). Cancelling
-  # here is the right call precisely because it does *not* touch the
-  # image: `build` already pushed this commit's `sha-<7>` tag to both
-  # registries, so a cancelled rollout loses only a container update
-  # that a newer commit is already about to redo.
+  # Constrained: at most one rollout per ref in flight at a time (#1039 —
+  # four builds in three minutes overlapped freely and prod ended up
+  # serving whichever deploy step finished last, with no relationship to
+  # commit order). A later rollout queues behind the running one instead
+  # of cancelling it: `deploy` starts when its own `build` finishes, so
+  # the later arrival can be the *older* commit. On 2026-12-08 fbdd406f's
+  # deploy cancelled 9900e224's mid-rollout at 11:15:09Z and then, rightly,
+  # declined as out of order; had the cancel landed before 9900e224's PATCH,
+  # main would have stayed undeployed. Queued, the older one reaches
+  # scripts/scw_rollout.py's ordering guard after the newer one is done
+  # and backs off there.
   deploy:
     name: Deploy the mirrored image
     needs: build
@@ -157,7 +160,7 @@ jobs:
     runs-on: ubuntu-latest
     concurrency:
       group: scw-rollout-${{ github.ref }}
-      cancel-in-progress: true
+      cancel-in-progress: false
     env:
       SCW_REGISTRY_IMAGE: ${{ secrets.SCW_REGISTRY_IMAGE }}
       SCW_SECRET_KEY: ${{ secrets.SCW_SECRET_KEY }}
