@@ -130,6 +130,38 @@ def test_a_container_wedged_in_a_transient_state_fails_the_release(monkeypatch):
     assert sum(sleeps) >= 300.0
 
 
+def test_a_slow_start_after_the_patch_names_the_outage_risk_once(monkeypatch, capsys):
+    # deploy-gap, 2026-12-08: run 48031787356 printed `pending` 55 times and
+    # then a bare timeout, while brnrd.dev answered 503. The warning arrives
+    # while it is happening, once, and the error carries it again.
+    api = _Api(["pending"] * 200)
+    _install(monkeypatch, api)
+    with pytest.raises(SystemExit) as excinfo:
+        mod.wait_settled("https://api/x", "tok", timeout_s=300.0, warn_after_s=120.0)
+    out = capsys.readouterr().out
+    assert out.count("::warning::") == 1
+    warning = next(line for line in out.splitlines() if line.startswith("::warning::"))
+    assert "after 120s" in warning and "Connection refused" in warning
+    assert "Cockpit" in str(excinfo.value)
+
+
+def test_a_quick_start_and_the_pre_patch_wait_stay_quiet(monkeypatch, capsys):
+    _install(monkeypatch, _Api(["pending"] * 10 + ["ready"]))
+    assert mod.wait_settled("https://api/x", "tok", warn_after_s=120.0) == "ready"
+    _install(monkeypatch, _Api(["pending"] * 200))
+    with pytest.raises(SystemExit) as excinfo:
+        mod.wait_settled("https://api/x", "tok", timeout_s=300.0)
+    assert "::warning::" not in capsys.readouterr().out
+    assert "Cockpit" not in str(excinfo.value)
+
+
+def test_the_rollout_warns_on_the_wait_after_the_patch(monkeypatch, capsys):
+    api = _Api(["ready"] + ["pending"] * 30 + ["ready"])
+    _install(monkeypatch, api)
+    assert mod.rollout("rg.fr-par.scw.cloud/brnrd/brnrd:sha-abc1234", "cid", "tok") == 0
+    assert "::warning::still 'pending' after 1" in capsys.readouterr().out
+
+
 # ── the PATCH: retry a 409, surface anything else ────────────────────
 
 

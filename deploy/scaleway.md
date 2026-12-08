@@ -86,6 +86,19 @@ the old version is decommissioned only once the new one is fully serving. In
 practice the visible effect is that a daemon's 25 s inbox long-poll takes one
 dropped connection and reconnects.
 
+**That holds only while the new revision opens its port quickly.** The app
+runs its startup migrations in `create_app`, before uvicorn binds, against the
+database the old revision is serving from. Until 2026-12-08 every start sent
+`ADD COLUMN IF NOT EXISTS` and friends, which take a table lock before finding
+nothing to do; one of them queued behind a long-poll's open read stalled
+every later request on that table. The old revision stopped answering and the
+new one stayed `pending`: 2026-10-29 (Scaleway: *"Container is unable to start
+OR is not listening on port 8000"*), 2026-11-23, and 2026-12-08 09:42–09:51Z
+(503 *Connection refused*). `src/brnrd/migrations.py` now skips settled DDL and
+bounds every lock wait with `lock_timeout`; its module docstring has the rule.
+`scripts/scw_rollout.py` warns at 120 s of `pending` after the PATCH, because a
+healthy revision is ready in about 40 s.
+
 **A failed deploy is a 24-hour fuse, not a no-op.** Scaleway supports no
 versioning and no automatic rollback. After a failed deployment the previous
 version keeps answering for up to 24 hours; then *both* the failed and the
