@@ -2,7 +2,7 @@
 	import type { Letter, Thread } from '../types.ts';
 	import { ledger, threadWishes, type LedgerRow } from '../ledger.ts';
 	import { leftFor, wishRowsTitle } from '../needs.ts';
-	import { deliveries, wishState, verdictMark } from '../item.ts';
+	import { answeredInLetter, deliveries, wishState, verdictMark } from '../item.ts';
 	import { allCalls, answered, callsForThread } from '../calls.ts';
 	import { timelineWishes } from '../timeline.ts';
 	import { stageOf } from '../stages.ts';
@@ -160,6 +160,7 @@
 					</div>
 				{/each}
 				{#each closedAsks.filter((ask) => ask.parent === w.wish) as ask (ask.wish)}
+					{@const inLetter = answeredInLetter(ask)}
 					<div
 						class="outline-row"
 						class:highlight={b.highlight === ask.wish + ':ask'}
@@ -167,9 +168,28 @@
 					>
 						<Mark m={{ kind: 'ask', state: 'done' }} />
 						<span class="outline-text">{ask.line}</span>
-						<span class="outline-state"
-							>answered {hm(ask.verdict?.at ?? ask.stamps.at(-1)?.at)}</span
-						>
+						{#if inLetter}
+							<span class="outline-state" data-answered-in={inLetter.ref}
+								>answered in your message at {hm(
+									b.model?.byId.get(inLetter.ref ?? '')?.at ?? inLetter.at
+								)}</span
+							>
+							{#if b.askReceipt(ask.wish)}
+								<span role="status">{b.askReceipt(ask.wish)}</span>
+							{:else}
+								<button
+									type="button"
+									data-act="undo"
+									disabled={b.sending.has(ask.wish)}
+									onclick={() =>
+										b.actOnAsk(ask.wish, ask.thread ?? t.id, 'reopen', inLetter.id)}>undo</button
+								>
+							{/if}
+						{:else}
+							<span class="outline-state"
+								>answered {hm(ask.verdict?.at ?? ask.stamps.at(-1)?.at)}</span
+							>
+						{/if}
 					</div>
 				{/each}
 				{#each shipped as delivery, i (delivery.result.delivery_id ?? i)}

@@ -1,4 +1,4 @@
-import { residentClose } from '../item.ts';
+import { answeredInLetter, residentClose } from '../item.ts';
 // The board's live state: the parts Store, what the person has opened, the outline and the composer. One instance
 // per page, handed to every component by context; the logic it calls is the tested modules one level up.
 import { getContext, setContext, tick } from 'svelte';
@@ -973,7 +973,9 @@ export class Board {
 		if (!this.model || this.model.partial || (!this.askReceipts.size && !this.askErrors.size))
 			return;
 		const active = allCalls(this.model.threads).filter((call) => call.actionable && !call.closed);
-		const pending = new SvelteSet(this.model.wishes.filter(residentClose).map((w) => w.wish));
+		const pending = new SvelteSet(this.model.wishes
+				.filter((w) => residentClose(w) || answeredInLetter(w))
+				.map((w) => w.wish));
 		const visible = (wish: string) =>
 			pending.has(wish) || active.some((call) => call.wish === wish);
 		let changed = false;

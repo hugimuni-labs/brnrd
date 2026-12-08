@@ -323,6 +323,11 @@ def _answer(asked: list[Wish], letters: dict, ordered: list[Fact]) -> None:
         for link in links:
             linking.setdefault(link, []).append(ident)
     for ask in asked:
+        verdict = ask.verdict or {}
+        if verdict.get("as") == "answered" and verdict.get("ref") in letters:
+            # The resident stamped the person's letter that answered it (wish <ask> --met letter:).
+            ask.answer = verdict["ref"]
+            continue
         if ask.id in closed or ask.answered_by != "reply":
             ask.answer = closed.get(ask.id, "")
             continue
@@ -675,13 +680,15 @@ def wish_plans(told: dict, facts=None, *, thread=None) -> dict:
     return {wish.id: (*wish_plan(wish), parked.get(wish.id)) for wish in told.values()}
 
 
-def wish_tree(wish: Wish, bodies: dict[str, str] | None = None, rows=(), *, plan=None) -> list[str]:
+def wish_tree(wish: Wish, bodies: dict[str, str] | None = None, rows=(), *, plan=None,
+              heard: list[tuple[str, str]] = ()) -> list[str]:
     """One open wish as the wake shows it: done from its results, the latest left,
     and the steers that came after it. ``rows`` are Plan rows, read only for a wish
-    that has no left yet."""
+    that has no left yet. ``heard`` is ``(at, letter)`` for each person letter, oldest first:
+    an open ask lists those since it was raised, so the body checks each for its answer."""
     lines = [wish_line(wish)]
     if wish.sender == "resident":
-        return lines
+        return lines + ask_heard(wish, bodies, heard)
     from .needs import count_line, wake_rows
     if wish.needs:
         # One count line and the first five waiting rows, then how many more; the whole list is one read away.
@@ -711,6 +718,20 @@ def wish_tree(wish: Wish, bodies: dict[str, str] | None = None, rows=(), *, plan
     return lines
 
 
+def ask_heard(ask: Wish, bodies: dict[str, str] | None, heard) -> list[str]:
+    """The person's letters since an open ask was raised: one may already answer it (#3077)."""
+    since = [ident for at, ident in heard if at >= ask.born]
+    if not since:
+        return []
+    said = " · ".join(f'{_letter_word(i)} "{_short((bodies or {}).get(i, ""), 60)}"' for i in since[-3:])
+    more = f" · +{len(since) - 3} more" if len(since) > 3 else ""
+    if ask.ask_type == "action":
+        close = f"closes on a checked act (wish {ask.id} --accept act --ref <receipt>) or their own 'done'"
+    else:
+        close = f"if one answers it: wish {ask.id} --met letter:<id>"
+    return [f"  the person wrote since it was asked: {said}{more} · {close}"]
+
+
 def _delivered_lines(wish: Wish) -> list[str]:
     """A delivered wish's one line, and its count line while rows it left wait."""
     from .needs import count_line, waiting
@@ -725,6 +746,8 @@ def wake_wishes(facts: Iterable[Fact], thread: str, plan_rows=(), told: dict | N
         return ""
     rows.sort(key=lambda w: (w.sender != "resident", w.id))
     bodies = {str(f.data.get("id", f.id)): str(f.data.get("body", "")) for f in facts if f.kind == "letter"}
+    heard = sorted((f.at, str(f.data.get("id", f.id))) for f in facts if f.kind == "letter" and _person(f)) \
+        if any(w.sender == "resident" for w in rows) else []
     section = "## Wishes\n"
     # The last reopen, while the wish that reopened it is still open here.
     held = {w.id for w in rows}
@@ -739,7 +762,7 @@ def wake_wishes(facts: Iterable[Fact], thread: str, plan_rows=(), told: dict | N
     # it takes its one line, without the tree, instead of crowding the README out.
     plans = wish_plans({w.id: w for w in rows[:20]}, facts, thread=thread)
     section += "".join(line + "\n" for w in rows[:20]
-                       for line in (_delivered_lines(w) if w.state == "delivered" else wish_tree(w, bodies, plan_rows, plan=plans[w.id])))
+                       for line in (_delivered_lines(w) if w.state == "delivered" else wish_tree(w, bodies, plan_rows, plan=plans[w.id], heard=heard)))
     if len(rows) > 20:
         section += f"+{len(rows) - 20} more · wishes --thread {thread}\n"
     return section
