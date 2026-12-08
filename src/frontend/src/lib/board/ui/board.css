@@ -467,6 +467,11 @@
 	opacity: 0.55;
 	--line: dotted;
 }
+.brd .letter .away {
+	margin: 4px 0 0;
+	color: #555;
+	font-size: 11px;
+}
 .brd .letter small {
 	display: block;
 	color: #777;

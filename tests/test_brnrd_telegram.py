@@ -677,6 +677,61 @@ def test_stale_daemon_heartbeat_still_enqueues(env, quiet_for, expected_notices)
         assert event.body == "do the thing"  # still queued — a daemon that wakes up drains it
 
 
+def test_the_offline_notice_is_said_once_while_the_machine_is_quiet(env):
+    """Three messages to a quiet machine draw one notice, not three (the inbox's 5jsv1)."""
+    app, client, sends = env
+    acc = _account(client)
+    rid = _repo(client, acc)
+    code = _tg_pair_code(client, acc, rid)
+    client.post("/v1/webhooks/telegram", json=_message(555, f"/start {code}"), headers=_HDR)
+    sends.clear()
+    dmn = _daemon_headers(client, acc, rid)
+    _register_daemon(client, dmn)
+    with app.state.SessionLocal() as db:
+        daemon = db.execute(select(Daemon)).scalar_one()
+        daemon.last_seen_at = datetime.now(timezone.utc) - timedelta(minutes=6)
+        db.commit()
+    for n, text in enumerate(("one", "two", "three")):
+        assert client.post("/v1/webhooks/telegram", json=_message(555, text, message_id=50 + n),
+                           headers=_HDR).status_code == 200
+    assert len([s for s in sends if "not answering right now" in s["text"]]) == 1
+    assert len(sends) == 1
+    with app.state.SessionLocal() as db:
+        assert len(db.execute(select(Event).where(Event.source == "telegram")).scalars().all()) == 3
+
+
+def test_a_message_in_the_first_minutes_of_quiet_does_not_silence_the_notice(env):
+    """A message at 3 minutes of quiet draws no notice and must not hold back the one at 6 (the inbox's srm70)."""
+    app, client, sends = env
+    acc = _account(client)
+    rid = _repo(client, acc)
+    code = _tg_pair_code(client, acc, rid)
+    client.post("/v1/webhooks/telegram", json=_message(555, f"/start {code}"), headers=_HDR)
+    sends.clear()
+    dmn = _daemon_headers(client, acc, rid)
+    _register_daemon(client, dmn)
+
+    def quiet_for(minutes):
+        with app.state.SessionLocal() as db:
+            daemon = db.execute(select(Daemon)).scalar_one()
+            daemon.last_seen_at = datetime.now(timezone.utc) - timedelta(minutes=minutes)
+            db.commit()
+
+    quiet_for(3)
+    client.post("/v1/webhooks/telegram", json=_message(555, "early", message_id=60), headers=_HDR)
+    assert sends == []
+    with app.state.SessionLocal() as db:  # the first message was sent 3 minutes into the quiet
+        early = db.execute(select(Event).where(Event.body == "early")).scalar_one()
+        daemon = db.execute(select(Daemon)).scalar_one()
+        daemon.last_seen_at = daemon.last_seen_at - timedelta(minutes=3)
+        early.created_at = daemon.last_seen_at + timedelta(minutes=3)
+        db.commit()
+    client.post("/v1/webhooks/telegram", json=_message(555, "later", message_id=61), headers=_HDR)
+    client.post("/v1/webhooks/telegram", json=_message(555, "later still", message_id=62), headers=_HDR)
+    assert len([s for s in sends if "not answering right now" in s["text"]]) == 1
+    assert len(sends) == 1
+
+
 @pytest.mark.parametrize("reply_target", [None, 17])
 def test_bound_chat_message_enqueues_with_reply_to(env, reply_target):
     app, client, _ = env

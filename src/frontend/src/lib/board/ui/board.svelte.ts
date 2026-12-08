@@ -845,6 +845,7 @@ export class Board {
 				person: true,
 				body,
 				pendingNote: true,
+				...(j.machine && !j.machine.online ? { away: j.machine.last_seen_at || '' } : {}),
 				typed_by: this.typedBy || undefined,
 				...extra
 			}

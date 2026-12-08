@@ -806,3 +806,25 @@ def test_a_board_reply_carries_the_answered_letters_id_to_the_relay(client):
     replied, plain = client.get("/v1/daemons/inbox", params={"wait": 0}, headers=relay).json()["events"]
     assert replied["reply_to"]["re"] == "s-ae66-abcd12/x1y2z"
     assert "re" not in plain["reply_to"]
+
+
+def test_a_board_letter_says_whether_the_machine_is_connected(client):
+    """The board tells a person plainly when the machine is away (Arseni's 12610)."""
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy import select
+    from brnrd.models import Daemon
+    headers, session = _account(client)
+    relay = _relay_token(client, headers, _repo(client, headers))
+    _signed_in(client, None)
+    assert client.post("/v1/daemons/register", json={"daemon_name": "laptop"}, headers=relay).status_code == 200
+    _signed_in(client, session)
+    here = client.post("/v1/loom/letters", json={"body": "are you there?"}).json()["machine"]
+    assert here["online"] is True
+    gone = datetime.now(timezone.utc) - timedelta(minutes=10)
+    with client.app.state.SessionLocal() as db:
+        for daemon in db.execute(select(Daemon)).scalars():
+            daemon.last_seen_at = gone
+        db.commit()
+    away = client.post("/v1/loom/letters", json={"body": "still there?"}).json()["machine"]
+    assert away["online"] is False
+    assert away["last_seen_at"][:16] == gone.isoformat()[:16]

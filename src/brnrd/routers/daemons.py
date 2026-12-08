@@ -568,6 +568,7 @@ def put_activity(request: Request, payload: schemas.ActivityReport, principal: P
         stale_event_horizon=timedelta(
             hours=settings.inbox_stale_event_horizon_hours,
         ),
+        tell=functools.partial(_tell_expired, settings, {}),
     )
     now = datetime.now(timezone.utc)
     db.execute(
@@ -855,6 +856,40 @@ def put_loom(doc: dict[str, Any] = Body(...), principal: Principal = Depends(adm
 _MAX_PARTS_GZIP = 4_000_000
 _MAX_PARTS_BYTES = 40_000_000
 _PART_KEY = re.compile(r"^(index|beads|topics|unthreaded|conversation/[0-9]{1,10}|thread/[A-Za-z0-9._-]{1,180})$")
+
+
+#: Said to a person whose message waited past the horizon unread (Arseni's 12610, the inbox's 4lrn1).
+_EXPIRED_TEXT = (
+    "brnrd · automatic notice\n"
+    "This message was not delivered: the brnrd on your computer did not come back within {wait}, "
+    "and a message waits that long at most. Please send it again when your computer is on."
+)
+
+
+def _tell_expired(settings, sweep, origin) -> bool:
+    """Tell a Telegram sender their message expired unread. False only when a notice was owed and did not go.
+
+    *sweep* is one dict per sweep: after the first failed send, the rest of the sweep calls Telegram
+    no more and keeps its rows for the next one, so a Telegram outage cannot hold a publish for minutes.
+    """
+    if origin.get('platform') != 'telegram' or not origin.get('chat_id') or not settings.telegram_bot_token:
+        return True  # Nobody this cloud can tell; the row closes as before.
+    if sweep.get('down'):
+        return False
+    from ..platforms import telegram as tg
+    hours = settings.inbox_stale_event_horizon_hours
+    wait = "two days" if hours == 48 else f"{hours:g} hours"
+    try:
+        message = origin.get('message_id')
+        topic = origin.get('topic_id')
+        tg.send_message(settings.telegram_bot_token, origin['chat_id'], _EXPIRED_TEXT.format(wait=wait),
+                        topic_id=int(topic) if topic else None,
+                        reply_to_message_id=int(message) if message else None, timeout=5)
+    except Exception:
+        logger.warning('expired-message notice failed chat=%s; kept for the next sweep', origin.get('chat_id'))
+        sweep['down'] = True
+        return False
+    return True
 
 
 def _letter_presence(settings, origin, verb, on):
