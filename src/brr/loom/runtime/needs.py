@@ -77,6 +77,24 @@ def waiting(wish) -> list[dict]:
     return [row for row in live(wish) if row["state"] in WAITING]
 
 
+def born_after(wish, at: str) -> list[dict]:
+    """Waiting rows written after ``at``: what the person asked once the work was handed over."""
+    return [row for row in waiting(wish) if row["at"] > at]
+
+
+def remind_no_need(wish) -> None:
+    """``--no-need`` onto a delivered wish passes, with the two answers printed once.
+
+    A thanks or "any update?" after a delivery asks nothing; a correction does, and
+    12754 (2026-12-07) was one stamped --no-need. The reminder names the row and the
+    verdict at the moment of stamping; it does not judge which the letter is."""
+    if wish is not None and wish.state in ("delivered", "expired"):
+        import sys
+        print(f"--no-need on {wish.id} ({wish.state}): if the letter asks for a change, write it "
+              f'as a row (--need "<words>"); if it accepts or drops the work, record the verdict '
+              f"(wish {wish.id} --accept word --ref <letter>, or --drop <letter>)", file=sys.stderr)
+
+
 def count_line(wish) -> str:
     """The wake's one line: ``rows: 41 · 30 met · 7 open · 2 proposed, waiting on the person``."""
     c = counts(wish)

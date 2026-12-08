@@ -133,6 +133,10 @@ class Wish:
             return "answered"
         delivered = max((r["at"] for r in self.results if r["delivered"]), default="")
         if delivered:
+            # A row the person wrote after the handover is work again, not a footnote on it.
+            from .needs import born_after
+            if born_after(self, delivered):
+                return "granting"
             # Delivered, then expired once nobody looked for EXPIRES: never an
             # acceptance. A correct or a steer after it keeps it delivered.
             if self.heard_at <= delivered and (

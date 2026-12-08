@@ -1160,6 +1160,9 @@ def _need_facts(facts, stamp, item, re, letters, says, sender) -> list:
     ident = stamp.data["wish"]
     if needs and no_need:
         raise ValueError(f"--wish {ident}: --need or --no-need, not both")
+    if no_need:
+        from .needs import remind_no_need
+        remind_no_need(wishes(facts).get(ident))
     if not needs:
         # A birth is exempt: its line is what the letter asks, and the loom drafts no row from it.
         if not no_need and stamp.id != ident and re in letters and is_person(letters[re]):
