@@ -15,10 +15,11 @@ each engine's own records of the rooms that worked the wish:
 
 The unit is a wish, from its first letter (or its birth, if later letters are
 absent) to the result that delivered it. Its rooms are every strand leased for
-the wish's thread and for each thread whose bodies wrote on the wish. The home thread is left
-out: its bodies read many letters at once, so its share of one wish is not
-known, and the line says so. Another wish open on the same threads in the same
-span is named ("shared with"), never split by a guess.
+the wish's thread and for each thread whose bodies wrote on the wish. The home
+thread, and the thread that told the wish, are left out: their bodies read and
+review many letters at once, so their share of one wish is not known, and the
+line says so. Another wish open on the same threads in the same span is named
+("shared with"), never split by a guess.
 
 Kinds stay apart: input, output, cache read, cache write. ``weighted`` is the
 loom's budget unit (``spend.WEIGHTS``), fresh-input equivalents.
@@ -197,6 +198,11 @@ def _delivered(wish) -> dict | None:
     return next((r for r in wish.results if r.get("delivered")), None)
 
 
+def leases_all(facts):
+    from .ledger import kind_facts
+    return [f for f in kind_facts(facts, "lease") if f.kind == "lease"]
+
+
 def wish_threads(home, wish, facts) -> list[str]:
     """The wish's own thread and every thread whose bodies wrote on it, without the home thread.
 
@@ -204,7 +210,7 @@ def wish_threads(home, wish, facts) -> list[str]:
     ledger names it; no README is read (a cold read of main costs seconds).
     """
     from .ledger import kind_facts
-    seats = {f.data.get("strand"): f.data.get("thread") for f in kind_facts(facts, "lease") if f.kind == "lease"}
+    seats = {f.data.get("strand"): f.data.get("thread") for f in leases_all(facts)}
     found = [wish.thread]
     for fact in facts:
         if not fact.kind.startswith("wish.") and fact.kind != "place.touched":
@@ -257,7 +263,12 @@ def wish_cost(home, facts, ident: str, *, until: str | None = None) -> dict | No
                     if w.id != wish.id and not w.ask_type and w.thread in threads
                     and w.born <= end and ((_delivered(w) or {}).get("at") or end) >= start)
     engines = sorted({r["shell"] for r in rows if r.get("usage") is not None and raw(r["usage"])})
-    return {"wish": wish.id, "line": wish.line, "threads": threads, "start": start, "end": end,
+    # The thread whose body told the wish reads and reviews it; its bodies hold other work too.
+    seats = {f.data.get("strand"): f.data.get("thread") for f in leases_all(facts)}
+    born_by = next((f.by for f in facts if f.kind == "wish" and f.data.get("wish") == wish.id), "")
+    teller = seats.get(str(born_by).removeprefix("strand:")) if str(born_by).startswith("strand:") else None
+    return {"wish": wish.id, "line": wish.line, "threads": threads,
+            "teller": teller if teller and teller not in threads else None, "start": start, "end": end,
             "delivered": done is not None and until is None, "seconds": max(0, int((upto or 0) - (since or 0))),
             "bodies": len(strands), "molts": molts, "usage": usage, "weighted": weighted(usage),
             "raw": raw(usage), "engines": engines, "unread": sorted(unread), "shared": shared,
@@ -303,15 +314,15 @@ def cache_share(usage: dict) -> int:
 
 def not_counted(cost: dict) -> list[str]:
     said = [f"{shell} bodies" for shell in cost.get("unread") or ()]
-    if cost.get("wish"):
-        said.append("the inbox's own reading")
+    if cost.get("teller"):
+        said.append(f"{cost['teller']}'s reading and review")
     return said
 
 
 def line(cost: dict) -> str:
     """The one line a person reads on a phone next to the result."""
     if cost.get("wish") and not cost.get("threads"):
-        return "cost not counted: the work stayed in the inbox, whose bodies read many letters at once"
+        return f"cost not counted: the work stayed in {cost.get('teller') or 'the home thread'}, whose bodies hold many letters at once"
     bodies = f"{cost['bodies']} bod{'y' if cost['bodies'] == 1 else 'ies'}"
     text = (f"cost {format_tokens(cost['weighted'])} weighted ({format_tokens(cost['raw'])} raw, "
             f"{cache_share(cost['usage'])}% cache reads)")
@@ -331,7 +342,7 @@ def stored(cost: dict) -> dict:
     return {"wish": cost["wish"], "usage": dict(cost["usage"]), "weighted": cost["weighted"], "raw": cost["raw"],
             "seconds": cost["seconds"], "bodies": cost["bodies"], "molts": cost["molts"],
             "engines": cost["engines"], "unread": cost["unread"], "shared": cost["shared"],
-            "threads": cost["threads"], "start": cost["start"], "end": cost["end"]}
+            "threads": cost["threads"], "teller": cost.get("teller"), "start": cost["start"], "end": cost["end"]}
 
 
 def _n(value) -> str:
