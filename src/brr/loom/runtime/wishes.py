@@ -682,11 +682,11 @@ def wish_tree(wish: Wish, bodies: dict[str, str] | None = None, rows=(), *, plan
     lines = [wish_line(wish)]
     if wish.sender == "resident":
         return lines
-    from .needs import count_line, row_line, waiting
+    from .needs import count_line, wake_rows
     if wish.needs:
-        # One count line and the first five waiting rows; the whole list is one read away.
+        # One count line and the first five waiting rows, then how many more; the whole list is one read away.
         lines.append(f"  {count_line(wish)} · whole list: wish {wish.id} --needs")
-        lines += [f"    {row_line(row)}" for row in waiting(wish)[:5]]
+        lines += wake_rows(wish)
     refs = list(dict.fromkeys(r["ref"] for r in wish.results))
     if refs:
         more = f" · +{len(refs) - 5}" if len(refs) > 5 else ""

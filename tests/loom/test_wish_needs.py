@@ -150,3 +150,89 @@ def test_the_bar_tells_a_checked_row_from_one_met_on_word(ledger, tmp_path):
     data = board_rows(wishes(read_facts(home))[ident])
     assert (data["met"], data["checked"]) == (2, 1)
     assert {r["n"]: r["met_by"] for r in data["rows"]} == {1: "checked", 2: "word"}
+
+
+def _rooms_wish(home, seat):
+    """w-udz2vgl24fpf as it stood on 2026-12-07: two rows from two of his letters."""
+    ident = heard(home, seat, "The rooms folder stops growing")
+    clean = inject_letter(home.root, to="thread:work", body="rooms get cleaned when a worker ends")
+    same = inject_letter(home.root, to="thread:work", body="a strand that molts starts in the same room")
+    command(home, seat, "wish", ident, "--say", clean, "--need", "rooms are cleaned when a worker ends")
+    command(home, seat, "wish", ident, "--say", same, "--need", "a molt reuses its room")
+    return ident, clean.rsplit("/", 1)[-1].rsplit(":", 1)[-1], same.rsplit("/", 1)[-1].rsplit(":", 1)[-1]
+
+
+def test_a_left_written_from_memory_cannot_drop_his_rows(ledger):
+    # Gen 646 rewrote the left from memory and both of his rows were gone from it.
+    home, seat = ledger
+    ident, clean, same = _rooms_wish(home, seat)
+    refused = command(home, seat, "wish", ident, "--left", "measure the rooms folder", "--left", "report", ok=False)
+    assert "drops 2 waiting row(s)" in refused
+    assert f"rooms are cleaned when a worker ends ({clean})" in refused and f"({same})" in refused
+    assert wishes(read_facts(home))[ident].left is None
+    # One cited by number, one by his letter's number: carried.
+    command(home, seat, "wish", ident, "--left", "#1 reaper for finished rooms", "--left", f"room reuse on molt ({same})")
+    # `same` restates a left that carries them; a met row no longer needs a citation.
+    command(home, seat, "wish", ident, "--left", "same")
+    command(home, seat, "wish", ident, "--need", "1", "--met", "letter:x")
+    command(home, seat, "wish", ident, "--left", "#2 room reuse on molt")
+    assert "drops 1" in command(home, seat, "wish", ident, "--left", "something else", ok=False)
+
+
+def test_the_inbox_wake_shows_another_threads_rows_with_their_letters(ledger):
+    # Gen 652 woke in the inbox and saw the wish as one held line, no rows.
+    from io import StringIO
+    from brr.loom.runtime.selfrepo import room, run_wake
+    home, seat = ledger
+    ident, clean, same = _rooms_wish(home, seat)
+    for i in range(5):
+        command(home, seat, "wish", ident, "--need", f"extra {i}", "--source", "notes.md")
+    out = StringIO()
+    assert run_wake(room(home.root, "s-aaaa-inbox"), home.main_thread(), stdout=out) == 0
+    held = out.getvalue().split("## Held\n", 1)[1].split("\n## ", 1)[0]
+    lines = held.splitlines()
+    at = next(i for i, line in enumerate(lines) if line.startswith(f"held {ident}"))
+    assert lines[at + 1] == f"  1. [open] rooms are cleaned when a worker ends ({clean})"
+    assert lines[at + 2] == f"  2. [open] a molt reuses its room ({same})"
+    assert lines[at + 6] == f"  +2 more: wish {ident} --needs"
+
+
+def test_the_threads_own_wake_says_how_many_rows_it_did_not_print(ledger):
+    home, seat = ledger
+    ident, clean, _ = _rooms_wish(home, seat)
+    for i in range(4):
+        command(home, seat, "wish", ident, "--need", f"extra {i}", "--source", "notes.md")
+    section = wake_wishes(read_facts(home), "work")
+    assert f"    1. [open] rooms are cleaned when a worker ends ({clean})" in section
+    assert f"    +1 more: wish {ident} --needs" in section
+
+
+def test_needs_with_no_wish_lists_every_waiting_row(ledger, tmp_path):
+    # His 01:03Z question, "was anything dropped?", has one command for an answer.
+    home, seat = ledger
+    ident, clean, same = _rooms_wish(home, seat)
+    other = heard(home, seat, "The landing")
+    command(home, seat, "wish", other, "--need", "slide 04 for a stranger", "--source", "notes.md")
+    shipped = tmp_path / "x.html"
+    shipped.write_text("x")
+    command(home, seat, "wish", other, "--result", f"file:{shipped}", "--line", "landing", "--deliver", "--not-yet", "1")
+    listing = command(home, seat, "wish", "--needs")
+    assert f"1. [open] rooms are cleaned when a worker ends ({clean})" in listing
+    assert f"{other} · delivered" in listing and "slide 04 for a stranger" in listing
+    assert "only --needs" in command(home, seat, "wish", "--left", "x", ok=False)
+
+
+def test_a_held_cut_names_the_wishes_that_carry_his_rows(ledger):
+    # Today's inbox: 71 held wishes, a 4000-byte Held, 69 cut. A cut wish's rows are named, never silent.
+    from brr.loom.runtime.queues import held_rows_for
+    from brr.loom.runtime.selfrepo import fit_held
+    from brr.loom.runtime.wishes import waits_on
+    home, seat = ledger
+    ident, _, _ = _rooms_wish(home, seat)
+    found = wishes(read_facts(home))
+    rows = held_rows_for(found, waits_on(found, {}), home.main_thread(), home.main_thread())
+    filler = [f"held w-fill{i:02} · work · \"{'x' * 80}\"" for i in range(30)]
+    held = fit_held([], [], filler + rows, 1200)
+    assert f"held {ident}" not in held
+    assert f"[His waiting rows on cut wishes: {ident} 2. Read: brnrd runtime wish --needs]" in held
+    assert len(held.encode("utf-8")) <= 1200

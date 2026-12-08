@@ -122,7 +122,7 @@ def _wish_arguments(parser):
     _arguments(parser)
     _ask_presentation_arguments(parser)
     parser.add_argument("--rec", help="recommendation on the ask being retyped")
-    parser.add_argument("id")
+    parser.add_argument("id", nargs="?", help="the wish; omitted only with --needs, which then lists every waiting row")
     parser.add_argument("--say", action="append", default=[])
     parser.add_argument("--line")
     parser.add_argument("--parent")
@@ -169,6 +169,8 @@ def cmd_wish(args):
     try:
         home, by, thread = _context(args)
         facts = read_facts(home)
+        if args.id is None and not args.needs:
+            raise ValueError("wish: name the wish (wish <w-id> …); only --needs goes without one")
         if args.ask_type is not None or args.step is not None or args.rec is not None:
             if (args.say or args.left or args.force or args.deliver or args.clear_wait or
                     any(getattr(args, flag) is not None for flag in (
@@ -401,6 +403,12 @@ def _need_source(args, says) -> dict:
 def _cmd_needs(home, facts, args, by) -> int:
     """``--needs`` reads; ``--need`` alone adds rows; ``--need <n> --met|--dropped`` settles one."""
     from .needs import birth_facts, listing, numbers, state_fact
+    if args.id is None:
+        if not args.needs or args.need or args.met is not None or args.dropped:
+            raise ValueError("wish: name the wish; only --needs reads every wish")
+        from .needs import all_waiting
+        print(all_waiting(wishes(facts)))
+        return 0
     current = wishes(facts).get(args.id)
     if current is None:
         raise ValueError(f"no wish {args.id}")
@@ -826,6 +834,15 @@ def _left_fact(args, facts, by):
         raise ValueError("--left: a step is empty")
     if steps == ["none"]:
         raise ValueError("--left none: nothing left is a delivery: --result <kind>:<ref> --line … --deliver")
+    from .needs import row_line, uncited
+    dropped = uncited(current, (current.left or {}).get("steps", []) if steps == ["same"] else steps)
+    if dropped:
+        # A left is rewritten from memory each wake; the person's rows are not (12796, 12807 on 2026-12-07).
+        raise ValueError(
+            f"--left drops {len(dropped)} waiting row(s) of the person's on {args.id}: "
+            + " | ".join(row_line(r, 80) for r in dropped)
+            + ". Cite each in a step (#n or its letter number), or settle it first: "
+            f"wish {args.id} --need <n> --met <kind:ref>, or --dropped --say <their letter>")
     data = {"wish": args.id, "steps": [] if steps == ["same"] else steps,
             "gen": _gen(facts, by.removeprefix("strand:"))}
     if steps == ["same"]:
