@@ -62,6 +62,10 @@ class Key:
 
 
 KEYS: tuple[Key, ...] = (
+    Key("cost_on_pr", "choice", "off",
+        "Write what the pull request's wish has cost so far (tokens, time, bodies) above its footer at "
+        "publish --pr. Off by default: a public pull request shows it to everyone.",
+        choices=("off", "on")),
     Key("audit", "choice", "off",
         "Record tool-hook digests in the local durable journal. Record-only, fail-open; read at loom start.",
         choices=("off", "on")),

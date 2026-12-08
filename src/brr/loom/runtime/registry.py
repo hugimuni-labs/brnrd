@@ -80,7 +80,7 @@ REGISTRY = (
     _kind("ask.deferred",      "wish",    "wish seconds",                                    "loom",        "global"),
     _kind("ask.answer",        "wish",    "wish as ref",                                      "strand person loom", "global"),
     _kind("wish.read",         "wish",    "wish reading by wait? thread?",                             "strand person", "global"),
-    _kind("wish.result",       "wish",    "wish kind ref line delivered cmd? sha256? size? name? mime? verified? word? unverified? weakened? not_yet?", "strand loom", "global"),
+    _kind("wish.result",       "wish",    "wish kind ref line delivered cmd? sha256? size? name? mime? verified? word? unverified? weakened? not_yet? cost?", "strand loom", "global"),
     _kind("wish.delivery.grant", "wish",  "thread wishes",                                    "strand",        "global"),
     _kind("wish.reopened",     "wish",    "wish close",                                          "loom",        "global"),
     _kind("wish.verdict",      "wish",    "wish as evidence ref delivery_id?",                              "strand person loom", "global"),

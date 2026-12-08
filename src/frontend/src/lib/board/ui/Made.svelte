@@ -2,6 +2,7 @@
 	// Made on a phone: finished things by day, newest day first, with a search and one row of chips that scrolls
 	// sideways. Every row carries its trail (letter, wish, this), and 'Correct' stays one tap away.
 	import { verdictWord } from '../item.ts';
+	import { costKinds, costMissing, costShort } from '../cost.ts';
 	import Mark from '../../Mark.svelte';
 	import { hm, threadColour } from '../text.ts';
 	import {
@@ -106,6 +107,15 @@
 					{/if}
 					<time datetime={at}>{at.slice(11, 16)}</time>
 				</div>
+				{#if result.cost}
+					{@const cost = result.cost}
+					{@const missing = costMissing(cost)}
+					<div class="cost" data-cost>
+						cost {costShort(cost)}
+						{#if b.selected === key}<span>{costKinds(cost)}</span>{/if}
+						{#if missing}<span>{missing}</span>{/if}
+					</div>
+				{/if}
 				<div class="trail" role="group" aria-label="Trace this work">
 					{#if letter}
 						<button type="button" data-trail="letter" onclick={() => b.openThing(letter.id)}
@@ -237,6 +247,14 @@
 		padding-top: 2px;
 		color: #666;
 		font-size: 12px;
+	}
+	.cost {
+		color: #666;
+		font-size: 12px;
+		overflow-wrap: anywhere;
+	}
+	.cost span {
+		display: block;
 	}
 	.meta button,
 	.trail button {

@@ -87,6 +87,7 @@ VERB: dict[str, str] = {
     "hold": 'hold --why "mid-way on <what>, by name"',
     "wish": 'wish <w-id> --left "next step"',
     "wishes": "wishes --all",
+    "cost": "cost <w-id>",
     "job": "job --wish <w-id> -- python render.py",
     "ask": 'ask "merge #12?" --for <w-id> --rec "yes" --kind merge',
     "recall": 'recall "wake budget topic heads"',

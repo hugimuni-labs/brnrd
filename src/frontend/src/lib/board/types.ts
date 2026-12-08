@@ -20,6 +20,26 @@ export type Result = {
 	delivered?: boolean;
 	// the waiting rows a delivery named as left for later (--not-yet)
 	not_yet?: number[];
+	// what the wish cost, counted at delivery from the engines' records (cost.py stored())
+	cost?: Cost;
+};
+export type Cost = {
+	usage: { input: number; output: number; cache_read: number; cache_write: number };
+	weighted: number;
+	raw: number;
+	seconds: number;
+	bodies: number;
+	molts?: number;
+	engines: string[];
+	unread: string[];
+	// bodies whose engine record is gone (a reaped Codex room): named, never read as zero
+	lost?: string[];
+	shared: string[];
+	teller?: string | null;
+	threads?: string[];
+	start?: string;
+	end?: string;
+	wish?: string;
 };
 type Say = { id: string; quote: string; cites: string };
 

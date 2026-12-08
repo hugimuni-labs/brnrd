@@ -268,6 +268,8 @@ def cmd_wish(args):
                     held = _verified(home, facts, data)
                     if held is not None:
                         left = _held_left(args, facts, by, held, left)
+                    else:
+                        _cost(home, facts, data, found)
             else:
                 if args.drop is not None and not args.force:
                     waiters = wish_waiters(home, facts, found, args.id, datetime.now(timezone.utc))
@@ -624,6 +626,20 @@ def _delivery_target(home, wish, thread) -> str | None:
     return target
 
 
+def _cost(home, facts, data, found) -> None:
+    """What the wish cost, counted from the engines' records, kept on the delivering result.
+    A meter never holds a delivery: a failure to count leaves the result without a cost."""
+    from . import cost
+    try:
+        counted = cost.wish_cost(home, facts, data["wish"], found=found)
+    except Exception as exc:  # noqa: BLE001
+        print(f"wish: cost not counted: {exc}", file=sys.stderr)
+        return
+    # A wish worked only in the home thread has no rooms of its own to count: no line, not a zero.
+    if counted is not None and counted["threads"]:
+        data["cost"] = cost.stored(counted)
+
+
 def _tell_closed(home, args, wish, thread) -> None:
     from .port import write_send
     from .verbs_loom import _room
@@ -655,6 +671,9 @@ def _tell_delivered(home, args, wish, result, thread) -> None:
     rows = delivery_line(wish, [wish.needs[n] for n in result.get("not_yet") or () if n in wish.needs])
     if rows:
         body += rows + "\n"
+    if result.get("cost"):
+        from .cost import line
+        body += line(result["cost"]) + "\n"
     for said in (result.get("verified"), result.get("word"), result.get("weakened")):
         # In a chat, the check that only restates the path above ("<path> is on this machine")
         # is the ledger's, not the person's: it stays on the wish.result fact.
