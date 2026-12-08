@@ -8,11 +8,14 @@ record is never consulted, and the person is asked for a screenshot of a page th
 body could have read (2026-12-04 07:02Z, 2026-12-02 21:19Z and 21:28Z).
 
 So the pre-tool hook holds such a message once. The message is a send to a
-person or an ask (:func:`to_person`) whose text both says the body cannot
-(:data:`CANT`: "I can't reach / see / open / read / access …") and hands the job
-over (:data:`HAND`: "screenshot", "can you", "send me", "paste"). The hold names
-the limbs the text names, with the date each last worked, or else the hands that
-worked this week, and asks for one marked try first.
+person or an ask (:func:`to_person`) whose text says the body cannot
+(:data:`CANT`: "I can't reach / see / open / read / access …") or names a wall
+(:data:`WALL`: "refuses", "blocked", "no access"). No hand-over clause is
+needed: "Reddit refuses me" handed nothing over and was still wrong, because
+the person had granted the act (threads/kept-word, 2026-12-07). The hold
+prints the standing grants (grants.py), names the limbs the text names, with
+the date each last worked, or else the hands that worked this week, and asks
+for one marked try first.
 
 No word to type to get past it: the second send of this wake goes through, and
 so does the first when a marked call of this room blocked since the body woke.
@@ -30,14 +33,29 @@ CANT = re.compile(
     r"\b(?:I|we)\s+(?:can'?t|can’t|cannot|can not|couldn'?t|couldn’t|am unable to|have no way to)\s+"
     r"(?:\w+\s+){0,2}?(?:reach|see|open|read|access|check|get (?:to|at|into)|log in|view|load|hold)\b",
     re.I)
+WALL = re.compile(r"\b(?:refuses|refused|is blocked|was blocked|blocked me|no access)\b", re.I)
 HAND = re.compile(r"\b(?:screenshots?|can you|could you|would you|send me|paste)\b", re.I)
 WEEK = 7 * 86400
 _SUB = re.compile(r"\$\(\s*(?:cat\s+|<\s*)([^\s()|;&<>]+)\s*\)")
 
 
 def says_cant(text: str) -> bool:
-    """The body says it cannot, and hands the person the job."""
-    return bool(CANT.search(text) and HAND.search(text))
+    """The body says it cannot, or that a wall refused it. A hand-over (:data:`HAND`) is not needed."""
+    return bool(CANT.search(text) or WALL.search(text))
+
+
+def grants_lines(room: Path) -> list[str]:
+    """The standing grants, as the wake prints them, or that there is none."""
+    from .grants import grants_section
+    from .home import home_of_room
+    from .ledger import read_facts
+    try:
+        section = grants_section(read_facts(home_of_room(room)))
+    except Exception:  # noqa: BLE001 - the list is a bonus; the hold never fails on it
+        return []
+    if not section:
+        return ["No standing grant: a final act needs the person's letter cited."]
+    return ["Standing grants (a final mark may cite one as grant:<id>):"] + section.splitlines()[1:]
 
 
 def to_person(command: str) -> bool:
@@ -117,8 +135,10 @@ def hold(room: Path, payload: dict, state: dict, now: float | None = None) -> st
         return ""
     if notes.blocked_since(room, booted):
         return ""
-    lines = ["held once: this message tells the person you cannot reach something and hands them the job. "
-             "The engine's text is the maker's manual; the loom's record of what worked here outranks it."]
+    lines = ["held once: this message tells the person you cannot reach something. "
+             "The engine's text is the maker's manual; the loom's record of what worked here, "
+             "and what the person granted, outrank it."]
+    lines.extend(grants_lines(room))
     named = named_limbs(room, text)
     if named:
         for note, worked, blocked, why in named:
