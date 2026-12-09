@@ -498,26 +498,30 @@ def test_loom_presence_with_disposed_closes_noted_event(env, monkeypatch):
     assert answer.json() == {'ok': True, 'failed': []}
 
 
-def test_relay_presence_script_exits_nonzero_for_disposed_with_no_cloud_link():
-    """The relay `presence` script exits nonzero for a disposed op with no cloud link."""
+def test_relay_presence_script_exits_nonzero_for_disposed_with_no_cloud_link(tmp_path):
+    """A disposed op with no cloud gate exits nonzero and says the link is unavailable.
+
+    The home is real and unpaired, so ``settings()`` succeeds and the gate is None:
+    the exit is the missing link, not missing configuration.
+    """
     import subprocess
     import json
+    import os
     import sys
     from pathlib import Path
-    # The relay presence script expects operations from stdin
-    # It should exit nonzero if there are disposed ops but no cloud link (gate is None)
-    script_path = Path(__file__).parent.parent / 'src' / 'brr' / 'loom' / 'runtime' / 'connectors' / 'relay' / 'presence'
+    home = tmp_path / 'home'
+    state = tmp_path / 'state'
+    (home / 'connectors' / 'relay').mkdir(parents=True)
+    state.mkdir()
+    script = Path(__file__).parent.parent / 'src' / 'brr' / 'loom' / 'runtime' / 'connectors' / 'relay' / 'presence'
+    env = {k: v for k, v in os.environ.items() if not k.startswith('BRNRD_')}
+    env.update(BRNRD_CONFIG=str(home / 'connectors' / 'relay' / 'config.json'), BRNRD_STATE=str(state))
     operations = [{'verb': 'disposed', 'letter': {'letter': 'letter:tg:42:1', 'native': 'tg:42:1'}}]
-    # Run with empty stdin (no gate) and disposed operations
-    result = subprocess.run(
-        [sys.executable, str(script_path)],
-        input=json.dumps(operations),
-        text=True,
-        capture_output=True,
-    )
-    # Without a cloud link (gate is None), it should exit nonzero
-    assert result.returncode != 0
-    assert 'cloud link unavailable' in result.stdout or 'cloud link unavailable' in result.stderr
+    result = subprocess.run([sys.executable, str(script)], input=json.dumps(operations),
+                            text=True, capture_output=True, env=env)
+    assert result.returncode == 1
+    assert result.stderr == 'relay: cloud link unavailable for disposition acknowledgement\n'
+    assert result.stdout == ''
 
 
 def test_relay_presence_apply_with_cloud_link():

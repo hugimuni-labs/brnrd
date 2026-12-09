@@ -20,8 +20,7 @@ from .project import fold
 # Every kind ``update`` and ``observe`` read. On a ledger view the snapshot is
 # redone only when one of them grows: a renewal or a body's tool trace is not news.
 KINDS = ('letter', 'source', 'note', 'wish', 'shown', 'body.started', 'letter.presence',
-         'body.exited', 'body.stopped', 'attempt.ended', 'letter.disposed',
-         'lease', 'released')
+         'body.exited', 'body.stopped', 'attempt.ended', 'letter.disposed')
 
 #: A body that reads and never answers stops showing typing after this long; 👀 stays.
 TYPING_CAP = 300.0
