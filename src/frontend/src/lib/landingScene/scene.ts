@@ -2166,6 +2166,8 @@ vec3 obsEnv(vec3 d) {
 	}
 
 	// ---------- camera ----------
+	// how far a phone's picture is moved up, as a share of the screen's height
+	const PHONE_LIFT = 0.24;
 	const VIEWS: Record<string, [Point, Point]> = {
 		Presence: [
 			[-9, 3.2, 74],
@@ -2424,7 +2426,10 @@ vec3 obsEnv(vec3 d) {
 		renderer.setSize(w, h, false);
 		camera.aspect = w / h;
 		camera.fov = lens();
+		// with the headline the wheel stands clear of the copy: on a wide screen it moves right of it,
+		// and on a phone it moves up into the band above it, where the shade is lightest
 		if (P.copy && w > 760) camera.setViewOffset(w, h, -0.14 * w, 0, w, h);
+		else if (P.copy && w < h) camera.setViewOffset(w, h, 0, PHONE_LIFT * h, w, h);
 		else camera.clearViewOffset();
 		camera.updateProjectionMatrix();
 	}
