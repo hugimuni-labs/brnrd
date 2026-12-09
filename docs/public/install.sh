@@ -173,14 +173,16 @@ run_named "uv venv ${candidate} --python >=3.10" "$uvbin" venv "$candidate" --py
 run_named "uv pip install --python ${candidate}/bin/python --editable ${DEV_DIR}" "$uvbin" pip install --python "${candidate}/bin/python" --editable "$DEV_DIR"
 # -I excludes a shell/body's PYTHONPATH and user site. Never dispatch via PATH.
 run_named "${candidate}/bin/python -I -m brr.loom.runtime.install_checkout ${DEV_DIR}" "${candidate}/bin/python" -I -m brr.loom.runtime.install_checkout "$DEV_DIR"
+profiled=0
 if [ "$dry" = 1 ]; then
   show 'uv tool update-shell (shim PATH)'
+elif UV_TOOL_BIN_DIR="${ROOT}/bin" "$uvbin" tool update-shell </dev/null; then
+  profiled=1
 else
-  UV_TOOL_BIN_DIR="${ROOT}/bin" "$uvbin" tool update-shell </dev/null || warn 'Shell profile not changed; add the PATH line below if needed.'
+  warn 'Shell profile not changed; add the PATH line below if needed.'
 fi
-show "Add to your shell profile: export PATH=\"${ROOT}/bin:\$PATH\""
-# The npm launcher names the command it runs next; when that is setup, setup is already starting.
-[ "${BRNRD_INSTALL_THEN:-}" = setup ] || show "Next: ${ROOT}/bin/brnrd setup"
+# update-shell wrote the profile line itself; a second one to copy reads as a step left undone.
+[ "$profiled" = 1 ] || show "Add to your shell profile: export PATH=\"${ROOT}/bin:\$PATH\""
 # The service now runs the checkout; the person's shell must too, or it is service new, CLI old.
 if [ "$dry" = 1 ]; then
   show 'check which brnrd a fresh login shell runs'
@@ -199,6 +201,8 @@ elif [ "${BRNRD_SHELL_CHECK:-}" != skip ]; then
     watchdog=$!
     wait "$probing" 2>/dev/null || :
     kill "$watchdog" 2>/dev/null || :
+    # Reaped here, quietly: else bash reports "Terminated: 15" for it as the installer's last line.
+    wait "$watchdog" 2>/dev/null || :
     found=$(grep '^/' "$probe" | sed -n '$p')
     rm -f "$probe"
   fi
@@ -211,3 +215,6 @@ elif [ "${BRNRD_SHELL_CHECK:-}" != skip ]; then
     fi
   fi
 fi
+# The last line a person reads is the next step.
+# The npm launcher names the command it runs next; when that is setup, setup is already starting.
+[ "${BRNRD_INSTALL_THEN:-}" = setup ] || show "Next: ${ROOT}/bin/brnrd setup"

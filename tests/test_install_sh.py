@@ -28,7 +28,8 @@ def room(tmp_path):
     tool(binary, 'gh', 'exit 0\n')
     tool(binary, 'uv', '''printf 'uv %s\\n' "$*" >> "$TRACE"
 case "$1" in
-  tool) [ "$2" = list ] && [ -n "${UV_TOOLS:-}" ] && printf '%s\\n' "$UV_TOOLS" ;;
+  tool) if [ "$2" = update-shell ]; then [ -z "${UV_SHELL_FAILS:-}" ]; exit; fi
+    [ "$2" = list ] && [ -n "${UV_TOOLS:-}" ] && printf '%s\\n' "$UV_TOOLS" ;;
   venv)
     mkdir -p "$2/bin"
     printf '#!/bin/sh\\nprintf "candidate %%s\\\\n" "$*" >> "$TRACE"\\n' > "$2/bin/python"
@@ -271,8 +272,9 @@ def test_old_uv_tool_brnrd_ahead_on_path_is_named_and_kept(room):
     result = run(room, dry=False)
     assert result.returncode == 0, result.stderr
     assert 'candidate -I -m brr.loom.runtime.install_checkout' in (tmp / 'trace').read_text()
-    last = result.stdout.strip().splitlines()[-2:]
+    *last, step = result.stdout.strip().splitlines()[-3:]
     assert str(old / 'brnrd') in last[0] and 'uv tool uninstall brnrd' in last[1]
+    assert step == f'Next: {home}/.brnrd/bin/brnrd setup'
     assert (old / 'brnrd').exists()
     assert 'tool uninstall' not in (tmp / 'trace').read_text()
 
@@ -307,6 +309,25 @@ def test_a_login_shell_that_waits_is_killed_at_its_bound(room):
     assert result.returncode == 0, result.stderr
     assert time.monotonic() - started < 20
     assert (tmp / 'login').read_text() == 'login\n'
+
+
+@pytest.mark.parametrize('shell', SHELLS)
+def test_the_last_line_is_the_next_step_and_nothing_reads_as_a_failure(room, shell):
+    """curl | sh is judged by its last lines: macOS sh (bash 3.2) reported the reaped
+    watchdog as "Terminated: 15" after Next:, and the PATH line repeated update-shell."""
+    _, _, env = room
+    checkout(room)
+    result = run(room, shell, dry=False)
+    assert result.returncode == 0, result.stderr
+    home = Path(env['HOME'])
+    assert result.stdout.splitlines()[-1] == f'Next: {home}/.brnrd/bin/brnrd setup'
+    assert 'Terminated' not in result.stdout + result.stderr
+    assert 'Add to your shell profile' not in result.stdout
+    env['UV_SHELL_FAILS'] = '1'
+    result = run(room, shell, dry=False)
+    assert result.returncode == 0, result.stderr
+    assert f'Add to your shell profile: export PATH="{home}/.brnrd/bin:$PATH"' in result.stdout
+    assert result.stdout.splitlines()[-1] == f'Next: {home}/.brnrd/bin/brnrd setup'
 
 
 def test_brnrd_update_skips_the_login_shell_probe(room):
