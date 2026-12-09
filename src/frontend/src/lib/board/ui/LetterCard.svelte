@@ -31,7 +31,7 @@
 	const isLinked = $derived(b.linked.has(l.id) && b.sel !== l.id);
 	// a message of mine he can answer: a swipe left on it, or its control on hover or focus (reply.ts)
 	const mine = $derived(!l.person && !l.notice && l.from !== 'loom' && !l.pendingNote);
-	const reply = () => b.startReply(l);
+	const reply = () => b.startReply(l, col);
 	let quoteOpen = $state(false);
 	function press() {
 		if (shut || (internal(l) && inbox && !l.re)) return b.toggle(b.open, 'l:' + l.id);

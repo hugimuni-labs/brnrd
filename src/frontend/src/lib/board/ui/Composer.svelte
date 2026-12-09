@@ -420,9 +420,7 @@
 	{#if replying}
 		<div class="reply-context">
 			<span id={'reply-context' + sfx}>{replying.line}</span>
-			<button type="button" aria-label="Cancel the reply" onclick={() => (b.replying = null)}
-				>×</button
-			>
+			<button type="button" aria-label="Cancel the reply" onclick={() => b.cancelReply()}>×</button>
 		</div>
 	{/if}
 	{#if owns && (b.attached.length || b.fileNote)}<div class="attached" id={'attached' + sfx}>

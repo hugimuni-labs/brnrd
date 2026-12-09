@@ -14,6 +14,7 @@ import { threadWishes, unechoed } from '../ledger.ts';
 import { forget, rememberIndex, remembering, type Held } from '../cache.ts';
 import { DEFAULT_STATES, readFilters } from '../order.ts';
 import { EMPTY, PLACE, paneScroll, readPlace, type Place } from '../place.ts';
+import { CHAT, replyHome } from '../replyBox.ts';
 
 import { DRAFT_PAUSE_MS, DRAFTS_KEY, postDraft, readDrafts, type LocalDraft } from '../drafts.ts';
 import { FILES_MAX, pastedName, putFile, tooBig, type Attached, type Thumb } from '../files.ts';
@@ -757,7 +758,18 @@ export class Board {
 		// Focus within the tap so mobile Safari can open the keyboard.
 		document.querySelector<HTMLTextAreaElement>('#compose #say')?.focus();
 	}
-	startReply(l: Pick<Letter, 'id' | 'body'>) {
+	// `from`: the thread the message lives in ('inbox' for a chat message). The reply opens in that place's box and the
+	// send goes there; text typed for another place is stashed, as startAnswer stashes it. An ask's answer, a held send
+	// or a send in flight keep the box as it is.
+	startReply(l: Pick<Letter, 'id' | 'body'>, from: string = CHAT) {
+		if (!this.sendingMessage && !this.answering && !this.armed) {
+			const home = replyHome(from, {
+				thread: this.draftThread ?? this.onScreen ?? CHAT,
+				text: this.draft
+			});
+			if (home.stash) void this.saveDraft(true);
+			this.draftThread = home.thread;
+		}
 		this.replying = {
 			id: l.id,
 			line: String(l.body ?? '')
@@ -765,8 +777,16 @@ export class Board {
 				.trim()
 		};
 		this.focusAsk++;
-		// Focus within the press so mobile Safari can open the keyboard.
-		document.querySelector<HTMLTextAreaElement>('#compose #say')?.focus();
+		// Focus within the press so mobile Safari can open the keyboard: the box of the place the reply is for.
+		document
+			.querySelector<HTMLTextAreaElement>(
+				from !== CHAT && from === this.third ? '#say-thread' : '#compose #say'
+			)
+			?.focus();
+	}
+	cancelReply() {
+		this.replying = null;
+		if (!this.draft.trim() && !this.answering && !this.armed) this.draftThread = undefined;
 	}
 	startAnswer(wish: string) {
 		void this.saveDraft(true);
