@@ -129,7 +129,13 @@ test('graphic studies preserve the scene and share independent representation se
 	await page.waitForFunction(() => {
 		const canvas = document.querySelector('canvas.study-graphic');
 		const ctx = canvas?.getContext('2d');
-		return ctx?.getImageData(0, 0, 1, 1).data[3] === 255;
+		if (!canvas || !ctx) return false;
+		const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+		// The plate must contain actual marks, not just an opaque paper background.
+		for (let i = 4; i < pixels.length; i += 4) {
+			if (pixels[i + 3] === 255 && Math.abs(pixels[i] - pixels[0]) > 25) return true;
+		}
+		return false;
 	});
 	assert.equal(await page.locator('div.stage').getAttribute('data-medium'), 'etch');
 	await page.getByText('Show settings as text', { exact: true }).click();

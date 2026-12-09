@@ -41,7 +41,8 @@ export function mountPlayground(
 	graphic.setAttribute('aria-hidden', 'true');
 	canvas.after(graphic);
 	const drawGraphic = createGraphic(graphic, P);
-	const stage = canvas.parentElement!;
+	const stage = canvas.parentElement;
+	if (!stage) throw new Error('The studio canvas must be mounted');
 	const motion = matchMedia('(prefers-reduced-motion: reduce)');
 	function applyStudy() {
 		const active = P.medium !== 'cinema';
@@ -135,12 +136,15 @@ export function mountPlayground(
 		});
 	const studio = gui.addFolder('Representation laboratory');
 	const preset = { study: 'Original cinema' };
-	studio.add(preset, 'study', Object.keys(studies)).name('Art direction').onChange(() => {
-		Object.assign(P, studyDefaults, studies[preset.study as keyof typeof studies]);
-		refresh();
-	});
 	studio
-		.add(P, 'medium', ['cinema', 'solid', 'etch', 'stipple', 'field'])
+		.add(preset, 'study', Object.keys(studies))
+		.name('Art direction')
+		.onChange(() => {
+			Object.assign(P, studyDefaults, studies[preset.study as keyof typeof studies]);
+			refresh();
+		});
+	studio
+		.add(P, 'medium', ['cinema', 'solid', 'etch', 'stipple', 'field', 'notation'])
 		.name('Medium')
 		.onChange(applyStudy);
 	studio
@@ -160,12 +164,34 @@ export function mountPlayground(
 	studio.add(P, 'showArchitecture').name('Graphic architecture');
 	studio.add(P, 'showBody').name('Graphic body');
 	studio.add(P, 'showThreads').name('Graphic attention');
+	const plate = {
+		'Save graphic plate': () => {
+			if (P.medium === 'cinema') return;
+			graphic.toBlob((blob) => {
+				if (!blob) return;
+				const url = URL.createObjectURL(blob);
+				const link = document.createElement('a');
+				link.href = url;
+				link.download = `brnrd-${P.medium}-${P.seed}.png`;
+				link.click();
+				setTimeout(() => URL.revokeObjectURL(url), 1000);
+			});
+		}
+	};
+	studio.add(plate, 'Save graphic plate');
 	const score = gui.addFolder('Motion score');
 	score.add(P, 'motionRate', 0.1, 2, 0.05).name('Clock rate');
 	score.add(P, 'freeze').name('Freeze ambient clock');
 	const scores = {
 		'Counterpoint': () => {
-			Object.assign(P, { spin: 0.35, orbit: 1.2, precess: 0.65, leanSwing: 0.35, turn: 0.8 });
+			Object.assign(P, {
+				solo: 'all',
+				spin: 0.35,
+				orbit: 1.2,
+				precess: 0.65,
+				leanSwing: 0.35,
+				turn: 0.8
+			});
 			refresh();
 		},
 		'One gesture': () => {
@@ -173,7 +199,15 @@ export function mountPlayground(
 			refresh();
 		},
 		'Original motion': () => {
-			for (const k of ['solo', 'spin', 'orbit', 'precess', 'leanSwing', 'turn', 'leanWave'] as const) {
+			for (const k of [
+				'solo',
+				'spin',
+				'orbit',
+				'precess',
+				'leanSwing',
+				'turn',
+				'leanWave'
+			] as const) {
 				Object.assign(P, { [k]: defaults[k] });
 			}
 			refresh();

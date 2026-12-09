@@ -104,40 +104,56 @@
 		height: 100%;
 		pointer-events: none;
 	}
-	.stage[data-ground='paper'] {
+	.stage:global([data-ground='paper']) {
 		color: #30382f;
 		background: #eeeae0;
 	}
-	.stage[data-type-voice='editorial'] {
+	.stage:global([data-type-voice='editorial']) {
 		--headline-font: Georgia, serif;
 		--headline-weight: 400;
 	}
-	.stage[data-type-voice='mono'] {
+	.stage:global([data-type-voice='mono']) {
 		--headline-font: ui-monospace, SFMono-Regular, Menlo, monospace;
 		--headline-size: clamp(1.7rem, 2.8vw, 3rem);
 	}
-	.stage[data-type-voice='monumental'] {
+	.stage:global([data-type-voice='monumental']) {
 		--headline-size: clamp(2.5rem, 6vw, 6rem);
 		--headline-tracking: -0.06em;
 		--headline-width: min(850px, 76vw);
 	}
-	.stage[data-framing='encounter'] {
-		--headline-top: 70%;
+	.stage:global([data-framing='encounter']) {
+		--headline-top: 68%;
 		--headline-left: 12%;
 		--headline-width: 76%;
 	}
-	.stage[data-framing='fragment'] {
+	.stage:global([data-framing='fragment']) {
 		--headline-top: 65%;
 	}
-	.stage[data-framing='plate'] {
+	.stage:global([data-framing='plate']) {
 		--headline-top: 16%;
 		--headline-left: 6%;
 		--headline-width: min(340px, 60vw);
 	}
-	.stage[data-framing='peripheral'] {
+	.stage:global([data-framing='peripheral']) {
 		--headline-top: 43%;
 		--headline-left: 23%;
 		--headline-width: 54%;
+	}
+	@media (max-width: 760px) {
+		.stage {
+			--headline-top: 64%;
+			--headline-width: 84%;
+		}
+		.stage:global([data-framing='encounter']) {
+			--headline-top: 66%;
+		}
+		.stage:global([data-framing='fragment']) {
+			--headline-top: 64%;
+		}
+		.stage:global([data-framing='peripheral']) {
+			--headline-left: 12%;
+			--headline-width: 76%;
+		}
 	}
 	.grain {
 		pointer-events: none;

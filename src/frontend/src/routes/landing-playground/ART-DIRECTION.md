@@ -4,10 +4,11 @@ The existing world is worth preserving, but its cinematic renderer should not de
 
 ## How to explore
 
-Open /landing-playground. The original cinematic settings remain the default. In Representation laboratory choose a named study, then vary its individual controls. Existing scene controls (including geometry, attention and the session scrubber) still operate on the same scene. Share the URL or export the settings JSON as before. Reset restores the original defaults.
+Open /landing-playground. The original cinematic settings remain the default. In Representation laboratory choose a named study, then vary its individual controls. Existing scene controls (including geometry, attention and the session scrubber) still operate on the same scene. Share the URL or export the settings JSON as before. Save graphic plate downloads the art canvas as a PNG (without the HTML headline or controls). Reset restores the original defaults.
 
 - Engraved archive: local projected-edge hatching, with density influenced by inscriptions and attention.
 - Informational grain: deterministic stipple within projected faces.
+- Notational matter: synthetic marks on the same projected faces, with no fabricated readable context.
 - Invisible presence: no body silhouette, only a diagrammatic field and relationships.
 - High-key encounter: solid graphic masses on a light ground.
 - Typographic negative space: field, editorial type, and peripheral framing.

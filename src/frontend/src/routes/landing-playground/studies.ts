@@ -20,6 +20,7 @@ export const studies = {
 	'Original cinema': {},
 	'Engraved archive': { medium: 'etch', projection: 'orthographic', framing: 'plate' },
 	'Informational grain': { medium: 'stipple', framing: 'fragment', density: 0.8 },
+	'Notational matter': { medium: 'notation', projection: 'orthographic', framing: 'fragment' },
 	'Invisible presence': { medium: 'field', showBody: false, ground: 'night', accent: false },
 	'High-key encounter': { medium: 'solid', ground: 'paper', framing: 'encounter' },
 	'Typographic negative space': {

@@ -62,7 +62,7 @@ function noise(n: number) {
 	return value - Math.floor(value);
 }
 
-export function createGraphic(canvas: HTMLCanvasElement, p: StudySettings) {
+export function createGraphic(canvas: HTMLCanvasElement, p: StudySettings & { copy: boolean }) {
 	const ctx = canvas.getContext('2d');
 	if (!ctx) throw new Error('The graphic study requires a 2D canvas');
 	const g = ctx;
@@ -72,17 +72,12 @@ export function createGraphic(canvas: HTMLCanvasElement, p: StudySettings) {
 	const model = new T.Matrix4();
 	const scale = new T.Matrix4();
 	const instance = new T.Matrix4();
+	const framing = new T.Matrix4();
 	let width = 1;
 	let height = 1;
-	let zoom = 1;
-	let shiftX = 0;
-	let shiftY = 0;
 
 	function screen(v: T.Vector4): Point {
-		return [
-			width * (0.5 + shiftX + (v.x / v.w) * 0.5 * zoom),
-			height * (0.5 + shiftY - (v.y / v.w) * 0.5 * zoom)
-		];
+		return [width * (0.5 + (v.x / v.w) * 0.5), height * (0.5 - (v.y / v.w) * 0.5)];
 	}
 
 	function point(x: number, y: number, z: number) {
@@ -128,10 +123,13 @@ export function createGraphic(canvas: HTMLCanvasElement, p: StudySettings) {
 		ortho.updateMatrixWorld(true);
 		const view = p.projection === 'orthographic' ? ortho : perspective;
 		vp.multiplyMatrices(view.projectionMatrix, view.matrixWorldInverse);
-		zoom = p.framing === 'fragment' ? 1.65 : p.framing === 'plate' ? 0.78 : 1;
-		shiftX = p.framing === 'fragment' ? 0.28 : p.framing === 'observer' ? 0.14 : 0;
-		shiftY = width < height && p.framing === 'observer' ? -0.18 : 0;
+		const zoom = p.framing === 'fragment' ? 1.65 : p.framing === 'plate' ? 0.78 : 1;
+		let shiftX = p.framing === 'fragment' ? 0.28 : p.framing === 'observer' ? 0.14 : 0;
+		const shiftY = width < height && p.framing === 'observer' ? -0.18 : 0;
 		if (width < height && p.framing === 'observer') shiftX = 0;
+		// Frame in clip space so clipping happens at the final viewport, not the original lens.
+		framing.set(zoom, 0, 0, shiftX * 2, 0, zoom, 0, -shiftY * 2, 0, 0, 1, 0, 0, 0, 0, 1);
+		vp.premultiply(framing);
 
 		const faces: Face[] = [];
 		function box(matrix: T.Matrix4, kind: Face['kind'], weight: number, seed: number) {
@@ -229,6 +227,25 @@ export function createGraphic(canvas: HTMLCanvasElement, p: StudySettings) {
 						g.lineTo(span, y);
 					}
 					g.stroke();
+				} else if (p.medium === 'notation') {
+					// A synthetic register of inscriptions/attention, not invented readable records.
+					const pitch = Math.max(5, 15 - 9 * p.density * f.weight);
+					g.font = '6px monospace';
+					g.globalAlpha = 0.7;
+					const marks = ['·', '—', '+', ':', '∴'];
+					const cols = Math.min(140, Math.ceil((x1 - x0) / pitch));
+					const rows = Math.min(120, Math.ceil((y1 - y0) / pitch));
+					for (let row = 0; row < rows; row++) {
+						for (let col = 0; col < cols; col++) {
+							const n = noise(f.seed * 10007 + row * 149 + col);
+							if (n < 0.25) continue;
+							g.fillText(
+								marks[Math.min(4, Math.floor(n * 5))],
+								x0 + col * pitch,
+								y0 + row * pitch
+							);
+						}
+					}
 				} else {
 					const step = Math.max(2, 7 - 5 * p.density * f.weight);
 					const cols = Math.max(1, Math.ceil((x1 - x0) / step));
@@ -306,6 +323,12 @@ export function createGraphic(canvas: HTMLCanvasElement, p: StudySettings) {
 		}
 
 		g.globalAlpha = 1;
+		// In this composition the headline occupies a deliberate absence in the field.
+		if (p.copy && p.framing === 'peripheral') {
+			g.fillStyle = paper;
+			const side = width < height ? 0.09 : 0.2;
+			g.fillRect(width * side, height * 0.39, width * (1 - 2 * side), height * 0.37);
+		}
 	}
 
 	return draw;
