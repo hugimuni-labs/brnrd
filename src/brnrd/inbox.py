@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from brr.channels.telegram import TRUNCATION_MARKER, trim_to_limit, utf16_len
 
 from . import github_summons, ids
-from .models import Event, LivePage, LivePageVersion
+from .models import Event, LivePage, LivePageVersion, Repo
 
 logger = logging.getLogger(__name__)
 
@@ -918,6 +918,27 @@ def reset_gc_throttle() -> None:
 _EXPIRY_TELL_GRACE = timedelta(hours=24)
 
 
+def _came_back(db: Session, event: Event, created: datetime, horizon: timedelta) -> bool:
+    """Whether a computer of *event*'s account answered or noted a message while this one waited.
+
+    A close the computer made (never the server's own ``expired``) inside the wait is the one stored
+    proof that it was polling while the message was still there to take.
+    """
+    account = select(Repo.account_id).where(Repo.id == event.repo_id).scalar_subquery()
+    return db.execute(
+        select(Event.seq)
+        .join(Repo, Repo.id == Event.repo_id)
+        .where(
+            Repo.account_id == account,
+            Event.status == Event.STATUS_RESPONDED,
+            Event.response_status != RESPONSE_STATUS_EXPIRED,
+            Event.responded_at > created,
+            Event.responded_at < created + horizon,
+        )
+        .limit(1)
+    ).first() is not None
+
+
 def _expire_stale_queued(db: Session, *, now: datetime, horizon: timedelta,
                          tell: Callable[[dict], bool] | None = None) -> int:
     """Close every queued row older than *horizon* as `expired`.
@@ -954,8 +975,13 @@ def _expire_stale_queued(db: Session, *, now: datetime, horizon: timedelta,
             created = created.replace(tzinfo=timezone.utc)
         # Its sender is told before the words are dropped (Arseni's 12610, the inbox's 5jsv1). A row whose
         # notice did not go stays queued, body kept, and is tried again next sweep, up to the grace.
+        # The notice says the computer never came back. Where it closed another of the account's messages
+        # while this one waited, that is false: this one was there to take, and the server cannot tell a
+        # message taken and never answered by its own id from one never read (Arseni's 12938: notices for
+        # messages his computer had held for two days). Such a row closes as it did before the notice.
         origin = reply_to_of(event)
-        if tell is not None and origin and not tell(origin):
+        if (tell is not None and origin and not _came_back(db, event, created, horizon)
+                and not tell(origin)):
             if now - created < horizon + _EXPIRY_TELL_GRACE:
                 continue
             logger.warning("expired unread and its sender was never told event=%s", event.event_id)
