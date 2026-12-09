@@ -98,6 +98,11 @@
 	const numberOn = (wish: string) => numbers.get(wish) ?? ((n: number) => n);
 	const known = $derived(timelineLetters(wishes, letters, b.model?.byId ?? new Map()));
 	const nodes = $derived(timeline(t, wishes, known, calls, b.pending));
+	// the letters with a card on this page: a picked row's line can reach only these; the rest it names in place
+	const onPage = $derived(
+		new Set(nodes.flatMap((n) => ('mark' in n && n.letter ? [n.letter.id] : [])))
+	);
+	const here = (letter: string) => onPage.has(letter);
 
 	let list = $state<HTMLOListElement>();
 	const graph = $derived(
@@ -215,7 +220,7 @@
 	{#if edges.length}<TraceLines {list} {edges} />{/if}
 	{#if tops.length}
 		<li class="wish-tops">
-			{#each tops as w (w.wish)}<WishTop {w} bind:picked lit={litRow} />{/each}
+			{#each tops as w (w.wish)}<WishTop {w} bind:picked lit={litRow} {here} />{/each}
 		</li>
 	{/if}
 	{#each nodes as n (n.id)}

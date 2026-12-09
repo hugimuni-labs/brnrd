@@ -3,10 +3,11 @@
 	// is one line until tapped: the count and the headline. Open, its rows are plain numbered lines, 1 to n on screen
 	// (12824), and met rows fold to one line. A tapped row opens its short chain: when it was asked, each rewording
 	// with the earlier words struck, and where it stands now; the timeline draws its line to the letters behind it.
-	// A picked letter lights the rows it touched and shows the headline it replaced.
+	// A picked letter lights the rows it touched and shows the headline it replaced. A row's letter that is not on this
+	// thread's page (his letters sit in the conversation) has no line to draw: the story names it in place instead.
 	import Mark from '../../Mark.svelte';
 	import { wishMark } from '../item.ts';
-	import { rowChain, shownRows, type Pick } from '../needs.ts';
+	import { rowChain, rowLetter, shownRows, type Pick } from '../needs.ts';
 	import type { Need, Wish } from '../types.ts';
 	import { timeLabel } from '../youandme.ts';
 	import { board } from './board.svelte.ts';
@@ -14,8 +15,15 @@
 	let {
 		w,
 		picked = $bindable(null),
-		lit
-	}: { w: Wish; picked: Pick | null; lit: (w: Wish, row: Need) => boolean } = $props();
+		lit,
+		here
+	}: {
+		w: Wish;
+		picked: Pick | null;
+		lit: (w: Wish, row: Need) => boolean;
+		// the letter is a card on this thread's timeline, so a line can reach it
+		here: (letter: string) => boolean;
+	} = $props();
 	const b = board();
 
 	const rows = $derived(w.needs?.rows ?? []);
@@ -36,19 +44,21 @@
 	let open = $state(false);
 	// a pick that touches this wish opens it, so what it lit is in sight
 	$effect(() => {
-		if (picked?.kind === 'row' && picked.wish === w.wish) open = true;
-		else if (picked?.kind === 'letter' && (moved || rows.some((r) => lit(w, r)))) open = true;
+		if (picked?.kind === 'row' && picked.wish === w.wish) {
+			open = true;
+			// a letter off this page reads from the beads, which load on the first press that needs them
+			const r = rows.find((x) => x.n === (picked as { n: number }).n);
+			const away = r && rowChain(rows, r).some((x) => x.letter && !here(x.letter));
+			if (away && !b.beads) void b.wantBeads();
+		} else if (picked?.kind === 'letter' && (moved || rows.some((r) => lit(w, r)))) open = true;
 	});
 	const lastMove = $derived(
 		[...versions].reverse().find((v, k) => k < versions.length - 1 && v.letters.length)
 	);
 
-	const excerpt = (id: string, width = 40) => {
-		// the letter's own first words: a quoted line is someone else's
-		const lines = (b.model?.byId.get(id)?.body ?? '').split('\n').filter((l) => l.trim());
-		const body = (lines.find((l) => !l.trimStart().startsWith('>')) ?? lines[0] ?? '').trim();
-		return body.length > width ? body.slice(0, width - 1).trimEnd() + '…' : body || id;
-	};
+	// who wrote a row's letter, when, and its first words: from the page's letters, else from the beads
+	const known = (id: string, width = 40) =>
+		rowLetter(id, b.model?.byId.get(id), b.merged?.[id], b.model?.person_names, width);
 	// a tapped row is the whole body: the row and its story, so its letters stay in sight below
 	const focus = $derived(
 		picked?.kind === 'row' && picked.wish === w.wish
@@ -80,7 +90,7 @@
 		const steps: Step[] = chain.map((row, i) => ({
 			verb: i === 0 ? 'asked' : 'reworded',
 			// the letter's own time, as its card in the timeline shows it; the stamp's when there is no letter
-			at: (row.letter && b.model?.byId.get(row.letter)?.at) || row.at,
+			at: (row.letter && known(row.letter)?.at) || row.at,
 			letter: row.letter,
 			struck: i < chain.length - 1 ? row.words : undefined
 		}));
@@ -112,11 +122,16 @@
 				{#each story(r) as step, i (i)}
 					<li>
 						<span class="verb">{step.verb}</span>{#if step.at}{' ' +
-								when(step.at)}{/if}{#if step.letter}{DOT}<a
+								when(step.at)}{/if}{#if step.letter && here(step.letter)}{DOT}<a
 								class="row-letter"
 								href={'#' + step.letter}
 								onclick={(e) => (e.preventDefault(), pickLetter(step.letter!))}
-								>{excerpt(step.letter)}</a
+								>{known(step.letter)?.words || 'a letter'}</a
+							>{:else if step.letter}{@const away = known(step.letter, 80)}{DOT}<span
+								class="row-letter-away"
+								data-letter-away={step.letter}
+								>{#if away}{away.from ? away.from + ': ' : ''}<q>{away.words}</q>{:else}a letter in
+									another thread{/if}</span
 							>{/if}
 						{#if step.struck}<del>{step.struck}</del>{/if}
 					</li>

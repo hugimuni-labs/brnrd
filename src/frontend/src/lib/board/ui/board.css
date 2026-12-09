@@ -3390,6 +3390,10 @@
 	color: inherit;
 	text-decoration: underline dotted;
 }
+/* a row's letter that lives in another thread: its sender and words, read in place */
+.brd .wish-top .row-letter-away q {
+	color: #333;
+}
 .brd .letter-change {
 	display: block;
 	margin-top: 3px;

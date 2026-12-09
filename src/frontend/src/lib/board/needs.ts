@@ -1,4 +1,5 @@
-import type { Need, Wish } from './types.ts';
+import type { Letter, Need, Wish } from './types.ts';
+import { personLabel } from './sides.ts';
 
 // A thread's requirement rows, summed over the wishes it still holds open (12736: rows as x/y where the wish
 // belongs). A met row is checked when the loom verified its ref, else it was met on someone's word.
@@ -165,4 +166,35 @@ export function rowChain(rows: Need[], row: Need): Need[] {
 // The letters behind a row: the one that wrote it and those of every row it rewrote.
 export function rowLetters(rows: Need[], row: Need): Set<string> {
 	return new Set(rowChain(rows, row).flatMap((r) => (r.letter ? [r.letter] : [])));
+}
+
+// What a row's story says for one of its letters (his draft-5c4ef2e4): who wrote it, when, and its first words. The
+// page holds a thread's letters and the conversation's newest; a row's letter is often his, in the conversation, so
+// the beads (every letter's sender, time and label) answer for the rest. Null until either knows it: never the raw id.
+export type RowLetter = { from: string; at: string | null; words: string };
+type Bead = [string | null, string | null, string | null, string | null, string];
+export function rowLetter(
+	id: string,
+	held: Letter | undefined,
+	bead: Bead | undefined,
+	names?: Record<string, string>,
+	width = 40
+): RowLetter | null {
+	const clip = (s: string) => (s.length > width ? s.slice(0, width - 1).trimEnd() + '…' : s);
+	if (held) {
+		// the letter's own first words: a quoted line is someone else's
+		const lines = (held.body ?? '').split('\n').filter((l) => l.trim());
+		const body = (lines.find((l) => !l.trimStart().startsWith('>')) ?? lines[0] ?? '').trim();
+		return {
+			from: held.notice ? 'loom' : personLabel(held.from, names),
+			at: held.at || null,
+			words: clip(body)
+		};
+	}
+	if (!bead) return null;
+	return {
+		from: bead[2] ? personLabel(bead[2], names) : '',
+		at: bead[3],
+		words: clip(bead[4].trim())
+	};
 }
