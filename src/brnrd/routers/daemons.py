@@ -940,6 +940,12 @@ def loom_presence(request: Request, operations: list[schemas.LetterPresence] = B
     failed = []
     for op in operations:
         event = _account_event(db, principal, op.event_id)
+        if op.verb == 'disposed':
+            # Retained events close silently; a purged or inaccessible event
+            # has no row this account can close. Replay is harmless.
+            if event is not None:
+                inbox_service.close_noted(db, event)
+            continue
         if event is None:
             failed.append(f'{op.event_id} {op.verb}: unknown event')
             continue

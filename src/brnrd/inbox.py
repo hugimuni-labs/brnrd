@@ -771,7 +771,7 @@ RESPONSE_STATUS_NOTED = "noted"
 RESPONSE_STATUS_EXPIRED = "expired"
 
 
-def _close_noted(db: Session, event: Event) -> Event:
+def close_noted(db: Session, event: Event) -> Event:
     """Retire *event* server-side with no platform forward.
 
     Idempotent: a second post for an already-closed event is a quiet ACK,
@@ -834,7 +834,7 @@ def record_response(db: Session, *, repo_id: str, event_id: str, body_markdown: 
         event.conversation_id = conversation_id
         db.commit()
     if status == RESPONSE_STATUS_NOTED:
-        return RecordedResponse(_close_noted(db, event))
+        return RecordedResponse(close_noted(db, event))
     sha = _body_sha(body_markdown)
     if event.status == Event.STATUS_RESPONDED and sha == event.response_sha:
         # Idempotent retry of the last forwarded message: quiet ACK.
@@ -943,7 +943,7 @@ def _expire_stale_queued(db: Session, *, now: datetime, horizon: timedelta,
                          tell: Callable[[dict], bool] | None = None) -> int:
     """Close every queued row older than *horizon* as `expired`.
 
-    brnrd#1388's server half: `_close_noted` above only ever closes a row a
+    brnrd#1388's server half: `close_noted` above only ever closes a row a
     connected daemon deliberately noted; a row whose daemon never noted it
     — crashed, uninstalled, or simply never running long enough to see it —
     stayed queued forever, which is exactly the shape that pinned
@@ -952,10 +952,10 @@ def _expire_stale_queued(db: Session, *, now: datetime, horizon: timedelta,
     Closing on the server's own clock, independent of any daemon, is what
     makes that floor self-heal on a schedule instead of on a hope.
 
-    Same per-row close shape as `_close_noted` (nulls body/attachments,
+    Same per-row close shape as `close_noted` (nulls body/attachments,
     stamps `response_*` identically) — deliberately not a bulk `UPDATE`,
     since `response_ms` is computed per row against that row's own
-    `created_at`, the same reason `_close_noted` and `record_response`'s
+    `created_at`, the same reason `close_noted` and `record_response`'s
     terminal branch are per-row too. Volume is bounded by cadence: this
     runs at most once an hour (`gc_events`'s own throttle), over whatever
     crossed the horizon since the last tick, not the whole table.
