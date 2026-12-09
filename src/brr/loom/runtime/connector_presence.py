@@ -21,10 +21,14 @@ from .project import fold
 # redone only when one of them grows: a renewal or a body's tool trace is not news.
 KINDS = ('letter', 'source', 'note', 'wish', 'shown', 'body.started', 'letter.presence',
          'body.exited', 'body.stopped', 'attempt.ended', 'letter.disposed',
-         'router', 'lease', 'released', 'speech')
+         'lease', 'released')
 
 #: A body that reads and never answers stops showing typing after this long; 👀 stays.
 TYPING_CAP = 300.0
+
+#: Server retention window for events is 48 h; add 1 h slack to ensure the loom
+#: posts dispositions for all events the server still holds.
+RETENTION_WINDOW = 49 * 3600  # seconds
 
 
 def _revision(facts):
@@ -83,20 +87,16 @@ class Presence:
         state = fold(facts)
         handled = state.handled | disposed(state.accepted)
         relays = {name for name, kind in instances(self.home).items() if kind == 'relay'}
+        now = time.time()
         settled = {r['letter']: r for r in reversed(rows)
                    if r['step'] == 'admitted' and r['letter'] in handled and r.get('channel')
-                   and connector_name(r) in relays}
+                   and connector_name(r) in relays
+                   and now - r['at'] <= RETENTION_WINDOW}
         with self.lock:
             self.snapshot = shown, working, settled
         if self.thread is None and (shown or settled):
             self.thread = threading.Thread(target=self.run, daemon=True, name='connector-presence')
             self.thread.start()
-        # Post immediately for disposed letters to close the race window with server GC.
-        if settled:
-            try:
-                self.flush()
-            except Exception:
-                pass
 
     def flush(self):
         with self.lock:

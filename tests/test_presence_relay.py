@@ -4,8 +4,11 @@ read-status recording."""
 
 from __future__ import annotations
 
+import json
+import sys
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pytest
 
@@ -459,3 +462,91 @@ def test_one_failed_expiry_notice_stops_the_sweep_calling_telegram(env, monkeypa
         kept = db.execute(select(Event).where(Event.body.in_(['first kept', 'second kept']))).scalars().all()
         assert sorted(e.body for e in kept) == ['first kept', 'second kept']
         assert all(e.status == Event.STATUS_QUEUED for e in kept)
+
+
+def test_loom_presence_with_disposed_closes_noted_event(env, monkeypatch):
+    """`/loom/presence` with `verb=disposed` closes a held noted event and treats an unknown event as a no-op."""
+    app, client, _, _ = env
+    acc = _account(client)
+    rid = _repo(client, acc)
+    _pair_telegram(client, acc, rid)
+    headers = _daemon_headers(client, acc, rid)
+    # Create an event
+    assert client.post('/v1/webhooks/telegram', json=_tg_message(555, 'test'),
+                       headers=_TG_HDR).status_code == 200
+    with app.state.SessionLocal() as db:
+        event = db.execute(select(Event).where(Event.body == 'test')).scalar_one()
+        assert event.status == Event.STATUS_QUEUED
+    # Post disposed for this event
+    operations = [dict(event_id=event.event_id, verb='disposed')]
+    answer = client.post('/v1/daemons/loom/presence', json=operations, headers=headers)
+    assert answer.status_code == 200
+    assert answer.json() == {'ok': True, 'failed': []}
+    with app.state.SessionLocal() as db:
+        event = db.execute(select(Event).where(Event.event_id == event.event_id)).scalar_one()
+        assert event.status == Event.STATUS_RESPONDED
+        assert event.response_status == 'noted'
+    # Post disposed again for the same event - should be a no-op
+    operations = [dict(event_id=event.event_id, verb='disposed')]
+    answer = client.post('/v1/daemons/loom/presence', json=operations, headers=headers)
+    assert answer.status_code == 200
+    assert answer.json() == {'ok': True, 'failed': []}
+    # Post disposed for an unknown event - should be a no-op
+    operations = [dict(event_id='unknown-event-id', verb='disposed')]
+    answer = client.post('/v1/daemons/loom/presence', json=operations, headers=headers)
+    assert answer.status_code == 200
+    assert answer.json() == {'ok': True, 'failed': []}
+
+
+def test_relay_presence_script_exits_nonzero_for_disposed_with_no_cloud_link():
+    """The relay `presence` script exits nonzero for a disposed op with no cloud link."""
+    import subprocess
+    import json
+    import sys
+    from pathlib import Path
+    # The relay presence script expects operations from stdin
+    # It should exit nonzero if there are disposed ops but no cloud link (gate is None)
+    script_path = Path(__file__).parent.parent / 'src' / 'brr' / 'loom' / 'runtime' / 'connectors' / 'relay' / 'presence'
+    operations = [{'verb': 'disposed', 'letter': {'letter': 'letter:tg:42:1', 'native': 'tg:42:1'}}]
+    # Run with empty stdin (no gate) and disposed operations
+    result = subprocess.run(
+        [sys.executable, str(script_path)],
+        input=json.dumps(operations),
+        text=True,
+        capture_output=True,
+    )
+    # Without a cloud link (gate is None), it should exit nonzero
+    assert result.returncode != 0
+    assert 'cloud link unavailable' in result.stdout or 'cloud link unavailable' in result.stderr
+
+
+def test_relay_presence_apply_with_cloud_link():
+    """The relay `presence` apply function handles disposed ops successfully when a cloud link is available."""
+    from brr.loom.runtime.connectors.relay.presence import apply
+    from unittest.mock import MagicMock
+    import tempfile
+    import json
+    
+    # Create a temporary state directory with a config
+    with tempfile.TemporaryDirectory() as tmpdir:
+        state_dir = Path(tmpdir)
+        config_file = state_dir / 'config.json'
+        config_file.write_text(json.dumps({'gate': 'https://fake-gate.example.com', 'token': 'fake-token'}))
+        mapping_file = state_dir / 'messages.json'
+        # Create a mapping for the letter
+        mapping = {'tg:42:1': 'event-123'}
+        mapping_file.write_text(json.dumps(mapping))
+        
+        client = MagicMock()
+        client.presence = MagicMock(return_value={'ok': True})
+        
+        operations = [{'verb': 'disposed', 'letter': {'letter': 'letter:tg:42:1', 'native': 'tg:42:1'}}]
+        result = apply(operations, state_dir, client)
+        # Should not raise an exception, should return empty list on success
+        assert isinstance(result, list)
+        # Verify presence was called with the disposed operation
+        assert client.presence.called
+        call_args = client.presence.call_args[0][0]
+        assert len(call_args) == 1
+        assert call_args[0]['verb'] == 'disposed'
+        assert call_args[0]['event_id'] == 'event-123'

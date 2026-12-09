@@ -571,12 +571,15 @@ def put_activity(request: Request, payload: schemas.ActivityReport, principal: P
     # module constant, so an operator override takes effect on the very
     # next tick with no redeploy of `inbox.py` itself.
     settings = request.app.state.settings
+    # With the loom now posting disposition notices to the server, the server
+    # knows when messages are handled and will not send false expired notices.
+    # The two-day warning is no longer needed (letter 12943).
     inbox_service.gc_events(
         db,
         stale_event_horizon=timedelta(
             hours=settings.inbox_stale_event_horizon_hours,
         ),
-        tell=functools.partial(_tell_expired, settings, {}),
+        tell=None,
     )
     now = datetime.now(timezone.utc)
     db.execute(
@@ -866,40 +869,6 @@ _MAX_PARTS_BYTES = 40_000_000
 _PART_KEY = re.compile(r"^(index|beads|topics|unthreaded|conversation/[0-9]{1,10}|thread/[A-Za-z0-9._-]{1,180})$")
 
 
-#: Said to a person whose message waited past the horizon unread (Arseni's 12610, the inbox's 4lrn1).
-_EXPIRED_TEXT = (
-    "brnrd · automatic notice\n"
-    "This message was not delivered: the brnrd on your computer did not come back within {wait}, "
-    "and a message waits that long at most. Please send it again when your computer is on."
-)
-
-
-def _tell_expired(settings, sweep, origin) -> bool:
-    """Tell a Telegram sender their message expired unread. False only when a notice was owed and did not go.
-
-    *sweep* is one dict per sweep: after the first failed send, the rest of the sweep calls Telegram
-    no more and keeps its rows for the next one, so a Telegram outage cannot hold a publish for minutes.
-    """
-    if origin.get('platform') != 'telegram' or not origin.get('chat_id') or not settings.telegram_bot_token:
-        return True  # Nobody this cloud can tell; the row closes as before.
-    if sweep.get('down'):
-        return False
-    from ..platforms import telegram as tg
-    hours = settings.inbox_stale_event_horizon_hours
-    wait = "two days" if hours == 48 else f"{hours:g} hours"
-    try:
-        message = origin.get('message_id')
-        topic = origin.get('topic_id')
-        tg.send_message(settings.telegram_bot_token, origin['chat_id'], _EXPIRED_TEXT.format(wait=wait),
-                        topic_id=int(topic) if topic else None,
-                        reply_to_message_id=int(message) if message else None, timeout=5)
-    except Exception:
-        logger.warning('expired-message notice failed chat=%s; kept for the next sweep', origin.get('chat_id'))
-        sweep['down'] = True
-        return False
-    return True
-
-
 def _letter_presence(settings, origin, verb, on):
     """Only stored event origins reach native clients. Feedback never sends words."""
     platform = origin.get('platform')
@@ -944,7 +913,7 @@ def loom_presence(request: Request, operations: list[schemas.LetterPresence] = B
             # Retained events close silently; a purged or inaccessible event
             # has no row this account can close. Replay is harmless.
             if event is not None:
-                inbox_service._close_noted(db, event)
+                inbox_service.close_noted(db, event)
             continue
         if event is None:
             failed.append(f'{op.event_id} {op.verb}: unknown event')
