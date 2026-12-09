@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -700,6 +701,18 @@ def _refuse_unopened(room: Path, re: str) -> None:
         + ". It is part of the letter: open it, then send again (a second send goes as written).")
 
 
+def _newest_router_gen(facts) -> int | None:
+    """The newest router gen this ledger shows: what a channel letter is drafted under."""
+    from .ledger import kind_facts
+    gens = []
+    for fact in kind_facts(facts, "router"):
+        try:
+            gens.append(int(fact.data["gen"]))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return max(gens, default=None)
+
+
 def write_send(room: Path, *, to: str, sender: str, body: str = "",
                re: str | None = None, note: str | None = None,
                clean: bool = False, kind: str | None = None,
@@ -735,6 +748,7 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
     for a correction, a silent letter or a held one.
     """
     home = home_of_room(Path(room))
+    queued, captured = False, None
     if re and re.startswith("draft:"):
         raise PortError("send: a draft accepts only a draft comment")
     if spend and body_choice is not None:
@@ -746,11 +760,20 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         refusal = door_refusal(room) if note is None and reincarnate is None and not receipt else None
         if refusal:
             raise PortError("send: " + refusal)
-        if _fenced(home, read_facts(home)):
+        from .loom import _handed_away
+        seen = read_facts(home)
+        if _handed_away(home, seen):
             raise PortError(
-                "send: this machine lost the inbox lease; a letter to a person "
+                "send: this machine handed the inbox lease to another; a letter to a person "
                 "would go out from here. Send to a thread or land with send-self."
             )
+        # A lapse is not a refusal: the words are kept in port/out (the reaper
+        # leaves a room whose outbox is not empty) under the router gen seen
+        # now. The loom sends them once this install holds every gen since
+        # (Router._held_since); another install's gen in between holds them
+        # for review as stale-speech, never re-stamped.
+        queued = _fenced(home, seen)
+        captured = _newest_router_gen(seen)
     opening = None
     if at is not None:
         from .timers import stored_when
@@ -1070,6 +1093,8 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         "kind": "note" if note is not None else "letter",
         "id": letter_id, "to": to, "from": sender,
     }
+    if is_channel(to) and note is None and captured is not None:
+        fields["router_gen"] = str(captured)
     if re and note is None and body.strip() and re in letters:
         from .dispositions import is_person
         if is_person(letters[re]):
@@ -1147,6 +1172,10 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         # The send door: a letter to a person's channel, recorded with its mark (refused above without one).
         from .audit import passage
         passage(Path(room), "send", "letter", to)
+        if queued:
+            print("Queued for delivery: this install's inbox lease has lapsed. The letter goes out "
+                  "when it holds the lease again; if another machine took over in between, "
+                  "it is held for review and never sent from here.", file=sys.stderr)
     return letter_id
 
 
@@ -1527,6 +1556,11 @@ def fact_from_port(fm: dict[str, str], strand: str, gen: int | None,
                 data["label"] = sender.as_dict()
         if fm.get("sent_at"):
             data["sent_at"] = float(fm["sent_at"])
+        if fm.get("router_gen") and is_channel(data["to"]):
+            try:
+                data["router_gen"] = int(fm["router_gen"])
+            except ValueError as exc:
+                raise PortError(f"letter {fact_id}: router_gen {fm['router_gen']!r} is not a gen") from exc
         return Fact(kind="letter", by=f"strand:{strand}", data=data, id=fact_id)
     if kind == "note":
         if not fm.get("re") or not fm.get("note"):
