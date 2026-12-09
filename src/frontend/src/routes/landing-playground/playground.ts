@@ -41,8 +41,9 @@ export function mountPlayground(
 	graphic.setAttribute('aria-hidden', 'true');
 	canvas.after(graphic);
 	const drawGraphic = createGraphic(graphic, P);
-	const stage = canvas.parentElement;
-	if (!stage) throw new Error('The studio canvas must be mounted');
+	const parent = canvas.parentElement;
+	if (!parent) throw new Error('The studio canvas must be mounted');
+	const stage = parent;
 	const motion = matchMedia('(prefers-reduced-motion: reduce)');
 	function applyStudy() {
 		const active = P.medium !== 'cinema';
