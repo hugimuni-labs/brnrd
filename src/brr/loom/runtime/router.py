@@ -557,8 +557,14 @@ class Router:
                 declared = seat_repos(text, home)
                 require_body_author(home)
             except (ValueError, OSError) as exc:
+                told = thread
                 if isinstance(exc, RepoSeatError):
-                    hint = "correct the repo lines in its seat"
+                    hint = (f"correct the repo lines in threads/{thread}/seat "
+                            "(a URL, a path from /, or a library name) and land it")
+                    # No body runs in a thread its seat refuses: the opener hears it.
+                    opener = str(main_snapshot(home).get(thread, {}).get("opened-by") or "")
+                    if opener.startswith("thread:") and home.routable(opener[len("thread:"):]):
+                        told = opener[len("thread:"):]
                 elif isinstance(exc, AuthorError) and exc.enrolled:
                     hint = "choose an author that is not an enrolled person"
                 elif isinstance(exc, AuthorError):
@@ -566,7 +572,7 @@ class Router:
                 else:
                     hint = "correct its body: shell or shell/core choice"
                 notice(home, facts, "body", thread, f"thread {thread}: {exc}",
-                       hint, thread=thread)
+                       hint, thread=told)
                 continue
             if choice[0] == "fake" and _policy(home, thread) is None:
                 self._refused(facts, thread, letters, "no-policy", "fake adapter has no policy",
