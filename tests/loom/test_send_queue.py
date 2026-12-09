@@ -153,3 +153,50 @@ def test_a_handed_lease_still_refuses_a_letter_to_a_person(pair, monkeypatch):
     with pytest.raises(PortError, match="handed the inbox lease"):
         write_send(a_home.room(STRAND), to=CHANNEL, sender=STRAND, body="Answer")
     assert not list((a_home.room(STRAND) / "port/out").glob("*.md"))
+
+
+def test_a_send_after_another_install_took_over_is_refused_and_nobody_sends_it(
+        pair, monkeypatch, capsys):
+    """The inbox's review of #3101: capture AFTER takeover. b holds gen 2 and its
+    router fact is in a's ledger; a body still alive on a sends. A gen stamped now
+    would be b's, and b would send a's words at once."""
+    from brr.loom.runtime.loom import _fenced
+    a_home, b_home, a = pair
+    b = _router(b_home, 9_000)
+    b.begin_tick(read_facts(b_home))
+    for fact in read_facts(a_home):
+        if fact.kind in ("router", "lease"):
+            append(b_home, fact)
+    b.gate.clock.now += PAST
+    a.gate.clock.now += PAST
+    b.begin_tick(read_facts(b_home))
+    assert b.armed() and b.lease.gen == 2
+    for fact in read_facts(b_home):
+        if fact.kind == "router" and fact.data.get("install") == "bbbb":
+            append(a_home, fact)
+    a.begin_tick(read_facts(a_home))
+    assert not a.armed() and _fenced(a_home, read_facts(a_home))
+    with pytest.raises(PortError, match="does not hold the inbox lease .router gen 2 is bbbb's"):
+        write_send(a_home.room(STRAND), to=CHANNEL, sender=STRAND, body="Answer")
+    assert not list((a_home.room(STRAND) / "port/out").glob("*.md"))
+    for fact in _ingest(a_home, read_facts(a_home)):
+        if fact.kind == "letter" and fact.by == f"strand:{STRAND}":
+            append(b_home, fact)
+    b.speak_out(read_facts(b_home))
+    a.speak_out(read_facts(a_home))
+    assert _sent(a_home) == [] and _sent(b_home) == []
+
+
+def test_a_body_on_an_install_that_never_held_the_lease_is_refused(pair):
+    a_home, b_home, _a = pair
+    for fact in read_facts(a_home):
+        if fact.kind == "router":
+            append(b_home, fact)
+    append(b_home, Fact(kind="lease", by="loom:bbbb", id="lease:first:1", data={
+        "thread": "first", "strand": "s-bbbb-first", "gen": 1, "install": "bbbb", "router_gen": 1,
+        "pin": "bbbb"}))
+    with pytest.raises(PortError, match="router gen 1 is aaaa's"):
+        write_send(b_home.room("s-bbbb-first"), to=CHANNEL, sender="s-bbbb-first", body="Answer")
+    with pytest.raises(PortError, match="no router gen is known"):
+        write_send(_home(b_home.root.parent, "cccc", "unused").room("s-cccc-first"),
+                   to=CHANNEL, sender="s-cccc-first", body="Answer")

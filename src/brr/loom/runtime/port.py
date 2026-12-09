@@ -701,16 +701,24 @@ def _refuse_unopened(room: Path, re: str) -> None:
         + ". It is part of the letter: open it, then send again (a second send goes as written).")
 
 
-def _newest_router_gen(facts) -> int | None:
-    """The newest router gen this ledger shows: what a channel letter is drafted under."""
+def _newest_router(facts) -> tuple[int, str] | None:
+    """The newest router gen this ledger shows, and the install that holds it."""
     from .ledger import kind_facts
-    gens = []
+    newest = None
     for fact in kind_facts(facts, "router"):
         try:
-            gens.append(int(fact.data["gen"]))
+            gen = int(fact.data["gen"])
         except (KeyError, TypeError, ValueError):
             continue
-    return max(gens, default=None)
+        if newest is None or gen > newest[0]:
+            newest = (gen, str(fact.data.get("install") or ""))
+    return newest
+
+
+def _newest_router_gen(facts) -> int | None:
+    """The newest router gen this ledger shows: what a channel letter is drafted under."""
+    newest = _newest_router(facts)
+    return newest[0] if newest else None
 
 
 def write_send(room: Path, *, to: str, sender: str, body: str = "",
@@ -771,9 +779,18 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         # leaves a room whose outbox is not empty) under the router gen seen
         # now. The loom sends them once this install holds every gen since
         # (Router._held_since); another install's gen in between holds them
-        # for review as stale-speech, never re-stamped.
+        # for review as stale-speech, never re-stamped. Only this install's
+        # own lapse queues: once another install's gen is the newest here, a
+        # gen stamped now would be the new holder's, and it would send at once.
         queued = _fenced(home, seen)
-        captured = _newest_router_gen(seen)
+        newest = _newest_router(seen)
+        captured = newest[0] if newest else None
+        if queued and (newest is None or newest[1] != home.install_id()):
+            held = f"router gen {newest[0]} is {newest[1] or 'unknown'}'s" if newest else "no router gen is known"
+            raise PortError(
+                f"send: this machine does not hold the inbox lease ({held}); a letter to a person "
+                "would go out from here. Send to a thread or land with send-self."
+            )
     opening = None
     if at is not None:
         from .timers import stored_when
@@ -1173,9 +1190,9 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         from .audit import passage
         passage(Path(room), "send", "letter", to)
         if queued:
-            print("Queued for delivery: this install's inbox lease has lapsed. The letter goes out "
-                  "when it holds the lease again; if another machine took over in between, "
-                  "it is held for review and never sent from here.", file=sys.stderr)
+            print(f"Queued for delivery: this install's inbox lease (router gen {captured}) has lapsed. "
+                  "The letter goes out when this install holds the lease again; if another machine "
+                  "takes over first, it is held for review and sent by no one.", file=sys.stderr)
     return letter_id
 
 
