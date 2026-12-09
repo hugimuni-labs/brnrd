@@ -24,6 +24,7 @@ import json
 import mimetypes
 import os
 import re
+import sys
 import threading
 import time
 from http import HTTPStatus
@@ -44,6 +45,7 @@ from .snapshot import _iso, assemble
 from .wishes import EXPIRES, Say, _person, receipt, told as told_of, waits_on, wishes
 from . import tooltrace
 from .tally import counted, laps, probe
+from .views import EPOCH, VERSION as VIEW_VERSION, problems as view_problems
 from brr import emotes
 
 TICK = 0.25  # seconds between stats of the ledger and the rooms; a still home costs a few stats
@@ -312,6 +314,66 @@ def rank_asks(asks: list[dict], told: dict) -> None:
         what = f"holds the {goal} goal" if goal else "holds only its wish, no goal"
         c["rank"] = n
         c["why"] = f"{'first: ' if n == 1 else ''}{what}; open since {_since(c['at'])}"
+
+
+#: The answer letter's path on both servers: the cloud's ``routers/loom.py`` and the loopback ``handler``.
+LETTERS_PATH = "/v1/loom/letters"
+#: Part names the Pusher keeps back: brnrd.dev refuses a whole push holding a key it does not know
+#: (``routers/daemons.py`` ``_PART_KEY``), so ``view/`` goes up only once the cloud that accepts it is deployed
+#: (design §3 step 3).
+UNPUSHED = ("view/",)
+
+
+def yours_view(threads: list[dict], told: dict) -> dict:
+    """``view/yours``: the person's open calls as a view (views.py), what the web's ``focusLists`` draws today.
+
+    Every call on every thread's board that is neither closed nor stale. Asks first in the loom's order
+    (``rank``), then verdicts: a goal first, then the oldest. ``hides`` stands in for the web's pending answer.
+    ``at`` is the newest moment a row shows, not the clock, so an unchanged view keeps its hash and is not pushed.
+    """
+    cards = []
+    for t in threads:
+        for c in (t.get("board") or {}).get("calls") or ():
+            if c.get("closed") or c.get("stale"):
+                continue
+            goal = goal_held(told.get(c["wish"]) or told.get(c.get("parent")), told)
+            cards.append((c, t["id"], goal))
+
+    def order(card):
+        c, _, goal = card
+        return (c.get("rank", float("inf")), not goal, c["at"], c["wish"])
+
+    sections, newest, keys = [], [], set()
+    for kind, sid, title in (("ask", "asks", "Things only you have"), ("verdict", "judge", "Work to judge")):
+        rows = []
+        for c, thread, goal in sorted((x for x in cards if x[0]["kind"] == kind), key=order):
+            key = f"call:{c['wish']}:{c.get('delivery_id') or ''}"
+            if key in keys:  # a key twice would refuse the whole view; the first in the order stands
+                continue
+            keys.add(key)
+            ask = kind == "ask"
+            # A parked ask can come with no time (board_state's "at": parked_at or ""): the row then has none.
+            moved = max(c["at"] or "", c.get("touched_at") or "")
+            newest.append(moved)
+            answer = {"body": f"{'done' if ask else 'agree'} &{c['wish']}", "wish": c["wish"], "verdict": "agree"}
+            draft = {"wish": c["wish"], "verdict": "correct", "draft": f"Not quite on &{c['wish']}, I think: "}
+            if c.get("delivery_id"):
+                answer["delivery_id"] = draft["delivery_id"] = c["delivery_id"]
+            row = {"key": key, "kind": kind, "mark": {"kind": "ask" if ask else "delivery", "state": "open"},
+                   "title": c["line"] or c["wish"], **({"at": c["at"]} if c["at"] else {}),
+                   **({"moved_at": moved} if moved else {}), "open": {"view": "thread", "id": thread},
+                   "actions": [{"id": "done" if ask else "agree", "label": "done" if ask else "accept",
+                                "style": "primary", "post": LETTERS_PATH, "body": answer, "hides": True},
+                               {"id": "correct", "label": "write…" if ask else "correct", "compose": draft}]}
+            if line := (c.get("why") if ask else c.get("result")):
+                row["line"] = line
+            if goal:
+                row["goal"] = goal
+            rows.append(row)
+        if rows:
+            sections.append({"id": sid, "title": title, "rows": rows})
+    return {"view": "yours", "v": VIEW_VERSION, "at": max(newest, default="") or EPOCH, "title": "Yours",
+            "sections": sections}
 
 
 def verdict_deadline(call: dict) -> float | None:
@@ -1087,6 +1149,13 @@ def compute(home: Home, facts, config, tools: dict, live: dict, person: str | No
     loose = [row for name, rows in wished.items() if name not in known for row in rows]
     if loose:
         parts["unthreaded"] = loose
+    # A view goes out only when it keeps the contract; a broken one is named and left out, never pushed.
+    yours = yours_view(threads, raw)
+    if wrong := view_problems(yours):
+        sys.stderr.write(f"view/yours refused: {'; '.join(wrong[:3])}\n")
+    else:
+        parts["view/yours"] = yours
+    lap("views")
     hashes = {name: digest(part) for name, part in parts.items()}
     lap("hash")
     rows = wish_rows(threads, told)
@@ -1633,6 +1702,7 @@ class Pusher:
             return
         with self.parts.changed:
             held, hashes = self.parts.parts, self.parts.hashes
+        hashes = {k: h for k, h in hashes.items() if not k.startswith(UNPUSHED)}
         now = time.monotonic()
         busy = self.worker is not None and self.worker.is_alive()
         wait = self.RETRY if self.failing else self.EVERY

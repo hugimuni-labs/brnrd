@@ -134,3 +134,104 @@ def test_every_mark_of_the_table_is_accepted():
             v = example()
             row(v)["mark"] = {"kind": kind, "state": state}
             assert views.problems(v) == [], (kind, state)
+
+
+# view/yours, built by the loom (board.yours_view) and held to the board the web's focusLists is held to.
+
+FIXTURE = views.TS_PATH.parent / "board" / "yours.fixture.json"
+
+
+def _yours(fx: dict | None = None) -> tuple[dict, dict]:
+    import json
+    from types import SimpleNamespace
+
+    from brr.loom.runtime.board import yours_view
+
+    fx = fx or json.loads(FIXTURE.read_text(encoding="utf-8"))
+    told = {w["wish"]: SimpleNamespace(id=w["wish"], goal=w.get("goal"), parent=w.get("parent")) for w in fx["wishes"]}
+    return yours_view(fx["threads"], told), fx
+
+
+def test_yours_gives_the_shared_fixture_the_lists_focus_lists_gives():
+    view, fx = _yours()
+    assert views.problems(view) == []
+    rows = {s["id"]: s["rows"] for s in view["sections"]}
+    # The web hides a call its own pending letter answers; the view sends it with an action that hides it.
+    pending = {letter["wish"] for letter in fx["pending"]}
+    for sid in ("asks", "judge"):
+        got = [{"wish": r["key"].split(":")[1], "thread": r["open"]["id"], **({"goal": r["goal"]} if "goal" in r else {})}
+               for r in rows[sid] if r["key"].split(":")[1] not in pending]
+        assert got == fx["expect"][sid], sid
+    sent = next(r for r in rows["asks"] if r["key"] == "call:w-sent:")
+    assert sent["actions"][0]["hides"] is True
+
+
+def test_yours_rows_carry_what_the_web_card_does():
+    view, _ = _yours()
+    assert [s["id"] for s in view["sections"]] == ["asks", "judge"]
+    ask = view["sections"][0]["rows"][0]
+    assert ask["mark"] == {"kind": "ask", "state": "open"} and ask["line"].startswith("first: ")
+    done, write = ask["actions"]
+    assert done["post"] == "/v1/loom/letters"
+    assert done["body"] == {"body": "done &w-growth", "wish": "w-growth", "verdict": "agree"}
+    assert write["compose"]["verdict"] == "correct" and "&w-growth" in write["compose"]["draft"]
+    live = view["sections"][0]["rows"][1]
+    assert live["moved_at"] == "2026-12-01T08:00:00Z", "his later letter on it is its last move"
+    verdict = view["sections"][1]["rows"][0]
+    assert verdict["key"] == "call:w-goal:d-1" and verdict["mark"] == {"kind": "delivery", "state": "open"}
+    assert verdict["line"] == "research.md" and verdict["actions"][0]["body"]["delivery_id"] == "d-1"
+    assert view["at"] == "2026-12-01T08:00:00Z", "the newest moment a row shows, not the clock"
+
+
+def test_an_empty_yours_has_no_sections_and_a_still_time():
+    view, _ = _yours({"threads": [{"id": "a", "board": {}}], "wishes": []})
+    assert views.problems(view) == []
+    assert view["sections"] == [] and view["at"] == views.EPOCH
+
+
+@pytest.mark.parametrize("post", ["//evil.example/x", "/\\evil.example/x", "https://evil.example/x", "letters"])
+def test_a_post_to_another_host_is_refused(post):
+    view = example()
+    view["sections"][0]["rows"][0]["actions"][0]["post"] = post
+    assert any("is not a path on this host" in p for p in views.problems(view))
+
+
+def test_the_pusher_keeps_view_parts_back_until_the_cloud_takes_them():
+    import threading
+    from types import SimpleNamespace
+
+    from brr.loom.runtime import board
+
+    started = []
+    held = SimpleNamespace(parts={"index": {}, "view/yours": {}}, hashes={"index": "h1", "view/yours": "h2"},
+                           changed=threading.Condition(), home=SimpleNamespace(root=None))
+    pusher = board.Pusher(held)
+
+    class Thread:
+        def __init__(self, target, args, **_):
+            started.append(args[2])
+
+        def start(self):
+            pass
+
+        def is_alive(self):
+            return False
+
+    import brr.loom.runtime.gates as gates
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(gates, "state_dir", lambda root, config: "gate")
+        mp.setattr(board.threading, "Thread", Thread)
+        pusher.step(None)
+    assert started == [{"index": "h1"}]
+
+
+def test_a_parked_ask_with_no_time_and_a_key_twice_still_make_a_view():
+    view, _ = _yours({"threads": [
+        {"id": "a", "board": {"calls": [{"kind": "ask", "wish": "w-p", "line": "", "at": ""}]}},
+        {"id": "b", "board": {"calls": [{"kind": "ask", "wish": "w-p", "line": "again", "at": "2026-12-01T00:00:00Z"}]}},
+    ], "wishes": []})
+    assert views.problems(view) == []
+    (row,) = view["sections"][0]["rows"]
+    assert row["open"]["id"] == "a", "no time sorts first, as focusLists' localeCompare does, and stands"
+    assert row["title"] == "w-p" and "at" not in row and "moved_at" not in row
+    assert view["at"] == views.EPOCH
