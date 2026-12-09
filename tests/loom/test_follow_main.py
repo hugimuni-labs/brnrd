@@ -21,6 +21,8 @@ from brr.loom.runtime.since import since_gone
 from _step import Loom, wait_until, write_thread
 
 STRAND = "s-ab12-aaaaaa"
+#: The real one: ``world`` puts a fake forge in its place.
+FORGE_FOR = update.forge_for
 
 
 def _git(cwd, *args):
@@ -255,6 +257,32 @@ def _github(monkeypatch, world, tip_runs):
     checks = update.GitHubChecks("t")
     monkeypatch.setattr(checks, "_token", lambda: "t")
     monkeypatch.setattr(update, "forge_for", lambda config: checks)
+
+
+def test_a_signed_out_gh_with_no_forge_token_reads_ci_anonymously(world, monkeypatch, tmp_path):
+    """A stranger never ran ``gh auth login``: the loop reads the public repo's CI with no
+    token, as ``update now`` does, and the step never raises (stranger-walk, snag 2)."""
+    import io
+    gh = tmp_path / "bin" / "gh"
+    gh.parent.mkdir()
+    gh.write_text("#!/bin/sh\necho 'You are not logged into any GitHub hosts.' >&2\nexit 1\n")
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{gh.parent}{os.pathsep}{os.environ['PATH']}")
+    runs = [{"name": "Backend tests", "status": "completed", "conclusion": "success"}]
+    bodies = {"pulls/7": {"head": {"sha": "pr7head"}, "title": "Change 7", "body": "Description 7"},
+              "commits/pr7head/check-runs?per_page=100": {"check_runs": runs},
+              f"commits/{world.tip}/check-runs?per_page=100": {"check_runs": runs}}
+    sent = []
+
+    def urlopen(req, timeout):
+        sent.append(req.get_header("Authorization"))
+        return io.BytesIO(json.dumps(bodies[req.full_url.removeprefix("https://api.github.com/repos/o/r/")]).encode())
+
+    monkeypatch.setattr(update, "slug", lambda url: "o/r")
+    monkeypatch.setattr(update.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(update, "forge_for", FORGE_FOR)
+    _run(world.root, lambda: _offered(world))
+    assert sent and set(sent) == {None}
 
 
 def test_a_tip_whose_only_failure_is_a_deploy_fast_forwards(world, monkeypatch):

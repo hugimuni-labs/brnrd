@@ -13,7 +13,6 @@ from __future__ import annotations
 import argparse
 import os
 import re
-import shutil
 import subprocess
 import sys
 import time
@@ -46,14 +45,8 @@ def ci_reader(config, refused: bool) -> tuple[update.GitHubChecks, str]:
             return update.GitHubChecks(None, token=resolve_secret(config.forge_token)), "the home's forge token"
         except ConfigError as exc:
             print(f"the home's forge token failed ({exc}); reading CI another way", file=sys.stderr)
-    if shutil.which("gh"):
-        try:
-            gh = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, timeout=20,
-                                stdin=subprocess.DEVNULL)
-            if gh.returncode == 0 and gh.stdout.strip():
-                return update.GitHubChecks(None, token=gh.stdout.strip()), "this machine's gh login"
-        except (OSError, subprocess.SubprocessError):
-            pass
+    if login := update.gh_login():
+        return update.GitHubChecks(None, token=login), "this machine's gh login"
     return update.GitHubChecks(None, token=""), "no token (GitHub's public API)"
 
 
