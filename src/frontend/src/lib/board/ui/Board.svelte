@@ -9,6 +9,7 @@
 	import RenderScope from './RenderScope.svelte';
 	import { deskKey } from './deskKeys.ts';
 	import { rememberLoomLine } from '../cache.ts';
+	import { nextPop } from '../asksSeen.ts';
 	// The board (design §C): every thread as a column, the overview on the left, a thread on the right, the composer
 	// below. Data is the loom's parts (design §D1), live over SSE; the order moves at most once per 10 s and holds while
 	// the pointer is on a thread column (order.ts arrange).
@@ -71,17 +72,13 @@
 	// A new ask bulges the asks position. The first whole model only seeds the set, so a cold load does not pop every ask.
 	let seenAsks: Set<string> | null = null;
 	$effect(() => {
-		const ids = b.lists.asks.map((c) => c.call.wish);
+		const asks = b.lists.asks.map((c) => ({ wish: c.call.wish, at: c.call.at }));
 		if (!b.model || b.model.partial) return;
 		untrack(() => {
-			if (!seenAsks) {
-				seenAsks = new Set(ids);
-				return;
-			}
-			const neu = ids.find((id) => !seenAsks!.has(id));
-			seenAsks = new Set(ids);
-			if (neu) b.fresh = neu;
-			else if (b.fresh && !ids.includes(b.fresh)) b.fresh = null;
+			const { pop, seen } = nextPop(seenAsks, asks);
+			seenAsks = seen;
+			if (pop) b.fresh = pop;
+			else if (b.fresh && !asks.some((a) => a.wish === b.fresh)) b.fresh = null;
 		});
 	});
 	const by = $derived(byThread(b.letters));
