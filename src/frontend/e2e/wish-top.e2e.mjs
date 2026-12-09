@@ -249,28 +249,35 @@ test('on a phone a picked letter opens the wish to its rows and stays in sight a
 
 // his draft-5c4ef2e4: a row whose letter lives in another thread drew no line and showed the letter's raw id
 test('a row whose letter is in another thread names it in place; a row whose letter is here draws its line', async () => {
+	await B?.close();
 	B = await open({ viewport: { width: 1440, height: 900 }, parts: parts(REWORDED, true) });
 	const top = await show(B.page);
 	await top.locator('.wish-pin').click();
 	const lines = B.page.locator('[data-column="bravo"] .trace-lines path.ancestor');
-	// row 6's letter is nowhere on this page: its story reads the sender, the date and the words, and no line
+	// row 6 was asked in this thread and reworded by a letter that is nowhere on this page: the rewording reads the
+	// sender, the date and the words in place, and the one line runs to the letter that is here
 	await top.locator('li[data-row="6"] .row-pick').click();
 	const away = top.locator('li[data-row="6"] .row-story [data-letter-away]');
 	await away.locator('q').waitFor();
 	const steps = await texts(top.locator('li[data-row="6"] .row-story > li'));
+	assert.equal(steps.length, 2, steps.join(' | '));
+	assert.match(steps[0], /^asked .* · on it: thread bravo\b/);
 	assert.match(
-		steps[0],
-		/^asked 26 Oct 09:12 · Ada: .You are right, I was logged in as the test account.$/
+		steps[1],
+		/^reworded 26 Oct \d\d:12 · Ada: You are right, I was logged in as the test account$/
 	);
 	assert.doesNotMatch(steps.join(' '), /letter:|telegram/);
-	assert.equal(await top.locator('li[data-row="6"] .row-letter').count(), 0);
-	assert.equal(await lines.count(), 0);
+	assert.equal(await top.locator('li[data-row="6"] .row-letter').count(), 1);
+	await lines.first().waitFor({ state: 'attached' });
+	assert.equal(await lines.count(), 1);
+	await letter(ASKED).and(B.page.locator('.wish-lit')).waitFor();
 	if (process.env.HEAD_SHOTS)
 		await B.page.screenshot({ path: `${process.env.HEAD_SHOTS}/wish-top-away.png` });
 	// row 5's letters are cards in this thread: the line runs to the newest
 	await top.locator('.all-rows').click();
 	await top.locator('li[data-row="5"] .row-pick').click();
 	await lines.first().waitFor({ state: 'attached' });
+	await B.page.waitForFunction(inSight, { id: REWORDED, under: false });
 	assert.equal(await lines.count(), 1);
 	assert.equal(await top.locator('li[data-row="5"] [data-letter-away]').count(), 0);
 	await B.close();
