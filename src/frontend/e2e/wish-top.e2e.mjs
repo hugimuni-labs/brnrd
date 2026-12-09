@@ -12,7 +12,9 @@ const ASKED = 's-test-brav1/a2';
 const REWORDED = 's-test-brav1/f29';
 // the same rewording, by a letter in the middle of the thread
 const MID = 's-test-brav1/f12';
-const parts = (reworded = REWORDED) => {
+// a person's letter the page does not hold: older than the conversation's window, known only to the beads
+const AWAY = 'letter:cloud:telegram:42:12777';
+const parts = (reworded = REWORDED, away = false) => {
 	const p = fixture();
 	const wish = p['thread/bravo'].wishes[0];
 	wish.state = 'granting';
@@ -28,9 +30,19 @@ const parts = (reworded = REWORDED) => {
 			{ n: 3, words: 'a film', state: 'dropped', letter: ASKED },
 			{ n: 4, words: 'the headline', state: 'met', met_by: 'checked', letter: ASKED },
 			{ n: 5, words: 'six screens', state: 'open', letter: reworded },
-			{ n: 6, words: 'a playground link', state: 'open', letter: reworded }
+			{ n: 6, words: 'a playground link', state: 'open', letter: away ? AWAY : reworded }
 		]
 	};
+	if (away) {
+		p.beads[AWAY] = [
+			null,
+			'person',
+			'person:ada',
+			'2026-10-26T09:12:00Z',
+			'You are right, I was logged in as the test account'
+		];
+		p.index.person_names = { ada: 'Ada' };
+	}
 	// enough letters that the pane scrolls, so the pin is seen holding over them
 	const t = p['thread/bravo'];
 	const base = t.letters.find((l) => l.id === ASKED);
@@ -233,4 +245,41 @@ test('on a phone a picked letter opens the wish to its rows and stays in sight a
 	}, MID);
 	if (process.env.HEAD_SHOTS)
 		await B.page.screenshot({ path: `${process.env.HEAD_SHOTS}/wish-top-phone-letter.png` });
+});
+
+// his draft-5c4ef2e4: a row whose letter lives in another thread drew no line and showed the letter's raw id
+test('a row whose letter is in another thread names it in place; a row whose letter is here draws its line', async () => {
+	await B?.close();
+	B = await open({ viewport: { width: 1440, height: 900 }, parts: parts(REWORDED, true) });
+	const top = await show(B.page);
+	await top.locator('.wish-pin').click();
+	const lines = B.page.locator('[data-column="bravo"] .trace-lines path.ancestor');
+	// row 6 was asked in this thread and reworded by a letter that is nowhere on this page: the rewording reads the
+	// sender, the date and the words in place, and the one line runs to the letter that is here
+	await top.locator('li[data-row="6"] .row-pick').click();
+	const away = top.locator('li[data-row="6"] .row-story [data-letter-away]');
+	await away.locator('q').waitFor();
+	const steps = await texts(top.locator('li[data-row="6"] .row-story > li'));
+	assert.equal(steps.length, 2, steps.join(' | '));
+	assert.match(steps[0], /^asked .* · on it: thread bravo\b/);
+	assert.match(
+		steps[1],
+		/^reworded 26 Oct \d\d:12 · Ada: You are right, I was logged in as the test account$/
+	);
+	assert.doesNotMatch(steps.join(' '), /letter:|telegram/);
+	assert.equal(await top.locator('li[data-row="6"] .row-letter').count(), 1);
+	await lines.first().waitFor({ state: 'attached' });
+	assert.equal(await lines.count(), 1);
+	await letter(ASKED).and(B.page.locator('.wish-lit')).waitFor();
+	if (process.env.HEAD_SHOTS)
+		await B.page.screenshot({ path: `${process.env.HEAD_SHOTS}/wish-top-away.png` });
+	// row 5's letters are cards in this thread: the line runs to the newest
+	await top.locator('.all-rows').click();
+	await top.locator('li[data-row="5"] .row-pick').click();
+	await lines.first().waitFor({ state: 'attached' });
+	await B.page.waitForFunction(inSight, { id: REWORDED, under: false });
+	assert.equal(await lines.count(), 1);
+	assert.equal(await top.locator('li[data-row="5"] [data-letter-away]').count(), 0);
+	await B.close();
+	B = undefined;
 });
