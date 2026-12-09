@@ -1224,14 +1224,18 @@ def _may_ingest(home: Home, strand: str, facts: list[Fact], ttl: float) -> bool:
 
 
 def _stamp_router(fact: Fact, facts: list[Fact]) -> None:
-    if fact.kind != "letter" or not is_channel(fact.data.get("to")):
+    """A channel letter carries the router gen it was drafted under.
+
+    ``write_send`` stamps it at capture; only a letter without one (an older
+    port file, or none visible then) takes the newest gen at ingest. A later
+    gen at ingest is never stamped over the capture: that would let another
+    install's router send words drafted under this one's."""
+    if fact.kind != "letter" or not is_channel(fact.data.get("to")) or "router_gen" in fact.data:
         return
-    gens = [
-        int(item.data["gen"]) for item in kind_facts(facts, "router")
-        if item.kind == "router" and "gen" in item.data
-    ]
-    if gens:
-        fact.data["router_gen"] = max(gens)
+    from .port import _newest_router_gen
+    gen = _newest_router_gen(facts)
+    if gen is not None:
+        fact.data["router_gen"] = gen
 
 
 #: Outboxes last read with nothing to ingest, by their (inode, mtime) then.
