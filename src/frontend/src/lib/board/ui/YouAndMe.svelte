@@ -70,11 +70,11 @@
 	function openItem(node: TimelineNode) {
 		const call = node.call;
 		if (call?.kind === 'verdict' && trace.selected !== node.id) b.choose(callKey(call), null);
-		else toggle(node.id);
+		else trace.toggle(node.id);
 	}
+	// a letter grows in place on every screen; only a wish or a call on the phone selects a trace
 	function toggle(id: string) {
-		if (phone) trace.toggle(id);
-		else if (opened.has(id)) opened.delete(id);
+		if (opened.has(id)) opened.delete(id);
 		else opened.add(id);
 	}
 	const eventLabel: Record<Activity['kind'], string> = {
@@ -88,7 +88,24 @@
 	const day = (at: string) => new Date(at).toDateString();
 	// his reply names my message by `re`: its first words, one line above his own
 	const answered = (re: string) =>
-		(letters.find((l) => l.id === re || l.id === 'letter:' + re) ?? b.model?.byId.get(re))?.body;
+		letters.find((l) => l.id === re || l.id === 'letter:' + re) ?? b.model?.byId.get(re);
+	// the first words of the letter a reply answers, on one line; null when it is not known
+	const quoted = (re: string) => {
+		const words = String(answered(re)?.body ?? '')
+			.replace(/\s+/g, ' ')
+			.trim();
+		return words || null;
+	};
+	// the letter answered, where it stands in this chat; one older than the page loaded is found by the board
+	function goTo(id: string) {
+		const row = list?.querySelector<HTMLElement>('[data-letter="' + CSS.escape(id) + '"]');
+		if (!row) return void b.openThing(id, 'inbox');
+		row.scrollIntoView({ block: 'center', behavior: 'instant' });
+		b.highlight = id;
+		setTimeout(() => {
+			if (b.highlight === id) b.highlight = null;
+		}, 1800);
+	}
 	const mine = (l: Letter) => !l.person && !l.notice && l.from !== 'loom';
 </script>
 
@@ -105,18 +122,23 @@
 		{/if}
 		{#if 'letter' in item && item.letter}
 			{@const letter = item.letter}
-			{@const open = phone ? trace.selected === letter.id : opened.has(letter.id)}
+			{@const open = opened.has(letter.id)}
 			<article
 				class:his={letter.person}
 				class:open
 				class:trace-parent={trail?.parents.has(letter.id)}
-				class:trace-selected={phone && open}
 				class:trace-dim={trail && !trail.visible.has(letter.id)}
 				data-trace-node={phone ? letter.id : undefined}
 				class:highlight={b.highlight === letter.id}
 				data-letter={letter.id}
 				use:replyGesture={mine(letter) ? () => b.startReply(letter) : null}
 			>
+				{#if letter.re && quoted(letter.re)}<button
+						type="button"
+						class="quote-line"
+						title="Go to the letter this answers"
+						onclick={() => goTo(answered(letter.re!)!.id)}>{quoted(letter.re)}</button
+					>{/if}
 				<!-- a div, not a button: a held mouse selects text in a div in every engine, and in no WebKit button -->
 				<div
 					class="say"
@@ -131,13 +153,10 @@
 					}}
 				>
 					<span class="at">{timeLabel(letter.at, b.now)}</span>
-					{#if letter.person && letter.re && answered(letter.re)}<span class="quote-line"
-							>{answered(letter.re)}</span
-						>{/if}
-					{#if letter.body}<span class="body" class:clamp={phone || !open}
+					{#if letter.body}<span class="body" class:clamp={!open}
 							><Linked text={letter.body} /></span
 						>{/if}
-					{#if (phone || !open) && long(letter.body)}<span class="more">More</span>{/if}
+					{#if long(letter.body)}<span class="more">{open ? 'Less' : 'More'}</span>{/if}
 				</div>
 				{#if letter.person}<Thumbs id={letter.id} />{/if}
 				{#if mine(letter)}<button
@@ -148,17 +167,20 @@
 						onclick={() => b.startReply(letter)}>↩</button
 					>{/if}
 				{#if open}
-					<div class="details" class:expanded={phone}>
-						{#if phone && long(letter.body)}<p><Linked text={letter.body} /></p>{/if}
+					<div class="details">
 						{#if letter.threads?.length}<span>{letter.threads.join(', ')}</span>{/if}
 						<span>{letter.id}</span>
-						{#if letter.re}<span>Reply to {letter.re}</span>{/if}
 						{#if letter.page}
 							<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an external live page -->
 							<a href={letter.page.url} target="_blank" rel="noopener noreferrer"
 								>{letter.page.name}</a
 							>
 						{/if}
+						{#if mine(letter)}<button
+								type="button"
+								class="reply-link"
+								onclick={() => b.startReply(letter)}>Reply</button
+							>{/if}
 					</div>
 				{/if}
 			</article>
@@ -227,24 +249,6 @@
 		border-inline-start: 2px solid #83917e;
 		padding-inline-start: 8px;
 	}
-	.expanded {
-		position: absolute;
-		z-index: 1;
-		inset: 100% 0 auto;
-		background: white;
-		border: 1px solid #ddd;
-		padding: 6px 8px;
-		max-height: 36vh;
-		overflow: auto;
-		text-align: left;
-	}
-	.expanded p {
-		flex-basis: 100%;
-		margin: 0;
-		white-space: pre-wrap;
-		font-size: 15px;
-		letter-spacing: normal;
-	}
 	article {
 		align-self: flex-start;
 		min-width: 0;
@@ -270,6 +274,24 @@
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
+		border-top: 0;
+		border-right: 0;
+		border-bottom: 0;
+		background: transparent;
+		font-family: inherit;
+		cursor: pointer;
+	}
+	.reply-link {
+		margin-left: auto;
+		min-height: 32px;
+		padding: 0 4px;
+		border: 0;
+		background: transparent;
+		color: #25211d;
+		font: inherit;
+		font-size: 12px;
+		text-decoration: underline;
+		cursor: pointer;
 	}
 	/* a desktop pointer: the reply control shows on hover or keyboard focus; a phone has the swipe */
 	.reply-to {

@@ -93,7 +93,7 @@ function verdictFixture() {
 }
 
 for (const browserType of [chromium, webkit]) {
-	test(`${browserType.name()}: at 390 a reply expands and traces in both phone conversations`, async () => {
+	test(`${browserType.name()}: at 390 a reply expands in place in the phone chat and traces in the thread`, async () => {
 		const B = await open({
 			parts: provenanceFixture(),
 			browserType,
@@ -111,13 +111,13 @@ for (const browserType of [chromium, webkit]) {
 			await reply.locator('.say').tap();
 			assert.equal(await reply.locator('.say').getAttribute('aria-expanded'), 'true');
 			assert.ok(await reply.locator('.details').isVisible());
-			assert.match(await row(chat, 'alpha', 0).getAttribute('class'), /trace-parent/);
-			assert.match(await row(chat, 'alpha', 5).getAttribute('class'), /trace-dim/);
-			await chat.locator('.trace-lines path').first().waitFor({ state: 'attached' });
-			assert.deepEqual(await layout(chat), before);
+			// a letter grows where it stands (letter-grow): no trace is drawn from it, and nothing dims
+			assert.equal(await chat.locator('.trace-lines path').count(), 0);
+			assert.equal(await dimmed(chat).count(), 0);
+			assert.equal((await layout(chat))[0][2], before[0][2], 'the rows above stay');
 			await reply.locator('.say').tap();
 			assert.equal(await reply.locator('.say').getAttribute('aria-expanded'), 'false');
-			assert.equal(await dimmed(chat).count(), 0);
+			assert.deepEqual(await layout(chat), before);
 			await reply.locator('.say').tap();
 			await page.getByRole('button', { name: 'Back', exact: true }).tap();
 			await chat.waitFor({ state: 'detached' });
