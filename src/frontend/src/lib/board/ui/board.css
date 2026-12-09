@@ -3525,3 +3525,10 @@
 		max-height: 40vh;
 	}
 }
+/* an address in a message: opens in a new tab; a long one wraps anywhere rather than widening the card */
+.brd .msg-link {
+	color: inherit;
+	text-decoration: underline;
+	text-underline-offset: 2px;
+	overflow-wrap: anywhere;
+}
