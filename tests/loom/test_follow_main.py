@@ -539,21 +539,24 @@ def test_no_test_loom_follows_the_checkout_under_test():
     assert not (source_root() / ".git").exists(), source_root()
 
 
+POINTER = "; where its code lives and how a change reaches it: `brnrd runtime lib list`\n"
+
+
 def test_a_wake_says_what_the_loom_runs_against_main_and_what_it_loaded(world, monkeypatch):
     from brr.loom.runtime.receipts import record_start
     monkeypatch.setattr(update, "SEEN", {})
     home = Home(world.root)
     record_start(home, read_facts(home), root=world.source)
     assert loom._loom_line(home, read_facts(home)) == (
-        f"loom: runs {world.old[:8]}; main not fetched by this loom (update off, or not polled yet)\n")
+        f"loom: runs {world.old[:8]}; main not fetched by this loom (update off, or not polled yet)" + POINTER)
     assert isinstance(update.DevSource(world.source, Forge("red")).poll(), update.Held)
     assert loom._loom_line(home, read_facts(home)) == (
-        f"loom: runs {world.old[:8]}; main {world.tip[:8]} is 2 commits ahead, not loaded: #7\n")
+        f"loom: runs {world.old[:8]}; main {world.tip[:8]} is 2 commits ahead, not loaded: #7" + POINTER)
     _git(world.source, "merge", "-q", "--ff-only", world.tip)
     record_start(home, read_facts(home), root=world.source)
     assert loom._loom_line(home, read_facts(home)) == (
         f"loom: runs {world.tip[:8]}; main {world.tip[:8]}, nothing behind; "
-        f"last loom moved {world.old[:8]} → {world.tip[:8]}, loaded #7\n")
+        f"last loom moved {world.old[:8]} → {world.tip[:8]}, loaded #7" + POINTER)
 
 
 def test_a_jack_skips_a_boundary_line_kind_it_does_not_know(tmp_path):

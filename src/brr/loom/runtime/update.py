@@ -557,6 +557,7 @@ def moved_line(facts, strand: str, gen: int, install: str) -> str:
 def wake_line(facts, install: str, root: Path) -> str:
     """``loom:`` for a wake: the commit this loom runs against main as last fetched,
     the pull requests main holds that it has not loaded, and what its last move loaded."""
+    from .entry import VERB
     from .ledger import kind_facts
     running = next((str(f.data["commit"]) for f in reversed(kind_facts(facts, "loom.started"))
                     if f.data.get("install") == install and f.data.get("commit")), "")
@@ -573,7 +574,8 @@ def wake_line(facts, install: str, root: Path) -> str:
         main = (f"{name} {tip[:8]} is {count} commit{'s' * (count != '1')} ahead"
                 + (f", not loaded: {', '.join(pending)}" if pending else ""))
     last = next((f for f in reversed(kind_facts(facts, "loom.moved")) if f.data.get("install") == install), None)
-    return f"loom: runs {running[:8]}; {main}" + (f"; last {moved_text(last)}" if last else "") + "\n"
+    return (f"loom: runs {running[:8]}; {main}" + (f"; last {moved_text(last)}" if last else "")
+            + f"; where its code lives and how a change reaches it: `{VERB} lib list`\n")
 
 
 @lru_cache(maxsize=8)
