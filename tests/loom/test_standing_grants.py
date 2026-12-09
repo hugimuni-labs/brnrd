@@ -137,3 +137,31 @@ def test_a_refused_hand_names_itself_and_its_grants(tmp_path, monkeypatch):
     assert said["permissionDecision"] == "deny"
     assert f"refused: gh by guard; its grants (a final mark may cite one):\n- grant:{ident}" in said[
         "permissionDecisionReason"]
+
+
+def test_a_message_that_says_a_wall_refused_is_held_once_with_the_grants(tmp_path, monkeypatch, capsys):
+    """PR 5 (cant.py): "Reddit refuses me" handed nothing over, so the old hold let it through.
+    Now any cannot / refuses / blocked / no access to a person is held once, with the grants."""
+    room, home = _room(tmp_path, [_letter(HIS, WORDS)])
+    assert _grant(monkeypatch, room, "--re", "2610", "--quote", "merge green ones yourself",
+                  "--hand", "gh pr merge", "merge green PRs on brnrd") == 0
+    ident = _standing(home)[0].data["grant"]
+    send = "brnrd runtime send --to channel:cloud/telegram:1 'GitHub refuses me the merge of #12, it is green.'"
+    execute("start", room, "{}")
+    first = _pre(room, send)
+    assert first["permissionDecision"] == "deny" and "held once" in first["permissionDecisionReason"]
+    assert f"grant:{ident} · gh pr merge · merge green PRs on brnrd (2610)" in first["permissionDecisionReason"]
+    # Never a block: the same message goes through the second time.
+    assert "held once" not in execute("pre", room, _call("Bash", command=send))
+    # A send to a thread is the body talking to itself: never held.
+    execute("start", room, "{}")
+    assert "held once" not in execute("pre", room, _call("Bash", command=send.replace(
+        "channel:cloud/telegram:1", "thread:inbox")))
+
+
+def test_with_no_grant_the_hold_says_so(tmp_path, monkeypatch):
+    room, home = _room(tmp_path, [_letter(HIS, WORDS)])
+    execute("start", room, "{}")
+    said = _pre(room, "brnrd runtime send --to channel:cloud/telegram:1 'I have no access to the Reddit inbox.'")
+    assert said["permissionDecision"] == "deny"
+    assert "No standing grant" in said["permissionDecisionReason"]
