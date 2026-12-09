@@ -123,6 +123,8 @@ def chosen(source: str | None, core: str | None) -> str:
         return "fallback, first choice unavailable"
     if source in {"wake word", "continue command"}:
         return "asked for in a letter"
+    if source.startswith("chosen by brnrd"):
+        return source
     if source == "quota recovery":
         return "moved here when fuel ran low"
     if source == "this thread's seat pin":
