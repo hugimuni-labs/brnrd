@@ -43,7 +43,7 @@
 			<a href="https://github.com/hugimuni-labs/brnrd">github</a>
 			<a href={resolve('/pricing')}>pricing</a>
 			<a href={resolve('/faq')} aria-current="page">faq</a>
-			<a href={resolve('/') + '#install'}>install</a>
+			<a href={resolve('/#install')}>install</a>
 			<a class="solid" href={resolve('/login')}>sign in</a>
 		</nav>
 	</header>
