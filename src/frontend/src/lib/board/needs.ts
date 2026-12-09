@@ -192,9 +192,11 @@ export function rowLetter(
 		};
 	}
 	if (!bead) return null;
+	// the loom cuts a bead's label at 80 characters with no mark: a label that long was cut, so it ends in one
+	const label = bead[4].trim();
 	return {
 		from: bead[2] ? personLabel(bead[2], names) : '',
 		at: bead[3],
-		words: clip(bead[4].trim())
+		words: label.length >= width ? label.slice(0, width - 1).trimEnd() + '…' : label
 	};
 }

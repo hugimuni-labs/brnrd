@@ -171,4 +171,7 @@ test("a row's letter reads from the page when held, else from its bead; never th
 		words: 'You are right I was logged in as brnrd-bot gh account'
 	});
 	equal(rowLetter(id, undefined, undefined), null);
+	// a label the loom cut at its 80 characters says so
+	const cut = rowLetter(id, undefined, [null, null, 'person:arseni', null, 'x'.repeat(80)], {}, 80);
+	equal(cut?.words, 'x'.repeat(79) + '…');
 });
