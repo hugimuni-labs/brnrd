@@ -2351,8 +2351,15 @@ def _note_read(event, args):
         # A module first imported inside a render opens its source and writes
         # or reads its bytecode. Neither is an input of the text, and another
         # process importing the same module rewrites the .pyc under a kept render.
-        if not (path.endswith(".py") or _BYTECODE in path):
-            reading[1].add(path)
+        if path.endswith(".py") or _BYTECODE in path:
+            return
+        # A scratch file the render makes (git's stderr in threads._newest) sits
+        # in the temp dir and is gone when it returns. Neither it nor that dir is
+        # an input, and every process on the machine moves the dir's mtime.
+        scratch = tempfile.tempdir
+        if scratch and (path == scratch or os.path.dirname(path) == scratch):
+            return
+        reading[1].add(path)
 
 
 sys.addaudithook(_note_read)
