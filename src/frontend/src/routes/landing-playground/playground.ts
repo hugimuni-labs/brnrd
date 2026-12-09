@@ -3,6 +3,8 @@ import { resolve } from '$app/paths';
 import GUI, { ColorController, type Controller, NumberController, OptionController } from 'lil-gui';
 import { createScene } from '$lib/landingScene/scene';
 import { sceneSettings } from '$lib/landingScene/settings';
+import { createGraphic } from './graphic';
+import { studies, studyDefaults } from './studies';
 
 const extraRanges = {
 	seed: [0, 9999],
@@ -32,7 +34,26 @@ export function mountPlayground(
 	settingsText: HTMLTextAreaElement,
 	showCopy: (value: boolean) => void
 ) {
-	const P = { ...sceneSettings };
+	const defaults = { ...sceneSettings, ...studyDefaults };
+	const P = { ...defaults };
+	const graphic = document.createElement('canvas');
+	graphic.className = 'study-graphic';
+	graphic.setAttribute('aria-hidden', 'true');
+	canvas.after(graphic);
+	const drawGraphic = createGraphic(graphic, P);
+	const stage = canvas.parentElement!;
+	const motion = matchMedia('(prefers-reduced-motion: reduce)');
+	function applyStudy() {
+		const active = P.medium !== 'cinema';
+		stage.dataset.medium = P.medium;
+		stage.dataset.ground = active ? P.ground : 'night';
+		stage.dataset.framing = active ? P.framing : 'observer';
+		stage.dataset.typeVoice = P.typeVoice;
+		graphic.hidden = !active;
+		canvas.style.opacity = active ? '0' : '';
+		grain.style.visibility = active ? 'hidden' : '';
+	}
+	applyStudy();
 	const scene = createScene(canvas, context, grain, P, true);
 	const gui = new GUI({ title: 'Scene playground', container: panel, width: 330 });
 	gui.domElement.style.setProperty('--name-width', '44%');
@@ -55,7 +76,7 @@ export function mountPlayground(
 	const writeHash = () => {
 		const hash = new URLSearchParams();
 		for (const [key, value] of Object.entries(P)) {
-			if (value !== sceneSettings[key as keyof typeof P]) hash.set(key, String(value));
+			if (value !== defaults[key as keyof typeof P]) hash.set(key, String(value));
 		}
 		if (vv.view !== 'Presence') hash.set('view', vv.view);
 		const query: '' | `?${string}` = location.search ? `?${location.search.slice(1)}` : '';
@@ -78,7 +99,7 @@ export function mountPlayground(
 			settingsText.select();
 		},
 		Reset: () => {
-			Object.assign(P, sceneSettings);
+			Object.assign(P, defaults);
 			vv.view = 'Presence';
 			scene.setView(vv.view, true);
 			refresh();
@@ -102,7 +123,7 @@ export function mountPlayground(
 		.name('Camera view')
 		.onChange((v: string) => {
 			P.story = false;
-			scene.setView(v, false);
+			scene.setView(v, P.freeze || motion.matches);
 		});
 	fv.add(P, 'story').name('Follow the story').listen();
 	fv.add(P, 'fov', 20, 80, 1).name('Lens angle').onChange(apply);
@@ -112,6 +133,53 @@ export function mountPlayground(
 			apply();
 			resize();
 		});
+	const studio = gui.addFolder('Representation laboratory');
+	const preset = { study: 'Original cinema' };
+	studio.add(preset, 'study', Object.keys(studies)).name('Art direction').onChange(() => {
+		Object.assign(P, studyDefaults, studies[preset.study as keyof typeof studies]);
+		refresh();
+	});
+	studio
+		.add(P, 'medium', ['cinema', 'solid', 'etch', 'stipple', 'field'])
+		.name('Medium')
+		.onChange(applyStudy);
+	studio
+		.add(P, 'projection', ['perspective', 'orthographic'])
+		.name('Graphic projection');
+	studio.add(P, 'ground', ['paper', 'night']).name('Graphic ground').onChange(applyStudy);
+	studio
+		.add(P, 'framing', ['observer', 'encounter', 'fragment', 'plate', 'peripheral'])
+		.name('Graphic composition')
+		.onChange(applyStudy);
+	studio.add(P, 'density', 0.05, 1, 0.01).name('Mark density');
+	studio.add(P, 'accent').name('Gold accent');
+	studio
+		.add(P, 'typeVoice', ['neutral', 'editorial', 'mono', 'monumental'])
+		.name('Headline voice')
+		.onChange(applyStudy);
+	studio.add(P, 'showArchitecture').name('Graphic architecture');
+	studio.add(P, 'showBody').name('Graphic body');
+	studio.add(P, 'showThreads').name('Graphic attention');
+	const score = gui.addFolder('Motion score');
+	score.add(P, 'motionRate', 0.1, 2, 0.05).name('Clock rate');
+	score.add(P, 'freeze').name('Freeze ambient clock');
+	const scores = {
+		'Counterpoint': () => {
+			Object.assign(P, { spin: 0.35, orbit: 1.2, precess: 0.65, leanSwing: 0.35, turn: 0.8 });
+			refresh();
+		},
+		'One gesture': () => {
+			Object.assign(P, { solo: 'lean', spin: 0.55, leanWave: 0.65 });
+			refresh();
+		},
+		'Original motion': () => {
+			for (const k of ['solo', 'spin', 'orbit', 'precess', 'leanSwing', 'turn', 'leanWave'] as const) {
+				Object.assign(P, { [k]: defaults[k] });
+			}
+			refresh();
+		}
+	};
+	Object.keys(scores).forEach((name) => score.add(scores, name as keyof typeof scores));
 	const fs = gui.addFolder('Slabs: the self');
 	fs.add(P, 'slabs', 6, 140, 1).name('How many').onChange(later);
 	fs.add(P, 'hMin', 5, 120, 1).name('Shortest').onChange(later);
@@ -172,6 +240,9 @@ export function mountPlayground(
 		fq.add(P, 'dashSoft', 0, 1, 0.01).name('Dash softness'),
 		'Soft edges on the painted gold marks'
 	);
+	fr.add(P, 'body', ['iris', 'fan', 'orbits', 'ophanim', 'assemblies', 'rings', 'recursive'])
+		.name('Body geometry')
+		.onChange(later);
 	const fo = fr.addFolder('Shell: the iris');
 	fo.add(P, 'rings', 1, 6, 1).name('Orbits').onChange(later);
 	tip(
@@ -282,6 +353,7 @@ export function mountPlayground(
 		playing = false;
 		rebuildAt = 0;
 		gui.controllersRecursive().forEach((controller) => controller.updateDisplay());
+		applyStudy();
 		scene.build();
 		resize();
 		writeHash();
@@ -293,7 +365,7 @@ export function mountPlayground(
 		);
 		for (const key of Object.keys(P) as (keyof typeof P)[]) {
 			const raw = values[key];
-			const original = sceneSettings[key];
+			const original = defaults[key];
 			const controller = controls.get(key);
 			if (typeof original === 'number') {
 				const value = fromHash && typeof raw === 'string' && raw.trim() ? Number(raw) : raw;
@@ -333,7 +405,7 @@ export function mountPlayground(
 	}
 
 	function readHash() {
-		Object.assign(P, sceneSettings);
+		Object.assign(P, defaults);
 		vv.view = 'Presence';
 		load(Object.fromEntries(new URLSearchParams(location.hash.slice(1))), true);
 	}
@@ -361,12 +433,11 @@ export function mountPlayground(
 	);
 	settingsText.addEventListener('input', () => settingsText.setCustomValidity(''), { signal });
 
-	const motion = matchMedia('(prefers-reduced-motion: reduce)');
 	function tick(now: number) {
 		frame = 0;
 		const dt = Math.min(0.1, (now - last) / 1000);
 		last = now;
-		if (!motion.matches || playing) time += dt;
+		if ((!motion.matches && !P.freeze) || playing) time += dt * P.motionRate;
 		if (rebuildAt && now > rebuildAt) {
 			rebuildAt = 0;
 			scene.build();
@@ -378,7 +449,7 @@ export function mountPlayground(
 				writeHash();
 			}
 		}
-		scene.render(time, P.session);
+		scene.render(time, P.session, P.medium === 'cinema' ? undefined : drawGraphic);
 		schedule();
 	}
 	function schedule() {
@@ -401,6 +472,7 @@ export function mountPlayground(
 		cancelAnimationFrame(frame);
 		listeners.abort();
 		gui.destroy();
+		graphic.remove();
 		scene.dispose();
 	};
 }

@@ -68,7 +68,7 @@ type Block = Piece & {
 	li?: number;
 	t?: number;
 };
-type World = {
+export type World = {
 	group: T.Group;
 	slabs: Slab[];
 	blocks: Block[];
@@ -2507,7 +2507,11 @@ vec3 obsEnv(vec3 d) {
 	setView('Presence', true);
 	build();
 
-	function render(time: number, session: number) {
+	function render(
+		time: number,
+		session: number,
+		observe?: (world: World, camera: T.PerspectiveCamera, target: T.Vector3) => void
+	) {
 		P.session = session;
 		const dt = clamp(time - lastTime, 0, 0.1);
 		lastTime = time;
@@ -2517,6 +2521,12 @@ vec3 obsEnv(vec3 d) {
 		camera.updateMatrixWorld();
 		EX = exNow(dt);
 		frame(time);
+		// A graphic study observes the same world, without paying for the cinematic render passes.
+		if (observe && W) {
+			scene.updateMatrixWorld(true);
+			observe(W, camera, cam.tgt);
+			return;
+		}
 		// The viewport and all cube faces share the same light-space shadow map.
 		renderer.shadowMap.needsUpdate = true;
 		mirrorPass();
