@@ -6,6 +6,7 @@
 	import { kindWord, WORDS } from '../../marks.ts';
 	import { callKey, strip } from '../calls.ts';
 	import ResultStrip from './ResultStrip.svelte';
+	import Linked from './Linked.svelte';
 	import Rounds from './Rounds.svelte';
 	import type { Call, Wish } from '../types.ts';
 	import { hm, threadColour } from '../text.ts';
@@ -92,8 +93,8 @@
 		if (!ask) b.choose(key, name);
 		else void b.openCall(call, thread);
 	})}
-	<p>{call.line}</p>
-	{#if pane && call.why}<p class="support">{call.why}</p>{/if}
+	<p><Linked text={call.line} /></p>
+	{#if pane && call.why}<p class="support"><Linked text={call.why} /></p>{/if}
 	{#if call.result && call.result !== call.line && !artifact}<p class="support">
 			{call.result}
 		</p>{/if}

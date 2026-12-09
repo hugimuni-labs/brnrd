@@ -23,6 +23,7 @@
 		type Pick
 	} from '../needs.ts';
 	import WishTop from './WishTop.svelte';
+	import Linked from './Linked.svelte';
 	import type { Need } from '../types.ts';
 
 	let {
@@ -278,19 +279,25 @@
 						{#if n.at}<time datetime={n.at}>{timeLabel(n.at, b.now)}</time>{/if}
 					</div>
 					{#if b.phone && n.letter}
-						<p class="phone-letter">{n.line || 'Attachment'}</p>
+						<p class="phone-letter">
+							{#if n.line}<Linked text={n.line} />{:else}Attachment{/if}
+						</p>
 						{#if trace.selected === n.id}
 							<div class="expanded-letter">
-								<p>{n.line || 'Attachment'}</p>
+								<p>
+									{#if n.line}<Linked text={n.line} />{:else}Attachment{/if}
+								</p>
 								<small>{n.letter.id}</small>
 							</div>
 						{/if}
 					{:else if n.letter && (n.line.length > 200 || n.line.split('\n').length > 3)}
 						<details>
 							<summary>{n.line.split('\n')[0].slice(0, 100)}…</summary>
-							<p>{n.line}</p>
+							<p><Linked text={n.line} /></p>
 						</details>
-					{:else}<p>{n.line || (n.letter ? 'Attachment' : '')}</p>{/if}
+					{:else}<p>
+							{#if n.line}<Linked text={n.line} />{:else if n.letter}Attachment{/if}
+						</p>{/if}
 					{#if n.letter && changes.get(n.letter.id)}
 						{#each changes.get(n.letter.id)! as c (c.wish)}
 							<button

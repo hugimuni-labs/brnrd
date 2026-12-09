@@ -11,6 +11,7 @@
 	import { timeline, timelineWishes, type TimelineNode } from '../timeline.ts';
 	import { kindWord } from '../../marks.ts';
 	import TraceLines from './TraceLines.svelte';
+	import Linked from './Linked.svelte';
 	import TimelineActions from './TimelineActions.svelte';
 	import ResultStrip from './ResultStrip.svelte';
 	import { gutterWidth, TimelineTrace } from './timelineTrace.svelte.ts';
@@ -133,7 +134,9 @@
 					{#if letter.person && letter.re && answered(letter.re)}<span class="quote-line"
 							>{answered(letter.re)}</span
 						>{/if}
-					{#if letter.body}<span class="body" class:clamp={phone || !open}>{letter.body}</span>{/if}
+					{#if letter.body}<span class="body" class:clamp={phone || !open}
+							><Linked text={letter.body} /></span
+						>{/if}
 					{#if (phone || !open) && long(letter.body)}<span class="more">More</span>{/if}
 				</div>
 				{#if letter.person}<Thumbs id={letter.id} />{/if}
@@ -146,7 +149,7 @@
 					>{/if}
 				{#if open}
 					<div class="details" class:expanded={phone}>
-						{#if phone && long(letter.body)}<p>{letter.body}</p>{/if}
+						{#if phone && long(letter.body)}<p><Linked text={letter.body} /></p>{/if}
 						{#if letter.threads?.length}<span>{letter.threads.join(', ')}</span>{/if}
 						<span>{letter.id}</span>
 						{#if letter.re}<span>Reply to {letter.re}</span>{/if}
