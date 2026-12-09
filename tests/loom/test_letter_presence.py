@@ -221,7 +221,7 @@ def test_incomplete_source_keeps_progress_and_first_word(ledger):
         worker_ = Presence(home)
         worker_.thread = object()
         worker_.update(facts)
-        assert worker_.snapshot == ({}, {})
+        assert worker_.snapshot == ({}, {}, {})
 
 
 def test_read_step_follows_the_receipt_and_typing_stops_at_the_cap(ledger, monkeypatch):

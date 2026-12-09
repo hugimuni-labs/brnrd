@@ -12,13 +12,16 @@ import time
 
 from .adapters import resolve
 from .connector import environment, instances
+from .dispositions import disposed
 from .ledger import LedgerView, kind_facts
+from .project import fold
 
 
 # Every kind ``update`` and ``observe`` read. On a ledger view the snapshot is
 # redone only when one of them grows: a renewal or a body's tool trace is not news.
 KINDS = ('letter', 'source', 'note', 'wish', 'shown', 'body.started', 'letter.presence',
-         'body.exited', 'body.stopped', 'attempt.ended')
+         'body.exited', 'body.stopped', 'attempt.ended', 'letter.disposed',
+         'router', 'lease', 'released', 'speech')
 
 #: A body that reads and never answers stops showing typing after this long; 👀 stays.
 TYPING_CAP = 300.0
@@ -30,11 +33,15 @@ def _revision(facts):
     return (len(facts), facts[-1].id if facts else None)
 
 
+def connector_name(row):
+    return row['channel'].removeprefix('channel:').split('/', 1)[0]
+
+
 class Presence:
     def __init__(self, home, authorize=None):
         self.home = home
         self.authorize = authorize
-        self.snapshot = ({}, {})
+        self.snapshot = ({}, {}, {})
         self.lock = threading.Lock()
         self.stop = threading.Event()
         self.thread = None
@@ -42,13 +49,14 @@ class Presence:
         self.updated = time.monotonic()
         self.revision = None
         self.seen = set()
+        self.acknowledged = set()
         self.working = {}
         self.said = {}
 
     def update(self, facts, *, armed=True):
         if not armed:
             with self.lock:
-                self.snapshot = ({}, {})
+                self.snapshot = ({}, {}, {})
             self.revision = None
             return
         self.updated = time.monotonic()
@@ -72,22 +80,34 @@ class Presence:
         working = {r['letter']: r for r in rows if r['step'] == 'read' and r.get('channel')
                    and r['letter'] not in answered and (r.get('strand'), r.get('gen')) not in ended
                    and (r.get('strand'), r.get('gen')) in local}
+        state = fold(facts)
+        handled = state.handled | disposed(state.accepted)
+        relays = {name for name, kind in instances(self.home).items() if kind == 'relay'}
+        settled = {r['letter']: r for r in reversed(rows)
+                   if r['step'] == 'admitted' and r['letter'] in handled and r.get('channel')
+                   and connector_name(r) in relays}
         with self.lock:
-            self.snapshot = shown, working
-        if self.thread is None and shown:
+            self.snapshot = shown, working, settled
+        if self.thread is None and (shown or settled):
             self.thread = threading.Thread(target=self.run, daemon=True, name='connector-presence')
             self.thread.start()
+        # Post immediately for disposed letters to close the race window with server GC.
+        if settled:
+            try:
+                self.flush()
+            except Exception:
+                pass
 
     def flush(self):
         with self.lock:
-            shown, working = self.snapshot
+            shown, working, settled = self.snapshot
         if time.monotonic() - self.updated > 10:
             working = {}  # A stalled loom cannot keep claiming a body is working.
         now = time.time()
         working = {k: r for k, r in working.items() if now - r['at'] < TYPING_CAP}
         batches = {}
         def put(verb, row, **extra):
-            instance = row['channel'].removeprefix('channel:').split('/', 1)[0]
+            instance = connector_name(row)
             batches.setdefault(instance, []).append(dict(verb=verb, letter=row, **extra))
         for ident in shown.keys() - self.seen:
             put('seen', shown[ident])
@@ -98,24 +118,36 @@ class Presence:
         # Best effort: one attempt for seen, typing renewed on the next snapshot.
         self.seen.update(shown)
         self.working = working
+        # Limits and retry are independent of best-effort platform calls.
+        pending = {}
+        for ident, row in settled.items():
+            if ident not in self.acknowledged:
+                batch = pending.setdefault(connector_name(row), [])
+                if len(batch) < 100:
+                    batch.append(dict(verb='disposed', letter=row))
         names = instances(self.home)
+        for name, operations in pending.items():
+            if names.get(name) == 'relay' and self.send(name, 'relay', operations):
+                self.acknowledged.update(op['letter']['letter'] for op in operations)
         for name, operations in batches.items():
-            try:
-                if name not in names:
-                    continue
-                command = resolve(self.home, names[name], 'connectors') / 'presence'
-                if command.is_file():
-                    from .connector_ownership import allowed
-                    if not allowed(self.home, name, self.authorize):
-                        continue
-                    done = subprocess.run([str(command)], input=json.dumps(operations), text=True,
-                                          stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                                          env=environment(self.home, name), timeout=8, check=False)
-                    if done.returncode or (done.stderr or '').strip():
-                        self.failed(name, f"exit {done.returncode}: {(done.stderr or '').strip()}")
-            except Exception as exc:
-                # Never hold up admission or the body for a presence signal; say it, once.
-                self.failed(name, f"{type(exc).__name__}: {exc}")
+            if name in names:
+                self.send(name, names[name], operations)
+
+    def send(self, name, kind, operations):
+        try:
+            command = resolve(self.home, kind, 'connectors') / 'presence'
+            from .connector_ownership import allowed
+            if command.is_file() and allowed(self.home, name, self.authorize):
+                done = subprocess.run([str(command)], input=json.dumps(operations), text=True,
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                      env=environment(self.home, name), timeout=8, check=False)
+                if done.returncode or (done.stderr or '').strip():
+                    self.failed(name, f"exit {done.returncode}: {(done.stderr or '').strip()}")
+                else:
+                    return True
+        except Exception as exc:
+            self.failed(name, f"{type(exc).__name__}: {exc}")
+        return False
 
     def failed(self, name, why):
         """One loom-log line per distinct failure: a mark nobody sees must not fail silently."""
@@ -141,5 +173,5 @@ class Presence:
     def close(self):
         self.stop.set()
         with self.lock:
-            self.snapshot = self.snapshot[0], {}
+            self.snapshot = self.snapshot[0], {}, {}
         # Indicators expire at the platform. Shutdown never waits on transport.

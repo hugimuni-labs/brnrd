@@ -153,9 +153,9 @@ def pull_once(drop, state, client, cursor, failures=None):
             if large:
                 # Past the relay's cap: no retry fetches it, and the letter says so.
                 fields['large'] = ' '.join(large)
-            atomic_write(drop / f'{ident}.md', _front(fields, event.get('body') or ''))
             mapping[ident] = event_id
             atomic_write(state / 'messages.json', json.dumps(mapping))
+            atomic_write(drop / f'{ident}.md', _front(fields, event.get('body') or ''))
             failures.pop(key, None)
         except Exception as exc:
             failures[key] = failures.get(key, 0) + 1
