@@ -524,33 +524,26 @@ def test_relay_presence_script_exits_nonzero_for_disposed_with_no_cloud_link(tmp
     assert result.stdout == ''
 
 
-def test_relay_presence_apply_with_cloud_link():
-    """The relay `presence` apply function handles disposed ops successfully when a cloud link is available."""
-    from brr.loom.runtime.connectors.relay.presence import apply
-    from unittest.mock import MagicMock
-    import tempfile
+def test_relay_presence_apply_with_cloud_link(tmp_path, monkeypatch, capsys):
+    """With a cloud link, a disposed op is posted for its mapped event and reports no failure."""
+    import importlib.util
     import json
-    
-    # Create a temporary state directory with a config
-    with tempfile.TemporaryDirectory() as tmpdir:
-        state_dir = Path(tmpdir)
-        config_file = state_dir / 'config.json'
-        config_file.write_text(json.dumps({'gate': 'https://fake-gate.example.com', 'token': 'fake-token'}))
-        mapping_file = state_dir / 'messages.json'
-        # Create a mapping for the letter
-        mapping = {'tg:42:1': 'event-123'}
-        mapping_file.write_text(json.dumps(mapping))
-        
-        client = MagicMock()
-        client.presence = MagicMock(return_value={'ok': True})
-        
-        operations = [{'verb': 'disposed', 'letter': {'letter': 'letter:tg:42:1', 'native': 'tg:42:1'}}]
-        result = apply(operations, state_dir, client)
-        # Should not raise an exception, should return empty list on success
-        assert isinstance(result, list)
-        # Verify presence was called with the disposed operation
-        assert client.presence.called
-        call_args = client.presence.call_args[0][0]
-        assert len(call_args) == 1
-        assert call_args[0]['verb'] == 'disposed'
-        assert call_args[0]['event_id'] == 'event-123'
+    import runpy
+    import sys
+    from pathlib import Path
+    from unittest.mock import MagicMock
+    folder = Path(__file__).parent.parent / 'src' / 'brr' / 'loom' / 'runtime' / 'connectors' / 'relay'
+    spec = importlib.util.spec_from_file_location('common', folder / 'common.py')
+    common = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(common)
+    monkeypatch.setitem(sys.modules, 'common', common)
+    monkeypatch.setattr(sys, 'path', list(sys.path))
+    apply = runpy.run_path(str(folder / 'presence'))['apply']
+    (tmp_path / 'messages.json').write_text(json.dumps({'tg:42:1': 'event-123'}))
+    client = MagicMock()
+    client.presence = MagicMock(return_value={'ok': True, 'failed': []})
+    operations = [{'verb': 'disposed', 'letter': {'letter': 'letter:tg:42:1', 'native': 'tg:42:1'}}]
+    apply(operations, tmp_path, client)
+    client.presence.assert_called_once_with([{'event_id': 'event-123', 'verb': 'disposed', 'on': False}])
+    assert capsys.readouterr().err == ''
+

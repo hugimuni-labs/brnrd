@@ -1,12 +1,14 @@
 """Receipts drive the shared clock and generic connector verbs."""
 import json
 import runpy
+import subprocess
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
 from brr.daemon2.facts import Fact
 from brr.loom.runtime import letter_presence as presence
+from brr.loom.runtime.adapters import resolve
 from brr.loom.runtime.connector_presence import Presence
 from test_wishes import ledger  # noqa: F401
 
@@ -278,61 +280,62 @@ def test_the_jack_receipts_a_read_at_the_call_after_the_words(ledger, monkeypatc
     assert [r['step'] for r in rows].count('read') == 1
 
 
-def test_disposed_letter_on_relay_posts_once(ledger, monkeypatch):
-    """A disposed letter on a relay posts verb=disposed once and not again."""
-    home, _ = ledger
-    # Create a letter with a relay channel
-    facts = [
-        fact('source', 'source:tg:42:1', 1000, channel='channel:tg/42', chat='42', origin='tg:42:1'),
-        fact('letter', 'letter:tg:42:1', 1000,
-             **{'from': 'person:ada', 'cites': 'source:tg:42:1', 'body': 'check'}),
-        fact('letter.presence', 'lp1', 1000, letter='letter:tg:42:1', step='admitted',
-             channel='channel:tg/42', at=1000),
-        fact('note', 'note1', 1010, by='strand:s-test', re='letter:tg:42:1', triage='done'),
-    ]
-    monkeypatch.setattr('brr.loom.runtime.connector_presence.instances',
-                        lambda h: {'tg': 'relay'})
+def relay_worker(home, monkeypatch):
+    """A worker whose connector ``tg`` is a relay that acknowledges every post."""
     worker_, calls = worker(home, monkeypatch)
+    monkeypatch.setattr('brr.loom.runtime.connector_presence.instances', lambda h: {'tg': 'relay'})
+    monkeypatch.setattr('brr.loom.runtime.connector_presence.time.time', lambda: 1020)
+
+    def run(args, **kw):
+        calls.extend(json.loads(kw['input']))
+        return subprocess.CompletedProcess(args, 0, stdout=None, stderr='')
+    monkeypatch.setattr('brr.loom.runtime.connector_presence.subprocess.run', run)
+    assert (resolve(home, 'relay', 'connectors') / 'presence').is_file()
+    return worker_, calls
+
+
+def relay_letter(n):
+    ident = f'letter:tg:42:{n}'
+    return [
+        fact('source', f'source:tg:42:{n}', 1000 + n, channel='channel:tg/42', chat='42', origin=f'tg:42:{n}'),
+        fact('letter', ident, 1000 + n, **{'from': 'person:ada', 'cites': f'source:tg:42:{n}', 'body': f'check{n}'}),
+    ]
+
+
+def test_disposed_letter_on_relay_posts_once(ledger, monkeypatch):
+    """A letter a note triages posts verb=disposed once; an acknowledged post is not repeated."""
+    home, _ = ledger
+    facts = relay_letter(1) + [fact('note', 'note1', 1010, by='strand:s-test', re='letter:tg:42:1', triage='done')]
+    worker_, calls = relay_worker(home, monkeypatch)
     worker_.update(facts)
     worker_.flush()
-    # Should have one disposed call
-    disposed_calls = [c for c in calls if c['verb'] == 'disposed']
-    assert len(disposed_calls) == 1
-    assert disposed_calls[0]['letter']['letter'] == 'letter:tg:42:1'
-    # Update again - should not post again
+    assert [(c['verb'], c['letter']['letter']) for c in calls] == [('disposed', 'letter:tg:42:1')]
     calls.clear()
     worker_.update(facts)
     worker_.flush()
-    assert len(calls) == 0
+    assert calls == []
 
 
 def test_one_reply_covering_many_letters_posts_for_each(ledger, monkeypatch):
-    """One reply covering several letters posts for each of them."""
+    """One reply whose chatter covers several letters posts verb=disposed for each of them."""
     home, _ = ledger
-    # Create multiple letters and a reply that covers them
-    facts = [
-        fact('source', 'source:tg:42:1', 1000, channel='channel:tg/42', chat='42', origin='tg:42:1'),
-        fact('letter', 'letter:tg:42:1', 1000,
-             **{'from': 'person:ada', 'cites': 'source:tg:42:1', 'body': 'check1'}),
-        fact('letter.presence', 'lp1', 1000, letter='letter:tg:42:1', step='admitted',
-             channel='channel:tg/42', at=1000),
-        fact('source', 'source:tg:42:2', 1001, channel='channel:tg/42', chat='42', origin='tg:42:2'),
-        fact('letter', 'letter:tg:42:2', 1001,
-             **{'from': 'person:ada', 'cites': 'source:tg:42:2', 'body': 'check2'}),
-        fact('letter.presence', 'lp2', 1001, letter='letter:tg:42:2', step='admitted',
-             channel='channel:tg/42', at=1001),
-        # A reply that covers both (via chatter)
-        fact('letter', 'reply', 1010, by='strand:s-test',
-             re='letter:tg:42:1', body='reply to both',
-             chatter='letter:tg:42:1 letter:tg:42:2'),
+    facts = relay_letter(1) + relay_letter(2) + [
+        fact('letter', 'reply', 1010, by='strand:s-test', re='letter:tg:42:1', body='reply to both',
+             chatter=['letter:tg:42:1', 'letter:tg:42:2']),
     ]
-    monkeypatch.setattr('brr.loom.runtime.connector_presence.instances',
-                        lambda h: {'tg': 'relay'})
-    worker_, calls = worker(home, monkeypatch)
+    worker_, calls = relay_worker(home, monkeypatch)
     worker_.update(facts)
     worker_.flush()
-    # Should have disposed calls for both letters
-    disposed_calls = [c for c in calls if c['verb'] == 'disposed']
-    assert len(disposed_calls) == 2
-    disposed_letters = {c['letter']['letter'] for c in disposed_calls}
-    assert disposed_letters == {'letter:tg:42:1', 'letter:tg:42:2'}
+    assert sorted(c['letter']['letter'] for c in calls if c['verb'] == 'disposed') == [
+        'letter:tg:42:1', 'letter:tg:42:2']
+
+
+def test_a_letter_past_the_retention_window_is_not_posted(ledger, monkeypatch):
+    """The server keeps events 48 h; a disposition older than the window is not sent."""
+    home, _ = ledger
+    facts = relay_letter(1) + [fact('note', 'note1', 1010, by='strand:s-test', re='letter:tg:42:1', triage='done')]
+    worker_, calls = relay_worker(home, monkeypatch)
+    monkeypatch.setattr('brr.loom.runtime.connector_presence.time.time', lambda: 1001 + 49 * 3600 + 1)
+    worker_.update(facts)
+    worker_.flush()
+    assert calls == []

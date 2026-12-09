@@ -19,8 +19,11 @@ from .project import fold
 
 # Every kind ``update`` and ``observe`` read. On a ledger view the snapshot is
 # redone only when one of them grows: a renewal or a body's tool trace is not news.
+# ``speech`` and ``port.drained`` are here because fold marks a letter handled when
+# its channel reply is sent or a drain disposes it (project.py), not on a lease.
 KINDS = ('letter', 'source', 'note', 'wish', 'shown', 'body.started', 'letter.presence',
-         'body.exited', 'body.stopped', 'attempt.ended', 'letter.disposed')
+         'body.exited', 'body.stopped', 'attempt.ended', 'letter.disposed',
+         'speech', 'port.drained')
 
 #: A body that reads and never answers stops showing typing after this long; 👀 stays.
 TYPING_CAP = 300.0
