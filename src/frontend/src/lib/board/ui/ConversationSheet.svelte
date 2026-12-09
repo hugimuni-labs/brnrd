@@ -1,0 +1,123 @@
+<script lang="ts">
+	import { tick, untrack } from 'svelte';
+	import type { Letter } from '../types.ts';
+	import { board } from './board.svelte.ts';
+	import YouAndMe from './YouAndMe.svelte';
+
+	let { onTimelineLetters }: { onTimelineLetters?: (letters: Letter[]) => void } = $props();
+	const b = board();
+	const pages = $derived(b.model?.conversation ?? []);
+	let first = $state<number | null>(null);
+	let loaded = $state.raw(new Map<string, { hash: string; letters: Letter[] }>());
+	let pane = $state<HTMLElement>();
+	let error = $state(false);
+	let retry = $state(0);
+	let older = $state(false);
+	let landed = $state(false);
+
+	// A letter sent to brnrd while the chat is open stays until its page brings it back: the board drops it from
+	// `pending` once the inbox echoes it, and the changed page loads a moment later.
+	let sent = $state.raw(new Map<string, Letter>());
+	$effect(() => {
+		const mine = b.pending.filter((l) => l.threads?.includes('inbox'));
+		const held = untrack(() => sent);
+		if (mine.some((l) => !held.has(l.id)))
+			sent = new Map([...held, ...mine.map((l) => [l.id, l] as const)]);
+	});
+	const letters = $derived.by(() => {
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- temporary deduplication for this derivation
+		const rows = new Map<string, Letter>();
+		for (const [name] of pages)
+			for (const letter of loaded.get(name)?.letters ?? []) rows.set(letter.id, letter);
+		const ids = [...rows.keys()];
+		// a letter a trail led to (Board.openThing) is shown at its time even when its page is not loaded
+		const traced = b.reach.get('inbox');
+		const tracedLetter = traced ? b.model?.byId.get(traced) : undefined;
+		if (tracedLetter && !ids.includes(tracedLetter.id)) rows.set(tracedLetter.id, tracedLetter);
+		for (const letter of sent.values())
+			if (!ids.some((id) => id === letter.id || id.endsWith(':' + letter.id)))
+				rows.set(letter.id, letter);
+		return [...rows.values()];
+	});
+	$effect(() => {
+		onTimelineLetters?.(letters);
+	});
+	const earliest = $derived(first ?? pages.length - 1);
+	// a traced letter belongs to the visit that traced it; a conversation column, where one stands, keeps its own
+	$effect(
+		() => () =>
+			untrack(() => {
+				if (!document.querySelector('[data-column="inbox"]')) b.reach.delete('inbox');
+			})
+	);
+
+	$effect(() => {
+		void retry;
+		const from = Math.max(0, earliest);
+		const held = untrack(() => loaded);
+		const missing = pages.slice(from).filter(([name, hash]) => held.get(name)?.hash !== hash);
+		if (!missing.length) return;
+		let current = true;
+		Promise.all(
+			missing.map(
+				async ([name, hash]) =>
+					[name, { hash, letters: await b.store.conversationPage(name) }] as const
+			)
+		).then(
+			async (entries) => {
+				if (!current || !pane) return;
+				const scroll = pane;
+				const height = scroll.scrollHeight;
+				const top = scroll.scrollTop;
+				const pin = !landed || height - top - scroll.clientHeight < 60;
+				loaded = new Map([...held, ...entries]);
+				error = false;
+				landed = true;
+				await tick();
+				if (older) scroll.scrollTop = top + scroll.scrollHeight - height;
+				else if (pin) scroll.scrollTop = scroll.scrollHeight;
+				older = false;
+			},
+			() => {
+				if (current) error = true;
+			}
+		);
+		return () => {
+			current = false;
+		};
+	});
+	// After opening a page, keep that window when a newer page appears.
+	$effect(() => {
+		if (first === null && pages.length) first = pages.length - 1;
+	});
+
+	function previous() {
+		if (earliest <= 0 || older || !landed) return;
+		older = true;
+		first = earliest - 1;
+	}
+</script>
+
+<div
+	class="conversation-messages messages"
+	bind:this={pane}
+	onscroll={() => {
+		if (pane && pane.scrollTop < 80 && pane.scrollHeight > pane.clientHeight) previous();
+	}}
+>
+	{#if error}
+		<button
+			class="chat-page"
+			type="button"
+			onclick={() => {
+				error = false;
+				retry++;
+			}}>Couldn’t load messages. Try again</button
+		>
+	{:else if earliest > 0}
+		<button class="chat-page" type="button" onclick={previous} disabled={older}>
+			{older ? 'Loading…' : 'Older messages'}
+		</button>
+	{/if}
+	<YouAndMe {letters} loading={!landed && !!pages.length && !error} />
+</div>

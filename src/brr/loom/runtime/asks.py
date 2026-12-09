@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
 
 from .person_names import label as person_label
@@ -69,17 +70,20 @@ def render_graph(edges: list[Edge], by: str = "thread", only: str | None = None)
 
 def asks(facts, main: dict, thread: str | None = None, everything: bool = False, *,
          install: str, person_names: dict[str, str] | None = None) -> str:
-    """Four buckets over every thread, settled ones included."""
+    """Ask and work rows over every thread, settled ones included."""
     holder = fold(facts).holder
     told = wishes(facts)
     found = told.values()
-    heads = waits_on(told, main)
+    now = time.time()
+    heads = waits_on(told, main, now=now)
     mine = lambda t: thread is None or t == thread  # noqa: E731
     buckets = {
         "in hand": [f"{t} · {holder[t][0]} · plan {plan_word(told, t)}" for t, d in sorted(main.items())
                     if mine(t) and t in holder and d.get("status") not in CLOSED],
-        "yours": [wish_line(w) + waits_word(person_label(heads[w.id], person_names)) for w in found
+        "yours": [wish_line(w, now=now) + waits_word(person_label(heads[w.id], person_names)) for w in found
                   if mine(w.thread) and w.id in heads],
+        "put off": [wish_line(w, now=now) for w in found
+                    if mine(w.thread) and w.sender == "resident" and w.open and w.deferred(now)],
         "unanswered": [f"{t} · {i}" for t, ids in sorted(unanswered_by_thread(facts, main).items())
                        if mine(t) for i in ids],
         "done": [f"{t} · {kind} {ref} — {line}" for t, d in sorted(main.items()) if mine(t)
@@ -150,7 +154,7 @@ class Beads:
             if d.get("from") == "loom":
                 return (f.after[0], "after") if f.after and f.after[0] in self.facts else (None, "loom")
             if f.by.startswith("strand:"):
-                return f.by.removeprefix("strand:"), "reincarnate" if d.get("reincarnate") else "strand"
+                return f.by.removeprefix("strand:"), "molt" if d.get("reincarnate") else "strand"
             return None, "dangling"
         if kind == "fact":
             return None, "loom" if self.facts[ident].by.startswith("loom:") else "dangling"
@@ -282,14 +286,14 @@ def bead(facts, main: dict, ident: str) -> dict | None:
         strip = {"prev": str(own[at - 1].data.get("id")) if at else None,
                  "next": str(own[at + 1].data.get("id")) if at + 1 < len(own) else None}
     strand = letter.by.removeprefix("strand:") if letter.by.startswith("strand:") else None
-    reincarnate = {"from": strand, "to": beads.successor(strand)} if d.get("reincarnate") and strand else None
+    molt = {"from": strand, "to": beads.successor(strand)} if d.get("reincarnate") and strand else None
     shown = sorted({str(f.data.get("strand")) for f in facts
                     if f.kind == "shown" and found in (f.data.get("ids") or ())})
     wished = sorted(w.id for w in told.values() if any(s.letter == found for s in w.says))
     threads = [writers.get(strand), _destination(d), *(told[w].thread for w in wished)]
     return {"kind": "letter", "id": found, "from": d.get("from"), "to": d.get("to"), "at": letter.at,
             "body": d.get("body", ""), "links": list(d.get("links") or ()), **up,
-            "said": said, "strip": strip, "reincarnate": reincarnate, "wishes": wished,
+            "said": said, "strip": strip, "molt": molt, "wishes": wished,
             "threads": list(dict.fromkeys(t for t in threads if t)),
             "strands": list(dict.fromkeys(s for s in [strand, *shown] if s)),
             "answers": [i for i, f in letters.items()

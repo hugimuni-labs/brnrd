@@ -109,7 +109,7 @@ def test_the_git_lease_lasts_at_least_180_seconds_under_the_default_router_ttl(t
 
 
 def test_a_fence_opens_a_lease_streak_and_taking_the_lease_back_closes_it(tmp_path):
-    from brr.loom.runtime.health import degraded_line, open_streaks
+    from brr.loom.runtime.health import body_line, open_streaks
     remote = tmp_path / "self.git"
     subprocess.run(["git", "init", "--bare", "-q", str(remote)], check=True)
     a_home, b_home = _home(tmp_path, "aaaa", remote), _home(tmp_path, "bbbb", remote)
@@ -124,7 +124,7 @@ def test_a_fence_opens_a_lease_streak_and_taking_the_lease_back_closes_it(tmp_pa
     a.begin_tick(read_facts(a_home))
     [streak] = open_streaks(read_facts(a_home), "aaaa")
     assert streak.data["step"] == "lease"
-    assert degraded_line(read_facts(a_home), "aaaa").startswith("degraded: lease since")
+    assert body_line(read_facts(a_home), "aaaa").startswith("body: lease ")
     # A second fenced tick does not open a second streak.
     a.begin_tick(read_facts(a_home))
     assert len(open_streaks(read_facts(a_home), "aaaa")) == 1
@@ -266,8 +266,9 @@ def _routing(monkeypatch, threads):
     started = []
     monkeypatch.setattr(router_mod, "_routable", lambda home, facts: list(threads))
     monkeypatch.setattr(router_mod, "main_snapshot", lambda home: {})
-    monkeypatch.setattr(router_mod, "letters_for", lambda facts, snap, thread: [
-        Fact(kind="letter", by="person:operator", id=f"letter:{thread}", data={"to": f"thread:{thread}"})])
+    monkeypatch.setattr(router_mod, "mail_by_thread", lambda facts, snap: {thread: [
+        Fact(kind="letter", by="person:operator", id=f"letter:{thread}", data={"to": f"thread:{thread}"})]
+        for thread in threads})
     monkeypatch.setattr(router_mod, "readme_for", lambda home, thread: None)
     monkeypatch.setattr(router_mod, "heir_of", lambda *a: None)
     monkeypatch.setattr(router_mod.Router, "_unrouted", lambda self, facts, known: facts)
@@ -414,8 +415,8 @@ def test_a_tick_over_quiet_threads_takes_the_lease_lock_only_before_a_write(tmp_
     a.begin_tick(read_facts(home))
     quiet = [f"quiet{n}" for n in range(30)]
     started = _routing(monkeypatch, [*quiet, "work"])
-    monkeypatch.setattr(router_mod, "letters_for", lambda facts, snap, thread: [] if thread in quiet else [
-        Fact(kind="letter", by="person:operator", id=f"letter:{thread}", data={"to": f"thread:{thread}"})])
+    monkeypatch.setattr(router_mod, "mail_by_thread", lambda facts, snap: {"work": [
+        Fact(kind="letter", by="person:operator", id="letter:work", data={"to": "thread:work"})]})
     asked = []
     real = a.authority.authorize
     monkeypatch.setattr(a.authority, "authorize", lambda lease: asked.append(1) or real(lease))
@@ -521,3 +522,60 @@ def test_strict_local_deadline_never_outlives_git_even_without_another_tick(tmp_
     # This is the actual guard called by person send and publish, without
     # any new tick or lease.fenced fact being available to their process.
     assert loom._fenced(home, read_facts(home))
+
+
+def _two(tmp_path):
+    remote = tmp_path / "self.git"
+    subprocess.run(["git", "init", "--bare", "-q", str(remote)], check=True)
+    a_home, b_home = _home(tmp_path, "aaaa", remote), _home(tmp_path, "bbbb", remote)
+    a, b = _router(a_home, 100), _router(b_home, 9_000)
+    a.begin_tick(read_facts(a_home))
+    b.begin_tick(read_facts(b_home))
+    return a_home, a, b_home, b
+
+
+def test_a_tick_longer_than_the_lease_keeps_it_while_its_stages_end(tmp_path, monkeypatch):
+    from brr.loom.runtime import loom
+    a_home, a, b_home, b = _two(tmp_path)
+
+    def slow(name):
+        real = getattr(loom, name)
+
+        def stage(*args, **kwargs):
+            a.gate.clock.now += 70
+            b.gate.clock.now += 70
+            b.begin_tick(read_facts(b_home))
+            return real(*args, **kwargs)
+        monkeypatch.setattr(loom, name, stage)
+
+    for name in ("_ingest", "_grant_landed", "_grant_opened", "observe_due"):
+        slow(name)
+    loom.tick_once(a_home, {}, "fake", "haiku", a)  # 280 s, past the 180 s lease
+
+    assert b.gate_lease is None and not b.armed()
+    assert a.armed() and a.gate_lease.gen == 1
+    assert not [f for f in read_facts(a_home) if f.kind == "lease.fenced"]
+
+
+def test_a_loom_that_stops_getting_past_anything_is_replaced_as_before(tmp_path):
+    a_home, a, b_home, b = _two(tmp_path)
+    for step in (70, 70):  # alive: each progress point moves the ref b watches
+        a.gate.clock.now += step
+        b.gate.clock.now += step
+        a.keep()
+        b.begin_tick(read_facts(b_home))
+    assert b.gate_lease is None
+
+    past = GATE_MIN_TTL + GATE_MARGIN + 1  # hung or dead: nothing calls keep
+    a.gate.clock.now += past
+    b.gate.clock.now += past
+    b.begin_tick(read_facts(b_home))
+    assert b.gate_lease is not None and b.gate_lease.gen == 2
+
+    # a comes back mid-tick: keep takes nothing back and closes its own authority.
+    a.keep()
+    assert not a.armed()
+    row = a.authority._read(a.authority._paths("router")[0])
+    assert row["until"] == 0
+    facts = a.begin_tick(read_facts(a_home))
+    assert [f for f in facts if f.kind == "lease.fenced"] and a.lease is None

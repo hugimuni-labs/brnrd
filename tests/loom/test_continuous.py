@@ -111,3 +111,26 @@ def test_the_loom_reads_the_pace_through_the_shell_the_thread_runs_on(ledger, mo
     pace = loom._turn_pace(home, read_facts(home), SimpleNamespace(body="claude/sonnet"))
     assert pace("work") == "week 92% left, 79% of it to go"
     assert pace("other") == "" and seen == ["fake", "claude"], "no lease: the configured body's shell"
+
+
+def test_a_park_its_thread_closed_on_takes_no_turn_and_leaves_the_wake_until_reopened(ledger, monkeypatch):
+    # aside, 2026-12-02: a prose park outlived its thread's settle and turned every two hours
+    # into the inbox, which cannot clear another thread's park.
+    fresh(monkeypatch)
+    home, seat = ledger
+    rest(home)
+    ident = heard(home, seat, "Review")
+    heard(home, seat, "Something else")
+    read = parked(home, seat, ident, f"pr:{REPO}#5")
+    assert read.get("thread") == "work"
+    assert ticked(home, at(read, hours=1), lambda thread: AHEAD) == [], "before the first turn: the index is built"
+    assert waits.thread_lines(home, shared_reader(home).now(home), "work")
+    append(home, Fact(kind="thread.closed", by="loom:aaaa", id="thread.closed:work:abc",
+                      data={"thread": "work", "status": "settled", "why": "done", "commit": "abc"}))
+    assert ticked(home, at(read, hours=4, minutes=1), lambda thread: AHEAD) == [], "closed: no turn"
+    assert ticked(home, at(read, days=8), lambda thread: AHEAD) == [], "closed: nor a run-out notice"
+    assert waits.thread_lines(home, shared_reader(home).now(home), "work") == []
+    append(home, Fact(kind="thread.reopened", by="strand:s-aaaa-test", id="thread.reopened:work",
+                      data={"thread": "work", "wish": ident, "was": "settled", "closed": "abc", "why": "done"}))
+    fresh(monkeypatch)
+    assert waits.thread_lines(home, shared_reader(home).now(home), "work"), "reopened: the park is back"

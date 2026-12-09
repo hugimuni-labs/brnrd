@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -208,7 +209,7 @@ def test_a_new_self_wakes_as_the_product_character_and_init_says_it_is_editable(
     home = tmp_path / "home"
     made = cli(["init", "--home", str(home)])
     assert made.returncode == 0, made.stderr
-    assert "core/identity.md is who brnrd is" in made.stdout and "Edit it or replace it" in made.stdout
+    assert "core/identity.md says who brnrd is" in made.stdout and "Edit it or replace it" in made.stdout
     character = selfrepo.identity_source().read_text(encoding="utf-8")
     assert "the other seat in the cockpit" in character
     self_dir = home / "self"
@@ -228,7 +229,7 @@ def test_a_new_self_wakes_as_the_product_character_and_init_says_it_is_editable(
     assert "placeholder" not in core.read_text(encoding="utf-8")
 
     again = cli(["init", "--home", str(home)])
-    assert again.stdout.startswith("self already exists") and "is who brnrd is" not in again.stdout
+    assert again.stdout.startswith("self already exists") and "says who brnrd is" not in again.stdout
 
 
 def test_the_loom_briefing_wakes_after_the_stance_within_the_budget(tmp_path: Path) -> None:
@@ -274,7 +275,7 @@ def test_the_loom_briefing_wakes_after_the_stance_within_the_budget(tmp_path: Pa
     with out.open("w", encoding="utf-8") as stdout:
         assert selfrepo.run_wake(clone, "w-1", owed, loom_part=part, stdout=stdout) == 0
     inline = out.read_text(encoding="utf-8")
-    assert f"## memory/stance.md\n{stance}{brief}## threads/w-1/README.md\n" in inline
+    assert f"## memory/stance.md\n{stance}{brief}## Held\nNo goals or queue rows recorded.\n## threads/w-1/README.md\n" in inline
 
 
 def test_the_self_decides(tmp_path: Path) -> None:
@@ -303,11 +304,60 @@ def test_the_self_decides(tmp_path: Path) -> None:
     custom = selfrepo.room(home, "custom")
     via_cli = cli(["wake", "--room", str(custom), "--thread", "w-1", "--owed", str(owed)])
     assert via_cli.returncode == 0, via_cli.stderr
-    # The self decides its wake; the loom's briefing is the one part it adds.
+    # The self decides its recipe. The loom adds its briefing and the held work.
     from brr.loom.runtime.briefing import section as briefing
-    assert via_cli.stdout == briefing(Home(home)) + "custom\n"
+    assert via_cli.stdout == briefing(Home(home)) + "## Held\nNo goals or queue rows recorded.\ncustom\n"
     seed_line = "I am a placeholder."
     assert seed_line not in via_cli.stdout
+
+
+def test_installed_wake_rewords_existing_recipe_receipts_without_changing_letters(tmp_path):
+    home = tmp_path / "home"
+    assert cli(["init", "--home", str(home)]).returncode == 0
+    self_dir = home / "self"
+    write_thread(self_dir, "w-1", "Headline")
+    recipe = self_dir / "core" / "loom" / "wake"
+    old = ("[the wake cut 1148 of this README's 2220 bytes from its end to fit the "
+           "20033-byte budget; the file is whole on disk: trim it]")
+    letter = f"## Letters\n{old}"
+    recipe.write_text(f"#!/bin/sh\ncat <<'EOF'\n## threads/w-1/README.md\n{old}\n"
+                      f"\n## Occasion\n{letter}\nEOF\n", encoding="utf-8")
+    commit(self_dir, "use legacy receipt")
+    clone = selfrepo.room(home, "legacy")
+    result = cli(["wake", "--room", str(clone), "--thread", "w-1"])
+    assert result.returncode == 0, result.stderr
+    before, letters = result.stdout.split("## Letters\n", 1)
+    assert "[Cut 1148 of 2220 README bytes (20033-byte budget). Whole on disk.]" in before
+    assert old not in before and letters.strip() == letter
+
+
+def test_the_default_budget_leaves_the_identity_and_the_stance_outside_itself(tmp_path: Path, monkeypatch) -> None:
+    """A long identity must not starve the wake: inbox gen 624 woke minimal at 13.8 kB of core."""
+    from io import StringIO
+
+    home = tmp_path / "home"
+    assert cli(["init", "--home", str(home)]).returncode == 0
+    self_dir = home / "self"
+    write_thread(self_dir, "w-1", "Headline")
+    identity = self_dir / "core" / "identity.md"
+    identity.write_text(identity.read_text(encoding="utf-8") + "\n" + ("who wakes, at length. " * 1000) + "\n",
+                        encoding="utf-8")
+    readme = self_dir / "threads" / "w-1" / "README.md"
+    readme.write_text(readme.read_text(encoding="utf-8") + "\n## Now\n\nNOW-MARKER " + ("y" * 3000) + "\n",
+                      encoding="utf-8")
+    commit(self_dir, "a long identity and a README with a now")
+    clone = selfrepo.room(home, "s-aaaa-long")
+    core = selfrepo.core_bytes(clone)
+    assert core > 22000
+    monkeypatch.delenv("LOOM_BUDGET_BYTES", raising=False)
+    assert selfrepo.core_room(clone) == core
+    out = StringIO()
+    assert selfrepo.run_wake(clone, "w-1", stdout=out) == 0
+    assert "NOW-MARKER" in out.getvalue()
+    # An explicit budget stays a hard total: the same self no longer fits it.
+    monkeypatch.setenv("LOOM_BUDGET_BYTES", "24000")
+    assert selfrepo.core_room(clone) == 0
+    assert selfrepo.run_wake(clone, "w-1", stdout=StringIO(), stderr=StringIO()) == 3
 
 
 def test_budget_cuts_the_tree_and_refuses_a_fat_identity(tmp_path: Path) -> None:
@@ -336,13 +386,17 @@ def test_budget_cuts_the_tree_and_refuses_a_fat_identity(tmp_path: Path) -> None
         "memory/scars/f0.md",
     ]
     all_lines = [line for line in tree.splitlines() if " · " in line]
+    # The seeded inbox README is committed at the real clock, so it ranks above
+    # or below the dated scars depending on the day the suite runs. Keep through
+    # the second-newest scar wherever that falls.
+    kept = all_lines.index(lines[1]) + 1
     head, _, _rest = full.stdout.partition("## Tree\n")
-    keep = "".join(f"{line}\n" for line in all_lines[:2])
+    keep = "".join(f"{line}\n" for line in all_lines[:kept])
     tail = "## Loom\n" + full.stdout.split("## Loom\n", 1)[1]
     limit = len((head + "## Tree\n" + keep + tail).encode("utf-8"))
     cut = wake(clone, "w-1", owed, LOOM_BUDGET_BYTES=str(limit))
     assert cut.returncode == 0, cut.stderr
-    omitted = len(all_lines) - 2
+    omitted = len(all_lines) - kept
     assert f"omitted {omitted} entries; each is one read away\n## Loom\n" in cut.stdout
     assert "NEWEST-FFFF" in cut.stdout
     assert "MID-EEEE" in cut.stdout
@@ -380,7 +434,7 @@ def test_a_fat_thread_readme_is_cut_and_the_letter_still_wakes(tmp_path: Path) -
     assert cut.returncode == 0, cut.stderr
     assert len(cut.stdout.encode("utf-8")) <= limit
     # The Plan is a whole section: it folds to its title before anything is cut from the end.
-    assert "## Plan\n[the wake folded this section's" in cut.stdout and "row 0 " not in cut.stdout
+    assert "## Plan\n[Folded " in cut.stdout and "row 0 " not in cut.stdout
     assert "# Headline" in cut.stdout and cut.stdout.rstrip().endswith("the ask")
 
 
@@ -401,11 +455,11 @@ def test_the_wake_folds_sections_last_first_and_never_now(tmp_path: Path) -> Non
     one = wake(clone, "w-1", owed, LOOM_BUDGET_BYTES=str(len(full.stdout.encode("utf-8")) - 1000))
     assert one.returncode == 0, one.stderr
     assert "now 29 " in one.stdout and "plan 29 " in one.stdout and "decision 0 " not in one.stdout
-    assert "## Decisions\n[the wake folded this section's" in one.stdout
+    assert "## Decisions\n[Folded " in one.stdout
     both = wake(clone, "w-1", owed, LOOM_BUDGET_BYTES=str(len(full.stdout.encode("utf-8")) - 3000))
     assert both.returncode == 0, both.stderr
     assert "now 29 " in both.stdout and "plan 0 " not in both.stdout and "decision 0 " not in both.stdout
-    assert "the wake cut" not in both.stdout and both.stdout.rstrip().endswith("the ask")
+    assert "[Cut " not in both.stdout and both.stdout.rstrip().endswith("the ask")
 
 
 def test_room_is_a_clone_and_reused(tmp_path: Path) -> None:
@@ -598,7 +652,7 @@ def test_the_people_in_hand_wake_with_their_lists_and_latest_line(tmp_path: Path
     assert "between us, latest: 11-03: newest-line-77 [10176]" in people
     assert "older-line-55" not in people
     assert "whole page: people/arseni/page.md" in people
-    assert out.index("## People\n") < out.index("## Loom\n") < out.index("## Occasion\n")
+    assert out.index("## People\n") < out.index("## Loom\n") < out.index("## Letters\n")
 
     # A strand's letter: nobody in hand, so every page gives its latest line and nothing more.
     owed.write_text(json.dumps([{"id": "s-1/x", "from": "s-1", "body": "go\n"}]), encoding="utf-8")
@@ -623,7 +677,7 @@ def test_a_fat_page_is_capped_with_a_receipt_and_the_letter_still_wakes(tmp_path
     assert result.returncode == 0, result.stderr
     people = result.stdout.split("## People\n", 1)[1].split("## Loom\n", 1)[0]
     assert len(people.encode("utf-8")) <= 2400
-    assert people.endswith("people/arseni/page.md is whole on disk]\n")
+    assert people.endswith("Whole on disk: people/arseni/page.md.]\n")
     assert "letter-body-42" in result.stdout
 
 
@@ -679,7 +733,7 @@ def test_the_wake_shows_each_topic_pages_newest_entry_newest_first(tmp_path: Pat
         "topics/beta.md · 2026-11-02 · beta-tie-56",
     ]
     assert "older-alpha-12" not in out and "not-a-topic-31" not in out and "undated-78" not in out
-    assert out.index("## Topics\n") < out.index("## Loom\n") < out.index("## Occasion\n")
+    assert out.index("## Topics\n") < out.index("## Loom\n") < out.index("## Letters\n")
 
 
 def test_eleven_topic_pages_show_ten(tmp_path: Path) -> None:
@@ -694,7 +748,7 @@ def test_fat_topics_are_capped_with_a_receipt(tmp_path: Path) -> None:
     topics = _topics(_topics_wake(tmp_path, pages))
     assert len(topics.encode("utf-8")) <= 1200
     assert topics.startswith("topics/a-long-topic-page-name-09.md · 2026-10-10 · entry-09-")
-    assert topics.endswith("bytes; topics/ is whole on disk]\n")
+    assert topics.endswith("bytes. Whole on disk: topics/.]\n")
 
 
 def test_no_dated_topic_no_topics_section(tmp_path: Path) -> None:
@@ -744,7 +798,7 @@ def test_the_seed_wakes_a_fixture_home_with_the_live_selfs_tail(tmp_path: Path) 
         "topics/wake.md · 2026-11-02 · the-wake-entry-61\n"
         "## Loom\n"
         "loom part goes here verbatim\n"
-        "## Occasion\n"
+        "## Letters\n"
         "### p-arseni/ab12 from person:arseni · reply -\n"
         "letter-body-42\n"
     )
@@ -782,3 +836,161 @@ def test_runtime_wake_labels_from_main_even_when_room_has_another_name(tmp_path)
     out = io.StringIO()
     assert selfrepo.run_wake(clone, "w-1", owed, stdout=out) == 0
     assert "Arseni Human Name: 11-03: newest-line-77" in out.getvalue()
+
+
+def test_wake_opens_with_held_goals_and_queue(tmp_path):
+    from io import StringIO
+
+    from brr.daemon2.facts import Fact
+    from brr.loom.runtime.ledger import append
+
+    assert cli(["init", "--home", str(tmp_path)]).returncode == 0
+    home = Home(tmp_path)
+    repo = tmp_path / "self"
+    thread = home.main_thread()
+    write_thread(repo, thread, "The inbox")
+    goals = repo / "goals"
+    goals.mkdir()
+    (goals / "launch.md").write_text(
+        '---\nstatus: active\nstands: First draft\nnext: Get a read\n'
+        'now: Send to the team\nstake: Ship this week\n---\n# Launch\n')
+    commit(repo, "goal")
+    append(home, Fact(kind="letter", id="p-test/abcde", by="person:test",
+                      data={"id": "p-test/abcde", "from": "p-test", "to": f"thread:{thread}"}))
+    append(home, Fact(kind="wish", id="w-held", by="person:test",
+                      data={"wish": "w-held", "from": "person", "thread": thread,
+                            "line": "Send the draft", "says": [{"letter": "p-test/abcde"}]}))
+    clone = selfrepo.room(tmp_path, "seeded")
+    sizes = tmp_path / "wake.sizes"
+    out = StringIO()
+    assert selfrepo.run_wake(clone, thread, stdout=out, sizes=sizes) == 0
+    wake = out.getvalue()
+    beginning, held = wake.split("## Held\n", 1)
+    assert "## memory/stance.md" in beginning
+    assert held.index("goal launch: First draft") < held.index('held w-held')
+    assert wake.index("## Held\n") < wake.index(f"## threads/{thread}/README.md") < wake.index("## Letters\n")
+    assert json.loads(sizes.read_text())["parts"]["held"] > 0
+
+
+def test_crowded_inbox_wake_keeps_goals_and_only_the_newest_asks(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from io import StringIO
+
+    from brr.daemon2.facts import Fact
+    from brr.loom.runtime.ledger import append
+
+    monkeypatch.setenv("LOOM_BUDGET_BYTES", "24000")
+    assert cli(["init", "--home", str(tmp_path)]).returncode == 0
+    home = Home(tmp_path)
+    thread = home.main_thread()
+    repo = tmp_path / "self"
+    goals = repo / "goals"
+    goals.mkdir()
+    (goals / "launch.md").write_text(
+        '---\nstatus: active\nstands: First draft\nnext: Get a read\n'
+        'now: Send to the team\nstake: Ship this week\n---\n# Launch\n')
+    commit(repo, "launch goal")
+    append(home, Fact(kind="letter", id="p-test/pilot", by="person:test",
+                      data={"id": "p-test/pilot", "from": "p-test", "to": f"thread:{thread}"}))
+    append(home, Fact(kind="wish", id="w-parent", by="person:test",
+                      data={"wish": "w-parent", "from": "person", "thread": thread,
+                            "line": "Review the pilot", "says": [{"letter": "p-test/pilot"}]}))
+    start = datetime.now(timezone.utc) - timedelta(minutes=1)
+    for n in range(16):
+        ident = f"w-ask-{n:02}"
+        append(home, Fact(kind="wish", id=ident, by="strand:s-aaaa-first", at=(start + timedelta(seconds=n)).isoformat(),
+                          data={"wish": ident, "from": "resident", "thread": thread,
+                                "line": f"Question {n:02}? " + "x" * 300, "says": [],
+                                "parent": "w-parent"}))
+    clone = selfrepo.room(tmp_path, "s-aaaa-successor", gen=2)
+    out = StringIO()
+    assert selfrepo.run_wake(clone, thread, stdout=out) == 0
+    held = out.getvalue().split("## Held\n", 1)[1].split("\n## ", 1)[0]
+    rows = held.splitlines()
+    assert rows[0].startswith("goal launch: First draft")
+    assert [row.split()[3] for row in rows[1:4]] == ["w-ask-15", "w-ask-14", "w-ask-13"]
+    assert all(len(row.split(" · ")[2]) == 120 for row in rows[1:4])
+    assert rows[4] == "[13 more open asks. Whole in brnrd runtime asks.]"
+    assert "Attaching it to the ask records an answer." in rows[5]
+    assert len("\n".join(rows[1:6]).encode("utf-8")) + 1 <= 960
+
+
+
+def test_the_seed_recipe_folds_topics_before_refusing_and_keeps_the_page_in_hand(tmp_path: Path) -> None:
+    # A new self gets the fold the inbox's own recipe landed after 2026-11-23 17:41Z.
+    home = tmp_path / "home"
+    assert cli(["init", "--home", str(home), "--person", "arseni"]).returncode == 0
+    self_dir = home / "self"
+    write_thread(self_dir, "w-1", "The w-1 headline")
+    (self_dir / "people" / "arseni" / "page.md").write_text(PAGE, encoding="utf-8")
+    (self_dir / "topics").mkdir(exist_ok=True)
+    for i in range(10):
+        (self_dir / "topics" / f"topic-{i:02}.md").write_text(
+            f"# t\n\n### 2026-10-{i + 1:02} · entry-{i:02}-" + "z" * 60 + "\n", encoding="utf-8")
+    commit(self_dir, "page and topics")
+    clone = selfrepo.room(home, "s1")
+    owed = tmp_path / "owed.json"
+    owed.write_text(json.dumps([{"id": "p-arseni/ab12", "from": "person:arseni", "body": "hi\n"}]),
+                    encoding="utf-8")
+    sizes = tmp_path / "sizes.json"
+    full = wake(clone, "w-1", owed, LOOM_BUDGET_BYTES="100000", LOOM_SIZES=str(sizes))
+    assert full.returncode == 0, full.stderr
+    parts = json.loads(sizes.read_text())
+    fixed = sum(size for name, size in parts.items() if name != "tree")
+    receipt = len("## Topics\n[the wake folded this section to fit; topics/ is whole on disk]\n")
+    assert parts["topics"] > parts["readme"] + receipt + 100
+    limit = fixed - parts["topics"] + receipt + 5
+    folded = wake(clone, "w-1", owed, LOOM_BUDGET_BYTES=str(limit))
+    assert folded.returncode == 0, folded.stderr
+    assert "## Topics\n[the wake folded this section to fit; topics/ is whole on disk]\n" in folded.stdout
+    assert "entry-09" not in folded.stdout
+    assert "### arseni\n" in folded.stdout and "hi\n" in folded.stdout
+    # The tree's omitted receipt is outside the budget by design (fit_tree).
+    receiptless = re.sub(r"^omitted \d+ entries; each is one read away\n", "", folded.stdout, flags=re.M)
+    assert len(receiptless.encode("utf-8")) <= limit
+
+
+def test_the_seed_recipe_folds_the_parks_then_the_repos_before_refusing(tmp_path: Path) -> None:
+    # The inbox woke minimal at 2026-12-02 15:58Z: its uncut parts ran 558B over, and the
+    # thirteen waiting lines alone would have covered it.
+    home = tmp_path / "home"
+    assert cli(["init", "--home", str(home), "--person", "arseni"]).returncode == 0
+    self_dir = home / "self"
+    write_thread(self_dir, "w-1", "The w-1 headline")
+    commit(self_dir, "thread")
+    clone = selfrepo.room(home, "s1")
+    owed = tmp_path / "owed.json"
+    owed.write_text(json.dumps([{"id": "p-arseni/ab12", "from": "person:arseni", "body": "hi\n"}]),
+                    encoding="utf-8")
+    part = tmp_path / "part"
+    part.write_text("strand s1 · thread w-1\n" + "".join(
+        f"waiting: pr:o/r#{i} · park number {i} " + "w" * 60 + "\n" for i in range(13)), encoding="utf-8")
+    repos = tmp_path / "repos"
+    repos.write_text("".join(f"repo r{i}; for: " + "r" * 120 + "\n" for i in range(15)), encoding="utf-8")
+    env = {"LOOM_PART": str(part), "LOOM_REPOS": str(repos)}
+    sizes = tmp_path / "sizes.json"
+    full = wake(clone, "w-1", owed, LOOM_BUDGET_BYTES="100000", LOOM_SIZES=str(sizes), **env)
+    assert full.returncode == 0, full.stderr
+    assert full.stdout.count("waiting: ") == 13 and "repo r14;" in full.stdout
+    parts = json.loads(sizes.read_text())
+    fixed = sum(size for name, size in parts.items() if name != "tree")
+    assert parts["readme"] < 300
+
+    # Over by less than the parks give: the parks fold to one receipt, the repos stay.
+    folded = wake(clone, "w-1", owed, LOOM_BUDGET_BYTES=str(fixed - 600), **env)
+    assert folded.returncode == 0, folded.stderr
+    assert "[the wake folded 13 waiting lines," in folded.stdout
+    assert "waiting: " not in folded.stdout
+    assert "repo r14;" in folded.stdout and "hi\n" in folded.stdout
+
+    # Over by more than the parks give: the repos fold after them.
+    both = wake(clone, "w-1", owed, LOOM_BUDGET_BYTES=str(fixed - 2000), **env)
+    assert both.returncode == 0, both.stderr
+    assert "[the wake folded 13 waiting lines," in both.stdout
+    assert "[the wake folded the repos and kits to fit;" in both.stdout
+    assert "repo r" not in both.stdout and "hi\n" in both.stdout
+
+    # Over by more than every fold gives: the refusal stays.
+    refused = wake(clone, "w-1", owed, LOOM_BUDGET_BYTES=str(fixed - 4500), **env)
+    assert refused.returncode == 3, refused.stdout
+    assert "over budget" in refused.stderr

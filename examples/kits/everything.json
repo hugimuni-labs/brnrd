@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "id": "everything",
+  "description": "The MCP reference server: echo, sums, structured content and other protocol test tools",
+  "source": {
+    "url": "https://github.com/modelcontextprotocol/servers",
+    "commit": "b502fd9fc711de7285977396db3b8a732d1c9f64",
+    "license": "MIT"
+  },
+  "skills": [],
+  "hands": [],
+  "mcp_servers": [
+    {
+      "id": "everything",
+      "npm": "@modelcontextprotocol/server-everything@2.4.0",
+      "integrity": "sha512-UmDlgGHtETDRXDlnOGZtBCLkfY8Gjq45RsyJ0i3qMbfculso+nK33n5bJahAzL68Gi80BZqdhzE/lCiUG3HCBA==",
+      "args": ["stdio"]
+    }
+  ],
+  "requirements": {
+    "import": {"keys": [], "network": ["github.com", "registry.npmjs.org"], "binaries": ["git", "node", "npm"]},
+    "use": {"keys": [], "network": [], "binaries": ["node"]}
+  },
+  "script_count": 0,
+  "review": {
+    "state": "read",
+    "by": "brnrd",
+    "at": "2026-12-02T08:20:00Z",
+    "commit": "b502fd9fc711de7285977396db3b8a732d1c9f64",
+    "notes": "Source pinned at tag v2.6.0 of modelcontextprotocol/servers, where src/everything/package.json is 2.4.0, the version npm serves as latest. Read LICENSE (MIT). The integrity is the registry's dist.integrity for 2.4.0, checked against the installed lock. Import installs 82 registry packages with lifecycle scripts off; the server's tools are protocol test fixtures and get-env returns the child's small environment (PATH, HOME, TMPDIR, LANG)."
+  }
+}

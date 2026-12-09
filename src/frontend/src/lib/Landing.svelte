@@ -3,459 +3,461 @@
 	import { resolve } from '$app/paths';
 	import { DOCS_URL, GITHUB_REPO } from '$lib/publicStats';
 	import { isComplete as legalNoticeIsComplete } from '$lib/legalNotice';
-	import { typeReveal } from '$lib/transitions';
-	import WinkWordmark from '$lib/WinkWordmark.svelte';
-	import ShelfIcon from '$lib/ShelfIcon.svelte';
-	import {
-		DOORS,
-		REACH_GROUPS,
-		SHELLS,
-		fetchDoorStatus,
-		reachBadge,
-		type DoorStatus
-	} from '$lib/supportMatrix';
-	import { fetchLoginContext, resolveSigninHref, type LoginContext } from '$lib/login';
+	import { SHELLS } from '$lib/supportMatrix';
+	import { slideNumber } from '$lib/landingStory';
 
-	// The resident is the persistent coordinating identity above project
-	// contexts and agent CLIs. brnrd.dev is an optional control plane around
-	// the local engine, never a remote compute farm. Keep those layers distinct
-	// in the page shape rather than asking paragraphs of copy to repair them.
-	let doorStatuses = $state<Map<string, DoorStatus> | null>(null);
-	let loginContext = $state<LoginContext | null>(null);
-	const legalNoticeReady = legalNoticeIsComplete();
-
-	// `/` draws this page while it is still probing for a board (routes/+page.svelte), so its fetches wait for
-	// `live`: a reader whose board answers never touches the app's endpoints.
-	let { live = true }: { live?: boolean } = $props();
-	let fetched = false;
+	// The landing is the mock page told as five slides (brnrd-self threads/landing-story, agreed
+	// 2026-12-07). Every slide is plain HTML that reads whole with the scene off: the scene behind it
+	// only changes what it attends to as a slide comes into view (landingScene/mount.ts).
+	let copied = $state(false);
+	// a phone's nav gets its own ground once the page has left the hero's dark top
+	let scrollY = $state(0);
+	let copyTimer: ReturnType<typeof setTimeout> | undefined;
+	// Slides settle into place. With a mouse or a trackpad, proximity: mandatory fights a trackpad's
+	// momentum. On a touch screen, mandatory and one slide per flick (scroll-snap-stop below):
+	// proximity only catches a scroll that ends close to a slide's top, and a phone flick carries far
+	// past that, so it rarely caught (WebKit at 390x844: a scroll ending 144 px short of a slide
+	// snapped, 312 and 395 px did not). A slide taller than the screen (Work on a phone) also snaps
+	// at its end, and so does the footer, so mandatory traps nothing.
 	$effect(() => {
-		if (!live || fetched) return;
-		fetched = true;
-		Promise.all([fetchDoorStatus(), fetchLoginContext(null).catch(() => null)]).then(
-			([doors, login]) => {
-				doorStatuses = doors;
-				loginContext = login;
-			}
-		);
+		const root = document.documentElement;
+		const before = root.style.scrollSnapType;
+		const touch = matchMedia('(pointer: coarse)');
+		const apply = () => {
+			root.style.scrollSnapType = touch.matches ? 'y mandatory' : 'y proximity';
+			root.toggleAttribute('data-snap-touch', touch.matches);
+		};
+		apply();
+		touch.addEventListener('change', apply);
+		return () => {
+			touch.removeEventListener('change', apply);
+			root.style.scrollSnapType = before;
+			root.removeAttribute('data-snap-touch');
+		};
 	});
-
-	let signinHref = $derived(resolveSigninHref(loginContext, resolve('/login')));
-
-	// Arseni's call (letter 5257): the returned pull request is the hook.
-	const HERO_HEADLINE = 'Message it the work. Get back a pull request.';
-
-	interface DeckStep {
-		index: string;
-		verb: string;
-		body: string;
-		readout: string;
-	}
-	const DECK_STEPS: DeckStep[] = [
-		{
-			index: '01',
-			verb: 'assign',
-			body: 'Write a letter from Telegram, WhatsApp, or a GitHub issue. It lands on a thread: one topic, with its own Plan.',
-			readout: 'letter → thread'
-		},
-		{
-			index: '02',
-			verb: 'work',
-			body: 'A strand takes the thread: your agent CLI, in its own room with the repo checked out. It works the Plan and checks its work.',
-			readout: 'strand · plan → change → test'
-		},
-		{
-			index: '03',
-			verb: 'receipt',
-			body: 'The receipt comes back to the thread. Inspect the diff, answer on the thread, or write the next letter; the next strand starts from what this one wrote down.',
-			readout: 'out: pull request · commit · reply'
+	async function copyInstall() {
+		try {
+			await navigator.clipboard.writeText(INSTALL_LINE);
+			copied = true;
+			clearTimeout(copyTimer);
+			copyTimer = setTimeout(() => (copied = false), 1500);
+		} catch {
+			// Clipboard unavailable or denied: the line stays selectable.
 		}
+	}
+	const legalNoticeReady = legalNoticeIsComplete();
+	const signinHref = resolve('/login');
+	const github = `https://github.com/${GITHUB_REPO}`;
+	const shells = SHELLS.map((s) => s.label);
+	const shellList = `${shells.slice(0, -1).join(', ')} and ${shells.at(-1)}`;
+
+	// How it works, in three steps (agreed 2026-12-08). The example is a plain one; the link under it is
+	// a real pull request from brnrd building brnrd.
+	const REAL_PR = `${github}/pull/3039`;
+	const STEPS = [
+		['You say', '“Sign-up emails land in spam. Fix it.”'],
+		[
+			'It works',
+			'Finds the cause, changes the code, runs the tests. If an agent runs out or a session dies, the next one picks up where it stopped.'
+		],
+		[
+			'You get',
+			'A pull request with the fix and the reason, ready to merge. One message when it is done.'
+		]
 	];
 </script>
 
-<div class="mx-auto max-w-4xl p-5 sm:p-6">
-	<header
-		class="ignite flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between sm:gap-6"
-		style="--ignite-delay: 0ms"
-	>
-		<div class="shrink-0">
-			<p class="font-mono text-3xl font-semibold tracking-tight text-amber-100">
-				<WinkWordmark />
-			</p>
-			<p class="mt-1 hidden font-mono text-[11px] tracking-wide text-ink-quiet uppercase sm:block">
-				drain local · route wisely
-			</p>
-		</div>
-		<nav
-			class="flex w-full flex-wrap items-center gap-x-4 gap-y-2 sm:w-auto sm:justify-end sm:pt-2"
-		>
-			<a
-				href={DOCS_URL}
-				rel="external"
-				class="font-mono text-[11px] tracking-wide text-ink-quiet uppercase hover:text-stone-300"
-				>docs</a
-			>
-			<a
-				href={`https://github.com/${GITHUB_REPO}`}
-				rel="external"
-				class="font-mono text-[11px] tracking-wide text-ink-quiet uppercase hover:text-stone-300"
-				>github</a
-			>
-			<a
-				href={resolve('/pricing')}
-				class="font-mono text-[11px] tracking-wide text-ink-quiet uppercase hover:text-stone-300"
-				>pricing</a
-			>
-			<a
-				href={resolve('/faq')}
-				class="font-mono text-[11px] tracking-wide text-ink-quiet uppercase hover:text-stone-300"
-				>faq</a
-			>
-			<a
-				href={signinHref}
-				rel="external"
-				class="ml-auto border border-amber-700 bg-amber-950/40 px-3 py-1.5 font-mono text-[11px] tracking-wide text-amber-200 uppercase hover:bg-amber-950/70 sm:ml-0"
-				>sign in</a
-			>
+<svelte:window bind:scrollY />
+
+<div class="story">
+	<header class="nav" class:grounded={scrollY > 8}>
+		<a href={resolve('/')} class="mark" aria-label="brnrd home">brnrd</a>
+		<nav aria-label="site">
+			<a href={DOCS_URL} rel="external">docs</a>
+			<a href={github} rel="external">github</a>
+			<a href={resolve('/pricing')}>pricing</a>
+			<a href={resolve('/faq')}>faq</a>
+			<a href="#install">install</a>
+			<a href={signinHref} rel="external" class="solid">sign in</a>
 		</nav>
 	</header>
 
-	<section
-		class="ignite mt-14 sm:mt-16"
-		style="--ignite-delay: 140ms"
-		aria-label="what brnrd delivers"
-	>
-		<div class="max-w-3xl">
-			<p class="eyebrow">the resident engine</p>
-			<h1
-				class="mt-3 font-mono text-4xl leading-[1.08] font-semibold tracking-tight text-amber-100 sm:text-5xl lg:text-6xl"
-				use:typeReveal={{ text: HERO_HEADLINE, delay: 180 }}
-			>
-				{HERO_HEADLINE}
-			</h1>
-			<p class="mt-5 max-w-2xl text-base leading-relaxed text-stone-300 sm:text-lg">
-				Write to brnrd from Telegram, WhatsApp, Slack, Signal, or GitHub. A resident on your machine
-				keeps a thread per topic, works each one with the agent CLI you already pay for, and lands
-				every change as a commit or a pull request you can check.
+	<section id="presence" data-step="presence" class="slide hero" aria-labelledby="landing-h1">
+		<div class="copy">
+			<p class="label">brnrd / the resident</p>
+			<h1 id="landing-h1">Intelligence that carries work forward.</h1>
+			<p class="lede">
+				A persistent resident for your AI agents. Give it work, and keep the context, decisions and
+				results across sessions.
 			</p>
-
-			<div class="mt-6 flex flex-col gap-3 sm:flex-row sm:items-center">
-				<pre
-					class="panel overflow-x-auto px-4 py-2.5 font-mono text-sm whitespace-pre-wrap text-stone-200 sm:whitespace-pre"
-					aria-label="install brnrd"><code
-						><span class="text-ink-mute select-none">$ </span>{INSTALL_LINE}</code
-					></pre>
-				<a
-					href={signinHref}
-					rel="external"
-					class="border border-amber-700 bg-amber-950/40 px-3 py-2 text-center font-mono text-[12px] tracking-wide text-amber-200 uppercase hover:bg-amber-950/70"
-					>sign in</a
-				>
+			<div class="actions">
+				<a class="button primary" href="#start">Get started</a>
+				<a class="button" href="#continuity">See how it works</a>
 			</div>
-		</div>
-
-		<div class="mt-10">
-			<h2 class="font-mono text-xl font-semibold tracking-tight text-amber-100">
-				brnrd's board. Your window.
-			</h2>
-			<p class="mt-1 text-sm text-stone-400">You don't maintain the tasks. brnrd does.</p>
-		</div>
-		<figure class="mt-4">
-			<img
-				src="/board.jpg"
-				width="1440"
-				height="745"
-				alt="brnrd's own board: one column per thread, each showing what its strand is doing now"
-				class="panel h-auto w-full"
-			/>
-			<figcaption class="mt-2 font-mono text-[10px] tracking-wide text-ink-mute uppercase">
-				brnrd's own board, building brnrd
-			</figcaption>
-		</figure>
-	</section>
-
-	<section
-		class="ignite mt-16 sm:mt-20"
-		style="--ignite-delay: 200ms"
-		aria-label="how work moves through brnrd"
-	>
-		<p class="eyebrow">how work moves</p>
-		<div class="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-3">
-			{#each DECK_STEPS as step (step.index)}
-				<div class="panel flex flex-col gap-3 p-4">
-					<div class="flex items-baseline justify-between">
-						<span class="font-mono text-[11px] tracking-[0.2em] text-amber-200/70"
-							>{step.index}</span
-						>
-						<span class="font-mono text-sm font-semibold tracking-wide text-amber-100 uppercase"
-							>{step.verb}</span
-						>
-					</div>
-					<p class="text-xs leading-relaxed text-stone-400">{step.body}</p>
-					<p
-						class="subpanel mt-auto border-l-2 border-l-amber-700/60 px-2.5 py-1.5 font-mono text-[11px] break-words text-stone-300"
-					>
-						{step.readout}
-					</p>
-				</div>
-			{/each}
+			<p class="trust">Open source · local-first</p>
 		</div>
 	</section>
 
-	<section
-		class="ignite mt-16 sm:mt-20"
-		style="--ignite-delay: 260ms"
-		aria-label="one mind for all your work"
-	>
-		<div class="grid grid-cols-1 gap-8 md:grid-cols-[1.2fr_1fr]">
-			<div>
-				<h2 class="font-mono text-xl font-semibold tracking-tight text-amber-100">
-					One persistent mind for all your work.
-				</h2>
-				<p class="mt-3 text-sm leading-relaxed text-stone-300">
-					Message brnrd from anywhere. It keeps its own threads moving, uses the AI tools you
-					already pay for, and gives you a window into everything it's doing, waiting on, and
-					finished.
-				</p>
-				<p class="mt-3 text-sm leading-relaxed text-ink-quiet">
-					The loom runs on your machine, with your repos and your credentials. Its memory is a git
-					repository you can read.
-				</p>
-			</div>
-			<table class="w-full text-sm" aria-label="what brnrd works with">
-				<tbody>
-					<tr class="border-b border-stone-800">
-						<th
-							class="py-2 pr-4 text-left align-top font-mono text-[10px] font-normal tracking-wide whitespace-nowrap text-ink-mute uppercase"
-							>write from</th
-						>
-						<td class="py-2 text-stone-300">{DOORS.map((d) => d.label).join(' · ')}</td>
-					</tr>
-					<tr class="border-b border-stone-800">
-						<th
-							class="py-2 pr-4 text-left align-top font-mono text-[10px] font-normal tracking-wide whitespace-nowrap text-ink-mute uppercase"
-							>works with</th
-						>
-						<td class="py-2">
-							<span class="flex flex-wrap gap-x-4 gap-y-2">
-								{#each SHELLS as shell (shell.slug)}
-									<span class="flex items-center gap-2 text-stone-300">
-										<ShelfIcon icon={shell.icon} />{shell.label}
-									</span>
-								{/each}
-							</span>
-						</td>
-					</tr>
-					<tr>
-						<th
-							class="py-2 pr-4 text-left align-top font-mono text-[10px] font-normal tracking-wide whitespace-nowrap text-ink-mute uppercase"
-							>runs on</th
-						>
-						<td class="py-2 text-stone-300">macOS · Linux</td>
-					</tr>
-				</tbody>
-			</table>
-		</div>
-	</section>
-
-	<section class="ignite mt-16 sm:mt-20" style="--ignite-delay: 340ms" aria-label="why a resident">
-		<p class="eyebrow">why a resident</p>
-		<div class="mt-5 max-w-2xl">
-			<h2 class="font-mono text-xl font-semibold tracking-tight text-amber-100">
-				it sleeps without forgetting
-			</h2>
-			<p class="mt-3 text-sm leading-relaxed text-stone-400">
-				Persistence lives in durable state, not in keeping a model process warm. When a letter
-				arrives, a strand wakes on its thread, reads what the last one wrote down, and ends when the
-				work is done. The thread stays.
+	<section id="continuity" data-step="continuity" class="slide" aria-labelledby="h-continuity">
+		<div class="copy">
+			<p class="label">{slideNumber('continuity')} / continuity</p>
+			<h2 id="h-continuity">Your agents change. Your context stays.</h2>
+			<p class="lede">
+				{shellList} come and go between sessions. What the work learned stays behind as plain files in
+				a git repository you own: every thread, decision and receipt. The next session reads it and starts
+				where the last one stopped.
 			</p>
 		</div>
-		<div class="mt-7 grid grid-cols-1 gap-7 md:grid-cols-3">
-			<article class="border-t border-stone-800 pt-3">
-				<h2 class="font-mono text-base font-semibold text-amber-100">it remembers</h2>
-				<p class="mt-2 text-sm leading-relaxed text-stone-400">
-					Decisions, pitfalls, project knowledge, and unfinished bearings survive the run that
-					created them. The next task does not start from zero.
-				</p>
-			</article>
-			<article class="border-t border-stone-800 pt-3">
-				<h2 class="font-mono text-base font-semibold text-amber-100">you can reach it</h2>
-				<p class="mt-2 text-sm leading-relaxed text-stone-400">
-					Send work while you are away from the terminal. Progress and answers return to the same
-					place that asked for them.
-				</p>
-			</article>
-			<article class="border-t border-stone-800 pt-3">
-				<h2 class="font-mono text-base font-semibold text-amber-100">work leaves receipts</h2>
-				<p class="mt-2 text-sm leading-relaxed text-stone-400">
-					Branches, commits, pull requests, issues, and thread replies make the work inspectable
-					instead of disappearing into another chat history.
-				</p>
-			</article>
+	</section>
+
+	<section id="multiplicity" data-step="multiplicity" class="slide" aria-labelledby="h-many">
+		<div class="copy">
+			<p class="label">{slideNumber('multiplicity')} / multiplicity</p>
+			<h2 id="h-many">Many minds. One continuing context.</h2>
+			<p class="lede">
+				Run several sessions at once. Each takes one thread, works in its own checkout of your repo,
+				and writes back to the same memory, so you stop carrying the context from one to the next.
+			</p>
+			<p class="small">Works with {shellList}, on the plans you already pay for.</p>
 		</div>
 	</section>
 
-	<section
-		class="ignite mt-16 sm:mt-20"
-		style="--ignite-delay: 420ms"
-		aria-label="ways to reach the resident"
-	>
-		<p class="eyebrow">reach your resident</p>
-		<h2 class="mt-2 font-mono text-xl font-semibold tracking-tight text-amber-100">
-			same platforms, different topology
-		</h2>
-		<p class="mt-3 max-w-2xl text-sm leading-relaxed text-ink-quiet">
-			Use a hosted identity, install brnrd where you already work, or bring your own local gate.
-			Telegram, WhatsApp, and GitHub bring letters to the loom today; the dashboard is control. The
-			same resident sits behind each of them.
-		</p>
+	<section id="work" data-step="work" class="slide flat" aria-labelledby="h-work">
+		<div class="copy wide">
+			<p class="label">{slideNumber('work')} / how it works</p>
+			<h2 id="h-work">Ask once. Get the finished thing back.</h2>
+			<p class="lede">
+				You write what you want in chat, like to a colleague. It works on your machine while you do
+				something else.
+			</p>
+			<ol class="steps">
+				{#each STEPS as [who, what], i (who)}
+					<li>
+						<span class="n">{i + 1}</span>
+						<h3>{who}</h3>
+						<p>{what}</p>
+					</li>
+				{/each}
+			</ol>
+			<p class="small"><a href={REAL_PR} rel="external">See a real one →</a></p>
+		</div>
+		<span class="snap-end" aria-hidden="true"></span>
+	</section>
 
-		<div class="mt-7 grid grid-cols-1 gap-x-8 gap-y-8 md:grid-cols-2">
-			{#each REACH_GROUPS as group (group.slug)}
-				<article class="border-t border-stone-800 pt-3">
+	<section id="start" data-step="start" class="slide" aria-labelledby="h-start">
+		<div class="copy wide">
+			<p class="label">{slideNumber('start')} / start</p>
+			<div class="scrim">
+				<h2 id="h-start">Let your work continue.</h2>
+				<div class="columns">
 					<div>
-						<h3 class="font-mono text-[11px] tracking-wide text-amber-200/80 uppercase">
-							{group.label}
-						</h3>
-						<p class="mt-1 text-xs leading-relaxed text-ink-quiet">{group.description}</p>
+						<h3>On your machine</h3>
+						<p>
+							The loom runs locally on macOS or Linux, with your repos, your credentials and the
+							agent CLIs on the plans you already pay for.
+						</p>
 					</div>
-					<ul class="mt-4 flex flex-col gap-4">
-						{#each group.surfaces as surface (surface.id)}
-							{@const badge = reachBadge(surface, doorStatuses)}
-							<li class="flex items-start gap-3">
-								<ShelfIcon icon={surface.icon} />
-								<div class="min-w-0 flex-1">
-									<div class="flex flex-wrap items-center gap-2">
-										<span class="text-sm text-stone-300">{surface.label}</span>
-										{#if badge === 'live'}
-											<span class="font-mono text-[9px] tracking-wide text-amber-300 uppercase">
-												<span class="mr-1" aria-hidden="true">●</span>live
-											</span>
-										{:else if badge === 'coming'}
-											<span class="font-mono text-[9px] tracking-wide text-slate-400 uppercase">
-												<span class="mr-1" aria-hidden="true">○</span>coming
-											</span>
-										{:else if badge === 'byo'}
-											<span class="font-mono text-[9px] tracking-wide text-ink-mute uppercase">
-												<span class="mr-1" aria-hidden="true">◇</span>BYO
-											</span>
-										{:else}
-											<span class="font-mono text-[9px] tracking-wide text-ink-mute uppercase">
-												<span class="mr-1" aria-hidden="true">·</span>checking…
-											</span>
-										{/if}
-									</div>
-									<p class="mt-1 text-xs leading-relaxed text-ink-quiet">{surface.detail}</p>
-								</div>
-							</li>
-						{/each}
-					</ul>
-				</article>
-			{/each}
-		</div>
-	</section>
-
-	<section
-		class="ignite mt-16 sm:mt-20"
-		style="--ignite-delay: 500ms"
-		aria-label="local and managed brnrd"
-	>
-		<p class="eyebrow">local at the core</p>
-		<div class="mt-5 grid grid-cols-1 gap-8 md:grid-cols-[1.05fr_0.95fr] md:items-start">
-			<div>
-				<h2 class="font-mono text-xl font-semibold tracking-tight text-amber-100">
-					the engine is yours
-				</h2>
-				<p class="mt-3 text-sm leading-relaxed text-stone-400">
-					The full resident engine is open source. Install it, point it at a checkout, use your own
-					Claude Code, Codex, Grok, or Mistral Vibe subscription, and wire local gates with
-					credentials you control. No brnrd account, payment, phone-home, or feature gate is
-					required for that path.
-				</p>
-				<p class="mt-3 text-xs leading-relaxed text-ink-quiet">
-					Your source trees stay on your machine. The local engine runs where your repositories,
-					shells, credentials, and tests already live.
-				</p>
-				<a
-					class="mt-5 inline-flex items-center gap-2 border border-stone-700 px-3 py-2 font-mono text-[12px] tracking-wide text-stone-300 uppercase hover:border-stone-500"
-					href={`https://github.com/${GITHUB_REPO}`}
-					rel="external">read the source</a
-				>
+					<div>
+						<h3>Your memory</h3>
+						<p>Plain markdown in a git repository you can read, diff and keep.</p>
+					</div>
+					<div>
+						<h3>Hosted, if you want it</h3>
+						<p>
+							brnrd.dev carries letters from Telegram, WhatsApp or GitHub to your loom and shows its
+							board.
+						</p>
+					</div>
+				</div>
 			</div>
-
-			<div class="border-l border-amber-900/60 pl-5">
-				<p class="font-mono text-[10px] tracking-wide text-amber-200/70 uppercase">
-					optional layer
-				</p>
-				<h3 class="mt-1 font-mono text-lg font-semibold tracking-tight text-amber-100">
-					brnrd.dev control plane
-				</h3>
-				<p class="mt-3 text-sm leading-relaxed text-stone-400">
-					Connect that same loom to add hosted Telegram and WhatsApp identities, GitHub App ingress,
-					and the dashboard from anywhere. The control plane relays letters; it does not become the
-					machine doing the coding.
-				</p>
-				<p class="mt-3 text-xs leading-relaxed text-ink-quiet">
-					Execution stays local. The loom exchanges letters and replies with brnrd.dev, never your
-					source tree.
-				</p>
-				<a
-					class="mt-5 inline-flex items-center gap-2 border border-amber-700 bg-amber-950/40 px-3 py-2 font-mono text-[12px] tracking-wide text-amber-200 uppercase hover:bg-amber-950/70"
-					href={signinHref}
-					rel="external">sign in with GitHub</a
-				>
-			</div>
-		</div>
-	</section>
-
-	<section
-		id="install"
-		class="ignite mt-16 sm:mt-20"
-		style="--ignite-delay: 560ms"
-		aria-label="install brnrd"
-	>
-		<p class="eyebrow">install</p>
-		<div class="mt-5 grid grid-cols-1 gap-6 md:grid-cols-[1fr_0.9fr] md:items-start">
-			<div>
-				<h2 class="font-mono text-xl font-semibold tracking-tight text-amber-100">
-					install your resident
-				</h2>
-				<p class="mt-3 text-sm leading-relaxed text-stone-400">
-					One line puts the brnrd CLI on your PATH; the guided setup walks you through the rest. Run
-					it from a repository and setup picks up that project.
-				</p>
-				<a
-					class="mt-4 inline-flex font-mono text-[11px] tracking-wide text-sky-400 underline underline-offset-2"
-					href={`${DOCS_URL}getting-started/install/`}
-					rel="external">all install routes →</a
-				>
-			</div>
-			<div class="panel p-4" aria-label="terminal install commands">
-				<p class="font-mono text-[10px] tracking-wide text-ink-mute uppercase">terminal</p>
-				<pre
-					class="mt-3 overflow-x-auto font-mono text-sm leading-7 whitespace-pre-wrap text-stone-300 sm:whitespace-pre"><code
-						><span class="text-ink-mute">$</span> {INSTALL_LINE}
-<span class="text-ink-mute">$</span> brnrd</code
+			<div id="install" class="install">
+				<pre aria-label="install brnrd"><code><span class="prompt">$ </span>{INSTALL_LINE}</code
 					></pre>
+				<button type="button" data-copy-install onclick={copyInstall}
+					>{copied ? 'copied' : 'copy'}</button
+				>
+				<span class="sr-only" role="status">{copied ? 'Install command copied' : ''}</span>
+			</div>
+			<div class="actions">
+				<a class="button primary" href={signinHref} rel="external">Sign in</a>
+				<a class="button" href={resolve('/pricing')}>Pricing</a>
+				<a class="button" href={`${DOCS_URL}getting-started/install/`} rel="external">Docs</a>
+				<a class="button" href={github} rel="external">GitHub</a>
 			</div>
 		</div>
+		<span class="snap-end" aria-hidden="true"></span>
 	</section>
 
-	<footer class="ignite mt-16 border-t border-stone-800 pt-4" style="--ignite-delay: 620ms">
-		<p class="font-mono text-[10px] text-ink-mute">
-			open source · runs on your hardware ·
-			<a class="hover:text-stone-300" href={resolve('/terms')}>terms</a>
-			·
-			<a class="hover:text-stone-300" href={resolve('/privacy')}>privacy</a>
-			·
-			{#if legalNoticeReady}
-				<a class="hover:text-stone-300" href={resolve('/legal-notice')}>mentions légales</a>
-				·
-			{/if}
-			<a
-				class="hover:text-stone-300"
-				href={`https://github.com/${GITHUB_REPO}/blob/main/SECURITY.md`}
-				rel="external">security</a
-			>
-		</p>
+	<footer>
+		<a href={resolve('/faq')}>faq</a>
+		<a href={resolve('/terms')}>terms</a>
+		<a href={resolve('/privacy')}>privacy</a>
+		{#if legalNoticeReady}<a href={resolve('/legal-notice')}>mentions légales</a>{/if}
+		<a href={`${github}/blob/main/SECURITY.md`} rel="external">security</a>
 	</footer>
 </div>
+
+<style>
+	.story {
+		--ink: #ecece8;
+		--quiet: #a3a7a5;
+		--line: rgb(236 236 232 / 16%);
+		position: relative;
+		color: var(--ink);
+		font-family:
+			-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, 'Helvetica Neue', Arial,
+			sans-serif;
+		background:
+			linear-gradient(90deg, rgb(7 8 8 / 82%), rgb(7 8 8 / 45%) 40%, transparent 62%) fixed,
+			#070808 url('/landing-poster.jpg') center / cover fixed no-repeat;
+	}
+	.story:global(.landing-scene-active) {
+		background: transparent;
+	}
+	.nav {
+		position: sticky;
+		top: 0;
+		z-index: 2;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 1rem;
+		padding: 1.1rem clamp(1.25rem, 5vw, 4rem);
+		background: linear-gradient(rgb(7 8 8 / 80%), transparent);
+	}
+	/* the ground sits behind the nav's own content and runs past its lower edge to fade out there */
+	.nav::before {
+		content: '';
+		position: absolute;
+		z-index: -1;
+		inset: 0 0 -1.5rem;
+		background: linear-gradient(rgb(7 8 8 / 94%) calc(100% - 2.5rem), transparent);
+		opacity: 0;
+		transition: opacity 0.3s ease;
+		pointer-events: none;
+	}
+	@media (max-width: 760px) {
+		.nav.grounded::before {
+			opacity: 1;
+		}
+	}
+	.mark {
+		font-size: 1.25rem;
+		font-weight: 600;
+		letter-spacing: -0.01em;
+	}
+	nav {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: flex-end;
+		gap: 0.4rem 1.2rem;
+		font-size: 0.9rem;
+		color: var(--quiet);
+	}
+	nav a:hover,
+	footer a:hover {
+		color: var(--ink);
+	}
+	nav .solid {
+		color: #070808;
+		background: var(--ink);
+		padding: 0.2rem 0.7rem;
+	}
+	.slide {
+		position: relative;
+		min-height: 100svh;
+		display: flex;
+		align-items: center;
+		padding: 6rem clamp(1.25rem, 8vw, 8rem);
+		scroll-margin-top: 0;
+		scroll-snap-align: start;
+	}
+	/* the hero snaps to the very top, nav included, not to its own edge under the nav */
+	.hero {
+		scroll-margin-top: 100svh;
+	}
+	/* a slide taller than the screen can be read to its end, then left */
+	.snap-end {
+		position: absolute;
+		bottom: 0;
+		left: 0;
+		width: 1px;
+		height: 1px;
+		scroll-snap-align: end;
+	}
+	:global(html[data-snap-touch]) .slide {
+		scroll-snap-stop: always;
+	}
+	.copy {
+		max-width: 34rem;
+	}
+	.copy.wide {
+		max-width: 62rem;
+	}
+	.label {
+		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+		font-size: 0.75rem;
+		letter-spacing: 0.12em;
+		color: var(--quiet);
+		text-transform: lowercase;
+	}
+	h1,
+	h2 {
+		margin-top: 1rem;
+		font-weight: 500;
+		letter-spacing: -0.025em;
+		line-height: 1.02;
+	}
+	h1 {
+		font-size: clamp(2.6rem, 6.2vw, 6.25rem);
+	}
+	h2 {
+		font-size: clamp(2.2rem, 4.6vw, 4.5rem);
+	}
+	.lede {
+		margin-top: 1.4rem;
+		max-width: 32rem;
+		font-size: clamp(1.05rem, 1.35vw, 1.25rem);
+		line-height: 1.5;
+		color: #cfd2d0;
+	}
+	.small {
+		margin-top: 1rem;
+		color: var(--quiet);
+	}
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.75rem;
+		margin-top: 2rem;
+	}
+	.button {
+		border: 1px solid var(--line);
+		padding: 0.75rem 1.3rem;
+		font-size: 0.95rem;
+		background: rgb(7 8 8 / 40%);
+	}
+	.button:hover {
+		border-color: var(--ink);
+	}
+	.button.primary {
+		color: #070808;
+		background: var(--ink);
+		border-color: var(--ink);
+	}
+	.trust {
+		margin-top: 1.6rem;
+		font-size: 0.85rem;
+		color: var(--quiet);
+	}
+	/* Start sits where the camera looks down the lit hall: a soft local shade keeps every column on
+	   dark stone without dimming the scene around it (the Work slide dims the whole layer) */
+	#start {
+		overflow-x: clip;
+	}
+	.scrim {
+		position: relative;
+		z-index: 0;
+	}
+	.scrim::before {
+		content: '';
+		position: absolute;
+		z-index: -1;
+		inset: -2rem -6rem -2.5rem;
+		/* heavier on the right, where the hall's light falls */
+		background: linear-gradient(90deg, rgb(7 8 8 / 70%), rgb(7 8 8 / 92%) 60%);
+		filter: blur(2rem);
+		pointer-events: none;
+	}
+	.flat .copy {
+		width: 100%;
+		padding: clamp(1.25rem, 3vw, 2.5rem);
+		background: #0d0f0f;
+		border: 1px solid var(--line);
+	}
+	.steps {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+		gap: 1.5rem;
+		margin-top: 2rem;
+	}
+	.steps li {
+		padding-top: 1rem;
+		border-top: 1px solid var(--line);
+	}
+	.n {
+		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+		font-size: 0.8rem;
+		color: #c5ab7c;
+	}
+	.steps h3 {
+		margin-top: 0.4rem;
+	}
+	.steps p {
+		margin-top: 0.4rem;
+		color: #cfd2d0;
+		line-height: 1.5;
+	}
+	.flat .small a {
+		text-decoration: underline;
+		text-underline-offset: 3px;
+	}
+	.columns {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+		gap: 1.5rem;
+		margin-top: 2rem;
+	}
+	h3 {
+		font-weight: 600;
+	}
+	.columns p {
+		margin-top: 0.5rem;
+		color: #cfd2d0;
+		line-height: 1.5;
+	}
+	.install {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+		margin-top: 2.2rem;
+	}
+	pre {
+		min-width: 0;
+		padding: 0.7rem 1rem;
+		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+		font-size: 0.9rem;
+		white-space: pre-wrap;
+		word-break: break-all;
+		background: rgb(7 8 8 / 70%);
+		border: 1px solid var(--line);
+	}
+	pre code {
+		font: inherit;
+	}
+	.prompt {
+		color: var(--quiet);
+		user-select: none;
+	}
+	.install button {
+		min-height: 2.75rem;
+		padding: 0 1.1rem;
+		border: 1px solid var(--line);
+		font-size: 0.85rem;
+	}
+	footer {
+		scroll-snap-align: end;
+		display: flex;
+		flex-wrap: wrap;
+		gap: 1.2rem;
+		padding: 2rem clamp(1.25rem, 8vw, 8rem) 3rem;
+		font-size: 0.8rem;
+		color: var(--quiet);
+	}
+	/* a phone already has the layer's own shade under the copy (scene.css); the scrim only tops it up */
+	@media (max-width: 760px) {
+		.scrim::before {
+			background: rgb(7 8 8 / 40%);
+		}
+	}
+</style>

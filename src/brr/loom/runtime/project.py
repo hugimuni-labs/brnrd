@@ -29,6 +29,8 @@ class Fold:
     bodies: dict = field(default_factory=dict, repr=False, compare=False)
     ends: dict = field(default_factory=dict, repr=False, compare=False)
     origin_parents: dict = field(default_factory=lambda: defaultdict(list), repr=False, compare=False)
+    # Latest accepted move of a letter. The letter's own `to` stays the first assignment.
+    routes: dict = field(default_factory=dict, repr=False, compare=False)
 
 
 def _destination(data: dict) -> str | None:
@@ -73,14 +75,18 @@ def projection_cache(cache=None):
         _projection_cache.reset(token)
 
 
-def cached_projection(facts, name, inputs, build):
+def cached_projection(facts, name, inputs, build, kinds=None):
     """Reuse a pure projection of immutable fact objects and explicit inputs.
 
     Pin the objects just as fold does; append/replacement and caller inputs
     change the key. Without a tick context, always compute a fresh result.
+    ``kinds`` names every kind ``build`` reads: it sees only those rows, and on
+    a ledger view only an append of one of them rebuilds it (``LedgerView.project``).
     """
     if isinstance(facts, LedgerView):
-        return facts.project(name, inputs, build)
+        return facts.project(name, inputs, build, kinds)
+    if kinds is not None:
+        facts = kind_facts(facts, *kinds)
     cache = _projection_cache.get()
     if cache is None:
         return build(facts)
@@ -264,7 +270,7 @@ class Reducer:
                         dest[str(data["id"])] = thread
                 continue
             strand = strand_of(fact)
-            if strand is None or "gen" not in data:
+            if strand is None or data.get("gen") is None:
                 continue
             gen = int(data["gen"])
             if live.get(strand) != gen:
@@ -285,6 +291,16 @@ class Reducer:
                     consider(strand, gen, re)
             elif fact.kind == "note":
                 consider(strand, gen, data.get("re"))
+            elif fact.kind == "letter.routed":
+                # A move is not a reply: the letter stays owed, on the new thread.
+                # dest follows the route, so the new owner's note or channel reply
+                # is the one consider accepts, and the old owner's is not.
+                moved = str(data.get("letter") or "")
+                if moved:
+                    state.routes[moved] = fact
+                    target = _destination(data)
+                    if target is not None:
+                        dest[moved] = target
             elif fact.kind == "shown":
                 ids = [str(item) for item in data.get("ids") or ()]
                 state.shown.setdefault(strand, set()).update(ids)

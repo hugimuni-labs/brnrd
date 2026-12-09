@@ -23,6 +23,8 @@
 	import { page } from '$app/state';
 	import { resolve } from '$app/paths';
 	import WithheldNotice from '$lib/WithheldNotice.svelte';
+	import Mark from '$lib/Mark.svelte';
+	import { itemMark } from '$lib/marks';
 	import { SurfaceAuthError, fetchSurface, type SurfaceResponse } from '$lib/surface';
 	import {
 		blockersOnYou,
@@ -36,7 +38,6 @@
 		resolveTopics,
 		summarizeGoalReadings,
 		topicFaces,
-		type ItemType,
 		type WarpItem
 	} from '$lib/warpGraph';
 
@@ -54,20 +55,6 @@
 	let readings = $derived(readingsFile ? parseGoalReadings(readingsFile.markdown) : []);
 	let readingsTable = $derived(readingsNewestFirst(readings));
 	let readingsSummary = $derived(summarizeGoalReadings(readings));
-
-	// Same marks the item lanes wear (WarpGraphView.svelte) — the design asks
-	// to reuse the existing heddle/lane visual grammar for item rows, never
-	// mint a new idiom for them; this page's contributing/blockers lists are
-	// a simpler read-only cut of the same rows, not a different language.
-	const TYPE_MARK: Record<ItemType, string> = {
-		decision: '◆',
-		preparation: '◇',
-		action: '●',
-		goal: '◎'
-	};
-	function typeMark(item: WarpItem): string {
-		return item.type === null ? '▫' : TYPE_MARK[item.type];
-	}
 
 	// The lint rule type-checks an `<a href>` expression itself and only
 	// recognizes a bare `resolve()` call there — it cannot see through a
@@ -107,9 +94,7 @@
 {#snippet itemRow(item: WarpItem)}
 	{@const topics = resolveTopics(item, graph)}
 	<li class="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 py-0.5">
-		<span class="shrink-0 font-mono text-[10px] text-ink-mute" aria-hidden="true"
-			>{typeMark(item)}</span
-		>
+		<span class="shrink-0 text-[10px]"><Mark m={itemMark(item.type, item.state)} /></span>
 		<a
 			href={resolve('/dashboard/warp')}
 			onclick={(event) => openItem(event, item)}
@@ -165,7 +150,7 @@
 			<p class="eyebrow">goal · {goal.id}</p>
 			<h1 class="font-mono text-lg font-semibold text-amber-100">{goal.headline}</h1>
 			<p class="mt-1 font-mono text-[10px] text-ink-quiet">
-				<a href={resolve('/dashboard/warp')} class="hover:text-stone-300">← the warp</a>
+				<a href={resolve('/dashboard/warp')} class="hover:text-stone-300">‹ the warp</a>
 			</p>
 			{#if goal.metric || goal.target || goal.horizon}
 				<p class="mt-2 flex flex-wrap gap-x-3 gap-y-1 font-mono text-[11px] text-stone-300">

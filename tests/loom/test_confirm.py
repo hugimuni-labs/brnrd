@@ -150,7 +150,8 @@ def _press(port, ident, decision="approve"):
     connection = http.client.HTTPConnection("localhost", port, timeout=5)
     try:
         connection.request("POST", f"/v1/loom/confirms/{ident}", json.dumps({"decision": decision}),
-                           {"Content-Type": "application/json", "Origin": f"http://localhost:{port}"})
+                           {"Content-Type": "application/json", "Origin": f"http://localhost:{port}",
+                            "Sec-Fetch-Site": "same-origin"})
         response = connection.getresponse()
         return response.status, json.loads(response.read())
     finally:

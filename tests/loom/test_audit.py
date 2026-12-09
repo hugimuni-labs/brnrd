@@ -1,6 +1,7 @@
 """Exercise durable bytes, hook capture and the verifier through their callers."""
 import json
 import shutil
+import time
 
 import pytest
 
@@ -340,3 +341,38 @@ def test_a_failed_start_and_a_stopped_writer_are_a_loom_degraded_step(tmp_path, 
         assert kinds()[-1] == ("loom.degraded", "audit")
     finally:
         capture.close()
+
+
+def test_a_durable_mcp_record_late_on_the_wire_is_still_acknowledged(tmp_path, monkeypatch):
+    """`record_mcp` waits for its ack and raises without one; the writer must not drop it
+    at the hooks' 5 ms fail-open budget. On a loaded runner the bytes reached the writer
+    after that, and `mcp call` failed with "no durable MCP journal acknowledgement"
+    (CI run 46953014202, tests/loom/test_mcp.py::test_mcp_cli)."""
+    import socket
+    home = Home(tmp_path)
+    writer = audit.Writer(home)
+    real = socket.create_connection
+
+    class Late:
+        def __init__(self, conn):
+            self.conn = conn
+
+        def sendall(self, raw):
+            time.sleep(.05)  # a descheduled client: ten times the hook budget, far inside its own 2 s
+            self.conn.sendall(raw)
+
+        def __getattr__(self, name):
+            return getattr(self.conn, name)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            self.conn.close()
+
+    monkeypatch.setattr(socket, "create_connection", lambda *a, **k: Late(real(*a, **k)))
+    try:
+        audit.record_mcp(home, event("late"))
+    finally:
+        writer.close()
+    assert audit.verify(writer.journal.base)["entries"] == 1

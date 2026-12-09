@@ -92,6 +92,8 @@ def parse(text: str | None, *, what: str = "", owed: tuple[str, ...] = ()) -> tu
             given_for, inferred = " ".join(owed), inferred + ["for"]
     if reach == "change" and back.lower() in _NONE:
         return None, "a change says how it is put back; if it cannot be, it is final"
+    if reach == "final" and re.search(r"\bdraft:", given_for):
+        return None, "a draft cannot authorize a final act"
     if reach == "final" and back.lower() not in _NONE:
         return None, f"a final act has no way back; if {back!r} puts it back, it is a change"
     if reach != "change":
@@ -344,6 +346,11 @@ def judge(payload: dict, room: Path, owed: tuple[str, ...] = (), walled: bool | 
             return Decision("lift" if walled else "pass")
         if walled and args.get("dangerouslyDisableSandbox"):
             return Decision("refuse", None, "this call asks to leave the wall without a mark. " + FORM)
+        # The sandbox block cannot shut the board's port and leave the audit socket: allowLocalBinding
+        # is the whole of localhost, and both are ports on 127.0.0.1. A call that names the board is
+        # outside, read from the command, and a mark is what lets it run.
+        if walled and _addresses_board(command, room):
+            return Decision("refuse", None, HIT)
         return Decision("pass")
     if not walled:
         return Decision("pass")
@@ -396,16 +403,26 @@ def rule(decision: Decision, room: Path, payload: dict | None = None) -> Decisio
     return Decision("refuse", decision.mark, judged.line, judged)
 
 
+_WALL_WORDS = re.compile(r"sandbox_violations|Operation not permitted|CONNECT tunnel failed|"
+                         r"Could not resolve host|host is not on the allow list")
+
+
 def wall_hit(payload: dict) -> bool:
-    """A walled shell call that the wall stopped, by the OS's own words in its result."""
+    """A walled shell call that the wall stopped, by the OS's own words where the OS writes them:
+    the call's stderr, its error, or the engine's ``<sandbox_violations>`` block. Never its
+    stdout: a file that says "Could not resolve host" was read, not refused."""
     if payload.get("tool_name") != "Bash" or os.environ.get(WALL) != "1":
         return False
     args = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
     if args.get("dangerouslyDisableSandbox"):
         return False
-    text = json.dumps(payload.get("tool_response", "")) + str(payload.get("error", ""))
-    return bool(re.search(r"sandbox_violations|Operation not permitted|CONNECT tunnel failed|"
-                          r"Could not resolve host|host is not on the allow list", text))
+    response = payload.get("tool_response")
+    if isinstance(response, dict):
+        out, err = str(response.get("stdout") or ""), str(response.get("stderr") or "")
+    else:
+        out, err = str(response or ""), ""
+    text = err + "\n" + str(payload.get("error") or "")
+    return bool(_WALL_WORDS.search(text) or "<sandbox_violations>" in out)
 
 
 HIT = ("the wall held this call: it reaches outside the room (the network, or a write elsewhere). "
@@ -428,7 +445,7 @@ def door_refusal(room: Path | str | None = None, look: bool = False, *, command=
             return None
         room = room or os.environ.get("BRNRD_ROOM")
         if not room:
-            return "refused at the door: a final act needs its room to find his letter (BRNRD_ROOM is unset)"
+            return "refused at the door: a final act needs its room to find the person's letter (BRNRD_ROOM is unset)"
         if confirmation_mark(mark):
             if look:
                 return None
@@ -468,10 +485,42 @@ def wall_available() -> bool:
     return False
 
 
+_LOOPBACK_PORT = re.compile(r"(?:127\.0\.0\.1|localhost|\[::1\]):(\d+)\b")
+# A write, not a mention: curl -d/--data/--json, or a method name beside the route.
+_LOOM_WRITE = re.compile(
+    r"\b(?:POST|PUT|PATCH|DELETE)\b|(?:^|[\s\"'])(?:-d|--data(?:-raw|-binary|-urlencode)?|--json|-F|--form)(?:\s|=|$)")
+
+
+def _board_ports(room: Path) -> set[str]:
+    """The configured loopback ports the board answers on (``board_port``, and ``reach_port`` behind its
+    sign-in), empty when both are off or the home cannot be read."""
+    try:
+        from .config import load_config
+        from .home import home_of_room
+        config = load_config(home_of_room(Path(room)).root)
+    except Exception:  # noqa: BLE001 - a port we cannot read is not a port we refuse on
+        return set()
+    return {str(port) for port in (config.board_port, config.reach_port) if port}
+
+
+def _addresses_board(command: str, room: Path) -> bool:
+    """A call at the board: the configured port on loopback, or a write that names ``/v1/loom/``.
+
+    The heredoc body is a letter's words, not the call. A GET of the route is a read and stays in."""
+    head = command.split("<<", 1)[0]
+    if _board_ports(room) & set(_LOOPBACK_PORT.findall(head)):
+        return True
+    return "/v1/loom/" in head and _LOOM_WRITE.search(head) is not None
+
+
 def sandbox(room: Path) -> dict:
     """Claude Code's sandbox block for a body in ``room``: the room, its scratch and caches are
     writable, every read is allowed, no host is reachable, localhost is (the audit socket).
-    A cache is a copy by definition: writing one changes nothing a person holds."""
+    A cache is a copy by definition: writing one changes nothing a person holds.
+
+    This block cannot deny one loopback port. ``allowLocalBinding`` is every port on localhost,
+    and the audit writer is another port on 127.0.0.1, so the board is judged from the command
+    (:func:`_addresses_board`) rather than by a rule the sandbox settings cannot say."""
     home = Path.home()
     return {"enabled": True, "failIfUnavailable": False, "allowUnsandboxedCommands": True,
             "filesystem": {"allowWrite": [str(room), str(home / ".cache"), str(home / "Library" / "Caches"),

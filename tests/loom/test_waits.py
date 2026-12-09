@@ -13,6 +13,18 @@ from test_wishes import command, heard, ledger, view  # noqa: F401  (ledger is a
 REPO = "hugimuni-labs/brnrd"
 
 
+def test_rest_names_only_the_two_nearest_parks():
+    parks = [(None, {"wait": wait}) for wait in (
+        {"on": f"pr:{REPO}#7", "until": "2026-11-23T10:00:00Z"},
+        {"on": "cond:memory"},
+        {"on": "at:2026-11-23T09:00:00Z"},
+        {"on": "file:/room/tmp/check", "until": "2026-11-23T09:30:00Z"},
+    )]
+    assert waits.rest_parks(parks) == [
+        "2026-11-23 09:00Z", "the result in check (2 more parks)",
+    ]
+
+
 def test_indexed_observer_skips_unchanged_and_resolved_parks(ledger, monkeypatch):
     from brr.loom.runtime.ledger import LedgerView
     home, seat = ledger
@@ -201,6 +213,30 @@ def test_a_ci_park_with_no_run_since_judges_what_is_there_after_the_grace(ledger
     assert checks.judge(url, "abc", since=since, now=start) == ("red", "Backend tests")
 
 
+def test_a_ci_park_keeps_a_red_no_run_of_its_name_replaced(monkeypatch):
+    """a806f808, 2026-12-08: a shard failed at 08:23Z, the park came after it, and the publishes main
+    started at 08:49Z made the park read green. Another check starting is no rerun of the red one."""
+    import io
+    from brr.loom.runtime import update
+    runs = [{"name": "Backend shard 3/3", "status": "completed", "conclusion": "failure",
+             "started_at": "2026-12-08T08:18:20Z", "completed_at": "2026-12-08T08:23:26Z"},
+            {"name": "publish", "status": "completed", "conclusion": "success",
+             "started_at": "2026-12-08T08:33:36Z", "completed_at": "2026-12-08T08:34:46Z"},
+            {"name": "publish", "status": "completed", "conclusion": "skipped",
+             "started_at": "2026-12-08T08:49:05Z", "completed_at": "2026-12-08T08:49:05Z"}]
+    monkeypatch.setattr(update.urllib.request, "urlopen",
+                        lambda req, timeout: io.BytesIO(json.dumps({"check_runs": runs}).encode()))
+    checks = update.GitHubChecks("t")
+    monkeypatch.setattr(checks, "_token", lambda: "t")
+    url, since = "https://github.com/o/r.git", "2026-12-08T08:40:00+00:00"
+    now = datetime(2026, 12, 8, 8, 50, tzinfo=timezone.utc)
+    assert checks.judge(url, "abc", since=since, now=now) == ("red", "Backend shard 3/3")
+    # The shard's own rerun, started after the park, is what replaces its red.
+    runs.append({"name": "Backend shard 3/3", "status": "completed", "conclusion": "success",
+                 "started_at": "2026-12-08T09:10:00Z", "completed_at": "2026-12-08T09:14:00Z"})
+    assert checks.judge(url, "abc", since=since, now=now) == ("green", "")
+
+
 def test_a_wish_wait_resolves_on_a_settled_state_or_a_citing_letter(ledger):
     home, seat = ledger
     waiter, target = heard(home, seat, "Waiter"), heard(home, seat, "Target")
@@ -209,7 +245,7 @@ def test_a_wish_wait_resolves_on_a_settled_state_or_a_citing_letter(ledger):
                                        "--wait", "wish:w-nope", ok=False)
     command(home, seat, "wish", target, "--read", "Reading it")
     assert told(home) == [], "a reading is not an outcome"
-    command(home, seat, "wish", target, "--drop", "not needed")
+    command(home, seat, "wish", target, "--drop", "not needed", "--force")
     [letter] = told(home)
     assert f"{target} is dropped" in letter.data["body"]
     # The second park on a fresh target resolves when a letter cites it.
@@ -228,6 +264,40 @@ def test_a_wish_wait_resolves_on_a_settled_state_or_a_citing_letter(ledger):
         "id": "s-aaaa-test/progress", "to": "thread:inbox", "from": "s-aaaa-test",
         "body": f"&{third} halfway there", "links": [third]}))
     assert told(home) == []
+
+
+@pytest.mark.parametrize("case", ["refused", "force", "no_waiter", "resolved"])
+def test_drop_checks_open_waits_on_the_target(ledger, case):
+    home, seat = ledger
+    waiter = heard(home, seat, "Waiter")
+    target = heard(home, seat, "Target")
+    park(home, seat, waiter, "--wait", f"wish:{target}")
+
+    # Establish the open dependency before exercising each allowed drop.
+    message = command(home, seat, "wish", target, "--drop", "stop", ok=False)
+    assert message.splitlines() == [
+        f'{waiter} · thread:work · "waiting: the merge"',
+        "Write to the waiting thread(s) first, or pass --force.",
+    ]
+    assert view(home, target).open
+
+    if case == "refused":
+        return
+    flags = ()
+    if case == "force":
+        flags = ("--force",)
+    elif case == "no_waiter":
+        target = heard(home, seat, "Unrelated wish")
+    else:
+        append(home, Fact(kind="letter", by="person:p-test", id="p-test/drop-answer", data={
+            "id": "p-test/drop-answer", "to": "thread:work", "from": "p-test",
+            "body": "Answered", "links": [target],
+        }))
+        [notice] = told(home)
+        assert f"{target} was answered by" in notice.data["body"]
+
+    command(home, seat, "wish", target, "--drop", "stop", *flags)
+    assert view(home, target).state == "dropped"
 
 
 def test_letter_and_at_waits(ledger):
@@ -274,14 +344,90 @@ def test_a_prose_park_backs_off_and_asks_for_a_typed_wait(ledger):
     assert park(home, seat, ident)["wait"]["step"] == 1
 
 
-def test_a_result_or_a_new_reading_ends_the_wait(ledger):
+def test_delivery_or_the_owners_next_read_ends_the_wait(ledger):
     home, seat = ledger
     ident = heard(home, seat, "Ends")
     park(home, seat, ident, "--wait", "at:+1h")
     command(home, seat, "wish", ident, "--read", "Doing it now")
     assert told(home, now=later(hours=2)) == []
     park(home, seat, ident, "--wait", "at:+1h")
-    command(home, seat, "wish", ident, "--result", "pr:https://example.com/1", "--line", "Done")
+    command(home, seat, "wish", ident, "--result", "url:https://example.com/1", "--line", "Done", "--deliver")
+    assert told(home, now=later(hours=2)) == []
+
+    park(home, seat, ident, "--wait", "at:+1h")
+    command(home, seat, "wish", ident, "--clear-wait")
+    assert told(home, now=later(hours=2)) == []
+
+
+def test_two_threads_keep_and_resolve_separate_parks_on_the_same_wish(ledger):
+    from brr.loom.runtime.selfrepo import room
+
+    home, seat = ledger
+    strand = "s-aaaa-other"
+    other = room(home.root, strand).parent
+    append(home, Fact(kind="lease", by="loom:aaaa", data={
+        "thread": "other", "strand": strand, "gen": 1, "install": "aaaa",
+        "router_gen": 1, "shell": "fake", "core": "fake", "repos": [],
+    }))
+    ident = heard(home, seat, "Ship it")
+    ci, pr = f"ci:{REPO}@abc1234", f"pr:{REPO}#42"
+    first = park(home, seat, ident, "--wait", ci)
+    command(home, seat, "wish", ident, "--read", "Scope it to the first change", person=True)
+    command(home, other, "wish", ident, "--read", "Review it")
+    assert waits.thread_lines(home, read_facts(home), "work") == [
+        f"waiting: {ident} on {ci} since {first['at']}"
+    ]
+    park(home, other, ident, "--wait", pr)
+    command(home, other, "wish", ident, "--clear-wait")
+    assert not waits.thread_lines(home, read_facts(home), "other")
+    second = park(home, other, ident, "--wait", pr)
+
+    url = f"https://github.com/{REPO}/pull/42"
+    append(home, Fact(kind="pr.opened", by="strand:s-aaaa-test", data={
+        "thread": "work", "repo": "brnrd", "number": 42, "url": url, "head": "loom/work",
+    }))
+    from brr.loom.runtime.loom import _grant_opened
+    _grant_opened(home, read_facts(home))
+    assert any(r["ref"] == url and not r["delivered"] for r in view(home, ident).results)
+
+    facts = read_facts(home)
+    assert waits.thread_lines(home, facts, "work") == [f"waiting: {ident} on {ci} since {first['at']}"]
+    assert waits.thread_lines(home, facts, "other") == [f"waiting: {ident} on {pr} since {second['at']}"]
+    forge = {waits.want(first): {"state": "green"}, pr: {"state": "merged", "url": url}}
+    notices = told(home, forge=forge)
+    assert {letter.data["to"] for letter in notices} == {"thread:work", "thread:other"}
+    wish = view(home, ident)
+    assert {letter.id for letter in notices} == {
+        notice_id("wait", waits.subject(wish, read)) for read in (first, second)
+    }
+    assert told(home, forge=forge) == []
+
+
+@pytest.mark.parametrize("cancelled_by", ["another read", "an opened PR"])
+def test_a_cancelled_legacy_park_stays_ended_after_upgrade(ledger, cancelled_by):
+    home, seat = ledger
+    ident = heard(home, seat, "Legacy work")
+    strand = "strand:s-aaaa-test"
+    due = later(hours=1).isoformat()
+    append(home, Fact(kind="wish.read", by=strand, id="wish.read:legacy-park", data={
+        "wish": ident, "by": "resident", "reading": "waiting: legacy timer",
+        "wait": {"thread": "work", "on": f"at:{due}"},
+    }))
+    facts = read_facts(home)
+    assert waits.thread_lines(home, facts, "work"), "the historical park starts out live"
+
+    if cancelled_by == "another read":
+        append(home, Fact(kind="wish.read", by="strand:s-aaaa-other", id="wish.read:legacy-read", data={
+            "wish": ident, "by": "resident", "reading": "reviewing",
+        }))
+    else:
+        url = f"https://github.com/{REPO}/pull/42"
+        append(home, Fact(kind="wish.result", by="loom:aaaa", id="wish.result:legacy-pr", data={
+            "wish": ident, "kind": "pr", "ref": url, "line": "opened it", "delivered": False,
+        }))
+
+    facts = read_facts(home)
+    assert not waits.live(wishes(facts))
     assert told(home, now=later(hours=2)) == []
 
 
@@ -309,8 +455,8 @@ def test_ask_default_at_parks_the_parent_and_wakes_it_with_the_rec(ledger):
     assert "nobody answered" in letter.data["body"] and "Your rec was: Call it loom" in letter.data["body"]
 
 
-def test_the_loop_polls_the_forge_and_its_notice_wakes_the_parked_thread(tmp_path, monkeypatch):
-    """A body parks on a PR; the Watcher reads it merged; the loom's letter starts a body again."""
+def test_a_pr_wait_outlives_reincarnation_and_wakes_the_thread(tmp_path, monkeypatch):
+    """Drive the CLI, jack, and loom across reincarnation and a forge resolution."""
     import json
     from brr.loom.runtime.project import holder
     from brr.loom.runtime.selfrepo import init_self
@@ -343,27 +489,42 @@ def verb(*args):
                           capture_output=True, text=True)
     assert proc.returncode == 0, proc.stderr
     return proc.stdout.strip()
+wake = ctx.wake() + (ctx.room / "port/in/boundary.md").read_text()
+if "carry the PR wait" in wake:
+    atomic_write(Path({str(root / "successor")!r}), wake)
 for letter in ctx.owed():
     if letter.body == "begin":
         wish = verb("wish", "new", "--line", "Ship it", "--say", letter.id)
         verb("wish", wish, "--read", "waiting: the merge", "--wait", "pr:{REPO}#5")
         atomic_write(Path({str(root / "parked")!r}), wish)
-    else:
-        atomic_write(Path({str(root / "woken")!r}), json.dumps({{"id": letter.id, "body": letter.body}}))
+        ctx.send("thread:work", note="waiting for the merge", re=letter.id)
+        ctx.reincarnate("carry the PR wait")
+        assert ctx.jack("stop").raw == ""
+        break
+    if letter.id.startswith("loom/wait-"):
+        atomic_write(Path({str(root / "woken")!r}), json.dumps({{"id": letter.id, "body": letter.body, "wake": wake}}))
     ctx.send("thread:work", note="read", re=letter.id)
 ''')
     inject_letter(root, to="thread:work", body="begin")
     loom = Loom(root)
     loom.start()
     try:
-        wait_until((root / "parked").exists, 20, loom.dump)
-        wait_until(lambda: holder(loom.facts(), "work") is None, 20, loom.dump)
+        wait_until((root / "successor").exists, 60, loom.dump)
+        wish = (root / "parked").read_text()
+        waiting = f"waiting: {wish} on pr:{REPO}#5 since "
+        successor = (root / "successor").read_text()
+        assert waiting in successor
+        next_wake = f"wakes at: pull request {REPO}#5"
+        assert next_wake in successor
+        assert any(f.kind == "attempt.ended" and f.data["cause"] == "reincarnated" for f in loom.facts())
+        wait_until(lambda: holder(loom.facts(), "work") is None, 60, loom.dump)
         wait_until(lambda: polled, 10, loom.dump)
         assert not (root / "woken").exists(), "an open PR wakes nobody"
         state.update(state="merged", at="2026-10-27T12:00:00Z")
-        wait_until((root / "woken").exists, 20, loom.dump)
+        wait_until((root / "woken").exists, 60, loom.dump)
         woken = json.loads((root / "woken").read_text())
-        wish = (root / "parked").read_text()
+        assert waiting not in woken["wake"]
+        assert next_wake not in woken["wake"]
         assert woken["id"].startswith("loom/wait-")
         assert f"wait on {wish} resolved: pr:{REPO}#5 merged" in woken["body"]
     finally:
@@ -371,6 +532,99 @@ for letter in ctx.owed():
         kill_bodies(loom)
     assert not loom.errors, loom.errors
     assert sum(1 for f in loom.facts() if f.kind == "letter" and f.id.startswith("loom/wait-")) == 1
+
+
+def test_goal_review_baseline_with_a_live_park(tmp_path, monkeypatch):
+    """Replay a due goal review and capture the ordinary wake as a positive control."""
+    import json
+    from brr.loom.runtime.project import holder
+    from brr.loom.runtime.selfrepo import _commit, git, init_self
+    from _step import Loom, kill_bodies, wait_until, write_thread
+    from test_lifecycle import bodies
+
+    state = {"state": "open", "url": "u"}
+    polled = []
+
+    class Forge:
+        def pull(self, repo, number):
+            polled.append((repo, number))
+            return dict(state)
+
+        def ci(self, repo, sha, since=None):
+            return {"state": "pending"}
+
+    monkeypatch.setattr(waits, "forge_for", lambda config: Forge())
+    monkeypatch.setattr(waits, "EVERY", 0)
+    root = tmp_path / "home"
+    init_self(root, person="test")
+    write_thread(root, "inbox", "Inbox", "parker", wait="0")
+    goals = root / "self" / "goals"
+    goals.mkdir(exist_ok=True)
+    (goals / "growth.md").write_text(
+        "---\nstatus: active\nstands: An interested contact awaits rehearsal.\n"
+        "next: Find qualified maintainers through public project research.\n"
+        "now: Review the route after the planned rehearsal remains parked.\n"
+        "stake: Build a repeatable route to a paying pilot.\n"
+        "review-at: '2020-01-01T00:00:00Z'\n---\n# Growth\n"
+    )
+    git(root / "self", "add", "goals/growth.md")
+    _commit(root / "self", "Seed growth goal.\n\nLoom-Label: taint=0; audience=self\n")
+    bodies(root, f'''import json, subprocess, sys
+from pathlib import Path
+from brr.loom.runtime.fakebody import Ctx
+from brr.loom.runtime.home import atomic_write
+ctx = Ctx(Path(sys.argv[1]))
+def verb(*args):
+    proc = subprocess.run([sys.executable, "-m", "brr.loom.runtime", *args[:1], "--room", str(ctx.room), *args[1:]],
+                          capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    return proc.stdout.strip()
+wake = ctx.wake() + (ctx.room / "port/in/boundary.md").read_text()
+if "carry the PR wait" in wake:
+    atomic_write(Path({str(root / "successor")!r}), wake)
+for letter in ctx.owed():
+    if letter.body == "begin":
+        wish = verb("wish", "new", "--line", "Ship it", "--say", letter.id)
+        verb("wish", wish, "--read", "waiting: the merge", "--wait", "pr:{REPO}#5")
+        atomic_write(Path({str(root / "parked")!r}), wish)
+        ctx.send("thread:inbox", note="waiting for the merge", re=letter.id)
+        ctx.reincarnate("carry the PR wait")
+        assert ctx.jack("stop").raw == ""
+        break
+    if letter.body == "Review the current route":
+        atomic_write(Path({str(root / "woken")!r}), json.dumps({{"id": letter.id, "body": letter.body, "wake": wake}}))
+    ctx.send("thread:inbox", note="read", re=letter.id)
+''')
+    inject_letter(root, to="thread:inbox", body="begin")
+    loom = Loom(root)
+    loom.start()
+    try:
+        wait_until((root / "successor").exists, 60, loom.dump)
+        wish = (root / "parked").read_text()
+        waiting = f"waiting: {wish} on pr:{REPO}#5 since "
+        successor = (root / "successor").read_text()
+        assert waiting in successor
+        next_wake = f"wakes at: pull request {REPO}#5"
+        assert next_wake in successor
+        assert any(f.kind == "attempt.ended" and f.data["cause"] == "reincarnated" for f in loom.facts())
+        wait_until(lambda: holder(loom.facts(), "inbox") is None, 60, loom.dump)
+        ended = [f.id for f in loom.facts() if f.kind == "attempt.ended"]
+        assert len(ended) >= 2  # Initial session and its successor.
+        polls_before = len(polled)
+        wait_until(lambda: len(polled) >= polls_before + 3, 20, loom.dump)
+        assert holder(loom.facts(), "inbox") is None
+        assert [f.id for f in loom.facts() if f.kind == "attempt.ended"] == ended
+        inject_letter(root, to="thread:inbox", body="Review the current route")
+        wait_until((root / "woken").exists, 60, loom.dump)
+        woken = json.loads((root / "woken").read_text())
+        assert "goal growth: An interested contact awaits rehearsal." in woken["wake"]
+        assert waiting in woken["wake"]
+        assert woken["body"] == "Review the current route"
+    finally:
+        loom.halt()
+        kill_bodies(loom)
+    assert not loom.errors, loom.errors
+
 
 
 def test_a_file_wait_resolves_when_the_path_exists_and_says_what_it_holds(ledger, tmp_path, monkeypatch):
@@ -573,6 +827,7 @@ def test_a_wait_wakes_the_thread_that_parked_not_the_wishs(ledger):
     ident = command(home, seat, "wish", "new", "--line", "Ship other", "--say", letter, "--thread", "other")
     parked = cli(["wish", ident, "--room", str(seat), "--read", "waiting: the merge", "--wait", f"pr:{REPO}#12"])
     assert parked.returncode == 0, parked.stderr
+    assert view(home, ident).reads[-1]["wait"]["thread"] == "work"
     assert f"parked: wakes thread:work when pr:{REPO}#12 resolves" in parked.stderr
     append(home, Fact(kind="pr.opened", by="strand:s-aaaa-test", data={
         "thread": "work", "repo": "brnrd", "number": 12, "head": "loom/x",

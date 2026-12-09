@@ -24,16 +24,20 @@ An optional executable `presence` receives a JSON array on stdin. Each operation
 is `{"verb":"seen","letter":{...}}` or
 `{"verb":"working","on":true|false,"letter":{...}}`. The letter carries its
 native id (`native`) and chat (`chat`), alongside its admitted/booted progress
-row. The loom calls seen after admission and working after a shown letter's
-body actually starts. First word, body end or lease loss turns working off;
+row. The loom calls seen once a body on this machine is shown the letter, and
+working once that body has read it (its next call after the words were
+displayed). First word, body end, lease loss or 300 s turns working off;
 while working, the loom renews it every four seconds. A stalled loom's snapshot
-expires after ten seconds. Calls run outside the tick and are best effort.
+expires after ten seconds. Admission shows nothing: the cloud holding a message
+says nothing about the resident. Calls run outside the tick and are best effort.
 Platforms without an off primitive let their indicator expire. GitHub has
 seen only. A connector without this executable needs no placeholder.
 
 `letter.presence` facts carry `letter`, `step` (`admitted`, `stamped`, `booted`,
-`first-word`) and numeric Unix `at`, using the original event time. Booted rows
+`read`, `first-word`) and numeric Unix `at`, using the original event time. Booted rows
 also name `strand` and `gen`; connector rows carry `channel`, `native`, `chat`.
 The first-word clock consumes these rows, deriving the same steps directly
 when the send has arrived before the observer's next tick. Feedback success
-is never evidence that a reply was delivered.
+is never evidence that a reply was delivered. A connector reports what did not reach the chat on stderr
+(or a nonzero exit); the loom writes one `presence:` line per distinct failure
+to its log.

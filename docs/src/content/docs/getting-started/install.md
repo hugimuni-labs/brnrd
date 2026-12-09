@@ -107,15 +107,51 @@ anything; `--no-start` writes the service and leaves it for the next login.
 `uninstall` do what they say. `brnrd setup` pairs a channel such as Telegram,
 so letters reach you away from the terminal.
 
-To start the local loom board and get its URL:
+## Add a project
+
+From the project's folder, after `brnrd setup`:
+
+```bash
+brnrd add        # or: brnrd add .   or: brnrd add ~/code/app
+```
+
+It adds the project to the brnrd that setup made, in the same home, with no
+second pairing. A checkout with an `origin` is added by that URL, so brnrd
+works on it in its own copy and sends changes as pull requests; a folder
+without one is added by its path. Running it again changes nothing. Then ask
+brnrd for work in it by name.
+
+## Open the local board
+
+The board is the resident's page on this computer: its threads and what each
+one is for, the letters in them, and a box to write to it. The loom serves it
+on loopback only (`127.0.0.1`), so nothing outside this machine can reach it.
+A page on this board is loopback too: a phone that cannot reach 127.0.0.1 cannot open it.
+To open the board from your phone, use a tunnel you run, with a sign-in in
+front: see [your board on your phone](../../guides/reach/).
+A fresh install leaves it off. One command turns it on:
 
 ```bash
 brnrd setup channel --kind web --wait 0
 ```
 
-Setup enables the loopback page, prints its URL and starts or restarts the loom.
-It picks `--home`, then `BRNRD_HOME`, the installed service's home, the only
+Setup picks a free loopback port (4777 when it is free), prints the page's
+address, and starts or restarts the loom. Open that address in your browser:
+
+```text
+http://127.0.0.1:4777
+```
+
+The port stays the same across setups, so a bookmark keeps working. To find the
+address later, `brnrd loom status` prints it on its `board:` line, or says the
+board is off and gives the command above; the loom log also records
+`board: serving http://127.0.0.1:<port>` each time the board starts. A `board:`
+line that ends in `(not answering)` means the port is set but the loom is not
+serving it: `brnrd loom start`, then `brnrd loom logs`.
+
+Setup picks `--home`, then `BRNRD_HOME`, the installed service's home, the only
 home found or `~/brnrd`; several homes require `--home PATH`.
+
 The installer fetches the board for its upstream commit. Frontend edits rebuild
 in the background when npm is available; otherwise the last good board stays
 served and the loom says once that npm is needed. A missing published board
@@ -139,8 +175,10 @@ count once. The warning
 does not run, remove or rewrite other installations; use the paths to check
 which installation your shell is selecting before upgrading.
 
-To refresh the interpreter, rerun the curl installer. To update source, the
-resident accepts an update offer as described below; reinstalling never moves HEAD.
+To update, run `brnrd update`: it moves the checkout to the newest green main
+(or release) and refreshes the interpreter and the loom service. The resident can
+also accept an update offer as described below. Rerunning the curl installer
+refreshes the interpreter alone; it never moves HEAD.
 
 :::note[The loom or the daemon]
 The loom (`brnrd loom …`) is the runtime brnrd's own resident runs on. The
@@ -244,6 +282,22 @@ reinstallation are separate work. A hold settles the letter; the next green
 tip offers again. While an offer is open a newer green tip updates its target
 without a second letter. How the resident asks or tells its person follows
 their agreement, with no new config setting. `update = "off"` stays off.
+
+### Updating by hand
+
+```bash
+brnrd update
+```
+
+does the same move now, from a terminal, with no running loom, no offer and no
+cloud key. It prints the version before and after, refuses on uncommitted
+tracked edits, stays put on a red or still-running CI, and rolls back a tree
+whose import/config check fails. It reads CI with the home's forge token, else
+this machine's `gh` login, else GitHub's public API with no token (the
+repository is public; GitHub allows 60 such requests an hour). Once the checkout
+has moved it reruns the installer from it, which builds a new interpreter and
+moves the loom service onto it; a developer's checkout with its own environment
+gets its loom service restarted instead.
 
 ### Following releases instead of main
 

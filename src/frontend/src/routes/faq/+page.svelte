@@ -1,9 +1,11 @@
 <script lang="ts">
+	import { searchMetadata } from '$lib/searchMetadata';
 	import { onMount } from 'svelte';
 	import { resolve } from '$app/paths';
 	import { FAQ } from '$lib/faq';
 
 	const description =
+		searchMetadata('/faq')?.description ??
 		'What brnrd is, what you need to run it, where your data lives, what it costs and how far it acts on its own.';
 
 	// Each question is a <details> with an id, so /faq#is-it-safe works as a

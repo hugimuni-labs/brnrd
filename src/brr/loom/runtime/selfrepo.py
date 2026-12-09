@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 
 from .config import seed_config
+from .home import is_git
 
 # Pinned parent git must not retarget a self. 10-readme does the opposite
 # on purpose: a bare-repo hook finds the repo through GIT_DIR.
@@ -72,8 +73,14 @@ def identity_source() -> Path:
     return Path(__file__).resolve().parents[2] / "prompts" / "identity-core.md"
 
 
-IDENTITY_NOTE = ("core/identity.md is who brnrd is: the product's character, now this self's. "
-                 "Edit it or replace it; the next wake says the new thing.")
+def identity_note(self_dir: Path) -> str:
+    """What a newcomer is told once the self is seeded, in their words, not the loom's.
+
+    A room clones the self's main, so an edit counts once it is committed there;
+    every wake then reads ``core/identity.md`` whole, from that clone.
+    """
+    return (f"{self_dir / 'core' / 'identity.md'} says who brnrd is. Edit it or replace it, "
+            f"then commit the change in {self_dir}; brnrd reads it again each time it starts work.")
 
 
 def _env_without_pin() -> dict[str, str]:
@@ -110,7 +117,7 @@ _ORIGIN = re.compile(r"(?:(?:https?|ssh)://)?(?:[^@/]+@)?([^/:@]+)(?::\d+)?[:/](
 
 def forge_threads(self_dir: Path) -> str | None:
     """The self's threads folder on the forge its origin names, credentials dropped."""
-    if not (self_dir / ".git").exists():
+    if not is_git(self_dir):
         return None
     url = git(self_dir, "remote", "get-url", "origin", check=False).stdout.strip()
     m = _ORIGIN.fullmatch(url)
@@ -198,6 +205,14 @@ def parse_readme(text: str) -> dict:
     ``id`` against the folder is not knowable from text. :func:`check_readme_file`
     adds it, and so does ``seed/core/immune.d/10-readme``.
     """
+    data, body = parse_frontmatter(text)
+    _require(data)
+    data["headline"] = _headline(body)
+    return data
+
+
+def parse_frontmatter(text: str) -> tuple[dict, list[str]]:
+    """Read a self file's frontmatter and remaining lines."""
     lines = text.splitlines()
     if not lines or lines[0] != "---":
         raise ReadmeError("frontmatter missing")
@@ -222,9 +237,7 @@ def parse_readme(text: str) -> dict:
         if key == "for" and value.startswith("["):
             raise ReadmeError("for must be a string")
         data[key] = _parse_list(value, key) if value.startswith("[") else _unquote(value)
-    _require(data)
-    data["headline"] = _headline(lines[end + 1 :])
-    return data
+    return data, lines[end + 1 :]
 
 
 def check_readme_file(path: Path) -> dict:
@@ -389,7 +402,7 @@ def init_self(home: Path, person: str | None = None, remote: str | None = None) 
         shutil.rmtree(aside, ignore_errors=True)
     seed_config(home)
     sha = git(self_dir, "rev-parse", "--short", "HEAD").stdout.strip()
-    return f"initialized {self_dir} {sha}\n{IDENTITY_NOTE}"
+    return f"initialized {self_dir} {sha}\n{identity_note(self_dir)}"
 
 
 def restore_self(home: Path, remote: str) -> str:
@@ -431,7 +444,7 @@ def heal_home_thread(home: Path) -> str:
     from .home import HOME_THREAD
 
     self_dir = Path(home).resolve() / "self"
-    if not (self_dir / ".git").exists():
+    if not is_git(self_dir):
         raise SelfError(f"no self at {self_dir}")
     path = f"threads/{HOME_THREAD}/README.md"
     if git(self_dir, "cat-file", "-e", f"main:{path}", check=False).returncode == 0:
@@ -452,7 +465,7 @@ def land_files(home: Path, files: dict[str, str], message: str) -> str:
     from .merge import _push_lock
 
     self_dir = Path(home).resolve() / "self"
-    if not (self_dir / ".git").exists():
+    if not is_git(self_dir):
         raise SelfError(f"no self at {self_dir}")
     scratch = Path(tempfile.mkdtemp(prefix="land-", dir=self_dir.parent))
     try:
@@ -489,18 +502,51 @@ def pin_clone(repo: Path) -> None:
     git(repo, "config", "credential.helper", "")
 
 
-def room(home: Path, strand: str, gen: int | None = None) -> Path:
+# A room checks out no media but its own thread's. Objects were already
+# borrowed (``--shared``); on 2026-12-08 the checkout was 78 MB of a fresh
+# room, 64 MB of it other threads' screenshots, at about 95 rooms a day.
+SPARSE_MEDIA = ("png", "jpg", "jpeg", "gif", "webp", "mp4", "mov", "webm")
+
+
+def sparse_patterns(paths: list[str], thread: str | None) -> list[str]:
+    """The room's non-cone sparse-checkout: everything but the media ``paths`` name.
+
+    Each left-out file is named, never a ``!*.png`` glob: a glob also covers a
+    file the body writes later, and ``git add -A`` refuses a new path outside the
+    definition (rc 1, the image stays untracked). Named, a new image anywhere is
+    inside, and a plain add takes it. A left-out path stays in the index (git
+    marks it skip-worktree), so a commit from the room never deletes it. Media
+    that reaches the room later, by a rebase onto main, is checked out.
+    """
+    own = f"threads/{_segment(thread, 'thread')}/" if thread else None
+    lines = ["/*"]
+    for path in paths:
+        if path.rsplit(".", 1)[-1].lower() in SPARSE_MEDIA and not (own and path.startswith(own)):
+            lines.append("!/" + _SPARSE_SPECIAL.sub(r"\\\g<0>", path))
+    return lines
+
+
+# gitignore syntax: these match as patterns unless escaped; a trailing space is dropped.
+_SPARSE_SPECIAL = re.compile(r"[*?\[\]\\]|^[#!]| $")
+
+
+def room(home: Path, strand: str, gen: int | None = None, thread: str | None = None,
+         parent: str | None = None) -> Path:
     """``home/rooms/<strand>/self``, a ``--shared`` clone on ``strand/<strand>``.
 
     A room that already exists keeps its commits and edits (a reincarnation keeps its
     commits), once ``heal_room`` has repaired what a crash left (see there).
     The clone has an empty credential helper. Commit identity is the body's
-    environment.
+    environment. A new room is sparse (``sparse_patterns``): media only under
+    ``threads/<thread>/``; ``git sparse-checkout disable`` brings in the rest.
+    With a ``parent`` whose room can be handed on, the new room takes the
+    parent's clones instead of cloning (``adopt_room``).
     """
-    return ensure_room(home, strand, gen)[0]
+    return ensure_room(home, strand, gen, thread, parent)[0]
 
 
-def ensure_room(home: Path, strand: str, gen: int | None = None):
+def ensure_room(home: Path, strand: str, gen: int | None = None, thread: str | None = None,
+                parent: str | None = None, facts=()):
     """``room`` and the ``room.repaired`` fact it wrote, or None for a sound room."""
     home = Path(home).resolve()
     strand = _segment(strand, "strand")
@@ -509,10 +555,12 @@ def ensure_room(home: Path, strand: str, gen: int | None = None):
         raise SelfError(f"no self at {source}; init first")
     dest = home / "rooms" / strand / "self"
     report = None
+    if parent and not dest.exists():
+        adopt_room(home, strand, parent, facts)
     if (dest / ".git").exists() or dest.exists():
         report = heal_room(home, strand)
     if not (dest / ".git").exists():
-        _create_room(source, dest, strand)
+        _create_room(source, dest, strand, thread)
     if report is not None and report.get("aside"):
         _recover_branch(Path(report["aside"]), dest, strand, report)
     pin_clone(dest)
@@ -520,7 +568,96 @@ def ensure_room(home: Path, strand: str, gen: int | None = None):
     return dest, fact
 
 
-def _create_room(source: Path, dest: Path, strand: str) -> None:
+# Written in an adopted self clone's .git: the parent whose room it was.
+ADOPTED = "brnrd-adopted"
+
+
+def bounced(facts, strand: str) -> bool:
+    """True when an attempt in ``strand``'s room ended in a bounce notice.
+
+    A bounce names the room's path and asks another thread to land what is
+    left there, by that path, whenever it gets to it (often the thread's next
+    body). Such a room is never handed on: it stays where the notice says.
+    """
+    return any(d.get("reason") == "bounced"
+               for f in facts if f.kind == "attempt.ended" and (f.data or {}).get("strand") == strand
+               for d in (f.data or {}).get("dispositions") or ())
+
+
+# Seconds each busy probe may take on the start path; a timeout means a fresh clone.
+ADOPT_PROBE = 5
+
+
+def adopt_room(home: Path, strand: str, parent: str, facts=()) -> list[str]:
+    """Move ``parent``'s clones into ``strand``'s room; return the names moved.
+
+    A molt or restart used to cost a fresh checkout of every clone, about
+    95 rooms a day for some 25 threads (2026-12-08). The successor now takes
+    the clones whole, edits and unlanded commits included, and renames the
+    self's ``strand/<parent>`` to ``strand/<strand>``. ``port/`` and ``tmp/``
+    stay with the parent's room: a successor never trusts its predecessor's
+    scratch. Nothing moves (and the caller clones fresh, seeding as before)
+    unless every clone can: no body alive in the parent room, no linked
+    worktree, no rebase or merge in progress, and no other clone borrowing
+    its objects. Two proofs come first: ``reap.busy`` (one ``lsof`` and one
+    ``ps``) finds no process with its cwd, an open file or its command line in
+    the parent's room, so a body that outlived its loom keeps its room even
+    when its flock is gone; no attempt in the room ended in a bounce
+    (``bounced``), so a path another thread was told to land from is still
+    there. A probe that fails means a fresh clone. A move is a rename on one filesystem, so a clone is at one
+    path or the other, never lost.
+    """
+    from .home import Home
+    from .loom import body_alive
+    from .reap import borrowers, busy, clones
+
+    home = Path(home).resolve()
+    old = home / "rooms" / _segment(parent, "parent")
+    new = home / "rooms" / _segment(strand, "strand")
+    if old == new or not (old / "self" / ".git").is_dir() or body_alive(old):
+        return []
+    if bounced(facts, old.name):
+        return []
+    try:
+        if old.name in busy(old.parent, timeout=ADOPT_PROBE):
+            return []
+    except (OSError, subprocess.SubprocessError):
+        return []
+    found = [old / "self", *clones(old)]
+    # A scratch clone in the parent's tmp/ is outside the reaper's borrower scan.
+    scratch = [*old.glob("tmp/*/.git/objects/info/alternates"),
+               *old.glob("tmp/*/*/.git/objects/info/alternates")]
+    for clone in found:
+        if not (clone / ".git").is_dir() or (new / clone.name).exists():
+            return []
+        listed = git(clone, "worktree", "list", "--porcelain", check=False)
+        if listed.returncode != 0 or listed.stdout.count("worktree ") != 1:
+            return []
+        if any((clone / ".git" / name).exists()
+               for name in ("rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD")):
+            return []
+        inside = clone.resolve()
+        if borrowers(Home(home), clone) or any(
+                (alt.parents[1] / line.strip()).resolve().is_relative_to(inside)
+                for alt in scratch for line in alt.read_text().splitlines() if line.strip()):
+            return []
+    self_clone = old / "self"
+    head = git(self_clone, "symbolic-ref", "-q", "--short", "HEAD", check=False).stdout.strip()
+    if head == f"strand/{parent}":
+        if git(self_clone, "branch", "-m", head, f"strand/{strand}", check=False).returncode:
+            return []
+    elif git(self_clone, "checkout", "-q", "-b", f"strand/{strand}", check=False).returncode:
+        return []
+    (self_clone / ".git" / ADOPTED).write_text(parent + "\n", encoding="utf-8")
+    new.mkdir(parents=True, exist_ok=True)
+    moved = []
+    for clone in sorted(found, key=lambda c: c.name != "self"):
+        os.rename(clone, new / clone.name)
+        moved.append(clone.name)
+    return moved
+
+
+def _create_room(source: Path, dest: Path, strand: str, thread: str | None = None) -> None:
     """Clone beside ``dest`` and rename it in once it is whole.
 
     A crash before the rename leaves only a ``.self-clone-<pid>-*`` sibling,
@@ -534,8 +671,14 @@ def _create_room(source: Path, dest: Path, strand: str) -> None:
             shutil.rmtree(stale, ignore_errors=True)
     tmp = Path(tempfile.mkdtemp(prefix=f".self-clone-{os.getpid()}-", dir=dest.parent))
     try:
-        git(dest.parent, "clone", "--shared", str(source), str(tmp))
-        git(tmp, "checkout", "-b", f"strand/{strand}")
+        git(dest.parent, "clone", "--shared", "--no-checkout", str(source), str(tmp))
+        tree = git(tmp, "ls-tree", "-r", "-z", "--name-only", "HEAD").stdout.split("\0")
+        patterns = sparse_patterns([p for p in tree if p], thread)
+        git(tmp, "sparse-checkout", "set", "--no-cone", "--stdin", input="\n".join(patterns) + "\n")
+        git(tmp, "checkout", "-q", "-b", f"strand/{strand}")
+        # A non-quiet ``checkout -b`` from HEAD skips the work tree, and this
+        # clone has none yet: the reset is what fills it.
+        git(tmp, "reset", "-q", "--hard", "HEAD")
         # The README driver lives on the room that rebases, not on the bare self.
         from brr.loom.runtime.merge_driver import install_merge_driver
         install_merge_driver(tmp)
@@ -647,8 +790,14 @@ def heal_room(home: Path, strand: str) -> dict | None:
         if hgit("reset", "-q").returncode != 0:
             return aside("the index could not be rebuilt from HEAD")
         done.append("rebuilt the index from HEAD (work tree untouched)")
+    # A sparse room leaves media out on purpose: skip-worktree is not damage.
+    tags = hgit("ls-files", "-t", "-z")
+    skipped = {row[2:] for row in tags.stdout.split("\0") if row.startswith("S ")} \
+        if tags.returncode == 0 else set()
     missing, emptied = [], []
     for path, mode, size in entries:
+        if path in skipped:
+            continue
         target = dest / path
         if not os.path.lexists(target):
             missing.append(path)
@@ -824,9 +973,9 @@ def default_loom_part(clone: Path, thread: str) -> str:
         lines.append(f"strand: {clone.parent.name}")
     lines.append(f"thread: {thread}")
     lines.append(
-        "letters arrive at your tool boundaries. "
-        "answer with `brnrd runtime send`. "
-        "when you are done, stop; the jack holds you while letters may come."
+        "Letters received at tool boundaries. "
+        "Reply with `brnrd runtime send`. "
+        "A person's letter first, then what you hold."
     )
     return "\n".join(lines) + "\n"
 
@@ -849,16 +998,119 @@ def _wake_topics(clone: Path, thread: str, owed: Path | None) -> str:
         return ""
 
 
+_HELD = {"Tree", "Topics", "Topics close to this wake", "Status"}
+_LOOM_FACT = ("strand ", "you are strand ", "loom: ", "status:", "repo ", "to send a repo's branch out:")
+
+
+def hold_back(text: str) -> tuple[str, str]:
+    """(kept, later). Status, topics, the tree and loom facts leave the wake.
+
+    A ``## Loom`` section keeps every other line, so a molt's notes stay.
+    The caller keeps the pair together when something is owed.
+    """
+    lines = text.splitlines(keepends=True)
+    kept: list[str] = []
+    later: list[str] = []
+    i = 0
+    while i < len(lines):
+        title = lines[i][3:].strip() if lines[i].startswith("## ") else None
+        if title in _HELD:
+            later.append(lines[i])
+            i += 1
+            while i < len(lines) and not lines[i].startswith("## "):
+                later.append(lines[i])
+                i += 1
+            continue
+        if title == "Loom":
+            body: list[str] = []
+            i += 1
+            while i < len(lines) and not lines[i].startswith("## "):
+                body.append(lines[i])
+                i += 1
+            facts = [line for line in body if line.startswith(_LOOM_FACT)]
+            rest = [line for line in body if line.strip() and not line.startswith(_LOOM_FACT)]
+            if facts:
+                later.append("## Loom\n")
+                later.extend(facts)
+            if rest:
+                kept.append("## Loom\n")
+                kept.extend(rest)
+            continue
+        kept.append(lines[i])
+        i += 1
+    return "".join(kept), "".join(later)
+
+
+def _fit_held_rows(rows: list[str], budget: int, receipt: str, limit: int | None = None) -> str:
+    """Keep a prefix of complete rows and reserve space for any omitted count."""
+    count = len(rows)
+    shown = min(count, limit) if limit is not None else count
+    lines = [f"{row}\n" for row in rows[:shown]]
+    sizes = [len(line.encode("utf-8")) for line in lines]
+    used = sum(sizes)
+    for kept in range(shown, -1, -1):
+        note = receipt.format(count - kept) + "\n" if kept < count else ""
+        if used + len(note.encode("utf-8")) <= budget:
+            return "".join(lines[:kept]) + note
+        if kept:
+            used -= sizes[kept - 1]
+    return ""
+
+
+def fit_held(goals: list[str], asks: list[str], queue: list[str], budget: int, *,
+             queue_limit: int | None = None) -> str:
+    """Goals get first claim on Held. Standing asks use at most 960 bytes of its usual 3 KB."""
+    heading = "## Held\n"
+    if not (goals or asks or queue):
+        empty = heading + "No goals or queue rows recorded.\n"
+        return empty if len(empty) <= budget else ""
+    held = heading + _fit_held_rows(goals, budget - len(heading),
+                                   "[Cut {} goal rows. Whole in goals/.]")
+    ask_note = "[{} more open asks. Whole in brnrd runtime asks.]"
+    ask_help = (
+        "Keep or amend the same ask with wish --line or --parent. For status, cite the ask ID "
+        "and attach the letter to the work wish. Attaching it to the ask records an answer.\n"
+    )
+    ask_budget = min(960, budget - len(held.encode("utf-8")))
+    if asks and ask_budget >= len(ask_help) + len(ask_note.format(len(asks))) + 1:
+        held += _fit_held_rows(asks, ask_budget - len(ask_help), ask_note, limit=3) + ask_help
+    else:
+        held += _fit_held_rows(asks, ask_budget, ask_note, limit=3)
+    # A held row with lines under it carries the person's waiting rows (queues.held_rows_for).
+    # A cut never hides those in silence: the wishes it cut that carry them are named, with a count.
+    bearing = [row for row in queue if "\n" in row]
+    worst = _rows_cut_note(bearing)
+    held += _fit_held_rows(queue, budget - len(held.encode("utf-8")) - len(worst.encode("utf-8")),
+                           "[Cut {} queue rows. Whole in brnrd runtime wishes.]", limit=queue_limit)
+    held += _rows_cut_note([row for row in bearing if row not in held])
+    return held if len(held.encode("utf-8")) <= budget else ""
+
+
+def _rows_cut_note(rows: list[str]) -> str:
+    """``[The person's waiting rows on cut wishes: w-a 2 · w-b 5. Read: wish --needs]``, or nothing."""
+    if not rows:
+        return ""
+    named = " · ".join(f"{row.split()[1]} {sum(1 for line in row.splitlines()[1:] if '. [' in line) + _more(row)}"
+                       for row in rows)
+    return f"[The person's waiting rows on cut wishes: {named}. Read: brnrd runtime wish --needs]\n"
+
+
+def _more(row: str) -> int:
+    last = row.splitlines()[-1].strip()
+    return int(last[1:].split()[0]) if last.startswith("+") and " more: " in last else 0
+
+
 def insert_topics(prompt: str, section: str) -> str:
     """Before the tree: a head carries a decision, a tree line only names a file."""
-    for mark in ("## Tree\n", "## Loom\n", "## Occasion\n"):
+    for mark in ("## Tree\n", "## Loom\n", "## Letters\n"):
         start = prompt.find(mark)
         if start >= 0 and (start == 0 or prompt[start - 1] == "\n"):
             return prompt[:start] + section + prompt[start:]
     return prompt + "\n" + section
 
 
-def wake_sizes(recipe_sizes: Path, wake: str, *, briefing: str, generated: str) -> dict:
+def wake_sizes(recipe_sizes: Path, wake: str, *, briefing: str, generated: str,
+               held: str = "", legacy_letters: bool = False) -> dict:
     """Bytes per part of a delivered wake, and its ``total``, measured on ``wake``.
 
     The recipe names its own parts in ``recipe_sizes`` (``LOOM_SIZES``); one
@@ -874,19 +1126,129 @@ def wake_sizes(recipe_sizes: Path, wake: str, *, briefing: str, generated: str) 
         named = json.loads(recipe_sizes.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         named = None
+    if held:
+        parts["held"] = size(held)
     rest = total - sum(parts.values())
     if isinstance(named, dict) and all(isinstance(v, int) and v >= 0 for v in named.values()) \
-            and sum(named.values()) == rest:
-        parts.update({str(k): v for k, v in named.items()})
-    else:
-        parts["recipe"] = rest
+            and not any(key in parts for key in named):
+        if legacy_letters and "occasion" in named:
+            named["occasion"] -= len("Occasion") - len("Letters")
+        if all(value >= 0 for value in named.values()) and sum(named.values()) == rest:
+            parts.update(named)
+            return {"total": total, "parts": parts}
+    parts["recipe"] = rest
     return {"total": total, "parts": parts}
+
+
+# Existing selves own their executable recipes. Keep their original budget
+# calculation and render the older generated receipts in the current wording.
+_LEGACY_WAKE_RECEIPTS = (
+    (
+        re.compile(r"^\[the wake cut (\d+) of this README's (\d+) bytes from its end to fit the "
+                   r"(\d+)-byte budget; the file is whole on disk: trim it\]$", re.MULTILINE),
+        r"[Cut \1 of \2 README bytes (\3-byte budget). Whole on disk.]",
+    ),
+    (
+        re.compile(r"^\[the wake folded this section's (\d+) bytes to its title; it is whole on disk\]$",
+                   re.MULTILINE),
+        r"[Folded \1 bytes to the section title. Whole on disk.]",
+    ),
+    (
+        re.compile(r"^\[the wake cut this (?:page|section)'s render at (\d+) of (\d+) bytes; "
+                   r"([^\]\n]+) is whole on disk\]$", re.MULTILINE),
+        r"[Clipped at \1 of \2 bytes. Whole on disk: \3.]",
+    ),
+)
+
+
+# The hands list's share of the wake: 750 bytes of the usual 24,000.
+HANDS_SHARE = 32
+
+
+def wake_budget() -> int:
+    return int(os.environ.get("LOOM_BUDGET_BYTES") or 24000)
+
+
+#: The two files a wake never cuts, as the recipe prints them.
+WAKE_CORE = ("core/identity.md", "memory/stance.md")
+
+
+def core_bytes(clone: Path) -> int:
+    """Bytes the identity and the stance take in a wake, under the recipe's own headings."""
+    total = 0
+    for rel in WAKE_CORE:
+        try:
+            text = (clone / rel).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        total += len(f"## {rel}\n{text}".encode("utf-8")) + (0 if text.endswith("\n") else 1)
+    return total
+
+
+def core_room(clone: Path) -> int:
+    """What the default budget leaves outside itself: the identity and the stance.
+
+    Nothing can cut them, so counting them inside the 24,000 let a longer identity
+    starve the wake: at 13.8 kB of core a 4.7 kB carry already left no room for the
+    README, the wishes or the tree, and the body woke minimal (inbox gen 624,
+    2026-12-06). The default budget is for what a wake varies. An explicit
+    ``LOOM_BUDGET_BYTES`` stays a hard total.
+    """
+    return 0 if os.environ.get("LOOM_BUDGET_BYTES") else core_bytes(clone)
+
+
+def minimal_wake(clone: Path, thread: str, owed: Path, loom_part: Path, repos: Path | None,
+                 why: str, home=None) -> tuple[str, str]:
+    """``(core, occasion)`` built by the loom alone, for a wake no recipe could build.
+
+    A start is never refused for the home's sake (11737, 2026-11-23): the
+    body that boots on this is who repairs the recipe. Core and letters whole,
+    the loom part, and one line naming what was cut and why. No recipe runs.
+    """
+    def read(rel: str) -> str:
+        try:
+            text = (clone / rel).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            text = f"[{rel} could not be read: {exc}]"
+        return text if text.endswith("\n") or not text else text + "\n"
+
+    from .briefing import section as briefing_section
+    core = (f"## core/identity.md\n{read('core/identity.md')}"
+            f"## memory/stance.md\n{read('memory/stance.md')}" + briefing_section(home))
+    try:
+        letters = json.loads(Path(owed).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        letters = []
+    chunks = ["## Letters\n"]
+    for item in letters if isinstance(letters, list) else ():
+        if not isinstance(item, dict):
+            continue
+        body = str(item.get("body", ""))
+        chunks.append(f"### {item.get('id')} from {item.get('from')} · reply {item.get('reply_to', '-')}\n"
+                      + (body if body.endswith("\n") else body + "\n"))
+        chunks.extend(str(line) if str(line).endswith("\n") else f"{line}\n"
+                      for line in item.get("attachments", ()))
+        if item.get("reply_context"):
+            context = str(item["reply_context"])
+            chunks.append(context if context.endswith("\n") else context + "\n")
+    loom = ""
+    for path in (loom_part, repos):
+        if path is not None and Path(path).is_file():
+            text = Path(path).read_text(encoding="utf-8", errors="replace")
+            loom += text if text.endswith("\n") or not text else text + "\n"
+    reason = " ".join(why.split())[:400]
+    occasion = (f"[Minimal wake: the recipe could not build this one ({reason}). Cut: threads/{thread}/README.md, "
+                "held, wishes, topics, people and the tree, all whole on disk. Repair core/loom/wake "
+                "or what it reads and land it with send-self before other work.]\n"
+                + f"## Loom\n{loom}" + "".join(chunks))
+    return core, occasion
 
 
 def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
              loom_part: Path | None = None, repos: Path | None = None,
              core: Path | None = None, stdout=None, stderr=None,
-             recipe: Path | None = None, sizes: Path | None = None) -> int:
+             recipe: Path | None = None, sizes: Path | None = None,
+             preview_handover: str | None = None) -> int:
     """Run the self recipe and add the loom briefing and thread wishes within the wake budget.
 
     With ``core``, a recipe that knows ``LOOM_CORE`` writes the core there and
@@ -894,9 +1256,13 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
     ``recipe`` runs another recipe (the packaged one) against the same clone.
     With ``sizes``, a wake that ran writes there its bytes per part and its
     ``total``, measured on what it delivered (``wake_sizes``).
+    ``preview_handover`` measures pressure on the README with the packaged recipe
+    and the proposed handover in place of the previous wake's handover.
     """
     _segment(thread, "thread")
     clone = resolve_clone(room_dir)
+    if preview_handover is not None:
+        recipe = seed_root() / "core" / "loom" / "wake"
     if recipe is not None:
         argv = [sys.executable, str(recipe)]
     else:
@@ -911,7 +1277,11 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
         names_repo = home_of_room(clone.parent).root / "self"
     except ValueError:
         names_repo = clone
-    env["LOOM_PERSON_NAMES"] = json.dumps(names(names_repo))
+    env_names = names(names_repo)
+    env["LOOM_PERSON_NAMES"] = json.dumps(env_names)
+    env.pop("LOOM_PREVIEW", None)
+    if preview_handover is not None:
+        env["LOOM_PREVIEW"] = "1"
     if loom_part is not None:
         env["LOOM_PART"] = str(loom_part)
     if repos is not None:
@@ -922,13 +1292,15 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
     from .ledger import read_facts
     from .wishes import insert_wishes, wake_wishes
     section = ""
+    goal_rows, ask_rows, queue_rows = [], [], []
     try:
         home = home_of_room(clone.parent)
     except ValueError:
         home = None  # A standalone self clone has no loom ledger.
     if home is not None:
         from .lifecycle import main_snapshot
-        rows = main_snapshot(home).get(thread, {}).get("plan_rows") or ()
+        main = main_snapshot(home)
+        rows = main.get(thread, {}).get("plan_rows") or ()
         facts = read_facts(home)
         from .wishes import wishes as fold_wishes
         told_wishes = fold_wishes(facts)
@@ -939,19 +1311,48 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
             from .library import WISHES
             ids = sorted(w.id for w in told_wishes.values() if w.thread == thread and w.open)
             (Path(owed).parent / WISHES).write_text(json.dumps(ids) + "\n")
-        if thread == home.main_thread():
-            # The center wakes with both queues and Next build, derived, never a prose line.
-            from .queues import queues, render
-            from .wishes import told, waits_on
-            found = told(facts)
-            section += render(queues(found, waits_on(found, main_snapshot(home))))
+        from .idle import goal_lines
+        from .queues import held_rows_for, standing_ask_rows
+        from .wishes import waits_on
+
+        waits = waits_on(told_wishes, main)
+        goal_rows = goal_lines(home, told=told_wishes, waits=waits)
+        ask_rows = standing_ask_rows(told_wishes, waits, thread, env_names)
+        queue_rows = held_rows_for(told_wishes, waits, thread, home.main_thread())
     from .briefing import section as briefing_section
     briefing = briefing_section(home)
     topics = _wake_topics(clone, thread, owed)
+    cost = ""
+    if home is not None:
+        # Already written, at the previous wake's first act. Reserved here so the recipe
+        # leaves room for the line the body actually receives.
+        from .moltcost import wake_line
+        cost = wake_line(facts, thread)
     # Reserve what the loom adds before the recipe fits its tree/README to the budget:
     # the tree is what gives way to the topic heads.
-    limit = int(env.get("LOOM_BUDGET_BYTES") or 24000)
-    env["LOOM_BUDGET_BYTES"] = str(max(0, limit - len((section + briefing + topics).encode("utf-8"))))
+    limit = wake_budget()
+    held = fit_held(goal_rows, ask_rows, queue_rows, limit // 8)
+    # What each limb last did (notes.hands_section): the record of what worked, read before the
+    # engine's manual is believed about this body's hands.
+    hands = ""
+    if home is not None:
+        from .notes import hands_section
+        hands = hands_section(clone.parent, limit // HANDS_SHARE)
+    # What the person granted to stand, with their words (grants.standing): at most eight
+    # lines of 120 chars, never folded, so a body reads them before it says it cannot.
+    grants = ""
+    if home is not None:
+        from .grants import grants_section
+        grants = grants_section(facts)
+
+    spare = core_room(clone)
+
+    def recipe_budget() -> str:
+        return str(max(0, limit + spare - len(
+            (section + briefing + topics + held + grants + hands + ((cost + "\n") if cost else "")).encode("utf-8"))))
+
+    env["LOOM_BUDGET_BYTES"] = recipe_budget()
+    folded: list[str] = []
     if core is not None:
         # Absent after the run means the recipe kept the core in stdout.
         Path(core).unlink(missing_ok=True)
@@ -969,29 +1370,82 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
             owed_arg = handle.name
         else:
             owed_arg = str(owed)
-        if not env.get("LOOM_PART"):
+        if preview_handover is not None or not env.get("LOOM_PART"):
+            part = default_loom_part(clone, thread)
+            if preview_handover is not None:
+                if loom_part is not None:
+                    # The predecessor's handover is replaced at every wake.
+                    current = loom_part.read_text(encoding="utf-8")
+                    marker = f"strand {clone.parent.name} · thread {thread}"
+                    offset = ("\n" + current).find("\n" + marker)
+                    if offset >= 0:
+                        part = current[offset:]
+                part = preview_handover + part
             handle = tempfile.NamedTemporaryFile("w", prefix="loom-part-", delete=False)
-            handle.write(default_loom_part(clone, thread))
+            handle.write(part)
             handle.close()
             part_file = handle.name
             env["LOOM_PART"] = handle.name
+        if preview_handover is not None:
+            proc = subprocess.run([*argv, thread, owed_arg], cwd=clone, env=env,
+                                  stdout=subprocess.PIPE, stderr=stderr, timeout=5)
+            (stdout or sys.stdout).write(proc.stdout.decode("utf-8"))
+            return proc.returncode
         proc = subprocess.run([*argv, thread, owed_arg], cwd=clone, env=env,
-                              stdout=subprocess.PIPE, stderr=stderr, timeout=60)
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+        if proc.returncode == 3:
+            # Over budget: the loom's own parts give way before the wake is refused.
+            # Each is whole one command away; a refused wake costs the person a letter.
+            hard = fit_held(goal_rows, ask_rows, queue_rows, limit // 8, queue_limit=0)
+            if hands:
+                hands = ""
+                folded.append("hands")
+            if hard != held:
+                held = hard
+                folded.append("held")
+            if section:
+                section = (f"## Wishes\n[Folded {len(section.encode('utf-8'))} bytes to fit. "
+                           f"Whole in brnrd runtime wishes --thread {thread}.]\n")
+                folded.append("wishes")
+            if folded:
+                env["LOOM_BUDGET_BYTES"] = recipe_budget()
+                if sizes is not None:
+                    Path(sizes).unlink(missing_ok=True)
+                proc = subprocess.run([*argv, thread, owed_arg], cwd=clone, env=env,
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+        if not isinstance(stderr, int):  # subprocess.DEVNULL discards it
+            (stderr or sys.stderr).write(proc.stderr.decode("utf-8", "replace"))
         output = proc.stdout.decode("utf-8")
         if proc.returncode == 0:
+            # Match either recipe heading in read order. A letter can quote
+            # the newer heading while the pinned recipe still writes the old one.
+            heading = re.search(r"^## (Letters|Occasion)\n", output, re.MULTILINE)
+            legacy_letters = heading is not None and heading[1] == "Occasion"
+            above = output[:heading.start()] if heading else output
+            for pattern, wording in _LEGACY_WAKE_RECEIPTS:
+                above = pattern.sub(wording, above)
+            output = above + ("## Letters\n" + output[heading.end():] if heading else "")
             if core is not None and Path(core).is_file():
                 with open(core, "a", encoding="utf-8") as handle:
                     handle.write(briefing)
+                if held or grants or hands:
+                    output = insert_briefing(output, held + grants + hands)
             else:
-                output = insert_briefing(output, briefing)
+                output = insert_briefing(output, briefing + held + grants + hands)
         if proc.returncode == 0 and section:
             output = insert_wishes(output, section)
         if proc.returncode == 0 and topics:
             output = insert_topics(output, topics)
+        if proc.returncode == 0 and cost:
+            output = cost + "\n" + output
         if proc.returncode == 0 and sizes is not None:
             kept = Path(core).read_text(encoding="utf-8") if core is not None and Path(core).is_file() else ""
-            Path(sizes).write_text(json.dumps(wake_sizes(
-                Path(sizes), kept + output, briefing=briefing, generated=section + topics)), encoding="utf-8")
+            generated = section + topics + grants + hands + ((cost + "\n") if cost else "")
+            measured = wake_sizes(
+                Path(sizes), kept + output, briefing=briefing, generated=generated, held=held, legacy_letters=legacy_letters)
+            if folded:
+                measured["folded"] = folded
+            Path(sizes).write_text(json.dumps(measured), encoding="utf-8")
         (stdout or sys.stdout).write(output)
         return proc.returncode
     finally:

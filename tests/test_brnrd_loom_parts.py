@@ -198,10 +198,14 @@ def test_a_board_letter_goes_through_the_relay(client):
     r = client.post("/v1/loom/letters", json={"body": "ship it", "wish": "w-abc123", "verdict": "agree"})
     assert r.status_code == 200, r.text
     assert r.json()["thread"] == "inbox"
+    routed = client.post("/v1/loom/letters", json={"body": "write here", "thread": "docs-v2"})
+    assert routed.status_code == 200, routed.text
+    assert routed.json()["thread"] == "docs-v2"
     _signed_in(client, None)
     events = client.get("/v1/daemons/inbox", params={"wait": 0}, headers=relay).json()["events"]
     assert events[0]["body"] == "ship it"
     assert events[0]["reply_to"]["wish"] == "w-abc123"
+    assert events[1]["reply_to"]["thread"] == "docs-v2"
     _signed_in(client, session)
     assert client.post("/v1/loom/letters", json={"body": "  "}).status_code == 400
 
@@ -241,6 +245,85 @@ def test_a_board_letter_id_is_the_tail_of_the_ledger_letter_the_loom_files(clien
     relay.pull_once(home, FakeClient(events, cursor=1), 0)
     letter, = kinds(home, "letter")
     assert sent["id"] != letter.data["id"] and letter.data["id"].endswith(":" + sent["id"])
+
+
+def test_a_file_attached_on_brnrd_dev_reaches_the_loom_as_the_letters_blob(client, tmp_path):
+    """POST /v1/loom/files, then a letter naming it: the event carries a web pointer, the daemon's attachment route
+    serves the same bytes to the relay (and to no other account), and the loom files them as the letter's blob with
+    the attachment line a Telegram picture gets. Nothing is written to the database but the pointer."""
+    import hashlib
+    import connector_support as relay
+    from brr.loom.runtime.home import Home
+    from brr.loom.runtime.port import letter_attachments
+    from brr.loom.runtime.ledger import read_facts
+    from test_loom_relay import FakeClient, kinds
+    import struct
+    import zlib
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    # A 4x3 PNG, as a phone's screenshot is one.
+    shot = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 4, 3, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress((b"\x00" + b"\x00\xff\x00" * 4) * 3)) + chunk(b"IEND", b""))
+    headers, session = _account(client)
+    relay_headers = _relay_token(client, headers, _repo(client, headers))
+    _signed_in(client, None)
+    assert client.post("/v1/loom/files", content=shot).status_code == 401
+    _signed_in(client, session)
+    assert client.post("/v1/loom/files", content=b"").status_code == 400
+    big = client.post("/v1/loom/files", content=b"\0" * ((10 << 20) + 1), headers={"Content-Type": "image/png"})
+    assert big.status_code == 413 and "at most 10 MB" in big.json()["error"]
+    gone = client.post("/v1/loom/letters", json={"body": "see", "files": ["x" * 32]})
+    assert gone.status_code == 410 and "attach it again" in gone.json()["error"]
+    asked = client.post("/v1/loom/letters", json={"body": "", "files": ["x" * 32], "wish": "w-abc123",
+                                                   "ask_action": "later", "ask_request": "2026-12-09"})
+    assert asked.status_code == 400 and "carries no file" in asked.json()["error"]
+
+    put = client.post("/v1/loom/files", params={"name": "../IMG_0001.PNG"}, content=shot,
+                      headers={"Content-Type": "application/octet-stream"})
+    assert put.status_code == 200, put.text
+    held = put.json()
+    assert (held["name"], held["mime"], held["size"]) == ("IMG_0001.PNG", "image/png", len(shot))
+    sent = client.post("/v1/loom/letters", json={"body": "", "files": [held["file"]]})
+    assert sent.status_code == 200, sent.text
+    _signed_in(client, None)
+
+    events = client.get("/v1/daemons/inbox", params={"wait": 0}, headers=relay_headers).json()["events"]
+    event, = events
+    pointer, = event["attachments"]
+    assert pointer == {"platform": "web", "token": held["file"], "filename": "IMG_0001.PNG",
+                       "mime_type": "image/png", "file_size": len(shot), "kind": "photo"}
+    route = f"/v1/daemons/events/{event['event_id']}/attachments/0"
+    fetched = client.get(route, headers=relay_headers)
+    assert fetched.status_code == 200 and fetched.content == shot
+    other, other_session = _account(client, login="mallory")
+    stranger = _relay_token(client, other, _repo(client, other, name="mallory"))
+    assert client.get(route, headers=stranger).status_code == 404
+    # Another account's session cannot put Arseni's file on its own letter either.
+    _signed_in(client, other_session)
+    stolen = client.post("/v1/loom/letters", json={"body": "mine now", "files": [held["file"]]})
+    assert stolen.status_code == 410
+    _signed_in(client, None)
+
+    class Through(FakeClient):
+        """The relay's download, through the server's own route with the daemon's token."""
+
+        def download_attachment(self, ident, index, dest):
+            got = client.get(f"/v1/daemons/events/{ident}/attachments/{index}", headers=relay_headers)
+            dest.write_bytes(got.content)
+            return got.status_code == 200
+
+    home = Home(tmp_path, install="aaaa")
+    home.thread_dir("inbox").mkdir(parents=True)
+    (home.thread_dir("inbox") / "README.md").write_text("---\nid: inbox\nstatus: open\ntense: plan\n---\n# inbox\n")
+    relay.pull_once(home, Through(events, cursor=1), 0)
+    letter, = kinds(home, "letter")
+    assert letter.data["id"].endswith(":" + sent.json()["id"])
+    sha = hashlib.sha256(shot).hexdigest()
+    assert (home.root / "blobs" / sha).read_bytes() == shot
+    line, = letter_attachments(home.root, read_facts(home))[letter.id]
+    assert line.startswith("attachment: photo (image/png · 4x3 · ") and f"blobs/{sha}.png · part of this letter" in line
 
 
 def test_the_loom_pusher_lands_only_moved_parts_through_the_cloud(client, monkeypatch, tmp_path):
@@ -467,3 +550,281 @@ def test_the_pusher_finds_the_gate_migrate_gates_moved(monkeypatch, tmp_path):
                                   home=SimpleNamespace(root=tmp_path / "elsewhere")))
     bare.step(SimpleNamespace(relay_state=None))  # no gate anywhere: not connected, nothing to push
     assert bare.worker is None
+
+
+def test_board_draft_goes_through_the_cloud_relay_without_becoming_a_letter(client, tmp_path):
+    import connector_support as relay
+    from brr.loom.runtime.drafts import open_drafts
+    from brr.loom.runtime.home import Home
+    from brr.loom.runtime.ledger import read_facts
+    from test_loom_relay import FakeClient
+
+    headers, session = _account(client)
+    relay_headers = _relay_token(client, headers, _repo(client, headers))
+    _signed_in(client, session)
+    home = Home(tmp_path, install="aaaa")
+    home.thread_dir("inbox").mkdir(parents=True)
+    (home.thread_dir("inbox") / "README.md").write_text("---\nid: inbox\nstatus: open\ntense: plan\n---\n# inbox\n")
+    person = home.root / "self/people/ada"
+    person.mkdir(parents=True)
+    draft = {"id": "draft-test", "body": "merge it", "rev": 1}
+    assert client.post("/v1/loom/drafts", json={**draft, "rev": 0}).status_code == 400
+    assert client.post("/v1/loom/drafts", json=draft).status_code == 200
+    path = "/v1/daemons/inbox"
+    assert not client.get(path, params={"wait": 0}, headers=relay_headers).json()["events"]
+    events = client.get(path, params={"wait": 0, "loom_drafts": True}, headers=relay_headers).json()["events"]
+    event, = events
+    login = event["reply_to"]["user_id"]
+    (person / "channels.toml").write_text(f'channels = ["relay:loom:{login}"]\n')
+    relay.pull_once(home, FakeClient(events, cursor=1), 0)
+    facts = read_facts(home)
+    active, = open_drafts(facts)
+    assert active.data["body"] == draft["body"]
+    assert not any(f.kind in {"source", "letter"} for f in facts)
+
+    sent = client.post("/v1/loom/letters", json={"body": "merge it", "from_draft": "draft-test"})
+    assert sent.status_code == 200, sent.text
+    events = client.get("/v1/daemons/inbox", params={"wait": 0}, headers=relay_headers).json()["events"]
+    relay.pull_once(home, FakeClient(events, cursor=2), 1)
+    facts = read_facts(home)
+    assert not open_drafts(facts)
+    letter, = [f for f in facts if f.kind == "letter"]
+    assert letter.id.endswith(":" + sent.json()["id"])
+    second = {"body": "wait for review", "from_draft": "draft-test"}
+    sent_again = client.post("/v1/loom/letters", json=second)
+    assert sent_again.status_code == 200
+    assert sent_again.json()["id"] != sent.json()["id"]
+    assert client.post("/v1/loom/letters", json=second).json() == sent_again.json()
+    page = client.get(path, params={"wait": 0, "since": 2}, headers=relay_headers).json()
+    relay.pull_once(home, FakeClient(page["events"], cursor=page["cursor"]), 2)
+    letters = [f for f in read_facts(home) if f.kind == "letter"]
+    assert [f.data["body"] for f in letters] == ["merge it", "wait for review"]
+    assert letters[1].id.endswith(":" + sent_again.json()["id"])
+
+
+
+def test_draft_events_are_only_visible_to_the_opted_in_relay(client):
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+
+    from brnrd import funnel, inbox, limits
+    from brnrd.models import Account, Event, Repo
+    from brnrd.routers import daemons, dashboard, webhooks
+
+    headers, _ = _account(client, "draft-reader")
+    repo_id = _repo(client, headers)
+    other_id = _repo(client, headers, "other")
+    with client.app.state.SessionLocal() as db:
+        repo = db.get(Repo, repo_id)
+        principal = SimpleNamespace(account_id=repo.account_id)
+        now = datetime.now(timezone.utc)
+        old = now - timedelta(days=3)
+        started = old - timedelta(days=4)
+        db.get(Account, repo.account_id).home_trial_started_at = started.replace(tzinfo=None)
+
+        def day3():
+            counts = funnel.build(db, client.app.state.settings, today=now.date())
+            return [row["active_day3"] for row in counts["days"] if row["period"] == started.date().isoformat()]
+        address = {"platform": "telegram", "chat_id": 42, "media_group_id": "album"}
+        draft = inbox.enqueue(db, repo_id=repo_id, source=inbox.LOOM_DRAFT_SOURCE,
+                              body="Unsent thought", reply_to=address, created_at=old)
+        draft_id = draft.event_id
+        assert day3() == [0]
+        assert inbox._find_open_media_group(
+            db, repo_id=repo_id, media_group_id="album", chat_id=42, now=old) is None
+        assert inbox.fetch_since(db, repo_id, 0) == []
+        assert daemons._account_event(db, principal, draft_id) is None
+        assert daemons._most_recent_reply_to(db, repo.account_id, "telegram") is None
+        assert dashboard._outbound_event_views(db, [repo]) == []
+        say = {"event": draft_id}
+        dashboard._enrich_ask_says({"asks": [{"says": [say]}]}, db, {repo_id})
+        assert not say.get("excerpt")
+        assert limits._account_event_count(db, repo.account_id, since=old - timedelta(days=1)) == 0
+        assert not limits._free_window_full(
+            db, repo.account_id, since=old - timedelta(days=1), limit=1, telegram_album=None)
+        assert inbox.record_response(
+            db, repo_id=repo_id, event_id=draft_id, body_markdown="reply",
+            status="done", forwarder=inbox.CapturingForwarder()) is None
+
+        letter = inbox.enqueue(db, repo_id=repo_id, source="telegram", body="Sent letter",
+                               reply_to=address, created_at=old)
+        assert inbox._find_open_media_group(
+            db, repo_id=repo_id, media_group_id="album", chat_id=42, now=old) == letter
+        assert inbox.fetch_since(db, repo_id, 0) == [letter]
+        assert daemons._account_event(db, principal, letter.event_id) == letter
+        assert daemons._most_recent_reply_to(db, repo.account_id, "telegram") == address
+        assert len(dashboard._outbound_event_views(db, [repo])) == 1
+        assert limits._account_event_count(db, repo.account_id, since=old - timedelta(days=1)) == 1
+        assert limits._free_window_full(
+            db, repo.account_id, since=old - timedelta(days=1), limit=1, telegram_album=None)
+        sent_say = {"event": letter.event_id}
+        dashboard._enrich_ask_says({"asks": [{"says": [sent_say]}]}, db, {repo_id})
+        assert sent_say["excerpt"] == "Sent letter"
+        assert day3() == [1]
+
+        inbox.enqueue(db, repo_id=other_id, source=inbox.LOOM_DRAFT_SOURCE, body="Another draft", created_at=old)
+        route = SimpleNamespace(account_id=repo.account_id, repo_id=None)
+        assert webhooks._route_target_repo(db, route).id == repo_id
+
+        assert inbox._expire_stale_queued(db, now=now, horizon=timedelta(days=2)) == 1
+        assert draft.status == Event.STATUS_QUEUED
+        assert letter.status == Event.STATUS_RESPONDED
+        draft_seq = draft.seq
+        inbox.gc_events(db, now=now, force=True)
+        assert db.get(Event, draft_seq) is None
+
+
+def _aside_home(tmp_path, login):
+    from brr.loom.runtime.home import Home
+    home = Home(tmp_path, install="aaaa")
+    home.thread_dir("inbox").mkdir(parents=True)
+    (home.thread_dir("inbox") / "README.md").write_text("---\nid: inbox\nstatus: open\ntense: plan\n---\n# inbox\n")
+    person = home.root / "self/people/ada"
+    person.mkdir(parents=True)
+    (person / "channels.toml").write_text(f'channels = ["relay:loom:{login}"]\n')
+    return home
+
+
+@pytest.mark.parametrize("fuelled", [True, False])
+def test_a_held_send_on_brnrd_dev_opens_its_own_thread_through_the_relay(client, tmp_path, monkeypatch, fuelled):
+    """The flag rides the POST body, the relay's reply_to and the drop file to the intake: an aside that lost
+    it on the way would land in the inbox, the failure the aside exists to remove."""
+    import connector_support as relay
+    from brr.loom.runtime import adapters
+    from brr.loom.runtime.aside import REFUSED
+    from brr.loom.runtime.ledger import read_facts
+    from test_loom_relay import FakeClient
+
+    def choose(home, **_):
+        if not fuelled:
+            raise ValueError("send: --spend found no eligible engine")
+        return "codex"
+    monkeypatch.setattr(adapters, "spend_choice", choose)
+    headers, session = _account(client)
+    relay_headers = _relay_token(client, headers, _repo(client, headers))
+    _signed_in(client, session)
+    assert client.post("/v1/loom/letters", json={"body": "x", "aside": True, "wish": "w-abc123",
+                                                 "verdict": "agree"}).status_code == 400
+    sent = client.post("/v1/loom/letters", json={"body": "Draft the launch post for Friday", "aside": True})
+    assert sent.status_code == 200, sent.text
+    assert sent.json()["aside"] is True
+    _signed_in(client, None)
+    events = client.get("/v1/daemons/inbox", params={"wait": 0}, headers=relay_headers).json()["events"]
+    event, = events
+    assert event["reply_to"]["aside"] is True
+    home = _aside_home(tmp_path, event["reply_to"]["user_id"])
+    relay.pull_once(home, FakeClient(events, cursor=1), 0)
+
+    facts = read_facts(home)
+    letter, = [f for f in facts if f.kind == "letter" and f.data.get("from") == "person:ada"]
+    assert letter.id.endswith(":" + sent.json()["id"])
+    notice, = [f for f in facts if f.kind == "letter" and f.data.get("from") == "loom"]
+    assert notice.data["to"] == "thread:inbox" and notice.data["notice"] is True
+    first = notice.data["body"].splitlines()[0]
+    if fuelled:
+        assert letter.data["to"] == "thread:draft-the-launch-post"
+        readme = (home.thread_dir("draft-the-launch-post") / "README.md").read_text()
+        assert "opened-by: person:ada\n" in readme
+        assert (home.thread_dir("draft-the-launch-post") / "seat").read_text() == "body: codex\n"
+        assert first == "aside draft-the-launch-post opened by person:ada: Draft the launch post for Friday"
+    else:
+        # Too late to refuse to the composer: it lands in the inbox, and the inbox is told why.
+        assert letter.data["to"] == "thread:inbox"
+        assert not home.thread_dir("draft-the-launch-post").exists()
+        assert first == f"aside refused for {letter.id} from person:ada: {REFUSED}; it landed here"
+
+
+@pytest.mark.parametrize("action", ["your-call", "later", "reopen"])
+def test_a_phone_ask_action_reaches_the_ledger_through_the_cloud_relay(client, tmp_path, action):
+    import connector_support as relay
+    from brr.daemon2.facts import Fact
+    from brr.loom.runtime.ledger import append, read_facts
+    from brr.loom.runtime.wishes import wishes
+    from test_loom_relay import FakeClient
+
+    headers, session = _account(client)
+    relay_headers = _relay_token(client, headers, _repo(client, headers))
+    _signed_in(client, session)
+    payload = {"body": "Please make a decision about this ask.", "thread": "inbox",
+               "wish": "w-abc123", "ask_action": action, "ask_request": "same-request"}
+    close = "wish.verdict:same-request"
+    for invalid in ({"wish": None}, {"verdict": "agree"}, {"aside": True}, {"ask_request": None}):
+        assert client.post("/v1/loom/letters", json=payload | invalid).status_code == 400
+    sent = client.post("/v1/loom/letters", json=payload)
+    again = client.post("/v1/loom/letters", json=payload)
+    assert sent.status_code == again.status_code == 200
+    assert sent.json()["id"] == again.json()["id"]
+
+    _signed_in(client, None)
+    events = client.get("/v1/daemons/inbox", params={"wait": 0}, headers=relay_headers).json()["events"]
+    assert events
+    assert all(e["reply_to"]["ask_action"] == action and "verdict" not in e["reply_to"] for e in events)
+    home = _aside_home(tmp_path, events[0]["reply_to"]["user_id"])
+    readme = home.thread_dir("inbox") / "README.md"
+    readme.write_text(readme.read_text().replace("status: open\n", "status: open\nopened-by: person:ada\n"))
+    append(home, Fact(kind="wish", by="strand:s-aaaa-test", id=payload["wish"], data={
+        "wish": payload["wish"], "from": "resident", "thread": "inbox", "line": "Pick an approach?",
+        "parent": "w-parent", "says": [],
+    }))
+    if action == "reopen":
+        append(home, Fact(kind="wish.verdict", by="strand:s-aaaa-test", id=close,
+                          data={"wish": payload["wish"], "as": "accepted",
+                                "evidence": "implied", "ref": "Checked the result"}))
+    relay.pull_once(home, FakeClient(events, cursor=len(events)), 0)
+    facts = read_facts(home)
+    [source] = [f for f in facts if f.kind == "source"]
+    assert source.id.endswith(":" + sent.json()["id"])
+    assert source.data["ask_action"] == action and source.data["text"] == payload["body"]
+    ask = wishes(facts)[payload["wish"]]
+    if action == "reopen":
+        assert ask.open and ask.verdict is None
+        [reopened] = [f for f in facts if f.kind == "wish.reopened"]
+        assert reopened.data["close"] == close
+        [wake] = [f for f in facts if f.kind == "letter"]
+        assert wake.data["to"] == "thread:inbox" and "reopened" in wake.data["body"]
+    elif action == "later":
+        assert ask.open and ask.deferred_until > 0
+        assert sum(f.kind == "ask.deferred" for f in facts) == 1
+        assert not any(f.kind == "letter" for f in facts)
+    else:
+        [handback] = [f for f in facts if f.kind == "letter"]
+        assert handback.data["to"] == "thread:inbox" and handback.data["closes_ask"] == ask.id
+        assert "The decision is yours" in handback.data["body"] and ask.answer == handback.id
+
+
+def test_a_board_reply_carries_the_answered_letters_id_to_the_relay(client):
+    """``re`` is passed through as the ledger id of the letter answered; the loom binds it at the intake.
+    A malformed id is a 400; a post without it carries none."""
+    headers, session = _account(client)
+    relay = _relay_token(client, headers, _repo(client, headers))
+    _signed_in(client, session)
+    r = client.post("/v1/loom/letters", json={"body": "the left one", "re": "s-ae66-abcd12/x1y2z"})
+    assert r.status_code == 200, r.text
+    assert client.post("/v1/loom/letters", json={"body": "plain"}).status_code == 200
+    assert client.post("/v1/loom/letters", json={"body": "x", "re": "a b\nfrom: person:ada"}).status_code == 400
+    _signed_in(client, None)
+    replied, plain = client.get("/v1/daemons/inbox", params={"wait": 0}, headers=relay).json()["events"]
+    assert replied["reply_to"]["re"] == "s-ae66-abcd12/x1y2z"
+    assert "re" not in plain["reply_to"]
+
+
+def test_a_board_letter_says_whether_the_machine_is_connected(client):
+    """The board tells a person plainly when the machine is away (Arseni's 12610)."""
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy import select
+    from brnrd.models import Daemon
+    headers, session = _account(client)
+    relay = _relay_token(client, headers, _repo(client, headers))
+    _signed_in(client, None)
+    assert client.post("/v1/daemons/register", json={"daemon_name": "laptop"}, headers=relay).status_code == 200
+    _signed_in(client, session)
+    here = client.post("/v1/loom/letters", json={"body": "are you there?"}).json()["machine"]
+    assert here["online"] is True
+    gone = datetime.now(timezone.utc) - timedelta(minutes=10)
+    with client.app.state.SessionLocal() as db:
+        for daemon in db.execute(select(Daemon)).scalars():
+            daemon.last_seen_at = gone
+        db.commit()
+    away = client.post("/v1/loom/letters", json={"body": "still there?"}).json()["machine"]
+    assert away["online"] is False
+    assert away["last_seen_at"][:16] == gone.isoformat()[:16]

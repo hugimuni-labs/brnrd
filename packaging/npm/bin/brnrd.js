@@ -47,7 +47,10 @@ function main() {
   }
   if (!existsSync(SHIM)) {
     console.error(`brnrd: first run, installing v${VERSION} into ${ROOT} (a git checkout you can change)`);
-    const install = run("sh", [INSTALLER], { ...process.env, BRNRD_REF: `v${VERSION}` });
+    // BRNRD_INSTALL_THEN names the command run right after, so the installer's "Next: brnrd setup" is not
+    // printed while setup is already starting; a bare first run leaves it empty and keeps that line.
+    const then = process.argv[2] || "";
+    const install = run("sh", [INSTALLER], { ...process.env, BRNRD_REF: `v${VERSION}`, BRNRD_INSTALL_THEN: then });
     if (install.status !== 0) return install.status === null ? 1 : install.status;
     if (!existsSync(SHIM)) {
       console.error(`brnrd: the installer finished but ${SHIM} is missing; rerun it: sh ${INSTALLER}`);

@@ -1,7 +1,7 @@
 {
   "name": "brnrd",
-  "version": "0.7.1",
-  "description": "brnrd: structured guardrails for AI agent work, managed from a chat. `npm install -g brnrd` runs brnrd's installer once, pinned to this release, and then the command it installs.",
+  "version": "0.9.0",
+  "description": "Installer for brnrd, a local runner that keeps Claude Code or Codex work moving across sessions and lets you hand off coding tasks from your phone.",
   "keywords": [
     "ai",
     "agent",

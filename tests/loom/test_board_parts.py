@@ -6,10 +6,11 @@ import http.client
 import json
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 
-from brr.loom.runtime.board import Parts, Tools, digest, serve, window
+from brr.loom.runtime.board import Parts, Tools, conversation_parts, digest, serve, window
 from brr.loom.runtime.config import load_config
 from brr.loom.runtime.home import Home
 from brr.daemon2.facts import Fact
@@ -33,6 +34,42 @@ def parts(tmp_path):
     board.stop.set()
 
 
+def test_conversation_pages_only_the_enrolled_person_and_their_direct_replies(parts):
+    root = parts.home.root
+    (root / "loom/config.toml").write_text('connectors = ["chat=fake"]\n')
+    for person, channel in [("ada", "42"), ("bob", "43")]:
+        folder = root / "self/people" / person
+        folder.mkdir(parents=True)
+        (folder / "channels.toml").write_text(f'channels = ["chat:{channel}"]\n')
+
+    def letter(i, sender, to="thread:docs", **fields):
+        return {"id": f"letter-{i}", "at": f"{i:04}", "from": sender, "to": to, "body": "text", **fields}
+
+    rows = [letter(i, "person:ada", person=True) for i in range(251)]
+    rows += [
+        letter(251, "s-test/x", "channel:chat/42"),
+        letter(252, "s-test/x", "channel:chat/43"),
+        letter(253, "s-test/x", "channel:chat/42", notice=True),
+        letter(254, "s-test/x"),
+        letter(255, "person:bob", person=True),
+    ]
+    pages = conversation_parts(parts.home, "ada", list(reversed(rows)))
+    parts.parts = pages
+    parts.hashes = {name: digest(page) for name, page in pages.items()}
+    server = serve(parts, 0)
+    try:
+        port = server.server_address[1]
+        status, _, body = get(port, "/v1/loom/conversation/5")
+        assert status == 200
+        assert [row["id"] for row in json.loads(body)] == ["letter-250", "letter-251"]
+        status, _, body = get(port, "/v1/loom/conversation/0")
+        assert status == 200
+        assert [row["id"] for row in json.loads(body)] == [f"letter-{i}" for i in range(50)]
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 def test_parts_are_hashed_stably_and_a_letter_moves_only_its_thread(parts):
     root = parts.home.root
     inject_letter(root, to="thread:web", body="first")
@@ -53,6 +90,35 @@ def test_parts_are_hashed_stably_and_a_letter_moves_only_its_thread(parts):
     assert parts.hashes["thread/web"] != before["thread/web"]
     assert parts.hashes["index"] != before["index"]
     assert [r["body"] for r in parts.parts["thread/web"]["letters"]] == ["first", "second"]
+
+
+def test_owed_loom_letters_alone_do_not_make_an_unseated_thread_working(parts):
+    ident = "loom/test"
+    append(parts.home, Fact(kind="letter", by="loom:test", id=ident, data={
+        "id": ident, "from": "loom", "to": "thread:web", "body": "An old loom notice",
+    }))
+
+    assert parts.step()
+    web = parts.parts["thread/web"]
+    assert web["turn"] == "mine"
+    assert web["owed"] == 1
+    assert not web.get("strands")
+    assert web["board"]["state"] == "quiet"
+
+
+def test_an_owed_letter_from_a_person_seats_an_unseated_thread(parts):
+    ident = "p-ada/test"
+    append(parts.home, Fact(kind="letter", by="person:ada", id=ident, data={
+        "id": ident, "from": "p-ada", "to": "thread:web", "body": "A person wrote",
+    }))
+
+    assert parts.step()
+    web = parts.parts["thread/web"]
+    assert web["turn"] == "mine"
+    assert web["owed"] == 1
+    assert not web.get("strands")
+    assert web["board"]["state"] == "seated"
+    assert web["board"]["strand"] == "starting"
 
 
 def test_the_looms_own_heartbeat_recomputes_nothing(parts, monkeypatch):
@@ -126,10 +192,31 @@ def test_a_wish_ships_in_its_thread_part_and_the_index_keeps_counts(parts):
     assert parts.hashes["thread/docs"] == before["thread/docs"]
     assert [w["wish"] for w in parts.parts["thread/web"]["wishes"]] == ["w-fast"]
     assert sum(index["wishes"]["web"].values()) == 1 and "docs" not in index["wishes"]
-    # the index carries no wish rows (beads_delta may name the id as a bead patch)
-    assert "w-fast" not in json.dumps({k: v for k, v in index.items() if k not in {"beads_delta", "beads_deltas"}})
-    assert index["faces"]["running"][0] == index["faces"]["idle"][0] == "brnrd"  # the rail's faces, at rest on the name
+    # the index carries no wish rows, only the overview's id and mark (beads_delta may name the id as a bead patch)
+    rest = {k: v for k, v in index.items() if k not in {"beads_delta", "beads_deltas", "threads"}}
+    assert "w-fast" not in json.dumps(rest)
+    web = next(t for t in index["threads"] if t["id"] == "web")
+    assert web["row"] == [["w-fast", "open"]] and "w-fast" not in json.dumps({k: v for k, v in web.items() if k != "row"})
+    assert index["faces"]["idle"] == ["b-_-d"]
+    assert index["faces"]["running"][0] == "b°O°d"
     assert len(index["faces"]["running"]) > 1
+
+
+def test_index_uses_the_inbox_bodys_decided_face(parts):
+    inbox = parts.home.main_thread()
+    strand = "s-aaaa-inbox"
+    append(parts.home, Fact(kind="router", by="loom:aaaa", data={"gen": 1}))
+    append(parts.home, Fact(kind="lease", by="loom:aaaa", data={
+        "thread": inbox, "strand": strand, "gen": 1, "install": "aaaa", "router_gen": 1,
+        "shell": "fake", "core": "fake", "repos": []}))
+    append(parts.home, Fact(kind="face", by=f"strand:{strand}", data={
+        "strand": strand, "gen": 1, "face": "b°O°d"}))
+    assert parts.step()
+    assert parts.parts["index"]["faces"]["running"][0] == "b°O°d"
+    append(parts.home, Fact(kind="face", by=f"strand:{strand}", data={
+        "strand": strand, "gen": 1, "face": "b^‿^d"}))
+    assert parts.step()
+    assert parts.parts["index"]["faces"]["running"][0] == "b^‿^d"
 
 
 def test_letter_has_one_annotation_per_wish_with_multiple_says(parts):
@@ -150,6 +237,71 @@ def test_letter_has_one_annotation_per_wish_with_multiple_says(parts):
     fast = next(w for w in part["wishes"] if w["wish"] == "w-fast")
     assert [(s["id"], s["quote"]) for s in fast["says"]] == [
         (letter, "make it fast"), (letter, "clear"), (other, "fast")]
+
+
+def test_a_wish_row_names_its_goal_parent_and_whether_a_person_asked(parts):
+    root = parts.home.root
+    asked = inject_letter(root, to="thread:web", body="make it fast")
+    append(parts.home, Fact(kind="letter", by="strand:s-test-web001", id="s-test-web001/brief", data={
+        "id": "s-test-web001/brief", "to": "thread:web", "re": asked, "body": "a brief on it",
+        "from": "s-test-web001"}))
+    append(parts.home, Fact(kind="letter", by="strand:s-test-web001", id="s-test-web001/own", data={
+        "id": "s-test-web001/own", "to": "thread:web", "body": "a move of mine", "from": "s-test-web001"}))
+    for ident, letter, sender in (("w-yours", "s-test-web001/brief", "person"),
+                                  ("w-mine", "s-test-web001/own", "person")):
+        append(parts.home, Fact(kind="wish", by="strand:s-test-web001", id=ident, data={
+            "wish": ident, "says": [[letter, 0, None]], "from": sender, "line": ident, "thread": "web"}))
+    append(parts.home, Fact(kind="wish.goal", by="strand:s-test-web001", data={"wish": "w-mine", "goal": "growth"}))
+    append(parts.home, Fact(kind="wish", by="strand:s-test-web001", id="w-ask", data={
+        "wish": "w-ask", "says": [], "from": "resident", "line": "may I?", "thread": "web", "parent": "w-mine"}))
+    assert parts.step()
+    rows = {w["wish"]: w for w in parts.parts["thread/web"]["wishes"]}
+    assert rows["w-yours"].get("yours") is True and "goal" not in rows["w-yours"]
+    assert rows["w-mine"]["goal"] == "growth" and "yours" not in rows["w-mine"]
+    assert rows["w-ask"]["parent"] == "w-mine"
+
+
+def test_an_index_row_marks_its_newest_wishes_by_what_waits_on_the_person(parts):
+    from brr.loom.runtime.board import ROW
+    root = parts.home.root
+    letter = inject_letter(root, to="thread:web", body="make it fast")
+    def wish(ident, **extra):
+        append(parts.home, Fact(kind="wish", by="person:ada", id=ident, data={
+            "wish": ident, "says": [[letter, 0, None]], "from": "person", "line": ident, "thread": "web", **extra}))
+    for n in range(ROW + 2):
+        wish(f"w-{n:02}")
+    # w-00 and w-01 fall off the row; w-02 is asked, w-03 waits on a verdict, w-04 agreed, w-05 dropped
+    append(parts.home, Fact(kind="wish", by="strand:s-test-web001", id="w-ask", data={
+        "wish": "w-ask", "says": [], "from": "resident", "line": "may I?", "thread": "web", "parent": "w-02"}))
+    for ident in ("w-03", "w-04"):
+        append(parts.home, Fact(kind="wish.result", by="strand:s-test-web001", data={
+            "wish": ident, "kind": "pr", "ref": "https://x/pull/1", "line": "the PR", "delivered": True}))
+    append(parts.home, Fact(kind="wish.verdict", by="person:ada", data={"wish": "w-04", "as": "accepted", "evidence": "he said so", "ref": "x"}))
+    append(parts.home, Fact(kind="wish.verdict", by="person:ada", data={"wish": "w-05", "as": "dropped", "evidence": "gone", "ref": "x"}))
+    append(parts.home, Fact(kind="pr.merged", by="strand:s-test-web001", data={
+        "thread": "web", "repo": "brnrd", "number": 7, "head": "a" * 40, "merge_commit": "b" * 40}))
+    assert parts.step()
+    index = parts.parts["index"]
+    web = next(t for t in index["threads"] if t["id"] == "web")
+    marks = dict(web["row"])
+    assert len(web["row"]) <= ROW and "w-00" not in marks and "w-ask" not in marks
+    assert (marks["w-02"], marks["w-03"], marks["w-04"]) == ("asked", "due", "agreed")
+    assert "w-05" not in marks and marks["w-11"] == "open"
+    kinds = [(e["kind"], e.get("wish")) for e in index["activity"]]
+    assert ("merged", None) in kinds and ("ask", "w-ask") in kinds and ("delivered", "w-03") in kinds
+    assert [e["at"] for e in index["activity"]] == sorted((e["at"] for e in index["activity"]), reverse=True)
+
+
+def test_a_letter_row_carries_its_triage(parts):
+    root = parts.home.root
+    joke = inject_letter(root, to="thread:web", body="ha")
+    plain = inject_letter(root, to="thread:web", body="hello")
+    append(parts.home, Fact(kind="note", by="strand:s-test-web001", id="s-test-web001/n1", data={
+        "id": "s-test-web001/n1", "re": joke, "triage": "silent joke", "body": "a joke"}))
+    assert parts.step()
+    letters = {row["id"]: row for row in parts.parts["thread/web"]["letters"]}
+    assert letters[joke]["triage"] == "silent joke"
+    assert "triage" not in letters[plain]
 
 
 def test_window_cuts_to_the_newest_and_reaches_back_to_a_target():
@@ -219,14 +371,20 @@ def test_loopback_serves_parts_and_streams_a_letter_within_budget(parts):
         server.server_close()
 
 
-def post(port, payload, host=None, **headers):
+def post(port, payload, host=None, *, route="letters", **headers):
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-    conn.request("POST", "/v1/loom/letters", body=json.dumps(payload).encode(),
+    conn.request("POST", f"/v1/loom/{route}", body=json.dumps(payload).encode(),
                  headers={"Host": host or f"127.0.0.1:{port}", "Content-Type": "application/json", **headers})
     resp = conn.getresponse()
     body = resp.read()
     conn.close()
     return resp.status, body
+
+
+def page(port, host=None):
+    """The headers the served page's own fetch carries: Origin and Sec-Fetch-Site, which a browser attaches."""
+    host = host or f"127.0.0.1:{port}"
+    return {"Origin": f"http://{host}", "Sec-Fetch-Site": "same-origin"}
 
 
 def test_a_board_letter_lands_as_the_persons_own_and_foreign_pages_cannot_send(parts):
@@ -245,23 +403,96 @@ def test_a_board_letter_lands_as_the_persons_own_and_foreign_pages_cannot_send(p
     try:
         assert post(port, {"body": "x"}, Origin="https://evil.test")[0] == 403
         assert post(port, {"body": "x"}, host="evil.test")[0] == 403
-        assert post(port, {"body": "x"}, **{"Content-Type": "text/plain"})[0] == 415
-        assert post(port, {"body": "  "})[0] == 400
-        assert post(port, {"body": "x", "wish": "nope"})[0] == 400
+        own = page(port)
+        assert post(port, {"body": "x"}, **{"Content-Type": "text/plain", **own})[0] == 415
+        assert post(port, {"body": "  "}, **own)[0] == 400
+        assert post(port, {"body": "x", "wish": "nope"}, **own)[0] == 400
+        assert post(port, {"body": "x", "thread": "missing"}, **own)[0] == 400
         assert not list(root.glob("loom/connectors/mine/state/in/*"))
 
-        status, body = post(port, {"body": "from the board", "typed_by": "s-ae66-abcdef"},
-                            Origin=f"http://127.0.0.1:{port}")
+        status, body = post(port, {"body": "from the board", "typed_by": "s-ae66-abcdef", "thread": "docs"}, **own)
         assert status == 200, body
         sent = json.loads(body)
+        assert sent["thread"] == "docs"
         drop = root / "loom/connectors/mine/state/in"
         drain(parts.home, "mine", drop, {})
         letter = next(f for f in read_facts(parts.home) if f.id == sent["id"])
         assert letter.data["body"] == "from the board" and letter.data["from"] == "person:ada"
+        assert letter.data["to"] == "thread:docs"
         assert parts.step()
         typed = [r for p, part in parts.parts.items() if p.startswith("thread/") for r in part["letters"]
                  if r["id"] == sent["id"]]
         assert [r["typed_by"] for r in typed] == ["s-ae66-abcdef"]
+    finally:
+        parts.stop.set()
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_board_post_needs_the_pages_origin_and_records_what_it_saw(parts):
+    """No Origin, a wrong Origin, and a cross-site fetch are refused. The page's own POST is accepted,
+    and the fact is origin, route, wish and verdict: never the body."""
+    root = parts.home.root
+    (root / "loom/config.toml").write_text('connectors = ["mine=fake"]\n')
+    (root / "self/people/ada").mkdir(parents=True)
+    (root / "self/people/ada/channels.toml").write_text('channels = ["mine:42"]\n')
+    parts.step()
+    server = serve(parts, 0)
+    port = server.server_address[1]
+    try:
+        assert post(port, {"body": "no origin"})[0] == 403
+        assert post(port, {"body": "evil", "wish": "w-abcdef"},
+                    Origin="https://evil.test", **{"Sec-Fetch-Site": "same-origin"})[0] == 403
+        assert post(port, {"body": "cross"}, Origin=f"http://127.0.0.1:{port}",
+                    **{"Sec-Fetch-Site": "cross-site"})[0] == 403
+        assert post(port, {"body": "none"}, **page(port) | {"Sec-Fetch-Site": "none"})[0] == 403
+        assert not list(root.glob("loom/connectors/mine/state/in/*"))
+        assert [f for f in read_facts(parts.home) if f.kind == "board.post"] == []
+
+        status, body = post(port, {"body": "from the page", "wish": "w-abcdef12", "verdict": "agree"},
+                            **page(port))
+        assert status == 200, body
+        sent = json.loads(body)
+        wrote = [f for f in read_facts(parts.home) if f.kind == "board.post"]
+        assert len(wrote) == 1
+        assert wrote[0].data == {"origin": f"http://127.0.0.1:{port}", "route": "/v1/loom/letters",
+                                 "letter": sent["id"], "wish": "w-abcdef12", "verdict": "agree"}
+        assert wrote[0].by.startswith("loom:")
+        assert "from the page" not in json.dumps(wrote[0].data)
+
+        status, body = post(port, {"body": "on localhost"}, host=f"localhost:{port}", **page(port, f"localhost:{port}"))
+        assert status == 200, body
+        plain = [f for f in read_facts(parts.home) if f.kind == "board.post" and "wish" not in f.data]
+        assert [f.data["origin"] for f in plain] == [f"http://localhost:{port}"]
+        assert "verdict" not in plain[0].data and plain[0].data["route"] == "/v1/loom/letters"
+    finally:
+        parts.stop.set()
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_landed_letter_answers_200_when_the_post_record_fails(parts, monkeypatch):
+    """The letter is already in the drop. A raised board.post record must not turn that into an error."""
+    root = parts.home.root
+    (root / "loom/config.toml").write_text('connectors = ["mine=fake"]\n')
+    (root / "self/people/ada").mkdir(parents=True)
+    (root / "self/people/ada/channels.toml").write_text('channels = ["mine:42"]\n')
+    parts.step()
+
+    def fail(*_args, **_kwargs):
+        raise OSError("ledger lock")
+
+    monkeypatch.setattr(parts, "note_post", fail)
+    server = serve(parts, 0)
+    port = server.server_address[1]
+    try:
+        status, body = post(port, {"body": "landed anyway"}, **page(port))
+        assert status == 200, body
+        sent = json.loads(body)
+        assert sent["id"].startswith("letter:mine:")
+        letter = root / "loom/connectors/mine/state/in" / f"{sent['id'].removeprefix('letter:mine:')}.md"
+        assert letter.is_file()
+        assert "landed anyway" in letter.read_text()
     finally:
         parts.stop.set()
         server.shutdown()
@@ -500,12 +731,20 @@ def test_the_index_is_hashes_counts_and_short_rows(parts, monkeypatch):
     assert len(raw) < 30_000
     assert "unthreaded" not in index
     assert b"step step" not in raw and b"quote quote" not in raw
-    assert b"w-loose" not in raw and b"w-web" not in raw
+    # a wish rides the index only as its overview mark: an id and a word, never its line or stamps
+    assert b"w-loose" not in raw and raw.count(b"w-web") == 1 and b"on the thread" not in raw
     for row in index["threads"]:
-        assert set(row) <= {"id", "title", "status", "last_at", "board", "counts"}
-        assert set(row.get("board") or {}) <= {"state"}
+        assert set(row) <= {"id", "title", "status", "last_at", "opened_at", "letter_at", "board", "counts", "row"}
+        assert set(row.get("board") or {}) <= {"state", "since", "stall"}
+        # every key the column order sorts by rides on the row, so a cold load sorts as the whole board will
+        part = parts.parts[f"thread/{row['id']}"]
+        assert row.get("opened_at") == part.get("opened_at")
+        assert row.get("board") == {k: v for k, v in (part.get("board") or {}).items()
+                                    if k in ("state", "since", "stall") and v not in (None, "")}
     web = next(row for row in index["threads"] if row["id"] == "web")
     assert web["board"]["state"] and web["counts"]
+    # the column's freshness rides on the row, so a cold load sorts before the thread part arrives
+    assert web["letter_at"] == max(row["at"] for row in parts.parts["thread/web"]["letters"])
     assert parts.parts["thread/web"]["steps"][0]["text"] == fat
     assert [w["wish"] for w in parts.parts["thread/web"]["wishes"]] == ["w-web"]
     assert parts.parts["unthreaded"][0]["wish"] == "w-loose"
@@ -585,7 +824,7 @@ def _reading(directory: Path, shell: str, windows: list, error: str | None = Non
 
 def test_usage_moves_the_header_fuel_without_a_recompute(parts, monkeypatch):
     """The header reads the files the status line reads. A usage write is not a ledger move, and a collector
-    error with no window is the word ``fails``, not an absent shell and not the error text."""
+    error with no window remains visible without exposing the error text."""
     from brr.loom.runtime import board
     from brr.loom.runtime.usage import shell_fuels
     root = parts.home.root
@@ -604,6 +843,7 @@ def test_usage_moves_the_header_fuel_without_a_recompute(parts, monkeypatch):
     assert computed == []
     fuel = parts.parts["index"]["fuel"]
     assert [row["shell"] for row in fuel] == ["claude", "grok", "vibe"]
+    assert "initiative_share" not in fuel[0]
     assert fuel[0]["gauges"] == [
         {"window": "session", "left_pct": 15}, {"window": "week", "left_pct": 48}]
     assert fuel[1]["gauges"] == [{"window": "week", "left_pct": 58}]
@@ -612,7 +852,7 @@ def test_usage_moves_the_header_fuel_without_a_recompute(parts, monkeypatch):
     words = shell_fuels(parts.home)
     assert words["claude"] == "session 15% week 48%"
     assert words["grok"] == "week 58%"
-    assert words["vibe"] == "fails"
+    assert words["vibe"] == "quota unavailable"
     assert [row["shell"] for row in fuel] == sorted(words)
     held = parts.hashes["thread/web"]
     assert not parts.step()
@@ -622,6 +862,19 @@ def test_usage_moves_the_header_fuel_without_a_recompute(parts, monkeypatch):
     assert [row["shell"] for row in parts.parts["index"]["fuel"]] == ["claude", "vibe"]
     assert "grok" not in shell_fuels(parts.home)
     assert parts.hashes["thread/web"] == held
+
+
+def test_a_share_below_100_is_on_the_fuel_row(parts):
+    from brr.loom.runtime.config import set_value
+    root = parts.home.root
+    set_value(root, "initiative_share_grok", 40)
+    inject_letter(root, to="thread:web", body="first")
+    assert parts.step()
+    _reading(root / "loom/usage", "grok", [{"name": "week", "left_pct": 58}])
+    assert parts.step()
+    row = parts.parts["index"]["fuel"][0]
+    assert row["shell"] == "grok" and row["initiative_share"] == 40
+    assert "initiative_share" not in row["gauges"][0]
 
 
 def test_the_index_names_the_leading_machine_and_the_others(parts):
@@ -668,7 +921,7 @@ def test_loopback_site_reports_the_build_even_before_parts(parts, tmp_path):
 def test_board_port_failure_is_a_degraded_condition(parts, port):
     import socket
     from brr.loom.runtime.loom import _serve_board
-    from brr.loom.runtime.health import Health, degraded_line
+    from brr.loom.runtime.health import Health, body_line
 
     with socket.socket() as taken:
         taken.bind(("127.0.0.1", 0))
@@ -680,8 +933,8 @@ def test_board_port_failure_is_a_degraded_condition(parts, port):
         failed = next(f for f in facts if f.kind == "loom.degraded")
         assert failed.data["step"] == "board"
         assert f"board port {chosen}:" in failed.data["error"]
-        assert "board since" in degraded_line(facts)
-        assert failed.data["error"] in degraded_line(facts)
+        assert "body: board " in body_line(facts, parts.home.install_id())
+        assert failed.data["error"] in body_line(facts, parts.home.install_id())
         server = None
         def retry():
             nonlocal server
@@ -744,3 +997,671 @@ def test_person_names_follow_self_main_without_changing_addresses(parts):
     assert parts.parts["index"]["person_names"]["login-slug"] == "Countess Ada"
     assert parts.hashes["thread/web"] == before["thread/web"]
     assert parts.hashes["beads"] == before["beads"]
+
+
+def test_verdicts_age_on_an_idle_board_but_asks_stay_open(parts, monkeypatch):
+    from datetime import datetime, timezone
+    from brr.loom.runtime import board
+
+    root = parts.home.root
+    day = 24 * 60 * 60
+    clock = [time.time()]
+    monkeypatch.setattr(board.time, "time", lambda: clock[0])
+
+    def at(days_ago):
+        return datetime.fromtimestamp(clock[0] - days_ago * day, timezone.utc).isoformat()
+
+    for thread, age in (("web", 1), ("docs", 4)):
+        letter = inject_letter(root, to="thread:inbox", body=f"Work on {thread}")
+        wish = f"w-{thread}"
+        append(parts.home, Fact(kind="wish", by="person:test", id=wish, at=at(5), data={
+            "wish": wish, "says": [[letter, 0, None]], "from": "person",
+            "line": f"Work on {thread}", "thread": thread,
+        }))
+        append(parts.home, Fact(kind="wish.result", by="strand:s-test-work", at=at(age), data={
+            "wish": wish, "kind": "pr", "ref": "#7", "line": "Ready", "delivered": True,
+        }))
+
+    assert parts.step()
+    web = parts.parts["thread/web"]["board"]
+    assert web["state"] == "your-call"
+    assert web["open"] == 1
+    # Needs you sorts by since: the index row carries it, so a cold load needs no thread part to place the column
+    row = next(r for r in parts.parts["index"]["threads"] if r["id"] == "web")
+    assert row["board"] == {"state": "your-call", "since": web["since"]} and web["since"]
+    docs = parts.parts["thread/docs"]["board"]
+    assert docs["state"] != "your-call"
+    assert docs["calls"][0]["stale"] is True
+
+    clock[0] += 3 * day
+    assert parts.step()
+    web = parts.parts["thread/web"]["board"]
+    assert web["state"] != "your-call"
+    assert web["calls"][0]["stale"] is True
+    assert "open" not in web
+    assert not parts.step()
+
+    asked_at = at(4)
+    append(parts.home, Fact(kind="wish", by="strand:s-test-work", id="w-ask", at=asked_at, data={
+        "wish": "w-ask", "says": [], "from": "resident",
+        "line": "Which ref?", "thread": "web", "parent": "w-web",
+    }))
+    assert parts.step()
+    web = parts.parts["thread/web"]["board"]
+    assert web["state"] == "your-call"
+    assert web["open"] == 1
+    assert web["red"] is True
+    assert web["since"] == board._iso(asked_at)
+
+
+
+def test_a_call_exposes_the_persons_last_touch_separately_from_arrival(parts):
+    root = parts.home.root
+    letter = inject_letter(root, to="thread:inbox", body="Prepare the release")
+    append(parts.home, Fact(kind="wish", by="person:ada", id="w-release", data={
+        "wish": "w-release", "says": [[letter, 0, None]], "from": "person",
+        "line": "Prepare the release", "thread": "web",
+    }))
+    result = append(parts.home, Fact(kind="wish.result", by="strand:s-test-work", data={
+        "wish": "w-release", "kind": "pr", "ref": "#7", "line": "Ready", "delivered": True,
+    }))
+    assert parts.step()
+    call = parts.parts["thread/web"]["board"]["calls"][0]
+    assert call["wish"] == "w-release"
+    assert "touched_at" not in call
+
+    touch = append(parts.home, Fact(kind="letter", by="person:ada", id="ada/release-review", data={
+        "from": "person:ada", "to": "thread:web", "wish": "w-release", "body": "I will look at this.",
+    }))
+    assert parts.step()
+    call = parts.parts["thread/web"]["board"]["calls"][0]
+    from brr.loom.runtime.board import _iso
+
+    assert call["at"] == _iso(result.at)
+    assert call["touched_at"] == _iso(touch.at)
+    assert "closed" not in call
+
+
+def test_asks_are_ranked_by_what_they_hold_then_by_age_each_with_its_reason(parts):
+    """Letter 12064: an ask that holds a goal comes before one that holds only a wish, then the oldest;
+    the top one says so on its card without a reminder (his case: the growth ask w-8jbvlj0c1e1r)."""
+    from datetime import datetime, timedelta, timezone
+
+    root = parts.home.root
+    now = datetime.now(timezone.utc)
+
+    def at(hours_ago):
+        return (now - timedelta(hours=hours_ago)).isoformat()
+
+    for thread in ("web", "docs"):
+        letter = inject_letter(root, to="thread:inbox", body=f"Work on {thread}")
+        append(parts.home, Fact(kind="wish", by="person:test", id=f"w-{thread}", at=at(80), data={
+            "wish": f"w-{thread}", "says": [[letter, 0, None]], "from": "person",
+            "line": f"Work on {thread}", "thread": thread}))
+    append(parts.home, Fact(kind="wish.goal", by="strand:s-test-work", at=at(79),
+                            data={"wish": "w-docs", "goal": "growth"}))
+    for ident, thread, parent, hours in (("w-oldest", "web", "w-web", 48), ("w-older", "web", "w-web", 30),
+                                         ("w-growth", "docs", "w-docs", 2)):
+        append(parts.home, Fact(kind="wish", by="strand:s-test-work", id=ident, at=at(hours), data={
+            "wish": ident, "says": [], "from": "resident", "line": f"Ask {ident}?", "thread": thread,
+            "parent": parent}))
+
+    assert parts.step()
+    calls = [c for t in ("web", "docs") for c in parts.parts[f"thread/{t}"]["board"]["calls"]]
+    ranked = sorted((c for c in calls if c["kind"] == "ask"), key=lambda c: c["rank"])
+    assert [c["wish"] for c in ranked] == ["w-growth", "w-oldest", "w-older"]
+    assert ranked[0]["why"].startswith("first: holds the growth goal; open since ")
+    assert ranked[1]["why"].startswith("holds only its wish, no goal; open since ")
+    assert "first" not in ranked[1]["why"]
+
+
+def test_holding_strand_shows_its_rest_reason():
+    from brr.loom.runtime.board import board_state
+
+    thread = {"strands": [{"state": "holding"}], "rest": "resting because CI is saturated"}
+    assert board_state(thread, []) == {
+        "state": "seated", "strand": "holding", "why": "resting because CI is saturated",
+    }
+    thread["strands"][0]["state"] = "working"
+    assert board_state(thread, []) == {"state": "seated", "strand": "working"}
+
+
+def test_a_person_letter_is_processed_by_a_wish_a_reply_a_chatter_close_or_a_triage(parts):
+    """One rule for the envelope's mark (marks.html part 6): the web reads only ``processed``."""
+    root = parts.home.root
+    wished = inject_letter(root, to="thread:web", body="make it fast")
+    replied = inject_letter(root, to="thread:web", body="what is this?")
+    chatted = inject_letter(root, to="thread:web", body="thanks")
+    filed = inject_letter(root, to="thread:web", body="a test, ignore")
+    pending = inject_letter(root, to="thread:web", body="nobody has read me")
+    looked = inject_letter(root, to="thread:web", body="only the loom saw me")
+    append(parts.home, Fact(kind="wish", by="person:ada", id="w-fast", data={
+        "wish": "w-fast", "says": [[wished, 0, None]], "from": "person", "line": "make it fast", "thread": "web"}))
+    resident = "strand:s-test-web001"
+    append(parts.home, Fact(kind="lease", by="loom:test", data={"strand": "s-test-web001", "gen": 1, "thread": "web"}))
+    append(parts.home, Fact(kind="letter", by=resident, id="s-test-web001/r1", data={
+        "id": "s-test-web001/r1", "from": "s-test-web001", "gen": 1, "to": "thread:web", "body": "it is the board", "re": replied}))
+    append(parts.home, Fact(kind="letter", by=resident, id="s-test-web001/r2", data={
+        "id": "s-test-web001/r2", "from": "s-test-web001", "gen": 1, "to": "thread:web", "body": "you're welcome", "re": chatted, "chatter": [chatted]}))
+    append(parts.home, Fact(kind="note", by=resident, id="s-test-web001/n1", data={
+        "id": "s-test-web001/n1", "from": "s-test-web001", "gen": 1, "re": filed, "triage": "silent test"}))
+    append(parts.home, Fact(kind="letter", by="loom:test", id="loom/n2", data={
+        "id": "loom/n2", "from": "loom", "to": "thread:web", "body": "a notice", "re": looked}))
+    # The prefix: a channel letter's id carries ``letter:``, a cite may leave it off.
+    for ident in ("letter:p-ada/pre1", "letter:p-ada/pre2", "letter:p-ada/pre3"):
+        append(parts.home, Fact(kind="letter", by="person:ada", id=ident, data={
+            "id": ident, "from": "p-ada", "to": "thread:web", "body": ident}))
+    append(parts.home, Fact(kind="letter", by=resident, id="s-test-web001/r3", data={
+        "id": "s-test-web001/r3", "from": "s-test-web001", "gen": 1, "to": "thread:web", "body": "on it", "re": "p-ada/pre1"}))
+    append(parts.home, Fact(kind="note", by=resident, id="s-test-web001/n2", data={
+        "id": "s-test-web001/n2", "from": "s-test-web001", "gen": 1, "re": "p-ada/pre2", "triage": "held out-of-pattern"}))
+    append(parts.home, Fact(kind="note", by=resident, id="s-test-web001/n3", data={
+        "id": "s-test-web001/n3", "from": "s-test-web001", "gen": 1, "chatter": ["p-ada/pre3"]}))
+    # A plain note settles a letter (the second message of a burst), and the loom notes a verdict press itself.
+    settled = inject_letter(root, to="thread:web", body="and one more thing")
+    pressed = inject_letter(root, to="thread:web", body="agree")
+    append(parts.home, Fact(kind="note", by=resident, id="s-test-web001/n4", data={
+        "id": "s-test-web001/n4", "from": "s-test-web001", "gen": 1, "re": settled, "body": "read with the one before"}))
+    append(parts.home, Fact(kind="note", by="loom:test", id=f"note:verdict:{pressed}", data={
+        "re": pressed, "body": "an agree is a notice: no reply owed"}))
+    # A loom command he typed is processed when the loom disposes of it as a wake, refused or not. A composer's chosen
+    # body is disposed under ``<letter>#wake`` and leaves the letter's own text owed.
+    woke = inject_letter(root, to="thread:web", body="wake codex")
+    refused = inject_letter(root, to="thread:web", body="continue on grok")
+    composed = inject_letter(root, to="thread:web", body="look at the header")
+    for ident, reason in ((woke, "wake: on codex/gpt-5"), (refused, "wake: refused, grok isn't available"),
+                          (f"{composed}#wake", "wake: on claude/opus")):
+        append(parts.home, Fact(kind="letter.disposed", by="loom:test", id=f"letter.disposed:{ident}", data={
+            "dispositions": [{"id": ident, "outcome": "done", "reason": reason}]}))
+    assert parts.step()
+    rows = {r["id"]: r for r in parts.parts["thread/web"]["letters"]}
+    processed = {ident for ident, r in rows.items() if r.get("processed")}
+    assert processed == {wished, replied, chatted, filed, settled, pressed, woke, refused,
+                         "letter:p-ada/pre1", "letter:p-ada/pre2", "letter:p-ada/pre3"}
+    assert pending in rows and looked in rows and composed in rows  # a loom notice is no answer
+    assert not any(r.get("processed") for r in rows.values() if not r.get("person"))
+    # The stamp's ``open`` is the same rule read the other way.
+    assert {ident for ident, r in rows.items() if r.get("open")} == {
+        ident for ident, r in rows.items() if r.get("person") and not r.get("processed")}
+    assert rows[pending].get("open") and rows[composed].get("open") and not rows[replied].get("open")
+
+
+def test_unsent_drafts_use_the_connector_but_carry_no_authority(parts, capsys):
+    from brr.loom.runtime import grants, intake, mark
+    from brr.loom.runtime.connector import drain
+    from brr.loom.runtime.drafts import open_drafts, summary
+    from brr.loom.runtime.lifecycle import main_snapshot
+    from brr.loom.runtime.loom import tick_once
+    from brr.loom.runtime.owners import letters_for
+    from brr.loom.runtime.registry import UndeclaredFact
+    from brr.loom.runtime.verbs_loom import _send
+    from brr.loom.runtime.wishes import Say, wishes
+
+    home = parts.home
+    root = home.root
+    (root / "loom/config.toml").write_text('connectors = ["mine=fake"]\n')
+    (root / "self/people/ada").mkdir(parents=True)
+    (root / "self/people/ada/channels.toml").write_text('channels = ["mine:42"]\n')
+    strand = "s-aaaa-draft"
+    room = root / "rooms" / strand
+    room.mkdir(parents=True)
+    drop = root / "loom/connectors/mine/state/in"
+    server = serve(parts, 0)
+    port = server.server_address[1]
+    own = page(port)
+    payload = {"id": "thought", "thread": "docs", "body": "merge it", "rev": 1}
+    try:
+        assert post(port, payload, route="drafts", Origin="https://evil.test")[0] == 403
+        for rev in (1, 2, 1):
+            assert post(port, {**payload, "rev": rev}, route="drafts", **own)[0] == 200
+        drain(home, "mine", drop)
+        facts = read_facts(home)
+        assert len([f for f in facts if f.kind == "draft"]) == 2
+        assert [f.data["rev"] for f in open_drafts(facts)] == [2]
+        assert not wishes(facts)
+        assert not any(f.kind in {"source", "letter"} for f in facts)
+        assert not letters_for(facts, main_snapshot(home), "docs")
+        bodies = {}
+        tick_once(home, bodies, "fake", "default")
+        assert not bodies
+        assert not any(f.kind in {"lease", "body.pending", "body.started", "guard.granted"} for f in read_facts(home))
+        assert grants.letter_for(facts, "draft:thought:2", {"person:ada"}) is None
+        assert mark.parse("final · merge · draft:thought:2")[0] is None
+        for citation in (Say("draft:thought").row(), ["draft:thought", "7", 4], "draft:thought"):
+            with pytest.raises(UndeclaredFact, match="draft"):
+                append(home, Fact(kind="wish", by=f"strand:{strand}", id="w-drafttest",
+                                  data={"wish": "w-drafttest", "says": [citation],
+                                        "from": "person", "line": "merge it", "thread": "docs"}))
+        assert _send(["--room", str(room), "--re", "draft:thought", "--to", "thread:web", "merge"]) != 0
+        assert not list((room / "port/out").glob("*.md"))
+
+        assert summary(facts, strand) == "drafts: 1 · 1 changed since your last read"
+        assert intake.drafts(["--room", str(room), "thought"]) == 0
+        assert capsys.readouterr().out == "merge it\n"
+        assert summary(read_facts(home), strand) == "drafts: 1 · 0 changed since your last read"
+        assert _send(["--room", str(room), "--re", "draft:thought", "--note", "Which branch?"]) == 0
+        assert _send(["--room", str(room), "--re", "draft:thought", "--note", "Second note"]) != 0
+        assert parts.step()
+        active, = parts.parts["index"]["drafts"]
+        assert active["comments"][0]["body"] == "Which branch?"
+        assert not letters_for(read_facts(home), main_snapshot(home), "docs")
+
+        send = {"body": "merge it", "thread": "docs", "from_draft": "thought"}
+        status, response = post(port, send, **own)
+        status_again, response_again = post(port, send, **own)
+        assert status == status_again == 200
+        assert json.loads(response) == json.loads(response_again)
+        drain(home, "mine", drop)
+        facts = read_facts(home)
+        assert not open_drafts(facts)
+        letter, = [f for f in facts if f.kind == "letter" and f.data.get("from") == "person:ada"]
+        assert letter.id == json.loads(response)["id"]
+        assert grants.letter_for(facts, letter.id, {"person:ada"}).words == "merge it"
+        assert parts.step()
+        row, = [r for r in parts.parts["thread/docs"]["letters"] if r["id"] == letter.id]
+        assert row["draft_comments"][0]["body"] == "Which branch?"
+        assert not row.get("processed")
+
+        second = {**send, "body": "Wait for review"}
+        status, second_response = post(port, second, **own)
+        assert status == 200
+        assert json.loads(second_response)["id"] != letter.id
+        drain(home, "mine", drop)
+        assert post(port, second, **own) == (200, second_response)
+        drain(home, "mine", drop)
+        facts = read_facts(home)
+        letters = [f for f in facts if f.kind == "letter" and f.data.get("from") == "person:ada"]
+        assert [(f.id, f.data["body"]) for f in letters] == [
+            (letter.id, "merge it"),
+            (json.loads(second_response)["id"], "Wait for review"),
+        ]
+        assert [f.data["letter"] for f in facts if f.kind == "draft.sent"] == [letter.id]
+
+        assert post(port, {**payload, "id": "discard"}, route="drafts", **own)[0] == 200
+        assert post(port, {"id": "discard", "drop": True}, route="drafts", **own)[0] == 200
+        drain(home, "mine", drop)
+        facts = read_facts(home)
+        assert not open_drafts(facts)
+        assert any(f.id == "draft:discard:1" for f in facts)
+    finally:
+        parts.stop.set()
+        server.shutdown()
+        server.server_close()
+
+
+def _board_ask(parts):
+    append(parts.home, Fact(kind="wish", by="strand:s-test-web001", id="w-ask", data={
+        "wish": "w-ask", "says": [], "from": "resident", "line": "Which approach?", "thread": "web",
+        "parent": "w-parent",
+    }))
+    return "w-ask"
+
+
+def _board_has_ask(parts, ask):
+    return any(call["wish"] == ask
+               for call in parts.parts["thread/web"]["board"].get("calls", []))
+
+
+def test_later_hides_an_open_ask_until_its_original_deadline(parts, monkeypatch):
+    from brr.loom.runtime.ask_actions import apply_ask_action
+    from brr.loom.runtime.ledger import LedgerReader
+    from brr.loom.runtime.lifecycle import main_snapshot
+    from brr.loom.runtime.queues import queues
+    from brr.loom.runtime.wishes import told, waits_on
+
+    start = time.time()
+    clock = start
+    monkeypatch.setattr(time, "time", lambda: clock)
+    ask = _board_ask(parts)
+    assert parts.step() and _board_has_ask(parts, ask)
+
+    apply_ask_action(parts.home, ask, "later", request_id="first")
+    assert parts.step() and not _board_has_ask(parts, ask)
+
+    # A new board rebuilds the same projection from disk.
+    restarted = Parts(Home(parts.home.root), parts.config_of)
+    restarted.reader = LedgerReader()
+    clock = start + 24 * 60 * 60
+    apply_ask_action(restarted.home, ask, "later", request_id="first")
+    apply_ask_action(restarted.home, ask, "later", request_id="stale-device")
+    assert restarted.step() and not _board_has_ask(restarted, ask)
+    facts = restarted.reader.now(restarted.home)
+    main = main_snapshot(restarted.home)
+    found = told(facts)
+    assert found[ask].open
+    assert queues(found, waits_on(found, main)).yours == []
+
+    expiry = found[ask].deferred_until
+    assert expiry == pytest.approx(start + 7 * 24 * 60 * 60)
+    clock = expiry
+    assert restarted.step() and _board_has_ask(restarted, ask)
+    assert parts.step() and _board_has_ask(parts, ask)
+    assert queues(found, waits_on(found, main)).yours == [found[ask]]
+
+    # Replaying an expired request cannot move the deadline. A new press can.
+    apply_ask_action(restarted.home, ask, "later", request_id="first")
+    apply_ask_action(restarted.home, ask, "later", request_id="stale-device")
+    assert not restarted.step()
+    assert _board_has_ask(restarted, ask)
+    apply_ask_action(restarted.home, ask, "later", request_id="second")
+    assert restarted.step() and not _board_has_ask(restarted, ask)
+
+
+def test_your_call_closes_the_ask_and_owes_one_letter_to_its_owner(parts):
+    from brr.loom.runtime.ask_actions import apply_ask_action
+    from brr.loom.runtime.threads import _table_inputs
+    from brr.loom.runtime.lifecycle import main_snapshot
+    from brr.loom.runtime.wishes import told
+
+    ask = _board_ask(parts)
+    assert parts.step() and _board_has_ask(parts, ask)
+    apply_ask_action(parts.home, ask, "your-call", request_id="first")
+    apply_ask_action(Home(parts.home.root), ask, "your-call", request_id="first")
+    apply_ask_action(parts.home, ask, "your-call", request_id="second")
+
+    facts = read_facts(parts.home)
+    [letter] = [f for f in facts if f.kind == "letter" and f.data.get("closes_ask") == ask]
+    assert "The decision is yours: Which approach?" in letter.data["body"]
+    assert told(facts)[ask].answer == letter.id
+    owed = _table_inputs(facts, main_snapshot(parts.home))[3]
+    assert letter in owed["web"]
+    assert parts.step() and not _board_has_ask(parts, ask)
+
+
+@pytest.mark.parametrize("action", ["your-call", "later"])
+def test_loopback_ask_action_post_uses_the_connector_intake(parts, action):
+    from brr.loom.runtime.connector import drain
+    from brr.loom.runtime.wishes import told
+
+    root = parts.home.root
+    (root / "loom/config.toml").write_text('connectors = ["mine=fake"]\n')
+    person = root / "self/people/ada"
+    person.mkdir(parents=True)
+    (person / "channels.toml").write_text('channels = ["mine:42"]\n')
+    append(parts.home, Fact(kind="wish", by="strand:s-test-web001", id="w-abc123", data={
+        "wish": "w-abc123", "says": [], "from": "resident", "line": "Which approach?", "thread": "web",
+        "parent": "w-parent",
+    }))
+    assert parts.step() and _board_has_ask(parts, "w-abc123")
+    server = serve(parts, 0)
+    try:
+        port = server.server_address[1]
+        data = {"body": "A decision about the ask.", "thread": "web", "wish": "w-abc123",
+                "ask_action": action, "ask_request": "same-request"}
+        assert post(port, data | {"ask_request": None}, **page(port))[0] == 400
+        assert post(port, data | {"verdict": "agree"}, **page(port))[0] == 400
+        bob = root / "self/people/bob"
+        bob.mkdir()
+        (bob / "channels.toml").write_text('channels = ["mine:43"]\n')
+        parts.person = "bob"
+        assert post(port, data, **page(port))[0] == 200
+        drain(parts.home, "mine", root / "loom/connectors/mine/state/in")
+        assert not any(f.kind == "source" for f in read_facts(parts.home))
+        parts.person = "ada"
+
+        ids = []
+        for _ in range(2):
+            status, body = post(port, data, **page(port))
+            assert status == 200, body
+            ids.append(json.loads(body)["id"])
+            drain(parts.home, "mine", root / "loom/connectors/mine/state/in")
+        facts = read_facts(parts.home)
+        [source] = [f for f in facts if f.kind == "source"]
+        assert ids[0] == ids[1] == source.id.replace("source:", "letter:", 1)
+        ask = told(facts)[data["wish"]]
+        if action == "later":
+            assert ask.open and ask.deferred_until > time.time()
+            assert sum(f.kind == "ask.deferred" for f in facts) == 1
+            assert not any(f.kind == "letter" for f in facts)
+        else:
+            [handback] = [f for f in facts if f.kind == "letter"]
+            assert handback.data["to"] == "thread:web" and ask.answer == handback.id
+        assert parts.step() and not _board_has_ask(parts, ask.id)
+    finally:
+        parts.stop.set()
+        server.shutdown()
+        server.server_close()
+
+
+def _png(width=3, height=2):
+    import struct
+    import zlib
+    raw = b"".join(b"\x00" + b"\xff\x00\x00" * width for _ in range(height))
+    chunk = lambda kind, data: (struct.pack(">I", len(data)) + kind + data
+                                + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+def put(port, content, name, mime="image/png", **headers):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    conn.request("POST", f"/v1/loom/files?name={quote(name)}", body=content,
+                 headers={"Host": f"127.0.0.1:{port}", "Content-Type": mime, **headers})
+    resp = conn.getresponse()
+    body = resp.read()
+    conn.close()
+    return resp.status, body
+
+
+def test_a_file_put_on_the_board_becomes_the_letters_blob_with_its_attachment_line(parts):
+    """POST /v1/loom/files, then a letter naming it: the intake stores the same bytes as the letter's blob, and the
+    body reads it by the attachment line a Telegram picture gets. A foreign page puts nothing; an unknown token
+    sends nothing."""
+    import hashlib
+    from brr.loom.runtime.connector import drain
+    from brr.loom.runtime.port import letter_attachments
+    root = parts.home.root
+    (root / "loom/config.toml").write_text('connectors = ["mine=fake"]\n')
+    (root / "self/people/ada").mkdir(parents=True)
+    (root / "self/people/ada/channels.toml").write_text('channels = ["mine:42"]\n')
+    parts.step()
+    server = serve(parts, 0)
+    port = server.server_address[1]
+    shot = _png()
+    try:
+        assert put(port, shot, "x.png", Origin="https://evil.test", **{"Sec-Fetch-Site": "cross-site"})[0] == 403
+        assert put(port, b"", "x.png", **page(port))[0] == 400
+        # Past the cap the answer comes from the headers, before a byte is read.
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.putrequest("POST", "/v1/loom/files?name=big.png", skip_host=True)
+        for key, value in {"Host": f"127.0.0.1:{port}", "Content-Type": "image/png",
+                           "Content-Length": str((10 << 20) + 1), **page(port)}.items():
+            conn.putheader(key, value)
+        conn.endheaders()
+        resp = conn.getresponse()
+        assert resp.status == 413 and b"at most 10 MB" in resp.read()
+        conn.close()
+        assert parts.uploads == {}
+        status, body = post(port, {"body": "see", "files": ["nope"]}, **page(port))
+        assert status == 400 and b"attach it again" in body
+        assert not list(root.glob("loom/connectors/mine/state/in/*"))
+
+        status, body = put(port, shot, "Screenshot 2026-12-02.png", mime="application/octet-stream", **page(port))
+        assert status == 200, body
+        held = json.loads(body)
+        assert (held["name"], held["mime"], held["size"]) == ("Screenshot 2026-12-02.png", "image/png", len(shot))
+        # With no words: a picture alone is a letter.
+        status, body = post(port, {"body": "", "files": [held["file"]], "thread": "docs"}, **page(port))
+        assert status == 200, body
+        sent = json.loads(body)
+        assert parts.uploads == {}
+        drain(parts.home, "mine", root / "loom/connectors/mine/state/in", {})
+        facts = read_facts(parts.home)
+        letter = next(f for f in facts if f.id == sent["id"])
+        assert letter.data["from"] == "person:ada" and letter.data["to"] == "thread:docs"
+        sha = hashlib.sha256(shot).hexdigest()
+        assert (root / "blobs" / sha).read_bytes() == shot
+        [line] = letter_attachments(root, facts)[sent["id"]]
+        assert line.startswith("attachment: photo (image/png · 3x2 · ")
+        assert f"blobs/{sha}.png · part of this letter" in line
+    finally:
+        parts.stop.set()
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.parametrize(("action", "ask_type", "condition", "expected"), [
+    ("done", "action", "reply", "answered"),
+    ("done", "action", "merge:owner/repo#12", "heard"),
+    ("decline", "action", "reply", "answered"),
+    ("your-call", "choice", "reply", "answered"),
+    ("your-call", "action", "reply", "heard"),
+])
+def test_typed_ask_answer_binds_to_the_presented_card(parts, action, ask_type, condition, expected):
+    from datetime import datetime, timezone
+
+    from brr.loom.runtime.connector import drain
+    from brr.loom.runtime.waits import outcome
+    from brr.loom.runtime.wishes import wishes
+
+    home = parts.home
+    root = home.root
+    (root / "loom/config.toml").write_text('connectors = ["mine=fake"]\n')
+    person = root / "self/people/ada"
+    person.mkdir(parents=True)
+    (person / "channels.toml").write_text('channels = ["mine:42"]\n')
+    ident = "w-abc123"
+    append(home, Fact(kind="wish", by="strand:s-test-web001", id=ident, data={
+        "wish": ident, "says": [], "from": "resident", "line": "Run or choose",
+        "thread": "web", "parent": "w-parent", "answered_by": condition,
+    }))
+    append(home, Fact(kind="ask.presentation", by="strand:s-test-web001", id="ask.presentation:shown",
+                      data={"wish": ident, "ask_type": ask_type, "steps": ["first\n  second"], "rec": "Pick B"}))
+    assert parts.step() and _board_has_ask(parts, ident)
+    wait = {"at": datetime.now(timezone.utc).isoformat(), "wait": {"on": f"wish:{ident}", "was": "heard"}}
+    server = serve(parts, 0)
+    try:
+        port = server.server_address[1]
+        data = {"body": "client body", "thread": "web", "wish": ident, "ask_action": action}
+        for token in ("stale", "shown", "shown"):
+            assert post(port, data | {"ask_request": token}, **page(port))[0] == 200
+            drain(home, "mine", root / "loom/connectors/mine/state/in")
+        facts = read_facts(home)
+        found = wishes(facts)
+        assert found[ident].state == expected
+        if action == "your-call" and ask_type == "action":
+            assert not any(f.kind == "letter" for f in facts)
+        else:
+            [letter] = [f for f in facts if f.kind == "letter"]
+            assert letter.data["from"] == "person:ada" and letter.data["links"] == [ident]
+            assert letter.data["body"] == {
+                "done": "Done.", "decline": "I'm not doing it.",
+                "your-call": "Go with your recommendation: Pick B",
+            }[action]
+        assert bool(outcome(None, wait, facts, found, {}, datetime.now(timezone.utc))) == (expected == "answered")
+
+    finally:
+        parts.stop.set()
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_retried_send_with_a_file_answers_the_same_letter_and_files_it_once(parts):
+    """The board retries a send whose answer was lost under the same draft id: the second post names tokens the
+    first already spent, and it is the same letter, not a refusal and not a second blob."""
+    from brr.loom.runtime.connector import drain
+    root = parts.home.root
+    (root / "loom/config.toml").write_text('connectors = ["mine=fake"]\n')
+    (root / "self/people/ada").mkdir(parents=True)
+    (root / "self/people/ada/channels.toml").write_text('channels = ["mine:42"]\n')
+    parts.step()
+    server = serve(parts, 0)
+    port = server.server_address[1]
+    try:
+        held = json.loads(put(port, _png(), "a.png", **page(port))[1])
+        letter = {"body": "see", "files": [held["file"]], "from_draft": "draft-retry"}
+        first = post(port, letter, **page(port))
+        again = post(port, letter, **page(port))
+        assert first[0] == again[0] == 200, again
+        assert json.loads(first[1])["id"] == json.loads(again[1])["id"]
+        drain(parts.home, "mine", root / "loom/connectors/mine/state/in", {})
+        facts = read_facts(parts.home)
+        assert len([f for f in facts if f.kind == "letter"]) == 1
+        assert len([f for f in facts if f.kind == "blob"]) == 1
+        # Another letter cannot take a spent file.
+        status, body = post(port, {"body": "mine", "files": [held["file"]]}, **page(port))
+        assert status == 400 and b"attach it again" in body
+    finally:
+        parts.stop.set()
+        server.shutdown()
+        server.server_close()
+
+
+def test_an_upload_with_a_bad_length_is_a_400(parts):
+    server = serve(parts, 0)
+    port = server.server_address[1]
+    try:
+        for length in ("-5", "lots"):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn.putrequest("POST", "/v1/loom/files?name=x.png", skip_host=True)
+            for key, value in {"Host": f"127.0.0.1:{port}", "Content-Type": "image/png",
+                               "Content-Length": length, **page(port)}.items():
+                conn.putheader(key, value)
+            conn.endheaders()
+            resp = conn.getresponse()
+            assert resp.status == 400, (length, resp.status)
+            conn.close()
+        assert parts.uploads == {}
+    finally:
+        parts.stop.set()
+        server.shutdown()
+        server.server_close()
+
+
+def _said_by_a_strand(home, thread="docs", strand="s-ab-docs01", ident="s-ab-docs01/l1", to="channel:tg/99"):
+    """A letter a strand on ``thread`` sent out by another door (Telegram here), as the board shows it."""
+    if not any(f.kind == "router" for f in read_facts(home)):
+        append(home, Fact(kind="router", by="loom:aaaa", id="router:1",
+                          data={"gen": 1, "until": time.time() + 600, "install": "aaaa"}))
+    append(home, Fact(kind="lease", by="loom:aaaa", id=f"lease:{thread}:1",
+                      data={"thread": thread, "strand": strand, "gen": 1, "router_gen": 1, "install": "aaaa"}))
+    append(home, Fact(kind="letter", by=f"strand:{strand}", id=ident,
+                      data={"id": ident, "from": strand, "to": to, "body": "which door did it take?",
+                            "gen": 1, "router_gen": 1}))
+    return ident
+
+
+@pytest.mark.parametrize("on", [None, "web"])
+def test_a_board_reply_names_the_letter_it_answers_whatever_door_it_left_by(parts, on):
+    """``re`` is the answered letter's ledger id: from the conversation the reply goes to that letter's thread with
+    ``re`` set; from a thread on screen it stays there. An id naming no letter is a 400, and nothing is dropped."""
+    from brr.loom.runtime.connector import drain
+    root = parts.home.root
+    (root / "loom/config.toml").write_text('connectors = ["mine=fake"]\n')
+    (root / "self/people/ada").mkdir(parents=True)
+    (root / "self/people/ada/channels.toml").write_text('channels = ["mine:42"]\n')
+    answered = _said_by_a_strand(parts.home)
+    parts.step()
+    server = serve(parts, 0)
+    port = server.server_address[1]
+    drop = root / "loom/connectors/mine/state/in"
+    try:
+        own = page(port)
+        assert post(port, {"body": "x", "re": "s-ab-docs01/nope"}, **own)[0] == 400
+        assert post(port, {"body": "x", "re": answered, "aside": True}, **own)[0] == 400
+        assert not list(drop.glob("*"))
+        status, body = post(port, {"body": "the left one", "re": answered, **({"thread": on} if on else {})}, **own)
+        assert status == 200, body
+        sent = json.loads(body)
+        drain(parts.home, "mine", drop, {})
+        letter = next(f for f in read_facts(parts.home) if f.id == sent["id"])
+        assert letter.data["re"] == answered
+        assert letter.data["to"] == f"thread:{on or 'docs'}"
+    finally:
+        parts.stop.set()
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_board_letter_with_no_re_carries_none(parts):
+    from brr.loom.runtime.connector import drain
+    root = parts.home.root
+    (root / "loom/config.toml").write_text('connectors = ["mine=fake"]\n')
+    (root / "self/people/ada").mkdir(parents=True)
+    (root / "self/people/ada/channels.toml").write_text('channels = ["mine:42"]\n')
+    _said_by_a_strand(parts.home)
+    parts.step()
+    sent = parts.send("plain")
+    drain(parts.home, "mine", root / "loom/connectors/mine/state/in", {})
+    letter = next(f for f in read_facts(parts.home) if f.id == sent["id"])
+    assert "re" not in letter.data and letter.data["to"] == "thread:inbox"

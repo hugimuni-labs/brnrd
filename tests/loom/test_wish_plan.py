@@ -32,7 +32,15 @@ def test_only_a_loom_start_delivers_a_cached_merged_wish(ledger, monkeypatch, ca
     git(source, "init")
     git(source, "commit", "--allow-empty", "-m", "Ship the switch (#7)")
     merged = git(source, "rev-parse", "HEAD").stdout.strip()
-    monkeypatch.setattr(receipts, "source_root", lambda: source)
+    import brr
+    from brr.loom.runtime.tick_inputs import tick_inputs
+
+    # Follow the imported package through a symlink. Moving it between ticks
+    # must affect the wish on the next ledger projection.
+    alias = home.root / "running-source"
+    alias.symlink_to(home.root / "no-checkout", target_is_directory=True)
+    monkeypatch.delenv("BRNRD_LOOM_SOURCE", raising=False)
+    monkeypatch.setattr(brr, "__file__", str(alias / "src/brr/__init__.py"))
     ident = heard(home, seat, "Ship the switch")
     command(home, seat, "wish", ident, "--result", "pr:7", "--line", "Switch merged")
     facts = LedgerView(read_facts(home))
@@ -40,7 +48,9 @@ def test_only_a_loom_start_delivers_a_cached_merged_wish(ledger, monkeypatch, ca
     def read():
         return told(facts)[ident].state if caller == "told" else _plan(home, "work", facts)
 
-    before = read()
+    with tick_inputs():
+        assert receipts.source_root() == home.root.resolve() / "no-checkout"
+        before = read()
     if caller == "told":
         assert before == "granting"
     else:
@@ -50,7 +60,10 @@ def test_only_a_loom_start_delivers_a_cached_merged_wish(ledger, monkeypatch, ca
     assert len(facts) == count + 1
     assert [f.kind for f in facts.delta] == ["loom.started"]
     assert not facts.reset
-    assert read() == ("delivered" if caller == "told" else "plan 1/1")
+    alias.unlink()
+    alias.symlink_to(source, target_is_directory=True)
+    with tick_inputs():
+        assert read() == ("delivered" if caller == "told" else "plan 1/1")
     assert told(facts)[ident].results[0]["held"] == merged
 
 
@@ -141,7 +154,7 @@ def test_a_reply_that_touched_no_wish_says_so_once_and_names_what_the_letter_poi
     assert f"{plain} touched no wish\n" in quiet.stderr
     # A reply that steers a wish touched one: nothing to say.
     steer = inject_letter(home.root, to="thread:work", body="hovered column again")
-    stamped = cli(["send", "--room", str(seat), "--to", "thread:other", "--re", steer, "--wish", old, "ok"])
+    stamped = cli(["send", "--room", str(seat), "--to", "thread:other", "--re", steer, "--wish", old, "--no-need", "ok"])
     assert stamped.returncode == 0 and "touched no wish" not in stamped.stderr
 
 
@@ -179,3 +192,22 @@ def test_new_beside_open_wishes_echoes_the_steer(ledger):
 def test_parse_plan_reads_plain_rows():
     text = "# T\n\n## Plan\n- Read the ledger · re: w-a\n- [x] Old tick\n- [ ] Old open\n\n## Notes\n- not a row\n"
     assert parse_plan(text) == [(None, "Read the ledger · re: w-a"), (True, "Old tick"), (False, "Old open")]
+
+
+def test_the_seat_line_names_the_wish_the_seat_moved_not_the_oldest(ledger, monkeypatch):
+    home, seat = ledger
+    old = heard(home, seat, "Old stuck wish")
+    new = heard(home, seat, "Fresh wish")
+    monkeypatch.setattr(type(home), "main_thread", lambda self: "work")
+    monkeypatch.setattr(snapshot, "_state", lambda now: "working")  # the leased strand is in the seat
+    config = load_config(home.root)
+
+    def line():
+        shown = snapshot.presence(snapshot.View(home, read_facts(home), config))
+        assert shown["state"] in {"working", "holding"}
+        return shown["now"], shown["doing"]
+
+    assert line() == ("Old stuck wish", "plan")  # nothing moved since seating: the plan's head
+    assert old != new
+    command(home, seat, "wish", new, "--left", "ship it")
+    assert line() == ("Fresh wish", "moved")

@@ -1,12 +1,36 @@
 name: Publish backend container
 
+# A push to main no longer publishes by itself. CI runs on that push; this
+# workflow starts when CI finishes, and only publishes when CI concluded
+# `success` on a push to main. On 2026-12-04 the backend suite on main was red
+# for the opentelemetry-api 1.46.0 break (CI run 47392512079), yet the 17:59Z
+# image shipped, because this workflow ran on the same push in parallel with CI
+# and never looked at it. `workflow_dispatch` stays for a deliberate manual
+# publish of the dispatched ref.
+# A pull request that touches the image's inputs builds and smoke-tests the
+# image with the same steps and publishes nothing, so a Dockerfile or lock
+# change is proven before it merges.
 on:
   workflow_dispatch:
-  push:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
     branches: [main]
+  pull_request:
+    paths:
+      - Dockerfile
+      - uv.lock
+      - pyproject.toml
+      - .github/workflows/publish-container.yml
 
 permissions:
   contents: read
+
+# A workflow_run event carries the default branch's newest commit in
+# `github.sha`, not the commit CI tested; every step below builds, tags and
+# rolls out `env.SOURCE_SHA` instead.
+env:
+  SOURCE_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
 
 jobs:
   # Unconstrained: every commit still gets its own immutable
@@ -18,6 +42,11 @@ jobs:
   build:
     name: Build and publish image
     runs-on: ubuntu-latest
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'pull_request' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
     permissions:
       contents: read
       packages: write
@@ -32,11 +61,13 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_SHA }}
 
       - name: Derive immutable image tag
         id: image
         shell: bash
-        run: echo "tag=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+        run: echo "tag=sha-${SOURCE_SHA::7}" >> "$GITHUB_OUTPUT"
 
       - uses: docker/setup-buildx-action@v3
 
@@ -48,28 +79,61 @@ jobs:
           exit 1
 
       - name: Log in to GHCR
+        if: ${{ github.event_name != 'pull_request' }}
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push canonical image
+      # Build into the runner's docker, not the registry: nothing is pushed
+      # until the smoke test below has served requests from this image.
+      - name: Build canonical image
         uses: docker/build-push-action@v6
         with:
           context: .
-          push: true
+          load: true
+          push: false
           tags: ${{ env.GHCR_IMAGE }}:${{ steps.image.outputs.tag }}
-          build-args: BRNRD_BUILD_COMMIT=${{ github.sha }}
+          build-args: BRNRD_BUILD_COMMIT=${{ env.SOURCE_SHA }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.revision=${{ env.SOURCE_SHA }}
+
+      # The image must serve before anyone else can pull it. On 2026-12-04
+      # every path, /healthz included, returned 500 from a TypeError in the
+      # request telemetry; /healthz alone would have caught it, and
+      # /v1/stats/version is a router route that also proves the build stamp
+      # landed. No secrets: the image's own defaults (SQLite in /app,
+      # BRNRD_ENABLE_DEV=0) are the minimal env it starts with.
+      - name: Smoke-test the image
+        shell: bash
+        run: |
+          image="$GHCR_IMAGE:${{ steps.image.outputs.tag }}"
+          docker run -d --name smoke -p 8000:8000 "$image"
+          trap 'docker logs smoke 2>&1 | tail -50; docker rm -f smoke >/dev/null' EXIT
+          for i in $(seq 1 30); do
+            curl -fsS -o /dev/null http://127.0.0.1:8000/healthz && break
+            sleep 2
+          done
+          for path in /healthz /v1/stats/version; do
+            code=$(curl -sS -o body.txt -w '%{http_code}' "http://127.0.0.1:8000$path" || echo 000)
+            echo "GET $path -> $code $(head -c 300 body.txt)"
+            test "$code" = 200 || { echo "::error::$path returned $code from the built image; not publishing."; exit 1; }
+          done
+          grep -q "\"$SOURCE_SHA\"" body.txt \
+            || { echo "::error::/v1/stats/version does not report $SOURCE_SHA; the build stamp is missing."; exit 1; }
+
+      - name: Push canonical image
+        if: ${{ github.event_name != 'pull_request' }}
+        shell: bash
+        run: docker push "$GHCR_IMAGE:${{ steps.image.outputs.tag }}"
 
       # Missing secrets expand to empty strings. Keep every Scaleway operation
       # inside this guarded step so main remains green before the account and
       # registry namespace exist.
       - name: Mirror image to Scaleway Container Registry
-        if: ${{ env.SCW_SECRET_KEY != '' && env.SCW_REGISTRY_IMAGE != '' }}
+        if: ${{ github.event_name != 'pull_request' && env.SCW_SECRET_KEY != '' && env.SCW_REGISTRY_IMAGE != '' }}
         shell: bash
         run: |
           registry="${SCW_REGISTRY_IMAGE%%/*}"
@@ -78,21 +142,25 @@ jobs:
           docker tag "$GHCR_IMAGE:${{ steps.image.outputs.tag }}" "$SCW_REGISTRY_IMAGE:${{ steps.image.outputs.tag }}"
           docker push "$SCW_REGISTRY_IMAGE:${{ steps.image.outputs.tag }}"
 
-  # Constrained: at most one rollout per ref in flight at a time, and a
-  # superseded one is cancelled outright (#1039 — four builds in three
-  # minutes overlapped freely and prod ended up serving whichever deploy
-  # step finished last, with no relationship to commit order). Cancelling
-  # here is the right call precisely because it does *not* touch the
-  # image: `build` already pushed this commit's `sha-<7>` tag to both
-  # registries, so a cancelled rollout loses only a container update
-  # that a newer commit is already about to redo.
+  # Constrained: at most one rollout per ref in flight at a time (#1039 —
+  # four builds in three minutes overlapped freely and prod ended up
+  # serving whichever deploy step finished last, with no relationship to
+  # commit order). A later rollout queues behind the running one instead
+  # of cancelling it: `deploy` starts when its own `build` finishes, so
+  # the later arrival can be the *older* commit. On 2026-12-08 fbdd406f's
+  # deploy cancelled 9900e224's mid-rollout at 11:15:09Z and then, rightly,
+  # declined as out of order; had the cancel landed before 9900e224's PATCH,
+  # main would have stayed undeployed. Queued, the older one reaches
+  # scripts/scw_rollout.py's ordering guard after the newer one is done
+  # and backs off there.
   deploy:
     name: Deploy the mirrored image
     needs: build
+    if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     concurrency:
       group: scw-rollout-${{ github.ref }}
-      cancel-in-progress: true
+      cancel-in-progress: false
     env:
       SCW_REGISTRY_IMAGE: ${{ secrets.SCW_REGISTRY_IMAGE }}
       SCW_SECRET_KEY: ${{ secrets.SCW_SECRET_KEY }}
@@ -114,6 +182,7 @@ jobs:
       # closely. Revisit if repo growth ever makes that trade worse.
       - uses: actions/checkout@v4
         with:
+          ref: ${{ env.SOURCE_SHA }}
           fetch-depth: 0
 
       # The deploy tail (#848: registry tags are the release mechanism, and a

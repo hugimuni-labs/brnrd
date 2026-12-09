@@ -22,7 +22,7 @@ def tool(directory, name, text):
 def room(tmp_path):
     binary = tmp_path / 'bin'
     binary.mkdir()
-    for name in ['grep', 'mktemp', 'mkdir', 'rm', 'sh', 'git', 'sed', 'env', 'id']:
+    for name in ['grep', 'mktemp', 'mkdir', 'rm', 'sh', 'git', 'sed', 'env', 'id', 'sleep']:
         (binary / name).symlink_to(shutil.which(name))
     tool(binary, 'claude', 'exit 0\n')
     tool(binary, 'gh', 'exit 0\n')
@@ -294,6 +294,34 @@ def test_shim_first_on_path_needs_no_warning(room):
     assert 'uv tool uninstall' not in result.stdout + result.stderr
 
 
+def test_a_login_shell_that_waits_is_killed_at_its_bound(room):
+    # An rc file that waits (a tmux attach, a passphrase prompt) must not hold the installer.
+    import time
+    tmp, binary, env = room
+    checkout(room)
+    # env -i drops TRACE for the login shell: it writes beside it by absolute path.
+    tool(binary, 'loginsh', f'printf "login\\n" >> {tmp / "login"}\nsleep 60 &\nsleep 60\n')
+    env['BRNRD_SHELL_CHECK_SECONDS'] = '1'
+    started = time.monotonic()
+    result = run(room, dry=False)
+    assert result.returncode == 0, result.stderr
+    assert time.monotonic() - started < 20
+    assert (tmp / 'login').read_text() == 'login\n'
+
+
+def test_brnrd_update_skips_the_login_shell_probe(room):
+    tmp, binary, env = room
+    checkout(room)
+    tool(binary, 'loginsh', f'printf "login\\n" >> {tmp / "login"}\n')
+    result = run(room, dry=False)
+    assert result.returncode == 0, result.stderr
+    assert (tmp / 'login').read_text() == 'login\n'  # probed without the word
+    env['BRNRD_SHELL_CHECK'] = 'skip'
+    result = run(room, dry=False)
+    assert result.returncode == 0, result.stderr
+    assert (tmp / 'login').read_text() == 'login\n'  # and not again with it
+
+
 @pytest.mark.parametrize('shape', ['launcher-source', 'current'])
 def test_machine_running_from_another_checkout_is_refused_before_writes(room, shape):
     tmp, _, env = room
@@ -409,3 +437,21 @@ def test_readme_and_install_page_lead_with_the_curl_line():
     start = readme.index('## ✦ Install')
     window = readme[start:readme.index('\n## ', start + 1)]
     assert window.split('```bash\n', 1)[1].splitlines()[0] == line
+
+
+@pytest.mark.skipif(shutil.which('node') is None, reason='node is not installed')
+@pytest.mark.parametrize('argv,next_line', [(('setup',), False), ((), True), (('--version',), True)])
+def test_the_npm_first_run_says_next_brnrd_setup_only_when_setup_is_not_already_starting(room, argv, next_line):
+    """F-N of the stranger walk: `npx brnrd setup` printed 'Next: brnrd setup' while setup was starting."""
+    tmp, binary, env = room
+    package = tmp / 'npm/lib/node_modules/brnrd'
+    (package / 'bin').mkdir(parents=True)
+    npm = Path(__file__).parents[1] / 'packaging/npm'
+    shutil.copy(npm / 'bin/brnrd.js', package / 'bin/brnrd.js')
+    shutil.copy(npm / 'package.json', package / 'package.json')
+    shutil.copy(SCRIPT, package / 'install.sh')
+    result = subprocess.run([shutil.which('node'), str(package / 'bin/brnrd.js'), *argv], env=env,
+                            text=True, capture_output=True, timeout=60)
+    assert 'installing v' in result.stderr, result.stderr  # the launcher ran the real installer, dry
+    assert 'Add to your shell profile' in result.stdout, result.stdout + result.stderr
+    assert ('/bin/brnrd setup' in result.stdout) is next_line, result.stdout

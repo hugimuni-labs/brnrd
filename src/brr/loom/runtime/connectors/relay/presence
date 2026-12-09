@@ -10,12 +10,21 @@ from common import RelayClient, read, settings
 def apply(operations, state, client):
     mapping = read(state / 'messages.json', {})
     payload = []
+    missing = []
     for op in operations:
         event = mapping.get(op['letter']['native'])
         if event:
             payload.append(dict(event_id=event, verb=op['verb'], on=op.get('on', False)))
+        else:
+            missing.append(op['letter']['native'])
+    failed = [f'{native}: no cloud event for this letter' for native in missing]
     for start in range(0, len(payload), 100):
-        client.presence(payload[start:start + 100])
+        answer = client.presence(payload[start:start + 100])
+        if isinstance(answer, dict):
+            failed += [str(line) for line in answer.get('failed') or ()]
+    # The loom logs stderr: a mark that did not reach the chat says so (connector_presence).
+    for line in failed:
+        print(line, file=sys.stderr)
 
 
 if __name__ == '__main__':

@@ -51,6 +51,7 @@ export default defineConfig({
             { label: 'The resident', slug: 'concepts/resident' },
             { label: 'Runs & environments', slug: 'concepts/environments' },
             { label: 'Gates & authorization', slug: 'concepts/gates' },
+            { label: 'Layers', slug: 'concepts/layers' },
           ],
         },
         {
@@ -59,6 +60,7 @@ export default defineConfig({
             { label: 'Models & quota', slug: 'guides/models' },
             { label: 'No always-on machine? Use a VPS', slug: 'guides/vps-install' },
             { label: 'A second machine', slug: 'guides/second-machine' },
+            { label: 'Your board on your phone', slug: 'guides/reach' },
             { label: 'Troubleshooting', slug: 'guides/troubleshooting' },
             { label: 'Leaving brnrd', slug: 'guides/leaving' },
           ],

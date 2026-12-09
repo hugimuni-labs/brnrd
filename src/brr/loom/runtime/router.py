@@ -21,7 +21,7 @@ from .project import (
     fold, holder, is_notice, reply_channels, sender_threads,
 )
 from .selfrepo import ReadmeError, parse_readme
-from .owners import active_owners, letter_owners, letters_for
+from .owners import active_owners, letter_owners, letters_for, mail_by_thread
 from .lifecycle import main_snapshot
 from .speak import speak
 
@@ -95,9 +95,14 @@ def gate_for(home: Home, config: LoomConfig):
         repo.mkdir(parents=True, exist_ok=True)
         subprocess.run(["git", "init", "--bare", "-q", str(repo)], check=True)
 
+    token_source = config.lease_token or config.forge_token
+
     def git(tail):
         try:
-            args, env, _lane, _note = remote_command(remote, tail, config.forge_token)
+            args, env, _lane, _note = remote_command(
+                remote, tail, token_source,
+                token_key="lease_token" if config.lease_token else "forge_token",
+            )
         except PublishError as exc:
             return subprocess.CompletedProcess(tail, 128, "", str(exc))
         try:
@@ -145,6 +150,7 @@ class Router:
         from .confirm import Notifications
         self.confirmations = Notifications(home)
         self.projection_revision = -1
+        self.live_observations: dict[str, tuple] = {}
         self.config = config if config is not None else load_config(home.root)
         self.clock = loom_clock
         self.authority = LocalLeaseAuthority(
@@ -386,6 +392,41 @@ class Router:
         self.granting = self.caught_up and self._window()
         return facts
 
+    def keep(self) -> None:
+        """Renew a lease already held, from a point the loop has just got past.
+
+        ``begin_tick`` renews once a tick, and a tick on a swapping machine ran
+        nine minutes (2026-12-07): the lease lapsed under a live loom and every
+        send to a person was refused. Called between stages, bodies, threads and
+        loop steps, never from a timer, so a loom that hangs inside one of them
+        stops renewing and expires as a dead one does. Takes nothing and records
+        nothing: a loss closes local authority and the next ``begin_tick`` fences.
+        """
+        if self.lease is None:
+            return
+        if self.gate is None:
+            if self.lease.until - self.clock() > float(self.config.router_ttl) * 2 / 3:
+                return
+        else:
+            if (self.gate_lease is None or self._gate_at is None
+                    or self.gate.clock() - self._gate_at < self.gate_ttl / 3):
+                return
+            self._gate_at = self.gate.clock()
+            renewed = self.gate.renew(self.gate_lease, self.gate_ttl)
+            if renewed is None or not self.gate.authorize(renewed):
+                self._gate_at = None  # the next begin_tick asks again, and fences
+                self.granting = False
+                if self.lease is not None:
+                    self.authority.release(self.lease)
+                return
+            self.gate_lease = renewed
+        # A cooperative handback inside the renew has already dropped the local lease.
+        if self.lease is None:
+            return
+        ttl = self._local_ttl()
+        if ttl > 0:
+            self.lease = self.authority.renew(self.lease, ttl) or self.lease
+
     def _local_ttl(self) -> float:
         ttl = float(self.config.router_ttl)
         if self.gate is not None and self.gate.strict and self.gate_lease is not None:
@@ -466,7 +507,13 @@ class Router:
         pending = []
         state = fold(facts)
         read_thread = landed_reader(home)
+        # main and the mail are read once for the pass, the mail again only after an append.
+        main, mail, mailed = None, {}, None
         for thread in threads:
+            if holding:
+                self.keep()
+                if self.lease is None:
+                    break
             if read_thread(thread).get("status") in CLOSED:
                 continue
             # armed() takes the lease's lock: asked before each write, not for every thread a tick passes over.
@@ -478,7 +525,10 @@ class Router:
                 state = fold(facts)
                 if thread in state.holder:
                     continue
-            letters = [f for f in letters_for(facts, main_snapshot(home), thread) if not f.data.get("notice")]
+            if mailed != len(facts):
+                main = main if main is not None else main_snapshot(home)
+                mailed, mail = len(facts), mail_by_thread(facts, main)
+            letters = [f for f in mail.get(thread, ()) if not f.data.get("notice")]
             from .loom import _wake_choice
             if not letters and not _wake_choice(facts, thread):
                 continue
@@ -501,7 +551,7 @@ class Router:
                 from .adapters import resolve_body
                 shell, core, source = resolve_body(home, facts, thread, default, text)
                 choice = (shell, core)
-                if source not in {"wake word", "quota recovery", "this thread's seat pin"}:
+                if source not in {"wake word", "continue command", "quota recovery", "this thread's seat pin"}:
                     fallen = fall_down(home, choice, lambda shell: _can_run(home, shell))
                     if fallen != choice:
                         source = f"body order after {source}"
@@ -550,6 +600,8 @@ class Router:
         # Clone/start is slow under load; doing it inside the grant loop burned
         # the skew window so later threads never got a lease this generation.
         for strand, thread, gen, choice, declared in pending:
+            if holding:
+                self.keep()
             facts = _start(home, strand, thread, gen, bodies, facts, choice,
                            repos=declared, reader=self.reader)
         if not holding or not self.armed():
@@ -788,6 +840,10 @@ class Router:
                     from .project import reply_channels
                     if event_id and reply_channels(facts).get(fact.data.get("re")) == to:
                         context["re"] = event_id
+                # The chat reads words; the ledger letter keeps its ids and links,
+                # and a reply binds by the platform receipt and those links.
+                from .plain import for_person
+                body = for_person(body)
                 status, speech, unsure = speak(
                     self.home, self.lease, key, body, channel=str(to), context=context,
                     authorize=self.armed,
@@ -802,6 +858,16 @@ class Router:
                 facts.append(offered(self.home, person, key))
             if status == "not-sent":
                 tell("speech-refused", f"was not sent: {speech.data['reason']}", fresh)
+            carried = speech.data.get("attach") if speech is not None else None
+            if status == "sent" and carried and not carried["sent"]:
+                # The text reached the person; the file did not. Only the
+                # drafting thread can send it again or link it instead.
+                from .loom import notice
+                notice(self.home, facts, "file-refused", key,
+                       f"your message {key} to {to} went, but its file {carried['name']} "
+                       f"did not: {carried['why']}",
+                       "send the file again if it still matters, or link it; the text is not resent",
+                       thread=threads.get(fact.by.removeprefix("strand:")), about=fact, passive=True)
             if unsure:
                 tell("maybe-sent", f"may or may not have arrived: letter {', '.join(unsure)} "
                      "was attempted and no receipt came back", fresh)

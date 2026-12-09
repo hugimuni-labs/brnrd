@@ -8,7 +8,7 @@ let B;
 before(async () => (B = await open()));
 after(() => B?.close());
 
-test('a held agree shows sending, is disabled, and three presses send one letter', async () => {
+test('a held agree is disabled at once, and three presses send one letter', async () => {
 	const posts = [];
 	let release;
 	const held = new Promise((r) => (release = r));
@@ -17,22 +17,20 @@ test('a held agree shows sending, is disabled, and three presses send one letter
 		await held;
 		await route.continue();
 	});
-	const calls = B.page.locator('[data-column="inbox"] .calls');
-	await calls.locator('.cfold').click();
-	const agree = calls.locator('.call:not(.ask):not(.shut) [data-act="agree"]');
-	const wish = await agree.locator('xpath=ancestor::div[@data-wish][1]').getAttribute('data-wish');
-	await agree.click();
-	const btn = calls.locator(`.call[data-wish="${wish}"] [data-act="agree"]`);
+	// the phone's card, in the desktop's first column
+	const wish = 'w-bravo0000000';
+	const card = B.page.locator(`#overview [data-yours-wish="${wish}"]`);
+	const btn = card.locator('[data-act="agree"]');
+	await btn.click();
 	await B.page.waitForFunction(
-		(w) => document.querySelector(`.call[data-wish="${w}"] [data-act="agree"]`)?.disabled,
+		(w) => document.querySelector(`[data-yours-wish="${w}"] [data-act="agree"]`)?.disabled,
 		wish
 	);
-	equal((await btn.innerText()).trim(), 'sending…');
 	await btn.click({ force: true });
 	await btn.click({ force: true });
 	equal(posts.length, 1, 'one POST while the first is in flight');
 	release();
-	await B.page.waitForSelector(`.call.shut[data-wish="${wish}"]`);
+	await card.waitFor({ state: 'detached' });
 	equal(posts.length, 1);
 	equal(posts[0].wish, wish);
 	equal(posts[0].verdict, 'agree');

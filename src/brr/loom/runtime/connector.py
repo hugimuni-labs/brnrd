@@ -13,6 +13,7 @@ from pathlib import Path
 
 from brr.daemon2.facts import Fact, union
 from .adapters import resolve
+from . import drafts
 from .config import config_path, load_config, read_array
 from .home import HOME_THREAD, atomic_write, channel_parts, mint
 from .labels import guard_off, is_stranger
@@ -20,7 +21,7 @@ from .ledger import append, read_facts
 from .port import clean_accepts, parse_frontmatter
 from .project import fold, sender_threads
 from .refs import link, miss_words
-from .wishes import wishes
+from .wishes import delivery_id, wishes
 
 
 def instances(home):
@@ -128,22 +129,35 @@ def ingest(home, name, fm, attachments, authorize=None):
     ident = fm['id']
     source_id = f'source:{name}:{ident}'
     facts = read_facts(home)
+    if fm["kind"] in drafts.KINDS:
+        platform, _chat = channel_parts(fm["to"], home)
+        raw_sender = fm.get("from", "")
+        sender = _sender(home, platform, raw_sender.partition(":")[2]
+                         if raw_sender.startswith(platform + ":") else None)
+        drafts.ingest(home, fm, sender, facts)
+        return
     source = next((f for f in facts if f.id == source_id), None)
     # The same message through a twin door, or a new lead's stale cursor, is held already.
     from .connector_ownership import twins
     held = {f'source:{twin}:{ident}' for twin in twins(home, name)}
     if source is None and held and any(f.id in held for f in facts):
         return
-    binding = reply_for_message(facts, source.data['channel'] if source else fm['to'],
-                                source.data.get('re') if source else fm.get('re'))
+    action = source.data.get("ask_action") if source else fm.get("ask_action")
+    if action is not None:
+        _ingest_ask_action(home, name, fm, facts, source, source_id, action, authorize)
+        return
+    answered = source.data.get('re') if source else fm.get('re')
+    binding = (reply_for_letter(facts, answered)
+               or reply_for_message(facts, source.data['channel'] if source else fm['to'], answered))
     if source is None:
         platform, chat = channel_parts(fm['to'], home)
         raw_sender = fm.get('from', '')
         sender = _sender(home, platform, raw_sender.partition(':')[2]
                          if raw_sender.startswith(platform + ':') else None)
         clean = clean_accepts(home.root / 'self', fm['kind'], fm.get('refs', '').split(), fm['body'])
-        # A connector may name the thread a letter was written on; else route it.
-        to = (f"thread:{fm['thread']}" if fm.get('thread') else
+        # A connector may name the thread a letter was written on; else route it. A reply written in the
+        # conversation (the main thread) goes where the letter it answers lives, as a chat's reply does.
+        to = (f"thread:{fm['thread']}" if fm.get('thread') and not (binding and fm['thread'] == home.main_thread()) else
               route_bare(facts, f'{platform}/{chat}', binding[1] if binding else None,
                          home.main_thread()))
         # A bare yes in reply to a delivery letter is the agree it asked for.
@@ -155,6 +169,15 @@ def ingest(home, name, fm, attachments, authorize=None):
             to = f'thread:{owner.thread}'
         if not home.routable(to.removeprefix('thread:')):
             to = f'thread:{home.main_thread()}'
+        # An aside skips the inbox: its own small thread, opened by the person (aside.py).
+        aside, refused = None, None
+        if fm.get('aside') == 'yes' and sender.startswith('person:') and not fm.get('verdict'):
+            from .aside import AsideRefused, open_aside
+            try:
+                aside = open_aside(home, facts, source_id, sender, fm['body'])
+                to = f'thread:{aside}'
+            except AsideRefused as exc:
+                refused, to = str(exc), f'thread:{home.main_thread()}'
         blobs, blob_ids = [], []
         for index, path in enumerate(attachments):
             payload = path.read_bytes()
@@ -172,9 +195,20 @@ def ingest(home, name, fm, attachments, authorize=None):
                     **{'from': sender}, text=fm['body'], blobs=blobs, to=to,
                     label=dict(taint=not clean and not guard_off(home.root / 'self') and (sender.startswith('stranger:') or
                                is_stranger(sender, home.root / 'self')), audience=['self']))
+        if (draft_id := fm.get("from_draft")) and sender.startswith("person:"):
+            if not re.fullmatch(drafts.ID, draft_id):
+                raise ValueError("invalid from_draft")
+            if any(f.kind == "draft" and f.data["id"] == draft_id and f.by != sender for f in facts):
+                raise ValueError("draft belongs to another person")
+            if not any(f.kind == "draft.sent" and f.data["id"] == draft_id for f in facts):
+                data["from_draft"] = draft_id
         if fm.get('re'):
             data['re'] = fm['re']
-        for key in ('wake', 'wish', 'verdict'):
+        if aside:
+            data['aside'] = aside
+        if refused:
+            data['aside_refused'] = refused
+        for key in ('wake', 'wish', 'verdict', 'delivery_id'):
             if fm.get(key):
                 data[key] = fm[key]
         if fm.get('missing'):
@@ -185,7 +219,7 @@ def ingest(home, name, fm, attachments, authorize=None):
                                    for i, _, b in (item.partition(':') for item in fm['large'].split())]
         if clean:
             data.update(clean=fm['kind'], refs=fm['refs'].split())
-        # A ref that names nothing never refuses his letter: it lands without that link.
+        # A ref that names nothing never refuses the person's letter: it lands without that link.
         from .lifecycle import main_snapshot
         links, misses = link(facts, main_snapshot(home), fm['body'])
         if links:
@@ -201,14 +235,38 @@ def ingest(home, name, fm, attachments, authorize=None):
         sender = data['from']
         fields = dict(id=letter_id, **{'from': sender}, to=data['to'], body=data['text'],
                       cites=source.id, label=data['label'])
+        scope = data.get('delivery_id')
+        if scope and delivery_id(wishes(facts).get(data.get('wish'))) != scope:
+            # Preserve the person's words when the delivery changed in transit.
+            data = {k: v for k, v in data.items() if k != 'verdict'}
         if binding:
             fields['re'] = str(binding[0].data.get('id') or binding[0].id)
-        for key in ('clean', 'refs', 'links', 'wake', 'wish', 'verdict'):
+        for key in ('clean', 'refs', 'links', 'wake', 'wish', 'verdict', 'delivery_id'):
             if key in data:
                 fields[key] = data[key]
+        if data.get('channel'):
+            fields['place'] = data['channel']
         require(home, name, authorize)
         append(home, Fact(kind='letter', by=f'loom:{home.install_id()}', id=letter_id,
                           after=(source.id,), data=fields))
+        # Most letters are the inbox's. Reading the ledger again to learn that
+        # is the cost the review refused: the letter's own `to` already says.
+        if data.get('aside') or data.get('aside_refused'):
+            from .aside import line
+            from .loom import notice
+            what = (line(data['aside'], sender, data['text']) if data.get('aside') else
+                    f"aside refused for {letter_id} from {sender}: {data['aside_refused']}; it landed here")
+            notice(home, read_facts(home), 'aside', letter_id, what,
+                   'nothing owed: the aside answers the person itself' if data.get('aside')
+                   else 'answer the letter here, as any other', thread=home.main_thread(), passive=True)
+        elif 'verdict' not in fields and fields.get('to') != f'thread:{home.main_thread()}':
+            from .loom import route_header
+            fresh = read_facts(home)
+            route_header(home, fresh, next(f for f in fresh if f.id == letter_id),
+                         'thread' if fm.get('thread') else 'reply')
+    if draft_id := source.data.get("from_draft"):
+        append(home, Fact(kind="draft.sent", by=source.data["from"], id=f"draft.sent:{draft_id}",
+                          data={"id": draft_id, "letter": letter_id}, after=(letter_id,)))
     if binding and binding[0].by.startswith("loom:") and binding[0].id.startswith("loom/confirm-asked-"):
         from .grants import owners
         from .loom import notice
@@ -230,13 +288,16 @@ def ingest(home, name, fm, attachments, authorize=None):
                    about=letter, channel=source.data['channel'], passive=True)
     # A person's agree on a delivered wish is its acceptance; a correct is the letter.
     verdict_id = f'wish.verdict:{letter_id}'
-    if (source.data.get('verdict') == 'agree' and source.data['from'].startswith('person:')
+    scope = source.data.get('delivery_id')
+    current_delivery = not scope or delivery_id(wishes(facts).get(source.data.get('wish'))) == scope
+    if (current_delivery and source.data.get('verdict') == 'agree' and source.data['from'].startswith('person:')
             and not any(f.id == verdict_id for f in facts)):
         wish = wishes(facts).get(source.data.get('wish'))
         if wish is not None and wish.state in {'delivered', 'expired'}:
             append(home, Fact(kind='wish.verdict', by=source.data['from'], id=verdict_id,
-                              data={'wish': wish.id, 'as': 'accepted', 'evidence': 'word', 'ref': letter_id}))
-    if source.data.get('verdict') and source.data['from'].startswith('person:'):
+                              data={'wish': wish.id, 'as': 'accepted', 'evidence': 'word', 'ref': letter_id,
+                                    **({'delivery_id': scope} if scope else {})}))
+    if current_delivery and source.data.get('verdict') and source.data['from'].startswith('person:'):
         heard(home, letter_id, source.data)
     if source.data.get('blobs_missing'):
         from .loom import notice
@@ -244,6 +305,64 @@ def ingest(home, name, fm, attachments, authorize=None):
                f"{name}: gave up on attachment(s) {source.data['blobs_missing']} of {letter_id} after 3 pulls",
                'ask the sender to send the files again if they matter',
                thread=source.data['to'].removeprefix('thread:'))
+
+
+def _ingest_ask_action(home, name, fm, facts, source, source_id, action, authorize):
+    """The typed action binds to the ask without becoming an ordinary person reply."""
+    from .ask_actions import action_message_id, answer_matches, apply_ask_action, check_action, resident_close
+    from .board import person_of
+    from .connector_ownership import require
+    from .lifecycle import main_snapshot
+    from .wishes import waits_on
+
+    if source is None:
+        platform, chat = channel_parts(fm["to"], home)
+        prefix = platform + ":"
+        raw = fm.get("from", "")
+        sender = _sender(home, platform, raw.removeprefix(prefix) if raw.startswith(prefix) else None)
+        wish = fm.get("wish")
+        check_action(wish, action, verdict=fm.get("verdict"), aside=fm.get("aside"),
+                     from_draft=fm.get("from_draft"), delivery_id=fm.get("delivery_id"))
+        if not sender.startswith("person:"):
+            return
+        found = wishes(facts)
+        close = None
+        if action == "reopen":
+            from .project import reply_channels
+
+            item = found.get(wish)
+            if not (close := resident_close(item)):
+                return
+            chats = reply_channels(facts, home)
+            target = next((chats[s.letter] for s in reversed(item.says) if s.letter in chats), None)
+            head = person_dm(home, target) if target else "operator"
+            token = close["id"].removeprefix("wish.verdict:")
+            expected = action_message_id(wish, action, token)
+            if fm["id"].rsplit(":", 1)[-1] != expected:
+                return
+        else:
+            head = waits_on(found, main_snapshot(home), include_deferred=True).get(wish)
+        item = found.get(wish)
+        if not answer_matches(item, action, fm["id"].rsplit(":", 1)[-1]):
+            return
+        if head == "operator":
+            try:
+                head = "person:" + person_of(home, None)[0]
+            except LookupError:
+                return
+        if head != sender:
+            return
+        require(home, name, authorize)
+        source = append(home, Fact(kind="source", by=f"loom:{home.install_id()}", id=source_id, data={
+            "origin": f"{name}:{fm['id']}", "platform": platform, "chat": chat, "channel": fm["to"],
+            "from": sender, "text": fm["body"], "to": f"thread:{found[wish].thread}", "blobs": [],
+            "label": {"taint": False, "audience": ["self"]}, "wish": wish, "ask_action": action,
+            **({"close": close["id"]} if close else {}),
+            **({"presentation": item.presentation} if item and item.presentation else {}),
+        }))
+    require(home, name, authorize)
+    apply_ask_action(home, source.data["wish"], action, request_id=source.id,
+                     close=source.data.get("close"), source=source)
 
 
 def heard(home, letter_id, data):
@@ -256,11 +375,21 @@ def heard(home, letter_id, data):
     from .loom import notice
     facts = read_facts(home)
     found = wishes(facts).get(data.get('wish'))
+    from .waits import board_press
+    if found is not None and found.answered_by == 'press' and board_press(letter_id, data):
+        if not any(f.kind == 'note' and f.data.get('re') == letter_id for f in facts):
+            append(home, Fact(kind='note', by=f'loom:{home.install_id()}', id=f'note:verdict:{letter_id}',
+                              data={'re': letter_id, 'body': 'the ask closure carries this board press'}))
+        return
     line = f' "{found.line}"' if found is not None and found.line else ''
     thread = data['to'].removeprefix('thread:')
     words = f"verdict: {data['verdict']} on {data['wish']}{line} from {data['from']} ({letter_id})"
     # A correct is itself the letter owed on its thread; that thread needs no notice of it.
-    targets = {home.main_thread()} | ({thread} if data['verdict'] == 'agree' else set())
+    # Nor does a closed thread need one of an agree: no body reads it there, so it would
+    # climb to an open ancestor and reach the inbox beside the inbox's own.
+    from .lifecycle import CLOSED, read_thread
+    closed = (read_thread(home, thread) or {}).get('status') in CLOSED
+    targets = {home.main_thread()} | ({thread} if data['verdict'] == 'agree' and not closed else set())
     if data['verdict'] == 'agree':
         if not any(f.kind == 'note' and f.data.get('re') == letter_id for f in facts):
             append(home, Fact(kind='note', by=f'loom:{home.install_id()}', id=f'note:verdict:{letter_id}',
@@ -315,12 +444,13 @@ def drain(home, name, drop, failures=None, authorize=None):
             return
         attachments = path.with_suffix('.d')
         valid = False
+        fm = {}
         try:
             fm = addressed(name, parse_frontmatter(path.read_text(encoding='utf-8')))
             if path.is_symlink() or fm.get('id') != path.stem or not re.fullmatch(r'[A-Za-z0-9_%:#.-]+', fm.get('id', '')) or not fm.get('kind'):
                 raise ValueError('letter requires a safe id and kind')
             channel_parts(fm['to'], home)
-            if fm['kind'] != 'letter' and not clean_accepts(
+            if fm['kind'] not in drafts.KINDS | {'letter'} and not clean_accepts(
                     home.root / 'self', fm['kind'], fm.get('refs', '').split(), fm['body']):
                 raise ValueError('kind must be letter or a clean letter with valid refs')
             if fm.get('missing') and not all(n.isdecimal() for n in fm['missing'].split()):
@@ -356,8 +486,9 @@ def drain(home, name, drop, failures=None, authorize=None):
                 atomic_write(target.with_suffix('.failures'), str(failures[path]))
             path.replace(target)
             from .loom import notice
-            notice(home, read_facts(home), 'connector-reject', f'{name}:{path.stem}',
-                   f'{name}: refused {path.name}: {exc}', 'repair the refused letter before resubmitting', taint=True)
+            if fm.get("kind") not in drafts.KINDS:
+                notice(home, read_facts(home), 'connector-reject', f'{name}:{path.stem}',
+                       f'{name}: refused {path.name}: {exc}', 'repair the refused letter before resubmitting', taint=True)
         else:
             path.unlink()
             if attachments.exists():
@@ -418,6 +549,29 @@ def _agree(facts, letter, body) -> dict:
     return {'verdict': 'agree', 'wish': delivered[0]} if len(delivered) == 1 else {}
 
 
+def reply_for_letter(facts, letter_id):
+    """The letter a ledger id names and its thread: the board answers the letter it shows, whatever door it left by.
+
+    A letter of a strand lives in that strand's thread, one the loom wrote in the home thread, a person's in the
+    thread it was sent to. None when no accepted letter has that id (a channel's native id falls to the receipts).
+    """
+    if not letter_id:
+        return None
+    ordered = union(facts)
+    letter = next((f for f in fold(ordered).accepted
+                   if f.kind == 'letter' and str(f.data.get('id') or f.id) == str(letter_id)), None)
+    if letter is None:
+        return None
+    if letter.by.startswith('strand:'):
+        thread = sender_threads(ordered).get(letter.by.removeprefix('strand:'))
+    elif letter.by.startswith('loom:'):
+        thread = HOME_THREAD
+    else:
+        to = str(letter.data.get('to') or '')
+        thread = to.removeprefix('thread:') if to.startswith('thread:') else None
+    return letter, thread
+
+
 def reply_for_message(facts, channel, message_id):
     """The outbound letter and its thread, bound by a trusted same-chat receipt."""
     if message_id not in (None, ''):
@@ -435,8 +589,8 @@ def thread_for_message(facts, channel, message_id):
 def route_bare(facts, chat, reply_thread=None, fallback='inbox'):
     """A reply's thread, else the home thread: never the last thread that spoke.
 
-    His rule (5474, 5482): any thread may write him, but only a reply-to carries
-    his answer back there; every other letter of his is the inbox's to place.
+    The person's rule (5474, 5482): any thread may write to them, but only a reply-to carries
+    their answer back there; the inbox places their other letters.
     """
     try:
         _platform, chat_id = channel_parts(f'channel:{chat}')

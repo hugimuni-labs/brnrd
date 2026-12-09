@@ -53,6 +53,7 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping
 
 from . import items as items_mod
+from . import marks
 
 DEFAULT_STALE_AFTER_DAYS = 60
 STALE_CONFIG_KEY = "asks.stale_after_days"
@@ -1126,7 +1127,7 @@ def render(
         )
 
     for g in goals:
-        lines.append(f"◎ {g['id']} · {_clip(g['title'])}")
+        lines.append(f"{marks.glyph('goal')} {g['id']} · {_clip(g['title'])}")
         goal_line = " · ".join(v for v in (g.get("metric"), g.get("target"), g.get("horizon")) if v)
         lines.append(f"    {goal_line or '(no metric · target · horizon)'}")
     if goals:
@@ -1139,5 +1140,8 @@ def render(
         lines.extend(line(r) for r in stale)
     if closed:
         lines.append("── done / retired ──")
-        lines.extend(f"{'✕' if r['retired'] else '✓'} {line(r)}" for r in closed)
+        lines.extend(
+            f"{marks.glyph(*marks.item_mark(r['type'], 'done'))} {line(r)}{' · retired' if r['retired'] else ''}"
+            for r in closed
+        )
     return "\n".join(lines)

@@ -10,10 +10,16 @@ after the person dropped or answered the ask; a different error on the same
 collector ends the old ask and files a fresh one; a reading with windows and
 no error ends the open ask as moot, and is kept (``<shell>.clean``) so the
 same error coming back after it is a new fault that asks again, whatever the
-person did with the last ask. The marker is this home's: a router that moves
+person did with the last ask. A reading whose state is ``unmetered``, with no
+error and no windows, is a known steady state: the open ask ends (``is
+unmetered``), nothing is filed, and the same marker is written so a later
+error is a new fault. The marker is this home's: a router that moves
 to another install has none there and stays quiet, the side that never asks
-twice. One reading is no error: a network blip heals by
-the next refresh, so an error asks only once two readings carry it.
+twice. An actionable error asks only once two readings carry it. Grok billing
+failures without evidence of an authentication problem stay on the fuel display.
+The ask is mailed only for a shell this home has run a body on (a lease with
+that shell) or one the person named in their preferences or config; another
+shell's ask stays on the board and in the ledger.
 """
 
 from __future__ import annotations
@@ -34,6 +40,13 @@ FIXES = {
     "claude": "log in to claude again (`claude`, then /login)",
     "codex": "log in to codex again (`codex login`), or check the account it runs on",
 }
+# Keep ambiguous billing and transport failures on the fuel display.
+_GROK_AUTH_ERRORS = (
+    "grok billing HTTP 401;",
+    "grok access key absent or auth.json unreadable",
+    "grok first-party access key absent",
+    "grok access key expired;",
+)
 #: How many refreshes in a row must carry the same error before it is an ask.
 READINGS = 2
 #: The drop ref that marks an ask the loom ended; the same error may ask again after it.
@@ -99,19 +112,22 @@ def observe_collectors(home, facts, armed: bool):
             continue
         error = _held(home, shell, payload)
         clean = not payload.get("error") and bool(payload.get("windows"))
-        if clean and float(payload["at"]) > _last_clean(home, shell):
+        # No windows and no error is unknown, unless the collector named unmetered.
+        unmetered = usage.known_unmetered(payload) and not payload.get("windows")
+        if (clean or unmetered) and float(payload["at"]) > _last_clean(home, shell):
             from .home import atomic_write
             atomic_write(_clean_path(home, shell), f"{payload['at']}\n")
-        if error is None and not clean:
+        if error is None and not clean and not unmetered:
             continue
         found = told(facts)
         parent = next((w.id for w in found.values() if (w.thread, w.line) == (thread, FUEL_WISH)), None)
         mine = sorted((w for w in found.values() if parent and w.parent == parent
                        and w.line.startswith(_prefix(shell))), key=lambda w: (w.born, w.id))
-        want = line(shell, error) if error else None
+        actionable = error and (shell != "grok" or error.startswith(_GROK_AUTH_ERRORS))
+        want = line(shell, error) if actionable else None
         for ask in mine:
             if ask.open and ask.line != want:
-                why = "reads again" if clean else "fails otherwise now"
+                why = "is unmetered" if unmetered else "reads again" if clean else "fails otherwise now"
                 facts.append(append(home, Fact(kind="wish.verdict", by=by, id="wish.verdict:" + mint(12), data={
                     "wish": ask.id, "as": "dropped", "evidence": "word", "ref": MOOT + why})))
         if want is None:
@@ -133,8 +149,25 @@ def observe_collectors(home, facts, armed: bool):
         facts.append(append(home, Fact(kind="wish", by=by, id=ident, data={
             "wish": ident, "says": [], "from": "resident", "line": want, "thread": thread,
             "parent": parent})))
-        _mail(home, facts, ident, want, thread)
+        if shell in _known(home, facts):
+            _mail(home, facts, ident, want, thread)
+        else:
+            from .loom import _log
+            _log(home, f"collectors: ask {ident} is on the board only: no {shell} body ran in this home")
     return facts
+
+
+def _known(home, facts) -> set[str]:
+    """The shells this home has used or the person named: a lease's shell, or a hand-set preference.
+
+    A collector reads whatever key the machine holds; an engine the person never
+    set up is not theirs to be told about. ``bodies.order`` does not count: setup
+    writes every ranked shell there, installed or not.
+    """
+    from .adapters import named_shells
+    from .ledger import kind_facts
+    ran = {str(f.data.get("shell")) for f in kind_facts(facts, "lease")}
+    return ran | named_shells(home)
 
 
 def _mail(home, facts, ident: str, what: str, thread: str) -> None:

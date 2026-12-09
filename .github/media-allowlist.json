@@ -1,1 +1,10 @@
-{}
+{
+  "src/frontend/static/pricing-band.jpg": {
+    "max_bytes": 100000,
+    "reason": "The still behind the /pricing band, served by the site at /pricing-band.jpg; the page cannot render its look without it, and a link to another repository would make the page depend on a raw GitHub URL"
+  },
+  "src/frontend/static/landing-poster.jpg": {
+    "max_bytes": 16384,
+    "reason": "The landing's first paint: a still of the scene under the canvas until WebGL draws, and the whole background where it cannot"
+  }
+}

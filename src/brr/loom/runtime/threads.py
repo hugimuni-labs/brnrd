@@ -1,22 +1,29 @@
 """One derived view of threads, shared by the CLI and opener boundaries."""
 
-import json
+import subprocess
+import tempfile
 import time
 from datetime import datetime
 
 from .adapters import body_label
-from .home import Home, thread_of
+from .home import Home, is_git, thread_of
 from .ledger import LedgerView
-from .lifecycle import CLOSED, read_thread, main_snapshot, main_tree, readme_at
+from .lifecycle import CLOSED, read_thread, main_snapshot, main_tree, progressed, readme_at
 from .owners import active_owners, letter_owners, thread_axes, unanswered_by_thread
 from .project import cached_projection, fold, sender_threads
-from .selfrepo import git
+from .selfrepo import SelfError, _env_without_pin, git
+from .tick_inputs import input_stat, read_json
 
 
 # Main changes on a landed commit, not on every router tick. Cache only its
 # derived rows; liveness, owed mail, and age are always read afresh.
 _MAIN = {}
 _ROWS = {}
+
+# Above this many unread rows one pass over main's history is cheaper than a
+# ``git log`` or two for each: a pass was 3 s where a call was 0.45 s (2026-12-07).
+BULK_ROWS = 8
+_READMES_SPEC = ':(glob)threads/*/README.md'
 
 
 def _at(fact) -> float:
@@ -41,6 +48,49 @@ def _body_choice(seat: str) -> str:
         if colon and key.strip() == 'body':
             choice = value.strip().strip('"')
     return choice
+
+
+def _newest(repo, tip: str, fmt: str, *how: str) -> dict[str, str]:
+    """For each thread README, ``fmt`` of the newest commit ``how`` lists it under.
+
+    Read as git writes it, one commit at a time: the pass grows with history, so
+    each commit is a progress point and no timeout ends a pass still moving.
+    """
+    argv = ['git', '-c', 'core.quotepath=off', 'log', f'--format=@{fmt}', '--name-only', *how,
+            tip, '--', _READMES_SPEC]
+    found, value = {}, ''
+    with tempfile.TemporaryFile('w+') as errors:
+        with subprocess.Popen(argv, cwd=repo, env=_env_without_pin(), stdout=subprocess.PIPE,
+                              stderr=errors, text=True) as proc:
+            for line in proc.stdout:
+                line = line.rstrip('\n')
+                if line.startswith('@'):
+                    value = line[1:]
+                    progressed()
+                elif line:
+                    found.setdefault(line, value)
+        if proc.returncode:
+            errors.seek(0)
+            raise SelfError(f"git log ({repo}) -> {proc.returncode}: {errors.read().strip()}")
+    return found
+
+
+def _history(repo, tip: str, paths: list[str]):
+    """``(stamps, dates)`` for rows being built: each README's last commit time, and
+    the day of the last commit whose own change to it touched a ``status:`` line.
+
+    ``--no-renames`` keeps a moved README an added file, as a one-path log sees it.
+    ``-c`` lists a merge under a README that differs from every parent.
+    """
+    if len(paths) > BULK_ROWS:
+        stamps = _newest(repo, tip, '%ct', '--no-renames', '-c')
+        dates = _newest(repo, tip, '%cs', '--no-renames', '-G', '^status:')
+        return stamps.get, dates.get
+
+    def one(path, *how):
+        return git(repo, 'log', '-1', *how, tip, '--', path).stdout.strip()
+    return (lambda path: one(path, '--format=%ct'),
+            lambda path: one(path, '-G', '^status:', '--format=%cs'))
 
 
 def _table_inputs(facts, main):
@@ -84,7 +134,7 @@ def thread_table(home: Home, facts: list, opened_by: str | None = None) -> list[
     """
     from .loom import body_alive
     repo = home.root / 'self'
-    versioned = (repo / '.git').exists()
+    versioned = is_git(repo)
     # One read of main feeds both the axes and the rows: a thread opened
     # between two reads would have a row and no axes.
     tip, blobs = main_tree(repo) if versioned else (None, {})
@@ -95,7 +145,13 @@ def thread_table(home: Home, facts: list, opened_by: str | None = None) -> list[
         names = (list(blobs) if versioned
                  else [p.relative_to(repo).as_posix() for p in (repo / 'threads').glob('*/README.md')])
         snapshot, kept = [], {}
+        if versioned:
+            known = _ROWS.get(repo, {})
+            unread = [p for p in names if p.count('/') == 2 and p.endswith('/README.md')
+                      and (p.split('/')[1], blobs[p], blobs.get(f"threads/{p.split('/')[1]}/seat")) not in known]
+            stamp_of, date_of = _history(repo, tip, unread)
         for path in names:
+            progressed()
             parts = path.split('/')
             if len(parts) != 3 or parts[2] != 'README.md':
                 continue
@@ -111,10 +167,8 @@ def thread_table(home: Home, facts: list, opened_by: str | None = None) -> list[
                     if not data:
                         continue
                     text = git(repo, 'cat-file', 'blob', seat_blob).stdout if seat_blob else ''
-                    stamp = git(repo, 'log', '-1', '--format=%ct', tip, '--', path).stdout.strip()
-                    created = float(stamp or time.time())
-                    date = (git(repo, 'log', '-1', '-G', '^status:', '--format=%cs', tip, '--', path).stdout.strip()
-                            if data['status'] in CLOSED else '')
+                    created = float(stamp_of(path) or time.time())
+                    date = (date_of(path) or '') if data['status'] in CLOSED else ''
                     row = (data, _body_choice(text), created, date)
                 kept[key] = row
                 snapshot.append((thread, *row))
@@ -135,10 +189,10 @@ def thread_table(home: Home, facts: list, opened_by: str | None = None) -> list[
     from .receipts import receipts
     shipped = receipts(facts, home.install_id())
     cards = pr_cards(home)
-    from .waits import live
+    from .waits import parker, unresolved
     from .wishes import _short, progress
-    parked = {wish.thread: _short(read['reading'].removeprefix('waiting:').strip(), 60)
-              for wish, read in sorted(live(told), key=lambda row: row[1]['at'])}
+    parked = {parker(home, facts, wish, read): _short(read['reading'].removeprefix('waiting:').strip(), 60)
+              for wish, read in sorted(unresolved(told, facts), key=lambda row: row[1]['at'])}
     for thread, data, choice, created, date in _MAIN[repo][1]:
         if opened_by is not None and (data.get('opened-by') or '—') != opened_by:
             continue
@@ -154,6 +208,7 @@ def thread_table(home: Home, facts: list, opened_by: str | None = None) -> list[
             shell = latest.data['shell']
             seat = body_label(shell, latest.data.get('core', ''))
         last = activity.get(thread, created)
+        rest = ''
         if data['status'] in CLOSED:
             count = len(axes[thread]['letters'])
             if axes[thread]['cause'] == 'stopped':
@@ -166,13 +221,18 @@ def thread_table(home: Home, facts: list, opened_by: str | None = None) -> list[
             value = axes[thread]['cause']
         elif strand and body_alive(home.room(strand)):
             path = home.room(strand) / 'port/jack-state.json'
-            try:
-                jack = json.loads(path.read_text())
-                recent = max(boundary.get(strand, 0), path.stat().st_mtime)
-            except (OSError, ValueError):
-                jack, recent = {}, boundary.get(strand, 0)
+            valid, jack = read_json(path)
+            stamp = input_stat(path)
+            recent = boundary.get(strand, 0)
+            if valid and stamp is not None:
+                recent = max(recent, stamp[0] / 1e9)
+            else:
+                jack = {}
             if not count or jack.get('stop_blocks'):
                 value = 'holding'
+                if jack.get('held_at'):
+                    from .jack import rest_reason
+                    rest = rest_reason(jack, state.holder[thread][1])
                 from .usage import fuel
                 if shell not in tanks:
                     tanks[shell] = fuel(home, shell) if shell else ''
@@ -189,7 +249,7 @@ def thread_table(home: Home, facts: list, opened_by: str | None = None) -> list[
             value = 'idle ' + _age(now - last) if cause == 'idle' else cause
         rows.append({'thread': thread, 'seat': seat, 'now': value, 'owed': count, 'unanswered': len(unanswered.get(thread, ())),
                      'opened-by': data.get('opened-by') or '—', 'opened-for': why, 'plan': plan_word(told, thread),
-                     'status': data['status'], **{k: axes[thread][k] for k in ('owed-by', 'restart', 'control')},
+                     'status': data['status'], 'rest': rest, **{k: axes[thread][k] for k in ('owed-by', 'restart', 'control')},
                      'receipts': '; '.join(r.line() for r in shipped.get(thread, ())) or '—',
                      'prs': [card for r in shipped.get(thread, ()) if not r.merge_commit
                              and (card := pr_word(r.number, cards.get(f'{r.repo}#{r.number}'), now))],
@@ -208,10 +268,8 @@ def thread_table(home: Home, facts: list, opened_by: str | None = None) -> list[
 
 def pr_cards(home: Home) -> dict[str, dict]:
     """``loom/prs.json``: what the waits watcher last read of each open pull request."""
-    try:
-        return json.loads((home.root / 'loom' / 'prs.json').read_text())
-    except (OSError, ValueError):
-        return {}
+    valid, cards = read_json(home.root / 'loom' / 'prs.json')
+    return cards if valid else {}
 
 
 def pr_word(number: int, card: dict | None, now: float) -> str:

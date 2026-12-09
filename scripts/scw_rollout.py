@@ -96,6 +96,18 @@ SETTLE_TIMEOUT_S = 300.0
 PATCH_ATTEMPTS = 6
 PATCH_BACKOFF_S = 10.0
 POLL_INTERVAL_S = 5.0
+# A healthy revision is ready in ~40 s (median of 527 rollouts, 2026-10-24 to
+# 2026-12-08; p90 58 s). Past this, the three that took 220 s or more each
+# came with brnrd.dev stalling or refusing (deploy-gap in the resident's
+# self, 2026-12-08), so the log says so while it is happening.
+SLOW_START_WARN_S = 120.0
+SLOW_START_RISK = (
+    "the new revision has not opened its port; while it waits, the live "
+    "revision can stall or refuse requests (503 'Connection refused'). "
+    "Check https://brnrd.dev/healthz now, and read this container's logs in "
+    "Scaleway Cockpit (Serverless Containers > the container > Logs) for the "
+    "startup line that is waiting"
+)
 
 
 class ApiError(Exception):
@@ -262,6 +274,7 @@ def wait_settled(
     token: str,
     *,
     timeout_s: float = SETTLE_TIMEOUT_S,
+    warn_after_s: float | None = None,
     sleep=None,
     now=None,
 ) -> str:
@@ -274,19 +287,34 @@ def wait_settled(
     a default bound at definition time captures the real ``time.sleep`` and
     silently ignores a patched one, which is how a unit test comes to spend
     fifteen real seconds proving nothing.
+
+    ``warn_after_s`` is set for the wait after a PATCH: a revision that has
+    not settled by then is putting the live site at risk, and the log says
+    so once, at that moment, and again in the timeout error.
     """
     sleep = sleep or time.sleep
     now = now or time.monotonic
-    deadline = now() + timeout_s
+    start = now()
+    deadline = start + timeout_s
+    warned = False
     while True:
         status, _ = container_status(base, token)
         print(f"container status: {status or 'unknown'}", flush=True)
         if status in SETTLED:
             return status
+        elapsed = now() - start
+        if warn_after_s is not None and not warned and elapsed >= warn_after_s:
+            print(
+                f"::warning::still {status or 'unknown'!r} after {elapsed:.0f}s: "
+                f"{SLOW_START_RISK}",
+                flush=True,
+            )
+            warned = True
         if now() >= deadline:
+            risk = f"; {SLOW_START_RISK}" if warn_after_s is not None else ""
             raise SystemExit(
                 f"::error::container stayed in transient state "
-                f"{status or 'unknown'!r} for {timeout_s:.0f}s"
+                f"{status or 'unknown'!r} for {timeout_s:.0f}s{risk}"
             )
         sleep(POLL_INTERVAL_S)
 
@@ -330,7 +358,7 @@ def rollout(image: str, container_id: str, token: str) -> int:
         patch_image(base, token, image)
         # No POST /deploy — UpdateContainer redeploys, and chaining the two is
         # the documented source of `409 transient_state`.
-        status = wait_settled(base, token)
+        status = wait_settled(base, token, warn_after_s=SLOW_START_WARN_S)
     except ApiError as exc:
         print(f"::error::Scaleway refused the rollout: {exc}", flush=True)
         return 1

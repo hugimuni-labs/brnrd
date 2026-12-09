@@ -1,24 +1,70 @@
 #!/usr/bin/env python3
 """Sign this home in to brnrd.dev: an approval link, then the gate written for the relay.
 
-The handshake is ``brnrd account connect``'s own (``cloud.start_pair`` /
-``cloud.await_pair``), bound to the home's self repo. Its state lands in
-``<home>/loom/gates/``, and ``relay_state`` is set to ``<home>/loom`` so the
-relay's in/out read it. A home already connected (``gates.state_dir``: a
-``relay_state``, or a gate migrated into ``loom/gates``) is left alone.
+The handshake is ``cloud.start_pair`` / ``cloud.await_pair``, bound to the home's
+self repo. Its state lands in ``<home>/loom/gates/``, and ``relay_state`` is set
+to ``<home>/loom`` so the relay's in/out read it. A saved key the server still
+accepts is left alone. A key it refuses is said in plain words. Enter replaces
+it; n leaves it. A key the server does not answer is left alone.
 """
+import json
 import os
 import socket
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).parent))
+from common import refused_link
 from brr.gates import cloud
 from brr.loom.runtime import gates as home_gates
 from brr.loom.runtime.config import load_config, seed_config, set_value
 
+
+def _key_refused(state) -> bool:
+    """True only when brnrd.dev rejects the saved key. Unreachable is not a refusal."""
+    url = str(state.get('brnrd_url') or '').rstrip('/')
+    token = str(state.get('token') or '')
+    if not url or not token:
+        return False
+    try:
+        resp = cloud._send('GET', url + '/v1/daemons/whoami',
+                           headers={'Authorization': f'Bearer {token}'}, timeout=5)
+    except Exception:
+        return False
+    return resp.status_code in (401, 403)
+
+
+def _drop_refused_key(state_dir: Path) -> None:
+    """Forget a refused key so the sign-in below writes a new one."""
+    gates = Path(state_dir) / 'gates'
+    (gates / 'cloud.token').unlink(missing_ok=True)
+    path = gates / 'cloud.json'
+    try:
+        doc = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return
+    if isinstance(doc, dict) and 'token' in doc:
+        doc.pop('token', None)
+        path.write_text(json.dumps(doc) + '\n', encoding='utf-8')
+
+
 home = Path(os.environ['BRNRD_CONFIG']).parent.parent
-if home_gates.state_dir(home, load_config(home)) is not None:
-    sys.exit(0)
+held = home_gates.state_dir(home, load_config(home))
+if held is not None:
+    state = cloud._load_state_from_dir(held)
+    if not _key_refused(state):
+        sys.exit(0)
+    print('  ' + refused_link(state), flush=True)
+    print('  Enter links this computer again. n leaves the saved key.', flush=True)
+    try:
+        answer = sys.stdin.readline()
+    except KeyboardInterrupt:
+        sys.exit(130)
+    # A bare Enter is a newline. End of input is empty, and that is not a yes.
+    word = answer.strip().lower()
+    if answer == '' or word.startswith('n'):
+        sys.exit('The saved key was left in place. brnrd.dev still refuses it, so this door did not connect.')
+    _drop_refused_key(held)
 url = os.environ.get('BRNRD_URL', 'https://brnrd.dev').rstrip('/')
 self_brr = home / 'self' / '.brr'
 caps = cloud._repo_capabilities(self_brr)
@@ -30,22 +76,29 @@ body['kind'] = 'loom'
 try:
     pair = cloud.start_pair(url, body)
 except Exception as exc:
-    sys.exit(f'Could not reach {url}: {exc}')
-# A web page opens in this computer's browser: a QR code is only for a link into an app.
-print(f"  Open {pair['pair_url']} and sign in to approve this computer.", flush=True)
-print(f"  Only approve a code you started yourself: the page shows {pair['pair_code']}"
-      f" for {body.get('os_user', '?')} on {body.get('hostname', '?')}.", flush=True)
+    detail = str(exc)
+    if 'account connect' in detail:
+        detail = 'brnrd.dev did not answer'
+    sys.exit(f'Could not reach {url}: {detail}')
 try:
+    # The link is printed inside the try: a Ctrl-C the moment it shows is the same skip as one mid-wait.
+    # A web page opens in this computer's browser: a QR code is only for a link into an app.
+    print(f"  Open {pair['pair_url']} and sign in with GitHub to approve this computer.", flush=True)
+    print(f"  Only approve a code you started yourself: the page shows {pair['pair_code']}"
+          f" for {body.get('os_user', '?')} on {body.get('hostname', '?')}.", flush=True)
     status = cloud.await_pair(url, pair, timeout_s=float(os.environ.get('BRNRD_PAIR_TIMEOUT', 600)))
 except TimeoutError:
     sys.exit('The approval link was not approved in time; nothing was saved. Run brnrd setup again.')
+except KeyboardInterrupt:
+    # Ctrl-C skips this door: setup, in the same terminal, says so and asks what next.
+    sys.exit(130)
 state = dict(brnrd_url=url, token=status['daemon_token'], account_id=status.get('account_id'),
              repo_id=status.get('repo_id'), daemon_name=socket.gethostname() or 'loom',
              capabilities=caps, since=0)
 gates = home / 'loom'
-cloud._save_state_to_dir(gates, state)
 # The publish endpoints bind the token to the Daemon row /register creates.
 cloud._register(self_brr, state)
+cloud._save_state_to_dir(gates, state)
 seed_config(home)
 set_value(home, 'relay_state', str(gates))
 print(f"  Signed in to brnrd.dev ✓ (account {status.get('account_id')})", flush=True)

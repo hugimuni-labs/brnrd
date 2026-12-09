@@ -285,7 +285,7 @@ from brr.loom.runtime.fakebody import Ctx
 from brr.loom.runtime.home import atomic_write
 ctx = Ctx(Path(sys.argv[1]))
 checkout = ctx.room / "widget"
-if "cut from parent" in ctx.wake() or "Fresh reincarnation: start from main." in ctx.wake():
+if "taken from parent" in ctx.wake() or "Fresh molt: start from main." in ctx.wake():
     sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=checkout, text=True).strip()
     atomic_write(Path({str(received)!r}), json.dumps({{
         "sha": sha,
@@ -331,13 +331,16 @@ else:
         else:
             assert second["sha"] == first["sha"]
             assert second["kept"] == "kept\n"
-            assert "cut from parent" in second["wake"]
+            assert "taken from parent" in second["wake"]
         assert (loom.home.room(second["strand"]) / "self/threads/work/research.md").exists() is (not fresh)
-        assert (Path(first["room"]) / "self/threads/work/research.md").read_text() == "parent research"
         assert "runtime publish <name>" in second["wake"]
-        parent = Path(first["room"]) / "widget"
-        assert git(parent, "rev-parse", "HEAD").stdout.strip() == first["sha"]
-        assert (parent / "kept.txt").read_text() == "kept\n"
+        # A molt hands the parent's clones on whole (selfrepo.adopt_room); a fresh
+        # molt leaves them in the parent's room and starts from main.
+        holder = loom.home.room(second["strand"]) if not fresh else Path(first["room"])
+        assert (holder / "self/threads/work/research.md").read_text() == "parent research"
+        assert git(holder / "widget", "rev-parse", "HEAD").stdout.strip() == first["sha"]
+        assert (holder / "widget" / "kept.txt").read_text() == "kept\n"
+        assert (Path(first["room"]) / "self").exists() is fresh
     finally:
         loom.halt()
         kill_bodies(loom)

@@ -20,9 +20,17 @@ strand has not written the same one (class, target, letter) in the last
 :data:`SAME_ACT` seconds. The hook writes only once nothing else refuses the call.
 
 A bare number is the end of a letter id only for a letter of the last
-:data:`RECENT_DAYS` days: his Telegram letters ran through the numbers pull
-requests carry now, and "for 2771" meaning the PR must not lean on his letter
-2771 of last spring. An older or standing letter is cited by its full id.
+:data:`RECENT_DAYS` days: the person's Telegram letters ran through the numbers pull
+requests carry now, and "for 2771" meaning the PR must not lean on the person's letter
+2771 of last spring. An older or standing letter is cited by its full id, or by the
+section of the owner's agreement that cites it: ``agreement#merges`` names every letter the
+``{#merges}`` section of ``people/<name>/agreement.md`` on the self's main cites in brackets
+(``[4514, 10-19]``), at any age. Inside the agreement's brackets a number can only be a
+letter, which is the ambiguity the window guards against; a citation that names no owner
+letter still grants nothing.
+
+A standing grant (``grant.standing``, see :func:`check`) is cited as ``grant:<id>`` and
+stands for the person's letter it quotes; the rest of the rule is unchanged.
 """
 
 from __future__ import annotations
@@ -34,6 +42,8 @@ from pathlib import Path
 from typing import Iterable
 
 from brr.daemon2.facts import Fact
+
+from .home import is_git
 
 
 RECENT_DAYS = 30
@@ -84,7 +94,7 @@ def owners(self_repo: Path) -> set[str]:
     from .lifecycle import main_tip
     from .guards import _git
     self_repo = Path(self_repo)
-    if not (self_repo / ".git").exists():
+    if not is_git(self_repo):
         return set()
     tip = main_tip(self_repo)
     prior = _OWNERS.get(self_repo)
@@ -98,15 +108,63 @@ def owners(self_repo: Path) -> set[str]:
     return set(found)
 
 
-def letter_for(facts: Iterable[Fact], cited: str, owner: set[str], now: datetime | None = None) -> Grant | None:
+_ANCHOR = re.compile(r"^agreement#([A-Za-z0-9_-]+)$")
+
+
+def agreement_cites(self_repo: Path, owner: set[str], anchor: str) -> set[str]:
+    """The letters the ``{#anchor}`` section of each owner's agreement on the self's main
+    cites in brackets: numbers of three digits or more, and full ids. Dates (``10-19``)
+    and stems are not letters here."""
+    from .lifecycle import main_tip
+    from .guards import _git
+    self_repo = Path(self_repo)
+    if not is_git(self_repo):
+        return set()
+    tip = main_tip(self_repo)
+    found: set[str] = set()
+    for person in sorted(owner):
+        name = person.partition(":")[2]
+        shown = _git(self_repo, "show", f"{tip}:people/{name}/agreement.md")
+        if shown.returncode != 0:
+            continue
+        section: list[str] = []
+        inside = False
+        for line in shown.stdout.splitlines():
+            if line.startswith("## "):
+                inside = f"{{#{anchor}}}" in line
+                continue
+            if inside:
+                section.append(line)
+        for bracket in re.findall(r"\[([^\]]+)\]", "\n".join(section)):
+            for token in re.split(r"[\s,]+", bracket):
+                token = token.strip(".;()")
+                if re.fullmatch(r"\d{3,}", token) or ":" in token or "/" in token:
+                    found.add(token)
+    return found
+
+
+def standing_words(self_repo: Path, cited: str, owner: set[str]) -> set[str]:
+    """What each ``agreement#<anchor>`` word in ``cited`` names (:func:`agreement_cites`)."""
+    found: set[str] = set()
+    for word in re.split(r"[\s,]+", cited or ""):
+        match = _ANCHOR.match(word.strip(".,;()[]"))
+        if match:
+            found |= agreement_cites(self_repo, owner, match.group(1))
+    return found
+
+
+def letter_for(facts: Iterable[Fact], cited: str, owner: set[str], now: datetime | None = None,
+               standing: set[str] = frozenset()) -> Grant | None:
     """The newest owner letter ``cited`` names (a full id, or the number an id of the last
-    :data:`RECENT_DAYS` days ends with), unheld."""
+    :data:`RECENT_DAYS` days ends with), unheld. ``standing`` holds what the owner's
+    agreement cites (:func:`standing_words`): full ids, or numbers matched at any age."""
     from .dispositions import held
     facts = list(facts)
     since = (now or datetime.now(timezone.utc)) - timedelta(days=RECENT_DAYS)
     words = {w.strip(".,;()[]") for w in re.split(r"[\s,]+", cited or "") if w.strip(".,;()[]")}
-    if not words:
+    if not words or any(word.startswith('draft:') for word in words):
         return None
+    words = {word for word in words if not _ANCHOR.match(word) and not _GRANT_WORD.match(word)} | set(standing)
     waiting = held(facts)
     stamped = {}
     for f in facts:
@@ -124,7 +182,7 @@ def letter_for(facts: Iterable[Fact], cited: str, owner: set[str], now: datetime
             if not (tail.isdigit() and tail in words):
                 continue
             when = _when(f.at)
-            if when is None or when < since:
+            if tail not in standing and (when is None or when < since):
                 continue
         person = str(f.data.get("from") or "")
         if person not in owner or ident in waiting:
@@ -144,11 +202,26 @@ def record(home, strand: str, gen: int | None, thread: str, cls: str, target: st
 
 
 def refused(home, strand: str, gen: int | None, thread: str, cls: str, target: str) -> Fact:
-    """A final act stopped for want of his sentence: the other side of ``guard.granted``, counted by ``trust``."""
+    """A final act stopped for want of the person's sentence: the other side of ``guard.granted``, counted by ``trust``."""
     from .ledger import append
     from .home import mint
     return append(home, Fact(kind="guard.refused", by=f"strand:{strand}", id="guard.refused:" + mint(12),
                              data={"strand": strand, "gen": gen, "thread": thread, "class": cls, "target": target}))
+
+
+def mcp_scopes(what: str) -> tuple[str, ...]:
+    """Owner scopes that cover an exact MCP mark, broadest first."""
+    action = what.split()
+    if len(action) < 3 or action[0] != "mcp" or action[1] not in ("tools", "call"):
+        return ()
+    suffix = ""
+    if len(action) >= 6 and action[-3:-1] == ["with", "keys"]:
+        suffix = " " + " ".join(action[-3:])
+        action = action[:-3]
+    server = f"mcp use {action[2]}{suffix}"
+    if action[1] == "call" and len(action) == 5:
+        return server, f"mcp call {action[2]} {action[3]}{suffix}"
+    return (server,)
 
 
 def judge(room: Path, what: str, cited: str, *, call=None) -> Judged:
@@ -186,13 +259,23 @@ def judge(room: Path, what: str, cited: str, *, call=None) -> Judged:
         return Judged(False, f"Confirmation {ident} is unavailable for this call.", what)
     owner = owners(home.root / "self")
     facts = read_facts(home)
-    grant = letter_for(facts, cited, owner)
+    by_grant, unknown = cited_grants(facts, cited)
     who = " or ".join(sorted(o.partition(":")[2] for o in owner)) or "the owner"
+    if unknown:
+        return Judged(False, (f"refused: {what} cannot be undone, and " + ", ".join(f"grant:{i}" for i in unknown)
+                              + " names no standing grant (one written with `grant --re <letter> --quote` "
+                              "from a person's letter, not dropped). `brnrd runtime grant --list` shows them."), what)
+    grant = letter_for(facts, cited, owner,
+                       standing=standing_words(home.root / "self", cited, owner) | by_grant)
     if grant is None:
         return Judged(False, (f"refused: {what} cannot be undone, and {cited or 'its mark'} names no letter of {who}'s "
                               f"(a bare number names only a letter of the last {RECENT_DAYS} days; an older one, "
-                              f"its full id). Ask: `brnrd runtime ask \"{what}?\" --for <w-id> --rec \"yes\"`; "
-                              f"his answer is the letter the mark then cites."), what)
+                              f"its full id, or `agreement#<section>` when the owner's agreement cites it). Ask: `brnrd runtime ask \"{what}?\" --for <w-id> --rec \"yes\"`; "
+                              f"the person's answer is the letter the mark then cites."), what)
+    scopes = mcp_scopes(what)
+    if scopes and not set(scopes).intersection(line.strip() for line in grant.words.splitlines()):
+        return Judged(False, f"refused: {grant.letter} does not cover this MCP act. Ask for one scope line:\n"
+                      + "\n".join(scopes), what)
     return Judged(True, f"granted: {what} (final) by {grant.said()}", what, grant)
 
 
@@ -245,3 +328,206 @@ def final(room: Path, what: str, cited: str) -> tuple[bool, str]:
     judged = judge(room, what, cited)
     note(room, judged)
     return judged.granted, judged.line
+
+
+# --- standing grants: a person's sentence that lasts, kept with their words -------------
+#
+# ``grant --re <letter> --quote "<their words>" --hand "<hand>" "<label>"`` writes
+# ``grant.standing``, refused unless the quote is in the cited letter and that letter is a
+# person's, unheld. A final mark cites ``grant:<id>`` as it cites a letter: the grant stands
+# for its letter, and :func:`letter_for` still asks that letter to be the owner's. The wake
+# lists them under ``## Grants``; a refused hand prints its own (:func:`refused_hand`). No
+# call is matched to a grant: the body reads the list and cites one, or asks.
+
+STANDING = "grant.standing"
+DROPPED = "grant.dropped"
+QUOTE_WORDS = 3
+LINE_MAX = 120
+WAKE_MAX = 8
+GRANTS_TITLE = "## Grants\n"
+
+
+@dataclass(frozen=True)
+class Standing:
+    id: str
+    letter: str
+    person: str
+    quote: str
+    hand: str
+    label: str
+    at: str = ""
+
+    def number(self) -> str:
+        return re.split(r"[:/]", self.letter)[-1]
+
+    def line(self) -> str:
+        """``- grant:<id> · <hand> · <label> (<letter number>)``, at most :data:`LINE_MAX` chars."""
+        head, tail = f"- grant:{self.id} · {self.hand} · ", f" ({self.number()})"
+        room = LINE_MAX - len(head) - len(tail)
+        label = " ".join(self.label.split())
+        label = label if len(label) <= room else label[:max(0, room - 1)].rstrip() + "…"
+        return head + label + tail
+
+
+def _flat(text: str) -> str:
+    return " ".join(str(text or "").split()).casefold()
+
+
+def find_letter(facts: Iterable[Fact], cited: str, now: datetime | None = None) -> Fact | None:
+    """The letter ``cited`` names: its full id, or the number a letter of the last
+    :data:`RECENT_DAYS` days ends with (the newest such)."""
+    since = (now or datetime.now(timezone.utc)) - timedelta(days=RECENT_DAYS)
+    cited = (cited or "").strip()
+    best = None
+    for f in facts:
+        if f.kind != "letter":
+            continue
+        ident = str(f.data.get("id", f.id))
+        if ident != cited:
+            tail = re.split(r"[:/]", ident)[-1]
+            when = _when(f.at)
+            if not (cited.isdigit() and tail == cited and when is not None and when >= since):
+                continue
+        if best is None or f.at > best.at:
+            best = f
+    return best
+
+
+def check(facts: list, cited: str, quote: str, now: datetime | None = None) -> Fact:
+    """The person's letter a grant may rest on, or ValueError saying why it may not."""
+    from .dispositions import held, is_person
+    words = quote.split()
+    if len(words) < QUOTE_WORDS:
+        raise ValueError(f"grant: --quote is their words, at least {QUOTE_WORDS} of them, copied from the letter")
+    letter = find_letter(facts, cited, now)
+    if letter is None:
+        raise ValueError(f"grant: no letter {cited} (a full id, or the number of a letter of the last {RECENT_DAYS} days)")
+    ident = str(letter.data.get("id", letter.id))
+    if not is_person(letter):
+        raise ValueError(f"grant: {ident} is not a person's letter (from {letter.data.get('from') or 'nobody'}); "
+                         "only a person grants")
+    if ident in held(facts):
+        raise ValueError(f"grant: {ident} was held (out of pattern, or not them); a held letter grants nothing")
+    if _flat(quote) not in _flat(letter.data.get("body")):
+        raise ValueError(f"grant: --quote is not in {ident}; copy their words as they wrote them")
+    return letter
+
+
+def standing(facts: Iterable[Fact], now: datetime | None = None) -> list[Standing]:
+    """Every grant that stands: written, not dropped, and its quote still in its person's letter."""
+    from .dispositions import held, is_person, letter_index
+    facts = list(facts)
+    letters = letter_index(facts)
+    waiting = held(facts)
+    dropped = {str(f.data.get("grant")) for f in facts if f.kind == DROPPED}
+    out = []
+    for f in facts:
+        if f.kind != STANDING:
+            continue
+        d = f.data
+        ident, cited = str(d.get("grant") or ""), str(d.get("letter") or "")
+        letter = letters.get(cited)
+        if (not ident or ident in dropped or letter is None or not is_person(letter) or cited in waiting
+                or len(str(d.get("quote") or "").split()) < QUOTE_WORDS
+                or _flat(d.get("quote")) not in _flat(letter.data.get("body"))):
+            continue
+        out.append(Standing(ident, cited, str(d.get("person") or ""), str(d.get("quote") or ""),
+                            str(d.get("hand") or ""), str(d.get("label") or ""), f.at))
+    return sorted(out, key=lambda g: g.at, reverse=True)
+
+
+_GRANT_WORD = re.compile(r"^grant:([A-Za-z0-9]+)$")
+
+
+def cited_grants(facts: Iterable[Fact], cited: str) -> tuple[set[str], list[str]]:
+    """The letters the ``grant:<id>`` words in ``cited`` stand for, and the ids that name no standing grant."""
+    ids = [m.group(1) for w in re.split(r"[\s,]+", cited or "")
+           if (m := _GRANT_WORD.match(w.strip(".,;()[]")))]
+    if not ids:
+        return set(), []
+    found = {g.id: g.letter for g in standing(facts)}
+    return {found[i] for i in ids if i in found}, [i for i in ids if i not in found]
+
+
+def grants_section(facts: Iterable[Fact], limit: int = WAKE_MAX) -> str:
+    """``## Grants``: one line per standing grant, newest first, at most ``limit``; ``""`` when none."""
+    rows = standing(facts)
+    if not rows:
+        return ""
+    text = GRANTS_TITLE + "".join(g.line() + "\n" for g in rows[:limit])
+    if len(rows) > limit:
+        text += f"[{len(rows) - limit} more: brnrd runtime grant --list]\n"
+    return text
+
+
+def _hand_match(hand: str, grant_hand: str) -> bool:
+    a, b = _flat(hand), _flat(grant_hand)
+    return bool(a and b) and (a in b or b in a or a.split()[0] == b.split()[0])
+
+
+def refused_hand(facts: Iterable[Fact], hand: str, by: str) -> str:
+    """``refused: <hand> by <wall|site|guard>``, then that hand's standing grants, or that it has none."""
+    rows = standing(facts)
+    mine = [g for g in rows if _hand_match(hand, g.hand)]
+    head = f"refused: {hand or 'this call'} by {by}"
+    if mine:
+        return head + "; its grants (a final mark may cite one):\n" + "".join(g.line() + "\n" for g in mine[:WAKE_MAX])
+    others = f" ({len(rows)} on other hands: brnrd runtime grant --list)" if rows else ""
+    return head + "; no grant on this hand" + others + "\n"
+
+
+def main(argv: list[str] | None = None) -> int:
+    from .home import mint
+    from .ledger import append, read_facts
+    from .refusals import Parser, refuse
+    from .verbs_wishes import _context
+    parser = Parser(verb="grant", prog="brnrd runtime grant")
+    parser.add_argument("--room")
+    parser.add_argument("--home")
+    parser.add_argument("--re", dest="letter", help="the person's letter that grants it")
+    parser.add_argument("--quote", help="their words, copied from that letter")
+    parser.add_argument("--hand", help="the hand it is for: a program, a host, a service")
+    parser.add_argument("--list", action="store_true", help="every standing grant")
+    parser.add_argument("--drop", metavar="GRANT", help="grant:<id> that no longer stands")
+    parser.add_argument("label", nargs="?", help="what it grants, short")
+    args = parser.parse_args(argv)
+    try:
+        import os
+        if args.room or os.environ.get("BRNRD_ROOM"):
+            from .home import home_of_room
+            from .verbs_loom import _room
+            room = _room(args.room)
+            home, by, thread = home_of_room(room), "strand:" + room.name, os.environ.get("BRNRD_THREAD", "")
+        else:
+            home, by, thread = _context(args)
+        facts = read_facts(home)
+        if args.list:
+            print("".join(g.line() + "\n" for g in standing(facts)) or "no standing grants", end="")
+            return 0
+        strand = by.removeprefix("strand:")
+        if args.drop:
+            ident = args.drop.removeprefix("grant:")
+            if ident not in {g.id for g in standing(facts)}:
+                raise ValueError(f"grant: no standing grant:{ident}")
+            append(home, Fact(kind=DROPPED, by=by, id=f"{DROPPED}:{mint(12)}",
+                              data={"grant": ident, "thread": thread or "", "strand": strand}))
+            print(f"dropped grant:{ident}")
+            return 0
+        if not by.startswith("strand:"):
+            raise ValueError("grant: only a strand writes a grant, from a person's letter; run it inside a thread room")
+        missing = [flag for flag, value in (("--re", args.letter), ("--quote", args.quote), ("--hand", args.hand),
+                                            ("a label", args.label)) if not (value or "").strip()]
+        if missing:
+            raise ValueError("grant: needs " + ", ".join(missing))
+        letter = check(facts, args.letter, args.quote)
+        ident = mint(8)
+        cited = str(letter.data.get("id", letter.id))
+        append(home, Fact(kind=STANDING, by=by, id=f"{STANDING}:{ident}",
+                          data={"grant": ident, "letter": cited, "person": str(letter.data.get("from") or ""),
+                                "quote": " ".join(args.quote.split()), "hand": args.hand.strip(),
+                                "label": " ".join(args.label.split()), "thread": thread or "", "strand": strand}))
+        g = next(g for g in standing(read_facts(home)) if g.id == ident)
+        print(g.line()[2:])
+        return 0
+    except (ValueError, OSError) as exc:
+        return refuse("grant", exc)

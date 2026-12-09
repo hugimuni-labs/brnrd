@@ -26,7 +26,24 @@ async function renderRoute(): Promise<ReturnType<typeof render>> {
 	const source = readFileSync(routePath, 'utf8');
 	const compiled = compile(source, { generate: 'server', runes: true, name: 'PricingPage' });
 	const generated = join(here, '.pricingRoute.generated.mjs');
+	// The page wears the scene's band (SceneBand.svelte): compile it beside the
+	// route so the nav and the head render in these assertions too, not a stub.
+	const band = compile(readFileSync(join(here, 'SceneBand.svelte'), 'utf8'), {
+		generate: 'server',
+		runes: true,
+		name: 'SceneBand'
+	});
+	const bandGenerated = join(here, '.pricingBand.generated.mjs');
+	writeFileSync(
+		bandGenerated,
+		band.js.code.replace(
+			/import\s*\{[^}]*\}\s*from\s*'\$app\/paths';/,
+			'const resolve = (path) => path;'
+		)
+	);
 	const runnable = compiled.js.code
+		.replace(/'\$lib\/SceneBand\.svelte'/g, "'./.pricingBand.generated.mjs'")
+		.replace(/'\$lib\/searchMetadata'/g, "'./searchMetadata.ts'")
 		.replace(/'\$lib\/pricing'/g, "'./pricing.ts'")
 		.replace(/'\$lib\/accountPage'/g, "'./accountPage.ts'")
 		.replace(/'\$lib\/legalNotice'/g, "'./legalNotice.ts'")
@@ -38,10 +55,14 @@ async function renderRoute(): Promise<ReturnType<typeof render>> {
 		return render(module.default);
 	} finally {
 		rmSync(generated, { force: true });
+		rmSync(bandGenerated, { force: true });
 	}
 }
 
-after(() => rmSync(join(here, '.pricingRoute.generated.mjs'), { force: true }));
+after(() => {
+	rmSync(join(here, '.pricingRoute.generated.mjs'), { force: true });
+	rmSync(join(here, '.pricingBand.generated.mjs'), { force: true });
+});
 
 test('the paid tier on /pricing carries a tax disclosure, in euros', async () => {
 	const { body: html } = await renderRoute();
@@ -77,10 +98,34 @@ test('premium is a founding price with the lock written on the page', async () =
 	ok(!/\bline-through\b/.test(html), 'a price rendered with strikethrough styling');
 });
 
-test('tokens, projects and threads are said to be never priced', async () => {
+test('tokens, projects and threads are said to be not priced, with no "never"', async () => {
 	const { body: html } = await renderRoute();
-	ok(html.includes('never priced'), 'the never-priced line is missing');
-	ok(/Tokens, projects, threads/.test(html), 'the never-priced list lost a member');
+	ok(html.includes('not priced'), 'the not-priced line is missing');
+	ok(/Tokens, projects, threads/.test(html), 'the not-priced list lost a member');
+	// Credits or a cloud computer may be sold one day (his 12680): the page
+	// says what is true today and promises nothing about forever.
+	ok(!/never (priced|meters|for your tokens)/i.test(html), 'the page still promises "never"');
+});
+
+test('the settled rule is on the page, and no promise the product cannot keep', async () => {
+	const { body: html } = await renderRoute();
+	ok(html.includes('What runs on your computer is free'), 'the one-line rule is missing');
+	ok(html.includes('a tunnel you set up'), 'free does not name reaching your own computer');
+	// His web chat letter of 2026-12-08: the page says computer, not machine.
+	ok(!/\bmachines?\b/i.test(html), 'the page still says machine');
+	ok(html.includes('14 days'), 'the trial is not on the page');
+	ok(html.includes('if you cannot pay'), 'the cannot-pay line is missing');
+	ok(html.includes('mailto:support@hugimuni.fr'), 'the cannot-pay line has no address');
+	ok(html.includes('You both get a month'), 'the hand referral is missing');
+	// Nothing here exists yet: no command, no sync, no work with the laptop closed.
+	ok(
+		!/brnrd tunnel|brnrd reach/i.test(html),
+		'the page names a tunnel command that does not exist'
+	);
+	ok(
+		!/\bsync|laptop (is )?closed|hosted memory/i.test(html),
+		'the page claims a service that does not exist'
+	);
 });
 
 test('the page carries a search description and its own og/twitter head', async () => {

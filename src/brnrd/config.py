@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +91,65 @@ def _env_int_tuple(name: str) -> tuple[int, ...]:
 
 def _env_csv_lower(name: str) -> tuple[str, ...]:
     return tuple(p.strip().lower() for p in os.environ.get(name, "").split(",") if p.strip())
+
+
+# A campaign tag is a short path (/hi, /xpost), counted and redirected home.
+# It must not be an existing page: the backend route would win and the page
+# would stop answering. Dots are already refused by the shape check.
+CAMPAIGN_RESERVED_SEGMENTS = frozenset({
+    "account", "ascii", "auth", "beta-hosted-execution", "booth", "brand-bench",
+    "config-approve", "connect", "dashboard", "docs", "faq", "garage", "healthz",
+    "install", "landing", "landing-playground", "learn", "legal-notice", "llms.txt", "log", "login", "logo-bench", "logout",
+    "metrics", "new", "pricing", "privacy", "r", "redoc", "static",
+    "sub-processors", "terms", "topics", "v1", "websummit",
+})
+_CAMPAIGN_PATH = re.compile(r"^/[a-z0-9][a-z0-9-]{0,15}$")
+
+
+def campaign_paths_from(raw: str | None) -> tuple[str, ...]:
+    """Campaign paths from a comma-separated env value.
+
+    ``/hi`` (``page_views.PROMO_PATH``) is always first. A paid post already
+    uses that link, so naming other paths must not drop it. Invalid entries
+    are skipped.
+    """
+
+    from .page_views import PROMO_PATH
+
+    found: list[str] = [PROMO_PATH]
+    if raw is None or not raw.strip():
+        return (PROMO_PATH,)
+    for part in raw.split(","):
+        path = part.strip().lower()
+        if len(path) > 1:
+            path = path.rstrip("/")
+        if path and not path.startswith("/"):
+            path = "/" + path
+        if path == PROMO_PATH or path in found:
+            continue
+        if not _CAMPAIGN_PATH.match(path) or path.endswith("-"):
+            continue
+        if path[1:] in CAMPAIGN_RESERVED_SEGMENTS:
+            continue
+        found.append(path)
+    return tuple(found)
+
+
+def _campaign_paths() -> tuple[str, ...]:
+    return campaign_paths_from(os.environ.get("BRNRD_CAMPAIGN_PATHS"))
+
+
+def _member_github_logins() -> tuple[str, ...]:
+    """Who the home gate admits with no subscription, read when ``Settings`` is built.
+
+    ``BRNRD_MEMBER_GITHUB_LOGINS`` when that name is present, including when it is
+    empty (an empty value names nobody). Otherwise the previous name,
+    ``BRNRD_HOME_GATE_ADMIT_GITHUB_LOGINS``, which production still sets.
+    """
+    name = "BRNRD_MEMBER_GITHUB_LOGINS"
+    if name not in os.environ:
+        name = "BRNRD_HOME_GATE_ADMIT_GITHUB_LOGINS"
+    return _env_csv_lower(name)
 
 
 @dataclass(frozen=True)
@@ -219,6 +278,17 @@ class Settings:
     # GitHub logins of the accounts that may open them. Comma-split,
     # lowercased. Unset or empty means nobody; nobody else learns they exist.
     admin_github_logins: tuple[str, ...] = _env_csv_lower("BRNRD_ADMIN_GITHUB_LOGINS")
+    # Campaign links. /hi is always first (a paid post already uses it);
+    # BRNRD_CAMPAIGN_PATHS adds more beside it and cannot remove it.
+    # Comma-separated. Read when Settings is built. Invalid entries are skipped.
+    campaign_paths: tuple[str, ...] = field(default_factory=_campaign_paths)
+    # Growth counts leave these GitHub logins out (team and test accounts).
+    # Comma-separated, lowercased, read when Settings is built. Empty names
+    # nobody by itself; the admin, member and first-subscriber lists are
+    # added at read time. Not emails, and not written in the repo.
+    funnel_exclude_github_logins: tuple[str, ...] = field(
+        default_factory=lambda: _env_csv_lower("BRNRD_FUNNEL_EXCLUDE_GITHUB_LOGINS")
+    )
 
     # Billing (#53, kb design-billing.md §"Launch defaults + tunable knobs").
     # Test mode until #52 (Stripe France KYB) flips the keys to live.
@@ -248,13 +318,11 @@ class Settings:
     topup_min_usd: int = _env_int("BRNRD_TOPUP_MIN_USD", 5)
     topup_max_usd: int = _env_int("BRNRD_TOPUP_MAX_USD", 500)
 
-    # The home gate (home_access.py): off while empty. An ISO instant turns it on from then,
-    # and that instant also opens a fresh 14-day window for every clock started before it.
-    home_gate_from: str = os.environ.get("BRNRD_HOME_GATE_FROM", "")
-    # GitHub logins the home gate always admits, with no subscription: the household, named
+    # GitHub logins the home gate always admits, with no subscription: members, named
     # by hand. Comma-split, lowercased; empty (the default) names nobody. Matched against the
     # login the account last signed in with, so editing the variable needs no deploy of code.
-    home_gate_admit_github_logins: tuple[str, ...] = _env_csv_lower("BRNRD_HOME_GATE_ADMIT_GITHUB_LOGINS")
+    # Read at construction. The new name wins when it is set; the old name is the fallback.
+    home_gate_member_github_logins: tuple[str, ...] = field(default_factory=_member_github_logins)
     # A refused device request is held this long before its answer, and told to come back
     # after Retry-After: an old client's retry loop cannot become a flood.
     home_gate_hold_s: float = _env_float("BRNRD_HOME_GATE_HOLD_S", 20.0)
@@ -266,13 +334,13 @@ class Settings:
 
     # Free-tier headroom limits + abuse ceilings (#501 repo-cap half; account
     # decision ledger 2026-07-21). ``limit_free_*`` rows bind only accounts
-    # whose ``billing.entitlements`` has no live subscription — the supporter
-    # tier's one entitlement is lifting exactly these. ``limit_abuse_*`` and
+    # without member access or lifted billing headroom. ``limit_abuse_*`` and
     # ``limit_max_*`` rows bind every tier and sit far above real use:
     # protection, not product. Enforcement lives in ``limits.py``; nothing
     # outside this block carries a limit numeral.
     limit_free_repos: int = _env_int("BRNRD_LIMIT_FREE_REPOS", 1)
-    limit_free_events_per_minute: int = _env_int("BRNRD_LIMIT_FREE_EVENTS_PER_MINUTE", 6)
+    limit_free_events_per_minute: int = _env_int("BRNRD_LIMIT_FREE_EVENTS_PER_MINUTE", 20)
+    limit_telegram_held_events: int = _env_int("BRNRD_LIMIT_TELEGRAM_HELD_EVENTS", 20)
     limit_free_events_per_day: int = _env_int("BRNRD_LIMIT_FREE_EVENTS_PER_DAY", 200)
     limit_abuse_repos: int = _env_int("BRNRD_LIMIT_ABUSE_REPOS", 100)
     limit_abuse_events_per_minute: int = _env_int("BRNRD_LIMIT_ABUSE_EVENTS_PER_MINUTE", 60)
@@ -288,6 +356,18 @@ class Settings:
     limit_abuse_sends_per_hour: int = _env_int("BRNRD_LIMIT_ABUSE_SENDS_PER_HOUR", 400)
     limit_abuse_sends_per_day: int = _env_int("BRNRD_LIMIT_ABUSE_SENDS_PER_DAY", 1000)
     limit_abuse_reports_per_minute: int = _env_int("BRNRD_LIMIT_ABUSE_REPORTS_PER_MINUTE", 2400)
+    # Opening a live page (GET /p/<token>) reads the whole row, up to 2 MB, on every hit.
+    # Per token: an honest reader reloads a few times a minute and a link preview fetches
+    # once, so 30 is about ten times real use. Per account: the pages one account owns, so a
+    # hundred of its pages cannot starve another account's readers. Global: every page
+    # that exists. Only a hit on a page that exists reaches the account and global lanes: an
+    # unknown token costs one primary-key read and must never be a switch a stranger can use
+    # to turn every page off. There is no per-address lane: behind Cloudflare and the
+    # platform router the peer is a proxy, and trusting a forwarded header is its own
+    # decision. Counted in this process like every ceiling.
+    limit_abuse_page_token_per_minute: int = _env_int("BRNRD_LIMIT_ABUSE_PAGE_TOKEN_PER_MINUTE", 30)
+    limit_abuse_page_account_per_minute: int = _env_int("BRNRD_LIMIT_ABUSE_PAGE_ACCOUNT_PER_MINUTE", 120)
+    limit_abuse_page_global_per_minute: int = _env_int("BRNRD_LIMIT_ABUSE_PAGE_GLOBAL_PER_MINUTE", 600)
     # A person is told about a refusal once per episode: an episode ends after
     # this many seconds with no refusal of the same kind.
     limit_abuse_episode_quiet_seconds: int = _env_int("BRNRD_LIMIT_ABUSE_EPISODE_QUIET_SECONDS", 600)
@@ -304,10 +384,12 @@ class Settings:
 
     oauth_state_cookie: str = os.environ.get("BRNRD_OAUTH_STATE_COOKIE", "brnrd_oauth_state")
     oauth_pkce_cookie: str = os.environ.get("BRNRD_OAUTH_PKCE_COOKIE", "brnrd_oauth_pkce")
+    oauth_switch_cookie: str = "brnrd_oauth_switch"
     oauth_next_cookie: str = os.environ.get("BRNRD_OAUTH_NEXT_COOKIE", "brnrd_oauth_next")
     oauth_state_ttl_s: int = _env_int("BRNRD_OAUTH_STATE_TTL_S", 600)
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "campaign_paths", campaign_paths_from(",".join(self.campaign_paths)))
         # #1242 — loud at construction (app startup calls `get_settings()`
         # exactly once; every `Settings(...)` call in tests re-checks its
         # own fixture value) rather than only at the pairing mint, so a

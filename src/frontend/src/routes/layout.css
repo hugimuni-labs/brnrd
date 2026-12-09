@@ -449,3 +449,19 @@ body::before {
 		animation: none;
 	}
 }
+
+/* The scene's look, as tokens (2026-12-07, the pricing page first; the landing
+   imports SceneBand.svelte and these variables when it adopts the look).
+   Dark ground, a system grotesque, one gold accent. The page that wears them
+   turns the CRT overlay off with `html.board` and sets its own ground. */
+:root {
+	--scene-bg: #0b0c0c;
+	--scene-edge: #3a3f3d;
+	--scene-ink: #eef1ef;
+	--scene-soft: #a9afac;
+	--scene-quiet: #737a77;
+	--scene-gold: #c5ab7c;
+	--scene-sky: #8ecbe8;
+	--scene-sans: -apple-system, BlinkMacSystemFont, 'Inter', 'Helvetica Neue', Arial, sans-serif;
+	--scene-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+}

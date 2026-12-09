@@ -17,7 +17,9 @@ titles, last first, and only then is cut from its end; each cut says so: it
 is the one part the waking body can fix, so it never costs a letter. The
 identity, the stance, the notes, the people in hand and the occasion are never
 cut; a person's page renders capped at PAGE_CAP, and the recent topics at
-TOPICS_CAP, each with a receipt. When LOOM_SIZES names a file, the bytes of
+TOPICS_CAP, each with a receipt. A wake still over folds the topics, then the
+loom's `waiting:` lines, then its repos and kits, then the pages in hand, each to a
+receipt. When LOOM_SIZES names a file, the bytes of
 each part the recipe printed are written there as JSON, for the wake gauge.
 """
 
@@ -192,7 +194,7 @@ def occasion(path: Path) -> str:
         die(f"owed.json: not utf-8: {exc}")
     if not isinstance(data, list):
         die("owed.json: expected a list")
-    chunks = ["## Occasion\n"]
+    chunks = ["## Letters\n"]
     for item in data:
         if not isinstance(item, dict) or any(key not in item for key in ("id", "from", "body")):
             die("owed.json: each letter needs id, from, body")
@@ -226,7 +228,7 @@ def fold(readme: str, excess: int) -> str:
             break
         body = "".join(lines[start + 1:end])
         size = len(body.encode("utf-8"))
-        note = f"[the wake folded this section's {size} bytes to its title; it is whole on disk]\n"
+        note = f"[Folded {size} bytes to the section title. Whole on disk.]\n"
         if size <= len(note.encode("utf-8")):
             continue
         folded[start] = note
@@ -246,8 +248,7 @@ def fold(readme: str, excess: int) -> str:
 def clip(readme: str, excess: int, limit: int) -> str:
     """The README less ``excess`` bytes from its end, cut at a line, with a receipt."""
     data = readme.encode("utf-8")
-    note = (f"[the wake cut {{}} of this README's {len(data)} bytes from its end to fit the "
-            f"{limit}-byte budget; the file is whole on disk: trim it]\n")
+    note = f"[Cut {{}} of {len(data)} README bytes ({limit}-byte budget). Whole on disk.]\n"
     keep = len(data) - excess - len(note.format(len(data)).encode("utf-8"))
     kept = data[:max(0, keep)].decode("utf-8", "ignore")
     kept = kept[: kept.rfind("\n") + 1] if "\n" in kept else ""
@@ -319,7 +320,7 @@ def people_block(root: Path, owed: Path) -> str:
             block = "".join(ensure_nl(line) for line in lines)
             size = len(block.encode("utf-8"))
             if size > PAGE_CAP:
-                note = f"[the wake cut this page's render at {PAGE_CAP} of {size} bytes; {rel} is whole on disk]\n"
+                note = f"[Clipped at {PAGE_CAP} of {size} bytes. Whole on disk: {rel}.]\n"
                 kept = block.encode("utf-8")[: PAGE_CAP - len(note.encode("utf-8"))].decode("utf-8", "ignore")
                 block = kept[: kept.rfind("\n") + 1] + note
             chunks.append(block)
@@ -377,7 +378,7 @@ def topics_block(root: Path) -> str:
         return ""
     size = len(block.encode("utf-8"))
     if size > TOPICS_CAP:
-        note = f"[the wake cut this section's render at {TOPICS_CAP} of {size} bytes; topics/ is whole on disk]\n"
+        note = f"[Clipped at {TOPICS_CAP} of {size} bytes. Whole on disk: topics/.]\n"
         kept = block.encode("utf-8")[: TOPICS_CAP - len(note.encode("utf-8"))].decode("utf-8", "ignore")
         block = kept[: kept.rfind("\n") + 1] + note
     return section("Topics", block)
@@ -428,14 +429,14 @@ def write_sizes(parts: dict[str, str], tree: str) -> None:
     Path(target).write_text(json.dumps(sizes), encoding="utf-8")
 
 
-def piece_sizes(text: str) -> list[tuple[str, int]]:
+def piece_sizes(text: str, *, headings_only: bool = False) -> list[tuple[str, int]]:
     """Name the uncullable sections by their headings, for the exit-3 line."""
     sizes: list[tuple[str, int]] = []
-    current = "preamble"
+    current = None if headings_only else "preamble"
     buf: list[str] = []
 
     def flush() -> None:
-        if buf:
+        if buf and current is not None:
             sizes.append((current, len("".join(buf).encode("utf-8"))))
 
     for line in text.splitlines(keepends=True):
@@ -469,6 +470,40 @@ def fit_tree(fixed: str, lines: list[str], limit: int) -> str:
     return block
 
 
+def fold_waits(loom: str) -> str:
+    """The loom part with its ``waiting:`` lines folded to one receipt where they stood.
+    A park is the loom's own record and the port prints every one at the first tool
+    boundary, so this fold loses nothing a body cannot read back at once."""
+    lines = loom.splitlines(keepends=True)
+    waits = [i for i, line in enumerate(lines) if line.startswith("waiting: ")]
+    if len(waits) < 2:
+        return loom
+    size = sum(len(lines[i].encode("utf-8")) for i in waits)
+    note = (f"[the wake folded {len(waits)} waiting lines, {size} bytes, to fit; "
+            f"the port lists every park at the first tool boundary]\n")
+    if size <= len(note.encode("utf-8")):
+        return loom
+    gone = set(waits[1:])
+    return "".join(note if i == waits[0] else line for i, line in enumerate(lines) if i not in gone)
+
+
+def fold_repos(loom: str, extra: str) -> str:
+    """The loom part with the ``LOOM_REPOS`` text at its end folded to a receipt."""
+    note = ("[the wake folded the repos and kits to fit; `brnrd runtime lib list` and "
+            "`brnrd runtime kit list` print them]\n")
+    if not extra or not loom.endswith(ensure_nl(extra)) or len(extra.encode("utf-8")) <= len(note.encode("utf-8")):
+        return loom
+    return loom[: len(loom) - len(ensure_nl(extra))] + note
+
+
+SQUEEZE = (
+    ("topics", "## Topics\n[the wake folded this section to fit; topics/ is whole on disk]\n"),
+    ("loom", ""),
+    ("repos", ""),
+    ("people", "## People\n[the wake folded the pages in hand to fit; people/<name>/page.md is whole on disk]\n"),
+)
+
+
 def main() -> None:
     if len(sys.argv) != 3:
         die("usage: wake <thread-id> <owed.json>")
@@ -485,6 +520,7 @@ def main() -> None:
         loom = loom_path.read_text(encoding="utf-8")
     except UnicodeDecodeError as exc:
         die(f"LOOM_PART: not utf-8: {exc}")
+    extra = ""
     repos = os.environ.get("LOOM_REPOS")
     if repos:
         repo_path = Path(repos)
@@ -501,8 +537,28 @@ def main() -> None:
     root = Path.cwd()
     parts = fixed_parts(root, thread, loom, owed)
     total = sum(len(text.encode("utf-8")) for text in parts.values())
+    if os.environ.get("LOOM_PREVIEW"):
+        if total > limit:
+            path = f"threads/{thread}/README.md"
+            print(f"Wake preview: {path} would be trimmed ({total - limit} bytes over budget).")
+            readme = read_exact(root / path, path)
+            sizes = piece_sizes(readme, headings_only=True)
+            for heading, size in sorted(sizes, key=lambda item: -item[1])[:3]:
+                print(f"  ## {heading} · {size} bytes")
+        return
     if total > limit:
         parts = fixed_parts(root, thread, loom, owed, total - limit, limit)
+    # Past the README, the topics, the parks, the repos and then the person pages fold to a
+    # receipt: each is one read away, and a wake that refuses costs the whole README.
+    for name, receipt in SQUEEZE:
+        if sum(len(text.encode("utf-8")) for text in parts.values()) <= limit:
+            break
+        if name == "loom":
+            parts[name] = fold_waits(parts[name])
+        elif name == "repos":
+            parts["loom"] = fold_repos(parts["loom"], extra)
+        elif parts[name]:
+            parts[name] = receipt
     head, tail = split(parts)
     fixed = head + tail
     total = len(fixed.encode("utf-8"))

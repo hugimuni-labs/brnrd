@@ -48,7 +48,6 @@ GATE_BY_PLATFORM: dict[str, tuple[str, str]] = {
 RETIRED_COMMANDS = {
     "auth": "brnrd gate auth <gate>",
     "bind": "brnrd gate bind <repo> <gate>",
-    "add": "brnrd account add <repo>",
     "connect": "brnrd account connect [url]",
 }
 
@@ -107,6 +106,7 @@ HIDDEN_COMMANDS = (
     "relic", "gate-run", "close-check", "promise", "act", "mood", "do", "notes",
     "await", "cut", "legend", "item", "asks", "goal", "queue", "envoy",
     "dominion", "hud", "states", "threads", "publish", "setup", "wish", "wishes", "graph",
+    "add",
 )
 
 #: What ``brnrd promise`` accepts, spelled here so building the parser costs
@@ -207,6 +207,9 @@ def build_parser() -> argparse.ArgumentParser:
         description="Resident agent runtime for local and managed repo work",
         epilog=(
             "The loom, the service the resident runs on: `brnrd loom --help`. "
+            "Where this home stands: `brnrd` or `brnrd setup`. "
+            "Add or change the AI: `brnrd setup ai`. "
+            "Add or mend a channel: `brnrd setup channel`. "
             "Local board: `brnrd setup channel --kind web --wait 0`. "
             "A body's verbs (send, wish, ask, settle, send-self, publish, lib): "
             "`brnrd runtime --help`."
@@ -215,6 +218,15 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"brnrd {__version__}")
 
     sub = parser.add_subparsers(dest="command", required=True, metavar="<command>")
+
+    p = sub.add_parser(
+        "plan-check", help="check unused Claude Code and Codex quota",
+        description=(
+            "Runs your signed-in claude and codex once each to read quota. "
+            "They may update their usual state, and the check sends no prompt."
+        ),
+    )
+    p.set_defaults(func=cmd_plan_check)
 
     p = sub.add_parser("init", help="set up a repo for brnrd")
     p.add_argument("url", nargs="?", default=None, help="clone URL (optional)")
@@ -307,24 +319,40 @@ def build_parser() -> argparse.ArgumentParser:
                         "gh resolves from the working directory)")
     p.set_defaults(func=cmd_close_check)
 
-    # The loom setup remains off the daemon help until cut-over. The old
-    # `setup <gate>` spelling still fails with its existing migration pointer.
+    # Help text lives in setup_channel.build_setup_parser, so `brnrd setup -h`
+    # and `brnrd setup help` stay one text. No help= here: `setup` stays off
+    # the front-door verb list while PUBLIC_COMMANDS is at its ceiling.
+    from .loom.runtime.setup_channel import build_setup_parser
+    parent = build_setup_parser(add_help=False)
     p = sub.add_parser(
-        "setup", epilog="Local loom board: brnrd setup channel --kind web --wait 0 "
-        "(enable the loopback page, print its URL and start the loom).")
-    p.add_argument("step", nargs="?")
-    p.add_argument("--home")
-    p.add_argument("--kind")
-    p.add_argument("--name")
-    p.add_argument("--person")
-    p.add_argument("--timeout", type=float, default=180)
-    p.add_argument("--wait", type=float)
+        "setup",
+        parents=[parent],
+        description=parent.description,
+        epilog=parent.epilog,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     p.set_defaults(func=cmd_setup_channel)
+
+    from .loom.runtime.mcp_keys import add_parser as add_mcp_key_parser
+    add_mcp_key_parser(sub)
 
     gate_help = f"gate name ({', '.join(GATES)})"
 
-    gate_p = sub.add_parser("gate", help="configure the gates brnrd speaks through")
+    gate_p = sub.add_parser(
+        "gate",
+        help="configure the gates brnrd speaks through",
+        epilog="A chat or the local board is `brnrd setup channel`, not a gate. "
+               "Add or change the AI: `brnrd setup ai`.",
+    )
     gate_sub = gate_p.add_subparsers(dest="gate_command", required=True)
+
+    p = sub.add_parser("add", help="add the project in this folder to the brnrd setup made")
+    p.add_argument("folder", nargs="?", default=".",
+                   help="project folder to add (default: this folder)")
+    p.add_argument("--home", help="loom home to add the project to")
+    p.set_defaults(func=lambda args: __import__(
+        "brr.loom.runtime.addproject", fromlist=["main"]).main(
+            [args.folder] + (["--home", args.home] if args.home else [])))
 
     p = gate_sub.add_parser("setup", help="configure a gate in one step (auth + bind)")
     p.add_argument("gate", help=gate_help)
@@ -1543,6 +1571,10 @@ def main(argv: list[str] | None = None) -> None:
                 ["--help"], ["-h"], ["status"], ["install"], ["uninstall"],
                 ["start"], ["stop"], ["restart"], ["logs"]))):
         warn_multiple_installations()
+    elif raw[:1] not in (["runtime"], ["doctor"]):
+        # A person's verb at a terminal: say once a day when another install shadows this one.
+        from .loom.runtime.doctor import warn_shadow
+        warn_shadow()
     # `brnrd do [verbs…] -- <command> [args…]` — split the passthrough command
     # out of argv before argparse ever sees it, rather than fighting
     # argparse's own (subparser-inconsistent) `--` handling with
@@ -1571,11 +1603,37 @@ def main(argv: list[str] | None = None) -> None:
             from .loom.runtime.setup_channel import main as guided_setup
 
             return guided_setup([])
+        if raw[:1] == ["add"]:
+            # `brnrd add [folder]` adds a project to the resident setup made,
+            # through the same loom home: no pairing, no account home.
+            from .loom.runtime.addproject import main as add_project
+            return add_project(raw[1:])
         if raw[:1] == ["runtime"]:
             # The console script lands here, not in __main__: the `brnrd`
             # an install puts on PATH must answer the verbs its help names.
             from .loom.runtime.__main__ import main as runtime
             code = runtime(raw[1:])
+            if code:
+                raise SystemExit(code)
+            return
+        if raw[:1] == ["update"]:
+            # `brnrd update`: this install to its newest green main or release, now, from a terminal.
+            from .loom.runtime.update_now import main as update_now
+            code = update_now(raw[1:])
+            if code:
+                raise SystemExit(code)
+            return
+        if raw[:1] == ["doctor"]:
+            # `brnrd doctor`: every brnrd on this machine, and which one a shell and the service run.
+            from .loom.runtime.doctor import main as doctor
+            code = doctor(raw[1:])
+            if code:
+                raise SystemExit(code)
+            return
+        if raw[:1] == ["reach"]:
+            # `brnrd reach`: the board on your own phone, through a tunnel you run.
+            from .loom.runtime.reach import main as reach
+            code = reach(raw[1:])
             if code:
                 raise SystemExit(code)
             return
@@ -1666,6 +1724,12 @@ def _maybe_repo_root() -> Path | None:
         return _repo_root()
     except (RuntimeError, SystemExit):
         return None
+
+
+def cmd_plan_check(args):
+    from .plan_check import run
+
+    run()
 
 
 def cmd_init(args):
@@ -4249,6 +4313,7 @@ def _resolve_goal_arg(warp_root, raw: str):
 
 def cmd_item_list(args):
     from . import items as items_mod
+    from . import marks as marks_mod
 
     warp_root, err = _item_context()
     if err:
@@ -4256,9 +4321,10 @@ def cmd_item_list(args):
         return 0
     if getattr(args, "all", False):
         for item in items_mod.load_items(warp_root):
-            mark = {"open": "·", "done": "✓", "retired": "✕"}[item.state]
+            mark = marks_mod.glyph(*marks_mod.item_mark(item.type, item.state))
             topics = (" [" + " ".join(item.topics) + "]") if item.topics else ""
-            print(f"{mark} {item.id} {item.type or 'untyped'}{topics} — {item.headline}")
+            retired = " · retired" if item.state == "retired" else ""
+            print(f"{mark} {item.id} {item.type or 'untyped'}{topics}{retired} — {item.headline}")
         return 0
     # `render_index` already puts goals in their own leading band, ahead of
     # ready/held — this list verb and the wake's composed index are the
@@ -4630,9 +4696,10 @@ def _home_root_context():
 
 def _queue_item_line(item) -> str:
     status = str(item.get("status") or "?")
-    mark = {"arrived": "✉", "answered": "✓", "noted": "·", "dropped": "✕"}.get(
-        status, "?"
-    )
+    from . import marks as marks_mod
+
+    # a letter that arrived is sent, not processed yet; answered, noted or dropped, something came of it
+    mark = marks_mod.glyph("letter", "sent" if status == "arrived" else "processed")
     source = str(item.get("source") or "?")
     author = str(item.get("author") or "")
     who = f" {author}" if author else ""
@@ -6975,10 +7042,10 @@ def cmd_config_unset(args):
 
 
 def cmd_setup_channel(args):
-    if args.step not in (None, "channel"):
-        return _retired_command("setup", "brnrd gate setup <gate>")(args)
     from .loom.runtime.setup_channel import main
-    # A bare `brnrd setup` on a set-up home only shows its state; `channel` adds one.
+    # A bare `brnrd setup` on a set-up home only shows its state. `ai` chooses
+    # the harness, `channel` adds a door, and any other step is usage, not a
+    # pointer at `brnrd gate setup`.
     argv = [args.step] if args.step else []
     for key in ('home', 'kind', 'name', 'person', 'timeout', 'wait'):
         value = getattr(args, key, None)
@@ -7460,7 +7527,34 @@ def cmd_daemon_status(args):
     return daemon_install.status(direct_brr_dir=_maybe_brr_dir())
 
 
+def _loom_home_beside() -> Path | None:
+    """A loom home already on this machine. The old daemon must not install beside it."""
+    from .loom.runtime.home import found_homes, is_home
+    env = os.environ.get("BRNRD_HOME")
+    if env:
+        path = Path(env).expanduser()
+        if is_home(path):
+            return path.resolve()
+    found = found_homes()
+    return found[0] if found else None
+
+
+def _refuse_old_daemon_beside_loom() -> None:
+    """The old connect and install stop here. The loom calls the install library itself."""
+    home = _loom_home_beside()
+    if home is None:
+        return
+    import sys
+    sys.stderr.write(
+        "This command installs the old brnrd service. A loom home is already here "
+        f"({home}), so nothing was installed.\n"
+        "Run `brnrd setup channel` to link a chat or brnrd.dev.\n"
+    )
+    raise SystemExit(1)
+
+
 def cmd_daemon_install(args):
+    _refuse_old_daemon_beside_loom()
     from . import daemon_install
     return daemon_install.install(
         no_start=args.no_start,
@@ -7505,6 +7599,7 @@ def cmd_brnrd_connect(args):
 
     from .gates import cloud
 
+    _refuse_old_daemon_beside_loom()
     repo_root = _repo_root()
     brr_dir = _brr_dir_for_repo(repo_root)
     url = args.url_option or args.url or os.environ.get("BRNRD_URL", "https://brnrd.dev")

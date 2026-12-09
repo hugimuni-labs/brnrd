@@ -58,8 +58,8 @@ def test_a_final_act_cites_a_letter_of_the_owners(facts, cited, granted):
     assert (letter_for(facts, cited, OWNER) is not None) is granted
 
 
-def _room(tmp_path, facts=()):
-    _repo(tmp_path / "self", {"people/arseni/agreement.md": "a\n", "README.md": "self\n"})
+def _room(tmp_path, facts=(), agreement="a\n"):
+    _repo(tmp_path / "self", {"people/arseni/agreement.md": agreement, "README.md": "self\n"})
     room = tmp_path / "rooms" / STRAND
     (room / "port" / "in").mkdir(parents=True)
     (room / "port" / "out").mkdir()
@@ -85,6 +85,38 @@ def test_the_hook_refuses_a_final_mark_with_no_letter_and_says_ask(tmp_path, mon
     assert "brnrd runtime ask" in reason
     assert [(f.data["class"], f.data["target"]) for f in read_facts(home) if f.kind == "guard.refused"] == [
         ("final", "v0.9.1 release")]
+
+
+def test_hook_journals_the_refusal_that_stopped_dispatch(tmp_path, monkeypatch, capsys):
+    from brr.loom.runtime import audit, trust
+    from brr.loom.runtime.port import render_boundary
+
+    room, _ = _room(tmp_path)
+    home = Home(tmp_path)
+    (room / "port/in/boundary.md").write_text(render_boundary(room.name, 3, "ta", [], set(), {}))
+    monkeypatch.setenv("BRNRD_THREAD", "ta")
+    writer = audit.Writer(home)
+    try:
+        payload = _call("Bash", command='BRNRD_SAY="final · release · 2610" gh release create example')
+        assert json.loads(execute("pre", room, payload))["hookSpecificOutput"]["permissionDecision"] == "deny"
+        rows = []
+
+        def capture(row):
+            if row["event"]["phase"] == "refused":
+                rows.append(row["event"])
+
+        audit._verify_home(home, visit=capture)
+        refusal, = [f for f in read_facts(home) if f.kind == "guard.refused"]
+        observed, = rows
+        assert observed["grant"] == {"granted": False, "letter": refusal.data.get("letter")}
+        assert observed["wake"] == 3
+        append(home, Fact(kind="guard.refused", by=f"strand:{room.name}", data={"target": "ledger only"}))
+        assert trust.main(["--home", str(home.root)]) == 0
+        line = capsys.readouterr().out
+        assert "2 refused: ledger, unchained" in line
+        assert "1 hook grant refusals" in line
+    finally:
+        writer.close()
 
 
 def test_his_letter_lets_the_final_act_through_and_leaves_its_receipt(tmp_path, monkeypatch):
@@ -128,7 +160,7 @@ def test_under_the_allocation_nothing_is_refused_for_spend(tmp_path, monkeypatch
     monkeypatch.setenv("BRNRD_THREAD", "ta")
     room, _home = _room(tmp_path)
     (room / "port" / "in" / "boundary.md").write_text("status: strand x\n")
-    assert execute("pre", room, _call("Bash", command="uv run pytest")) == ""
+    assert execute("pre", room, _call("Bash", command="uv run ruff check")) == ""
 
 
 def test_a_grant_the_first_word_then_refuses_leaves_no_receipt(tmp_path, monkeypatch):
@@ -178,3 +210,88 @@ def test_one_final_gh_act_with_no_wall_is_one_receipt(tmp_path, monkeypatch):
     assert proc.returncode == 0, proc.stderr
     receipts = [f for f in read_facts(home) if f.kind == "guard.granted"]
     assert [(f.data["target"], f.data["letter"]) for f in receipts] == [("merge of 12", "cloud:telegram:1:2610")]
+
+
+AGREEMENT = """# Agreement with arseni
+
+## Merges {#merges}
+
+The self merges its own PRs when it read the whole diff ("self-merge, yes", 07-16).
+"he merges" in a thread spec is a default, not a rule [4514, 10-19].
+
+## Tests {#tests}
+
+Run the tests the change touches [dily, 10-04; 9999].
+"""
+
+
+@pytest.mark.parametrize("cited,granted", [
+    # His standing sentence is 200 days old: the agreement's section names it.
+    ("agreement#merges", True),
+    ("2988 agreement#merges", True),
+    # The bare number alone is still only a letter of the last 30 days.
+    ("4514", False),
+    # A section that cites no letter of his grants nothing, nor a section that is not there.
+    ("agreement#tests", False),
+    ("agreement#nowhere", False),
+])
+def test_a_standing_grant_is_cited_by_its_agreement_section(tmp_path, monkeypatch, cited, granted):
+    monkeypatch.setenv("BRNRD_THREAD", "ta")
+    monkeypatch.setenv("BRNRD_WALL", "1")
+    room, home = _room(tmp_path, [_letter("cloud:telegram:1:4514", "he merges is a default, not a rule", days=200),
+                                  _letter("cloud:telegram:1:9999", "x", sender="person:sasha", days=200)],
+                       agreement=AGREEMENT)
+    said = json.loads(execute("pre", room, _call(
+        "Bash", command=f'BRNRD_SAY="final · merge brnrd#2988 · {cited}" gh pr merge 2988')))["hookSpecificOutput"]
+    assert (said["permissionDecision"] == "allow") is granted, said
+    if granted:
+        assert "by cloud:telegram:1:4514 (" in said["additionalContext"]
+    else:
+        assert "agreement#<section>" in said["permissionDecisionReason"]
+
+
+def test_a_standing_number_matches_at_any_age_only_when_the_agreement_cites_it():
+    old = [_letter("cloud:telegram:1:4514", "default, not a rule", days=200)]
+    assert letter_for(old, "agreement#merges", OWNER, standing={"4514"}) is not None
+    assert letter_for(old, "agreement#merges", OWNER, standing=set()) is None
+    assert letter_for(old, "agreement#merges", OWNER, standing={"4515"}) is None
+
+
+def test_a_reply_refused_for_its_mark_prints_the_send_that_goes(person, monkeypatch):
+    """seen-marks item 4: the refusal carries the same send, marked, and that line is accepted as printed."""
+    import shlex
+    from test_wishes import command
+    home, seat = person
+    append(home, _letter("cloud:telegram:1:4243", "say yes to the café", sender="person:test"))
+    monkeypatch.setenv("BRNRD_MARKS", "1")
+    args = ("send", "--re", "cloud:telegram:1:4243", "--to", "channel:mine/42", "--chatter", "yes, done")
+    said = command(home, seat, *args, ok=False)
+    ready = next(line for line in said.splitlines() if "ready, the same send with its mark: " in line)
+    line = ready.split("ready, the same send with its mark: ", 1)[1]
+    assert line.startswith('BRNRD_SAY="final · reply on cloud:telegram:1:4243 · cloud:telegram:1:4243" brnrd runtime send ')
+    words = shlex.split(line)
+    monkeypatch.setenv("BRNRD_SAY", words[0].split("=", 1)[1])
+    assert words[1:4] == ["brnrd", "runtime", "send"]
+    assert command(home, seat, *words[3:])  # the printed line goes as it is
+
+
+def test_a_reply_to_a_letter_that_grants_nothing_prints_no_ready_line(person, monkeypatch):
+    from test_wishes import command
+    home, seat = person
+    append(home, _letter("cloud:telegram:1:4244", "hello", sender="person:stranger"))
+    monkeypatch.setenv("BRNRD_MARKS", "1")
+    said = command(home, seat, "send", "--re", "cloud:telegram:1:4244", "--to", "channel:mine/42",
+                   "--chatter", "hi", ok=False)
+    assert "refused at the door" in said and "BRNRD_SAY=\"final · reply on" not in said
+
+
+def test_a_publish_refusal_never_carries_a_ready_line(person, monkeypatch):
+    """A merge, a publish or a delivery names its letter by judgement: no pasted mark (qfbik)."""
+    from brr.loom.runtime.verbs_loom import _ready_reply
+    from types import SimpleNamespace
+    home, seat = person
+    append(home, _letter("cloud:telegram:1:4245", "ship it", sender="person:test"))
+    args = SimpleNamespace(re=None, note=None, to="channel:mine/42", wish=None)
+    assert _ready_reply(seat, args, [], "send: refused at the door: no mark", [], None) == ""
+    args = SimpleNamespace(re="cloud:telegram:1:4245", note=None, to="thread:inbox", wish=None)
+    assert _ready_reply(seat, args, [], "send: refused at the door: no mark", [], None) == ""

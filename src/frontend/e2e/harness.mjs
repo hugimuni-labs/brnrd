@@ -11,16 +11,24 @@ import { partsServer } from './parts-server.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 
+// Every width mounts no thread column until one is opened (desk-flow): the places are the board's first column.
+const READY = '.brd:not([data-partial]) #overview';
 export async function open({
 	parts = fixture(),
 	browserType = chromium,
 	viewport = { width: 1440, height: 900 },
 	consent = null,
 	site = null,
-	ready = '.brd .column.threadcol',
-	persistent = false
+	// A cold load paints before the parts it names have arrived: the board is ready once it is whole.
+	ready = READY,
+	path = '/',
+	lag = null,
+	persistent = false,
+	hasTouch = false,
+	// A desktop opens on the brnrd chat beside the places; `opened` names a thread to open first, as a row tap does.
+	opened = null
 } = {}) {
-	const loom = await partsServer(parts, 0, consent, site);
+	const loom = await partsServer(parts, 0, consent, site, lag);
 	process.env.BRNRD_DEV_TARGET = `http://127.0.0.1:${loom.port}`;
 	const vite = await createServer({
 		root,
@@ -43,7 +51,7 @@ export async function open({
 		if (profile) await rm(profile, { recursive: true, force: true });
 		throw e;
 	});
-	const page = profile ? await browser.newPage() : await browser.newPage({ viewport });
+	const page = profile ? await browser.newPage() : await browser.newPage({ viewport, hasTouch });
 	const closeBrowser = async () => {
 		await browser.close();
 		if (profile) await rm(profile, { recursive: true, force: true });
@@ -74,8 +82,14 @@ export async function open({
 	});
 	page.on('request', (r) => requests.push(new URL(r.url()).pathname));
 	try {
-		await page.goto(base);
-		await page.waitForSelector(ready, { timeout: 60_000 });
+		await page.goto(new URL(path, base).href);
+		await page.waitForSelector(ready, {
+			timeout: 60_000,
+			...(ready === READY ? { state: 'attached' } : {})
+		});
+		// the boot frames cover the page for a moment: a click before they go lands on them
+		await page.locator('[data-boot]').waitFor({ state: 'detached', timeout: 10_000 });
+		if (opened && viewport.width >= 800 && ready === READY) await show(page, opened);
 	} catch (e) {
 		// a page that never got ready must not leave its browser and servers holding the test process open
 		await closeBrowser();
@@ -86,6 +100,8 @@ export async function open({
 	}
 	return {
 		page,
+		// a desktop shows one thread column beside the overview: open this one, as a row tap does
+		show: (id, o) => show(page, id, o),
 		loom,
 		errors,
 		requests,
@@ -98,4 +114,23 @@ export async function open({
 			loom.server.close();
 		}
 	};
+}
+
+// Open a thread's column the way a row tap does (board.go: on a desktop it stands in the thread column beside the
+// places and the chat), then wait until it is on the screen. 'inbox' is the brnrd chat's own column. A thread is its wishes with their letters folded under each, so
+// this also opens every fold there, as a reader reading the thread whole would: most files read its letters. The
+// open keys persist, so a letter landing later in an opened fold shows; desk.e2e and board.e2e test the folds shut.
+export async function show(page, id, { unfold = true } = {}) {
+	await page.waitForFunction(() => !!window.__board);
+	await page.evaluate((id) => window.__board.go(id), id);
+	if (id === 'inbox') return void (await page.locator('.desk-chat').waitFor());
+	await page.locator(`[data-column="${id}"]`).waitFor();
+	if (unfold) {
+		await page.$$eval(`[data-column="${id}"] .outline-head[aria-expanded="false"]`, (bs) =>
+			bs.forEach((b) => b.click())
+		);
+		await page.$$eval(`[data-column="${id}"] .lg-fold:not(.open)`, (bs) =>
+			bs.forEach((b) => b.click())
+		);
+	}
 }

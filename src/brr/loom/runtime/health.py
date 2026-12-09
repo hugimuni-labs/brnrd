@@ -17,6 +17,8 @@ that was told and then stays up ``CLEAR_AFTER`` seconds ends with one passive
 
 from __future__ import annotations
 
+import re
+import sys
 import threading
 import time
 import traceback
@@ -27,6 +29,7 @@ from pathlib import Path
 from brr.daemon2.facts import Fact
 
 from .ledger import LedgerConflict, append, kind_facts
+from .tally import probe
 
 MAX_BACKOFF = 300
 NOTICE_AFTER = 300.0
@@ -134,30 +137,54 @@ def acted(facts, install: str | None, since: str) -> str:
                 pruned += 1
     done = ([f"reaped {reaped} path{'s' * (reaped > 1)}"] if reaped else []) + (
         [f"pruned caches{f' {pruned}x' if pruned > 1 else ''}"] if pruned else [])
-    return f"; did: {', '.join(done)}, {freed / 1024 ** 3:.1f} GB freed" if done else ""
+    return f"did: {', '.join(done)}, {freed / 1024 ** 3:.1f} GB freed" if done else ""
 
 
-def degraded_line(facts, install: str | None = None, now: float | None = None) -> str:
-    """The gauge: per standing condition, since when, where it broke, and how often it dipped."""
+def _duration(seconds: float) -> str:
+    minutes = max(0, int(seconds // 60))
+    hours, rest = divmod(minutes, 60)
+    if hours:
+        return f"{hours}h {rest} min" if rest else f"{hours}h"
+    return f"{minutes} min" if minutes else "<1 min"
+
+
+def body_line(facts, install: str, now: float | None = None) -> str:
+    """Current out-of-range streaks, using the reading captured at onset."""
+    from .github_health import refusal_since
+
+    now = time.time() if now is None else now
     parts = []
-    standing = _episodes(facts, install, time.time() if now is None else now)
-    for step, (fact, back) in sorted(standing.items(), key=lambda kv: str(kv[1][0].data.get("since"))):
+    for fact in open_streaks(facts, install):
         data = fact.data
-        kind = cause(str(data.get("error", "")), str(data.get("where") or ""))
-        if step == "board":  # the body needs the port and bind error, not only the exception's type
-            kind = str(data.get("error", ""))
+        step, since = data["step"], data.get("since") or fact.at
+        error = str(data.get("error", ""))
+        detail = cause(error, str(data.get("where") or ""))
+        if step == "cpu":
+            reading = re.search(r"used (\d+% of a core)", error)
+            if reading:
+                detail = reading[1]
+        elif step in {"disk", "memory"}:
+            detail = error.partition(": ")[2].split(": no new body", 1)[0] or detail
+            detail = detail.removeprefix("memory ")
+        elif step == "board":
+            detail = error or detail
+        age = now - _seconds(since)
+        episode = data.get("episode") or since
         dips = int(data.get("dips") or 1)
-        first = str(data.get("episode") or data.get("since", ""))[11:16]
-        since = str(data.get("since", ""))[11:16]
-        did = acted(facts, install, str(data.get("episode") or data.get("since"))) if step == "disk" else ""
-        if back is None:
-            part = f"{step} since {since}Z ({kind}"
-            part += (f"; dip {dips} since {first}Z" if dips > 1 else "") + did + ")"
-        else:
-            part = (f"{step} up since {_iso(_up(back))[11:16]}Z after {dips} dip{'s' * (dips > 1)} "
-                    f"since {first}Z ({kind}{did}; told, watching)")
+        notes = [f"dip {dips} since {episode[11:16]}Z"] if dips > 1 else []
+        if step == "disk" and (did := acted(facts, install, episode)):
+            notes.append(did)
+        part = f"{step} {' '.join(detail.split())} for {_duration(age)}"
+        if age > 7200:
+            part += " (long)"
+        if notes:
+            part += f" ({'; '.join(notes)})"
         parts.append(part)
-    return "degraded: " + "; ".join(parts) if parts else ""
+    if since := refusal_since(facts, install):
+        age = now - _seconds(since)
+        parts.append(f"github credential refused since {since[11:16]}Z"
+                     f" (for {_duration(age)}" + (", long)" if age > 7200 else ")"))
+    return "body: " + "; ".join(parts) if parts else ""
 
 
 def _about(about) -> dict:
@@ -169,6 +196,9 @@ def _about(about) -> dict:
 
 class Health:
     """The guard ``run()`` passes each loop step through."""
+
+    #: Called after each step the loop gets past; the loop sets it to the router's ``keep``.
+    progress = None
 
     def __init__(self, home, facts, log):
         self.home, self.log = home, log
@@ -201,11 +231,13 @@ class Health:
         watchdog = None
         if overrun is not None:
             begun = time.monotonic()
-            watchdog = threading.Timer(overrun, self._overran, (step, overrun, about))
+            watchdog = threading.Timer(overrun, self._overran,
+                                       (step, overrun, about, threading.get_ident()))
             watchdog.daemon = True
             watchdog.start()
         try:
-            fn(*args)
+            with probe(f"step.{step}"):
+                fn(*args)
         except Exception as exc:
             self._failed(step, exc, backoff)
         else:
@@ -225,12 +257,19 @@ class Health:
                 if late is not None:
                     self._passed(step + ".overrun", late,
                                  {"seconds": round(time.monotonic() - begun, 3), **_about(about)})
+            if self.progress is not None and step != "keep":
+                self.guard("keep", self.progress, backoff=False)
 
-    def _overran(self, step: str, limit: float, about) -> None:
+    def _overran(self, step: str, limit: float, about, ident: int) -> None:
+        # Where the step is while it is still there: an overrun with no stack names no cause.
+        frame = sys._current_frames().get(ident)
+        stack = [f"{Path(f.filename).name}:{f.lineno}:{f.name}"
+                 for f in traceback.extract_stack(frame, limit=12)] if frame is not None else []
+        self.log(self.home, f"overrun: {step} at " + " < ".join(reversed(stack)))
         try:
             raise TimeoutError(f"{step} still running after {limit:g}s, past the router lease")
         except TimeoutError as exc:
-            self._failed(step + ".overrun", exc, backoff=False, extra={"seconds": limit, **_about(about)})
+            self._failed(step + ".overrun", exc, backoff=False, extra={"seconds": limit, "stack": stack, **_about(about)})
 
     def _failed(self, step: str, exc: Exception, backoff: bool, extra: dict | None = None) -> None:
         error = f"{type(exc).__name__}: {exc}"[:300]
@@ -298,7 +337,7 @@ class Health:
                    f"the loom's {step} step has failed since {streak.since}{dips}, "
                    f"{streak.count} times: {streak.error}",
                    f"the traceback is in loom/loom.log; the step retries with backoff, the "
-                   f"degraded: line on the boundary is its gauge, and further dips of the same "
+                   f"body: line on the boundary is its gauge, and further dips of the same "
                    f"cause stay silent until it worsens or clears "
                    f"(fact loom.degraded:{self.install}:{step}:{streak.since})",
                    thread=self.home.main_thread())

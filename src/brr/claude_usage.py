@@ -642,6 +642,7 @@ def capture_usage_raw(
     model: str | None = None,
     env: dict[str, str] | None = None,
     wait_for_credits: bool = False,
+    packaged_workspace: bool = False,
 ) -> bytes:
     """Drive ``claude`` interactively, type ``/usage``, and return raw TUI bytes.
 
@@ -659,8 +660,13 @@ def capture_usage_raw(
     # One fixed, empty directory: Claude records each trusted path in the
     # user's ~/.claude.json for good, so a fresh one per probe grows that file
     # by an entry every refresh.
-    isolated = Path(tempfile.gettempdir()) / "brr-claude-usage"
-    isolated.mkdir(mode=0o700, exist_ok=True)
+    if packaged_workspace:
+        # The one-shot checker uses a shipped, inert workspace and creates no
+        # files of its own. Claude can still update its usual provider state.
+        isolated = Path(__file__).with_name("quota_workspace")
+    else:
+        isolated = Path(tempfile.gettempdir()) / "brr-claude-usage"
+        isolated.mkdir(mode=0o700, exist_ok=True)
     try:
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 160, 0, 0))
         proc = subprocess.Popen(
@@ -736,6 +742,7 @@ def capture_levels(
     model: str | None = None,
     env: dict[str, str] | None = None,
     wait_for_credits: bool = False,
+    packaged_workspace: bool = False,
 ) -> dict[str, Any]:
     """Return a best-effort Claude usage levels snapshot, never raising."""
     try:
@@ -746,6 +753,7 @@ def capture_levels(
                 model=model,
                 env=env,
                 wait_for_credits=wait_for_credits,
+                packaged_workspace=packaged_workspace,
             )
         )
         if "quota" not in levels:

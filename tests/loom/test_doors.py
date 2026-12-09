@@ -6,6 +6,7 @@ refused or judged; a passage with no sentence tells the person once per window.
 import json
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -62,6 +63,98 @@ def test_send_to_a_person_is_a_passage_with_its_sentence_or_one_note(person, mon
     assert counts["send"] == {"seen": 3, "declared": 1}
     assert counts["publish"] == counts["forge"] == {"seen": 0, "declared": 0}
     assert audit.verify(home.root / "audit" / home.install_id())["entries"] == 3
+
+
+def test_trust_reads_mixed_door_rows_from_the_journal(person, monkeypatch, capsys):
+    from brr.loom.runtime import trust
+    from brr.loom.runtime.port import render_boundary
+
+    home, seat = person
+    (home.root / "loom/install-id").write_text(home.install_id() + "\n")
+    (seat / "port/in").mkdir(parents=True, exist_ok=True)
+    (seat / "port/in/boundary.md").write_text(render_boundary(seat.name, 7, "work", [], set(), {}))
+    monkeypatch.setenv("CODEX_THREAD_ID", "codex-session")
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
+    writer = audit.Writer(home, doors=True)
+    try:
+        writer.journal.append({"kind": "door", "event": {
+            "id": "old-door", "at_ns": time.time_ns(), "door": "forge",
+            "act": "pr merge", "sentence": None,
+        }})
+        command(home, seat, "send", "--to", "channel:mine/42", "unsaid")
+        monkeypatch.delenv("CODEX_THREAD_ID")
+        monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "claude-session")
+        command(home, seat, "send", "--to", "channel:mine/42", "also unsaid")
+        old, codex, claude = _passages(home)
+        assert "wake" not in old and "session" not in old
+        assert (codex["wake"], codex["session"]) == (7, "codex-session")
+        assert (claude["wake"], claude["session"]) == (7, "claude-session")
+        assert trust.main(["--home", str(home.root)]) == 0
+        line = capsys.readouterr().out
+        assert "0 granted, 0 refused: ledger, unchained" in line
+        assert "3 unsaid passages" in line
+        assert "coverage unknown; audit-warning absent" in line
+    finally:
+        writer.close()
+    assert audit.verify(writer.journal.base)["entries"] == 3
+    assert trust.main(["--home", str(home.root)]) == 0
+    assert "capture off" in capsys.readouterr().out
+
+
+def test_trust_reports_a_broken_committed_chain(person, capsys):
+    from brr.loom.runtime import trust
+    from brr.loom.runtime.config import set_value
+
+    home, seat = person
+    (home.root / "loom/install-id").write_text(home.install_id() + "\n")
+    set_value(home.root, "audit", "on")
+    writer = audit.Writer(home, doors=True)
+    try:
+        command(home, seat, "send", "--to", "channel:mine/42", "unsaid")
+    finally:
+        writer.close()
+
+    entries = writer.journal.epoch / "entries.jsonl"
+    original = entries.read_bytes()
+    tampered = original.replace(b"channel:mine/42", b"channel:mine/43", 1)
+    assert tampered != original and len(tampered) == len(original)
+    entries.write_bytes(tampered)
+    assert trust.main(["--home", str(home.root)]) == 0
+    line = capsys.readouterr().out
+    assert "journal fails verification:" in line
+    assert "broken chain at entry 1" in line
+    assert "journal unavailable" not in line
+
+
+def test_trust_reads_a_garbled_writer_reply_as_unavailable_not_broken(person, capsys):
+    import socket
+    import threading
+
+    from brr.loom.runtime import trust
+    from brr.loom.runtime.config import set_value
+
+    home, _ = person
+    (home.root / "loom/install-id").write_text(home.install_id() + "\n")
+    set_value(home.root, "audit", "on")
+    server = socket.create_server(("127.0.0.1", 0))
+
+    def garble():
+        conn, _ = server.accept()
+        with conn:
+            conn.recv(4096)
+            conn.sendall(b"not json\n")
+
+    thread = threading.Thread(target=garble, daemon=True)
+    thread.start()
+    try:
+        audit._endpoint(home).write_text(json.dumps({"port": server.getsockname()[1], "token": "t"}))
+        assert trust.main(["--home", str(home.root)]) == 0
+    finally:
+        thread.join(5)
+        server.close()
+    line = capsys.readouterr().out
+    assert "journal unavailable" in line
+    assert "fails verification" not in line
 
 
 def test_audit_without_doors_records_no_passage(person):
@@ -179,3 +272,139 @@ def test_a_door_entry_that_is_malformed_is_dropped_and_the_writer_keeps_serving(
     assert audit.main(["doors", "--home", str(home.root)]) == 0
     assert json.loads(capsys.readouterr().out)["forge"] == {"seen": 1, "declared": 0}
     assert audit.main(["verify", "--home", str(home.root)]) == 0
+
+
+@pytest.fixture
+def recording_gh(tmp_path, monkeypatch):
+    """Run the generated port/bin/gh; replace only the downstream executable."""
+    from brr.loom.runtime.ledger import Fact, append
+
+    real, room, home = _shim_home(tmp_path, monkeypatch)
+    room = room.rename(room.with_name("s-aaaa-origin"))
+    real.write_text(f"""#!{sys.executable}
+import json
+import sys
+from pathlib import Path
+
+args = sys.argv[1:]
+body = None
+for flag in ('--body', '-b', '--comment', '-c', '--body-file', '--input', '--raw-field', '--field'):
+    if flag not in args or args.index(flag) + 1 == len(args):
+        continue
+    value = args[args.index(flag) + 1]
+    if flag in ('--body-file', '--input'):
+        body = sys.stdin.read() if value == '-' else Path(value).read_text()
+    elif flag == '--raw-field' and value.startswith('body='):
+        body = value.partition('=')[2]
+    elif flag == '--field' and value == 'body=@-':
+        body = sys.stdin.read()
+    elif flag not in ('--raw-field', '--field') and not value.startswith('-'):
+        body = value
+print(json.dumps(dict(args=args, body=body)))
+""")
+    identity = room / "self/core/identity.md"
+    identity.parent.mkdir(parents=True)
+    identity.write_text(" handle....: Finch\n")
+    (home.root / "loom/install-id").write_text("aaaa\n")
+    with (home.root / "loom/config.toml").open("a") as config:
+        config.write('board_port = "8765"\n')
+    append(home, Fact(kind="router", by="loom:aaaa", data={"gen": 1}))
+    append(home, Fact(kind="lease", by="loom:aaaa", data={
+        "thread": "work", "strand": room.name, "gen": 1,
+        "install": "aaaa", "router_gen": 1, "shell": "fake", "core": "fake", "repos": [],
+    }))
+
+    def cite_person(thread="work", sender="person:Ada"):
+        ident = "l-origin-" + thread
+        append(home, Fact(kind="letter", by="loom:aaaa", id=ident, data={
+            "id": ident, "from": sender, "to": f"thread:{thread}", "body": "private request",
+        }))
+        wish = "w-origin-" + thread
+        append(home, Fact(kind="wish", by=f"strand:{room.name}", id=wish, data={
+            "wish": wish, "says": [{"letter": ident}], "from": "person", "line": "private request", "thread": thread,
+        }))
+
+    env = _env(room)
+
+    def call(args, *, stdin=None):
+        proc = subprocess.run(["gh", *args], env=env, input=stdin, capture_output=True,
+                              text=True, timeout=30)
+        assert proc.returncode == 0, proc.stderr
+        assert proc.stderr == ""
+        return json.loads(proc.stdout)
+
+    return call, cite_person
+
+
+_ORIGIN = "Attributed to Finch for Ada · install aaaa · thread [work](http://127.0.0.1:8765/dashboard/thread/work)"
+
+
+@pytest.mark.parametrize("args", [
+    ["pr", "create", "--title", "A patch", "--body"],
+    ["pr", "comment", "7", "--body"],
+    ["pr", "review", "7", "-a", "-b"],
+    ["pr", "review", "7", "-r", "-b"],
+    ["issue", "create", "--title", "An issue", "-b"],
+    ["issue", "comment", "7", "--body"],
+    ["issue", "close", "7", "--comment"],
+    ["api", "repos/{owner}/{repo}/issues/7/comments", "-f", "body="],
+    ["api", "repos/org/repo/pulls/7/comments/5/replies", "-f", "body="],
+    ["api", "repos/org/repo/pulls/7/reviews", "-X", "POST", "-F", "body="],
+])
+def test_the_gh_shim_attributes_posts_and_intake_ignores_them(recording_gh, args):
+    from brr.loom.runtime.comments import _row
+
+    gh, cite_person = recording_gh
+    cite_person()
+    cite_person("other", "person:Eve")
+    if args[-1] == "body=":
+        args = [*args[:-1], "body=Hello"]
+    else:
+        args = [*args, "Hello"]
+    body = gh(args)["body"]
+    assert body == f"Hello\n\n{_ORIGIN}\n\n<!-- brnrd:aaaa -->"
+    assert _row("org/repo", 7, "comment", {"body": body, "user": {"type": "User"}})["bot"]
+
+
+def test_the_gh_shim_preserves_legacy_and_new_footers_on_edits(recording_gh):
+    gh, cite_person = recording_gh
+    cite_person()
+    legacy = "Text\n\nOpened by resident brnrd for Ada · install aaaa · thread work\n\n<!-- brnrd -->"
+    assert gh(["pr", "create", "--body", legacy])["body"] == legacy
+    current = gh(["issue", "create", "-b", "Text\n\n<!-- brnrd -->"])["body"]
+    assert current.endswith(f"{_ORIGIN}\n\n<!-- brnrd -->")
+    edited = current.replace("Text", "Edited")
+    assert gh(["issue", "edit", "7", "-b", edited])["body"] == edited
+    appended = edited + "\n\nMore text"
+    assert gh(["issue", "edit", "7", "-b", appended])["body"] == appended
+    assert gh(["pr", "edit", "7", "-b", "Replacement"])["body"].count(_ORIGIN) == 1
+
+
+def test_the_gh_shim_signs_file_stdin_and_json_bodies(recording_gh, tmp_path):
+    gh, cite_person = recording_gh
+    cite_person()
+    source = tmp_path / "description"
+    source.write_text("From file")
+    got = gh(["pr", "create", "--body-file", str(source)])["body"]
+    assert got.startswith(f"From file\n\n{_ORIGIN}")
+    assert source.read_text() == "From file"
+    got = gh(["pr", "comment", "7", "-F-"], stdin="From stdin")["body"]
+    assert got.startswith(f"From stdin\n\n{_ORIGIN}")
+    got = gh(["api", "repos/org/repo/issues/comments/7", "-X", "PATCH",
+              "--input", "-", "-f", "body=query"], stdin='{"body":"From JSON","other":7}')
+    assert "body=query" in got["args"]
+    assert json.loads(got["body"]) == {
+        "body": f"From JSON\n\n{_ORIGIN}\n\n<!-- brnrd:aaaa -->", "other": 7,
+    }
+
+
+def test_the_gh_shim_names_the_absence_of_a_person_and_preserves_nonwrites(recording_gh):
+    gh, _ = recording_gh
+    assert "Finch for no recorded person · install aaaa" in gh(["pr", "comment", "1", "-b", "Hello"])["body"]
+    assert gh(["pr", "review", "7", "--approve"]) == {
+        "args": ["pr", "review", "7", "--approve"], "body": None,
+    }
+    for args in (["api", "repos/org/repo/issues/7/comments", "-X", "GET", "--raw-field", "body=query"],
+                 ["api", "repos/org/repo/dispatches", "--raw-field", "body=other request"],
+                 ["pr", "create", "--fill"]):
+        assert gh(args)["args"] == args

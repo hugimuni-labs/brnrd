@@ -34,6 +34,45 @@ MIN_LIFE_ENV = "BRNRD_FORGE_MIN_LIFE"
 MINT_PATH = "/v1/daemons/publishing-credential"
 
 
+def missing_gate(where) -> str:
+    """What a person reads when the cloud key is gone.
+
+    Setup signs the computer in again. The old daemon's ``account connect``
+    is not a command this loom runs.
+    """
+    return f"no cloud gate in {where}: run brnrd setup channel"
+
+
+#: What a person reads when brnrd.dev answers this home's cloud key with 401.
+REFUSED = ("brnrd.dev refused this home's cloud key, so the loom cannot read CI and has stopped "
+           "offering updates: run brnrd setup channel")
+
+
+def as_loom(exc):
+    """A 401 the loom raised, said as the loom's fix: ``cloud``'s own hint names the old
+    daemon's ``account connect``, a verb that does not sign a loom home in again."""
+    from brr.gates import cloud
+    if isinstance(exc, cloud.BrnrdAuthError) and cloud._AUTH_HINT in str(exc):
+        return type(exc)(str(exc).replace(cloud._AUTH_HINT, REFUSED))
+    return exc
+
+
+def key_refused(home_root: Path | str, config) -> bool:
+    """brnrd.dev answers this home's cloud key with 401. False with no gate, or on any other
+    failure (offline, 5xx): only a refusal is said as one. A cached forge token still alive asks nothing."""
+    from brr.gates import cloud
+    state = state_dir(home_root, config)
+    if state is None:
+        return False
+    try:
+        forge_token(state)
+    except cloud.BrnrdAuthError:
+        return True
+    except Exception:
+        return False
+    return False
+
+
 def connected(state: Path) -> bool:
     """``state/gates`` holds a gate a client can use: cloud.json with a
     brnrd_url, and a token (cloud.token, or the legacy field in cloud.json).
@@ -66,9 +105,23 @@ def state_dir(home_root: Path | str, config) -> Path | None:
     return state if connected(state) else None
 
 
-def forge_token(state: Path, *, request=None, now=time.time, margin: float = MARGIN) -> str:
-    """A GitHub App token for the forge: cached until ``margin`` before it expires, else minted."""
-    cache = state / "gates" / TOKEN_FILE
+def _cache_name(repo: str | None) -> str:
+    """The default mint keeps ``github.json``; a named repo gets its own file, so a fork's
+    token never answers for the home's own repo (or the other way round)."""
+    if not repo:
+        return TOKEN_FILE
+    return "github." + repo.replace("/", "__") + ".json"
+
+
+def forge_token(state: Path, *, request=None, now=time.time, margin: float = MARGIN,
+                repo: str | None = None) -> str:
+    """A GitHub App token for the forge: cached until ``margin`` before it expires, else minted.
+
+    ``repo`` (``owner/name``) asks for the App installation that covers that repo, e.g. the
+    operator's fork of brnrd, instead of the one bound to this home's daemon. The server
+    authorizes it against this account's own App grants.
+    """
+    cache = state / "gates" / _cache_name(repo)
     try:
         held = json.loads(cache.read_text(encoding="utf-8"))
         if held["token"] and float(held["expires"]) - now() > margin:
@@ -79,9 +132,13 @@ def forge_token(state: Path, *, request=None, now=time.time, margin: float = MAR
     from brr.gates.cloud_credentials import _atomic_write_private
     gate = cloud._load_state_from_dir(state)
     if not gate.get("brnrd_url") or not gate.get("token"):
-        raise RuntimeError(f"no cloud gate in {state / 'gates'}: run brnrd account connect")
-    cred = (request or cloud._request)(gate["brnrd_url"], "POST", MINT_PATH,
-                                       token=gate["token"], timeout=20)
+        raise RuntimeError(missing_gate(state / "gates"))
+    try:
+        extra = {"json": {"repo_full_name": repo}} if repo else {}
+        cred = (request or cloud._request)(gate["brnrd_url"], "POST", MINT_PATH,
+                                           token=gate["token"], timeout=20, **extra)
+    except cloud.BrnrdAuthError as exc:
+        raise as_loom(exc) from None
     token = str(cred["token"])
     expires = datetime.fromisoformat(str(cred["expires_at"]).replace("Z", "+00:00")).timestamp()
     _atomic_write_private(cache, json.dumps({"token": token, "expires": expires}) + "\n")
@@ -89,25 +146,36 @@ def forge_token(state: Path, *, request=None, now=time.time, margin: float = MAR
 
 
 def main(argv: list[str]) -> int:
-    """``brnrd runtime forge-token [--home PATH]``: print the forge token, nothing else."""
+    """``brnrd runtime forge-token [--home PATH] [--repo OWNER/NAME]``: print the forge token,
+    nothing else. ``--repo`` mints for that repo's App installation (a fork, a sibling)."""
     from .home import resolve_home
-    home = None
-    if argv[:1] == ["--home"] and len(argv) == 2:
-        home = argv[1]
-    elif argv:
-        sys.stderr.write("usage: brnrd runtime forge-token [--home PATH]\n")
+    usage = "usage: brnrd runtime forge-token [--home PATH] [--repo OWNER/NAME]\n"
+    home = repo = None
+    args = list(argv)
+    while args:
+        flag = args.pop(0)
+        if flag in ("--home", "--repo") and args:
+            value = args.pop(0)
+            if flag == "--home":
+                home = value
+            else:
+                repo = value
+        else:
+            sys.stderr.write(usage)
+            return 2
+    if repo is not None and (repo.count("/") != 1 or not all(repo.split("/"))):
+        sys.stderr.write(usage)
         return 2
     try:
         root, _how = resolve_home(home)
         state = state_dir(root, load_config(root))
         if state is None:
-            raise RuntimeError(f"no cloud gate in {root / 'loom' / 'gates'}: "
-                               "run brnrd account connect")
+            raise RuntimeError(missing_gate(root / "loom" / "gates"))
         try:
             margin = max(MARGIN, float(os.environ.get(MIN_LIFE_ENV) or 0))
         except ValueError:
             margin = MARGIN
-        print(forge_token(state, margin=margin))
+        print(forge_token(state, margin=margin, repo=repo))
     except Exception as exc:
         sys.stderr.write(f"forge-token: {exc}\n")
         return 1

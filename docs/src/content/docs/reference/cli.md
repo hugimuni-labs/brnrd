@@ -27,6 +27,7 @@ This page reflects the public command tree printed by the installed CLI on
 | `brnrd gate list [--json]` | Show gates configured here. |
 | `brnrd account connect [url]` | Pair with brnrd, prepare account home + external knowledge, create/adopt their private GitHub remotes, then install and start the native user service; `--local-memory` explicitly skips remote linking. Also accepts `--daemon-name`, `--no-service`, `--defaults`, and Linux linger controls. |
 | `brnrd account disconnect` | Revoke this machine's token on brnrd.dev and remove the local gate identity (loom home and repo), keeping the account home and its durable memory. See [Leaving brnrd](../../guides/leaving/). |
+| `brnrd add [folder]` | Add the project in this folder (or `folder`) to the brnrd `brnrd setup` made; no pairing. `--home` picks the home. |
 | `brnrd account add <repo>` | Add a repo to the connected account home. |
 | `brnrd account relabel <old> <new>` | Follow a repo that changed address (e.g. renamed org), carrying its memory to the new label; supports `--dry-run` and `--yes`. |
 | `brnrd account status [--json]` | Show the resolved home and its repos. |
@@ -36,6 +37,18 @@ This page reflects the public command tree printed by the installed CLI on
 
 The retired top-level spellings `auth`, `bind`, `setup`, `add`, and `connect`
 are not aliases. Use the noun-first commands above.
+
+## Your board on your phone
+
+The board on your phone through a tunnel you run (Tailscale, cloudflared, ngrok), with a sign-in in front. See [Your board on your phone](../../guides/reach/).
+
+| Command | Purpose |
+|---|---|
+| `brnrd reach on <name> [--port N]` | Serve the guarded board on 127.0.0.1 for your tunnel's HTTPS name (default port 4778); restart the loom after. |
+| `brnrd reach link [--host <name>] [--no-qr]` | Print a one-use sign-in link and its QR code, good for 10 minutes. |
+| `brnrd reach logout` | Sign out every device and cancel unused links. |
+| `brnrd reach status` | Show the port, the names, and how many devices are signed in. |
+| `brnrd reach off` | Turn the guarded board off after the next loom restart. |
 
 ## Daemon lifecycle
 

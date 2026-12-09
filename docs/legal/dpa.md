@@ -151,6 +151,9 @@ The purposes are exactly three:
 - **Image-attachment pointers** (`file_id`, filename, kind) — never the
   image bytes themselves.
   <!-- src/brnrd/models.py:184-189 -->
+- **Files attached on the website**, held in process memory only until
+  Customer's own daemon fetches them (Annex II).
+  <!-- src/brnrd/web_files.py module docstring -->
 
 HugiMuni does not intentionally collect special-category data (GDPR Art
 9) and the Services are not designed to process it, but because Customer
@@ -435,10 +438,16 @@ avoid.
 
 ### II. Data minimisation
 
-- **Image attachments** are never stored as bytes server-side: the
-  database holds only a pointer (`file_id`, filename, kind), and the
-  actual bytes stream from Customer's own daemon on request through a
-  dedicated endpoint.
+- **Image attachments** are never stored as bytes in the database or on
+  disk: the database holds only a pointer (`file_id`, filename, kind), and
+  the actual bytes stream to Customer's own daemon on request through a
+  dedicated endpoint. A file attached on the website has no messaging
+  platform to stream from, so its bytes are held in process memory only,
+  behind an unguessable token scoped to the uploading account, at most
+  10 MB each and 50 MB per account, until the first of: 10 minutes after
+  Customer's daemon fetched it, 24 hours after upload, or a process
+  restart.
+  <!-- src/brnrd/web_files.py (module docstring, TTL_S, FETCHED_GRACE_S, ACCOUNT_BYTES); cap: src/brnrd/routers/loom.py loom_file -->
   <!-- pointer fields: src/brnrd/models.py:184-189; streaming endpoint: src/brnrd/routers/daemons.py:541 -->
 - **Review packs are never written to the database or to disk.** They
   live only in process memory, behind an unguessable token

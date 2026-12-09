@@ -34,8 +34,10 @@ KINDS = ("kept", "known")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 # Each library entry takes at most one bounded line in the wake.
 LINE_CAP = 200
+#: The tail of the purpose ``brnrd add`` writes (addproject.py).
+ADDED = "added with brnrd add"
 SHOWN = 12
-# His edits left this long with nobody committing them become a problem.
+# The person's edits become a problem if they remain uncommitted this long.
 DIRTY_AFTER = 3600.0
 CHECK_EVERY = 60.0
 # A first commit past this is a folder to know, or a narrower .gitignore.
@@ -166,7 +168,7 @@ def _where(entry: Entry, here: str) -> str:
 
 
 def _git(folder: Path, *args: str) -> subprocess.CompletedProcess[str] | None:
-    """A read in his folder: bounded, never raising, None when git could not run."""
+    """A read in the person's folder: bounded, never raising, None when git could not run."""
     try:
         return subprocess.run(["git", *args], cwd=folder, capture_output=True, text=True,
                               timeout=20, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
@@ -215,6 +217,9 @@ def line(entry: Entry, here: str | None = None) -> str:
     here = here or machine()
     whose = f"{entry.whose}'s " if entry.whose else ""
     may = "I commit here" if entry.kind == "kept" else "read and work on request, tidy after"
+    if entry.kind == "known" and not entry.source and entry.purpose.endswith(ADDED):
+        # The person's own folder: a result they asked for is a file here, where they can open it.
+        may = f"results for {entry.whose or 'its person'} are written here; {may}"
     text = f"{entry.kind} {entry.name}: {whose}{_where(entry, here)}; {may}"
     if entry.kind == "kept" and entry.here(here) and Path(entry.path).is_dir():
         text += f"; {_kept_state(entry)}"
@@ -341,7 +346,7 @@ def drop(self_dir: Path, name: str) -> None:
 def link(room: Path, found: list[Entry], host: str | None = None) -> list[str]:
     """Link each kept folder of this machine at ``room/lib/<name>``; drop stale links.
 
-    Only symlinks are ever removed here, so nothing of his is deleted.
+    Only symlinks are ever removed here, so the person's files stay in place.
     Returns one line per folder that could not be linked.
     """
     host = host or machine()
@@ -540,7 +545,7 @@ def written_since(room: Path, since: float, host: str | None = None) -> list[str
     """Uncommitted paths in this room's kept folders changed after ``since``.
 
     Read from the folder, not from tool calls, so a write through the shell
-    counts too. His concurrent edits count as well; the stop names them and
+    counts too. The person's concurrent edits count as well; the stop names them and
     lets the body judge, once.
     """
     host = host or machine()

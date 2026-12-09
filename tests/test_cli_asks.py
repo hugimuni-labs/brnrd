@@ -80,7 +80,7 @@ def test_order_stale_bucket_and_goal_lines(tmp_path, monkeypatch, capsys):
     _five(tmp_path, monkeypatch)
     out = _asks(capsys)
     lines = out.splitlines()
-    assert lines[0].startswith("◎ g-1 · Ship the pipe")
+    assert lines[0].startswith("★ g-1 · Ship the pipe")
     assert "tickets · 8 a week · Q4" in lines[1]
     body = [ln for ln in lines if ln.startswith("w-") or ln.startswith("──")]
     assert [ln.split(" · ")[0] for ln in body] == ["w-1", "w-2", "── stale", "w-3", "w-4"]
@@ -138,7 +138,7 @@ def test_all_adds_done_bucket_and_default_hides_it(tmp_path, monkeypatch, capsys
     assert "w-1 ·" not in hidden
     shown = _asks(capsys, "--all")
     assert "── done / retired ──" in shown
-    assert "✓ w-1 · Fresh action" in shown.split("── done / retired ──")[1]
+    assert "▼ w-1 · Fresh action" in shown.split("── done / retired ──")[1]
 
 
 def test_title_clipped_and_optional_rows_never_required(tmp_path, monkeypatch, capsys):
@@ -173,9 +173,13 @@ def test_optional_fields_do_not_hide_closed_state_or_goal_type(tmp_path, monkeyp
     rows = json.loads(_asks(capsys, "--json"))
     assert [r["id"] for r in rows] == ["g-1"]
     out = _asks(capsys, "--all")
-    assert out.splitlines()[:2] == ["◎ g-1 · Goal", "    count · 8 · Q4"]
-    assert "✓ w-1 · Delivered · action · a page" in out
-    assert "✕ w-2 · Withdrawn · decision" in out
+    assert out.splitlines()[:2] == ["★ g-1 · Goal", "    count · 8 · Q4"]
+    assert "▼ w-1 · Delivered · action · a page" in out
+    assert "?● w-2 · Withdrawn · decision" in out
+    # retired keeps the done mark and says the word; a done row does not
+    w2 = next(x for x in out.splitlines() if " w-2 · " in x)
+    w1 = next(x for x in out.splitlines() if " w-1 · " in x)
+    assert w2.endswith(" · retired") and not w1.endswith(" · retired")
 
 
 def test_live_outbox_bindings_and_config_horizon(tmp_path, monkeypatch, capsys):

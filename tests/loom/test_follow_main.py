@@ -374,6 +374,24 @@ def test_an_open_tool_call_of_a_live_body_is_not_idle(tmp_path, monkeypatch):
     assert loom._idle(home)
 
 
+def test_the_idle_look_folds_the_ledger_once_not_at_every_look(tmp_path, monkeypatch):
+    """A checked move looks for an idle tick every few seconds; each look resumes one fold."""
+    from brr.loom.runtime import project
+    root = tmp_path / "home"
+    write_thread(root, "brnrd", "Brnrd", "brnrd")
+    home = Home(root)
+    append(home, Fact(kind="loom.started", by=f"loom:{home.install_id()}", data={"install": home.install_id(), "pid": 1, "loaded": "0" * 40}))
+    whole = []
+    real = project._fold
+    monkeypatch.setattr(project, "_fold", lambda facts: whole.append(1) or real(facts))
+    assert loom._idle(home)
+    assert loom._idle(home)
+    append(home, Fact(kind="loom.started", by=f"loom:{home.install_id()}", data={"install": home.install_id(), "pid": 1, "loaded": "0" * 40}))
+    assert loom._idle(home)
+    assert whole == []
+    assert len(loom.fold(loom.read_facts(home)).holder) == 0 and whole == [1]  # the copied list is what folds whole
+
+
 def test_a_move_kept_waiting_by_busy_bodies_loosens_its_gate_and_lands(world, monkeypatch):
     # Seated bodies with long calls seldom all pause at once (2026-10-26: 35 s of 44 min).
     monkeypatch.setattr(update, "PATIENCE", ((0, None), (0.3, 60)))
@@ -643,6 +661,38 @@ def test_hold_records_why_settles_the_letter_and_the_next_tip_offers_again(world
     assert not world.execs
 
 
+def test_a_held_update_can_be_taken_on_the_same_tip(world):
+    _offer(world)
+    home = Home(world.root)
+    why = "finish the CPU measurement"
+    update.decide(home, world.source, "hold", why)
+    held = update.latest(read_facts(home), home, world.source, "update.decided")
+
+    update.decide(home, world.source, "take")
+
+    facts = read_facts(home)
+    taken = update.latest(facts, home, world.source, "update.decided")
+    assert taken.data["action"] == "take"
+    assert taken.data["tip"] == world.tip
+    assert taken.data["offer"] == held.data["offer"]
+    assert any(f.id == held.id and f.data["why"] == why for f in facts)
+    assert _git(world.source, "rev-parse", "HEAD") == world.tip
+
+
+def test_show_displays_a_held_offer_and_its_reason(world, capsys):
+    from brr.loom.runtime.__main__ import main
+
+    _offer(world)
+    why = "finish the CPU measurement"
+    update.decide(Home(world.root), world.source, "hold", why)
+
+    capsys.readouterr()
+    assert main(["update", "--home", str(world.root)]) == 0
+    shown = json.loads(capsys.readouterr().out)
+    assert shown["new"] == world.tip
+    assert shown["held"]["why"] == why
+
+
 def test_a_new_tip_updates_the_open_offer_without_a_second_letter_and_take_uses_it(world, capsys):
     _offer(world)
     letter = _update_letters(world)[0]
@@ -832,7 +882,7 @@ def test_fifteen_large_pr_bodies_reach_a_real_wake_under_budget(world, monkeypat
     assert selfrepo.run_wake(clone, "w-1", owed, stdout=out) == 0
     text = out.getvalue()
     assert len(text.encode()) <= 24000
-    occasion = text.split("## Occasion\n", 1)[1]
+    occasion = text.split("## Letters\n", 1)[1]
     assert letter.data["body"].strip() in occasion
     print(f"offer={len(json.dumps(offered).encode())} bytes; "
           f"letter={len(letter.data['body'].encode())} bytes; "
@@ -1040,3 +1090,24 @@ def test_a_release_take_moves_origin_main_so_the_board_takes_the_new_release_as_
     spa = SpaBuild(source / "src/frontend", print)
     assert spa.wanted() and spa.upstream and spa.upstream[0] == release
     assert spa.changed is False  # the release's own board, not a local build
+
+
+def test_a_step_with_no_ledger_write_between_steps_does_not_scan_each_time(world, monkeypatch):
+    """reap-cost 2026-12-01: the loop steps the updater 2.5 times a second; each step scanned the whole ledger."""
+    from brr.loom.runtime import ledger
+    from brr.loom.runtime.config import load_config
+    home = Home(world.root)
+    ledger.mark_changed(home.facts_dir().parent)  # a live home has the marker every writer touches
+    updater = update.Updater(home, lambda *args: None, world.source)
+    config = load_config(world.root)
+    updater.step(config, lambda young: False)
+    scans, real = [], ledger.LedgerReader._scan
+    import traceback
+
+    def spy(self, root):
+        scans.append([f"{f.name}:{f.lineno}" for f in traceback.extract_stack()[-4:-1]])
+        return real(self, root)
+    monkeypatch.setattr(ledger.LedgerReader, "_scan", spy)
+    for _ in range(20):
+        updater.step(config, lambda young: False)
+    assert len(scans) <= 2, f"{len(scans)} scans in 20 steps with no write between them, last from {scans[-1:]}"

@@ -152,7 +152,7 @@ def test_a_clone_that_dies_midway_leaves_no_room(home, monkeypatch):
     real = selfrepo.git
 
     def dying(cwd, *args, **kw):
-        if args[:2] == ("checkout", "-b"):
+        if args[:1] == ("checkout",) and "-b" in args:
             raise selfrepo.SelfError("killed")
         return real(cwd, *args, **kw)
 
@@ -195,6 +195,8 @@ def test_a_parent_room_without_its_branch_does_not_block_the_wake(home):
     parent = "s-aaaa-parent"
     shell = home / "rooms" / parent / "self"
     git(home, "clone", "-q", "--shared", str(home / "self"), str(shell))  # never got strand/<parent>
+    # A linked worktree keeps the room from being handed on whole (adopt_room), so the seed runs.
+    git(shell, "worktree", "add", "-q", str(shell.parent / "tmp" / "wt"), "-b", "side")
     append(loom, Fact(kind="lease", by="loom:aaaa", id="lease:brnrd:1", data={
         "thread": "brnrd", "strand": STRAND, "gen": 1, "parent": parent}))
     facts = read_facts(loom)

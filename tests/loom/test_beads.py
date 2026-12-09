@@ -3,13 +3,12 @@ import pytest
 
 from brr.daemon2.facts import Fact
 from brr.loom.runtime.connector import ingest
-from brr.loom.runtime.home import Home
 from brr.loom.runtime.ledger import append, inject_letter, read_facts
 from brr.loom.runtime.port import fact_from_port, parse_frontmatter
 from brr.loom.runtime.refs import tokens
 from test_dispositions import by_line, out_file, send
 from test_wishes import ledger  # noqa: F401  (fixture)
-from _step import write_thread
+from _step import home_with_install, write_thread
 
 
 def notices(home, kind):
@@ -59,7 +58,7 @@ def test_a_thread_letter_that_cites_nothing_is_refused(ledger):
 
 @pytest.fixture
 def person_home(tmp_path):
-    home = Home(tmp_path / "home", install="aaaa")
+    home = home_with_install(tmp_path / "home", "aaaa")
     write_thread(home.root, "inbox", "Brnrd", "quit-now")
     (home.root / "loom/config.toml").write_text('connectors = ["mine=fake"]\n')
     person = home.root / "self/people/ada"
@@ -149,7 +148,7 @@ def test_every_root_kind_through_its_writer_and_nothing_dangles(ledger):
     commit(home.root / "self", "opened for")
     reincarnate = land(write_send(seat, to="thread:work", sender="s-aaaa-test", body="handover",
                            reincarnate="s-aaaa-test/abcde"))
-    up = [("s-aaaa-test", "reincarnate"), ("thread:work", "thread"), (wish, "opened-for")]
+    up = [("s-aaaa-test", "molt"), ("thread:work", "thread"), (wish, "opened-for")]
     assert walk(reincarnate) == (up, "unconfirmed")
     agreed = cli(["wish", wish, "--room", str(seat), "--accept", "word", "--ref", said])
     assert agreed.returncode == 0, agreed.stderr

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -16,7 +17,9 @@ from sqlalchemy.orm import Session, sessionmaker
 from brr.channels.telegram import TRUNCATION_MARKER, trim_to_limit, utf16_len
 
 from . import github_summons, ids
-from .models import Event
+from .models import Event, LivePage, LivePageVersion
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -255,6 +258,7 @@ _MEDIA_GROUP_MERGE_MAX_ATTEMPTS = 12
 
 def _find_open_media_group(
     db: Session, *, repo_id: str, media_group_id: str, chat_id: Any = None,
+    now: datetime | None = None,
 ) -> Event | None:
     """The most recent still-**queued** event carrying *media_group_id*.
 
@@ -275,7 +279,7 @@ def _find_open_media_group(
     carries ``chat_id`` for every Telegram event, so this costs nothing to
     check.
     """
-    cutoff = datetime.now(timezone.utc) - _MEDIA_GROUP_MERGE_WINDOW
+    cutoff = (now or datetime.now(timezone.utc)) - _MEDIA_GROUP_MERGE_WINDOW
     candidates = db.execute(
         select(Event)
         .where(
@@ -304,6 +308,8 @@ def _merge_into_open_media_group(
     body: str,
     attachments: list[dict[str, Any]] | None,
     chat_id: Any = None,
+    now: datetime | None = None,
+    commit: bool = True,
 ) -> Event | None:
     """Fold *body* / *attachments* into the open media-group event, or
     ``None`` (no open event — the caller mints a fresh one).
@@ -378,7 +384,7 @@ def _merge_into_open_media_group(
     """
     for _ in range(_MEDIA_GROUP_MERGE_MAX_ATTEMPTS):
         existing = _find_open_media_group(
-            db, repo_id=repo_id, media_group_id=media_group_id, chat_id=chat_id,
+            db, repo_id=repo_id, media_group_id=media_group_id, chat_id=chat_id, now=now,
         )
         if existing is None:
             return None
@@ -412,6 +418,9 @@ def _merge_into_open_media_group(
             conversation_id=existing.conversation_id,
             attachments_json=new_attachments_json,
         )
+        # For held items, roll back only this attempt on a lost CAS.
+        # The outer transaction still owns the account lock and prior releases.
+        transaction = db if commit else db.begin_nested()
         db.add(replacement)
         db.flush()  # assigns replacement.seq without committing
         result = db.execute(
@@ -427,14 +436,14 @@ def _merge_into_open_media_group(
             # overwrite it with a merge computed from data that's now
             # stale. Roll back (discards the placeholder insert above too)
             # and retry against freshly re-read state.
-            db.rollback()
+            transaction.rollback()
             continue
         db.execute(
             update(Event)
             .where(Event.seq == replacement.seq)
             .values(event_id=existing.event_id)
         )
-        db.commit()
+        transaction.commit()
         # #1763 — no `db.refresh(replacement)` here, the same shape as the
         # bare-insert path in `enqueue` below (see its comment for the full
         # mechanism): the moment this commits, `replacement` is itself a
@@ -462,6 +471,8 @@ def enqueue(
     reply_to: dict[str, Any] | None = None,
     attachments: list[dict[str, Any]] | None = None,
     media_group_id: str | None = None,
+    created_at: datetime | None = None,
+    commit: bool = True,
 ) -> Event:
     """Queue one inbound event, or fold it into an open Telegram album.
 
@@ -473,6 +484,9 @@ def enqueue(
     event with five attachments rather than five events with one photo
     each. No match ⇒ an ordinary new event, with the marker folded into
     its own ``reply_to`` so a *later* item in the same album can find it.
+
+    With ``commit=False``, flush the event and leave the transaction open
+    so the caller can commit it together with the associated hold deletion.
     """
     media_group_id = str(media_group_id or "").strip() or None
     if media_group_id:
@@ -483,6 +497,8 @@ def enqueue(
             body=body,
             attachments=attachments,
             chat_id=(reply_to or {}).get("chat_id"),
+            now=created_at,
+            commit=commit,
         )
         if merged_event is not None:
             return merged_event
@@ -497,9 +513,13 @@ def enqueue(
         reply_to=json.dumps(reply_to),
         attachments_json=json.dumps(attachments or []),
         status=Event.STATUS_QUEUED,
+        created_at=created_at,
     )
     db.add(event)
-    db.commit()
+    if commit:
+        db.commit()
+    else:
+        db.flush()
     # #1763 — no `db.refresh(event)` here, and that is load-bearing, not an
     # omission. When `media_group_id` is set, this row is a legitimate
     # merge target the moment it commits: any concurrently-running album
@@ -555,6 +575,7 @@ def fetch_since(db: Session, repo_id: str, since: int) -> list[Event]:
             .where(
                 Event.repo_id == repo_id,
                 Event.seq > since,
+                Event.source != LOOM_DRAFT_SOURCE,
                 # A responded event is answered; its body was nulled at close
                 # (`record_response`). Redelivering it produces an empty run.
                 # See `_QUEUED_ONLY_RATIONALE`.
@@ -624,9 +645,12 @@ It is a no-op on the healthy path (the cursor is already past every
 responded event) and the whole fix on the broken one."""
 
 
+LOOM_DRAFT_SOURCE = "loom.draft"
+
+
 def fetch_since_many(
     db: Session, repo_ids: Collection[str], since: int,
-    *, limit: int | None = None,
+    *, limit: int | None = None, allow_drafts: bool = False,
 ) -> list[Event]:
     """One page of an account's queued backlog, oldest first.
 
@@ -657,6 +681,8 @@ def fetch_since_many(
         )
         .order_by(Event.seq)
     )
+    if not allow_drafts:
+        stmt = stmt.where(Event.source != LOOM_DRAFT_SOURCE)
     if limit is not None and limit > 0:
         stmt = stmt.limit(limit)
     return list(db.execute(stmt).scalars())
@@ -667,11 +693,12 @@ def _fetch_since_many_detached(
     repo_ids: Collection[str],
     since: int,
     limit: int | None = None,
+    allow_drafts: bool = False,
 ) -> list[Event]:
     """Read one account-wide poll without leaking session-bound rows."""
 
     with session_factory() as db:
-        events = fetch_since_many(db, repo_ids, since, limit=limit)
+        events = fetch_since_many(db, repo_ids, since, limit=limit, allow_drafts=allow_drafts)
         for event in events:
             db.expunge(event)
     return events
@@ -685,6 +712,7 @@ async def long_poll_many(
     max_wait_s: float,
     interval_s: float,
     limit: int | None = None,
+    allow_drafts: bool = False,
 ) -> list[Event]:
     """Long-poll without occupying FastAPI's worker pool while waiting.
 
@@ -701,6 +729,7 @@ async def long_poll_many(
             repo_ids,
             since,
             limit,
+            allow_drafts,
         )
         if events or time.monotonic() >= deadline:
             return events
@@ -792,7 +821,8 @@ def record_response(db: Session, *, repo_id: str, event_id: str, body_markdown: 
     got 200-ACKed and dropped (2026-07-21, the mega-run loss). ACK-without-
     forward is only ever safe for an exact duplicate.
     """
-    event = db.execute(select(Event).where(Event.event_id == event_id, Event.repo_id == repo_id)).scalar_one_or_none()
+    event = db.execute(select(Event).where(Event.event_id == event_id, Event.repo_id == repo_id,
+                                           Event.source != LOOM_DRAFT_SOURCE)).scalar_one_or_none()
     if event is None:
         return None
     # #61 — conversation identity is set-once: adopt the daemon's reported
@@ -884,7 +914,12 @@ def reset_gc_throttle() -> None:
     _gc_state["at"] = float("-inf")
 
 
-def _expire_stale_queued(db: Session, *, now: datetime, horizon: timedelta) -> int:
+#: How long past the horizon a row whose sender could not be told stays queued, retried each sweep.
+_EXPIRY_TELL_GRACE = timedelta(hours=24)
+
+
+def _expire_stale_queued(db: Session, *, now: datetime, horizon: timedelta,
+                         tell: Callable[[dict], bool] | None = None) -> int:
     """Close every queued row older than *horizon* as `expired`.
 
     brnrd#1388's server half: `_close_noted` above only ever closes a row a
@@ -909,6 +944,7 @@ def _expire_stale_queued(db: Session, *, now: datetime, horizon: timedelta) -> i
         select(Event).where(
             Event.status == Event.STATUS_QUEUED,
             Event.created_at < cutoff,
+            Event.source != LOOM_DRAFT_SOURCE,
         )
     ).scalars()
     count = 0
@@ -916,6 +952,13 @@ def _expire_stale_queued(db: Session, *, now: datetime, horizon: timedelta) -> i
         created = event.created_at
         if created.tzinfo is None:
             created = created.replace(tzinfo=timezone.utc)
+        # Its sender is told before the words are dropped (Arseni's 12610, the inbox's 5jsv1). A row whose
+        # notice did not go stays queued, body kept, and is tried again next sweep, up to the grace.
+        origin = reply_to_of(event)
+        if tell is not None and origin and not tell(origin):
+            if now - created < horizon + _EXPIRY_TELL_GRACE:
+                continue
+            logger.warning("expired unread and its sender was never told event=%s", event.event_id)
         event.response_status = RESPONSE_STATUS_EXPIRED
         event.response_len = 0
         event.response_ms = int((now - created).total_seconds() * 1000)
@@ -946,8 +989,12 @@ def gc_events(
     now: datetime | None = None,
     force: bool = False,
     stale_event_horizon: timedelta | None = None,
+    tell: Callable[[dict], bool] | None = None,
 ) -> None:
     """Opportunistic sweep, throttled process-wide to once an hour.
+
+    ``tell(origin) -> bool`` is asked, before a queued message expires unread,
+    to tell its sender; a False keeps the row (and its words) for the next sweep.
 
     Piggybacks on the activity publish (`PUT /v1/daemons/activity`) the same
     way the stale-activity delete does — any online daemon keeps the table
@@ -973,7 +1020,10 @@ def gc_events(
         else stale_event_horizon
     )
     if horizon > timedelta(0):
-        _expire_stale_queued(db, now=now, horizon=horizon)
+        _expire_stale_queued(db, now=now, horizon=horizon, tell=tell)
+    # Draft transport rows expire without recording an unanswered message.
+    draft_ttl = min(horizon, _EVENT_BODY_TTL) if horizon > timedelta(0) else _EVENT_BODY_TTL
+    db.execute(delete(Event).where(Event.source == LOOM_DRAFT_SOURCE, Event.created_at < now - draft_ttl))
     db.execute(delete(Event).where(Event.created_at < now - _EVENT_ROW_TTL))
     db.execute(
         update(Event)
@@ -983,6 +1033,21 @@ def gc_events(
             Event.body.is_not(None),
         )
         .values(body=None, attachments_json="[]")
+    )
+    # A live page past its 30 days goes here too. A publish drops its own
+    # account's expired rows and an open of a dead link drops that one, so
+    # without this an account that stopped publishing kept up to 100 pages of
+    # 2 MB for good. No row is loaded: the delete names the date only.
+    db.execute(
+        delete(LivePage)
+        .where(LivePage.expires_at <= now)
+        .execution_options(synchronize_session=False)
+    )
+    # Earlier versions live as long as their page: any left without one go.
+    db.execute(
+        delete(LivePageVersion)
+        .where(LivePageVersion.token.not_in(select(LivePage.token)))
+        .execution_options(synchronize_session=False)
     )
     db.commit()
 

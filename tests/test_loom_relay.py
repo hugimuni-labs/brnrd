@@ -110,7 +110,7 @@ def test_replay_twice_and_cursor_reset_do_not_duplicate_values(home):
         }
         assert letter.data == {
             "id": f"letter:relay:telegram:555:ev_{i}", "from": "person:ada", "to": "thread:inbox",
-            "body": f"message {i}", "cites": source.id,
+            "body": f"message {i}", "cites": source.id, "place": "channel:relay/telegram:555",
             "label": {"taint": False, "audience": ["self"]},
         }
         assert letter.after == (source.id,)
@@ -285,7 +285,7 @@ def test_client_uses_existing_cloud_state_request_and_download(tmp_path, monkeyp
         seen.append(path) or {"brnrd_url": "https://relay.invalid", "token": "test-token"}))
     def request(base_url, method, path, **kwargs):
         assert (base_url, method, path) == ("https://relay.invalid", "GET", "/v1/daemons/inbox")
-        assert kwargs == {"token": "test-token", "params": {"since": 7, "wait": cloud._POLL_WAIT_S},
+        assert kwargs == {"token": "test-token", "params": {"since": 7, "wait": cloud._POLL_WAIT_S, "loom_drafts": True},
                           "timeout": cloud._POLL_TIMEOUT_S}
         return {"events": [], "cursor": 2}
     monkeypatch.setattr(cloud, "_request", request)

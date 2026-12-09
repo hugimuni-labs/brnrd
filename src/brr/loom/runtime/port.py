@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 from brr.daemon2.facts import Fact
-from .ledger import LedgerView, kind_facts
+from .ledger import FRESH_MOLT, LEGACY_FRESH_MOLT, LedgerView, kind_facts
 from .project import cached_projection
 from . import refs as refs_mod
 
@@ -206,8 +206,8 @@ def letter_replies(facts: list[Fact]) -> dict[str, str]:
     return cached_projection(facts, "reply-context", (), _letter_replies)
 
 
-# A non-reply is read against the last turns on its channel, his and ours;
-# a letter within BURST seconds of his previous one, with nothing of ours
+# A non-reply is read against the last turns on its channel, from the person and the resident;
+# a letter within BURST seconds of the person's previous one, with nothing of ours
 # between, follows that one directly and carries nothing extra.
 TURNS = 4
 BURST = 600
@@ -262,7 +262,7 @@ def _seconds_between(earlier: Fact, later: Fact) -> float | None:
 
 
 def _follows(previous: Fact, letter: Fact) -> bool:
-    """``letter`` is a later letter of a burst: his previous one came just before, unanswered."""
+    """``letter`` is a later letter of a burst: the person's previous one came just before, unanswered."""
     if is_channel(str(previous.data.get("to") or "")):
         return False
     seconds = _seconds_between(previous, letter)
@@ -313,26 +313,32 @@ def render_boundary(strand: str, gen: int, thread: str, letters: list[Fact],
                     attachments: dict[str, list[str]] | None = None,
                     reply_context: dict[str, str] | None = None,
                     budget: str = "", over: str = "", repaired: str = "",
-                    degraded: str = "", face: str = "", left: str = "", moved: str = "",
+                    body: str = "", face: str = "", left: str = "", moved: str = "",
                     library: str = "", forge: str = "", band: str = "",
                     done: str = "", room: str = "", cited: str = "", idle: str = "",
-                    park_reminder: str = "") -> str:
+                    park_reminder: str = "", next_wake: str = "",
+                    waits: tuple[str, ...] | list[str] = (), held_next: str = "",
+                    rest_price: str = "", pace: str = "") -> str:
     """Shown letters keep their first line, reply context and attachments when compacted.
 
     ``budget`` sits before the plan: the jack compares what follows `` · plan ``,
     and spend that moves on every call is not news.
     """
+    from .dispositions import is_person
+
+    # The port header and letter blocks must use the same person-first order.
+    letters = sorted(letters, key=lambda letter: not is_person(letter))
     lines = [
         f"<!-- port {strand} gen {gen} · {clock()} · owed "
         + " ".join(str(letter.data['id']) for letter in letters) + " -->",
-        f"status: strand {strand} · gen {gen} · thread {thread}"
+        f"status: thread {thread}"
         + (f" · {fuel}" if fuel else "") + (f" · {budget}" if budget else "")
         + (f" · {plan}" if plan else ""),
         "owed:",
     ]
+    lines[2:2] = waits
     if park_reminder:
         lines.insert(2, park_reminder)
-    from .dispositions import is_person
     lines[2:2] = [f"first-word: {letter.data.get('id', letter.id)} {letter.at}"
                   for letter in letters if is_person(letter)]
     if left:
@@ -361,8 +367,8 @@ def render_boundary(strand: str, gen: int, thread: str, letters: list[Fact],
         lines.insert(2, repaired)
     if library:
         lines.insert(2, library)
-    if degraded:
-        lines.insert(2, degraded)
+    if body:
+        lines.insert(2, body)
     if room:
         # A person's channel off their own baseline (roomsense): every body on the seat sees it.
         lines.insert(2, room)
@@ -399,6 +405,16 @@ def render_boundary(strand: str, gen: int, thread: str, letters: list[Fact],
         reply = replies.get(letter.id, "-") if replies is not None else _reply(letter, sender_threads, thread, channels or {})
         lines.extend(_letter_lines(letter, reply, compact, (attachments or {}).get(letter.id, ()),
                                    (reply_context or {}).get(letter.id, "")))
+    if pace:
+        # Its own line, not the status line: the jack shows the status line only when the plan moves,
+        # and fuel written there reaches the body at a wake, not at the step where the burn changed.
+        lines.insert(2, pace)
+    if rest_price:
+        lines.append(f"<!-- rest price: {rest_price} -->")
+    if next_wake:
+        lines.append(f"wakes at: {next_wake}")
+    if held_next:
+        lines.append(f"held next: {held_next}")
     lines.append("")
     return "\n".join(lines)
 
@@ -429,7 +445,7 @@ def _quote(value) -> str:
     quote, is written as a JSON string. A raw newline would end the field and
     make its next line a field of its own, or close the frontmatter early."""
     value = str(value)
-    return json.dumps(value) if "\n" in value or value.startswith('"') else value
+    return json.dumps(value) if "\n" in value or "\r" in value or value != value.strip() or value.startswith('"') else value
 
 
 def _unquote(value: str) -> str:
@@ -639,7 +655,7 @@ def _latest_between(facts, sender: str, to: str) -> str | None:
 def _refuse_unopened(room: Path, re: str) -> None:
     """The first answer to a letter whose file this body never opened is refused, once.
 
-    His 11349 was a photo of a notebook page; the body answered the caption.
+    Letter 11349 was a photo of a notebook page; the body answered the caption.
     The refusal names the file; a second send goes as written."""
     from .attachment import unopened
     from .jack import _set_state, _state
@@ -664,12 +680,15 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
                budget: int | None = None, chatter: list[str] | None = None,
                echo: list[str] | None = None, reopen: bool = False,
                ask_for: str | None = None, attach: str | None = None,
-               triage: tuple[str, str] | None = None, receipt: bool = False) -> str:
+               triage: tuple[str, str] | None = None, receipt: bool = False,
+               may_deliver: bool = False, page: tuple[str, str] | None = None,
+               without: str | None = None, not_answer: tuple[str, ...] | list[str] | None = None) -> str:
     """Write one letter (or note) into port/out, with the wish stamps it carries.
 
     ``receipt`` is the loom's own letter for a verified delivery (verbs_wishes): its words are
-    the loom's, it goes to the chat the person asked in, and it passes the door under the
-    wish's grant with no mark. The fence still holds it.
+    the loom's. When addressed to a person's chat, it passes the door with no mark.
+    The fence still holds it. ``may_deliver`` grants a new thread that route for its
+    opening wishes.
 
     ``attach`` is ``<sha256> <name>``: a file from the home's blob store that a
     channel which carries files sends beside the text (a ``host:`` delivery).
@@ -685,6 +704,8 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
     for a correction, a silent letter or a held one.
     """
     home = home_of_room(Path(room))
+    if re and re.startswith("draft:"):
+        raise PortError("send: a draft accepts only a draft comment")
     if spend and body_choice is not None:
         raise PortError("send: --spend and --body are exclusive")
     if is_channel(to):
@@ -741,6 +762,8 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
             if note is not None or reincarnate is not None:
                 raise PortError(f"send: no thread {thread} on main")
             opening = thread
+    if may_deliver and opening is None:
+        raise PortError("send: --may-deliver is only for opening a new thread")
     if opening is not None:
         from .library import entries
         known = [entry for entry in entries(home)[0] if entry.source]
@@ -777,6 +800,8 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
             _refuse_unopened(Path(room), re)
     if note is not None and body:
         raise PortError("send: --note is the whole no-answer; drop the body")
+    # A picture or a page a person is sent: a round of a wish (self threads/made-screen, step 3).
+    pictured = is_channel(to) and note is None and reincarnate is None and bool(attach or page)
     asked = [wish] if isinstance(wish, (str, dict)) else list(wish or ())
     asked = [item if isinstance(item, dict) else {"value": item} for item in asked]
     first: dict = {}
@@ -787,7 +812,7 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         raise PortError(OPEN_NEEDS_WISH)
     stem = mint(5)
     letter_id = f"{sender}/{stem}"
-    wish_stamps, results, cited = [], [], set()
+    wish_stamps, results, cited, need_rows = [], [], set(), []
     letters: dict = {}
     if triage is not None:
         from .dispositions import triage as triage_field
@@ -847,13 +872,32 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
                 stamp = wish_fact(facts, by="strand:" + sender, ident=ident, says=says, line=wished,
                                   thread=opening or (own_thread(Path(room)) if ident == "new" else None))
                 admit(stamp)
+                rows = _need_facts(facts, stamp, item, re, letters, says, sender)
+                for row in rows:
+                    admit(row)
+                need_rows += rows
                 refs_of = [result_of(raw) for raw in item.get("refs") or ()]
             except ValueError as exc:
                 raise PortError(f"send: {exc}") from exc
             if item.get("answered"):
                 if note is not None:
                     raise PortError("send --answered: a note has no words to be the receipt")
-                refs_of.append({"kind": "letter", "ref": letter_id, "delivered": True})
+                answer = {"kind": "letter", "ref": letter_id, "delivered": True}
+                from .needs import refuse_held
+                from .wishes import wishes as fold
+                held_wish = fold([*facts, stamp, *need_rows]).get(stamp.data["wish"])
+                try:
+                    named = refuse_held(held_wish, item.get("not_yet")) if held_wish is not None else []
+                except ValueError as exc:
+                    raise PortError(f"send --answered: {exc}") from exc
+                if named:
+                    answer["not_yet"] = [r["n"] for r in named]
+                refs_of.append(answer)
+            elif item.get("not_yet"):
+                raise PortError("send: --not-yet names what a delivery leaves; it goes with --answered")
+            if pictured:
+                # A picture or page sent to a person is a round of the wish it names.
+                refs_of.append({"kind": "round", "ref": letter_id})
             for result in refs_of:
                 fact = Fact(kind="wish.result", by="strand:" + sender, id="wish.result:" + mint(12),
                             data={"wish": stamp.data["wish"], "line": line, "delivered": False, **result})
@@ -873,6 +917,8 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
                 echo.append(echo_line(stamp.data["wish"], says, [
                     "answered" if r["kind"] == "letter" and r["ref"] == letter_id else f"{r['kind']}:{r['ref']}"
                     for r in refs_of], letters))
+    if pictured and not asked and chatter is None and triage is None and re in letters:
+        results += _inferred_round(facts, re, letter_id, sender, body, attach, page)
     fresh = [str(s.data.get("line", "")) for s in wish_stamps if not s.id.startswith("wish:")]
     if echo is not None and (fresh or opening is not None):
         # Recall at the act: the closest threads, settled ones included.
@@ -887,9 +933,10 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         from .project import sender_threads
         if is_person(letters[re]) and sender_threads(facts).get(sender) == home.main_thread():
             try:
-                carried = _carried(home, facts, wish_stamps, re, thread_of(to), sender)
+                carried, rows = _carried(home, facts, wish_stamps, re, thread_of(to), sender, without=without)
             except ValueError as exc:
                 raise PortError(f"send: {exc}") from exc
+            need_rows += rows
             wish_stamps += carried
             if echo is not None:
                 echo += [f"{s.data['wish']} → thread:{s.data['thread']}" if s.id.startswith("wish:")
@@ -904,10 +951,11 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
             raise PortError(
                 f"send: {re} is a person letter with no disposition yet; "
                 + (steer + '--wish new:"<line>"' if steer else 'carry one: --wish <w-id>|new:"<line>"')
-                + ' [--says "quote"] [--ref kind:ref] [--answered]; --chatter if it wants nothing;'
+                + ' [--says "quote"] [--ref kind:ref] [--answered [--not-yet N,N]];'
+                + ' a later letter onto a wish adds --need "<words>" or --no-need; --chatter if it wants nothing;'
                 ' --correction <path> if it changes a page, scar or README;'
                 ' --silent joke|test|mistake with one word or a --note;'
-                ' --hold out-of-pattern|not-him with the check, when it is irreversible and unlike them'
+                ' --hold out-of-pattern|sender-mismatch with the check, when it is irreversible and unlike them'
                 ' or not them (out of pattern but reversible: --wish, and say it loudly)')
     if echo is not None and re in letters and not asked and reincarnate is None:
         from .dispositions import is_person
@@ -917,7 +965,7 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
             from .project import sender_threads
             echo.append(untouched_line(found, sender_threads(facts).get(sender), re,
                                        str(letters[re].data.get("body") or "")))
-    links, misses = [], []
+    links, misses, concerns = [], [], []
     if refs_mod.tokens(note or body):
         from .ledger import read_facts
         from .lifecycle import main_snapshot
@@ -954,6 +1002,27 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
             links.append(ask.data["wish"])
             if echo is not None:
                 echo.append(f"ask {ask.data['wish']} under {ask.data['parent']}: {ask.data['line']}")
+        from .raises import about as ask_about
+        from .wishes import wishes as all_wishes
+        concerns = ask_about(all_wishes(facts), sender_threads(facts).get(sender), links)
+    # Only the send verb passes not_answer: the loom's own letters (receipts, relays) are never asked.
+    if re in letters and not_answer is not None:
+        from .raises import ask_lines, unsettled
+        from .wishes import wishes as all_wishes
+        open_asks = unsettled(all_wishes(facts), letters, re,
+                              {*not_answer, *(item["value"] for item in asked)} - {"all"})
+        if "all" in not_answer:
+            # The judgement stays, the typing goes: 'all' settles every ask listed, and prints them as it passes.
+            not_answer = [a for a in not_answer if a != "all"] + [a.id for a in open_asks]
+            if open_asks and echo is not None:
+                echo += [f"not answering {len(open_asks)} ask(s), each stays open:", *ask_lines(open_asks)]
+            open_asks = []
+        if open_asks:
+            raise PortError(
+                f"send: {re} replies to a letter that carried {len(open_asks)} open ask(s); say for each whether it answers"
+                " (newest first, oldest last):\n" + "\n".join(ask_lines(open_asks))
+                + "\n--wish <ask> stamps the letter on it as the answer; --not-answer <ask> if it does not;"
+                " --not-answer all for every one listed that it does not answer")
     if misses:
         if echo is not None:
             echo.append(refs_mod.miss_words(misses))
@@ -986,6 +1055,10 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         fields["triage"] = triage
     if links:
         fields["links"] = " ".join(links)
+    if concerns:
+        fields["about"] = " ".join(concerns)
+    if not_answer:
+        fields["not_answer"] = " ".join(not_answer)
     if reincarnate:
         fields["reincarnate"] = reincarnate
     if attach:
@@ -993,6 +1066,8 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
             raise PortError("send: a file goes only on a letter to a channel")
         _blob_of(home.root, attach)
         fields["attach"] = attach
+    if page is not None:
+        fields["page_url"], fields["page_name"] = page
     if note is not None:
         fields["note"] = note
     elif clean:
@@ -1022,7 +1097,8 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         from .lifecycle import open_thread
         open_thread(Path(room), opening, sender, body, body_choice, repo_sources,
                     opened_for=[stamp.data["wish"] for stamp in wish_stamps],
-                    wish_lines={stamp.data["wish"]: stamp.data.get("line", "") for stamp in wish_stamps})
+                    wish_lines={stamp.data["wish"]: stamp.data.get("line", "") for stamp in wish_stamps},
+                    may_deliver=may_deliver)
     write_port(room, stem, text)
     if wish_stamps:
         from .ledger import append
@@ -1030,6 +1106,10 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
             append(home, fact)
         for stamp in wish_stamps:
             append(home, stamp)
+        for row in need_rows:
+            append(home, row)
+    if results:
+        from .ledger import append
         for result in results:
             append(home, result)
     if is_channel(to) and note is None:
@@ -1039,19 +1119,106 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
     return letter_id
 
 
-def _carried(home, facts, stamped, re, target, sender) -> list:
+def _round_wishes(facts, answers: str) -> list[str]:
+    """The open wishes whose says cite the letter a picture answers: the candidates for its round.
+
+    A shut wish (accepted, dropped, expired, answered) takes no new round.
+    """
+    from .wishes import SHUT, wishes
+    return sorted(w.id for w in wishes(facts).values()
+                  if w.state not in SHUT and answers in {say.letter for say in w.says})
+
+
+def _ambiguous(answers: str, found: list[str]) -> str:
+    return (f"send: this picture answers {answers}, which open wishes {', '.join(found)} cite; "
+            f"name its round's wish: --wish <w-id>")
+
+
+def round_refusal(room: Path, *, to: str, re: str | None, named: bool, chatter: bool, triage: bool) -> None:
+    """Refuse an ambiguous round before anything is published (send --page publishes before write_send).
+
+    Called by the send verb with what the send names; write_send makes the same check again.
+    """
+    if not is_channel(to) or not re or named or chatter or triage:
+        return
+    from .dispositions import letter_index
+    from .ledger import read_facts
+    facts = read_facts(home_of_room(Path(room)))
+    answers = _full_re(Path(room), re)
+    if answers not in letter_index(facts):
+        return
+    found = _round_wishes(facts, answers)
+    if len(found) > 1:
+        raise PortError(_ambiguous(answers, found))
+
+
+def _inferred_round(facts, answers: str, letter_id: str, sender: str, body: str,
+                    attach: str | None, page) -> list:
+    """The round a picture or page makes when the send names no wish.
+
+    Its wish is the one whose says cite the letter it answers. None: nothing is
+    written, since a picture can be chatter. Two or more: refused, naming them.
+    """
+    from .registry import admit
+    found = _round_wishes(facts, answers)
+    if not found:
+        return []
+    if len(found) > 1:
+        raise PortError(_ambiguous(answers, found))
+    shown = page[1] if page else (attach or "").partition(" ")[2]
+    line = next((l.strip() for l in body.splitlines() if l.strip() and not l.startswith("http")), shown)[:160]
+    fact = Fact(kind="wish.result", by="strand:" + sender, id="wish.result:" + mint(12),
+                data={"wish": found[0], "line": line, "delivered": False, "kind": "round", "ref": letter_id})
+    admit(fact)
+    return [fact]
+
+
+def _need_facts(facts, stamp, item, re, letters, says, sender) -> list:
+    """``--need`` rows for one ``--wish`` group, or the refusal of a first stamp that says none.
+
+    The first stamp of a person's letter onto an existing wish must add a row, change
+    one (``7:"<words>"``) or say the letter asks nothing new of it (``--no-need``)."""
+    from .dispositions import is_person
+    from .needs import birth_facts
+    from .wishes import Wish, wishes
+    needs, no_need = list(item.get("needs") or ()), bool(item.get("no_need"))
+    ident = stamp.data["wish"]
+    if needs and no_need:
+        raise ValueError(f"--wish {ident}: --need or --no-need, not both")
+    if no_need:
+        from .needs import remind_no_need
+        remind_no_need(wishes(facts).get(ident))
+    if not needs:
+        # A birth is exempt: its line is what the letter asks, and the loom drafts no row from it.
+        if not no_need and stamp.id != ident and re in letters and is_person(letters[re]):
+            known = wishes(facts).get(ident)
+            if (known is not None and known.sender != "resident"
+                    and not any(say.letter == re for say in known.says)):
+                raise ValueError(
+                    f"--wish {ident}: the first stamp of {re} onto it says what it asks of the wish: "
+                    '--need "<words>" (a new row), --need <n>:"<words>" (row n changed), '
+                    "or --no-need (it asks nothing new)")
+        return []
+    wish = wishes(facts).get(ident) or Wish(ident)
+    source = says[0].row() if says else {"proposal": True}
+    return birth_facts(wish, needs, by="strand:" + sender, source=source)
+
+
+def _carried(home, facts, stamped, re, target, sender, without=None) -> tuple[list, list]:
     """The home thread forwarding a person letter carries the wish it says.
 
-    The first forward moves the wish to the target thread; a later forward of
-    the same letter, once the wish has left home, makes a child wish there.
+    The first forward moves the wish to the target thread, rows and all; a later
+    forward of the same letter, once the wish has left home, makes a child wish
+    there, which takes the parent's waiting rows (``--without`` leaves some out).
     """
+    from .needs import carried_facts, numbers
     from .registry import admit
     from .verbs_wishes import say_span, wish_fact
     from .wishes import wishes
     seen = [*facts, *stamped]
     known = wishes(seen)
     says_re = {w.id for w in known.values() if any(say.letter == re for say in w.says)}
-    out = []
+    out, rows = [], []
     for ident in sorted(says_re):
         wish = known[ident]
         if wish.parent in says_re or wish.thread == target or any(
@@ -1062,15 +1229,21 @@ def _carried(home, facts, stamped, re, target, sender) -> list:
         else:
             stamp = wish_fact(seen, by="strand:" + sender, ident="new", line=wish.line,
                               thread=target, parent=ident, says=[say_span(re, facts)])
+            for row in carried_facts(wish, stamp.data["wish"], by="strand:" + sender,
+                                     without=numbers(without) if without else ()):
+                admit(row)
+                rows.append(row)
         admit(stamp)
         out.append(stamp)
-    return out
+    return out, rows
 
 
-def write_reincarnate(room: Path, why: str, *, fresh: bool = False, cites: str | None = None) -> str:
-    """``reincarnate``: hand the seat to a successor."""
+def write_reincarnate(room: Path, why: str, *, fresh: bool = False,
+                      cites: str | None = None, carry: str | None = None,
+                      friction: dict | None = None) -> str:
+    """Record a molt using the existing reincarnate wire and ledger kind."""
     if not why:
-        raise PortError("reincarnate: --why is empty")
+        raise PortError("molt: --why is empty")
     from .ledger import read_facts
     from .project import sender_threads
     from .merge import send_to_self
@@ -1082,43 +1255,67 @@ def write_reincarnate(room: Path, why: str, *, fresh: bool = False, cites: str |
     facts = read_facts(home)
     thread = sender_threads(facts).get(strand)
     if thread is None:
-        raise PortError("reincarnate: room has no thread")
+        raise PortError("molt: room has no thread")
     if cites:
         from .cites import check_cite
         check_cite(facts, cites, thread)
+    if friction is not None:
+        # Refused before anything lands: a molt with a friction that cannot be recorded does not go.
+        from .friction import check as check_friction
+        friction = dict(friction, **dict(zip(("line", "at"), check_friction(
+            home, friction["line"], friction.get("sink"), friction.get("at")))))
+    from .blocks import refusal as blocked
+    # Before anything lands, and for --fresh too: a person said not yet.
+    said = blocked(facts, thread)
+    if said:
+        raise PortError(said)
     from .wishes import owed_lefts, wishes
     owed = owed_lefts(wishes(facts), facts, thread, strand)
     if owed:
         # The successor reads what is left from the wish, not from this body's memory.
-        raise PortError("reincarnate: say what is left first, then reincarnate:\n" + "\n".join(
+        raise PortError("molt: say what is left first, then molt:\n" + "\n".join(
             f'  brnrd runtime wish {ident} --left "<step>" --left "<step>"   ({why}; --left same if nothing moved)'
             for ident, why in owed))
     held = unreplied_held(facts, strand, room)
     if held:
         # A person who wrote to this body hears from it before a stranger takes over.
-        raise PortError("reincarnate: reply to each person letter you hold first, even with just an ack:\n" + "\n".join(
+        raise PortError("molt: reply to each person letter you hold first, even with just an ack:\n" + "\n".join(
             f'  brnrd runtime send --re {ident} --to {channel} "…"   (from {letter.data.get("from") or letter.by})'
             for ident, (letter, channel) in held.items()))
     clone = resolve_clone(room)
     path = f"threads/{thread}/README.md"
     if not fresh and git(clone, "diff", "HEAD", "--quiet", "--", path, check=False).returncode:
         git(clone, "add", "--", path)
-        git(clone, "commit", "--only", "-m", f"reincarnate: {why}", "--", path)
+        git(clone, "commit", "--only", "-m", f"molt: {why}", "--", path)
     if not fresh and not _current_label(clone, strand).taint:
         outcome = send_to_self(clone)
         if outcome.status != "merged":
-            raise PortError(outcome.stderr or f"reincarnate: landing {outcome.status}: {', '.join(outcome.files)}")
+            raise PortError(outcome.stderr or f"molt: landing {outcome.status}: {', '.join(outcome.files)}")
     stem = mint(5)
     fact_id = f"{strand}/{stem}"
     fields = {"kind": "reincarnate", "id": fact_id, "why": why}
+    from .jack import _set_state, _state
+    fields["context"] = str(int(_state(room).get("context") or 0))
+    if carry is not None:
+        fields["carry"] = carry
     if fresh:
         fields["fresh"] = "true"
     if cites:
         fields["cites"] = cites
+    if friction is not None:
+        from .friction import room_gen, facts_for
+        from .ledger import append
+        recorded = facts_for(home, read_facts(home), by="strand:" + strand, thread=thread, strand=strand,
+                             gen=room_gen(room), line=friction["line"], sink=friction.get("sink"),
+                             at=friction.get("at"))
+        for fact in reversed(recorded):
+            append(home, fact)
+        fields["friction"] = recorded[0].id
+        fields["friction_line"] = friction["line"]
+        fields["friction_sink"] = friction.get("sink") or ""
     write_port(room, stem, _front(fields))
     write_send(room, to=f"thread:{thread}", sender=strand,
-               body="Fresh reincarnation: start from main." if fresh else why, reincarnate=fact_id)
-    from .jack import _set_state
+               body=FRESH_MOLT if fresh else why, reincarnate=fact_id)
     _set_state(room, reincarnated=True)
     return fact_id
 
@@ -1242,7 +1439,8 @@ def fact_from_port(fm: dict[str, str], strand: str, gen: int | None,
     if not fact_id:
         raise PortError("port file has no id")
     if kind in {"letter", "note", "reincarnate", "face", "left-asked"} and gen is None:
-        raise PortError(f"strand {strand} has no lease; refusing {kind} {fact_id}")
+        shown_kind = "molt" if kind == "reincarnate" else kind
+        raise PortError(f"strand {strand} has no lease; refusing {shown_kind} {fact_id}")
     if kind == "letter":
         data: dict = {
             "id": fact_id, "to": fm["to"], "body": fm.get("body", ""),
@@ -1263,6 +1461,10 @@ def fact_from_port(fm: dict[str, str], strand: str, gen: int | None,
             data["triage"] = fm["triage"]
         if fm.get("links"):
             data["links"] = fm["links"].split()
+        if fm.get("about"):
+            data["about"] = fm["about"].split()
+        if fm.get("not_answer"):
+            data["not_answer"] = fm["not_answer"].split()
         if fm.get("edit"):
             data["edit"] = fm["edit"]
         if fm.get("attach"):
@@ -1271,8 +1473,12 @@ def fact_from_port(fm: dict[str, str], strand: str, gen: int | None,
             if room is not None:
                 _blob_of(home_of_room(Path(room)).root, fm["attach"])
             data["attach"] = fm["attach"]
+        if fm.get("page_url") and fm.get("page_name"):
+            data["page"] = {"url": fm["page_url"], "name": fm["page_name"]}
         if fm.get("reincarnate"):
             data["reincarnate"] = fm["reincarnate"]
+            if data["body"] == LEGACY_FRESH_MOLT:
+                data["body"] = FRESH_MOLT
         if fm.get("budget"):
             try:
                 data["budget"] = int(fm["budget"])
@@ -1308,7 +1514,8 @@ def fact_from_port(fm: dict[str, str], strand: str, gen: int | None,
             raise PortError(f"shown {fact_id} has no gen")
         return Fact(
             kind="shown", by=f"strand:{strand}", id=fact_id,
-            data={"strand": owner, "gen": int(fm["gen"]), "ids": fm.get("ids", "").split()},
+            data={"strand": owner, "gen": int(fm["gen"]), "ids": fm.get("ids", "").split(),
+                  **({"read": fm["read"].split()} if fm.get("read") else {})},
         )
     if kind == "left-asked":
         # The jack refused a stop on these wishes; once asked, the next stop passes.
@@ -1317,11 +1524,15 @@ def fact_from_port(fm: dict[str, str], strand: str, gen: int | None,
                           **({"letters": fm["letters"].split()} if fm.get("letters") else {})})
     if kind == "reincarnate":
         if not fm.get("why"):
-            raise PortError(f"reincarnate {fact_id} has no why")
+            raise PortError(f"molt {fact_id} has no why")
         return Fact(
             kind="reincarnate", by=f"strand:{strand}", id=fact_id,
             data={"strand": strand, "gen": gen, "why": fm["why"], **({"fresh": True} if fm.get("fresh") == "true" else {}),
-                  **({"cites": fm["cites"]} if fm.get("cites") else {})},
+                  **({"cites": fm["cites"]} if fm.get("cites") else {}),
+                  **({"context": int(fm["context"])} if fm.get("context", "").isdigit() else {}),
+                  **({"carry": fm["carry"]} if "carry" in fm else {}),
+                  **({"friction": {"id": fm["friction"], "line": fm.get("friction_line", ""),
+                                   "sink": fm.get("friction_sink", "")}} if fm.get("friction") else {})},
         )
     if kind == "face":
         from .faces import face_of

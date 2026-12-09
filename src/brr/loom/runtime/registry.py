@@ -17,7 +17,7 @@ A resource in ``CLOSED`` is declared in full: ``admit`` refuses, at the
 ledger's one write path, a kind under its name that has no row here, a writer
 the row does not name, and fields the row does not list. The body's table
 folds ``body`` rows by strand and generation; the other closed resources
-(wishes, pull request receipts, loom starts) are declared for that check
+(wishes, pull request receipts, loom starts, a board post) are declared for that check
 alone. Rows of any other resource document observations, including inputs the body's
 table reads; their writers are not checked and kinds beside them stay undeclared.
 """
@@ -53,12 +53,18 @@ def _kind(kind: str, resource: str, fields: str, writer: str, scope: str, once: 
     return Kind(kind, resource, tuple(fields.split()), tuple(writer.split()), scope, once)
 
 
-CLOSED = ("body", "wish", "pr", "loom", "confirm")
+CLOSED = ("body", "wish", "pr", "loom", "board", "rest", "draft", "page", "block", "grant", "confirm")
 ROLES = ("loom", "strand", "person")
 SCOPES = ("global", "machine")
 
 REGISTRY = (
+    _kind("draft",         "draft", "id rev body thread from", "person", "global"),
+    _kind("draft.sent",    "draft", "id letter",              "person", "global"),
+    _kind("draft.dropped", "draft", "id",                     "person", "global"),
+    _kind("draft.read",    "draft", "draft",                  "strand", "global"),
     _kind("letter.presence", "letter", "letter step at channel? native? chat? strand? gen?", "loom", "global"),
+    _kind("letter.read", "letter", "letter strand", "strand", "global"),
+    _kind("letter.routed", "letter", "letter to strand how read shown gen", "strand", "global"),
     #     kind                resource   fields                                              writer         scope
     _kind("body.pending",      "body",    "strand gen shell core why?",                       "loom",        "machine", once=True),
     _kind("body.parked",       "body",    "strand gen shell core window left_pct until",      "loom",        "machine"),
@@ -69,14 +75,20 @@ REGISTRY = (
     _kind("body.stopped",      "body",    "strand gen pid why",                               "loom",        "machine", once=True),
     _kind("body.unidentified", "body",    "strand gen pid why",                               "loom",        "machine"),
     _kind("body.exited",       "body",    "strand gen code why? failure_origin? failure_letters?",                             "loom",        "global",  once=True),
-    _kind("wish",              "wish",    "wish says from line thread parent? rec? kind?",     "strand person loom", "global"),
+    _kind("wish",              "wish",    "wish says from line thread parent? rec? kind? answered_by? friction? ask_type? steps?",     "strand person loom", "global"),
+    _kind("ask.presentation",  "wish",    "wish ask_type steps rec",                        "strand person", "global"),
+    _kind("ask.deferred",      "wish",    "wish seconds",                                    "loom",        "global"),
     _kind("ask.answer",        "wish",    "wish as ref",                                      "strand person loom", "global"),
-    _kind("wish.read",         "wish",    "wish reading by wait?",                             "strand person", "global"),
-    _kind("wish.result",       "wish",    "wish kind ref line delivered cmd? sha256? size? name? mime? verified? word? unverified? weakened?", "strand loom", "global"),
-    _kind("wish.verdict",      "wish",    "wish as evidence ref",                              "strand person loom", "global"),
+    _kind("wish.read",         "wish",    "wish reading by wait? thread?",                             "strand person", "global"),
+    _kind("wish.result",       "wish",    "wish kind ref line delivered cmd? sha256? size? name? mime? verified? word? unverified? weakened? not_yet? cost?", "strand loom", "global"),
+    _kind("wish.delivery.grant", "wish",  "thread wishes",                                    "strand",        "global"),
+    _kind("wish.reopened",     "wish",    "wish close",                                          "loom",        "global"),
+    _kind("wish.verdict",      "wish",    "wish as evidence ref delivery_id?",                              "strand person loom", "global"),
+    _kind("wish.need",         "wish",    "wish n state words? source? of? replaces? ref? why? verified? word?", "strand person", "global"),
     _kind("wish.left",         "wish",    "wish steps gen same?",                              "strand",        "global"),
     _kind("wish.top",          "wish",    "wish ref",                                          "strand person", "global"),
     _kind("wish.pick",         "wish",    "wish why",                                          "strand",        "global"),
+    _kind("wish.goal",         "wish",    "wish goal",                                         "strand person", "global"),
     _kind("left.asked",        "wish",    "strand gen wishes letters?",                        "strand",        "global"),
     _kind("thread.reopened",   "wish",    "thread wish was closed? why?",                      "strand",        "global"),
     _kind("pr.opened",         "pr",      "thread repo number url head",                       "strand",        "global"),
@@ -84,9 +96,15 @@ REGISTRY = (
     # Read by the body's table, owned elsewhere, not enforced here.
     _kind("lease",             "thread",  "thread strand gen install router_gen shell core repos parent? pin? body_source?", "loom", "global", once=True),
     _kind("released",          "thread",  "thread strand gen why install router_gen?",        "loom",        "global",  once=True),
-    _kind("shown",             "letter",  "strand gen ids",                                   "loom strand", "global"),
-    _kind("reincarnate",              "letter",  "strand gen why fresh? cites?",                     "strand",      "global"),
+    _kind("shown",             "letter",  "strand gen ids wait? read?",                             "loom strand", "global"),
+    _kind("reincarnate",              "letter",  "strand gen why fresh? cites? carry? friction?",    "strand",      "global"),
+    # What cost a body, and the sink it went to (friction.py); an own wish names it back.
+    _kind("friction",          "friction", "line sink thread strand version install at? gen? wish? home?", "strand", "global"),
+    # A person's hold on the molt (blocks.py): the body sets it from their letter.
+    _kind("block.set",         "block",   "thread strand until letter",                     "strand",      "global"),
+    _kind("block.lifted",      "block",   "block",                                          "person",      "global"),
     _kind("hold",              "letter",  "strand gen why context",                           "strand",      "global"),
+    _kind("rest.why",          "rest",    "strand gen why wishes",                            "strand",      "global"),
     _kind("confirm.asked",     "confirm", "request call why",                                 "loom",        "global"),
     _kind("confirm.given",     "confirm", "token",                                            "loom",        "global"),
     _kind("confirm.refused",   "confirm", "id",                                               "loom",        "global"),
@@ -95,17 +113,26 @@ REGISTRY = (
     _kind("confirm.uploaded",  "confirm", "id",                                               "loom",        "global"),
     _kind("guard.granted",     "letter",  "strand gen thread class target letter wish",       "strand",      "global"),
     _kind("guard.refused",     "letter",  "strand gen thread class target",                   "strand",      "global"),
+    # A person's standing sentence, kept with their words (grants.check); a final mark cites grant:<id>.
+    _kind("grant.standing",    "grant",   "grant letter person quote hand label thread strand", "strand",     "global"),
+    _kind("grant.dropped",     "grant",   "grant thread strand",                              "strand person", "global"),
     _kind("attempt.ended",     "attempt", "thread strand gen ids cause code dispositions evidence", "loom",  "global",  once=True),
-    _kind("wake.sizes",        "wake",    "thread strand gen budget total parts",             "loom",        "global",  once=True),
+    _kind("wake.sizes",        "wake",    "thread strand gen budget total parts folded?",     "loom",        "global",  once=True),
+    # Measured on the wake a molt opened, at its first act that moved something.
+    _kind("molt.cost",         "molt",    "thread strand gen opened first_s? tokens reset repeated carry_bytes read_bytes", "loom", "global", once=True),
+    # The model the body's engine named at its first reply (seatmodel.py): with no core, the engine's own default.
+    _kind("seat.model",        "seat",    "thread strand gen shell model",                    "loom",        "global",  once=True),
     _kind("port.drained",      "port",    "thread strand gen",                                "loom",        "global",  once=True),
     _kind("update.offered", "update", "install root offer subject old new own dirty pulls omitted?", "loom", "machine"),
     _kind("update.decided", "update", "install root offer tip action why", "loom", "machine"),
     _kind("update.checked", "update", "install root offer old new tip base mode own ok", "loom", "machine"),
     _kind("loom.started",      "loom",    "install pid commit? loaded merges?",               "loom",        "global"),
-    _kind("loom.degraded",     "loom",    "install step error where since episode? dips? seconds? bodies?","loom",        "machine"),
+    _kind("loom.degraded",     "loom",    "install step error where since episode? dips? seconds? bodies? stack?","loom",        "machine"),
+    _kind("loom.github-credential", "loom", "install refused", "loom", "machine"),
     _kind("loom.recovered",    "loom",    "install step since count last episode? told? grade? up? seconds? bodies?", "loom",        "machine"),
     _kind("loom.moved",        "loom",    "install from to merges started mode? own?",                   "loom",        "global"),
     _kind("loom.pruned",       "loom",    "install ran bytes",                                "loom",        "machine"),
+    _kind("loom.stopped",      "loom",    "install pid age command",                          "loom",        "machine"),
     _kind("lease.fenced",      "loom",    "install gen why",                                  "loom",        "global"),
     _kind("lease.handed",      "loom",    "install gen prefer to",                            "loom",        "global",  once=True),
     _kind("machines.name",     "loom",    "install name",                                    "loom",        "global"),
@@ -118,6 +145,10 @@ REGISTRY = (
     _kind("place.touched",     "place",   "place kind act shown thread strand letters wishes root?", "strand",      "global"),
     _kind("place.offered",     "place",   "place",                                            "loom",        "global"),
     _kind("place.dismissed",   "place",   "place",                                            "strand",      "global"),
+    # What the loopback saw on an accepted POST. Never the body; an overview joins on letter.
+    _kind("board.post",        "board",   "origin route letter wish? verdict?",           "loom",        "machine"),
+    # A live page. The token is the capability; a later fact with the same token revokes it or replaces the bytes.
+    _kind("page",              "page",    "thread name sha token made revoked? replace?",              "strand",      "global"),
 )
 
 KINDS = {row.kind: row for row in REGISTRY}
@@ -147,6 +178,14 @@ def problems(fact: Fact) -> list[str]:
     return found
 
 
+def _cited_letter(say):
+    if isinstance(say, dict):
+        return say.get("letter")
+    if isinstance(say, (list, tuple)):
+        return say[0] if say else None
+    return say
+
+
 def admit(fact: Fact) -> None:
     """Refuse a fact of a closed resource the registry has anything against.
 
@@ -165,6 +204,9 @@ def admit(fact: Fact) -> None:
         return
     found = problems(fact)
     if fact.kind == "wish" and not found:
+        if any(isinstance(letter, str) and letter.startswith("draft:")
+               for letter in map(_cited_letter, fact.data["says"])):
+            raise UndeclaredFact("a draft cannot be cited in a wish")
         if fact.id == fact.data["wish"]:
             # The loom, the home's trusted writer, may bear the resident's own
             # wish (setup's onboarding); everyone else cites what was said.
@@ -173,13 +215,21 @@ def admit(fact: Fact) -> None:
                 found.append("the loom writes only the resident's own wishes")
             elif loom_resident:
                 pass
+            elif fact.data["from"] == "self":
+                # The resident's own work item, born of a friction a body recorded: it cites that.
+                if not fact.by.startswith("strand:") or not fact.data.get("friction"):
+                    found.append("an own wish is a body's, born of its friction")
             elif not fact.data["says"] and not fact.data.get("parent"):
                 found.append("a new wish needs --say <letter> or --parent <wish>")
             elif fact.data["from"] == "resident" and not fact.data.get("parent"):
                 found.append("an ask needs the wish it unblocks: ask --for <wish>")
         elif not fact.id.startswith("wish:"):
             found.append("a wish fact is a birth (id = the wish) or a touch (id wish:…)")
+        if "friction" in fact.data and fact.data["from"] != "self":
+            found.append("only an own wish carries a friction")
         if "rec" in fact.data and fact.data["from"] != "resident":
             found.append("only an ask carries a rec")
+        if "answered_by" in fact.data and fact.data["from"] != "resident":
+            found.append("only an ask carries an answer shape")
     if found:
         raise UndeclaredFact(f"registry refused {fact.id}: " + "; ".join(found))

@@ -18,6 +18,7 @@ from common import RelayClient, atomic_write, cloud, message_id, read, settings
 FETCH_MAX = 20 * 2**20
 from brr.gates.relay_lock import RelayLock
 from brr.loom.runtime.port import _front
+from brr.loom.runtime.drafts import ID, KINDS, fields as draft_fields
 
 
 def cursor_at(state):
@@ -60,10 +61,12 @@ def pull_once(drop, state, client, cursor, failures=None):
             platform, chat = str(meta['cloud_platform']), str(meta['cloud_chat_id'])
             # brnrd.dev's composer: the account's own page is one chat, keyed by
             # its login, and the letter names the thread it was written on.
-            thread = wake = wish = verdict = None
+            thread = wake = wish = verdict = delivery_id = ask_action = None
             if platform == 'loom':
                 chat, thread, wake = str(origin.get('user_id') or ''), origin.get('thread'), origin.get('body')
                 wish, verdict = origin.get('wish'), origin.get('verdict')
+                delivery_id = origin.get('delivery_id')
+                ask_action = origin.get('ask_action')
             ident = message_id(platform, chat, origin.get('message_id') or origin.get('comment_id') or event_id)
             # No slash/path from a remote id is ever used as a file name.
             import re
@@ -74,9 +77,15 @@ def pull_once(drop, state, client, cursor, failures=None):
                 raise ValueError('relay: unsafe loom login or thread')
             if wake and not re.fullmatch(r'\S+', str(wake)):
                 raise ValueError('relay: unsafe loom body')
-            if (wish or verdict) and not (re.fullmatch(r'w-[A-Za-z0-9]+', str(wish or ''))
-                                          and verdict in {'agree', 'correct'}):
+            if ask_action is not None:
+                from brr.loom.runtime.ask_actions import check_action
+                check_action(wish, ask_action, verdict=verdict, aside=origin.get("aside"),
+                             from_draft=origin.get("from_draft"), delivery_id=delivery_id)
+            elif (wish or verdict) and not (re.fullmatch(r'w-[A-Za-z0-9]+', str(wish or ''))
+                                             and verdict in {'agree', 'correct'}):
                 raise ValueError('relay: unsafe loom wish or verdict')
+            if delivery_id and (not wish or not re.fullmatch(r'wish\.result:[A-Za-z0-9_.:-]{1,128}', str(delivery_id))):
+                raise ValueError('relay: unsafe delivery id')
             names = cloud._attachment_names(event.get('attachments'))
             if names is None:
                 raise ValueError('relay: unreadable attachments')
@@ -85,7 +94,7 @@ def pull_once(drop, state, client, cursor, failures=None):
             pointers = event.get('attachments') if isinstance(event.get('attachments'), list) else []
             missing, large = [], []
             for index, name in enumerate(names):
-                # The name's extension types the file (his 11349 came as a bare index).
+                # The name's extension types the file (letter 11349 came as a bare index).
                 suffix = Path(name).suffix
                 dest = attachments / (f'{index}{suffix}' if suffix[1:].isalnum() else str(index))
                 tmp = attachments / f'.{index}.tmp'
@@ -116,14 +125,35 @@ def pull_once(drop, state, client, cursor, failures=None):
                 fields['from'] = f'{platform}:{user}'
             if origin.get('reply_to_message_id') is not None:
                 fields['re'] = message_id(platform, chat, origin['reply_to_message_id'])
+            if platform == "loom":
+                kind = origin.get("kind")
+                if kind in KINDS:
+                    fields.update(draft_fields(kind, origin.get("draft_id"), int(origin.get("rev", "0")),
+                                               event.get("body") or ""), kind=kind)
+                if origin.get("from_draft"):
+                    if not re.fullmatch(ID, origin["from_draft"]):
+                        raise ValueError("relay: invalid from_draft")
+                    fields["from_draft"] = origin["from_draft"]
+                if origin.get("re") and origin.get("aside") is not True:
+                    # The board's reply: a ledger letter id, bound at the intake (connector.reply_for_letter).
+                    if not re.fullmatch(r"[A-Za-z0-9_.:/%#-]{1,200}", str(origin["re"])):
+                        raise ValueError("relay: unsafe loom re")
+                    fields["re"] = str(origin["re"])
+                if origin.get("aside") is True:
+                    # Held send, aside: the intake opens a thread of its own (aside.py), never the inbox.
+                    fields["aside"] = "yes"
             if thread:
                 fields['thread'] = thread
             if wake:
                 # The composer's shell/core is the person's wake word.
                 fields['wake'] = wake
-            if wish:
+            if ask_action:
+                fields.update(wish=wish, ask_action=ask_action)
+            elif wish:
                 # The board's verdict on a delivered wish: agree or correct.
                 fields['wish'], fields['verdict'] = wish, verdict
+            if delivery_id:
+                fields['delivery_id'] = delivery_id
             if missing:
                 fields['missing'] = ' '.join(map(str, missing))
             if large:
@@ -172,7 +202,7 @@ def poll_forever(drop, state, client, lock, stop, log=stamped, clock=time.monoto
         if stop.is_set():
             return
         cursor = None
-        failures, backoff = {}, 1
+        failures, backoff, refused = {}, 1, None
         while not stop.is_set():
             started = clock()
             try:
@@ -185,19 +215,30 @@ def poll_forever(drop, state, client, lock, stop, log=stamped, clock=time.monoto
                     log(f'relay: slow poll, {took:.0f}s for a {cloud._POLL_WAIT_S}s wait')
                 lock.record(cursor)
                 backoff = 1
+            except cloud.HomeSubscriptionNeeded as exc:
+                # A state only the person changes: said once, then asked again after the server's Retry-After.
+                if refused != str(exc):
+                    refused = str(exc)
+                    log(f'relay: paused, {exc}')
+                stop.wait(exc.retry_after or 60)
+                backoff = 1
+                continue
             except Exception as exc:
                 log(f'relay: {type(exc).__name__} after {clock() - started:.0f}s: {exc}; retry in {backoff}s')
                 stop.wait(backoff)
                 backoff = min(backoff * 2, 60)
+                continue
+            refused = None
     finally:
         lock.release()
         lock.unwant()
 
 
 if __name__ == '__main__':
+    from brr.loom.runtime.gates import missing_gate
     config, state, gate = settings()
     if gate is None:
-        sys.exit('relay: no cloud gate in loom/gates: run brnrd account connect')
+        sys.exit('relay: ' + missing_gate('loom/gates'))
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())

@@ -10,17 +10,30 @@ What is stored, and what is not — the whole privacy argument is this table:
 
 It is a *counter*, not a log. There is no row per visit, so nothing at rest can
 be replayed into a visitor's trail. No IP address (never read), no query string
-(dropped before the path is normalised), no cookie (never set or read), no
-user id, no full user-agent (reduced to a coarse family), no full referer (only
+(dropped before the path is normalised), no cookie set and no cookie's value
+read (see "Signed-in requests" below), no user id, no full user-agent (reduced to a coarse family), no full referer (only
 its host). Nothing leaves this database, so no sub-processor is added: the
 counter rides the managed PostgreSQL the app already uses. A container
 filesystem is not state on this deployment (``deploy/runtime-contract.md``), so
 a daily file would be lost at the next rollout; a counter row survives it.
 
 Only a closed allowlist of public routes is counted (``/``, ``/pricing``,
-``/learn*``, ``/log*``), only ``GET``, and only a 200/304 — a scanner walking
-``/learn/<junk>`` cannot mint rows. The /hi campaign redirect counts only its 302.
+``/learn*``, ``/log*``, ``/install``, and the configured campaign paths),
+only ``GET``, and only a 200/304 — a scanner walking ``/learn/<junk>`` cannot
+mint rows. A campaign path counts only its 302. ``/hi`` is always one;
+``BRNRD_CAMPAIGN_PATHS`` adds others and cannot remove it. ``/install`` and
+``/install.sh`` serve the same installer script and fold into one ``/install``
+row: a download of the
+script, which counts bots and people reading it as well as installs.
 Signed-in surfaces are never touched.
+
+Signed-in requests: ``/`` is the landing for a stranger and the board for a
+signed-in person, one document for both, so until 2026-12-03 every board open
+was counted as a landing view. A request that carries the session cookie is
+now not counted at all, on any path. Only the cookie's presence is tested; its
+value is not read here, nothing about it is stored, and the result is one
+request fewer in the counter. Counts before that date include the team's own
+board opens and cannot be corrected: the table never knew which they were.
 
 Limit, stated: a CDN in front of the origin can answer a cacheable page
 without this process ever seeing the request, so counts are a floor on
@@ -43,7 +56,10 @@ from .db import Base
 
 PROMO_PATH = "/hi"
 PROMO_STATUS = 302
-_EXACT = frozenset({"/", "/pricing", "/learn", "/log", PROMO_PATH})
+INSTALL_PATH = "/install"
+_EXACT = frozenset({"/", "/pricing", "/learn", "/log", INSTALL_PATH})
+# Other spellings of one counted page, folded into its row.
+_ALIASES = {"/install.sh": INSTALL_PATH}
 _PREFIXES = ("/learn/", "/log/")
 _MAX_PATH = 64
 _MAX_SEGMENTS = 3
@@ -75,7 +91,7 @@ class PageViewCount(Base):
     views = Column(Integer, nullable=False, default=0)
 
 
-def counted_path(raw_path: str) -> str | None:
+def counted_path(raw_path: str, campaigns: frozenset[str] = frozenset({PROMO_PATH})) -> str | None:
     """The normalised path if it is on the allowlist, else ``None``."""
 
     path = raw_path.split("?", 1)[0].split("#", 1)[0]
@@ -83,7 +99,8 @@ def counted_path(raw_path: str) -> str | None:
         path = path.rstrip("/")
     if len(path) > _MAX_PATH or not path.startswith("/"):
         return None
-    if path in _EXACT:
+    path = _ALIASES.get(path, path)
+    if path in _EXACT or path in campaigns:
         return path
     if path.startswith(_PREFIXES) and path.count("/") <= _MAX_SEGMENTS:
         if re.fullmatch(r"/[A-Za-z0-9._~/-]+", path):
@@ -141,15 +158,20 @@ class PageViewMiddleware:
     error — analytics must never be able to fail a page.
     """
 
-    def __init__(self, app: ASGIApp, *, factory: sessionmaker) -> None:
+    def __init__(
+        self, app: ASGIApp, *, factory: sessionmaker, campaigns: frozenset[str] = frozenset({PROMO_PATH}),
+        session_cookie: str = "brnrd_session",
+    ) -> None:
         self.app = app
         self.factory = factory
+        self.campaigns = campaigns
+        self._signed_in = re.compile(rb"(?:^|;)\s*" + re.escape(session_cookie.encode("latin-1")) + rb"=[^;\s]")
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http" or scope.get("method") != "GET":
             await self.app(scope, receive, send)
             return
-        path = counted_path(scope.get("path") or "")
+        path = counted_path(scope.get("path") or "", self.campaigns)
         if path is None:
             await self.app(scope, receive, send)
             return
@@ -163,10 +185,13 @@ class PageViewMiddleware:
             await send(message)
 
         await self.app(scope, receive, capture)
-        counted_statuses = (PROMO_STATUS,) if path == PROMO_PATH else _COUNTED_STATUS
+        counted_statuses = (PROMO_STATUS,) if path in self.campaigns else _COUNTED_STATUS
         if status not in counted_statuses:
             return
         headers = {k: v for k, v in scope.get("headers") or ()}
+        # A signed-in person opening the board is not a visit to the landing.
+        if any(k == b"cookie" and self._signed_in.search(v) for k, v in scope.get("headers") or ()):
+            return
         try:
             await anyio.to_thread.run_sync(
                 lambda: record_view(

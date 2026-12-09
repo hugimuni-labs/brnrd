@@ -25,6 +25,19 @@ class Ownership:
         return self.owner is None
 
 
+def _refs(*values):
+    """Each id a letter's ``re``, ``about`` or ``stands`` names.
+
+    ``about`` is one letter id on a loom notice and a list of wish ids on a send that concerns
+    open asks (``port.send``, 2026-12-08). A list used as a key took the board down for every
+    render after the first such letter.
+    """
+    for value in values:
+        for ref in (value if isinstance(value, (list, tuple)) else (value,)):
+            if isinstance(ref, str) and ref:
+                yield ref
+
+
 def letter_owners(facts, main: dict[str, dict]) -> dict[str, Ownership]:
     """No clock, file, lock, gauge or working checkout is read here.
 
@@ -122,10 +135,9 @@ class OwnerProjection:
                 self.threads[_destination(d)].add(fact.id)
                 self.senders[fact.by.removeprefix('strand:')].add(fact.id)
                 self.sources[d.get('cites')].add(fact.id)
-                for ref in (d.get('re'), d.get('about'), d.get('stands')):
-                    if ref:
-                        self.links[ref].add(fact.id)
-                        self.links[fact.id].add(ref)
+                for ref in _refs(d.get('re'), d.get('about'), d.get('stands')):
+                    self.links[ref].add(fact.id)
+                    self.links[fact.id].add(ref)
                 dirty.add(fact.id)
         for fact in raw + added:
             d = fact.data
@@ -136,6 +148,15 @@ class OwnerProjection:
             for key in ('re', 'letter', 'key'):
                 if d.get(key):
                     dirty.add(d[key])
+            if fact.kind == 'letter.routed':
+                # The index follows the letter, so a later lease on the new
+                # thread dirties it and one on the old thread does not.
+                moved = str(d.get('letter') or '')
+                target = _destination(d)
+                if moved and target is not None:
+                    for bucket in list(self.threads.values()):
+                        bucket.discard(moved)
+                    self.threads[target].add(moved)
             dirty.update(str(item['id']) for item in d.get('dispositions', ()))
             if fact.kind == 'shown':
                 dirty.update(d.get('ids') or ())
@@ -174,6 +195,17 @@ class OwnerProjection:
         return self.result
 
 
+def _current_thread(state, letter: Fact) -> str | None:
+    """The latest ``letter.routed`` destination, or the letter's own ``to``."""
+    ident = str(letter.data.get("id") or letter.id)
+    route = state.routes.get(ident)
+    if route is None and letter.id != ident:
+        route = state.routes.get(letter.id)
+    if route is not None:
+        return _destination(route.data)
+    return _destination(letter.data)
+
+
 def _letter_owners(facts, main, inputs=None, selected=None):
     facts = ordered_facts(facts)
     state = fold(facts)
@@ -202,13 +234,15 @@ def _letter_owners(facts, main, inputs=None, selected=None):
                 return 'thread:' + sender
             if letter.id in channels:
                 return channels[letter.id]
-            letter = letters.get(letter.data.get('about'))
+            about = letter.data.get('about')
+            # A send that concerns open asks carries a list of wish ids: no letter to walk to.
+            letter = letters.get(about) if isinstance(about, str) else None
         return '-'
 
     candidates = letters.items() if selected is None else ((ident, letters[ident]) for ident in sorted(selected, key=inputs.positions.__getitem__))
     for ident, letter in candidates:
         d = letter.data
-        thread = _destination(d)
+        thread = _current_thread(state, letter)
         reply = reply_address(letter, thread)
         disposition = dispositions.get(ident, {})
         reason = disposition.get('reason', '')
@@ -281,12 +315,19 @@ def active_owners(facts, main):
     return [fate for fate in table.values() if not fate.done]
 
 
+def mail_by_thread(facts, main) -> dict:
+    """Mail a current or next reader must see, by thread: one walk for a loop over every thread."""
+    found: dict = {}
+    for f in active_owners(facts, main):
+        if (not f.done and f.owner in {'body', 'loom', 'opener'} and f.action not in {'unroutable', 'climb'}
+                and (f.action != 'drain' or f.owner == 'body')):
+            found.setdefault(f.thread, []).append(f.letter)
+    return found
+
+
 def letters_for(facts, main, thread):
     """Mail a current or next reader on this thread must see."""
-    return [f.letter for f in active_owners(facts, main)
-            if not f.done and f.thread == thread and f.owner in {'body', 'loom', 'opener'}
-            and f.action not in {'unroutable', 'climb'}
-            and (f.action != 'drain' or f.owner == 'body')]
+    return mail_by_thread(facts, main).get(thread, [])
 
 
 def plan_citations(text: str) -> tuple[str, ...]:
@@ -308,7 +349,7 @@ def thread_axes(facts, main, ownership=None):
     ends, bodies = {}, {}
     if isinstance(facts, LedgerView):
         table = {fate.letter.id: fate for fate in active_owners(facts, main)}
-    origins = {ident: {_destination(fate.letter.data)} for ident, fate in table.items()}
+    origins = {ident: {_current_thread(state, fate.letter)} for ident, fate in table.items()}
     # Existing closure observations name their deterministic result notice.
     for fact in kind_facts(facts, "thread.closed"):
         if fact.kind == 'thread.closed' and fact.by.startswith('loom:'):
@@ -327,7 +368,7 @@ def thread_axes(facts, main, ownership=None):
                 seen.add((node, upper))
                 letter = all_letters.get(node)
                 if letter is not None:
-                    origin.add(_destination(letter.data))
+                    origin.add(_current_thread(state, letter))
                 origin.update(seeds.get(node, ()))
                 pending.extend((parent, edge) for edge, parent in state.origin_parents.get(node, ()) if edge < upper)
             origins[ident] = origin
@@ -374,6 +415,7 @@ def thread_axes(facts, main, ownership=None):
         elif held and (not end or (end.data['strand'], end.data['gen']) != held):
             cause, restart, control = 'body', 'current body', '—'
         elif cause == 'reincarnated':
+            cause = 'molted'
             restart, control = 'loom: now', '—'
         elif cause == 'paced':
             restart, control = 'loom: start waiting for gauge', f'{override}: threads --force {thread}'

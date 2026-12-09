@@ -2,10 +2,11 @@
 import os
 import time
 
-from brr.loom.runtime.ledger import inject_letter, read_facts
-from brr.loom.runtime.port import parse_frontmatter
+from brr.loom.runtime.ledger import append, inject_letter, read_facts
+from brr.loom.runtime.port import fact_from_port, parse_frontmatter
 from brr.loom.runtime.raises import questions
 from brr.loom.runtime.wishes import wishes
+from test_wake import cli
 from test_wishes import command, ledger  # noqa: F401  (ledger is a fixture)
 
 TO = "channel:mine/42"
@@ -80,3 +81,106 @@ def test_an_unchanged_ask_is_raised_once_a_day_until_the_person_writes(ledger):
     inject_letter(home.root, to="thread:work", body="back now")
     command(home, seat, "send", "--to", TO, f"Merge it? &{ask.id}")
     assert sent(seat, again)["links"].split() == [ask.id]
+
+
+def test_a_reply_to_a_letter_from_a_thread_with_an_open_ask_says_whether_it_answers(ledger):
+    """12805, 2026-12-07: the cut list went to him from a thread with an open ask and
+    linked nothing, so his reply to it answered nothing. Now that letter carries the
+    ask as ``about`` (not a raise), and the body's reply to his letter must say
+    whether it answers: --wish <ask> stamps it as the answer, --not-answer leaves it open."""
+    home, seat = ledger
+    channel(home)
+    person_wish(home, seat, "Ship the parser")
+    command(home, seat, "send", "--to", TO, "Cut these three?")
+    ask, = asks(home)
+    cut = command(home, seat, "send", "--to", TO, "The cut list: a, b, c.")
+    fm = sent(seat, cut)
+    assert fm["about"].split() == [ask.id] and "links" not in fm
+    append(home, fact_from_port(fm, "s-aaaa-test", 1))
+
+    agreed = inject_letter(home.root, to="thread:work", body="yes, cut all three", re=cut)
+    refused = command(home, seat, "send", "--re", agreed, "--to", TO, "--chatter", "on it", ok=False)
+    assert ask.id in refused and "--not-answer" in refused and "--wish <ask>" in refused
+    command(home, seat, "send", "--re", agreed, "--to", TO, "--wish", ask.id, "on it")
+    assert wishes(read_facts(home))[ask.id].answer == agreed
+
+    # A reply that answers nothing says so once; the next reply to the same letter is not asked again.
+    command(home, seat, "send", "--to", TO, "Rename it too?")
+    second = next(w for w in asks(home) if w.open and w.id != ask.id)
+    note = command(home, seat, "send", "--to", TO, "Renames are cheap.")
+    append(home, fact_from_port(sent(seat, note), "s-aaaa-test", 1))
+    aside = inject_letter(home.root, to="thread:work", body="how was lunch", re=note)
+    assert second.id in command(home, seat, "send", "--re", aside, "--to", TO, "--chatter", "fine", ok=False)
+    passed = command(home, seat, "send", "--re", aside, "--to", TO, "--chatter", "--not-answer", second.id, "fine")
+    append(home, fact_from_port(sent(seat, passed), "s-aaaa-test", 1))
+    command(home, seat, "send", "--re", aside, "--to", TO, "--chatter", "and dessert")
+    assert wishes(read_facts(home))[second.id].open
+
+
+def test_not_answer_all_settles_every_listed_ask_and_a_stamp_still_answers(ledger):
+    """sez84, 2026-12-08: the inbox carries a dozen open asks, so a reply typed one
+    --not-answer per ask is a minute per message, typed blind. The refusal lists them
+    one per line with its age, oldest last; 'all' settles each listed one it does not
+    stamp, prints them as it passes, and a second reply to the same letter is not asked."""
+    home, seat = ledger
+    channel(home)
+    person_wish(home, seat, "Ship the parser")
+    for question in ("Cut a?", "Rename b?", "Drop c?"):
+        command(home, seat, "send", "--to", TO, question)
+    first, *rest = sorted(asks(home), key=lambda w: w.born)
+    assert len(rest) == 2
+    status = command(home, seat, "send", "--to", TO, "Where it stands.")
+    fm = sent(seat, status)
+    assert sorted(fm["about"].split()) == sorted(a.id for a in asks(home))
+    append(home, fact_from_port(fm, "s-aaaa-test", 1))
+
+    reply = inject_letter(home.root, to="thread:work", body="yes cut a", re=status)
+    refused = command(home, seat, "send", "--re", reply, "--to", TO, "--chatter", "ok", ok=False)
+    listed = [line for line in refused.splitlines() if line.startswith("  w-")]
+    assert len(listed) == 3 and "--not-answer all" in refused
+
+    result = cli(["send", "--room", str(seat), "--re", reply, "--to", TO,
+                  "--wish", first.id, "--not-answer", "all", "cutting a"])
+    assert result.returncode == 0, result.stderr
+    assert "not answering 2" in result.stderr and all(a.id in result.stderr for a in rest)
+    fm = sent(seat, result.stdout.strip())
+    assert sorted(fm["not_answer"].split()) == sorted(a.id for a in rest)
+    append(home, fact_from_port(fm, "s-aaaa-test", 1))
+    found = wishes(read_facts(home))
+    assert found[first.id].answer == reply
+    assert all(found[a.id].open for a in rest)
+    command(home, seat, "send", "--re", reply, "--to", TO, "--chatter", "and done")
+    assert all(wishes(read_facts(home))[a.id].open for a in rest)
+
+
+def test_the_open_asks_list_puts_the_oldest_last_with_its_age():
+    from datetime import datetime, timezone
+    from types import SimpleNamespace
+    from brr.loom.runtime.raises import ask_lines
+    now = datetime(2026, 12, 8, 19, 0, tzinfo=timezone.utc)
+    old = SimpleNamespace(id="w-old", born="2026-11-15T19:00:00+00:00", line="Merge it?")
+    new = SimpleNamespace(id="w-new", born="2026-12-08T18:00:00+00:00", line="Cut it?")
+    assert ask_lines([old, new], now) == ['  w-new · 1h · "Cut it?"', '  w-old · 23d · "Merge it?"']
+
+
+def test_the_owner_table_reads_a_letter_about_open_asks(ledger):
+    """2026-12-08 21:52Z: the first delivery from a thread with open asks carried ``about`` as a
+    list of wish ids. ``OwnerProjection.read`` used it as a dict key, and every board render and
+    boundary raised ``unhashable type: 'list'`` from then on, since the fact stays in the ledger."""
+    from brr.loom.runtime.ledger import LedgerView
+    from brr.loom.runtime.lifecycle import main_snapshot
+    from brr.loom.runtime.owners import letter_owners, letters_for
+    home, seat = ledger
+    channel(home)
+    person_wish(home, seat, "Ship the parser")
+    command(home, seat, "send", "--to", TO, "Cut these three?")
+    ask, = asks(home)
+    cut = command(home, seat, "send", "--to", TO, "The cut list: a, b, c.")
+    fact = fact_from_port(sent(seat, cut), "s-aaaa-test", 1)
+    assert fact.data["about"] == [ask.id]
+    append(home, fact)
+    # The loom reads through a LedgerView (its incremental owner projection): that is the path that raised.
+    view = LedgerView(read_facts(home))
+    table = letter_owners(view, main_snapshot(home))
+    assert cut in table
+    letters_for(view, main_snapshot(home), "work")

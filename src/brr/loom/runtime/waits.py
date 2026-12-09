@@ -2,11 +2,11 @@
 
 A park is a ``wish.read`` whose reading starts ``waiting:``. Its ``wait``
 field is ``{"on": <condition>, "until": <instant>}``, ``on`` absent for a
-prose park. The live wait is the latest read of an open wish with no result
-after it: a result or another read ends it, and a closed wish has none. Every tick
+prose park. Thread-owned parks end on the owner's next read or a closing
+result. Older parks retain the wish-wide cancellation rule. Every tick
 ``observe_waits`` checks the live waits against facts already held and the
 forge states the ``Watcher`` polled off the loop; when one comes true, or its
-``until`` passes, the loom writes one notice to the wish's thread, and that
+``until`` passes, the loom writes one notice to the parking thread, and that
 letter wakes it. The notice's id derives from the read, so it is written once
 on any install, and writing it is the resolution: nothing else is stored.
 
@@ -21,11 +21,9 @@ Conditions, one row each in ``KINDS``, resolve on any terminal outcome:
 - ``cond:<name>[,<name>…]`` or ``cond:all``: stands; ``outcome`` never resolves it.
   Each firing of a named condition (``conditions``) is its own notice to the
   parker's thread, so one park keeps receiving them until it is re-read.
-- ``file:<path>``: the path holds something. A body that starts a long command
-  itself runs ``(cmd; echo $? > <path>) &``, parks on the path and stops; the
-  jack holds it and the notice says what the file says. The shell creates the
-  file before it writes it, so an empty file is still pending. The loom reads the path on
-  its own machine, so it is absolute, and it is the room's machine.
+- ``file:<path>``: the path holds something. An empty file is still pending.
+  The loom reads the absolute path on its own machine. A ``job`` parks on
+  its exit file and adds the launcher PID so the loom can detect its death.
 
 A park that waits on someone (``TURNED``, or prose) also carries a ``turn``
 (config ``turn``): each time one passes while it still waits, the loom judges
@@ -47,6 +45,8 @@ import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
+from pathlib import Path, PurePosixPath
 
 from .timers import parse_instant, stored_when
 
@@ -122,8 +122,51 @@ def canonical(text: str, now: datetime, repo=None) -> str:
     raise ValueError(f"--wait {text}: expected one of {GRAMMAR}")
 
 
+def answer_shape(text: str | None, now: datetime) -> str:
+    """Keep the answer's vocabulary while normalizing refs with the wait parser."""
+    if text is None:
+        return "reply"
+    if text in ("reply", "press"):
+        return text
+    kind, _, ref = text.partition(":")
+    if kind == "merge" and _PR.fullmatch("pr:" + ref) and "/" in ref:
+        return "merge:" + canonical("pr:" + ref, now)[3:]
+    if kind == "date":
+        return "date:" + when(ref, now, "--answered-by date:")
+    if kind == "file" and ref.strip() and "\x00" not in ref:
+        path = PurePosixPath(ref.strip())
+        if path.parts and not path.is_absolute() and ".." not in path.parts:
+            return f"file:{path}"
+    raise ValueError("--answered-by: expected reply, press, merge:<owner/repo>#N, file:<self path>, or date:<when>")
+
+
+def answer_waits(found):
+    """Open non-reply asks enter the same observer as parked wishes."""
+    for ask in found.values():
+        if not ask.open or ask.sender != "resident" or ask.answered_by == "reply":
+            continue
+        kind, sep, ref = ask.answered_by.partition(":")
+        on = {"merge": "pr", "date": "at"}.get(kind, kind) + sep + ref
+        yield ask, {"at": ask.born, "wait": {"on": on}, "closes_ask": True}
+
+
+def board_press(ident: str, data: dict) -> bool:
+    """Board verdicts arrive from either the loopback board or the relay's loom channel."""
+    native = ident.split(":", 2)[-1]
+    return (data.get("verdict") in ("agree", "correct")
+            and str(data.get("from", "")).startswith("person:")
+            and (native.startswith("loom:") or re.search(r":board-[a-z0-9]+$", native) is not None))
+
+
+@lru_cache(maxsize=256)
+def _main_has_file(repo, tip, path) -> bool:
+    from .selfrepo import git
+    result = git(repo, "cat-file", "-t", f"{tip}:{path}", check=False)
+    return result.returncode == 0 and result.stdout.strip() == "blob"
+
+
 def park(wish, condition: str | None, until: str | None, now: datetime, *, found=None,
-         default: str | None = None, turn: float = 0) -> dict:
+         default: str | None = None, turn: float = 0, owner=None) -> dict:
     """The ``wait`` a new park stores; a prose park backs off over its re-parks.
     A park on someone stores ``turn``, the seconds between its turns, when it is not 0."""
     wait: dict = {}
@@ -135,6 +178,8 @@ def park(wish, condition: str | None, until: str | None, now: datetime, *, found
     else:
         prose = 0
         for read in reversed(wish.reads):
+            if owner is not None and read.get("thread") != owner:
+                continue
             if not read["reading"].startswith("waiting:") or (read.get("wait") or {}).get("on"):
                 break
             prose += 1
@@ -152,19 +197,44 @@ def park(wish, condition: str | None, until: str | None, now: datetime, *, found
     return wait
 
 
+def park_thread(wish, read, facts=None) -> str:
+    thread = read.get("thread") or (read.get("wait") or {}).get("thread")
+    if not thread and facts is not None and read.get("writer", "").startswith("strand:"):
+        from .project import sender_threads
+        thread = sender_threads(facts).get(read["writer"].removeprefix("strand:"))
+    return thread or wish.thread
+
+
 def live(found: dict) -> list[tuple]:
-    """``(wish, read)`` for each open wish whose latest read is a park with a wait, untouched since."""
+    """One active park per thread, with the original rule for unstamped reads."""
     rows = []
     for wish in found.values():
         if not wish.open or not wish.reads:
             continue
+        delivered = max((r["at"] for r in wish.results if r["delivered"]), default="")
+        latest = {read["thread"]: read for read in wish.reads if read.get("thread")}
+        rows.extend((wish, read) for read in latest.values()
+                    if read["at"] >= delivered and read.get("wait") and read["reading"].startswith("waiting:"))
+
+        # Do not revive a legacy park cancelled by any later read or result.
         read = wish.reads[-1]
-        if not read.get("wait") or not read["reading"].startswith("waiting:"):
-            continue
-        if any(result["at"] > read["at"] for result in wish.results):
-            continue
-        rows.append((wish, read))
+        if (not read.get("thread") and read.get("wait") and read["reading"].startswith("waiting:")
+                and not any(result["at"] > read["at"] for result in wish.results)):
+            rows.append((wish, read))
     return rows
+
+def wish_waiters(home, facts, found: dict, target: str, now: datetime) -> list[tuple]:
+    """Open, unresolved parks on a wish, with the thread each would wake."""
+    from .home import notice_id
+    from .ledger import kind_facts
+    rows = [(wish, read) for wish, read in live(found)
+            if read["wait"].get("on") == f"wish:{target}"]
+    if not rows:
+        return []
+    notices = {fact.id for fact in kind_facts(facts, "letter")}
+    return [(wish, read, parker(home, facts, wish, read)) for wish, read in rows
+            if notice_id("wait", subject(wish, read)) not in notices
+            and outcome(wish, read, facts, found, {}, now) is None]
 
 
 def pr_repo(data: dict) -> str | None:
@@ -192,8 +262,57 @@ def want(read) -> str:
     return f"{on} since {read['at']}" if on.startswith("ci:") else on
 
 
-def forge_wants(found: dict) -> set[str]:
-    return {want(read) for _wish, read in live(found)
+def closed_parks(facts):
+    """``gone(read)``: true for a park its own thread recorded and then closed on.
+
+    A settled thread has no body to take a turn or read a notice, and its notices
+    climb to the opener, which cannot clear another thread's park (aside, 2026-12-02:
+    a prose park outlived its settle by a day of two-hourly turns). A thread reopened
+    after its close keeps its parks."""
+    from .ledger import kind_facts
+    closed: dict[str, str] = {}
+    for fact in kind_facts(facts, "thread.closed"):
+        thread = str(fact.data.get("thread") or "")
+        closed[thread] = max(closed.get(thread, ""), str(fact.at))
+    if not closed:
+        return lambda read: False
+    reopened: dict[str, str] = {}
+    for fact in kind_facts(facts, "thread.reopened"):
+        thread = str(fact.data.get("thread") or "")
+        reopened[thread] = max(reopened.get(thread, ""), str(fact.at))
+
+    def gone(read) -> bool:
+        thread = read.get("thread")
+        at = closed.get(thread) if thread else None
+        return bool(at) and at > str(read.get("at", "")) and reopened.get(thread, "") < at
+    return gone
+
+
+def unresolved(found, facts):
+    """Live waits that have yet to produce their terminal notice, but a closed thread's own."""
+    from .home import notice_id
+    from .ledger import LedgerView, kind_facts
+    ids = facts.by_id if isinstance(facts, LedgerView) else {f.id for f in kind_facts(facts, "letter")}
+    gone = closed_parks(facts)
+    return [(wish, read) for wish, read in live(found)
+            if notice_id("wait", subject(wish, read)) not in ids and not gone(read)]
+
+
+def thread_lines(home, facts, thread):
+    """The waits the current context inherits on this thread."""
+    from .wishes import told
+    lines = []
+    for wish, read in unresolved(told(facts), facts):
+        if parker(home, facts, wish, read) != thread:
+            continue
+        on = read["wait"].get("on") or read["reading"].removeprefix("waiting:").strip()
+        lines.append(f"waiting: {wish.id} on {on} since {read['at']}")
+    return lines
+
+
+def forge_wants(found: dict, facts=None) -> set[str]:
+    rows = live(found) if facts is None else unresolved(found, facts)
+    return {want(read) for _wish, read in [*rows, *answer_waits(found)]
             if str(read["wait"].get("on", "")).startswith(("pr:", "ci:"))}
 
 
@@ -219,10 +338,11 @@ def _answers(facts, target: str, since: str, replied: str | None = None,
     return None
 
 
-def outcome(wish, read, facts, found: dict, forge: dict, now: datetime, *, home=None) -> str | None:
+def outcome(wish, read, facts, found: dict, forge: dict, now: datetime, *, self_repo=None, home=None) -> str | None:
     """What came true for this park, in words, or None while it still waits."""
     wait = read["wait"]
     on = wait.get("on")
+    closing = read.get("closes_ask", False)
     if on is None:
         pass
     elif on.startswith("pr:"):
@@ -235,9 +355,9 @@ def outcome(wish, read, facts, found: dict, forge: dict, now: datetime, *, home=
             if merged.data.get("repo") in names and int(merged.data.get("number") or 0) == number:
                 return f"{on} merged ({merged.data.get('merge_commit', '')[:8]})"
         state = forge.get(on)
-        if state and state.get("state") in ("merged", "closed"):
+        if state and (state.get("state") == "merged" or (not closing and state.get("state") == "closed")):
             return f"{on} {state['state']} at {state.get('at')}: {state.get('url')}"
-        if state and state.get("state") == "unreadable":
+        if not closing and state and state.get("state") == "unreadable":
             return f"{on} cannot be read: {state.get('error')}"
     elif on.startswith("ci:"):
         state = forge.get(want(read))
@@ -247,10 +367,11 @@ def outcome(wish, read, facts, found: dict, forge: dict, now: datetime, *, home=
         target = found.get(on[5:])
         if target is not None and target.state in SETTLED and target.state != wait.get("was"):
             return f"{target.id} is {target.state}"
-        from .wishes import _person
-        answer = _answers(facts, on[5:], read["at"], citer=_person)
-        if answer is not None:
-            return f"{on[5:]} was answered by {answer}"
+        if target is None or target.answered_by == "reply":
+            from .wishes import _person
+            answer = _answers(facts, on[5:], read["at"], citer=_person)
+            if answer is not None:
+                return f"{on[5:]} was answered by {answer}"
     elif on.startswith("letter:"):
         answer = _answers(facts, on[7:], read["at"], replied="")
         if answer is not None:
@@ -268,20 +389,63 @@ def outcome(wish, read, facts, found: dict, forge: dict, now: datetime, *, home=
         due = parse_instant(on[3:])
         if due is not None and due <= now:
             return f"{on[3:]} has passed"
+    elif on == "press":
+        from .ledger import kind_facts
+        for letter in reversed(kind_facts(facts, "letter")):
+            if letter.at < wish.born:
+                break
+            if letter.data.get("wish") == wish.id and board_press(letter.id, letter.data):
+                return f"board press {letter.data['verdict']} ({letter.id})"
     elif on.startswith("file:"):
-        try:
-            with open(on[5:], "rb") as handle:
-                head = handle.read(200).decode("utf-8", "replace").strip()
-        except FileNotFoundError:
+        if closing:
+            from .lifecycle import main_tip
+            tip = main_tip(self_repo)
+            path = on[5:]
+            return f"{on} exists on self main ({tip})" if tip and _main_has_file(self_repo, tip, path) else None
+        path = Path(on[5:])
+        job = wait.get("job")
+        if job is None:
+            head = _file_head(path)
+        elif home is not None and job["install"] == home.install_id():
+            head = _job_head(home, path, job["pid"])
+            # A local job is observable as long as it runs.
+            return f"{path} exists ({head})" if head else None
+        else:
             head = None
-        except OSError as exc:
-            head = f"unreadable: {exc.strerror}"
         if head:
-            return f"{on[5:]} exists ({head.splitlines()[0]})"
+            return f"{path} exists ({head})"
     until = parse_instant(str(wait.get("until", "")))
     if until is not None and until <= now:
         return f"nothing resolved by {wait['until']}"
     return None
+
+
+def _file_head(path: Path) -> str:
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(200).decode("utf-8", "replace").strip()
+    except FileNotFoundError:
+        return ""
+    except OSError as exc:
+        return f"unreadable: {exc.strerror}"
+    return head.splitlines()[0] if head else ""
+
+
+def _job_head(home, path: Path, pid: int) -> str:
+    from .jobs import alive, mark_death
+
+    if path.name != "exit" or path.parent.parent != home.root / "loom" / "jobs":
+        return "invalid job exit path"
+    head = _file_head(path)
+    if head or alive(pid):
+        return head
+    # The worker may have written its marker between the first read and
+    # the PID check. Once it is gone, its final write is visible.
+    head = _file_head(path)
+    if not head:
+        mark_death(path)
+        head = _file_head(path)
+    return head
 
 
 def _advice(wish, read, resolved: bool, said: str = "") -> str:
@@ -292,9 +456,9 @@ def _advice(wish, read, resolved: bool, said: str = "") -> str:
                 "budget or an outward act is never defaulted: re-ask")
     if wait.get("on") is None:
         nxt = PROSE[min(int(wait.get("step") or 1), len(PROSE) - 1)]
-        return (f"re-check {wait.get('step', 1)} of a prose park. If it waits on something the loom can "
-                f"watch, re-park with wish {wish.id} --read \"waiting: …\" --wait <{GRAMMAR}>; "
-                f"if it still waits on words, re-park in prose (next re-check in {_span(nxt)}), "
+        return (f"re-check {wait.get('step', 1)} of a prose park. If the loom can watch the "
+                f"condition, re-park with wish {wish.id} --read \"waiting: …\" --wait <{GRAMMAR}>; "
+                f"if their word moves the work, re-park in prose (next re-check in {_span(nxt)}), "
                 "or deliver, ask or settle")
     if resolved and str(wait.get("on", "")).startswith("pr:") and "cannot be read" in said:
         return f"the forge has no such pull request: re-park {wish.id} with the repo and number corrected"
@@ -346,17 +510,18 @@ def _turn(home, facts, wish, read, now: datetime, pace, held) -> None:
     if key in _JUDGED:
         return
     _JUDGED.add(key)
-    last = _TURNED.get(wish.thread)
+    thread = parker(home, facts, wish, read)
+    last = _TURNED.get(thread)
     if last is not None and (now - last).total_seconds() < int(read["wait"]["turn"]):
         return
-    if wish.thread in held():
+    if thread in held():
         return
-    said = pace(wish.thread)
+    said = pace(thread)
     if not said:
         return
     from . import idle
     from .loom import notice
-    lines = idle.candidates(home, facts, wish.thread, now=now.timestamp())
+    lines = idle.candidates(home, facts, thread, now=now.timestamp())
     if not lines:
         return
     from .wishes import _short
@@ -367,8 +532,8 @@ def _turn(home, facts, wish, read, now: datetime, pace, held) -> None:
             f"{said}. This thread could move:\n" + "".join(f"  - {line}\n" for line in lines))
     if notice(home, facts, "turn", key, head.rstrip("\n"),
               f"the park stays; its next turn is {nxt}, if the week is still ahead then",
-              thread=wish.thread):
-        _TURNED[wish.thread] = now
+              thread=thread):
+        _TURNED[thread] = now
 
 
 class _Pending:
@@ -380,7 +545,6 @@ class _Pending:
     """
 
     def __init__(self, found, facts, now):
-        from .home import notice_id
         self.found = found
         self.rows = {}
         self.files = set()
@@ -393,10 +557,8 @@ class _Pending:
         self.due = []
         self.first = True
         self.retry = set()
-        for wish, read in live(found):
-            key = subject(wish, read)
-            if notice_id("wait", key) in facts.by_id:
-                continue
+        for wish, read in [*unresolved(found, facts), *answer_waits(found)]:
+            key = wish.id if read.get("closes_ask") else subject(wish, read)
             self.rows[key] = (wish, read)
             on = str(read["wait"].get("on") or "")
             if on.startswith("file:"):
@@ -483,8 +645,7 @@ def observe_waits(home, facts, armed: bool, forge: dict | None = None, now: date
         rows = pending.candidates(facts, forge or {}, now)
     else:
         pending = None
-        rows = [(wish, read) for wish, read in live(found)
-                if not any(f.id == notice_id("wait", subject(wish, read)) for f in facts)]
+        rows = [*unresolved(found, facts), *answer_waits(found)]
     if not rows:
         return facts
     from functools import cache
@@ -493,8 +654,21 @@ def observe_waits(home, facts, armed: bool, forge: dict | None = None, now: date
     def held() -> frozenset:
         from .project import fold
         return frozenset(fold(facts).holder)
+    # The pending index outlives a close (it rebuilds on wish facts), so judge it here too.
+    gone = closed_parks(facts)
     for wish, read in rows:
-        said = outcome(wish, read, facts, found, forge or {}, now, home=home)
+        if not read.get("closes_ask") and gone(read):
+            continue
+        if read.get("closes_ask"):
+            said = outcome(wish, read, facts, found, forge or {}, now, self_repo=home.root / "self")
+            if said is not None:
+                notice(home, facts, "ask-closed", wish.id, f"closed &{wish.id}: {said}",
+                       "The ask is answered.", thread=wish.thread, closes_ask=wish.id)
+            continue
+        wait = read["wait"]
+        local = wait.get("job") or str(wait.get("on") or "").startswith("confirm:")
+        options = {"home": home} if local else {}
+        said = outcome(wish, read, facts, found, forge or {}, now, **options)
         if said is None:
             if pace is not None and read["wait"].get("turn"):
                 try:
@@ -520,13 +694,9 @@ def observe_waits(home, facts, armed: bool, forge: dict | None = None, now: date
 
 
 def parker(home, facts, wish, read) -> str:
-    """The thread a wait's notice wakes: the one whose strand parked, not the
-    wish's, which may be settled or another's (w-fu0i49mzlfa3). A person's park,
-    or a parker whose thread is gone, falls back to the wish's thread."""
-    from .project import sender_threads
-    writer = str(read.get("writer") or "")
-    thread = sender_threads(facts).get(writer.removeprefix("strand:")) if writer.startswith("strand:") else None
-    return thread if thread and home.routable(thread) else wish.thread
+    """The recorded destination, with the wish's thread as a routing fallback."""
+    thread = park_thread(wish, read, facts)
+    return thread if home.routable(thread) else wish.thread
 
 
 class Forge:
@@ -700,3 +870,39 @@ class Watcher:
         self.states = {on: state for on, state in states.items() if on in wants} if wants else self.states
         self.errors = errors
         self.failing = (missed, missed.__traceback__) if missed is not None and not read else None
+
+
+def rest_parks(parks):
+    """Name the nearest known deadlines first, then undated parks in ledger order."""
+    def deadline(row):
+        wait = row[1]["wait"]
+        on = wait.get("on", "")
+        times = [_instant(value) for value in (on[3:] if on.startswith("at:") else "", wait.get("until"))]
+        return min((at for at in times if at is not None), default=datetime.max.replace(tzinfo=timezone.utc))
+
+    def label(row):
+        wish, read = row
+        kind, _, target = read["wait"].get("on", "").partition(":")
+        if kind == "at" and (at := _instant(target)) is not None:
+            return f"{at:%Y-%m-%d %H:%MZ}"
+        if kind == "pr":
+            return f"pull request {target}"
+        if kind == "ci":
+            repo, _, sha = target.partition("@")
+            return f"checks for {repo} {sha[:8]}"
+        if kind == "file":
+            return f"the result in {os.path.basename(target)}"
+        if kind == "letter":
+            return f"a reply to {target}"
+        if kind == "wish":
+            return f"an answer on {target}"
+        if kind == "cond":
+            return "a change in " + target.replace(",", ", ").replace("-", " ").replace("_", " ")
+        reading = read["reading"].removeprefix("waiting:").strip().partition("\n")[0]
+        return reading[:100] or wish.line[:100]
+
+    shown = [label(row) for row in sorted(parks, key=deadline)[:2]]
+    if len(parks) > len(shown):
+        more = len(parks) - len(shown)
+        shown[-1] += f" ({more} more {'park' if more == 1 else 'parks'})"
+    return shown

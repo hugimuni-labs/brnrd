@@ -4,22 +4,25 @@ at the boundary in one ``asks:`` band.
 All derived at every render. The band is news only when it changes
 (design.md §4 of threads/requests in the self). A person's order is the
 body's judgement on reading the letter, recorded with ``wish --top``; no
-keyword match asks for it (prompts-remake, his 10095).
+keyword match asks for it (prompts-remake, letter 10095).
 """
 
 from __future__ import annotations
 
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .raises import last_raise, move, prs
+from .ledger import LedgerView, kind_facts
+from .raises import last_raise, last_raises, move, prs
 
 BAND = 5
 # The kinds that move or stale an ask; the band reads no others.
-MOVES = frozenset({"letter", "wish", "pr.opened", "pr.merged"})
+MOVES = ("letter", "wish", "pr.opened", "pr.merged")
 
 
-def flavour(facts, ask, found: dict, room: Path | None, closed=frozenset()) -> tuple[str, str]:
+def flavour(facts, ask, found: dict, room: Path | None, closed=frozenset(), *,
+            raised: dict[str, datetime] | None = None) -> tuple[str, str]:
     """``(live|moved|stale, why)``: stale when its premise is gone, moved when
     something happened since it was last raised, else live."""
     parent = found.get(ask.parent)
@@ -27,13 +30,23 @@ def flavour(facts, ask, found: dict, room: Path | None, closed=frozenset()) -> t
         return "stale", f"{parent.id} {parent.state}"
     if ask.thread in closed:
         return "stale", f"{ask.thread} settled"
-    merged = sorted(str(f.data.get("number")) for f in facts
-                    if f.kind == "pr.merged" and str(f.data.get("number")) in prs(ask))
+    named = prs(ask)
+    merged = sorted(str(f.data.get("number")) for f in kind_facts(facts, "pr.merged")
+                    if str(f.data.get("number")) in named) if named else []
     if merged:
         return "stale", f"#{merged[0]} merged"
-    since = (last_raise(facts, room, ask.id) if room is not None else None) \
-        or datetime.fromisoformat(ask.born or ask.at)
-    why = move(facts, ask, since)
+    since = raised.get(ask.id) if raised is not None else None
+    if raised is None and room is not None:
+        since = last_raise(facts, room, ask.id)
+    since = since or datetime.fromisoformat(ask.born or ask.at)
+    if isinstance(facts, LedgerView):
+        from .project import cached_projection
+        # Each render asked every open ask to walk every letter; the answer
+        # changes only with a fact of MOVES or with what the ask is matched on.
+        why = cached_projection(facts, "ask-move", (ask.id, ask.parent, tuple(sorted(named)), since),
+                                lambda rows: move(rows, ask, since), kinds=MOVES)
+    else:
+        why = move(facts, ask, since)
     return ("moved", why) if why else ("live", "")
 
 
@@ -50,19 +63,27 @@ def _age(at: str, now: datetime) -> str:
 
 def band_line(facts, found: dict, thread: str, main: str, room: Path | None = None,
               closed=frozenset(), now: datetime | None = None) -> str:
-    """``asks:`` with each open ask, stale and moved first. Ages end each item, so
-    the jack's ageless compare says it again only when a flavour changes."""
+    """Put-off asks come first, then active asks ordered by flavour.
+    The jack ignores the active rows’ ages when detecting a change."""
     from .wishes import _short
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.fromtimestamp(time.time(), timezone.utc)
     order = {"stale": 0, "moved": 1, "live": 2}
     asks = thread_asks(found, thread, main)
     if not asks:
         return ""
-    # One pass over the ledger per render, not one per ask (loom-cpu).
-    facts = [f for f in facts if f.kind in MOVES]
-    rows = [(ask, *flavour(facts, ask, found, room, closed)) for ask in asks]
+    at = now.timestamp()
+    active, items = [], []
+    for ask in asks:
+        if ask.deferred(at):
+            where = f" on {ask.thread}" if thread == main else ""
+            items.append(f'{ask.id}{where} "{_short(ask.line, 50)}" {ask.deferral_line()}, '
+                         'do not ask again before then')
+        else:
+            active.append(ask)
+    raised = last_raises(facts, room, {ask.id for ask in active}) if room is not None and active else {}
+    relevant = facts if isinstance(facts, LedgerView) else kind_facts(facts, *MOVES)
+    rows = [(ask, *flavour(relevant, ask, found, room, closed, raised=raised)) for ask in active]
     rows.sort(key=lambda row: order[row[1]])
-    items = []
     for ask, kind, why in rows[:BAND]:
         where = f" on {ask.thread}" if thread == main else ""
         what = f" ({why})" if why else f" blocks {ask.parent}" if ask.parent else ""

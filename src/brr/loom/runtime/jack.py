@@ -1,5 +1,4 @@
-"""The jack. It reads boundary.md, idle.md and stdin, and the ledger only through
-``reap.left`` for its own room. It fails open."""
+"""The jack speaks the hook protocol and fails open."""
 
 from __future__ import annotations
 
@@ -18,7 +17,7 @@ from .pausing import describe
 from .waits import GRAMMAR
 from .port import CLOCK, Boundary, PortError, answered, clock, parse_boundary
 
-_HEADER_LINE = re.compile(rf"<!-- port (\S+) gen (\d+)(?: · {CLOCK})? · owed[^>]*-->")
+_HEADER_LINE = re.compile(rf"<!-- port (\S+) gen (\d+)(?: · {CLOCK})? · owed([^>]*)-->")
 _ITEM_LINE = re.compile(r"^- (\S+) · from \S+ · reply \S+")
 from . import tooltrace
 
@@ -113,15 +112,23 @@ def _ageless(line: str) -> str:
 
 
 def _slot(key: str) -> str:
-    """The place a line holds: a line that changed in place (``degraded:``, ``asks:``,
-    one ``opened:`` thread) is said anew, never also as gone."""
-    if key.startswith("opened: "):
+    """The place a line holds: a line that changed in place (``body:``, ``asks:``,
+    one ``opened:`` thread, the session pace) is said anew, never also as gone."""
+    if key.startswith(("opened: ", "waiting: ")):
+        return " ".join(key.split()[:2])
+    # ``session pace:`` is two words. The first does not end in a colon, so a changed
+    # sentence would otherwise be said as new and again as gone.
+    if key.startswith("session pace:"):
+        return "session pace:"
+    # ``5h claude:`` likewise: one line per engine, said anew when a number moves.
+    if key.startswith("5h "):
         return " ".join(key.split()[:2])
     head = key.split(" ", 1)[0]
     return head if head.endswith((":", "?")) else key
 
 
-def _news(text: str, state: dict, plan_changed: bool) -> tuple[str, list[str], list[str]]:
+def _news(text: str, state: dict, plan_changed: bool, *,
+          letters_only: bool = False) -> tuple[str, list[str], list[str]]:
     """The boundary minus what an earlier boundary already said: (news, said, told).
 
     The wake shows everything; a post shows a line only when it is new, the
@@ -137,7 +144,7 @@ def _news(text: str, state: dict, plan_changed: bool) -> tuple[str, list[str], l
     for line in text[header.end():].splitlines():
         if line.startswith("  ") and units:
             units[-1].append(line)
-        elif line.startswith("first-word: "):
+        elif line.startswith(("first-word: ", "next wake: ", "<!-- rest price: ")):
             continue
         elif line.strip() and line != "owed:":
             units.append([line])
@@ -160,6 +167,8 @@ def _news(text: str, state: dict, plan_changed: bool) -> tuple[str, list[str], l
             else:
                 letters.extend(unit)
             continue
+        if letters_only:
+            continue
         status = unit[0].startswith("status:")
         key = ("status: · plan " + unit[0].partition(" · plan ")[2] if status
                else _ageless(unit[0]) if unit[0].startswith(("opened: ", "asks: ")) else "\n".join(unit))
@@ -169,18 +178,45 @@ def _news(text: str, state: dict, plan_changed: bool) -> tuple[str, list[str], l
     # A row that left (a child settled, a line cleared) is news too; the status line moves, it never leaves.
     # A thread line that changed is said anew, not gone: its slot (``opened: <thread>``, ``idle:``) is still here.
     slots = {_slot(key) for key in said}
+    footer_prefixes = ("wakes at: ", "held next: ")
     body.extend("gone: " + key.split("\n")[0] for key in state.get("said", [])
-                if key not in said and not key.startswith("status:") and _slot(key) not in slots)
+                if not letters_only and key not in said and _slot(key) not in slots
+                and not key.startswith(("status:", *footer_prefixes)))
     if not body and not letters:
         return "", said, told
     shown = [item.group(1) for line in letters if (item := _ITEM_LINE.match(line))]
-    owed = (["owed: " + " ".join(skipped) + " (shown before)"] if skipped else []) \
+    owed = (["owed: " + " ".join(skipped) + " (shown before)"] if skipped and not letters_only else []) \
         + (["owed:"] if letters else [])
     head = f"<!-- port {header.group(1)} gen {header.group(2)} · {clock()} · owed {' '.join(shown)} -->"
-    return "\n".join([head, *body, *owed, *letters, ""]), said, told
+    footer = []
+    if not letters_only:
+        footer = [line for line in text.splitlines() if line.startswith(footer_prefixes)]
+        body = [line for line in body if line not in footer]
+    return "\n".join([head, *body, *owed, *letters, *footer, ""]), said, told
 
 
-def _stop_news(room: Path, text: str, parsed: Boundary) -> str:
+def attend_letters(room: Path) -> str:
+    """The letter portion of a post, with the same shown receipt and state."""
+    state = _state(room)
+    if state.get("reincarnated"):
+        return ""
+    text = _boundary_text(room)
+    parsed = parse_boundary(text)
+    known = set(state.get("told", []))
+    unshown = {letter.id for letter in parsed.letters if not letter.compact} - known
+    if not unshown:
+        return ""
+    known.update(set(parsed.ids) - unshown | answered(room))
+    news, _, _ = _news(text, {"told": known}, False, letters_only=True)
+    if news:
+        shown = parse_boundary(news)
+        _shown(room, shown, _boundary_reading(room, "attend"), shown.ids)
+        _set_state(room, told=sorted(set(state.get("told", [])) | set(shown.ids)))
+        news = _with(news, _kits_in_letters(room, news))
+    return news
+
+
+def _stop_news(room: Path, text: str, parsed: Boundary, dropped: str | None = None) -> str:
     """What a stop shows: the boundary minus what the wake or a call already said.
 
     A stop that blocked, a letter that woke a held body and a keepalive each
@@ -189,9 +225,12 @@ def _stop_news(room: Path, text: str, parsed: Boundary) -> str:
     spend. A body that has seen no boundary yet still gets it whole. Letters
     already shown come back as their ids on one ``owed:`` line.
     """
+    # Letters a dropped post carried come first, whole, whatever path this stop took.
+    dropped = _undelivered(room, "") if dropped is None else dropped
     state = _state(room)
     if "said" not in state:
-        return text
+        return dropped + "".join(line for line in text.splitlines(keepends=True)
+                                 if not line.startswith("<!-- rest price: "))
     plan = next((line.partition(" · plan ")[2] for line in text.splitlines()
                  if line.startswith("status:")), "")
     news, said, told = _news(text, state, plan != state.get("plan", ""))
@@ -200,14 +239,40 @@ def _stop_news(room: Path, text: str, parsed: Boundary) -> str:
     if not news and parsed.ids and header:
         news = (f"<!-- port {header.group(1)} gen {header.group(2)} · {clock()} · owed  -->\n"
                 f"owed: {' '.join(parsed.ids)} (shown before)\n")
-    return news
+    return dropped + news
 
 
-def _shown(room: Path, parsed: Boundary) -> None:
+def _displayed_ids(text: str) -> list[str]:
+    header = _HEADER_LINE.search(text)
+    return header.group(3).split() if header else []
+
+
+def _boundary_reading(room: Path, event: str, **updates) -> dict:
+    now = time.time()
+    tick = time.monotonic()
+    previous = None if event == "wake" else _state(room).get("reading_tick")
+    _set_state(room, reading_tick=tick, **updates)
+    return {"event": event, "at": now,
+            "previous_gap": tick - previous if previous is not None and previous <= tick else None}
+
+
+def _shown(room: Path, parsed: Boundary, boundary: dict, displayed: list[str]) -> None:
+    # A molted body receipts nothing: its carry letter is the successor's wake, and a
+    # shown fact from the author leaves the thread with no debt to start a body on.
+    if _state(room).get("reincarnated"):
+        return
     if not parsed.strand:
         raise ValueError("boundary names owed letters and no strand")
+    # A receipt that shows nothing and names no letter this gen has not receipted says
+    # nothing new. Written at every tool call of a body owing one letter, it was 23% of
+    # a week's ledger and made every live body's boundary render again (cpu-shown).
+    state = _state(room).get("receipted") or {}
+    receipted = set(state.get("ids") or ()) if state.get("gen") == parsed.gen else set()
+    if not displayed and receipted.issuperset(parsed.ids):
+        return
     stem = mint(5)
     ids = " ".join(parsed.ids)
+    timing = f"boundary: {json.dumps(dict(boundary, displayed=displayed))}\n" if displayed else ""
     text = (
         "---\n"
         "kind: shown\n"
@@ -215,9 +280,38 @@ def _shown(room: Path, parsed: Boundary) -> None:
         f"strand: {parsed.strand}\n"
         f"gen: {parsed.gen}\n"
         f"ids: {ids}\n"
+        f"{timing}"
         "---\n"
     )
     atomic_write(room / "port" / "out" / f"{stem}.md", text)
+    unread = set(_state(room).get("unread") or ()) | set(displayed)
+    _set_state(room, receipted={"gen": parsed.gen, "ids": sorted(receipted.union(parsed.ids))},
+               unread=sorted(unread))
+
+
+def _read(room: Path) -> None:
+    """The body's first call after a boundary displayed letters: it has read them.
+
+    One receipt per display, written at the next pre. The loom turns it into the
+    ``read`` step, which is when a person's chat starts showing typing (Arseni's
+    12620: eyes when the letter is shown, typing when the body reads it).
+    """
+    state = _state(room)
+    unread = state.get("unread") or []
+    if not unread or state.get("reincarnated"):
+        return
+    try:
+        parsed = parse_boundary(_boundary_text(room))
+    except PortError:
+        return
+    if not parsed.strand:
+        return
+    stem = mint(5)
+    atomic_write(room / "port" / "out" / f"{stem}.md", (
+        "---\nkind: shown\n"
+        f"id: {parsed.strand}/{stem}\nstrand: {parsed.strand}\ngen: {parsed.gen}\n"
+        f"ids: {' '.join(unread)}\nread: {' '.join(unread)}\n---\n"))
+    _set_state(room, unread=[])
 
 
 LEFT_EVERY = 60.0
@@ -270,19 +364,56 @@ def _hand() -> bool:
     return os.environ.get("BRNRD_BODY_JACK") == "hand"
 
 
+def _harness_stop(stdin_text: str) -> bool:
+    """This Stop belongs to a harness that turns a block into a model turn.
+
+    Claude, Codex and Grok send ``stop_hook_active`` on Stop: false on the
+    first stop, true after a block continued the turn. A quiet deadline must
+    not answer with a block. That would be inference with nothing new to say.
+    A payload without the key is the fake body and the older tests, which
+    still take the keepalive block.
+    """
+    try:
+        payload = json.loads(stdin_text or "{}")
+    except ValueError:
+        return False
+    return isinstance(payload, dict) and "stop_hook_active" in payload
+
+
+def _rest_recorded(room: Path, parsed: Boundary) -> bool:
+    """This generation has an explicit rest on record.
+
+    ``rest --why`` writes a ``rest.why`` fact. The room copy of that reason
+    is cleared on the next tool call, and the boundary line ``held next:
+    rest`` is only the prompt to record one. Neither is the record.
+    """
+    if not parsed.strand or not parsed.gen:
+        return False
+    said = _state(room).get("rest_reason") or {}
+    if said.get("gen") == parsed.gen and said.get("why"):
+        return True
+    from .ledger import kind_facts, read_facts
+    for fact in kind_facts(read_facts(home_of_room(room)), "rest.why"):
+        data = fact.data or {}
+        if data.get("strand") == parsed.strand and data.get("gen") == parsed.gen:
+            return True
+    return False
+
+
 def _block(room: Path, text: str, parsed: Boundary) -> str:
     count = int(_state(room).get("stop_blocks") or 0)
     if _hand() and count >= 3:
         return ""
+    boundary = _boundary_reading(room, "stop")
     if parsed.ids:
-        _shown(room, parsed)
+        _shown(room, parsed, boundary, _displayed_ids(text))
     _working(room, stop_blocks=count + 1)
-    return _json({"decision": "block", "reason": text})
+    return _json({"decision": "block", "reason": _with(text, _kits_in_letters(room, text))})
 
 
 def _working(room: Path, **state) -> None:
     """A stop that blocks gives the body work: it is no longer held, dry or displaced."""
-    _set_state(room, held_at=None, dry=None, **state)
+    _set_state(room, held_at=None, dry=None, rest_reason=None, **state)
     (room / "port" / DISPLACED).unlink(missing_ok=True)
 
 
@@ -292,6 +423,24 @@ def _order(room: Path) -> str:
     gen starts on another."""
     path = room / "port" / "in" / "hold"
     return path.read_text().strip() if path.is_file() else ""
+
+
+def _boundary_line(text: str, prefix: str) -> str:
+    return next((line.removeprefix(prefix) for line in text.splitlines()
+                 if line.startswith(prefix)), "")
+
+
+def _stop_footer(text: str, *, resting: bool) -> str:
+    move = _boundary_line(text, "held next: ")
+    if not move:
+        return ""
+    price = _boundary_line(text, "<!-- rest price: ").removesuffix(" -->")
+    if move.startswith("rest costs ") or " · rest costs " in move:
+        return f"{move} · before resting, name what you and the person need most now and what its route waits on"
+    keep = f"keep going on what you and the person need most now, not on what is next · top held: {move}"
+    if resting and price and move != f"rest costs {price}":
+        return f"rest price: {price}\n{keep}"
+    return keep
 
 
 def _poll(room: Path, stdin_text: str = '') -> str:
@@ -308,6 +457,12 @@ def _poll(room: Path, stdin_text: str = '') -> str:
     # mark, real work clears it. The loom displaces the longest held first.
     if not _state(room).get("held_at"):
         _set_state(room, held_at=time.time())
+    # One ledger read. A rest recorded while this hook sleeps cannot be this
+    # body's: the model is not running. A letter still wins, below.
+    recorded = _harness_stop(stdin_text) and _rest_recorded(
+        room, parse_boundary(_boundary_text(room)))
+    # A post the engine dropped carried letters the body never read: a stop shows them, once.
+    dropped = _undelivered(room, stdin_text)
     while True:
         order = _order(room)
         if _state(room).get("reincarnated") or order == "end":
@@ -341,9 +496,15 @@ def _poll(room: Path, stdin_text: str = '') -> str:
                 _set_state(room, dry=None)
                 deadline = ceiling
         done = answered(room) if parsed.ids else set()
+        if dropped and set(parsed.ids) - done:
+            return _block(room, _stop_news(room, text, parsed, dropped), parsed)
         if (set(parsed.ids) - done if _hand() else
                 any(not letter.compact and letter.id not in done for letter in parsed.letters)):
             return _block(room, _stop_news(room, text, parsed), parsed)
+        if recorded:
+            # Explicit rest, and nothing owed on this boundary. Leave. An idle
+            # card is not a reason to start a turn on the way out.
+            return ""
         if (room / "port" / DISPLACED).exists():
             # Over the loom's max_held: leave warm memory for a body with work.
             # The next letter to this thread starts a fresh one.
@@ -352,22 +513,53 @@ def _poll(room: Path, stdin_text: str = '') -> str:
         if remaining <= 0:
             if _hand():
                 return ""
-            # Hold again by blocking, never by waiting on in this call: the
-            # shell ends a hook that outlives its timeout, and the body would
-            # then leave while it still owes. With no cache lifetime this
-            # happens only at the hook ceiling.
-            news = _stop_news(room, text, parsed)
+            # A harness with nothing new stays in this hook, idle card or not.
+            # A block here would be a model turn with nothing to say. Empty
+            # before the ceiling would end the session, which is rest's job,
+            # already returned above. The ceiling is the resource limit.
+            # The fake body sends no stop_hook_active, so it still blocks.
+            if _harness_stop(stdin_text):
+                if time.monotonic() >= ceiling:
+                    return ""
+                deadline = ceiling
+                continue
             idle = _idle(room, home, shell)
-            if idle:
-                return _json({"decision": "block", "reason": idle(news)})
-            return _json({"decision": "block", "reason": "cache keepalive, nothing new arrived: stop, unless the boundary"
-                          " below shows work you already owed\n" + news})
+            # First quiet stop: hold again by blocking. The shell ends a hook
+            # that outlives its timeout. With no cache lifetime this is the ceiling.
+            news = _stop_news(room, text, parsed)
+            wakes = _boundary_line(text, "wakes at: ") or "the next letter"
+            rest = "\n".join(filter(None, (rest_reason(_state(room), parsed.gen), f"wakes at: {wakes}"))) + "\n"
+            extra = _unease(room)
+            reason = idle(rest + news, extra) if idle else (
+                rest + news + (extra + "\n" if extra else ""))
+            _boundary_reading(room, "stop")
+            return _json({"decision": "block", "reason": reason})
         time.sleep(min(0.2, remaining))
 
 
-def _idle(room: Path, home, shell: str | None):
-    """The keepalive's candidates, when the loom wrote some and the week is ahead of pace; else None.
+def _unease(room: Path) -> str:
+    """The one unease line, counted as shown. No mark: each keepalive counts.
 
+    A missing file says nothing. A quiet-face render counts by its fact instead.
+    """
+    try:
+        from . import idle
+        return idle.present_unease(room)
+    except Exception:
+        try:
+            with (room / "port" / "idle-errors.log").open("a") as handle:
+                handle.write(traceback.format_exc())
+        except OSError:
+            pass
+        return ""
+
+
+def _idle(room: Path, home, shell: str | None):
+    """The keepalive's idle block, when the loom wrote one and an engine is inside its share.
+
+    The room's own gauge is the first word, read against this shell's initiative
+    share. A ``fuel readings:`` line shows that another engine is
+    inside its own share, so the inbox still moves when this shell is behind.
     A failed read says nothing: the keepalive then says what it said before.
     """
     path = room / "port" / "in" / "idle.md"
@@ -376,10 +568,23 @@ def _idle(room: Path, home, shell: str | None):
     from . import idle
     from .usage import reading
     try:
-        lines, value = path.read_text(), reading(home, shell)
-        if not lines.strip() or not idle.ahead(value):
+        lines = "\n".join(
+            "fuel readings:" + line.removeprefix("fuel to burn:")
+            if line.startswith("fuel to burn:") else line
+            for line in path.read_text().split("\n")
+        )
+        value = reading(home, shell)
+        share = idle.share_for(home, shell)
+        fuel = next((line.removeprefix("fuel readings:").strip()
+                     for line in lines.splitlines() if line.startswith("fuel readings:")), "")
+        ahead = idle.ahead(value, share=share)
+        if not lines.strip() or not (ahead or fuel):
             return None
-        return lambda news: idle.keepalive(lines, value, news)
+        if idle.is_goal_block(lines):
+            return lambda news, extra: news + idle.close_block(lines, extra)
+        pace_text = None if ahead else fuel
+        return lambda news, extra: idle.close_block(
+            idle.keepalive(lines, value, news, pace_text=pace_text, share=share), extra)
     except Exception:
         try:
             with (room / "port" / "idle-errors.log").open("a") as handle:
@@ -482,6 +687,112 @@ def _transcript_path(stdin_text: str) -> str:
         return str(json.loads(stdin_text).get("transcript_path") or "")
     except (ValueError, AttributeError, TypeError):
         return ""
+
+
+def _tool_use_id(stdin_text: str) -> str:
+    try:
+        return str(json.loads(stdin_text).get("tool_use_id") or "")
+    except (ValueError, AttributeError, TypeError):
+        return ""
+
+
+def _pending(room: Path, stdin_text: str, letters: list[str]) -> None:
+    """Letters a post showed wait for the scroll to say the body got them.
+
+    The engine can cancel a post hook after it ran (seen-marks item 3: a
+    ``hook_cancelled PostToolUseFailure``); its letters never reached the
+    body, and the next post said ``owed … (shown before)``. With no scroll to
+    read (Codex), what a post showed counts as seen, as before.
+    """
+    tool, path = _tool_use_id(stdin_text), _transcript_path(stdin_text)
+    if tool and path and letters:
+        pending = list(_state(room).get("pending") or [])
+        pending.append({"tool": tool, "transcript": path, "letters": letters})
+        _set_state(room, pending=pending[-PENDING_KEPT:])
+
+
+# Calls whose post showed letters and that the scroll has not yet settled.
+PENDING_KEPT = 8
+
+
+def _letter_lines(news: str) -> list[str]:
+    """The letters block of a ``_news`` text: after the bare ``owed:`` line, before the footer."""
+    lines = news.splitlines()
+    if "owed:" not in lines:
+        return []
+    block = lines[lines.index("owed:") + 1:]
+    return [line for line in block if not line.startswith(("wakes at: ", "held next: "))]
+
+
+def _post_row(row: dict, tool: str, kind: str) -> bool:
+    attachment = row.get("attachment") or {}
+    return (attachment.get("type") == kind and attachment.get("toolUseID") == tool
+            and str(attachment.get("hookEvent") or "").startswith("PostToolUse"))
+
+
+def _arrived(lines: list[str], tool: str) -> bool | None:
+    """Did the post of ``tool`` reach the body? None while the scroll cannot say.
+
+    Only the post's own rows count: the pre hook writes a context row for every
+    call. Dropped needs positive evidence, a cancelled post or a model turn
+    after the call's result with no post row before it; calls in one turn can
+    run their hooks before an earlier call's post row is on disk.
+    """
+    result = False
+    for line in lines:
+        if not result and tool not in line:
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(row, dict):
+            continue
+        if _post_row(row, tool, "hook_additional_context"):
+            return True
+        if _post_row(row, tool, "hook_cancelled"):
+            return False
+        if result and row.get("type") == "assistant":
+            return False
+        content = (row.get("message") or {}).get("content") if row.get("type") == "user" else None
+        if isinstance(content, list) and any(isinstance(part, dict) and part.get("tool_use_id") == tool
+                                             for part in content):
+            result = True
+    return None
+
+
+def _undelivered(room: Path, stdin_text: str) -> str:
+    """The letters a post showed that the scroll says never reached the body, once."""
+    pending = _state(room).get("pending") or []
+    if isinstance(pending, dict):
+        pending = [pending]
+    current = _tool_use_id(stdin_text)
+    if not pending or all(entry.get("tool") == current for entry in pending):
+        return ""
+    scrolls: dict[str, list[str]] = {}
+    kept: list[dict] = []
+    dropped: list[str] = []
+    for entry in pending:
+        tool, path = entry.get("tool") or "", entry.get("transcript") or ""
+        if tool == current:
+            kept.append(entry)
+            continue
+        if path not in scrolls:
+            try:
+                with Path(path).open("rb") as handle:
+                    handle.seek(max(Path(path).stat().st_size - 400_000, 0))
+                    scrolls[path] = handle.read().decode(errors="replace").splitlines()
+            except (OSError, TypeError, ValueError):
+                scrolls[path] = []
+        verdict = _arrived(scrolls[path], tool) if scrolls[path] else True
+        if verdict is None:
+            kept.append(entry)
+        elif verdict is False:
+            dropped.extend(entry.get("letters") or [])
+    _set_state(room, pending=kept)
+    if not dropped:
+        return ""
+    return "not delivered: the engine dropped the call that carried these letters.\nowed:\n" + "\n".join(dropped) + "\n"
 
 
 def _keep_transcript(room: Path, stdin_text: str) -> None:
@@ -623,11 +934,101 @@ def _marked(room: Path, stdin_text: str):
         return None, {}
 
 
-def _wall_hit(stdin_text: str) -> str:
+def _gated(room: Path, stdin_text: str) -> dict | None:
+    """A heavy shell call's input, rewritten to wait for the host's heavy gate (gate.py).
+
+    None leaves the call as it came: not a shell call, not heavy, the gate off
+    (``heavy_limit = 0``), or anything that cannot be read."""
+    from . import gate
+    try:
+        payload = json.loads(stdin_text) if stdin_text and stdin_text.strip() else {}
+        given = payload.get("tool_input") if isinstance(payload, dict) else None
+        if payload.get("tool_name") not in tooltrace.SHELL_TOOLS or not isinstance(given, dict):
+            return None
+        return gate.rewrite(given, home_of_room(room).root, room.name)
+    except Exception:  # noqa: BLE001 - fail open: the call runs ungated
+        return None
+
+
+def _first_hands(room: Path, stdin_text: str) -> str:
+    """The hands list once per body, at its first call behind a wall: the engine's manual is the
+    last thing a Claude body read before acting, so the record speaks after it (threads/hands-truth).
+    A body with no wall (codex) has no wall text to answer; its wake carries the list."""
+    from . import mark, notes
+    if os.environ.get(mark.WALL) != "1":
+        return ""
+    try:
+        payload = json.loads(stdin_text)
+        body = str(payload.get("session_id") or "") if isinstance(payload, dict) else ""
+        if not body or _state(room).get("hands_shown") == body:
+            return ""
+        _set_state(room, hands_shown=body)
+        from .selfrepo import HANDS_SHARE, wake_budget
+        return notes.hands_section(room, wake_budget() // HANDS_SHARE)
+    except Exception:  # noqa: BLE001 - the list is a bonus; the call never pays for it
+        return ""
+
+
+def _cant(room: Path, stdin_text: str) -> str:
+    """A message to a person saying a hand is missing, held once per wake (cant.py)."""
+    from . import cant
+    try:
+        payload = json.loads(stdin_text)
+        if not isinstance(payload, dict):
+            return ""
+        held = cant.hold(room, payload, _state(room))
+        if held:
+            _set_state(room, cant_held=time.time())
+        return held
+    except Exception:  # noqa: BLE001 - a check that cannot run never costs the send
+        return ""
+
+
+def _wall_hit(room: Path, stdin_text: str) -> str:
     from . import mark
     try:
         payload = json.loads(stdin_text)
-        return mark.HIT if isinstance(payload, dict) and mark.wall_hit(payload) else ""
+        if not (isinstance(payload, dict) and mark.wall_hit(payload)):
+            return ""
+        return mark.HIT + "\n" + _refused_hand(room, payload, "wall")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _refused_hand(room: Path, payload: dict | str, by: str) -> str:
+    """``refused: <hand> by <wall|site|guard>`` and that hand's standing grants (grants.refused_hand):
+    the body reads what the person granted before it tells them a hand is missing."""
+    from . import mark
+    from .grants import refused_hand
+    from .ledger import read_facts
+    try:
+        payload = json.loads(payload) if isinstance(payload, str) else payload
+        given = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
+        tool = str(payload.get("tool_name") or "")
+        if tool == "Bash":
+            hand = mark.program(str(given.get("command") or ""))
+        elif tool == "WebFetch":
+            hand = mark.host(str(given.get("url") or ""))
+        else:
+            hand = tool
+        return refused_hand(read_facts(home_of_room(room)), hand, by).rstrip("\n")
+    except Exception:  # noqa: BLE001 - the list is a bonus; the call never pays for it
+        return ""
+
+
+def _site_refused(room: Path, stdin_text: str) -> str:
+    """A marked call that left the room and failed: its hand and grants, once per hand per body."""
+    from . import notes
+    try:
+        payload = json.loads(stdin_text)
+        if not isinstance(payload, dict) or payload.get("hook_event_name") != "PostToolUseFailure":
+            return ""
+        key = notes._hand_key(payload)
+        shown = list(_state(room).get("refused_hands") or ())
+        if not key or key in shown:
+            return ""
+        _set_state(room, refused_hands=shown + [key])
+        return _refused_hand(room, payload, "site")
     except Exception:  # noqa: BLE001
         return ""
 
@@ -650,7 +1051,7 @@ def _kept_miss(room: Path) -> str:
     except Exception:
         return ""
     return ((
-        "uncommitted changes in a kept folder since this body began. Commit what you wrote, "
+        "uncommitted changes in a kept folder since waking. Commit what you wrote, "
         "only those paths: `python -m brr.loom.runtime lib commit <name> -m \"<what and why>\" <path>...`. "
         "Leave what is the person's; the loom reports it after an hour:\n") + "\n".join(lines)) if lines else ""
 
@@ -663,7 +1064,7 @@ def _receipt_miss(room: Path) -> str:
 
 def _notes_at(room: Path, stdin_text: str) -> str:
     """Notes this call touches, once per body (notes.py). A note that cannot be read never costs the call."""
-    from . import notes
+    from . import notes, scar_log
     try:
         payload = json.loads(stdin_text)
         if not isinstance(payload, dict) or not payload.get("tool_name"):
@@ -674,13 +1075,69 @@ def _notes_at(room: Path, stdin_text: str) -> str:
         except (OSError, ValueError):
             seen = {}
         body = str(payload.get("session_id") or "")
-        shown = set(seen.get("shown", [])) if seen.get("body") == body else set()
-        text, paths = notes.shown_at(room, payload, shown)
+        now = time.time()
+        # What earlier bodies of this room saw whole, by when: within a wake, a molt's
+        # successor gets a scar's line again, not its text (letter 12062).
+        whole = {p: t for p, t in (seen.get("whole") or {}).items()
+                 if isinstance(t, (int, float)) and now - t < notes.WAKE}
+        mine = seen.get("body") == body
+        shown = set(seen.get("shown", [])) if mine else set()
+        before = set(whole) - shown
+        text, paths = notes.shown_at(room, payload, shown, before)
         if paths:
-            seen_path.write_text(json.dumps({"body": body, "shown": sorted(shown | set(paths))}) + "\n")
+            whole.update({p: now for p in paths if p not in before})
+            seen_path.write_text(json.dumps({"body": body, "shown": sorted(shown | set(paths)),
+                                             "whole": whole}) + "\n")
+        try:
+            scar_log.record_displays(room, payload, paths)
+        except OSError:
+            pass  # The note still opens when its count cannot be written.
         return text
     except Exception:  # noqa: BLE001
         return ""
+
+
+def _kits_at_call(room: Path, stdin_text: str) -> str:
+    """Kit skills this call's act names, once per body gen (kit_notes.py)."""
+    try:
+        from . import notes
+        payload = json.loads(stdin_text)
+        if not isinstance(payload, dict) or not payload.get("tool_name"):
+            return ""
+        return _kits(room, parse_boundary(_boundary_text(room)).gen, [notes.act(payload)])
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _kits_in_letters(room: Path, news: str, wishes: bool = False) -> str:
+    """Kit skills named by the letters this boundary shows, and at a start by the thread's wish lines."""
+    try:
+        from . import notes
+        parsed = parse_boundary(news)
+        texts = [letter.body for letter in parsed.letters]
+        thread = os.environ.get("BRNRD_THREAD") or ""
+        if wishes and thread:
+            readme = room / "self" / "threads" / thread / "README.md"
+            if readme.is_file():
+                front = readme.read_text(encoding="utf-8").split("\n---", 1)[0]
+                texts += [line.partition(":")[2] for line in front.splitlines() if line.startswith("wish-")]
+        gen = parsed.gen or parse_boundary(_boundary_text(room)).gen
+        return _kits(room, gen, [notes.prose_act(text) for text in texts])
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _kits(room: Path, gen: int, acts: list) -> str:
+    """A kit line that cannot be built never costs the call or the letter."""
+    try:
+        from .kit_notes import shown
+        return shown(room, gen, acts)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _with(text: str, extra: str) -> str:
+    return text.rstrip("\n") + "\n" + extra + "\n" if extra else text
 
 
 def _saw(room: Path, stdin_text: str) -> None:
@@ -741,6 +1198,43 @@ def _lib_changes(room: Path) -> str:
         return ""
 
 
+#: Words shown whole up to this many characters; a longer letter shows its head and where the rest is.
+SPOKEN = 400
+
+
+def _speech(letter, ident: str, age: int, heard: bool = False, mark: str = "") -> str:
+    """A person's owed letter as speech: who, where, when, their words, and the send that answers.
+
+    The clock is the backstop, never the headline: a body hears a person talking
+    before it hears that it owes them (Arseni's 12620, 2026-12-06). Once ``heard`` (a
+    boundary or an earlier refusal showed the letter whole) the words shrink to
+    their head: the status line, not the letter again. ``mark`` leads the send when a
+    refusal holds the body for this letter: the line runs as printed (seen-marks, qfbik).
+    """
+    reply = letter.reply if letter is not None else ""
+    who = (letter.sender if letter is not None else "").split(":", 1)[-1].removeprefix("p-") or "someone"
+    who = who[:1].upper() + who[1:]
+    where = ""
+    if reply.startswith("channel:"):
+        where = " on " + reply.removeprefix("channel:").split("/", 1)[-1].split(":", 1)[0]
+    when = "just now" if age < 60 else f"{age // 60} min ago"
+    words = " ".join((letter.body if letter is not None else "").split())
+    limit = 80 if heard else SPOKEN
+    rest = ""
+    if len(words) > limit:
+        words = words[:limit - (0 if heard else 100)].rstrip() + "…"
+        rest = f" (whole: brnrd runtime letter {ident})"
+    line = (f"{who}{where}, {when}: \u201c{words}\u201d{rest}" if words
+            else f"{who}{where}, {when}, wrote {ident}")
+    send = f'brnrd runtime send --re {ident} --to {reply} "…"' if reply and reply != "-" else ""
+    if send and mark and reply.startswith("channel:"):
+        send = f"{mark} {send}"
+    tail = f"live chat, {who} is waiting for you" if where else f"{who} is waiting for you"
+    if age > 60:
+        tail += f", no word back for {age} s"
+    return line + "\n  " + tail + (": " + send if send else "")
+
+
 def _first_word(room: Path, stdin_text: str = "", *, refuse: bool = False) -> tuple[str, bool]:
     """A live clock, independent of the loom's cached rendering; one refusal per letter."""
     from datetime import datetime
@@ -752,30 +1246,52 @@ def _first_word(room: Path, stdin_text: str = "", *, refuse: bool = False) -> tu
         return "", False
     done = answered(room)
     late = []
+    waiting = []
+    letters = {letter.id: letter for letter in parsed.letters}
     for ident, at in parsed.first_words.items():
         if ident in done or ident not in parsed.ids:
             continue
         age = max(0, int(time.time() - datetime.fromisoformat(at).timestamp()))
+        waiting.append((ident, age))
         if age > 60:
             late.append((ident, age))
-    text = "\n".join(f"owed {ident} for {age} s: one line to him first, saying what you will do"
-                     for ident, age in late)
+    # A pre is not a boundary: it speaks only once the clock runs, and words a refusal must carry.
+    spoken = waiting if not refuse else late
+    # A start or post shows the letter whole in its own block; a pre shows no letters,
+    # so a refusal is where the words come whole, once.
+    heard = set(_state(room).get("heard") or ())
+    refused = set(_state(room).get("first_word_refused", []))
+    marks = {}
+    if refuse:
+        from .verbs_loom import ready_mark
+        marks = {ident: ready_mark(room, ident) for ident, age in late if age > 120 and ident not in refused}
+    text = "\n".join(_speech(letters.get(ident), ident, age, not refuse or ident in heard, marks.get(ident, ""))
+                     for ident, age in spoken)
+    if refuse and spoken and not heard.issuperset(ident for ident, _ in spoken):
+        _set_state(room, heard=sorted(heard | {ident for ident, _ in spoken}))
     if not refuse:
         return text, False
+    tool = ""
     try:
         payload = json.loads(stdin_text or "{}")
+        tool = str(payload.get("tool_name") or "")
         args = payload.get("tool_input") or {}
         command = args.get("command", args.get("cmd", ""))
         words = shlex.split(command)
     except (ValueError, TypeError, AttributeError):
         words = []
+    # A marked call names its program after its assignments: BRNRD_SAY="…" brnrd runtime send.
+    while words and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", words[0], re.S):
+        words = words[1:]
     # Only the command itself, never a description or quoted prose mentioning send.
     sending = (len(words) >= 3 and Path(words[0]).name == "brnrd" and words[1:3] == ["runtime", "send"])
     sending |= (len(words) >= 4 and Path(words[0]).name in {"python", "python3"}
                 and words[1:4] == ["-m", "brr.loom.runtime", "send"])
-    if sending:
+    # Reading what the person sent, a photo included, is how a reply starts: never held for one.
+    reading = tool == "Read" or (len(words) >= 3 and Path(words[0]).name == "brnrd"
+                                 and words[1:3] == ["runtime", "letter"])
+    if sending or reading:
         return text, False
-    refused = set(_state(room).get("first_word_refused", []))
     overdue = [ident for ident, age in late if age > 120 and ident not in refused]
     if not overdue:
         return text, False
@@ -788,6 +1304,19 @@ def _first_word(room: Path, stdin_text: str = "", *, refuse: bool = False) -> tu
         refused.add(ident)
     _set_state(room, first_word_refused=sorted(refused))
     return text, True
+
+
+def _take_later(room: Path) -> str:
+    """The sections the wake held back, once. The first boundary returns them."""
+    path = room / "port" / "later.md"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    path.unlink(missing_ok=True)
+    if text and not text.endswith("\n"):
+        text += "\n"
+    return text
 
 
 def execute(event: str, room: Path, stdin_text: str) -> str:
@@ -803,15 +1332,22 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
         # Not a boundary: letters wait for the call's result. A delegate's
         # call is guarded too, since the act is the strand's.
         said, refuse = _guard_warnings(room, "pre", stdin_text)
+        guard_refused = refuse
+        _soft(room, _read, room)
         first, first_refuse = _first_word(room, stdin_text, refuse=True)
-        said = "\n".join(filter(None, (first, said, _notes_at(room, stdin_text))))
+        said = "\n".join(filter(None, (first, said, _notes_at(room, stdin_text), _kits_at_call(room, stdin_text))))
         refuse = refuse or first_refuse
         decision, payload = _marked(room, stdin_text)
         marked = decision.record() if decision else None
         by = "refused by a guard:\n" if refuse else "refused:\n"
+        said = "\n".join(filter(None, (said, _first_hands(room, stdin_text))))
+        held = _cant(room, stdin_text)
+        if held:
+            said = "\n".join(filter(None, (said, held)))
+            refuse = True
         if decision is not None and decision.verdict == "refuse":
             said = "\n".join(filter(None, (said, decision.why if decision.mark else "no mark: " + decision.why)))
-            refuse = True
+            refuse = guard_refused = True
         elif decision is not None and decision.why:
             said = "\n".join(filter(None, (said, decision.why)))
         if decision is not None and decision.judged is not None and (not refuse or not decision.judged.granted):
@@ -826,16 +1362,26 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
         tooltrace.note(room, stdin_text, "pre")
         from .audit import note as audit_note
         audit_note(room, stdin_text, "pre", mark=marked)
+        if guard_refused:
+            said = "\n".join(filter(None, (said, _refused_hand(room, payload or stdin_text, "guard"))))
         if refuse:
             # A refused call gets no post hook; its end is written here.
             tooltrace.note(room, stdin_text, "refused")
-            audit_note(room, stdin_text, "refused", mark=marked)
+            judged = decision.judged if decision is not None else None
+            grant = {"letter": None, "granted": False} if judged is not None and not judged.granted else None
+            audit_note(room, stdin_text, "refused", mark=marked, grant=grant)
             return _json({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                                  "permissionDecisionReason": _clocked(by + said)}})
+        gated = _gated(room, stdin_text)
         if decision is not None and decision.verdict == "lift":
             # The wall is lifted for this one call: the engine's own flag, set by the hook, never typed.
-            lifted = dict(payload.get("tool_input") or {}, dangerouslyDisableSandbox=True)
+            lifted = dict(gated or payload.get("tool_input") or {}, dangerouslyDisableSandbox=True)
             out = {"hookEventName": "PreToolUse", "permissionDecision": "allow", "updatedInput": lifted}
+            if said:
+                out["additionalContext"] = said
+            return _json({"hookSpecificOutput": out})
+        if gated is not None:
+            out = {"hookEventName": "PreToolUse", "permissionDecision": "allow", "updatedInput": gated}
             if said:
                 out["additionalContext"] = said
             return _json({"hookSpecificOutput": out})
@@ -843,7 +1389,7 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
                                              "additionalContext": said}}) if said else ""
     guarded = _guard_warnings(room, "post", stdin_text)[0] if event == "post" else ""
     if event == "post":
-        guarded = "\n".join(filter(None, (guarded, _wall_hit(stdin_text))))
+        guarded = "\n".join(filter(None, (guarded, _wall_hit(room, stdin_text) or _site_refused(room, stdin_text))))
     if event == "post":
         guarded = "\n".join(filter(None, (_first_word(room)[0], guarded)))
     if event == "post":
@@ -853,6 +1399,10 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
         _keep_transcript(room, stdin_text)
         _touch(room, stdin_text)
         _saw(room, stdin_text)
+        from .moltcost import observe as molt_observe
+        molt_observe(room, stdin_text)
+        from .seatmodel import observe as model_observe
+        _soft(room, model_observe, room, stdin_text)
         guarded = "\n".join(filter(None, (guarded, _lib_changes(room))))
         _note_tool(room, stdin_text)
         if _delegate_call(stdin_text):
@@ -861,8 +1411,12 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
                                                  "additionalContext": guarded}}) if guarded else ""
         # A call begun before this is not the body's current one (pausing.py):
         # a background call returns at once, so a boundary always follows it.
-        _set_state(room, stop_blocks=0, boundary_at=time.time(), held_at=None, turn_open=True)
+        _set_state(room, stop_blocks=0, boundary_at=time.time(), held_at=None, turn_open=True, rest_reason=None)
         (room / "port" / DISPLACED).unlink(missing_ok=True)
+        if _state(room).get("reincarnated"):
+            # A call made after the molt is still guarded and traced; the letters wait for the successor.
+            return _json({"hookSpecificOutput": {"hookEventName": _hook_event(stdin_text),
+                                                 "additionalContext": guarded}}) if guarded else ""
     elif event == "start":
         from .reincarnate import base, heads, readme_hash
         _set_state(room, boundary_at=time.time(), turn_open=True, turn_at=time.time(),
@@ -878,6 +1432,7 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
     plan = next((line.partition(" · plan ")[2] for line in text.splitlines()
                  if line.startswith("status:")), "")
     if event == "start":
+        later = _take_later(room)
         _soft(room, _people, room, parsed, "start")
         broken = _guards(room)[1]
         if broken:
@@ -887,13 +1442,19 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
         first = _first_word(room)[0]
         if first:
             text = first + "\n" + text
-        if not parsed.ids and not opened and not plan and not broken and not left:
+        if later:
+            text = later + text
+        boundary = _boundary_reading(room, "wake")
+        text = _with(text, _kits_in_letters(room, _boundary_text(room), wishes=True))
+        if not (_boundary_line(text, "kit ") or parsed.ids or opened or plan or broken or left or later or _boundary_line(text, "held next: ")):
             return ""
         if parsed.ids:
-            _shown(room, parsed)
+            _shown(room, parsed, boundary, parsed.ids)
         _over(room, next((line for line in text.splitlines() if line.startswith("budget: ")), ""))
         _set_state(room, plan=plan,
                    **dict(zip(("said", "told"), _news(text, {}, True)[1:])))
+        text = "".join(line for line in text.splitlines(keepends=True)
+                       if not line.startswith("<!-- rest price: "))
         return _clocked(text if text.endswith("\n") else text + "\n")
     if event == "post":
         state = _state(room)
@@ -910,19 +1471,23 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
         else:
             _set_state(room, left_said=left)
         # Every line is news the first time it appears; only the status line waits on the plan.
+        dropped = _undelivered(room, stdin_text)
         news, said, told = _news(text, state, plan_changed)
-        _set_state(room, said=said, told=told)
+        later = dropped + _take_later(room)
+        _pending(room, stdin_text, _letter_lines(news) + _letter_lines(dropped))
+        boundary = _boundary_reading(room, "post", said=said, told=told)
         if not news:
             if parsed.ids:
-                _shown(room, parsed)
+                _shown(room, parsed, boundary, [])
             _set_state(room, plan=plan)
             if parsed.settled is not None:
                 _set_state(room, settled=parsed.settled)
-            if not paused and not over and not guarded and not left and not people:
+            if not paused and not over and not guarded and not left and not people and not later:
                 return ""
             return _json({"hookSpecificOutput": {"hookEventName": hook, "additionalContext": "\n".join(
-                filter(None, (guarded, paused, over, left, people)))}})
-        text = news
+                filter(None, (later, guarded, paused, over, left, people)))}})
+        text = later + news if later else news
+        text = _with(text, _kits_in_letters(room, news))
         if people:
             text = text.rstrip("\n") + "\n" + people + "\n"
         if over:
@@ -936,7 +1501,7 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
         if settled_changed:
             _set_state(room, settled=parsed.settled)
         if parsed.ids:
-            _shown(room, parsed)
+            _shown(room, parsed, boundary, _displayed_ids(news))
         _set_state(room, plan=plan)
         return _json({"hookSpecificOutput": {
             "hookEventName": hook, "additionalContext": text}})
@@ -946,10 +1511,73 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
     path = _transcript_path(stdin_text) or state.get("transcript") or ""
     _set_state(room, stops=int(state.get("stops") or 0) + 1, transcript=path)
     _soft(room, _turn, room, stdin_text)
-    out = _stop_block(room, text, plan) or _poll(room, stdin_text)
+    out = _stop_block(room, text, plan) or _rest_hold(room, parsed)
+    resting = not out
+    if resting:
+        out = _poll(room, stdin_text)
     if out:
         _opened(room)
+        footer = _stop_footer(_boundary_text(room), resting=resting)
+        if footer:
+            payload = json.loads(out)
+            if isinstance(payload.get("reason"), str):
+                payload["reason"] = payload["reason"].rstrip() + "\n" + footer
+                out = json.dumps(payload, separators=(",", ":")) + "\n"
     return out
+
+
+def rest_reason(state: dict, gen: int) -> str:
+    said = state.get("rest_reason") or {}
+    return f"resting because {said['why']}" if said.get("gen") == gen else ""
+
+
+def _rest_hold(room: Path, parsed: Boundary) -> str:
+    """Hold once per generation and top wish, then record the reason for resting."""
+    from brr.daemon2.facts import Fact
+
+    from .adapters import burn_fuel
+    from .ledger import append, kind_facts, read_facts
+    from .lifecycle import main_snapshot
+    from .queues import movable, queues
+    from .waits import unresolved
+    from .wishes import told, waits_on
+
+    thread = os.environ.get("BRNRD_THREAD")
+    if not (thread and parsed.strand and parsed.gen) or _dry(room):
+        return ""
+    state = _state(room)
+    held = state.get("rest_held") or {}
+    held_wishes = held["wishes"] if held.get("gen") == parsed.gen else []
+    pending = state.get("rest_pending") or {}
+    if pending.get("gen") != parsed.gen:
+        pending = {}
+    home = home_of_room(room)
+    fuel = burn_fuel(home)
+    if not (fuel or pending or held_wishes):
+        return ""
+    facts = read_facts(home)
+    found = told(facts)
+    queue = queues(found, waits_on(found, main_snapshot(home)))
+    parked = {wish.id for wish, _ in unresolved(found, facts)}
+    free = [wish.id for wish in movable(queue, thread, parked)]
+    if not pending and free and free[0] in held_wishes:
+        pending = {"id": f"rest.why:{parsed.strand}:{parsed.gen}:{free[0]}", "why": "no reason given"}
+    if pending:
+        if not any(fact.id == pending["id"] for fact in kind_facts(facts, "rest.why")):
+            append(home, Fact(kind="rest.why", by=f"strand:{parsed.strand}", id=pending["id"],
+                              data={"strand": parsed.strand, "gen": parsed.gen,
+                                    "why": pending["why"], "wishes": free}))
+        _set_state(room, rest_pending=None, rest_reason={"gen": parsed.gen, "why": pending["why"]})
+        return ""
+    if not free or not fuel:
+        return ""
+    shell, left = fuel
+    _working(room, rest_held={"gen": parsed.gen, "wishes": [*held_wishes, free[0]]})
+    return _json({"decision": "block", "reason":
+                  f"Rest held: {free[0]} can move and {shell} has {left:g}% left. "
+                  "Before stopping, decide what most needs to move across the goals you hold. "
+                  "Take that step, park on its actual dependency, or record why it must wait with "
+                  '`brnrd runtime rest --why "<reason>"`.'})
 
 
 _OVER = re.compile(r" of (\S+), \+(\d+)%\)")
@@ -959,7 +1587,7 @@ OVER_STEP = 5
 def _over(room: Path, line: str) -> str:
     """The ``budget:`` line when the allocation is crossed and at every further
     +5%, never at every call: going over is an exchange with the opener, said
-    when it moves (prompts-remake, his 10095)."""
+    when it moves (prompts-remake, letter 10095)."""
     if not line:
         return ""
     found = _OVER.search(line)
@@ -983,7 +1611,7 @@ def _letter_miss(room: Path, parsed: Boundary, done: set[str]) -> str:
     return "owed letters, each with its reply (a reply or --note already sent counts, drained or not):\n" + "\n".join(rows) if rows else ""
 
 
-STOP = "the stop holds on {n}; do each, then stop. This list comes back whole at every stop until it is empty."
+STOP = "Rest held on {n}. Clear each, then stop. Full list repeated at each stop until cleared."
 
 
 def _stop_block(room: Path, text: str, plan: str) -> str:
@@ -992,7 +1620,7 @@ def _stop_block(room: Path, text: str, plan: str) -> str:
     Each miss is a section with its exact command: owed letters, a left in
     room, wishes whose left moved, an end not yet said, a broken guard, a
     kept folder's writes, an irreversible act with no receipt, a known
-    folder touched. The block comes back whole at
+    folder touched, a paused call still undecided. The block comes back whole at
     every stop after a call until it is empty. A stop again with no call and
     the same misses passes: a body that has read the list and cannot clear it
     is never trapped; the wishes asked about become ``left.asked`` facts then,
@@ -1005,6 +1633,7 @@ def _stop_block(room: Path, text: str, plan: str) -> str:
     parsed = parse_boundary(text)
     if parsed.settled is not None:
         return ""
+    paused = describe(read_paused_record(room / "port")).rstrip("\n")
     sections = [
         _letter_miss(room, parsed, answered(room)),
         _left(room, True).rstrip("\n"),
@@ -1013,6 +1642,7 @@ def _stop_block(room: Path, text: str, plan: str) -> str:
         _guard_miss(room),
         _kept_miss(room),
         _receipt_miss(room),
+        paused,
     ]
     sections = [section for section in sections if section]
     state = _state(room)
@@ -1031,24 +1661,25 @@ def _stop_block(room: Path, text: str, plan: str) -> str:
     if not sections and not known:
         return ""
     sections = [*sections, known] if known else sections
+    news = _stop_news(room, text, parsed) if parsed.ids else ""
+    boundary = _boundary_reading(room, "stop")
     if parsed.ids:
-        _shown(room, parsed)
+        _shown(room, parsed, boundary, _displayed_ids(news))
     _working(room, stop_blocks=count + 1, stop_said=seen)
     head = STOP.format(n=f"{len(sections)} thing{'s' * (len(sections) > 1)}")
-    news = _stop_news(room, text, parsed) if parsed.ids else ""
     people = _soft(room, _people, room, parsed, "stop", default="")
     return _json({"decision": "block", "reason": "\n\n".join(
         [head, *sections, *([news] if news else []), *([people] if people else [])])})
 
 
-END = """work is left on this thread (plan {plan}) and this body has not said how it ends. Do one:
+END = """Work left on this thread (plan {plan}), with no disposition recorded. Choose one:
 - a result: brnrd runtime wish <w-id> --result <kind>:<ref> --line "<what it is>" [--deliver]
 - the steps still left: brnrd runtime wish <w-id> --left "<step>" --left "<step>"
-- an ask to a person: brnrd runtime ask "<question>" --for <w-id> --rec "<your call>"
+- an ask: brnrd runtime ask "<question>" --for <w-id> --rec "<your call>"
+  Use --answered-by with reply (default), press for a board press, merge:<owner/repo>#N, file:<self path> on main, or date:<when>.
 - a park with its reason: brnrd runtime wish <w-id> --read "waiting: <on what>" --wait <condition>
-- done: brnrd runtime settle {thread} --why "<what it became>"
-`brnrd runtime wishes` lists the w-ids, and `--wait` takes {grammar}.
-The jack then holds you, and the loom's letter wakes you when the wait comes true; never a sleep loop."""
+{settle}`brnrd runtime wishes` lists the w-ids, and `--wait` takes {grammar}.
+A park wakes by letter when its condition is met."""
 
 
 LEFT = """what is left on a wish moved since it was last said: {named}
@@ -1056,10 +1687,10 @@ Restate each one's whole list:
 - brnrd runtime wish <w-id> --left "<step>" --left "<step>"   (--left same when nothing moved)
 - or a park: wish <w-id> --read "waiting: <on what>"; a delivery: --result <kind>:<ref> --line "<what>" --deliver"""
 
-README = """before resting: since threads/{thread}/README.md last changed this body did {did}. Any end can
-come while it rests, and the README is what its successor boots into. Rewrite it to the current state
+README = """Before resting: {did} since the last change to threads/{thread}/README.md.
+For the next wake, record the current state
 (a decision with its why, `## Now`, a done row cut to its receipt; never a log line) and land it with
-`brnrd runtime send-self --room .`; or stop again: it still is.{facts}"""
+`brnrd runtime send-self --room .`. Or stop again to rest.{facts}"""
 
 
 def _readme_miss(room: Path, state: dict) -> str:
@@ -1073,12 +1704,12 @@ def _readme_miss(room: Path, state: dict) -> str:
     return README.format(did=", ".join(did), thread=thread, facts=f"\n  {facts}" if facts else "")
 
 
-MARK = """context {k}k, past the {mark}k mark, before resting: what in it would die if you reincarnated now?
+MARK = """context {k}k, past the {mark}k mark, before resting: what would be lost in a molt now?
 {census}
 The burden is on holding: name what would die, or go. A conversation with a person that is mid-way counts as live.
-- go: brnrd runtime reincarnate --why "<what the successor picks up>"
+- go: brnrd runtime molt --carry <file>
 - hold: brnrd runtime hold --why "<what would die, by name>"
-Asked once; it comes back when the context grows {rearm}k past this."""
+Asked once, then again after another {rearm}k of context."""
 
 
 def _mark_miss(room: Path, state: dict) -> str:
@@ -1173,7 +1804,10 @@ def _end_miss(room: Path, plan: str) -> str:
     if not (done.isdigit() and total.isdigit() and int(done) < int(total)) or _state(room).get("declared"):
         return ""
     thread = os.environ.get("BRNRD_THREAD") or "<thread>"
-    return END.format(plan=f"{done}/{total}", thread=thread, grammar=GRAMMAR)
+    from .home import HOME_THREAD
+    settle = (f'- settle: brnrd runtime settle {thread} --why "<what it became>"\n'
+              if thread != HOME_THREAD else "")
+    return END.format(plan=f"{done}/{total}", settle=settle, grammar=GRAMMAR)
 
 
 def _dry(room: Path) -> bool:

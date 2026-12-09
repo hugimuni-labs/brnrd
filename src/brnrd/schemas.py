@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from types import UnionType
 from typing import Any, ClassVar, Literal, Union, get_args, get_origin
@@ -538,6 +539,68 @@ class NewsOut(BaseModel):
     news_updated_at: datetime | None = None
 
 
+class LoomPresenceLetter(BaseModel):
+    """One letter the resident row says this seat has read, and how it was filed."""
+
+    model_config = {"extra": "allow"}
+
+    id: str
+    filed: Literal["wish", "chatter", "open"]
+    wish: str | None = None
+    state: str | None = None
+
+
+class LoomPresenceIn(BaseModel):
+    """The inbox seat on snapshot v1. Extra keys stay: the put stores the blob, not this dump.
+
+    ``doing`` is ``plan`` when ``now`` is the plan's next wish line and ``moved`` when it is the
+    wish the seat moved last. It is a plain string here: the loom and this server deploy at
+    different times, and a word this model has not met must not refuse the whole snapshot (a
+    ``Literal["plan"]`` did, 2026-12-01, and the board went stale). ``wait`` is the
+    sentence the row shows, and it says the next message only when nothing else will wake the seat.
+    ``pace`` is not here: it rides on the fuel row of the seated shell.
+    """
+
+    model_config = {"extra": "allow"}
+
+    strand: str | None = None
+    thread: str | None = None
+    state: str | None = None
+    since: str | None = None
+    now: str | None = None
+    doing: str | None = None
+    step: str | None = None
+    owed: int | None = None
+    body: str | None = None
+    last_body: str | None = None
+    shell: str | None = None
+    letters: list[LoomPresenceLetter] = Field(default_factory=list)
+    letters_more: int | None = None
+    wait: str | None = None
+
+
+class LoomFuelGaugeIn(BaseModel):
+    model_config = {"extra": "allow"}
+
+    window: str
+    left_pct: float
+    resets_at: str | None = None
+
+
+class LoomFuelIn(BaseModel):
+    """One engine's fuel. ``read_at`` is when the reading was taken. ``pace`` is the short-window sentence."""
+
+    model_config = {"extra": "allow"}
+
+    shell: str
+    state: str | None = None
+    gauges: list[LoomFuelGaugeIn] = Field(default_factory=list)
+    read_at: str | None = None
+    pace: str | None = None
+    error: str | None = None
+    initiative_share: int | None = None
+
+
 class LoomOut(BaseModel):
     loom_updated_at: datetime
 
@@ -546,23 +609,47 @@ class LoomLetterPost(BaseModel):
     """The board's composer: one letter to a loom thread, via the relay inbox."""
 
     thread: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")
-    text: str = Field(min_length=1, max_length=20_000)
+    text: str = Field(default="", max_length=20_000)
     body: str | None = Field(default=None, pattern=r"^[a-z0-9._-]+/[A-Za-z0-9._-]+$", max_length=128)
+    # Tokens ``POST /v1/loom/files`` answered: the letter's files, in the order picked.
+    files: list[str] = Field(default_factory=list, max_length=10)
     # The board's verdict on a delivered wish; the text is the person's word.
     wish: str | None = Field(default=None, pattern=r"^w-[A-Za-z0-9]{1,32}$")
     verdict: Literal["agree", "correct"] | None = None
+    delivery_id: str | None = Field(default=None, pattern=r"^wish\.result:[A-Za-z0-9_.:-]{1,128}$")
+    from_draft: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    # Held send, aside: the loom opens a small thread of its own for it, never the inbox (brr aside.py).
+    aside: bool = False
+    # The ledger id of the letter this one answers: the loom binds it as a chat's reply (connector.reply_for_letter).
+    # The cloud holds no ledger, so an id naming no letter lands unbound at the loom rather than refused here.
+    re: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.:/%#-]{1,200}$")
+    ask_action: Literal["your-call", "later", "reopen", "done", "decline"] | None = None
+    ask_request: str | None = None
 
-    @field_validator("text")
+    @field_validator("files")
     @classmethod
-    def _text_not_blank(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("text must not be blank")
+    def _files_are_tokens(cls, value: list[str]) -> list[str]:
+        if not all(isinstance(t, str) and re.fullmatch(r"[A-Za-z0-9_-]{16,64}", t) for t in value):
+            raise ValueError("files are upload tokens")
         return value
 
     @model_validator(mode="after")
     def _verdict_names_its_wish(self) -> "LoomLetterPost":
+        if not self.text.strip() and not self.files:
+            raise ValueError("text must not be blank")
+        if self.files and self.ask_action:
+            # The loopback board's own rule (board.Parts.send): one rule on both boards.
+            raise ValueError("an answer to an ask carries no file")
+        from brr.loom.runtime.ask_actions import action_message_id
+        if action_message_id(self.wish, self.ask_action, self.ask_request, verdict=self.verdict,
+                             aside=self.aside, from_draft=self.from_draft, delivery_id=self.delivery_id):
+            return self
         if (self.wish is None) != (self.verdict is None):
             raise ValueError("wish and verdict come together")
+        if self.aside and self.wish:
+            raise ValueError("an aside is a new letter, not a verdict")
+        if self.delivery_id and not self.verdict:
+            raise ValueError("a delivery id needs a verdict")
         return self
 
 
@@ -1584,6 +1671,9 @@ class SubscriptionOut(BaseModel):
     # How many first seats there are, for the copy ("one of our first 20");
     # set exactly when install_session_url is.
     first_subscribers_seats: int | None = None
+    # The home gate's answer (home_access.decide), apart from the tier: a
+    # member is admitted with no subscription, so ``tier`` alone reads "free".
+    access: str | None = None
 
 
 class SubscriptionCheckoutIn(BaseModel):
@@ -1652,8 +1742,10 @@ class LetterPresence(BaseModel):
 
 
 class HomeTrialOut(BaseModel):
+    member: bool = False
+    subscribed: bool = False
     status: Literal["not_started", "active", "expired"]
     started_at: datetime | None = None
     ends_at: datetime | None = None
-    # True only while BRNRD_HOME_GATE_FROM has switched the home gate on (home_access.py).
-    enforcement_enabled: bool = False
+    # The home gate is always on (home_access.py); the field stays for clients that read it.
+    enforcement_enabled: bool = True

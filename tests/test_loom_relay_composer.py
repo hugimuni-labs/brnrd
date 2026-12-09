@@ -31,13 +31,16 @@ def test_composer_letter_lands_on_its_thread_from_the_owner_once(owner, body):
     relay.pull_once(owner, client, 0)
     relay.pull_once(owner, client, 0)
     source, = kinds(owner, "source")
-    letter, = kinds(owner, "letter")
+    letter, = [fact for fact in kinds(owner, "letter") if not fact.data.get("notice")]
     assert source.data["channel"] == "channel:relay/loom:arseni"
     assert letter.data == {
         "id": "letter:relay:loom:arseni:ev_w1", "from": "person:arseni", "to": "thread:first",
-        "body": "please look", "cites": source.id, "label": {"taint": False, "audience": ["self"]},
+        "body": "please look", "cites": source.id, "place": source.data["channel"],
+        "label": {"taint": False, "audience": ["self"]},
         **({"wake": body} if body else {}),
     }
+    header, = [fact for fact in kinds(owner, "letter") if fact.data.get("header_for") == "first"]
+    assert header.data["notice"] is True and header.data["to"] == "thread:inbox"
     assert source.data.get("wake") == body
     assert relay.person_dm(owner, source.data["channel"]) == "person:arseni"
 
@@ -50,7 +53,7 @@ def test_unknown_thread_falls_back_to_the_home_thread(owner):
 
 def test_unenrolled_account_stays_a_tainted_stranger(home):
     relay.pull_once(home, FakeClient([composer()]), 0)
-    letter, = kinds(home, "letter")
+    letter, = [fact for fact in kinds(home, "letter") if not fact.data.get("notice")]
     assert letter.data["from"] == "stranger:relay:loom:arseni"
     assert letter.data["label"]["taint"] is True
 
@@ -148,6 +151,22 @@ def test_an_agree_is_a_notice_on_the_wishs_thread_and_the_inbox_owed_by_nobody(o
     seat(owner, "first", "s-aaaa-first1")
     show(owner, "s-aaaa-first1", [first])
     assert owed(owner, "first") == [] and owed(owner, "inbox") == [inbox]
+
+
+def test_an_agree_on_a_settled_thread_reaches_the_inbox_once(owner):
+    # Live, 2026-12-02: the notice to the closed thread climbed to the inbox and
+    # sat beside the inbox's own, the same verdict twice.
+    from brr.loom.runtime.lifecycle import main_snapshot
+    from brr.loom.runtime.owners import active_owners
+    wish(owner)
+    readme = owner.thread_dir("first") / "README.md"
+    readme.write_text(readme.read_text().replace("status: open", "status: settled"))
+    relay.pull_once(owner, FakeClient([verdict()]), 0)
+    assert kinds(owner, "wish.verdict")[0].data["as"] == "accepted"
+    notices = [f for f in kinds(owner, "letter") if f.data.get("notice") and "verdict: agree" in f.data["body"]]
+    assert [f.data["to"] for f in notices] == ["thread:inbox"]
+    assert [f.action for f in active_owners(read_facts(owner), main_snapshot(owner)) if f.action == "climb"] == []
+    assert owed(owner, "inbox") == notices
 
 
 def test_a_correct_is_owed_on_the_wishs_thread_and_only_noticed_by_the_inbox(owner):
@@ -275,3 +294,64 @@ def test_the_local_boards_agree_dropped_for_the_inbox_lands_on_the_wishs_thread(
     assert kinds(owner, "wish.verdict")[0].data["as"] == "accepted"
     assert [f.data["from"] for f in owed(owner, "first")] == ["loom"]
     assert [f.data["from"] for f in owed(owner, "inbox")] == ["loom"]
+
+
+def test_cloud_board_press_closes_a_shaped_ask_on_its_thread(owner):
+    from brr.daemon2.facts import Fact
+    from brr.loom.runtime.ledger import append
+    from brr.loom.runtime.waits import observe_waits
+    from brr.loom.runtime.wishes import wishes
+
+    wish(owner)
+    ask = "w-press"
+    append(owner, Fact(kind="wish", by="strand:s-aaaa-first1", id=ask, data={
+        "wish": ask, "says": [], "from": "resident", "line": "Ready?", "thread": "first",
+        "parent": "w-board1", "answered_by": "press"}))
+    relay.pull_once(owner, FakeClient([verdict(wish=ask)]), 0)
+    observe_waits(owner, read_facts(owner), True)
+    assert wishes(read_facts(owner))[ask].state == "answered"
+    [closure] = owed(owner, "first")
+    assert closure.data["body"].startswith(f"closed &{ask}: board press agree (letter:relay:loom:")
+    assert owed(owner, "inbox") == []
+
+
+def test_delivery_scope_survives_relay_and_controls_acceptance(owner):
+    wish(owner)
+    old = verdict("ev_old")
+    old["reply_to"]["delivery_id"] = "wish.result:previous"
+    current = verdict("ev_current")
+    current["reply_to"]["delivery_id"] = "wish.result:b1"
+    relay.pull_once(owner, FakeClient([old, current]), 0)
+    earlier, later = said(owner)
+    assert earlier.data["delivery_id"] == "wish.result:previous"
+    assert "verdict" not in earlier.data
+    accepted, = kinds(owner, "wish.verdict")
+    assert accepted.data["delivery_id"] == later.data["delivery_id"] == "wish.result:b1"
+    assert accepted.data["ref"] == later.id
+
+
+def test_a_composer_reply_binds_to_a_letter_that_went_out_on_telegram(owner):
+    """The board's ``re`` is a ledger letter id: written in the conversation it goes to that letter's thread
+    with ``re`` set, whatever door the letter left by; from a thread on screen it stays there."""
+    from test_loom_relay import speak
+    answered = speak(owner, "s-aaaa-second", "second", chat="relay/telegram:42")
+    chat = composer("ev_r1", thread="inbox", text="the left one")
+    chat["reply_to"]["re"] = answered
+    here = composer("ev_r2", thread="first", text="and here")
+    here["reply_to"]["re"] = answered
+    relay.pull_once(owner, FakeClient([chat, here]), 0)
+    first, second = said(owner)
+    assert (first.data["re"], first.data["to"]) == (answered, "thread:second")
+    assert (second.data["re"], second.data["to"]) == (answered, "thread:first")
+
+
+def test_a_composer_reply_to_no_letter_lands_unbound_and_an_unsafe_one_is_refused(owner):
+    unknown = composer("ev_u1", thread="inbox")
+    unknown["reply_to"]["re"] = "s-aaaa-gone/zz"
+    relay.pull_once(owner, FakeClient([unknown]), 0)
+    letter, = said(owner)
+    assert "re" not in letter.data and letter.data["to"] == "thread:inbox"
+    bad = composer("ev_u2")
+    bad["reply_to"]["re"] = "x\nfrom: person:ada"
+    with pytest.raises(ValueError, match="unsafe loom re"):
+        relay.pull_once(owner, FakeClient([bad]), 0)

@@ -1,7 +1,8 @@
 """``Reaper``: rooms and loom files nothing needs any more, removed with a fact each.
 
 A room goes only when the ledger and git both show its work is held
-elsewhere: its last gen released and drained at least ``ROOM_AGE`` ago, no
+elsewhere: its last gen released and drained at least ``ROOM_AGE`` ago, or
+``FINISHED_AGE`` (a day) when the room has no checkout left, no
 body holding ``room/.body``, nothing in ``port/out``, no live lease naming it
 ``parent``, nothing at its root but plumbing and checkouts, and ``leftovers`` empty (self commits on home self's main, repo
 commits on their declared source, no dirty paths). A room failing any check
@@ -19,12 +20,25 @@ each, ``CLONE_AGE`` after release; self and port stay until the room goes.
 A strand whose thread is settled (closed on main, no open wish) skips both
 ages and the latest-strand keep: its room goes once released and drained, and
 a wish that reopens the thread wakes it into a fresh room.
-``loom.log`` rotates at ``LOG_MAX`` to three generations. Free space counts
+``loom.log`` rotates at ``LOG_MAX`` to three generations. Scar receipts are
+compacted to their rolling window at most daily. Free space counts
 what macOS purges on demand (``important``); below the disk floor
 ``disk`` raises, so the guard opens a degradation, and the pass runs at once;
 a pass that ends still under the floor prunes the package caches (``PRUNE``)
 and writes ``loom.pruned`` with the bytes it freed, which the gauge shows.
+The same pass kills a stopped process whose body is gone. Ownership is the
+process group or session recorded when the call was paused, or the session
+of a ``body.started`` pid that died inside ``STARTED_AGE``. A member of that
+session is taken only when it is no older than the fact. A live body's stopped
+call, and any process the loom did not record, is left alone. Each kill
+writes ``loom.stopped`` with the pid, its age and its command name.
 The pass runs off the loop: ``leftovers`` fetches into every room it reads.
+A tree is removed in a niced child, so the walk is not this process's CPU and
+does not hold its GIL; a child that cannot be spawned raises, which the pass
+already logs, and errors inside the walk stay ignored. One pass reads the
+ledger once, and ``leftovers`` reuses that list and its fold. A checkout the
+room and a clone both judge is read twice: a file written between the two
+looks is work the second look has to see.
 
 Loose files and leftovers are work a body left: ``left`` lists them for the
 jack, which shows them at every boundary and blocks the stop on them. A room
@@ -50,6 +64,17 @@ from pathlib import Path
 
 EVERY = 3600
 ROOM_AGE = 7 * 86400
+# A room with no checkout left goes after a day. A room that still has one keeps
+# ``ROOM_AGE``: a code clone goes at ``CLONE_AGE`` (two days) while self and port
+# stay, and the keep tests pin that week. ``ROOM_AGE`` also stays the window for
+# a stopped-process fact, which must outlive the room.
+FINISHED_AGE = 86400
+# A body.started fact older than this does not name a session the sweep may
+# kill. A room is removed on the pass after its age from release, and this pass
+# is hourly, so a fact older than STARTED_AGE has outlived every room that could
+# still hold the body's pause file. The ledger keeps the pid for months, and
+# macOS reuses pids under 100000 inside that longer life.
+STARTED_AGE = ROOM_AGE + EVERY
 CLONE_AGE = 2 * 86400
 BROKEN_AGE = 14 * 86400
 LOG_MAX = 20 * 1024 * 1024
@@ -63,10 +88,25 @@ DISPOSABLE = {"shots", "runs", "cache-probes", "scratch"}
 # Reasons only a body can settle; the rest are the loom's or time's.
 BODY_REASONS = ("loose files", "leftovers in", "a stash in")
 KEPT = "loom/reap-kept.json"
+# The last reap pass's room count and the bytes ``size`` measured for ``rooms/``.
+# The board reads this. It does not walk ``rooms/`` on a render.
+ROOMS_MEASURED = "loom/rooms.json"
+# Bounds the scratch probe the way the adoption probe bounds ``busy``.
+SCRATCH_PROBE = 5
 # Caches a tool rebuilds on its next install; each runs only where its binary is on PATH.
 PRUNE = (("uv", "cache", "prune"), ("npm", "cache", "verify"), ("pip", "cache", "purge"))
 PRUNE_TIMEOUT = 600
 REPACK_TIMEOUT = 900
+# Runs in the child after exec. ``preexec_fn`` is unsafe in a process that has
+# other threads, and this one does: the loop, the board, the sampler.
+_DELETE_TREE = (
+    "import os, shutil, sys\n"
+    "try:\n"
+    "    os.nice(19)\n"
+    "except OSError:\n"
+    "    pass\n"
+    "shutil.rmtree(sys.argv[1], ignore_errors=True)\n"
+)
 
 
 class DiskFloor(Exception):
@@ -193,6 +233,14 @@ def floor(path: Path) -> tuple[int, int]:
     return free, max(FLOOR_BYTES, int(total * load_config(path).disk_floor_pct / 100))
 
 
+def _has_checkout(room: Path) -> bool:
+    """True when the room still holds a git dir. A symlink is not one, and an unreadable room is treated as holding one."""
+    try:
+        return any((path / ".git").exists() for path in room.iterdir() if not path.is_symlink())
+    except OSError:
+        return True
+
+
 def loose(room: Path) -> list[str]:
     """Root entries that are neither plumbing nor a checkout: leftovers reads checkouts only."""
     return sorted(p.name for p in room.iterdir() if p.name not in PLUMBING
@@ -225,7 +273,7 @@ def left(home, strand: str) -> list[str]:
         if item.edits:
             shown = ", ".join(item.edits[:3]) + (", ..." if len(item.edits) > 3 else "")
             lines.append(f"{where}: {len(item.edits)} paths not committed ({shown}); commit them:"
-                         f" `git -C '{at}' add -A && git -C '{at}' commit -m \"<what>\"`, or discard them:"
+                         f" `git -C '{at}' add --sparse -A && git -C '{at}' commit -m \"<what>\"`, or discard them:"
                          f" `git -C '{at}' stash push -u -m \"<why>\"`")
     return lines
 
@@ -250,8 +298,26 @@ def holders(facts) -> set[str]:
     return {strand for strand, _ in fold(facts).holder.values()}
 
 
+def _inspected(cache, home, facts, strand: str, only: str | None):
+    """``leftovers`` on the pass's facts, so the fold is not replayed per room.
+
+    ``cache`` is None for a single question (the ``reap`` verb). A pass passes
+    the dict and the facts it already read. The same ``(strand, only)`` is
+    not inspected twice. A room's full look is not reused for one clone: a
+    file written between them is work only the second look would see.
+    """
+    from .leftovers import leftovers
+    if cache is None:
+        return leftovers(home, strand, only=only)
+    key = (strand, only)
+    if key not in cache:
+        cache[key] = leftovers(home, strand, only=only, facts=facts)
+    return cache[key]
+
+
 def room_kept(home, facts, strand: str, now: float, force: bool = False,
-              settled: set[str] = frozenset(), holding: set[str] | None = None) -> str:
+              settled: set[str] = frozenset(), holding: set[str] | None = None,
+              seen: dict | None = None) -> str:
     """Why ``rooms/<strand>`` stays, or empty when it may go. Cheapest checks first.
 
     ``force`` is a body's word that the room's work is settled: age, loose
@@ -273,8 +339,12 @@ def room_kept(home, facts, strand: str, now: float, force: bool = False,
     if not any(f.kind == "port.drained" and f.data.get("strand") == strand
                and int(f.data.get("gen") or 0) == gen for f in facts):
         return f"gen {gen}'s port is not drained"
-    if not force and _thread(facts, strand) not in settled and now - _seconds(released.at) < ROOM_AGE:
-        return "released less than 7 days ago"
+    # A checkout keeps the week, so a clone can go at two days while self and port
+    # stay. No checkout left (an adoption empties the room to port/ and tmp/) is
+    # the day. The checks above and below are untouched.
+    age = ROOM_AGE if _has_checkout(room) else FINISHED_AGE
+    if not force and _thread(facts, strand) not in settled and now - _seconds(released.at) < age:
+        return "released less than " + ("7 days" if age == ROOM_AGE else "1 day") + " ago"
     if body_alive(room):
         return "a body holds it"
     out = room / "port" / "out"
@@ -295,8 +365,7 @@ def room_kept(home, facts, strand: str, now: float, force: bool = False,
     found = loose(room)
     if found:
         return "loose files: " + ", ".join(found[:5]) + (", ..." if len(found) > 5 else "")
-    from .leftovers import leftovers
-    left = leftovers(home, strand)
+    left = _inspected(seen, home, facts, strand, None)
     if left:
         item = left[0]
         why = item.error or f"{len(item.commits)} commits, {len(item.edits)} edits"
@@ -304,19 +373,160 @@ def room_kept(home, facts, strand: str, now: float, force: bool = False,
     return ""
 
 
-def busy(rooms: Path) -> set[str]:
+def rooms_cached(home) -> dict | None:
+    """The last reap pass's ``{count, bytes}`` for ``rooms/``, or None before any pass."""
+    try:
+        data = json.loads((home.root / ROOMS_MEASURED).read_text())
+        return {"count": int(data["count"]), "bytes": int(data["bytes"])}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def measure_rooms(home) -> dict:
+    """Count the rooms and measure ``rooms/`` once, for the board to read back.
+
+    ``size`` is the walk. A render that called it would repeat the walk on every
+    letter, so the pass writes the two numbers and nothing else reads the tree.
+    """
+    from .home import atomic_write
+    rooms = home.root / "rooms"
+    if rooms.is_dir():
+        count = sum(1 for p in rooms.iterdir() if p.is_dir() and not p.name.startswith("."))
+        held = size(rooms)
+    else:
+        count, held = 0, 0
+    found = {"count": count, "bytes": held}
+    atomic_write(home.root / ROOMS_MEASURED, json.dumps(found) + "\n")
+    return found
+
+
+def held_under(root: Path, timeout: float = SCRATCH_PROBE) -> set[Path] | None:
+    """Resolved paths under ``root`` a live process has open or names.
+
+    The same probe as ``busy`` (``lsof -Fn``, then command lines), scoped to
+    ``root`` so a process in a checkout does not count and a hung machine-wide
+    ``lsof`` cannot hold the attempt's end. None when the probe cannot be read:
+    an unread directory is not treated as idle. ``lsof`` exits 1 when nothing
+    under ``root`` is open, and that is an answer.
+    """
+    try:
+        listed = subprocess.run(
+            ["lsof", "-n", "-w", "-Fn", "+D", os.fsdecode(root)],
+            capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if listed.returncode not in (0, 1):
+        return None
+    root_resolved = root.resolve()
+    names = []
+    for line in listed.stdout.splitlines():
+        if line.startswith("n"):
+            names.append(line[1:])
+    try:
+        commands = subprocess.run(
+            ["ps", "-axww", "-o", "command="], capture_output=True, text=True,
+            check=True, timeout=min(timeout, 60))
+    except (OSError, subprocess.SubprocessError):
+        commands = None
+    if commands is not None:
+        for base in {str(root), str(root_resolved)}:
+            names.extend(re.findall(re.escape(base) + r"(?:/[^/\s]+)*", commands.stdout))
+    held: set[Path] = set()
+    for name in names:
+        try:
+            resolved = Path(name).resolve()
+        except OSError:
+            continue
+        if resolved == root_resolved or root_resolved in resolved.parents:
+            held.add(resolved)
+    return held
+
+
+def _under_held(path: Path, held_dirs: set[Path]) -> bool:
+    """True when ``path`` is a held directory or sits inside one.
+
+    Parents of a held file are not in ``held_dirs``: ``tmp`` is always one of
+    those parents, and treating it as a subtree root would keep every file.
+    """
+    return any(path == directory or directory in path.parents for directory in held_dirs)
+
+
+def clear_scratch(room: Path) -> None:
+    """Empty ``room/tmp`` when the attempt ends.
+
+    A path ``held_under`` still finds open stays, and so does each directory
+    above it. A held path that is a directory keeps its whole subtree, so a
+    job whose cwd is ``tmp/work`` keeps the files it has not opened. Holding
+    ``tmp`` itself then keeps everything, which is intended. ``tmp`` itself
+    stays: it is plumbing. A symlink is unlinked, never followed, so a link at
+    a checkout does not become a delete of the checkout. Nothing outside
+    ``tmp`` is touched. A probe that cannot be read leaves the scratch in place.
+    """
+    tmp = room / "tmp"
+    if tmp.is_symlink() or not tmp.is_dir():
+        return
+    held = held_under(tmp)
+    if held is None:
+        return
+    kept: set[Path] = set()
+    held_dirs: set[Path] = set()
+    tmp_resolved = tmp.resolve()
+    for path in held:
+        try:
+            resolved = path.resolve()
+        except OSError:
+            continue
+        kept.add(resolved)
+        if resolved.is_dir():
+            held_dirs.add(resolved)
+        parent = resolved.parent
+        while True:
+            kept.add(parent)
+            if parent == tmp_resolved or parent == parent.parent:
+                break
+            parent = parent.parent
+    for dirpath, dirnames, filenames in os.walk(tmp, topdown=False, followlinks=False):
+        base = Path(dirpath)
+        for name in filenames + dirnames:
+            path = base / name
+            try:
+                resolved = path.resolve()
+            except OSError:
+                continue
+            try:
+                parent_resolved = path.parent.resolve()
+            except OSError:
+                parent_resolved = None
+            # resolve() follows a symlink. The node stays when its parent is
+            # inside a held directory, even if the target is not.
+            if resolved in kept or _under_held(resolved, held_dirs) or (
+                    parent_resolved is not None and _under_held(parent_resolved, held_dirs)):
+                continue
+            try:
+                # A symlink is removed as itself. resolve() was only the keep check.
+                if path.is_symlink() or not path.is_dir():
+                    path.unlink()
+                else:
+                    path.rmdir()
+            except OSError:
+                pass
+
+
+def busy(rooms: Path, timeout: float = 300) -> set[str]:
     """Rooms some process works in: its cwd, an open file or its command line under the room.
 
     One ``lsof`` and one ``ps`` for the whole pass. A failed probe raises: an
-    unread machine is never read as idle.
+    unread machine is never read as idle. ``timeout`` bounds each probe; a
+    caller on the start path passes a few seconds, since a hung ``lsof``
+    (a dead mount, swap) would hold the tick.
     """
     prefix = str(rooms.resolve()) + os.sep
     plain = str(rooms) + os.sep
-    out = subprocess.run(["lsof", "-n", "-w", "-Fn"], capture_output=True, text=True, timeout=300).stdout
+    out = subprocess.run(["lsof", "-n", "-w", "-Fn"], capture_output=True, text=True, timeout=timeout).stdout
     if not out:
         raise OSError("lsof printed nothing")
     out += subprocess.run(["ps", "-axww", "-o", "command="], capture_output=True, text=True,
-                          check=True, timeout=60).stdout
+                          check=True, timeout=min(timeout, 60)).stdout
     return {match for base in {prefix, plain}
             for match in re.findall(re.escape(base) + r"([^/\s]+)", out)}
 
@@ -331,7 +541,7 @@ def latest_strands(facts) -> set[str]:
 
 
 def clone_kept(home, facts, strand: str, name: str, now: float, working: set[str],
-               latest: set[str], settled: set[str] = frozenset()) -> str:
+               latest: set[str], settled: set[str] = frozenset(), seen: dict | None = None) -> str:
     """Why ``rooms/<strand>/<name>`` stays, or empty when the clone may go. Cheapest first."""
     from .loom import body_alive
     room = home.room(strand)
@@ -362,8 +572,7 @@ def clone_kept(home, facts, strand: str, name: str, now: float, working: set[str
         return "linked worktrees: " + ", ".join(linked[:3])
     if git(checkout, "stash", "list").stdout.strip():
         return f"a stash in {name}"
-    from .leftovers import leftovers
-    left = leftovers(home, strand, only=name)
+    left = _inspected(seen, home, facts, strand, name)
     if left:
         item = left[0]
         return f"leftovers in {name}: " + (item.error or f"{len(item.commits)} commits, {len(item.edits)} edits")
@@ -435,6 +644,7 @@ class Reaper:
         self.home = home
         self.log = log
         self.next = 0.0
+        self.scar_due = 0.0
         self.below = False
         self.disk_due, self.floor_error = 0.0, None
         self.worker: threading.Thread | None = None
@@ -509,15 +719,126 @@ class Reaper:
                                data={"install": install, "ran": ran, "bytes": freed}))
         self.log(self.home, f"prune: {', '.join(ran)} freed {freed / 1024 ** 3:.2f} GB")
 
+    def _sweep_stopped(self, facts) -> None:
+        """Kill state-T processes whose owning body is gone.
+
+        One ``ps`` of stopped rows, not a tick. A room whose body still holds
+        ``.body``, and a ``body.started`` pid that is still that process, put
+        their groups and sessions on the live side. Live wins over dead when
+        a number is in both. A dead body's session comes from ``body.started``
+        only while the fact is inside ``STARTED_AGE``, and a stopped member of
+        it only when the member is no older than the fact. The ledger keeps
+        every body pid, and a reused pid must not kill a process that started
+        before that body, or one named by a fact that has outlived the room.
+        The pause file of a dead room is cleared only once none of its groups
+        or sessions still has a stopped member.
+        """
+        from brr import pause
+        from brr.daemon2.facts import Fact
+        from .ledger import append
+        from .loom import _ps_field, body_alive
+        rooms = self.home.root / "rooms"
+        if not rooms.is_dir():
+            return
+        live_pgid: set[int] = set()
+        live_sid: set[int] = set()
+        dead_groups: set[int] = set()
+        dead_sessions: set[int] = set()
+        dead_ports: list[tuple[Path, set[int], set[int]]] = []
+        for room in sorted(rooms.iterdir()):
+            if not room.is_dir() or room.name.startswith("."):
+                continue
+            records = pause.read_paused_record(room / "port")
+            groups, sessions = pause.recorded_ownership(records)
+            if body_alive(room):
+                live_pgid |= groups
+                live_sid |= sessions
+                continue
+            if not records:
+                continue
+            owned_groups, owned_sessions = pause.owned_stopped(records, groups, sessions)
+            dead_groups |= owned_groups
+            dead_sessions |= owned_sessions
+            dead_ports.append((room / "port", owned_groups, owned_sessions))
+        now = time.time()
+        # sid -> age of the youngest dead body.started still inside STARTED_AGE.
+        # The pid is the sid: a body is its own session (start_new_session).
+        started_ages: dict[int, float] = {}
+        for fact in facts:
+            if fact.kind != "body.started":
+                continue
+            try:
+                pid = int(fact.data.get("pid"))
+            except (TypeError, ValueError):
+                continue
+            if pid <= 1:
+                continue
+            if not pause.process_gone(pid):
+                if _ps_field(pid, "lstart") != fact.data.get("lstart"):
+                    continue
+                try:
+                    live_sid.add(os.getsid(pid))
+                    live_pgid.add(os.getpgid(pid))
+                except OSError:
+                    live_sid.add(pid)
+                continue
+            try:
+                fact_age = now - _seconds(fact.at)
+            except (TypeError, ValueError):
+                continue
+            if fact_age < 0 or fact_age > STARTED_AGE:
+                continue
+            held = started_ages.get(pid)
+            if held is None or fact_age < held:
+                started_ages[pid] = fact_age
+        dead_groups -= live_pgid
+        dead_sessions -= live_sid
+        if not dead_groups and not dead_sessions and not started_ages:
+            return
+        rows = pause.stopped_processes()
+        if rows is None:
+            return
+        victims = [row for row in rows if row.pgid not in live_pgid and row.sid not in live_sid
+                   and (row.pgid in dead_groups or row.sid in dead_sessions
+                        or (row.sid in started_ages and row.age <= started_ages[row.sid]))]
+        pause.cont_kill({row.pid for row in victims})
+        left = pause.stopped_processes()
+        if left is None:
+            return
+        gone = {row.pid for row in victims} - {row.pid for row in left}
+        install = self.home.install_id()
+        for row in victims:
+            if row.pid not in gone:
+                continue
+            append(self.home, Fact(
+                kind="loom.stopped", by=f"loom:{install}",
+                data={"install": install, "pid": row.pid, "age": row.age, "command": row.command}))
+        for port, groups, sessions in dead_ports:
+            if any(row.pgid in groups or row.sid in sessions for row in left):
+                continue
+            pause.clear_paused_record(port)
+
     def reap(self) -> None:
+        from .project import projection_cache
+        # One replay of this pass's facts, shared by every room and clone it judges.
+        with projection_cache():
+            self._reap()
+
+    def _reap(self) -> None:
+        from . import scar_log
         from .ledger import read_facts
         from .selfrepo import _pid_alive
         home = self.home
+        now = time.time()
+        if time.monotonic() >= self.scar_due:
+            scar_log.history(home.root / "loom" / scar_log.LOG, now)
+            self.scar_due = time.monotonic() + scar_log.DAY
         rooms = home.root / "rooms"
         if not rooms.is_dir():
+            measure_rooms(home)
             return
         facts = read_facts(home)
-        now = time.time()
+        self._sweep_stopped(facts)
         # A room.reaped fact finishes its path only until the strand is leased again:
         # a reopened thread wakes its latest strand into a fresh room at that path.
         leased = {str(f.data.get("strand")): i for i, f in enumerate(facts) if f.kind == "lease"}
@@ -530,6 +851,7 @@ class Reaper:
         latest = latest_strands(facts)
         settled = settled_threads(home, facts)
         holding = holders(facts)
+        seen: dict = {}
         gone, kept, settle = 0, {}, {}
         cloned, freed, held = 0, 0, {}
         for room in sorted(rooms.iterdir()):
@@ -539,7 +861,7 @@ class Reaper:
                 if key(room) in reaped:
                     self._remove(room, "room", room.name, done=True)
                     continue
-                why = room_kept(home, facts, room.name, now, settled=settled, holding=holding)
+                why = room_kept(home, facts, room.name, now, settled=settled, holding=holding, seen=seen)
                 if not why:
                     self._remove(room, "room", room.name)
                     gone += 1
@@ -549,7 +871,8 @@ class Reaper:
             kept[why.split(":")[0]] = kept.get(why.split(":")[0], 0) + 1
             if why.startswith(BODY_REASONS):
                 settle[room.name] = why
-            for name, done, bytes_, reason in self.clones(room, facts, reaped, now, working, latest, settled):
+            for name, done, bytes_, reason in self.clones(
+                    room, facts, reaped, now, working, latest, settled, seen):
                 if done:
                     cloned += 1
                     freed += bytes_
@@ -571,10 +894,11 @@ class Reaper:
             ", ".join(f"{n} ({why})" for why, n in sorted(kept.items())) or "none"))
         self.log(home, f"reap: {cloned} clones reaped ({freed / 1024 ** 3:.2f} GB); kept " + (
             ", ".join(f"{n} ({why})" for why, n in sorted(held.items())) or "none"))
+        measure_rooms(home)
         self.tell(settle)
 
     def clones(self, room: Path, facts, reaped: set[str], now: float, working: set[str],
-               latest: set[str], settled: set[str] = frozenset()):
+               latest: set[str], settled: set[str] = frozenset(), seen: dict | None = None):
         """Converge ``clone:<strand>/<name>`` for each code clone of a kept room.
 
         Holds when the clone is gone or ``clone_kept`` names a reason. ``make``
@@ -594,7 +918,7 @@ class Reaper:
                 if finishing:
                     return False
                 try:
-                    reason[0] = clone_kept(self.home, facts, strand, name, now, working, latest, settled)
+                    reason[0] = clone_kept(self.home, facts, strand, name, now, working, latest, settled, seen)
                 except Exception as exc:
                     reason[0] = f"inspection failed: {type(exc).__name__}: {exc}"
                 return bool(reason[0])
@@ -661,7 +985,20 @@ class Reaper:
             append(self.home, Fact(kind="room.reaped", by=f"loom:{install}", id=f"room.reaped:{self._key(path)}",
                                    data=data))
             self.log(self.home, f"reaped {what} {path}")
-        shutil.rmtree(path, ignore_errors=True)
+        _delete_tree(path)
+
+
+def _delete_tree(path: Path) -> None:
+    """Remove ``path`` in a niced child.
+
+    The gauge reads this process only (``RUSAGE_SELF``). An in-process
+    ``rmtree`` holds the GIL for the whole walk, and that walk is what the
+    hourly pass added to the ten-minute mean. Spawn failure raises, so the
+    pass logs it as it logs any removal that did not start; a walk that hits
+    a busy file stays ignored, as ``rmtree(..., ignore_errors=True)`` did.
+    """
+    subprocess.run([sys.executable, "-c", _DELETE_TREE, os.fsdecode(path)],
+                   check=False, capture_output=True)
 
 
 def kept_line(home, thread: str, threads: dict[str, str]) -> str:
@@ -673,7 +1010,7 @@ def kept_line(home, thread: str, threads: dict[str, str]) -> str:
     mine = sorted((s, why) for s, why in kept.items() if threads.get(s) == thread)
     if not mine:
         return ""
-    return ("rooms of this thread kept for work a body left in them; land it, move it into the self, or"
+    return ("Rooms kept for unlanded work on this thread. Land the work, move it into the self, or"
             " discard it, then `python -m brr.loom.runtime reap <strand> --force --why \"…\"`:\n"
             + "".join(f"- {strand}: {why}\n" for strand, why in mine))
 

@@ -306,7 +306,7 @@ def _outbound_event_views(db: Session, repos: list[Repo]) -> list[dict[str, Any]
         return []
     rows = db.execute(
         select(Event)
-        .where(Event.repo_id.in_(repo_ids))
+        .where(Event.repo_id.in_(repo_ids), Event.source != inbox_service.LOOM_DRAFT_SOURCE)
         .order_by(Event.created_at.desc())
     ).scalars()
     out: list[dict[str, Any]] = []
@@ -1277,6 +1277,7 @@ def dashboard_repos_api(
     installation_id: str | None = None,
     notice: str | None = None,
     db: Session = Depends(get_db),
+    view: str | None = None,
 ) -> JSONResponse:
     """Account-scoped repo-management JSON twin for the SvelteKit `/repos` route (#327)."""
     account_id = _account_id(request, db)
@@ -1296,24 +1297,31 @@ def dashboard_repos_api(
     settings = request.app.state.settings
     identities = _messenger_identities(request, settings)
     repos = _repos(db, account.id)
-    repo_views = _repo_views(db, repos)
     installed = _installed_repos(db, account.id)
-    installations = _installations(db, account.id)
     connected_names = {repo.repo_full_name.casefold() for repo in repos}
+    account_view = {
+        "account": {"id": account.id, "github_login": account.github_login},
+        "installed_repos": [
+            _installed_repo_out(row, connected_names=connected_names) for row in installed
+        ],
+        "install_url": settings.github_install_url,
+        "notice": _notice_text(notice),
+        "messenger_doors": _messenger_door_rows(db, account.id, identities),
+    }
+    if view == "account":
+        return JSONResponse(account_view)
+    repo_views = _repo_views(db, repos)
+    installations = _installations(db, account.id)
     return JSONResponse(
         {
+            **account_view,
             "generated_at": datetime.now(timezone.utc).isoformat(),
-            "account": {"id": account.id, "github_login": account.github_login},
             "connected_repos": [
                 _repo_view_out(row, bot_login=settings.github_bot_login)
                 for row in repo_views
             ],
             "connected_count": len(repos),
             "installations": [_installation_out(row) for row in installations],
-            "installed_repos": [
-                _installed_repo_out(row, connected_names=connected_names)
-                for row in installed
-            ],
             # design-capability-panel.md build step 1: one server-evaluated
             # registry, additive to this response — no existing field
             # changes, nothing removed. Flat (each row carries its own
@@ -1321,10 +1329,8 @@ def dashboard_repos_api(
             "capabilities": [cap.to_wire() for cap in evaluate_capabilities(db, account, settings)],
             "github_sync_configured": _github_sync_configured(request),
             "oauth_ready": _github_oauth_ready(request),
-            "install_url": settings.github_install_url,
             "github_app_slug": settings.github_app_slug,
             "github_bot_login": settings.github_bot_login.strip().lstrip("@"),
-            "notice": _notice_text(notice),
             "setup_installation_id": installation_id or "",
             # The same three lines each connected repo carries as
             # `setup_command`, with a placeholder where a real checkout's
@@ -1333,14 +1339,6 @@ def dashboard_repos_api(
             # no repo row to read the command off. Account-level like
             # `install_url` and `github_app_slug` beside it.
             "pairing_command": pairing_command(PAIR_REPO_PLACEHOLDER),
-            # #1465 — the registry-derived connector set: every declared
-            # messenger door (Telegram, WhatsApp, Slack, Signal today —
-            # `messenger_doors.PLATFORMS`), each with its own
-            # `deep_link_available` flag. No user-facing copy here (see
-            # `messenger_doors.py`'s module docstring) — the renderer picks
-            # labels/icons per platform. A new connector joins this array
-            # the moment its registry entry exists, with no frontend edit.
-            "messenger_doors": _messenger_door_rows(db, account.id, identities),
             # Deprecated (#1465), kept one release: superseded by
             # `messenger_doors[platform=telegram].deep_link_available` +
             # the generalized `POST /v1/dashboard/pair`. Left in place so
@@ -1457,29 +1455,58 @@ async def dashboard_loom_letter(request: Request, db: Session = Depends(get_db))
     return JSONResponse({"ok": True, "event_id": queued.event_id}, status_code=202)
 
 
-def enqueue_loom_letter(request: Request, db: Session, account: Account, payload: schemas.LoomLetterPost):
+def enqueue_loom_letter(request: Request, db: Session, account: Account, payload: schemas.LoomLetterPost,
+                        *, draft: dict | None = None):
     """Queue one letter for the relay to deliver to a loom thread: the event, or a 409 response."""
+    from brr.loom.runtime.ask_actions import action_message_id
+    from brr.loom.runtime.drafts import send_id
+
     repo_id = _loom_letter_repo_id(db, account.id)
     if repo_id is None:
         return JSONResponse({"detail": "connect a repo first: the loom's relay inbox is repo-scoped"}, status_code=409)
-    if payload.wish and payload.verdict:
-        again = _same_verdict(db, repo_id, account.github_login, payload.wish, payload.verdict)
+    if payload.wish and payload.verdict and not payload.from_draft:
+        again = _same_verdict(db, repo_id, account.github_login, payload.wish, payload.verdict, payload.delivery_id)
         if again is not None:
             return again
+    pointers = []
+    for token in payload.files:
+        held = request.app.state.web_files.get(token, account.id)
+        if held is None:
+            return JSONResponse({"detail": "a file is gone from the server: attach it again"}, status_code=410)
+        kind = "photo" if held.mime.startswith("image/") else "document"
+        pointers.append({"platform": "web", "token": token, "filename": held.name, "mime_type": held.mime,
+                         "file_size": len(held.content), "kind": kind})
     limits.raise_if_denied(
-        limits.check_event_admission(db, request.app.state.settings, account, body=payload.text)
+        limits.check_event_admission(db, request.app.state.settings, account, body=payload.text,
+                                     attachment_count=len(pointers), draft=draft is not None)
     )
+    ask_id = action_message_id(payload.wish, payload.ask_action, payload.ask_request)
     reply_to: dict[str, Any] = {
         "platform": "loom",
         "thread": payload.thread,
-        "message_id": ids.loom_letter_id(),
+        "message_id": ask_id or (send_id(payload.from_draft, payload.text) if payload.from_draft
+                                 else ids.loom_letter_id()),
         "user_id": account.github_login,
     }
     if payload.body:
         reply_to["body"] = payload.body
-    if payload.wish:
+    if payload.ask_action:
+        reply_to.update(wish=payload.wish, ask_action=payload.ask_action)
+    elif payload.wish:
         reply_to.update(wish=payload.wish, verdict=payload.verdict)
-    return inbox_service.enqueue(db, repo_id=repo_id, body=payload.text, source="web", reply_to=reply_to)
+    if payload.delivery_id:
+        reply_to["delivery_id"] = payload.delivery_id
+    if payload.re and not payload.aside and not payload.ask_action:
+        reply_to["re"] = payload.re
+    if draft:
+        reply_to.update(draft)
+    if payload.from_draft:
+        reply_to["from_draft"] = payload.from_draft
+    if payload.aside:
+        reply_to["aside"] = True
+    return inbox_service.enqueue(db, repo_id=repo_id, body=payload.text,
+                                 source=inbox_service.LOOM_DRAFT_SOURCE if draft else "web", reply_to=reply_to,
+                                 attachments=pointers or None)
 
 
 #: A repeat of the same verdict on the same wish within this window is the same letter (10099: a slow agree
@@ -1487,7 +1514,8 @@ def enqueue_loom_letter(request: Request, db: Session, account: Account, payload
 VERDICT_REPEAT = timedelta(minutes=10)
 
 
-def _same_verdict(db: Session, repo_id: str, login: str, wish: str, verdict: str) -> Event | None:
+def _same_verdict(db: Session, repo_id: str, login: str, wish: str, verdict: str,
+                  delivery_id: str | None = None) -> Event | None:
     """The board letter already queued from this person with this verdict on this wish, inside the window."""
     since = datetime.now(timezone.utc).replace(tzinfo=None) - VERDICT_REPEAT
     rows = db.execute(
@@ -1498,7 +1526,8 @@ def _same_verdict(db: Session, repo_id: str, login: str, wish: str, verdict: str
     ).scalars()
     for row in rows:
         r = json.loads(row.reply_to or "{}")
-        if (r.get("platform"), r.get("user_id"), r.get("wish"), r.get("verdict")) == ("loom", login, wish, verdict):
+        if (r.get("platform"), r.get("user_id"), r.get("wish"), r.get("verdict"), r.get("delivery_id")) == (
+                "loom", login, wish, verdict, delivery_id):
             return row
     return None
 
@@ -2017,7 +2046,8 @@ def _enrich_ask_says(payload: dict[str, Any], db: Session, repo_ids: set[str]) -
         event_id: body
         for event_id, body in db.execute(
             select(Event.event_id, Event.body).where(
-                Event.repo_id.in_(repo_ids), Event.event_id.in_(missing)
+                Event.repo_id.in_(repo_ids), Event.event_id.in_(missing),
+                Event.source != inbox_service.LOOM_DRAFT_SOURCE,
             )
         )
         if body

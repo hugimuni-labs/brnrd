@@ -17,6 +17,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from .home import is_git
+
 #: Bytes of a reads line shown; a person said about fifty is the size of it.
 CAP = 100
 #: The page's head: a reads line further down is page prose, not this line.
@@ -43,7 +45,7 @@ def reads_line(self_dir: Path, person: str) -> str:
     from .lifecycle import main_tip
     from .selfrepo import git
     repo = Path(self_dir)
-    if not person or not (repo / ".git").exists():
+    if not person or not is_git(repo):
         return ""
     try:
         tip = main_tip(repo)

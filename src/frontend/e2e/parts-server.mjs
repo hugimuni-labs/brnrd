@@ -18,8 +18,9 @@ export function cut(part, q, most = 200) {
 	return { ...part, letters: part.letters.slice(start, end), more: start > 0 };
 }
 
-export function partsServer(dir, port = 0, consent = null, site = null) {
-	const sent = [],
+export function partsServer(dir, port = 0, consent = null, site = null, lag = null) {
+	const drafts = [],
+		sent = [],
 		answers = [],
 		streams = new Set(),
 		beadDeltas = {};
@@ -83,16 +84,28 @@ export function partsServer(dir, port = 0, consent = null, site = null) {
 			res.end(JSON.stringify(site));
 			return;
 		}
+		if (consent && url.pathname === '/v1/dashboard/repos') {
+			res.writeHead(200, { 'content-type': 'application/json' });
+			res.end(JSON.stringify({ account: { github_login: 'ada' }, connected_repos: [] }));
+			return;
+		}
 		const path = url.pathname.replace(/^\/v1\/loom\//, '');
 		if (path === 'index') await indexGate;
-		if (req.method === 'POST' && path === 'letters') {
+		if (req.method === 'POST' && ['letters', 'drafts'].includes(path)) {
 			let body = '';
 			req.on('data', (c) => (body += c));
 			req.on('end', () => {
 				const data = JSON.parse(body || '{}');
-				sent.push(data);
 				res.writeHead(200, { 'content-type': 'application/json' });
-				res.end(JSON.stringify({ id: `letter:test:${sent.length}`, thread: 'main' }));
+				if (path === 'drafts') {
+					drafts.push(data);
+					res.end(JSON.stringify({ id: data.id }));
+					return;
+				}
+				sent.push(data);
+				res.end(
+					JSON.stringify({ id: `letter:test:${sent.length}`, thread: data.thread ?? 'inbox' })
+				);
 			});
 			return;
 		}
@@ -144,7 +157,11 @@ export function partsServer(dir, port = 0, consent = null, site = null) {
 			return;
 		}
 		const raw =
-			path === 'index' || path === 'topics' || path === 'unthreaded' || path.startsWith('thread/')
+			path === 'index' ||
+			path === 'topics' ||
+			path === 'unthreaded' ||
+			path.startsWith('thread/') ||
+			path.startsWith('conversation/')
 				? read(path)
 				: null;
 		if (!raw) {
@@ -152,6 +169,8 @@ export function partsServer(dir, port = 0, consent = null, site = null) {
 			res.end(JSON.stringify({ error: `no part ${path}` }));
 			return;
 		}
+		// A named part can be held back so a cold load's first paint is still partial when a test looks.
+		if (lag?.[path]) await new Promise((r) => setTimeout(r, lag[path]));
 		res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-cache' });
 		res.end(
 			path.startsWith('thread/') ? JSON.stringify(cut(JSON.parse(raw), url.searchParams)) : raw
@@ -159,7 +178,7 @@ export function partsServer(dir, port = 0, consent = null, site = null) {
 	});
 	return new Promise((ok) =>
 		server.listen(port, '127.0.0.1', () =>
-			ok({ server, sent, answers, set, holdIndex, port: server.address().port })
+			ok({ server, sent, drafts, answers, set, holdIndex, port: server.address().port })
 		)
 	);
 }

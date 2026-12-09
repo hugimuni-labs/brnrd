@@ -6,11 +6,11 @@ from io import StringIO
 import pytest
 
 from brr.daemon2.facts import Fact
-from brr.loom.runtime.home import Home
 from brr.loom.runtime.ledger import append, inject_letter, read_facts, fact_filename
 from brr.loom.runtime.registry import UndeclaredFact
 from brr.loom.runtime.selfrepo import init_self, room, run_wake
 from brr.loom.runtime.wishes import Say, wishes
+from _step import home_with_install
 from test_wake import cli, commit, write_thread
 
 
@@ -22,8 +22,8 @@ def ledger(tmp_path, monkeypatch):
     write_thread(root / "self", "work", "Wish work\n\n## Plan\n\n- [ ] Build\n\n## Notes\nKeep notes")
     write_thread(root / "self", "other", "Another thread")
     commit(root / "self", "threads")
+    home = home_with_install(root, "aaaa")
     clone = room(root, "s-aaaa-test")
-    home = Home(root, install="aaaa")
     append(home, Fact(kind="router", by="loom:aaaa", data={"gen": 1}))
     append(home, Fact(kind="lease", by="loom:aaaa", data={
         "thread": "work", "strand": "s-aaaa-test", "gen": 1,
@@ -90,6 +90,39 @@ def test_full_lifecycle_and_wake(ledger):
     for f in read_facts(home):
         if f.kind.startswith("wish"):
             assert fact_filename(f) == ("loom.jsonl" if f.by.startswith("person:") else "s-aaaa-test.jsonl")
+
+
+def test_successor_wake_carries_a_standing_ask_after_parent_delivery(ledger):
+    home, seat = ledger
+    parent = heard(home, seat, "Qualify the pilot candidates")
+    command(home, seat, "wish", parent, "--result", "url:https://example.com/review",
+            "--line", "Aster qualifies", "--deliver")
+    question = "Is Aster the waiting contact, and may I draft outreach for review?"
+    ask = command(home, seat, "ask", question, "--for", parent)
+
+    successor = room(home.root, "s-aaaa-successor", gen=2)
+    out = StringIO()
+    assert run_wake(successor, "work", stdout=out) == 0
+    wake = out.getvalue()
+    standing = f"Your open ask {ask} · waiting on operator · {question} · for {parent} (delivered)"
+    assert wake.index("## Held\n") < wake.index(standing) < wake.index("## threads/work/README.md")
+
+    followup = inject_letter(home.root, to="thread:work", body="Any update on the pilot?")
+    command(home, seat, "send", "--re", followup, "--to", "thread:work", "--wish", parent, "--no-need",
+            "--note", f"Qualification is delivered. Waiting for an answer to {ask}.")
+    assert view(home, ask).open
+
+    revised = "May I draft Aster outreach for review now that we know it is a new contact?"
+    command(home, seat, "wish", ask, "--line", revised)
+    out = StringIO()
+    assert run_wake(successor, "work", stdout=out) == 0
+    assert standing.replace(question, revised) in out.getvalue()
+    assert question not in out.getvalue()
+
+    command(home, seat, "wish", ask, "--drop", "Draft no longer needed")
+    out = StringIO()
+    assert run_wake(successor, "work", stdout=out) == 0
+    assert f"Your open ask {ask}" not in out.getvalue()
 
 
 def test_says_asks_and_send_stamp(ledger):
@@ -215,7 +248,10 @@ def test_failed_port_write_does_not_stamp_wish(ledger, monkeypatch):
     assert not (seat / "port/out").exists()
 
 
-def test_wake_caps_rows_with_asks_first(ledger):
+def test_wake_caps_rows_with_asks_first(ledger, monkeypatch):
+    # Leave space for the full briefing on a machine with multiple harnesses.
+    # This test checks the row cap and order. Wake byte limits are tested separately.
+    monkeypatch.setenv("LOOM_BUDGET_BYTES", "32000")
     home, seat = ledger
     for i in range(70):
         append(home, Fact(kind="wish", by="strand:s-aaaa-test", id=f"w-{i:03}", data={
@@ -378,3 +414,20 @@ def test_a_wish_born_with_no_citation_is_only_the_loom_s_resident_wish():
     for by, sender in (("person:ada", "person"), ("strand:s-1", "person"), ("loom:aaaa", "person")):
         with pytest.raises(ValueError):
             admit(fact(by, sender))
+
+
+def test_retype_open_ask_in_place_keeps_existing_wait(ledger):
+    home, seat = ledger
+    parent = heard(home, seat, "Set up the switch")
+    ask = command(home, seat, "ask", "Please run the setup", "--for", parent,
+                  "--answered-by", "merge:owner/repo#12", "--rec", "Run it locally")
+    before = view(home, ask)
+    step = "line one\n  line two"
+    for _ in range(2):
+        command(home, seat, "wish", ask, "--ask-type", "action", "--step", step, "--step", "Finish")
+    facts = read_facts(home)
+    after = wishes(facts)[ask]
+    assert (after.id, after.born, after.parent, after.answered_by) == (
+        before.id, before.born, parent, before.answered_by)
+    assert (after.ask_type, after.steps, after.rec) == ("action", [step, "Finish"], before.rec)
+    assert sum(f.kind == "ask.presentation" for f in facts) == 1

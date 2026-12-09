@@ -1,5 +1,9 @@
 # brnrd
 
+brnrd runs Claude Code or Codex on your Mac or Linux machine using the coding subscription you already
+have. Hand it a job from a connected phone or chat, then return to the thread for its result. This npm
+package installs the brnrd launcher and pins the initial checkout to the package release.
+
 ```bash
 npm install -g brnrd
 brnrd setup

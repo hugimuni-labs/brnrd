@@ -6,12 +6,14 @@ import json
 import os
 import re
 import sys
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 from brr.daemon2.facts import Fact
 from .home import Home, home_of_room, mint, resolve_home, strand_of_room
 from .ledger import append, read_facts
-from .waits import GRAMMAR
+from .waits import GRAMMAR, wish_waiters
 from .wishes import Say, waits_on, waits_word, wishes, wish_line
 from .refusals import Parser, refuse
 
@@ -84,36 +86,121 @@ def _arguments(parser):
     parser.add_argument("--thread")
 
 
+def _ask_presentation_arguments(parser):
+    parser.add_argument("--ask-type", choices=("action", "choice"))
+    parser.add_argument("--step", action="append", help="one exact, copyable step; repeat for more steps")
+
+
+def _ask_presentation(args, current=None):
+    ask_type = args.ask_type or (current.ask_type if current else "")
+    steps = args.step if args.step is not None else (current.steps if current and ask_type == "action" else [])
+    rec = args.rec if args.rec is not None else (current.rec if current else "")
+    if args.step is not None and ask_type != "action":
+        raise ValueError("--step requires an action ask")
+    if ask_type == "action" and (not steps or any(not step.strip() for step in steps)):
+        raise ValueError("an action ask needs nonblank --step text")
+    if ask_type == "choice" and not rec.strip():
+        raise ValueError("a choice ask needs --rec")
+    return {"ask_type": ask_type, "steps": steps, "rec": rec}
+
+
+def _retype_ask(home, facts, args, by, thread):
+    current = wishes(facts).get(args.id)
+    if not current or current.sender != "resident" or not current.open:
+        raise ValueError("ask presentation requires an open resident ask id")
+    if thread and thread not in {current.thread, home.main_thread()}:
+        raise ValueError("only the ask's thread or inbox can retype it")
+    fields = _ask_presentation(args, current)
+    if not fields["ask_type"]:
+        raise ValueError("retyping a legacy ask requires --ask-type")
+    if any(getattr(current, field) != value for field, value in fields.items()):
+        append(home, Fact(kind="ask.presentation", by=by, id="ask.presentation:" + mint(12),
+                          data={"wish": current.id, **fields}))
+
+
 def _wish_arguments(parser):
     _arguments(parser)
-    parser.add_argument("id")
+    _ask_presentation_arguments(parser)
+    parser.add_argument("--rec", help="recommendation on the ask being retyped")
+    parser.add_argument("id", nargs="?", help="the wish; omitted only with --needs, which then lists every waiting row")
     parser.add_argument("--say", action="append", default=[])
     parser.add_argument("--line")
     parser.add_argument("--parent")
     parser.add_argument("--from", dest="sender", choices=("person", "resident"))
     action = parser.add_mutually_exclusive_group()
     action.add_argument("--read")
+    action.add_argument("--clear-wait", action="store_true", help="clear your thread's wait on the wish")
     action.add_argument("--result")
     action.add_argument("--accept", choices=("word", "act", "implied"))
     action.add_argument("--drop")
+    parser.add_argument("--force", action="store_true", help="drop even while other wishes ride on it")
     parser.add_argument("--deliver", action="store_true")
     parser.add_argument("--ref")
-    parser.add_argument("--wait", help="what the park waits on: " + GRAMMAR)
+    parser.add_argument("--wait", help="the condition that reopens the park: " + GRAMMAR)
     parser.add_argument("--until", help="when the park re-asks its thread if nothing resolved")
     parser.add_argument("--top", metavar="LETTER",
                         help="the person's letter that puts this wish on top of their order")
     parser.add_argument("--pick", metavar="WHY", help="the resident works this wish next, and why")
+    parser.add_argument("--goal", metavar="GOAL",
+                        help="the active goal this wish serves (its file name under goals/), or none; "
+                             "use alone or with --pick")
     from .trust import ANSWERS
     parser.add_argument("--answer", choices=ANSWERS,
                         help="how the person answered this ask: took the rec, changed it, or said never")
     parser.add_argument("--left", action="append", default=[],
                         help="a step still to do; repeat for each, the whole list (or: same)")
+    parser.add_argument("--need", action="append", default=[],
+                        help='a requirement row: "<words>", <n>:"<new words>" to replace row n, '
+                             "or <n> with --met or --dropped")
+    parser.add_argument("--no-need", dest="no_need", action="store_true",
+                        help="with --say: the cited letter asks nothing new of this wish")
+    parser.add_argument("--needs", action="store_true", help="list every requirement row of the wish")
+    parser.add_argument("--met", metavar="KIND:REF", help="with --need <n>: the receipt that meets row n; "
+                        "on an ask, letter:<id>: the person's letter that answered it, which closes it")
+    parser.add_argument("--dropped", action="store_true",
+                        help="with --need <n> and --say <letter>: the person let row n go")
+    parser.add_argument("--proposed", action="store_true",
+                        help="with --need: the row is my proposal, waiting on the person")
+    parser.add_argument("--source", metavar="FILE", help="with --need: the row comes from this file of the person's")
+    parser.add_argument("--not-yet", dest="not_yet", metavar="N,N",
+                        help="with --deliver: waiting rows this delivery does not meet, named to the person")
 
 
 def cmd_wish(args):
     try:
         home, by, thread = _context(args)
         facts = read_facts(home)
+        if args.id is None and not args.needs:
+            raise ValueError("wish: name the wish (wish <w-id> …); only --needs goes without one")
+        if args.ask_type is not None or args.step is not None or args.rec is not None:
+            if (args.say or args.left or args.force or args.deliver or args.clear_wait or
+                    any(getattr(args, flag) is not None for flag in (
+                        "goal", "top", "pick", "answer", "read", "result", "accept", "drop",
+                        "line", "sender", "thread", "parent", "ref", "wait", "until"))):
+                raise ValueError("ask presentation takes no other wish changes")
+            _retype_ask(home, facts, args, by, thread)
+            print(args.id)
+            return 0
+        if args.met is not None and not args.need and not args.needs and not args.dropped:
+            return _ask_met(home, facts, args, by)
+        if (args.needs or args.met is not None or args.dropped
+                or (args.need and not args.say and not any(x is not None for x in (
+                    args.line, args.sender, args.thread, args.parent)))):
+            return _cmd_needs(home, facts, args, by)
+        if args.not_yet is not None and not args.deliver:
+            raise ValueError("--not-yet goes with --deliver")
+        if (args.proposed or args.source is not None) and not args.need:
+            raise ValueError("--proposed and --source go with --need")
+        if args.force and args.drop is None:
+            raise ValueError("--force requires --drop")
+        if args.goal is not None:
+            goal = _goal_fact(home, args, facts, by)
+            pick = _rank_fact(args, facts, by) if args.pick is not None else None
+            append(home, goal)
+            if pick is not None:
+                append(home, pick)
+            print(args.id)
+            return 0
         if args.top is not None or args.pick is not None:
             append(home, _rank_fact(args, facts, by))
             print(args.id)
@@ -122,6 +209,10 @@ def cmd_wish(args):
             append(home, _answer_fact(args, facts, by))
             print(args.id)
             return 0
+        if args.clear_wait:
+            if args.wait is not None or args.until is not None:
+                raise ValueError("--clear-wait takes neither --wait nor --until")
+            args.read = "wait cleared"
         actions = any(x is not None for x in (args.read, args.result, args.accept, args.drop))
         left = _left_fact(args, facts, by) if args.left else None
         if left is not None and not actions:
@@ -147,7 +238,8 @@ def cmd_wish(args):
             print(wish_line(current))
             return 0
         if actions:
-            if args.id == "new" or args.id not in wishes(facts):
+            found = wishes(facts)
+            if args.id == "new" or args.id not in found:
                 raise ValueError(f"no wish {args.id}; create it with wish new first")
             if args.say or args.sender or args.thread or args.parent or (args.line is not None and args.result is None):
                 raise ValueError("touch flags cannot accompany a reading, result or verdict")
@@ -155,10 +247,15 @@ def cmd_wish(args):
             if args.read is not None:
                 kind = "wish.read"
                 data.update(reading=args.read, by="person" if by.startswith("person:") else "resident")
+                if thread is not None:
+                    data["thread"] = thread
                 if args.wait is not None and not args.read.startswith("waiting:"):
                     data["reading"] = "waiting: " + args.read
                 if data["reading"].startswith("waiting:"):
-                    data["wait"] = _wait(home, facts, args.id, args.wait, args.until)
+                    data["wait"] = _wait(home, facts, args.id, args.wait, args.until, thread=thread, writer=by)
+                    if by.startswith("strand:"):
+                        from . import unasked
+                        unasked.check(found, args.id, data["wait"].get("on"), data["reading"], unasked.people(facts))
                     _guard_long_park(home, facts, args.id, data["wait"], args.read, thread, by)
             elif args.result is not None:
                 result_kind, sep, ref = args.result.partition(":")
@@ -169,18 +266,42 @@ def cmd_wish(args):
                 if result_kind == "host":
                     data.update(store_host_file(home, ref))
                 if args.deliver:
+                    from .needs import refuse_held
+                    named = refuse_held(found[args.id], args.not_yet)
+                    if named:
+                        data["not_yet"] = [r["n"] for r in named]
                     held = _verified(home, facts, data)
                     if held is not None:
                         left = _held_left(args, facts, by, held, left)
+                    else:
+                        _cost(home, facts, data, found)
             else:
+                if args.drop is not None and not args.force:
+                    waiters = wish_waiters(home, facts, found, args.id, datetime.now(timezone.utc))
+                    if waiters:
+                        lines = [f"{wish.id} · thread:{thread} · {json.dumps(read['reading'], ensure_ascii=False)}"
+                                 for wish, read, thread in waiters]
+                        lines.append("Write to the waiting thread(s) first, or pass --force.")
+                        print("\n".join(lines), file=sys.stderr)
+                        return 1
                 kind = "wish.verdict"
                 data.update({"as": "accepted" if args.accept else "dropped",
                              "evidence": args.accept or "word",
                              "ref": args.ref if args.accept else args.drop})
             fact = Fact(kind=kind, by=by, id=kind + ":" + mint(12), data=data)
         else:
+            if args.need and args.no_need:
+                raise ValueError("--need or --no-need, not both")
+            if args.no_need and not args.say:
+                raise ValueError("--no-need goes with --say <letter>")
+            if args.no_need and args.id != "new":
+                from .needs import remind_no_need
+                remind_no_need(wishes(facts).get(args.id))
+            says = [say_span(s, facts) for s in args.say]
+            if by.startswith("strand:") and args.id != "new" and not args.need and not args.no_need:
+                _first_stamp_says_need(facts, args.id, says)
             fact = wish_fact(facts, by=by, ident=args.id,
-                             says=[say_span(s, facts) for s in args.say], line=args.line,
+                             says=says, line=args.line,
                              thread=args.thread or (thread if args.id == "new" else None), sender=args.sender,
                              parent=args.parent)
         target = fact.data["thread"] if "thread" in fact.data else wishes(facts)[args.id].thread
@@ -199,7 +320,23 @@ def cmd_wish(args):
                 for opened in reopened:
                     append(home, opened)
                 _say(effects(home, [fact], reopened))
+        closing = (fact.kind == "wish.verdict" and args.accept == "implied"
+                   and by.startswith("strand:"))
+        if closing:
+            from .ask_actions import resident_close
+
+            current = found[args.id]
+            if resident_close(current):
+                print(args.id)
+                return 0
+            if current.verdict or not args.ref or not args.ref.strip():
+                raise ValueError("implied close needs an unjudged wish and --ref evidence")
         append(home, fact)
+        if fact.kind == "wish":
+            for row in _touch_rows(facts, fact, args, by):
+                append(home, row)
+        if closing:
+            _tell_closed(home, args, current, thread)
         if left is not None:
             append(home, left)
         # A park is a reading that says what it waits on, the one the board shows.
@@ -211,7 +348,7 @@ def cmd_wish(args):
             return 1
         if actions and kind == "wish.result" and by.startswith("strand:"):
             if args.deliver:
-                _tell_delivered(home, args, wishes(facts)[args.id], data)
+                _tell_delivered(home, args, wishes(facts)[args.id], data, thread)
             _declare(args, "result")
         elif actions and kind == "wish.read" and by.startswith("strand:") and "wait" in data:
             _declare(args, "park")
@@ -225,6 +362,153 @@ def cmd_wish(args):
         return 0
     except (ValueError, OSError, RuntimeError) as exc:
         return refuse("wish", exc)
+
+
+def _first_stamp_says_need(facts, ident, says) -> None:
+    """A strand's first stamp of a person's letter onto a wish names a row or says it carries none."""
+    from .dispositions import is_person, letter_index
+    letters = letter_index(facts)
+    current = wishes(facts).get(ident)
+    for say in says:
+        letter = letters.get(say.letter)
+        if letter is None or not is_person(letter):
+            continue
+        if current is None or not any(s.letter == say.letter for s in current.says):
+            raise ValueError(
+                f"the first stamp of {say.letter} onto {ident} says what it asks of the wish: "
+                '--need "<words>" (a new row), --need <n>:"<words>" (row n changed), '
+                "or --no-need (it asks nothing new)")
+
+
+def _touch_rows(facts, fact, args, by) -> list:
+    """Rows written beside a touch: ``--need`` with ``--say``, and a child's carried rows."""
+    from .needs import birth_facts, carried_facts
+    from .wishes import Wish
+    ident = fact.data["wish"]
+    rows = []
+    if args.need:
+        current = wishes(facts).get(ident) or Wish(ident)
+        says = fact.data.get("says") or []
+        rows += birth_facts(current, args.need, by=by, source=_need_source(args, says),
+                            state="proposed" if args.proposed else "open")
+    if (fact.id == ident and fact.data.get("parent") and fact.data.get("from") != "resident"):
+        parent = wishes(facts).get(fact.data["parent"])
+        if parent is not None and parent.needs:
+            rows += carried_facts(parent, ident, by=by)
+    return rows
+
+
+def _need_source(args, says) -> dict:
+    if says:
+        return says[0] if isinstance(says[0], dict) else Say.read(says[0]).row()
+    if args.source is not None:
+        return {"file": args.source}
+    if args.proposed:
+        return {"proposal": True}
+    raise ValueError("a row names its source: --say <letter>, --source <file of theirs>, or --proposed")
+
+
+def _cmd_needs(home, facts, args, by) -> int:
+    """``--needs`` reads; ``--need`` alone adds rows; ``--need <n> --met|--dropped`` settles one."""
+    from .needs import birth_facts, listing, numbers, state_fact
+    if args.id is None:
+        if not args.needs or args.need or args.met is not None or args.dropped:
+            raise ValueError("wish: name the wish; only --needs reads every wish")
+        from .needs import all_waiting
+        print(all_waiting(wishes(facts)))
+        return 0
+    current = wishes(facts).get(args.id)
+    if current is None:
+        raise ValueError(f"no wish {args.id}")
+    others = (args.read, args.result, args.accept, args.drop, args.goal, args.top, args.pick, args.answer,
+              args.wait, args.until, args.not_yet)
+    if args.left or args.deliver or args.clear_wait or args.no_need or any(x is not None for x in others):
+        raise ValueError("--need, --needs, --met and --dropped take no other wish change")
+    if args.needs:
+        if args.need or args.met is not None or args.dropped:
+            raise ValueError("--needs only reads")
+        print(listing(current))
+        return 0
+    if args.met is not None or args.dropped:
+        if args.met is not None and args.dropped:
+            raise ValueError("--met or --dropped, not both")
+        ns = numbers(args.need)
+        if len(ns) != 1 or len(args.need) != 1:
+            raise ValueError("--met and --dropped settle one row: --need <n>")
+        n = ns[0]
+        if args.met is not None:
+            from .verify import check
+            from .dispositions import result_of
+            result = result_of(args.met)
+            row = current.needs.get(n)
+            if row is None:
+                raise ValueError(f"--need {n}: {args.id} has no row {n}")
+            checked = check(home, facts, result["kind"], result["ref"], str(row["words"]))
+            if not checked.ok:
+                raise ValueError(f"--met {args.met}: not borne out: {checked.line}")
+            fact = state_fact(current, n, "met", by=by, ref=f"{result['kind']}:{result['ref']}",
+                              **{"word" if checked.word else "verified": checked.line})
+        else:
+            if len(args.say) != 1:
+                raise ValueError("--dropped names the person's letter that let it go: --say <letter>")
+            say = say_span(args.say[0], facts)
+            from .dispositions import is_person, letter_index
+            letter = letter_index(facts).get(say.letter)
+            if letter is None or not is_person(letter):
+                raise ValueError("--dropped: only a person's letter drops a row")
+            fact = state_fact(current, n, "dropped", by=by, why=f"dropped on {say.letter}")
+        append(home, fact)
+        print(f"{args.id} row {n}: {fact.data['state']}")
+        return 0
+    rows = birth_facts(current, args.need, by=by, source={}, state="proposed" if args.proposed else "open")
+    source = _need_source(args, [])
+    for row in rows:
+        row.data["source"] = source
+    for row in rows:
+        append(home, row)
+    print("\n".join(f"{args.id} row {row.data['n']}" for row in rows))
+    return 0
+
+
+def _ask_met(home, facts, args, by) -> int:
+    """``wish <ask> --met letter:<id>``: the person's own letter answered the ask, so it closes now.
+
+    The close is a verdict ``answered`` on that letter, never a result: a result would wait on the
+    person to grant an answer they gave themselves (#3077). The board shows it with an undo, which
+    reopens the ask. An action ask closes only on a checked act or the person's own "done"."""
+    from .dispositions import is_person, letter_index, resolve
+    others = (args.read, args.result, args.accept, args.drop, args.goal, args.top, args.pick, args.answer,
+              args.wait, args.until, args.not_yet, args.line, args.sender, args.thread, args.parent, args.ref)
+    if args.say or args.left or args.deliver or args.clear_wait or args.no_need or any(x is not None for x in others):
+        raise ValueError("--met letter:<id> on an ask takes no other wish change")
+    ask = wishes(facts).get(args.id)
+    if ask is None:
+        raise ValueError(f"no wish {args.id}")
+    if ask.sender != "resident":
+        raise ValueError("--met settles one row: --need <n> (without --need, --met closes an ask "
+                         "on the person's letter that answered it)")
+    kind, sep, raw = args.met.partition(":")
+    if kind != "letter" or not sep or not raw.strip():
+        raise ValueError(f"--met {args.met}: an ask closes on the person's letter that answered it: --met letter:<id>")
+    if ask.ask_type == "action":
+        raise ValueError(f"{args.id} asks the person to act: it closes on a checked act "
+                         f"(wish {args.id} --accept act --ref <receipt>) or on their own 'done', never on a letter alone")
+    letters = letter_index(facts)
+    ident = resolve(letters, raw.strip())
+    if ident is None:
+        raise ValueError(f"--met {args.met}: no such letter")
+    letter = letters[ident]
+    if not is_person(letter):
+        raise ValueError(f"--met {args.met}: not a person's letter; only their own words answer their ask")
+    if letter.at < ask.born:
+        raise ValueError(f"--met {args.met}: written before {args.id} was asked, so it cannot answer it")
+    if not ask.open:
+        print(f"{args.id} · {ask.state}")
+        return 0
+    append(home, Fact(kind="wish.verdict", by=by, id="wish.verdict:" + mint(12),
+                      data={"wish": args.id, "as": "answered", "evidence": "letter", "ref": ident}))
+    print(f"{args.id} · answered in {ident}")
+    return 0
 
 
 def _answer_fact(args, facts, by):
@@ -265,6 +549,25 @@ def _rank_fact(args, facts, by):
     if ident is None or not _person(letters[ident]):
         raise ValueError(f"--top {args.top}: not a person's letter; their order is theirs alone")
     return Fact(kind="wish.top", by=by, id="wish.top:" + mint(12), data={"wish": args.id, "ref": ident})
+
+
+def _goal_fact(home, args, facts, by):
+    """``--goal``: link a wish to the active goal it serves, so the board counts it there; ``none`` unlinks."""
+    from .idle import active_goals
+    if (any(x is not None for x in (args.top, args.read, args.result, args.accept, args.drop,
+                                   args.answer, args.line, args.sender, args.thread, args.parent,
+                                   args.ref, args.wait, args.until))
+            or args.left or args.clear_wait or args.say or args.force or args.deliver):
+        raise ValueError("--goal goes alone or with --pick")
+    if args.id not in wishes(facts):
+        raise ValueError(f"no wish {args.id}")
+    goal = args.goal.strip()
+    if goal == "none":
+        goal = ""
+    elif goal not in {g["id"] for g in active_goals(home)}:
+        names = ", ".join(sorted(g["id"] for g in active_goals(home))) or "none landed"
+        raise ValueError(f"--goal {goal}: not an active goal on the self's main (active: {names})")
+    return Fact(kind="wish.goal", by=by, id="wish.goal:" + mint(12), data={"wish": args.id, "goal": goal})
 
 
 HOST_FILE_MAX = 1 << 30
@@ -337,30 +640,111 @@ def _gen(facts, strand: str) -> int:
                default=0)
 
 
-def _tell_delivered(home, args, wish, result) -> None:
-    """A delivered person wish is a letter to that person on the chat they said it in:
-    the receipt, and how to give the verdict. Their reply ``ok`` to it accepts it."""
-    if wish.sender != "person":
+def _delivery_target(home, wish, thread) -> str | None:
+    """Send a receipt to the opener or the original chat, or explain why there is no send."""
+    from .ledger import kind_facts
+    from .lifecycle import read_thread
+    from .project import reply_channels, sender_threads
+    from .spend import door
+
+    person = wish.sender == "person"
+    opener = ""
+    if not person or thread != home.main_thread():
+        opener = read_thread(home, thread).get("opened-by") or ""
+    target = None
+    if not person:
+        if not opener.startswith("thread:"):
+            print("not delivered: resident wish has no thread opener")
+            return
+        recipient = door(home, opener)
+        if recipient == thread:
+            print("not delivered: opener's door resolves to this thread")
+            return
+        target = f"thread:{recipient}"
+    else:
+        facts = read_facts(home)
+        if thread != home.main_thread():
+            writers = sender_threads(facts)
+            granted = opener.startswith("person:") or any(
+                grant.data["thread"] == thread and wish.id in grant.data["wishes"]
+                and f"thread:{writers.get(grant.by.removeprefix('strand:'))}" == opener
+                for grant in kind_facts(facts, "wish.delivery.grant")
+            )
+            if not granted:
+                target = f"thread:{door(home, opener)}"
+        if target is None:
+            chats = reply_channels(facts, home)
+            target = next((chats[s.letter] for s in reversed(wish.says) if s.letter in chats), None)
+            if target is None:
+                print("not delivered: no reply channel for the wish")
+                return
+    return target
+
+
+def _cost(home, facts, data, found) -> None:
+    """What the wish cost, counted from the engines' records, kept on the delivering result.
+    A meter never holds a delivery: a failure to count leaves the result without a cost."""
+    from . import cost
+    try:
+        counted = cost.wish_cost(home, facts, data["wish"], found=found)
+    except Exception as exc:  # noqa: BLE001
+        print(f"wish: cost not counted: {exc}", file=sys.stderr)
         return
+    # A wish worked only in the home thread has no rooms of its own to count: no line, not a zero.
+    if counted is not None and counted["threads"]:
+        data["cost"] = cost.stored(counted)
+
+
+def _tell_closed(home, args, wish, thread) -> None:
     from .port import write_send
-    from .project import reply_channels
     from .verbs_loom import _room
-    chats = reply_channels(read_facts(home), home)
-    chat = next((chats[s.letter] for s in reversed(wish.says) if s.letter in chats), None)
-    if chat is None:
+
+    if target := _delivery_target(home, wish, thread):
+        room = _room(args.room)
+        line = " ".join(wish.line.split())
+        write_send(room, to=target, sender=strand_of_room(room), receipt=True,
+                   body=f"I closed &{wish.id} ({line}) because it was done. Say if it needs more work.")
+
+
+def _tell_delivered(home, args, wish, result, thread) -> None:
+    from .home import is_channel
+    from .port import write_send
+    from .verbs_loom import _room
+
+    target = _delivery_target(home, wish, thread)
+    if target is None:
         return
+    channel = is_channel(target)
     room = _room(args.room)
-    body = f"delivered &{wish.id}: {wish.line}\n{result['line']}: {result['ref']}\n"
+    ref = result['ref']
+    if channel and ref.startswith("/"):
+        # A person reads the path where they keep the file: ~/Documents/…, not the home's full path.
+        home_dir = str(Path.home())
+        ref = "~" + ref[len(home_dir):] if ref.startswith(home_dir + "/") else ref
+    body = f"delivered &{wish.id}: {wish.line}\n{result['line']}: {ref}\n"
+    from .needs import delivery_line
+    rows = delivery_line(wish, [wish.needs[n] for n in result.get("not_yet") or () if n in wish.needs])
+    if rows:
+        body += rows + "\n"
+    if result.get("cost"):
+        from .cost import line
+        body += line(result["cost"]) + "\n"
     for said in (result.get("verified"), result.get("word"), result.get("weakened")):
-        if said:
+        # In a chat, the check that only restates the path above ("<path> is on this machine")
+        # is the ledger's, not the person's: it stays on the wish.result fact.
+        if said and not (channel and said == result.get("verified") and said.startswith(result['ref'] + " ")):
             body += said + "\n"
     attach = None
     if result.get("kind") == "host":
         body += f"file: {result['name']} · {_size(result['size'])} · sha256 {result['sha256']}\n"
         attach = f"{result['sha256']} {result['name']}"
-    body += "Reply ok to accept, or say what is off.\n"
-    write_send(room, to=chat, sender=strand_of_room(room), body=body, receipt=True,
-               **({"attach": attach} if attach else {}))
+    if channel:
+        body += "Reply ok to accept, or say what is off.\n"
+    write_send(room, to=target, sender=strand_of_room(room), body=body, receipt=True,
+               **({"attach": attach} if channel and attach else {}))
+    if wish.sender == "person" and not channel:
+        print(f"delivered to {target.removeprefix('thread:')}, not to the person: "
+              "the opener did not grant delivery", file=sys.stderr)
 
 
 def _rest_line(args, data) -> None:
@@ -405,7 +789,7 @@ def _wakes(home, facts, by: str, data: dict) -> str:
     from .waits import parker
     wait = data.get("wait") or {}
     on, until = wait.get("on"), wait.get("until")
-    thread = parker(home, facts, wishes(facts)[data["wish"]], {"writer": by})
+    thread = parker(home, facts, wishes(facts)[data["wish"]], dict(data, writer=by))
     if on and on.startswith("cond:"):
         when = f"on each firing of {on}, until it is re-read" + (f" or {until}" if until else "")
     else:
@@ -438,7 +822,7 @@ def _recall(argv: list[str]) -> int:
     return 0
 
 
-def _wait(home, facts, ident, condition, until, default=None):
+def _wait(home, facts, ident, condition, until, default=None, *, thread=None, writer=None):
     """A park's ``wait``: its condition with the repo filled in, its deadline and its turn."""
     from datetime import datetime, timezone
     from . import waits
@@ -449,8 +833,10 @@ def _wait(home, facts, ident, condition, until, default=None):
         condition = waits.canonical(condition, now, repo=lambda number: _repo(facts, number))
         if condition.startswith("wish:") and condition[5:] not in found:
             raise ValueError(f"--wait {condition}: no wish {condition[5:]}")
-    return waits.park(found[ident], condition, until, now, found=found, default=default,
-                      turn=float(load_config(home.root).turn or 0))
+    wait = waits.park(found[ident], condition, until, now, found=found, default=default,
+                      turn=float(load_config(home.root).turn or 0), owner=thread or writer)
+    wait["thread"] = thread or found[ident].thread
+    return wait
 
 
 def _guard_long_park(home, facts, ident, park, reading, thread, by):
@@ -514,6 +900,15 @@ def _left_fact(args, facts, by):
         raise ValueError("--left: a step is empty")
     if steps == ["none"]:
         raise ValueError("--left none: nothing left is a delivery: --result <kind>:<ref> --line … --deliver")
+    from .needs import row_line, uncited
+    dropped = uncited(current, (current.left or {}).get("steps", []) if steps == ["same"] else steps)
+    if dropped:
+        # A left is rewritten from memory each wake; the person's rows are not (12796, 12807 on 2026-12-07).
+        raise ValueError(
+            f"--left drops {len(dropped)} waiting row(s) of the person's on {args.id}: "
+            + " | ".join(row_line(r, 80) for r in dropped)
+            + ". Cite each in a step (row #n or its letter number), or settle it first: "
+            f"wish {args.id} --need <n> --met <kind:ref>, or --dropped --say <their letter>")
     data = {"wish": args.id, "steps": [] if steps == ["same"] else steps,
             "gen": _gen(facts, by.removeprefix("strand:"))}
     if steps == ["same"]:
@@ -528,7 +923,7 @@ def _person_dm(home, facts, person: str | None) -> str | None:
 
     The chat their latest letter came from, as a reply would go: the first entry
     in channels.toml is only the fallback. An ask that went there reached an old
-    own bot for days while he wrote from the cloud one (11-03). The operator is
+    own bot for days while they wrote from the cloud one (11-03). The operator is
     the first person page with a channel, else whoever wrote last.
     """
     from .board import person_of
@@ -579,12 +974,17 @@ def cmd_ask(args):
         # (thread, parent, line) is reused, and mailed only if no mail for it left.
         same = next((w for w in wishes(facts).values() if w.open and w.sender == "resident"
                      and (w.thread, w.parent, w.line) == (thread, args.wish, args.what)), None)
+        from .waits import answer_shape
         if args.default_at is not None and args.rec is None:
             raise ValueError("ask --default-at needs --rec: the default is what you recommend")
+        presentation = _ask_presentation(args, same)
         if same is None:
             # The rec rides on the ask itself: a wish.read would read as the person's answer.
             fact = wish_fact(facts, by=by, ident="new", line=args.what, thread=thread,
                              sender="resident", parent=args.wish, rec=args.rec, kind=args.kind)
+            if presentation["ask_type"]:
+                fact.data.update(presentation)
+            fact.data["answered_by"] = answer_shape(args.answered_by, datetime.fromisoformat(fact.at))
             from .lifecycle import reopen_for
             from .verbs_loom import _room
             # A body that settled its own thread and asks again holds open work there.
@@ -597,37 +997,46 @@ def cmd_ask(args):
             ident = fact.data["wish"]
         else:
             ident = same.id
+            if args.answered_by is not None:
+                proposed = answer_shape(args.answered_by, datetime.fromisoformat(same.born.replace("Z", "+00:00")))
+                if proposed != same.answered_by:
+                    raise ValueError(f"ask: {ident} already waits for {same.answered_by}")
             print(f"ask: reused {ident}, the open ask with this line for {args.wish}", file=sys.stderr)
-        if same is not None and ((args.rec is not None and same.rec != args.rec)
-                                 or (args.kind is not None and same.kind != args.kind)):
-            append(home, wish_fact(facts, by=by, ident=ident, rec=args.rec, kind=args.kind))
+        if same is not None:
+            if presentation["ask_type"]:
+                args.id = ident
+                _retype_ask(home, facts, args, by, thread)
+            rec = args.rec if not presentation["ask_type"] else None
+            if (rec is not None and same.rec != rec) or (args.kind is not None and same.kind != args.kind):
+                append(home, wish_fact(facts, by=by, ident=ident, rec=rec, kind=args.kind))
         # A thread that waits on another must wake it: a wish alone is mail to nobody.
         from .lifecycle import main_snapshot
         from .port import write_send
         from .verbs_loom import _room
         facts = read_facts(home)
-        head = waits_on(wishes(facts), main_snapshot(home)).get(ident, "")
+        found = wishes(facts)
+        head = waits_on(found, main_snapshot(home)).get(ident, "")
+        ask = found[ident]
+        details = (f"rec: {ask.rec}\n" if ask.rec else "")
+        if ask.steps:
+            details += "\n".join(f"{i}. {step}" for i, step in enumerate(ask.steps, 1)) + "\n"
         room = _room(args.room)
         marker = f"ask {ident} from thread:{thread}: "
         if head.startswith("thread:") and not _mailed(facts, room, head, marker):
-            body = marker + args.what + "\n"
-            if args.rec is not None:
-                body += f"rec: {args.rec}\n"
+            body = marker + args.what + "\n" + details
             # The &ref is the mail's parent: a thread letter cites what it answers.
             body += f"Answer &{ident}, or ask onward with: ask \"<what>\" --for {ident}\n"
             write_send(room, to=head, sender=strand_of_room(room), body=body)
             _say([f"mailed {head}: a body there wakes on it"])
         elif head == "operator" or head.startswith("person:"):
             # Typing an ask is sending it (requests R3): any thread may write the
-            # person, and the &ref binds his reply-to on this message to the ask.
+            # person, and the &ref binds their reply-to on this message to the ask.
             to = _person_dm(home, facts, head.removeprefix("person:") if head != "operator" else None)
             if to is None:
-                print(f"ask: {ident} waits on the person, but no person has a direct channel: "
+                print(f"ask: their word moves {ident}. No person has a direct channel: "
                       "it is on the board only; raise it from the inbox", file=sys.stderr)
             elif not _mailed(facts, room, to, marker):
-                body = marker + args.what + "\n"
-                if args.rec is not None:
-                    body += f"rec: {args.rec}\n"
+                body = marker + args.what + "\n" + details
                 body += f"Reply to this message to answer &{ident}.\n"
                 write_send(room, to=to, sender=strand_of_room(room), body=body)
                 _say([f"sent to {to}: their reply answers {ident}"])
@@ -635,9 +1044,12 @@ def cmd_ask(args):
                 _say([f"already sent to {to}: not sent again"])
         if args.default_at is not None:
             # The asking wish parks on the ask; at its deadline the body is woken with its own rec.
-            append(home, Fact(kind="wish.read", by=by, id="wish.read:" + mint(12), data={
-                "wish": args.wish, "reading": f"waiting: ask {ident}: {args.what}", "by": "resident",
-                "wait": _wait(home, facts, args.wish, "wish:" + ident, args.default_at, default=args.rec)}))
+            data = {"wish": args.wish, "reading": f"waiting: ask {ident}: {args.what}", "by": "resident",
+                    "wait": _wait(home, facts, args.wish, "wish:" + ident, args.default_at,
+                                  default=args.rec, thread=thread, writer=by)}
+            if thread is not None:
+                data["thread"] = thread
+            append(home, Fact(kind="wish.read", by=by, id="wish.read:" + mint(12), data=data))
         _declare(args, "ask")
         if args.kind is None and (same is None or not same.kind):
             print("ask: no --kind; its answer counts under (no kind) in asks --calibrate", file=sys.stderr)
@@ -650,25 +1062,29 @@ def cmd_ask(args):
 
 
 def _ask_arguments(parser):
+    _ask_presentation_arguments(parser)
     parser.add_argument("--room")
     parser.add_argument("--home")
     parser.add_argument("what")
     parser.add_argument("--for", dest="wish", required=True, help="the wish this ask unblocks")
+    parser.add_argument("--answered-by", metavar="SHAPE",
+                        help="reply (default), press, merge:<owner/repo>#N, file:<self path>, or date:<when>")
     parser.add_argument("--rec", help="what you recommend; kept on the ask as its rec, apart from the answer")
     parser.add_argument("--default-at", dest="default_at",
                         help="if nobody answers by then, you are woken to carry out your rec")
     from .trust import ASK_KINDS
-    parser.add_argument("--kind", choices=ASK_KINDS,
+    parser.add_argument("--kind", type=lambda kind: "molt" if kind == "reincarnate" else kind, choices=ASK_KINDS,
                         help="the act the ask is for: the row its answer counts in (asks --calibrate)")
 
 
 def cmd_wishes(args):
     try:
         home, _by, _thread = _context(args)
-        buckets = {name: [] for name in ("in hand", "asks (yours)", "delivered", "heard", "done")}
+        buckets = {name: [] for name in ("in hand", "asks (yours)", "put off", "delivered", "heard", "done")}
         from .lifecycle import main_snapshot
         told = wishes(read_facts(home))
-        heads = waits_on(told, main_snapshot(home))
+        now = time.time()
+        heads = waits_on(told, main_snapshot(home), now=now)
         if args.queues:
             from .queues import queues, render, render_idle
             found = queues(told, heads)
@@ -680,7 +1096,9 @@ def cmd_wishes(args):
                 continue
             bucket = ("done" if not w.open else "asks (yours)" if w.sender == "resident" else
                       "delivered" if w.state == "delivered" else "heard" if w.state == "heard" else "in hand")
-            buckets[bucket].append(wish_line(w) + (waits_word(heads[w.id]) if w.id in heads else ""))
+            if bucket == "asks (yours)" and w.deferred(now):
+                bucket = "put off"
+            buckets[bucket].append(wish_line(w, now=now) + (waits_word(heads[w.id]) if w.id in heads else ""))
         for name, lines in buckets.items():
             if lines:
                 print(name + "\n" + "\n".join(lines))

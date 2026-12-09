@@ -101,6 +101,46 @@ def claude_projects() -> Path:
     return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects"
 
 
+# A full glob of a room's sessions, restated on a timer, was a tenth of the main
+# thread. An append does not move the directory mtime, so the key is the live
+# session file (newest jsonl, and its subagents). Older sessions stay in the
+# sum. HOLD is the backstop for a write to one of them: a blind hold would
+# freeze the +5% the jack repeats (``over_line``) and the budget segment.
+HOLD = 60.0
+_SESSIONS: dict[Path, tuple] = {}
+
+
+def _session_folder(room: Path) -> Path:
+    return claude_projects() / re.sub(r"[^A-Za-z0-9]", "-", str(Path(room).resolve() / "self"))
+
+
+def _session_mark(folder: Path, live: tuple[Path, ...], subagents: Path | None):
+    """Folder mtime, the live subagents directory, and each live file. None if one vanished."""
+    try:
+        marks = [folder.stat().st_mtime_ns]
+        marks.append(subagents.stat().st_mtime_ns if subagents is not None else 0)
+        for path in live:
+            st = path.stat()
+            marks.append((path, st.st_mtime_ns, st.st_size))
+    except OSError:
+        return None
+    return tuple(marks)
+
+
+def _sum_sessions(folder: Path):
+    """One glob: the total, the live files, their directory, and the sum of the rest."""
+    files = [*folder.glob("*.jsonl"), *folder.glob("*/subagents/*.jsonl")]
+    top = [path for path in files if path.parent == folder]
+    newest = max(top, key=lambda path: path.stat().st_mtime) if top else None
+    sub = newest.parent / newest.stem / "subagents" if newest is not None else None
+    if sub is not None and not sub.is_dir():
+        sub = None
+    live = tuple(path for path in files if path == newest or (sub is not None and path.parent == sub))
+    total = sum(_claude_rows(path) for path in files)
+    historical = total - sum(_claude_rows(path) for path in live)
+    return total, live, sub, historical
+
+
 def claude_spent(room: Path) -> float:
     """Every session Claude Code kept for the body's working directory.
 
@@ -108,10 +148,23 @@ def claude_spent(room: Path) -> float:
     each non-alphanumeric character a dash. Subagents keep their own files
     under ``<session>/subagents/``: their spend is the strand's too.
     """
-    folder = claude_projects() / re.sub(r"[^A-Za-z0-9]", "-", str(Path(room).resolve() / "self"))
+    folder = _session_folder(room)
     if not folder.is_dir():
         return 0.0
-    return sum(_claude_rows(path) for path in [*folder.glob("*.jsonl"), *folder.glob("*/subagents/*.jsonl")])
+    now = time.monotonic()
+    state = _SESSIONS.get(folder)
+    # (full_at, marks, live, subagents, total, historical)
+    if state is not None and now - state[0] < HOLD:
+        marks = _session_mark(folder, state[2], state[3])
+        if marks is not None and marks == state[1]:
+            return state[4]
+        if marks is not None and state[1] is not None and marks[0] == state[1][0] and marks[1] == state[1][1]:
+            total = state[5] + sum(_claude_rows(path) for path in state[2])
+            _SESSIONS[folder] = (state[0], marks, state[2], state[3], total, state[5])
+            return total
+    total, live, sub, historical = _sum_sessions(folder)
+    _SESSIONS[folder] = (now, _session_mark(folder, live, sub), live, sub, total, historical)
+    return total
 
 
 def codex_home() -> Path:
@@ -171,8 +224,9 @@ def codex_spent(room: Path) -> float:
 
 READERS = {"claude": claude_spent, "codex": codex_spent}
 
-# A tick reads every live thread; files are read forward, and a thread's sum
-# is reused for this long.
+# A tick reads every live thread. The integer is reused for this long; the
+# session glob under it is not. ``claude_spent`` restates a room only when its
+# live session's stamp moves, or HOLD has passed.
 TTL = 15.0
 _THREADS: dict[tuple[str, str], tuple[float, int | None]] = {}
 
@@ -212,14 +266,14 @@ def allocation(facts, thread: str, opener: str, writers: dict[str, str], default
     """
     if not opener.startswith("thread:"):
         return None
-    key = (id(facts), thread, len(facts), opener, default, door)
-    if key not in _ALLOCATED:
-        _ALLOCATED.clear()
-        _ALLOCATED[key] = _allocation(facts, thread, {opener.removeprefix("thread:"), door}, writers, default)
-    return _ALLOCATED[key]
-
-
-_ALLOCATED: dict[tuple, int] = {}
+    from .project import cached_projection
+    # Once per thread per new letter or lease (``writers`` is the leases' sender
+    # table), not once per body boundary: a one-slot cache keyed on the ledger's
+    # length missed at every renewal and at every other body's thread.
+    parents = {opener.removeprefix("thread:"), door}
+    return cached_projection(facts, "allocation", (thread, opener, default, door),
+                             lambda letters: _allocation(letters, thread, parents, writers, default),
+                             kinds=("letter", "lease"))
 
 
 def _allocation(facts, thread, parents, writers, default) -> int:
@@ -284,7 +338,7 @@ def body_spent(room: Path, shell: str) -> tuple[int | None, int | None]:
 def over_line(thread: str, door: str, spent: int, allocated: int,
               body: int | None = None, boot: int | None = None) -> str:
     """The fact a strand past its allocation reads at the crossing and every +5% (jack ``_over``).
-    Nothing is refused: the boot already spent what a refusal would save (his 10224, 10228)."""
+    Nothing is refused: the boot already spent what a refusal would save (letters 10224 and 10228)."""
     over = (spent - allocated) * 100 // allocated
     this = ("; this body " + format_tokens(body) + (f", its boot {format_tokens(boot)}" if boot else "")) if body else ""
     return (f"budget: thread {thread} is over its allocation by {format_tokens(spent - allocated)} "

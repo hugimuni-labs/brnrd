@@ -3,12 +3,16 @@
 	// board here answers once, on a page of its own, never over the old app. `ask` and `declined` are answered here;
 	// `waiting` is the page between a yes and the loom's first push. The words name what the board part carries
 	// (brr.loom.runtime.board: threads, wishes, letters, and each strand's tool lines as tooltrace caps them).
+	// The buttons carry `border` and `border-amber-700` so /account's skin draws them as its buttons, the yes
+	// as the filled act the section exists for; without a border class that skin draws them borderless, as
+	// text (letter 11758).
 	let {
 		step,
 		lastSeen = null,
 		slow = false,
 		busy = false,
 		failed = false,
+		embedded = false,
 		answer
 	}: {
 		step: 'ask' | 'declined' | 'waiting';
@@ -16,6 +20,7 @@
 		slow?: boolean;
 		busy?: boolean;
 		failed?: boolean;
+		embedded?: boolean;
 		answer: (send: boolean) => void;
 	} = $props();
 
@@ -29,7 +34,7 @@
 	};
 </script>
 
-<main class="consent" data-consent={step}>
+<section class="consent" class:embedded data-consent={step}>
 	{#if step === 'ask'}
 		<h1>Show your board here?</h1>
 		<p>
@@ -45,10 +50,10 @@
 		<p><strong>Not sent:</strong> the contents of your files.</p>
 		<p>You can stop it any time. Stopping deletes the copy here.</p>
 		<div class="acts">
-			<button class="yes" disabled={busy} onclick={() => answer(true)}
-				>Send my board to brnrd.dev</button
+			<button class="yes border border-amber-700" disabled={busy} onclick={() => answer(true)}
+				>Turn on board sharing</button
 			>
-			<button class="no" disabled={busy} onclick={() => answer(false)}>Not now</button>
+			<button class="no border" disabled={busy} onclick={() => answer(false)}>Not now</button>
 		</div>
 	{:else if step === 'declined'}
 		<h1>Your board stays on your machine</h1>
@@ -58,8 +63,8 @@
 			<code>127.0.0.1:&lt;board_port&gt;</code>.
 		</p>
 		<div class="acts">
-			<button class="yes" disabled={busy} onclick={() => answer(true)}
-				>Send my board after all</button
+			<button class="yes border border-amber-700" disabled={busy} onclick={() => answer(true)}
+				>Turn on board sharing</button
 			>
 		</div>
 	{/if}
@@ -67,10 +72,8 @@
 		<p class="failed" role="alert">brnrd.dev did not take the answer. Try again in a moment.</p>
 	{/if}
 	{#if step === 'waiting'}
-		<h1>Waiting for your loom's first push…</h1>
-		<p>
-			Your loom sends the board within a minute of the yes; this page turns into it when it lands.
-		</p>
+		<h1>Waiting for your board…</h1>
+		<p>Your computer is connected. This page opens your board when your computer sends it.</p>
 		{#if slow}
 			<p class="slow">
 				{#if lastSeen}
@@ -81,7 +84,7 @@
 			</p>
 		{/if}
 	{/if}
-</main>
+</section>
 
 <style>
 	.consent {
@@ -90,6 +93,10 @@
 		padding: 0 1.25rem;
 		font-family: ui-monospace, monospace;
 		line-height: 1.55;
+	}
+	.consent.embedded {
+		margin: 0 0 1.5rem;
+		padding: 0;
 	}
 	h1 {
 		font-size: 1.35rem;

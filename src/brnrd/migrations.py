@@ -4,44 +4,176 @@ The service still relies on SQLAlchemy ``create_all`` instead of a full Alembic
 migration stack. ``create_all`` creates missing tables, but it does not evolve
 existing tables. These startup migrations cover the narrow production schema
 skew created while moving fast before launch.
+
+They run in ``create_app``, before uvicorn opens the port, while the previous
+revision is still serving. That is why two rules hold here (deploy-gap,
+2026-12-08):
+
+- **A start with nothing to change takes no table lock a request would wait
+  on.** ``ADD COLUMN IF NOT EXISTS``, ``CREATE INDEX IF NOT EXISTS`` and
+  ``DROP NOT NULL`` take their table lock (ACCESS EXCLUSIVE, or SHARE for an
+  index) *before* they find there is nothing to do. One of them waiting on a
+  long-poll's open read queues every later request on that table behind it:
+  the old revision stops answering while the new one has not opened its
+  port. :class:`_SkipSettled` asks the catalog first and sends only the
+  statements that would change something.
+- **A real change waits for its lock a few seconds at a time, never
+  unbounded.** The transaction runs under ``lock_timeout``; on a lock
+  timeout it rolls back, which releases every lock it held, and tries again.
 """
 
 from __future__ import annotations
 
+import re
+import time
+
 from sqlalchemy import text
 from sqlalchemy.engine import Connection, Engine
+from sqlalchemy.exc import OperationalError
 
 
 _ACCOUNT_REQUIRED_COLUMNS = {"id", "github_id", "github_login", "created_at"}
 
+# How long one statement may queue for its table lock before the whole
+# migration rolls back and lets the live revision's requests through.
+STARTUP_LOCK_TIMEOUT_MS = 3000
+# Attempts and pause between them. 20 x (3 s + 3 s) stays under the ~3.5 min
+# Scaleway gave a revision to open its port on 2026-10-29 (run 40932100352).
+STARTUP_LOCK_ATTEMPTS = 20
+STARTUP_LOCK_PAUSE_S = 3.0
+_LOCK_NOT_AVAILABLE = "55P03"
 
-def run_startup_migrations(engine: Engine) -> None:
+
+def run_startup_migrations(engine: Engine, *, sleep=None) -> None:
     """Apply small, safe, idempotent schema fixes."""
     if engine.dialect.name != "postgresql":
         return
+    sleep = sleep or time.sleep
+    for attempt in range(1, STARTUP_LOCK_ATTEMPTS + 1):
+        try:
+            with engine.begin() as conn:
+                conn.execute(text(f"SET LOCAL lock_timeout = {STARTUP_LOCK_TIMEOUT_MS}"))
+                _apply_migrations(_SkipSettled(conn))
+            return
+        except OperationalError as exc:
+            if _sqlstate(exc) != _LOCK_NOT_AVAILABLE or attempt == STARTUP_LOCK_ATTEMPTS:
+                raise
+            print(
+                f"[brnrd] startup migration waited {STARTUP_LOCK_TIMEOUT_MS} ms for a "
+                f"table lock the live revision holds; rolled back, attempt "
+                f"{attempt + 1}/{STARTUP_LOCK_ATTEMPTS} in {STARTUP_LOCK_PAUSE_S:.0f}s",
+                flush=True,
+            )
+            sleep(STARTUP_LOCK_PAUSE_S)
 
-    with engine.begin() as conn:
-        if _table_exists(conn, "accounts"):
-            _migrate_accounts(conn)
-        if _table_exists(conn, "github_installed_repos"):
-            _migrate_github_installed_repos(conn)
-        if _table_exists(conn, "daemons"):
-            _migrate_daemons(conn)
-            _migrate_daemon_repos(conn)
-        if _table_exists(conn, "runner_wake_requests"):
-            _migrate_runner_wake_requests(conn)
-        if _table_exists(conn, "channel_routes"):
-            _migrate_channel_routes(conn)
-        if _table_exists(conn, "tg_pair_codes"):
-            _migrate_tg_pair_codes(conn)
-        if _table_exists(conn, "events"):
-            _migrate_events(conn)
-        if _table_exists(conn, "repos"):
-            _migrate_repos(conn)
-        if _table_exists(conn, "terms_acceptances") and _table_exists(conn, "accounts"):
-            _migrate_terms_acceptances(conn)
-        if _table_exists(conn, "pair_requests"):
-            _migrate_pair_requests(conn)
+
+def _sqlstate(exc: OperationalError) -> str | None:
+    orig = getattr(exc, "orig", None)
+    return getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+
+
+_ADD_COLUMN = re.compile(
+    r"^\s*ALTER TABLE (\w+) ADD COLUMN IF NOT EXISTS (\w+)\b", re.IGNORECASE
+)
+_DROP_NOT_NULL = re.compile(
+    r"^\s*ALTER TABLE (\w+) ALTER COLUMN (\w+) DROP NOT NULL\s*$", re.IGNORECASE
+)
+_CREATE_INDEX = re.compile(
+    r"^\s*CREATE (?:UNIQUE )?INDEX IF NOT EXISTS (\w+)\b", re.IGNORECASE
+)
+_CREATE_TABLE = re.compile(r"^\s*CREATE TABLE IF NOT EXISTS (\w+)\b", re.IGNORECASE)
+
+
+class _SkipSettled:
+    """A connection that drops idempotent DDL the catalog says is already done.
+
+    Everything else passes through unchanged, including the catalog reads
+    this class makes itself. A statement shape it does not know is sent as
+    written: an unknown shape costs a lock, never a skipped change.
+    """
+
+    def __init__(self, conn: Connection) -> None:
+        self._conn = conn
+        self.skipped: list[str] = []
+
+    def __getattr__(self, name):
+        return getattr(self._conn, name)
+
+    def execute(self, statement, *args, **kwargs):
+        sql = str(statement)
+        if self._settled(sql):
+            self.skipped.append(sql)
+            return None
+        return self._conn.execute(statement, *args, **kwargs)
+
+    def _settled(self, sql: str) -> bool:
+        if m := _ADD_COLUMN.match(sql):
+            return _column_exists(self._conn, m.group(1), m.group(2))
+        if m := _DROP_NOT_NULL.match(sql):
+            return _column_nullable(self._conn, m.group(1), m.group(2))
+        if m := _CREATE_INDEX.match(sql):
+            return _index_exists(self._conn, m.group(1))
+        if m := _CREATE_TABLE.match(sql):
+            return _table_exists(self._conn, m.group(1))
+        return False
+
+
+def _column_nullable(conn: Connection, table_name: str, column_name: str) -> bool:
+    return (
+        conn.execute(
+            text(
+                """
+                SELECT is_nullable
+                FROM information_schema.columns
+                WHERE table_schema = 'public'
+                  AND table_name = :table_name
+                  AND column_name = :column_name
+                """
+            ),
+            {"table_name": table_name, "column_name": column_name},
+        ).scalar_one_or_none()
+        == "YES"
+    )
+
+
+def _index_exists(conn: Connection, index_name: str) -> bool:
+    return bool(
+        conn.execute(
+            text(
+                """
+                SELECT 1
+                FROM pg_indexes
+                WHERE schemaname = 'public'
+                  AND indexname = :index_name
+                """
+            ),
+            {"index_name": index_name},
+        ).scalar_one_or_none()
+    )
+
+
+def _apply_migrations(conn: Connection) -> None:
+    if _table_exists(conn, "accounts"):
+        _migrate_accounts(conn)
+    if _table_exists(conn, "github_installed_repos"):
+        _migrate_github_installed_repos(conn)
+    if _table_exists(conn, "daemons"):
+        _migrate_daemons(conn)
+        _migrate_daemon_repos(conn)
+    if _table_exists(conn, "runner_wake_requests"):
+        _migrate_runner_wake_requests(conn)
+    if _table_exists(conn, "channel_routes"):
+        _migrate_channel_routes(conn)
+    if _table_exists(conn, "tg_pair_codes"):
+        _migrate_tg_pair_codes(conn)
+    if _table_exists(conn, "events"):
+        _migrate_events(conn)
+    if _table_exists(conn, "repos"):
+        _migrate_repos(conn)
+    if _table_exists(conn, "terms_acceptances") and _table_exists(conn, "accounts"):
+        _migrate_terms_acceptances(conn)
+    if _table_exists(conn, "pair_requests"):
+        _migrate_pair_requests(conn)
 
 
 def _table_exists(conn: Connection, table_name: str) -> bool:

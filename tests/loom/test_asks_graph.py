@@ -2,10 +2,10 @@
 import pytest
 
 from brr.daemon2.facts import Fact
-from brr.loom.runtime.home import Home
 from brr.loom.runtime.ledger import append, inject_letter
 from brr.loom.runtime.lifecycle import read_thread
 from brr.loom.runtime.selfrepo import init_self, room
+from _step import home_with_install
 from test_wake import cli, commit, write_thread
 
 DONE = ("Work\n\n## Answer\n\nShipped.\n\n## Done\n\n"
@@ -35,7 +35,7 @@ def loom(tmp_path, monkeypatch):
     commit(root / "self", "threads")
     seat = room(root, "s-aaaa-work").parent
     room(root, "s-aaaa-inbx")
-    home = Home(root, install="aaaa")
+    home = home_with_install(root, "aaaa")
     append(home, Fact(kind="router", by="loom:aaaa", data={"gen": 1}))
     lease(home, "inbox", "s-aaaa-inbx", 1)
     lease(home, "work", "s-aaaa-work", 1)
@@ -82,7 +82,7 @@ def test_asks_lists_buckets_over_every_thread(loom):
     text = run("asks", "--home", str(home.root))
     # The plan is work's person wishes; the ask is not one of them.
     assert "in hand\ninbox · s-aaaa-inbx · plan —\nwork · s-aaaa-work · plan 0/1\n" in text
-    assert f"yours\n{ask} · heard · merge #1? rec: yes · - · waits on operator\n" in text
+    assert f"yours\n{ask} · heard · merge #1? rec: yes · - · their word moves: operator\n" in text
     assert "done\n1 · asks --all\n" in text
     rows = run("asks", "--home", str(home.root), "--all", "--thread", "work")
     assert "work · pr https://example.test/pull/1 — the fix" in rows
@@ -168,5 +168,5 @@ def test_asks_person_wait_uses_main_name_without_changing_opener(loom):
     merge = run("wish", "new", "--room", str(seat), "--say", pr, "--line", "merge #1").strip()
     run("ask", "merge #1? rec: yes", "--room", str(seat), "--for", merge)
     text = run("asks", "--home", str(home.root))
-    assert "waits on Test Human Name" in text
+    assert "their word moves: Test Human Name" in text
     assert read_thread(home, "work")["opened-by"] == "person:test"

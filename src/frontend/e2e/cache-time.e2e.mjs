@@ -48,11 +48,14 @@ for (const browserType of [chromium, webkit]) {
 						p.live[p.strands[0].id] = { open: [{ tool: 'shell', cmd: 'undated open call' }] };
 					}
 					await c.put('/v1/loom/thread/alpha', new Response(JSON.stringify(p)));
-					localStorage.setItem('board.letterview', '["inbox"]');
 				}, broken);
 				await B.page.goto('about:blank');
 				await B.page.goto(B.base);
-				await B.page.waitForSelector('.brd .column.threadcol', { timeout: 5000 });
+				// The index stays held until release(), so an overview here came from the cache at any ceiling.
+				await B.page.waitForSelector('.brd #overview', {
+					state: 'attached',
+					timeout: 30_000
+				});
 				assert.deepEqual(B.errors, []);
 				assert.doesNotMatch(await B.page.locator('.brd').innerText(), /NaN/);
 				assert.equal(await B.page.evaluate(() => window.__board.model.byId.has('undated')), false);
@@ -66,7 +69,7 @@ for (const browserType of [chromium, webkit]) {
 		});
 	}
 
-	test(`${browserType.name()}: render recovery evicts a poisoned cache without a saved inspector`, async () => {
+	test(`${browserType.name()}: render recovery evicts a poisoned cache without a saved outline`, async () => {
 		const B = await open({ browserType, persistent: true, site: cloud });
 		const release = B.loom.holdIndex();
 		const logged = [];
@@ -76,12 +79,15 @@ for (const browserType of [chromium, webkit]) {
 		try {
 			await cacheReady(B.page);
 			await B.page.locator('#say').fill('keep my draft');
+
 			await B.page.evaluate(async () => {
 				const c = await caches.open('brnrd-board');
 				const p = await (await c.match('/v1/loom/thread/alpha')).json();
-				p.wishes[0].stamps = null;
+				// the thread's timeline reads its deliveries on each paint
+				p.wishes[0].results = 42;
 				await c.put('/v1/loom/thread/alpha', new Response(JSON.stringify(p)));
-				localStorage.removeItem('board.place');
+				// a desktop draws a thread only when it is open: alpha is, with no outline saved
+				localStorage.setItem('board.place', JSON.stringify({ opened: 'alpha', open: [] }));
 			});
 			// On the recovery navigation the cache and synchronous flag must already be gone.
 			await B.page.addInitScript(() => {
@@ -103,10 +109,12 @@ for (const browserType of [chromium, webkit]) {
 				{ flag: null, cache: false }
 			);
 			release();
-			await B.page.waitForSelector('.brd .column.threadcol');
+			await B.page.waitForSelector('.brd:not([data-partial]) #overview', { state: 'attached' });
+
 			assert.equal(await B.page.locator('#say').inputValue(), 'keep my draft');
 			assert.ok(
-				logged.some((s) => s.includes('Ledger') || s.includes('WishCard')),
+				// Made reads the same deliveries in the places column, so its scope may be the one that throws first
+				logged.some((s) => /Board: (Overview|Ledger)/.test(s)),
 				`component absent: ${logged}`
 			);
 			assert.equal(await B.page.locator('[data-board-error]').count(), 0);
@@ -133,7 +141,7 @@ for (const browserType of [chromium, webkit]) {
 			});
 			await B.page.waitForTimeout(150);
 			assert.deepEqual(B.errors, []);
-			assert.equal((await B.page.locator('.brd .column.threadcol').count()) > 0, true);
+			assert.equal((await B.page.locator('.brd:not([data-partial]) #overview').count()) > 0, true);
 		} finally {
 			await B.close();
 		}

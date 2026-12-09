@@ -46,9 +46,9 @@ def _script(root: Path) -> str:
     out_path = str(root / "settle-out")
     return f"""import os, subprocess, sys, time
 from pathlib import Path
-from brr.loom.runtime.fakebody import Ctx, _own_thread
+from brr.loom.runtime.fakebody import Ctx
 ctx = Ctx(Path(sys.argv[1]))
-own = _own_thread(ctx.wake())
+own = ctx.thread
 if own == "child":
     (ctx.room / "self" / "left-behind.md").write_text("kept\\n")
     Path({pid_path!r}).write_text(str(os.getpid()))
@@ -64,7 +64,10 @@ proc = subprocess.run(
      "--why", "stop the worker", "--room", str(ctx.room)],
     text=True, capture_output=True,
 )
-Path({out_path!r}).write_text((proc.stdout or "") + (proc.stderr or "") + "\\nrc=%s\\n" % proc.returncode)
+out = Path({out_path!r})
+pending = out.with_suffix(".tmp")
+pending.write_text((proc.stdout or "") + (proc.stderr or "") + "\\nrc=%s\\n" % proc.returncode)
+pending.replace(out)
 while True:
     time.sleep(0.2)
 """

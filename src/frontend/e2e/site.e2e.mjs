@@ -19,7 +19,7 @@ test('loopback keeps the board while parts are missing and never asks for cloud 
 		assert.deepEqual(unwanted(B), []);
 		assert.equal(B.requests.filter((p) => p === '/v1/site').length, 1);
 		B.loom.set(fixture());
-		await B.page.waitForSelector('.brd .column.threadcol');
+		await B.page.waitForSelector('.brd:not([data-partial]) #overview', { state: 'attached' });
 		assert.deepEqual(B.errors, []);
 	} finally {
 		await B.close();
@@ -65,7 +65,7 @@ test('cloud keeps consent; an unavailable declaration keeps the previous flow', 
 			ready: '[data-consent="ask"]'
 		});
 		try {
-			assert.equal(await B.page.locator('[data-home]').count(), 0);
+			assert.equal(new URL(B.page.url()).pathname, '/account');
 			assert.ok(B.requests.includes('/v1/loom/consent'));
 			assert.equal(B.requests.filter((p) => p === '/v1/site').length, 1);
 			assert.deepEqual(B.errors, []);
@@ -81,7 +81,7 @@ test('the page shows its own stamp and offers a reload for a different served bu
 		assert.ok((await B.page.locator('[data-page-version]').innerText()).length > 0);
 		const reload = B.page.getByRole('link', { name: 'newer page on the server, reload' });
 		await reload.click();
-		await B.page.waitForSelector('.brd .column.threadcol');
+		await B.page.waitForSelector('.brd:not([data-partial]) #overview', { state: 'attached' });
 		assert.ok(B.requests.filter((p) => p === '/v1/site').length >= 2);
 		assert.deepEqual(B.errors, []);
 	} finally {
@@ -105,7 +105,7 @@ test('both doors paint cached parts before a delayed site declaration answers', 
 				answered = true;
 			});
 			await B.page.reload();
-			await B.page.waitForSelector('.brd .column.threadcol');
+			await B.page.waitForSelector('.brd:not([data-partial]) #overview', { state: 'attached' });
 			assert.equal(answered, false, 'the board painted while the declaration is still held');
 			const response = B.page.waitForResponse('**/v1/site');
 			release();

@@ -2,10 +2,12 @@
 
 import os
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Callable
 
-from .home import Home, home_of_room, strand_of_room, check_thread_id
+from .home import Home, home_of_room, strand_of_room, check_thread_id, is_git, pinned
 from .ledger import read_facts
 from .merge import _continue, _rebase, _rebasing, send_to_self
 from .port import PortError
@@ -13,6 +15,25 @@ from .project import sender_threads
 from .selfrepo import ReadmeError, git, parse_readme, resolve_clone
 
 CLOSED = {"settled", "retired"}
+
+# What a long read calls as it gets past each thread: the tick's lease renewal.
+# A context variable, so the board's threads never renew for a loop that hangs.
+_PROGRESS: ContextVar[Callable[[], None] | None] = ContextVar("progress", default=None)
+
+
+@contextmanager
+def keeping(hook: Callable[[], None]):
+    token = _PROGRESS.set(hook)
+    try:
+        yield
+    finally:
+        _PROGRESS.reset(token)
+
+
+def progressed() -> None:
+    hook = _PROGRESS.get()
+    if hook is not None:
+        hook()
 DONE_KINDS = ("pr", "issue", "doc", "research", "file", "answer", "post", "action")
 
 
@@ -63,7 +84,7 @@ def read_thread(home: Home, thread: str, ref: str = "main") -> dict:
         # The tick asks this per thread; the pinned snapshot already holds it.
         return dict(main_snapshot(home).get(thread, {}))
     try:
-        if (home.root / "self/.git").exists():
+        if is_git(home.root / "self"):
             proc = git(home.root / "self", "show", f"{ref}:threads/{thread}/README.md", check=False)
             if proc.returncode:
                 return {}
@@ -106,23 +127,40 @@ def land(room: Path, message: str, edit: Callable[[Path], dict[str, str]]) -> No
         raise PortError(outcome.stderr or f"landing {outcome.status}: {', '.join(outcome.files)}")
 
 
+def _with_status(text: str, status: str) -> str:
+    parse_readme(text)
+    lines = text.splitlines(keepends=True)
+    for i in range(1, lines.index("---\n", 1)):
+        if lines[i].split(":", 1)[0].strip() == "status":
+            lines[i] = f"status: {status}\n"
+            break
+    changed = "".join(lines)
+    parse_readme(changed)
+    return changed
+
+
 def land_status(room: Path, thread: str, status: str, message: str) -> None:
     check_thread_id(thread)
 
     def edit(clone):
         path = f"threads/{thread}/README.md"
-        text = (clone / path).read_text()
-        parse_readme(text)
-        lines = text.splitlines(keepends=True)
-        for i in range(1, lines.index("---\n", 1)):
-            if lines[i].split(":", 1)[0].strip() == "status":
-                lines[i] = f"status: {status}\n"
-                break
-        changed = "".join(lines)
-        parse_readme(changed)
-        return {path: changed}
+        return {path: _with_status((clone / path).read_text(), status)}
 
     land(room, message, edit)
+
+
+def reopen_from_board(home: Home, thread: str, wish: str) -> None:
+    """An explicit reopen also brings a settled thread back so it can wake."""
+    from .selfrepo import land_files
+
+    if read_thread(home, thread).get("status") not in CLOSED:
+        return
+    check_thread_id(thread)
+    path = f"threads/{thread}/README.md"
+    clone = home.root / "self"
+    text = git(clone, "show", f"main:{path}").stdout
+    land_files(home.root, {path: _with_status(text, "open")},
+               f"Reopen {thread} at the person's request on {wish}.\n\n")
 
 
 def frontmatter_text(value: str) -> str:
@@ -133,10 +171,13 @@ def frontmatter_text(value: str) -> str:
 def open_thread(room: Path, thread: str, sender: str, text: str,
                 body_choice: str | None = None, repo_sources: tuple[str, ...] | list[str] = (),
                 opened_for: tuple[str, ...] | list[str] = (),
-                wish_lines: dict[str, str] | None = None) -> None:
+                wish_lines: dict[str, str] | None = None, *, may_deliver: bool = False) -> None:
+    from brr.daemon2.facts import Fact
+    from .ledger import append
     from .port import _current_label
     check_thread_id(thread)
-    own = sender_threads(read_facts(home_of_room(room))).get(sender)
+    home = home_of_room(room)
+    own = sender_threads(read_facts(home)).get(sender)
     if own is None:
         raise PortError("send: opening a thread requires a sender with a thread")
     if _current_label(resolve_clone(room), sender).taint:
@@ -172,6 +213,9 @@ def open_thread(room: Path, thread: str, sender: str, text: str,
         return files
 
     land(room, f"open {thread} from thread:{own}", edit)
+    if may_deliver:
+        append(home, Fact(kind="wish.delivery.grant", by=f"strand:{sender}",
+                          data={"thread": thread, "wishes": list(opened_for)}))
     # A thread seated on a repo is a place the ask put work in (library.record).
     from .library import record_repo
     for source in repo_sources:
@@ -314,17 +358,19 @@ def effects(home: Home, stamps, reopened) -> list[str]:
 _closing: dict[tuple[str, str, str], tuple[str, str, str]] = {}
 
 
-def closing_commit(home: Home, thread: str) -> tuple[str, str, str]:
+def closing_commit(home: Home, thread: str, tree: tuple[str, dict[str, str]] | None = None) -> tuple[str, str, str]:
     """The commit that last changed the status line: (sha, why, writing strand).
 
     The loom asks on every tick, and the search walks the README's whole
-    history, so the answer is kept per README blob on main.
+    history, so the answer is kept per README blob on main. A loop over many
+    threads passes the ``main_tree`` it read once.
     """
     path = f"threads/{thread}/README.md"
-    _, blobs = main_tree(home.root / "self")
+    _, blobs = tree or main_tree(home.root / "self")
     blob = blobs.get(path, "")
     key = (str(home.root), thread, blob)
     if key not in _closing:
+        progressed()
         _closing[key] = _closing_commit(home, path)
     return _closing[key]
 
@@ -345,9 +391,12 @@ _SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 
 
 _TIPS = {}
+#: Each repo's two ref files as strings: the tick asks hundreds of times, and building the
+#: two ``Path`` objects cost more than the two stats.
+_REF_FILES: dict = {}
 
 
-def _ref_stat(path: Path):
+def _ref_stat(path: str):
     try:
         st = os.stat(path)
     except OSError:
@@ -359,8 +408,16 @@ def main_tip(repo: Path) -> str:
     """The commit main names. Read from the ref itself when it can be: the
     tick asks many times, and a git process each time was most of its cost.
     The ref files are reread only when one is replaced or rewritten: git
-    renames a new ref into place, so its inode or mtime always moves."""
-    key = (_ref_stat(repo / ".git/refs/heads/main"), _ref_stat(repo / ".git/packed-refs"))
+    renames a new ref into place, so its inode or mtime always moves.
+    Inside :func:`~.home.one_main` the ref is read once for the block."""
+    return pinned(("tip", repo), lambda: _main_tip(repo))
+
+
+def _main_tip(repo: Path) -> str:
+    files = _REF_FILES.get(repo)
+    if files is None:
+        files = _REF_FILES[repo] = (str(repo / ".git/refs/heads/main"), str(repo / ".git/packed-refs"))
+    key = (_ref_stat(files[0]), _ref_stat(files[1]))
     cached = _TIPS.get(repo)
     if cached and cached[0] == key and (key[0] or key[1]):
         return cached[1]
@@ -419,7 +476,7 @@ def main_snapshot(home: Home, tree: tuple[str, dict[str, str]] | None = None) ->
     commit landing between two reads cannot split one view across two tips.
     """
     repo = home.root / "self"
-    if (repo / ".git").exists():
+    if is_git(repo):
         ref, blobs = tree or main_tree(repo)
         cached = _MAIN_SNAPSHOTS.get(repo)
         if cached and cached[0] == ref:
@@ -429,6 +486,7 @@ def main_snapshot(home: Home, tree: tuple[str, dict[str, str]] | None = None) ->
         blobs = {p.relative_to(repo).as_posix(): "" for p in (repo / "threads").glob("*/README.md")}
     result = {}
     for path, blob in blobs.items():
+        progressed()
         parts = path.split("/")
         if len(parts) == 3 and parts[2] == "README.md":
             try:
@@ -437,7 +495,7 @@ def main_snapshot(home: Home, tree: tuple[str, dict[str, str]] | None = None) ->
                 continue
             if data:
                 result[parts[1]] = data
-    if (repo / ".git").exists():
+    if is_git(repo):
         _MAIN_SNAPSHOTS[repo] = (ref, result)
         for key in [k for k in _READMES if k[0] == repo and blobs.get(f"threads/{k[1]}/README.md") != k[2]]:
             del _READMES[key]

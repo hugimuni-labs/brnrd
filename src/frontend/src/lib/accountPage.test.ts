@@ -1,11 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { after, test } from 'node:test';
-import { compile } from 'svelte/compiler';
-import { render } from 'svelte/server';
-import { ACCOUNT_PATH, loginFor, readAccount } from './accountPage.ts';
+import { test } from 'node:test';
+import { ACCOUNT_PATH, githubReturn, loginFor, readAccount } from './accountPage.ts';
 import { cloudOnly } from './site.ts';
 
 function reposFetch(status: number, body: unknown): typeof fetch {
@@ -23,7 +18,38 @@ test('a signed-in read carries the GitHub login the deletion confirm needs', asy
 	const read = await readAccount(
 		reposFetch(200, { account: { id: 1, github_login: 'octo' }, connected_repos: [] })
 	);
-	assert.deepEqual(read, { kind: 'authed', githubLogin: 'octo' });
+	assert.deepEqual(read, {
+		kind: 'authed',
+		githubLogin: 'octo',
+		messengerDoors: [],
+		github: { notice: null, repos: [], installUrl: '' }
+	});
+});
+
+test('the GitHub App return is read here: its notice and the repos the App reaches', async () => {
+	let asked = '';
+	const fetchImpl = (async (url: string) => {
+		asked = String(url);
+		return {
+			ok: true,
+			status: 200,
+			json: async () => ({
+				account: { github_login: 'octo' },
+				notice: 'GitHub installations synced.',
+				installed_repos: [{ repo_full_name: 'octo/app' }],
+				install_url: 'https://github.com/apps/brnrd-dev/installations/new'
+			})
+		};
+	}) as unknown as typeof fetch;
+	const params = githubReturn('?installation_id=42&notice=github-synced');
+	const read = await readAccount(fetchImpl, params);
+	assert.equal(asked, '/v1/dashboard/repos?notice=github-synced&installation_id=42&view=account');
+	assert.ok(read.kind === 'authed');
+	assert.equal(read.github.notice, 'GitHub installations synced.');
+	assert.deepEqual(read.github.repos, ['octo/app']);
+	// A plain visit shows no stale notice.
+	const plain = await readAccount(fetchImpl, githubReturn(''));
+	assert.ok(plain.kind === 'authed' && plain.github.notice === null);
 });
 
 test('a 401 reads as anonymous, so the page sends the visitor to sign in', async () => {
@@ -43,26 +69,4 @@ test('the sign-in comes back to the account page', () => {
 
 test('a local loom does not offer the account page', () => {
 	assert.ok(cloudOnly(ACCOUNT_PATH));
-});
-
-// LoomEmpty is the first page a new account sees: it must reach /account.
-const here = dirname(fileURLToPath(import.meta.url));
-const generated = join(here, '.loomEmpty.generated.mjs');
-after(() => rmSync(generated, { force: true }));
-
-test('the empty loom links to the account page', async () => {
-	const source = readFileSync(join(here, 'LoomEmpty.svelte'), 'utf8');
-	const compiled = compile(source, { generate: 'server', runes: true, name: 'LoomEmpty' });
-	const runnable = compiled.js.code.replace(
-		/import\s*\{[^}]*\}\s*from\s*'\$app\/paths';/,
-		'const resolve = (path) => path;'
-	);
-	writeFileSync(generated, runnable);
-	try {
-		const module = await import(`${generated}?t=${process.pid}`);
-		const html = render(module.default).body;
-		assert.ok(/<a[^>]*href="\/account"[^>]*>account<\/a>/.test(html), 'no account link');
-	} finally {
-		rmSync(generated, { force: true });
-	}
 });

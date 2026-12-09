@@ -21,7 +21,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from .config import ConfigError, load_config, resolve_secret
 from .home import check_thread_id, home_of_room, strand_of_room
@@ -78,7 +78,8 @@ def push_command(source: str, branch: str, forge_token: str | None,
     return remote_command(source, ["push", "--", source, refspec], forge_token)
 
 
-def remote_command(source: str, tail: list[str], forge_token: str | None,
+def remote_command(source: str, tail: list[str], forge_token: str | None, *,
+                   token_key: str = "forge_token",
                    ) -> tuple[list[str], dict[str, str], str, str]:
     """``(git arguments, environment, lane, note)`` for one git call that
     talks to ``source``; ``tail`` is the call itself (``push``, ``ls-remote``,
@@ -104,7 +105,7 @@ def remote_command(source: str, tail: list[str], forge_token: str | None,
         try:
             token = resolve_secret(forge_token)
         except ConfigError as exc:
-            raise PublishError(f"publish: forge_token {forge_token}: {exc}") from None
+            raise PublishError(f"publish: {token_key} {forge_token}: {exc}") from None
         host = parts.hostname + (f":{parts.port}" if parts.port else "")
         env["GIT_CONFIG_GLOBAL"] = os.devnull
         env["GIT_CONFIG_NOSYSTEM"] = "1"
@@ -564,9 +565,12 @@ class Claimed:
 
 
 #: The line a pull request's body carries once ``publish --pr`` recorded it.
-_FOOTER = re.compile(r"^Opened by resident brnrd\b", re.M)
+#: A linked footer still starts here, so ``sign`` and ``verify.with_line`` keep matching old and new bodies.
+_FOOTER = re.compile(r"^(?:Opened by resident brnrd\b|Attributed to .+ · install [0-9a-f]{4}\b)", re.M)
 #: Wish ids a footer names before it counts the rest.
 _WISHES = 3
+#: The cloud dashboard. A configured gate means this install's board is there.
+_CLOUD_DASHBOARD = "https://brnrd.dev"
 
 
 class _Forge:
@@ -602,42 +606,121 @@ def _forge_for(home, source: str) -> _Forge | None:
     return _Forge(GitHubChecks(load_config(home.root).forge_token)._token, repo)
 
 
-def footer(who: _Caller) -> str:
-    """Whose the pull request is: the resident, the person its wishes came from,
-    the install, the thread and its wishes, read from the ledger."""
+def dashboard_base(home) -> str | None:
+    """Where a footer link opens the thread page.
+
+    The cloud dashboard when this install has a cloud gate, else the local
+    board on ``board_port``, else nowhere and the footer stays plain text.
+    """
+    try:
+        config = load_config(home.root)
+    except (ConfigError, OSError):
+        return None
+    from .gates import state_dir
+    if state_dir(home.root, config) is not None:
+        return _CLOUD_DASHBOARD
+    port = str(config.board_port or "").strip()
+    if port.isdigit() and int(port) > 0:
+        return f"http://127.0.0.1:{int(port)}"
+    return None
+
+
+def _person_letter(letters, say) -> bool:
+    letter = letters.get(say.letter)
+    sender = str((letter.data if letter else {}).get("from") or "")
+    return sender.startswith("person:")
+
+
+def _verified_ids(wishes, letters) -> set[str]:
+    """Wishes whose says resolve to a person's letter. A missing letter is not provenance."""
+    return {w.id for w in wishes if any(_person_letter(letters, say) for say in w.says)}
+
+
+def _thread_url(base: str, thread: str, wish: str | None = None) -> str:
+    url = f"{base}/dashboard/thread/{quote(thread, safe='')}"
+    if wish is None:
+        return url
+    return url + "?wish=" + quote(wish, safe="")
+
+
+def _link(label: str, url: str) -> str:
+    return f"[{label}]({url})"
+
+
+def wish_provenance(facts, thread: str) -> tuple[list, list[str], set[str]]:
+    """The thread’s person wishes, their public names and verified wish IDs."""
     from .wishes import told
-    found = [w for w in told(who.facts).values() if w.thread == who.thread and w.sender == "person"]
+    found = [w for w in told(facts).values() if w.thread == thread and w.sender == "person"]
     found.sort(key=lambda w: w.born)
-    letters = {str(f.data.get("id", f.id)): f for f in who.facts if f.kind == "letter"}
+    letters = {str(f.data.get("id", f.id)): f for f in facts if f.kind == "letter"}
     people: list[str] = []
     for wish in found:
         for say in wish.says:
-            letter = letters.get(say.letter)
-            sender = str((letter.data if letter else {}).get("from") or "")
-            name = sender.removeprefix("person:")
-            if sender.startswith("person:") and name not in people:
+            if not _person_letter(letters, say):
+                continue
+            name = str(letters[say.letter].data.get("from") or "").removeprefix("person:")
+            if name not in people:
                 people.append(name)
+    return found, people, _verified_ids(found, letters)
+
+
+def footer(who: _Caller) -> str:
+    """Whose the pull request is: the resident, the person its wishes came from,
+    the install, the thread and its wishes, read from the ledger.
+
+    The thread name and each verified wish id are links when a dashboard base
+    exists. The request text stays off the line. No verified wish: plain text,
+    the same as no base.
+    """
+    found, people, verified = wish_provenance(who.facts, who.thread)
+    base = dashboard_base(who.home) if verified else None
+    thread = _link(who.thread, _thread_url(base, who.thread)) if base else who.thread
     parts = ["Opened by resident brnrd" + (f" for {', '.join(people)}" if people else ""),
-             f"install {who.home.install_id()}", f"thread {who.thread}"]
+             f"install {who.home.install_id()}", f"thread {thread}"]
     # A long thread has said many wishes: the open ones name the work, a few at most.
     named = [w.id for w in found if w.open] or [w.id for w in found]
     if named:
+        bits = [_link(wid, _thread_url(base, who.thread, wid)) if base and wid in verified else wid
+                for wid in named[:_WISHES]]
         more = len(named) - _WISHES
-        parts.append(f"wish {', '.join(named[:_WISHES])}" + (f" +{more}" if more > 0 else ""))
+        parts.append("wish " + ", ".join(bits) + (f" +{more}" if more > 0 else ""))
     return " · ".join(parts)
+
+
+def cost_lines(who: _Caller) -> str:
+    """With ``cost_on_pr = "on"``: each open wish's cost so far, a paragraph above the footer.
+    Off by default, and empty on any failure to count: the footer never waits on a meter."""
+    try:
+        if load_config(who.home.root).cost_on_pr != "on":
+            return ""
+        from .cost import line, wish_cost
+        found, _people, _verified = wish_provenance(who.facts, who.thread)
+        named = [w.id for w in found if w.open] or [w.id for w in found]
+        rows = []
+        for ident in named[:_WISHES]:
+            counted = wish_cost(who.home, who.facts, ident)
+            if counted is not None:
+                rows.append(f"{ident} so far: {line(counted)}")
+        return "\n".join(rows) + "\n\n" if rows else ""
+    except Exception:  # noqa: BLE001 - a meter never costs the footer
+        return ""
 
 
 def sign(body: str, line: str, who: str) -> str:
     """``body`` with ``line`` above its brnrd marker, once: a body that carries
     a footer already is left as it is. No marker: the line and one, at the end."""
     from .comments import MARK, _MARKED
-    if _FOOTER.search(body):
+    content = body.rstrip()
+    marker = MARK.format(who=who)
+    for match in _MARKED.finditer(content):
+        before = content[:match.start()].rstrip()
+        if _FOOTER.match(before.rsplit("\n", 1)[-1]):
+            return body  # Also keep a signed body with text appended below its marker.
+        if match.end() == len(content):
+            content, marker = before, body[match.start():]
+    if _FOOTER.match(content.rsplit("\n", 1)[-1]):
         return body
-    found = list(_MARKED.finditer(body))
-    if not found:
-        return body.rstrip() + ("\n\n" if body.strip() else "") + line + "\n\n" + MARK.format(who=who)
-    at = found[-1].start()
-    return body[:at].rstrip() + ("\n\n" if body[:at].strip() else "") + line + "\n\n" + body[at:]
+    return content + ("\n\n" if content else "") + line + "\n\n" + marker
 
 
 def _sign_pr(who: _Caller, source: str, number: int) -> str:
@@ -650,7 +733,7 @@ def _sign_pr(who: _Caller, source: str, number: int) -> str:
         if forge is None:
             return ""
         old = forge.body(number)
-        new = sign(old, footer(who), who.home.install_id())
+        new = sign(old, cost_lines(who) + footer(who), who.home.install_id())
         if new != old:
             forge.set_body(number, new)
     except Exception as exc:  # noqa: BLE001 - any forge failure is said, not raised

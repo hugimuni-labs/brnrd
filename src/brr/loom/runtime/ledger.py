@@ -15,6 +15,7 @@ from brr.daemon2.facts import Fact, keep, union
 
 from .home import Home, mint, thread_of
 from .registry import admit, resource_of
+from .tally import counted
 
 
 class LedgerConflict(RuntimeError):
@@ -40,12 +41,13 @@ def _freeze(data: dict) -> dict:
 # The loom's own file, not a strand's. One writer: the router, except a
 # strand's loom still records that strand's exit and a person asks for a machine.
 _LOOM_KINDS = {
-    "connector.declared",
+    "connector.declared", "loom.github-credential",
     "letter.presence", "lease", "released", "attention", "router", "router.renewed",
     "speech", "speech.part", "thread.closed", "attempt.ended", "port.drained", "letter.disposed", "letter.due",
-    "loom.started", "home.migrated", "loom.degraded", "loom.recovered", "loom.moved", "loom.pruned", "lease.fenced", "lease.handed", "machines.prefer", "machines.pin", "machines.name", "self.healed",
+    "loom.started", "home.migrated", "loom.degraded", "loom.recovered", "loom.moved", "loom.pruned", "loom.stopped", "lease.fenced", "lease.handed", "machines.prefer", "machines.pin", "machines.name", "self.healed",
     "update.offered", "update.decided", "update.checked",
     "library.problem", "library.cleared", "place.offered", "interview.offer", "interview.offered",
+    "board.post", "draft", "draft.sent", "draft.dropped", "aside",
 }
 
 
@@ -65,6 +67,8 @@ def fact_filename(fact: Fact) -> str:
     if ((fact.kind in {"source", "blob", "note"} and fact.by.startswith("loom:"))
             or (fact.kind == "note" and fact.by.startswith("person:"))):
         return "loom.jsonl"
+    if fact.kind == "block.lifted":
+        return "loom.jsonl"
     if resource_of(fact.kind) == "wish" and fact.by.startswith(("person:", "loom:")):
         return "loom.jsonl"
     if fact.kind in _LOOM_KINDS or resource_of(fact.kind) == "confirm":
@@ -78,12 +82,13 @@ def fact_filename(fact: Fact) -> str:
 
 
 #: A ledger row written before a rename, in today's words (10052: molt became reincarnate).
-_FRESH = ("Fresh molt: start from main.", "Fresh reincarnation: start from main.")
+FRESH_MOLT = "Fresh molt: start from main."
+LEGACY_FRESH_MOLT = "Fresh reincarnation: start from main."
 
 
 def renamed(row: dict) -> dict:
     """The one place an old name is read: kind ``molt``, a letter's ``molt`` marker, the
-    ``molted`` ending and the fresh control text come back as ``reincarnate``'s."""
+    ``molted`` ending map to the existing schema. Fresh control letters use molt wording."""
     kind, data = row.get("kind"), row.get("data")
     if kind == "molt":
         row = {**row, "kind": "reincarnate"}
@@ -92,14 +97,14 @@ def renamed(row: dict) -> dict:
             data = {("reincarnate" if key == "molt" else key): value for key, value in data.items()}
         if kind == "attempt.ended" and data.get("cause") == "molted":
             data = {**data, "cause": "reincarnated"}
-        if kind == "letter" and data.get("body") == _FRESH[0]:
-            data = {**data, "body": _FRESH[1]}
+        if kind == "letter" and data.get("reincarnate") and data.get("body") == LEGACY_FRESH_MOLT:
+            data = {**data, "body": FRESH_MOLT}
         if data is not row.get("data"):
             row = {**row, "data": data}
     return row
 
 
-def read_file(path: Path) -> list[Fact]:
+def read_file(path: Path, select=None) -> list[Fact]:
     """Parse one jsonl file, skipping a trailing line the process didn't finish."""
     raw = path.read_bytes()
     if not raw:
@@ -107,11 +112,15 @@ def read_file(path: Path) -> list[Fact]:
     if not raw.endswith(b"\n"):
         cut = raw.rfind(b"\n")
         raw = raw[:cut + 1] if cut >= 0 else b""
-    facts = []
-    for line in raw.decode().splitlines():
-        if line.strip():
-            facts.append(Fact.from_row(renamed(json.loads(line))))
-    return facts
+    return _parse_lines(raw, select)
+
+
+def _parse_lines(raw: bytes, select=None) -> list[Fact]:
+    if select is None:
+        lines = raw.decode().splitlines()
+    else:
+        lines = (line for line in raw.split(b"\n") if select(line))
+    return [Fact.from_row(renamed(json.loads(line))) for line in lines if line.strip()]
 
 
 def read_facts(home: Home) -> list[Fact]:
@@ -183,6 +192,8 @@ class LedgerView(list):
         self.cache = {}
         self.merged_kinds = {}
         self.semantic_revision = 0
+        # Repairs so far: a key built from kind counts adds it, since a rebuild can shrink a kind.
+        self.rebuilds = 0
         self.reducer = None
         self.delta = ()
         self.reset = True
@@ -266,12 +277,13 @@ class LedgerView(list):
             ordered = union(self, delta, duplicates=duplicates)
             fresh = LedgerView(ordered)
             fresh.duplicates = duplicates
-            prior = self.revision
+            prior, rebuilds = self.revision, self.rebuilds
             self.__dict__.clear()
             self.__dict__.update(fresh.__dict__)
             super().clear()
             super().extend(fresh)
             self.revision = prior + 1
+            self.rebuilds = rebuilds + 1
             self.delta = tuple(ordered)
             self.reset = True
         else:
@@ -315,8 +327,24 @@ class LedgerView(list):
         self.letter_projections[name] = (inputs, counts, result)
         return result
 
-    def project(self, name, inputs, build):
+    def project(self, name, inputs, build, kinds=None):
+        """``build(self)`` once per change to what it reads, else the last result.
+
+        ``kinds`` declares what it reads: ``build`` then gets only those rows, in
+        ledger order, and an append of any other kind (a renewal, a receipt)
+        keeps the result. Without ``kinds`` a name falls back to the table below,
+        then to ``semantic_revision``: any fact but a renewal rebuilds it.
+        """
         from .wishes import WISH_KINDS
+
+        if kinds is not None:
+            kinds = tuple(kinds)
+            revision = tuple(len(self.by_kind[kind]) for kind in kinds)
+            key = (name, inputs)
+            prior = self.cache.get(key)
+            if prior is None or prior[0] != revision:
+                self.cache[key] = (revision, build(kind_facts(self, *kinds)))
+            return self.cache[key][1]
 
         dependencies = {
             'senders': ('lease',),
@@ -324,7 +352,6 @@ class LedgerView(list):
             'attachments': ('source', 'blob', 'letter'),
             'reply-context': ('source', 'letter'),
             'letters-by-sender': ('letter',),
-            'wishes': WISH_KINDS,
         }
         if name == 'body-state':
             revision = len(self.by_body[inputs[:2]])
@@ -399,7 +426,9 @@ class LedgerReader:
     new view, so a walker on another thread never sees one half-rebuilt.
     """
 
-    def __init__(self):
+    def __init__(self, *, select=None):
+        # A read-only projection can discard unrelated JSONL rows before decoding.
+        self.select = select
         self.streams = {}
         self.listing = (None, [])
         self.ordered = LedgerView()
@@ -432,6 +461,7 @@ class LedgerReader:
             self.seen = (root, marker, now)
             return view
 
+    @counted("scan")
     def _scan(self, root: str) -> LedgerView:
         # Path.glob plus a Path sort costs more than the stats below; keep the parts order.
         names = sorted((directory, name) for directory in _names(root, dirs=True)
@@ -482,15 +512,14 @@ class LedgerReader:
                     handle.seek(0)
                     raw = handle.read()
                 complete = raw[:raw.rfind(b"\n") + 1]
-                added = [Fact.from_row(renamed(json.loads(line)))
-                         for line in complete.decode().splitlines() if line.strip()]
+                added = _parse_lines(complete, self.select)
                 tail = ((prior[3] if prior is not None and offset else b"") + complete)[-TAIL:]
                 streams[path] = (stamp, offset + len(complete), str(path), tail)
                 additions.extend(added)
         if changed:
             if repair:
                 duplicates = []
-                self.ordered = LedgerView(union(*(read_file(path) for path in paths),
+                self.ordered = LedgerView(union(*(read_file(path, self.select) for path in paths),
                                                 duplicates=duplicates))
                 self.ordered.duplicates = duplicates
             else:
@@ -615,6 +644,7 @@ def _heal_tail(path: Path) -> None:
 ON_CONTENDED = None
 
 
+@counted("append")
 def append(home: Home, fact: Fact) -> Fact:
     """Append ``fact``. Same id + same content is a no-op; different content raises.
 

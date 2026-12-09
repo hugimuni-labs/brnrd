@@ -438,6 +438,6 @@ def test_uncommitted_edits_are_named_with_the_way_on(tmp_path: Path) -> None:
     with pytest.raises(SendError) as refused:
         send_to_self(left)
     text = str(refused.value)
-    assert "memory/scars/a.md" in text and "commit -am" in text
+    assert "memory/scars/a.md" in text and "add --sparse -u" in text
     commit(left, "more a")
     assert send_to_self(left).status == "merged"

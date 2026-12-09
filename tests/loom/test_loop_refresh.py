@@ -1,4 +1,5 @@
 """Clock refresh and recovery run through the process loop."""
+import gc
 import os
 import sys
 import threading
@@ -10,6 +11,30 @@ from brr.loom.runtime import config, loom, usage
 from brr.loom.runtime.home import Home
 from brr.loom.runtime.ledger import read_facts
 from _step import write_thread
+
+
+@pytest.mark.parametrize(("initial", "during"), [(2000, 7000), (0, 0), (9000, 9000)])
+def test_loom_cli_ticks_with_a_larger_gc_budget(tmp_path, monkeypatch, initial, during):
+    from brr.loom.runtime import verbs_loom
+
+    write_thread(tmp_path, 'brnrd', 'Brnrd', 'quit-now')
+    monkeypatch.setattr(usage, 'shells', lambda home: ())
+    seen = []
+
+    def after_tick(*args):
+        seen.append(gc.get_threshold())
+        return True
+
+    monkeypatch.setattr(loom, '_pause', after_tick)
+    thresholds = gc.get_threshold()
+    gc.set_threshold(initial, 11, 12)
+    try:
+        assert verbs_loom._loom(['--home', str(tmp_path), '--adapter', 'fake']) == 0
+        assert seen == [(during, 11, 12)]
+        assert any(f.kind == "router" for f in read_facts(Home(tmp_path)))
+        assert gc.get_threshold() == (initial, 11, 12)
+    finally:
+        gc.set_threshold(*thresholds)
 
 
 def test_bad_config_keeps_inputs_and_ticks_on_last_good_snapshot(tmp_path, monkeypatch):
@@ -137,7 +162,7 @@ def test_lease_config_change_fences_before_next_input_or_route(tmp_path, monkeyp
 def test_taken_board_port_reaches_the_boundary_without_stopping_the_loop(tmp_path, monkeypatch):
     import socket
     from brr.loom.runtime.board import Parts
-    from brr.loom.runtime.health import degraded_line
+    from brr.loom.runtime.health import body_line
 
     write_thread(tmp_path, 'brnrd', 'Brnrd', 'quit-now')
     stop = threading.Event()
@@ -158,8 +183,36 @@ def test_taken_board_port_reaches_the_boundary_without_stopping_the_loop(tmp_pat
         path = tmp_path / 'loom/config.toml'
         path.write_text(path.read_text() + f'\nboard_port = "{port}"\n')
         loom.run(tmp_path, stop=stop, tick=.001)
-    facts = read_facts(Home(tmp_path))
-    line = degraded_line(facts)
+    home = Home(tmp_path)
+    line = body_line(read_facts(home), home.install_id())
     assert ticks == [True]
-    assert 'board since' in line and f'board port {port}:' in line
+    assert 'body: board ' in line and f'board port {port}:' in line
     assert 'Address already in use' in line
+
+
+def test_started_board_logs_its_url_and_status_shows_it(tmp_path, monkeypatch):
+    import socket
+    from brr.loom.runtime import service
+    from brr.loom.runtime.board import Parts
+
+    write_thread(tmp_path, 'brnrd', 'Brnrd', 'quit-now')
+    stop = threading.Event()
+    seen = []
+    monkeypatch.setattr(usage, 'shells', lambda home: ())
+    monkeypatch.setattr(Parts, 'run', lambda self: None)
+    monkeypatch.setenv('BRNRD_FRONTEND_DIR', str(tmp_path / 'no-build'))
+
+    def step(*args):
+        seen.append(service._board_line(tmp_path))
+        stop.set()
+
+    monkeypatch.setattr(loom, 'tick_once', step)
+    with socket.socket() as probe:
+        probe.bind(('127.0.0.1', 0))
+        port = probe.getsockname()[1]
+    path = tmp_path / 'loom/config.toml'
+    path.write_text(path.read_text() + f'\nboard_port = "{port}"\n')
+    loom.run(tmp_path, stop=stop, tick=.001)
+    url = f'http://127.0.0.1:{port}'
+    assert seen == [f'board: {url}']
+    assert f'board: serving {url}' in (tmp_path / 'loom/loom.log').read_text()

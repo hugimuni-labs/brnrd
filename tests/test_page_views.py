@@ -41,6 +41,8 @@ def test_path_allowlist():
     assert counted_path("/pricing?utm=x") == "/pricing"
     assert counted_path("/learn/install") == "/learn/install"
     assert counted_path("/log/2026-09-20") == "/log/2026-09-20"
+    assert counted_path("/install") == "/install"
+    assert counted_path("/install.sh") == "/install"
     for nope in ("/dashboard", "/v1/accounts", "/login", "/runs", "/learn/a/b/c/d", "/learn/<x>", "/" + "a" * 80):
         assert counted_path(nope) is None
 
@@ -75,6 +77,45 @@ def test_public_get_is_counted_and_only_as_a_counter(tmp_path):
     }
     dumped = repr([vars(r) for r in _rows(app)])
     assert "a@b.c" not in dumped and "email" not in dumped and "item?id" not in dumped
+
+
+def test_installer_downloads_fold_into_one_install_row(tmp_path):
+    script = tmp_path / "install.sh"
+    script.write_text("#!/bin/sh\necho brnrd\n")
+    build = tmp_path / "build"
+    build.mkdir()
+    (build / "index.html").write_text("<!doctype html><title>brnrd</title>")
+    app = create_app(Settings(
+        database_url=f"sqlite:///{tmp_path}/pv.db", frontend_dir=str(build), installer_path=str(script),
+    ))
+    with TestClient(app) as c:
+        assert c.get("/install", headers={"user-agent": "curl/8.4.0"}).text.startswith("#!/bin/sh")
+        assert c.get("/install.sh?v=1", headers={"user-agent": "curl/8.4.0"}).status_code == 200
+        assert c.get("/install", headers={"user-agent": CHROME, "referer": "https://brnrd.dev/pricing"}).status_code == 200
+        assert c.get("/install", headers={"user-agent": "Googlebot/2.1"}).status_code == 200
+        assert c.head("/install", headers={"user-agent": "curl/8.4.0"}).status_code == 200
+        assert c.head("/install.sh", headers={"user-agent": "curl/8.4.0"}).status_code == 200
+    rows = {(r.path, r.referer_host, r.ua_family, r.status, r.views) for r in _rows(app)}
+    assert rows == {
+        ("/install", "", "curl", 200, 2),
+        ("/install", "brnrd.dev", "chrome", 200, 1),
+        ("/install", "", "bot", 200, 1),
+    }, rows
+
+
+def test_a_signed_in_request_is_not_a_landing_view(tmp_path):
+    # "/" is the landing for a stranger and the board for a signed-in person: one document.
+    app = _app(tmp_path)
+    with TestClient(app) as c:
+        assert c.get("/", headers={"user-agent": CHROME}).status_code == 200
+        assert c.get("/", headers={"user-agent": CHROME, "cookie": "brnrd_session=tok"}).status_code == 200
+        assert c.get("/pricing", headers={"user-agent": CHROME, "cookie": "theme=dark; brnrd_session=tok"}).status_code == 200
+        # another cookie, an empty one and a name that only ends the same are a stranger's
+        assert c.get("/", headers={"user-agent": CHROME, "cookie": "theme=dark"}).status_code == 200
+        assert c.get("/", headers={"user-agent": CHROME, "cookie": "brnrd_session="}).status_code == 200
+        assert c.get("/", headers={"user-agent": CHROME, "cookie": "not_brnrd_session=tok"}).status_code == 200
+    rows = {(r.path, r.views) for r in _rows(app)}
+    assert rows == {("/", 4)}, rows
 
 
 def test_uncounted_requests_leave_no_row(tmp_path):
@@ -118,6 +159,56 @@ def test_funnel_script_table(tmp_path, capsys):
     assert out[3].split()[:3] == ["2026-09-19", "/learn/install", "1"]
     funnel.main(["--database-url", f"sqlite:///{tmp_path}/pv.db", "--day", "2026-09-19", "--include-bots"])
     assert " 14 " in capsys.readouterr().out
+
+
+def test_campaign_paths_drop_real_pages_and_keep_hi():
+    from brnrd.config import Settings, campaign_paths_from
+
+    assert campaign_paths_from(None) == ("/hi",)
+    assert campaign_paths_from(" /XPost, /pricing, /new, /a-, /nope/two, /hi ") == ("/hi", "/xpost")
+    assert campaign_paths_from("/pricing") == ("/hi",)
+    assert campaign_paths_from("/x") == ("/hi", "/x")
+    assert Settings(campaign_paths=("/pricing", "/xpost")).campaign_paths == ("/hi", "/xpost")
+
+
+def test_hi_stays_when_campaign_paths_names_another(tmp_path, monkeypatch):
+    monkeypatch.setenv("BRNRD_CAMPAIGN_PATHS", "/x")
+    build = tmp_path / "build"
+    build.mkdir()
+    (build / "index.html").write_text("<!doctype html><title>brnrd</title>")
+    app = create_app(Settings(
+        database_url=f"sqlite:///{tmp_path}/pv.db",
+        frontend_dir=str(build),
+    ))
+    assert app.state.settings.campaign_paths == ("/hi", "/x")
+    with TestClient(app) as c:
+        response = c.get("/hi", follow_redirects=False)
+        assert response.status_code == 302
+        assert response.headers["location"] == "/"
+        assert c.get("/x", follow_redirects=False).status_code == 302
+
+
+def test_a_configured_campaign_path_counts_and_sets_no_cookie(tmp_path):
+    build = tmp_path / "build"
+    build.mkdir()
+    (build / "index.html").write_text("<!doctype html><title>brnrd</title>")
+    app = create_app(Settings(
+        database_url=f"sqlite:///{tmp_path}/pv.db",
+        frontend_dir=str(build),
+        campaign_paths=("/hi", "/xpost"),
+    ))
+    with TestClient(app) as c:
+        headers = {"referer": "https://t.co/secret?q=1", "user-agent": CHROME}
+        response = c.get("/xpost?from=x", headers=headers, follow_redirects=False)
+        assert response.status_code == 302
+        assert response.headers["location"] == "/"
+        assert response.headers["cache-control"] == "no-store"
+        assert "set-cookie" not in response.headers
+    rows = _rows(app)
+    assert [(r.path, r.referer_host, r.ua_family, r.status, r.views) for r in rows] == [
+        ("/xpost", "t.co", "chrome", 302, 1),
+    ]
+    assert "from=x" not in repr([vars(r) for r in rows])
 
 
 def test_promo_redirect_counts_get_once_and_keeps_only_referrer_host(tmp_path):

@@ -35,6 +35,9 @@ DEFAULT_MARGIN = 1.0
 #: that never comes back is signalled at this deadline. 3s killed the
 #: settle test's ``send-self`` mid-land.
 DEFAULT_STOP_GRACE = 60.0
+#: Seen on one host going over the CPU bar together (gate.py).
+DEFAULT_HEAVY = ("pytest", "npm test", "npm run build", "npm run check", "vite", "playwright",
+                 "chromium", "cargo build")
 
 
 class ConfigError(ValueError):
@@ -45,16 +48,24 @@ class ConfigError(ValueError):
 class Key:
     """One knob. ``kind`` is ``text``, ``path`` (``~`` expanded), ``secret``
     (how to get a value: ``command:``, ``file:`` or ``env:``), ``seconds``
-    (a number >= 0), ``positive`` (a number > 0), ``percent`` or ``choice``."""
+    (a number >= 0), ``positive`` (a number > 0), ``percent`` (0 or more, and
+    at most ``ceiling`` when the key sets one), ``hour`` (an integer 0 to 23,
+    or ``off``), ``count`` (a whole number >= 0), ``words`` (an array of
+    commands) or ``choice``."""
 
     name: str
     kind: str
     default: object
     help: str
     choices: tuple[str, ...] = ()
+    ceiling: float | None = None
 
 
 KEYS: tuple[Key, ...] = (
+    Key("cost_on_pr", "choice", "off",
+        "Write what the pull request's wish has cost so far (tokens, time, bodies) above its footer at "
+        "publish --pr. Off by default: a public pull request shows it to everyone.",
+        choices=("off", "on")),
     Key("audit", "choice", "off",
         "Record tool-hook digests in the local durable journal. Record-only, fail-open; read at loom start.",
         choices=("off", "on")),
@@ -119,9 +130,17 @@ KEYS: tuple[Key, ...] = (
         "Weighted tokens a thread opened by another thread may spend before its strand is told, at "
         "every boundary, to write to its parent for more. `send --budget` overrides it."),
     Key("turn", "seconds", 7200.0,
-        "Seconds between a park's turns. A park that waits on someone (letter:, wish:, pr:, prose) "
+        "Seconds between a park's turns. A park that needs someone’s word (letter:, wish:, pr:, prose) "
         "wakes its thread once a turn while the week's fuel is ahead of pace and the thread has acts "
         "it could move; the park stays. 0: parks carry no turn."),
+    Key("pass_hour", "hour", 8,
+        "Local hour, 0 to 23, when the morning pass wakes the home thread; off sends none. "
+        "The machine's local clock. A missed hour fires later that day; a missed day is not made up."),
+    Key("initiative_share", "percent", 100.0,
+        "Percent of each engine's week the resident may spend on its own initiative. "
+        "Default 100. initiative_share_<shell> (for example initiative_share_codex) overrides one engine. "
+        "Answering a letter is never capped. From 0 to 100.",
+        ceiling=100.0),
     Key("stop_grace", "seconds", DEFAULT_STOP_GRACE,
         "Seconds a settled thread's body may take to land and exit before it is signalled."),
     Key("router_ttl", "positive", DEFAULT_TTL,
@@ -134,6 +153,11 @@ KEYS: tuple[Key, ...] = (
         "The self's https URL whose refs/leases/inbox decides which install routes and runs "
         "connectors, so two machines can share one resident; that lease lasts router_ttl but at "
         "least 180 s. Unset, the router lease is this machine's alone."),
+    Key("lease_token", "secret", None,
+        "An HTTPS token source for the shared inbox lease and ledger shuttle. Use a "
+        "dedicated GitHub bot credential with write access to the self, independent of "
+        "brnrd.dev (for example \"file: ~/.config/brnrd/lease-token\"). "
+        "Unset: use forge_token. A configured source that fails does not fall back."),
     Key("lease_mode", "choice", "contested",
         "contested: a holder that cannot reach lease_remote keeps routing unless a peer's "
         "ledger moved there in the last 10 minutes; strict: it stops at the end of its ttl.",
@@ -143,10 +167,47 @@ KEYS: tuple[Key, ...] = (
     Key("confirm_local", "choice", "off",
         "Allow loopback confirmation when a cloud dashboard is connected.",
         choices=("on", "off")),
+    Key("heavy_limit", "count", 1,
+        "How many heavy local commands (see heavy) may run at once on this machine, across "
+        "every room, home and engine of this OS user; the rest wait in line and say what they wait "
+        "behind. 0: off, every command runs as it did. Read at each heavy command, so a change "
+        "applies to the next one in line."),
+    Key("heavy_wait", "positive", 1200.0,
+        "Seconds a heavy command waits for its turn at most; past it, it runs ungated and says so, "
+        "so one hung holder cannot stall every heavy command on the machine."),
+    Key("heavy", "words", DEFAULT_HEAVY,
+        "Commands that count as heavy, each the words it starts with after any env, npx, uv run, "
+        "python -m or perl -e launcher (options may sit between: npm --prefix web run build). "
+        "A body's shell call and brnrd runtime job running one of them wait for heavy_limit."),
     Key("board_port", "text", None,
         "Loopback port the board's parts are served on (127.0.0.1); unset, the board is off. Read at start."),
+    Key("reach_port", "text", None,
+        "Loopback port of the guarded board a tunnel you run forwards to (127.0.0.1; `brnrd reach on` sets it); "
+        "every request needs a sign-in from `brnrd reach link`. Unset, it is off. Read at start."),
+    Key("reach_hosts", "text", None,
+        "The HTTPS names the guarded board answers on, comma separated (your tunnel's address, e.g. "
+        "mac.tail1234.ts.net); a leading dot matches any name under it. Read at start."),
 )
 BY_NAME = {k.name: k for k in KEYS}
+
+# No table of per-shell values exists (``connectors`` is name=folder). A flat
+# default plus one key per engine is the form: ``initiative_share_codex = 50``.
+_SHARE_SHELL = re.compile(r"initiative_share_([A-Za-z0-9][A-Za-z0-9._-]*)\Z")
+
+
+def share_shell(name: str) -> str | None:
+    """The engine ``initiative_share_<shell>`` names, else None."""
+    found = _SHARE_SHELL.fullmatch(name)
+    return found.group(1) if found else None
+
+
+def _share_key(name: str) -> Key | None:
+    shell = share_shell(name)
+    if shell is None:
+        return None
+    return Key(name, "percent", 100.0,
+               "Percent of this engine's week initiative may spend. Overrides initiative_share.",
+               ceiling=100.0)
 
 #: Derived, not written out a second time: one field per ``KEYS`` row.
 LoomConfig = make_dataclass(
@@ -204,6 +265,15 @@ def _coerce(key: Key, value: object, path: Path) -> object:
         if len(set(names)) != len(names):
             raise refuse("unique connector names")
         return tuple(value)
+    if key.kind == "words":
+        if not isinstance(value, (list, tuple)) or any(not isinstance(v, str) or not v.split() for v in value):
+            raise refuse('an array of commands, e.g. ["pytest", "npm run build"]')
+        return tuple(" ".join(v.split()) for v in value)
+    if key.kind == "count":
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0 or (
+                isinstance(value, float) and not value.is_integer()):
+            raise refuse("a whole number, 0 or more")
+        return int(value)
     if key.kind in {"text", "path"}:
         if not isinstance(value, str):
             raise refuse("a quoted string")
@@ -225,6 +295,16 @@ def _coerce(key: Key, value: object, path: Path) -> object:
         if value not in key.choices:
             raise refuse(" or ".join(f'"{c}"' for c in key.choices))
         return value
+    if key.kind == "hour":
+        if value == "off":
+            return "off"
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or (
+                isinstance(value, float) and not value.is_integer()):
+            raise refuse('an hour from 0 to 23, or "off"')
+        number = int(value)
+        if number not in range(24):
+            raise refuse('an hour from 0 to 23, or "off"')
+        return number
     if value == "" and key.default is None:
         # A number with no default renders as "" in the seeded file: unset.
         return None
@@ -233,7 +313,9 @@ def _coerce(key: Key, value: object, path: Path) -> object:
     number = float(value)
     if key.kind == "positive" and number <= 0:
         raise refuse("greater than 0")
-    if number < 0:
+    if number < 0 or (key.ceiling is not None and number > key.ceiling):
+        if key.ceiling is not None:
+            raise refuse(f"from 0 to {key.ceiling:g}")
         raise refuse("0 or more")
     return number
 
@@ -320,9 +402,14 @@ def set_value(root: Path | str, name: str, value: object) -> None:
     The line that sets ``name`` is replaced; with none, the seeded template's
     commented ``# name = ...`` line is; with neither, the line is appended.
     Any other line setting ``name`` is folded, so the file says it once.
+    A value of the wrong kind, or an initiative share outside 0 to 100, is
+    refused before the file changes.
     """
-    if name not in BY_NAME:
-        raise ConfigError(f"{config_path(root)}: unknown key {name!r}")
+    path = config_path(root)
+    key = BY_NAME.get(name) or _share_key(name)
+    if key is None:
+        raise ConfigError(f"{path}: unknown key {name!r}")
+    _coerce(key, value, path)
     seed_config(root)
     path = config_path(root)
     lines = path.read_text(encoding="utf-8").splitlines()
@@ -362,7 +449,12 @@ def load_config_report(root: Path | str, *, unknown=None) -> tuple[LoomConfig, f
     path = config_path(root)
     found = read_values(path)
     values: dict[str, object] = {}
+    shares: dict[str, float] = {}
     for name, value in found.items():
+        shell = share_shell(name)
+        if shell is not None:
+            shares[shell] = float(_coerce(_share_key(name), value, path))
+            continue
         key = BY_NAME.get(name)
         if key is None and name in RETIRED:
             continue  # read and ignored for a release, so a file that names it still loads
@@ -375,15 +467,29 @@ def load_config_report(root: Path | str, *, unknown=None) -> tuple[LoomConfig, f
                 continue
             raise ConfigError(message)
         values[name] = _coerce(key, value, path)
-    return LoomConfig(**values), frozenset(found)
+    # Not a field: the dataclass stays one field per KEYS row. The tick caches
+    # this object, so the overrides ride with it.
+    cfg = LoomConfig(**values)
+    object.__setattr__(cfg, "_initiative_shares", shares)
+    return cfg, frozenset(found)
+
+
+def initiative_share(root: Path | str, shell: str | None = None) -> float:
+    """Percent of ``shell``'s week initiative may spend. Default 100; a per-shell key wins."""
+    cfg = load_config(root)
+    overrides = getattr(cfg, "_initiative_shares", {})
+    if shell and shell in overrides:
+        return float(overrides[shell])
+    return float(cfg.initiative_share)
 
 
 _TICK_CONFIG = ContextVar("loom_tick_config", default=None)
 
 
 @contextmanager
-def tick_config(root, config):
-    token = _TICK_CONFIG.set((Path(root).resolve(), config))
+def tick_config(root, config, stamp=None):
+    root = Path(root)
+    token = _TICK_CONFIG.set((root, root.resolve(), config, stamp))
     try:
         yield
     finally:
@@ -392,8 +498,12 @@ def tick_config(root, config):
 
 def load_config(root: Path | str) -> LoomConfig:
     snapshot = _TICK_CONFIG.get()
-    if snapshot is not None and snapshot[0] == Path(root).resolve():
-        return snapshot[1]
+    if snapshot is not None:
+        from .tick_inputs import once, watch_stamp
+        path = Path(root)
+        if path == snapshot[0] or once("config-root", path, path.resolve) == snapshot[1]:
+            watch_stamp(config_path(path), snapshot[3])
+            return snapshot[2]
     return load_config_report(root)[0]
 
 
@@ -440,10 +550,14 @@ def seed_config(root: Path | str) -> bool:
 def describe_config(root: Path | str) -> list[tuple[str, object, str, str]]:
     """``(key, effective value, source, help)`` for every key, in ``KEYS`` order."""
     cfg, from_file = load_config_report(root)
-    return [
+    rows = [
         (k.name, getattr(cfg, k.name), "file" if k.name in from_file else "default", k.help)
         for k in KEYS
     ]
+    for shell, number in sorted(getattr(cfg, "_initiative_shares", {}).items()):
+        rows.append((f"initiative_share_{shell}", number, "file",
+                     "Percent of this engine's week initiative may spend. Overrides initiative_share."))
+    return rows
 
 
 SECRET_SOURCES = ("command", "file", "env")

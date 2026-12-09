@@ -9,6 +9,8 @@
 	import { SvelteSet } from 'svelte/reactivity';
 	import { resolve } from '$app/paths';
 	import HeddleRail from '$lib/HeddleRail.svelte';
+	import Mark from '$lib/Mark.svelte';
+	import { itemMark } from '$lib/marks';
 	import WarpGraphView from '$lib/WarpGraphView.svelte';
 	import WithheldNotice from '$lib/WithheldNotice.svelte';
 	import { LiveRunsAuthError, fetchLiveRuns } from '$lib/liveRuns';
@@ -107,7 +109,7 @@
 			<p class="eyebrow">the warp · every item</p>
 			<h1 class="font-mono text-lg font-semibold text-amber-100">what is asked, and what became</h1>
 			<p class="mt-1 font-mono text-[10px] text-ink-quiet">
-				<a href={resolve('/')} class="hover:text-stone-300">← dashboard</a>
+				<a href={resolve('/')} class="hover:text-stone-300">‹ dashboard</a>
 			</p>
 		</header>
 
@@ -129,7 +131,7 @@
 									href={resolve('/dashboard/goals/[id]', { id: goal.id })}
 									class="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-amber-100 hover:text-amber-50"
 								>
-									<span class="shrink-0" aria-hidden="true">◎</span>
+									<span class="shrink-0"><Mark m={{ kind: 'goal', state: 'one' }} /></span>
 									<span class="min-w-[9ch] flex-1 break-words leading-tight">{goal.headline}</span>
 									<span class="shrink-0 font-mono text-[9px] text-ink-mute">{goal.id}</span>
 								</a>
@@ -194,10 +196,9 @@
 				<ul class="space-y-0.5 font-mono text-xs" aria-label="completed items">
 					{#each completed as item (item.id)}
 						<li id={item.id} class="flex min-w-0 flex-wrap items-baseline gap-x-2 py-0.5">
-							<span class="shrink-0 text-ink-mute" aria-hidden="true"
-								>{item.state === 'retired' ? '✕' : '✓'}</span
-							>
+							<span class="shrink-0"><Mark m={itemMark(item.type, item.state)} /></span>
 							<span class="min-w-[9ch] flex-1 break-words text-stone-300">{item.headline}</span>
+							{#if item.state === 'retired'}<span class="shrink-0 text-ink-mute">retired</span>{/if}
 							<span class="shrink-0 font-mono text-[9px] text-ink-mute">{item.id}</span>
 							{#if item.type}
 								<span class="shrink-0 font-mono text-[9px] tracking-wide text-ink-quiet uppercase"

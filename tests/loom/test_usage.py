@@ -249,6 +249,73 @@ def test_grok_expired_error_survives_actual_collector_and_attempt_floor(tmp_path
     assert path.read_bytes() == cached  # failed attempt still owns the 60s floor
 
 
+@pytest.mark.parametrize("after_reset", [False, True])
+def test_grok_exhausted_week_survives_local_expiry_until_reset(tmp_path, monkeypatch, after_reset):
+    from datetime import datetime, timezone
+
+    from brr import grok_usage
+
+    now = usage.time.time()
+    reset = datetime.fromtimestamp(now + 3 * usage.PROBE_INTERVAL, timezone.utc)
+    auth = tmp_path / "auth.json"
+    monkeypatch.setenv("GROK_AUTH_PATH", str(auth))
+
+    def write_auth(expiry):
+        auth.write_text(json.dumps({grok_usage.AUTH_SCOPE: {
+            "key": "test-key", "expires_at": expiry,
+        }}))
+
+    # Replay the fields used from the live exhausted billing response. Only
+    # the date moves so the same fixture can exercise the reset boundary.
+    response = tmp_path / "billing.json"
+    response.write_text(json.dumps({"config": {
+        "creditUsagePercent": 100.0,
+        "currentPeriod": {"type": "USAGE_PERIOD_TYPE_WEEKLY", "end": reset.isoformat()},
+    }}))
+    (tmp_path / "sitecustomize.py").write_text(f"""
+from pathlib import Path
+import urllib.error
+import urllib.request
+
+class Billing:
+    def open(self, request, timeout):
+        assert request.full_url == {grok_usage.BILLING_URL!r}
+        response = Path({str(response)!r})
+        if not response.exists():
+            raise urllib.error.HTTPError(request.full_url, 401, "Unauthorized", {{}}, None)
+        return response.open("rb")
+
+urllib.request.build_opener = lambda *handlers: Billing()
+""")
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    path = tmp_path / "loom/usage/grok.json"
+    script = Path(usage.__file__).parent / "bodies/grok/usage"
+    write_auth("2099-01-01T00:00:00Z")
+    usage._refresh(path, script)
+    expected = [{"name": "week", "left_pct": 0.0, "resets_at": reset.isoformat()}]
+    assert usage.reading(Home(tmp_path), "grok")["windows"] == expected
+
+    write_auth("2000-01-01T00:00:00Z")
+    expiry_check = reset.timestamp() if after_reset else now + usage.PROBE_INTERVAL + 1
+    monkeypatch.setattr(usage.time, "time", lambda: expiry_check)
+    usage._refresh(path, script)
+    result = usage.reading(Home(tmp_path), "grok")
+    if after_reset:
+        assert result["windows"] == [] and "expired" in result["error"]
+    else:
+        assert result["windows"] == expected and "error" not in result
+        # A second local-expiry read also keeps the last confirmed window.
+        monkeypatch.setattr(usage.time, "time", lambda: expiry_check + usage.PROBE_INTERVAL)
+        usage._refresh(path, script)
+        assert usage.reading(Home(tmp_path), "grok")["windows"] == expected
+
+        write_auth("2099-01-01T00:00:00Z")
+        response.unlink()
+        usage._refresh(path, script, after=expiry_check + usage.PROBE_INTERVAL + 1)
+        result = usage.reading(Home(tmp_path), "grok")
+        assert result["windows"] == [] and "HTTP 401" in result["error"]
+
+
 def test_boundary_lists_every_cached_shell_and_park_stays_seated(tmp_path, monkeypatch):
     """The status line is every usage file. Hold and park still read the seat."""
     import time
@@ -339,8 +406,8 @@ def _write_reading(root, shell, windows, *, error=None):
     path.write_text(json.dumps(payload))
 
 
-def test_one_installed_harness_keeps_todays_fuel_line_and_briefing(tmp_path, monkeypatch):
-    """A burn list copied onto a one-harness machine changes neither line."""
+def test_fuel_line_has_no_role_labels_regardless_of_installed_harnesses(tmp_path, monkeypatch):
+    """Legacy preferences and installed harness count do not change the readings."""
     import time
     from datetime import datetime, timezone
 
@@ -368,22 +435,45 @@ def test_one_installed_harness_keeps_todays_fuel_line_and_briefing(tmp_path, mon
     assert usage.fuel(home, "grok") == "fuel grok week 45%"
     brief = f"## {TITLE}\n{BRIEFING}"
     assert section(home) == brief and section() == brief
-    # Two harnesses is the control: the same files gain the role words, in burn order.
     monkeypatch.setattr("shutil.which", lambda name: f"/bin/{name}" if name in {"grok", "codex", "claude"} else None)
-    marked = usage.fuels(home, "grok")
-    assert marked != today
-    assert marked == (
-        "fuel grok week 45% left · 7.0d to reset · pace 100% · 3.8d behind burn · codex session 92% week 98% left · 7.0d to reset · pace 100% · 0.1d behind burn · "
-        "claude session 72% week 11% left · 7.0d to reset · pace 100% · 6.2d behind keep · vibe fails"
-    )
-    assert " burn" not in usage.fuel(home, "grok")
-    assert "burn" not in " ".join(usage.shell_fuels(home).values())
+    assert usage.fuels(home, "grok") == today
 
 
-def test_vibe_collector_reports_absence_without_inventing_fuel(tmp_path):
+def test_vibe_collector_reports_unmetered_without_inventing_fuel(tmp_path):
+    """The real vibe script names a known gap. The line says unmetered, and no percent is invented."""
     home = Home(tmp_path)
+    script = Path(usage.__file__).resolve().parent / "bodies/vibe/usage"
+    assert 'state="unmetered"' in script.read_text()
     path = tmp_path / "loom/usage/vibe.json"
-    usage._refresh(path, Path(usage.__file__).parent / "bodies/vibe/usage")
+    usage._refresh(path, script)
     result = usage.reading(home, "vibe")
     assert result["windows"] == []
-    assert "token totals only" in result["error"]
+    assert result["state"] == "unmetered"
+    assert "quota API" in result["reason"] and "browser session" in result["reason"]
+    assert "error" not in result
+    assert usage.shell_fuels(home)["vibe"] == "unmetered"
+    assert usage.fuels(home, "vibe") == "fuel vibe unmetered"
+
+
+def test_tick_fuel_view_follows_collector_install_and_removal(tmp_path, monkeypatch):
+    from brr.loom.runtime.tick_inputs import tick_inputs
+
+    home = Home(tmp_path)
+    shell = "local-test"
+    gauge = tmp_path / f"loom/usage/{shell}.json"
+    gauge.parent.mkdir(parents=True)
+    gauge.write_text(json.dumps({"at": 100, "windows": [{"name": "session", "left_pct": 73}]}))
+    monkeypatch.setattr(usage.time, "time", lambda: 200)
+    adapter = tmp_path / f"loom/bodies/{shell}"
+    adapter.mkdir(parents=True)
+    (adapter / "run").touch()
+    collector = adapter / "usage"
+    with tick_inputs():
+        assert usage.fuel(home, shell) == ""
+    collector.touch()
+    with tick_inputs():
+        assert usage.fuel(home, shell) == f"fuel {shell} session 73%"
+        collector.unlink()
+        assert usage.fuel(home, shell) == f"fuel {shell} session 73%"
+    with tick_inputs():
+        assert usage.fuel(home, shell) == ""

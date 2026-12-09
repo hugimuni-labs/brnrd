@@ -16,6 +16,21 @@ def settings():
     return config, Path(os.environ['BRNRD_STATE']), gates.state_dir(root, config)
 
 
+def refused_link(state) -> str:
+    """What a person reads when brnrd.dev rejects the key this home saved.
+
+    The account is the one stored beside the key. A 401 body does not name
+    a login, and this sentence does not invent one.
+    """
+    account = state.get('account_id') if isinstance(state, dict) else None
+    if isinstance(account, str) and account.strip():
+        who = f"account {account.strip()}"
+    else:
+        who = "it names no account"
+    return (f"brnrd.dev refused this computer's saved link ({who}). "
+            "The saved key was not accepted.")
+
+
 def read(path, default):
     return json.loads(path.read_text()) if path.exists() else default
 
@@ -37,7 +52,7 @@ class RelayClient:
     def pull(self, cursor):
         state = self._state()
         return cloud._request(state['brnrd_url'], 'GET', '/v1/daemons/inbox', token=state['token'],
-                              params=dict(since=cursor, wait=cloud._POLL_WAIT_S),
+                              params=dict(since=cursor, wait=cloud._POLL_WAIT_S, loom_drafts=True),
                               timeout=cloud._POLL_TIMEOUT_S)
 
     def send(self, payload):
@@ -48,6 +63,26 @@ class RelayClient:
         else:
             path = '/v1/daemons/messages'
         return cloud._request(state['brnrd_url'], 'POST', path, token=state['token'], json=payload, retry=False)
+
+    def send_file(self, platform, chat, path, name, reply_to=None):
+        """POST the file's bytes to /files; the server's ack, or RuntimeError with status_code."""
+        state = self._state()
+        params = dict(platform=platform, chat_id=chat, name=name)
+        if reply_to not in (None, ''):
+            params['reply_to'] = reply_to
+        url = state['brnrd_url'].rstrip('/') + '/v1/daemons/files'
+        headers = {'Authorization': f"Bearer {state['token']}", 'Content-Type': 'application/octet-stream'}
+        try:
+            with open(path, 'rb') as body:
+                resp = cloud._send('POST', url, params=params, data=body, headers=headers,
+                                   timeout=300, repeat=False)
+        except cloud.requests.RequestException as exc:
+            raise RuntimeError(f'relay: file upload failed ({type(exc).__name__})') from None
+        if not 200 <= resp.status_code < 300:
+            err = RuntimeError(f'brnrd POST /v1/daemons/files -> {resp.status_code}: {resp.text[:200]}')
+            err.status_code = resp.status_code
+            raise err
+        return resp.json() if resp.content else {}
 
     def presence(self, operations):
         state = self._state()
