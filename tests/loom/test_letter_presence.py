@@ -302,10 +302,16 @@ def relay_letter(n):
     ]
 
 
+def lease():
+    """The thread the replying strand holds: fold accepts a strand's words only at its live gen."""
+    return [fact('lease', 'lease:inbox:1', 1005, strand='s-test', gen=1, thread='inbox')]
+
+
 def test_disposed_letter_on_relay_posts_once(ledger, monkeypatch):
     """A letter a note triages posts verb=disposed once; an acknowledged post is not repeated."""
     home, _ = ledger
-    facts = relay_letter(1) + [fact('note', 'note1', 1010, by='strand:s-test', re='letter:tg:42:1', triage='done')]
+    facts = relay_letter(1) + lease() + [
+        fact('note', 'note1', 1010, by='strand:s-test', gen=1, re='letter:tg:42:1', triage='done')]
     worker_, calls = relay_worker(home, monkeypatch)
     worker_.update(facts)
     worker_.flush()
@@ -319,8 +325,8 @@ def test_disposed_letter_on_relay_posts_once(ledger, monkeypatch):
 def test_one_reply_covering_many_letters_posts_for_each(ledger, monkeypatch):
     """One reply whose chatter covers several letters posts verb=disposed for each of them."""
     home, _ = ledger
-    facts = relay_letter(1) + relay_letter(2) + [
-        fact('letter', 'reply', 1010, by='strand:s-test', re='letter:tg:42:1', body='reply to both',
+    facts = relay_letter(1) + relay_letter(2) + lease() + [
+        fact('letter', 'reply', 1010, by='strand:s-test', gen=1, re='letter:tg:42:1', body='reply to both',
              chatter=['letter:tg:42:1', 'letter:tg:42:2']),
     ]
     worker_, calls = relay_worker(home, monkeypatch)
@@ -333,7 +339,8 @@ def test_one_reply_covering_many_letters_posts_for_each(ledger, monkeypatch):
 def test_a_letter_past_the_retention_window_is_not_posted(ledger, monkeypatch):
     """The server keeps events 48 h; a disposition older than the window is not sent."""
     home, _ = ledger
-    facts = relay_letter(1) + [fact('note', 'note1', 1010, by='strand:s-test', re='letter:tg:42:1', triage='done')]
+    facts = relay_letter(1) + lease() + [
+        fact('note', 'note1', 1010, by='strand:s-test', gen=1, re='letter:tg:42:1', triage='done')]
     worker_, calls = relay_worker(home, monkeypatch)
     monkeypatch.setattr('brr.loom.runtime.connector_presence.time.time', lambda: 1001 + 49 * 3600 + 1)
     worker_.update(facts)
