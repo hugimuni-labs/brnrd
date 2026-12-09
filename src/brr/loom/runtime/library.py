@@ -145,8 +145,32 @@ def entries(home) -> tuple[list[Entry], list[str]]:
 
 
 def sources(home) -> dict[str, str]:
-    """Name -> source, for a seat's ``repo: <name>``."""
-    return {entry.name: entry.source for entry in entries(home)[0] if entry.source}
+    """Name -> source, for a seat's ``repo: <name>``.
+
+    A page with a source gives its URL. A page with a path gives the folder
+    when it is a git repo on this machine: the router clones it as it clones
+    a URL, and publish pushes the thread's branch back into it. A stranger's
+    first repo is a folder, added with ``lib add`` before any URL exists.
+    """
+    here = machine()
+    found: dict[str, str] = {}
+    for entry in entries(home)[0]:
+        if entry.source:
+            found[entry.name] = entry.source
+        elif entry.here(here) and (Path(entry.path) / ".git").exists():
+            found[entry.name] = entry.path
+    return found
+
+
+def unseated(home, name: str) -> str:
+    """Why ``repo: <name>`` names nothing :func:`sources` can clone."""
+    entry = next((e for e in entries(home)[0] if e.name == name), None)
+    if entry is None:
+        return (f"no library/{name}.md on main; `lib add` it and land it, "
+                f"or seat its URL or its path from /")
+    if not entry.here(machine()):
+        return f"library/{name}.md is a folder on {entry.machine}, not this machine"
+    return f"library/{name}.md is {entry.path}, which is not a git repo"
 
 
 def _home_short(path: str) -> str:

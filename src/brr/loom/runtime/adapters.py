@@ -120,8 +120,9 @@ def repo_dirname(source: str) -> str:
 def repos(text: str, home=None) -> list[tuple[str, str]]:
     """``repo:`` lines of a seat: ``(directory name, source)`` in seat order.
 
-    A bare name is a library entry with a source (``library/<name>.md``),
-    resolved through ``home``; with no home it is checked as a name only.
+    A bare name is a library entry (``library/<name>.md``) with a source, or
+    with a path to a git repo on this machine, resolved through ``home``
+    (``library.sources``); with no home it is checked as a name only.
     Two lines whose sources name the same directory are refused. ``body:`` and
     ``watch:`` are ignored here.
     """
@@ -143,7 +144,8 @@ def repos(text: str, home=None) -> list[tuple[str, str]]:
                     from .library import sources
                     shelf = sources(home)
                 if name not in shelf:
-                    raise RepoSeatError(f"repo {name!r}: no library/{name}.md with a source on main")
+                    from .library import unseated
+                    raise RepoSeatError(f"repo {name!r}: {unseated(home, name)}")
                 value = shelf[name]
         else:
             name = repo_dirname(value)
