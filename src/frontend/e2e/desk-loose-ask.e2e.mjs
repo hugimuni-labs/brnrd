@@ -86,13 +86,22 @@ test('at 1280 a threadless Yours card has no tag, and picking it inspects the as
 		);
 		const shots = process.env.BRNRD_LOOSE_SHOTS;
 		const chat = page.locator('.desk-chat .messages');
-		await chat.getByText('later line 29').waitFor();
-		const top = await chat.evaluate((el) => el.scrollTop);
+		const latest = chat.getByText('later line 29', { exact: true });
+		await latest.waitFor();
+
 		await card(B).locator('p').first().click();
 		assert.match(await card(B).getAttribute('class'), /selected/);
 		const inspector = page.getByRole('region', { name: 'Main conversation timeline' });
 		await inspector.getByText(QUESTION, { exact: true }).first().waitFor();
-		assert.equal(await chat.evaluate((el) => el.scrollTop), top);
+		assert.ok(
+			await latest.evaluate((el) => {
+				const pane = el.closest('.messages').getBoundingClientRect();
+				const row = el.getBoundingClientRect();
+				return row.top < pane.bottom && row.bottom > pane.top;
+			}),
+			'the chat stays at its latest letter'
+		);
+		assert.equal(await chat.locator('[data-letter].highlight').count(), 0);
 		assert.equal(await page.locator('.desk-chat .conversation-wish').count(), 0);
 		// its trail, replies, other and later stay on the card
 		assert.match(
