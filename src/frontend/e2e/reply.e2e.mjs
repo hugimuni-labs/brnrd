@@ -354,3 +354,37 @@ for (const width of [390, 1440]) {
 		equal(D.errors.length, 0, D.errors.join('\n'));
 	});
 }
+
+// His letter written with a thread's dot on the box stands in the main chat with that thread's dot (board-lens PR 3);
+// a click on the dot opens the thread.
+test('at 1440 his thread-bound letter carries its thread dot in the chat, and the dot opens the thread', async (t) => {
+	const parts = fixture();
+	parts['conversation/0'] = [
+		{
+			id: 'in-bravo',
+			at: at(200),
+			from: 'person:ada',
+			body: 'Bravo should keep the old grammar.',
+			person: true,
+			threads: ['bravo']
+		},
+		{
+			id: 'in-plain',
+			at: at(205),
+			from: 'person:ada',
+			body: 'And a word for you.',
+			person: true,
+			threads: ['inbox']
+		}
+	];
+	const D = await open({ parts: reindex(parts), viewport: { width: 1440, height: 900 } });
+	t.after(() => D.close());
+	const scope = D.page.locator('.desk-chat');
+	const dot = scope.locator('article[data-letter="in-bravo"] .thread-dot');
+	await dot.waitFor();
+	equal(await dot.getAttribute('title'), 'About bravo');
+	equal(await scope.locator('article[data-letter="in-plain"] .thread-dot').count(), 0);
+	await dot.click();
+	await D.page.locator('#board > .slot.opened [data-column="bravo"]').waitFor();
+	equal(D.errors.length, 0, D.errors.join('\n'));
+});

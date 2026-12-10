@@ -3,7 +3,7 @@
 	import { SvelteSet } from 'svelte/reactivity';
 	import { board } from './board.svelte.ts';
 	import { CLAMP_LINES, dayLabel, timeLabel } from '../youandme.ts';
-	import { byAt, dated } from '../text.ts';
+	import { byAt, dated, threadColour } from '../text.ts';
 	import Thumbs from './Thumbs.svelte';
 	import { replyGesture } from './reply.ts';
 	import type { Activity, Letter } from '../types.ts';
@@ -128,6 +128,8 @@
 			if (b.highlight === id) b.highlight = null;
 		}, 1800);
 	}
+	// his letter written with a thread's dot on the box (board-lens): it stands here, carrying that thread's dot
+	const about = (l: Letter) => (l.person ? l.threads?.find((t) => t !== 'inbox') : undefined);
 	const mine = (l: Letter) => !l.person && !l.notice && l.from !== 'loom';
 </script>
 
@@ -190,6 +192,14 @@
 						>{/if}
 					{#if long(letter.body)}<span class="more">{open ? 'Less' : 'More'}</span>{/if}
 				</div>
+				{#if about(letter)}{@const thread = about(letter)!}<button
+						type="button"
+						class="thread-dot"
+						style:--dot={threadColour(thread)}
+						title={'About ' + thread}
+						aria-label={'About ' + thread + ', open it'}
+						onclick={() => void b.go(thread)}
+					></button>{/if}
 				{#if letter.person}<Thumbs id={letter.id} />{/if}
 				{#if mine(letter)}<button
 						type="button"
@@ -340,6 +350,28 @@
 	/* the message being answered carries the box's dot there: the mark steps down under it */
 	article.about-on .quote-line {
 		top: 17px;
+	}
+	/* the thread his letter was about: its dot in the gutter, at the foot, clear of the answer's mark at the top */
+	.thread-dot {
+		position: absolute;
+		left: -20px;
+		bottom: 3px;
+		width: 20px;
+		height: 20px;
+		padding: 0;
+		border: 0;
+		background: transparent;
+		cursor: pointer;
+	}
+	.thread-dot::before {
+		content: '';
+		position: absolute;
+		left: 5.5px;
+		top: 5.5px;
+		width: 9px;
+		height: 9px;
+		border-radius: 50%;
+		background: var(--dot);
 	}
 	.quote-words {
 		position: absolute;
