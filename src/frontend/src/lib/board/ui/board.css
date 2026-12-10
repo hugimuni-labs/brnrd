@@ -3093,9 +3093,10 @@
 	border-top: 1px solid #171717;
 }
 
-/* Three columns (slice 5, desk-flow layout A): from 1200 px the places at 390, the brnrd chat at 400, the picked thread
-   in the rest, drawn as the phone's thread screen, or one quiet line while nothing is picked. Last in the file, so the
-   800 px desktop rules above stand under it. */
+/* Three columns (board-lens PR 3, shape B): from 1200 px the places at 390, the lens at 400 (the picked thread, drawn
+   as the phone's thread screen, or the main conversation's history), and the brnrd chat in the rest, its messages and
+   box held to a 760 px measure. Nothing picked: the places and the chat. Last in the file, so the 800 px desktop rules
+   above stand under it. */
 @media (min-width: 1200px) {
 	.brd #overview {
 		flex: 0 0 390px;
@@ -3117,8 +3118,39 @@
 		background: #fff;
 	}
 	@media (min-width: 1200px) {
-		.brd #board > .desk-chat {
+		.brd #board > .slot.opened,
+		.brd #board > .desk-lens {
 			flex: 0 0 400px;
+			border-right: 1px solid #aaa;
+		}
+		.brd #board > .desk-chat {
+			border-right: 0;
+		}
+		.brd #board > .desk-chat > .messages,
+		.brd #board > .desk-chat > .write-area {
+			padding-inline: max(16px, calc((100% - 760px) / 2));
+		}
+		/* The reply rail under the measure (his read of PR 3's pictures): one line from the dot through any fold to the x
+		   on the box, and the box's top bar ending at the box's own edges. The box takes the measure's full width (no
+		   inner padding, so the bar is the box's width), the messages take the same width with the dot's rail at the
+		   box's x, and the list fills the pane so a short one still carries the rail down to the box. */
+		.brd #board > .desk-chat > .messages {
+			display: flex;
+			flex-direction: column;
+			align-items: center;
+		}
+		.brd #board > .desk-chat > .messages > .you {
+			flex: 1 0 auto;
+			align-self: stretch;
+			max-width: none;
+			margin: 0;
+			padding-inline-end: 20px;
+		}
+		.brd #board > .desk-chat > .messages > .you:not(.traced) {
+			padding-inline-start: 20px;
+		}
+		.brd #board > .desk-chat #compose {
+			padding-inline: 0;
 		}
 	}
 	.brd .desk-chat .chat-head {
@@ -3138,21 +3170,13 @@
 		min-height: 0;
 		padding: 0;
 	}
-	/* a picked Yours card in no thread stands where its thread would */
-	.brd #board > .desk-ask {
-		flex: 1 1 0;
+	/* the main conversation's lens, where a thread would stand */
+	.brd #board > .desk-lens {
 		min-width: 0;
-		max-width: 720px;
 		margin: 0;
 		padding: 20px 24px;
 		overflow: auto;
-	}
-	.brd #board > .desk-none {
-		flex: 1 1 0;
-		min-width: 0;
-		margin: 0;
-		padding: 28px 24px;
-		color: #777;
+		background: #fff;
 	}
 	.brd #board > .slot.opened > .column {
 		flex: 1 1 0;

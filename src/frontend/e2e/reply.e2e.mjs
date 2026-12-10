@@ -283,3 +283,139 @@ for (const width of [390, 1440]) {
 		equal(D.errors.length, 0, D.errors.join('\n'));
 	});
 }
+
+// Replying to a message more than a screen up (board-lens row 6): the messages between it and the box fold into one
+// 'n hidden' row that opens on a click; a reply near the box folds nothing. A message that answers another carries a
+// node mark in its gutter, which takes no room in the message (row 1).
+function farTalk() {
+	const parts = fixture();
+	const rows = [];
+	for (let i = 0; i < 40; i++)
+		rows.push({
+			id: i === 39 ? MINE : 'out-' + (100 + i),
+			at: at(200 + i * 5),
+			from: 's-inbox/x',
+			body: 'Message ' + i + ': a line of the conversation, long enough to wrap once on a phone.',
+			person: false,
+			threads: ['inbox'],
+			...(i === 38 ? { re: 'out-100' } : {})
+		});
+	parts['conversation/0'] = rows;
+	return reindex(parts);
+}
+// Under the chat's 760 px measure (PR 3): the dot's rail is one line down to the x on the box, through a fold if there
+// is one, and the box's top bar ends at the box's own edges.
+async function railMeetsBox(D, id) {
+	const m = await D.page.evaluate((id) => {
+		const r = (sel) => document.querySelector(sel)?.getBoundingClientRect();
+		const dot = r(`.desk-chat article[data-letter="${id}"] [data-about-dot]`);
+		const rail = getComputedStyle(
+			document.querySelector(`.desk-chat article[data-letter="${id}"] [data-about-dot]`),
+			'::after'
+		);
+		return {
+			dot,
+			railLeft: parseFloat(rail.left),
+			you: r('.desk-chat .you'),
+			compose: r('.desk-chat #compose'),
+			box: r('.desk-chat #compose .say-wrap'),
+			stub: r('.desk-chat #compose .about-stub')
+		};
+	}, id);
+	const near = (a, b, what) => ok(Math.abs(a - b) <= 1, `${what}: ${a} against ${b}`);
+	near(m.compose.left, m.box.left, "the bar's left at the box's left");
+	near(m.compose.right, m.box.right, "the bar's right at the box's right");
+	near(m.dot.left + m.railLeft, m.stub.left, "the rail and the box's stub on one line");
+	ok(
+		m.you.bottom >= m.compose.top - 1,
+		`the rail runs down to the box: ${m.you.bottom} against ${m.compose.top}`
+	);
+	ok(m.stub.top <= m.compose.top, 'the stub reaches over the bar');
+}
+for (const width of [390, 1440]) {
+	test(`at ${width} a reply far up folds what lies between into one row; one near the box folds nothing`, async (t) => {
+		const phone = width === 390;
+		const D = await open({
+			parts: farTalk(),
+			viewport: { width, height: phone ? 844 : 900 },
+			hasTouch: phone
+		});
+		t.after(() => D.close());
+		if (phone) await openChat(D);
+		const scope = phone ? D.page.locator('.conversation-sheet') : D.page.locator('.desk-chat');
+		const reply = async (id) => {
+			const letter = scope.locator(`article[data-letter="${id}"]`);
+			await letter.waitFor();
+			await letter.scrollIntoViewIfNeeded();
+			if (phone) await swipe(D, letter);
+			else {
+				await letter.hover();
+				await letter.getByRole('button', { name: 'Reply to this message' }).click();
+			}
+			await letter.locator('[data-about-dot]').waitFor();
+			return letter;
+		};
+		// the node mark: absolute, so it takes no room
+		const mark = scope.locator('article[data-letter="out-138"] .quote-line');
+		await mark.waitFor();
+		equal(await mark.evaluate((el) => getComputedStyle(el).position), 'absolute');
+		ok((await mark.innerText()).startsWith('Message 0'), 'its words are its name');
+
+		// near the box: nothing folds
+		await reply('out-137');
+		equal(await scope.locator('.fold').count(), 0, 'two messages below: no fold');
+		if (!phone) await railMeetsBox(D, 'out-137');
+		await D.page.getByRole('button', { name: 'Drop what this is about' }).click();
+		await D.page.locator('#compose:not(.about)').waitFor();
+
+		// far up: 34 messages below it fold into one row, and the replied one stands just above it
+		const far = await reply('out-105');
+		const fold = scope.locator('.fold');
+		await fold.waitFor();
+		equal((await fold.innerText()).trim(), '34 hidden');
+		equal(await scope.locator(`article[data-letter="${MINE}"]`).count(), 0, 'the newest is folded');
+		ok(await far.isVisible(), 'the replied message stays on the screen');
+		if (!phone) await railMeetsBox(D, 'out-105');
+		await shot(D, 'fold-' + width);
+		// a click opens them, and the dot stays
+		await fold.click();
+		await scope.locator(`article[data-letter="${MINE}"]`).waitFor();
+		equal(await fold.count(), 0);
+		equal(await far.locator('[data-about-dot]').count(), 1, 'the dot stays');
+		equal(D.errors.length, 0, D.errors.join('\n'));
+	});
+}
+
+// His letter written with a thread's dot on the box stands in the main chat with that thread's dot (board-lens PR 3);
+// a click on the dot opens the thread.
+test('at 1440 his thread-bound letter carries its thread dot in the chat, and the dot opens the thread', async (t) => {
+	const parts = fixture();
+	parts['conversation/0'] = [
+		{
+			id: 'in-bravo',
+			at: at(200),
+			from: 'person:ada',
+			body: 'Bravo should keep the old grammar.',
+			person: true,
+			threads: ['bravo']
+		},
+		{
+			id: 'in-plain',
+			at: at(205),
+			from: 'person:ada',
+			body: 'And a word for you.',
+			person: true,
+			threads: ['inbox']
+		}
+	];
+	const D = await open({ parts: reindex(parts), viewport: { width: 1440, height: 900 } });
+	t.after(() => D.close());
+	const scope = D.page.locator('.desk-chat');
+	const dot = scope.locator('article[data-letter="in-bravo"] .thread-dot');
+	await dot.waitFor();
+	equal(await dot.getAttribute('title'), 'About bravo');
+	equal(await scope.locator('article[data-letter="in-plain"] .thread-dot').count(), 0);
+	await dot.click();
+	await D.page.locator('#board > .slot.opened [data-column="bravo"]').waitFor();
+	equal(D.errors.length, 0, D.errors.join('\n'));
+});

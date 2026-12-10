@@ -1,10 +1,11 @@
-// The desktop board on the phone flow (desk-flow, layout A). From 1200 px three columns stand side by side: the phone's
-// places (Yours, Work, Made) at 390, the brnrd chat at 400, and the thread of whatever he picked, drawn as the phone's
-// thread screen. From 800 to 1199 the places and one column: the chat, or the picked thread until Esc or its close
+// The desktop board on the phone flow (board-lens, shape B). From 1200 px the phone's places (Yours, Work, Made) at 390,
+// then the lens at 400 (the thread of whatever he picked, drawn as the phone's thread screen, or the main conversation's
+// history the face opens), then the brnrd chat in the rest. From 800 to 1199 the places and one column: the chat, or the picked thread until Esc or its close
 // brings the chat back. Whatever he picks on any place, its thread is what stands; a News line has none and leaves it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium, webkit } from 'playwright';
+import { at, fixture, reindex } from './fixture.mjs';
 import { open } from './harness.mjs';
 
 const box = async (B, sel) => {
@@ -48,16 +49,38 @@ for (const browserType of [chromium, webkit]) {
 				assert.equal(await page.locator(sel).count(), 0, `${sel} is cut`);
 			assert.doesNotMatch(await page.locator('footer').innerText(), /what waits in the middle/);
 			assert.ok(await page.locator('footer [data-page-version]').isVisible(), 'the version stays');
-			// the chat, with its face and its box, and the main conversation timeline where the thread will stand
+			// nothing picked (shape B): the places and the chat, with its face and its box, in all the rest
 			const chat = await box(B, '#board > .desk-chat');
 			assert.match(await page.locator('.desk-chat .chat-head').innerText(), /brnrd/);
 			assert.ok(await page.locator('.desk-chat .chat-head .face').isVisible(), 'the face');
 			assert.ok(await page.locator('.desk-chat #say').isVisible(), "the chat's box");
-			assert.ok(await page.getByRole('region', { name: 'Main conversation timeline' }).isVisible());
+			const lens = page.getByRole('region', { name: 'Main conversation timeline' });
+			assert.equal(await lens.count(), 0, 'no lens at rest');
 			const first = await box(B, '#overview');
 			assert.ok(Math.abs(first.width - 390) < 1, `the places are 390 wide: ${first.width}`);
-			assert.ok(Math.abs(chat.width - 400) < 1, `the chat is 400 wide: ${chat.width}`);
 			assert.ok(first.x + first.width <= chat.x + 1, 'the chat stands right of the places');
+			assert.ok(chat.x + chat.width > 1270, `the chat takes the rest: ${chat.x + chat.width}`);
+			// its messages and box keep a 760 px measure
+			const say = await box(B, '.desk-chat #say');
+			assert.ok(say.width <= 760, `the box keeps the measure: ${say.width}`);
+			assert.ok(say.x > chat.x + 40, 'the box is centred in the chat');
+
+			// the face opens the main conversation's lens between the places and the chat; the face again closes it
+			await page.locator('.desk-chat .chat-head .face').click();
+			await lens.waitFor();
+			const opened = await box(B, '#board > .desk-lens');
+			const narrowed = await box(B, '#board > .desk-chat');
+			assert.ok(Math.abs(opened.width - 400) < 1, `the lens is 400 wide: ${opened.width}`);
+			assert.ok(first.x + first.width <= opened.x + 1, 'right of the places');
+			assert.ok(opened.x + opened.width <= narrowed.x + 1, 'left of the chat');
+			await page.locator('.desk-chat .chat-head .face').click();
+			assert.equal(await lens.count(), 0, 'the face closed it');
+			// Esc closes it too
+			await page.locator('.desk-chat .chat-head .face').click();
+			await lens.waitFor();
+			await page.locator('#overview').focus();
+			await page.keyboard.press('Escape');
+			assert.equal(await lens.count(), 0, 'Esc closed it');
 
 			// a click on a Yours card (not its buttons) picks it, marks it, and its thread stands on the right
 			const card = page.locator('#overview [data-yours-wish="w-bravo0000000"]');
@@ -66,7 +89,12 @@ for (const browserType of [chromium, webkit]) {
 			assert.match(await card.getAttribute('class'), /selected/, 'the card carries the mark');
 			assert.equal(await page.locator('[aria-label="Main conversation timeline"]').count(), 0);
 			const third = await box(B, '#board > .slot.opened');
-			assert.ok(chat.x + chat.width <= third.x + 1 && third.width > 500, 'the thread at the right');
+			const after = await box(B, '#board > .desk-chat');
+			assert.ok(Math.abs(third.width - 400) < 1, `the thread is the 400 px lens: ${third.width}`);
+			assert.ok(
+				first.x + first.width <= third.x + 1 && third.x + third.width <= after.x + 1,
+				'the thread between the places and the chat'
+			);
 			assert.ok(await page.locator(`${thread} .timeline`).isVisible(), "the phone's timeline");
 			// one write box, under the chat (board-lens): the thread draws none of its own
 			assert.equal(
@@ -101,9 +129,10 @@ for (const browserType of [chromium, webkit]) {
 				await page.locator('#overview .work-row[data-thread="alpha"]').getAttribute('class'),
 				/selected/
 			);
-			// Esc closes the thread: the main conversation timeline returns, no mark
+			// Esc closes the thread: back to the places and the chat, no mark
 			await page.keyboard.press('Escape');
-			await page.locator('[aria-label="Main conversation timeline"]').waitFor();
+			await page.locator('#board > .slot.opened').waitFor({ state: 'detached' });
+			assert.equal(await lens.count(), 0, 'no lens comes back');
 			assert.equal(await page.evaluate(() => window.__board.selected), null);
 			assert.deepEqual(B.errors, []);
 		} finally {
@@ -352,3 +381,43 @@ for (const browserType of [chromium, webkit]) {
 		}
 	});
 }
+
+// The lens opens at the newest letter, as the chat does: his main conversation runs to thousands of letters, and a
+// history opened at the oldest is one he cannot use.
+test('at 1440 the lens the face opens stands at its newest letter', async () => {
+	const parts = fixture();
+	parts['conversation/0'] = Array.from({ length: 40 }, (_, i) => ({
+		id: 'out-' + (100 + i),
+		at: at(200 + i * 5),
+		from: 's-inbox/x',
+		body: 'Message ' + i + ': a line of the conversation, long enough to wrap once on a phone.',
+		person: false,
+		threads: ['inbox']
+	}));
+	const B = await open({ parts: reindex(parts), viewport: { width: 1440, height: 900 } });
+	try {
+		await B.page.locator('.desk-chat article[data-letter="out-139"]').waitFor();
+		await B.page.locator('.desk-chat .chat-head .face').click();
+		const lens = B.page.locator('#board > .desk-lens');
+		const newest = lens.locator('[data-letter="out-139"]');
+		await newest.waitFor();
+		const scrolls = await lens.evaluate((el) => el.scrollHeight > el.clientHeight + 100);
+		assert.ok(scrolls, 'the history is longer than the lens');
+		const pane = await box(B, '#board > .desk-lens');
+		await B.page.waitForFunction(() => {
+			const el = document.querySelector('#board > .desk-lens');
+			return el && el.scrollTop > 0;
+		});
+		const last = await newest.boundingBox();
+		assert.ok(last, 'the newest letter has a box');
+		assert.ok(
+			last.y >= pane.y - 1 && last.y + last.height <= pane.y + pane.height + 1,
+			`the newest letter is in view: ${last.y}..${last.y + last.height} in ${pane.y}..${pane.y + pane.height}`
+		);
+		const oldest = await lens.locator('[data-letter="out-100"]').boundingBox();
+		assert.ok(!oldest || oldest.y + oldest.height < pane.y, 'the oldest is above the view');
+		assert.equal(B.errors.length, 0, B.errors.join('\n'));
+	} finally {
+		await B.close();
+	}
+});

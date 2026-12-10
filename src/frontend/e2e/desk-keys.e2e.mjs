@@ -87,7 +87,7 @@ for (const browserType of [chromium, webkit]) {
 
 			// Esc in the list closes the thread and the mark
 			await page.keyboard.press('Escape');
-			await page.locator('[aria-label="Main conversation timeline"]').waitFor();
+			await page.locator('#board > .slot.opened').waitFor({ state: 'detached' });
 			assert.equal(await selected(B), null);
 			assert.deepEqual(B.errors, []);
 		} finally {
