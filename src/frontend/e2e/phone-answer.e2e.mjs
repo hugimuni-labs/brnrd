@@ -112,21 +112,11 @@ test('phone ask cards send a named reply at once, put off with later, keep feedb
 	match(await alert.innerText(), /^not sent: /);
 	equal(await ask.locator('.actions button').count(), 4);
 
-	// a named reply is the answer, in its words, on the ask: no box, no dot
-	const reply = await press('the previous one');
-	equal(reply.body, 'the previous one &' + target);
-	equal(reply.wish, target);
-	equal(reply.verdict, 'agree');
-	equal(reply.ask_action, undefined);
-	equal(await page.locator('#compose.about').count(), 0);
-
 	const date = await page.evaluate(() =>
 		new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' }).format(
 			Date.now() + 7 * 24 * 60 * 60 * 1000
 		)
 	);
-	B.loom.set(parts);
-	await ask.getByRole('button', { name: 'later', exact: true }).waitFor();
 	const later = await press('later');
 	equal(later.wish, target);
 	equal(later.ask_action, 'later');
@@ -140,6 +130,22 @@ test('phone ask cards send a named reply at once, put off with later, keep feedb
 	await status.waitFor();
 	equal(await status.innerText(), `Put off until ${date}`);
 	equal(B.errors.length, 0, B.errors.join('\n'));
+
+	// on a board where it was not put off, a named reply is the answer, in its words, on the ask: no box, no dot
+	const C = await open({ parts, viewport: { width: 390, height: 844 }, hasTouch: true });
+	t.after(() => C.close());
+	const fresh = C.page
+		.locator('.phone-feed article.ask')
+		.filter({ hasText: 'which parser grammar?' });
+	const post = C.page.waitForRequest(matchesPost);
+	await fresh.getByRole('button', { name: 'the previous one', exact: true }).tap();
+	const reply = (await post).postDataJSON();
+	equal(reply.body, 'the previous one &' + target);
+	equal(reply.wish, target);
+	equal(reply.verdict, 'agree');
+	equal(reply.ask_action, undefined);
+	equal(await C.page.locator('#compose.about').count(), 0);
+	equal(C.errors.length, 0, C.errors.join('\n'));
 });
 
 test('Made distinguishes who closed the work and reopens the resident close at 390px', async (t) => {
@@ -211,6 +217,7 @@ test('action asks expose copyable steps and person-only actions at 390px', async
 	const raw = fixture();
 	const step = 'printf ready\n  printf done';
 	const askCall = raw['thread/inbox'].board.calls.find((c) => c.kind === 'ask');
+	delete askCall.choices;
 	Object.assign(askCall, {
 		ask_type: 'action',
 		steps: [step],
