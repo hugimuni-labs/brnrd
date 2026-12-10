@@ -470,7 +470,7 @@
 					if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
 						e.preventDefault();
 						b.send(thread);
-					} else if (e.key === 'Escape' && about) {
+					} else if (e.key === 'Escape' && b.about) {
 						// Esc drops the dot first; the desk's Esc (close the thread) waits for the next press
 						e.preventDefault();
 						e.stopPropagation();

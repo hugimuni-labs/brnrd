@@ -95,13 +95,14 @@ test('at 390 a tap grows the message in place, a second tap folds it', async () 
 	equal(B.errors.length, 0, B.errors.join('\n'));
 });
 
-test('the reply link quotes the message above the box, and the send names it by re', async () => {
+test('the reply link puts a dot on the message, no row above the box, and the send names it by re', async () => {
 	const long = letter(B, 'out-long');
 	await long.locator('.say').click();
 	await long.getByRole('button', { name: 'Reply', exact: true }).click();
-	const chip = B.page.locator('.reply-context');
+	const chip = long.locator('[data-about-dot]');
 	await chip.waitFor();
-	ok((await chip.innerText()).startsWith('Line 1 of the report'));
+	equal(await B.page.locator('.reply-context').count(), 0, 'no grey row');
+	ok((await B.page.locator('#about-what').textContent()).includes('Line 1 of the report'));
 	await shot(B, 'reply-mode-390');
 	await B.page.locator('#say').fill('A word on line 4.');
 	const post = posted(B);

@@ -98,11 +98,14 @@ test('at 1280 a threadless Yours card has no tag, and picking it stands the ask 
 		assert.equal(await page.locator('#board > .slot.opened').count(), 0, 'no thread column');
 		if (shots) await page.screenshot({ path: join(shots, 'after-1280.png') });
 
-		// Answer from there names the ask in the write box
+		// Answer from there puts the box's dot on the ask (board-lens): a dot on the card, a stub and an x on the box,
+		// the ask's words only for a screen reader, and no row above the box
 		await asked.getByRole('button', { name: 'Answer', exact: true }).click();
-		const context = page.locator('#answer-context');
-		await context.waitFor();
-		assert.match(await context.innerText(), /weekly summary/);
+		await asked.locator('[data-about-dot]').waitFor();
+		await page.locator('#compose.about .about-x').waitFor();
+		assert.match(await page.locator('#about-what').textContent(), /weekly summary/);
+		assert.equal(await page.locator('#about-what').isVisible(), false, 'no row of its own');
+		assert.equal(await page.locator('#say').inputValue(), '', 'nothing pasted');
 
 		// a card in a thread takes the column back: its thread stands and the ask goes
 		await page.locator('#overview [data-yours-wish="w-bravo0000000"] p').first().click();
@@ -112,8 +115,10 @@ test('at 1280 a threadless Yours card has no tag, and picking it stands the ask 
 		await card(B).locator('p').first().click();
 		await pane.waitFor();
 		assert.equal(await page.locator('#board > .slot.opened').count(), 0, 'the thread closed');
-		// Esc lets it go: the main conversation timeline returns
+		// Esc drops the dot first, then lets the ask go: the main conversation timeline returns
 		await page.locator('#overview').focus();
+		await page.keyboard.press('Escape');
+		assert.equal(await page.locator('#compose.about').count(), 0, 'the dot went');
 		await page.keyboard.press('Escape');
 		await page.locator('[aria-label="Main conversation timeline"]').waitFor();
 		assert.equal(await pane.count(), 0);

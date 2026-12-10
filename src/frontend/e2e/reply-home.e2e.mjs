@@ -1,7 +1,7 @@
-// A reply opens where the message lives (self threads/reply-home): the chat's Reply on a desktop with a thread open
-// beside it lands in the chat's own box and goes to the conversation, never into the thread's box; text typed in the
-// thread's box is set aside, not sent. A row's reply inside a thread is the pure decision's test (replyBox.test.ts):
-// the thread timeline draws no Reply control on its rows today.
+// One write box (board-lens, his rules 1 and 2): with a thread open beside the chat on a desktop, the screen draws one
+// box, under the chat, and it always says "to brnrd". What he types goes to the conversation unless a dot says
+// otherwise: Reply on a chat message puts the dot on that message and the letter names it by `re`; the dot on a
+// thread's title sends to that thread. The text in the box stays where it is when the dot moves.
 import { after, before, test } from 'node:test';
 import { equal, ok } from 'node:assert/strict';
 import { at, fixture, reindex } from './fixture.mjs';
@@ -28,7 +28,7 @@ function talk() {
 let B;
 before(async () => {
 	B = await open({ parts: talk(), opened: 'bravo' });
-	await B.page.locator('#say-thread').waitFor();
+	await B.page.locator('#board > .slot.opened [data-column="bravo"]').waitFor();
 });
 after(() => B?.close());
 
@@ -37,33 +37,61 @@ const posted = () =>
 	B.page.waitForRequest(
 		(r) => r.method() === 'POST' && new URL(r.url()).pathname === '/v1/loom/letters'
 	);
-const quoteIn = (sfx) => B.page.locator('#reply-context' + sfx);
 const focused = () => B.page.evaluate(() => document.activeElement?.id);
+const send = () => B.page.locator('#compose').getByRole('button', { name: 'send', exact: true });
 
-test('Reply on a chat message goes to the chat box and the conversation, with a thread open', async () => {
-	await B.page.locator('#say-thread').fill('half a thought for bravo');
+test('one box with a thread open: it says to brnrd, and Reply on a chat message puts the dot there', async () => {
+	equal(await B.page.locator('textarea[id^="say"]').count(), 1, 'one box on the screen');
+	equal(await B.page.locator('#compose label').textContent(), 'to brnrd');
+	await B.page.locator('#say').fill('half a thought');
 	const mine = chat().locator(`article[data-letter="${ID}"]`);
 	await mine.waitFor();
 	await mine.hover();
 	await mine.getByRole('button', { name: 'Reply to this message' }).click();
-	await quoteIn('').waitFor();
-	ok((await quoteIn('').innerText()).startsWith('The chat is up'));
-	equal(await quoteIn('-thread').count(), 0, "the thread's box takes no quote");
-	equal(await focused(), 'say', "the chat's own box has the focus");
-	equal(await B.page.locator('#say-thread').inputValue(), '', "the thread's text is set aside");
-	const kept = await B.page.evaluate(() =>
-		window.__board.draftItems.map((d) => [d.thread, d.body])
-	);
-	ok(
-		kept.some(([t, body]) => t === 'bravo' && body === 'half a thought for bravo'),
-		'the typed thread draft survives on bravo: ' + JSON.stringify(kept)
-	);
+	await mine.locator('[data-about-dot]').waitFor();
+	equal(await B.page.locator('.reply-context').count(), 0, 'no grey row');
+	ok((await B.page.locator('#about-what').textContent()).includes('The chat is up'));
+	equal(await focused(), 'say');
+	equal(await B.page.locator('#say').inputValue(), 'half a thought', 'the text stays');
+	equal(await B.page.locator('#compose label').textContent(), 'to brnrd', 'the box never switches');
 	await B.page.locator('#say').fill('about the chat');
 	const post = posted();
-	await B.page.locator('#compose').getByRole('button', { name: 'send', exact: true }).click();
+	await send().click();
 	const payload = (await post).postDataJSON();
 	equal(payload.re, ID);
 	equal(payload.body, 'about the chat');
 	ok(!payload.thread, 'it goes to the conversation, not to bravo: ' + JSON.stringify(payload));
+	await B.page.locator('#compose:not(.about)').waitFor();
+	equal(B.errors.length, 0, B.errors.join('\n'));
+});
+
+test('typing with a thread open goes to brnrd; the dot on the title sends to the thread, and x drops it', async () => {
+	await B.page.locator('#board > .slot.opened [data-column="bravo"]').waitFor();
+	const title = B.page.locator('[data-about-thread="bravo"]');
+	await B.page.locator('#say').fill('to the chat');
+	let post = posted();
+	await send().click();
+	let payload = (await post).postDataJSON();
+	ok(!payload.thread, 'no dot, no thread: ' + JSON.stringify(payload));
+
+	await B.page.locator('#board > .slot.opened [data-column="bravo"]').waitFor();
+	await title.click();
+	equal(await title.getAttribute('aria-pressed'), 'true');
+	await B.page.locator('#compose.about[data-about="bravo"]').waitFor();
+	equal(await focused(), 'say');
+	// x drops it, and Esc drops it too
+	await B.page.getByRole('button', { name: 'Drop what this is about' }).click();
+	equal(await title.getAttribute('aria-pressed'), 'false');
+	await title.click();
+	await B.page.locator('#say').focus();
+	await B.page.keyboard.press('Escape');
+	await B.page.locator('#compose:not(.about)').waitFor();
+	await title.click();
+	await B.page.locator('#say').fill('for bravo');
+	post = posted();
+	await send().click();
+	payload = (await post).postDataJSON();
+	equal(payload.thread, 'bravo');
+	equal(payload.body, 'for bravo');
 	equal(B.errors.length, 0, B.errors.join('\n'));
 });

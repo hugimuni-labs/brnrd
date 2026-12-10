@@ -58,9 +58,10 @@ for (const browserType of [chromium, webkit]) {
 			assert.equal(await selected(B), BRAVO);
 			assert.equal(await shown(B), 'bravo');
 
-			// Enter goes to the thread's box, Esc comes back
+			// Enter goes to the one box (board-lens: no second box for the thread), Esc comes back
 			await page.keyboard.press('Enter');
-			assert.equal(await active(B), 'say-thread');
+			assert.equal(await active(B), 'say');
+			assert.equal(await page.locator('textarea[id^="say"]').count(), 1, 'one box');
 			await page.keyboard.press('Escape');
 			assert.equal(await active(B), 'overview');
 			assert.equal(await shown(B), 'bravo');
@@ -101,7 +102,7 @@ for (const browserType of [chromium, webkit]) {
 			await page.locator(`${thread}[data-column="bravo"]`).waitFor();
 			assert.equal(await page.locator('.desk-chat').count(), 0, 'the chat gave way');
 			await page.keyboard.press('Enter');
-			assert.equal(await active(B), 'say-thread');
+			assert.equal(await active(B), 'say');
 			await page.keyboard.press('Escape');
 			await page.keyboard.press('Escape');
 			await page.locator('.desk-chat').waitFor();

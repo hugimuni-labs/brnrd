@@ -289,7 +289,8 @@ for (const browserType of [chromium, webkit]) {
 			assert.ok(top.y + top.height <= view.height, 'correct is in view at the top too');
 			await btns.nth(1).tap({ timeout: 5000 });
 			await B.page.waitForFunction(() => document.activeElement?.id === 'say');
-			assert.match(await B.page.locator('#say').inputValue(), /^Not quite on &w-bravo0000000/);
+			assert.equal(await B.page.locator('#say').inputValue(), '', 'correct pastes nothing');
+			await B.page.locator('#compose.about').waitFor();
 			const before = B.loom.sent.length;
 			await B.page.keyboard.type('the second page is missing');
 			await panel.getByRole('button', { name: /^send(?: to .+)?$/ }).tap({ timeout: 5000 });

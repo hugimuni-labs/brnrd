@@ -1,6 +1,7 @@
 // A reply to one of my messages (self threads/reply-gesture): at 390 px a finger swiped left on my message starts it,
-// and a long press stays the phone's own, to select and copy. One quoted line stands above the box with a way to cancel, and the letter names the message it answers by `re`, the
-// field a chat's reply carries. An ask's answer still wins the box and the send. A desktop pointer gets a control on
+// and a long press stays the phone's own, to select and copy. The reply is a dot in the message's gutter, never a row
+// above the box (board-lens), with an x on the box's edge to drop it, and the letter names the message it answers by
+// `re`, the field a chat's reply carries. The newest press takes the dot: an ask's answer after a reply takes it. A desktop pointer gets a control on
 // hover or focus, and a mouse held on the text selects it as before.
 import { after, before, test } from 'node:test';
 import { equal, ok } from 'node:assert/strict';
@@ -33,7 +34,8 @@ const shot = async (B, name) => {
 };
 const chat = (B) => B.page.getByRole('region', { name: 'brnrd', exact: true });
 const mine = (B) => chat(B).locator(`article[data-letter="${MINE}"]`);
-const quote = (B) => B.page.locator('.reply-context');
+// the box's dot, wherever it stands; none on the screen when no reply is started
+const quote = (B) => B.page.locator('[data-about-dot]');
 const posted = (B) =>
 	B.page.waitForRequest(
 		(r) => r.method() === 'POST' && new URL(r.url()).pathname === '/v1/loom/letters'
@@ -113,15 +115,14 @@ test('a long press on my message or on his keeps the text to copy and starts no 
 test('a swipe left on my message quotes it above the box, and the send names it by re', async () => {
 	await openChat(B);
 	await swipe(B, mine(B));
-	await quote(B).waitFor();
-	ok((await quote(B).innerText()).startsWith('The chat is up'));
-	const [line, say] = [await quote(B).boundingBox(), await B.page.locator('#say').boundingBox()];
-	ok(line.height <= 32, `one thin line: ${line.height}px`);
-	ok(line.y + line.height <= say.y + 1, 'the line stands above the box');
-	const clipped = await quote(B)
-		.locator('span')
-		.evaluate((s) => s.scrollWidth > s.clientWidth && getComputedStyle(s).textOverflow);
-	equal(clipped, 'ellipsis');
+	const dot = mine(B).locator('[data-about-dot]');
+	await dot.waitFor();
+	ok((await B.page.locator('#about-what').textContent()).includes('The chat is up'));
+	const [mark, said] = [await dot.boundingBox(), await mine(B).locator('.say').boundingBox()];
+	ok(mark.width <= 12 && mark.height <= 12, `a dot: ${mark.width}x${mark.height}`);
+	ok(mark.x + mark.width <= said.x + 1, 'in the gutter, left of the words');
+	equal(await B.page.locator('.reply-context').count(), 0, 'no row above the box');
+	await B.page.locator('#compose.about .about-x').waitFor();
 	equal(await B.page.evaluate(() => document.activeElement?.id), 'say', 'the box takes the focus');
 	await shot(B, 'reply-quote');
 
@@ -132,7 +133,8 @@ test('a swipe left on my message quotes it above the box, and the send names it 
 	equal(payload.body, 'It misses a reply.');
 	equal(payload.re, MINE);
 	equal(payload.wish, undefined);
-	await quote(B).waitFor({ state: 'detached' });
+	await B.page.locator('#compose:not(.about)').waitFor();
+	equal(await quote(B).count(), 0);
 	// under his sent message, the same thin line
 	const sent = chat(B).locator('article.his').filter({ hasText: 'It misses a reply.' });
 	await sent.locator('.quote-line').waitFor();
@@ -142,12 +144,12 @@ test('a swipe left on my message quotes it above the box, and the send names it 
 	equal(B.errors.length, 0, B.errors.join('\n'));
 });
 
-test('cancel drops the quote, and the next send names no letter', async () => {
+test('x on the box drops the dot, and the next send names no letter', async () => {
 	await openChat(B);
 	await swipe(B, mine(B));
-	await quote(B).waitFor();
-	await quote(B).getByRole('button', { name: 'Cancel the reply' }).click();
-	await quote(B).waitFor({ state: 'detached' });
+	await quote(B).first().waitFor();
+	await B.page.getByRole('button', { name: 'Drop what this is about' }).click();
+	await quote(B).first().waitFor({ state: 'detached' });
 	await B.page.locator('#say').fill('A plain word.');
 	const post = posted(B);
 	await chat(B).locator('#compose').getByRole('button', { name: 'send', exact: true }).click();
@@ -158,18 +160,18 @@ test('cancel drops the quote, and the next send names no letter', async () => {
 	equal(B.errors.length, 0, B.errors.join('\n'));
 });
 
-test("an ask's answer wins the box and the send over a reply", async () => {
+test("an ask's answer after a reply takes the dot and the send", async () => {
 	await openChat(B);
 	await swipe(B, mine(B));
-	await quote(B).waitFor();
+	await quote(B).first().waitFor();
 	await back(B);
 	const page = B.page;
 	await page.locator('[data-phone-goal="growth"]').tap();
 	await page.getByRole('button', { name: 'Clear goal · growth' }).tap();
 	const ask = page.locator('.phone-feed article.ask').filter({ hasText: 'which parser grammar?' });
 	await ask.getByRole('button', { name: 'Answer', exact: true }).tap();
-	await page.locator('#answer-context').waitFor();
-	equal(await quote(B).count(), 0, 'the answer takes the place of the quote');
+	await ask.locator('[data-about-dot]').waitFor();
+	equal(await quote(B).count(), 1, 'one dot: the answer took it from the reply');
 	await page.locator('#say').fill('The previous grammar.');
 	const post = posted(B);
 	await page
@@ -211,11 +213,14 @@ test('on a desktop pointer the reply control shows on hover and from the keyboar
 	await D.page.mouse.move(box.x + box.width - 4, line, { steps: 8 });
 	await D.page.mouse.up();
 	ok((await D.page.evaluate(() => String(getSelection()))).length > 3, 'text is selected');
-	equal(await D.page.locator('.reply-context').count(), 0);
+	equal(await D.page.locator('[data-about-dot]').count(), 0);
 
 	await control.focus();
 	await D.page.keyboard.press('Enter');
-	await D.page.locator('.reply-context').first().waitFor();
-	ok((await D.page.locator('.reply-context').first().innerText()).startsWith(words));
+	await letter.locator('[data-about-dot]').waitFor();
+	ok((await D.page.locator('#about-what').textContent()).includes(words));
+	// Esc drops it
+	await D.page.keyboard.press('Escape');
+	await D.page.locator('#compose:not(.about)').waitFor();
 	equal(D.errors.length, 0, D.errors.join('\n'));
 });
