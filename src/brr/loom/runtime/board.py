@@ -692,6 +692,26 @@ def thread_marks(threads: list[dict], told: dict, unanswered: dict[str, tuple[st
     return marks
 
 
+def letter_files(facts) -> dict[str, list[dict]]:
+    """Letter id → the files its source carried, ``{sha, mime, size}`` in the order they came.
+
+    The letter fact names its source (``cites``); the source names the blob facts it stored (``after``), each
+    with the bytes' sha, type and size (port._letter_attachments reads the same chain for the body's lines). A
+    picture-only letter has an empty body, so without these the board drew it as a bare time."""
+    blobs = {f.id: f.data for f in kind_facts(facts, "blob")}
+    by_source: dict[str, list[dict]] = {}
+    for source in kind_facts(facts, "source"):
+        named = set(source.data.get("blobs") or ())
+        files = [{"sha": b["sha"], "mime": str(b.get("mime") or ""), "size": int(b.get("size") or 0)}
+                 for ref in source.after if (b := blobs.get(ref)) is not None and b.get("sha") in named]
+        if files:
+            by_source[source.id] = files
+    if not by_source:
+        return {}
+    return {str(f.data.get("id") or f.id): by_source[cites] for f in kind_facts(facts, "letter")
+            if (cites := f.data.get("cites")) in by_source}
+
+
 def letters_of(facts, typed: dict | None = None, told: dict | None = None) -> tuple[list[dict], list[dict]]:
     """Every accepted letter, full text, with the stamps it has gathered; and every wish with its stamps."""
     state = fold(facts)
@@ -767,6 +787,7 @@ def letters_of(facts, typed: dict | None = None, told: dict | None = None) -> tu
     commanded = {str(d["id"]): True for f in facts if f.kind == "letter.disposed"
                  for d in f.data.get("dispositions") or () if d.get("id")
                  and str(d.get("reason") or "").startswith("wake:") and "#" not in str(d["id"])}
+    files = letter_files(facts)
     rows = []
     for f in state.accepted:
         if f.kind != "letter":
@@ -788,7 +809,7 @@ def letters_of(facts, typed: dict | None = None, told: dict | None = None) -> tu
                "delivery_id": d.get("delivery_id"), "verdict": d.get("verdict"),
                "sent": sent.get(ident), "wishes": answered.get(ident), "chatter": chattered.get(ident),
                "triage": filed.get(ident),
-               "typed_by": (typed or {}).get(ident)}
+               "typed_by": (typed or {}).get(ident), "blobs": files.get(ident)}
         page = d.get("page")
         if (isinstance(page, dict) and isinstance(page.get("url"), str) and page.get("url")
                 and isinstance(page.get("name"), str) and page.get("name")):
@@ -1303,7 +1324,7 @@ def conversation_parts(home: Home, person: str | None, letters: list[dict]) -> d
     direct = {channel for channel in channels if person_dm(home, channel) == sender}
     from .plain import for_person
 
-    fields = ("id", "at", "from", "to", "body", "person", "threads", "re", "page")
+    fields = ("id", "at", "from", "to", "body", "person", "threads", "re", "page", "blobs")
     rows = [
         {key: row[key] for key in fields if key in row}
         for row in letters
@@ -1318,8 +1339,19 @@ def conversation_parts(home: Home, person: str | None, letters: list[dict]) -> d
         if not row.get("person") and row.get("body"):
             row["body"] = for_person(row["body"])
     rows.sort(key=lambda row: (row["at"], row["id"]))
-    return {f"conversation/{i // CONVERSATION_PAGE}": rows[i:i + CONVERSATION_PAGE]
-            for i in range(0, len(rows), CONVERSATION_PAGE)}
+    return conversation_pages(rows)
+
+
+def conversation_pages(rows: list[dict]) -> dict[str, list[dict]]:
+    """Fixed pages of ``CONVERSATION_PAGE`` from the oldest, the remainder kept on the newest page.
+
+    A reload opens the chat at the newest page alone. Cut at every 50th letter, that page held one letter
+    right after a boundary (2026-12-10 20:54Z: a reload showed the person's last letter under "Older messages"
+    and nothing else of the day). Folding the remainder in keeps the newest page at least a page long; the
+    older pages never move, so only the newest refetches when a letter lands."""
+    count = max(1, len(rows) // CONVERSATION_PAGE)
+    starts = [i * CONVERSATION_PAGE for i in range(count)] + [len(rows)]
+    return {f"conversation/{n}": rows[starts[n]:starts[n + 1]] for n in range(count) if rows[starts[n]:starts[n + 1]]}
 
 
 def compute(home: Home, facts, config, tools: dict, live: dict, person: str | None = None,
@@ -1527,7 +1559,7 @@ class Parts:
     ``pace`` bounds what recomputing may take: after one that used ``c`` CPU seconds, the next waits
     until ``pace * c`` has passed since it began, so recomputes stay near ``1/pace`` of a core however
     fast the ledger moves (2026-12-07 00:29Z: 67 in 11 min, 38% of a core). A change in that wait is
-    not lost, it is in the next one. A person's own letter never waits. 0 is no bound.
+    not lost, it is in the next one. A person's own letter, and a reply to them, never waits. 0 is no bound.
     """
 
     def __init__(self, home: Home, config_of, log=None, person: str | None = None, pace: float = 0.0,
@@ -1647,11 +1679,16 @@ class Parts:
 
     @staticmethod
     def _person_letters(facts) -> int:
+        """The letters of a conversation with a person: theirs, and the resident's to a person's channel.
+
+        Only the person's own skipped the pace once, so a reply waited out ``pace`` times the last compute's
+        CPU (BOARD_PACE is 10): on 2026-12-10 replies showed up a minute late."""
         from .wishes import _person
-        return sum(map(_person, kind_facts(facts, "letter")))
+        return sum(_person(f) or str(f.data.get("to") or "").startswith("channel:")
+                   for f in kind_facts(facts, "letter"))
 
     def _person_wrote(self, facts, revision) -> bool:
-        """A person's letter the last compute did not hold; counted once per ledger change."""
+        """A conversation letter the last compute did not hold; counted once per ledger change."""
         if self.looked is None or self.looked[0] != revision:
             self.looked = revision, self._person_letters(facts) > self.heard
         return self.looked[1]
@@ -2298,6 +2335,8 @@ def handler(parts: Parts, port: int, spa=spa_root, door=None):
                 if part is None:
                     return self._json({"error": "no part beads"})
                 return self._json(part, current)
+            if found := re.fullmatch(r"file/([0-9a-f]{64})", path):
+                return self._blob(found[1], held)
             if re.fullmatch(r"conversation/[0-9]{1,10}", path):
                 part = held.get(path)
                 if part is not None:
@@ -2337,6 +2376,27 @@ def handler(parts: Parts, port: int, spa=spa_root, door=None):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
+
+        def _blob(self, sha: str, held: dict):
+            """GET /v1/loom/file/<sha>: a file a held letter carried (its ``blobs``), never any other blob."""
+            named = any(blob.get("sha") == sha
+                        for name, part in held.items() if name.startswith(("conversation/", "thread/"))
+                        for row in (part if isinstance(part, list) else part.get("letters") or ())
+                        for blob in row.get("blobs") or ())
+            path = parts.home.root / "blobs" / sha
+            if not named or not path.is_file():
+                self.send_error(HTTPStatus.NOT_FOUND)
+                return
+            from .attachment import sniff
+            raw = path.read_bytes()
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", sniff(raw[:64]) or "application/octet-stream")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            # named by its sha: the bytes under one name never change
+            self.send_header("Cache-Control", "private, max-age=31536000, immutable")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
 
         def _file(self, url_path: str):
             root = spa()

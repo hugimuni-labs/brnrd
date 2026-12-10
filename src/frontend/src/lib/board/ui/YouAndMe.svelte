@@ -201,7 +201,7 @@
 						aria-label={'About ' + thread + ', open it'}
 						onclick={() => void b.go(thread)}
 					></button>{/if}
-				{#if letter.person}<Thumbs id={letter.id} />{/if}
+				<Thumbs {letter} />
 				{#if mine(letter)}<button
 						type="button"
 						class="reply-to"
