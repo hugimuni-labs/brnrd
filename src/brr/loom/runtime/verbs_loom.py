@@ -14,7 +14,7 @@ from .jack import run as run_jack
 from .ledger import read_facts
 from .raises import choices_of
 from .loom import pending_bodies, run as run_loom
-from .port import PortError, write_reincarnate, write_send
+from .port import Missing, PortError, write_reincarnate, write_send
 from .spend import parse_tokens
 from .project import fold, is_notice
 from .selfrepo import SelfError
@@ -276,6 +276,8 @@ def _send(argv: list[str]) -> int:
             echo=echo, reopen=args.reopen is not None, attach=attach, page=page,
             without=args.without, not_answer=args.not_answer,
         )
+    except Missing as exc:
+        return refuse("send", f"{exc}{corrected_send(room, args, argv, exc)}")
     except (PortError, SelfError, ValueError, OSError) as exc:
         return refuse("send", f"{exc}{_ready_reply(room, args, argv, exc, branches, chatter)}")
     sys.stdout.write(letter_id + "\n")
@@ -300,6 +302,45 @@ def ready_mark(room: Path, letter: str) -> str:
     except Exception:  # noqa: BLE001 - a hint never costs the refusal it rides on
         return ""
     return f'BRNRD_SAY="final · {what} · {letter}"' if granted else ""
+
+
+def _first_choice(add: str) -> str:
+    """The flags an item adds when copied as is: its text before any alternative or aside."""
+    for stop in (" | ", " ("):
+        add = add.split(stop, 1)[0]
+    return add.strip()
+
+
+def corrected_send(room: Path, args, argv: list[str], exc) -> str:
+    """The whole send with every missing flag in place, and its mark when the door wanted one.
+
+    A ``--need`` goes right after the ``--wish`` it binds to; the rest go at the end. A placeholder
+    (``<w-id>``) stays where only judgement can fill it. Printed, never run."""
+    import shlex
+    words, prefix, tail, granted = list(argv), "", [], False
+    for _why, add, after in exc.items:
+        if add.startswith("BRNRD_SAY="):
+            answered = exc.re or args.re
+            prefix = ready_mark(room, answered) if answered and args.note is None else ""
+            granted = bool(prefix)
+            prefix = prefix or _first_choice(add).removesuffix(" before the command")
+            continue
+        try:
+            tokens = shlex.split(_first_choice(add))
+        except ValueError:
+            tokens = _first_choice(add).split()
+        at = next((i + 2 for i in range(len(words) - 1)
+                   if after is not None and words[i] == "--wish" and words[i + 1] == after), None)
+        at = at if at is not None else next((i + 1 for i, w in enumerate(words)
+                                             if after is not None and w == f"--wish={after}"), None)
+        if at is None:
+            tail += tokens
+        else:
+            words[at:at] = tokens
+    line = shlex.join(["brnrd", "runtime", "send", *words, *tail])
+    if granted and len(exc.items) == 1:
+        return "\n  ready, the same send with its mark: " + f"{prefix} {line}"
+    return "\n  the whole send, every flag in place (fill each <…>):\n  " + (f"{prefix} {line}" if prefix else line)
 
 
 def _ready_reply(room: Path, args, argv: list[str], exc: object, branches: list, chatter) -> str:

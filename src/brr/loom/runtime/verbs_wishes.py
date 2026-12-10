@@ -62,7 +62,9 @@ def wish_fact(facts, *, by, ident, says=(), line=None, thread=None, sender=None,
         if not thread:
             raise ValueError("wish new requires --thread outside a thread room")
     elif current is None:
-        raise ValueError(f"no wish {ident}")
+        from .ids import resolve_wish
+        ident = resolve_wish(known, ident)
+        current = known[ident]
     data = {
         "wish": ident, "says": [Say.read(say).row() for say in says],
         "from": sender or (current.sender if current else "person"),
@@ -172,6 +174,10 @@ def cmd_wish(args):
         facts = read_facts(home)
         if args.id is None and not args.needs:
             raise ValueError("wish: name the wish (wish <w-id> …); only --needs goes without one")
+        if args.id is not None and args.id != "new":
+            # Any form the loom printed: the w-id, or a prefix of it; else the closest, refused.
+            from .ids import resolve_wish
+            args.id = resolve_wish(wishes(facts), args.id)
         if args.ask_type is not None or args.step is not None or args.rec is not None:
             if (args.say or args.left or args.force or args.deliver or args.clear_wait or
                     any(getattr(args, flag) is not None for flag in (
