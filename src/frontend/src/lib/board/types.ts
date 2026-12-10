@@ -1,6 +1,8 @@
 // The loom's board parts as the SPA reads them (brr.loom.runtime.board.compute): an index, one part per
 // thread, and beads. Shapes follow board.py; fields the board does not read are left out.
 
+import type { View } from '../views.gen.ts';
+
 export type Stamp = { stamp: string; at: string; ref?: string; line?: string; by?: string };
 type Verdict = {
 	as: string;
@@ -381,6 +383,8 @@ export type Model = {
 	person_names?: Record<string, string>;
 	via?: string | null;
 	topics?: Topic[];
+	// view/yours, the loom's order of his open calls (server-ui step 3); absent when the loom sends none.
+	yours?: View;
 };
 
 export type Topic = {

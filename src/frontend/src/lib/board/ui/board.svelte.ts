@@ -8,7 +8,7 @@ import type { BoardState, Call, Draft, Letter, Model } from '../types.ts';
 import { normalize, panelIds, resolveRef } from '../bead.ts';
 
 import { allCalls, armedVerdict, callKey, verdictLetter } from '../calls.ts';
-import { focusLists } from '../focus.ts';
+import { focusLists, yoursLists } from '../focus.ts';
 import { byAt, dated, refTokens, threadColour } from '../text.ts';
 import { threadWishes, unechoed } from '../ledger.ts';
 import { forget, rememberIndex, remembering, type Held } from '../cache.ts';
@@ -73,7 +73,12 @@ export class Board {
 	sentFiles = new SvelteMap<string, Thumb[]>();
 	// The ask that arrived after the first whole model: its position bulges, and the card opens over the write box.
 	fresh = $state<string | null>(null);
-	lists = $derived(focusLists(this.model?.threads ?? [], this.model?.wishes ?? [], this.pending));
+	lists = $derived(
+		yoursLists(
+			focusLists(this.model?.threads ?? [], this.model?.wishes ?? [], this.pending),
+			this.model?.yours
+		)
+	);
 	// wishes whose done/agree is in flight: the button shows it at once and takes no second press (10099)
 	sending = new SvelteSet<string>();
 	#askRequests = new SvelteMap<string, string>();
