@@ -10,6 +10,7 @@
 		kindName,
 		madeChips,
 		madeFilter,
+		madeKey,
 		madeKind,
 		type Chip,
 		type MadeRow
@@ -72,7 +73,7 @@
 			{@const letter = source(w)}
 			{@const open = () =>
 				b.openThing(w.wish, undefined, result.delivery_id ?? w.wish + ':delivery')}
-			{@const key = 'made:' + (result.delivery_id ?? w.wish + at)}
+			{@const key = madeKey({ w, result, at })}
 			<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
 			<article
 				class="made-row"

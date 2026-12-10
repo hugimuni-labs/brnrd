@@ -777,6 +777,10 @@ def test_the_index_is_hashes_counts_and_short_rows(parts, monkeypatch):
         # the view the cloud serves at the same path (routers/loom.py loom_view)
         status, _, got = get(port, "/v1/loom/view/yours")
         assert status == 200 and json.loads(got) == parts.parts["view/yours"]
+        status, _, got = get(port, "/v1/loom/view/work")
+        assert status == 200 and json.loads(got) == parts.parts["view/work"]
+        status, _, got = get(port, "/v1/loom/view/made")
+        assert status == 200 and json.loads(got) == parts.parts["view/made"]
         assert get(port, "/v1/loom/view/other")[0] == 404
     finally:
         parts.stop.set()
@@ -1734,6 +1738,49 @@ def test_compute_sends_view_yours_only_when_it_keeps_the_contract(parts, monkeyp
     assert "view/yours" not in parts.parts and "view/yours" not in parts.parts["index"]["parts"]
     assert "view/yours refused: view.v: 99 is not 1" in capsys.readouterr().err
 
+
+def test_compute_sends_view_work_only_when_it_keeps_the_contract(parts, monkeypatch, capsys):
+    from datetime import datetime
+
+    from brr.loom.runtime import board, views
+
+    inject_letter(parts.home.root, to="thread:web", body="first")
+    assert parts.step()
+    work = parts.parts["view/work"]
+    assert views.problems(work) == [] and work["view"] == "work"
+    keys = [r["key"] for s in work["sections"] for r in s["rows"]]
+    assert "thread:web" in keys and f"thread:{parts.home.main_thread()}" not in keys
+    inject_letter(parts.home.root, to="thread:web", body="second")
+    assert parts.step()
+    # A letter moves its thread's row: the row's moved_at is no older than the newest letter on it.
+    row = next(r for s in parts.parts["view/work"]["sections"] for r in s["rows"] if r["key"] == "thread:web")
+    newest = next(t for t in parts.parts["index"]["threads"] if t["id"] == "web")["letter_at"]
+    instant = lambda s: datetime.fromisoformat(s.replace("Z", "+00:00"))  # noqa: E731
+    assert instant(row["moved_at"]) >= instant(newest), "a letter on a thread moves its row"
+
+    monkeypatch.setattr(board, "work_view", lambda threads, told, inbox: dict(work, v=99))
+    inject_letter(parts.home.root, to="thread:web", body="third")
+    assert parts.step()
+    assert "view/work" not in parts.parts and "view/work" not in parts.parts["index"]["parts"]
+    assert "view/yours" in parts.parts, "one refused view leaves the others"
+    assert "view/work refused: view.v: 99 is not 1" in capsys.readouterr().err
+
+
+
+def test_compute_sends_view_made_only_when_it_keeps_the_contract(parts, monkeypatch, capsys):
+    from brr.loom.runtime import board, views
+
+    inject_letter(parts.home.root, to="thread:web", body="first")
+    assert parts.step()
+    made = parts.parts["view/made"]
+    assert views.problems(made) == [] and made["view"] == "made"
+
+    monkeypatch.setattr(board, "made_view", lambda told, letters, inbox: dict(made, v=99))
+    inject_letter(parts.home.root, to="thread:web", body="second")
+    assert parts.step()
+    assert "view/made" not in parts.parts and "view/made" not in parts.parts["index"]["parts"]
+    assert "view/work" in parts.parts, "one refused view leaves the others"
+    assert "view/made refused: view.v: 99 is not 1" in capsys.readouterr().err
 
 def _view(*moved):
     rows = [{"key": f"call:w-{i}:", "kind": "ask", "mark": {"kind": "ask", "state": "open"}, "title": str(i),

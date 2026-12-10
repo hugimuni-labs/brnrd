@@ -494,6 +494,8 @@ export class Store {
 	topics: Topic[] = [];
 	unthreaded: Wish[] = [];
 	yours: View | null = null;
+	work: View | null = null;
+	made: View | null = null;
 	held = new Map<string, string>();
 	private get: Get;
 	private loading: Promise<Beads> | null = null;
@@ -565,14 +567,17 @@ export class Store {
 			this.unthreaded = [];
 			this.held.delete('unthreaded');
 		}
-		const yours = index.parts['view/yours'];
-		if (yours && this.held.get('view/yours') !== yours) {
-			this.yours = (await this.get(`${BASE}/view/yours`)) as View;
-			this.held.set('view/yours', yours);
-		}
-		if (!yours) {
-			this.yours = null;
-			this.held.delete('view/yours');
+		for (const name of ['yours', 'work', 'made'] as const) {
+			const path = `view/${name}`;
+			const hash = index.parts[path];
+			if (hash && this.held.get(path) !== hash) {
+				this[name] = (await this.get(`${BASE}/${path}`)) as View;
+				this.held.set(path, hash);
+			}
+			if (!hash) {
+				this[name] = null;
+				this.held.delete(path);
+			}
 		}
 		this.index = index;
 		this.cold = null;
@@ -651,6 +656,8 @@ export class Store {
 		const m = assemble(index, this.threads, loose);
 		m.topics = this.topics;
 		if (this.yours) m.yours = this.yours;
+		if (this.work) m.work = this.work;
+		if (this.made) m.made = this.made;
 		if (!this.index) m.partial = true;
 		return m;
 	}

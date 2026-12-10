@@ -5,7 +5,8 @@
 	import { threadWishes } from '../ledger.ts';
 	import { residentClose } from '../item.ts';
 	import { timeline, timelineLetters, timelineWishes, type TimelineNode } from '../timeline.ts';
-	import { bst, byThread, sortThreads } from '../order.ts';
+	import { byThread } from '../order.ts';
+	import { judgingThreads, workFromView, workLists } from '../work.ts';
 	import { hm, threadColour } from '../text.ts';
 	import { board } from './board.svelte.ts';
 	import type { Thread } from '../types.ts';
@@ -17,8 +18,8 @@
 	const b = board();
 	let showQuiet = $state(false);
 	let showSettled = $state(false);
-	const inbox = $derived(b.model?.threads.find((t) => t.id === 'inbox'));
-	const threads = $derived(sortThreads(b.model?.threads ?? [], new Map()));
+	const threads = $derived(b.model?.threads ?? []);
+	const inbox = $derived(threads.find((t) => t.id === 'inbox'));
 	const wishes = $derived(b.model?.wishes ?? []);
 	// his 12736: the rows as x/y, per thread and in all, with what waits on his word
 	const allRows = $derived(threadRows(wishes, null));
@@ -36,9 +37,7 @@
 				)
 		)
 	);
-	const judging = $derived(
-		new Set(b.lists.judge.map(({ thread, call }) => byWish.get(call.wish)?.thread || thread))
-	);
+	const judging = $derived(judgingThreads(b.lists.judge, wishes));
 	const related = (t: Thread) => threadWishes(t, lettersByThread.get(t.id) ?? [], wishes).W;
 	const beads = (t: Thread) => {
 		const own = related(t);
@@ -58,18 +57,13 @@
 			(t) => !picked || callThreads.has(t.id) || related(t).some((w) => w.goal === picked)
 		)
 	);
-	const stateWord = (t: Thread) => {
-		const status = bst(t);
-		if (status === 'settled') return 'settled';
-		if (judging.has(t.id) || t.row?.some(([, mark]) => mark === 'due')) return 'to judge';
-		if (status === 'seated') return 'working';
-		if (status === 'quiet') return 'quiet';
-		return 'waiting';
-	};
 	// Live threads first, asides among them; quiet and settled each wait behind a control at the end (design.md §3).
-	const active = $derived(visible.filter((t) => !['quiet', 'settled'].includes(stateWord(t))));
-	const quiet = $derived(visible.filter((t) => stateWord(t) === 'quiet'));
-	const settled = $derived(visible.filter((t) => stateWord(t) === 'settled'));
+	// With view/work held, the loom's order and sections (server-ui step 5); without, the web's own.
+	const lists = $derived(workFromView(workLists(visible, judging), b.model?.work));
+	const stateWord = (t: Thread) => lists.word(t);
+	const active = $derived(lists.live);
+	const quiet = $derived(lists.quiet);
+	const settled = $derived(lists.settled);
 	// A settled thread whose last close was the resident's own carries Reopen, as Made does.
 	const reopenable = (t: Thread) => related(t).findLast((w) => residentClose(w));
 </script>
@@ -185,7 +179,7 @@
 		>
 		{#if showSettled}{#each settled as t (t.id)}{@render row(t)}{/each}{/if}
 	{/if}
-	{#if !visible.length}<p>No threads here.</p>{/if}
+	{#if !active.length && !quiet.length && !settled.length}<p>No threads here.</p>{/if}
 </div>
 
 <style>

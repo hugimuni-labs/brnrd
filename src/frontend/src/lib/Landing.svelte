@@ -194,6 +194,10 @@
 		<a href={resolve('/privacy')}>privacy</a>
 		{#if legalNoticeReady}<a href={resolve('/legal-notice')}>mentions légales</a>{/if}
 		<a href={`${github}/blob/main/SECURITY.md`} rel="external">security</a>
+		<div class="membership">
+			<img src="/nvidia-inception.svg" alt="NVIDIA Inception Program" width="150" height="65" />
+			<p>HugiMuni is a member of the NVIDIA Inception program.</p>
+		</div>
 	</footer>
 </div>
 
@@ -450,10 +454,35 @@
 		scroll-snap-align: end;
 		display: flex;
 		flex-wrap: wrap;
+		align-items: center;
 		gap: 1.2rem;
 		padding: 2rem clamp(1.25rem, 8vw, 8rem) 3rem;
 		font-size: 0.8rem;
 		color: var(--quiet);
+	}
+	.membership {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.25rem 0.75rem;
+		margin-inline-start: auto;
+		max-width: 100%;
+	}
+	.membership img {
+		display: block;
+		width: 150px;
+		max-width: 100%;
+		height: auto;
+	}
+	.membership p {
+		max-width: 20rem;
+		line-height: 1.5;
+	}
+	@media (max-width: 760px) {
+		.membership {
+			flex-basis: 100%;
+			margin-inline-start: 0;
+		}
 	}
 	/* a phone already has the layer's own shade under the copy (scene.css); the scrim only tops it up */
 	@media (max-width: 760px) {
