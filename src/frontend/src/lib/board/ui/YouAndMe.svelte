@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tick, untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { board } from './board.svelte.ts';
 	import { CLAMP_LINES, dayLabel, timeLabel } from '../youandme.ts';
@@ -64,6 +65,27 @@
 			...events.filter(dated).map((event, i) => ({ id: 'event-' + i, at: event.at, event }))
 		].sort(byAt)
 	);
+	// Replying to a message more than a screen up (board-lens row 6): the messages between it and the box fold into one
+	// 'n hidden' row that opens on a click, so the dot's rail runs a short way, not across the screen.
+	let folded = $state<string | null>(null);
+	$effect(() => {
+		const id = b.replying?.id;
+		untrack(() => {
+			folded = null;
+			if (!id || !list) return;
+			const row = list.querySelector<HTMLElement>(`[data-letter="${CSS.escape(id)}"]`);
+			const pane = list.closest<HTMLElement>('.messages');
+			const end = list.lastElementChild;
+			if (!row || !pane || !end) return;
+			const gap = end.getBoundingClientRect().bottom - row.getBoundingClientRect().bottom;
+			if (gap <= pane.clientHeight) return;
+			folded = id;
+			void tick().then(() => (pane.scrollTop = pane.scrollHeight));
+		});
+	});
+	const foldAt = $derived(folded ? items.findIndex((item) => item.id === folded) : -1);
+	const hidden = $derived(foldAt >= 0 ? items.length - foldAt - 1 : 0);
+	const rows = $derived(hidden ? items.slice(0, foldAt + 1) : items);
 	const opened = new SvelteSet<string>();
 	// the loom sends no `body` for a letter with no words (a picture alone): nothing to clamp
 	const long = (body = '') => body.split('\n').length > CLAMP_LINES || body.length > 200;
@@ -116,8 +138,8 @@
 	style:--trace-gutter={gutterWidth + 'px'}
 >
 	{#if trail?.edges.length}<TraceLines {list} edges={trail.edges} tag="div" />{/if}
-	{#each items as item, i (item.id)}
-		{#if i === 0 || day(items[i - 1].at) !== day(item.at)}
+	{#each rows as item, i (item.id)}
+		{#if i === 0 || day(rows[i - 1].at) !== day(item.at)}
 			<div class="day">{dayLabel(item.at, b.now)}</div>
 		{/if}
 		{#if 'letter' in item && item.letter}
@@ -140,11 +162,14 @@
 						style:--dot={b.aboutColour}
 						aria-hidden="true"
 					></span>{/if}
+				<!-- what it answers: a small node mark in the gutter, no text and no row of its own (board-lens row 1);
+				     its words are its name and its title -->
 				{#if letter.re && quoted(letter.re)}<button
 						type="button"
 						class="quote-line"
-						title="Go to the letter this answers"
-						onclick={() => goTo(answered(letter.re!)!.id)}>{quoted(letter.re)}</button
+						title={'Answers: ' + quoted(letter.re)}
+						onclick={() => goTo(answered(letter.re!)!.id)}
+						><span class="quote-words">{quoted(letter.re)}</span></button
 					>{/if}
 				<!-- a div, not a button: a held mouse selects text in a div in every engine, and in no WebKit button -->
 				<div
@@ -225,9 +250,25 @@
 	{:else}
 		<p class="none">{loading ? 'Loading…' : 'No messages yet.'}</p>
 	{/each}
+	{#if hidden}<button type="button" class="fold" onclick={() => (folded = null)}
+			>{hidden} hidden</button
+		>{/if}
 </div>
 
 <style>
+	.fold {
+		align-self: stretch;
+		margin: 4px 0;
+		padding: 4px 0;
+		border: 0;
+		border-top: 1px dashed #ccc;
+		border-bottom: 1px dashed #ccc;
+		background: transparent;
+		color: #777;
+		font: inherit;
+		font-size: 12px;
+		cursor: pointer;
+	}
 	.you {
 		position: relative;
 		display: flex;
@@ -270,23 +311,43 @@
 		position: relative;
 	}
 	.quote-line {
-		display: block;
-		max-width: 100%;
-		margin-bottom: 2px;
-		padding-left: 7px;
-		border-left: 2px solid #bbb;
-		color: #60584d;
-		font-size: 12px;
-		text-align: left;
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		border-top: 0;
-		border-right: 0;
-		border-bottom: 0;
+		position: absolute;
+		left: -20px;
+		top: 3px;
+		width: 20px;
+		height: 20px;
+		padding: 0;
+		border: 0;
 		background: transparent;
-		font-family: inherit;
 		cursor: pointer;
+	}
+	.quote-line::before {
+		content: '';
+		position: absolute;
+		left: 5.5px;
+		top: 5.5px;
+		width: 9px;
+		height: 9px;
+		box-sizing: border-box;
+		border: 1.5px solid #8a8174;
+		border-radius: 50%;
+		background: #fff;
+	}
+	.quote-line:hover::before,
+	.quote-line:focus-visible::before {
+		background: #8a8174;
+	}
+	/* the message being answered carries the box's dot there: the mark steps down under it */
+	article.about-on .quote-line {
+		top: 17px;
+	}
+	.quote-words {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
 	}
 	.reply-link {
 		margin-left: auto;
