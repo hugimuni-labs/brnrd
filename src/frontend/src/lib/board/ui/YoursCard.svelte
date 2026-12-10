@@ -8,6 +8,7 @@
 	import ResultStrip from './ResultStrip.svelte';
 	import Linked from './Linked.svelte';
 	import Rounds from './Rounds.svelte';
+	import AskButtons from './AskButtons.svelte';
 	import type { Call, Wish } from '../types.ts';
 	import { hm, threadColour } from '../text.ts';
 	import { board } from './board.svelte.ts';
@@ -45,13 +46,15 @@
 	const receipt = $derived(ask ? b.askReceipt(call.wish) : '');
 	const own = $derived(byWish.get(call.wish));
 	const w = $derived((ask && call.parent ? byWish.get(call.parent) : undefined) ?? own);
+	// an ask's trail leads to the letter it was asked in (board.py asked_in), where the question stands in its words
+	const asked = $derived(ask && call.letter ? byLetter.get(call.letter) : undefined);
 	const name = $derived(own?.thread || thread);
 	const artifact = $derived(strip(call, wishes));
 	const key = $derived(callKey(call));
 </script>
 
 {#snippet trail(w: Wish | undefined, item: string, open: () => void)}
-	{@const letter = source(w)}
+	{@const letter = asked ?? source(w)}
 	<div class="trail">
 		{#if letter}
 			<button type="button" onclick={() => b.openThing(letter.id)}>letter {hm(letter.at)}</button>
@@ -135,42 +138,7 @@
 		{#if receipt}
 			<p class="ask-feedback" role="status">{receipt}</p>
 		{:else if ask}
-			{#if call.actionable && call.ask_type === 'action'}
-				<button
-					type="button"
-					disabled={b.sending.has(call.wish)}
-					onclick={() => b.actOnAsk(call.wish, name, 'done', call.presentation)}>Done</button
-				>
-				<button
-					type="button"
-					disabled={b.sending.has(call.wish)}
-					onclick={() => b.actOnAsk(call.wish, name, 'decline', call.presentation)}
-					>Not doing it</button
-				>
-			{:else}
-				<button
-					type="button"
-					data-act="answer"
-					title="Answer (r)"
-					disabled={b.sending.has(call.wish)}
-					onclick={() => b.startPhoneAnswer(call.wish)}>Answer</button
-				>
-				{#if call.actionable && call.ask_type === 'choice'}
-					<button
-						type="button"
-						disabled={b.sending.has(call.wish)}
-						onclick={() => b.actOnAsk(call.wish, name, 'your-call', call.presentation)}
-						>Your call</button
-					>
-				{/if}
-			{/if}
-			{#if call.actionable}
-				<button
-					type="button"
-					disabled={b.sending.has(call.wish)}
-					onclick={() => b.actOnAsk(call.wish, name, 'later')}>Later</button
-				>
-			{/if}
+			<AskButtons {call} thread={name} />
 		{:else}
 			<button
 				type="button"
