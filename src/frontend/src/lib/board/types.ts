@@ -387,6 +387,8 @@ export type Model = {
 	yours?: View;
 	// view/work, the loom's order and sections of the threads (server-ui step 5); absent when the loom sends none.
 	work?: View;
+	// view/made, the loom's judged deliveries by day (server-ui step 6); absent when the loom sends none.
+	made?: View;
 };
 
 export type Topic = {

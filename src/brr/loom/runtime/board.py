@@ -47,6 +47,7 @@ from . import tooltrace
 from .tally import counted, laps, probe
 from .views import EPOCH, VERSION as VIEW_VERSION, VIEWS, counts as view_counts, problems as view_problems
 from brr import emotes
+from brr.marks import word as mark_word
 
 TICK = 0.25  # seconds between stats of the ledger and the rooms; a still home costs a few stats
 # A repeat of the same verdict on the same wish within this many seconds is the same letter (10099: a slow
@@ -507,6 +508,97 @@ def work_view(threads: list[dict], told: list[dict], inbox: str) -> dict:
     titles = {"live": "Threads", "quiet": "Quiet", "settled": "Settled"}
     return {"view": "work", "v": VIEW_VERSION, "at": max(newest, default="") or EPOCH, "title": "Work",
             "sections": [{"id": sid, "title": titles[sid], "rows": rows} for sid, rows in sections.items() if rows]}
+
+
+
+def _verdict_state(said) -> str | None:
+    """item.ts ``verdictOf``: a verdict as the ledger keeps it (accepted, agree, correct, drop...) as agree, correct or drop."""
+    said = said if isinstance(said, str) else ""
+    if re.match(r"(accepted|agree|agreed|done)$", said):
+        return "agree"
+    if said.startswith("correct"):
+        return "correct"
+    if re.match(r"drop|declin", said):
+        return "drop"
+    return None
+
+
+def _resident_close(w: dict) -> dict | None:
+    """item.ts ``residentClose``: the wish's verdict when the resident closed it on implied evidence."""
+    v = w.get("verdict") or {}
+    if v.get("as") == "accepted" and v.get("evidence") == "implied" and str(v.get("writer") or "").startswith("strand:"):
+        return v
+    return None
+
+
+def made_rows(told: list[dict], letters: list[dict]) -> list[dict]:
+    """item.ts ``judgedDeliveries``: each judged delivery, newest first, as ``{wish, result, at, as | resident}``.
+
+    A delivery's verdict is the wish's own when it names that delivery (or, naming none, the newest), else the last
+    verdict letter the person wrote on it. A wish the resident closed itself is one row, its closing time.
+    """
+    said_by: dict[str, list] = {}
+    for letter in letters:
+        if letter.get("person") and letter.get("wish") and letter.get("verdict"):
+            said_by.setdefault(letter["wish"], []).append(letter)
+    out = []
+    for w in told:
+        v = w.get("verdict")
+        done = [r for r in w.get("results") or () if r.get("delivered") or r.get("delivery_id")]
+        deliveries = []
+        for i, r in enumerate(sorted(done, key=lambda r: str(r.get("at") or ""), reverse=True)):
+            said = [l for l in said_by.get(w["wish"], ())
+                    if (l.get("delivery_id") == r["delivery_id"] if r.get("delivery_id")
+                        else i == 0 and not l.get("delivery_id"))]
+            mine = bool(v) and (v.get("delivery_id") == r.get("delivery_id") if v.get("delivery_id") else i == 0)
+            deliveries.append((r, said, v if mine else None))
+        if close := _resident_close(w):
+            result = next((r for r, _, verdict in deliveries if verdict), {})
+            out.append({"wish": w, "result": result, "at": close.get("at") or "", "resident": True,
+                        "evidence": close.get("ref")})
+            continue
+        for r, said, verdict in deliveries:
+            at = (verdict or {}).get("at") or (said[-1].get("at") if said else None)
+            as_ = (verdict or {}).get("as") or (said[-1].get("verdict") if said else None)
+            if at and _verdict_state(as_):
+                out.append({"wish": w, "result": r, "at": at, "as": as_})
+    return sorted(out, key=lambda row: row["at"], reverse=True)
+
+
+def made_key(row: dict) -> str:
+    """made.ts ``madeKey``: a judged delivery's key, its delivery id, else its wish and time."""
+    return "made:" + (row["result"].get("delivery_id") or row["wish"]["wish"] + row["at"])
+
+
+def made_view(told: list[dict], letters: list[dict], inbox: str) -> dict:
+    """``view/made``: the judged deliveries as a view (views.py), what the web's Made draws today (made.ts).
+
+    One section a day (UTC, as the ledger keeps it), newest first; a row is a delivery with the person's verdict on
+    it (mark verdict/<state>, kind ``delivery``) or a wish the resident closed itself (kind ``closed``). The search and
+    the chips stay in the client: they filter the rows sent, they do not decide which exist. The loom reads every
+    letter, so a verdict the web's window does not hold is here too.
+    """
+    sections: dict[str, list] = {}
+    keys, newest = set(), []
+    for row in sorted(made_rows(told, letters), key=lambda row: (row["at"], made_key(row)), reverse=True):
+        at, key = _utc(row["at"]), made_key(row)
+        if not at or key in keys:  # a key twice would refuse the whole view; the newest stands
+            continue
+        keys.add(key)
+        newest.append(at)
+        w, result = row["wish"], row["result"]
+        state = "agree" if row.get("resident") else _verdict_state(row["as"])
+        line = "brnrd closed it" if row.get("resident") else mark_word("verdict", state)
+        sections.setdefault(at[:10], []).append({
+            "key": key, "kind": "closed" if row.get("resident") else "delivery",
+            "mark": {"kind": "verdict", "state": state},
+            "title": result.get("line") or w.get("line") or w["wish"],
+            "line": " · ".join(x for x in (line, row.get("evidence")) if x),
+            "at": at, "moved_at": at, **({"goal": w["goal"]} if w.get("goal") else {}),
+            "open": {"view": "thread", "id": w.get("thread") or inbox}})
+    return {"view": "made", "v": VIEW_VERSION, "at": max(newest, default="") or EPOCH, "title": "Made",
+            "sections": [{"id": day, "title": f"{int(day[8:])} {datetime.fromisoformat(day).strftime('%b')}", "rows": rows}
+                         for day, rows in sections.items()]}
 
 
 def verdict_deadline(call: dict) -> float | None:
@@ -1305,6 +1397,11 @@ def compute(home: Home, facts, config, tools: dict, live: dict, person: str | No
         sys.stderr.write(f"view/work refused: {'; '.join(wrong[:3])}\n")
     else:
         parts["view/work"] = work
+    made = made_view(told, letters, inbox)
+    if wrong := view_problems(made):
+        sys.stderr.write(f"view/made refused: {'; '.join(wrong[:3])}\n")
+    else:
+        parts["view/made"] = made
     lap("views")
     hashes = {name: digest(part) for name, part in parts.items()}
     lap("hash")

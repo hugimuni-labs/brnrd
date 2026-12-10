@@ -243,6 +243,51 @@ def test_a_work_time_with_an_offset_is_sent_in_utc_and_a_bad_one_left_out():
     assert row["at"] == row["moved_at"] == "2026-12-10T11:00:00Z"
 
 
+
+# view/made, built by the loom (board.made_view) and held to the ledger the web's judgedDeliveries is held to.
+
+MADE_FIXTURE = views.TS_PATH.parent / "board" / "made.fixture.json"
+
+
+def _made() -> tuple[dict, dict]:
+    import json
+
+    from brr.loom.runtime.board import made_view
+
+    fx = json.loads(MADE_FIXTURE.read_text(encoding="utf-8"))
+    return made_view(fx["wishes"], fx["letters"], fx["inbox"]), fx
+
+
+def test_made_gives_the_shared_fixture_the_rows_judged_deliveries_gives():
+    view, fx = _made()
+    assert views.problems(view) == []
+    assert [r["key"] for s in view["sections"] for r in s["rows"]] == fx["expect"]["keys"]
+    assert {s["id"]: [r["key"] for r in s["rows"]] for s in view["sections"]} == fx["expect"]["days"]
+    assert {r["key"]: r["mark"]["state"] for s in view["sections"] for r in s["rows"]} == fx["expect"]["verdicts"]
+
+
+def test_made_rows_carry_what_the_web_row_does():
+    view, _ = _made()
+    assert [(s["id"], s["title"]) for s in view["sections"]] == [("2026-12-10", "10 Dec"), ("2026-12-09", "9 Dec")]
+    rows = {r["key"]: r for s in view["sections"] for r in s["rows"]}
+    closed = rows["made:d4"]
+    assert closed["kind"] == "closed" and closed["line"] == "brnrd closed it · pr:4 merged"
+    assert closed["title"] == "fixed" and closed["open"] == {"view": "thread", "id": "fixes"}
+    page = rows["made:d1"]
+    assert page["kind"] == "delivery" and page["line"] == "agreed" and page["goal"] == "growth"
+    assert page["mark"] == {"kind": "verdict", "state": "agree"} and page["moved_at"] == "2026-12-10T09:00:00Z"
+    note = rows["made:w-dropped2026-12-09T10:00:00Z"]
+    assert note["title"] == "a note", "the wish's line when the result has none"
+    assert note["open"] == {"view": "thread", "id": "inbox"}, "a wish with no thread opens the conversation"
+    assert view["at"] == "2026-12-10T12:00:00Z", "the newest moment a row shows, not the clock"
+
+
+def test_an_empty_made_has_no_sections_and_a_still_time():
+    from brr.loom.runtime.board import made_view
+
+    view = made_view([], [], "inbox")
+    assert views.problems(view) == [] and view["sections"] == [] and view["at"] == views.EPOCH
+
 @pytest.mark.parametrize("post", ["//evil.example/x", "/\\evil.example/x", "https://evil.example/x", "letters"])
 def test_a_post_to_another_host_is_refused(post):
     view = example()
