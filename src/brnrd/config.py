@@ -98,7 +98,7 @@ def _env_csv_lower(name: str) -> tuple[str, ...]:
 # would stop answering. Dots are already refused by the shape check.
 CAMPAIGN_RESERVED_SEGMENTS = frozenset({
     "account", "ascii", "auth", "beta-hosted-execution", "booth", "brand-bench",
-    "config-approve", "connect", "dashboard", "docs", "faq", "garage", "healthz",
+    "config-approve", "confirm", "connect", "dashboard", "docs", "faq", "garage", "healthz",
     "install", "landing", "landing-playground", "learn", "legal-notice", "llms.txt", "log", "login", "logo-bench", "logout",
     "metrics", "new", "pricing", "privacy", "r", "redoc", "static",
     "sub-processors", "terms", "topics", "v1", "websummit",

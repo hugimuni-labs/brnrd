@@ -241,8 +241,8 @@ def judge(room: Path, what: str, cited: str, *, call=None) -> Judged:
         wish = max(candidates, key=lambda w: (w.ranked_at, w.at), default=None)
         wish_id = wish.id if wish else ""
         ident = confirm.ask(home, thread, what, wish_id, call, why=wish.line if wish else "")
-        return Judged(False, f'Waiting for his press {ident}: brnrd runtime wish {wish_id or "<w-id>"} '
-                      f'--read "waiting: his confirm {ident}" --wait confirm:{ident}, '
+        return Judged(False, f'Waiting for approval {ident}: brnrd runtime wish {wish_id or "<w-id>"} '
+                      f'--read "waiting: confirmation {ident}" --wait confirm:{ident}, '
                       f'then run the same call with "· confirm:{ident}".', what)
     if cited.startswith("confirm:"):
         from . import confirm
