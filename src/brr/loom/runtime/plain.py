@@ -15,6 +15,7 @@ must work when copied.
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 
 # A protected span: a fence, an inline code span, or a URL.
 _KEEP = re.compile(r"```.*?```|`[^`\n]*`|https?://\S+", re.S)
@@ -45,6 +46,9 @@ _LEAD = re.compile(r"^([ \t]*)([-*](?=[ \t]*[:,;·][ \t]))?[ \t]*[:,;·][ \t]+",
 _THREAD = re.compile(r"(?<![\w/-])&?thread:([\w.-]*\w)")
 
 
+# The board renders every row of the person's chat at each rebuild; a letter's text never changes, so each one is
+# rendered once. The bound holds a long chat whole (his own: 2682 resident rows on 2026-12-10).
+@lru_cache(maxsize=8192)
 def for_person(text: str) -> str:
     """``text`` as a person's chat shows it: the same words, no ledger ids."""
     if not text:
