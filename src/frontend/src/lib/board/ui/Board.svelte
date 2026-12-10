@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { Letter } from '../types.ts';
 	import { timelineWishes } from '../timeline.ts';
-	import { allCalls, callKey, callsForThread } from '../calls.ts';
+	import { allCalls, callsForThread } from '../calls.ts';
 	import ThreadTimeline from './ThreadTimeline.svelte';
 	import { threadColour } from '../text.ts';
 	import HomeAccess from '../../HomeAccess.svelte';
@@ -84,15 +84,21 @@
 	const sorted = $derived(sortThreads(b.model?.threads || [], by));
 	const byId = $derived(new Map(sorted.map((t) => [t.id, t])));
 	let conversationLetters = $state.raw<Letter[]>();
-	const conversationIds = $derived(new Set(conversationLetters?.map((letter) => letter.id)));
+	const conversationIds = $derived(
+		new Set((conversationLetters ?? by.get(INBOX))?.map((letter) => letter.id))
+	);
 	const inbox = $derived(b.model?.threads.find((t) => t.id === INBOX) || { id: INBOX });
+	const inspectorGoal = $derived(b.model?.goals?.find((goal) => goal.id === b.inspected?.goal));
 	const historyWishes = $derived.by(() => {
 		const wishes = b.model?.wishes ?? [];
+		const target = b.inspected?.wish;
 		return timelineWishes(
-			wishes.filter(
-				(wish) =>
-					wish.says?.some((say) => conversationIds.has(say.id)) ||
-					(b.activeVerdictTrace?.thread === INBOX && wish.wish === b.activeVerdictTrace.wish)
+			wishes.filter((wish) =>
+				inspectorGoal
+					? wish.goal === inspectorGoal.id
+					: target
+						? wish.wish === target
+						: wish.says?.some((say) => conversationIds.has(say.id))
 			),
 			wishes
 		);
@@ -100,8 +106,8 @@
 	const historyCalls = $derived(
 		callsForThread(inbox, historyWishes, allCalls(b.model?.threads ?? [])).filter(
 			(call) =>
-				historyWishes.some((wish) => wish.wish === call.wish) ||
-				(b.activeVerdictTrace?.thread === INBOX && callKey(call) === b.selected)
+				call.wish === b.inspected?.wish ||
+				historyWishes.some((wish) => wish.wish === call.wish || wish.wish === call.parent)
 		)
 	);
 	const settled = $derived(sorted.filter((t) => bst(t) === 'settled'));
@@ -143,39 +149,15 @@
 	$effect(() => {
 		b.third = !narrow ? shown : null;
 	});
-	// A Yours card in no thread (the conversation's ask): picking it scrolls the chat to the letter it was asked in and
-	// marks it there (board-lens PR 3); the card keeps its own outline in the list.
-	const pickedCall = $derived(
-		narrow || b.selectedThread || !b.selected?.startsWith('call:')
-			? null
-			: (b.lists.asks.find(({ call }) => callKey(call) === b.selected) ?? null)
-	);
-	// b.go(INBOX) calls it once the picked card's chat stands, in place of going to the newest letter
-	function toAsked() {
-		const id = pickedCall?.call.letter;
-		if (!id) return false;
-		const chat = main?.querySelector('.desk-chat');
-		const row = [id, 'letter:' + id]
-			.map((key) => chat?.querySelector<HTMLElement>(`[data-letter="${CSS.escape(key)}"]`))
-			.find(Boolean);
-		if (!row) return false;
-		row.scrollIntoView({ block: 'center', behavior: 'instant' });
-		const lit = (b.highlight = row.dataset.letter ?? id);
-		setTimeout(() => {
-			if (b.highlight === lit) b.highlight = null;
-		}, 1800);
-		return true;
-	}
-	// another way into another thread (a trail, a jump) moves the mark off the item he picked
+	// The selected thread keeps its mark until another navigation opens a different thread.
 	$effect(() => {
-		if ((b.selectedThread && b.opened !== b.selectedThread) || (pickedCall && shown))
+		if (b.selectedThread && b.opened !== b.selectedThread)
 			untrack(() => {
 				b.selected = null;
 				b.selectedThread = null;
 			});
 	});
-	// the chat's column: always from 1200 px, under it only while no thread stands
-	const chatShown = $derived(!narrow && (b.wide || !shown));
+	const chatShown = $derived(!narrow && (b.wide || !shown || !!b.selectedThread));
 	const cloud = $derived($site?.deployment === 'cloud');
 	const loomLine = $derived(
 		`loom ${b.heard.slice(11, 19)}Z · ${b.letters.length} letters · as ${
@@ -187,6 +169,8 @@
 		if (b.heard) rememberLoomLine(loomLine);
 	});
 	const closeThread = () => {
+		if (b.inspected) b.verdictTrace = null;
+		b.inspected = null;
 		b.opened = null;
 		b.selected = null;
 		b.selectedThread = null;
@@ -195,9 +179,9 @@
 	// thread would, between the list and the chat. The face in the chat's head opens it and closes it, Esc closes it,
 	// and a thread opened takes its place.
 	let lens = $state(false);
-	const lensShown = $derived(lens && !narrow && b.wide && !shown);
+	const lensShown = $derived(!!b.inspected || (lens && !narrow && b.wide && !shown));
 	$effect(() => {
-		if (shown) untrack(() => (lens = false));
+		if (shown || b.inspected) untrack(() => (lens = false));
 	});
 	// The lens opens at its newest letter, as the chat does: his conversation runs to thousands of letters.
 	let lensPane = $state<HTMLElement | null>(null);
@@ -207,9 +191,9 @@
 		void flushed().then(() => (pane.scrollTop = pane.scrollHeight));
 	});
 	const face = () => {
-		if (b.wide) {
+		if (b.wide || b.inspected) {
 			const was = lensShown;
-			if (shown) closeThread();
+			if (shown || b.inspected) closeThread();
 			lens = !was;
 		}
 		void b.go(INBOX);
@@ -299,6 +283,7 @@
 		if (pane) pane.scrollTop = pane.scrollHeight;
 	};
 	b.go = async (id, o) => {
+		b.inspected = null;
 		if (view === 'topics') {
 			await goToThing('thread:' + id);
 			return;
@@ -319,7 +304,7 @@
 			if (!b.wide) closeThread();
 			await flushed();
 			const pane = main?.querySelector<HTMLElement>('.desk-chat .messages');
-			if (pane && !toAsked()) pane.scrollTop = pane.scrollHeight;
+			if (pane) pane.scrollTop = pane.scrollHeight;
 			settleScreen();
 			return;
 		}
@@ -471,8 +456,7 @@
 	}
 	// Leaving the conversation closes the wish a jump opened above it: on a desktop, a thread taking the screen.
 	$effect(() => {
-		if (narrow ? showing !== INBOX : !!shown || !chatShown)
-			untrack(() => (b.conversationWish = null));
+		if (narrow ? showing !== INBOX : !chatShown) untrack(() => (b.conversationWish = null));
 	});
 	let left: string | undefined;
 	let leftSheet: boolean | undefined;
@@ -722,14 +706,31 @@
 						name="Overview"><Overview onCalls={(v) => (workView = v)} /></RenderScope
 					>{#if lensShown}<section
 							class="desk-lens inbox-history"
+							class:as-sheet={narrow}
+							data-sheet={narrow ? 'inspector' : undefined}
 							bind:this={lensPane}
-							aria-label="Main conversation timeline"
+							aria-label={inspectorGoal
+								? inspectorGoal.id + ' timeline'
+								: 'Main conversation timeline'}
 							style:--h={threadColour(INBOX)}
 						>
-							<h2>Main conversation</h2>
+							<header>
+								<h2>{inspectorGoal?.id ?? 'Main conversation'}</h2>
+								{#if b.inspected}
+									<button
+										type="button"
+										class="inspector-close"
+										onclick={closeThread}
+										aria-label="Close inspector">×</button
+									>
+								{/if}
+							</header>
+							{#if inspectorGoal}<p>{inspectorGoal.stands || inspectorGoal.now}</p>{/if}
 							<ThreadTimeline
 								t={inbox}
-								letters={conversationLetters ?? by.get(INBOX) ?? []}
+								letters={b.inspected?.wish || inspectorGoal
+									? []
+									: (conversationLetters ?? by.get(INBOX) ?? [])}
 								provenance
 								wishes={historyWishes}
 								calls={historyCalls}

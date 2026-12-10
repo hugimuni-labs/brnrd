@@ -115,26 +115,26 @@ export class Board {
 	third = $state<string | null>(null);
 	// Under 800 px: the phone, one screen at a time. Board.svelte keeps it.
 	phone = $state(false);
-	// The item he picked on a desktop's places (desk-flow): a Yours card, a Work row, a Made row or a News line, by
-	// key. Its thread is what stands in the thread column; an item without one (a News line) leaves that column as
-	// it was. A Yours card in no thread (the conversation's) stands there itself (Board.svelte). `selectedThread` is
-	// the thread, so the mark goes when another way opens another thread.
+	// List picks open the owning thread, or the timeline inspector for a goal or the inbox.
+	inspected = $state<{ goal?: string; wish?: string } | null>(null);
 	selected = $state<string | null>(null);
 	selectedThread = $state<string | null>(null);
 	verdictTrace = $state<{ key: string; thread: string; wish: string; item: string } | null>(null);
 	activeVerdictTrace = $derived(
 		this.phone || this.verdictTrace?.key === this.selected ? this.verdictTrace : null
 	);
-	choose(key: string, thread: string | null) {
+	choose(key: string, thread: string | null, wish?: string) {
+		this.inspected = null;
+		const fromChat = thread === null && key.startsWith('call:');
 		this.sheetWish = null;
 		this.verdictTrace = null;
 		const verdict = this.lists.judge.find(({ call }) => callKey(call) === key);
 		if (verdict) {
 			const { call } = verdict;
-			const wish = this.model?.wishes.find((wish) => wish.wish === call.wish);
+			const record = this.model?.wishes.find((wish) => wish.wish === call.wish);
 			const threads = this.model?.threads ?? [];
 			const home =
-				[wish?.thread, thread, verdict.thread].find(
+				[record?.thread, thread, verdict.thread].find(
 					(id) => id !== 'inbox' && threads.some((candidate) => candidate.id === id)
 				) ??
 				threads.find(
@@ -143,7 +143,7 @@ export class Board {
 						candidate.opened_for?.some((opened) => opened.wish === call.wish)
 				)?.id;
 			thread = home ?? 'inbox';
-			this.conversationWish = null;
+			wish = call.wish;
 			this.verdictTrace = {
 				key,
 				thread,
@@ -151,11 +151,15 @@ export class Board {
 				item: call.delivery_id ?? call.wish + ':delivery'
 			};
 		}
-		if (thread && (this.phone || !(verdict && thread === 'inbox'))) void this.go(thread);
-		if (this.phone) return;
-		if (thread === 'inbox' && key.startsWith('call:')) this.opened = null;
+		if (fromChat && thread === 'inbox' && this.phone) return;
+		if (thread && !this.model?.threads.some((candidate) => candidate.id === thread))
+			thread = 'inbox';
+		if (key.startsWith('goal:') || thread === 'inbox') {
+			this.opened = null;
+			this.inspected = key.startsWith('goal:') ? { goal: key.slice(5) } : { wish };
+		} else if (thread) void this.go(thread);
+		if (this.phone && !this.inspected) return;
 		this.selected = key;
-		// the conversation is the chat's own column, never the thread column's
 		this.selectedThread = thread === 'inbox' ? null : thread;
 	}
 	// The thread whose column is on the screen, or null for the conversation (Board.svelte keeps it: the middle on a

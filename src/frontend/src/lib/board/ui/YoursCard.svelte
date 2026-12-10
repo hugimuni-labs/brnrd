@@ -25,7 +25,7 @@
 		// drawn in the thread column, not in the list: no list key, so the desktop's keys stay on the list
 		pane?: boolean;
 		onCopy: (step: string) => void;
-		onPick?: (e: MouseEvent, key: string, thread: string) => void;
+		onPick?: (e: MouseEvent, key: string, thread: string, wish: string) => void;
 	} = $props();
 	const b = board();
 	const wishes = $derived(b.model?.wishes ?? []);
@@ -80,7 +80,7 @@
 	data-yours-wish={pane ? undefined : call.wish}
 	data-picked-wish={pane ? call.wish : undefined}
 	data-key={pane ? undefined : key}
-	onclick={(e) => onPick?.(e, key, name)}
+	onclick={(e) => onPick?.(e, key, name, call.wish)}
 >
 	{#if b.answering === call.wish || b.armed === call.wish}<span
 			class="about-dot"
@@ -96,12 +96,11 @@
 		{#if name !== 'inbox'}<button
 				type="button"
 				class="thread-name"
-				onclick={() => b.choose(key, name)}>{name}</button
+				onclick={() => b.choose(key, name, call.wish)}>{name}</button
 			>{/if}
 	</div>
 	{@render trail(w, ask ? 'ask' : 'delivery', () => {
-		if (!ask) b.choose(key, name);
-		else void b.openCall(call, thread);
+		b.choose(key, name, call.wish);
 	})}
 	<p><Linked text={call.line} /></p>
 	{#if pane && call.why}<p class="support"><Linked text={call.why} /></p>{/if}

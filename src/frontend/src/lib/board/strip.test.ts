@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
 import { compile } from 'svelte/compiler';
 import { render } from 'svelte/server';
-import { askButtons, strip } from './calls.ts';
+import { strip } from './calls.ts';
 import type { Call, Result, Wish } from './types.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -186,23 +186,6 @@ test('an ask has no done and no write…: a card outside a board draws no ask bu
 	const html = await card(verdict('w-q', { kind: 'ask', choices: ['yes'] }));
 	ok(!html.includes('class="btns'), 'no box to answer into, so no buttons');
 	ok(!/>done</.test(html) && !html.includes('write…'));
-});
-
-// board-lens rule 3: the buttons the resident named, the same set the loom's view/yours gives (board.py ask_actions)
-test('askButtons: named replies then other; a plain reply has reply; a press is one button', () => {
-	const labels = (c: Partial<Call>) => askButtons(c).map((x) => `${x.kind}:${x.label}`);
-	deepEqual(labels({ choices: ['ship it', 'wait'] }), [
-		'choice:ship it',
-		'choice:wait',
-		'answer:other'
-	]);
-	deepEqual(labels({}), ['answer:reply']);
-	deepEqual(labels({ ask_type: 'choice', rec: 'A' }), ['answer:reply'], 'a rec is not a button');
-	deepEqual(labels({ answered_by: 'press' }), ['press:done']);
-	deepEqual(labels({ answered_by: 'press', choices: ['restarted'] }), ['press:restarted']);
-	deepEqual(labels({ ask_type: 'action', steps: ['x'] }), ['press:done']);
-	deepEqual(labels({ answered_by: 'merge:o/r#1' }), []);
-	ok((askButtons({ choices: ['a', 'b'] })[0] as { first: boolean }).first);
 });
 
 test('the strip sits under the sentence, before the buttons, only when a result is given', async () => {

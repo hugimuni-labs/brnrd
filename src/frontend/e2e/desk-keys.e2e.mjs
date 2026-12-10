@@ -95,13 +95,13 @@ for (const browserType of [chromium, webkit]) {
 		}
 	});
 
-	test(`${browserType.name()}: at 1024px the arrows bring the thread in place of the chat, and Esc brings the chat back`, async () => {
+	test(`${browserType.name()}: at 1024px the arrows inspect the thread beside the chat, and Esc closes it`, async () => {
 		const B = await open({ browserType, viewport: { width: 1024, height: 768 } });
 		try {
 			const page = B.page;
 			await page.keyboard.press('ArrowDown');
 			await page.locator(`${thread}[data-column="bravo"]`).waitFor();
-			assert.equal(await page.locator('.desk-chat').count(), 0, 'the chat gave way');
+			assert.ok(await page.locator('.desk-chat').isVisible(), 'the chat stays');
 			await page.keyboard.press('Enter');
 			assert.equal(await active(B), 'say');
 			await page.keyboard.press('Escape');

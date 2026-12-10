@@ -169,7 +169,7 @@ test('answering an ask in the Thread timeline focuses the phone composer', async
 		.getByRole('button', { name: /charlie/ })
 		.tap();
 	const opened = B.page.locator('[data-sheet="charlie"]');
-	await opened.getByRole('button', { name: 'answer', exact: true }).tap();
+	await opened.locator('button[data-act=answer]').tap();
 	const say = opened.locator('textarea#say');
 	equal(await say.evaluate((input) => document.activeElement === input), true);
 	// board-lens: the answer is the box's dot on the ask, never an 'Answering:' row

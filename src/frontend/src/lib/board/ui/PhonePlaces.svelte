@@ -1,7 +1,6 @@
 <script lang="ts">
 	import Mark from '../../Mark.svelte';
 	import { placeWord, type PlaceMark } from '../../marks.ts';
-	import { callKey } from '../calls.ts';
 	import { placesOrder } from '../focus.ts';
 	import YoursCard from './YoursCard.svelte';
 	import Made from './Made.svelte';
@@ -49,13 +48,9 @@
 		made.length || place === 'made' ? ['yours', 'work', 'made'] : ['yours', 'work']
 	);
 	// A desktop picks a card by a click anywhere on it that is not one of its buttons or links (desk-flow §3).
-	const onCard = (e: MouseEvent, key: string, thread: string) => {
-		if (
-			(b.phone && !b.lists.judge.some(({ call }) => callKey(call) === key)) ||
-			(e.target as Element).closest('button, a, input, textarea, select, label')
-		)
-			return;
-		b.choose(key, thread);
+	const onCard = (e: MouseEvent, key: string, thread: string, wish: string) => {
+		if ((e.target as Element).closest('button, a, input, textarea, select, label')) return;
+		b.choose(key, thread, wish);
 	};
 	function age(moved: string) {
 		const n = Math.max(0, Math.floor((Date.now() - Date.parse(moved)) / 86_400_000));
@@ -110,7 +105,10 @@
 				class="phone-goal"
 				data-phone-goal={goal.id}
 				aria-pressed={picked === goal.id}
-				onclick={() => (picked = goal.id)}
+				onclick={() => {
+					picked = goal.id;
+					b.choose('goal:' + goal.id, null);
+				}}
 			>
 				<b><Mark m={{ kind: 'goal', state: 'one' }} /> {goal.id}</b>
 				<span class="goal-stands">{goal.stands || goal.now}</span>
@@ -152,7 +150,7 @@
 					class="news-line"
 					class:selected={b.selected === key}
 					data-key={key}
-					onclick={() => !b.phone && b.choose(key, null)}
+					onclick={() => b.choose(key, row.w.thread ?? 'inbox', row.w.wish)}
 				>
 					{row.resident ? 'brnrd closed' : 'Made'} ·{#if row.w.thread && row.w.thread !== 'inbox'}
 						{row.w.thread} ·{/if}

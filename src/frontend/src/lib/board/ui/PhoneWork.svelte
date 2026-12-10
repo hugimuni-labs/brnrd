@@ -17,6 +17,7 @@
 	const b = board();
 	let showQuiet = $state(false);
 	let showSettled = $state(false);
+	const inbox = $derived(b.model?.threads.find((t) => t.id === 'inbox'));
 	const threads = $derived(sortThreads(b.model?.threads ?? [], new Map()));
 	const wishes = $derived(b.model?.wishes ?? []);
 	// his 12736: the rows as x/y, per thread and in all, with what waits on his word
@@ -96,7 +97,7 @@
 		}}
 	>
 		<span class="row-head">
-			<b>{t.id}</b>
+			<b>{t.id === 'inbox' ? 'Main conversation' : t.id}</b>
 			<span>{stateWord(t)}</span>
 			{#if at}<time datetime={at}>{hm(at)}</time>{/if}
 		</span>
@@ -162,6 +163,7 @@
 			<button type="button" class="clear" onclick={onGoalDetails}>Goal details</button>
 		</div>
 	{/if}
+	{#if inbox && !picked}{@render row(inbox)}{/if}
 	{#each active as t (t.id)}{@render row(t)}{/each}
 	{#if quiet.length}
 		<button

@@ -79,8 +79,8 @@
 				class:selected={b.selected === key}
 				data-key={key}
 				onclick={(e) => {
-					if (b.phone || (e.target as Element).closest('button, a, input')) return;
-					b.choose(key, w.thread ?? 'inbox');
+					if ((e.target as Element).closest('button, a, input')) return;
+					b.choose(key, w.thread ?? 'inbox', w.wish);
 				}}
 				data-made-wish={w.wish}
 				style:--thread-colour={threadColour(w.thread ?? 'inbox')}
@@ -101,7 +101,7 @@
 				<div class="meta">
 					{#if w.thread}
 						{@const thread = w.thread}
-						<button type="button" class="thread-name" onclick={() => b.choose(key, thread)}
+						<button type="button" class="thread-name" onclick={() => b.choose(key, thread, w.wish)}
 							>{thread === 'inbox' ? 'conversation' : thread}</button
 						>
 					{/if}

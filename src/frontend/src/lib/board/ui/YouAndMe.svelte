@@ -25,6 +25,7 @@
 	const b = board();
 	let list = $state<HTMLDivElement>();
 	const phone = $derived(b.phone);
+	const verdictTrace = $derived(b.inspected ? null : b.activeVerdictTrace);
 	const wishes = $derived.by(() => {
 		if (!phone) return [];
 		const ids = new Set(letters.map((letter) => letter.id));
@@ -33,7 +34,7 @@
 			all.filter(
 				(wish) =>
 					wish.says?.some((say) => ids.has(say.id)) ||
-					(b.activeVerdictTrace?.thread === 'inbox' && b.activeVerdictTrace.wish === wish.wish)
+					(verdictTrace?.thread === 'inbox' && verdictTrace.wish === wish.wish)
 			),
 			all
 		);
@@ -44,7 +45,7 @@
 		const calls = allCalls(b.model?.threads ?? []).filter(
 			(call) =>
 				ids.has(call.wish) ||
-				(b.activeVerdictTrace?.thread === 'inbox' && b.activeVerdictTrace.key === callKey(call))
+				(verdictTrace?.thread === 'inbox' && verdictTrace.key === callKey(call))
 		);
 		return timeline({ id: 'inbox' }, wishes, letters, calls, b.pending).filter(
 			(node): node is TimelineNode => 'mark' in node && dated(node)
@@ -54,7 +55,7 @@
 	const trace = new TimelineTrace(() => graph);
 	const trail = $derived(trace.trail);
 	$effect(() => {
-		const request = b.activeVerdictTrace;
+		const request = verdictTrace;
 		if (phone && request?.thread === 'inbox') trace.selected = request.item;
 	});
 
@@ -250,7 +251,7 @@
 					{node.line}
 				</button>
 				{#if result}<ResultStrip strip={result} />{/if}
-				{#if node.call}<TimelineActions call={node.call} />{/if}
+				{#if node.call}<TimelineActions call={node.call} thread="inbox" />{/if}
 			</article>
 		{:else if 'event' in item && item.event}
 			<div class="event">
