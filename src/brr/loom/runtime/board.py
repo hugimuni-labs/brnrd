@@ -329,7 +329,7 @@ def rank_asks(asks: list[dict], told: dict) -> None:
     asks.sort(key=lambda c: (not held[c["wish"]], c["at"], c["wish"]))
     for n, c in enumerate(asks, 1):
         c["rank"] = n
-        # Only a goal is worth a line on his card; "holds only its wish" and the age were the loom talking to itself
+        # Only a goal is worth a line on the person's card; "holds only its wish" and the age were the loom talking to itself
         # (board-lens rule 3). The rank still orders the card.
         if goal := held[c["wish"]]:
             c["why"] = f"holds the {goal} goal"
