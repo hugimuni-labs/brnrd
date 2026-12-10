@@ -116,3 +116,40 @@ def test_non_image_bytes_cannot_be_persisted(client):
     path = f"/v1/daemons/loom/files/{sha}"
     assert client.put(path, content=raw, headers=relay).status_code == 415
     assert client.head(path, headers=relay).status_code == 404
+
+
+def test_backfill_then_new_picture_evicts_the_oldest_conversation_picture(client, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from brr.gates import cloud
+    from brr.loom.runtime.board import Pusher
+
+    headers, _ = _account(client)
+    repo_id = _repo(client, headers)
+    relay = _relay_token(client, headers, repo_id)
+    state = {"brnrd_url": "http://testserver", "token": relay["Authorization"].split(" ", 1)[1]}
+    (tmp_path / "blobs").mkdir()
+    rows, shas = [], []
+    for n in range(301):
+        raw = PNG + str(n).encode()
+        sha = hashlib.sha256(raw).hexdigest()
+        (tmp_path / "blobs" / sha).write_bytes(raw)
+        shas.append(sha)
+        rows.append({"at": f"{n:04d}", "blobs": [{"sha": sha, "mime": "image/png"}]})
+
+    def send(method, url, **kwargs):
+        return client.request(method, url.removeprefix("http://testserver"),
+                              content=kwargs.get("data"), headers=kwargs["headers"])
+
+    monkeypatch.setattr(cloud, "_send", send)
+    pusher = Pusher(SimpleNamespace(home=SimpleNamespace(root=tmp_path)))
+    for _ in range(15):
+        pusher._sync_files(state, {"conversation/0": rows[:300]})
+    assert pusher.files_sent == set(shas[:300])
+    with client.app.state.SessionLocal() as db:
+        oldest_upload = db.query(models.LoomFile).order_by(models.LoomFile.at).first().sha
+    pusher._sync_files(state, {"conversation/0": rows})
+    with client.app.state.SessionLocal() as db:
+        retained = {row.sha for row in db.query(models.LoomFile).all()}
+    assert set(shas[:300]) - retained == {shas[0]}
+    assert oldest_upload == shas[0]
+    assert retained == set(shas[1:])

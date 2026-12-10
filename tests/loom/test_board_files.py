@@ -58,7 +58,7 @@ def test_picture_push_worker(tmp_path, monkeypatch, held, status):
     assert pusher.failing is None
 
 
-def test_newest_twenty_then_continue_without_parts_moving(tmp_path, monkeypatch):
+def test_oldest_twenty_of_selected_then_continue_without_parts_moving(tmp_path, monkeypatch):
     (tmp_path / "gates").mkdir()
     (tmp_path / "gates" / "cloud.json").write_text('{"brnrd_url":"http://cloud","token":"secret"}')
     (tmp_path / "blobs").mkdir()
@@ -85,10 +85,10 @@ def test_newest_twenty_then_continue_without_parts_moving(tmp_path, monkeypatch)
     config = SimpleNamespace(relay_state=str(tmp_path))
     pusher.step(config)
     pusher.worker.join(5)
-    assert uploads == [f"{n:064x}" for n in range(22, 2, -1)]
+    assert uploads == [f"{n:064x}" for n in range(20)]
     pusher.step(config)
     pusher.worker.join(5)
-    assert uploads == [f"{n:064x}" for n in range(22, -1, -1)]
+    assert uploads == [f"{n:064x}" for n in range(23)]
 
 
 @pytest.mark.parametrize("failure", ["missing", 413, 422, 415])
@@ -99,7 +99,7 @@ def test_a_permanent_picture_failure_does_not_block_the_next(tmp_path, monkeypat
     (root / "blobs" / good).write_bytes(b"picture")
     if failure != "missing":
         (root / "blobs" / bad).write_bytes(b"bad picture")
-    rows = [{"at": str(n), "blobs": [{"sha": sha, "mime": "image/png"}]} for n, sha in [(2, bad), (1, good)]]
+    rows = [{"at": str(n), "blobs": [{"sha": sha, "mime": "image/png"}]} for n, sha in [(0, bad), (1, good)]]
     logs, uploads = [], []
     parts = SimpleNamespace(home=SimpleNamespace(root=root), log=lambda home, message: logs.append(message))
     pusher = Pusher(parts)
@@ -143,5 +143,5 @@ def test_only_the_newest_300_distinct_images_are_uploaded(tmp_path, monkeypatch)
     monkeypatch.setattr(cloud, "_send", send)
     for _ in range(16):
         pusher._sync_files({"brnrd_url": "http://cloud", "token": "t"}, {"conversation/0": rows})
-    assert uploads == [f"{n:064x}" for n in range(304, 4, -1)]
+    assert uploads == [f"{n:064x}" for n in range(5, 305)]
     assert not pusher.files_pending

@@ -2180,7 +2180,8 @@ class Pusher:
                 if sha not in self.files_sent and sha not in self.files_skipped:
                     pending.append(sha)
         self.files_pending = len(pending) > 20
-        for sha in pending[:20]:
+        # Upload time drives eviction: backfill in conversation order, oldest first.
+        for sha in reversed(pending[-20:]):
             try:
                 url = state["brnrd_url"].rstrip("/") + "/v1/daemons/loom/files/" + sha
                 headers = {"Authorization": f"Bearer {state['token']}"}
