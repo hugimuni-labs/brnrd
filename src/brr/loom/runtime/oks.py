@@ -20,7 +20,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from .wishes import Wish, waits_on, wishes
+from .wishes import Wish, told, waits_on
 
 AGREE = frozenset({'ok', 'okay', 'yes', 'y', 'accept', 'accepted', 'agree', 'lgtm', 'good', 'done', '+1', '👍', '✅'})
 # The ask kinds (trust.ASK_KINDS) whose act cannot be taken back: an ok never guesses into one.
@@ -54,7 +54,7 @@ def _last_said(facts, sender: str) -> str:
 
 def candidates(home, facts, sender: str, letter=None) -> list[Candidate]:
     """What ``sender``'s bare ok can mean, oldest first."""
-    found = wishes(facts)
+    found = told(facts)
     if letter is not None:
         pool = [found[i] for i in dict.fromkeys(letter.data.get('links') or ()) if i in found]
         since, judged = '', {'delivered', 'expired'}
@@ -65,7 +65,8 @@ def candidates(home, facts, sender: str, letter=None) -> list[Candidate]:
     for wish in pool:
         if wish.sender == 'person' and wish.state in judged:
             out.append(Candidate(wish, 'delivery', _delivered_at(wish)))
-        elif wish.sender == 'resident' and wish.open and not wish.answer and not wish.same_as:
+        elif (wish.sender == 'resident' and wish.open and not wish.answer and not wish.same_as
+              and wish.line != WHICH):
             if heads is None:
                 from .lifecycle import main_snapshot
                 heads = waits_on(found, main_snapshot(home))
@@ -108,10 +109,12 @@ def ok_of(home, facts, sender: str, letter, fm: dict) -> dict:
 
     ``letter`` is the one it replies to, if any. A board press carries the ask as ``wish``; a reply to
     the ask's message binds to that message, which links the ask."""
-    found = wishes(facts)
+    links = (letter.data.get('links') or ()) if letter is not None else ()
+    if not (fm.get('wish') or links or bare(fm['body'])):
+        return {}
+    found = told(facts)
     ask = which_ask(found, fm.get('wish')) or next(
-        (w for i in ((letter.data.get('links') or ()) if letter is not None else ()) if (w := which_ask(found, i))),
-        None)
+(w for i in links if (w := which_ask(found, i))), None)
     if ask is not None:
         return resolve(home, facts, sender, ask, fm['body'])
     if fm.get('verdict'):
@@ -158,7 +161,7 @@ def open_which(home, facts, ids: list[str], letter, channel: str | None):
     from .home import mint
     from .ledger import append
     from .loom import notice
-    found = wishes(facts)
+    found = told(facts)
     ident, thread = 'w-' + mint(12), home.main_thread()
     choices = [f'{_short(found[i].line)} · {i}' for i in ids]
     append(home, Fact(kind='wish', by=f'loom:{home.install_id()}', id=ident, data={
@@ -174,7 +177,7 @@ def open_which(home, facts, ids: list[str], letter, channel: str | None):
 def tell_took(home, facts, wish_id: str, letter, channel: str | None) -> None:
     """Say which one an ok was taken as, on the channel it came by, so the person can correct it."""
     from .loom import notice
-    line = wishes(facts)[wish_id].line
+    line = told(facts)[wish_id].line
     notice(home, facts, 'ok-took', letter.id, f'Took your ok as: {line} (&{wish_id}).',
            'If you meant another, reply to this with its id.', about=letter, channel=channel, passive=True)
 
