@@ -106,3 +106,13 @@ def test_upload_keeps_newest_300_for_the_account(client):
         assert len(rows) == 300
         assert {f"{n:064x}" for n in (0, 1)}.isdisjoint({r.sha for r in rows})
         assert SHA in {r.sha for r in rows}
+
+
+def test_non_image_bytes_cannot_be_persisted(client):
+    headers, _ = _account(client)
+    relay = _relay_token(client, headers, _repo(client, headers))
+    raw = b"<html>not a picture</html>"
+    sha = hashlib.sha256(raw).hexdigest()
+    path = f"/v1/daemons/loom/files/{sha}"
+    assert client.put(path, content=raw, headers=relay).status_code == 415
+    assert client.head(path, headers=relay).status_code == 404

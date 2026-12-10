@@ -1024,11 +1024,14 @@ async def put_loom_file(sha: str, request: Request, principal: Principal = Depen
     raw = bytes(body)
     if hashlib.sha256(raw).hexdigest() != sha:
         raise HTTPException(status_code=422, detail="sha does not match the body")
+    mime = sniff(raw)
+    if not mime.startswith("image/"):
+        raise HTTPException(status_code=415, detail="file is not an image")
     row = db.get(LoomFile, (principal.account_id, sha))
     if row is None:
         row = LoomFile(account_id=principal.account_id, sha=sha)
         db.add(row)
-    row.repo_id, row.mime, row.size, row.body = principal.repo_id, sniff(raw), len(raw), raw
+    row.repo_id, row.mime, row.size, row.body = principal.repo_id, mime, len(raw), raw
     row.at = datetime.now(timezone.utc)
     db.flush()
     older = select(LoomFile.sha).where(LoomFile.account_id == principal.account_id).order_by(

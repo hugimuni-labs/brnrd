@@ -1996,6 +1996,7 @@ class Pusher:
         self.parts = parts
         self.sent: dict[str, str] = {}
         self.files_sent: set[str] = set()
+        self.files_skipped: set[str] = set()
         self.files_told: str | None = None
         self.files_pending = False
         self.attempted: float | None = None
@@ -2165,15 +2166,21 @@ class Pusher:
         from brr.gates import cloud
         rows = [row for key, part in held.items() if key.startswith("conversation/") for row in part]
         rows.sort(key=lambda row: str(row.get("at", "")), reverse=True)
-        pending = {}
+        # Cap before filtering sent/skipped shas: older uploads would evict newer pictures.
+        newest: set[str] = set()
+        pending: list[str] = []
         for row in rows:
             for blob in row.get("blobs", []):
                 sha = blob.get("sha", "")
-                if (blob.get("mime", "").startswith("image/") and re.fullmatch(r"[0-9a-f]{64}", sha)
-                        and sha not in self.files_sent):
-                    pending.setdefault(sha, blob)
+                if not blob.get("mime", "").startswith("image/") or not re.fullmatch(r"[0-9a-f]{64}", sha):
+                    continue
+                if sha in newest or len(newest) >= 300:
+                    continue
+                newest.add(sha)
+                if sha not in self.files_sent and sha not in self.files_skipped:
+                    pending.append(sha)
         self.files_pending = len(pending) > 20
-        for sha in list(pending)[:20]:
+        for sha in pending[:20]:
             try:
                 url = state["brnrd_url"].rstrip("/") + "/v1/daemons/loom/files/" + sha
                 headers = {"Authorization": f"Bearer {state['token']}"}
@@ -2182,15 +2189,21 @@ class Pusher:
                     body = (self.parts.home.root / "blobs" / sha).read_bytes()
                     resp = cloud._send("PUT", url, data=body, headers=headers, timeout=60)
                 if not 200 <= resp.status_code < 300:
+                    if 400 <= resp.status_code < 500 and resp.status_code not in {401, 403, 429}:
+                        self.files_skipped.add(sha)
                     raise RuntimeError(f"loom picture {sha}: HTTP {resp.status_code}")
                 self.files_sent.add(sha)
                 self.files_told = None
             except Exception as exc:
-                self.files_pending = True
+                if isinstance(exc, FileNotFoundError):
+                    self.files_skipped.add(sha)
                 message = str(exc).splitlines()[0]
                 if message != self.files_told:
                     _part_log(self.parts, message)
                     self.files_told = message
+                if sha in self.files_skipped:
+                    continue
+                self.files_pending = True
                 break
 
     def _sync_pages(self, state: dict) -> None:

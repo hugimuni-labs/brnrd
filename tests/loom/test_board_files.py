@@ -89,3 +89,59 @@ def test_newest_twenty_then_continue_without_parts_moving(tmp_path, monkeypatch)
     pusher.step(config)
     pusher.worker.join(5)
     assert uploads == [f"{n:064x}" for n in range(22, -1, -1)]
+
+
+@pytest.mark.parametrize("failure", ["missing", 413, 422, 415])
+def test_a_permanent_picture_failure_does_not_block_the_next(tmp_path, monkeypatch, failure):
+    root = tmp_path
+    (root / "blobs").mkdir()
+    bad, good = "a" * 64, "b" * 64
+    (root / "blobs" / good).write_bytes(b"picture")
+    if failure != "missing":
+        (root / "blobs" / bad).write_bytes(b"bad picture")
+    rows = [{"at": str(n), "blobs": [{"sha": sha, "mime": "image/png"}]} for n, sha in [(2, bad), (1, good)]]
+    logs, uploads = [], []
+    parts = SimpleNamespace(home=SimpleNamespace(root=root), log=lambda home, message: logs.append(message))
+    pusher = Pusher(parts)
+
+    def send(method, url, **kwargs):
+        sha = url.rsplit("/", 1)[-1]
+        if method == "PUT":
+            uploads.append(sha)
+        return SimpleNamespace(status_code=404 if method == "HEAD" else failure if sha == bad else 200)
+
+    monkeypatch.setattr(cloud, "_send", send)
+    state = {"brnrd_url": "http://cloud", "token": "t"}
+    held = {"conversation/0": rows}
+    pusher._sync_files(state, held)
+    assert good in pusher.files_sent
+    assert bad in pusher.files_skipped
+    assert not pusher.files_pending
+    assert len(logs) == 1
+    before = list(uploads)
+    pusher._sync_files(state, held)
+    assert uploads == before and len(logs) == 1
+
+
+def test_only_the_newest_300_distinct_images_are_uploaded(tmp_path, monkeypatch):
+    (tmp_path / "blobs").mkdir()
+    rows = []
+    for n in range(305):
+        sha = f"{n:064x}"
+        (tmp_path / "blobs" / sha).write_bytes(b"picture")
+        rows.append({"at": f"{n:04d}", "blobs": [{"sha": sha, "mime": "image/png"}]})
+    # A repeated reference must not spend another place in the cap.
+    rows.append(rows[-1])
+    pusher = Pusher(SimpleNamespace(home=SimpleNamespace(root=tmp_path)))
+    uploads = []
+
+    def send(method, url, **kwargs):
+        if method == "PUT":
+            uploads.append(url.rsplit("/", 1)[-1])
+        return SimpleNamespace(status_code=404 if method == "HEAD" else 200)
+
+    monkeypatch.setattr(cloud, "_send", send)
+    for _ in range(16):
+        pusher._sync_files({"brnrd_url": "http://cloud", "token": "t"}, {"conversation/0": rows})
+    assert uploads == [f"{n:064x}" for n in range(304, 4, -1)]
+    assert not pusher.files_pending
