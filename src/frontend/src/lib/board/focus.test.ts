@@ -1,7 +1,7 @@
 import { deepEqual, equal, ok } from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
-import { focusLists } from './focus.ts';
+import { focusLists, yoursLists } from './focus.ts';
 import type { Call, Letter, Thread, Wish } from './types.ts';
 
 const call = (wish: string, o: Partial<Call> = {}): Call => ({
@@ -112,4 +112,40 @@ test('focusLists gives the shared fixture its expected lists, as the loom view/y
 		}));
 	deepEqual(flat(lists.asks), fx.expect.asks);
 	deepEqual(flat(lists.judge), fx.expect.judge);
+});
+
+// server-ui step 3: with view/yours held, Yours draws in the view's order; the web's own filter still drops what
+// this page answered, and a card the view does not name yet follows instead of vanishing.
+test('yoursLists orders the cards by the view, keeps unnamed ones after', () => {
+	const a = call('w-a', { rank: 1 });
+	const b = call('w-b', { rank: 2 });
+	const c = call('w-c', { rank: 3 });
+	const v = call('w-v', { kind: 'verdict' });
+	const lists = focusLists([thread('t', [a, b, c, v])], [], []);
+	const row = (wish: string) => ({
+		key: `call:${wish}:`,
+		kind: 'ask',
+		mark: { kind: 'ask', state: 'open' },
+		title: wish
+	});
+	const view = {
+		view: 'yours',
+		v: 1,
+		at: '2026-12-10T12:00:00Z',
+		title: 'Yours',
+		sections: [
+			{ id: 'asks', title: 'Things only you have', rows: [row('w-b'), row('w-gone'), row('w-a')] },
+			{ id: 'judge', title: 'Work to judge', rows: [row('w-v')] }
+		]
+	};
+	const got = yoursLists(lists, view);
+	deepEqual(
+		got.asks.map((x) => x.call.wish),
+		['w-b', 'w-a', 'w-c']
+	);
+	deepEqual(
+		got.judge.map((x) => x.call.wish),
+		['w-v']
+	);
+	equal(yoursLists(lists, undefined), lists);
 });

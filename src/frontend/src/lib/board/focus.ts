@@ -2,8 +2,9 @@
 // position is the length of the list it opens). Asks and verdicts sit in the
 // resident's order: the rank the loom already keeps, else a goal first and then
 // the oldest (board.py rank_asks).
-import { allCalls, answered } from './calls.ts';
+import { allCalls, answered, callKey } from './calls.ts';
 import type { Call, Letter, Thread, Wish } from './types.ts';
+import type { View } from '../views.gen.ts';
 
 export type Place = 'work' | 'asks' | 'judge';
 
@@ -51,6 +52,20 @@ export function focusLists(threads: Thread[], wishes: Wish[], pending: Letter[])
 		asks: cards.filter((c) => c.call.kind === 'ask').sort(byResident),
 		judge: cards.filter((c) => c.call.kind === 'verdict').sort(byResident)
 	};
+}
+
+// Yours in the loom's order (server-ui step 3): the view's rows, by key, mapped back to the cards focusLists made, so
+// YoursCard draws them as before. The cards keep the web's own filter (stale, answered from this page); a card the
+// view does not name yet (its thread part arrived first) follows in the web's order rather than vanish.
+export function yoursLists(lists: FocusLists, view: View | null | undefined): FocusLists {
+	if (!view) return lists;
+	const order = new Map<string, number>();
+	for (const s of view.sections)
+		for (const r of s.rows) if (!order.has(r.key)) order.set(r.key, order.size);
+	const rank = (c: FocusCard) => order.get(callKey(c.call)) ?? Number.POSITIVE_INFINITY;
+	// Array.sort is stable: the cards the view does not name keep focusLists' order after the rest.
+	const by = (a: FocusCard, b: FocusCard) => rank(a) - rank(b) || 0;
+	return { asks: [...lists.asks].sort(by), judge: [...lists.judge].sort(by) };
 }
 
 function wishGoal(wish: Wish | undefined, byId: Map<string, Wish>): string | undefined {

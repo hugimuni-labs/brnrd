@@ -18,6 +18,7 @@ import type {
 } from './types.ts';
 import { byAt, dated, time } from './text.ts';
 import type { Held } from './cache.ts';
+import type { View } from '../views.gen.ts';
 
 export const BASE = '/v1/loom';
 
@@ -492,6 +493,7 @@ export class Store {
 	beads: Beads | null = null;
 	topics: Topic[] = [];
 	unthreaded: Wish[] = [];
+	yours: View | null = null;
 	held = new Map<string, string>();
 	private get: Get;
 	private loading: Promise<Beads> | null = null;
@@ -562,6 +564,15 @@ export class Store {
 		if (!index.parts.unthreaded) {
 			this.unthreaded = [];
 			this.held.delete('unthreaded');
+		}
+		const yours = index.parts['view/yours'];
+		if (yours && this.held.get('view/yours') !== yours) {
+			this.yours = (await this.get(`${BASE}/view/yours`)) as View;
+			this.held.set('view/yours', yours);
+		}
+		if (!yours) {
+			this.yours = null;
+			this.held.delete('view/yours');
 		}
 		this.index = index;
 		this.cold = null;
@@ -639,6 +650,7 @@ export class Store {
 			this.held.has('unthreaded') || index.parts.unthreaded ? this.unthreaded : undefined;
 		const m = assemble(index, this.threads, loose);
 		m.topics = this.topics;
+		if (this.yours) m.yours = this.yours;
 		if (!this.index) m.partial = true;
 		return m;
 	}
