@@ -177,19 +177,19 @@ def test_refusal_without_open_wishes_is_unchanged(ledger):
 
 def test_new_beside_open_wishes_offers_same_as_only_on_shared_words(ledger):
     """An open wish beside a new one is no reason to nag (linking design, step 2): only shared
-    words or a strong signal make a "same as?" offer, and the old "beside open" line is gone."""
+    a headline sharing rare words makes a "same as?" offer, and the old "beside open" line is gone."""
     home, seat = ledger
     old = heard(home, seat, "Hovered column holds still")
     letter = inject_letter(home.root, to="thread:work", body="and the inspect sheet")
     sent = cli(["send", "--room", str(seat), "--to", "thread:other", "--re", letter,
-                "--wish", "new:Sheet holds still", "ok"])
+                "--wish", "new:Inspect sheet opens", "ok"])
     assert sent.returncode == 0, sent.stderr
     assert "beside open" not in sent.stderr and "same as?" not in sent.stderr
     near = inject_letter(home.root, to="thread:work", body="the hovered column holds badly")
     again = cli(["send", "--room", str(seat), "--to", "thread:other", "--re", near,
-                 "--wish", "new:Column again", "ok"])
+                 "--wish", "new:Hovered column holds still, again", "ok"])
     assert again.returncode == 0, again.stderr
-    new = next(w.id for w in wishes(read_facts(home)).values() if w.line == "Column again")
+    new = next(w.id for w in wishes(read_facts(home)).values() if w.line == "Hovered column holds still, again")
     assert f"same as? new {new} may be {old}" in again.stderr
 
 

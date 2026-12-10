@@ -409,7 +409,7 @@ def _merge(home, facts, args, by) -> int:
     if moved:
         append(home, wish_fact(facts, by=by, ident=keep, says=moved))
     append(home, Fact(kind="wish.verdict", by=by, id="wish.verdict:" + mint(12),
-                      data={"wish": dup.id, "as": "dropped", "evidence": "word", "ref": keep, "same_as": keep}))
+                      data={"wish": dup.id, "as": "dropped", "evidence": "implied", "ref": keep, "same_as": keep}))
     _say([f"{dup.id} is the same as {keep}: "
           + (f"{len(moved)} letter{'s' if len(moved) != 1 else ''} moved" if moved else "no letter to move")
           + f", {dup.id} closed"])

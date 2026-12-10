@@ -7,18 +7,24 @@ reads only signals that are almost never wrong:
 - **reply**: the letter replies to one of ours, and that one has its wish;
 - **quote**: a ``>`` line of theirs is words from one of ours, and that one has its wish.
 
-Words only break ties. When the resident's pick disagrees with a strong signal, the send says so.
-When the resident opens a new wish and the signals or the words point elsewhere, the new wish
-carries a "same as?" offer naming those wishes; ``wish <new> --same-as <w-id>`` merges it.
+When the resident's pick disagrees with a strong signal, the send says so. When the resident
+opens a new wish whose headline shares rare words with an open one, the new wish carries a
+"same as?" offer naming it; ``wish <new> --same-as <w-id>`` merges it. Signals never make that
+offer: on the real ledger they were almost never right about a new wish (see ``same_as``).
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Iterable
 
+from .recall import words
+
 # A quote shorter than this, in letters and digits, is too common to place anything.
 MIN_QUOTE = 12
 SAME_AS = 3
+# Headline words two lines must share, each rare: on at most RARE of the open lines.
+SAME_WORDS = 4
+RARE = 0.05
 
 
 @dataclass(frozen=True)
@@ -121,14 +127,35 @@ def disagree(sigs: list[Signal], picked: str, letter: str) -> str:
     return f"{letter} tied to {picked}, but {why}: if it belongs there, --wish {pointed_to(sigs)[0]}"
 
 
-def same_as(found: dict, sigs: list[Signal], body: str, new: str) -> list[str]:
-    """The open wishes a new wish may be the same as: strong signals first, then shared words."""
-    from .wishes import pointed
-    out = [w for w in pointed_to(sigs) if w != new and w in found and found[w].open]
-    for wish in pointed(found, None, body):
-        if wish.id != new and wish.sender == "person" and wish.id not in out:
-            out.append(wish.id)
-    return out[:SAME_AS]
+def same_as(found: dict, new: str, line: str) -> list[str]:
+    """The open person wishes a new wish may be the same as: its headline shares at least
+    ``SAME_WORDS`` rare words with theirs (each on at most ``RARE`` of the open lines).
+
+    Replayed over 212 new wishes of 2026-11-26..12-10 (linking README, k9qvw): the letter's
+    body against every line offered on 86% of them, mostly on the product's own words
+    (brnrd, loom, thread); a strong signal offered on 14% and was almost never right, since
+    a reply that gets a new wish is a reply that changed the subject. Headline against
+    headline on rare words offers on 7%. Its own family (parent, child, sibling) is never
+    a duplicate: a thread's wish carries its parent's line by design."""
+    if new not in found and not line:
+        return []
+    mine = set(words(line or found[new].line))
+    me = found.get(new)
+    family = {me.parent} if me is not None and me.parent else set()
+    rows = [w for w in found.values() if w.open and w.sender == "person" and w.id != new]
+    df: dict[str, int] = {}
+    for w in rows:
+        for word in set(words(w.line)):
+            df[word] = df.get(word, 0) + 1
+    cap = max(1, int(len(rows) * RARE))
+    scored = []
+    for w in rows:
+        if w.id in family or w.parent == new or (w.parent and w.parent in family):
+            continue
+        shared = [word for word in mine & set(words(w.line)) if df[word] <= cap]
+        if len(shared) >= SAME_WORDS:
+            scored.append((-len(shared), w.at, w.id))
+    return [ident for *_, ident in sorted(scored)][:SAME_AS]
 
 
 def offer_line(found: dict, new: str, candidates: list[str]) -> str:

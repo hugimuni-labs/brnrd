@@ -1039,8 +1039,7 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
                 if warning and echo is not None:
                     echo.append(warning)
                 if ident == "new":
-                    candidates = same_as(found, sigs, str(letters[placed[0]].data.get("body") or ""),
-                                         stamp.data["wish"])
+                    candidates = same_as(found, stamp.data["wish"], wished or "")
                     if candidates:
                         offer = Fact(kind="wish.same", by="strand:" + sender, id="wish.same:" + mint(12),
                                      data={"wish": stamp.data["wish"], "candidates": candidates,
