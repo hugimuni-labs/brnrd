@@ -184,8 +184,9 @@
 		b.selected = null;
 		b.selectedThread = null;
 	};
-	// two write boxes on a desktop's board: the conversation's and the opened thread's (Composer's `box`)
-	const twin = $derived(!narrow && view === 'board' && !workView);
+	// One write box on a desktop's board (board-lens, his rule 1): under the chat while the chat stands, else under the
+	// thread that took the chat's place (under 1200 px), where that thread's dot is lit.
+	const desk = $derived(!narrow && view === 'board' && !workView);
 	const resident = $derived(residentText(b.model?.presence, b.model?.fuel));
 	const conversationOpen = $derived(!!page.state.conversation && !workView && view === 'board');
 	const openConversation = () => {
@@ -523,6 +524,12 @@
 		// The desktop's keyboard (desk-flow §3, deskKeys.ts); a phone has none
 		const escape = (e: KeyboardEvent) => {
 			if (narrow || view !== 'board' || workView) return;
+			// Esc drops the box's dot before it closes anything (board-lens, his rule 2)
+			if (e.key === 'Escape' && b.about) {
+				e.preventDefault();
+				b.dropAbout();
+				return;
+			}
 			const c = { selected: b.selected, open: !!(b.opened || b.selected), close: closeThread };
 			if (deskKey(e, c)) e.preventDefault();
 		};
@@ -559,8 +566,8 @@
 		>{/if}
 {/snippet}
 
-{#snippet composer(thread?: string, box?: string, onPull?: () => void)}
-	<RenderScope name="Composer"><Composer {thread} {box} {onPull} /></RenderScope>
+{#snippet composer(thread?: string, onPull?: () => void)}
+	<RenderScope name="Composer"><Composer {thread} {onPull} /></RenderScope>
 {/snippet}
 
 {#snippet grip()}
@@ -695,10 +702,7 @@
 									><Ledger t={inbox} letters={[]} only={b.conversationWish} />
 								</div>{/if}
 							<ConversationSheet onTimelineLetters={(letters) => (conversationLetters = letters)} />
-							{#if twin && !conversationOpen}{@render composer(
-									shown ? INBOX : undefined,
-									'conv'
-								)}{/if}
+							{#if desk && !conversationOpen}{@render composer()}{/if}
 						</section>
 					{/if}{#if !narrow && b.wide && !shown}{#if pickedCall}<section
 								class="desk-ask"
@@ -743,10 +747,7 @@
 								><Column t={byId.get(id)!} letters={by.get(id) || []} /></RenderScope
 							>{/if}
 						{#if b.sheet === id && !workView && !conversationOpen}{@render composer(id)}{/if}
-						{#if twin && !conversationOpen && id === b.third}{@render composer(
-								undefined,
-								'thread'
-							)}{/if}
+						{#if desk && !conversationOpen && !chatShown && id === shown}{@render composer(id)}{/if}
 					</div>
 				{/each}
 			</main>
@@ -766,12 +767,8 @@
 			<ConversationSheet />
 			{@render composer(INBOX)}
 		</section>
-	{:else if !twin && (!b.sheet || workView || view !== 'board')}
-		{@render composer(
-			undefined,
-			undefined,
-			view === 'board' && !workView ? openConversation : undefined
-		)}
+	{:else if !desk && (!b.sheet || workView || view !== 'board')}
+		{@render composer(undefined, view === 'board' && !workView ? openConversation : undefined)}
 	{/if}
 	{#if view === 'board' && !narrow}<RenderScope name="Activity"><Activity /></RenderScope>{/if}
 	<footer>
