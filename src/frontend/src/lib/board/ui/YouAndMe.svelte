@@ -181,7 +181,8 @@
 					<!-- what it answers: its first words on the time's line, after a ↩, never a row of its own (board-lens
 					     row 1; reply-look: a ring in the gutter said nothing); a tap goes to it -->
 					<span class="at"
-						>{#if letter.re && quoted(letter.re)}<span class="when">{timeLabel(letter.at, b.now)}</span
+						>{#if letter.re && quoted(letter.re)}<span class="when"
+								>{timeLabel(letter.at, b.now)}</span
 							><button
 								type="button"
 								class="quote-line"

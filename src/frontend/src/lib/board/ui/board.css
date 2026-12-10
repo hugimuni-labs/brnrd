@@ -3619,7 +3619,9 @@
 	padding: 0 2px 0 5px;
 	background: #fff;
 	color: #60584d;
-	font: 11px/16px system-ui, sans-serif;
+	font:
+		11px/16px system-ui,
+		sans-serif;
 	letter-spacing: 0.02em;
 }
 .brd #compose .about-tag b {
@@ -3643,7 +3645,9 @@
 	border: 0;
 	background: transparent;
 	color: var(--h);
-	font: 15px/16px system-ui, sans-serif;
+	font:
+		15px/16px system-ui,
+		sans-serif;
 	text-align: center;
 	cursor: pointer;
 }

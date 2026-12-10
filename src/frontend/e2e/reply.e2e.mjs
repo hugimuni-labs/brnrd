@@ -127,8 +127,8 @@ test('a swipe left on my message quotes it above the box, and the send names it 
 		await B.page.locator('#compose .about-tag').boundingBox(),
 		await B.page.locator('#compose .say-wrap').boundingBox()
 	];
-	ok(tag.y < box.y && tag.y + tag.height > box.y, 'the tag stands on the box\'s top edge');
-	ok(tag.x >= box.x && tag.x + tag.width <= box.x + box.width, 'inside the box\'s width');
+	ok(tag.y < box.y && tag.y + tag.height > box.y, "the tag stands on the box's top edge");
+	ok(tag.x >= box.x && tag.x + tag.width <= box.x + box.width, "inside the box's width");
 	ok((await B.page.locator('#compose .about-words').innerText()).startsWith('The chat is up'));
 	const x = await B.page.locator('#compose .about-x').boundingBox();
 	ok(x.width <= 18 && x.height <= 18, `the x is the tag's size: ${x.width}x${x.height}`);
@@ -291,7 +291,10 @@ for (const width of [390, 1440]) {
 			// it may shrink: on a phone the replying box takes a row of its own, and a reply that is now more than a
 			// screen up folds what lies below it
 			const after = await paneHeight(letter);
-			ok(after <= before, `${id}: the pane's scrollHeight did not grow: ${after} against ${before}`);
+			ok(
+				after <= before,
+				`${id}: the pane's scrollHeight did not grow: ${after} against ${before}`
+			);
 			await D.page.getByRole('button', { name: 'Drop what this is about' }).click();
 			await D.page.locator('#compose:not(.about)').waitFor();
 		}
@@ -382,7 +385,7 @@ for (const width of [390, 1440]) {
 			scope.locator('article[data-letter="out-138"] .at').boundingBox(),
 			scope.locator('article[data-letter="out-138"] .say').boundingBox()
 		]);
-		ok(m.y >= at.y - 1 && m.y + m.height <= at.y + at.height + 1, 'on the time\'s line');
+		ok(m.y >= at.y - 1 && m.y + m.height <= at.y + at.height + 1, "on the time's line");
 		ok(at.height < 24, `one line: ${at.height}`);
 		ok(m.x >= said.x && m.x + m.width <= said.x + said.width + 1, 'inside the message');
 		ok((await mark.innerText()).startsWith('Message 0'), 'its words are its name');
