@@ -54,6 +54,7 @@ from .models import (
     TelegramHold,
     GitHubInstallation,
     GitHubInstalledRepo,
+    LoomConfirmation,
     LivePage,
     LivePageVersion,
     LoomPart,
@@ -96,6 +97,7 @@ from .models import (
 _ACCOUNT_ID_REQUEST_MODELS = (
     RunnerWakeRequest,
     RunStopRequest,
+    LoomConfirmation,
     RunReleaseRequest,
     RunRespawnRequest,
 )

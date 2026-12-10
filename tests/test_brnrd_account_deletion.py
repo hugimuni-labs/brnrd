@@ -561,6 +561,7 @@ _SWEEP_ANSWERS = {
     "tokens": "deleted",
     "daemons": "deleted",
     "loom_parts": "deleted",
+    "loom_confirmations": "deleted",
     "view_seen": "deleted",
     "daemon_repos": "deleted",
     "activity_records": "deleted",

@@ -162,6 +162,11 @@ KEYS: tuple[Key, ...] = (
         "contested: a holder that cannot reach lease_remote keeps routing unless a peer's "
         "ledger moved there in the last 10 minutes; strict: it stops at the end of its ttl.",
         choices=("contested", "strict")),
+    Key("confirm_key", "text", None,
+        "Hex Ed25519 confirmation public key for a self-hosted dashboard."),
+    Key("confirm_local", "choice", "off",
+        "Allow loopback confirmation when a cloud dashboard is connected.",
+        choices=("on", "off")),
     Key("heavy_limit", "count", 1,
         "How many heavy local commands (see heavy) may run at once on this machine, across "
         "every room, home and engine of this OS user; the rest wait in line and say what they wait "

@@ -126,6 +126,14 @@ def test_a_signed_in_phone_sends_a_letter_only_from_its_own_page(parts, door):
     assert list(root.glob("loom/connectors/mine/state/in/*"))
 
 
+def test_the_reach_port_takes_no_confirm_press(parts, door):
+    session = sign_in(door, parts.home.root)
+    own = {"Cookie": f"brnrd_reach={session}", "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin",
+           "Origin": f"https://{NAME}"}
+    status, _, body = call(door, "POST", "/v1/loom/confirms/c-000000000000", body=b'{"decision": "approve"}', **own)
+    assert status == 404 and b"Unknown confirmation" not in body
+
+
 def test_an_expired_link_is_refused(parts, door):
     store = reach.Store(parts.home.root)
     old = store.mint(now=1000.0)  # minted long ago: its ten minutes are over

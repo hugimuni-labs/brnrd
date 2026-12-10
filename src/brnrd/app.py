@@ -17,7 +17,7 @@ from .migrations import run_startup_migrations
 from .pack_relay import PackRelayStore
 from .web_files import WebFileStore
 from .page_views import PROMO_STATUS, PageViewMiddleware
-from .routers import accounts, admin, billing, config_approval, daemons, dev, github_app, pairing, pages, render, stats, webhooks
+from .routers import accounts, admin, billing, config_approval, confirms, daemons, dev, github_app, pairing, pages, render, stats, webhooks
 from .routers import dashboard as dashboard_router
 from .routers import loom as loom_router
 from .routers import repo_actions as repo_actions_router
@@ -171,6 +171,7 @@ def create_app(
         pairing.router,
         config_approval.router,
         daemons.router,
+        confirms.router,
         render.router,
         pages.router,
         webhooks.router,
