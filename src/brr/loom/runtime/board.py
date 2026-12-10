@@ -204,6 +204,19 @@ def steps_of(self_root: Path, thread: str) -> list[dict]:
     return out
 
 
+def asked_in(facts) -> dict[str, str]:
+    """The letter each ask was asked in: the first letter of the resident's that links it (``send --for``, or
+    ``ask`` mailing a person), so the card can show the question in the words around it."""
+    from .raises import _links
+    first: dict[str, str] = {}
+    for f in facts:
+        d = f.data or {}
+        if f.kind == "letter" and not _person_side(str(d.get("from", ""))):
+            for ident in _links(d):
+                first.setdefault(ident, str(d.get("id") or f.id))
+    return first
+
+
 def verdict_letters(facts) -> tuple[dict, dict]:
     """``(raised, said)``: when each wish was last raised (its last ``wish`` fact), and the person's latest verdict
     letter per wish (a person letter carrying ``wish`` and ``verdict`` agree|correct), both read from the ledger."""
@@ -244,6 +257,7 @@ def calls_of(threads: list[dict], told: dict, facts=()) -> dict[str, list[dict]]
     from .queues import held_move
 
     raised, said = verdict_letters(facts)
+    letters = asked_in(facts)
     main = {t["id"]: {"opened-by": t.get("opened_by"), "status": t.get("status")} for t in threads}
     live = {t["id"] for t in threads if t.get("status") not in CLOSED}
     opened = {}
@@ -261,6 +275,14 @@ def calls_of(threads: list[dict], told: dict, facts=()) -> dict[str, list[dict]]
                     "at": _iso(raised.get(ident, w.at)), "raised": raised.get(ident, w.at)}
             if w.ask_type:
                 call.update(ask_type=w.ask_type, steps=w.steps, rec=w.rec, presentation=w.presentation)
+            # How the person answers (board-lens rule 3): named replies are buttons, a press is one button, anything
+            # else is a reply to the letter the ask was asked in.
+            if w.answered_by != "reply":
+                call["answered_by"] = w.answered_by
+            if w.choices:
+                call["choices"] = list(w.choices)
+            if letter := letters.get(ident):
+                call["letter"] = letter
             if parent := told.get(w.parent):
                 call["parent"] = parent.id
                 call["blocks"] = parent.line
@@ -299,10 +321,6 @@ def goal_held(wish, told: dict) -> str:
     return ""
 
 
-def _since(at: str) -> str:
-    return at[5:16].replace("T", " ") + "Z" if len(at) >= 16 else at
-
-
 def rank_asks(asks: list[dict], told: dict) -> None:
     """The resident's order for the person's open asks, in place (letter 12064): ``rank`` 1 is the one to
     answer first, and ``why`` says in one line what it holds. An ask that holds a goal comes before an ask
@@ -310,10 +328,11 @@ def rank_asks(asks: list[dict], told: dict) -> None:
     held = {c["wish"]: goal_held(told.get(c["wish"]), told) for c in asks}
     asks.sort(key=lambda c: (not held[c["wish"]], c["at"], c["wish"]))
     for n, c in enumerate(asks, 1):
-        goal = held[c["wish"]]
-        what = f"holds the {goal} goal" if goal else "holds only its wish, no goal"
         c["rank"] = n
-        c["why"] = f"{'first: ' if n == 1 else ''}{what}; open since {_since(c['at'])}"
+        # Only a goal is worth a line on his card; "holds only its wish" and the age were the loom talking to itself
+        # (board-lens rule 3). The rank still orders the card.
+        if goal := held[c["wish"]]:
+            c["why"] = f"holds the {goal} goal"
 
 
 #: The answer letter's path on both servers: the cloud's ``routers/loom.py`` and the loopback ``handler``.
@@ -322,6 +341,28 @@ LETTERS_PATH = "/v1/loom/letters"
 #: (``routers/daemons.py`` ``_PART_KEY``), so ``view/`` goes up only once the cloud that accepts it is deployed
 #: (design §3 step 3).
 UNPUSHED = ("view/",)
+
+
+def ask_actions(c: dict) -> list[dict]:
+    """An ask's buttons (board-lens rule 3), the same set the web's ``askButtons`` draws: no done.
+
+    A press is one button named by what it does. Named choices are one button each, sending its words as the
+    answer, then ``other``, which opens the box on the ask. A reply with no choices has no button: the person
+    answers it by writing."""
+    wish = c["wish"]
+
+    def send(i: int, label: str, style: str = "") -> dict:
+        body = {"body": f"{label} &{wish}", "wish": wish, "verdict": "agree"}
+        return {"id": f"choice-{i}", "label": label, **({"style": style} if style else {}),
+                "post": LETTERS_PATH, "body": body, "hides": True}
+
+    choices = c.get("choices") or []
+    if c.get("answered_by") == "press" or c.get("ask_type") == "action":
+        return [send(0, (choices or ["done"])[0], "primary")]
+    if not choices:
+        return []
+    return [*(send(i, label, "primary" if i == 0 else "") for i, label in enumerate(choices)),
+            {"id": "other", "label": "other", "compose": {"wish": wish, "verdict": "agree"}}]
 
 
 def yours_view(threads: list[dict], told: dict) -> dict:
@@ -355,16 +396,20 @@ def yours_view(threads: list[dict], told: dict) -> dict:
             # A parked ask can come with no time (board_state's "at": parked_at or ""): the row then has none.
             moved = max(c["at"] or "", c.get("touched_at") or "")
             newest.append(moved)
-            answer = {"body": f"{'done' if ask else 'agree'} &{c['wish']}", "wish": c["wish"], "verdict": "agree"}
-            draft = {"wish": c["wish"], "verdict": "correct", "draft": f"Not quite on &{c['wish']}, I think: "}
-            if c.get("delivery_id"):
-                answer["delivery_id"] = draft["delivery_id"] = c["delivery_id"]
+            if ask:
+                actions = ask_actions(c)
+            else:
+                answer = {"body": f"agree &{c['wish']}", "wish": c["wish"], "verdict": "agree"}
+                draft = {"wish": c["wish"], "verdict": "correct", "draft": f"Not quite on &{c['wish']}, I think: "}
+                if c.get("delivery_id"):
+                    answer["delivery_id"] = draft["delivery_id"] = c["delivery_id"]
+                actions = [{"id": "agree", "label": "accept", "style": "primary", "post": LETTERS_PATH,
+                            "body": answer, "hides": True},
+                           {"id": "correct", "label": "correct", "compose": draft}]
             row = {"key": key, "kind": kind, "mark": {"kind": "ask" if ask else "delivery", "state": "open"},
                    "title": c["line"] or c["wish"], **({"at": c["at"]} if c["at"] else {}),
                    **({"moved_at": moved} if moved else {}), "open": {"view": "thread", "id": thread},
-                   "actions": [{"id": "done" if ask else "agree", "label": "done" if ask else "accept",
-                                "style": "primary", "post": LETTERS_PATH, "body": answer, "hides": True},
-                               {"id": "correct", "label": "write…" if ask else "correct", "compose": draft}]}
+                   **({"actions": actions} if actions else {})}
             if line := (c.get("why") if ask else c.get("result")):
                 row["line"] = line
             if goal:

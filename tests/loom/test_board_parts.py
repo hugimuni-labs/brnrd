@@ -1110,8 +1110,9 @@ def test_asks_are_ranked_by_what_they_hold_then_by_age_each_with_its_reason(part
     calls = [c for t in ("web", "docs") for c in parts.parts[f"thread/{t}"]["board"]["calls"]]
     ranked = sorted((c for c in calls if c["kind"] == "ask"), key=lambda c: c["rank"])
     assert [c["wish"] for c in ranked] == ["w-growth", "w-oldest", "w-older"]
-    assert ranked[0]["why"].startswith("first: holds the growth goal; open since ")
-    assert ranked[1]["why"].startswith("holds only its wish, no goal; open since ")
+    assert ranked[0]["why"] == "holds the growth goal"
+    # board-lens rule 3: only a goal earns a line on his card; the loom's own reasons stay off it
+    assert "why" not in ranked[1]
     assert "first" not in ranked[1]["why"]
 
 
