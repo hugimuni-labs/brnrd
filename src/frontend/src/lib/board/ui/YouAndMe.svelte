@@ -130,9 +130,16 @@
 				class:trace-dim={trail && !trail.visible.has(letter.id)}
 				data-trace-node={phone ? letter.id : undefined}
 				class:highlight={b.highlight === letter.id}
+				class:about-on={b.replying?.id === letter.id}
 				data-letter={letter.id}
 				use:replyGesture={mine(letter) ? () => b.startReply(letter) : null}
 			>
+				{#if b.replying?.id === letter.id}<span
+						class="about-dot"
+						data-about-dot
+						style:--dot={b.aboutColour}
+						aria-hidden="true"
+					></span>{/if}
 				{#if letter.re && quoted(letter.re)}<button
 						type="button"
 						class="quote-line"

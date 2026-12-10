@@ -172,8 +172,10 @@ test('answering an ask in the Thread timeline focuses the phone composer', async
 	await opened.getByRole('button', { name: 'answer', exact: true }).tap();
 	const say = opened.locator('textarea#say');
 	equal(await say.evaluate((input) => document.activeElement === input), true);
-	ok(await opened.getByText('Answering: which parser grammar?').isVisible());
-	await opened.getByRole('button', { name: 'cancel', exact: true }).tap();
+	// board-lens: the answer is the box's dot on the ask, never an 'Answering:' row
+	await opened.locator('[data-about-dot]').first().waitFor();
+	equal(await opened.getByText(/^Answering:/).count(), 0);
+	await opened.getByRole('button', { name: 'Drop what this is about' }).tap();
 	await opened.getByRole('button', { name: 'back to the overview' }).tap();
 	await opened.waitFor({ state: 'detached' });
 });
@@ -217,38 +219,37 @@ test('the same thread colour follows a name from Yours into the opened thread', 
 	equal(B.errors.length, 0, B.errors.join('\n'));
 });
 
-test('picking a thread changes the visible destination and the route of an existing draft', async () => {
+test('picking a thread puts its dot on the box, which still says to brnrd, and routes an existing draft', async () => {
 	await tab('Work').click();
 	const plain = B.page.getByRole('button', { name: 'send', exact: true });
 	await plain.waitFor();
-	const plainColour = await plain.evaluate((el) => getComputedStyle(el).backgroundColor);
-	equal(await plain.innerText(), 'send');
 	await B.page.locator('#say').fill('Already typing when I picked a thread');
 	const row = work().locator('[data-thread="' + LONG_THREAD + '"]');
 	const colour = await row.locator('.row-head b').evaluate((el) => getComputedStyle(el).color);
 	await row.click();
 	const opened = B.page.locator('[data-sheet="' + LONG_THREAD + '"]');
-	await opened.getByText('to: ' + LONG_THREAD, { exact: true }).waitFor();
-	const addressed = opened.getByRole('button', { name: 'send to ' + LONG_THREAD, exact: true });
-	equal(await addressed.innerText(), LONG_THREAD);
-	equal(await addressed.evaluate((el) => getComputedStyle(el).backgroundColor), colour);
-	ok(colour !== plainColour);
-	equal(await addressed.evaluate((el) => getComputedStyle(el).color), 'rgb(255, 255, 255)');
-	ok(await addressed.locator('span').evaluate((el) => el.scrollWidth > el.clientWidth));
-	const buttonBox = await addressed.boundingBox();
-	ok(buttonBox.x + buttonBox.width <= 390);
+	// board-lens: the box never switches; the thread's dot, in its colour, says where the letter goes
+	const dotted = opened.locator('#compose.about[data-about="' + LONG_THREAD + '"]');
+	await dotted.waitFor();
+	equal(await opened.locator('#compose label').textContent(), 'to brnrd');
+	equal(await opened.getByRole('button', { name: 'send', exact: true }).innerText(), 'send');
+	const x = opened.getByRole('button', { name: 'Drop what this is about' });
+	equal(await x.evaluate((el) => getComputedStyle(el).backgroundColor), colour);
+	equal(await opened.getByText('to: ' + LONG_THREAD, { exact: true }).count(), 0, 'no address row');
 	equal(await opened.locator('#say').inputValue(), 'Already typing when I picked a thread');
-	await opened.getByRole('button', { name: 'Leave ' + LONG_THREAD }).click();
+	// x drops the dot and leaves him where he is; the text stays
+	await x.click();
+	await opened.locator('#compose:not(.about)').waitFor();
+	equal(await opened.locator('#say').inputValue(), 'Already typing when I picked a thread');
+	await opened.getByRole('button', { name: 'back to the overview' }).tap();
 	await opened.waitFor({ state: 'detached' });
-	equal(await plain.innerText(), 'send');
-	equal(await plain.evaluate((el) => getComputedStyle(el).backgroundColor), plainColour);
 	equal(await B.page.locator('#say').inputValue(), 'Already typing when I picked a thread');
 	await tab('Work').click();
 	await work()
 		.locator('[data-thread="' + LONG_THREAD + '"]')
 		.click();
-	await opened.getByText('to: ' + LONG_THREAD, { exact: true }).waitFor();
-	await addressed.click();
+	await dotted.waitFor();
+	await opened.getByRole('button', { name: 'send', exact: true }).click();
 	await opened.getByText('Already typing when I picked a thread', { exact: true }).waitFor();
 	equal(B.loom.sent.at(-1).thread, LONG_THREAD);
 });

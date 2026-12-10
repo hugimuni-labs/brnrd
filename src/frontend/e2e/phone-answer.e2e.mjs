@@ -11,7 +11,8 @@ test('a phone tap names the ask, focuses the answer, and sends it on that wish',
 	const ask = page.locator('.phone-feed article.ask').filter({ hasText: 'which parser grammar?' });
 	const answer = ask.getByRole('button', { name: 'Answer', exact: true });
 	const composer = page.locator('#compose').locator('..');
-	const context = composer.locator('#answer-context');
+	// board-lens: the answer is a dot on the ask and a stub and an x on the box, never a row
+	const context = page.locator('#compose.about');
 	const say = composer.locator('#say');
 	await page.locator('[data-phone-goal="growth"]').tap();
 	const clear = page.getByRole('button', { name: 'Clear goal · growth' });
@@ -29,14 +30,16 @@ test('a phone tap names the ask, focuses the answer, and sends it on that wish',
 
 	await answer.tap();
 	await context.waitFor();
-	match(await context.innerText(), /which parser grammar\?/);
+	await ask.locator('[data-about-dot]').waitFor();
+	match(await page.locator('#about-what').textContent(), /which parser grammar\?/);
 	equal(await page.evaluate(() => document.activeElement?.id), 'say');
-	equal(await say.getAttribute('placeholder'), 'write your answer…');
+	equal(await say.getAttribute('placeholder'), 'write to brnrd…', 'the box never switches');
+	equal(await say.inputValue(), '', 'nothing pasted');
 	if (shots) await page.screenshot({ path: join(shots, 'ask-answer.png') });
 
-	await composer.getByRole('button', { name: 'cancel', exact: true }).tap();
-	await context.waitFor({ state: 'detached' });
-	equal(await say.getAttribute('placeholder'), 'write to brnrd…');
+	await composer.getByRole('button', { name: 'Drop what this is about' }).tap();
+	await page.locator('#compose:not(.about)').waitFor();
+	equal(await ask.locator('[data-about-dot]').count(), 0);
 
 	await answer.tap();
 	const body = 'Use the grammar from the previous release.';
@@ -49,7 +52,7 @@ test('a phone tap names the ask, focuses the answer, and sends it on that wish',
 	equal(payload.body, body);
 	equal(payload.wish, 'w-charlie0000000');
 	equal(payload.verdict, 'agree');
-	await context.waitFor({ state: 'detached' });
+	await page.locator('#compose:not(.about)').waitFor();
 	equal(B.errors.length, 0, B.errors.join('\n'));
 });
 
@@ -67,7 +70,7 @@ test('a phone answer starts with the kept-drafts shelf shut, so the ask stays in
 	await shelf.waitFor({ state: 'detached' });
 	const ask = page.locator('.phone-feed article.ask').filter({ hasText: 'which parser grammar?' });
 	await ask.getByRole('button', { name: 'Answer', exact: true }).tap();
-	await page.locator('#answer-context').waitFor();
+	await page.locator('#compose.about').waitFor();
 	equal(await page.evaluate(() => document.activeElement?.id), 'say');
 	await page.waitForTimeout(200);
 	equal(await shelf.count(), 0);
@@ -145,7 +148,7 @@ test('phone ask cards acknowledge both actions, keep feedback on reload, and sho
 		equal(await ask.locator('.actions button').count(), 0);
 		equal(await page.getByRole('button', { name: 'done', exact: true }).count(), 0);
 		equal(await alert.count(), 0);
-		equal(await page.locator('#answer-context').count(), 0);
+		equal(await page.locator('#compose.about').count(), 0);
 		if (shots)
 			await page.screenshot({ path: join(shots, `ask-${action}-390.png`), animations: 'disabled' });
 

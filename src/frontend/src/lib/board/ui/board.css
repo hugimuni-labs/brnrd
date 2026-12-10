@@ -594,22 +594,18 @@
 	border: 1px solid var(--h);
 	box-shadow: 0 2px 8px rgb(0 0 0 / 0.18);
 }
-.brd #compose .send-menu button,
-.brd #compose-thread .send-menu button {
+.brd #compose .send-menu button {
 	min-height: 44px;
 	padding: 0 16px;
 	text-align: left;
 	border: 0;
 	background: #fff;
 }
-.brd #compose .send-menu button + button,
-.brd #compose-thread .send-menu button + button {
+.brd #compose .send-menu button + button {
 	border-top: 1px solid #ddd;
 }
 .brd #compose .send-menu button:focus-visible,
-.brd #compose-thread .send-menu button:focus-visible,
-.brd #compose .send-menu button:hover,
-.brd #compose-thread .send-menu button:hover {
+.brd #compose .send-menu button:hover {
 	background: #ffef9a;
 }
 .brd .letter.collapsed {
@@ -3179,115 +3175,39 @@
 		margin-left: 0;
 	}
 
-	/* The two write boxes (Composer's `box`): the thread's carries suffixed ids, so the rules keyed on #compose and #refs are
-	   stated again for it. */
-	.brd #compose-thread {
-		flex-shrink: 0;
-		border-top: 5px solid var(--h);
-		padding: 10px 16px;
-		display: flex;
-		gap: 10px;
-		align-items: stretch;
-		background: #fff;
-	}
-	.brd #compose-thread label {
-		color: var(--h);
-		font-weight: bold;
-		align-self: center;
-		white-space: nowrap;
-	}
-	.brd #compose-thread textarea {
-		flex: 1;
-		min-width: 0;
-		box-sizing: border-box;
-		width: 100%;
-		font: inherit;
-		font-size: 14px;
-		line-height: 1.4;
-		resize: none;
-		border: 1px solid #bbb;
-		padding: 6px 8px;
-	}
-	.brd #compose-thread button {
-		font: inherit;
-		padding: 0 18px;
-	}
-	.brd #compose-thread .err,
-	.brd #compose-thread .note {
-		color: #b00;
-		font-size: 11px;
-		align-self: center;
-	}
-	.brd #compose-thread .note {
-		color: #525252;
-	}
-	.brd #compose-thread .say-expand {
-		position: absolute;
-		top: -12px;
-		right: 6px;
-		min-height: 0;
-		width: 30px;
-		height: 22px;
-		line-height: 1;
-		padding: 0;
-		border: 1px solid #bbb;
-		background: #fff;
-		color: #222;
-		cursor: pointer;
-	}
-	.brd #refs-thread:empty {
-		display: none;
-	}
-	.brd #refs-thread {
-		flex-shrink: 0;
-		padding: 4px 16px;
-		font-size: 11px;
-		border-top: 1px solid #eee;
-		display: flex;
-		gap: 6px 14px;
-		flex-wrap: wrap;
-		background: #fff;
-	}
-	.brd #refs-thread .ref.miss {
-		color: #c22;
-		border-bottom-style: solid;
-	}
-	.brd #refs-thread .dim {
-		border: 0;
-	}
 	.brd #board > .desk-chat > .write-area,
 	.brd #board > .slot.opened > .write-area {
 		flex: 0 0 auto;
 	}
-	/* Two boxes share the width, so each form is two rows: the text area alone at the full inner width, then the
+	/* A desktop's box is two rows: the text area alone at the full inner width, then the
 	   label at the left and the buttons at the right with the error or note between. In one row a 400 px form left
 	   the text area 125 px once a draft count and send stood beside it (measured at 1261, 2026-12-01). */
 	.brd #board > .desk-chat #compose,
-	.brd #compose-thread {
+	.brd #board > .slot.opened #compose {
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 6px 10px;
 	}
 	.brd #board > .desk-chat #compose .say-wrap,
-	.brd #compose-thread .say-wrap {
+	.brd #board > .slot.opened #compose .say-wrap {
 		order: 0;
 		flex: 1 0 100%;
 	}
 	.brd #board > .desk-chat #compose > label,
-	.brd #compose-thread > label {
+	.brd #board > .slot.opened #compose > label {
 		order: 1;
 		margin-right: auto;
 	}
 	.brd #board > .desk-chat #compose > .err,
 	.brd #board > .desk-chat #compose > .note,
-	.brd #compose-thread > .err,
-	.brd #compose-thread > .note {
+	.brd #board > .slot.opened #compose > .err,
+	.brd #board > .slot.opened #compose > .note {
 		order: 1;
 		flex: 1 1 0;
 		min-width: 0;
 	}
 	.brd #board > .desk-chat #compose > button,
-	.brd #compose-thread > button {
+	.brd #board > .slot.opened #compose > button {
 		order: 2;
 		min-height: 28px;
 		padding: 0 12px;
@@ -3531,4 +3451,105 @@
 	text-decoration: underline;
 	text-underline-offset: 2px;
 	overflow-wrap: anywhere;
+}
+
+/* What the box's message is about (board-lens, his rules 1 and 2): a dot in the gutter of the message, ask or thread
+   title it answers, and a rail down toward the one box; the box carries a stub and an x on its edge in the same colour
+   (Composer.svelte). Never a row of its own. None of these elements is sticky: `position: relative` on them is safe. */
+.brd .about-on {
+	position: relative;
+}
+.brd .about-dot {
+	position: absolute;
+	left: 2px;
+	top: 8px;
+	width: 9px;
+	height: 9px;
+	border-radius: 50%;
+	background: var(--dot, #171717);
+	pointer-events: none;
+}
+/* a chat message: the rail runs down to the end of the chat's list, which clips it (overflow-y: clip makes no scroll
+   container, so the pane's scrollHeight and any sticky child are untouched; a 100vh rail in the scrolling pane itself
+   grew its scroll by up to a screen). Letters in a thread column carry the dot only. */
+.brd .you {
+	overflow-y: clip;
+}
+.brd .you article .about-dot::after {
+	content: '';
+	position: absolute;
+	left: 4px;
+	top: 9px;
+	width: 1px;
+	height: 100vh;
+	background: var(--dot, #171717);
+}
+.brd .you article .about-dot {
+	left: -15px;
+}
+.brd .heading .about-title {
+	flex: none;
+	width: 22px;
+	height: 22px;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	cursor: pointer;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+}
+.brd .heading .about-title i {
+	width: 9px;
+	height: 9px;
+	border-radius: 50%;
+	border: 1.5px solid var(--h);
+	box-sizing: border-box;
+}
+.brd .heading .about-title[aria-pressed='true'] i,
+.brd .heading .about-title:hover i {
+	background: var(--h);
+}
+.brd #compose.about {
+	position: relative;
+	box-shadow: inset 4px 0 0 var(--h);
+}
+.brd #compose .about-stub {
+	position: absolute;
+	left: 9px;
+	top: -14px;
+	width: 1px;
+	height: 14px;
+	background: var(--h);
+	pointer-events: none;
+}
+.brd #compose .about-x {
+	position: absolute;
+	left: 1px;
+	top: -9px;
+	width: 17px;
+	height: 17px;
+	min-height: 0;
+	padding: 0;
+	border: 0;
+	border-radius: 50%;
+	background: var(--h);
+	color: #fff;
+	font-size: 12px;
+	line-height: 17px;
+	text-align: center;
+	cursor: pointer;
+	z-index: 1;
+}
+/* a thumb needs 44 by 44; the mark keeps its size */
+@media (max-width: 799px) {
+	.brd #compose .about-x::after {
+		content: '';
+		position: absolute;
+		left: 50%;
+		top: 50%;
+		width: 44px;
+		height: 44px;
+		transform: translate(-50%, -50%);
+	}
 }

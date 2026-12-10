@@ -8,6 +8,7 @@
 	import ResultStrip from './ResultStrip.svelte';
 	import { callMark } from '../calls.ts';
 	import { hm, hue } from '../text.ts';
+	import { board } from './board.svelte.ts';
 	import type { Strip } from '../calls.ts';
 	import type { Call } from '../types.ts';
 
@@ -54,6 +55,10 @@
 	} = $props();
 
 	const ask = $derived(call.kind === 'ask');
+	// the box's dot is on this card (board-lens): its answer or its correction is being written; a card drawn outside
+	// a board (a test, a page) has no box
+	const b = board() as ReturnType<typeof board> | undefined;
+	const dotted = $derived(!!b && (b.answering === call.wish || b.armed === call.wish));
 	const name = $derived(thread === 'inbox' ? 'conversation' : thread);
 </script>
 
@@ -64,6 +69,7 @@
 	class:open={opened}
 	class:linked
 	class:desk-call={desk}
+	class:about-on={dotted}
 	data-wish={call.wish}
 	data-kind={call.kind}
 	data-thread={thread}
@@ -74,6 +80,8 @@
 		onOpen?.();
 	}}
 >
+	{#if dotted}<span class="about-dot" data-about-dot style:--dot={b?.aboutColour} aria-hidden="true"
+		></span>{/if}
 	<div class="k">
 		<span>
 			{#if call.rank != null}<span class="rank">{call.rank}</span>{/if}

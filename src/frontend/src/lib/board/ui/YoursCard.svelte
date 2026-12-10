@@ -72,12 +72,19 @@
 	class:ask
 	class:selected={!pane && b.selected === key}
 	class:pane
+	class:about-on={b.answering === call.wish || b.armed === call.wish}
 	style:--thread-colour={threadColour(name)}
 	data-yours-wish={pane ? undefined : call.wish}
 	data-picked-wish={pane ? call.wish : undefined}
 	data-key={pane ? undefined : key}
 	onclick={(e) => onPick?.(e, key, name)}
 >
+	{#if b.answering === call.wish || b.armed === call.wish}<span
+			class="about-dot"
+			data-about-dot
+			style:--dot={b.aboutColour}
+			aria-hidden="true"
+		></span>{/if}
 	<div class="card-head">
 		<span
 			><Mark m={ask ? { kind: 'ask', state: 'open' } : { kind: 'delivery', state: 'open' }} />

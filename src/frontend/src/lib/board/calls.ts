@@ -83,10 +83,9 @@ export const verdictLetter = (act: 'done' | 'agree', wish: string) => ({
 	wish,
 	verdict: 'agree'
 });
-// A correct click arms the composer; the letter carries verdict=correct while the &ref is still in it.
-export const correctDraft = (wish: string) => `Not quite on &${wish}, I think: `;
-export const armedVerdict = (armed: string | null, body: string) =>
-	armed && body.includes('&' + armed) ? { wish: armed, verdict: 'correct' } : {};
+// A correct click puts the dot on the card; the letter carries verdict=correct while the dot stays (x drops it).
+export const armedVerdict = (armed: string | null) =>
+	armed ? { wish: armed, verdict: 'correct' } : {};
 
 // A card's mark, from the one table: an ask waits for him until answered; a delivery waits to be judged until his
 // verdict is in.
