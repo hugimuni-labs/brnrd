@@ -1,6 +1,6 @@
 // A Yours card that belongs to no thread (an ask the conversation holds, on a wish with no thread of its own): it
 // carries no tag, since a tag names the thread a card lives in, and picking it on a desktop stands the ask itself in
-// the thread column (the question, its letter and wish, Answer and Later) instead of the "Pick a card" line.
+// the thread column (the question, its letter and wish, its replies, other and later) instead of the "Pick a card" line.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
@@ -89,8 +89,8 @@ test('at 1280 a threadless Yours card has no tag, and picking it stands the ask 
 			'the wish it moves'
 		);
 		assert.equal(await asked.locator('.thread-name').count(), 0, 'no tag here either');
-		assert.ok(await asked.getByRole('button', { name: 'Answer', exact: true }).isVisible());
-		assert.ok(await asked.getByRole('button', { name: 'Later', exact: true }).isVisible());
+		assert.ok(await asked.getByRole('button', { name: 'other', exact: true }).isVisible());
+		assert.ok(await asked.getByRole('button', { name: 'later', exact: true }).isVisible());
 		// the right column stands right of the chat, and the chat stays
 		const chat = await page.locator('#board > .desk-chat').boundingBox();
 		const right = await pane.boundingBox();
@@ -98,9 +98,9 @@ test('at 1280 a threadless Yours card has no tag, and picking it stands the ask 
 		assert.equal(await page.locator('#board > .slot.opened').count(), 0, 'no thread column');
 		if (shots) await page.screenshot({ path: join(shots, 'after-1280.png') });
 
-		// Answer from there puts the box's dot on the ask (board-lens): a dot on the card, a stub and an x on the box,
+		// other from there puts the box's dot on the ask (board-lens): a dot on the card, a stub and an x on the box,
 		// the ask's words only for a screen reader, and no row above the box
-		await asked.getByRole('button', { name: 'Answer', exact: true }).click();
+		await asked.getByRole('button', { name: 'other', exact: true }).click();
 		await asked.locator('[data-about-dot]').waitFor();
 		await page.locator('#compose.about .about-x').waitFor();
 		assert.match(await page.locator('#about-what').textContent(), /weekly summary/);
@@ -137,7 +137,7 @@ test('at 390 the threadless card has no tag either, and the phone flow is otherw
 	try {
 		await card(B).waitFor();
 		assert.equal(await card(B).locator('.thread-name').count(), 0);
-		assert.ok(await card(B).getByRole('button', { name: 'Answer', exact: true }).isVisible());
+		assert.ok(await card(B).getByRole('button', { name: 'other', exact: true }).isVisible());
 		assert.equal(
 			await B.page.locator('.desk-ask[aria-label="the picked card"]').count(),
 			0,

@@ -126,7 +126,7 @@ test('chromium: a key on the picked card acts as its button does: a for Agree', 
 		assert.equal(await selected(B), BRAVO);
 		await B.page.keyboard.press('r');
 		await B.page.waitForTimeout(200);
-		assert.equal(posts.length, 0, 'r is for an ask; a delivery has no Answer');
+		assert.equal(posts.length, 0, 'r is for an ask; a delivery has no other');
 		await B.page.keyboard.press('a');
 		await B.page.waitForFunction(
 			() => document.querySelector('[data-yours-wish="w-bravo0000000"]') === null

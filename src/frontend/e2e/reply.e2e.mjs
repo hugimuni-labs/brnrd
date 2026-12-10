@@ -169,7 +169,7 @@ test("an ask's answer after a reply takes the dot and the send", async () => {
 	await page.locator('[data-phone-goal="growth"]').tap();
 	await page.getByRole('button', { name: 'Clear goal · growth' }).tap();
 	const ask = page.locator('.phone-feed article.ask').filter({ hasText: 'which parser grammar?' });
-	await ask.getByRole('button', { name: 'Answer', exact: true }).tap();
+	await ask.getByRole('button', { name: 'other', exact: true }).tap();
 	await ask.locator('[data-about-dot]').waitFor();
 	equal(await quote(B).count(), 1, 'one dot: the answer took it from the reply');
 	await page.locator('#say').fill('The previous grammar.');
