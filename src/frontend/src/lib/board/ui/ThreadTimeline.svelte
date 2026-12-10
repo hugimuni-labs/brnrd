@@ -338,7 +338,7 @@
 							</div>
 						{/if}
 					{/if}
-					{#if n.call}<TimelineActions call={n.call} />{/if}
+					{#if n.call}<TimelineActions call={n.call} thread={t.id} />{/if}
 				</div>
 			</li>
 		{/if}

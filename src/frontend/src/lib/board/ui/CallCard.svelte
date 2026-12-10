@@ -7,7 +7,7 @@
 	import Mark from '../../Mark.svelte';
 	import ResultStrip from './ResultStrip.svelte';
 	import AskButtons from './AskButtons.svelte';
-	import { askButtons, callMark } from '../calls.ts';
+	import { callMark } from '../calls.ts';
 	import { hm, hue } from '../text.ts';
 	import { board } from './board.svelte.ts';
 	import type { Strip } from '../calls.ts';
@@ -91,7 +91,8 @@
 			<button type="button" class="chip" data-tag={thread} onclick={() => onTag()}>{name}</button>
 			{#if goal}<span class="goal"><Mark m={{ kind: 'goal', state: 'one' }} /> {goal}</span>{/if}
 		</span>
-		{#if later}<button type="button" class="later" onclick={() => later()}>later ▴</button>{/if}
+		{#if later && !ask}<button type="button" class="later" onclick={() => later()}>later ▴</button
+			>{/if}
 	</div>
 	<p class="sentence">{call.line}</p>
 	{#if call.why}<div class="why" class:desk-why={desk} data-rank={call.rank}>{call.why}</div>{/if}
@@ -104,9 +105,11 @@
 			>
 			<button type="button" data-act="correct" onclick={() => onWrite()}>correct</button>
 		</div>
-	{:else if b && askButtons(call).length}
-		<!-- board-lens rule 3: the ask's own buttons, the set Yours draws; later sits in the head -->
-		<div class="btns" class:pinned-btns={pinned}><AskButtons {call} {thread} later={false} /></div>
+	{:else if b}
+		<!-- The ask actions use the same controls as Yours and the chat. -->
+		<div class="btns" class:pinned-btns={pinned}>
+			<AskButtons {call} {thread} onLater={later ?? undefined} />
+		</div>
 	{/if}
 	{@render children?.()}
 </div>

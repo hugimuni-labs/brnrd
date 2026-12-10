@@ -1,15 +1,17 @@
 <script lang="ts">
+	import AskButtons from './AskButtons.svelte';
 	import type { Call } from '../types.ts';
 	import { board } from './board.svelte.ts';
-	let { call }: { call: Call } = $props();
+	let { call, thread }: { call: Call; thread: string } = $props();
 	const b = board();
 </script>
 
 <div class="actions">
 	{#if call.kind === 'ask'}
-		<button type="button" data-act="answer" onclick={() => b.startPhoneAnswer(call.wish)}
-			>answer</button
-		>
+		<AskButtons
+			{call}
+			thread={b.model?.wishes.find((w) => w.wish === call.wish)?.thread ?? thread}
+		/>
 	{:else}
 		<button
 			type="button"
@@ -31,7 +33,7 @@
 		gap: 6px;
 		margin-top: 6px;
 	}
-	button {
+	.actions > button {
 		padding: 5px 8px;
 		border: 1px solid #aaa;
 	}

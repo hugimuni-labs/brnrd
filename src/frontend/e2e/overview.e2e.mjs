@@ -135,6 +135,7 @@ test('the first screen holds the switch and the threads that still have work', a
 
 	await shot('yours', 1040);
 	await feed.locator('[data-phone-goal="growth"]').click();
+	await B.page.getByRole('button', { name: 'Close inspector' }).click();
 	equal(await feed.locator('article').count(), 2);
 	equal(await yours.locator('strong').innerText(), '2');
 	await shot('goal-picked');
@@ -272,7 +273,7 @@ test('at 900 wide the places and the one thread picked stand side by side, the t
 	ok(seen.right <= 900, `the column ends at ${seen.right}`);
 	ok(seen.both, `alpha is whole: ${JSON.stringify(seen)}`);
 	equal(seen.shown, 1, 'one thread column beside the places');
-	equal(await B.page.locator('.desk-chat').count(), 0, 'the chat gave way to it');
+	ok(await B.page.locator('.desk-chat').isVisible(), 'the chat stays beside the inspector');
 	await B.page.keyboard.press('Escape');
 	await B.page.locator('.desk-chat').waitFor();
 	await B.page.locator('#overview [data-phone-place="yours"]').click();

@@ -15,6 +15,7 @@ test('a phone tap names the ask, focuses the answer, and sends it on that wish',
 	const context = page.locator('#compose.about');
 	const say = composer.locator('#say');
 	await page.locator('[data-phone-goal="growth"]').tap();
+	await page.getByRole('button', { name: 'Close inspector' }).tap();
 	const clear = page.getByRole('button', { name: 'Clear goal · growth' });
 	equal(await clear.evaluate((button) => getComputedStyle(button).borderTopWidth), '1px');
 	await clear.tap();
@@ -66,6 +67,7 @@ test('a phone answer starts with the kept-drafts shelf shut, so the ask stays in
 	await page.getByRole('button', { name: 'Stash this message', exact: true }).tap();
 	await shelf.waitFor();
 	await page.locator('[data-phone-goal="growth"]').tap();
+	await page.getByRole('button', { name: 'Close inspector' }).tap();
 	await page.getByRole('button', { name: 'Clear goal · growth' }).tap();
 	await shelf.waitFor({ state: 'detached' });
 	const ask = page.locator('.phone-feed article.ask').filter({ hasText: 'which parser grammar?' });
@@ -217,7 +219,7 @@ test('action asks expose copyable steps and person-only actions at 390px', async
 	const raw = fixture();
 	const step = 'printf ready\n  printf done';
 	const askCall = raw['thread/inbox'].board.calls.find((c) => c.kind === 'ask');
-	delete askCall.choices;
+	askCall.choices = ['steps completed'];
 	Object.assign(askCall, {
 		ask_type: 'action',
 		steps: [step],
@@ -233,9 +235,12 @@ test('action asks expose copyable steps and person-only actions at 390px', async
 	equal(await ask.getByRole('button', { name: 'Your call', exact: true }).count(), 0);
 	await ask.getByRole('button', { name: 'Copy step 1' }).tap();
 	equal(await page.evaluate(() => navigator.clipboard.readText()), step);
-	// an action ask is answered by a press: one button, named by what it does
-	equal((await ask.locator('.actions button').allInnerTexts()).join(' · '), 'done · later');
-	for (const [label, action] of [['done', 'done']]) {
+	// The named press keeps its existing completion payload beside the reply path.
+	equal(
+		(await ask.locator('.actions button').allInnerTexts()).join(' · '),
+		'steps completed · other · later'
+	);
+	for (const [label, action] of [['steps completed', 'done']]) {
 		const post = page.waitForRequest(
 			(r) => r.method() === 'POST' && new URL(r.url()).pathname === '/v1/loom/letters'
 		);

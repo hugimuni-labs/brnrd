@@ -1,6 +1,4 @@
-// A Yours card that belongs to no thread (an ask the conversation holds, on a wish with no thread of its own): it
-// carries no tag, since a tag names the thread a card lives in. Picking it on a desktop (board-lens PR 3) opens no pane:
-// the chat scrolls to the letter the ask was asked in and marks it, and the card keeps its own mark and buttons.
+// An inbox-owned ask opens its provenance in the inspector and leaves the chat at its current position.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
@@ -72,18 +70,9 @@ function looseAsk() {
 	return reindex(parts);
 }
 
-// the element's middle is inside its scrolling pane
-function inView(el) {
-	const pane = el.closest('.messages');
-	const r = el.getBoundingClientRect();
-	const p = pane.getBoundingClientRect();
-	const mid = r.top + r.height / 2;
-	return mid > p.top && mid < p.bottom;
-}
-
 const card = (B) => B.page.locator(`#overview [data-yours-wish="${LOOSE}"]`);
 
-test('at 1280 a threadless Yours card has no tag, and picking it scrolls the chat to the letter of the ask', async () => {
+test('at 1280 a threadless Yours card has no tag, and picking it inspects the ask without scrolling the chat', async () => {
 	const B = await open({ parts: looseAsk(), viewport: { width: 1280, height: 860 } });
 	try {
 		const page = B.page;
@@ -95,24 +84,25 @@ test('at 1280 a threadless Yours card has no tag, and picking it scrolls the cha
 			await page.locator('#overview [data-yours-wish="w-charlie0000000"] .thread-name').innerText(),
 			'charlie'
 		);
-		// a fresh page: nothing picked, the places and the chat
 		const shots = process.env.BRNRD_LOOSE_SHOTS;
-		const asked = page.locator(`.desk-chat [data-letter="${ASKED.id}"]`);
-		await asked.waitFor({ state: 'attached' });
-		assert.equal(await asked.isVisible(), true);
-		assert.equal(await asked.evaluate(inView), false, 'the ask is off the screen at rest');
-		// pick it by a click on its sentence: the chat scrolls to the letter it was asked in and marks it
+		const chat = page.locator('.desk-chat .messages');
+		const latest = chat.getByText('later line 29', { exact: true });
+		await latest.waitFor();
+
 		await card(B).locator('p').first().click();
-		assert.match(await card(B).getAttribute('class'), /selected/, 'the card carries the mark');
-		await page.waitForFunction(
-			(id) =>
-				document.querySelector(`.desk-chat [data-letter="${id}"]`)?.classList.contains('highlight'),
-			ASKED.id
+		assert.match(await card(B).getAttribute('class'), /selected/);
+		const inspector = page.getByRole('region', { name: 'Main conversation timeline' });
+		await inspector.getByText(QUESTION, { exact: true }).first().waitFor();
+		assert.ok(
+			await latest.evaluate((el) => {
+				const pane = el.closest('.messages').getBoundingClientRect();
+				const row = el.getBoundingClientRect();
+				return row.top < pane.bottom && row.bottom > pane.top;
+			}),
+			'the chat stays at its latest letter'
 		);
-		assert.equal(await asked.evaluate(inView), true, 'the chat brought it into view');
-		assert.match(await asked.innerText(), /weekly summary/, 'in its words');
-		for (const sel of ['.desk-ask', '.desk-lens', '#board > .slot.opened'])
-			assert.equal(await page.locator(sel).count(), 0, `${sel}: no pane for it`);
+		assert.equal(await chat.locator('[data-letter].highlight').count(), 0);
+		assert.equal(await page.locator('.desk-chat .conversation-wish').count(), 0);
 		// its trail, replies, other and later stay on the card
 		assert.match(
 			await card(B).locator('.trail').innerText(),
@@ -138,6 +128,7 @@ test('at 1280 a threadless Yours card has no tag, and picking it scrolls the cha
 		// picking the loose one again closes that thread
 		await card(B).locator('p').first().click();
 		await page.locator('#board > .slot.opened').waitFor({ state: 'detached' });
+		await inspector.waitFor();
 		// Esc drops the dot first, then the mark
 		await page.locator('#overview').focus();
 		await page.keyboard.press('Escape');

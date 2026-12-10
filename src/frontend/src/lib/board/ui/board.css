@@ -2516,7 +2516,7 @@
 	gap: 6px;
 	margin-top: 4px;
 }
-.brd .call.fcard .btns button {
+.brd .call.fcard .btns > button {
 	font: inherit;
 	font-size: 12.5px;
 	line-height: 1.4;
@@ -2526,9 +2526,8 @@
 	border: 1px solid #171717;
 	cursor: pointer;
 }
-.brd .call.fcard .btns button.p,
-.brd .call.fcard.ask .btns button[data-act='done'],
-.brd .call.fcard .btns button[data-act='agree'] {
+.brd .call.fcard .btns > button.p,
+.brd .call.fcard .btns > button[data-act='agree'] {
 	background: #171717;
 	color: #fff;
 	border-color: #171717;
@@ -3093,6 +3092,25 @@
 	border-top: 1px solid #171717;
 }
 
+.brd #board > .desk-lens.as-sheet {
+	position: fixed;
+	inset: 0;
+	z-index: 30;
+	background: #fff;
+	padding: 16px;
+	overflow: auto;
+}
+.brd .desk-lens > header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+.brd .desk-lens .inspector-close {
+	border: 1px solid #aaa;
+	padding: 2px 8px;
+}
+
 /* Three columns (board-lens PR 3, shape B): from 1200 px the places at 390, the lens at 400 (the picked thread, drawn
    as the phone's thread screen, or the main conversation's history), and the brnrd chat in the rest, its messages and
    box held to a 760 px measure. Nothing picked: the places and the chat. Last in the file, so the 800 px desktop rules
@@ -3106,7 +3124,8 @@
    write box; from 1200 px the chat and the thread stand side by side. */
 @media (min-width: 800px) {
 	.brd #board > .desk-chat,
-	.brd #board > .slot.opened {
+	.brd #board > .slot.opened,
+	.brd #board > .desk-lens {
 		display: flex;
 		flex-direction: column;
 		flex: 1 1 0;

@@ -169,7 +169,7 @@ test('answering an ask in the Thread timeline focuses the phone composer', async
 		.getByRole('button', { name: /charlie/ })
 		.tap();
 	const opened = B.page.locator('[data-sheet="charlie"]');
-	await opened.getByRole('button', { name: 'answer', exact: true }).tap();
+	await opened.locator('button[data-act=answer]').tap();
 	const say = opened.locator('textarea#say');
 	equal(await say.evaluate((input) => document.activeElement === input), true);
 	// board-lens: the answer is the box's dot on the ask, never an 'Answering:' row
@@ -184,6 +184,7 @@ test('one goal narrows both places and clearing from Work resets Yours', async (
 	await tab(/Yours/).click();
 	const yours = B.page.locator('[aria-label="Yours"]');
 	await yours.getByRole('button', { name: /growth/ }).click();
+	await B.page.getByRole('button', { name: 'Close inspector' }).click();
 	equal(await yours.locator('article').count(), 1);
 	await tab('Work').click();
 	const clear = work().getByRole('button', { name: 'Clear goal · growth' });

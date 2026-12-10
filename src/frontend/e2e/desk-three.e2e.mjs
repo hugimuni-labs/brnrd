@@ -107,11 +107,11 @@ for (const browserType of [chromium, webkit]) {
 			assert.equal(await page.locator('[data-sheet]').count(), 0, 'no phone sheet');
 			assert.equal(await page.evaluate(() => window.__board.selected), 'call:w-bravo0000000:');
 
-			// a News line has no thread: it is marked, and the thread stays
+			// A News line opens the thread that produced the item.
 			const news = page.locator('#overview .news-line').first();
 			await news.click();
 			assert.match(await news.getAttribute('class'), /selected/);
-			assert.equal(await shownThread(B), 'bravo', 'the thread column is as it was');
+			await page.locator(`${thread}[data-column="golf"]`).waitFor();
 			assert.doesNotMatch(await card.getAttribute('class'), /selected/, 'one mark at a time');
 
 			// the ask's thread name picks that card
@@ -158,16 +158,14 @@ for (const browserType of [chromium, webkit]) {
 			);
 			assert.ok(await page.locator('.desk-chat #say').isVisible(), "the chat's box, in its column");
 
-			// a card: its thread takes the chat's place
+			// A list pick puts the inspector between the places and the chat.
 			await page.locator('#overview [data-yours-wish="w-bravo0000000"] p').first().click();
 			await page.locator(`${thread}[data-column="bravo"]`).waitFor();
-			assert.equal(await page.locator('.desk-chat').count(), 0, 'the chat gave way');
 			const col = await box(B, '#board > .slot.opened');
-			assert.ok(col.x >= first.x + first.width - 1 && col.x + col.width > 1000, 'one column');
-			// the one box moves under the thread that took the chat's place, the thread's dot lit
-			assert.ok(await page.locator('#board > .slot.opened #say').isVisible(), 'the box');
+			const after = await box(B, '.desk-chat');
+			assert.ok(col.x >= first.x + first.width - 1 && after.x >= col.x + col.width - 1);
+			assert.ok(await page.locator('.desk-chat #say').isVisible(), 'the chat keeps its box');
 			assert.equal(await page.locator('textarea[id^="say"]').count(), 1, 'one box');
-			await page.locator('#board > .slot.opened #compose.about[data-about="bravo"]').waitFor();
 			assert.equal(await page.locator('[data-sheet]').count(), 0, 'no phone sheet');
 
 			// Esc brings the chat back and clears the mark
@@ -180,11 +178,11 @@ for (const browserType of [chromium, webkit]) {
 				'no mark left'
 			);
 
-			// a Work row; then a News line leaves that thread standing; the close control brings the chat back
+			// A Work row and a News line open their own inspectors.
 			await pickRow(B, 'charlie');
 			await page.locator('#overview [data-phone-place="yours"]').click();
 			await page.locator('#overview .news-line').first().click();
-			assert.equal(await shownThread(B), 'charlie', 'a News line leaves the thread');
+			await page.locator(`${thread}[data-column="golf"]`).waitFor();
 			await page.locator(`${thread} h2 .shut`).click();
 			await page.locator('.desk-chat').waitFor();
 			assert.deepEqual(B.errors, []);
@@ -194,8 +192,7 @@ for (const browserType of [chromium, webkit]) {
 	});
 }
 
-// The phone does not move: an ask card's thread name opens the thread as a sheet, a tap on the card itself opens nothing.
-test('chromium: at 390px an ask card opens its thread as a sheet, as before', async () => {
+test('chromium: at 390px an ask card opens its thread inspector as a sheet', async () => {
 	const B = await open({
 		browserType: chromium,
 		viewport: { width: 390, height: 844 },
@@ -206,10 +203,6 @@ test('chromium: at 390px an ask card opens its thread as a sheet, as before', as
 		assert.equal(await page.locator('.desk-chat').count(), 0, 'no chat column on a phone');
 		const card = page.locator('#overview [data-yours-wish="w-charlie0000000"]');
 		await card.locator('p').first().click();
-		await page.waitForTimeout(300);
-		assert.equal(await page.locator('[data-sheet]').count(), 0, 'a tap on the card opens nothing');
-		assert.doesNotMatch(await card.getAttribute('class'), /selected/, 'and marks nothing');
-		await card.locator('.thread-name').click();
 		await page.locator('[data-sheet="charlie"] [data-column="charlie"]').waitFor();
 		assert.ok(await page.locator('[data-sheet="charlie"] .timeline').isVisible(), 'its timeline');
 		assert.deepEqual(B.errors, []);
