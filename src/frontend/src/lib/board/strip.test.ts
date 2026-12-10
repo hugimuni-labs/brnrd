@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { after, test } from 'node:test';
 import { compile } from 'svelte/compiler';
 import { render } from 'svelte/server';
-import { strip } from './calls.ts';
+import { askButtons, strip } from './calls.ts';
 import type { Call, Result, Wish } from './types.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -13,6 +13,7 @@ const ui = join(here, 'ui');
 const markGen = join(here, '..', '.mark.strip.generated.mjs');
 const cardGen = join(ui, '.callCard.strip.generated.mjs');
 const resultGen = join(ui, '.resultStrip.strip.generated.mjs');
+const askGen = join(ui, '.askButtons.strip.generated.mjs');
 
 const verdict = (wish: string, o: Partial<Call> = {}): Call => ({
 	kind: 'verdict',
@@ -146,17 +147,20 @@ const wipe = () => {
 	rmSync(markGen, { force: true });
 	rmSync(cardGen, { force: true });
 	rmSync(resultGen, { force: true });
+	rmSync(askGen, { force: true });
 };
 after(wipe);
 
 async function card(call: Call, extra: Record<string, unknown> = {}) {
 	writeFileSync(markGen, compileFile(join(here, '..', 'Mark.svelte'), 'Mark', []));
 	writeFileSync(resultGen, compileFile(join(ui, 'ResultStrip.svelte'), 'ResultStrip', []));
+	writeFileSync(askGen, compileFile(join(ui, 'AskButtons.svelte'), 'AskButtons', []));
 	writeFileSync(
 		cardGen,
 		compileFile(join(ui, 'CallCard.svelte'), 'CallCard', [
 			[`from '../../Mark.svelte'`, `from '../../.mark.strip.generated.mjs'`],
-			[`from './ResultStrip.svelte'`, `from './.resultStrip.strip.generated.mjs'`]
+			[`from './ResultStrip.svelte'`, `from './.resultStrip.strip.generated.mjs'`],
+			[`from './AskButtons.svelte'`, `from './.askButtons.strip.generated.mjs'`]
 		])
 	);
 	try {
@@ -178,13 +182,27 @@ test('a verdict card has exactly two buttons below the sentence, accept then cor
 	ok(!html.includes('write…'), 'a verdict has no write… button');
 });
 
-test('an ask keeps its own buttons: done, then write…', async () => {
-	const html = await card(verdict('w-q', { kind: 'ask' }));
-	const btns = html.slice(html.indexOf('class="btns'));
-	deepEqual(
-		[...btns.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((m) => m[1]),
-		['done', 'write…']
-	);
+test('an ask has no done and no write…: a card outside a board draws no ask button', async () => {
+	const html = await card(verdict('w-q', { kind: 'ask', choices: ['yes'] }));
+	ok(!html.includes('class="btns'), 'no box to answer into, so no buttons');
+	ok(!/>done</.test(html) && !html.includes('write…'));
+});
+
+// board-lens rule 3: the buttons the resident named, the same set the loom's view/yours gives (board.py ask_actions)
+test('askButtons: named replies then other; a plain reply has reply; a press is one button', () => {
+	const labels = (c: Partial<Call>) => askButtons(c).map((x) => `${x.kind}:${x.label}`);
+	deepEqual(labels({ choices: ['ship it', 'wait'] }), [
+		'choice:ship it',
+		'choice:wait',
+		'answer:other'
+	]);
+	deepEqual(labels({}), ['answer:reply']);
+	deepEqual(labels({ ask_type: 'choice', rec: 'A' }), ['answer:reply'], 'a rec is not a button');
+	deepEqual(labels({ answered_by: 'press' }), ['press:done']);
+	deepEqual(labels({ answered_by: 'press', choices: ['restarted'] }), ['press:restarted']);
+	deepEqual(labels({ ask_type: 'action', steps: ['x'] }), ['press:done']);
+	deepEqual(labels({ answered_by: 'merge:o/r#1' }), []);
+	ok((askButtons({ choices: ['a', 'b'] })[0] as { first: boolean }).first);
 });
 
 test('the strip sits under the sentence, before the buttons, only when a result is given', async () => {

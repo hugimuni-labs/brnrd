@@ -70,7 +70,7 @@ test('a reply in progress comes back after a reload', async () => {
 		'Use the parser grammar from the previous release.'
 	);
 	assert.equal(await B.page.evaluate(() => window.__board.answering), 'w-charlie0000000');
-	await B.page.getByRole('button', { name: 'cancel', exact: true }).click();
+	await B.page.getByRole('button', { name: 'Drop what this is about' }).click();
 });
 
 test('a failed fetch with a newer page out makes the mark loud, and still no reload', async () => {

@@ -1,6 +1,7 @@
 // A reply to one of my messages (self threads/reply-gesture): at 390 px a finger swiped left on my message starts it,
-// and a long press stays the phone's own, to select and copy. One quoted line stands above the box with a way to cancel, and the letter names the message it answers by `re`, the
-// field a chat's reply carries. An ask's answer still wins the box and the send. A desktop pointer gets a control on
+// and a long press stays the phone's own, to select and copy. The reply is a dot in the message's gutter, never a row
+// above the box (board-lens), with an x on the box's edge to drop it, and the letter names the message it answers by
+// `re`, the field a chat's reply carries. The newest press takes the dot: an ask's answer after a reply takes it. A desktop pointer gets a control on
 // hover or focus, and a mouse held on the text selects it as before.
 import { after, before, test } from 'node:test';
 import { equal, ok } from 'node:assert/strict';
@@ -33,7 +34,8 @@ const shot = async (B, name) => {
 };
 const chat = (B) => B.page.getByRole('region', { name: 'brnrd', exact: true });
 const mine = (B) => chat(B).locator(`article[data-letter="${MINE}"]`);
-const quote = (B) => B.page.locator('.reply-context');
+// the box's dot, wherever it stands; none on the screen when no reply is started
+const quote = (B) => B.page.locator('[data-about-dot]');
 const posted = (B) =>
 	B.page.waitForRequest(
 		(r) => r.method() === 'POST' && new URL(r.url()).pathname === '/v1/loom/letters'
@@ -113,15 +115,14 @@ test('a long press on my message or on his keeps the text to copy and starts no 
 test('a swipe left on my message quotes it above the box, and the send names it by re', async () => {
 	await openChat(B);
 	await swipe(B, mine(B));
-	await quote(B).waitFor();
-	ok((await quote(B).innerText()).startsWith('The chat is up'));
-	const [line, say] = [await quote(B).boundingBox(), await B.page.locator('#say').boundingBox()];
-	ok(line.height <= 32, `one thin line: ${line.height}px`);
-	ok(line.y + line.height <= say.y + 1, 'the line stands above the box');
-	const clipped = await quote(B)
-		.locator('span')
-		.evaluate((s) => s.scrollWidth > s.clientWidth && getComputedStyle(s).textOverflow);
-	equal(clipped, 'ellipsis');
+	const dot = mine(B).locator('[data-about-dot]');
+	await dot.waitFor();
+	ok((await B.page.locator('#about-what').textContent()).includes('The chat is up'));
+	const [mark, said] = [await dot.boundingBox(), await mine(B).locator('.say').boundingBox()];
+	ok(mark.width <= 12 && mark.height <= 12, `a dot: ${mark.width}x${mark.height}`);
+	ok(mark.x + mark.width <= said.x + 1, 'in the gutter, left of the words');
+	equal(await B.page.locator('.reply-context').count(), 0, 'no row above the box');
+	await B.page.locator('#compose.about .about-x').waitFor();
 	equal(await B.page.evaluate(() => document.activeElement?.id), 'say', 'the box takes the focus');
 	await shot(B, 'reply-quote');
 
@@ -132,7 +133,8 @@ test('a swipe left on my message quotes it above the box, and the send names it 
 	equal(payload.body, 'It misses a reply.');
 	equal(payload.re, MINE);
 	equal(payload.wish, undefined);
-	await quote(B).waitFor({ state: 'detached' });
+	await B.page.locator('#compose:not(.about)').waitFor();
+	equal(await quote(B).count(), 0);
 	// under his sent message, the same thin line
 	const sent = chat(B).locator('article.his').filter({ hasText: 'It misses a reply.' });
 	await sent.locator('.quote-line').waitFor();
@@ -142,12 +144,12 @@ test('a swipe left on my message quotes it above the box, and the send names it 
 	equal(B.errors.length, 0, B.errors.join('\n'));
 });
 
-test('cancel drops the quote, and the next send names no letter', async () => {
+test('x on the box drops the dot, and the next send names no letter', async () => {
 	await openChat(B);
 	await swipe(B, mine(B));
-	await quote(B).waitFor();
-	await quote(B).getByRole('button', { name: 'Cancel the reply' }).click();
-	await quote(B).waitFor({ state: 'detached' });
+	await quote(B).first().waitFor();
+	await B.page.getByRole('button', { name: 'Drop what this is about' }).click();
+	await quote(B).first().waitFor({ state: 'detached' });
 	await B.page.locator('#say').fill('A plain word.');
 	const post = posted(B);
 	await chat(B).locator('#compose').getByRole('button', { name: 'send', exact: true }).click();
@@ -158,18 +160,18 @@ test('cancel drops the quote, and the next send names no letter', async () => {
 	equal(B.errors.length, 0, B.errors.join('\n'));
 });
 
-test("an ask's answer wins the box and the send over a reply", async () => {
+test("an ask's answer after a reply takes the dot and the send", async () => {
 	await openChat(B);
 	await swipe(B, mine(B));
-	await quote(B).waitFor();
+	await quote(B).first().waitFor();
 	await back(B);
 	const page = B.page;
 	await page.locator('[data-phone-goal="growth"]').tap();
 	await page.getByRole('button', { name: 'Clear goal · growth' }).tap();
 	const ask = page.locator('.phone-feed article.ask').filter({ hasText: 'which parser grammar?' });
-	await ask.getByRole('button', { name: 'Answer', exact: true }).tap();
-	await page.locator('#answer-context').waitFor();
-	equal(await quote(B).count(), 0, 'the answer takes the place of the quote');
+	await ask.getByRole('button', { name: 'other', exact: true }).tap();
+	await ask.locator('[data-about-dot]').waitFor();
+	equal(await quote(B).count(), 1, 'one dot: the answer took it from the reply');
 	await page.locator('#say').fill('The previous grammar.');
 	const post = posted(B);
 	await page
@@ -211,11 +213,209 @@ test('on a desktop pointer the reply control shows on hover and from the keyboar
 	await D.page.mouse.move(box.x + box.width - 4, line, { steps: 8 });
 	await D.page.mouse.up();
 	ok((await D.page.evaluate(() => String(getSelection()))).length > 3, 'text is selected');
-	equal(await D.page.locator('.reply-context').count(), 0);
+	equal(await D.page.locator('[data-about-dot]').count(), 0);
 
 	await control.focus();
 	await D.page.keyboard.press('Enter');
-	await D.page.locator('.reply-context').first().waitFor();
-	ok((await D.page.locator('.reply-context').first().innerText()).startsWith(words));
+	await letter.locator('[data-about-dot]').waitFor();
+	ok((await D.page.locator('#about-what').textContent()).includes(words));
+	// Esc drops it
+	await D.page.keyboard.press('Escape');
+	await D.page.locator('#compose:not(.about)').waitFor();
+	equal(D.errors.length, 0, D.errors.join('\n'));
+});
+
+// The dot's rail runs to the end of the chat's list and no further: a rail taller than the pane must not grow the
+// pane's scroll (board-lens PR 1; the inbox's read of 2026-12-10 00:29Z). Measured on the last message and on one in
+// the middle, at 390 and at 1440.
+function longTalk() {
+	const parts = fixture();
+	const rows = [];
+	for (let i = 0; i < 14; i++)
+		rows.push({
+			// the last is MINE, which openChat waits for
+			id: i === 13 ? MINE : 'out-' + (100 + i),
+			at: at(200 + i * 5),
+			from: 's-inbox/x',
+			body:
+				'Message ' +
+				i +
+				': a line of the conversation, long enough to wrap once on a phone screen.',
+			person: false,
+			threads: ['inbox']
+		});
+	parts['conversation/0'] = rows;
+	return reindex(parts);
+}
+const paneHeight = (letter) =>
+	letter.evaluate((el) => {
+		let p = el.parentElement;
+		while (p && !/(auto|scroll)/.test(getComputedStyle(p).overflowY)) p = p.parentElement;
+		return p ? p.scrollHeight : -1;
+	});
+for (const width of [390, 1440]) {
+	test(`at ${width} the reply dot adds no scroll to the chat's pane, on the last message or one mid-list`, async (t) => {
+		const phone = width === 390;
+		const D = await open({
+			parts: longTalk(),
+			viewport: { width, height: phone ? 844 : 900 },
+			hasTouch: phone
+		});
+		t.after(() => D.close());
+		if (phone) await openChat(D);
+		const scope = phone ? D.page.locator('.conversation-sheet') : D.page.locator('.desk-chat');
+		for (const id of [MINE, 'out-106']) {
+			const letter = scope.locator(`article[data-letter="${id}"]`);
+			await letter.waitFor();
+			await letter.scrollIntoViewIfNeeded();
+			const before = await paneHeight(letter);
+			ok(before > 0, 'a scrolling pane holds the chat');
+			if (phone) await swipe(D, letter);
+			else {
+				await letter.hover();
+				await letter.getByRole('button', { name: 'Reply to this message' }).click();
+			}
+			await letter.locator('[data-about-dot]').waitFor();
+			equal(await paneHeight(letter), before, `${id}: the pane's scrollHeight did not grow`);
+			await D.page.getByRole('button', { name: 'Drop what this is about' }).click();
+			await D.page.locator('#compose:not(.about)').waitFor();
+		}
+		equal(D.errors.length, 0, D.errors.join('\n'));
+	});
+}
+
+// Replying to a message more than a screen up (board-lens row 6): the messages between it and the box fold into one
+// 'n hidden' row that opens on a click; a reply near the box folds nothing. A message that answers another carries a
+// node mark in its gutter, which takes no room in the message (row 1).
+function farTalk() {
+	const parts = fixture();
+	const rows = [];
+	for (let i = 0; i < 40; i++)
+		rows.push({
+			id: i === 39 ? MINE : 'out-' + (100 + i),
+			at: at(200 + i * 5),
+			from: 's-inbox/x',
+			body: 'Message ' + i + ': a line of the conversation, long enough to wrap once on a phone.',
+			person: false,
+			threads: ['inbox'],
+			...(i === 38 ? { re: 'out-100' } : {})
+		});
+	parts['conversation/0'] = rows;
+	return reindex(parts);
+}
+// Under the chat's 760 px measure (PR 3): the dot's rail is one line down to the x on the box, through a fold if there
+// is one, and the box's top bar ends at the box's own edges.
+async function railMeetsBox(D, id) {
+	const m = await D.page.evaluate((id) => {
+		const r = (sel) => document.querySelector(sel)?.getBoundingClientRect();
+		const dot = r(`.desk-chat article[data-letter="${id}"] [data-about-dot]`);
+		const rail = getComputedStyle(
+			document.querySelector(`.desk-chat article[data-letter="${id}"] [data-about-dot]`),
+			'::after'
+		);
+		return {
+			dot,
+			railLeft: parseFloat(rail.left),
+			you: r('.desk-chat .you'),
+			compose: r('.desk-chat #compose'),
+			box: r('.desk-chat #compose .say-wrap'),
+			stub: r('.desk-chat #compose .about-stub')
+		};
+	}, id);
+	const near = (a, b, what) => ok(Math.abs(a - b) <= 1, `${what}: ${a} against ${b}`);
+	near(m.compose.left, m.box.left, "the bar's left at the box's left");
+	near(m.compose.right, m.box.right, "the bar's right at the box's right");
+	near(m.dot.left + m.railLeft, m.stub.left, "the rail and the box's stub on one line");
+	ok(
+		m.you.bottom >= m.compose.top - 1,
+		`the rail runs down to the box: ${m.you.bottom} against ${m.compose.top}`
+	);
+	ok(m.stub.top <= m.compose.top, 'the stub reaches over the bar');
+}
+for (const width of [390, 1440]) {
+	test(`at ${width} a reply far up folds what lies between into one row; one near the box folds nothing`, async (t) => {
+		const phone = width === 390;
+		const D = await open({
+			parts: farTalk(),
+			viewport: { width, height: phone ? 844 : 900 },
+			hasTouch: phone
+		});
+		t.after(() => D.close());
+		if (phone) await openChat(D);
+		const scope = phone ? D.page.locator('.conversation-sheet') : D.page.locator('.desk-chat');
+		const reply = async (id) => {
+			const letter = scope.locator(`article[data-letter="${id}"]`);
+			await letter.waitFor();
+			await letter.scrollIntoViewIfNeeded();
+			if (phone) await swipe(D, letter);
+			else {
+				await letter.hover();
+				await letter.getByRole('button', { name: 'Reply to this message' }).click();
+			}
+			await letter.locator('[data-about-dot]').waitFor();
+			return letter;
+		};
+		// the node mark: absolute, so it takes no room
+		const mark = scope.locator('article[data-letter="out-138"] .quote-line');
+		await mark.waitFor();
+		equal(await mark.evaluate((el) => getComputedStyle(el).position), 'absolute');
+		ok((await mark.innerText()).startsWith('Message 0'), 'its words are its name');
+
+		// near the box: nothing folds
+		await reply('out-137');
+		equal(await scope.locator('.fold').count(), 0, 'two messages below: no fold');
+		if (!phone) await railMeetsBox(D, 'out-137');
+		await D.page.getByRole('button', { name: 'Drop what this is about' }).click();
+		await D.page.locator('#compose:not(.about)').waitFor();
+
+		// far up: 34 messages below it fold into one row, and the replied one stands just above it
+		const far = await reply('out-105');
+		const fold = scope.locator('.fold');
+		await fold.waitFor();
+		equal((await fold.innerText()).trim(), '34 hidden');
+		equal(await scope.locator(`article[data-letter="${MINE}"]`).count(), 0, 'the newest is folded');
+		ok(await far.isVisible(), 'the replied message stays on the screen');
+		if (!phone) await railMeetsBox(D, 'out-105');
+		await shot(D, 'fold-' + width);
+		// a click opens them, and the dot stays
+		await fold.click();
+		await scope.locator(`article[data-letter="${MINE}"]`).waitFor();
+		equal(await fold.count(), 0);
+		equal(await far.locator('[data-about-dot]').count(), 1, 'the dot stays');
+		equal(D.errors.length, 0, D.errors.join('\n'));
+	});
+}
+
+// His letter written with a thread's dot on the box stands in the main chat with that thread's dot (board-lens PR 3);
+// a click on the dot opens the thread.
+test('at 1440 his thread-bound letter carries its thread dot in the chat, and the dot opens the thread', async (t) => {
+	const parts = fixture();
+	parts['conversation/0'] = [
+		{
+			id: 'in-bravo',
+			at: at(200),
+			from: 'person:ada',
+			body: 'Bravo should keep the old grammar.',
+			person: true,
+			threads: ['bravo']
+		},
+		{
+			id: 'in-plain',
+			at: at(205),
+			from: 'person:ada',
+			body: 'And a word for you.',
+			person: true,
+			threads: ['inbox']
+		}
+	];
+	const D = await open({ parts: reindex(parts), viewport: { width: 1440, height: 900 } });
+	t.after(() => D.close());
+	const scope = D.page.locator('.desk-chat');
+	const dot = scope.locator('article[data-letter="in-bravo"] .thread-dot');
+	await dot.waitFor();
+	equal(await dot.getAttribute('title'), 'About bravo');
+	equal(await scope.locator('article[data-letter="in-plain"] .thread-dot').count(), 0);
+	await dot.click();
+	await D.page.locator('#board > .slot.opened [data-column="bravo"]').waitFor();
 	equal(D.errors.length, 0, D.errors.join('\n'));
 });

@@ -358,6 +358,10 @@ def test_loopback_serves_parts_and_streams_a_letter_within_budget(parts):
         assert events.fp.readline().decode().strip() == "event: index"
         assert events.fp.readline().decode().strip() == f"data: {seen}"
         events.fp.readline()
+        # then the badges (server-ui design §4), the same numbers brnrd.dev sends
+        assert events.fp.readline().decode().strip() == "event: counts"
+        assert json.loads(events.fp.readline().decode().strip().removeprefix("data: ")) == parts.counts()
+        events.fp.readline()
         sent = time.monotonic()
         inject_letter(root, to="thread:web", body="again")
         assert events.fp.readline().decode().strip() == "event: index"
@@ -770,6 +774,14 @@ def test_the_index_is_hashes_counts_and_short_rows(parts, monkeypatch):
         assert status == 200 and json.loads(got)[0]["wish"] == "w-loose"
         idx = json.loads(get(port, "/v1/loom/index")[2])
         assert "unthreaded" not in idx and idx["parts"]["unthreaded"] == parts.hashes["unthreaded"]
+        # the view the cloud serves at the same path (routers/loom.py loom_view)
+        status, _, got = get(port, "/v1/loom/view/yours")
+        assert status == 200 and json.loads(got) == parts.parts["view/yours"]
+        status, _, got = get(port, "/v1/loom/view/work")
+        assert status == 200 and json.loads(got) == parts.parts["view/work"]
+        status, _, got = get(port, "/v1/loom/view/made")
+        assert status == 200 and json.loads(got) == parts.parts["view/made"]
+        assert get(port, "/v1/loom/view/other")[0] == 404
     finally:
         parts.stop.set()
         server.shutdown()
@@ -1110,9 +1122,50 @@ def test_asks_are_ranked_by_what_they_hold_then_by_age_each_with_its_reason(part
     calls = [c for t in ("web", "docs") for c in parts.parts[f"thread/{t}"]["board"]["calls"]]
     ranked = sorted((c for c in calls if c["kind"] == "ask"), key=lambda c: c["rank"])
     assert [c["wish"] for c in ranked] == ["w-growth", "w-oldest", "w-older"]
-    assert ranked[0]["why"].startswith("first: holds the growth goal; open since ")
-    assert ranked[1]["why"].startswith("holds only its wish, no goal; open since ")
-    assert "first" not in ranked[1]["why"]
+    assert ranked[0]["why"] == "holds the growth goal"
+    # board-lens rule 3: only a goal earns a line on his card; the loom's own reasons stay off it
+    assert "why" not in ranked[1]
+
+
+def test_an_ask_call_carries_its_choices_its_answer_shape_and_the_letter_it_was_asked_in(parts):
+    """board-lens rule 3: the card draws an ask's named replies, a press as one button, and links the letter the
+    question stood in."""
+    root = parts.home.root
+    letter = inject_letter(root, to="thread:inbox", body="Work on web")
+    append(parts.home, Fact(kind="wish", by="person:test", id="w-web", data={
+        "wish": "w-web", "says": [[letter, 0, None]], "from": "person", "line": "Work on web", "thread": "web"}))
+    for ident, extra in (("w-pick", {"choices": ["ship it", "wait"]}), ("w-press", {"answered_by": "press"}),
+                         ("w-plain", {})):
+        append(parts.home, Fact(kind="wish", by="strand:s-test-work", id=ident, data={
+            "wish": ident, "says": [], "from": "resident", "line": f"Ask {ident}?", "thread": "web",
+            "parent": "w-web", **extra}))
+    append(parts.home, Fact(kind="letter", by="strand:s-test-work", id="letter:asked", data={
+        "id": "letter:asked", "from": "s-test-work", "to": "channel:mine/1", "body": "Context. Ask w-pick?",
+        "links": ["w-pick"]}))
+    assert parts.step()
+    calls = {c["wish"]: c for c in parts.parts["thread/web"]["board"]["calls"] if c["kind"] == "ask"}
+    assert calls["w-pick"]["choices"] == ["ship it", "wait"] and calls["w-pick"]["letter"] == "letter:asked"
+    assert "answered_by" not in calls["w-pick"], "a reply is the default and goes unsaid"
+    assert calls["w-press"]["answered_by"] == "press" and "choices" not in calls["w-press"]
+    assert not {"choices", "answered_by", "letter"} & set(calls["w-plain"])
+
+
+def test_an_ask_with_no_mail_of_its_own_names_no_letter_a_later_notice_cited_it_in(parts):
+    """An ask filed by the ask verb with no mail is not asked in the loom's later notice that links it: that letter
+    goes to a thread, and his card would name it as where the question stood."""
+    root = parts.home.root
+    letter = inject_letter(root, to="thread:inbox", body="Work on web")
+    append(parts.home, Fact(kind="wish", by="person:test", id="w-web", data={
+        "wish": "w-web", "says": [[letter, 0, None]], "from": "person", "line": "Work on web", "thread": "web"}))
+    append(parts.home, Fact(kind="wish", by="strand:s-test-work", id="w-quiet", data={
+        "wish": "w-quiet", "says": [], "from": "resident", "line": "Ask w-quiet?", "thread": "web",
+        "parent": "w-web"}))
+    append(parts.home, Fact(kind="letter", by="loom:test", id="letter:notice", data={
+        "id": "letter:notice", "from": "loom:test", "to": "thread:web",
+        "body": "The person reopened w-quiet: Ask w-quiet?", "links": ["w-quiet"]}))
+    assert parts.step()
+    calls = {c["wish"]: c for c in parts.parts["thread/web"]["board"]["calls"] if c["kind"] == "ask"}
+    assert "letter" not in calls["w-quiet"]
 
 
 def test_holding_strand_shows_its_rest_reason():
@@ -1665,3 +1718,107 @@ def test_a_board_letter_with_no_re_carries_none(parts):
     drain(parts.home, "mine", root / "loom/connectors/mine/state/in", {})
     letter = next(f for f in read_facts(parts.home) if f.id == sent["id"])
     assert "re" not in letter.data and letter.data["to"] == "thread:inbox"
+
+
+def test_compute_sends_view_yours_only_when_it_keeps_the_contract(parts, monkeypatch, capsys):
+    from brr.loom.runtime import board, views
+
+    inject_letter(parts.home.root, to="thread:web", body="first")
+    assert parts.step()
+    yours = parts.parts["view/yours"]
+    assert views.problems(yours) == [] and yours["view"] == "yours"
+    held = parts.hashes["view/yours"]
+    inject_letter(parts.home.root, to="thread:docs", body="other")
+    assert parts.step()
+    assert parts.hashes["view/yours"] == held, "a letter that moves no call leaves the view's hash"
+
+    monkeypatch.setattr(board, "yours_view", lambda threads, told: dict(yours, v=99))
+    inject_letter(parts.home.root, to="thread:web", body="third")
+    assert parts.step()
+    assert "view/yours" not in parts.parts and "view/yours" not in parts.parts["index"]["parts"]
+    assert "view/yours refused: view.v: 99 is not 1" in capsys.readouterr().err
+
+
+def test_compute_sends_view_work_only_when_it_keeps_the_contract(parts, monkeypatch, capsys):
+    from datetime import datetime
+
+    from brr.loom.runtime import board, views
+
+    inject_letter(parts.home.root, to="thread:web", body="first")
+    assert parts.step()
+    work = parts.parts["view/work"]
+    assert views.problems(work) == [] and work["view"] == "work"
+    keys = [r["key"] for s in work["sections"] for r in s["rows"]]
+    assert "thread:web" in keys and f"thread:{parts.home.main_thread()}" not in keys
+    inject_letter(parts.home.root, to="thread:web", body="second")
+    assert parts.step()
+    # A letter moves its thread's row: the row's moved_at is no older than the newest letter on it.
+    row = next(r for s in parts.parts["view/work"]["sections"] for r in s["rows"] if r["key"] == "thread:web")
+    newest = next(t for t in parts.parts["index"]["threads"] if t["id"] == "web")["letter_at"]
+    instant = lambda s: datetime.fromisoformat(s.replace("Z", "+00:00"))  # noqa: E731
+    assert instant(row["moved_at"]) >= instant(newest), "a letter on a thread moves its row"
+
+    monkeypatch.setattr(board, "work_view", lambda threads, told, inbox: dict(work, v=99))
+    inject_letter(parts.home.root, to="thread:web", body="third")
+    assert parts.step()
+    assert "view/work" not in parts.parts and "view/work" not in parts.parts["index"]["parts"]
+    assert "view/yours" in parts.parts, "one refused view leaves the others"
+    assert "view/work refused: view.v: 99 is not 1" in capsys.readouterr().err
+
+
+
+def test_compute_sends_view_made_only_when_it_keeps_the_contract(parts, monkeypatch, capsys):
+    from brr.loom.runtime import board, views
+
+    inject_letter(parts.home.root, to="thread:web", body="first")
+    assert parts.step()
+    made = parts.parts["view/made"]
+    assert views.problems(made) == [] and made["view"] == "made"
+
+    monkeypatch.setattr(board, "made_view", lambda told, letters, inbox: dict(made, v=99))
+    inject_letter(parts.home.root, to="thread:web", body="second")
+    assert parts.step()
+    assert "view/made" not in parts.parts and "view/made" not in parts.parts["index"]["parts"]
+    assert "view/work" in parts.parts, "one refused view leaves the others"
+    assert "view/made refused: view.v: 99 is not 1" in capsys.readouterr().err
+
+def _view(*moved):
+    rows = [{"key": f"call:w-{i}:", "kind": "ask", "mark": {"kind": "ask", "state": "open"}, "title": str(i),
+             "moved_at": at} for i, at in enumerate(moved)]
+    return {"view": "yours", "v": 1, "at": max(moved), "title": "Yours",
+            "sections": [{"id": "asks", "title": "Asks", "rows": rows}]}
+
+
+def test_opening_a_tab_clears_its_badge_and_the_stream_says_so(parts):
+    """POST /v1/loom/seen {view}: the tab's rows moved since count, kept in loom/board/seen.json (design §4)."""
+    parts.step()
+    parts.parts["view/yours"] = _view("2020-01-01T00:00:00Z", "2999-01-01T00:00:00Z")
+    assert parts.counts()["yours"] == 2, "a tab never opened counts every row"
+    server = serve(parts, 0)
+    port = server.server_address[1]
+    try:
+        assert post(port, {"view": "yours"}, route="seen", Origin="https://evil.test")[0] == 403
+        assert post(port, {"view": "other"}, route="seen", **page(port))[0] == 400
+        assert not parts.seen_path.exists()
+
+        stream = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        stream.request("GET", "/v1/loom/events", headers={"Host": f"127.0.0.1:{port}"})
+        events = stream.getresponse()
+        while events.fp.readline().decode().strip() != "event: counts":
+            pass
+        assert json.loads(events.fp.readline().decode().strip().removeprefix("data: "))["yours"] == 2
+
+        status, body = post(port, {"view": "yours"}, route="seen", **page(port))
+        assert status == 200 and json.loads(body)["counts"]["yours"] == 1, "only the row moved after it counts"
+        assert "yours" in json.loads(parts.seen_path.read_text())
+        events.fp.readline()
+        assert events.fp.readline().decode().strip() == "event: counts"
+        assert json.loads(events.fp.readline().decode().strip().removeprefix("data: "))["yours"] == 1
+        stream.close()
+        parts.seen_path.write_text("not json")
+        assert parts.counts()["yours"] == 2, "an unreadable file is a tab never opened, not an error"
+    finally:
+        parts.stop.set()
+        server.shutdown()
+        server.server_close()
+

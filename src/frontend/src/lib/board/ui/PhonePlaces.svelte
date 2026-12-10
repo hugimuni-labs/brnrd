@@ -2,9 +2,11 @@
 	import Mark from '../../Mark.svelte';
 	import { placeWord, type PlaceMark } from '../../marks.ts';
 	import { callKey } from '../calls.ts';
+	import { placesOrder } from '../focus.ts';
 	import YoursCard from './YoursCard.svelte';
 	import Made from './Made.svelte';
 	import { judgedDeliveries } from '../item.ts';
+	import { madeFromView } from '../made.ts';
 	import { board } from './board.svelte.ts';
 
 	let { place = $bindable(), picked = $bindable() }: { place: PlaceMark; picked: string | null } =
@@ -22,16 +24,11 @@
 	}
 	const goals = $derived(b.model?.goals ?? []);
 	const wishes = $derived(b.model?.wishes ?? []);
-	// How long a thing has sat: since it arrived, or since his last letter about it when that came later.
-	// A letter of his from before it arrived is not a touch of it.
-	const sat = (c: { at: string; touched_at?: string }) =>
-		c.touched_at && c.touched_at > c.at ? c.touched_at : c.at;
-	const cards = $derived(
-		[...b.lists.asks, ...b.lists.judge].sort(
-			({ call: a }, { call: b }) =>
-				sat(a).localeCompare(sat(b)) || a.at.localeCompare(b.at) || a.wish.localeCompare(b.wish)
-		)
-	);
+	const cards = $derived(placesOrder(b.lists, !!b.model?.yours));
+	// The tab in front of the person is seen: its badge clears on every screen (server-ui design §4).
+	$effect(() => {
+		if (b.counts[place] && b.visible) void b.seen(place);
+	});
 	const groups = $derived([
 		...new Set([...goals.map((g) => g.id), ...cards.flatMap((c) => (c.goal ? [c.goal] : []))]),
 		null
@@ -48,7 +45,8 @@
 
 	const count = (goal: string) => cards.filter((c) => c.goal === goal).length;
 	const current = $derived(picked ? count(picked) : cards.length);
-	const made = $derived(judgedDeliveries(wishes, b.letters));
+	// With view/made held, the loom's rows and order (server-ui step 6); without, the web's own.
+	const made = $derived(madeFromView(judgedDeliveries(wishes, b.letters), b.model?.made, wishes));
 	const tabs = $derived<PlaceMark[]>(
 		made.length || place === 'made' ? ['yours', 'work', 'made'] : ['yours', 'work']
 	);
@@ -93,6 +91,7 @@
 			<Mark m={{ place: tab }} />
 			{placeWord(tab)}
 			{#if tab === 'yours'}<strong>{current}</strong>{/if}
+			{#if tab !== place && b.counts[tab]}<em class="new">{b.counts[tab]} new</em>{/if}
 		</button>
 	{/each}
 </nav>
@@ -197,6 +196,10 @@
 		color: #fff;
 		border-color: #222;
 		font-weight: 700;
+	}
+	.phone-places .new {
+		font-style: normal;
+		font-size: 12px;
 	}
 	.phone-feed.messages {
 		display: block;

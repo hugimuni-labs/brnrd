@@ -1,0 +1,102 @@
+{
+	"about": "One board, read by work.test.ts (workLists, the web) and tests/test_views.py (work_view, the loom): both must give these lists and words.",
+	"inbox": "inbox",
+	"threads": [
+		{ "id": "inbox", "board": { "state": "seated" }, "letter_at": "2026-12-10T12:00:00Z" },
+		{
+			"id": "old-seat",
+			"title": "An older seat",
+			"board": { "state": "seated" },
+			"last_at": "2026-12-09T08:00:00Z",
+			"opened_at": "2026-12-01T00:00:00Z"
+		},
+		{
+			"id": "new-seat",
+			"board": { "state": "seated" },
+			"last_at": "2026-12-08T00:00:00Z",
+			"letter_at": "2026-12-10T09:00:00Z",
+			"opened_at": "2026-12-02T00:00:00Z",
+			"activity": [{ "at": "2026-12-10T09:30:00Z", "kind": "merged", "line": "#12 merged" }]
+		},
+		{
+			"id": "asked-late",
+			"board": { "state": "your-call", "since": "2026-12-09T10:00:00Z" },
+			"letter_at": "2026-12-10T11:00:00Z"
+		},
+		{
+			"id": "asked-early",
+			"board": { "state": "your-call", "since": "2026-12-08T10:00:00Z" },
+			"letter_at": "2026-12-08T09:00:00Z"
+		},
+		{
+			"id": "stalled",
+			"board": { "state": "mine", "stall": "no body", "why": "work left" },
+			"letter_at": "2026-12-10T10:00:00Z"
+		},
+		{ "id": "stuck", "board": { "state": "mine" }, "letter_at": "2026-12-01T10:00:00Z" },
+		{
+			"id": "waits-ci",
+			"board": { "state": "waiting" },
+			"letter_at": "2026-12-07T10:00:00Z",
+			"row": [["w-due", "due"]]
+		},
+		{
+			"id": "holds-call",
+			"board": {
+				"state": "waiting",
+				"calls": [
+					{
+						"kind": "verdict",
+						"wish": "w-judge",
+						"line": "A report",
+						"at": "2026-12-06T00:00:00Z",
+						"delivery_id": "d-1"
+					}
+				]
+			},
+			"letter_at": "2026-12-06T10:00:00Z"
+		},
+		{ "id": "judged-here", "board": { "state": "waiting" }, "letter_at": "2026-12-05T10:00:00Z" },
+		{ "id": "shelf-old", "board": { "state": "quiet" }, "opened_at": "2026-11-01T00:00:00Z" },
+		{ "id": "shelf-new", "opened_at": "2026-11-20T00:00:00Z" },
+		{
+			"id": "done-thing",
+			"status": "settled",
+			"board": { "state": "settled" },
+			"opened_at": "2026-10-01T00:00:00Z"
+		}
+	],
+	"wishes": [
+		{ "wish": "w-judge", "thread": "judged-here", "state": "delivered", "line": "A report" },
+		{ "wish": "w-due", "thread": "waits-ci", "state": "delivered", "line": "Due" }
+	],
+	"expect": {
+		"live": [
+			"new-seat",
+			"old-seat",
+			"asked-early",
+			"asked-late",
+			"stuck",
+			"waits-ci",
+			"holds-call",
+			"judged-here",
+			"stalled"
+		],
+		"quiet": ["shelf-new", "shelf-old"],
+		"settled": ["done-thing"],
+		"words": {
+			"new-seat": "working",
+			"old-seat": "working",
+			"asked-early": "waiting",
+			"asked-late": "waiting",
+			"stuck": "waiting",
+			"waits-ci": "to judge",
+			"holds-call": "waiting",
+			"judged-here": "to judge",
+			"stalled": "waiting",
+			"shelf-new": "quiet",
+			"shelf-old": "quiet",
+			"done-thing": "settled"
+		}
+	}
+}

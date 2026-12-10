@@ -71,7 +71,7 @@ test('at 390px a wish mark reveals the delivery in its thread and the composer s
 		await delivery.locator('[data-kind="delivery"][data-state="open"]').waitFor();
 		assert.ok(await delivery.getByRole('button', { name: 'agree' }).isVisible());
 		assert.equal(await B.page.locator('#bead').count(), 0);
-		await B.page.getByPlaceholder('write in bravo…').fill('Thanks for the delivery');
+		await B.page.getByPlaceholder('write to brnrd…').fill('Thanks for the delivery');
 		await B.page.getByRole('button', { name: /^send(?: to .+)?$/ }).click();
 		await B.page.waitForFunction(() => document.querySelector('#say').value === '');
 		// every letter goes under a send id of its own, so a retry after a lost answer names the same letter

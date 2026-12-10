@@ -7,7 +7,7 @@ export interface View {
 	view: string;
 	/** the contract's major version */
 	v: number;
-	/** when the loom built it */
+	/** the newest moment a row shows (EPOCH when empty), so an unchanged view keeps its hash */
 	at: string;
 	/** the screen's title */
 	title: string;
@@ -37,6 +37,8 @@ export interface Row {
 	at?: string;
 	/** when it last moved */
 	moved_at?: string;
+	/** the goal it holds up, by name; a client may group rows by it */
+	goal?: string;
 	/** where a tap goes */
 	open?: Open;
 	/** buttons under the row, in order */

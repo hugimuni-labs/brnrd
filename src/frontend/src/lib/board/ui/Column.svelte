@@ -26,6 +26,17 @@
 	// A thread drawn as the phone's thread screen: rolled up over the first screen on a phone, the thread column on a
 	// desktop (desk-flow: the same chronological timeline at every width).
 	const chatSheet = $derived(!inbox && (b.sheet === t.id || b.third === t.id));
+	// the box's dot on this thread's title (board-lens): pressed, or the box stands under this thread and nothing
+	// more specific holds the dot
+	const titleDot = $derived(
+		!inbox &&
+			!b.replying &&
+			!b.answering &&
+			!b.armed &&
+			(b.draftThread === t.id ||
+				(b.draftThread === undefined &&
+					(b.sheet === t.id || (!b.phone && !b.wide && b.third === t.id))))
+	);
 	const colour = $derived(chatSheet ? threadColour(t.id) : hue(t.id));
 	const sheeted = $derived(chatSheet);
 	const sheetCard = $derived.by(() => {
@@ -192,7 +203,15 @@
 				>‹</button
 			>{#if !inbox}<Mark m={{ kind: 'thread', state: 'one' }} />{/if}<span class="name"
 				>{inbox ? 'conversation' : t.id}</span
-			>{#if B.state === 'settled'}<button
+			>{#if !inbox}<button
+					type="button"
+					class="about-title"
+					data-about-thread={t.id}
+					aria-pressed={titleDot}
+					aria-label={titleDot ? 'Drop: what you write is about ' + t.id : 'Write about ' + t.id}
+					title={titleDot ? 'what you write is about this thread' : 'write about this thread'}
+					onclick={() => (titleDot ? b.dropAbout() : b.talkAbout(t.id))}><i></i></button
+				>{/if}{#if B.state === 'settled'}<button
 					type="button"
 					class="unsettle"
 					title="back into the settled stack"

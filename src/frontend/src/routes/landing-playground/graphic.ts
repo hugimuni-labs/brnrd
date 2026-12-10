@@ -49,7 +49,7 @@ function clip(vertices: T.Vector4[]) {
 			const da = plane(a);
 			const db = plane(b);
 			if (da >= 0) next.push(a);
-			if ((da >= 0) !== (db >= 0)) next.push(a.clone().lerp(b, da / (da - db)));
+			if (da >= 0 !== db >= 0) next.push(a.clone().lerp(b, da / (da - db)));
 		}
 		vertices = next;
 		if (!vertices.length) break;
@@ -134,8 +134,8 @@ export function createGraphic(canvas: HTMLCanvasElement, p: StudySettings & { co
 		const faces: Face[] = [];
 		function box(matrix: T.Matrix4, kind: Face['kind'], weight: number, seed: number) {
 			model.multiplyMatrices(vp, matrix);
-			const verts = corners.map(
-				(c) => new T.Vector4(c[0] / 2, c[1] / 2, c[2] / 2, 1).applyMatrix4(model)
+			const verts = corners.map((c) =>
+				new T.Vector4(c[0] / 2, c[1] / 2, c[2] / 2, 1).applyMatrix4(model)
 			);
 			for (let i = 0; i < sides.length; i++) {
 				const polygon = clip(sides[i].map((j) => verts[j]));
@@ -239,11 +239,7 @@ export function createGraphic(canvas: HTMLCanvasElement, p: StudySettings & { co
 						for (let col = 0; col < cols; col++) {
 							const n = noise(f.seed * 10007 + row * 149 + col);
 							if (n < 0.25) continue;
-							g.fillText(
-								marks[Math.min(4, Math.floor(n * 5))],
-								x0 + col * pitch,
-								y0 + row * pitch
-							);
+							g.fillText(marks[Math.min(4, Math.floor(n * 5))], x0 + col * pitch, y0 + row * pitch);
 						}
 					}
 				} else {
@@ -300,11 +296,7 @@ export function createGraphic(canvas: HTMLCanvasElement, p: StudySettings & { co
 					for (let i = 0; i <= 80; i++) {
 						const angle = (i / 80) * Math.PI * 2;
 						const radius = res.size * (0.22 + ring * 0.14);
-						const v = new T.Vector3(
-							Math.cos(angle) * radius,
-							0,
-							Math.sin(angle) * radius
-						);
+						const v = new T.Vector3(Math.cos(angle) * radius, 0, Math.sin(angle) * radius);
 						v.applyQuaternion(res.q).add(res.pos);
 						const projected = point(v.x, v.y, v.z);
 						if (projected.w <= 0 || Math.abs(projected.z) > projected.w) {

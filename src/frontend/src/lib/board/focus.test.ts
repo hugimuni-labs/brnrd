@@ -1,6 +1,7 @@
 import { deepEqual, equal, ok } from 'node:assert/strict';
 import { test } from 'node:test';
-import { focusLists } from './focus.ts';
+import { readFileSync } from 'node:fs';
+import { focusLists, placesOrder, yoursLists } from './focus.ts';
 import type { Call, Letter, Thread, Wish } from './types.ts';
 
 const call = (wish: string, o: Partial<Call> = {}): Call => ({
@@ -92,4 +93,79 @@ test("asks and verdicts are the resident's order, and the counts are those lists
 	equal(lists.asks[0].thread, 'first-people');
 	ok(!lists.asks.some((c) => c.call.wish === 'w-done' || c.call.wish === 'w-sent'));
 	ok(!lists.judge.some((c) => c.call.wish === 'w-old'));
+});
+
+// The same board the loom's yours_view is held to (tests/test_views.py): one fixture, one answer, two builders.
+test('focusLists gives the shared fixture its expected lists, as the loom view/yours does', () => {
+	const fx = JSON.parse(readFileSync(new URL('./yours.fixture.json', import.meta.url), 'utf8')) as {
+		threads: Thread[];
+		wishes: Wish[];
+		pending: Letter[];
+		expect: Record<'asks' | 'judge', { wish: string; thread: string; goal?: string }[]>;
+	};
+	const lists = focusLists(fx.threads, fx.wishes, fx.pending);
+	const flat = (cards: typeof lists.asks) =>
+		cards.map((c) => ({
+			wish: c.call.wish,
+			thread: c.thread,
+			...(c.goal ? { goal: c.goal } : {})
+		}));
+	deepEqual(flat(lists.asks), fx.expect.asks);
+	deepEqual(flat(lists.judge), fx.expect.judge);
+});
+
+// server-ui step 3: with view/yours held, Yours draws in the view's order; the web's own filter still drops what
+// this page answered, and a card the view does not name yet follows instead of vanishing.
+test('yoursLists orders the cards by the view, keeps unnamed ones after', () => {
+	const a = call('w-a', { rank: 1 });
+	const b = call('w-b', { rank: 2 });
+	const c = call('w-c', { rank: 3 });
+	const v = call('w-v', { kind: 'verdict' });
+	const lists = focusLists([thread('t', [a, b, c, v])], [], []);
+	const row = (wish: string) => ({
+		key: `call:${wish}:`,
+		kind: 'ask',
+		mark: { kind: 'ask', state: 'open' },
+		title: wish
+	});
+	const view = {
+		view: 'yours',
+		v: 1,
+		at: '2026-12-10T12:00:00Z',
+		title: 'Yours',
+		sections: [
+			{ id: 'asks', title: 'Things only you have', rows: [row('w-b'), row('w-gone'), row('w-a')] },
+			{ id: 'judge', title: 'Work to judge', rows: [row('w-v')] }
+		]
+	};
+	const got = yoursLists(lists, view);
+	deepEqual(
+		got.asks.map((x) => x.call.wish),
+		['w-b', 'w-a', 'w-c']
+	);
+	deepEqual(
+		got.judge.map((x) => x.call.wish),
+		['w-v']
+	);
+	equal(yoursLists(lists, undefined), lists);
+});
+
+// The places' Yours (PhonePlaces): the loom's rank when view/yours is held, else the oldest sat first.
+test('placesOrder keeps the rank with a view, sorts by sat without one', () => {
+	const late = call('w-late', { rank: 1, at: '2026-12-02T00:00:00Z' });
+	const early = call('w-early', { rank: 2, at: '2026-12-01T00:00:00Z' });
+	const touched = call('w-touched', {
+		kind: 'verdict',
+		at: '2026-11-01T00:00:00Z',
+		touched_at: '2026-12-03T00:00:00Z'
+	});
+	const lists = focusLists([thread('t', [late, early, touched])], [], []);
+	deepEqual(
+		placesOrder(lists, true).map((x) => x.call.wish),
+		['w-late', 'w-early', 'w-touched']
+	);
+	deepEqual(
+		placesOrder(lists, false).map((x) => x.call.wish),
+		['w-early', 'w-late', 'w-touched']
+	);
 });

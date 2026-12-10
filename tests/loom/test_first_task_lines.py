@@ -42,3 +42,10 @@ BRIEFING_CEILING = 5069
 
 def test_the_briefing_costs_no_more_than_it_did():
     assert len(briefing.BRIEFING.encode("utf-8")) <= BRIEFING_CEILING
+
+
+def test_the_briefing_says_a_wait_told_to_a_person_ends_with_word_that_it_arrived():
+    # The handoff walk of 2026-12-10: the inbox told the person "wait for that fix", the thread landed it three
+    # seconds later, and nobody said so.
+    assert "Told them to wait for something? Park on it" in briefing.BRIEFING
+    assert "say when it has arrived" in briefing.BRIEFING
