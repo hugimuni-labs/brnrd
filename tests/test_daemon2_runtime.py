@@ -765,12 +765,12 @@ def test_lapsed_self_lease_kills_shell_and_leaves_recoverable_seat(tmp_path: Pat
     repo.mkdir()
     (repo / "AGENTS.md").write_text("# Test repo\n", encoding="utf-8")
     binary = tmp_path / "slow-shell"
-    _sleep_shell(binary, seconds=3)
+    _sleep_shell(binary, seconds=120)  # outlives any CI stall; the lapse kills it
     event = protocol.create_event(home / "dispatch" / "inbox", "telegram",
                                   "Slow task", conversation_key="c")
     runtime = Daemon2(repo, home, runtime_dir=tmp_path / "runtime",
                       runner_name="fake", runner_config={"runner_cmd": [str(binary)]},
-                      tick_seconds=0.02, lease_ttl_seconds=0.3)
+                      tick_seconds=0.02, lease_ttl_seconds=3)
     output = []
     thread = threading.Thread(target=lambda: output.append(runtime.once()))
     thread.start()
