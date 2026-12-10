@@ -119,8 +119,19 @@ test('a swipe left on my message quotes it above the box, and the send names it 
 	await dot.waitFor();
 	ok((await B.page.locator('#about-what').textContent()).includes('The chat is up'));
 	const [mark, said] = [await dot.boundingBox(), await mine(B).locator('.say').boundingBox()];
-	ok(mark.width <= 12 && mark.height <= 12, `a dot: ${mark.width}x${mark.height}`);
+	// no dot (reply-look): a hook from the message's time into the gutter, where the line runs down to the box
+	ok(mark.width <= 20 && mark.height <= 12, `a hook: ${mark.width}x${mark.height}`);
 	ok(mark.x + mark.width <= said.x + 1, 'in the gutter, left of the words');
+	// what the box answers stands on its top edge, with the x, and takes no room above it
+	const [tag, box] = [
+		await B.page.locator('#compose .about-tag').boundingBox(),
+		await B.page.locator('#compose .say-wrap').boundingBox()
+	];
+	ok(tag.y < box.y && tag.y + tag.height > box.y, 'the tag stands on the box\'s top edge');
+	ok(tag.x >= box.x && tag.x + tag.width <= box.x + box.width, 'inside the box\'s width');
+	ok((await B.page.locator('#compose .about-words').innerText()).startsWith('The chat is up'));
+	const x = await B.page.locator('#compose .about-x').boundingBox();
+	ok(x.width <= 18 && x.height <= 18, `the x is the tag's size: ${x.width}x${x.height}`);
 	equal(await B.page.locator('.reply-context').count(), 0, 'no row above the box');
 	await B.page.locator('#compose.about .about-x').waitFor();
 	equal(await B.page.evaluate(() => document.activeElement?.id), 'say', 'the box takes the focus');
@@ -277,7 +288,10 @@ for (const width of [390, 1440]) {
 				await letter.getByRole('button', { name: 'Reply to this message' }).click();
 			}
 			await letter.locator('[data-about-dot]').waitFor();
-			equal(await paneHeight(letter), before, `${id}: the pane's scrollHeight did not grow`);
+			// it may shrink: on a phone the replying box takes a row of its own, and a reply that is now more than a
+			// screen up folds what lies below it
+			const after = await paneHeight(letter);
+			ok(after <= before, `${id}: the pane's scrollHeight did not grow: ${after} against ${before}`);
 			await D.page.getByRole('button', { name: 'Drop what this is about' }).click();
 			await D.page.locator('#compose:not(.about)').waitFor();
 		}
@@ -286,8 +300,8 @@ for (const width of [390, 1440]) {
 }
 
 // Replying to a message more than a screen up (board-lens row 6): the messages between it and the box fold into one
-// 'n hidden' row that opens on a click; a reply near the box folds nothing. A message that answers another carries a
-// node mark in its gutter, which takes no room in the message (row 1).
+// 'n hidden' row that opens on a click; a reply near the box folds nothing. A message that answers another names it
+// on its time's line, after a ↩, which takes no row of its own (row 1; reply-look).
 function farTalk() {
 	const parts = fixture();
 	const rows = [];
@@ -304,34 +318,38 @@ function farTalk() {
 	parts['conversation/0'] = rows;
 	return reindex(parts);
 }
-// Under the chat's 760 px measure (PR 3): the dot's rail is one line down to the x on the box, through a fold if there
-// is one, and the box's top bar ends at the box's own edges.
-async function railMeetsBox(D, id) {
-	const m = await D.page.evaluate((id) => {
-		const r = (sel) => document.querySelector(sel)?.getBoundingClientRect();
-		const dot = r(`.desk-chat article[data-letter="${id}"] [data-about-dot]`);
-		const rail = getComputedStyle(
-			document.querySelector(`.desk-chat article[data-letter="${id}"] [data-about-dot]`),
-			'::after'
-		);
-		return {
-			dot,
-			railLeft: parseFloat(rail.left),
-			you: r('.desk-chat .you'),
-			compose: r('.desk-chat #compose'),
-			box: r('.desk-chat #compose .say-wrap'),
-			stub: r('.desk-chat #compose .about-stub')
-		};
-	}, id);
+// One line from the message to the box, at 390 and under the chat's 760 px measure (PR 3; reply-look): the hook's rail
+// runs down the gutter, through a fold if there is one, to the end of the chat's list, which is the top of the write
+// area; the stub carries it on to the box's top edge, and the box's left edge stands on the same x.
+async function railMeetsBox(D, id, scope) {
+	const m = await D.page.evaluate(
+		([id, scope]) => {
+			const q = (sel) => document.querySelector(scope + ' ' + sel);
+			const r = (sel) => q(sel)?.getBoundingClientRect();
+			const hook = q(`article[data-letter="${id}"] [data-about-dot]`);
+			const rail = getComputedStyle(hook, '::after');
+			const h = hook.getBoundingClientRect();
+			return {
+				// the rail's x: the hook's padding box, plus its left
+				railX: h.left + parseFloat(getComputedStyle(hook).borderLeftWidth) + parseFloat(rail.left),
+				railTop: h.top + h.height,
+				you: r('.you'),
+				compose: r('#compose'),
+				box: r('#compose .say-wrap'),
+				stub: r('#compose .about-stub')
+			};
+		},
+		[id, scope]
+	);
 	const near = (a, b, what) => ok(Math.abs(a - b) <= 1, `${what}: ${a} against ${b}`);
-	near(m.compose.left, m.box.left, "the bar's left at the box's left");
-	near(m.compose.right, m.box.right, "the bar's right at the box's right");
-	near(m.dot.left + m.railLeft, m.stub.left, "the rail and the box's stub on one line");
+	near(m.railX, m.box.left, "the rail and the box's left edge on one line");
+	near(m.stub.left, m.box.left, "the stub on the box's left edge");
 	ok(
 		m.you.bottom >= m.compose.top - 1,
-		`the rail runs down to the box: ${m.you.bottom} against ${m.compose.top}`
+		`the rail runs down to the write area: ${m.you.bottom} against ${m.compose.top}`
 	);
-	ok(m.stub.top <= m.compose.top, 'the stub reaches over the bar');
+	ok(m.stub.top <= m.compose.top + 1, `the stub reaches over the box's padding: ${m.stub.top}`);
+	ok(m.stub.bottom >= m.box.top - 1, 'the stub reaches the box');
 }
 for (const width of [390, 1440]) {
 	test(`at ${width} a reply far up folds what lies between into one row; one near the box folds nothing`, async (t) => {
@@ -356,16 +374,23 @@ for (const width of [390, 1440]) {
 			await letter.locator('[data-about-dot]').waitFor();
 			return letter;
 		};
-		// the node mark: absolute, so it takes no room
+		// the line it answers stands on the time's line, inside the message's width
 		const mark = scope.locator('article[data-letter="out-138"] .quote-line');
 		await mark.waitFor();
-		equal(await mark.evaluate((el) => getComputedStyle(el).position), 'absolute');
+		const [m, at, said] = await Promise.all([
+			mark.boundingBox(),
+			scope.locator('article[data-letter="out-138"] .at').boundingBox(),
+			scope.locator('article[data-letter="out-138"] .say').boundingBox()
+		]);
+		ok(m.y >= at.y - 1 && m.y + m.height <= at.y + at.height + 1, 'on the time\'s line');
+		ok(at.height < 24, `one line: ${at.height}`);
+		ok(m.x >= said.x && m.x + m.width <= said.x + said.width + 1, 'inside the message');
 		ok((await mark.innerText()).startsWith('Message 0'), 'its words are its name');
 
 		// near the box: nothing folds
 		await reply('out-137');
 		equal(await scope.locator('.fold').count(), 0, 'two messages below: no fold');
-		if (!phone) await railMeetsBox(D, 'out-137');
+		await railMeetsBox(D, 'out-137', phone ? '.conversation-sheet' : '.desk-chat');
 		await D.page.getByRole('button', { name: 'Drop what this is about' }).click();
 		await D.page.locator('#compose:not(.about)').waitFor();
 
@@ -376,7 +401,7 @@ for (const width of [390, 1440]) {
 		equal((await fold.innerText()).trim(), '34 hidden');
 		equal(await scope.locator(`article[data-letter="${MINE}"]`).count(), 0, 'the newest is folded');
 		ok(await far.isVisible(), 'the replied message stays on the screen');
-		if (!phone) await railMeetsBox(D, 'out-105');
+		await railMeetsBox(D, 'out-105', phone ? '.conversation-sheet' : '.desk-chat');
 		await shot(D, 'fold-' + width);
 		// a click opens them, and the dot stays
 		await fold.click();
