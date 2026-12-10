@@ -799,6 +799,10 @@ export class Board {
 		this.keep();
 	}
 	startPhoneAnswer(wish: string) {
+		if (this.phone && this.inspected) {
+			this.inspected = null;
+			this.selected = null;
+		}
 		this.fresh = null;
 		this.startAnswer(wish);
 		// Focus within the tap so mobile Safari can open the keyboard.
