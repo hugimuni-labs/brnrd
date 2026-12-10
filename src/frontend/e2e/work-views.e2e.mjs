@@ -106,6 +106,7 @@ test('a goal shows its linked work and opens its ask and its latest delivery', a
 		const { page } = B;
 		const nav = page.getByRole('navigation', { name: 'Work views' });
 		await page.locator('[data-phone-goal="growth"]').click();
+		await page.getByRole('button', { name: 'Close inspector' }).click();
 		await page.locator('[data-phone-place="work"]').click();
 		await page.getByRole('button', { name: 'Goal details' }).click();
 		equal(
