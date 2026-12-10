@@ -62,7 +62,7 @@ def test_conversation_pages_only_the_enrolled_person_and_their_direct_replies(pa
     try:
         port = server.server_address[1]
         # The newest page keeps the remainder: a reload opens on 52 letters, never on the 2 past a boundary
-        # (his 2026-12-10 20:54Z: one letter under "Older messages" and the rest of the day gone).
+        # (2026-12-10 20:54Z: one letter under "Older messages" and the rest of the day gone).
         assert get(port, "/v1/loom/conversation/5")[0] == 404
         status, _, body = get(port, "/v1/loom/conversation/4")
         assert status == 200
@@ -1553,7 +1553,7 @@ def test_a_file_put_on_the_board_becomes_the_letters_blob_with_its_attachment_li
         [line] = letter_attachments(root, facts)[sent["id"]]
         assert line.startswith("attachment: photo (image/png · 3x2 · ")
         assert f"blobs/{sha}.png · part of this letter" in line
-        # The board's row carries the picture, so a reload or another device draws it (his 2026-12-10 20:54Z:
+        # The board's row carries the picture, so a reload or another device draws it (2026-12-10 20:54Z:
         # picture-only letters showed as bare times), and the board gives its bytes by sha, no other blob's.
         parts.step()
         [row] = [r for r in parts.parts["thread/docs"]["letters"] if r["id"] == sent["id"]]

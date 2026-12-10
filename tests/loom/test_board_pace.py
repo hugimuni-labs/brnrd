@@ -72,7 +72,7 @@ def test_a_persons_letter_does_not_wait(paced):
 
 
 def test_a_reply_to_a_person_does_not_wait(paced):
-    """A reply to the person's channel shows at once, as their own letter does (his 2026-12-10 20:54Z: replies
+    """A reply to the person's channel shows at once, as their own letter does (2026-12-10 20:54Z: replies
     appeared a minute late); a letter between threads still waits."""
     parts, computed, wall = paced
     agent(parts, "first")

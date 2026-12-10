@@ -1343,7 +1343,7 @@ def conversation_pages(rows: list[dict]) -> dict[str, list[dict]]:
     """Fixed pages of ``CONVERSATION_PAGE`` from the oldest, the remainder kept on the newest page.
 
     A reload opens the chat at the newest page alone. Cut at every 50th letter, that page held one letter
-    right after a boundary (his 2026-12-10 20:54Z: a reload showed his last letter under "Older messages"
+    right after a boundary (2026-12-10 20:54Z: a reload showed the person's last letter under "Older messages"
     and nothing else of the day). Folding the remainder in keeps the newest page at least a page long; the
     older pages never move, so only the newest refetches when a letter lands."""
     count = max(1, len(rows) // CONVERSATION_PAGE)
@@ -1679,7 +1679,7 @@ class Parts:
         """The letters of a conversation with a person: theirs, and the resident's to a person's channel.
 
         Only the person's own skipped the pace once, so a reply waited out ``pace`` times the last compute's
-        CPU (BOARD_PACE is 10): on 2026-12-10 he saw replies show up a minute late."""
+        CPU (BOARD_PACE is 10): on 2026-12-10 replies showed up a minute late."""
         from .wishes import _person
         return sum(_person(f) or str(f.data.get("to") or "").startswith("channel:")
                    for f in kind_facts(facts, "letter"))
