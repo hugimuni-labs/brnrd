@@ -16,7 +16,12 @@ def deliver(path, state, client):
     letter = parse_frontmatter(path.read_text())
     platform, _, chat = letter['to'].partition(':')
     if platform == 'loom' and chat:
-        # brnrd.dev reads the answer from the loom's snapshot; nothing to send.
+        # The snapshot carries the message itself. Push is only an alert, so
+        # an offline home or a failed push must not change its receipt.
+        try:
+            client.notify_ios(letter)
+        except Exception:
+            pass
         # A file still needs its answer, or the letter reads as uncertain: the
         # board chat draws no file, so it stays on the host.
         out = dict(ids=[])

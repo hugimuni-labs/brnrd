@@ -5,6 +5,7 @@
 	import BillingPanel from '$lib/BillingPanel.svelte';
 	import AccountSetup from '$lib/AccountSetup.svelte';
 	import MessengerDoors from '$lib/MessengerDoors.svelte';
+	import IOSDevices from '$lib/IOSDevices.svelte';
 	import {
 		ACCOUNT_PATH,
 		githubReturn,
@@ -85,6 +86,7 @@
 				<p class="warn">{account.message}</p>
 			{:else}
 				<AccountSetup bind:board />
+				<IOSDevices />
 				{#if account.messengerDoors.length}
 					<div id="messengers">
 						<MessengerDoors

@@ -66,6 +66,7 @@ from .models import (
     Subscription,
     TermsAcceptance,
     TgPairCode,
+    IOSDevice,
     Token,
     BillingLedgerEntry,
     ViewSeen,
@@ -77,7 +78,7 @@ from .models import (
 #   repos   <- tokens.repo_id, daemons.repo_id, events, activity_records,
 #              loom_parts, daemon_repos, channel_routes, tg_pair_codes,
 #              config_change_requests
-#   tokens  <- daemons.token_id, activity_records.token_id
+#   tokens  <- daemons.token_id, activity_records.token_id, ios_devices.session_id
 #   daemons <- loom_parts.daemon_id, daemon_repos.daemon_id,
 #              activity_records.daemon_id
 #   accounts <- everything with an account_id (the account row itself is
@@ -248,6 +249,7 @@ def delete_account(db: Session, settings: Settings, account: Account) -> Deletio
     # own session cookie with repo_id=None, so a repo-scoped-only sweep
     # would leave the very session performing this deletion still valid.
     if token_ids:
+        db.execute(delete(IOSDevice).where(IOSDevice.session_id.in_(token_ids)))
         db.execute(delete(Token).where(Token.id.in_(token_ids)))
 
     for model in _ACCOUNT_ID_REQUEST_MODELS:

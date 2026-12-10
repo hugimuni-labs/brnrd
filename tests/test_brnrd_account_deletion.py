@@ -559,6 +559,7 @@ _SWEEP_ANSWERS = {
     "terms_acceptances": "deleted",
     "repos": "deleted",
     "tokens": "deleted",
+    "ios_devices": "deleted",
     "daemons": "deleted",
     "loom_parts": "deleted",
     "view_seen": "deleted",

@@ -154,6 +154,10 @@ def _member_github_logins() -> tuple[str, ...]:
 
 @dataclass(frozen=True)
 class Settings:
+    apns_team_id: str = os.environ.get("BRNRD_APNS_TEAM_ID", "")
+    apns_key_id: str = os.environ.get("BRNRD_APNS_KEY_ID", "")
+    apns_private_key_b64: str = os.environ.get("BRNRD_APNS_PRIVATE_KEY_B64", "")
+    apns_topic: str = os.environ.get("BRNRD_APNS_TOPIC", "")
     database_url: str = os.environ.get("BRNRD_DATABASE_URL", "sqlite:///./brnrd.db")
     public_base_url: str = os.environ.get("BRNRD_PUBLIC_BASE_URL", "http://localhost:8000")
     inbox_long_poll_max_s: float = _env_float("BRNRD_INBOX_LONGPOLL_MAX_S", 25.0)
@@ -356,6 +360,7 @@ class Settings:
     limit_abuse_sends_per_hour: int = _env_int("BRNRD_LIMIT_ABUSE_SENDS_PER_HOUR", 400)
     limit_abuse_sends_per_day: int = _env_int("BRNRD_LIMIT_ABUSE_SENDS_PER_DAY", 1000)
     limit_abuse_reports_per_minute: int = _env_int("BRNRD_LIMIT_ABUSE_REPORTS_PER_MINUTE", 2400)
+    limit_abuse_ios_alerts_per_minute: int = _env_int("BRNRD_LIMIT_ABUSE_IOS_ALERTS_PER_MINUTE", 120)
     # Opening a live page (GET /p/<token>) reads the whole row, up to 2 MB, on every hit.
     # Per token: an honest reader reloads a few times a minute and a link preview fetches
     # once, so 30 is about ten times real use. Per account: the pages one account owns, so a

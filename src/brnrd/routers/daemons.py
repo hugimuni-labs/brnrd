@@ -120,6 +120,8 @@ def _ceiling(lane: str) -> Callable[..., Principal]:
 #: The account's install sends (a person's chat, or the pack relay's memory) and reports (publishes, presence).
 admit_send = _ceiling("sends")
 admit_report = _ceiling("reports")
+#: iPhone alerts for loom chat letters: their own lane, never the chat platforms' sends.
+admit_ios_alert = _ceiling("ios_alerts")
 
 
 def _cloud_chat_target(stream: str) -> tuple[str, str, int | None] | None:
