@@ -392,6 +392,24 @@ class LoomPart(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, index=True)
 
 
+class LoomFile(Base):
+    """A held chat picture. Like LivePage, create_all owns this separate table:
+    no foreign keys or startup ALTER that could lock live account requests.
+    Activity withdrawal purges by repo; account deletion purges by account.
+    """
+
+    __publish_lane__ = "activity"
+    __publish_purge__ = "repo"
+    __tablename__ = "loom_files"
+    account_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    sha: Mapped[str] = mapped_column(String(64), primary_key=True)
+    repo_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    mime: Mapped[str] = mapped_column(String(128))
+    size: Mapped[int] = mapped_column(Integer)
+    body: Mapped[bytes] = mapped_column(LargeBinary)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
 class LivePage(Base):
     """One HTML page a loom published (`PUT /v1/daemons/pages/<token>`).
 

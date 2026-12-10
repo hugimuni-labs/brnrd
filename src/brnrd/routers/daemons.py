@@ -42,7 +42,7 @@ from .. import (
 from ..activity_records import ACTIVITY_STALE_TTL
 from ..auth import Principal, get_db, release_read, require_daemon
 from ..looms import LOOM_DAEMON_NAME
-from ..models import Account, ActivityRecord, ChannelRoute, Daemon, DaemonRepo, LoomPart, Event, GitHubInstallation, GitHubInstalledRepo, Repo
+from ..models import Account, ActivityRecord, ChannelRoute, Daemon, DaemonRepo, LoomPart, LoomFile, Event, GitHubInstallation, GitHubInstalledRepo, Repo
 from ..platforms import github_app as github_app_client
 
 router = APIRouter(prefix="/v1/daemons", tags=["daemons"])
@@ -988,6 +988,54 @@ def loom_typing(request: Request, chats: list[str] = Body(...),
     return {"ok": True}
 
 
+def _file_admission(sha: str, principal: Principal, db: Session) -> None:
+    if not re.fullmatch(r"[0-9a-f]{64}", sha):
+        raise HTTPException(status_code=404, detail="no file")
+    if not publish_scope.lane_permitted(db, repo_id=principal.repo_id, lane="activity"):
+        _drop_loom_parts(principal, db)
+        raise HTTPException(status_code=PUBLISH_WITHHELD_STATUS,
+                            detail="this repo's publish scope withholds the activity lane")
+
+
+@router.head("/loom/files/{sha}")
+def head_loom_file(sha: str, principal: Principal = Depends(admit_report), db: Session = Depends(get_db)):
+    _file_admission(sha, principal, db)
+    row = db.get(LoomFile, (principal.account_id, sha))
+    return Response(status_code=200 if row is not None else 404)
+
+
+@router.put("/loom/files/{sha}")
+async def put_loom_file(sha: str, request: Request, principal: Principal = Depends(admit_report),
+                        db: Session = Depends(get_db)):
+    import hashlib
+    from brr.loom.runtime.attachment import sniff
+
+    _file_admission(sha, principal, db)
+    cap = max(1, int(request.app.state.settings.telegram_media_max_mb)) << 20
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > cap:
+            raise HTTPException(status_code=413, detail="file too large")
+    if not body:
+        raise HTTPException(status_code=400, detail="empty file")
+    raw = bytes(body)
+    if hashlib.sha256(raw).hexdigest() != sha:
+        raise HTTPException(status_code=422, detail="sha does not match the body")
+    row = db.get(LoomFile, (principal.account_id, sha))
+    if row is None:
+        row = LoomFile(account_id=principal.account_id, sha=sha)
+        db.add(row)
+    row.repo_id, row.mime, row.size, row.body = principal.repo_id, sniff(raw), len(raw), raw
+    row.at = datetime.now(timezone.utc)
+    db.flush()
+    older = select(LoomFile.sha).where(LoomFile.account_id == principal.account_id).order_by(
+        LoomFile.at.desc(), LoomFile.sha.desc()).offset(300)
+    db.execute(delete(LoomFile).where(LoomFile.account_id == principal.account_id, LoomFile.sha.in_(older)))
+    db.commit()
+    return {"ok": True}
+
+
 @router.put("/loom/parts")
 async def put_loom_parts(request: Request, principal: Principal = Depends(admit_report), db: Session = Depends(get_db)):
     """Store the board parts whose hash moved; answer every hash now held.
@@ -1012,6 +1060,7 @@ def _drop_loom_parts(principal: Principal, db: Session) -> None:
         daemon = _upsert_daemon(db, principal, schemas.DaemonRegister(daemon_name=LOOM_DAEMON_NAME))
     db.execute(delete(LoomPart).where(LoomPart.daemon_id == daemon.id))
     drop_pages(db, principal.account_id, principal.repo_id)
+    db.execute(delete(LoomFile).where(LoomFile.account_id == principal.account_id, LoomFile.repo_id == principal.repo_id))
     db.commit()
 
 

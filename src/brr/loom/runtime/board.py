@@ -1992,6 +1992,9 @@ class Pusher:
     def __init__(self, parts: Parts):
         self.parts = parts
         self.sent: dict[str, str] = {}
+        self.files_sent: set[str] = set()
+        self.files_told: str | None = None
+        self.files_pending = False
         self.attempted: float | None = None
         self.worker: threading.Thread | None = None
         self.failing: tuple[Exception, object] | None = None
@@ -2033,7 +2036,7 @@ class Pusher:
         # The fold is once a minute, and only on a tick free to push. An idle loom
         # does not stat the ledger on every pass to learn that no page moved.
         pages_due = self._pages_due(now) if ready else False
-        if ready and (parts_due or pages_due):
+        if ready and (parts_due or pages_due or self.files_pending):
             self.attempted = now
             self.worker = threading.Thread(
                 target=self._put, args=(gate, held, hashes, not parts_due, pages_due),
@@ -2149,8 +2152,43 @@ class Pusher:
                                     " they answer there, signed in")
             self.failing = (exc, exc.__traceback__)
             return
+        if not pages_only or self.files_pending:
+            self._sync_files(state, held)
         if sync_pages:
             self._sync_pages(state)
+
+    def _sync_files(self, state: dict, held: dict) -> None:
+        """Pictures ride the push worker; their failures never pace board parts."""
+        from brr.gates import cloud
+        rows = [row for key, part in held.items() if key.startswith("conversation/") for row in part]
+        rows.sort(key=lambda row: str(row.get("at", "")), reverse=True)
+        pending = {}
+        for row in rows:
+            for blob in row.get("blobs", []):
+                sha = blob.get("sha", "")
+                if (blob.get("mime", "").startswith("image/") and re.fullmatch(r"[0-9a-f]{64}", sha)
+                        and sha not in self.files_sent):
+                    pending.setdefault(sha, blob)
+        self.files_pending = len(pending) > 20
+        for sha in list(pending)[:20]:
+            try:
+                url = state["brnrd_url"].rstrip("/") + "/v1/daemons/loom/files/" + sha
+                headers = {"Authorization": f"Bearer {state['token']}"}
+                resp = cloud._send("HEAD", url, headers=headers, timeout=30)
+                if resp.status_code == 404:
+                    body = (self.parts.home.root / "blobs" / sha).read_bytes()
+                    resp = cloud._send("PUT", url, data=body, headers=headers, timeout=60)
+                if not 200 <= resp.status_code < 300:
+                    raise RuntimeError(f"loom picture {sha}: HTTP {resp.status_code}")
+                self.files_sent.add(sha)
+                self.files_told = None
+            except Exception as exc:
+                self.files_pending = True
+                message = str(exc).splitlines()[0]
+                if message != self.files_told:
+                    _part_log(self.parts, message)
+                    self.files_told = message
+                break
 
     def _sync_pages(self, state: dict) -> None:
         """Push pages without pacing or degrading the parts lane.

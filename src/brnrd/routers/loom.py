@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session
 from brnrd import publish_scope, schemas
 from brnrd.auth import get_db
 from brnrd.looms import loom_repos as _loom_repos
-from brnrd.models import Account, BoardConsent, Daemon, LoomPart, Repo, ViewSeen
+from brnrd.models import Account, BoardConsent, LoomPart, LoomFile, Repo, ViewSeen
 
 from .. import home_access
 from ._session import _account_id, _json_body
@@ -96,6 +96,22 @@ def _read(request: Request, db: Session, key: str, before: str | None = None, un
     if (held := _not_modified(request, etag)) is not None:
         return held
     return JSONResponse(cut, headers={**headers, "ETag": f'"{etag}"'})
+
+
+@router.get("/file/{sha}", dependencies=[Depends(home_access.session_gate)])
+def get_loom_file(sha: str, request: Request, db: Session = Depends(get_db)) -> Response:
+    if not re.fullmatch(r"[0-9a-f]{64}", sha):
+        return Response(status_code=404)
+    account_id = _account_id(request, db)
+    if account_id is None:
+        return Response(status_code=401)
+    row = db.get(LoomFile, (account_id, sha))
+    if row is None:
+        return Response(status_code=404)
+    return Response(row.body, media_type=row.mime, headers={
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "private, max-age=31536000, immutable",
+    })
 
 
 @router.get("/index", dependencies=[Depends(home_access.session_gate)])
