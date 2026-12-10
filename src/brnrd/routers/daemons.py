@@ -990,10 +990,10 @@ def loom_typing(request: Request, chats: list[str] = Body(...),
     return {"ok": True}
 
 
-def _file_admission(sha: str, principal: Principal, db: Session) -> None:
+def _file_admission(sha: str, principal: Principal, db: Session, permitted: Callable[[], bool]) -> None:
     if not re.fullmatch(r"[0-9a-f]{64}", sha):
         raise HTTPException(status_code=404, detail="no file")
-    if not publish_scope.lane_permitted(db, repo_id=principal.repo_id, lane="activity"):
+    if not permitted():
         _drop_loom_parts(principal, db)
         raise HTTPException(status_code=PUBLISH_WITHHELD_STATUS,
                             detail="this repo's publish scope withholds the activity lane")
@@ -1001,7 +1001,8 @@ def _file_admission(sha: str, principal: Principal, db: Session) -> None:
 
 @router.head("/loom/files/{sha}")
 def head_loom_file(sha: str, principal: Principal = Depends(admit_report), db: Session = Depends(get_db)):
-    _file_admission(sha, principal, db)
+    permitted = functools.partial(publish_scope.lane_permitted, db, repo_id=principal.repo_id, lane="activity")
+    _file_admission(sha, principal, db, permitted)
     row = db.get(LoomFile, (principal.account_id, sha))
     return Response(status_code=200 if row is not None else 404)
 
@@ -1012,7 +1013,8 @@ async def put_loom_file(sha: str, request: Request, principal: Principal = Depen
     import hashlib
     from brr.loom.runtime.attachment import sniff
 
-    _file_admission(sha, principal, db)
+    permitted = functools.partial(publish_scope.lane_permitted, db, repo_id=principal.repo_id, lane="activity")
+    _file_admission(sha, principal, db, permitted)
     cap = max(1, int(request.app.state.settings.telegram_media_max_mb)) << 20
     body = bytearray()
     async for chunk in request.stream():
