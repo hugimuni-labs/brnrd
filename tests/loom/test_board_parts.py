@@ -1113,7 +1113,29 @@ def test_asks_are_ranked_by_what_they_hold_then_by_age_each_with_its_reason(part
     assert ranked[0]["why"] == "holds the growth goal"
     # board-lens rule 3: only a goal earns a line on his card; the loom's own reasons stay off it
     assert "why" not in ranked[1]
-    assert "first" not in ranked[1]["why"]
+
+
+def test_an_ask_call_carries_its_choices_its_answer_shape_and_the_letter_it_was_asked_in(parts):
+    """board-lens rule 3: the card draws an ask's named replies, a press as one button, and links the letter the
+    question stood in."""
+    root = parts.home.root
+    letter = inject_letter(root, to="thread:inbox", body="Work on web")
+    append(parts.home, Fact(kind="wish", by="person:test", id="w-web", data={
+        "wish": "w-web", "says": [[letter, 0, None]], "from": "person", "line": "Work on web", "thread": "web"}))
+    for ident, extra in (("w-pick", {"choices": ["ship it", "wait"]}), ("w-press", {"answered_by": "press"}),
+                         ("w-plain", {})):
+        append(parts.home, Fact(kind="wish", by="strand:s-test-work", id=ident, data={
+            "wish": ident, "says": [], "from": "resident", "line": f"Ask {ident}?", "thread": "web",
+            "parent": "w-web", **extra}))
+    append(parts.home, Fact(kind="letter", by="strand:s-test-work", id="letter:asked", data={
+        "id": "letter:asked", "from": "s-test-work", "to": "channel:mine/1", "body": "Context. Ask w-pick?",
+        "links": ["w-pick"]}))
+    assert parts.step()
+    calls = {c["wish"]: c for c in parts.parts["thread/web"]["board"]["calls"] if c["kind"] == "ask"}
+    assert calls["w-pick"]["choices"] == ["ship it", "wait"] and calls["w-pick"]["letter"] == "letter:asked"
+    assert "answered_by" not in calls["w-pick"], "a reply is the default and goes unsaid"
+    assert calls["w-press"]["answered_by"] == "press" and "choices" not in calls["w-press"]
+    assert not {"choices", "answered_by", "letter"} & set(calls["w-plain"])
 
 
 def test_holding_strand_shows_its_rest_reason():

@@ -377,3 +377,19 @@ def test_press_answer_uses_the_board_verdict_letter(ledger):
     [letter] = [f for f in read_facts(home) if f.kind == "letter" and f.data.get("from") == "loom"]
     assert letter.data["to"] == "thread:work"
     assert letter.data["body"].startswith(f"closed &{ask}: board press agree ({sent['id']})")
+
+
+def test_an_ask_names_its_choices_and_a_press_names_its_one_button(ledger):
+    home, seat = ledger
+    wish, mid = child(home, seat, "mid", "s-aaaa-mid")
+    picked = command(home, mid, "ask", "Which port?", "--for", wish, "--choice", "8080", "--choice", "9090")
+    assert view(home, picked).choices == ["8080", "9090"]
+    pressed = command(home, mid, "ask", "Restart the box?", "--for", wish, "--answered-by", "press",
+                      "--choice", "restarted")
+    assert view(home, pressed).choices == ["restarted"] and view(home, pressed).answered_by == "press"
+    assert "one --choice at most" in command(home, mid, "ask", "Restart both?", "--for", wish, "--answered-by",
+                                             "press", "--choice", "a", "--choice", "b", ok=False)
+    assert "no --choice" in command(home, mid, "ask", "Landed?", "--for", wish, "--answered-by",
+                                    "merge:hugimuni-labs/brnrd#12", "--choice", "yes", ok=False)
+    assert "at most 4" in command(home, mid, "ask", "Pick?", "--for", wish,
+                                  *[a for c in "abcde" for a in ("--choice", c)], ok=False)

@@ -1033,6 +1033,8 @@ def cmd_ask(args):
         details = (f"rec: {ask.rec}\n" if ask.rec else "")
         if ask.steps:
             details += "\n".join(f"{i}. {step}" for i, step in enumerate(ask.steps, 1)) + "\n"
+        if ask.choices:
+            details += "replies: " + " · ".join(ask.choices) + "\n"
         room = _room(args.room)
         marker = f"ask {ident} from thread:{thread}: "
         if head.startswith("thread:") and not _mailed(facts, room, head, marker):
