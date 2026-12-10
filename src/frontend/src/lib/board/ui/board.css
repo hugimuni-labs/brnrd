@@ -3128,7 +3128,7 @@
 		}
 		.brd #board > .desk-chat > .messages,
 		.brd #board > .desk-chat > .write-area {
-			padding-inline: max(0px, calc((100% - 760px) / 2));
+			padding-inline: max(16px, calc((100% - 760px) / 2));
 		}
 		/* The reply rail under the measure (his read of PR 3's pictures): one line from the dot through any fold to the x
 		   on the box, and the box's top bar ending at the box's own edges. The box takes the measure's full width (no
