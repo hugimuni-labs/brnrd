@@ -68,6 +68,22 @@ export function yoursLists(lists: FocusLists, view: View | null | undefined): Fo
 	return { asks: [...lists.asks].sort(by), judge: [...lists.judge].sort(by) };
 }
 
+// How long a thing has sat: since it arrived, or since the person's last letter about it when that came later.
+// A letter of theirs from before it arrived is not a touch of it.
+const sat = (c: { at: string; touched_at?: string }) =>
+	c.touched_at && c.touched_at > c.at ? c.touched_at : c.at;
+
+// The places' Yours list, asks and verdicts together. With view/yours held, the loom's rank as yoursLists left it
+// (the answer to design §7: the phone's Yours in the loom's rank); without, the oldest sat first, as before.
+export function placesOrder(lists: FocusLists, ranked: boolean): FocusCard[] {
+	const cards = [...lists.asks, ...lists.judge];
+	if (ranked) return cards;
+	return cards.sort(
+		({ call: a }, { call: b }) =>
+			sat(a).localeCompare(sat(b)) || a.at.localeCompare(b.at) || a.wish.localeCompare(b.wish)
+	);
+}
+
 function wishGoal(wish: Wish | undefined, byId: Map<string, Wish>): string | undefined {
 	const seen = new Set<string>();
 	let cur: Wish | undefined = wish;

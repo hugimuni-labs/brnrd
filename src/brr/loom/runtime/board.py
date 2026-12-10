@@ -19,7 +19,7 @@ import functools
 import gzip
 import hashlib
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 import mimetypes
 import os
@@ -45,7 +45,7 @@ from .snapshot import _iso, assemble
 from .wishes import EXPIRES, Say, _person, receipt, told as told_of, waits_on, wishes
 from . import tooltrace
 from .tally import counted, laps, probe
-from .views import EPOCH, VERSION as VIEW_VERSION, VIEWS, problems as view_problems
+from .views import EPOCH, VERSION as VIEW_VERSION, VIEWS, counts as view_counts, problems as view_problems
 from brr import emotes
 
 TICK = 0.25  # seconds between stats of the ledger and the rooms; a still home costs a few stats
@@ -1353,6 +1353,8 @@ class Parts:
         self.usage = None  # loom/usage stamp at the last fuel read; the status line reads those files live
         # Which strand typed a letter through the board: the board's own note, outside the self repo.
         self.typed_path, self.typed, self.typed_mtime = home.root / "loom/board/typed.json", {}, None
+        # When the person last opened each tab (POST /v1/loom/seen), for the badges: one person, one small file.
+        self.seen_path, self.seen_moved = home.root / "loom/board/seen.json", 0
         self.changed = threading.Condition()
         self.stop = threading.Event()
         self.said: dict[tuple[str, str, str | None], tuple[float, dict]] = {}  # (wish, verdict) -> (when, the answer sent)
@@ -1608,6 +1610,40 @@ class Parts:
         envelope = dict(fields, kind=kind, id=ident, to=user, thread=thread, **{"from": user})
         atomic_write(drop / f"{ident}.md", _front(envelope, body))
         return {"id": data["id"], "thread": thread}
+
+    def seen(self) -> dict[str, datetime]:
+        """The last-seen time of each tab, from ``seen.json``; nothing when it is missing or unreadable."""
+        try:
+            raw = json.loads(self.seen_path.read_text())
+        except (OSError, ValueError):
+            return {}
+        out = {}
+        for name, stamp in (raw.items() if isinstance(raw, dict) else ()):
+            if name in VIEWS and isinstance(stamp, str):
+                try:
+                    out[name] = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+                except ValueError:
+                    continue
+        return out
+
+    def counts(self) -> dict[str, int]:
+        """The badge per held view (``views.counts``), the same count brnrd.dev makes."""
+        with self.changed:
+            held = {name: self.parts.get(f"view/{name}") for name in VIEWS}
+        return view_counts({k: v for k, v in held.items() if v is not None}, self.seen())
+
+    def mark_seen(self, view: str) -> dict:
+        """A tab was opened: its badge goes to zero. Wakes the event streams, which send the new counts."""
+        if view not in VIEWS:
+            raise ValueError(f"no view {view!r}")
+        stamps = {name: at.strftime("%Y-%m-%dT%H:%M:%S.%fZ") for name, at in self.seen().items()}
+        stamps[view] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        self.seen_path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(self.seen_path, json.dumps(stamps, sort_keys=True))
+        with self.changed:
+            self.seen_moved += 1
+            self.changed.notify_all()
+        return {"counts": self.counts()}
 
     def note_post(self, origin: str, route: str, letter: str, wish: str | None, verdict: str | None) -> None:
         """What this server saw on an accepted POST. Never the body: an overview joins on the letter id."""
@@ -2150,13 +2186,16 @@ def handler(parts: Parts, port: int, spa=spa_root, door=None):
             if (self.headers.get("Content-Type") or "").split(";")[0].strip() != "application/json":
                 self.send_error(HTTPStatus.UNSUPPORTED_MEDIA_TYPE)
                 return
-            if self.path not in {"/v1/loom/letters", "/v1/loom/drafts"}:
+            if self.path not in {"/v1/loom/letters", "/v1/loom/drafts", "/v1/loom/seen"}:
                 self.send_error(HTTPStatus.NOT_FOUND)
                 return
             try:
                 data = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 1 << 20)))
                 if self.path == "/v1/loom/drafts":
                     self._json(parts.draft(data))
+                    return
+                if self.path == "/v1/loom/seen":
+                    self._json(parts.mark_seen(data.get("view")))
                     return
                 wish, verdict = data.get("wish") or None, data.get("verdict") or None
                 sent = parts.send(str(data["body"]), data.get("typed_by") or None, wish, verdict,
@@ -2211,17 +2250,24 @@ def handler(parts: Parts, port: int, spa=spa_root, door=None):
             self.send_header("X-Accel-Buffering", "no")
             self.end_headers()
             self.wfile.write(b": " + b" " * 2048 + b"\n\n")  # past a proxy's first buffer
-            seen = None
+            seen, mark, told = None, None, None
             try:
                 while not parts.stop.is_set():
                     with parts.changed:
-                        if parts.hashes.get("index") == seen:
+                        if parts.hashes.get("index") == seen and parts.seen_moved == mark:
                             parts.changed.wait(15)
-                        current = parts.hashes.get("index")
-                    if current and current != seen:
+                        current, opened = parts.hashes.get("index"), parts.seen_moved
+                    moved = bool(current) and current != seen
+                    if moved:
                         seen = current
                         self.wfile.write(f"event: index\ndata: {current}\n\n".encode())
-                    else:
+                    # After the index: a badge moves when the views move (the index hash covers them) or a tab opens.
+                    if moved or opened != mark:
+                        mark = opened
+                        if (fresh := parts.counts()) != told:
+                            told, moved = fresh, True
+                            self.wfile.write(f"event: counts\ndata: {json.dumps(fresh, separators=(',', ':'))}\n\n".encode())
+                    if not moved:
                         self.wfile.write(b": keepalive\n\n")
                     self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError):
