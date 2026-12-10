@@ -170,13 +170,19 @@ def test_yours_rows_carry_what_the_web_card_does():
     view, _ = _yours()
     assert [s["id"] for s in view["sections"]] == ["asks", "judge"]
     ask = view["sections"][0]["rows"][0]
-    assert ask["mark"] == {"kind": "ask", "state": "open"} and ask["line"].startswith("first: ")
-    done, write = ask["actions"]
-    assert done["post"] == "/v1/loom/letters"
-    assert done["body"] == {"body": "done &w-growth", "wish": "w-growth", "verdict": "agree"}
-    assert write["compose"]["verdict"] == "correct" and "&w-growth" in write["compose"]["draft"]
+    assert ask["mark"] == {"kind": "ask", "state": "open"} and ask["line"] == "holds the growth goal"
+    # board-lens rule 3: no done; each named choice sends its words, and other opens the box on the ask
+    first, second, other = ask["actions"]
+    assert first["post"] == "/v1/loom/letters" and first["hides"] is True and first["style"] == "primary"
+    assert first["body"] == {"body": "all four &w-growth", "wish": "w-growth", "verdict": "agree"}
+    assert second["label"] == "only the first two" and "style" not in second
+    assert other == {"id": "answer", "label": "other", "compose": {"wish": "w-growth", "verdict": "agree"}}
     live = view["sections"][0]["rows"][1]
     assert live["moved_at"] == "2026-12-01T08:00:00Z", "his later letter on it is its last move"
+    assert "line" not in live, "no why line without a goal"
+    assert [(a["id"], a["label"]) for a in live["actions"]] == [("answer", "reply")], "a reply always has its button"
+    sent = view["sections"][0]["rows"][2]
+    assert [a["label"] for a in sent["actions"]] == ["done"], "a press keeps one button named by what it does"
     verdict = view["sections"][1]["rows"][0]
     assert verdict["key"] == "call:w-goal:d-1" and verdict["mark"] == {"kind": "delivery", "state": "open"}
     assert verdict["line"] == "research.md" and verdict["actions"][0]["body"]["delivery_id"] == "d-1"

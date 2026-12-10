@@ -1,12 +1,13 @@
 <script lang="ts">
 	// One card for an ask and a verdict: mark, time, thread tag, optional goal
-	// star, one sentence, the resident's why, then the buttons. The first button
-	// is the resident's pick. The last is write…, which is the correct path.
+	// star, one sentence, the resident's why, then the buttons. A verdict has
+	// accept and correct; an ask has its own (AskButtons), never a done.
 	// A tap on the tag opens the thread. There is no open button.
 	import type { Snippet } from 'svelte';
 	import Mark from '../../Mark.svelte';
 	import ResultStrip from './ResultStrip.svelte';
-	import { callMark } from '../calls.ts';
+	import AskButtons from './AskButtons.svelte';
+	import { askButtons, callMark } from '../calls.ts';
 	import { hm, hue } from '../text.ts';
 	import { board } from './board.svelte.ts';
 	import type { Strip } from '../calls.ts';
@@ -96,17 +97,16 @@
 	{#if call.why}<div class="why" class:desk-why={desk} data-rank={call.rank}>{call.why}</div>{/if}
 	{#if strip}<ResultStrip {strip} onOpen={onStrip} />{/if}
 	{@render result?.()}
-	<div class="btns" class:pinned-btns={pinned}>
-		<button
-			type="button"
-			class="p"
-			data-act={ask ? 'done' : 'agree'}
-			disabled={sending}
-			onclick={() => onPick()}>{sending ? 'sending…' : ask ? 'done' : 'accept'}</button
-		>
-		<button type="button" data-act="correct" onclick={() => onWrite()}
-			>{ask ? 'write…' : 'correct'}</button
-		>
-	</div>
+	{#if !ask}
+		<div class="btns" class:pinned-btns={pinned}>
+			<button type="button" class="p" data-act="agree" disabled={sending} onclick={() => onPick()}
+				>{sending ? 'sending…' : 'accept'}</button
+			>
+			<button type="button" data-act="correct" onclick={() => onWrite()}>correct</button>
+		</div>
+	{:else if b && askButtons(call).length}
+		<!-- board-lens rule 3: the ask's own buttons, the set Yours draws; later sits in the head -->
+		<div class="btns" class:pinned-btns={pinned}><AskButtons {call} {thread} later={false} /></div>
+	{/if}
 	{@render children?.()}
 </div>

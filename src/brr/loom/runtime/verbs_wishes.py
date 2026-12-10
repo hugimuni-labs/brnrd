@@ -978,6 +978,13 @@ def cmd_ask(args):
         if args.default_at is not None and args.rec is None:
             raise ValueError("ask --default-at needs --rec: the default is what you recommend")
         presentation = _ask_presentation(args, same)
+        from .raises import choices_of
+        choices = choices_of(args.choice)
+        shape = answer_shape(args.answered_by, datetime.now(timezone.utc)) if args.answered_by else "reply"
+        if shape == "press" and len(choices) != 1:
+            raise ValueError("ask --answered-by press: one button, named by what it does: give it one --choice")
+        if shape not in ("reply", "press") and choices:
+            raise ValueError(f"ask --answered-by {shape.partition(':')[0]}: the answer is not a reply, so no --choice")
         if same is None:
             # The rec rides on the ask itself: a wish.read would read as the person's answer.
             fact = wish_fact(facts, by=by, ident="new", line=args.what, thread=thread,
@@ -985,6 +992,8 @@ def cmd_ask(args):
             if presentation["ask_type"]:
                 fact.data.update(presentation)
             fact.data["answered_by"] = answer_shape(args.answered_by, datetime.fromisoformat(fact.at))
+            if choices:
+                fact.data["choices"] = choices
             from .lifecycle import reopen_for
             from .verbs_loom import _room
             # A body that settled its own thread and asks again holds open work there.
@@ -1007,8 +1016,12 @@ def cmd_ask(args):
                 args.id = ident
                 _retype_ask(home, facts, args, by, thread)
             rec = args.rec if not presentation["ask_type"] else None
-            if (rec is not None and same.rec != rec) or (args.kind is not None and same.kind != args.kind):
-                append(home, wish_fact(facts, by=by, ident=ident, rec=rec, kind=args.kind))
+            if ((rec is not None and same.rec != rec) or (args.kind is not None and same.kind != args.kind)
+                    or (choices and choices != same.choices)):
+                restated = wish_fact(facts, by=by, ident=ident, rec=rec, kind=args.kind)
+                if choices:
+                    restated.data["choices"] = choices
+                append(home, restated)
         # A thread that waits on another must wake it: a wish alone is mail to nobody.
         from .lifecycle import main_snapshot
         from .port import write_send
@@ -1020,6 +1033,8 @@ def cmd_ask(args):
         details = (f"rec: {ask.rec}\n" if ask.rec else "")
         if ask.steps:
             details += "\n".join(f"{i}. {step}" for i, step in enumerate(ask.steps, 1)) + "\n"
+        if ask.choices:
+            details += "replies: " + " · ".join(ask.choices) + "\n"
         room = _room(args.room)
         marker = f"ask {ident} from thread:{thread}: "
         if head.startswith("thread:") and not _mailed(facts, room, head, marker):
@@ -1070,6 +1085,10 @@ def _ask_arguments(parser):
     parser.add_argument("--answered-by", metavar="SHAPE",
                         help="reply (default), press, merge:<owner/repo>#N, file:<self path>, or date:<when>")
     parser.add_argument("--rec", help="what you recommend; kept on the ask as its rec, apart from the answer")
+    parser.add_argument("--choice", action="append", default=[], metavar="WORDS",
+                        help="a short reply the person can send with one press (repeat, at most 4); with "
+                             "--answered-by press, the one button's name (required). A restated ask keeps its "
+                             "choices unless new ones are given; they are never cleared")
     parser.add_argument("--default-at", dest="default_at",
                         help="if nobody answers by then, you are woken to carry out your rec")
     from .trust import ASK_KINDS

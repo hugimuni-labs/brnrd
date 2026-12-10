@@ -1110,9 +1110,50 @@ def test_asks_are_ranked_by_what_they_hold_then_by_age_each_with_its_reason(part
     calls = [c for t in ("web", "docs") for c in parts.parts[f"thread/{t}"]["board"]["calls"]]
     ranked = sorted((c for c in calls if c["kind"] == "ask"), key=lambda c: c["rank"])
     assert [c["wish"] for c in ranked] == ["w-growth", "w-oldest", "w-older"]
-    assert ranked[0]["why"].startswith("first: holds the growth goal; open since ")
-    assert ranked[1]["why"].startswith("holds only its wish, no goal; open since ")
-    assert "first" not in ranked[1]["why"]
+    assert ranked[0]["why"] == "holds the growth goal"
+    # board-lens rule 3: only a goal earns a line on his card; the loom's own reasons stay off it
+    assert "why" not in ranked[1]
+
+
+def test_an_ask_call_carries_its_choices_its_answer_shape_and_the_letter_it_was_asked_in(parts):
+    """board-lens rule 3: the card draws an ask's named replies, a press as one button, and links the letter the
+    question stood in."""
+    root = parts.home.root
+    letter = inject_letter(root, to="thread:inbox", body="Work on web")
+    append(parts.home, Fact(kind="wish", by="person:test", id="w-web", data={
+        "wish": "w-web", "says": [[letter, 0, None]], "from": "person", "line": "Work on web", "thread": "web"}))
+    for ident, extra in (("w-pick", {"choices": ["ship it", "wait"]}), ("w-press", {"answered_by": "press"}),
+                         ("w-plain", {})):
+        append(parts.home, Fact(kind="wish", by="strand:s-test-work", id=ident, data={
+            "wish": ident, "says": [], "from": "resident", "line": f"Ask {ident}?", "thread": "web",
+            "parent": "w-web", **extra}))
+    append(parts.home, Fact(kind="letter", by="strand:s-test-work", id="letter:asked", data={
+        "id": "letter:asked", "from": "s-test-work", "to": "channel:mine/1", "body": "Context. Ask w-pick?",
+        "links": ["w-pick"]}))
+    assert parts.step()
+    calls = {c["wish"]: c for c in parts.parts["thread/web"]["board"]["calls"] if c["kind"] == "ask"}
+    assert calls["w-pick"]["choices"] == ["ship it", "wait"] and calls["w-pick"]["letter"] == "letter:asked"
+    assert "answered_by" not in calls["w-pick"], "a reply is the default and goes unsaid"
+    assert calls["w-press"]["answered_by"] == "press" and "choices" not in calls["w-press"]
+    assert not {"choices", "answered_by", "letter"} & set(calls["w-plain"])
+
+
+def test_an_ask_with_no_mail_of_its_own_names_no_letter_a_later_notice_cited_it_in(parts):
+    """An ask filed by the ask verb with no mail is not asked in the loom's later notice that links it: that letter
+    goes to a thread, and his card would name it as where the question stood."""
+    root = parts.home.root
+    letter = inject_letter(root, to="thread:inbox", body="Work on web")
+    append(parts.home, Fact(kind="wish", by="person:test", id="w-web", data={
+        "wish": "w-web", "says": [[letter, 0, None]], "from": "person", "line": "Work on web", "thread": "web"}))
+    append(parts.home, Fact(kind="wish", by="strand:s-test-work", id="w-quiet", data={
+        "wish": "w-quiet", "says": [], "from": "resident", "line": "Ask w-quiet?", "thread": "web",
+        "parent": "w-web"}))
+    append(parts.home, Fact(kind="letter", by="loom:test", id="letter:notice", data={
+        "id": "letter:notice", "from": "loom:test", "to": "thread:web",
+        "body": "The person reopened w-quiet: Ask w-quiet?", "links": ["w-quiet"]}))
+    assert parts.step()
+    calls = {c["wish"]: c for c in parts.parts["thread/web"]["board"]["calls"] if c["kind"] == "ask"}
+    assert "letter" not in calls["w-quiet"]
 
 
 def test_holding_strand_shows_its_rest_reason():

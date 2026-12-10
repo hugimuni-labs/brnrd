@@ -28,7 +28,7 @@ test('what waits is Yours in the first column: the delivery and the ask, each an
 	ok(
 		await feed
 			.locator('[data-yours-wish="w-charlie0000000"]')
-			.getByRole('button', { name: 'Answer' })
+			.getByRole('button', { name: 'other', exact: true })
 			.isVisible()
 	);
 	for (const sel of ['#desk', '.stream', '#waits', '#resident'])

@@ -12,6 +12,7 @@ from pathlib import Path
 from .home import Home, home_of_room, mint, resolve_home, strand_of_room
 from .jack import run as run_jack
 from .ledger import read_facts
+from .raises import choices_of
 from .loom import pending_bodies, run as run_loom
 from .port import PortError, write_reincarnate, write_send
 from .spend import parse_tokens
@@ -167,6 +168,8 @@ def _send(argv: list[str]) -> int:
     parser.add_argument("--hold", metavar="WHY", help="out-of-pattern or sender-mismatch: this send is the check")
     parser.add_argument("--for", dest="ask_for", metavar="W-ID",
                         help="a question to a person files an ask under this wish")
+    parser.add_argument("--choice", action="append", default=[], metavar="WORDS",
+                        help="with --for: a short reply the person can send with one press; repeat for each")
     parser.add_argument("--chatter-of", dest="chatter_of", default=None, help=argparse.SUPPRESS)
     parser.add_argument("--reopen", metavar="TEXT")
     parser.add_argument("--at", help="YYYY-MM-DDTHH:MM:SSZ, +<n>m, +<n>h, or +<n>d")
@@ -269,7 +272,7 @@ def _send(argv: list[str]) -> int:
             refs=tuple(args.ref or ()), body_choice=args.body_choice, spend=args.spend,
             repo_sources=args.repo, at=args.at, may_deliver=args.may_deliver,
             wish=args.wish, budget=None if args.budget is None else parse_tokens(args.budget),
-            chatter=chatter, ask_for=args.ask_for, triage=branches[0] if branches else None,
+            chatter=chatter, ask_for=args.ask_for, choices=choices_of(args.choice, args.ask_for), triage=branches[0] if branches else None,
             echo=echo, reopen=args.reopen is not None, attach=attach, page=page,
             without=args.without, not_answer=args.not_answer,
         )

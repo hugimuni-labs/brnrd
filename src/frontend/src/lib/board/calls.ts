@@ -87,6 +87,26 @@ export const verdictLetter = (act: 'done' | 'agree', wish: string) => ({
 export const armedVerdict = (armed: string | null) =>
 	armed ? { wish: armed, verdict: 'correct' } : {};
 
+// An ask's buttons (board-lens rule 3), the set the loom's view/yours gives too (board.py ask_actions): no done. A
+// press is one button named by what it does; named choices are a button each that sends its words. An ask answered
+// by a reply always has the answer button, which puts the box's dot on the ask: `other` after named choices, `reply`
+// alone. An ask answered by a merge, a file or a date has none: no letter of his answers it.
+export type AskButton =
+	| { kind: 'press'; label: string }
+	| { kind: 'choice'; label: string; first: boolean }
+	| { kind: 'answer'; label: 'other' | 'reply' };
+export function askButtons(c: Pick<Call, 'answered_by' | 'ask_type' | 'choices'>): AskButton[] {
+	const choices = c.choices ?? [];
+	// a legacy action ask (steps, no named press) keeps the loom's own word for its act
+	if (c.answered_by === 'press' || c.ask_type === 'action')
+		return [{ kind: 'press', label: choices[0] ?? 'done' }];
+	if (c.answered_by && c.answered_by !== 'reply') return [];
+	return [
+		...choices.map((label, i) => ({ kind: 'choice' as const, label, first: i === 0 })),
+		{ kind: 'answer', label: choices.length ? 'other' : 'reply' }
+	];
+}
+
 // A card's mark, from the one table: an ask waits for him until answered; a delivery waits to be judged until his
 // verdict is in.
 export const callMark = (c: Call, answeredYet: boolean): MarkRef =>

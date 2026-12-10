@@ -1674,7 +1674,7 @@ END = """Work left on this thread (plan {plan}), with no disposition recorded. C
 - a result: brnrd runtime wish <w-id> --result <kind>:<ref> --line "<what it is>" [--deliver]
 - the steps still left: brnrd runtime wish <w-id> --left "<step>" --left "<step>"
 - an ask: brnrd runtime ask "<question>" --for <w-id> --rec "<your call>"
-  Use --answered-by with reply (default), press for a board press, merge:<owner/repo>#N, file:<self path> on main, or date:<when>.
+  Use --answered-by with reply (default), press for a board press (its button named by --choice), merge:<owner/repo>#N, file:<self path> on main, or date:<when>.
 - a park with its reason: brnrd runtime wish <w-id> --read "waiting: <on what>" --wait <condition>
 {settle}`brnrd runtime wishes` lists the w-ids, and `--wait` takes {grammar}.
 A park wakes by letter when its condition is met."""

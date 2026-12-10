@@ -138,6 +138,11 @@ export type Call = {
 	steps?: string[];
 	rec?: string;
 	presentation?: string;
+	// How the person answers (board-lens rule 3, board.py calls_of): absent is a reply. `choices` are the short replies
+	// the resident named, one button each; `letter` is the letter the ask was asked in.
+	answered_by?: string;
+	choices?: string[];
+	letter?: string;
 	kind: 'ask' | 'verdict';
 	delivery_id?: string;
 	wish: string;

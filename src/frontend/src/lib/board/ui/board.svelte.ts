@@ -1089,6 +1089,27 @@ export class Board {
 			this.sending.delete(wish);
 		}
 	}
+	// A named reply on an ask (board-lens rule 3): its words go at once as the answer, into the ask's thread. An action
+	// ask's one button is the press the loom already knows (actOnAsk done), so its presentation scope stays.
+	async replyAsk(wish: string, words: string, thread?: string) {
+		if (this.sending.has(wish)) return;
+		this.sending.add(wish);
+		this.askErrors.delete(wish);
+		try {
+			const on = thread && thread !== 'inbox' ? thread : undefined;
+			await this.post(`${words} &${wish}`, { wish, verdict: 'agree', thread: on });
+			if (this.fresh === wish) this.fresh = null;
+			if (this.answering === wish) this.dropAbout();
+		} catch (e) {
+			if (!cancelled(e))
+				this.askErrors.set(
+					wish,
+					e instanceof Unsent ? 'not sent: ' + e.message : (e as Error).message
+				);
+		} finally {
+			this.sending.delete(wish);
+		}
+	}
 	// A call's buttons: done/agree goes at once, correct arms the composer.
 	async answer(wish: string, act: 'done' | 'agree' | 'correct', delivery_id?: string) {
 		if (act === 'correct') {

@@ -9,7 +9,7 @@ test('a phone tap names the ask, focuses the answer, and sends it on that wish',
 	t.after(() => B.close());
 	const page = B.page;
 	const ask = page.locator('.phone-feed article.ask').filter({ hasText: 'which parser grammar?' });
-	const answer = ask.getByRole('button', { name: 'Answer', exact: true });
+	const answer = ask.getByRole('button', { name: 'other', exact: true });
 	const composer = page.locator('#compose').locator('..');
 	// board-lens: the answer is a dot on the ask and a stub and an x on the box, never a row
 	const context = page.locator('#compose.about');
@@ -69,7 +69,7 @@ test('a phone answer starts with the kept-drafts shelf shut, so the ask stays in
 	await page.getByRole('button', { name: 'Clear goal · growth' }).tap();
 	await shelf.waitFor({ state: 'detached' });
 	const ask = page.locator('.phone-feed article.ask').filter({ hasText: 'which parser grammar?' });
-	await ask.getByRole('button', { name: 'Answer', exact: true }).tap();
+	await ask.getByRole('button', { name: 'other', exact: true }).tap();
 	await page.locator('#compose.about').waitFor();
 	equal(await page.evaluate(() => document.activeElement?.id), 'say');
 	await page.waitForTimeout(200);
@@ -80,20 +80,12 @@ test('a phone answer starts with the kept-drafts shelf shut, so the ask stays in
 	equal(B.errors.length, 0, B.errors.join('\n'));
 });
 
-test('phone ask cards acknowledge both actions, keep feedback on reload, and show a refusal', async (t) => {
-	const raw = fixture();
-	Object.assign(
-		raw['thread/inbox'].board.calls.find((c) => c.kind === 'ask'),
-		{
-			ask_type: 'choice',
-			rec: 'Use the previous grammar',
-			presentation: 'ask.presentation:choice01'
-		}
-	);
-	const parts = reindex(raw);
+test('phone ask cards send a named reply at once, put off with later, keep feedback on reload, and show a refusal', async (t) => {
+	const parts = fixture();
 	const B = await open({ parts, viewport: { width: 390, height: 844 }, hasTouch: true });
 	t.after(() => B.close());
 	const page = B.page;
+	const target = 'w-charlie0000000';
 	const ask = page.locator('.phone-feed article.ask').filter({ hasText: 'which parser grammar?' });
 	const shots = process.env.BRNRD_ASK_SHOTS;
 	const matchesPost = (r) =>
@@ -103,7 +95,9 @@ test('phone ask cards acknowledge both actions, keep feedback on reload, and sho
 		await ask.getByRole('button', { name: label, exact: true }).tap();
 		return (await post).postDataJSON();
 	};
-	await ask.getByRole('button', { name: 'Your call', exact: true }).tap({ trial: true });
+	// board-lens rule 3: the named replies, then other, then later; never done or Your call
+	const labels = await ask.locator('.actions button').allInnerTexts();
+	equal(labels.join(' · '), 'the previous one · the new one · other · later');
 	if (shots)
 		await page.screenshot({ path: join(shots, 'ask-actions-390.png'), animations: 'disabled' });
 
@@ -112,55 +106,46 @@ test('phone ask cards acknowledge both actions, keep feedback on reload, and sho
 		(route) => route.fulfill({ status: 400, json: { error: 'This action was refused.' } }),
 		{ times: 1 }
 	);
-	const refused = await press('Your call');
+	await press('the previous one');
 	const alert = ask.getByRole('alert');
 	await alert.waitFor();
-	equal(await alert.innerText(), 'not sent: This action was refused.');
-	equal(await ask.locator('.actions button').count(), 3);
+	match(await alert.innerText(), /^not sent: /);
+	equal(await ask.locator('.actions button').count(), 4);
 
 	const date = await page.evaluate(() =>
 		new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' }).format(
 			Date.now() + 7 * 24 * 60 * 60 * 1000
 		)
 	);
-	const withoutAsk = structuredClone(parts);
-	const target = 'w-charlie0000000';
-	for (const thread of [withoutAsk['thread/inbox'], ...withoutAsk.index.threads]) {
-		if (thread.board?.calls)
-			thread.board.calls = thread.board.calls.filter((call) => call.wish !== target);
-	}
-	for (const [label, action, body, feedback] of [
-		['Your call', 'your-call', 'Your call. Please make the decision.', 'Recommendation accepted'],
-		['Later', 'later', 'Ask me again in a week.', `Put off until ${date}`]
-	]) {
-		const payload = await press(label);
-		equal(payload.wish, target);
-		equal(payload.ask_action, action);
-		if (action === 'your-call') equal(payload.ask_request, 'choice01');
-		else match(payload.ask_request, /^[a-f0-9-]{36}$/);
-		if (action === 'your-call') equal(payload.ask_request, refused.ask_request);
-		equal(payload.body, body);
-		equal(payload.verdict, undefined);
-
-		const status = ask.getByRole('status');
-		await status.waitFor();
-		equal(await status.innerText(), feedback);
-		equal(await ask.locator('.actions button').count(), 0);
-		equal(await page.getByRole('button', { name: 'done', exact: true }).count(), 0);
-		equal(await alert.count(), 0);
-		equal(await page.locator('#compose.about').count(), 0);
-		if (shots)
-			await page.screenshot({ path: join(shots, `ask-${action}-390.png`), animations: 'disabled' });
-
-		await page.reload();
-		await status.waitFor();
-		equal(await status.innerText(), feedback);
-		B.loom.set(reindex(withoutAsk));
-		await ask.waitFor({ state: 'detached' });
-		B.loom.set(parts);
-		await ask.getByRole('button', { name: 'Later', exact: true }).waitFor();
-	}
+	const later = await press('later');
+	equal(later.wish, target);
+	equal(later.ask_action, 'later');
+	match(later.ask_request, /^[a-f0-9-]{36}$/);
+	equal(later.body, 'Ask me again in a week.');
+	const status = ask.getByRole('status');
+	await status.waitFor();
+	equal(await status.innerText(), `Put off until ${date}`);
+	equal(await ask.locator('.actions button').count(), 0);
+	await page.reload();
+	await status.waitFor();
+	equal(await status.innerText(), `Put off until ${date}`);
 	equal(B.errors.length, 0, B.errors.join('\n'));
+
+	// on a board where it was not put off, a named reply is the answer, in its words, on the ask: no box, no dot
+	const C = await open({ parts, viewport: { width: 390, height: 844 }, hasTouch: true });
+	t.after(() => C.close());
+	const fresh = C.page
+		.locator('.phone-feed article.ask')
+		.filter({ hasText: 'which parser grammar?' });
+	const post = C.page.waitForRequest(matchesPost);
+	await fresh.getByRole('button', { name: 'the previous one', exact: true }).tap();
+	const reply = (await post).postDataJSON();
+	equal(reply.body, 'the previous one &' + target);
+	equal(reply.wish, target);
+	equal(reply.verdict, 'agree');
+	equal(reply.ask_action, undefined);
+	equal(await C.page.locator('#compose.about').count(), 0);
+	equal(C.errors.length, 0, C.errors.join('\n'));
 });
 
 test('Made distinguishes who closed the work and reopens the resident close at 390px', async (t) => {
@@ -232,6 +217,7 @@ test('action asks expose copyable steps and person-only actions at 390px', async
 	const raw = fixture();
 	const step = 'printf ready\n  printf done';
 	const askCall = raw['thread/inbox'].board.calls.find((c) => c.kind === 'ask');
+	delete askCall.choices;
 	Object.assign(askCall, {
 		ask_type: 'action',
 		steps: [step],
@@ -247,10 +233,9 @@ test('action asks expose copyable steps and person-only actions at 390px', async
 	equal(await ask.getByRole('button', { name: 'Your call', exact: true }).count(), 0);
 	await ask.getByRole('button', { name: 'Copy step 1' }).tap();
 	equal(await page.evaluate(() => navigator.clipboard.readText()), step);
-	for (const [label, action] of [
-		['Done', 'done'],
-		['Not doing it', 'decline']
-	]) {
+	// an action ask is answered by a press: one button, named by what it does
+	equal((await ask.locator('.actions button').allInnerTexts()).join(' · '), 'done · later');
+	for (const [label, action] of [['done', 'done']]) {
 		const post = page.waitForRequest(
 			(r) => r.method() === 'POST' && new URL(r.url()).pathname === '/v1/loom/letters'
 		);
@@ -266,7 +251,7 @@ test('action asks expose copyable steps and person-only actions at 390px', async
 		B.loom.set(reindex(without));
 		await ask.waitFor({ state: 'detached' });
 		B.loom.set(parts);
-		await ask.getByRole('button', { name: 'Later', exact: true }).waitFor();
+		await ask.getByRole('button', { name: 'later', exact: true }).waitFor();
 	}
 	equal(B.errors.length, 0, B.errors.join('\n'));
 });
