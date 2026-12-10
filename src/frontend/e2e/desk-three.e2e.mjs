@@ -5,6 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium, webkit } from 'playwright';
+import { at, fixture, reindex } from './fixture.mjs';
 import { open } from './harness.mjs';
 
 const box = async (B, sel) => {
@@ -380,3 +381,43 @@ for (const browserType of [chromium, webkit]) {
 		}
 	});
 }
+
+// The lens opens at the newest letter, as the chat does: his main conversation runs to thousands of letters, and a
+// history opened at the oldest is one he cannot use.
+test('at 1440 the lens the face opens stands at its newest letter', async () => {
+	const parts = fixture();
+	parts['conversation/0'] = Array.from({ length: 40 }, (_, i) => ({
+		id: 'out-' + (100 + i),
+		at: at(200 + i * 5),
+		from: 's-inbox/x',
+		body: 'Message ' + i + ': a line of the conversation, long enough to wrap once on a phone.',
+		person: false,
+		threads: ['inbox']
+	}));
+	const B = await open({ parts: reindex(parts), viewport: { width: 1440, height: 900 } });
+	try {
+		await B.page.locator('.desk-chat article[data-letter="out-139"]').waitFor();
+		await B.page.locator('.desk-chat .chat-head .face').click();
+		const lens = B.page.locator('#board > .desk-lens');
+		const newest = lens.locator('[data-letter="out-139"]');
+		await newest.waitFor();
+		const scrolls = await lens.evaluate((el) => el.scrollHeight > el.clientHeight + 100);
+		assert.ok(scrolls, 'the history is longer than the lens');
+		const pane = await box(B, '#board > .desk-lens');
+		await B.page.waitForFunction(() => {
+			const el = document.querySelector('#board > .desk-lens');
+			return el && el.scrollTop > 0;
+		});
+		const last = await newest.boundingBox();
+		assert.ok(last, 'the newest letter has a box');
+		assert.ok(
+			last.y >= pane.y - 1 && last.y + last.height <= pane.y + pane.height + 1,
+			`the newest letter is in view: ${last.y}..${last.y + last.height} in ${pane.y}..${pane.y + pane.height}`
+		);
+		const oldest = await lens.locator('[data-letter="out-100"]').boundingBox();
+		assert.ok(!oldest || oldest.y + oldest.height < pane.y, 'the oldest is above the view');
+		assert.equal(B.errors.length, 0, B.errors.join('\n'));
+	} finally {
+		await B.close();
+	}
+});

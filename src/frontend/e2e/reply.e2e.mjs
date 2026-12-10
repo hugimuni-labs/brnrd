@@ -303,6 +303,35 @@ function farTalk() {
 	parts['conversation/0'] = rows;
 	return reindex(parts);
 }
+// Under the chat's 760 px measure (PR 3): the dot's rail is one line down to the x on the box, through a fold if there
+// is one, and the box's top bar ends at the box's own edges.
+async function railMeetsBox(D, id) {
+	const m = await D.page.evaluate((id) => {
+		const r = (sel) => document.querySelector(sel)?.getBoundingClientRect();
+		const dot = r(`.desk-chat article[data-letter="${id}"] [data-about-dot]`);
+		const rail = getComputedStyle(
+			document.querySelector(`.desk-chat article[data-letter="${id}"] [data-about-dot]`),
+			'::after'
+		);
+		return {
+			dot,
+			railLeft: parseFloat(rail.left),
+			you: r('.desk-chat .you'),
+			compose: r('.desk-chat #compose'),
+			box: r('.desk-chat #compose .say-wrap'),
+			stub: r('.desk-chat #compose .about-stub')
+		};
+	}, id);
+	const near = (a, b, what) => ok(Math.abs(a - b) <= 1, `${what}: ${a} against ${b}`);
+	near(m.compose.left, m.box.left, "the bar's left at the box's left");
+	near(m.compose.right, m.box.right, "the bar's right at the box's right");
+	near(m.dot.left + m.railLeft, m.stub.left, "the rail and the box's stub on one line");
+	ok(
+		m.you.bottom >= m.compose.top - 1,
+		`the rail runs down to the box: ${m.you.bottom} against ${m.compose.top}`
+	);
+	ok(m.stub.top <= m.compose.top, 'the stub reaches over the bar');
+}
 for (const width of [390, 1440]) {
 	test(`at ${width} a reply far up folds what lies between into one row; one near the box folds nothing`, async (t) => {
 		const phone = width === 390;
@@ -335,6 +364,7 @@ for (const width of [390, 1440]) {
 		// near the box: nothing folds
 		await reply('out-137');
 		equal(await scope.locator('.fold').count(), 0, 'two messages below: no fold');
+		if (!phone) await railMeetsBox(D, 'out-137');
 		await D.page.getByRole('button', { name: 'Drop what this is about' }).click();
 		await D.page.locator('#compose:not(.about)').waitFor();
 
@@ -345,6 +375,7 @@ for (const width of [390, 1440]) {
 		equal((await fold.innerText()).trim(), '34 hidden');
 		equal(await scope.locator(`article[data-letter="${MINE}"]`).count(), 0, 'the newest is folded');
 		ok(await far.isVisible(), 'the replied message stays on the screen');
+		if (!phone) await railMeetsBox(D, 'out-105');
 		await shot(D, 'fold-' + width);
 		// a click opens them, and the dot stays
 		await fold.click();

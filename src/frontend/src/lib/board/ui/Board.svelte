@@ -199,6 +199,13 @@
 	$effect(() => {
 		if (shown) untrack(() => (lens = false));
 	});
+	// The lens opens at its newest letter, as the chat does: his conversation runs to thousands of letters.
+	let lensPane = $state<HTMLElement | null>(null);
+	$effect(() => {
+		const pane = lensPane;
+		if (!pane) return;
+		void flushed().then(() => (pane.scrollTop = pane.scrollHeight));
+	});
 	const face = () => {
 		if (b.wide) {
 			const was = lensShown;
@@ -715,6 +722,7 @@
 						name="Overview"><Overview onCalls={(v) => (workView = v)} /></RenderScope
 					>{#if lensShown}<section
 							class="desk-lens inbox-history"
+							bind:this={lensPane}
 							aria-label="Main conversation timeline"
 							style:--h={threadColour(INBOX)}
 						>

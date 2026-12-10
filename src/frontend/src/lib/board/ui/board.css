@@ -3130,6 +3130,28 @@
 		.brd #board > .desk-chat > .write-area {
 			padding-inline: max(0px, calc((100% - 760px) / 2));
 		}
+		/* The reply rail under the measure (his read of PR 3's pictures): one line from the dot through any fold to the x
+		   on the box, and the box's top bar ending at the box's own edges. The box takes the measure's full width (no
+		   inner padding, so the bar is the box's width), the messages take the same width with the dot's rail at the
+		   box's x, and the list fills the pane so a short one still carries the rail down to the box. */
+		.brd #board > .desk-chat > .messages {
+			display: flex;
+			flex-direction: column;
+			align-items: center;
+		}
+		.brd #board > .desk-chat > .messages > .you {
+			flex: 1 0 auto;
+			align-self: stretch;
+			max-width: none;
+			margin: 0;
+			padding-inline-end: 20px;
+		}
+		.brd #board > .desk-chat > .messages > .you:not(.traced) {
+			padding-inline-start: 20px;
+		}
+		.brd #board > .desk-chat #compose {
+			padding-inline: 0;
+		}
 	}
 	.brd .desk-chat .chat-head {
 		display: flex;
