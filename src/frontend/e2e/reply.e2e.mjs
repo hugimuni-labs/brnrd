@@ -233,7 +233,8 @@ function longTalk() {
 	const rows = [];
 	for (let i = 0; i < 14; i++)
 		rows.push({
-			id: 'out-' + (100 + i),
+			// the last is MINE, which openChat waits for
+			id: i === 13 ? MINE : 'out-' + (100 + i),
 			at: at(200 + i * 5),
 			from: 's-inbox/x',
 			body:
@@ -263,9 +264,10 @@ for (const width of [390, 1440]) {
 		t.after(() => D.close());
 		if (phone) await openChat(D);
 		const scope = phone ? D.page.locator('.conversation-sheet') : D.page.locator('.desk-chat');
-		for (const id of ['out-113', 'out-106']) {
+		for (const id of [MINE, 'out-106']) {
 			const letter = scope.locator(`article[data-letter="${id}"]`);
 			await letter.waitFor();
+			await letter.scrollIntoViewIfNeeded();
 			const before = await paneHeight(letter);
 			ok(before > 0, 'a scrolling pane holds the chat');
 			if (phone) await swipe(D, letter);
