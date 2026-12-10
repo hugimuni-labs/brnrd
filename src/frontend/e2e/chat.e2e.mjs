@@ -130,10 +130,7 @@ test('a thread on the screen takes the box: the letter goes into that thread and
 	await B.page.waitForFunction(() => window.__board.onScreen === 'bravo');
 	equal(await B.page.locator('#say').getAttribute('placeholder'), 'write to brnrd…');
 	await B.page.locator('#say').fill('Into bravo');
-	await B.page
-		.locator('#compose')
-		.getByRole('button', { name: 'send', exact: true })
-		.click();
+	await B.page.locator('#compose').getByRole('button', { name: 'send', exact: true }).click();
 	await B.page.waitForFunction(() => !document.querySelector('#say').value);
 	equal(B.loom.sent.at(-1).thread, 'bravo');
 	equal(await chat(B).count(), 0);
