@@ -205,3 +205,24 @@ def test_a_question_names_its_short_replies_with_choice(ledger):
     # never dropped
     assert "it files none" in command(home, seat, "send", "--to", TO, "--for", root, "--choice", "now",
                                       "Parser is green.", ok=False)
+
+
+def test_choices_added_to_an_ask_he_already_has_are_not_mailed_again(ledger):
+    """12-10: twelve asks filed by send --for had no choices; adding them with the ask verb re-sent each to him.
+    A restated ask the person already has in their chat rides on the wish alone, and the card shows the choices."""
+    home, seat = ledger
+    channel(home)
+    (home.root / "self/people/ada").mkdir(parents=True)
+    (home.root / "self/people/ada/channels.toml").write_text('channels = ["mine:42"]\n')
+    root = person_wish(home, seat, "Ship the parser")
+    command(home, seat, "send", "--to", TO, "--for", root, "Parser is green.\nMerge it now?")
+    ask, = asks(home)
+    before = sorted((seat / "port" / "out").iterdir())
+    out = cli(["ask", "Merge it now?", "--for", root, "--choice", "merge", "--choice", "not yet",
+               "--room", str(seat)])
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip() == ask.id
+    assert sorted((seat / "port" / "out").iterdir()) == before
+    assert "already sent to" in out.stderr
+    again, = asks(home)
+    assert again.choices == ["merge", "not yet"]

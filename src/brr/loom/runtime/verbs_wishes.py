@@ -984,6 +984,24 @@ def _mailed(facts, room, to, marker):
                and str((f.data or {}).get("body", "")).startswith(marker) for f in facts)
 
 
+def _ask_in_chat(facts, room, to, ident):
+    """A letter to ``to`` already links ask ``ident`` (``send --for`` filed it): the person has the question in
+    their chat, so a restated ask (new choices, a new rec) rides on the wish alone and is not mailed again.
+    Read from this room's port, then the ledger, like :func:`_mailed`."""
+    from .port import PortError, parse_frontmatter
+    out = Path(room) / "port" / "out"
+    for path in sorted(out.glob("*.md")) if out.is_dir() else ():
+        try:
+            sent = parse_frontmatter(path.read_text())
+        except PortError:
+            continue
+        if sent.get("to") == to and ident in str(sent.get("links") or "").split():
+            return True
+    from .raises import _links
+    return any(f.kind == "letter" and (f.data or {}).get("to") == to and ident in _links(f.data or {})
+               for f in facts)
+
+
 def cmd_ask(args):
     """A resident asks a person: a wish from:resident under the wish it unblocks."""
     try:
@@ -1073,7 +1091,7 @@ def cmd_ask(args):
             if to is None:
                 print(f"ask: their word moves {ident}. No person has a direct channel: "
                       "it is on the board only; raise it from the inbox", file=sys.stderr)
-            elif not _mailed(facts, room, to, marker):
+            elif not _mailed(facts, room, to, marker) and not _ask_in_chat(facts, room, to, ident):
                 body = marker + args.what + "\n" + details
                 body += f"Reply to this message to answer &{ident}.\n"
                 write_send(room, to=to, sender=strand_of_room(room), body=body)
