@@ -423,6 +423,92 @@ def yours_view(threads: list[dict], told: dict) -> dict:
             "sections": sections}
 
 
+# The Work tab's column order (order.ts RANK): working, then what waits on the person, stuck, waiting, quiet, settled.
+_WORK_RANK = {"seated": 0, "your-call": 1, "mine": 2, "waiting": 3, "quiet": 4, "settled": 5}
+
+
+def _work_rank(t: dict) -> float:
+    board = t.get("board") or {}
+    state = board.get("state") or "quiet"
+    # A thread with work left and no body (order.ts rank) sits after the ones that wait on the person or a reason.
+    return 3.5 if state == "mine" and board.get("stall") else _WORK_RANK.get(state, 4)
+
+
+def _work_order(a: dict, b: dict) -> int:
+    """order.ts ``sortThreads`` with no letters held: the newest letter's time from the index row, else last_at."""
+    def cmp(x: str, y: str) -> int:
+        return (x > y) - (x < y)
+
+    if rank := (_work_rank(a) > _work_rank(b)) - (_work_rank(a) < _work_rank(b)):
+        return rank
+    state = (a.get("board") or {}).get("state") or "quiet"
+    if state == "your-call":
+        by = cmp(str((a.get("board") or {}).get("since")), str((b.get("board") or {}).get("since")))
+    elif state == "quiet":
+        by = cmp(b.get("opened_at") or "", a.get("opened_at") or "")
+    else:
+        by = cmp(b.get("letter_at") or b.get("last_at") or "", a.get("letter_at") or a.get("last_at") or "")
+    return by or cmp(a["id"], b["id"])
+
+
+def _utc(stamp) -> str:
+    """*stamp* as the view contract's time (UTC, ending in Z), or "" when it is not a time."""
+    if not isinstance(stamp, str) or not stamp:
+        return ""
+    if stamp.endswith("Z"):
+        return stamp
+    try:
+        moment = datetime.fromisoformat(stamp)
+    except ValueError:
+        return ""
+    if moment.tzinfo is None:
+        return ""
+    return moment.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def work_view(threads: list[dict], told: list[dict], inbox: str) -> dict:
+    """``view/work``: every thread but the inbox as a view (views.py), what the web's ``PhoneWork`` draws today.
+
+    *threads* are the index rows (``index_thread``) with the thread part's ``board.calls`` and ``activity``. The order
+    is the web's column order (order.ts ``sortThreads``); the sections are PhoneWork's: the live threads, then quiet,
+    then settled. A live thread's state word is ``to judge`` when a delivery on it waits on the person's verdict.
+    ``moved_at`` is the newest time the row shows, so the Work tab's counter counts a thread that moved.
+    """
+    by_wish = {w["wish"]: w for w in told}
+    judging = set()
+    for t in threads:
+        for c in (t.get("board") or {}).get("calls") or ():
+            if c["kind"] == "verdict" and not c.get("closed") and not c.get("stale"):
+                judging.add((by_wish.get(c["wish"]) or {}).get("thread") or t["id"])
+
+    def word(t: dict) -> str:
+        state = (t.get("board") or {}).get("state") or "quiet"
+        if state == "settled":
+            return "settled"
+        if t["id"] in judging or any(mark == "due" for _, mark in t.get("row") or ()):
+            return "to judge"
+        return {"seated": "working", "quiet": "quiet"}.get(state, "waiting")
+
+    sections: dict[str, list] = {"live": [], "quiet": [], "settled": []}
+    newest = []
+    for t in sorted((t for t in threads if t["id"] != inbox), key=functools.cmp_to_key(_work_order)):
+        board, said = t.get("board") or {}, word(t)
+        activity = (t.get("activity") or [{}])[0]
+        moved = max(filter(None, map(_utc, (t.get("last_at"), t.get("letter_at"), board.get("since"),
+                                            t.get("opened_at"), activity.get("at")))), default="")
+        opened = _utc(t.get("opened_at"))
+        newest.append(moved)
+        row = {"key": f"thread:{t['id']}", "kind": "thread", "mark": {"kind": "thread", "state": "one"},
+               "title": t["id"], "line": " · ".join(x for x in (said, activity.get("line") or t.get("title")
+                                                               or board.get("why")) if x),
+               **({"at": opened} if opened else {}), **({"moved_at": moved} if moved else {}),
+               "open": {"view": "thread", "id": t["id"]}}
+        sections["live" if said not in ("quiet", "settled") else said].append(row)
+    titles = {"live": "Threads", "quiet": "Quiet", "settled": "Settled"}
+    return {"view": "work", "v": VIEW_VERSION, "at": max(newest, default="") or EPOCH, "title": "Work",
+            "sections": [{"id": sid, "title": titles[sid], "rows": rows} for sid, rows in sections.items() if rows]}
+
+
 def verdict_deadline(call: dict) -> float | None:
     if call["kind"] == "verdict" and not call.get("closed") and not call.get("stale"):
         return datetime.fromisoformat(call["at"].replace("Z", "+00:00")).timestamp() + EXPIRES.total_seconds()
@@ -1209,10 +1295,19 @@ def compute(home: Home, facts, config, tools: dict, live: dict, person: str | No
         sys.stderr.write(f"view/yours refused: {'; '.join(wrong[:3])}\n")
     else:
         parts["view/yours"] = yours
+    rows = wish_rows(threads, told)
+    # Work reads what the web's Work reads: the index row (its letter_at and wish row) with the board's calls and
+    # the thread part's activity.
+    work = work_view([{**index_thread(t, None, by_thread.get(t["id"]), rows.get(t["id"])),
+                       "board": t.get("board") or {}, "activity": activities.get(t["id"]) or []} for t in threads],
+                     told, inbox)
+    if wrong := view_problems(work):
+        sys.stderr.write(f"view/work refused: {'; '.join(wrong[:3])}\n")
+    else:
+        parts["view/work"] = work
     lap("views")
     hashes = {name: digest(part) for name, part in parts.items()}
     lap("hash")
-    rows = wish_rows(threads, told)
     worn = faces(facts).get(inbox, {}).get("face") if kind_facts(facts, "face") else None
     mood = {"idle": [RESTING_FACE], "running": mood_frames(worn or AWAKE_FACE)}
     index = {"v": 1, **{k: v for k, v in snap.items() if k not in {"at", "log"}},

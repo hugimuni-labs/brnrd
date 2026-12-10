@@ -385,6 +385,8 @@ export type Model = {
 	topics?: Topic[];
 	// view/yours, the loom's order of his open calls (server-ui step 3); absent when the loom sends none.
 	yours?: View;
+	// view/work, the loom's order and sections of the threads (server-ui step 5); absent when the loom sends none.
+	work?: View;
 };
 
 export type Topic = {
