@@ -2,7 +2,7 @@
 from datetime import datetime, timedelta, timezone
 
 from brr.daemon2.facts import Fact
-from brr.loom.runtime.connector import _agree
+from brr.loom.runtime.oks import place
 from brr.loom.runtime.wishes import progress, wishes
 
 NOW = datetime.now(timezone.utc)
@@ -90,10 +90,11 @@ def test_an_explicit_accept_skips_expiry():
 def test_a_bare_ok_to_a_delivery_letter_is_the_agree():
     facts = [*base(100), delivered("w-want", at(80))]
     told = letter("D1", at(79), by="strand:s-aaaa-work", sender="s-aaaa-work", links=["w-want"])
-    assert _agree(facts, told, " OK! ") == {"verdict": "agree", "wish": "w-want"}
-    assert _agree(facts, told, "ok but the button is wrong") == {}
-    other = letter("D2", at(79), by="strand:s-aaaa-work", sender="s-aaaa-work", links=["w-ask"])
-    assert _agree(facts, other, "ok") == {}
+    # Delivered 80 hours ago, so expired: a reply still binds it exactly.
+    assert place(None, facts, "person:arseni", told, " OK! ") == {"verdict": "agree", "wish": "w-want"}
+    assert place(None, facts, "person:arseni", told, "ok but the button is wrong") == {}
+    other = letter("D2", at(79), by="strand:s-aaaa-work", sender="s-aaaa-work", links=["w-gone"])
+    assert place(None, facts, "person:arseni", other, "ok") == {}
 
 
 def test_a_delivery_writes_the_person_a_letter_on_the_chat_they_said_it_in(monkeypatch, tmp_path):
