@@ -34,8 +34,8 @@ def test_a_reply_to_our_letter_places_it_on_that_letters_wish(ledger):
     assert [(s.kind, s.letter, s.wishes) for s in signals(read_facts(home), reply)] == [("reply", ours, (old,))]
     new, said = _new(home, seat, reply, "Something else")
     assert f"{reply} tied to {new}, but it replies to {ours}, on {old}: if it belongs there, --wish {old}" in said
-    assert f"same as? new {new} may be {old}" in said and f"wish {new} --same-as {old}" in said
-    assert wishes(read_facts(home))[new].same == [old]
+    # A signal alone never offers "same as?": a reply given a new wish changed the subject (k9qvw).
+    assert "same as?" not in said and wishes(read_facts(home))[new].same == []
 
 
 def test_a_pick_the_signal_agrees_with_is_silent(ledger):
@@ -66,9 +66,13 @@ def test_words_alone_offer_but_never_warn(ledger):
     home, seat = ledger
     old = heard(home, seat, "Hovered column holds still")
     letter = inject_letter(home.root, to="thread:work", body="the hovered column jumps again")
-    new, said = _new(home, seat, letter, "Column jumps")
+    new, said = _new(home, seat, letter, "Hovered column holds still on scroll too")
     assert "tied to" not in said
     assert f"same as? new {new} may be {old}" in said
+    # Headlines sharing only three words, or only the letter's words, offer nothing (replay, k9qvw).
+    near = inject_letter(home.root, to="thread:work", body="hovered column holds still, but the badge?")
+    badge, quiet = _new(home, seat, near, "Hovered column badge holds")
+    assert "same as?" not in quiet and wishes(read_facts(home))[badge].same == []
     # Nothing near it: no offer, nothing written.
     alone = inject_letter(home.root, to="thread:work", body="buy bread")
     lone, quiet = _new(home, seat, alone, "Bread")
@@ -79,7 +83,7 @@ def test_same_as_moves_the_letters_and_closes_the_duplicate(ledger):
     home, seat = ledger
     old = heard(home, seat, "Hovered column holds still")
     letter = inject_letter(home.root, to="thread:work", body="the hovered column jumps again")
-    new, _ = _new(home, seat, letter, "Column jumps")
+    new, _ = _new(home, seat, letter, "Hovered column holds still on scroll too")
     # On the board, the open duplicate carries its offer; once merged, the verdict names the kept wish.
     from brr.loom.runtime.board import letters_of
     entry = {e["wish"]: e for e in letters_of(read_facts(home))[1]}
@@ -88,6 +92,8 @@ def test_same_as_moves_the_letters_and_closes_the_duplicate(ledger):
     assert command(home, seat, "wish", new, "--same-as", old) == old
     entry = {e["wish"]: e for e in letters_of(read_facts(home))[1]}
     assert entry[new]["verdict"]["same_as"] == old and "same" not in entry[new]
+    # The resident merged on its own judgement, not on a word of his: implied.
+    assert entry[new]["verdict"]["evidence"] == "implied"
     found = wishes(read_facts(home))
     assert letter in {s.letter for s in found[old].says}
     assert found[new].state == "dropped" and found[new].same_as == old and found[old].open
