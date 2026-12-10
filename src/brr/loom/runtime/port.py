@@ -545,27 +545,19 @@ def _full_re(room: Path, re: str) -> str:
     return matches[0] if len(matches) == 1 else re
 
 
-def _letter_re(room: Path, facts, letters: dict, re: str) -> str:
+def _letter_re(letters: dict, re: str) -> str:
     """``--re`` in any form the loom prints (ids.matches) as the one full letter id it names.
 
-    A notice (``loom/…``), a fact id or an owed id the ledger does not hold as a letter passes as
-    given; a form that names several letters, or a letter-shaped id that names none, is refused
-    with the closest letters and their first lines."""
+    A whole id the ledger does not hold passes as given, as it always has: a notice (``loom/…``), a
+    reply naming a letter held elsewhere (``<strand>/<stem>``, ``cloud:…``). A short form that
+    names several letters, or a prefix (``draft-06e4``) that names none, is refused with the
+    closest letters and their first lines."""
     from .ids import PREFIX_MIN, letter_pool, matches, refusal
     found = matches(letters, re)
     if len(found) == 1:
         return found[0]
-    if not found:
-        if re.startswith("loom/") or any(f.id == re for f in facts):
-            return re
-        path = room / "port" / "in" / "boundary.md"
-        try:
-            if path.is_file() and re in parse_boundary(path.read_text()).ids:
-                return re
-        except PortError:
-            pass
-        if len(re) < PREFIX_MIN and "/" not in re and ":" not in re:
-            return re
+    if not found and ("/" in re or ":" in re or len(re) < PREFIX_MIN):
+        return re
     raise PortError("send --re: " + refusal("letter", re, found, letter_pool(letters)))
 
 
@@ -956,7 +948,7 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         facts = read_facts(home)
         letters = letter_index(facts)
         if re and re not in letters:
-            re = _letter_re(Path(room), facts, letters, re)
+            re = _letter_re(letters, re)
     if chatter is not None:
         from .dispositions import resolve_or_refuse
         named = []
