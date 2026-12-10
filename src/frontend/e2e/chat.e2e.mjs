@@ -128,12 +128,9 @@ test('send with no thread picked: the letter goes to brnrd and the chat opens wi
 test('a thread on the screen takes the box: the letter goes into that thread and the chat stays shut', async () => {
 	await B.page.evaluate(() => window.__board.go('bravo'));
 	await B.page.waitForFunction(() => window.__board.onScreen === 'bravo');
-	equal(await B.page.locator('#say').getAttribute('placeholder'), 'write in bravo…');
+	equal(await B.page.locator('#say').getAttribute('placeholder'), 'write to brnrd…');
 	await B.page.locator('#say').fill('Into bravo');
-	await B.page
-		.locator('#compose')
-		.getByRole('button', { name: 'send to bravo', exact: true })
-		.click();
+	await B.page.locator('#compose').getByRole('button', { name: 'send', exact: true }).click();
 	await B.page.waitForFunction(() => !document.querySelector('#say').value);
 	equal(B.loom.sent.at(-1).thread, 'bravo');
 	equal(await chat(B).count(), 0);
