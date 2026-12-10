@@ -3504,31 +3504,54 @@
 }
 .brd .about-dot {
 	position: absolute;
-	left: 2px;
-	top: 8px;
-	width: 9px;
-	height: 9px;
-	border-radius: 50%;
-	background: var(--dot, #171717);
+	inset: 0;
+	border: 1.5px solid var(--dot, #171717);
 	pointer-events: none;
 }
-/* a chat message: the rail runs down to the end of the chat's list, which clips it (overflow-y: clip makes no scroll
-   container, so the pane's scrollHeight and any sticky child are untouched; a 100vh rail in the scrolling pane itself
-   grew its scroll by up to a screen). Letters in a thread column carry the dot only. */
+/* In the chat (reply-look): no dot. A line leaves the message's time at its left, turns down the gutter and runs into
+   the box's left edge, which takes the same colour: one line from the message to the box, at every width. The gutter
+   is 20 px wide at 390 and at 1440, and the box's left edge stands where it starts (Composer.svelte, `pointed`). The
+   chat's list is at least as tall as its pane, so the line reaches the box with no gap; `overflow-y: clip` ends it
+   there (it makes no scroll container, so the pane's scrollHeight and any sticky child are untouched). Letters in a
+   thread column carry the dot only. */
 .brd .you {
 	overflow-y: clip;
+}
+/* a phone's chat: the list fills its pane, so its end is the box's top */
+.brd .conversation-sheet > .messages {
+	display: flex;
+	flex-direction: column;
+}
+.brd .conversation-sheet > .messages > .you {
+	flex: 1 0 auto;
+	width: 100%;
+	box-sizing: border-box;
+}
+.brd .you article .about-dot {
+	right: auto;
+	bottom: auto;
+	left: -20px;
+	top: 7px;
+	width: 16px;
+	height: 9px;
+	box-sizing: border-box;
+	border: solid var(--dot, #171717);
+	border-width: 1px 0 0 1px;
+	border-top-left-radius: 6px;
+	background: transparent;
 }
 .brd .you article .about-dot::after {
 	content: '';
 	position: absolute;
-	left: 4px;
-	top: 9px;
+	left: -1px;
+	top: 100%;
 	width: 1px;
 	height: 100vh;
 	background: var(--dot, #171717);
 }
-.brd .you article .about-dot {
-	left: -15px;
+/* the message answered: its own rule takes the line's colour */
+.brd .you article.about-on .body {
+	border-left-color: var(--dot, #171717);
 }
 .brd .heading .about-title {
 	flex: none;
@@ -3553,36 +3576,86 @@
 .brd .heading .about-title:hover i {
 	background: var(--h);
 }
+/* the stub joins the chat's line only when the thing answered stands in the chat; an ask in the list has no line */
+.brd:has(.you .about-on) #compose .about-stub {
+	display: block;
+}
+/* The box: its border takes the colour, and what it answers stands on its top edge as a legend, with the x at its
+   end. No bar over the box, no disc on its corner. */
 .brd #compose.about {
-	position: relative;
-	box-shadow: inset 4px 0 0 var(--h);
+	border-top-width: 0;
+}
+.brd #compose.about textarea {
+	border-color: var(--h);
+	padding-top: 11px;
+}
+.brd #compose.about textarea:focus {
+	outline: none;
+	box-shadow: inset 0 0 0 1px var(--h);
+}
+.brd #compose.about .say-expand {
+	border-color: var(--h);
 }
 .brd #compose .about-stub {
+	display: none;
 	position: absolute;
-	left: 9px;
-	top: -14px;
+	left: 0;
+	bottom: 100%;
 	width: 1px;
-	height: 14px;
+	height: 18px;
 	background: var(--h);
 	pointer-events: none;
 }
-.brd #compose .about-x {
+.brd #compose .about-tag {
 	position: absolute;
-	left: 1px;
-	top: -9px;
-	width: 17px;
-	height: 17px;
+	left: 8px;
+	top: -8px;
+	z-index: 1;
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	max-width: calc(100% - 60px);
+	height: 16px;
+	padding: 0 2px 0 5px;
+	background: #fff;
+	color: #60584d;
+	font:
+		11px/16px system-ui,
+		sans-serif;
+	letter-spacing: 0.02em;
+}
+.brd #compose .about-tag b {
+	flex: none;
+	color: var(--h);
+	font-weight: 600;
+}
+.brd #compose .about-words {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.brd #compose .about-x {
+	position: relative;
+	flex: none;
+	width: 16px;
+	height: 16px;
 	min-height: 0;
 	padding: 0;
 	border: 0;
-	border-radius: 50%;
-	background: var(--h);
-	color: #fff;
-	font-size: 12px;
-	line-height: 17px;
+	background: transparent;
+	color: var(--h);
+	font:
+		15px/16px system-ui,
+		sans-serif;
 	text-align: center;
 	cursor: pointer;
-	z-index: 1;
+}
+.brd #compose .about-x:hover,
+.brd #compose .about-x:focus-visible {
+	color: #fff;
+	background: var(--h);
+	border-radius: 2px;
 }
 /* a thumb needs 44 by 44; the mark keeps its size */
 @media (max-width: 799px) {

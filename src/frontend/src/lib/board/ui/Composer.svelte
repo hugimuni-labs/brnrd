@@ -44,6 +44,9 @@
 					: threadTarget
 	);
 	const aboutColour = $derived(threadColour(target));
+	// A dot that stands on something in the chat (a message, an ask, a delivery), not on a thread's title: its line
+	// runs down the chat's gutter into the box's left edge, and on a phone the box takes the full width for it.
+	const pointed = $derived(!!(b.replying || answering || b.armed));
 	const typed = (value: string) => {
 		b.force = false;
 		b.typeDraft(value, thread);
@@ -221,6 +224,7 @@
 	$effect(() => {
 		// the row moved: the box has a new width, so its height is measured again
 		void multi;
+		void pointed;
 		void tick().then(fit);
 	});
 	$effect(() => {
@@ -408,8 +412,9 @@
 		</div>{/if}
 	<form
 		id="compose"
-		class:multi
+		class:multi={multi || pointed}
 		class:about={!!about}
+		class:pointed
 		style:--h={about ? aboutColour : undefined}
 		data-about={about ? target : undefined}
 		onsubmit={(e) => {
@@ -417,16 +422,7 @@
 			b.send(thread);
 		}}
 	>
-		{#if about}<span class="about-stub" aria-hidden="true"></span><button
-				type="button"
-				class="about-x"
-				aria-label="Drop what this is about"
-				title={'About: ' + about + ' (Esc drops it)'}
-				onclick={() => {
-					b.dropAbout();
-					ta?.focus();
-				}}>×</button
-			><span id="about-what" hidden>About: {about}</span>{/if}
+		{#if about}<span id="about-what" hidden>About: {about}</span>{/if}
 		<!-- the face at the left of the box on every screen: a tap opens the brnrd chat -->
 		<Face onclick={() => b.go('inbox')} />
 		<label for="say">to brnrd</label>
@@ -449,7 +445,25 @@
 			onclick={() => picker?.click()}>+</button
 		>
 		<span class="say-wrap"
-			><textarea
+			><!-- what the box answers, on its top edge (a legend, never a row of its own); the line from the chat meets
+			     the box's left edge at the stub -->{#if about}{#if pointed}<span
+						class="about-stub"
+						aria-hidden="true"
+					></span>{/if}<span class="about-tag"
+					><b aria-hidden="true">{pointed ? '↩' : 'about'}</b><span
+						class="about-words"
+						aria-hidden="true">{about}</span
+					><button
+						type="button"
+						class="about-x"
+						aria-label="Drop what this is about"
+						title={'About: ' + about + ' (Esc drops it)'}
+						onclick={() => {
+							b.dropAbout();
+							ta?.focus();
+						}}>×</button
+					></span
+				>{/if}<textarea
 				id="say"
 				aria-describedby={about ? 'about-what' : undefined}
 				rows="1"

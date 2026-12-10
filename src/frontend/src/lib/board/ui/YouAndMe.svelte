@@ -165,15 +165,6 @@
 						style:--dot={b.aboutColour}
 						aria-hidden="true"
 					></span>{/if}
-				<!-- what it answers: a small node mark in the gutter, no text and no row of its own (board-lens row 1);
-				     its words are its name and its title -->
-				{#if letter.re && quoted(letter.re)}<button
-						type="button"
-						class="quote-line"
-						title={'Answers: ' + quoted(letter.re)}
-						onclick={() => goTo(answered(letter.re!)!.id)}
-						><span class="quote-words">{quoted(letter.re)}</span></button
-					>{/if}
 				<!-- a div, not a button: a held mouse selects text in a div in every engine, and in no WebKit button -->
 				<div
 					class="say"
@@ -187,7 +178,21 @@
 						toggle(letter.id);
 					}}
 				>
-					<span class="at">{timeLabel(letter.at, b.now)}</span>
+					<!-- what it answers: its first words on the time's line, after a ↩, never a row of its own (board-lens
+					     row 1; reply-look: a ring in the gutter said nothing); a tap goes to it -->
+					<span class="at"
+						>{#if letter.re && quoted(letter.re)}<span class="when"
+								>{timeLabel(letter.at, b.now)}</span
+							><button
+								type="button"
+								class="quote-line"
+								title={'Answers: ' + quoted(letter.re)}
+								onclick={(e) => {
+									e.stopPropagation();
+									goTo(answered(letter.re!)!.id);
+								}}><span class="quote-words">{quoted(letter.re)}</span></button
+							>{:else}{timeLabel(letter.at, b.now)}{/if}</span
+					>
 					{#if letter.body}<span class="body" class:clamp={!open}
 							><Linked text={letter.body} /></span
 						>{/if}
@@ -321,36 +326,46 @@
 	article {
 		position: relative;
 	}
+	/* the line it answers, after the time: as quiet as the time, cut to the width it has */
+	.at {
+		display: flex;
+		align-items: baseline;
+		gap: 8px;
+		min-width: 0;
+	}
+	.his .at {
+		justify-content: flex-end;
+	}
+	.when {
+		flex: none;
+		white-space: nowrap;
+	}
 	.quote-line {
-		position: absolute;
-		left: -20px;
-		top: 3px;
-		width: 20px;
-		height: 20px;
+		display: flex;
+		align-items: baseline;
+		gap: 4px;
+		min-width: 0;
+		min-height: 0;
+		max-width: 34ch;
 		padding: 0;
 		border: 0;
 		background: transparent;
+		color: #8a8174;
+		font: inherit;
+		letter-spacing: 0.02em;
+		text-align: left;
 		cursor: pointer;
 	}
 	.quote-line::before {
-		content: '';
-		position: absolute;
-		left: 5.5px;
-		top: 5.5px;
-		width: 9px;
-		height: 9px;
-		box-sizing: border-box;
-		border: 1.5px solid #8a8174;
-		border-radius: 50%;
-		background: #fff;
+		content: '↩';
+		flex: none;
 	}
-	.quote-line:hover::before,
-	.quote-line:focus-visible::before {
-		background: #8a8174;
+	.quote-line:hover,
+	.quote-line:focus-visible {
+		color: #25211d;
 	}
-	/* the message being answered carries the box's dot there: the mark steps down under it */
-	article.about-on .quote-line {
-		top: 17px;
+	.quote-line:hover .quote-words {
+		text-decoration: underline;
 	}
 	/* the thread his letter was about: its dot in the gutter, at the foot, clear of the answer's mark at the top */
 	.thread-dot {
@@ -375,11 +390,9 @@
 		background: var(--dot);
 	}
 	.quote-words {
-		position: absolute;
-		width: 1px;
-		height: 1px;
+		min-width: 0;
 		overflow: hidden;
-		clip-path: inset(50%);
+		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
 	.reply-link {
@@ -444,7 +457,6 @@
 		letter-spacing: 0.08em;
 	}
 	.at {
-		display: block;
 		margin-bottom: 2px;
 	}
 	.day {
