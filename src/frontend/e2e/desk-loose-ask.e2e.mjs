@@ -42,6 +42,7 @@ function looseAsk() {
 		wish: LOOSE,
 		actionable: true,
 		line: QUESTION,
+		choices: ['the work one', 'the personal one'],
 		at: at(41),
 		waits: 'ada',
 		ref: 's-test-inbx/q1'
