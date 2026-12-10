@@ -47,7 +47,7 @@ _THREAD = re.compile(r"(?<![\w/-])&?thread:([\w.-]*\w)")
 
 
 # The board renders every row of the person's chat at each rebuild; a letter's text never changes, so each one is
-# rendered once. The bound holds a long chat whole (his own: 2682 resident rows on 2026-12-10).
+# rendered once. The bound holds a long chat whole (the founder's own: 2682 resident rows on 2026-12-10).
 @lru_cache(maxsize=8192)
 def for_person(text: str) -> str:
     """``text`` as a person's chat shows it: the same words, no ledger ids."""
