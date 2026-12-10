@@ -7,14 +7,14 @@ import { ancestors, BASE, cancelled, getJSON, oneAtATime, Store, type Beads } fr
 import type { BoardState, Call, Draft, Letter, Model } from '../types.ts';
 import { normalize, panelIds, resolveRef } from '../bead.ts';
 
-import { allCalls, armedVerdict, callKey, correctDraft, verdictLetter } from '../calls.ts';
-import { focusLists } from '../focus.ts';
-import { byAt, dated, refTokens } from '../text.ts';
+import { allCalls, armedVerdict, callKey, verdictLetter } from '../calls.ts';
+import { focusLists, yoursLists } from '../focus.ts';
+import { byAt, dated, refTokens, threadColour } from '../text.ts';
 import { threadWishes, unechoed } from '../ledger.ts';
 import { forget, rememberIndex, remembering, type Held } from '../cache.ts';
 import { DEFAULT_STATES, readFilters } from '../order.ts';
 import { EMPTY, PLACE, paneScroll, readPlace, type Place } from '../place.ts';
-import { CHAT, replyHome } from '../replyBox.ts';
+import { CHAT } from '../replyBox.ts';
 
 import { DRAFT_PAUSE_MS, DRAFTS_KEY, postDraft, readDrafts, type LocalDraft } from '../drafts.ts';
 import { FILES_MAX, pastedName, putFile, tooBig, type Attached, type Thumb } from '../files.ts';
@@ -62,6 +62,10 @@ export class Board {
 		)
 	);
 	live = $state<'connecting' | 'live' | 'polled' | 'offline'>('connecting');
+	// The badge per tab (server-ui design §4): rows moved since the person last opened it, on any screen. The server
+	// counts and sends them on the event stream; an old server sends none and no badge shows.
+	counts = $state<Record<string, number>>({});
+	visible = $state(true);
 	error = $state('');
 	// letters sent from here that the ledger has not shown yet
 	pending = $state<Letter[]>([]);
@@ -73,7 +77,12 @@ export class Board {
 	sentFiles = new SvelteMap<string, Thumb[]>();
 	// The ask that arrived after the first whole model: its position bulges, and the card opens over the write box.
 	fresh = $state<string | null>(null);
-	lists = $derived(focusLists(this.model?.threads ?? [], this.model?.wishes ?? [], this.pending));
+	lists = $derived(
+		yoursLists(
+			focusLists(this.model?.threads ?? [], this.model?.wishes ?? [], this.pending),
+			this.model?.yours
+		)
+	);
 	// wishes whose done/agree is in flight: the button shows it at once and takes no second press (10099)
 	sending = new SvelteSet<string>();
 	#askRequests = new SvelteMap<string, string>();
@@ -337,6 +346,28 @@ export class Board {
 		}
 	}
 
+	// A tab in front of the person, on a screen in view: its badge goes to zero on every screen. Only a tab with a
+	// count is told, so an old server, which sends no counts, is never asked.
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- a guard against a second POST, never rendered
+	#seeing = new Set<string>();
+	async seen(view: string) {
+		if (!this.counts[view] || !this.visible || this.#seeing.has(view)) return;
+		this.#seeing.add(view);
+		try {
+			const r = await fetch(`${BASE}/seen`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ view })
+			});
+			const j = await r.json().catch(() => ({}));
+			if (r.ok && j.counts) this.counts = j.counts;
+		} catch {
+			// the next count on the stream tries again
+		} finally {
+			this.#seeing.delete(view);
+		}
+	}
+
 	// SSE first; a tunnel may hold the stream back, so a silent stream falls back to polling the index.
 	connect(): () => void {
 		let heard = 0;
@@ -346,7 +377,17 @@ export class Board {
 			this.live = 'live';
 			this.load();
 		});
+		es.addEventListener('counts', (e) => {
+			try {
+				this.counts = JSON.parse((e as MessageEvent).data);
+			} catch {
+				// a malformed line leaves the badges as they were
+			}
+		});
 		es.onerror = () => (this.live = 'offline');
+		const shown = () => (this.visible = !document.hidden);
+		shown();
+		document.addEventListener('visibilitychange', shown);
 		const poll = setInterval(() => {
 			if (Date.now() - heard < 20000 || document.hidden) return;
 			this.load().then(() => (this.live = this.error ? 'offline' : 'polled'));
@@ -354,6 +395,7 @@ export class Board {
 		const tick = setInterval(() => (this.now = Date.now()), 1000);
 		return () => {
 			es.close();
+			document.removeEventListener('visibilitychange', shown);
 			clearInterval(poll);
 			clearInterval(tick);
 		};
@@ -623,7 +665,7 @@ export class Board {
 		if (this.draftNote === ASIDE_SENT) this.draftNote = '';
 		this.#typedAt = Date.now();
 		this.draft = body;
-		this.draftThread ??= screen ?? this.onScreen ?? 'inbox';
+		this.draftThread ??= screen ?? 'inbox';
 		this.keep();
 		clearTimeout(this.#draftTimer);
 		this.#draftTimer = setTimeout(() => void this.saveDraft(), DRAFT_PAUSE_MS);
@@ -696,7 +738,7 @@ export class Board {
 			return;
 		}
 		const id = this.draftId ?? crypto.randomUUID();
-		const thread = this.draftThread ?? this.onScreen ?? 'inbox';
+		const thread = this.draftThread ?? 'inbox';
 		const previous = this.draftItems.find((d) => d.id === id);
 		this.draftId = id;
 		this.draftThread = thread;
@@ -758,43 +800,72 @@ export class Board {
 		// Focus within the tap so mobile Safari can open the keyboard.
 		document.querySelector<HTMLTextAreaElement>('#compose #say')?.focus();
 	}
-	// `from`: the thread the message lives in ('inbox' for a chat message). The reply opens in that place's box and the
-	// send goes there; text typed for another place is stashed, as startAnswer stashes it. An ask's answer, a held send
-	// or a send in flight keep the box as it is.
+	// What a message is about (board-lens, his rules 1 and 2): one write box, always to brnrd, and a dot on the thing
+	// it answers: a message of mine (`replying`), an ask (`answering`), a delivery to correct (`armed`), or a thread
+	// (`draftThread`). One dot at a time; the newest press takes it. The text in the box stays where it is.
+	// `from`: the thread the message lives in ('inbox' for a chat message); the letter goes there, as before.
 	startReply(l: Pick<Letter, 'id' | 'body'>, from: string = CHAT) {
-		if (!this.sendingMessage && !this.answering && !this.armed) {
-			const home = replyHome(from, {
-				thread: this.draftThread ?? this.onScreen ?? CHAT,
-				text: this.draft
-			});
-			if (home.stash) void this.saveDraft(true);
-			this.draftThread = home.thread;
-		}
+		if (this.sendingMessage) return;
+		this.#about(from);
 		this.replying = {
 			id: l.id,
 			line: String(l.body ?? '')
 				.replace(/\s+/g, ' ')
 				.trim()
 		};
-		this.focusAsk++;
-		// Focus within the press so mobile Safari can open the keyboard: the box of the place the reply is for.
-		document
-			.querySelector<HTMLTextAreaElement>(
-				from !== CHAT && from === this.third ? '#say-thread' : '#compose #say'
-			)
-			?.focus();
+		this.#focusBox();
 	}
-	cancelReply() {
+	// The dot on a thread's title: what he writes next is about that thread and goes there.
+	talkAbout(thread: string) {
+		if (this.sendingMessage) return;
+		this.#about(thread);
+		this.#focusBox();
+	}
+	// x on the box's edge, or Esc: the dot goes, the text stays, and the box is the conversation's again.
+	dropAbout() {
 		this.replying = null;
-		if (!this.draft.trim() && !this.answering && !this.armed) this.draftThread = undefined;
-	}
-	startAnswer(wish: string) {
-		void this.saveDraft(true);
+		this.answering = null;
 		this.armed = null;
 		this.armedDelivery = undefined;
+		this.draftThread = 'inbox';
+		this.keep();
+	}
+	get about() {
+		return !!(
+			this.replying ||
+			this.answering ||
+			this.armed ||
+			(this.draftThread && this.draftThread !== 'inbox')
+		);
+	}
+	// the dot's colour: the thread the letter goes to, the conversation's when it goes there
+	get aboutColour() {
+		return threadColour(this.draftThread ?? 'inbox');
+	}
+	cancelReply() {
+		this.dropAbout();
+	}
+	startAnswer(wish: string) {
+		this.#about(this.onScreen ?? undefined);
 		this.answering = wish;
 		this.focusAsk++;
 		this.keep();
+	}
+	// An answer or a correction goes where it went before the box stopped following the screen: the thread on the
+	// screen, else the conversation (its wish and verdict route it either way).
+	#about(thread: string | undefined) {
+		this.replying = null;
+		this.answering = null;
+		this.armed = null;
+		this.armedDelivery = undefined;
+		this.draftThread = thread ?? 'inbox';
+		this.keep();
+	}
+	#focusBox() {
+		this.focusAsk++;
+		// Focus within the press so mobile Safari can open the keyboard. One box on the screen, always this one.
+		if (typeof document !== 'undefined')
+			document.querySelector<HTMLTextAreaElement>('#compose #say')?.focus();
 	}
 	attach(files: Iterable<File>, pasted = false) {
 		const next = [...this.attached];
@@ -886,7 +957,7 @@ export class Board {
 		// Every letter goes as a draft id, so a retry after a lost answer names the same letter (the server's send_id)
 		// and the ledger's closed_drafts says when it landed.
 		const from_draft = (this.draftId ??= crypto.randomUUID());
-		const on = this.draftThread ?? screen ?? this.onScreen;
+		const on = this.draftThread ?? screen;
 		const thread =
 			on && on !== 'inbox' && this.model?.threads.some((t) => t.id === on) ? on : undefined;
 		this.sendError = '';
@@ -903,7 +974,7 @@ export class Board {
 				}
 			}
 			this.force = false;
-			const verdict = answer ? { wish: answer, verdict: 'agree' } : armedVerdict(armed, body);
+			const verdict = answer ? { wish: answer, verdict: 'agree' } : armedVerdict(armed);
 			// The files go first, once: a retry of the letter names the same tokens.
 			const put: string[] = [];
 			for (const a of files) put.push(await putFile(BASE, a.file));
@@ -1060,14 +1131,34 @@ export class Board {
 			this.sending.delete(wish);
 		}
 	}
+	// A named reply on an ask (board-lens rule 3): its words go at once as the answer, into the ask's thread. An action
+	// ask's one button is the press the loom already knows (actOnAsk done), so its presentation scope stays.
+	async replyAsk(wish: string, words: string, thread?: string) {
+		if (this.sending.has(wish)) return;
+		this.sending.add(wish);
+		this.askErrors.delete(wish);
+		try {
+			const on = thread && thread !== 'inbox' ? thread : undefined;
+			await this.post(`${words} &${wish}`, { wish, verdict: 'agree', thread: on });
+			if (this.fresh === wish) this.fresh = null;
+			if (this.answering === wish) this.dropAbout();
+		} catch (e) {
+			if (!cancelled(e))
+				this.askErrors.set(
+					wish,
+					e instanceof Unsent ? 'not sent: ' + e.message : (e as Error).message
+				);
+		} finally {
+			this.sending.delete(wish);
+		}
+	}
 	// A call's buttons: done/agree goes at once, correct arms the composer.
 	async answer(wish: string, act: 'done' | 'agree' | 'correct', delivery_id?: string) {
 		if (act === 'correct') {
-			void this.saveDraft(true);
+			// write / correct: the dot goes on the card and nothing is pasted (his rule 2: no id in the box)
+			this.#about(this.onScreen ?? undefined);
 			this.armed = wish;
 			this.armedDelivery = delivery_id;
-			this.draft = correctDraft(wish);
-			this.answering = null;
 			this.focusAsk++;
 			this.keep();
 			return;

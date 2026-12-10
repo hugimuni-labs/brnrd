@@ -27,6 +27,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -52,7 +53,7 @@ SHAPES: dict[str, tuple[Field, ...]] = {
     "View": (
         Field("view", "str", True, "the view's name, one of VIEWS"),
         Field("v", "int", True, "the contract's major version"),
-        Field("at", "time", True, "when the loom built it"),
+        Field("at", "time", True, "the newest moment a row shows (EPOCH when empty), so an unchanged view keeps its hash"),
         Field("title", "str", True, "the screen's title"),
         Field("sections", "Section[]", True, "in the order drawn"),
     ),
@@ -69,6 +70,7 @@ SHAPES: dict[str, tuple[Field, ...]] = {
         Field("line", "str", False, "final words, under the title"),
         Field("at", "time", False, "when the thing began"),
         Field("moved_at", "time", False, "when it last moved"),
+        Field("goal", "str", False, "the goal it holds up, by name; a client may group rows by it"),
         Field("open", "Open", False, "where a tap goes"),
         Field("actions", "Action[]", False, "buttons under the row, in order"),
     ),
@@ -90,6 +92,8 @@ SHAPES: dict[str, tuple[Field, ...]] = {
         Field("compose", "object", False, "open the composer with these fields, instead of a POST"),
     ),
 }
+
+EPOCH = "1970-01-01T00:00:00Z"
 
 _TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z")
 _SCALAR: dict[str, tuple[type, ...]] = {"str": (str,), "int": (int,), "bool": (bool,), "time": (str,), "object": (dict,)}
@@ -130,8 +134,9 @@ def problems(view: Any) -> list[str]:
                     out.append(f"{aat}: needs exactly one of post and compose")
                 if "post" not in action and ("body" in action or "hides" in action):
                     out.append(f"{aat}: body and hides go with post")
-                if "post" in action and not action["post"].startswith("/"):
-                    out.append(f"{aat}.post: {action['post']!r} is not a path")
+                # "//host" and "/\\host" are read by a browser as another host, not a path on this one.
+                if "post" in action and (not action["post"].startswith("/") or action["post"][1:2] in {"/", "\\"}):
+                    out.append(f"{aat}.post: {action['post']!r} is not a path on this host")
                 if action.get("style", "plain") not in STYLES:
                     out.append(f"{aat}.style: {action['style']!r} is not one of {STYLES}")
     return out
@@ -165,6 +170,41 @@ def _check_type(type_: str, value: Any, at: str, out: list[str]) -> None:
         out.append(f"{at}: is not {type_}")
     elif type_ == "time" and not _TIME.fullmatch(value):
         out.append(f"{at}: {value!r} is not a UTC time ending in Z")
+
+
+#: Whose "last seen" a counter reads: the person, shared by every screen (design §4, the answer to §7 question 1).
+#: The store keeps a client column anyway, so counting per screen later changes only this value.
+SEEN_BY = "*"
+
+
+def _instant(stamp: Any) -> datetime | None:
+    if not isinstance(stamp, str) or not _TIME.fullmatch(stamp):
+        return None
+    return datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+
+
+def counts(views: dict[str, Any], seen: dict[str, datetime]) -> dict[str, int]:
+    """The badge on each tab: rows of a held view that moved after the person last opened that tab (design §4).
+
+    ``views`` maps a name of ``VIEWS`` to its view; ``seen`` maps a name to an aware UTC time. A row moved when its
+    ``moved_at`` (else ``at``) is later than seen; a row with neither never counts once its tab was opened. A tab never
+    opened counts every row. Only the views given are counted, so a loom that does not send ``view/work`` has no
+    count for it. Both servers count with this, so a badge reads the same on the loopback and on brnrd.dev.
+    """
+    out = {}
+    for name in VIEWS:
+        view = views.get(name)
+        if not isinstance(view, dict):
+            continue
+        since = seen.get(name)
+        n = 0
+        for section in view.get("sections") or ():
+            for row in section.get("rows") or ():
+                moved = _instant(row.get("moved_at") or row.get("at"))
+                if since is None or (moved is not None and moved > since):
+                    n += 1
+        out[name] = n
+    return out
 
 
 TS_PATH = Path(__file__).resolve().parents[3] / "frontend" / "src" / "lib" / "views.gen.ts"

@@ -177,6 +177,19 @@ def test_grok_billing_request_failure_stays_on_fuel_display_without_an_ask(home)
     assert len(mails(home, old.id)) == 1
 
 
+def test_an_expired_stored_grok_key_is_not_a_login_ask(home):
+    # 2026-12-10: grok drained, nothing ran on it, its stored key passed expiry, and the loom
+    # asked him to log in three days running while he was logged in all along.
+    from brr.grok_usage import LOCAL_KEY_EXPIRED
+    from brr.loom.runtime import usage
+
+    home, _seat = home
+    for _ in range(3):
+        reads(home, "grok", LOCAL_KEY_EXPIRED)
+    assert usage.reading(home, "grok")["error"] == LOCAL_KEY_EXPIRED
+    assert asks(home) == []
+
+
 def test_vibe_unmetered_shows_on_the_fuel_line_and_files_no_ask(home):
     """The real script's reading is the fuel line's word, and the ask path ends the old failure."""
     from pathlib import Path

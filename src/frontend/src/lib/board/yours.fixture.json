@@ -1,0 +1,146 @@
+{
+	"about": "One board, read by focus.test.ts (focusLists, the web) and tests/test_views.py (yours_view, the loom): both must give these lists.",
+	"threads": [
+		{
+			"id": "first-people",
+			"board": {
+				"calls": [
+					{
+						"kind": "ask",
+						"wish": "w-growth",
+						"line": "Four people to write to.",
+						"at": "2026-11-28T10:00:00Z",
+						"rank": 1,
+						"why": "holds the growth goal",
+						"choices": ["all four", "only the first two"]
+					}
+				]
+			}
+		},
+		{
+			"id": "live-pages",
+			"board": {
+				"calls": [
+					{
+						"kind": "ask",
+						"wish": "w-live",
+						"line": "A page opens by its link alone.",
+						"at": "2026-11-30T16:41:00Z",
+						"touched_at": "2026-12-01T08:00:00Z",
+						"rank": 2
+					},
+					{
+						"kind": "ask",
+						"wish": "w-sent",
+						"line": "w-sent",
+						"at": "2026-11-02T00:00:00Z",
+						"rank": 3,
+						"answered_by": "press"
+					}
+				]
+			}
+		},
+		{
+			"id": "setup-flow",
+			"board": {
+				"calls": [
+					{
+						"kind": "ask",
+						"wish": "w-done",
+						"line": "w-done",
+						"at": "2026-11-01T00:00:00Z",
+						"closed": { "verdict": "agree", "letter": "letter:z", "at": "2026-11-02T00:00:00Z" }
+					}
+				]
+			}
+		},
+		{
+			"id": "positioning",
+			"board": {
+				"calls": [
+					{
+						"kind": "verdict",
+						"wish": "w-goal",
+						"line": "Where the appeal comes from.",
+						"at": "2026-11-20T10:00:00Z",
+						"delivery_id": "d-1",
+						"result": "research.md"
+					},
+					{
+						"kind": "verdict",
+						"wish": "w-child",
+						"line": "A child of a goal's wish.",
+						"at": "2026-11-25T10:00:00Z"
+					}
+				]
+			}
+		},
+		{
+			"id": "disk-room",
+			"board": {
+				"calls": [
+					{
+						"kind": "verdict",
+						"wish": "w-late",
+						"line": "The iMac has room.",
+						"at": "2026-11-01T10:00:00Z"
+					}
+				]
+			}
+		},
+		{
+			"id": "board-focus",
+			"board": {
+				"calls": [
+					{
+						"kind": "verdict",
+						"wish": "w-page",
+						"line": "The board puts goals in focus.",
+						"at": "2026-11-30T17:03:00Z"
+					}
+				]
+			}
+		},
+		{
+			"id": "wake-noise",
+			"board": {
+				"calls": [
+					{
+						"kind": "verdict",
+						"wish": "w-old",
+						"line": "w-old",
+						"at": "2026-10-01T00:00:00Z",
+						"stale": true
+					}
+				]
+			}
+		}
+	],
+	"wishes": [
+		{ "wish": "w-growth", "line": "w-growth", "state": "open", "stamps": [], "goal": "growth" },
+		{ "wish": "w-goal", "line": "w-goal", "state": "open", "stamps": [], "goal": "ownership" },
+		{ "wish": "w-child", "line": "w-child", "state": "open", "stamps": [], "parent": "w-goal" }
+	],
+	"pending": [
+		{
+			"id": "letter:a",
+			"at": "2026-11-30T18:00:00Z",
+			"from": "person:arseni",
+			"body": "done",
+			"wish": "w-sent",
+			"verdict": "agree"
+		}
+	],
+	"expect": {
+		"asks": [
+			{ "wish": "w-growth", "thread": "first-people", "goal": "growth" },
+			{ "wish": "w-live", "thread": "live-pages" }
+		],
+		"judge": [
+			{ "wish": "w-goal", "thread": "positioning", "goal": "ownership" },
+			{ "wish": "w-child", "thread": "positioning", "goal": "ownership" },
+			{ "wish": "w-late", "thread": "disk-room" },
+			{ "wish": "w-page", "thread": "board-focus" }
+		]
+	}
+}

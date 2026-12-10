@@ -1,6 +1,6 @@
 // A Yours card that belongs to no thread (an ask the conversation holds, on a wish with no thread of its own): it
-// carries no tag, since a tag names the thread a card lives in, and picking it on a desktop stands the ask itself in
-// the thread column (the question, its letter and wish, Answer and Later) instead of the "Pick a card" line.
+// carries no tag, since a tag names the thread a card lives in. Picking it on a desktop (board-lens PR 3) opens no pane:
+// the chat scrolls to the letter the ask was asked in and marks it, and the card keeps its own mark and buttons.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
@@ -9,6 +9,14 @@ import { at, fixture, reindex } from './fixture.mjs';
 
 const LOOSE = 'w-looseask00000';
 const QUESTION = 'Which email should the weekly summary go to: the work one or the personal one?';
+const ASKED = {
+	id: 'letter:inbox:loose-ask',
+	at: at(41),
+	from: 'inbox',
+	to: 'person:ada',
+	body: QUESTION,
+	threads: ['inbox']
+};
 
 // The conversation's own ask: its wish lives in the inbox, said by a letter of his there.
 function looseAsk() {
@@ -42,16 +50,40 @@ function looseAsk() {
 		wish: LOOSE,
 		actionable: true,
 		line: QUESTION,
+		choices: ['the work one', 'the personal one'],
 		at: at(41),
 		waits: 'ada',
-		ref: 's-test-inbx/q1'
+		ref: 's-test-inbx/q1',
+		letter: ASKED.id
 	});
+	inbox.letters.push(ASKED);
+	inbox.count += 1;
+	// the chat's page: his letter, the ask, then enough after it that the ask is off the screen at rest
+	const after = Array.from({ length: 30 }, (_, i) => ({
+		id: `letter:after:${i}`,
+		at: at(42 + i),
+		from: i % 2 ? 'person:ada' : 'inbox',
+		to: i % 2 ? 'inbox' : 'person:ada',
+		person: i % 2 === 1,
+		body: `later line ${i}`,
+		threads: ['inbox']
+	}));
+	parts['conversation/0'] = [letter, ASKED, ...after];
 	return reindex(parts);
+}
+
+// the element's middle is inside its scrolling pane
+function inView(el) {
+	const pane = el.closest('.messages');
+	const r = el.getBoundingClientRect();
+	const p = pane.getBoundingClientRect();
+	const mid = r.top + r.height / 2;
+	return mid > p.top && mid < p.bottom;
 }
 
 const card = (B) => B.page.locator(`#overview [data-yours-wish="${LOOSE}"]`);
 
-test('at 1280 a threadless Yours card has no tag, and picking it stands the ask in the right column', async () => {
+test('at 1280 a threadless Yours card has no tag, and picking it scrolls the chat to the letter of the ask', async () => {
 	const B = await open({ parts: looseAsk(), viewport: { width: 1280, height: 860 } });
 	try {
 		const page = B.page;
@@ -63,60 +95,55 @@ test('at 1280 a threadless Yours card has no tag, and picking it stands the ask 
 			await page.locator('#overview [data-yours-wish="w-charlie0000000"] .thread-name').innerText(),
 			'charlie'
 		);
-		// a fresh page: nothing picked, the main conversation timeline
-		await page.locator('[aria-label="Main conversation timeline"]').waitFor();
+		// a fresh page: nothing picked, the places and the chat
 		const shots = process.env.BRNRD_LOOSE_SHOTS;
-		// pick it by a click on its sentence
+		const asked = page.locator(`.desk-chat [data-letter="${ASKED.id}"]`);
+		await asked.waitFor({ state: 'attached' });
+		assert.equal(await asked.isVisible(), true);
+		assert.equal(await asked.evaluate(inView), false, 'the ask is off the screen at rest');
+		// pick it by a click on its sentence: the chat scrolls to the letter it was asked in and marks it
 		await card(B).locator('p').first().click();
-		const pane = page.locator('#board > .desk-ask[aria-label="the picked card"]');
-		await pane.waitFor();
-		assert.equal(
-			await page.locator('[aria-label="Main conversation timeline"]').count(),
-			0,
-			'the timeline gives way to the picked card'
-		);
 		assert.match(await card(B).getAttribute('class'), /selected/, 'the card carries the mark');
-		const asked = pane.locator(`[data-picked-wish="${LOOSE}"]`);
-		assert.equal((await asked.locator('p').first().innerText()).trim(), QUESTION, 'in full');
-		assert.match(
-			await asked.locator('.trail').innerText(),
-			/letter [\d -]*\d\d:\d\d/,
-			'the letter'
+		await page.waitForFunction(
+			(id) =>
+				document.querySelector(`.desk-chat [data-letter="${id}"]`)?.classList.contains('highlight'),
+			ASKED.id
 		);
+		assert.equal(await asked.evaluate(inView), true, 'the chat brought it into view');
+		assert.match(await asked.innerText(), /weekly summary/, 'in its words');
+		for (const sel of ['.desk-ask', '.desk-lens', '#board > .slot.opened'])
+			assert.equal(await page.locator(sel).count(), 0, `${sel}: no pane for it`);
+		// its trail, replies, other and later stay on the card
 		assert.match(
-			await asked.locator('.trail').innerText(),
-			/wish “a weekly summary reaches him”/,
-			'the wish it moves'
+			await card(B).locator('.trail').innerText(),
+			/wish “a weekly summary reaches him”/
 		);
-		assert.equal(await asked.locator('.thread-name').count(), 0, 'no tag here either');
-		assert.ok(await asked.getByRole('button', { name: 'Answer', exact: true }).isVisible());
-		assert.ok(await asked.getByRole('button', { name: 'Later', exact: true }).isVisible());
-		// the right column stands right of the chat, and the chat stays
-		const chat = await page.locator('#board > .desk-chat').boundingBox();
-		const right = await pane.boundingBox();
-		assert.ok(chat && right && chat.x + chat.width <= right.x + 1, 'right of the chat');
-		assert.equal(await page.locator('#board > .slot.opened').count(), 0, 'no thread column');
+		assert.ok(await card(B).getByRole('button', { name: 'other', exact: true }).isVisible());
+		assert.ok(await card(B).getByRole('button', { name: 'later', exact: true }).isVisible());
 		if (shots) await page.screenshot({ path: join(shots, 'after-1280.png') });
 
-		// Answer from there names the ask in the write box
-		await asked.getByRole('button', { name: 'Answer', exact: true }).click();
-		const context = page.locator('#answer-context');
-		await context.waitFor();
-		assert.match(await context.innerText(), /weekly summary/);
+		// other puts the box's dot on the ask (board-lens): a dot on the card, a stub and an x on the box,
+		// the ask's words only for a screen reader, and no row above the box
+		await card(B).getByRole('button', { name: 'other', exact: true }).click();
+		await card(B).locator('[data-about-dot]').waitFor();
+		await page.locator('#compose.about .about-x').waitFor();
+		assert.match(await page.locator('#about-what').textContent(), /weekly summary/);
+		assert.equal(await page.locator('#about-what').isVisible(), false, 'no row of its own');
+		assert.equal(await page.locator('#say').inputValue(), '', 'nothing pasted');
 
-		// a card in a thread takes the column back: its thread stands and the ask goes
+		// a card in a thread opens its thread as the lens, and the loose card's mark goes
 		await page.locator('#overview [data-yours-wish="w-bravo0000000"] p').first().click();
 		await page.locator('#board > .slot.opened [data-column="bravo"]').waitFor();
-		assert.equal(await pane.count(), 0);
-		// and picking the loose one again puts the ask back in place of that thread
+		assert.doesNotMatch(await card(B).getAttribute('class'), /selected/);
+		// picking the loose one again closes that thread
 		await card(B).locator('p').first().click();
-		await pane.waitFor();
-		assert.equal(await page.locator('#board > .slot.opened').count(), 0, 'the thread closed');
-		// Esc lets it go: the main conversation timeline returns
+		await page.locator('#board > .slot.opened').waitFor({ state: 'detached' });
+		// Esc drops the dot first, then the mark
 		await page.locator('#overview').focus();
 		await page.keyboard.press('Escape');
-		await page.locator('[aria-label="Main conversation timeline"]').waitFor();
-		assert.equal(await pane.count(), 0);
+		assert.equal(await page.locator('#compose.about').count(), 0, 'the dot went');
+		await page.keyboard.press('Escape');
+		assert.equal(await page.evaluate(() => window.__board.selected), null);
 		assert.deepEqual(B.errors, []);
 	} finally {
 		await B.close();
@@ -132,9 +159,9 @@ test('at 390 the threadless card has no tag either, and the phone flow is otherw
 	try {
 		await card(B).waitFor();
 		assert.equal(await card(B).locator('.thread-name').count(), 0);
-		assert.ok(await card(B).getByRole('button', { name: 'Answer', exact: true }).isVisible());
+		assert.ok(await card(B).getByRole('button', { name: 'other', exact: true }).isVisible());
 		assert.equal(
-			await B.page.locator('.desk-ask[aria-label="the picked card"]').count(),
+			await B.page.locator('.desk-ask, .desk-lens').count(),
 			0,
 			'no right column on a phone'
 		);

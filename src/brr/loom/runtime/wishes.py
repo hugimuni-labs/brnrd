@@ -95,6 +95,8 @@ class Wish:
     # cites it, replies to a letter that raised it, or is stamped on it.
     answer: str = ""
     answered_by: str = "reply"
+    # An ask's short replies, named by the resident (ask/send --choice): each is a button that sends its words.
+    choices: list[str] = field(default_factory=list)
     deferred_until: float = 0
     # The last time a person's letter named the wish (a stamp, or a verdict letter):
     # one after the delivery means they looked, so it stays delivered and never expires.
@@ -208,6 +210,8 @@ def wishes(facts: Iterable[Fact]) -> dict[str, Wish]:
             kind = d.get("kind")
             wish.kind = ("molt" if kind == "reincarnate" else kind) or wish.kind
             wish.answered_by = d.get("answered_by") or wish.answered_by
+            if d.get("choices"):
+                wish.choices = [str(c) for c in d["choices"]]
             wish.verdict = None
         else:
             if ident not in found:

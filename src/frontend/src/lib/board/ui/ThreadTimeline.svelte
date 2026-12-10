@@ -40,6 +40,9 @@
 		provenance?: boolean;
 	} = $props();
 	const b = board();
+	const dotted = (n: { letter?: { id: string } | null; call?: { wish: string } | null }) =>
+		(!!n.letter && b.replying?.id === n.letter.id) ||
+		(!!n.call && (b.answering === n.call.wish || b.armed === n.call.wish));
 	// a wish's requirement rows ride on the board's wish, whatever shape the timeline was handed
 	const needsOf = $derived(
 		new Map((b.model?.wishes ?? []).filter((w) => w.needs?.total).map((w) => [w.wish, w]))
@@ -247,7 +250,15 @@
 				data-letter={n.letter?.id}
 				data-wish={n.wish}
 				data-item={n.item}
+				class:about-on={dotted(n)}
 			>
+				<!-- the box's dot (board-lens): a reply to this letter, or an answer or correction of this call -->
+				{#if dotted(n)}<span
+						class="about-dot"
+						data-about-dot
+						style:--dot={b.aboutColour}
+						aria-hidden="true"
+					></span>{/if}
 				{#if provenance}
 					<button
 						type="button"

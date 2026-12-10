@@ -706,6 +706,19 @@ def _tell_closed(home, args, wish, thread) -> None:
                    body=f"I closed &{wish.id} ({line}) because it was done. Say if it needs more work.")
 
 
+def _in_chat(home, ref: str, chat: str) -> bool:
+    """``ref`` names a letter the person sees in ``chat``: one sent there, or one they wrote from it."""
+    from .project import reply_channels
+    facts = read_facts(home)
+    ident = ref.strip()
+    names = {ident, ident.removeprefix("letter:"), f"letter:{ident.removeprefix('letter:')}"}
+    for fact in facts:
+        if fact.kind == "letter" and str(fact.data.get("id") or fact.id) in names and fact.data.get("to") == chat:
+            return True
+    chats = reply_channels(facts, home)
+    return any(chats.get(name) == chat for name in names)
+
+
 def _tell_delivered(home, args, wish, result, thread) -> None:
     from .home import is_channel
     from .port import write_send
@@ -715,6 +728,11 @@ def _tell_delivered(home, args, wish, result, thread) -> None:
     if target is None:
         return
     channel = is_channel(target)
+    if channel and result.get("kind") == "letter" and _in_chat(home, result["ref"], target):
+        # The result is a letter already in this person's chat: a receipt would only repeat it, in the
+        # ledger's words. The wish.result fact and the board record the delivery.
+        print("delivered: the result is a letter in the person's chat; no receipt sent there", file=sys.stderr)
+        return
     room = _room(args.room)
     ref = result['ref']
     if channel and ref.startswith("/"):
@@ -732,6 +750,11 @@ def _tell_delivered(home, args, wish, result, thread) -> None:
     for said in (result.get("verified"), result.get("word"), result.get("weakened")):
         # In a chat, the check that only restates the path above ("<path> is on this machine")
         # is the ledger's, not the person's: it stays on the wish.result fact.
+        # The bare label ("letter:… on the body's word, unverified") is the ledger's provenance, and says
+        # nothing a person can use; a check that found something ("… did not answer") still goes.
+        from .verify import WORD
+        if channel and said == f"{result.get('kind')}:{result['ref']} {WORD}":
+            continue
         if said and not (channel and said == result.get("verified") and said.startswith(result['ref'] + " ")):
             body += said + "\n"
     attach = None
@@ -961,6 +984,24 @@ def _mailed(facts, room, to, marker):
                and str((f.data or {}).get("body", "")).startswith(marker) for f in facts)
 
 
+def _ask_in_chat(facts, room, to, ident):
+    """A letter to ``to`` already links ask ``ident`` (``send --for`` filed it): the person has the question in
+    their chat, so a restated ask (new choices, a new rec) rides on the wish alone and is not mailed again.
+    Read from this room's port, then the ledger, like :func:`_mailed`."""
+    from .port import PortError, parse_frontmatter
+    out = Path(room) / "port" / "out"
+    for path in sorted(out.glob("*.md")) if out.is_dir() else ():
+        try:
+            sent = parse_frontmatter(path.read_text())
+        except PortError:
+            continue
+        if sent.get("to") == to and ident in str(sent.get("links") or "").split():
+            return True
+    from .raises import _links
+    return any(f.kind == "letter" and (f.data or {}).get("to") == to and ident in _links(f.data or {})
+               for f in facts)
+
+
 def cmd_ask(args):
     """A resident asks a person: a wish from:resident under the wish it unblocks."""
     try:
@@ -978,6 +1019,13 @@ def cmd_ask(args):
         if args.default_at is not None and args.rec is None:
             raise ValueError("ask --default-at needs --rec: the default is what you recommend")
         presentation = _ask_presentation(args, same)
+        from .raises import choices_of
+        choices = choices_of(args.choice)
+        shape = answer_shape(args.answered_by, datetime.now(timezone.utc)) if args.answered_by else "reply"
+        if shape == "press" and len(choices) != 1:
+            raise ValueError("ask --answered-by press: one button, named by what it does: give it one --choice")
+        if shape not in ("reply", "press") and choices:
+            raise ValueError(f"ask --answered-by {shape.partition(':')[0]}: the answer is not a reply, so no --choice")
         if same is None:
             # The rec rides on the ask itself: a wish.read would read as the person's answer.
             fact = wish_fact(facts, by=by, ident="new", line=args.what, thread=thread,
@@ -985,6 +1033,8 @@ def cmd_ask(args):
             if presentation["ask_type"]:
                 fact.data.update(presentation)
             fact.data["answered_by"] = answer_shape(args.answered_by, datetime.fromisoformat(fact.at))
+            if choices:
+                fact.data["choices"] = choices
             from .lifecycle import reopen_for
             from .verbs_loom import _room
             # A body that settled its own thread and asks again holds open work there.
@@ -1007,8 +1057,12 @@ def cmd_ask(args):
                 args.id = ident
                 _retype_ask(home, facts, args, by, thread)
             rec = args.rec if not presentation["ask_type"] else None
-            if (rec is not None and same.rec != rec) or (args.kind is not None and same.kind != args.kind):
-                append(home, wish_fact(facts, by=by, ident=ident, rec=rec, kind=args.kind))
+            if ((rec is not None and same.rec != rec) or (args.kind is not None and same.kind != args.kind)
+                    or (choices and choices != same.choices)):
+                restated = wish_fact(facts, by=by, ident=ident, rec=rec, kind=args.kind)
+                if choices:
+                    restated.data["choices"] = choices
+                append(home, restated)
         # A thread that waits on another must wake it: a wish alone is mail to nobody.
         from .lifecycle import main_snapshot
         from .port import write_send
@@ -1020,6 +1074,8 @@ def cmd_ask(args):
         details = (f"rec: {ask.rec}\n" if ask.rec else "")
         if ask.steps:
             details += "\n".join(f"{i}. {step}" for i, step in enumerate(ask.steps, 1)) + "\n"
+        if ask.choices:
+            details += "replies: " + " · ".join(ask.choices) + "\n"
         room = _room(args.room)
         marker = f"ask {ident} from thread:{thread}: "
         if head.startswith("thread:") and not _mailed(facts, room, head, marker):
@@ -1035,7 +1091,7 @@ def cmd_ask(args):
             if to is None:
                 print(f"ask: their word moves {ident}. No person has a direct channel: "
                       "it is on the board only; raise it from the inbox", file=sys.stderr)
-            elif not _mailed(facts, room, to, marker):
+            elif not _mailed(facts, room, to, marker) and not _ask_in_chat(facts, room, to, ident):
                 body = marker + args.what + "\n" + details
                 body += f"Reply to this message to answer &{ident}.\n"
                 write_send(room, to=to, sender=strand_of_room(room), body=body)
@@ -1070,6 +1126,10 @@ def _ask_arguments(parser):
     parser.add_argument("--answered-by", metavar="SHAPE",
                         help="reply (default), press, merge:<owner/repo>#N, file:<self path>, or date:<when>")
     parser.add_argument("--rec", help="what you recommend; kept on the ask as its rec, apart from the answer")
+    parser.add_argument("--choice", action="append", default=[], metavar="WORDS",
+                        help="a short reply the person can send with one press (repeat, at most 4); with "
+                             "--answered-by press, the one button's name (required). A restated ask keeps its "
+                             "choices unless new ones are given; they are never cleared")
     parser.add_argument("--default-at", dest="default_at",
                         help="if nobody answers by then, you are woken to carry out your rec")
     from .trust import ASK_KINDS

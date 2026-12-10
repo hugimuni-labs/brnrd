@@ -731,7 +731,8 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
                wish: str | tuple | list | None = None,
                budget: int | None = None, chatter: list[str] | None = None,
                echo: list[str] | None = None, reopen: bool = False,
-               ask_for: str | None = None, attach: str | None = None,
+               ask_for: str | None = None, choices: tuple[str, ...] | list[str] = (),
+               attach: str | None = None,
                triage: tuple[str, str] | None = None, receipt: bool = False,
                may_deliver: bool = False, page: tuple[str, str] | None = None,
                without: str | None = None, not_answer: tuple[str, ...] | list[str] | None = None) -> str:
@@ -1064,9 +1065,14 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
             refuse(facts, Path(room), links)
             ask = None if chatter is not None else capture(
                 facts, by="strand:" + sender, thread=sender_threads(facts).get(sender),
-                main=home.main_thread(), body=body, links=links, ask_for=ask_for)
+                main=home.main_thread(), body=body, links=links, ask_for=ask_for,
+                choices=choices)
         except ValueError as exc:
             raise PortError(str(exc) if isinstance(exc, RaiseError) else f"send: {exc}") from exc
+        if ask is None and choices:
+            raise PortError("send: --choice names the replies of the ask this letter files, and it files none "
+                            "(it raises an ask already open, or asks nothing): restate that ask's choices with "
+                            "`ask \"<its line>\" --for <wish> --choice …`")
         if ask is not None:
             admit(ask)
             wish_stamps.append(ask)

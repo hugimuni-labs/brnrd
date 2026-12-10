@@ -1,0 +1,148 @@
+{
+	"about": "One ledger, read by made.test.ts (judgedDeliveries, the web) and tests/test_views.py (made_view, the loom): both must give these rows, in this order.",
+	"inbox": "inbox",
+	"wishes": [
+		{
+			"wish": "w-agreed",
+			"line": "a page",
+			"thread": "pages",
+			"goal": "growth",
+			"state": "delivered",
+			"results": [
+				{
+					"kind": "pr",
+					"ref": "pr:1",
+					"line": "the page, merged",
+					"delivered": true,
+					"at": "2026-12-10T08:00:00Z",
+					"delivery_id": "d1"
+				}
+			],
+			"verdict": { "as": "agree", "at": "2026-12-10T09:00:00Z", "delivery_id": "d1" }
+		},
+		{
+			"wish": "w-twice",
+			"line": "a picture",
+			"thread": "art",
+			"state": "delivered",
+			"results": [
+				{
+					"kind": "file",
+					"ref": "a.png",
+					"line": "first try",
+					"delivered": true,
+					"at": "2026-12-09T14:00:00Z",
+					"delivery_id": "d2"
+				},
+				{
+					"kind": "file",
+					"ref": "b.png",
+					"line": "second try",
+					"delivered": true,
+					"at": "2026-12-10T10:00:00Z",
+					"delivery_id": "d3"
+				}
+			],
+			"verdict": { "as": "correct", "at": "2026-12-10T11:00:00Z", "delivery_id": "d3" }
+		},
+		{
+			"wish": "w-dropped",
+			"line": "a note",
+			"state": "delivered",
+			"results": [
+				{ "kind": "letter", "ref": "x/1", "delivered": true, "at": "2026-12-09T09:00:00Z" }
+			]
+		},
+		{
+			"wish": "w-closed",
+			"line": "a fix",
+			"thread": "fixes",
+			"state": "accepted",
+			"results": [
+				{
+					"kind": "pr",
+					"ref": "pr:4",
+					"line": "fixed",
+					"delivered": true,
+					"at": "2026-12-10T07:00:00Z",
+					"delivery_id": "d4"
+				}
+			],
+			"verdict": {
+				"as": "accepted",
+				"evidence": "implied",
+				"writer": "strand:s-1",
+				"ref": "pr:4 merged",
+				"at": "2026-12-10T12:00:00Z"
+			}
+		},
+		{
+			"wish": "w-waiting",
+			"line": "not judged yet",
+			"state": "delivered",
+			"results": [
+				{
+					"kind": "pr",
+					"ref": "pr:5",
+					"delivered": true,
+					"at": "2026-12-10T13:00:00Z",
+					"delivery_id": "d5"
+				}
+			]
+		},
+		{
+			"wish": "w-odd",
+			"line": "an odd word",
+			"state": "delivered",
+			"results": [
+				{
+					"kind": "pr",
+					"ref": "pr:6",
+					"delivered": true,
+					"at": "2026-12-10T13:00:00Z",
+					"delivery_id": "d6"
+				}
+			],
+			"verdict": { "as": "maybe", "at": "2026-12-10T14:00:00Z", "delivery_id": "d6" }
+		}
+	],
+	"letters": [
+		{
+			"id": "l1",
+			"at": "2026-12-09T15:00:00Z",
+			"person": true,
+			"wish": "w-twice",
+			"verdict": "agree",
+			"delivery_id": "d2"
+		},
+		{
+			"id": "l2",
+			"at": "2026-12-09T10:00:00Z",
+			"person": true,
+			"wish": "w-dropped",
+			"verdict": "drop"
+		},
+		{
+			"id": "l3",
+			"at": "2026-12-10T13:30:00Z",
+			"person": false,
+			"wish": "w-waiting",
+			"verdict": "agree",
+			"delivery_id": "d5"
+		}
+	],
+	"expect": {
+		"keys": ["made:d4", "made:d3", "made:d1", "made:d2", "made:w-dropped2026-12-09T10:00:00Z"],
+		"days": {
+			"2026-12-10": ["made:d4", "made:d3", "made:d1"],
+			"2026-12-09": ["made:d2", "made:w-dropped2026-12-09T10:00:00Z"]
+		},
+		"verdicts": {
+			"made:d4": "agree",
+			"made:d3": "correct",
+			"made:d1": "agree",
+			"made:d2": "agree",
+			"made:w-dropped2026-12-09T10:00:00Z": "drop"
+		}
+	}
+}

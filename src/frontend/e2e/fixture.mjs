@@ -181,6 +181,8 @@ export function fixture() {
 					wish: 'w-charlie0000000',
 					actionable: true,
 					line: 'which parser grammar?',
+					// board-lens rule 3: the replies the resident named, one button each, then other
+					choices: ['the previous one', 'the new one'],
 					at: at(15),
 					waits: 'ada',
 					ref: 's-test-char2/a9'

@@ -111,7 +111,8 @@ def test_an_ask_waits_on_the_opener_until_it_asks_onward(ledger):
 def test_a_shaped_ask_mails_the_opener(ledger, shape):
     home, seat = ledger
     wish, mid = child(home, seat, "mid", "s-aaaa-mid")
-    ask = command(home, mid, "ask", "Ready to proceed?", "--for", wish, "--answered-by", shape)
+    named = ["--choice", "ready"] if shape == "press" else []
+    ask = command(home, mid, "ask", "Ready to proceed?", "--for", wish, "--answered-by", shape, *named)
     [letter] = mail(mid, ask)
     assert "to: thread:work" in letter
     assert f"ask {ask} from thread:mid: Ready to proceed?" in letter
@@ -363,7 +364,7 @@ def test_press_answer_uses_the_board_verdict_letter(ledger):
     (home.root / "self/people/ada").mkdir(parents=True)
     (home.root / "self/people/ada/channels.toml").write_text('channels = ["mine:42"]\n')
     parent = heard(home, seat, "Get a board decision")
-    ask = command(home, seat, "ask", "Ready?", "--for", parent, "--answered-by", "press")
+    ask = command(home, seat, "ask", "Ready?", "--for", parent, "--answered-by", "press", "--choice", "ready")
     assert "to: channel:mine/42" in mail(seat, ask)[0]
     inject_letter(home.root, to="thread:work", body="Yes", re=ask)
     waits.observe_waits(home, read_facts(home), True)
@@ -377,3 +378,20 @@ def test_press_answer_uses_the_board_verdict_letter(ledger):
     [letter] = [f for f in read_facts(home) if f.kind == "letter" and f.data.get("from") == "loom"]
     assert letter.data["to"] == "thread:work"
     assert letter.data["body"].startswith(f"closed &{ask}: board press agree ({sent['id']})")
+
+
+def test_an_ask_names_its_choices_and_a_press_names_its_one_button(ledger):
+    home, seat = ledger
+    wish, mid = child(home, seat, "mid", "s-aaaa-mid")
+    picked = command(home, mid, "ask", "Which port?", "--for", wish, "--choice", "8080", "--choice", "9090")
+    assert view(home, picked).choices == ["8080", "9090"]
+    pressed = command(home, mid, "ask", "Restart the box?", "--for", wish, "--answered-by", "press",
+                      "--choice", "restarted")
+    assert view(home, pressed).choices == ["restarted"] and view(home, pressed).answered_by == "press"
+    for named in ([], ["--choice", "a", "--choice", "b"]):
+        assert "give it one --choice" in command(home, mid, "ask", "Restart both?", "--for", wish,
+                                                 "--answered-by", "press", *named, ok=False)
+    assert "no --choice" in command(home, mid, "ask", "Landed?", "--for", wish, "--answered-by",
+                                    "merge:hugimuni-labs/brnrd#12", "--choice", "yes", ok=False)
+    assert "at most 4" in command(home, mid, "ask", "Pick?", "--for", wish,
+                                  *[a for c in "abcde" for a in ("--choice", c)], ok=False)

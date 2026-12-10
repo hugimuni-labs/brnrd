@@ -134,3 +134,223 @@ def test_every_mark_of_the_table_is_accepted():
             v = example()
             row(v)["mark"] = {"kind": kind, "state": state}
             assert views.problems(v) == [], (kind, state)
+
+
+# view/yours, built by the loom (board.yours_view) and held to the board the web's focusLists is held to.
+
+FIXTURE = views.TS_PATH.parent / "board" / "yours.fixture.json"
+
+
+def _yours(fx: dict | None = None) -> tuple[dict, dict]:
+    import json
+    from types import SimpleNamespace
+
+    from brr.loom.runtime.board import yours_view
+
+    fx = fx or json.loads(FIXTURE.read_text(encoding="utf-8"))
+    told = {w["wish"]: SimpleNamespace(id=w["wish"], goal=w.get("goal"), parent=w.get("parent")) for w in fx["wishes"]}
+    return yours_view(fx["threads"], told), fx
+
+
+def test_yours_gives_the_shared_fixture_the_lists_focus_lists_gives():
+    view, fx = _yours()
+    assert views.problems(view) == []
+    rows = {s["id"]: s["rows"] for s in view["sections"]}
+    # The web hides a call its own pending letter answers; the view sends it with an action that hides it.
+    pending = {letter["wish"] for letter in fx["pending"]}
+    for sid in ("asks", "judge"):
+        got = [{"wish": r["key"].split(":")[1], "thread": r["open"]["id"], **({"goal": r["goal"]} if "goal" in r else {})}
+               for r in rows[sid] if r["key"].split(":")[1] not in pending]
+        assert got == fx["expect"][sid], sid
+    sent = next(r for r in rows["asks"] if r["key"] == "call:w-sent:")
+    assert sent["actions"][0]["hides"] is True
+
+
+def test_yours_rows_carry_what_the_web_card_does():
+    view, _ = _yours()
+    assert [s["id"] for s in view["sections"]] == ["asks", "judge"]
+    ask = view["sections"][0]["rows"][0]
+    assert ask["mark"] == {"kind": "ask", "state": "open"} and ask["line"] == "holds the growth goal"
+    # board-lens rule 3: no done; each named choice sends its words, and other opens the box on the ask
+    first, second, other = ask["actions"]
+    assert first["post"] == "/v1/loom/letters" and first["hides"] is True and first["style"] == "primary"
+    assert first["body"] == {"body": "all four &w-growth", "wish": "w-growth", "verdict": "agree"}
+    assert second["label"] == "only the first two" and "style" not in second
+    assert other == {"id": "answer", "label": "other", "compose": {"wish": "w-growth", "verdict": "agree"}}
+    live = view["sections"][0]["rows"][1]
+    assert live["moved_at"] == "2026-12-01T08:00:00Z", "his later letter on it is its last move"
+    assert "line" not in live, "no why line without a goal"
+    assert [(a["id"], a["label"]) for a in live["actions"]] == [("answer", "reply")], "a reply always has its button"
+    sent = view["sections"][0]["rows"][2]
+    assert [a["label"] for a in sent["actions"]] == ["done"], "a press keeps one button named by what it does"
+    verdict = view["sections"][1]["rows"][0]
+    assert verdict["key"] == "call:w-goal:d-1" and verdict["mark"] == {"kind": "delivery", "state": "open"}
+    assert verdict["line"] == "research.md" and verdict["actions"][0]["body"]["delivery_id"] == "d-1"
+    assert view["at"] == "2026-12-01T08:00:00Z", "the newest moment a row shows, not the clock"
+
+
+def test_an_empty_yours_has_no_sections_and_a_still_time():
+    view, _ = _yours({"threads": [{"id": "a", "board": {}}], "wishes": []})
+    assert views.problems(view) == []
+    assert view["sections"] == [] and view["at"] == views.EPOCH
+
+
+# view/work, built by the loom (board.work_view) and held to the board the web's workLists is held to.
+
+WORK_FIXTURE = views.TS_PATH.parent / "board" / "work.fixture.json"
+
+
+def _work() -> tuple[dict, dict]:
+    import json
+
+    from brr.loom.runtime.board import work_view
+
+    fx = json.loads(WORK_FIXTURE.read_text(encoding="utf-8"))
+    return work_view(fx["threads"], fx["wishes"], fx["inbox"]), fx
+
+
+def test_work_gives_the_shared_fixture_the_lists_work_lists_gives():
+    view, fx = _work()
+    assert views.problems(view) == []
+    rows = {s["id"]: s["rows"] for s in view["sections"]}
+    for sid in ("live", "quiet", "settled"):
+        assert [r["key"].removeprefix("thread:") for r in rows[sid]] == fx["expect"][sid], sid
+    words = {r["title"]: r["line"].split(" · ")[0] for s in view["sections"] for r in s["rows"]}
+    assert words == fx["expect"]["words"]
+
+
+def test_work_rows_carry_what_the_web_row_does():
+    view, _ = _work()
+    assert [(s["id"], s["title"]) for s in view["sections"]] == [("live", "Threads"), ("quiet", "Quiet"),
+                                                                 ("settled", "Settled")]
+    rows = {r["title"]: r for s in view["sections"] for r in s["rows"]}
+    assert "inbox" not in rows, "the inbox is the chat, not a row of Work"
+    new = rows["new-seat"]
+    assert new["mark"] == {"kind": "thread", "state": "one"} and new["open"] == {"view": "thread", "id": "new-seat"}
+    assert new["line"] == "working · #12 merged", "the newest activity is the row's headline"
+    assert new["moved_at"] == "2026-12-10T09:30:00Z" and new["at"] == "2026-12-02T00:00:00Z"
+    assert rows["old-seat"]["line"] == "working · An older seat", "the title when nothing happened"
+    assert rows["stalled"]["line"] == "waiting · work left"
+    assert view["at"] == "2026-12-10T11:00:00Z", "the newest moment a row shows, not the clock"
+
+
+def test_a_work_time_with_an_offset_is_sent_in_utc_and_a_bad_one_left_out():
+    from brr.loom.runtime.board import work_view
+
+    view = work_view([{"id": "a", "opened_at": "2026-12-10T12:00:00+01:00", "last_at": "soon"}], [], "inbox")
+    assert views.problems(view) == []
+    row = view["sections"][0]["rows"][0]
+    assert row["at"] == row["moved_at"] == "2026-12-10T11:00:00Z"
+
+
+
+# view/made, built by the loom (board.made_view) and held to the ledger the web's judgedDeliveries is held to.
+
+MADE_FIXTURE = views.TS_PATH.parent / "board" / "made.fixture.json"
+
+
+def _made() -> tuple[dict, dict]:
+    import json
+
+    from brr.loom.runtime.board import made_view
+
+    fx = json.loads(MADE_FIXTURE.read_text(encoding="utf-8"))
+    return made_view(fx["wishes"], fx["letters"], fx["inbox"]), fx
+
+
+def test_made_gives_the_shared_fixture_the_rows_judged_deliveries_gives():
+    view, fx = _made()
+    assert views.problems(view) == []
+    assert [r["key"] for s in view["sections"] for r in s["rows"]] == fx["expect"]["keys"]
+    assert {s["id"]: [r["key"] for r in s["rows"]] for s in view["sections"]} == fx["expect"]["days"]
+    assert {r["key"]: r["mark"]["state"] for s in view["sections"] for r in s["rows"]} == fx["expect"]["verdicts"]
+
+
+def test_made_rows_carry_what_the_web_row_does():
+    view, _ = _made()
+    assert [(s["id"], s["title"]) for s in view["sections"]] == [("2026-12-10", "10 Dec"), ("2026-12-09", "9 Dec")]
+    rows = {r["key"]: r for s in view["sections"] for r in s["rows"]}
+    closed = rows["made:d4"]
+    assert closed["kind"] == "closed" and closed["line"] == "brnrd closed it · pr:4 merged"
+    assert closed["title"] == "fixed" and closed["open"] == {"view": "thread", "id": "fixes"}
+    page = rows["made:d1"]
+    assert page["kind"] == "delivery" and page["line"] == "agreed" and page["goal"] == "growth"
+    assert page["mark"] == {"kind": "verdict", "state": "agree"} and page["moved_at"] == "2026-12-10T09:00:00Z"
+    note = rows["made:w-dropped2026-12-09T10:00:00Z"]
+    assert note["title"] == "a note", "the wish's line when the result has none"
+    assert note["open"] == {"view": "thread", "id": "inbox"}, "a wish with no thread opens the conversation"
+    assert view["at"] == "2026-12-10T12:00:00Z", "the newest moment a row shows, not the clock"
+
+
+def test_an_empty_made_has_no_sections_and_a_still_time():
+    from brr.loom.runtime.board import made_view
+
+    view = made_view([], [], "inbox")
+    assert views.problems(view) == [] and view["sections"] == [] and view["at"] == views.EPOCH
+
+@pytest.mark.parametrize("post", ["//evil.example/x", "/\\evil.example/x", "https://evil.example/x", "letters"])
+def test_a_post_to_another_host_is_refused(post):
+    view = example()
+    view["sections"][0]["rows"][0]["actions"][0]["post"] = post
+    assert any("is not a path on this host" in p for p in views.problems(view))
+
+
+def test_the_pusher_sends_view_parts():
+    import threading
+    from types import SimpleNamespace
+
+    from brr.loom.runtime import board
+
+    started = []
+    held = SimpleNamespace(parts={"index": {}, "view/yours": {}}, hashes={"index": "h1", "view/yours": "h2"},
+                           changed=threading.Condition(), home=SimpleNamespace(root=None))
+    pusher = board.Pusher(held)
+
+    class Thread:
+        def __init__(self, target, args, **_):
+            started.append(args[2])
+
+        def start(self):
+            pass
+
+        def is_alive(self):
+            return False
+
+    import brr.loom.runtime.gates as gates
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(gates, "state_dir", lambda root, config: "gate")
+        mp.setattr(board.threading, "Thread", Thread)
+        pusher.step(None)
+    assert started == [{"index": "h1", "view/yours": "h2"}]
+
+
+def test_a_parked_ask_with_no_time_and_a_key_twice_still_make_a_view():
+    view, _ = _yours({"threads": [
+        {"id": "a", "board": {"calls": [{"kind": "ask", "wish": "w-p", "line": "", "at": ""}]}},
+        {"id": "b", "board": {"calls": [{"kind": "ask", "wish": "w-p", "line": "again", "at": "2026-12-01T00:00:00Z"}]}},
+    ], "wishes": []})
+    assert views.problems(view) == []
+    (row,) = view["sections"][0]["rows"]
+    assert row["open"]["id"] == "a", "no time sorts first, as focusLists' localeCompare does, and stands"
+    assert row["title"] == "w-p" and "at" not in row and "moved_at" not in row
+    assert view["at"] == views.EPOCH
+
+
+def test_counts_are_rows_moved_since_the_tab_was_opened():
+    from datetime import datetime, timezone
+
+    def row(key, **at):
+        return {"key": key, "kind": "ask", "mark": {"kind": "ask", "state": "open"}, "title": key, **at}
+
+    yours = {"view": "yours", "v": 1, "at": views.EPOCH, "title": "Yours", "sections": [
+        {"id": "asks", "title": "Asks", "rows": [row("a", moved_at="2026-12-10T10:00:00Z"),
+                                                  row("b", at="2026-12-10T12:00:00.5Z"),
+                                                  row("c")]}]}
+    seen = datetime(2026, 12, 10, 11, tzinfo=timezone.utc)
+    assert views.counts({"yours": yours}, {}) == {"yours": 3}, "never opened: every row"
+    assert views.counts({"yours": yours}, {"yours": seen}) == {"yours": 1}, "b moved after, a before, c has no time"
+    assert views.counts({"yours": yours}, {"work": seen}) == {"yours": 3}
+    assert views.counts({}, {}) == {}, "no view held, no badge"
+    late = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
+    assert views.counts({"yours": yours}, {"yours": late}) == {"yours": 1}, "a fraction of a second is later"
+

@@ -17,7 +17,12 @@ def deliver(path, state, client):
     platform, _, chat = letter['to'].partition(':')
     if platform == 'loom' and chat:
         # brnrd.dev reads the answer from the loom's snapshot; nothing to send.
-        print(json.dumps(dict(ids=[])))
+        # A file still needs its answer, or the letter reads as uncertain: the
+        # board chat draws no file, so it stays on the host.
+        out = dict(ids=[])
+        if letter.get('attach'):
+            out['attach'] = dict(sent=False, why='the board chat does not show files yet')
+        print(json.dumps(out))
         return 0
     if platform not in {'telegram', 'whatsapp', 'github'} or not chat:
         print('relay: unknown platform or chat', file=sys.stderr)

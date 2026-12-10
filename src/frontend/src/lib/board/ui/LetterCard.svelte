@@ -60,11 +60,18 @@
 	class:sel={isSel}
 	class:highlight={b.highlight === l.id}
 	class:linked={isLinked}
+	class:about-on={b.replying?.id === l.id}
 	style:--h={mark.thread ? hue(mark.thread) : ME}
 	style:--line={mark.line}
 	onclick={press}
 	use:replyGesture={mine ? reply : null}
 >
+	{#if b.replying?.id === l.id}<span
+			class="about-dot"
+			data-about-dot
+			style:--dot={b.aboutColour}
+			aria-hidden="true"
+		></span>{/if}
 	<!-- his letter: processed once the loom says so (board.py's one rule), sent until then and while it is pending -->
 	<Mark
 		m={{

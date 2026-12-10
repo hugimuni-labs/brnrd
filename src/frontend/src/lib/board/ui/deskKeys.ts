@@ -106,6 +106,6 @@ export function deskKey(e: KeyboardEvent, c: DeskKeyContext): boolean {
 		return true;
 	}
 	if (key === '/') return focusBox('say');
-	if (key === 'Enter' && !onControl) return focusBox('say-thread');
+	if (key === 'Enter' && !onControl) return focusBox('say');
 	return false;
 }

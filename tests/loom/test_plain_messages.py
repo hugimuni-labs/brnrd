@@ -13,6 +13,7 @@ import pytest
 from brr.daemon2.facts import Fact
 from brr.loom.runtime import collectors, snapshot
 from brr.loom.runtime.config import load_config
+from brr.loom.runtime.board import Parts
 from brr.loom.runtime.connector import ingest
 from brr.loom.runtime.ledger import append, read_facts
 from brr.loom.runtime.loom import _ingest
@@ -185,6 +186,10 @@ def test_a_delivery_reads_as_its_line_and_ok_still_accepts_that_wish(home):
     # "rec:" reads as a recommendation only under an ask.
     ("rec: a word of my own", "rec: a word of my own"),
     ("Plain words, 10:30, a=1&b=2 and #2884.", "Plain words, 10:30, a=1&b=2 and #2884."),
+    # A letter typed on the board page, bare or as a ``letter:`` id, goes whole: its colons do not cut it short.
+    ("handed to crumbs: web:local:board-j9awykzqku\nletter:web:local:board-j9awykzqku was it",
+     "handed to crumbs:\nwas it"),
+    ("See letter:mine:ask1.", "See."),
 ])
 def test_the_render_drops_ids_and_keeps_the_sentence(before, after):
     assert for_person(before) == after
@@ -211,3 +216,72 @@ def test_a_file_the_channel_could_not_carry_is_said_to_the_thread_that_sent_it(h
     assert "its file board.png did not: mine does not carry files" in told[0].data["body"]
     speak(home)  # a second tick says it once
     assert len([f for f in read_facts(home) if f.kind == "letter" and f.data.get("about") == letter.data["id"]]) == 1
+
+
+WEB = "channel:web/local"
+
+
+@pytest.fixture
+def web(ledger):
+    """A home whose person writes from the board page itself (the web door), as a fresh install's does."""
+    home, seat = ledger
+    (home.root / "loom/config.toml").write_text('connectors = ["web=web"]\n')
+    (home.root / "self/people/ada").mkdir(parents=True)
+    (home.root / "self/people/ada/channels.toml").write_text('channels = ["web:local"]\n')
+    page = home.root / "self/threads/work/README.md"
+    page.write_text(page.read_text().replace("tense: plan\n", "tense: plan\nopened-by: person:ada\n"))
+    commit(home.root / "self", "Record ada as work opener")
+    board = Parts(home, lambda: load_config(home.root))
+    yield home, seat, board
+    board.stop.set()
+
+
+def chat_page(board):
+    """What the page's brnrd chat draws: the conversation part, after a step."""
+    board.step()
+    return [row for name, rows in sorted(board.parts.items()) if name.startswith("conversation/") for row in rows]
+
+
+def typed(home, board, body):
+    """The person types into the page: the POST handler's own call, then the intake the loom runs."""
+    from brr.loom.runtime.connector import drain
+    board.step()
+    sent = board.send(body, thread="work")
+    drain(home, "web", home.root / "loom/connectors/web/state/in", {})
+    return next(f for f in read_facts(home) if f.id == sent["id"])
+
+
+def test_the_web_chat_reads_a_delivery_in_words_and_never_repeats_a_letter_the_person_already_has(web):
+    home, seat, board = web
+    asked = typed(home, board, "Please write the summary")
+    ident = command(home, seat, "wish", "new", "--line", "A summary of the call", "--say", asked.data["id"])
+    result = cli(["wish", "--room", str(seat), ident, "--result", "url:https://example.com/summary",
+                  "--line", "The summary, one page", "--deliver"])
+    assert result.returncode == 0, result.stderr
+    _ingest(home)
+    letter = to_chat_on(home, WEB, f"delivered &{ident}:")
+    assert ident in letter.data["links"]  # the ledger keeps the id and the link
+    shown = next(row["body"] for row in chat_page(board) if row["id"] == letter.data["id"])
+    assert not MACHINE.search(shown), shown
+    assert shown.startswith("Delivered: A summary of the call\n"
+                            "The summary, one page: https://example.com/summary\n"), shown
+    # The thread's part, the ledger's lens, still shows the letter as written.
+    assert any(row["body"].startswith(f"delivered &{ident}:") for row in board.parts["thread/work"]["letters"])
+
+    # A result that is a letter already in this chat (here the person's own question) sends no receipt.
+    hello = typed(home, board, "what can you do?")
+    again = command(home, seat, "wish", "new", "--line", "Tell ada what brnrd can do", "--say", hello.data["id"])
+    result = cli(["wish", "--room", str(seat), again, "--result", f"letter:{hello.data['id']}",
+                  "--line", "Ada gave a first task", "--deliver"])
+    assert result.returncode == 0, result.stderr
+    assert "no receipt sent there" in result.stderr
+    _ingest(home)
+    assert wishes(read_facts(home))[again].state == "delivered"
+    assert not [row for row in chat_page(board) if "first task" in row.get("body", "")]
+
+
+def to_chat_on(home, channel, ident):
+    found = [f for f in read_facts(home) if f.kind == "letter" and f.data.get("to") == channel
+             and ident in f.data.get("body", "")]
+    assert len(found) == 1, found
+    return found[0]

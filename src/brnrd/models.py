@@ -357,6 +357,20 @@ class BoardConsent(Base):
     answered_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
 
 
+class ViewSeen(Base):
+    """When a person last opened a board tab (``view``): the counter on that tab is the view's rows moved since.
+
+    ``client`` is ``brr.loom.runtime.views.SEEN_BY`` today, one row per person shared by every screen (design §4);
+    the column is kept so counting per screen later needs no new table.
+    """
+
+    __tablename__ = "view_seen"
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id"), primary_key=True)
+    client: Mapped[str] = mapped_column(String(64), primary_key=True)
+    view: Mapped[str] = mapped_column(String(32), primary_key=True)
+    seen_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
+
+
 class LoomPart(Base):
     """One board part a loom pushed (`PUT /v1/daemons/loom/parts`): ``index``,
     ``thread/<id>`` or ``beads``, gzip JSON, with the loom's own hash of it.

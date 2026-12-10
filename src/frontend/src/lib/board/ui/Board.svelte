@@ -44,7 +44,6 @@
 	import Stack from './Stack.svelte';
 	import Composer from './Composer.svelte';
 	import Overview from './Overview.svelte';
-	import YoursCard from './YoursCard.svelte';
 	import Activity from './Activity.svelte';
 	import { Board, provide } from './board.svelte.ts';
 	import type { Held } from '../cache.ts';
@@ -144,20 +143,28 @@
 	$effect(() => {
 		b.third = !narrow ? shown : null;
 	});
-	// A Yours card in no thread (the conversation's ask) stands in the thread column itself, until a thread takes it.
+	// A Yours card in no thread (the conversation's ask): picking it scrolls the chat to the letter it was asked in and
+	// marks it there (board-lens PR 3); the card keeps its own outline in the list.
 	const pickedCall = $derived(
 		narrow || b.selectedThread || !b.selected?.startsWith('call:')
 			? null
 			: (b.lists.asks.find(({ call }) => callKey(call) === b.selected) ?? null)
 	);
-	let copied = $state('');
-	async function copyStep(step: string) {
-		try {
-			await navigator.clipboard.writeText(step);
-			copied = 'Step copied';
-		} catch {
-			copied = 'Copy failed. Select the step text to copy it.';
-		}
+	// b.go(INBOX) calls it once the picked card's chat stands, in place of going to the newest letter
+	function toAsked() {
+		const id = pickedCall?.call.letter;
+		if (!id) return false;
+		const chat = main?.querySelector('.desk-chat');
+		const row = [id, 'letter:' + id]
+			.map((key) => chat?.querySelector<HTMLElement>(`[data-letter="${CSS.escape(key)}"]`))
+			.find(Boolean);
+		if (!row) return false;
+		row.scrollIntoView({ block: 'center', behavior: 'instant' });
+		const lit = (b.highlight = row.dataset.letter ?? id);
+		setTimeout(() => {
+			if (b.highlight === lit) b.highlight = null;
+		}, 1800);
+		return true;
 	}
 	// another way into another thread (a trail, a jump) moves the mark off the item he picked
 	$effect(() => {
@@ -184,8 +191,32 @@
 		b.selected = null;
 		b.selectedThread = null;
 	};
-	// two write boxes on a desktop's board: the conversation's and the opened thread's (Composer's `box`)
-	const twin = $derived(!narrow && view === 'board' && !workView);
+	// The main conversation's lens (board-lens PR 3, shape B): from 1200 px its history with provenance stands where a
+	// thread would, between the list and the chat. The face in the chat's head opens it and closes it, Esc closes it,
+	// and a thread opened takes its place.
+	let lens = $state(false);
+	const lensShown = $derived(lens && !narrow && b.wide && !shown);
+	$effect(() => {
+		if (shown) untrack(() => (lens = false));
+	});
+	// The lens opens at its newest letter, as the chat does: his conversation runs to thousands of letters.
+	let lensPane = $state<HTMLElement | null>(null);
+	$effect(() => {
+		const pane = lensPane;
+		if (!pane) return;
+		void flushed().then(() => (pane.scrollTop = pane.scrollHeight));
+	});
+	const face = () => {
+		if (b.wide) {
+			const was = lensShown;
+			if (shown) closeThread();
+			lens = !was;
+		}
+		void b.go(INBOX);
+	};
+	// One write box on a desktop's board (board-lens, his rule 1): under the chat while the chat stands, else under the
+	// thread that took the chat's place (under 1200 px), where that thread's dot is lit.
+	const desk = $derived(!narrow && view === 'board' && !workView);
 	const resident = $derived(residentText(b.model?.presence, b.model?.fuel));
 	const conversationOpen = $derived(!!page.state.conversation && !workView && view === 'board');
 	const openConversation = () => {
@@ -288,7 +319,7 @@
 			if (!b.wide) closeThread();
 			await flushed();
 			const pane = main?.querySelector<HTMLElement>('.desk-chat .messages');
-			if (pane) pane.scrollTop = pane.scrollHeight;
+			if (pane && !toAsked()) pane.scrollTop = pane.scrollHeight;
 			settleScreen();
 			return;
 		}
@@ -523,7 +554,17 @@
 		// The desktop's keyboard (desk-flow §3, deskKeys.ts); a phone has none
 		const escape = (e: KeyboardEvent) => {
 			if (narrow || view !== 'board' || workView) return;
-			const c = { selected: b.selected, open: !!(b.opened || b.selected), close: closeThread };
+			// Esc drops the box's dot before it closes anything (board-lens, his rule 2)
+			if (e.key === 'Escape' && b.about) {
+				e.preventDefault();
+				b.dropAbout();
+				return;
+			}
+			const c = {
+				selected: b.selected,
+				open: !!(b.opened || b.selected) || lensShown,
+				close: () => (b.opened || b.selected ? closeThread() : (lens = false))
+			};
 			if (deskKey(e, c)) e.preventDefault();
 		};
 		window.addEventListener('keydown', escape);
@@ -559,8 +600,8 @@
 		>{/if}
 {/snippet}
 
-{#snippet composer(thread?: string, box?: string, onPull?: () => void)}
-	<RenderScope name="Composer"><Composer {thread} {box} {onPull} /></RenderScope>
+{#snippet composer(thread?: string, onPull?: () => void)}
+	<RenderScope name="Composer"><Composer {thread} {onPull} /></RenderScope>
 {/snippet}
 
 {#snippet grip()}
@@ -679,52 +720,21 @@
 			<main id="board" bind:this={main} onscrollcapture={scrolled} onscrollend={phoneColumn}>
 				{#if !b.model}<div class="empty">{b.error || 'loading the board'}</div>{:else}<RenderScope
 						name="Overview"><Overview onCalls={(v) => (workView = v)} /></RenderScope
-					>{#if chatShown}
-						<section class="desk-chat" aria-label="brnrd">
-							<div class="chat-head">
-								<Face onclick={() => void b.go(INBOX)} />
-								<h2>brnrd</h2>
-								{@render seatLine()}
-							</div>
-							{#if b.conversationWish}<div class="conversation-wish">
-									<button
-										type="button"
-										class="close"
-										aria-label="close the wish"
-										onclick={() => (b.conversationWish = null)}>×</button
-									><Ledger t={inbox} letters={[]} only={b.conversationWish} />
-								</div>{/if}
-							<ConversationSheet onTimelineLetters={(letters) => (conversationLetters = letters)} />
-							{#if twin && !conversationOpen}{@render composer(
-									shown ? INBOX : undefined,
-									'conv'
-								)}{/if}
-						</section>
-					{/if}{#if !narrow && b.wide && !shown}{#if pickedCall}<section
-								class="desk-ask"
-								aria-label="the picked card"
-							>
-								{#if copied}<p role="status">{copied}</p>{/if}
-								<YoursCard
-									call={pickedCall.call}
-									thread={pickedCall.thread}
-									pane
-									onCopy={copyStep}
-								/>
-							</section>{:else}<section
-								class="desk-ask inbox-history"
-								aria-label="Main conversation timeline"
-								style:--h={threadColour(INBOX)}
-							>
-								<h2>Main conversation</h2>
-								<ThreadTimeline
-									t={inbox}
-									letters={conversationLetters ?? by.get(INBOX) ?? []}
-									provenance
-									wishes={historyWishes}
-									calls={historyCalls}
-								/>
-							</section>{/if}{/if}{/if}
+					>{#if lensShown}<section
+							class="desk-lens inbox-history"
+							bind:this={lensPane}
+							aria-label="Main conversation timeline"
+							style:--h={threadColour(INBOX)}
+						>
+							<h2>Main conversation</h2>
+							<ThreadTimeline
+								t={inbox}
+								letters={conversationLetters ?? by.get(INBOX) ?? []}
+								provenance
+								wishes={historyWishes}
+								calls={historyCalls}
+							/>
+						</section>{/if}{/if}
 				{#each slots as id (id)}
 					<div
 						class="slot"
@@ -743,12 +753,28 @@
 								><Column t={byId.get(id)!} letters={by.get(id) || []} /></RenderScope
 							>{/if}
 						{#if b.sheet === id && !workView && !conversationOpen}{@render composer(id)}{/if}
-						{#if twin && !conversationOpen && id === b.third}{@render composer(
-								undefined,
-								'thread'
-							)}{/if}
+						{#if desk && !conversationOpen && !chatShown && id === shown}{@render composer(id)}{/if}
 					</div>
 				{/each}
+				{#if b.model && chatShown}
+					<section class="desk-chat" aria-label="brnrd">
+						<div class="chat-head">
+							<Face onclick={face} />
+							<h2>brnrd</h2>
+							{@render seatLine()}
+						</div>
+						{#if b.conversationWish}<div class="conversation-wish">
+								<button
+									type="button"
+									class="close"
+									aria-label="close the wish"
+									onclick={() => (b.conversationWish = null)}>×</button
+								><Ledger t={inbox} letters={[]} only={b.conversationWish} />
+							</div>{/if}
+						<ConversationSheet onTimelineLetters={(letters) => (conversationLetters = letters)} />
+						{#if desk && !conversationOpen}{@render composer()}{/if}
+					</section>
+				{/if}
 			</main>
 		</div>
 	{:else}
@@ -766,12 +792,8 @@
 			<ConversationSheet />
 			{@render composer(INBOX)}
 		</section>
-	{:else if !twin && (!b.sheet || workView || view !== 'board')}
-		{@render composer(
-			undefined,
-			undefined,
-			view === 'board' && !workView ? openConversation : undefined
-		)}
+	{:else if !desk && (!b.sheet || workView || view !== 'board')}
+		{@render composer(undefined, view === 'board' && !workView ? openConversation : undefined)}
 	{/if}
 	{#if view === 'board' && !narrow}<RenderScope name="Activity"><Activity /></RenderScope>{/if}
 	<footer>

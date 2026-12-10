@@ -18,6 +18,7 @@ import type {
 } from './types.ts';
 import { byAt, dated, time } from './text.ts';
 import type { Held } from './cache.ts';
+import type { View } from '../views.gen.ts';
 
 export const BASE = '/v1/loom';
 
@@ -492,6 +493,9 @@ export class Store {
 	beads: Beads | null = null;
 	topics: Topic[] = [];
 	unthreaded: Wish[] = [];
+	yours: View | null = null;
+	work: View | null = null;
+	made: View | null = null;
 	held = new Map<string, string>();
 	private get: Get;
 	private loading: Promise<Beads> | null = null;
@@ -562,6 +566,18 @@ export class Store {
 		if (!index.parts.unthreaded) {
 			this.unthreaded = [];
 			this.held.delete('unthreaded');
+		}
+		for (const name of ['yours', 'work', 'made'] as const) {
+			const path = `view/${name}`;
+			const hash = index.parts[path];
+			if (hash && this.held.get(path) !== hash) {
+				this[name] = (await this.get(`${BASE}/${path}`)) as View;
+				this.held.set(path, hash);
+			}
+			if (!hash) {
+				this[name] = null;
+				this.held.delete(path);
+			}
 		}
 		this.index = index;
 		this.cold = null;
@@ -639,6 +655,9 @@ export class Store {
 			this.held.has('unthreaded') || index.parts.unthreaded ? this.unthreaded : undefined;
 		const m = assemble(index, this.threads, loose);
 		m.topics = this.topics;
+		if (this.yours) m.yours = this.yours;
+		if (this.work) m.work = this.work;
+		if (this.made) m.made = this.made;
 		if (!this.index) m.partial = true;
 		return m;
 	}

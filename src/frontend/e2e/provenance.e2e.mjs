@@ -223,6 +223,8 @@ for (const browserType of [chromium, webkit]) {
 			viewport: { width: 1280, height: 860 }
 		});
 		try {
+			// the face opens the main conversation's lens (board-lens PR 3)
+			await B.page.locator('.desk-chat .chat-head .face').click();
 			const timeline = B.page
 				.getByRole('region', { name: 'Main conversation timeline' })
 				.locator('.timeline');
@@ -324,6 +326,7 @@ test('a conversation without links stays flush when a letter is selected', async
 	parts['conversation/0'] = letters;
 	const B = await open({ parts: reindex(parts), viewport: { width: 1280, height: 860 } });
 	try {
+		await B.page.locator('.desk-chat .chat-head .face').click();
 		const timeline = B.page
 			.getByRole('region', { name: 'Main conversation timeline' })
 			.locator('.timeline');
