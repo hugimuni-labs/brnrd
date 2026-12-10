@@ -195,6 +195,54 @@ def test_an_empty_yours_has_no_sections_and_a_still_time():
     assert view["sections"] == [] and view["at"] == views.EPOCH
 
 
+# view/work, built by the loom (board.work_view) and held to the board the web's workLists is held to.
+
+WORK_FIXTURE = views.TS_PATH.parent / "board" / "work.fixture.json"
+
+
+def _work() -> tuple[dict, dict]:
+    import json
+
+    from brr.loom.runtime.board import work_view
+
+    fx = json.loads(WORK_FIXTURE.read_text(encoding="utf-8"))
+    return work_view(fx["threads"], fx["wishes"], fx["inbox"]), fx
+
+
+def test_work_gives_the_shared_fixture_the_lists_work_lists_gives():
+    view, fx = _work()
+    assert views.problems(view) == []
+    rows = {s["id"]: s["rows"] for s in view["sections"]}
+    for sid in ("live", "quiet", "settled"):
+        assert [r["key"].removeprefix("thread:") for r in rows[sid]] == fx["expect"][sid], sid
+    words = {r["title"]: r["line"].split(" · ")[0] for s in view["sections"] for r in s["rows"]}
+    assert words == fx["expect"]["words"]
+
+
+def test_work_rows_carry_what_the_web_row_does():
+    view, _ = _work()
+    assert [(s["id"], s["title"]) for s in view["sections"]] == [("live", "Threads"), ("quiet", "Quiet"),
+                                                                 ("settled", "Settled")]
+    rows = {r["title"]: r for s in view["sections"] for r in s["rows"]}
+    assert "inbox" not in rows, "the inbox is the chat, not a row of Work"
+    new = rows["new-seat"]
+    assert new["mark"] == {"kind": "thread", "state": "one"} and new["open"] == {"view": "thread", "id": "new-seat"}
+    assert new["line"] == "working · #12 merged", "the newest activity is the row's headline"
+    assert new["moved_at"] == "2026-12-10T09:30:00Z" and new["at"] == "2026-12-02T00:00:00Z"
+    assert rows["old-seat"]["line"] == "working · An older seat", "the title when nothing happened"
+    assert rows["stalled"]["line"] == "waiting · work left"
+    assert view["at"] == "2026-12-10T11:00:00Z", "the newest moment a row shows, not the clock"
+
+
+def test_a_work_time_with_an_offset_is_sent_in_utc_and_a_bad_one_left_out():
+    from brr.loom.runtime.board import work_view
+
+    view = work_view([{"id": "a", "opened_at": "2026-12-10T12:00:00+01:00", "last_at": "soon"}], [], "inbox")
+    assert views.problems(view) == []
+    row = view["sections"][0]["rows"][0]
+    assert row["at"] == row["moved_at"] == "2026-12-10T11:00:00Z"
+
+
 @pytest.mark.parametrize("post", ["//evil.example/x", "/\\evil.example/x", "https://evil.example/x", "letters"])
 def test_a_post_to_another_host_is_refused(post):
     view = example()

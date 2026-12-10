@@ -777,6 +777,8 @@ def test_the_index_is_hashes_counts_and_short_rows(parts, monkeypatch):
         # the view the cloud serves at the same path (routers/loom.py loom_view)
         status, _, got = get(port, "/v1/loom/view/yours")
         assert status == 200 and json.loads(got) == parts.parts["view/yours"]
+        status, _, got = get(port, "/v1/loom/view/work")
+        assert status == 200 and json.loads(got) == parts.parts["view/work"]
         assert get(port, "/v1/loom/view/other")[0] == 404
     finally:
         parts.stop.set()
@@ -1733,6 +1735,28 @@ def test_compute_sends_view_yours_only_when_it_keeps_the_contract(parts, monkeyp
     assert parts.step()
     assert "view/yours" not in parts.parts and "view/yours" not in parts.parts["index"]["parts"]
     assert "view/yours refused: view.v: 99 is not 1" in capsys.readouterr().err
+
+
+def test_compute_sends_view_work_only_when_it_keeps_the_contract(parts, monkeypatch, capsys):
+    from brr.loom.runtime import board, views
+
+    inject_letter(parts.home.root, to="thread:web", body="first")
+    assert parts.step()
+    work = parts.parts["view/work"]
+    assert views.problems(work) == [] and work["view"] == "work"
+    keys = [r["key"] for s in work["sections"] for r in s["rows"]]
+    assert "thread:web" in keys and f"thread:{parts.home.main_thread()}" not in keys
+    held = parts.hashes["view/work"]
+    inject_letter(parts.home.root, to="thread:web", body="second")
+    assert parts.step()
+    assert parts.hashes["view/work"] != held, "a letter on a thread moves its row"
+
+    monkeypatch.setattr(board, "work_view", lambda threads, told, inbox: dict(work, v=99))
+    inject_letter(parts.home.root, to="thread:web", body="third")
+    assert parts.step()
+    assert "view/work" not in parts.parts and "view/work" not in parts.parts["index"]["parts"]
+    assert "view/yours" in parts.parts, "one refused view leaves the others"
+    assert "view/work refused: view.v: 99 is not 1" in capsys.readouterr().err
 
 
 def _view(*moved):
