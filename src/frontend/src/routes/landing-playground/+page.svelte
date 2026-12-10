@@ -79,6 +79,13 @@
 		inset: 0;
 		background: #070808;
 		color: #ecece8;
+		--headline-font: inherit;
+		--headline-size: clamp(2rem, 3.2vw, 3.5rem);
+		--headline-top: 43%;
+		--headline-left: 8%;
+		--headline-width: min(450px, 70vw);
+		--headline-weight: 500;
+		--headline-tracking: -0.025em;
 	}
 	canvas,
 	.grain {
@@ -89,6 +96,64 @@
 	}
 	canvas {
 		touch-action: none;
+	}
+	.stage :global(.study-graphic) {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+		height: 100%;
+		pointer-events: none;
+	}
+	.stage:global([data-ground='paper']) {
+		color: #30382f;
+		background: #eeeae0;
+	}
+	.stage:global([data-type-voice='editorial']) {
+		--headline-font: Georgia, serif;
+		--headline-weight: 400;
+	}
+	.stage:global([data-type-voice='mono']) {
+		--headline-font: ui-monospace, SFMono-Regular, Menlo, monospace;
+		--headline-size: clamp(1.7rem, 2.8vw, 3rem);
+	}
+	.stage:global([data-type-voice='monumental']) {
+		--headline-size: clamp(2.5rem, 6vw, 6rem);
+		--headline-tracking: -0.06em;
+		--headline-width: min(850px, 76vw);
+	}
+	.stage:global([data-framing='encounter']) {
+		--headline-top: 68%;
+		--headline-left: 12%;
+		--headline-width: 76%;
+	}
+	.stage:global([data-framing='fragment']) {
+		--headline-top: 65%;
+	}
+	.stage:global([data-framing='plate']) {
+		--headline-top: 16%;
+		--headline-left: 6%;
+		--headline-width: min(340px, 60vw);
+	}
+	.stage:global([data-framing='peripheral']) {
+		--headline-top: 43%;
+		--headline-left: 23%;
+		--headline-width: 54%;
+	}
+	@media (max-width: 760px) {
+		.stage {
+			--headline-top: 64%;
+			--headline-width: 84%;
+		}
+		.stage:global([data-framing='encounter']) {
+			--headline-top: 66%;
+		}
+		.stage:global([data-framing='fragment']) {
+			--headline-top: 64%;
+		}
+		.stage:global([data-framing='peripheral']) {
+			--headline-left: 12%;
+			--headline-width: 76%;
+		}
 	}
 	.grain {
 		pointer-events: none;
@@ -103,7 +168,13 @@
 		pointer-events: none;
 	}
 	h1 {
-		font-size: clamp(2rem, 3.2vw, 3.5rem);
+		top: var(--headline-top);
+		left: var(--headline-left);
+		max-width: var(--headline-width);
+		font-family: var(--headline-font);
+		font-size: var(--headline-size);
+		font-weight: var(--headline-weight);
+		letter-spacing: var(--headline-tracking);
 		line-height: 1.05;
 	}
 	p {
