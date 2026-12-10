@@ -52,7 +52,7 @@ SHAPES: dict[str, tuple[Field, ...]] = {
     "View": (
         Field("view", "str", True, "the view's name, one of VIEWS"),
         Field("v", "int", True, "the contract's major version"),
-        Field("at", "time", True, "when the loom built it"),
+        Field("at", "time", True, "the newest moment a row shows (EPOCH when empty), so an unchanged view keeps its hash"),
         Field("title", "str", True, "the screen's title"),
         Field("sections", "Section[]", True, "in the order drawn"),
     ),
@@ -69,6 +69,7 @@ SHAPES: dict[str, tuple[Field, ...]] = {
         Field("line", "str", False, "final words, under the title"),
         Field("at", "time", False, "when the thing began"),
         Field("moved_at", "time", False, "when it last moved"),
+        Field("goal", "str", False, "the goal it holds up, by name; a client may group rows by it"),
         Field("open", "Open", False, "where a tap goes"),
         Field("actions", "Action[]", False, "buttons under the row, in order"),
     ),
@@ -90,6 +91,8 @@ SHAPES: dict[str, tuple[Field, ...]] = {
         Field("compose", "object", False, "open the composer with these fields, instead of a POST"),
     ),
 }
+
+EPOCH = "1970-01-01T00:00:00Z"
 
 _TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z")
 _SCALAR: dict[str, tuple[type, ...]] = {"str": (str,), "int": (int,), "bool": (bool,), "time": (str,), "object": (dict,)}
@@ -130,8 +133,9 @@ def problems(view: Any) -> list[str]:
                     out.append(f"{aat}: needs exactly one of post and compose")
                 if "post" not in action and ("body" in action or "hides" in action):
                     out.append(f"{aat}: body and hides go with post")
-                if "post" in action and not action["post"].startswith("/"):
-                    out.append(f"{aat}.post: {action['post']!r} is not a path")
+                # "//host" and "/\\host" are read by a browser as another host, not a path on this one.
+                if "post" in action and (not action["post"].startswith("/") or action["post"][1:2] in {"/", "\\"}):
+                    out.append(f"{aat}.post: {action['post']!r} is not a path on this host")
                 if action.get("style", "plain") not in STYLES:
                     out.append(f"{aat}.style: {action['style']!r} is not one of {STYLES}")
     return out

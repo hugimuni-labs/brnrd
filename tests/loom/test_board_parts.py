@@ -1665,3 +1665,22 @@ def test_a_board_letter_with_no_re_carries_none(parts):
     drain(parts.home, "mine", root / "loom/connectors/mine/state/in", {})
     letter = next(f for f in read_facts(parts.home) if f.id == sent["id"])
     assert "re" not in letter.data and letter.data["to"] == "thread:inbox"
+
+
+def test_compute_sends_view_yours_only_when_it_keeps_the_contract(parts, monkeypatch, capsys):
+    from brr.loom.runtime import board, views
+
+    inject_letter(parts.home.root, to="thread:web", body="first")
+    assert parts.step()
+    yours = parts.parts["view/yours"]
+    assert views.problems(yours) == [] and yours["view"] == "yours"
+    held = parts.hashes["view/yours"]
+    inject_letter(parts.home.root, to="thread:docs", body="other")
+    assert parts.step()
+    assert parts.hashes["view/yours"] == held, "a letter that moves no call leaves the view's hash"
+
+    monkeypatch.setattr(board, "yours_view", lambda threads, told: dict(yours, v=99))
+    inject_letter(parts.home.root, to="thread:web", body="third")
+    assert parts.step()
+    assert "view/yours" not in parts.parts and "view/yours" not in parts.parts["index"]["parts"]
+    assert "view/yours refused: view.v: 99 is not 1" in capsys.readouterr().err

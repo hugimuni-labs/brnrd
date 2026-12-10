@@ -1,5 +1,6 @@
 import { deepEqual, equal, ok } from 'node:assert/strict';
 import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
 import { focusLists } from './focus.ts';
 import type { Call, Letter, Thread, Wish } from './types.ts';
 
@@ -92,4 +93,23 @@ test("asks and verdicts are the resident's order, and the counts are those lists
 	equal(lists.asks[0].thread, 'first-people');
 	ok(!lists.asks.some((c) => c.call.wish === 'w-done' || c.call.wish === 'w-sent'));
 	ok(!lists.judge.some((c) => c.call.wish === 'w-old'));
+});
+
+// The same board the loom's yours_view is held to (tests/test_views.py): one fixture, one answer, two builders.
+test('focusLists gives the shared fixture its expected lists, as the loom view/yours does', () => {
+	const fx = JSON.parse(readFileSync(new URL('./yours.fixture.json', import.meta.url), 'utf8')) as {
+		threads: Thread[];
+		wishes: Wish[];
+		pending: Letter[];
+		expect: Record<'asks' | 'judge', { wish: string; thread: string; goal?: string }[]>;
+	};
+	const lists = focusLists(fx.threads, fx.wishes, fx.pending);
+	const flat = (cards: typeof lists.asks) =>
+		cards.map((c) => ({
+			wish: c.call.wish,
+			thread: c.thread,
+			...(c.goal ? { goal: c.goal } : {})
+		}));
+	deepEqual(flat(lists.asks), fx.expect.asks);
+	deepEqual(flat(lists.judge), fx.expect.judge);
 });
