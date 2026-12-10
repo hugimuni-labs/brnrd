@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium, webkit } from 'playwright';
 import { open } from './harness.mjs';
+import { fixture, reindex } from './fixture.mjs';
 
 const BRAVO = 'call:w-bravo0000000:';
 const thread = '#board > .slot.opened .column.threadcol';
@@ -58,9 +59,10 @@ for (const browserType of [chromium, webkit]) {
 			assert.equal(await selected(B), BRAVO);
 			assert.equal(await shown(B), 'bravo');
 
-			// Enter goes to the thread's box, Esc comes back
+			// Enter goes to the one box (board-lens: no second box for the thread), Esc comes back
 			await page.keyboard.press('Enter');
-			assert.equal(await active(B), 'say-thread');
+			assert.equal(await active(B), 'say');
+			assert.equal(await page.locator('textarea[id^="say"]').count(), 1, 'one box');
 			await page.keyboard.press('Escape');
 			assert.equal(await active(B), 'overview');
 			assert.equal(await shown(B), 'bravo');
@@ -85,7 +87,7 @@ for (const browserType of [chromium, webkit]) {
 
 			// Esc in the list closes the thread and the mark
 			await page.keyboard.press('Escape');
-			await page.locator('[aria-label="Main conversation timeline"]').waitFor();
+			await page.locator('#board > .slot.opened').waitFor({ state: 'detached' });
 			assert.equal(await selected(B), null);
 			assert.deepEqual(B.errors, []);
 		} finally {
@@ -101,7 +103,7 @@ for (const browserType of [chromium, webkit]) {
 			await page.locator(`${thread}[data-column="bravo"]`).waitFor();
 			assert.equal(await page.locator('.desk-chat').count(), 0, 'the chat gave way');
 			await page.keyboard.press('Enter');
-			assert.equal(await active(B), 'say-thread');
+			assert.equal(await active(B), 'say');
 			await page.keyboard.press('Escape');
 			await page.keyboard.press('Escape');
 			await page.locator('.desk-chat').waitFor();
@@ -125,7 +127,7 @@ test('chromium: a key on the picked card acts as its button does: a for Agree', 
 		assert.equal(await selected(B), BRAVO);
 		await B.page.keyboard.press('r');
 		await B.page.waitForTimeout(200);
-		assert.equal(posts.length, 0, 'r is for an ask; a delivery has no Answer');
+		assert.equal(posts.length, 0, 'r is for an ask; a delivery has no answer button');
 		await B.page.keyboard.press('a');
 		await B.page.waitForFunction(
 			() => document.querySelector('[data-yours-wish="w-bravo0000000"]') === null
@@ -133,6 +135,35 @@ test('chromium: a key on the picked card acts as its button does: a for Agree', 
 		assert.equal(posts.length, 1);
 		assert.equal(posts[0].wish, 'w-bravo0000000');
 		assert.equal(posts[0].verdict, 'agree');
+		assert.deepEqual(B.errors, []);
+	} finally {
+		await B.close();
+	}
+});
+
+// board-lens rule 3: an ask with no named replies still has its answer button (reply), so r answers every ask
+test('chromium: r on a picked ask with no named replies puts the dot on it, and the letter sent is its answer', async () => {
+	const raw = fixture();
+	delete raw['thread/inbox'].board.calls.find((c) => c.kind === 'ask').choices;
+	const B = await open({ parts: reindex(raw), viewport: { width: 1440, height: 900 } });
+	try {
+		const page = B.page;
+		const ask = page.locator('#overview [data-yours-wish="w-charlie0000000"]');
+		assert.deepEqual(await ask.locator('.actions button').allInnerTexts(), ['reply', 'later']);
+		await ask.locator('p').first().click();
+		await page.locator('#overview').focus();
+		await page.keyboard.press('r');
+		await ask.locator('[data-about-dot]').waitFor();
+		assert.equal(await active(B), 'say');
+		await page.locator('#say').fill('The grammar from the last release.');
+		const post = page.waitForRequest(
+			(r) => r.method() === 'POST' && new URL(r.url()).pathname === '/v1/loom/letters'
+		);
+		await page.locator('#compose').getByRole('button', { name: 'send', exact: true }).click();
+		const sent = (await post).postDataJSON();
+		assert.equal(sent.body, 'The grammar from the last release.');
+		assert.equal(sent.wish, 'w-charlie0000000');
+		assert.equal(sent.verdict, 'agree');
 		assert.deepEqual(B.errors, []);
 	} finally {
 		await B.close();

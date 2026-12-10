@@ -863,7 +863,8 @@ def put_loom(doc: dict[str, Any] = Body(...), principal: Principal = Depends(adm
 #: set so a thread that left the board leaves the store.
 _MAX_PARTS_GZIP = 4_000_000
 _MAX_PARTS_BYTES = 40_000_000
-_PART_KEY = re.compile(r"^(index|beads|topics|unthreaded|conversation/[0-9]{1,10}|thread/[A-Za-z0-9._-]{1,180})$")
+_PART_KEY = re.compile(
+    r"^(index|beads|topics|unthreaded|conversation/[0-9]{1,10}|thread/[A-Za-z0-9._-]{1,180}|view/(yours|work|made))$")
 
 
 #: Said to a person whose message waited past the horizon unread (Arseni's 12610, the inbox's 4lrn1).
@@ -940,6 +941,12 @@ def loom_presence(request: Request, operations: list[schemas.LetterPresence] = B
     failed = []
     for op in operations:
         event = _account_event(db, principal, op.event_id)
+        if op.verb == 'disposed':
+            # Retained events close silently; a purged or inaccessible event
+            # has no row this account can close. Replay is harmless.
+            if event is not None:
+                inbox_service.close_noted(db, event)
+            continue
         if event is None:
             failed.append(f'{op.event_id} {op.verb}: unknown event')
             continue
@@ -1023,7 +1030,7 @@ def _store_loom_parts(raw: bytes, encoding: str | None, principal: Principal, db
         keys = set(doc["keys"])
         parts = dict(doc.get("parts") or {})
         if not all(isinstance(k, str) and _PART_KEY.match(k) for k in keys | set(parts)):
-            raise ValueError("a part key is index, beads, topics, unthreaded or thread/<id>")
+            raise ValueError("a part key is index, beads, topics, unthreaded, conversation/<n>, thread/<id> or view/<name>")
         if not set(parts) <= keys:
             raise ValueError("a pushed part is not in keys")
         rows = {k: (str(v["hash"])[:64], v["part"]) for k, v in parts.items()}

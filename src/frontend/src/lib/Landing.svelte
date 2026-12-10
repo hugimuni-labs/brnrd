@@ -127,7 +127,7 @@
 			<p class="label">{slideNumber('work')} / how it works</p>
 			<h2 id="h-work">Ask once. Get the finished thing back.</h2>
 			<p class="lede">
-				You write what you want in chat, like to a colleague. It works on your machine while you do
+				You write what you want in chat, like to a colleague. It works on your computer while you do
 				something else.
 			</p>
 			<ol class="steps">
@@ -151,7 +151,7 @@
 				<h2 id="h-start">Let your work continue.</h2>
 				<div class="columns">
 					<div>
-						<h3>On your machine</h3>
+						<h3>On your computer</h3>
 						<p>
 							The loom runs locally on macOS or Linux, with your repos, your credentials and the
 							agent CLIs on the plans you already pay for.
@@ -428,7 +428,8 @@
 		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 		font-size: 0.9rem;
 		white-space: pre-wrap;
-		word-break: break-all;
+		/* break at the spaces; split a token only when it cannot fit a line */
+		overflow-wrap: anywhere;
 		background: rgb(7 8 8 / 70%);
 		border: 1px solid var(--line);
 	}

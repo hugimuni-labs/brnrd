@@ -4,6 +4,7 @@ process per thread per tick is the whole loom standing still."""
 from __future__ import annotations
 
 import subprocess
+import tempfile
 from pathlib import Path
 
 from brr.loom.runtime.home import Home
@@ -418,12 +419,28 @@ def test_live_bodies_share_boundary_stats_and_skip_start_locks(tmp_path, monkeyp
                 mkdirs.append(path)
             return mkdir(path, *args, **kwargs)
 
+        renders = []
+        render = loom._render_boundary
+
+        def counted_render(home, facts, strand, *args, **kwargs):
+            renders.append(strand)
+            return render(home, facts, strand, *args, **kwargs)
+
         monkeypatch.setattr(loom, "_stat", counted_stat)
         monkeypatch.setattr(Path, "mkdir", counted_mkdir)
+        monkeypatch.setattr(loom, "_render_boundary", counted_render)
+        # Other processes write the shared temp dir between ticks (CI runs 4 workers
+        # on one /tmp). A render's own scratch file there must not make that dir
+        # its input. File times are coarse: write until the dir's stamp moves.
+        scratch = Path(tempfile.gettempdir())
+        before = scratch.stat().st_mtime_ns
+        while scratch.stat().st_mtime_ns == before:
+            with tempfile.NamedTemporaryFile():
+                pass
         now[0] += 1
         tick_once(home, bodies, "fake", "haiku", router)
         config_checks = stats[str(home.root / "loom/config.toml")]
-        assert (config_checks, len(mkdirs)) == (1, 0)
+        assert (config_checks, len(mkdirs), renders) == (1, 0, [])
 
 
 def test_steady_live_bodies_only_do_full_work_after_the_observation_window(tmp_path, monkeypatch):

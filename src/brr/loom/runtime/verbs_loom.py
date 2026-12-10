@@ -12,6 +12,7 @@ from pathlib import Path
 from .home import Home, home_of_room, mint, resolve_home, strand_of_room
 from .jack import run as run_jack
 from .ledger import read_facts
+from .raises import choices_of
 from .loom import pending_bodies, run as run_loom
 from .port import PortError, write_reincarnate, write_send
 from .spend import parse_tokens
@@ -167,6 +168,8 @@ def _send(argv: list[str]) -> int:
     parser.add_argument("--hold", metavar="WHY", help="out-of-pattern or sender-mismatch: this send is the check")
     parser.add_argument("--for", dest="ask_for", metavar="W-ID",
                         help="a question to a person files an ask under this wish")
+    parser.add_argument("--choice", action="append", default=[], metavar="WORDS",
+                        help="with --for: a short reply the person can send with one press; repeat for each")
     parser.add_argument("--chatter-of", dest="chatter_of", default=None, help=argparse.SUPPRESS)
     parser.add_argument("--reopen", metavar="TEXT")
     parser.add_argument("--at", help="YYYY-MM-DDTHH:MM:SSZ, +<n>m, +<n>h, or +<n>d")
@@ -269,7 +272,7 @@ def _send(argv: list[str]) -> int:
             refs=tuple(args.ref or ()), body_choice=args.body_choice, spend=args.spend,
             repo_sources=args.repo, at=args.at, may_deliver=args.may_deliver,
             wish=args.wish, budget=None if args.budget is None else parse_tokens(args.budget),
-            chatter=chatter, ask_for=args.ask_for, triage=branches[0] if branches else None,
+            chatter=chatter, ask_for=args.ask_for, choices=choices_of(args.choice, args.ask_for), triage=branches[0] if branches else None,
             echo=echo, reopen=args.reopen is not None, attach=attach, page=page,
             without=args.without, not_answer=args.not_answer,
         )
@@ -338,6 +341,8 @@ def _molt(argv: list[str]) -> int:
     handover.add_argument("--why", help="leave a text note instead of a carry file")
     parser.add_argument("--fresh", action="store_true", help="start from main (requires --why)")
     parser.add_argument("--cites", metavar="LETTER_ID", help="the letter on this thread it answers: its receipt")
+    parser.add_argument("--body", metavar="SHELL[/CORE]", help="the body the next context runs on (see: runtime body)")
+    parser.add_argument("--reason", metavar="WHY", help="why that body (with --body); the board shows it")
     from .friction import SINKS
     parser.add_argument("--friction", metavar="LINE", help="what cost this gen most, recorded as brnrd runtime friction")
     parser.add_argument("--sink", choices=SINKS, help="where the friction went (with --friction)")
@@ -362,13 +367,67 @@ def _molt(argv: list[str]) -> int:
             why = args.why
             if not fresh:
                 sys.stderr.write(_stakes(room))
-        fact_id = write_reincarnate(room, why, fresh=fresh, carry=carry, cites=args.cites, friction=friction)
+        fact_id = write_reincarnate(room, why, fresh=fresh, carry=carry, cites=args.cites, friction=friction,
+                                    body=args.body, reason=args.reason)
     except (PortError, SelfError, ValueError, OSError) as exc:
         return refuse("molt", exc)
     if not fresh:
         from .reincarnate import wake_preview
         sys.stderr.write(wake_preview(room, why, carry, args.carry))
     sys.stdout.write(fact_id + "\n")
+    return 0
+
+
+def body_lines(home, facts, strand: str | None) -> list[str]:
+    """This seat's body and how it was chosen, every body it can run, and their fuel."""
+    from types import SimpleNamespace
+    from .adapters import body_label
+    from .config import load_config
+    from .ledger import kind_facts
+    from .seatmodel import seat
+    from .snapshot import bodies
+    from .usage import fuels
+    leases = [f for f in kind_facts(facts, "lease") if f.data.get("shell")]
+    mine = next((f for f in reversed(leases) if strand and f.data.get("strand") == strand), None)
+    models = {(f.data.get("strand"), f.data.get("gen")): f for f in kind_facts(facts, "seat.model")}
+    cores: dict[str, set] = {}
+    for f in leases:
+        if f.data.get("core"):
+            cores.setdefault(f.data["shell"], set()).add(f.data["core"])
+    view = SimpleNamespace(home=home, config=load_config(home.root),
+                           cores={shell: sorted(c) for shell, c in cores.items()})
+    lines = []
+    shell = ""
+    if mine is not None:
+        shell = mine.data["shell"]
+        said = seat(models, leases, strand, mine)
+        words = [body_label(shell, mine.data.get("core") or "")]
+        words += [said[k] for k in ("model", "chosen") if said.get(k)]
+        if said.get("model_was"):
+            words.append(f"was {said['model_was']}")
+        lines.append("now: " + " · ".join(words))
+    found = bodies(view)
+    if found.get("choices"):
+        lines.append("can run: " + ", ".join(
+            c + (" (default)" if c == found.get("default") else "") for c in found["choices"]))
+    fuel = fuels(home, shell)
+    if fuel:
+        lines.append(fuel)
+    lines.append('to switch: brnrd runtime molt --carry <file> --body <shell[/core]> --reason "<why>"')
+    return lines
+
+
+def _body(argv: list[str]) -> int:
+    parser = Parser(verb="body", prog="brnrd runtime body")
+    parser.add_argument("--room")
+    args = parser.parse_args(argv)
+    try:
+        room = _room(args.room)
+        home = home_of_room(room)
+        lines = body_lines(home, read_facts(home), strand_of_room(room))
+    except (PortError, ValueError, OSError) as exc:
+        return refuse("body", exc)
+    sys.stdout.write("\n".join(lines) + "\n")
     return 0
 
 

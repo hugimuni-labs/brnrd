@@ -1737,7 +1737,7 @@ class AccountDeletionOut(BaseModel):
 
 class LetterPresence(BaseModel):
     event_id: str = Field(min_length=1, max_length=64)
-    verb: Literal['seen', 'working']
+    verb: Literal['seen', 'working', 'disposed']
     on: bool = False
 
 

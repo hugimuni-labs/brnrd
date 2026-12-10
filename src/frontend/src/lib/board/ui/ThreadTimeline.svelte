@@ -23,6 +23,7 @@
 		type Pick
 	} from '../needs.ts';
 	import WishTop from './WishTop.svelte';
+	import Linked from './Linked.svelte';
 	import type { Need } from '../types.ts';
 
 	let {
@@ -39,6 +40,9 @@
 		provenance?: boolean;
 	} = $props();
 	const b = board();
+	const dotted = (n: { letter?: { id: string } | null; call?: { wish: string } | null }) =>
+		(!!n.letter && b.replying?.id === n.letter.id) ||
+		(!!n.call && (b.answering === n.call.wish || b.armed === n.call.wish));
 	// a wish's requirement rows ride on the board's wish, whatever shape the timeline was handed
 	const needsOf = $derived(
 		new Map((b.model?.wishes ?? []).filter((w) => w.needs?.total).map((w) => [w.wish, w]))
@@ -98,6 +102,11 @@
 	const numberOn = (wish: string) => numbers.get(wish) ?? ((n: number) => n);
 	const known = $derived(timelineLetters(wishes, letters, b.model?.byId ?? new Map()));
 	const nodes = $derived(timeline(t, wishes, known, calls, b.pending));
+	// the letters with a card on this page: a picked row's line can reach only these; the rest it names in place
+	const onPage = $derived(
+		new Set(nodes.flatMap((n) => ('mark' in n && n.letter ? [n.letter.id] : [])))
+	);
+	const here = (letter: string) => onPage.has(letter);
 
 	let list = $state<HTMLOListElement>();
 	const graph = $derived(
@@ -215,7 +224,7 @@
 	{#if edges.length}<TraceLines {list} {edges} />{/if}
 	{#if tops.length}
 		<li class="wish-tops">
-			{#each tops as w (w.wish)}<WishTop {w} bind:picked lit={litRow} />{/each}
+			{#each tops as w (w.wish)}<WishTop {w} bind:picked lit={litRow} {here} />{/each}
 		</li>
 	{/if}
 	{#each nodes as n (n.id)}
@@ -241,7 +250,15 @@
 				data-letter={n.letter?.id}
 				data-wish={n.wish}
 				data-item={n.item}
+				class:about-on={dotted(n)}
 			>
+				<!-- the box's dot (board-lens): a reply to this letter, or an answer or correction of this call -->
+				{#if dotted(n)}<span
+						class="about-dot"
+						data-about-dot
+						style:--dot={b.aboutColour}
+						aria-hidden="true"
+					></span>{/if}
 				{#if provenance}
 					<button
 						type="button"
@@ -273,19 +290,25 @@
 						{#if n.at}<time datetime={n.at}>{timeLabel(n.at, b.now)}</time>{/if}
 					</div>
 					{#if b.phone && n.letter}
-						<p class="phone-letter">{n.line || 'Attachment'}</p>
+						<p class="phone-letter">
+							{#if n.line}<Linked text={n.line} />{:else}Attachment{/if}
+						</p>
 						{#if trace.selected === n.id}
 							<div class="expanded-letter">
-								<p>{n.line || 'Attachment'}</p>
+								<p>
+									{#if n.line}<Linked text={n.line} />{:else}Attachment{/if}
+								</p>
 								<small>{n.letter.id}</small>
 							</div>
 						{/if}
 					{:else if n.letter && (n.line.length > 200 || n.line.split('\n').length > 3)}
 						<details>
 							<summary>{n.line.split('\n')[0].slice(0, 100)}…</summary>
-							<p>{n.line}</p>
+							<p><Linked text={n.line} /></p>
 						</details>
-					{:else}<p>{n.line || (n.letter ? 'Attachment' : '')}</p>{/if}
+					{:else}<p>
+							{#if n.line}<Linked text={n.line} />{:else if n.letter}Attachment{/if}
+						</p>{/if}
 					{#if n.letter && changes.get(n.letter.id)}
 						{#each changes.get(n.letter.id)! as c (c.wish)}
 							<button

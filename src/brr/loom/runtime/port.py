@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -304,6 +305,30 @@ def _letter_lines(letter: Fact, reply: str, compact: bool,
 MOVING = frozenset({"working", "holding", "paced", "pending", "unidentified"})
 
 
+@dataclass
+class BoundaryText:
+    """A rendered boundary with slots for the two accounting fields."""
+
+    header: str
+    status: str
+    before_over: str
+    after_over: str
+    _display: tuple[str, str] | None = field(default=None, init=False)
+    _text: str = field(default="", init=False)
+
+    def with_budget(self, budget: str = "", over: str = "") -> str:
+        display = (budget, over)
+        if self._display != display:
+            budget_suffix = f" · {budget}" if budget else ""
+            over_line = f"{over}\n" if over else ""
+            self._text = (
+                f"{self.header}{budget_suffix}{self.status}\n"
+                f"{self.before_over}{over_line}{self.after_over}"
+            )
+            self._display = display
+        return self._text
+
+
 def render_boundary(strand: str, gen: int, thread: str, letters: list[Fact],
                     shown: set[str], sender_threads: dict[str, str], fuel: str = "",
                     settled: str | None = None,
@@ -318,7 +343,8 @@ def render_boundary(strand: str, gen: int, thread: str, letters: list[Fact],
                     done: str = "", room: str = "", cited: str = "", idle: str = "",
                     park_reminder: str = "", next_wake: str = "",
                     waits: tuple[str, ...] | list[str] = (), held_next: str = "",
-                    rest_price: str = "", pace: str = "") -> str:
+                    rest_price: str = "", pace: str = "",
+                    defer_budget: bool = False) -> str | BoundaryText:
     """Shown letters keep their first line, reply context and attachments when compacted.
 
     ``budget`` sits before the plan: the jack compares what follows `` · plan ``,
@@ -332,8 +358,7 @@ def render_boundary(strand: str, gen: int, thread: str, letters: list[Fact],
         f"<!-- port {strand} gen {gen} · {clock()} · owed "
         + " ".join(str(letter.data['id']) for letter in letters) + " -->",
         f"status: thread {thread}"
-        + (f" · {fuel}" if fuel else "") + (f" · {budget}" if budget else "")
-        + (f" · {plan}" if plan else ""),
+        + (f" · {fuel}" if fuel else ""),
         "owed:",
     ]
     lines[2:2] = waits
@@ -361,8 +386,8 @@ def render_boundary(strand: str, gen: int, thread: str, letters: list[Fact],
     if face:
         # Its own line, never after `` · plan``: a proposal is not news that wakes a held body.
         lines.insert(2, face)
-    if over:
-        lines.insert(2, over)
+    over_slot = object()
+    lines.insert(2, over_slot)
     if repaired:
         lines.insert(2, repaired)
     if library:
@@ -416,7 +441,14 @@ def render_boundary(strand: str, gen: int, thread: str, letters: list[Fact],
     if held_next:
         lines.append(f"held next: {held_next}")
     lines.append("")
-    return "\n".join(lines)
+    over_index = lines.index(over_slot)
+    text = BoundaryText(
+        "\n".join(lines[:2]),
+        f" · {plan}" if plan else "",
+        "".join(f"{line}\n" for line in lines[2:over_index]),
+        "\n".join(lines[over_index + 1:]),
+    )
+    return text if defer_budget else text.with_budget(budget, over)
 
 
 def parse_frontmatter(text: str) -> dict[str, str]:
@@ -669,6 +701,26 @@ def _refuse_unopened(room: Path, re: str) -> None:
         + ". It is part of the letter: open it, then send again (a second send goes as written).")
 
 
+def _newest_router(facts) -> tuple[int, str] | None:
+    """The newest router gen this ledger shows, and the install that holds it."""
+    from .ledger import kind_facts
+    newest = None
+    for fact in kind_facts(facts, "router"):
+        try:
+            gen = int(fact.data["gen"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if newest is None or gen > newest[0]:
+            newest = (gen, str(fact.data.get("install") or ""))
+    return newest
+
+
+def _newest_router_gen(facts) -> int | None:
+    """The newest router gen this ledger shows: what a channel letter is drafted under."""
+    newest = _newest_router(facts)
+    return newest[0] if newest else None
+
+
 def write_send(room: Path, *, to: str, sender: str, body: str = "",
                re: str | None = None, note: str | None = None,
                clean: bool = False, kind: str | None = None,
@@ -679,7 +731,8 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
                wish: str | tuple | list | None = None,
                budget: int | None = None, chatter: list[str] | None = None,
                echo: list[str] | None = None, reopen: bool = False,
-               ask_for: str | None = None, attach: str | None = None,
+               ask_for: str | None = None, choices: tuple[str, ...] | list[str] = (),
+               attach: str | None = None,
                triage: tuple[str, str] | None = None, receipt: bool = False,
                may_deliver: bool = False, page: tuple[str, str] | None = None,
                without: str | None = None, not_answer: tuple[str, ...] | list[str] | None = None) -> str:
@@ -704,6 +757,7 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
     for a correction, a silent letter or a held one.
     """
     home = home_of_room(Path(room))
+    queued, captured = False, None
     if re and re.startswith("draft:"):
         raise PortError("send: a draft accepts only a draft comment")
     if spend and body_choice is not None:
@@ -715,9 +769,27 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         refusal = door_refusal(room) if note is None and reincarnate is None and not receipt else None
         if refusal:
             raise PortError("send: " + refusal)
-        if _fenced(home, read_facts(home)):
+        from .loom import _handed_away
+        seen = read_facts(home)
+        if _handed_away(home, seen):
             raise PortError(
-                "send: this machine lost the inbox lease; a letter to a person "
+                "send: this machine handed the inbox lease to another; a letter to a person "
+                "would go out from here. Send to a thread or land with send-self."
+            )
+        # A lapse is not a refusal: the words are kept in port/out (the reaper
+        # leaves a room whose outbox is not empty) under the router gen seen
+        # now. The loom sends them once this install holds every gen since
+        # (Router._held_since); another install's gen in between holds them
+        # for review as stale-speech, never re-stamped. Only this install's
+        # own lapse queues: once another install's gen is the newest here, a
+        # gen stamped now would be the new holder's, and it would send at once.
+        queued = _fenced(home, seen)
+        newest = _newest_router(seen)
+        captured = newest[0] if newest else None
+        if queued and (newest is None or newest[1] != home.install_id()):
+            held = f"router gen {newest[0]} is {newest[1] or 'unknown'}'s" if newest else "no router gen is known"
+            raise PortError(
+                f"send: this machine does not hold the inbox lease ({held}); a letter to a person "
                 "would go out from here. Send to a thread or land with send-self."
             )
     opening = None
@@ -993,9 +1065,14 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
             refuse(facts, Path(room), links)
             ask = None if chatter is not None else capture(
                 facts, by="strand:" + sender, thread=sender_threads(facts).get(sender),
-                main=home.main_thread(), body=body, links=links, ask_for=ask_for)
+                main=home.main_thread(), body=body, links=links, ask_for=ask_for,
+                choices=choices)
         except ValueError as exc:
             raise PortError(str(exc) if isinstance(exc, RaiseError) else f"send: {exc}") from exc
+        if ask is None and choices:
+            raise PortError("send: --choice names the replies of the ask this letter files, and it files none "
+                            "(it raises an ask already open, or asks nothing): restate that ask's choices with "
+                            "`ask \"<its line>\" --for <wish> --choice …`")
         if ask is not None:
             admit(ask)
             wish_stamps.append(ask)
@@ -1039,6 +1116,8 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         "kind": "note" if note is not None else "letter",
         "id": letter_id, "to": to, "from": sender,
     }
+    if is_channel(to) and note is None and captured is not None:
+        fields["router_gen"] = str(captured)
     if re and note is None and body.strip() and re in letters:
         from .dispositions import is_person
         if is_person(letters[re]):
@@ -1116,6 +1195,10 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         # The send door: a letter to a person's channel, recorded with its mark (refused above without one).
         from .audit import passage
         passage(Path(room), "send", "letter", to)
+        if queued:
+            print(f"Queued for delivery: this install's inbox lease (router gen {captured}) has lapsed. "
+                  "The letter goes out when this install holds the lease again; if another machine "
+                  "takes over first, it is held for review and sent by no one.", file=sys.stderr)
     return letter_id
 
 
@@ -1240,10 +1323,26 @@ def _carried(home, facts, stamped, re, target, sender, without=None) -> tuple[li
 
 def write_reincarnate(room: Path, why: str, *, fresh: bool = False,
                       cites: str | None = None, carry: str | None = None,
-                      friction: dict | None = None) -> str:
-    """Record a molt using the existing reincarnate wire and ledger kind."""
+                      friction: dict | None = None, body: str | None = None,
+                      reason: str | None = None) -> str:
+    """Record a molt using the existing reincarnate wire and ledger kind.
+
+    ``body`` names the successor's ``shell/core`` and ``reason`` says why: the
+    next lease on this thread runs it, and the board says "chosen by brnrd".
+    """
     if not why:
         raise PortError("molt: --why is empty")
+    if body is not None:
+        from .adapters import body_label, parse_body
+        try:
+            body = body_label(*parse_body(body))
+        except ValueError as exc:
+            raise PortError(f"molt: {exc}") from exc
+        reason = " ".join(str(reason or "").split())
+        if not reason:
+            raise PortError('molt: --body needs --reason "<why this body>"')
+    elif reason:
+        raise PortError("molt: --reason explains a --body")
     from .ledger import read_facts
     from .project import sender_threads
     from .merge import send_to_self
@@ -1302,6 +1401,10 @@ def write_reincarnate(room: Path, why: str, *, fresh: bool = False,
         fields["fresh"] = "true"
     if cites:
         fields["cites"] = cites
+    if body is not None:
+        # `body` in a port file is its text; the choice travels as `next_body`.
+        fields["next_body"] = body
+        fields["body_reason"] = reason
     if friction is not None:
         from .friction import room_gen, facts_for
         from .ledger import append
@@ -1496,6 +1599,11 @@ def fact_from_port(fm: dict[str, str], strand: str, gen: int | None,
                 data["label"] = sender.as_dict()
         if fm.get("sent_at"):
             data["sent_at"] = float(fm["sent_at"])
+        if fm.get("router_gen") and is_channel(data["to"]):
+            try:
+                data["router_gen"] = int(fm["router_gen"])
+            except ValueError as exc:
+                raise PortError(f"letter {fact_id}: router_gen {fm['router_gen']!r} is not a gen") from exc
         return Fact(kind="letter", by=f"strand:{strand}", data=data, id=fact_id)
     if kind == "note":
         if not fm.get("re") or not fm.get("note"):
@@ -1531,6 +1639,7 @@ def fact_from_port(fm: dict[str, str], strand: str, gen: int | None,
                   **({"cites": fm["cites"]} if fm.get("cites") else {}),
                   **({"context": int(fm["context"])} if fm.get("context", "").isdigit() else {}),
                   **({"carry": fm["carry"]} if "carry" in fm else {}),
+                  **({"body": fm["next_body"], "body_reason": fm.get("body_reason", "")} if fm.get("next_body") else {}),
                   **({"friction": {"id": fm["friction"], "line": fm.get("friction_line", ""),
                                    "sink": fm.get("friction_sink", "")}} if fm.get("friction") else {})},
         )

@@ -184,3 +184,45 @@ def test_the_owner_table_reads_a_letter_about_open_asks(ledger):
     table = letter_owners(view, main_snapshot(home))
     assert cut in table
     letters_for(view, main_snapshot(home), "work")
+
+
+def test_a_question_names_its_short_replies_with_choice(ledger):
+    """board-lens rule 3: each --choice is a button on his card that sends its words; none is the default."""
+    home, seat = ledger
+    channel(home)
+    root = person_wish(home, seat, "Ship the parser")
+    command(home, seat, "send", "--to", TO, "--for", root, "--choice", "merge", "--choice", "not yet",
+            "Parser is green.\nMerge it now?")
+    ask, = asks(home)
+    assert ask.choices == ["merge", "not yet"]
+    for refused, why in ((["--choice", "other"], "the card's own button"), (["--choice", " "], "empty"),
+                         (["--choice", "x" * 41], "at most 40 characters")):
+        assert why in command(home, seat, "send", "--to", TO, "--for", root, *refused, "Again?", ok=False)
+    assert "--choice goes with --for" in command(home, seat, "send", "--to", TO, "--choice", "yes", "Fine?",
+                                                 ok=False)
+    assert len(asks(home)) == 1
+    # a letter that files no ask (no question, or one already open) gives the choices nothing to sit on: refused,
+    # never dropped
+    assert "it files none" in command(home, seat, "send", "--to", TO, "--for", root, "--choice", "now",
+                                      "Parser is green.", ok=False)
+
+
+def test_choices_added_to_an_ask_he_already_has_are_not_mailed_again(ledger):
+    """12-10: twelve asks filed by send --for had no choices; adding them with the ask verb re-sent each to him.
+    A restated ask the person already has in their chat rides on the wish alone, and the card shows the choices."""
+    home, seat = ledger
+    channel(home)
+    (home.root / "self/people/ada").mkdir(parents=True)
+    (home.root / "self/people/ada/channels.toml").write_text('channels = ["mine:42"]\n')
+    root = person_wish(home, seat, "Ship the parser")
+    command(home, seat, "send", "--to", TO, "--for", root, "Parser is green.\nMerge it now?")
+    ask, = asks(home)
+    before = sorted((seat / "port" / "out").iterdir())
+    out = cli(["ask", "Merge it now?", "--for", root, "--choice", "merge", "--choice", "not yet",
+               "--room", str(seat)])
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip() == ask.id
+    assert sorted((seat / "port" / "out").iterdir()) == before
+    assert "already sent to" in out.stderr
+    again, = asks(home)
+    assert again.choices == ["merge", "not yet"]

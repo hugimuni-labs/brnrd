@@ -69,6 +69,7 @@ from .models import (
     TgPairCode,
     Token,
     BillingLedgerEntry,
+    ViewSeen,
 )
 
 # Every row is reached through one of four id sets, and the order below is
@@ -227,6 +228,7 @@ def delete_account(db: Session, settings: Settings, account: Account) -> Deletio
         _in(LoomPart.daemon_id, daemon_ids),
         _in(LoomPart.repo_id, repo_ids),
     )
+    db.execute(delete(ViewSeen).where(ViewSeen.account_id == account_id))
     # No foreign key (see LivePage): the bytes still go with the account.
     db.execute(delete(LivePage).where(LivePage.account_id == account_id))
     db.execute(delete(LivePageVersion).where(LivePageVersion.account_id == account_id))

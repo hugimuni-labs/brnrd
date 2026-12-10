@@ -5,12 +5,13 @@ import {
 	leftFor,
 	letterChanges,
 	rowChain,
+	rowLetter,
 	rowLetters,
 	rowsTitle,
 	screenNumber,
 	threadRows
 } from './needs.ts';
-import type { Wish } from './types.ts';
+import type { Letter, Wish } from './types.ts';
 
 const wish = (id: string, thread: string, extra: Partial<Wish> = {}): Wish => ({
 	wish: id,
@@ -142,4 +143,35 @@ test('a row chains back through the rows it rewrote, and its letters are theirs 
 		rowChain(loop, loop[0]).map((r) => r.n),
 		[1, 2]
 	);
+});
+
+test("a row's letter reads from the page when held, else from its bead; never the raw id", () => {
+	const held = {
+		id: 's-a/1',
+		from: 'person:arseni',
+		at: '2026-12-07T17:38:43Z',
+		body: '> an earlier line\nYou are right I was logged in as brnrd-bot'
+	} as Letter;
+	deepEqual(rowLetter('s-a/1', held, undefined, { arseni: 'Arseni' }), {
+		from: 'Arseni',
+		at: '2026-12-07T17:38:43Z',
+		words: 'You are right I was logged in as brnrd-…'
+	});
+	const id = 'letter:cloud:telegram:155783668:12777';
+	const bead: [string, string, string, string, string] = [
+		's-b/2',
+		're',
+		'person:arseni',
+		'2026-12-07T17:38:43Z',
+		'You are right I was logged in as brnrd-bot gh account'
+	];
+	deepEqual(rowLetter(id, undefined, bead, { arseni: 'Arseni' }, 80), {
+		from: 'Arseni',
+		at: '2026-12-07T17:38:43Z',
+		words: 'You are right I was logged in as brnrd-bot gh account'
+	});
+	equal(rowLetter(id, undefined, undefined), null);
+	// a label the loom cut at its 80 characters says so
+	const cut = rowLetter(id, undefined, [null, null, 'person:arseni', null, 'x'.repeat(80)], {}, 80);
+	equal(cut?.words, 'x'.repeat(79) + '…');
 });

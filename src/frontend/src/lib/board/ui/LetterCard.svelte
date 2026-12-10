@@ -31,7 +31,7 @@
 	const isLinked = $derived(b.linked.has(l.id) && b.sel !== l.id);
 	// a message of mine he can answer: a swipe left on it, or its control on hover or focus (reply.ts)
 	const mine = $derived(!l.person && !l.notice && l.from !== 'loom' && !l.pendingNote);
-	const reply = () => b.startReply(l);
+	const reply = () => b.startReply(l, col);
 	let quoteOpen = $state(false);
 	function press() {
 		if (shut || (internal(l) && inbox && !l.re)) return b.toggle(b.open, 'l:' + l.id);
@@ -60,11 +60,18 @@
 	class:sel={isSel}
 	class:highlight={b.highlight === l.id}
 	class:linked={isLinked}
+	class:about-on={b.replying?.id === l.id}
 	style:--h={mark.thread ? hue(mark.thread) : ME}
 	style:--line={mark.line}
 	onclick={press}
 	use:replyGesture={mine ? reply : null}
 >
+	{#if b.replying?.id === l.id}<span
+			class="about-dot"
+			data-about-dot
+			style:--dot={b.aboutColour}
+			aria-hidden="true"
+		></span>{/if}
 	<!-- his letter: processed once the loom says so (board.py's one rule), sent until then and while it is pending -->
 	<Mark
 		m={{

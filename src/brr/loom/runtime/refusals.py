@@ -70,6 +70,8 @@ FLAGS: dict[str, list[tuple[str, str]]] = {
     "machines": [("prefer", "machines prefer <install>")],
     "face": [("nothing is proposed", "face b·w·d")],
     "publish": [("--pr", "publish <repo> --pr <n>"), ("--merged", "publish <repo> --merged <n>")],
+    "molt": [("--reason", 'molt --carry <file> --body claude/sonnet --reason "<why this body>"'),
+             ("--body", 'molt --carry <file> --body claude/sonnet --reason "<why this body>"')],
 }
 
 VERB: dict[str, str] = {
@@ -81,6 +83,7 @@ VERB: dict[str, str] = {
     "send": 'send --re <letter id> --to thread:inbox "reply"',
     "settle": 'settle <thread> --why "what it became"',
     "molt": "molt --carry <file>",
+    "body": "body",
     "block": "block --cites <letter id> --until <w-id>",
     "friction": 'friction "<what cost you>" --sink upstream --at memory/scars/<domain>/<slug>.md',
     "rest": 'rest --why "<why the runnable work can wait>"',

@@ -58,6 +58,8 @@ export const sceneSettings = {
 	matter: 'obsidian',
 	mirror: 2.6,
 	polish: 0.1,
+	// chosen by eye on 2026-12-09 from 0, 0.5, 1 and 1.5 inside the wheel, at 390 and 1440 wide:
+	// below 1 the near plates mirror hard, busy edges; above it they turn milky and stop reading as a mirror
 	smear: 1,
 	dashes: 0,
 	dashSize: 1,

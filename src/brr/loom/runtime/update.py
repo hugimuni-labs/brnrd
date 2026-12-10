@@ -103,8 +103,19 @@ def slug(url: str) -> str | None:
     return path if path.count("/") == 1 else None
 
 
+def gh_login() -> str:
+    """This machine's gh token; ``""`` when gh is missing or signed out."""
+    try:
+        gh = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True,
+                            timeout=20, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return gh.stdout.strip() if gh.returncode == 0 else ""
+
+
 class GitHubChecks:
-    """A commit's check runs, read with the home's forge token or the machine's gh login."""
+    """A commit's check runs, read with the home's forge token, else the machine's gh
+    login, else no token: GitHub's public API reads a public repository's checks."""
 
     def __init__(self, forge_token: str | None, token: str | None = None):
         #: ``token``, when given, is the value itself; ``""`` reads a public repository with none.
@@ -115,8 +126,9 @@ class GitHubChecks:
             return self.token
         if self.forge_token:
             return resolve_secret(self.forge_token)
-        return subprocess.run(["gh", "auth", "token"], capture_output=True, text=True,
-                              timeout=20, check=True).stdout.strip()
+        # A stranger who never ran `gh auth login` follows main anonymously; a raise
+        # here was re-raised every tick and reached their chat (stranger-walk, snag 2).
+        return gh_login()
 
     def _get(self, repo: str, path: str) -> dict:
         token = self._token()
@@ -545,6 +557,7 @@ def moved_line(facts, strand: str, gen: int, install: str) -> str:
 def wake_line(facts, install: str, root: Path) -> str:
     """``loom:`` for a wake: the commit this loom runs against main as last fetched,
     the pull requests main holds that it has not loaded, and what its last move loaded."""
+    from .entry import VERB
     from .ledger import kind_facts
     running = next((str(f.data["commit"]) for f in reversed(kind_facts(facts, "loom.started"))
                     if f.data.get("install") == install and f.data.get("commit")), "")
@@ -561,7 +574,8 @@ def wake_line(facts, install: str, root: Path) -> str:
         main = (f"{name} {tip[:8]} is {count} commit{'s' * (count != '1')} ahead"
                 + (f", not loaded: {', '.join(pending)}" if pending else ""))
     last = next((f for f in reversed(kind_facts(facts, "loom.moved")) if f.data.get("install") == install), None)
-    return f"loom: runs {running[:8]}; {main}" + (f"; last {moved_text(last)}" if last else "") + "\n"
+    return (f"loom: runs {running[:8]}; {main}" + (f"; last {moved_text(last)}" if last else "")
+            + f"; where its code lives and how a change reaches it: `{VERB} lib list`\n")
 
 
 @lru_cache(maxsize=8)

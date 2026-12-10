@@ -1233,14 +1233,18 @@ def _may_ingest(home: Home, strand: str, facts: list[Fact], ttl: float) -> bool:
 
 
 def _stamp_router(fact: Fact, facts: list[Fact]) -> None:
-    if fact.kind != "letter" or not is_channel(fact.data.get("to")):
+    """A channel letter carries the router gen it was drafted under.
+
+    ``write_send`` stamps it at capture; only a letter without one (an older
+    port file, or none visible then) takes the newest gen at ingest. A later
+    gen at ingest is never stamped over the capture: that would let another
+    install's router send words drafted under this one's."""
+    if fact.kind != "letter" or not is_channel(fact.data.get("to")) or "router_gen" in fact.data:
         return
-    gens = [
-        int(item.data["gen"]) for item in kind_facts(facts, "router")
-        if item.kind == "router" and "gen" in item.data
-    ]
-    if gens:
-        fact.data["router_gen"] = max(gens)
+    from .port import _newest_router_gen
+    gen = _newest_router_gen(facts)
+    if gen is not None:
+        fact.data["router_gen"] = gen
 
 
 #: Outboxes last read with nothing to ingest, by their (inode, mtime) then.
@@ -1422,6 +1426,10 @@ def provenance(letter: Fact, owner: set[str]) -> str:
 def _budget(home: Home, thread: str, facts, strand: str | None = None) -> dict[str, str]:
     """``spent/allocation`` for the status line, and the fact once past it."""
     over = _over(home, thread, facts, strand)
+    return _budget_lines(over)
+
+
+def _budget_lines(over) -> dict[str, str]:
     return {"budget": over["budget"], "over": over["line"]} if over else {}
 
 
@@ -1451,7 +1459,7 @@ def _over(home: Home, thread: str, facts, strand: str | None) -> dict:
     return out
 
 
-def _over_notice(home: Home, facts, thread: str, strand: str) -> None:
+def _over_notice(home: Home, facts, thread: str, strand: str) -> dict[str, str] | None:
     """At the crossing the door hears it once per allocation: a raise then a new breach is news."""
     from .spend import over_notice
     try:
@@ -1461,9 +1469,11 @@ def _over_notice(home: Home, facts, thread: str, strand: str) -> None:
     if over.get("line"):
         what, can = over_notice(thread, over["spent"], over["allocated"], over["boot"])
         notice(home, facts, "over", f"{thread}:{over['allocated']}", what, can, thread=over["door"])
+    return _budget_lines(over)
 
 
 def _release(home, facts, strand, thread, gen):
+    _BOUNDARY_BUDGETS.pop(home.room(strand), None)
     facts.append(_record(home, "released", {
         "thread": thread, "strand": strand, "gen": gen,
         "why": "body ended", "install": home.install_id(),
@@ -2263,7 +2273,7 @@ def _wake_selection(facts, thread):
     """
     if isinstance(facts, LedgerView):
         key = ("wake-choice", thread)
-        revision = tuple(len(facts.by_kind[k]) for k in ("lease", "letter.disposed", "body.moved"))
+        revision = tuple(len(facts.by_kind[k]) for k in ("lease", "letter.disposed", "body.moved", "reincarnate"))
         prior = facts.cache.get(key)
         if prior is not None and prior[0] == revision:
             return prior[1]
@@ -2277,12 +2287,26 @@ def _uncached_wake_choice(facts, thread):
     from .adapters import parse_body
 
     move = None
-    for f in reversed(facts):
+    moved_at = None
+    chosen = {}  # (strand, gen) -> (age, its newest molt naming a body); a molt names no thread, its lease does
+    for age, f in enumerate(reversed(facts)):
+        if f.kind == "reincarnate" and f.data.get("body"):
+            chosen.setdefault((f.data.get("strand"), f.data.get("gen")), (age, f))
         if f.data.get("thread") == thread:
             if f.kind == "lease":
+                age_molt = chosen.get((f.data.get("strand"), f.data.get("gen")))
+                # The newer of a molt's choice and a move on fuel wins.
+                if age_molt is not None and (moved_at is None or age_molt[0] < moved_at):
+                    molt = age_molt[1]
+                    try:
+                        body = parse_body(molt.data["body"])
+                    except ValueError:
+                        break
+                    why = str(molt.data.get("body_reason") or "").strip()
+                    return *body, "chosen by brnrd" + (f": {why}" if why else "")
                 break
             if f.kind == "body.moved" and move is None:
-                move = (f.data["to_shell"], f.data["to_core"], "quota recovery")
+                move, moved_at = (f.data["to_shell"], f.data["to_core"], "quota recovery"), age
         if f.kind == "letter.disposed" and f.by.startswith("loom:"):
             for d in reversed(f.data.get("dispositions", ())):
                 if d.get("thread") == thread and d.get("body"):
@@ -2354,8 +2378,15 @@ def _note_read(event, args):
         # A module first imported inside a render opens its source and writes
         # or reads its bytecode. Neither is an input of the text, and another
         # process importing the same module rewrites the .pyc under a kept render.
-        if not (path.endswith(".py") or _BYTECODE in path):
-            reading[1].add(path)
+        if path.endswith(".py") or _BYTECODE in path:
+            return
+        # A scratch file the render makes (git's stderr in threads._newest) sits
+        # in the temp dir and is gone when it returns. Neither it nor that dir is
+        # an input, and every process on the machine moves the dir's mtime.
+        scratch = tempfile.tempdir
+        if scratch and (path == scratch or os.path.dirname(path) == scratch):
+            return
+        reading[1].add(path)
 
 
 sys.addaudithook(_note_read)
@@ -2402,16 +2433,37 @@ def _rendered(facts, key, render):
     return text
 
 
+# Keep the last budget display per live room so an unchanged boundary is
+# still a single cached render. A new generation starts without a display.
+_BOUNDARY_BUDGETS: dict[Path, tuple[int, dict[str, str]]] = {}
+
+
 def _boundary(home, facts, strand, gen, context):
-    _over_notice(home, facts, context.thread, strand)
+    room = home.room(strand)
+    budget_gen, budget = _BOUNDARY_BUDGETS.get(room, (gen, {}))
+    prior = budget if budget_gen == gen else {}
+    def render():
+        return _render_boundary(home, facts, strand, gen, context, defer_budget=True)
+
     if isinstance(facts, LedgerView):
         # The view is replaced on repair and only appended to otherwise; a
         # renewal is the one append no boundary reads.
         key = (strand, gen, facts.semantic_revision, context.thread, context.fuel, context.why)
-        text = _rendered(facts, key, lambda: _render_boundary(home, facts, strand, gen, context))
+        boundary = _rendered(facts, key, render)
     else:
-        text = _render_boundary(home, facts, strand, gen, context)
-    path = home.room(strand) / "port/in/boundary.md"
+        boundary = render()
+    path = room / "port/in/boundary.md"
+    _write_boundary(path, boundary.with_budget(**prior))
+
+    # Accounting can read transcripts and rebuild the allocation projection.
+    # Publish mail before either, then refresh the display only if it changed.
+    current = _over_notice(home, facts, context.thread, strand)
+    if current is not None and current != prior:
+        atomic_write(path, boundary.with_budget(**current))
+        _BOUNDARY_BUDGETS[room] = (gen, current)
+
+
+def _write_boundary(path, text):
     if not path.is_file() or path.read_text() != text:
         atomic_write(path, text)
     else:
@@ -2448,14 +2500,14 @@ def _pace_line(home, facts, context) -> str:
     return lines_for(home, facts, getattr(context, "shell", "") or "", context.thread)
 
 
-def _render_boundary(home, facts, strand, gen, context):
+def _render_boundary(home, facts, strand, gen, context, *, defer_budget=False):
     # One main for the whole render: parked wishes ask it once each otherwise.
     from .home import one_main
     with one_main():
-        return _render_boundary_once(home, facts, strand, gen, context)
+        return _render_boundary_once(home, facts, strand, gen, context, defer_budget=defer_budget)
 
 
-def _render_boundary_once(home, facts, strand, gen, context):
+def _render_boundary_once(home, facts, strand, gen, context, *, defer_budget=False):
     from .threads import thread_table
     main, state = main_snapshot(home), fold(facts)
     owed = letters_for(facts, main, context.thread)
@@ -2484,7 +2536,8 @@ def _render_boundary_once(home, facts, strand, gen, context):
         left=_left(facts, context.thread, strand),
         pace=_pace_line(home, facts, context),
         **_pull(home, facts, context.thread, strand, home.room(strand)),
-        **_budget(home, context.thread, facts, strand),
+        defer_budget=defer_budget,
+        **({} if defer_budget else _budget(home, context.thread, facts, strand)),
     )
     return text
 

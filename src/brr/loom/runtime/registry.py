@@ -75,7 +75,7 @@ REGISTRY = (
     _kind("body.stopped",      "body",    "strand gen pid why",                               "loom",        "machine", once=True),
     _kind("body.unidentified", "body",    "strand gen pid why",                               "loom",        "machine"),
     _kind("body.exited",       "body",    "strand gen code why? failure_origin? failure_letters?",                             "loom",        "global",  once=True),
-    _kind("wish",              "wish",    "wish says from line thread parent? rec? kind? answered_by? friction? ask_type? steps?",     "strand person loom", "global"),
+    _kind("wish",              "wish",    "wish says from line thread parent? rec? kind? answered_by? choices? friction? ask_type? steps?",     "strand person loom", "global"),
     _kind("ask.presentation",  "wish",    "wish ask_type steps rec",                        "strand person", "global"),
     _kind("ask.deferred",      "wish",    "wish seconds",                                    "loom",        "global"),
     _kind("ask.answer",        "wish",    "wish as ref",                                      "strand person loom", "global"),
@@ -97,7 +97,7 @@ REGISTRY = (
     _kind("lease",             "thread",  "thread strand gen install router_gen shell core repos parent? pin? body_source?", "loom", "global", once=True),
     _kind("released",          "thread",  "thread strand gen why install router_gen?",        "loom",        "global",  once=True),
     _kind("shown",             "letter",  "strand gen ids wait? read?",                             "loom strand", "global"),
-    _kind("reincarnate",              "letter",  "strand gen why fresh? cites? carry? friction?",    "strand",      "global"),
+    _kind("reincarnate",              "letter",  "strand gen why fresh? cites? carry? friction? body? body_reason?", "strand",      "global"),
     # What cost a body, and the sink it went to (friction.py); an own wish names it back.
     _kind("friction",          "friction", "line sink thread strand version install at? gen? wish? home?", "strand", "global"),
     # A person's hold on the molt (blocks.py): the body sets it from their letter.

@@ -71,7 +71,7 @@ def drop(home, name, ident='one'):
 def pending_presence(home, name, authorize):
     worker = Presence(home, authorize=authorize)
     row = dict(channel=f'channel:{name}/42', chat='42', native='one', at=time.time())
-    worker.snapshot = {'one': row}, {'one': row}
+    worker.snapshot = {'one': row}, {'one': row}, {}
     return worker
 
 
@@ -97,7 +97,7 @@ def test_owner_holder_receives_sends_and_loss_fences_all_boundaries(pair, wires)
     assert router.authority.release(router.lease)
     before = len(effects)
     inputs.step()
-    worker.snapshot = {'two': dict(channel='channel:telegram/42')}, {}
+    worker.snapshot = {'two': dict(channel='channel:telegram/42')}, {}, {}
     worker.flush()  # also suppresses queued working-off
     assert retained.exists() and len(stops) == 2
     assert speak(a, router.lease, 'lost-send', 'no', channel='channel:telegram/42',

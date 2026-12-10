@@ -67,6 +67,9 @@
 				<h1 class="mt-2 font-mono text-2xl font-semibold tracking-tight text-amber-100 sm:text-3xl">
 					{entry.title}
 				</h1>
+				{#if entry.byline}
+					<p class="mt-3 font-mono text-[11px] tracking-wide text-stone-400">{entry.byline}</p>
+				{/if}
 				<p class="mt-5 text-base leading-relaxed text-stone-300">
 					<strong class="text-amber-100">Measured:</strong>
 					{entry.measured}
@@ -75,7 +78,14 @@
 
 			<div class="mt-10 space-y-4 text-sm leading-relaxed text-stone-400 sm:text-base">
 				{#each entry.body as paragraph, pi (pi)}
-					<p>{paragraph}</p>
+					{#if typeof paragraph === 'string'}
+						<p>{paragraph}</p>
+					{:else}
+						<p>
+							<strong class="font-semibold text-amber-100">{paragraph.lead}</strong>
+							{paragraph.text}
+						</p>
+					{/if}
 				{/each}
 			</div>
 

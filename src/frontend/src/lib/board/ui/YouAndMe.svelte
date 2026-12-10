@@ -1,8 +1,9 @@
 <script lang="ts">
+	import { tick, untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { board } from './board.svelte.ts';
 	import { CLAMP_LINES, dayLabel, timeLabel } from '../youandme.ts';
-	import { byAt, dated } from '../text.ts';
+	import { byAt, dated, threadColour } from '../text.ts';
 	import Thumbs from './Thumbs.svelte';
 	import { replyGesture } from './reply.ts';
 	import type { Activity, Letter } from '../types.ts';
@@ -11,6 +12,7 @@
 	import { timeline, timelineWishes, type TimelineNode } from '../timeline.ts';
 	import { kindWord } from '../../marks.ts';
 	import TraceLines from './TraceLines.svelte';
+	import Linked from './Linked.svelte';
 	import TimelineActions from './TimelineActions.svelte';
 	import ResultStrip from './ResultStrip.svelte';
 	import { gutterWidth, TimelineTrace } from './timelineTrace.svelte.ts';
@@ -63,17 +65,38 @@
 			...events.filter(dated).map((event, i) => ({ id: 'event-' + i, at: event.at, event }))
 		].sort(byAt)
 	);
+	// Replying to a message more than a screen up (board-lens row 6): the messages between it and the box fold into one
+	// 'n hidden' row that opens on a click, so the dot's rail runs a short way, not across the screen.
+	let folded = $state<string | null>(null);
+	$effect(() => {
+		const id = b.replying?.id;
+		untrack(() => {
+			folded = null;
+			if (!id || !list) return;
+			const row = list.querySelector<HTMLElement>(`[data-letter="${CSS.escape(id)}"]`);
+			const pane = list.closest<HTMLElement>('.messages');
+			const end = list.lastElementChild;
+			if (!row || !pane || !end) return;
+			const gap = end.getBoundingClientRect().bottom - row.getBoundingClientRect().bottom;
+			if (gap <= pane.clientHeight) return;
+			folded = id;
+			void tick().then(() => (pane.scrollTop = pane.scrollHeight));
+		});
+	});
+	const foldAt = $derived(folded ? items.findIndex((item) => item.id === folded) : -1);
+	const hidden = $derived(foldAt >= 0 ? items.length - foldAt - 1 : 0);
+	const rows = $derived(hidden ? items.slice(0, foldAt + 1) : items);
 	const opened = new SvelteSet<string>();
 	// the loom sends no `body` for a letter with no words (a picture alone): nothing to clamp
 	const long = (body = '') => body.split('\n').length > CLAMP_LINES || body.length > 200;
 	function openItem(node: TimelineNode) {
 		const call = node.call;
 		if (call?.kind === 'verdict' && trace.selected !== node.id) b.choose(callKey(call), null);
-		else toggle(node.id);
+		else trace.toggle(node.id);
 	}
+	// a letter grows in place on every screen; only a wish or a call on the phone selects a trace
 	function toggle(id: string) {
-		if (phone) trace.toggle(id);
-		else if (opened.has(id)) opened.delete(id);
+		if (opened.has(id)) opened.delete(id);
 		else opened.add(id);
 	}
 	const eventLabel: Record<Activity['kind'], string> = {
@@ -87,7 +110,26 @@
 	const day = (at: string) => new Date(at).toDateString();
 	// his reply names my message by `re`: its first words, one line above his own
 	const answered = (re: string) =>
-		(letters.find((l) => l.id === re || l.id === 'letter:' + re) ?? b.model?.byId.get(re))?.body;
+		letters.find((l) => l.id === re || l.id === 'letter:' + re) ?? b.model?.byId.get(re);
+	// the first words of the letter a reply answers, on one line; null when it is not known
+	const quoted = (re: string) => {
+		const words = String(answered(re)?.body ?? '')
+			.replace(/\s+/g, ' ')
+			.trim();
+		return words || null;
+	};
+	// the letter answered, where it stands in this chat; one older than the page loaded is found by the board
+	function goTo(id: string) {
+		const row = list?.querySelector<HTMLElement>('[data-letter="' + CSS.escape(id) + '"]');
+		if (!row) return void b.openThing(id, 'inbox');
+		row.scrollIntoView({ block: 'center', behavior: 'instant' });
+		b.highlight = id;
+		setTimeout(() => {
+			if (b.highlight === id) b.highlight = null;
+		}, 1800);
+	}
+	// his letter written with a thread's dot on the box (board-lens): it stands here, carrying that thread's dot
+	const about = (l: Letter) => (l.person ? l.threads?.find((t) => t !== 'inbox') : undefined);
 	const mine = (l: Letter) => !l.person && !l.notice && l.from !== 'loom';
 </script>
 
@@ -98,24 +140,39 @@
 	style:--trace-gutter={gutterWidth + 'px'}
 >
 	{#if trail?.edges.length}<TraceLines {list} edges={trail.edges} tag="div" />{/if}
-	{#each items as item, i (item.id)}
-		{#if i === 0 || day(items[i - 1].at) !== day(item.at)}
+	{#each rows as item, i (item.id)}
+		{#if i === 0 || day(rows[i - 1].at) !== day(item.at)}
 			<div class="day">{dayLabel(item.at, b.now)}</div>
 		{/if}
 		{#if 'letter' in item && item.letter}
 			{@const letter = item.letter}
-			{@const open = phone ? trace.selected === letter.id : opened.has(letter.id)}
+			{@const open = opened.has(letter.id)}
 			<article
 				class:his={letter.person}
 				class:open
 				class:trace-parent={trail?.parents.has(letter.id)}
-				class:trace-selected={phone && open}
 				class:trace-dim={trail && !trail.visible.has(letter.id)}
 				data-trace-node={phone ? letter.id : undefined}
 				class:highlight={b.highlight === letter.id}
+				class:about-on={b.replying?.id === letter.id}
 				data-letter={letter.id}
 				use:replyGesture={mine(letter) ? () => b.startReply(letter) : null}
 			>
+				{#if b.replying?.id === letter.id}<span
+						class="about-dot"
+						data-about-dot
+						style:--dot={b.aboutColour}
+						aria-hidden="true"
+					></span>{/if}
+				<!-- what it answers: a small node mark in the gutter, no text and no row of its own (board-lens row 1);
+				     its words are its name and its title -->
+				{#if letter.re && quoted(letter.re)}<button
+						type="button"
+						class="quote-line"
+						title={'Answers: ' + quoted(letter.re)}
+						onclick={() => goTo(answered(letter.re!)!.id)}
+						><span class="quote-words">{quoted(letter.re)}</span></button
+					>{/if}
 				<!-- a div, not a button: a held mouse selects text in a div in every engine, and in no WebKit button -->
 				<div
 					class="say"
@@ -130,12 +187,19 @@
 					}}
 				>
 					<span class="at">{timeLabel(letter.at, b.now)}</span>
-					{#if letter.person && letter.re && answered(letter.re)}<span class="quote-line"
-							>{answered(letter.re)}</span
+					{#if letter.body}<span class="body" class:clamp={!open}
+							><Linked text={letter.body} /></span
 						>{/if}
-					{#if letter.body}<span class="body" class:clamp={phone || !open}>{letter.body}</span>{/if}
-					{#if (phone || !open) && long(letter.body)}<span class="more">More</span>{/if}
+					{#if long(letter.body)}<span class="more">{open ? 'Less' : 'More'}</span>{/if}
 				</div>
+				{#if about(letter)}{@const thread = about(letter)!}<button
+						type="button"
+						class="thread-dot"
+						style:--dot={threadColour(thread)}
+						title={'About ' + thread}
+						aria-label={'About ' + thread + ', open it'}
+						onclick={() => void b.go(thread)}
+					></button>{/if}
 				{#if letter.person}<Thumbs id={letter.id} />{/if}
 				{#if mine(letter)}<button
 						type="button"
@@ -145,17 +209,20 @@
 						onclick={() => b.startReply(letter)}>↩</button
 					>{/if}
 				{#if open}
-					<div class="details" class:expanded={phone}>
-						{#if phone && long(letter.body)}<p>{letter.body}</p>{/if}
+					<div class="details">
 						{#if letter.threads?.length}<span>{letter.threads.join(', ')}</span>{/if}
 						<span>{letter.id}</span>
-						{#if letter.re}<span>Reply to {letter.re}</span>{/if}
 						{#if letter.page}
 							<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an external live page -->
 							<a href={letter.page.url} target="_blank" rel="noopener noreferrer"
 								>{letter.page.name}</a
 							>
 						{/if}
+						{#if mine(letter)}<button
+								type="button"
+								class="reply-link"
+								onclick={() => b.startReply(letter)}>Reply</button
+							>{/if}
 					</div>
 				{/if}
 			</article>
@@ -193,9 +260,25 @@
 	{:else}
 		<p class="none">{loading ? 'Loading…' : 'No messages yet.'}</p>
 	{/each}
+	{#if hidden}<button type="button" class="fold" onclick={() => (folded = null)}
+			>{hidden} hidden</button
+		>{/if}
 </div>
 
 <style>
+	.fold {
+		align-self: stretch;
+		margin: 4px 0;
+		padding: 4px 0;
+		border: 0;
+		border-top: 1px dashed #ccc;
+		border-bottom: 1px dashed #ccc;
+		background: transparent;
+		color: #777;
+		font: inherit;
+		font-size: 12px;
+		cursor: pointer;
+	}
 	.you {
 		position: relative;
 		display: flex;
@@ -224,24 +307,6 @@
 		border-inline-start: 2px solid #83917e;
 		padding-inline-start: 8px;
 	}
-	.expanded {
-		position: absolute;
-		z-index: 1;
-		inset: 100% 0 auto;
-		background: white;
-		border: 1px solid #ddd;
-		padding: 6px 8px;
-		max-height: 36vh;
-		overflow: auto;
-		text-align: left;
-	}
-	.expanded p {
-		flex-basis: 100%;
-		margin: 0;
-		white-space: pre-wrap;
-		font-size: 15px;
-		letter-spacing: normal;
-	}
 	article {
 		align-self: flex-start;
 		min-width: 0;
@@ -256,17 +321,77 @@
 		position: relative;
 	}
 	.quote-line {
-		display: block;
-		max-width: 100%;
-		margin-bottom: 2px;
-		padding-left: 7px;
-		border-left: 2px solid #bbb;
-		color: #60584d;
-		font-size: 12px;
-		text-align: left;
-		white-space: nowrap;
+		position: absolute;
+		left: -20px;
+		top: 3px;
+		width: 20px;
+		height: 20px;
+		padding: 0;
+		border: 0;
+		background: transparent;
+		cursor: pointer;
+	}
+	.quote-line::before {
+		content: '';
+		position: absolute;
+		left: 5.5px;
+		top: 5.5px;
+		width: 9px;
+		height: 9px;
+		box-sizing: border-box;
+		border: 1.5px solid #8a8174;
+		border-radius: 50%;
+		background: #fff;
+	}
+	.quote-line:hover::before,
+	.quote-line:focus-visible::before {
+		background: #8a8174;
+	}
+	/* the message being answered carries the box's dot there: the mark steps down under it */
+	article.about-on .quote-line {
+		top: 17px;
+	}
+	/* the thread his letter was about: its dot in the gutter, at the foot, clear of the answer's mark at the top */
+	.thread-dot {
+		position: absolute;
+		left: -20px;
+		bottom: 3px;
+		width: 20px;
+		height: 20px;
+		padding: 0;
+		border: 0;
+		background: transparent;
+		cursor: pointer;
+	}
+	.thread-dot::before {
+		content: '';
+		position: absolute;
+		left: 5.5px;
+		top: 5.5px;
+		width: 9px;
+		height: 9px;
+		border-radius: 50%;
+		background: var(--dot);
+	}
+	.quote-words {
+		position: absolute;
+		width: 1px;
+		height: 1px;
 		overflow: hidden;
-		text-overflow: ellipsis;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+	.reply-link {
+		margin-left: auto;
+		min-height: 32px;
+		padding: 0 4px;
+		border: 0;
+		background: transparent;
+		color: #25211d;
+		font: inherit;
+		font-size: 12px;
+		text-decoration: underline;
+		cursor: pointer;
 	}
 	/* a desktop pointer: the reply control shows on hover or keyboard focus; a phone has the swipe */
 	.reply-to {

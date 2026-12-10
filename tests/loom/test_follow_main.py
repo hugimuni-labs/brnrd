@@ -21,6 +21,8 @@ from brr.loom.runtime.since import since_gone
 from _step import Loom, wait_until, write_thread
 
 STRAND = "s-ab12-aaaaaa"
+#: The real one: ``world`` puts a fake forge in its place.
+FORGE_FOR = update.forge_for
 
 
 def _git(cwd, *args):
@@ -255,6 +257,32 @@ def _github(monkeypatch, world, tip_runs):
     checks = update.GitHubChecks("t")
     monkeypatch.setattr(checks, "_token", lambda: "t")
     monkeypatch.setattr(update, "forge_for", lambda config: checks)
+
+
+def test_a_signed_out_gh_with_no_forge_token_reads_ci_anonymously(world, monkeypatch, tmp_path):
+    """A stranger never ran ``gh auth login``: the loop reads the public repo's CI with no
+    token, as ``update now`` does, and the step never raises (stranger-walk, snag 2)."""
+    import io
+    gh = tmp_path / "bin" / "gh"
+    gh.parent.mkdir()
+    gh.write_text("#!/bin/sh\necho 'You are not logged into any GitHub hosts.' >&2\nexit 1\n")
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{gh.parent}{os.pathsep}{os.environ['PATH']}")
+    runs = [{"name": "Backend tests", "status": "completed", "conclusion": "success"}]
+    bodies = {"pulls/7": {"head": {"sha": "pr7head"}, "title": "Change 7", "body": "Description 7"},
+              "commits/pr7head/check-runs?per_page=100": {"check_runs": runs},
+              f"commits/{world.tip}/check-runs?per_page=100": {"check_runs": runs}}
+    sent = []
+
+    def urlopen(req, timeout):
+        sent.append(req.get_header("Authorization"))
+        return io.BytesIO(json.dumps(bodies[req.full_url.removeprefix("https://api.github.com/repos/o/r/")]).encode())
+
+    monkeypatch.setattr(update, "slug", lambda url: "o/r")
+    monkeypatch.setattr(update.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(update, "forge_for", FORGE_FOR)
+    _run(world.root, lambda: _offered(world))
+    assert sent and set(sent) == {None}
 
 
 def test_a_tip_whose_only_failure_is_a_deploy_fast_forwards(world, monkeypatch):
@@ -511,21 +539,24 @@ def test_no_test_loom_follows_the_checkout_under_test():
     assert not (source_root() / ".git").exists(), source_root()
 
 
+POINTER = "; where its code lives and how a change reaches it: `brnrd runtime lib list`\n"
+
+
 def test_a_wake_says_what_the_loom_runs_against_main_and_what_it_loaded(world, monkeypatch):
     from brr.loom.runtime.receipts import record_start
     monkeypatch.setattr(update, "SEEN", {})
     home = Home(world.root)
     record_start(home, read_facts(home), root=world.source)
     assert loom._loom_line(home, read_facts(home)) == (
-        f"loom: runs {world.old[:8]}; main not fetched by this loom (update off, or not polled yet)\n")
+        f"loom: runs {world.old[:8]}; main not fetched by this loom (update off, or not polled yet)" + POINTER)
     assert isinstance(update.DevSource(world.source, Forge("red")).poll(), update.Held)
     assert loom._loom_line(home, read_facts(home)) == (
-        f"loom: runs {world.old[:8]}; main {world.tip[:8]} is 2 commits ahead, not loaded: #7\n")
+        f"loom: runs {world.old[:8]}; main {world.tip[:8]} is 2 commits ahead, not loaded: #7" + POINTER)
     _git(world.source, "merge", "-q", "--ff-only", world.tip)
     record_start(home, read_facts(home), root=world.source)
     assert loom._loom_line(home, read_facts(home)) == (
         f"loom: runs {world.tip[:8]}; main {world.tip[:8]}, nothing behind; "
-        f"last loom moved {world.old[:8]} → {world.tip[:8]}, loaded #7\n")
+        f"last loom moved {world.old[:8]} → {world.tip[:8]}, loaded #7" + POINTER)
 
 
 def test_a_jack_skips_a_boundary_line_kind_it_does_not_know(tmp_path):

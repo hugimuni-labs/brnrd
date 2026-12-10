@@ -19,11 +19,12 @@ import functools
 import gzip
 import hashlib
 from collections import Counter
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 import mimetypes
 import os
 import re
+import sys
 import threading
 import time
 from http import HTTPStatus
@@ -44,6 +45,7 @@ from .snapshot import _iso, assemble
 from .wishes import EXPIRES, Say, _person, receipt, told as told_of, waits_on, wishes
 from . import tooltrace
 from .tally import counted, laps, probe
+from .views import EPOCH, VERSION as VIEW_VERSION, VIEWS, counts as view_counts, problems as view_problems
 from brr import emotes
 
 TICK = 0.25  # seconds between stats of the ledger and the rooms; a still home costs a few stats
@@ -202,6 +204,21 @@ def steps_of(self_root: Path, thread: str) -> list[dict]:
     return out
 
 
+def asked_in(facts) -> dict[str, str]:
+    """The letter each ask was asked in: the first letter of the resident's to a person's channel that links it
+    (``send --for``, or ``ask`` mailing a person), so the card can show the question in the words around it. A
+    letter to a thread that links an ask (the loom's reopened or handed-back notice) was not where it was asked."""
+    from .raises import _links, is_channel
+    first: dict[str, str] = {}
+    for f in facts:
+        d = f.data or {}
+        if (f.kind == "letter" and not _person_side(str(d.get("from", "")))
+                and is_channel(str(d.get("to", "")))):
+            for ident in _links(d):
+                first.setdefault(ident, str(d.get("id") or f.id))
+    return first
+
+
 def verdict_letters(facts) -> tuple[dict, dict]:
     """``(raised, said)``: when each wish was last raised (its last ``wish`` fact), and the person's latest verdict
     letter per wish (a person letter carrying ``wish`` and ``verdict`` agree|correct), both read from the ledger."""
@@ -242,6 +259,7 @@ def calls_of(threads: list[dict], told: dict, facts=()) -> dict[str, list[dict]]
     from .queues import held_move
 
     raised, said = verdict_letters(facts)
+    letters = asked_in(facts)
     main = {t["id"]: {"opened-by": t.get("opened_by"), "status": t.get("status")} for t in threads}
     live = {t["id"] for t in threads if t.get("status") not in CLOSED}
     opened = {}
@@ -259,6 +277,14 @@ def calls_of(threads: list[dict], told: dict, facts=()) -> dict[str, list[dict]]
                     "at": _iso(raised.get(ident, w.at)), "raised": raised.get(ident, w.at)}
             if w.ask_type:
                 call.update(ask_type=w.ask_type, steps=w.steps, rec=w.rec, presentation=w.presentation)
+            # How the person answers (board-lens rule 3): named replies are buttons, a press is one button, anything
+            # else is a reply to the letter the ask was asked in.
+            if w.answered_by != "reply":
+                call["answered_by"] = w.answered_by
+            if w.choices:
+                call["choices"] = list(w.choices)
+            if letter := letters.get(ident):
+                call["letter"] = letter
             if parent := told.get(w.parent):
                 call["parent"] = parent.id
                 call["blocks"] = parent.line
@@ -297,10 +323,6 @@ def goal_held(wish, told: dict) -> str:
     return ""
 
 
-def _since(at: str) -> str:
-    return at[5:16].replace("T", " ") + "Z" if len(at) >= 16 else at
-
-
 def rank_asks(asks: list[dict], told: dict) -> None:
     """The resident's order for the person's open asks, in place (letter 12064): ``rank`` 1 is the one to
     answer first, and ``why`` says in one line what it holds. An ask that holds a goal comes before an ask
@@ -308,10 +330,97 @@ def rank_asks(asks: list[dict], told: dict) -> None:
     held = {c["wish"]: goal_held(told.get(c["wish"]), told) for c in asks}
     asks.sort(key=lambda c: (not held[c["wish"]], c["at"], c["wish"]))
     for n, c in enumerate(asks, 1):
-        goal = held[c["wish"]]
-        what = f"holds the {goal} goal" if goal else "holds only its wish, no goal"
         c["rank"] = n
-        c["why"] = f"{'first: ' if n == 1 else ''}{what}; open since {_since(c['at'])}"
+        # Only a goal is worth a line on the person's card; "holds only its wish" and the age were the loom talking to itself
+        # (board-lens rule 3). The rank still orders the card.
+        if goal := held[c["wish"]]:
+            c["why"] = f"holds the {goal} goal"
+
+
+#: The view parts both servers serve at ``/v1/loom/view/<name>`` (design §3 step 3).
+VIEW_PATHS = frozenset(f"view/{name}" for name in VIEWS)
+
+#: The answer letter's path on both servers: the cloud's ``routers/loom.py`` and the loopback ``handler``.
+LETTERS_PATH = "/v1/loom/letters"
+
+
+def ask_actions(c: dict) -> list[dict]:
+    """An ask's buttons (board-lens rule 3), the same set the web's ``askButtons`` draws: no done.
+
+    A press is one button named by what it does. Named choices are one button each, sending its words as the
+    answer. An ask answered by a reply always ends with the button that opens the box on the ask: ``other`` after
+    named choices, ``reply`` alone. A merge, a file or a date answers the rest: no button."""
+    wish = c["wish"]
+
+    def send(i: int, label: str, style: str = "") -> dict:
+        body = {"body": f"{label} &{wish}", "wish": wish, "verdict": "agree"}
+        return {"id": f"choice-{i}", "label": label, **({"style": style} if style else {}),
+                "post": LETTERS_PATH, "body": body, "hides": True}
+
+    choices = c.get("choices") or []
+    shape = c.get("answered_by") or "reply"
+    if shape == "press" or c.get("ask_type") == "action":
+        return [send(0, (choices or ["done"])[0], "primary")]
+    if shape != "reply":
+        return []
+    return [*(send(i, label, "primary" if i == 0 else "") for i, label in enumerate(choices)),
+            {"id": "answer", "label": "other" if choices else "reply", "compose": {"wish": wish, "verdict": "agree"}}]
+
+
+def yours_view(threads: list[dict], told: dict) -> dict:
+    """``view/yours``: the person's open calls as a view (views.py), what the web's ``focusLists`` draws today.
+
+    Every call on every thread's board that is neither closed nor stale. Asks first in the loom's order
+    (``rank``), then verdicts: a goal first, then the oldest. ``hides`` stands in for the web's pending answer.
+    ``at`` is the newest moment a row shows, not the clock, so an unchanged view keeps its hash and is not pushed.
+    """
+    cards = []
+    for t in threads:
+        for c in (t.get("board") or {}).get("calls") or ():
+            if c.get("closed") or c.get("stale"):
+                continue
+            goal = goal_held(told.get(c["wish"]) or told.get(c.get("parent")), told)
+            cards.append((c, t["id"], goal))
+
+    def order(card):
+        c, _, goal = card
+        return (c.get("rank", float("inf")), not goal, c["at"], c["wish"])
+
+    sections, newest, keys = [], [], set()
+    for kind, sid, title in (("ask", "asks", "Things only you have"), ("verdict", "judge", "Work to judge")):
+        rows = []
+        for c, thread, goal in sorted((x for x in cards if x[0]["kind"] == kind), key=order):
+            key = f"call:{c['wish']}:{c.get('delivery_id') or ''}"
+            if key in keys:  # a key twice would refuse the whole view; the first in the order stands
+                continue
+            keys.add(key)
+            ask = kind == "ask"
+            # A parked ask can come with no time (board_state's "at": parked_at or ""): the row then has none.
+            moved = max(c["at"] or "", c.get("touched_at") or "")
+            newest.append(moved)
+            if ask:
+                actions = ask_actions(c)
+            else:
+                answer = {"body": f"agree &{c['wish']}", "wish": c["wish"], "verdict": "agree"}
+                draft = {"wish": c["wish"], "verdict": "correct", "draft": f"Not quite on &{c['wish']}, I think: "}
+                if c.get("delivery_id"):
+                    answer["delivery_id"] = draft["delivery_id"] = c["delivery_id"]
+                actions = [{"id": "agree", "label": "accept", "style": "primary", "post": LETTERS_PATH,
+                            "body": answer, "hides": True},
+                           {"id": "correct", "label": "correct", "compose": draft}]
+            row = {"key": key, "kind": kind, "mark": {"kind": "ask" if ask else "delivery", "state": "open"},
+                   "title": c["line"] or c["wish"], **({"at": c["at"]} if c["at"] else {}),
+                   **({"moved_at": moved} if moved else {}), "open": {"view": "thread", "id": thread},
+                   **({"actions": actions} if actions else {})}
+            if line := (c.get("why") if ask else c.get("result")):
+                row["line"] = line
+            if goal:
+                row["goal"] = goal
+            rows.append(row)
+        if rows:
+            sections.append({"id": sid, "title": title, "rows": rows})
+    return {"view": "yours", "v": VIEW_VERSION, "at": max(newest, default="") or EPOCH, "title": "Yours",
+            "sections": sections}
 
 
 def verdict_deadline(call: dict) -> float | None:
@@ -1011,6 +1120,8 @@ def conversation_parts(home: Home, person: str | None, letters: list[dict]) -> d
         if not row.get("person") and str(row.get("to", "")).startswith("channel:")
     }
     direct = {channel for channel in channels if person_dm(home, channel) == sender}
+    from .plain import for_person
+
     fields = ("id", "at", "from", "to", "body", "person", "threads", "re", "page")
     rows = [
         {key: row[key] for key in fields if key in row}
@@ -1020,6 +1131,11 @@ def conversation_parts(home: Home, person: str | None, letters: list[dict]) -> d
             (not row.get("person") and row["from"] != "loom" and row.get("to") in direct)
         )
     ]
+    # This is the person's chat, so it reads a reply as every other chat does (``router.speak_out``):
+    # the words without the ledger's ids. The thread parts keep the letter as written.
+    for row in rows:
+        if not row.get("person") and row.get("body"):
+            row["body"] = for_person(row["body"])
     rows.sort(key=lambda row: (row["at"], row["id"]))
     return {f"conversation/{i // CONVERSATION_PAGE}": rows[i:i + CONVERSATION_PAGE]
             for i in range(0, len(rows), CONVERSATION_PAGE)}
@@ -1087,6 +1203,13 @@ def compute(home: Home, facts, config, tools: dict, live: dict, person: str | No
     loose = [row for name, rows in wished.items() if name not in known for row in rows]
     if loose:
         parts["unthreaded"] = loose
+    # A view goes out only when it keeps the contract; a broken one is named and left out, never pushed.
+    yours = yours_view(threads, raw)
+    if wrong := view_problems(yours):
+        sys.stderr.write(f"view/yours refused: {'; '.join(wrong[:3])}\n")
+    else:
+        parts["view/yours"] = yours
+    lap("views")
     hashes = {name: digest(part) for name, part in parts.items()}
     lap("hash")
     rows = wish_rows(threads, told)
@@ -1230,6 +1353,8 @@ class Parts:
         self.usage = None  # loom/usage stamp at the last fuel read; the status line reads those files live
         # Which strand typed a letter through the board: the board's own note, outside the self repo.
         self.typed_path, self.typed, self.typed_mtime = home.root / "loom/board/typed.json", {}, None
+        # When the person last opened each tab (POST /v1/loom/seen), for the badges: one person, one small file.
+        self.seen_path, self.seen_moved = home.root / "loom/board/seen.json", 0
         self.changed = threading.Condition()
         self.stop = threading.Event()
         self.said: dict[tuple[str, str, str | None], tuple[float, dict]] = {}  # (wish, verdict) -> (when, the answer sent)
@@ -1485,6 +1610,40 @@ class Parts:
         envelope = dict(fields, kind=kind, id=ident, to=user, thread=thread, **{"from": user})
         atomic_write(drop / f"{ident}.md", _front(envelope, body))
         return {"id": data["id"], "thread": thread}
+
+    def seen(self) -> dict[str, datetime]:
+        """The last-seen time of each tab, from ``seen.json``; nothing when it is missing or unreadable."""
+        try:
+            raw = json.loads(self.seen_path.read_text())
+        except (OSError, ValueError):
+            return {}
+        out = {}
+        for name, stamp in (raw.items() if isinstance(raw, dict) else ()):
+            if name in VIEWS and isinstance(stamp, str):
+                try:
+                    out[name] = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+                except ValueError:
+                    continue
+        return out
+
+    def counts(self) -> dict[str, int]:
+        """The badge per held view (``views.counts``), the same count brnrd.dev makes."""
+        with self.changed:
+            held = {name: self.parts.get(f"view/{name}") for name in VIEWS}
+        return view_counts({k: v for k, v in held.items() if v is not None}, self.seen())
+
+    def mark_seen(self, view: str) -> dict:
+        """A tab was opened: its badge goes to zero. Wakes the event streams, which send the new counts."""
+        if view not in VIEWS:
+            raise ValueError(f"no view {view!r}")
+        stamps = {name: at.strftime("%Y-%m-%dT%H:%M:%S.%fZ") for name, at in self.seen().items()}
+        stamps[view] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        self.seen_path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(self.seen_path, json.dumps(stamps, sort_keys=True))
+        with self.changed:
+            self.seen_moved += 1
+            self.changed.notify_all()
+        return {"counts": self.counts()}
 
     def note_post(self, origin: str, route: str, letter: str, wish: str | None, verdict: str | None) -> None:
         """What this server saw on an accepted POST. Never the body: an overview joins on the letter id."""
@@ -1954,7 +2113,7 @@ def handler(parts: Parts, port: int, spa=spa_root, door=None):
                     return self._json(part, hashes[path])
                 self.send_error(HTTPStatus.NOT_FOUND)
                 return
-            if path in {"index", "beads", "topics", "unthreaded"} or path.startswith("thread/"):
+            if path in {"index", "beads", "topics", "unthreaded", *VIEW_PATHS} or path.startswith("thread/"):
                 part = held.get(path)
                 if part is None:
                     return self._json({"error": f"no part {path}"})
@@ -2040,13 +2199,16 @@ def handler(parts: Parts, port: int, spa=spa_root, door=None):
                 except (ValueError, TypeError):
                     status, response = 400, {"error": "Expected a JSON decision"}
                 return self._json(response, status=status)
-            if self.path not in {"/v1/loom/letters", "/v1/loom/drafts"}:
+            if self.path not in {"/v1/loom/letters", "/v1/loom/drafts", "/v1/loom/seen"}:
                 self.send_error(HTTPStatus.NOT_FOUND)
                 return
             try:
                 data = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 1 << 20)))
                 if self.path == "/v1/loom/drafts":
                     self._json(parts.draft(data))
+                    return
+                if self.path == "/v1/loom/seen":
+                    self._json(parts.mark_seen(data.get("view")))
                     return
                 wish, verdict = data.get("wish") or None, data.get("verdict") or None
                 sent = parts.send(str(data["body"]), data.get("typed_by") or None, wish, verdict,
@@ -2101,17 +2263,24 @@ def handler(parts: Parts, port: int, spa=spa_root, door=None):
             self.send_header("X-Accel-Buffering", "no")
             self.end_headers()
             self.wfile.write(b": " + b" " * 2048 + b"\n\n")  # past a proxy's first buffer
-            seen = None
+            seen, mark, told = None, None, None
             try:
                 while not parts.stop.is_set():
                     with parts.changed:
-                        if parts.hashes.get("index") == seen:
+                        if parts.hashes.get("index") == seen and parts.seen_moved == mark:
                             parts.changed.wait(15)
-                        current = parts.hashes.get("index")
-                    if current and current != seen:
+                        current, opened = parts.hashes.get("index"), parts.seen_moved
+                    moved = bool(current) and current != seen
+                    if moved:
                         seen = current
                         self.wfile.write(f"event: index\ndata: {current}\n\n".encode())
-                    else:
+                    # After the index: a badge moves when the views move (the index hash covers them) or a tab opens.
+                    if moved or opened != mark:
+                        mark = opened
+                        if (fresh := parts.counts()) != told:
+                            told, moved = fresh, True
+                            self.wfile.write(f"event: counts\ndata: {json.dumps(fresh, separators=(',', ':'))}\n\n".encode())
+                    if not moved:
                         self.wfile.write(b": keepalive\n\n")
                     self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError):

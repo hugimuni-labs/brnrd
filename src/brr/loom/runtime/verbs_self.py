@@ -61,13 +61,17 @@ def cmd_lib(argv: list[str]) -> int:
     dismiss = sub.add_parser("dismiss", help="on the person's word: a touched place is not one to remember")
     dismiss.add_argument("place", help="its key, as the wake's 'touched, not in the library' line gives it")
     dismiss.add_argument("--room", default=os.environ.get("BRNRD_ROOM", "."))
-    listing = sub.add_parser("list", help="every entry on main, one line each")
+    listing = sub.add_parser("list", help="this install's own code, then every entry on main, one line each")
     listing.add_argument("--home")
     args = parser.parse_args(argv)
     try:
         if args.verb == "list":
             from .home import Home
-            found, bad = library.entries(Home(resolve_home(args.home)[0]))
+            from . import own_code
+            home = Home(resolve_home(args.home)[0])
+            found, bad = library.entries(home)
+            for text in own_code.lines(found, covers=own_code.app_check(home)):
+                print(text)
             here = library.machine()
             for entry in found:
                 print(library.line(entry, here))

@@ -42,6 +42,32 @@ def _links(data: dict) -> list[str]:
     return value.split() if isinstance(value, str) else [str(v) for v in value]
 
 
+#: An ask's named replies (``--choice``): each is a button on the person's card, so a few short words each.
+CHOICES, CHOICE_CHARS = 4, 40
+
+
+def choices_of(choices, ask_for: str | None = "") -> list[str]:
+    """The ``--choice`` words an ask carries, checked: short, distinct, and only on an ask.
+
+    ``ask_for`` None: a send that files no ask, where a choice has nothing to sit on."""
+    words = [" ".join(str(c).split()) for c in choices or ()]
+    if not words:
+        return []
+    if ask_for is None:
+        raise ValueError("--choice goes with --for: a choice is a reply to an ask")
+    if any(not w for w in words):
+        raise ValueError("--choice is empty")
+    if len(words) > CHOICES:
+        raise ValueError(f"--choice: at most {CHOICES}; the person can always write something else")
+    if long := [w for w in words if len(w) > CHOICE_CHARS]:
+        raise ValueError(f"--choice is a button, at most {CHOICE_CHARS} characters: {long[0]!r}")
+    if len({w.casefold() for w in words}) < len(words):
+        raise ValueError("--choice: the same reply twice")
+    if any(w.casefold() == "other" for w in words):
+        raise ValueError("--choice: 'other' is the card's own button, for anything else")
+    return words
+
+
 def _asks(found: dict, links) -> list:
     return [found[i] for i in links if i in found and found[i].open and found[i].sender == "resident"]
 
@@ -108,7 +134,8 @@ def ask_lines(asks, now: datetime | None = None) -> list[str]:
     return [f"  {a.id} · {age(a)} · \"{a.line[:80]}\"" for a in ordered]
 
 
-def capture(facts, *, by: str, thread: str | None, main: str, body: str, links, ask_for: str | None):
+def capture(facts, *, by: str, thread: str | None, main: str, body: str, links, ask_for: str | None,
+            choices: tuple[str, ...] | list[str] = ()):
     """The ask fact a question to a person makes, or None when it asks nothing new.
 
     A letter that already links an open ask is that ask's raise. The parent is
@@ -134,8 +161,11 @@ def capture(facts, *, by: str, thread: str | None, main: str, body: str, links, 
                 + ", or --chatter if it asks nothing")
         parent = rows[0].id
     line = " ".join(asked)
-    return wish_fact(facts, by=by, ident="new", line=line[:160], thread=thread,
+    fact = wish_fact(facts, by=by, ident="new", line=line[:160], thread=thread,
                      sender="resident", parent=parent)
+    if choices:
+        fact.data["choices"] = list(choices)
+    return fact
 
 
 def last_raise(facts, room: Path, ask: str) -> datetime | None:

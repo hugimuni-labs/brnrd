@@ -4,8 +4,11 @@ read-status recording."""
 
 from __future__ import annotations
 
+import json
+import sys
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pytest
 
@@ -359,6 +362,43 @@ def test_a_message_expired_unread_tells_its_sender(env, monkeypatch):
     assert sent == []  # told once: the row is closed
 
 
+@pytest.mark.parametrize('closed_after_hours, told', [(1, False), (-1, True), (49, True)])
+def test_no_expiry_notice_when_the_computer_closed_a_message_while_this_one_waited(
+        env, monkeypatch, closed_after_hours, told):
+    """The notice says the computer never came back: a reply it sent inside the wait proves it did (his 12938).
+
+    A reply from before the message arrived, or from after its two days, proves nothing about the wait.
+    """
+    from datetime import datetime, timedelta, timezone
+    from brnrd import inbox
+    app, client, _, _ = env
+    acc = _account(client)
+    rid = _repo(client, acc)
+    _pair_telegram(client, acc, rid)
+    headers = _daemon_headers(client, acc, rid)
+    for n, text in enumerate(('taken, never answered', 'answered')):
+        assert client.post('/v1/webhooks/telegram', json=_tg_message(555, text, message_id=300 + n),
+                           headers=_TG_HDR).status_code == 200
+    arrived = datetime.now(timezone.utc) - timedelta(hours=49)
+    with app.state.SessionLocal() as db:
+        waiting = db.execute(select(Event).where(Event.body == 'taken, never answered')).scalar_one()
+        waiting.created_at = arrived
+        answered = db.execute(select(Event).where(Event.body == 'answered')).scalar_one()
+        answered.status, answered.response_status = Event.STATUS_RESPONDED, 'done'
+        answered.responded_at = arrived + timedelta(hours=closed_after_hours)
+        waiting_id = waiting.event_id
+        db.commit()
+    sent = []
+    monkeypatch.setattr('brnrd.platforms.telegram.send_message',
+                        lambda token, chat, text, **kw: sent.append(kw.get('reply_to_message_id')))
+    inbox.reset_gc_throttle()
+    assert client.put('/v1/daemons/activity', json={'records': []}, headers=headers).status_code == 200
+    assert sent == ([300] if told else [])
+    with app.state.SessionLocal() as db:
+        waiting = db.execute(select(Event).where(Event.event_id == waiting_id)).scalar_one()
+        assert (waiting.status, waiting.response_status) == (Event.STATUS_RESPONDED, 'expired')
+
+
 def test_an_expiry_notice_that_fails_keeps_the_words_for_the_next_sweep(env, monkeypatch):
     """The sender is told before the body goes; a failed send drops nothing (the inbox's 5jsv1)."""
     from datetime import datetime, timedelta, timezone
@@ -422,3 +462,88 @@ def test_one_failed_expiry_notice_stops_the_sweep_calling_telegram(env, monkeypa
         kept = db.execute(select(Event).where(Event.body.in_(['first kept', 'second kept']))).scalars().all()
         assert sorted(e.body for e in kept) == ['first kept', 'second kept']
         assert all(e.status == Event.STATUS_QUEUED for e in kept)
+
+
+def test_loom_presence_with_disposed_closes_noted_event(env, monkeypatch):
+    """`/loom/presence` with `verb=disposed` closes a held noted event and treats an unknown event as a no-op."""
+    app, client, _, _ = env
+    acc = _account(client)
+    rid = _repo(client, acc)
+    _pair_telegram(client, acc, rid)
+    headers = _daemon_headers(client, acc, rid)
+    # Create an event
+    assert client.post('/v1/webhooks/telegram', json=_tg_message(555, 'test'),
+                       headers=_TG_HDR).status_code == 200
+    with app.state.SessionLocal() as db:
+        event = db.execute(select(Event).where(Event.body == 'test')).scalar_one()
+        assert event.status == Event.STATUS_QUEUED
+    # Post disposed for this event
+    operations = [dict(event_id=event.event_id, verb='disposed')]
+    answer = client.post('/v1/daemons/loom/presence', json=operations, headers=headers)
+    assert answer.status_code == 200
+    assert answer.json() == {'ok': True, 'failed': []}
+    with app.state.SessionLocal() as db:
+        event = db.execute(select(Event).where(Event.event_id == event.event_id)).scalar_one()
+        assert event.status == Event.STATUS_RESPONDED
+        assert event.response_status == 'noted'
+    # Post disposed again for the same event - should be a no-op
+    operations = [dict(event_id=event.event_id, verb='disposed')]
+    answer = client.post('/v1/daemons/loom/presence', json=operations, headers=headers)
+    assert answer.status_code == 200
+    assert answer.json() == {'ok': True, 'failed': []}
+    # Post disposed for an unknown event - should be a no-op
+    operations = [dict(event_id='unknown-event-id', verb='disposed')]
+    answer = client.post('/v1/daemons/loom/presence', json=operations, headers=headers)
+    assert answer.status_code == 200
+    assert answer.json() == {'ok': True, 'failed': []}
+
+
+def test_relay_presence_script_exits_nonzero_for_disposed_with_no_cloud_link(tmp_path):
+    """A disposed op with no cloud gate exits nonzero and says the link is unavailable.
+
+    The home is real and unpaired, so ``settings()`` succeeds and the gate is None:
+    the exit is the missing link, not missing configuration.
+    """
+    import subprocess
+    import json
+    import os
+    import sys
+    from pathlib import Path
+    home = tmp_path / 'home'
+    state = tmp_path / 'state'
+    (home / 'connectors' / 'relay').mkdir(parents=True)
+    state.mkdir()
+    script = Path(__file__).parent.parent / 'src' / 'brr' / 'loom' / 'runtime' / 'connectors' / 'relay' / 'presence'
+    env = {k: v for k, v in os.environ.items() if not k.startswith('BRNRD_')}
+    env.update(BRNRD_CONFIG=str(home / 'connectors' / 'relay' / 'config.json'), BRNRD_STATE=str(state))
+    operations = [{'verb': 'disposed', 'letter': {'letter': 'letter:tg:42:1', 'native': 'tg:42:1'}}]
+    result = subprocess.run([sys.executable, str(script)], input=json.dumps(operations),
+                            text=True, capture_output=True, env=env)
+    assert result.returncode == 1
+    assert result.stderr == 'relay: cloud link unavailable for disposition acknowledgement\n'
+    assert result.stdout == ''
+
+
+def test_relay_presence_apply_with_cloud_link(tmp_path, monkeypatch, capsys):
+    """With a cloud link, a disposed op is posted for its mapped event and reports no failure."""
+    import importlib.util
+    import json
+    import runpy
+    import sys
+    from pathlib import Path
+    from unittest.mock import MagicMock
+    folder = Path(__file__).parent.parent / 'src' / 'brr' / 'loom' / 'runtime' / 'connectors' / 'relay'
+    spec = importlib.util.spec_from_file_location('common', folder / 'common.py')
+    common = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(common)
+    monkeypatch.setitem(sys.modules, 'common', common)
+    monkeypatch.setattr(sys, 'path', list(sys.path))
+    apply = runpy.run_path(str(folder / 'presence'))['apply']
+    (tmp_path / 'messages.json').write_text(json.dumps({'tg:42:1': 'event-123'}))
+    client = MagicMock()
+    client.presence = MagicMock(return_value={'ok': True, 'failed': []})
+    operations = [{'verb': 'disposed', 'letter': {'letter': 'letter:tg:42:1', 'native': 'tg:42:1'}}]
+    apply(operations, tmp_path, client)
+    client.presence.assert_called_once_with([{'event_id': 'event-123', 'verb': 'disposed', 'on': False}])
+    assert capsys.readouterr().err == ''
+

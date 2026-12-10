@@ -232,8 +232,8 @@ def test_the_hold_passes_a_body_that_tried_and_never_touches_threads_or_notes(tm
         assert not _held(execute("pre", room, _send(WRONG[0], to="thread:inbox")))
         assert not _held(execute("pre", room, _call(
             f"brnrd runtime send --re a/b --to channel:x --note {shlex.quote(WRONG[0])}")))
-        # Words without the hand-over, or the hand-over without the words: not held.
-        assert not _held(execute("pre", room, _send("I can't reach the build server; I will try at noon.")))
+        # The hand-over without the words: not held. (The words without the hand-over are held
+        # since kept-word PR 5; see test_standing_grants.)
         assert not _held(execute("pre", room, _send("Can you send me the deck?")))
         # A marked call that blocked since this body woke: the body tried, and says so truly.
         execute("post", room, _call("BRNRD_SAY=look osascript x.applescript https://brnrd.dev/metrics",

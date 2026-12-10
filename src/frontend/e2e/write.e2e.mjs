@@ -83,7 +83,9 @@ test('on /topics the write bar reads the conversation and sends there, whatever 
 test('on a desktop a thread closed with Esc is not the target: the conversation is', async () => {
 	const B = await open({ opened: 'bravo' });
 	try {
-		assert.equal(await label(B, '-thread'), 'in bravo');
+		// one box, and it says to brnrd with a thread open beside the chat (board-lens)
+		assert.equal(await B.page.locator('textarea[id^="say"]').count(), 1);
+		assert.equal(await label(B), 'to brnrd');
 		await B.page.keyboard.press('Escape');
 		await B.page.waitForFunction(() => window.__board.onScreen === null);
 		await B.page.locator('[data-column="bravo"]').waitFor({ state: 'detached' });
@@ -105,7 +107,9 @@ for (const browserType of [chromium, webkit]) {
 			await tag.tap({ timeout: 5000 });
 			const panel = B.page.locator('[data-sheet="charlie"]');
 			await panel.locator('#compose').waitFor({ timeout: 5000 });
-			assert.equal(await label(B), 'in charlie');
+			// the box says to brnrd; standing under the thread, the thread's dot is lit and the letter goes there
+			assert.equal(await label(B), 'to brnrd');
+			await panel.locator('#compose.about[data-about="charlie"]').waitFor();
 			assert.match(
 				await panel.locator('[data-item="w-charlie0000000:ask"]').textContent(),
 				/which parser grammar/
@@ -151,14 +155,15 @@ test('agree and correct in the outline post the wish, the verdict and the delive
 		await B.page.reload();
 		await B.show('bravo');
 		await wish.locator('[data-act="correct"]').click();
-		await B.page.waitForFunction(() => document.activeElement?.id === 'say-thread');
-		const box = B.page.locator('#say-thread');
-		assert.match(await box.inputValue(), /^Not quite on &w-bravo0000000, I think: $/);
-		await box.press('End');
+		await B.page.waitForFunction(() => document.activeElement?.id === 'say');
+		const box = B.page.locator('#say');
+		// board-lens: correct pastes nothing; the dot on the delivery carries the verdict
+		assert.equal(await box.inputValue(), '');
+		await B.page.locator('#compose.about .about-x').waitFor();
 		await B.page.keyboard.type('the second page is missing');
 		const before = B.loom.sent.length;
 		await B.page
-			.locator('#compose-thread')
+			.locator('#compose')
 			.getByRole('button', { name: /^send(?: to .+)?$/ })
 			.click();
 		for (let i = 0; i < 100 && B.loom.sent.length === before; i++) await B.page.waitForTimeout(50);
@@ -195,9 +200,10 @@ test('"answer" on an ask focuses the box and sends the answer as the ask\'s agre
 	const B = await open({ opened: 'charlie' });
 	try {
 		await B.page.locator('[data-column="charlie"] [data-act="answer"]').click();
-		await B.page.waitForFunction(() => document.activeElement?.id === 'say-thread');
-		assert.equal(await label(B, '-thread'), 'answer');
-		const sent = await sendText(B, 'Use the grammar from the previous release.', B.page, '-thread');
+		await B.page.waitForFunction(() => document.activeElement?.id === 'say');
+		assert.equal(await label(B), 'to brnrd');
+		await B.page.locator('[data-column="charlie"] [data-about-dot]').first().waitFor();
+		const sent = await sendText(B, 'Use the grammar from the previous release.');
 		assert.deepEqual(
 			{ wish: sent.wish, verdict: sent.verdict, body: sent.body },
 			{ wish: CHARLIE, verdict: 'agree', body: 'Use the grammar from the previous release.' }
@@ -221,7 +227,8 @@ test('a restored answer keeps its words and does not focus the box on arrival', 
 		await B.page.reload();
 		await B.page.waitForSelector('.brd:not([data-partial]) #overview', { state: 'attached' });
 		assert.equal(await B.page.locator('#say').inputValue(), 'half an answer');
-		assert.equal(await label(B), 'answer');
+		assert.equal(await label(B), 'to brnrd');
+		await B.page.locator('#compose.about').waitFor();
 		assert.equal(await B.page.evaluate(() => sessionStorage.getItem('board.draft')), null);
 		await B.page.waitForTimeout(400);
 		assert.notEqual(await B.page.evaluate(() => document.activeElement?.id), 'say');
