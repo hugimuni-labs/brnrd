@@ -770,6 +770,10 @@ def test_the_index_is_hashes_counts_and_short_rows(parts, monkeypatch):
         assert status == 200 and json.loads(got)[0]["wish"] == "w-loose"
         idx = json.loads(get(port, "/v1/loom/index")[2])
         assert "unthreaded" not in idx and idx["parts"]["unthreaded"] == parts.hashes["unthreaded"]
+        # the view the cloud serves at the same path (routers/loom.py loom_view)
+        status, _, got = get(port, "/v1/loom/view/yours")
+        assert status == 200 and json.loads(got) == parts.parts["view/yours"]
+        assert get(port, "/v1/loom/view/other")[0] == 404
     finally:
         parts.stop.set()
         server.shutdown()

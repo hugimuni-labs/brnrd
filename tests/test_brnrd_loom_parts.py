@@ -177,10 +177,17 @@ def test_bad_pushes_are_refused(client):
 
 
 def test_a_view_part_is_taken(client):
-    """Step 2 of the server-ui design: the cloud takes view/<name> before any loom sends one (the Pusher holds them)."""
-    headers, _ = _account(client)
+    """The server-ui design's views: the cloud takes view/<name> and serves it back, as the loopback does."""
+    headers, session = _account(client)
     relay = _relay_token(client, headers, _repo(client, headers))
     assert _push(client, relay, parts={**PARTS, "view/yours": {"view": "yours"}}).status_code == 200
+    _signed_in(client, session)
+    got = client.get("/v1/loom/view/yours")
+    assert got.status_code == 200 and got.json() == {"view": "yours"}
+    assert got.headers["etag"] == '"h-view/yours"'
+    assert client.get("/v1/loom/view/yours", headers={"If-None-Match": '"h-view/yours"'}).status_code == 304
+    assert client.get("/v1/loom/view/work").status_code == 404, "a view the loom has not pushed"
+    assert client.get("/v1/loom/view/other").status_code == 404
     assert client.put("/v1/daemons/loom/parts", content=b"not gzip",
                       headers={**relay, "Content-Encoding": "gzip"}).status_code == 400
 

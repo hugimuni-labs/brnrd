@@ -1,7 +1,7 @@
 """The board's data in the cloud: the loom's parts, read by a signed-in person.
 
 The same contract the loom's loopback serves (``brr.loom.runtime.board.handler``),
-so one SPA reads either: GET ``/v1/loom/{index,beads,topics,unthreaded,thread/<id>}`` with ETag,
+so one SPA reads either: GET ``/v1/loom/{index,beads,topics,unthreaded,thread/<id>,view/<name>}`` with ETag,
 GET ``/v1/loom/events`` (SSE of the index hash), POST ``/v1/loom/letters``. GET/POST ``/v1/loom/consent``
 is the board prompt: whether the account's loom may send its board here, asked once on brnrd.dev.
 The parts come from ``PUT /v1/daemons/loom/parts``; every read is scoped to the
@@ -143,6 +143,16 @@ def loom_unthreaded(request: Request, db: Session = Depends(get_db)) -> Response
 @router.get("/conversation/{number}", dependencies=[Depends(home_access.session_gate)])
 def loom_conversation(number: int, request: Request, db: Session = Depends(get_db)) -> Response:
     return _read(request, db, f"conversation/{number}")
+
+
+@router.get("/view/{name}", dependencies=[Depends(home_access.session_gate)])
+def loom_view(name: str, request: Request, db: Session = Depends(get_db)) -> Response:
+    """A view the loom computed (``brr.loom.runtime.views``): ``yours``, ``work`` or ``made``."""
+    from brr.loom.runtime.views import VIEWS
+
+    if name not in VIEWS:
+        return JSONResponse({"error": f"no view {name}"}, status_code=404)
+    return _read(request, db, f"view/{name}")
 
 
 @router.get("/thread/{thread_id}", dependencies=[Depends(home_access.session_gate)])

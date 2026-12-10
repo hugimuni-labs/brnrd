@@ -202,7 +202,7 @@ def test_a_post_to_another_host_is_refused(post):
     assert any("is not a path on this host" in p for p in views.problems(view))
 
 
-def test_the_pusher_keeps_view_parts_back_until_the_cloud_takes_them():
+def test_the_pusher_sends_view_parts():
     import threading
     from types import SimpleNamespace
 
@@ -228,7 +228,7 @@ def test_the_pusher_keeps_view_parts_back_until_the_cloud_takes_them():
         mp.setattr(gates, "state_dir", lambda root, config: "gate")
         mp.setattr(board.threading, "Thread", Thread)
         pusher.step(None)
-    assert started == [{"index": "h1"}]
+    assert started == [{"index": "h1", "view/yours": "h2"}]
 
 
 def test_a_parked_ask_with_no_time_and_a_key_twice_still_make_a_view():

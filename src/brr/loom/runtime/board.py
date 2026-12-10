@@ -45,7 +45,7 @@ from .snapshot import _iso, assemble
 from .wishes import EXPIRES, Say, _person, receipt, told as told_of, waits_on, wishes
 from . import tooltrace
 from .tally import counted, laps, probe
-from .views import EPOCH, VERSION as VIEW_VERSION, problems as view_problems
+from .views import EPOCH, VERSION as VIEW_VERSION, VIEWS, problems as view_problems
 from brr import emotes
 
 TICK = 0.25  # seconds between stats of the ledger and the rooms; a still home costs a few stats
@@ -337,12 +337,11 @@ def rank_asks(asks: list[dict], told: dict) -> None:
             c["why"] = f"holds the {goal} goal"
 
 
+#: The view parts both servers serve at ``/v1/loom/view/<name>`` (design §3 step 3).
+VIEW_PATHS = frozenset(f"view/{name}" for name in VIEWS)
+
 #: The answer letter's path on both servers: the cloud's ``routers/loom.py`` and the loopback ``handler``.
 LETTERS_PATH = "/v1/loom/letters"
-#: Part names the Pusher keeps back: brnrd.dev refuses a whole push holding a key it does not know
-#: (``routers/daemons.py`` ``_PART_KEY``), so ``view/`` goes up only once the cloud that accepts it is deployed
-#: (design §3 step 3).
-UNPUSHED = ("view/",)
 
 
 def ask_actions(c: dict) -> list[dict]:
@@ -1757,7 +1756,6 @@ class Pusher:
             return
         with self.parts.changed:
             held, hashes = self.parts.parts, self.parts.hashes
-        hashes = {k: h for k, h in hashes.items() if not k.startswith(UNPUSHED)}
         now = time.monotonic()
         busy = self.worker is not None and self.worker.is_alive()
         wait = self.RETRY if self.failing else self.EVERY
@@ -2075,7 +2073,7 @@ def handler(parts: Parts, port: int, spa=spa_root, door=None):
                     return self._json(part, hashes[path])
                 self.send_error(HTTPStatus.NOT_FOUND)
                 return
-            if path in {"index", "beads", "topics", "unthreaded"} or path.startswith("thread/"):
+            if path in {"index", "beads", "topics", "unthreaded", *VIEW_PATHS} or path.startswith("thread/"):
                 part = held.get(path)
                 if part is None:
                     return self._json({"error": f"no part {path}"})
