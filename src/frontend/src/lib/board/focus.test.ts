@@ -1,7 +1,7 @@
 import { deepEqual, equal, ok } from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
-import { focusLists, yoursLists } from './focus.ts';
+import { focusLists, placesOrder, yoursLists } from './focus.ts';
 import type { Call, Letter, Thread, Wish } from './types.ts';
 
 const call = (wish: string, o: Partial<Call> = {}): Call => ({
@@ -148,4 +148,24 @@ test('yoursLists orders the cards by the view, keeps unnamed ones after', () => 
 		['w-v']
 	);
 	equal(yoursLists(lists, undefined), lists);
+});
+
+// The places' Yours (PhonePlaces): the loom's rank when view/yours is held, else the oldest sat first.
+test('placesOrder keeps the rank with a view, sorts by sat without one', () => {
+	const late = call('w-late', { rank: 1, at: '2026-12-02T00:00:00Z' });
+	const early = call('w-early', { rank: 2, at: '2026-12-01T00:00:00Z' });
+	const touched = call('w-touched', {
+		kind: 'verdict',
+		at: '2026-11-01T00:00:00Z',
+		touched_at: '2026-12-03T00:00:00Z'
+	});
+	const lists = focusLists([thread('t', [late, early, touched])], [], []);
+	deepEqual(
+		placesOrder(lists, true).map((x) => x.call.wish),
+		['w-late', 'w-early', 'w-touched']
+	);
+	deepEqual(
+		placesOrder(lists, false).map((x) => x.call.wish),
+		['w-early', 'w-late', 'w-touched']
+	);
 });
