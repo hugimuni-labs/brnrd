@@ -762,11 +762,14 @@ def letters_of(facts, typed: dict | None = None, told: dict | None = None) -> tu
         from .needs import board_rows
         every.append(dict(entry, **{k: v for k, v in links.items() if v}, at=_iso(heard.get(w.id, w.at)),
                           says=says, sender=w.sender, needs=board_rows(w) if w.needs else None,
+                          # "same as?": the open wishes this one may duplicate, while it is open itself.
+                          **({"same": [{"wish": o, "line": told[o].line} for o in w.same
+                                       if o in told and told[o].open]} if w.same and w.open else {}),
                           **({"versions": [dict(v, at=_iso(v["at"])) for v in w.lines]} if len(w.lines) > 1 else {}),
                           results=[{k: _iso(v) if k == "at" else v for k, v in r.items()
                                     if k in {"kind", "ref", "line", "delivered", "at", "delivery_id", "not_yet", "cost"}} for r in w.results],
                           verdict={k: _iso(v) if k == "at" else v for k, v in w.verdict.items()
-                                   if k in {"as", "evidence", "ref", "at", "delivery_id", "writer", "id"}} if w.verdict else None))
+                                   if k in {"as", "evidence", "ref", "at", "delivery_id", "writer", "id", "same_as"}} if w.verdict else None))
         for ident in dict.fromkeys(s["id"] for s in says):
             answered.setdefault(ident, []).append(entry)
     # Chatter: letters a reply or note cites as wanting nothing (send --chatter).

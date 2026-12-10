@@ -251,6 +251,9 @@ CEILING_LANES: dict[str, tuple[tuple[str, int], ...]] = {
         ("limit_abuse_sends_per_day", 86400),
     ),
     "reports": (("limit_abuse_reports_per_minute", 60),),
+    # POST /v1/daemons/loom/ios-notifications: one per loom chat letter, kept off "sends" so
+    # alerts never spend the chat platforms' budget.
+    "ios_alerts": (("limit_abuse_ios_alerts_per_minute", 60),),
     # GET /p/<token>: the key is a token, the page's account, or the one word "global" (routers/pages.py).
     "page_token": (("limit_abuse_page_token_per_minute", 60),),
     "page_account": (("limit_abuse_page_account_per_minute", 60),),

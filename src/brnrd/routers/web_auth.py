@@ -29,6 +29,7 @@ from brnrd.routers.accounts import SESSION_TTL, account_for_github_identity, iss
 from brnrd.routers.config_approval import decide_core as decide_config_change
 from brnrd.routers.pairing import (
     approve_core,
+    approve_ios,
     initiator_proof_ok,
     pair_board,
     pair_kind,
@@ -510,6 +511,13 @@ def connect_approve_api(
     if pair_for_attempt is None or not initiator_proof_ok(pair_for_attempt, approve_secret):
         _record_pair_failure(attempt_key)
     from fastapi import HTTPException
+
+    if pair_for_attempt is not None and pair_kind(pair_for_attempt) == "ios":
+        try:
+            approve_ios(db, account_id, code, approve_secret)
+        except HTTPException as exc:
+            return JSONResponse({"ok": False, "notice": str(exc.detail)}, status_code=exc.status_code)
+        return JSONResponse({"ok": True, "notice": "Your iPhone is connected. Return to the app."})
 
     if not repo_id:
         # No explicit pick — the reader clicked the primary "connect <repo>"

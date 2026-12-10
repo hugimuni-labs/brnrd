@@ -19,14 +19,14 @@ import time
 from urllib.parse import quote
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from brnrd import publish_scope, schemas
-from brnrd.auth import get_db
+from brnrd.auth import get_db, require_ios
 from brnrd.looms import loom_repos as _loom_repos
 from brnrd.models import Account, BoardConsent, LoomPart, LoomFile, Repo, ViewSeen
 
@@ -43,6 +43,20 @@ EVENTS_LIFE_S = 240.0
 EVENTS_KEEPALIVE_S = 15.0
 #: Where a board letter lands, as the loopback's ``home.main_thread()``.
 MAIN_THREAD = "inbox"
+
+
+def _loom_account(request: Request, db: Session) -> str | None:
+    authorization = request.headers.get("authorization")
+    if authorization is None:
+        return _account_id(request, db)
+    principal = require_ios(authorization, db)
+    home_access.refuse_session(db, request.app.state.settings, principal.account_id)
+    return principal.account_id
+
+
+def _cookie_gate(request: Request, db: Session = Depends(get_db)) -> None:
+    if "authorization" not in request.headers:
+        home_access.session_gate(request, db)
 
 
 def _loom_daemon(db: Session, account_id: str) -> str | None:
@@ -72,7 +86,7 @@ def _not_modified(request: Request, etag: str) -> Response | None:
 
 
 def _read(request: Request, db: Session, key: str, before: str | None = None, until: str | None = None) -> Response:
-    account_id = _account_id(request, db)
+    account_id = _loom_account(request, db)
     if account_id is None:
         return JSONResponse({"error": "unauthenticated"}, status_code=401)
     row = _part(db, account_id, key)
@@ -114,16 +128,16 @@ def get_loom_file(sha: str, request: Request, db: Session = Depends(get_db)) -> 
     })
 
 
-@router.get("/index", dependencies=[Depends(home_access.session_gate)])
+@router.get("/index", dependencies=[Depends(_cookie_gate)])
 def loom_index(request: Request, db: Session = Depends(get_db)) -> Response:
     return _read(request, db, "index")
 
 
-@router.get("/beads", dependencies=[Depends(home_access.session_gate)])
+@router.get("/beads", dependencies=[Depends(_cookie_gate)])
 def loom_beads(request: Request, since: str | None = None, db: Session = Depends(get_db)) -> Response:
     """The beads part, or the delta from ``since`` when the index still carries that patch."""
     if since:
-        account_id = _account_id(request, db)
+        account_id = _loom_account(request, db)
         if account_id is None:
             return JSONResponse({"error": "unauthenticated"}, status_code=401)
         row = _part(db, account_id, "index")
@@ -147,22 +161,22 @@ def loom_beads(request: Request, since: str | None = None, db: Session = Depends
     return _read(request, db, "beads")
 
 
-@router.get("/topics", dependencies=[Depends(home_access.session_gate)])
+@router.get("/topics", dependencies=[Depends(_cookie_gate)])
 def loom_topics(request: Request, db: Session = Depends(get_db)) -> Response:
     return _read(request, db, "topics")
 
 
-@router.get("/unthreaded", dependencies=[Depends(home_access.session_gate)])
+@router.get("/unthreaded", dependencies=[Depends(_cookie_gate)])
 def loom_unthreaded(request: Request, db: Session = Depends(get_db)) -> Response:
     return _read(request, db, "unthreaded")
 
 
-@router.get("/conversation/{number}", dependencies=[Depends(home_access.session_gate)])
+@router.get("/conversation/{number}", dependencies=[Depends(_cookie_gate)])
 def loom_conversation(number: int, request: Request, db: Session = Depends(get_db)) -> Response:
     return _read(request, db, f"conversation/{number}")
 
 
-@router.get("/view/{name}", dependencies=[Depends(home_access.session_gate)])
+@router.get("/view/{name}", dependencies=[Depends(_cookie_gate)])
 def loom_view(name: str, request: Request, db: Session = Depends(get_db)) -> Response:
     """A view the loom computed (``brr.loom.runtime.views``): ``yours``, ``work`` or ``made``."""
     from brr.loom.runtime.views import VIEWS
@@ -196,12 +210,12 @@ def _seen_mark(db: Session, account_id: str) -> datetime | None:
     return db.execute(select(func.max(ViewSeen.seen_at)).where(ViewSeen.account_id == account_id)).scalar_one_or_none()
 
 
-@router.post("/seen", dependencies=[Depends(home_access.session_gate)])
+@router.post("/seen", dependencies=[Depends(_cookie_gate)])
 async def loom_seen(request: Request, db: Session = Depends(get_db)) -> JSONResponse:
     """A tab was opened: ``{view}``. Its badge goes to zero for every screen of the person; answers the counts."""
     from brr.loom.runtime.views import SEEN_BY, VIEWS
 
-    account_id = _account_id(request, db)
+    account_id = _loom_account(request, db)
     if account_id is None:
         return JSONResponse({"error": "unauthenticated"}, status_code=401)
     data = await _json_body(request)
@@ -218,7 +232,7 @@ async def loom_seen(request: Request, db: Session = Depends(get_db)) -> JSONResp
     return JSONResponse({"counts": _counts(db, account_id)})
 
 
-@router.get("/thread/{thread_id}", dependencies=[Depends(home_access.session_gate)])
+@router.get("/thread/{thread_id}", dependencies=[Depends(_cookie_gate)])
 def loom_thread(
     thread_id: str, request: Request, before: str | None = None, until: str | None = None,
     db: Session = Depends(get_db),
@@ -235,13 +249,15 @@ async def loom_events(request: Request) -> Response:
     """
     factory = request.app.state.SessionLocal
     with factory() as db:
-        account_id = _account_id(request, db)
-        home_access.refuse_session(db, request.app.state.settings, account_id)
+        account_id = _loom_account(request, db)
+        _cookie_gate(request, db)
     if account_id is None:
         return JSONResponse({"error": "unauthenticated"}, status_code=401)
 
     def current() -> tuple[str | None, datetime | None]:
         with factory() as fresh:
+            if "authorization" in request.headers:
+                _loom_account(request, fresh)
             row = _part(fresh, account_id, "index")
             return (row.hash if row is not None else None), _seen_mark(fresh, account_id)
 
@@ -255,7 +271,10 @@ async def loom_events(request: Request) -> Response:
         while time.monotonic() - began < EVENTS_LIFE_S:
             if await request.is_disconnected():
                 return
-            now, opened = await asyncio.to_thread(current)
+            try:
+                now, opened = await asyncio.to_thread(current)
+            except HTTPException:
+                return
             moved = bool(now) and now != seen
             if moved:
                 seen, quiet = now, time.monotonic()
@@ -278,11 +297,11 @@ async def loom_events(request: Request) -> Response:
     )
 
 
-@router.post("/drafts", dependencies=[Depends(home_access.session_gate)])
-@router.post("/letters", dependencies=[Depends(home_access.session_gate)])
+@router.post("/drafts", dependencies=[Depends(_cookie_gate)])
+@router.post("/letters", dependencies=[Depends(_cookie_gate)])
 async def loom_letter(request: Request, db: Session = Depends(get_db)) -> JSONResponse:
     """The board's composer, as the loopback's: ``{body, wish?, verdict?}`` into a loom thread via the relay."""
-    account_id = _account_id(request, db)
+    account_id = _loom_account(request, db)
     account = db.get(Account, account_id) if account_id else None
     if account is None:
         return JSONResponse({"error": "unauthenticated"}, status_code=401)
@@ -335,7 +354,7 @@ async def loom_letter(request: Request, db: Session = Depends(get_db)) -> JSONRe
                          **({"aside": True} if payload.aside else {})})
 
 
-@router.post("/files", dependencies=[Depends(home_access.session_gate)])
+@router.post("/files", dependencies=[Depends(_cookie_gate)])
 async def loom_file(request: Request, db: Session = Depends(get_db)) -> JSONResponse:
     """One file for a letter: the raw bytes, typed by ``Content-Type``, named by ``?name=``.
 
@@ -343,7 +362,7 @@ async def loom_file(request: Request, db: Session = Depends(get_db)) -> JSONResp
     (``web_files``) until the loom's relay fetches them through the event's attachment route. The cap is the one
     that route already enforces for a Telegram picture, so a file accepted here is one the loom can fetch.
     """
-    account_id = _account_id(request, db)
+    account_id = _loom_account(request, db)
     if account_id is None or db.get(Account, account_id) is None:
         return JSONResponse({"error": "unauthenticated"}, status_code=401)
     cap_mb = max(1, int(request.app.state.settings.telegram_media_max_mb))

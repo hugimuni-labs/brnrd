@@ -148,6 +148,16 @@ def require_account_or_session(
     return require_account(authorization=authorization, db=db)
 
 
+def require_ios(
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(get_db),
+) -> Principal:
+    token = _resolve(db, _bearer(authorization))
+    if token.kind != Token.KIND_IOS:
+        raise HTTPException(status_code=403, detail="iPhone session required")
+    return Principal(token=token)
+
+
 def require_daemon(
     authorization: str | None = Header(default=None),
     db: Session = Depends(get_db),

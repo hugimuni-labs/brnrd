@@ -100,6 +100,7 @@
 	// A loom pairs its self repo: the person approves this computer, and
 	// the repository is the loom's storage, never shown or picked.
 	let loomPair = $derived(isLoomPair(context));
+	let iosPair = $derived(context?.kind === 'ios');
 	let approvedLoom = $state(false);
 	// The board box on a loom pair: always starts unticked, whatever the
 	// terminal asked, since a pre-ticked box is no consent in the EU (Planet49).
@@ -189,6 +190,7 @@
 			if (result.ok) {
 				approvedLoom = loomPair;
 				approved = true;
+				if (iosPair) return;
 				try {
 					const repos = await fetchRepos(fetch, { accountOnly: true });
 					messengerDoors = repos.messenger_doors ?? null;
@@ -297,7 +299,7 @@
 					</p>
 				{/if}
 				<p class="mt-2 text-xs text-ink-quiet">
-					Only approve a code you started yourself, on your own computer. If someone sent you this
+					Only approve a code you started yourself, on your own device. If someone sent you this
 					link, close the page.
 				</p>
 
@@ -328,6 +330,24 @@
 				{:else if result?.ok}
 					<!-- Shouldn't reach here — result.ok transitions to 'done' — guard only -->
 					<p class="text-sm text-amber-200">{result.notice}</p>
+				{:else if iosPair}
+					<p class="mt-4 text-sm text-stone-400">
+						Allow the brnrd iPhone app to read your board and send letters as you.
+					</p>
+					<button
+						type="button"
+						class="mt-3 underline"
+						disabled={posting || !approveProof || context.status !== 'pending'}
+						onclick={() => approve(true)}>Connect iPhone</button
+					>
+					{#if context.status !== 'pending' || !approveProof}
+						<p class="text-sm text-stone-400">Open a fresh pairing link from the iPhone app.</p>
+					{/if}
+					{#if result && !result.ok}
+						{#if result.refused}<HomeAccess refused />{:else}<p class="mt-3 text-sm text-red-400">
+								{result.notice}
+							</p>{/if}
+					{/if}
 				{:else}
 					<p class="mt-4 text-sm text-stone-400">
 						{suggested && !showPicker
@@ -453,7 +473,11 @@
 				{:else}
 					<p class="text-sm text-amber-200">{result?.notice ?? 'This computer is connected.'}</p>
 				{/if}
-				<MessengerDoors doors={messengerDoors} heading="Connect Telegram or WhatsApp" embedded />
+				{#if !iosPair}<MessengerDoors
+						doors={messengerDoors}
+						heading="Connect Telegram or WhatsApp"
+						embedded
+					/>{/if}
 				{#if approvedLoom}
 					<a class="mt-4 inline-block underline" href={resolve('/account#messengers')}>
 						Manage chats in Account

@@ -182,6 +182,7 @@ class Token(Base):
     KIND_API_KEY = "account_api_key"
     KIND_SESSION = "session"
     KIND_DAEMON = "daemon"
+    KIND_IOS = "ios"
     ACCOUNT_KINDS = (KIND_API_KEY, KIND_SESSION)
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id"), index=True)
@@ -192,6 +193,15 @@ class Token(Base):
     revoked: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
     expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class IOSDevice(Base):
+    __tablename__ = "ios_devices"
+
+    device_token: Mapped[str] = mapped_column(String(512), primary_key=True)
+    environment: Mapped[str] = mapped_column(String(10), primary_key=True)
+    session_id: Mapped[str] = mapped_column(ForeignKey("tokens.id", ondelete="CASCADE"), index=True)
+    registration_id: Mapped[str] = mapped_column(String(32))
 
 
 class Daemon(Base):

@@ -136,6 +136,8 @@ def _wish_arguments(parser):
     action.add_argument("--accept", choices=("word", "act", "implied"))
     action.add_argument("--drop")
     parser.add_argument("--force", action="store_true", help="drop even while other wishes ride on it")
+    parser.add_argument("--same-as", dest="same_as", metavar="W-ID",
+                        help="merge this wish into W-ID: its letters move there, and it closes as the same")
     parser.add_argument("--deliver", action="store_true")
     parser.add_argument("--ref")
     parser.add_argument("--wait", help="the condition that reopens the park: " + GRAMMAR)
@@ -197,8 +199,10 @@ def cmd_wish(args):
             raise ValueError("--not-yet goes with --deliver")
         if (args.proposed or args.source is not None) and not args.need:
             raise ValueError("--proposed and --source go with --need")
+        if args.same_as is not None:
+            return _merge(home, facts, args, by)
         if args.force and args.drop is None:
-            raise ValueError("--force requires --drop")
+            raise ValueError("--force requires --drop or --same-as")
         if args.goal is not None:
             goal = _goal_fact(home, args, facts, by)
             pick = _rank_fact(args, facts, by) if args.pick is not None else None
@@ -368,6 +372,49 @@ def cmd_wish(args):
         return 0
     except (ValueError, OSError, RuntimeError) as exc:
         return refuse("wish", exc)
+
+
+def _merge(home, facts, args, by) -> int:
+    """``wish <dup> --same-as <w-id>``: the answer to a "same as?" offer, or a duplicate seen later.
+
+    The duplicate's letters move onto the kept wish as one stamp, and the duplicate closes
+    as dropped, ``same_as`` the kept one. Nothing the person said is lost: the words now sit
+    where they belong, which is the whole point of preferring a duplicate to a wrong link."""
+    from .ids import resolve_wish
+    others = [flag for flag in ("goal", "top", "pick", "answer", "read", "result", "accept", "drop",
+                                "line", "sender", "thread", "parent", "ref", "wait", "until")
+              if getattr(args, flag, None) is not None]
+    if others or args.say or args.left or args.need or args.deliver or args.clear_wait:
+        raise ValueError("--same-as takes no other wish change (only --force)")
+    found = wishes(facts)
+    dup = found.get(args.id)
+    if dup is None:
+        raise ValueError(f"no wish {args.id}")
+    keep = resolve_wish(found, args.same_as)
+    if keep == dup.id:
+        raise ValueError(f"--same-as: {dup.id} is itself")
+    if not dup.open:
+        raise ValueError(f"--same-as: {dup.id} is {dup.state} already")
+    if not found[keep].open:
+        raise ValueError(f"--same-as: {keep} is {found[keep].state}; reopen it, or merge the other way")
+    if not args.force:
+        waiters = wish_waiters(home, facts, found, dup.id, datetime.now(timezone.utc))
+        if waiters:
+            lines = [f"{wish.id} · thread:{thread} · {json.dumps(read['reading'], ensure_ascii=False)}"
+                     for wish, read, thread in waiters]
+            lines.append("Write to the waiting thread(s) first, or pass --force.")
+            print("\n".join(lines), file=sys.stderr)
+            return 1
+    moved = [say for say in dup.says if say not in found[keep].says]
+    if moved:
+        append(home, wish_fact(facts, by=by, ident=keep, says=moved))
+    append(home, Fact(kind="wish.verdict", by=by, id="wish.verdict:" + mint(12),
+                      data={"wish": dup.id, "as": "dropped", "evidence": "implied", "ref": keep, "same_as": keep}))
+    _say([f"{dup.id} is the same as {keep}: "
+          + (f"{len(moved)} letter{'s' if len(moved) != 1 else ''} moved" if moved else "no letter to move")
+          + f", {dup.id} closed"])
+    print(keep)
+    return 0
 
 
 def _first_stamp_says_need(facts, ident, says) -> None:
@@ -769,7 +816,7 @@ def _tell_delivered(home, args, wish, result, thread) -> None:
         attach = f"{result['sha256']} {result['name']}"
     if channel:
         body += "Reply ok to accept, or say what is off.\n"
-    write_send(room, to=target, sender=strand_of_room(room), body=body, receipt=True,
+    write_send(room, to=target, sender=strand_of_room(room), body=body, receipt=True, notification=("delivery", wish.id),
                **({"attach": attach} if channel and attach else {}))
     if wish.sender == "person" and not channel:
         print(f"delivered to {target.removeprefix('thread:')}, not to the person: "
@@ -1100,7 +1147,9 @@ def cmd_ask(args):
             elif not _mailed(facts, room, to, marker) and not _ask_in_chat(facts, room, to, ident):
                 body = marker + args.what + "\n" + details
                 body += f"Reply to this message to answer &{ident}.\n"
-                write_send(room, to=to, sender=strand_of_room(room), body=body)
+                binary = shape == "reply" and [choice.casefold() for choice in ask.choices] == ["yes", "no"]
+                write_send(room, to=to, sender=strand_of_room(room), body=body,
+                           notification=("yes_no" if binary else "question", ident))
                 _say([f"sent to {to}: their reply answers {ident}"])
             else:
                 _say([f"already sent to {to}: not sent again"])
