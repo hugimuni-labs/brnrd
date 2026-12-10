@@ -1738,6 +1738,8 @@ def test_compute_sends_view_yours_only_when_it_keeps_the_contract(parts, monkeyp
 
 
 def test_compute_sends_view_work_only_when_it_keeps_the_contract(parts, monkeypatch, capsys):
+    from datetime import datetime
+
     from brr.loom.runtime import board, views
 
     inject_letter(parts.home.root, to="thread:web", body="first")
@@ -1746,10 +1748,13 @@ def test_compute_sends_view_work_only_when_it_keeps_the_contract(parts, monkeypa
     assert views.problems(work) == [] and work["view"] == "work"
     keys = [r["key"] for s in work["sections"] for r in s["rows"]]
     assert "thread:web" in keys and f"thread:{parts.home.main_thread()}" not in keys
-    held = parts.hashes["view/work"]
     inject_letter(parts.home.root, to="thread:web", body="second")
     assert parts.step()
-    assert parts.hashes["view/work"] != held, "a letter on a thread moves its row"
+    # A letter moves its thread's row: the row's moved_at is no older than the newest letter on it.
+    row = next(r for s in parts.parts["view/work"]["sections"] for r in s["rows"] if r["key"] == "thread:web")
+    newest = next(t for t in parts.parts["index"]["threads"] if t["id"] == "web")["letter_at"]
+    instant = lambda s: datetime.fromisoformat(s.replace("Z", "+00:00"))  # noqa: E731
+    assert instant(row["moved_at"]) >= instant(newest), "a letter on a thread moves its row"
 
     monkeypatch.setattr(board, "work_view", lambda threads, told, inbox: dict(work, v=99))
     inject_letter(parts.home.root, to="thread:web", body="third")
