@@ -111,7 +111,7 @@ for (const browserType of [chromium, webkit]) {
 			const news = page.locator('#overview .news-line').first();
 			await news.click();
 			assert.match(await news.getAttribute('class'), /selected/);
-			await page.locator(`${thread}[data-column="foxtrot"]`).waitFor();
+			await page.locator(`${thread}[data-column="golf"]`).waitFor();
 			assert.doesNotMatch(await card.getAttribute('class'), /selected/, 'one mark at a time');
 
 			// the ask's thread name picks that card
@@ -182,7 +182,7 @@ for (const browserType of [chromium, webkit]) {
 			await pickRow(B, 'charlie');
 			await page.locator('#overview [data-phone-place="yours"]').click();
 			await page.locator('#overview .news-line').first().click();
-			await page.locator(`${thread}[data-column="foxtrot"]`).waitFor();
+			await page.locator(`${thread}[data-column="golf"]`).waitFor();
 			await page.locator(`${thread} h2 .shut`).click();
 			await page.locator('.desk-chat').waitFor();
 			assert.deepEqual(B.errors, []);
