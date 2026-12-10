@@ -86,8 +86,15 @@ def speak(home, router_lease, key, text, *, channel=None, context=None, authoriz
             return 'stepped-down', None, []
         except Unavailable:
             return 'unavailable', None, []
-        except Exception:  # an intended effect may have reached the person
+        except Exception as exc:  # an intended effect may have reached the person
             status, receipt = 'maybe-sent', {}
+            # The fact stays as a retry writes it; the cause goes to the loom log, where a
+            # broken out contract was invisible (s-ae66-ni0q7m/vkt97).
+            try:
+                from .loom import _log
+                _log(home, f'speak: {key} to {channel} is uncertain: {type(exc).__name__}: {exc}'[:400])
+            except Exception:
+                pass
     ids = receipt.get('ids', [])
     if isinstance(receipt.get('attach'), dict):
         carried = dict(sent=receipt['attach']['sent'], why=str(receipt['attach'].get('why') or ''))

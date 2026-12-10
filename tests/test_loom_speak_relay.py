@@ -288,3 +288,29 @@ def test_a_github_answer_with_a_file_is_refused_before_any_request(home, lease, 
                                       context={"re": "ev_1", "attach": f"{sha} x.png"})
     assert status == "not-sent" and client.sent == [] and client.files == []
     assert "carries no file" in fact.data["reason"]
+
+
+def test_a_file_to_the_board_chat_is_sent_and_says_where_the_file_is(home, lease, client):
+    # s-ae66-ni0q7m/vkt97: a picture to channel:cloud/loom:<who> drew maybe-sent within a second.
+    # brnrd.dev reads the letter from the loom's snapshot, so out sends nothing and must still
+    # say what became of the file.
+    sha = _blob(home)
+    status, fact, unsure = speak_mod.speak(home, lease, "s-a/board", "the lens", channel="channel:relay/loom:ada",
+                                           context={"attach": f"{sha} lens.png"})
+    assert (status, unsure) == ("sent", [])
+    assert client.sent == [] and client.files == []
+    assert fact.data["attach"] == {"sent": False, "why": "the board chat does not show files yet", "name": "lens.png"}
+
+
+def test_an_out_that_breaks_its_contract_leaves_the_reason_on_the_speech(home, lease, monkeypatch):
+    import json
+    import subprocess
+    def broken(*a, **k):  # an out that answers a file with no word on it
+        return subprocess.CompletedProcess(a[0], 0, json.dumps({"ids": []}), "")
+    monkeypatch.setattr(speak_mod.subprocess, "run", broken)
+    sha = _blob(home)
+    status, fact, _ = speak_mod.speak(home, lease, "s-a/why", "hi", channel="channel:relay/telegram:42",
+                                      context={"attach": f"{sha} x.png"})
+    assert status == "maybe-sent" and fact.data["state"] == "intended"
+    log = (home.root / "loom" / "loom.log").read_text()
+    assert "speak: s-a/why to channel:relay/telegram:42 is uncertain: ValueError: out must print" in log
