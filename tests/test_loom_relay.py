@@ -446,3 +446,18 @@ def test_a_413_from_the_cloud_reads_as_too_large(monkeypatch, tmp_path):
     client = relay.RelayClient(tmp_path)
     assert client.download_attachment("ev_1", 0, tmp_path / "blob") is False and client.too_large
     assert client.download_attachment("ev_1", 0, tmp_path / "blob") is False and not client.too_large
+
+
+def test_ios_alert_sends_no_text_and_holds_off_with_no_iphone(monkeypatch, tmp_path):
+    """The relay names the letter, never its words; told 'no iPhone', it stops calling for a while."""
+    monkeypatch.setattr(relay.RelayClient, "_state", lambda self: {"brnrd_url": "https://relay.invalid", "token": "t"})
+    calls, answers = [], iter([{"devices": 0}, {"devices": 1}])
+    monkeypatch.setattr(cloud, "_request", lambda *a, **k: calls.append(k["json"]) or next(answers))
+    client = relay.RelayClient(tmp_path)
+    letter = {"id": "s/1", "body": "receipt: /home/x cost 4.20", "notification_kind": "question"}
+    client.notify_ios(letter, now=1000)
+    assert calls == [{"letter_id": "s/1", "kind": "question", "ref": None}]
+    client.notify_ios(letter, now=1000 + relay.common.IOS_NONE_HOLD_S - 1)
+    assert len(calls) == 1
+    client.notify_ios(letter, now=1000 + relay.common.IOS_NONE_HOLD_S + 1)
+    assert len(calls) == 2 and not (tmp_path / "ios-alerts.json").exists()

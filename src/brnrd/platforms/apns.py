@@ -10,6 +10,7 @@ from functools import lru_cache
 
 import httpx
 import jwt
+from cryptography.exceptions import UnsupportedAlgorithm
 from sqlalchemy import delete, select
 
 from .. import home_access
@@ -21,11 +22,13 @@ _HOSTS = {
     "production": "https://api.push.apple.com",
     "sandbox": "https://api.sandbox.push.apple.com",
 }
+# The alert says only what kind of letter waits. Its text never goes to Apple:
+# the app fetches it over the authenticated API when opened.
 _CATEGORIES = {
     "letter": ("brnrd.reply", "New message"),
-    "question": ("brnrd.open", "Question for you"),
-    "yes_no": ("brnrd.yes-no", "Question for you"),
-    "delivery": ("brnrd.open", "Work ready"),
+    "question": ("brnrd.open", "brnrd has a question"),
+    "yes_no": ("brnrd.yes-no", "brnrd has a question"),
+    "delivery": ("brnrd.open", "Work is ready"),
 }
 
 
@@ -53,14 +56,13 @@ def send_letter(factory, settings, account_id: str, letter) -> None:
 
     try:
         provider = _provider_token(*credentials, int(time.time()) // 1800)
-    except (ValueError, binascii.Error, jwt.PyJWTError):
+    except (ValueError, binascii.Error, jwt.PyJWTError, UnsupportedAlgorithm):
         log.warning("APNs credentials could not be loaded")
         return
 
-    category, title = _CATEGORIES[letter.kind]
-    preview = " ".join(letter.body.split())[:400]
+    category, body = _CATEGORIES[letter.kind]
     payload = {
-        "aps": {"alert": {"title": title, "body": preview}, "category": category, "sound": "default"},
+        "aps": {"alert": {"title": "brnrd", "body": body}, "category": category, "sound": "default"},
         "letter_id": letter.letter_id,
         **({"ref": letter.ref} if letter.ref else {}),
     }

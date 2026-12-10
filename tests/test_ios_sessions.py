@@ -22,8 +22,7 @@ from brnrd.platforms import apns
 from brnrd.security import hash_token
 
 
-@pytest.fixture
-def client(tmp_path):
+def _client(tmp_path, **overrides):
     return TestClient(create_app(Settings(
         database_url=f"sqlite:///{tmp_path / 'ios.db'}",
         public_base_url="https://brnrd.example",
@@ -31,7 +30,26 @@ def client(tmp_path):
         apns_team_id="test-team",
         apns_private_key_b64="test-private-key",
         apns_topic="dev.brnrd.ios",
+        **overrides,
     )))
+
+
+@pytest.fixture
+def client(tmp_path):
+    return _client(tmp_path)
+
+
+def _record_apns(monkeypatch):
+    calls = []
+    real_client = httpx.Client
+
+    def fake_client(**kwargs):
+        assert kwargs["http2"]
+        return real_client(transport=httpx.MockTransport(lambda request: calls.append(request) or httpx.Response(200)))
+
+    monkeypatch.setattr(apns.httpx, "Client", fake_client)
+    monkeypatch.setattr(apns, "_provider_token", lambda *_: "test-provider-token")
+    return calls
 
 
 def _browser(client, account):
@@ -116,28 +134,20 @@ def test_revoked_registration_receives_no_push(client, monkeypatch):
                                   json={"device_token": token, "environment": "sandbox"})
         assert registration.status_code == 204, registration.text
 
-    calls = []
-
-    def fake_client(**kwargs):
-        assert kwargs["http2"]
-        return real_client(transport=httpx.MockTransport(record))
-
-    def record(request):
-        calls.append(request)
-        return httpx.Response(200)
-
-    real_client = httpx.Client
-    monkeypatch.setattr(apns.httpx, "Client", fake_client)
-    monkeypatch.setattr(apns, "_provider_token", lambda *_: "test-provider-token")
+    calls = _record_apns(monkeypatch)
     assert client.delete("/v1/loom/ios-session", headers=first).status_code == 204
 
+    # An older relay still sends the letter's text; the server never forwards it.
     queued = client.post("/v1/daemons/loom/ios-notifications", headers=daemon,
-                         json={"letter_id": "strand/letter", "body": "One question",
+                         json={"letter_id": "strand/letter", "body": "secret path /home/x cost 4.20",
                                "kind": "yes_no", "ref": "w-question"})
     assert queued.status_code == 202, queued.text
+    assert queued.json() == {"devices": 1}
     sent, = calls
     assert str(sent.url) == "https://api.sandbox.push.apple.com/3/device/bb"
     assert b'"brnrd.yes-no"' in sent.content
+    assert b"brnrd has a question" in sent.content
+    assert b"secret" not in sent.content and b"4.20" not in sent.content
     with client.app.state.SessionLocal() as db:
         assert db.scalars(select(IOSDevice.device_token)).all() == ["bb"]
 
@@ -153,3 +163,63 @@ def test_pair_proof_and_shared_polling_limit(client):
     limited = _poll(client, pending)
     assert limited.status_code == 429
     assert 1 <= int(limited.headers["Retry-After"]) <= 60
+
+
+def test_no_iphone_means_no_push_and_says_so(client, monkeypatch):
+    _, daemon, _ = brnrd_repo_and_daemon(client)
+    calls = _record_apns(monkeypatch)
+    queued = client.post("/v1/daemons/loom/ios-notifications", headers=daemon,
+                         json={"letter_id": "strand/letter"})
+    assert (queued.status_code, queued.json()) == (202, {"devices": 0})
+    assert calls == []
+
+
+def test_alerts_do_not_spend_the_chat_send_ceiling(tmp_path, monkeypatch):
+    client = _client(tmp_path, limit_abuse_sends_per_minute=0)
+    account, daemon, _ = brnrd_repo_and_daemon(client)
+    app = _signed_in(client, account)
+    assert client.put("/v1/loom/ios-device", headers=app,
+                      json={"device_token": "aa", "environment": "sandbox"}).status_code == 204
+    calls = _record_apns(monkeypatch)
+    for n in range(3):
+        queued = client.post("/v1/daemons/loom/ios-notifications", headers=daemon,
+                             json={"letter_id": f"strand/{n}"})
+        assert queued.status_code == 202, queued.text
+    assert len(calls) == 3
+
+
+def test_a_bad_apns_key_is_logged_not_raised(client, monkeypatch):
+    from cryptography.exceptions import UnsupportedAlgorithm
+
+    account, daemon, _ = brnrd_repo_and_daemon(client)
+    app = _signed_in(client, account)
+    assert client.put("/v1/loom/ios-device", headers=app,
+                      json={"device_token": "aa", "environment": "sandbox"}).status_code == 204
+    calls = _record_apns(monkeypatch)
+
+    def unsupported(*_):
+        raise UnsupportedAlgorithm("curve")
+
+    monkeypatch.setattr(apns, "_provider_token", unsupported)
+    queued = client.post("/v1/daemons/loom/ios-notifications", headers=daemon, json={"letter_id": "strand/1"})
+    assert queued.status_code == 202, queued.text
+    assert calls == []
+
+
+def test_a_device_held_by_another_accounts_live_session_is_refused(client):
+    ours, theirs = brnrd_account_headers(client.app), brnrd_account_headers(
+        client.app, github_id="77", login="mallory", email="m@example.com")
+    owner, ours_again = _signed_in(client, ours), _signed_in(client, ours)
+    other = _signed_in(client, theirs)
+    body = {"device_token": "cafe", "environment": "production"}
+    assert client.put("/v1/loom/ios-device", headers=owner, json=body).status_code == 204
+    assert client.put("/v1/loom/ios-device", headers=other, json=body).status_code == 409
+    # The same account may move the device to its newer session.
+    assert client.put("/v1/loom/ios-device", headers=ours_again, json=body).status_code == 204
+    assert client.put("/v1/loom/ios-device", headers=other, json=body).status_code == 409
+    # Revocation deletes the row; a session that merely expired leaves it, and frees it.
+    with client.app.state.SessionLocal() as db:
+        held = db.scalars(select(IOSDevice)).one()
+        db.get(Token, held.session_id).expires_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+        db.commit()
+    assert client.put("/v1/loom/ios-device", headers=other, json=body).status_code == 204

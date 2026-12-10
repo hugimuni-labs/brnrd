@@ -7,8 +7,9 @@ from typing import Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
@@ -17,7 +18,7 @@ from .. import home_access
 from ..auth import Principal, account_id_from_session_cookie, get_db, release_read, require_ios, token_expired
 from ..models import IOSDevice, Token
 from ..platforms import apns
-from .daemons import admit_send
+from .daemons import admit_ios_alert
 
 router = APIRouter(tags=["ios"])
 
@@ -95,9 +96,18 @@ def register_device(payload: DeviceRegistration, request: Request,
     statement = insert(IOSDevice).values(
         device_token=payload.device_token.lower(), environment=payload.environment, **values
     )
-    db.execute(statement.on_conflict_do_update(
-        index_elements=[IOSDevice.device_token, IOSDevice.environment], set_=values
-    ))
+    # A device token already held by another account's live session stays
+    # theirs: take the row over only from this account or a dead session.
+    takeable = IOSDevice.session_id.in_(select(Token.id).where(or_(
+        Token.account_id == principal.account_id, Token.revoked.is_(True),
+        Token.expires_at <= datetime.now(timezone.utc),
+    )))
+    written = db.execute(statement.on_conflict_do_update(
+        index_elements=[IOSDevice.device_token, IOSDevice.environment], set_=values, where=takeable,
+    )).rowcount
+    if not written:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="device is registered to another session")
     db.commit()
     return Response(status_code=204)
 
@@ -110,17 +120,25 @@ def unregister_device(principal: Principal = Depends(require_ios), db: Session =
 
 
 class OutboundLetter(BaseModel):
+    """Which letter waits, never its text: the alert is generic and the app fetches the letter."""
+
     letter_id: str = Field(min_length=1, max_length=128)
-    body: str = Field(min_length=1, max_length=2000)
     kind: Literal["letter", "question", "yes_no", "delivery"] = "letter"
     ref: str | None = Field(default=None, max_length=128)
 
 
 @router.post("/v1/daemons/loom/ios-notifications", status_code=202)
 def notify_ios(letter: OutboundLetter, request: Request, background: BackgroundTasks,
-               principal: Principal = Depends(admit_send), db: Session = Depends(get_db)):
+               principal: Principal = Depends(admit_ios_alert), db: Session = Depends(get_db)):
+    """Queue an alert; ``devices`` tells the relay whether to keep calling for this account."""
     account_id = principal.account_id
+    devices = db.scalar(
+        select(func.count()).select_from(IOSDevice).join(Token, IOSDevice.session_id == Token.id)
+        .where(Token.account_id == account_id, Token.kind == Token.KIND_IOS, Token.revoked.is_(False))
+    ) or 0
     release_read(db, principal)
-    background.add_task(apns.send_letter, request.app.state.SessionLocal,
-                        request.app.state.settings, account_id, letter)
-    return Response(status_code=202, background=background)
+    db.rollback()
+    if devices:
+        background.add_task(apns.send_letter, request.app.state.SessionLocal,
+                            request.app.state.settings, account_id, letter)
+    return JSONResponse({"devices": devices}, status_code=202, background=background)

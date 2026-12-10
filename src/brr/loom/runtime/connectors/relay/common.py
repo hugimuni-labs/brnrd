@@ -2,6 +2,7 @@
 
 import json
 import os
+import time
 from pathlib import Path
 from urllib.parse import quote
 from brr.gates import cloud
@@ -35,6 +36,11 @@ def read(path, default):
     return json.loads(path.read_text()) if path.exists() else default
 
 
+#: After brnrd.dev says the account has no iPhone, chat letters skip the alert
+#: call this long; a phone paired meanwhile gets its first alert within it.
+IOS_NONE_HOLD_S = 600
+
+
 def message_id(platform, chat, ident):
     return f'{platform}:{quote(str(chat), safe="")}:{quote(str(ident), safe="")}'
 
@@ -64,19 +70,30 @@ class RelayClient:
             path = '/v1/daemons/messages'
         return cloud._request(state['brnrd_url'], 'POST', path, token=state['token'], json=payload, retry=False)
 
-    def notify_ios(self, letter):
+    def notify_ios(self, letter, *, now=None):
+        """Ask brnrd.dev to alert the account's iPhones; the letter's text stays here.
+
+        The server answers how many iPhones are registered. With none, the
+        next ``IOS_NONE_HOLD_S`` of chat letters make no call at all.
+        """
+        now = time.time() if now is None else now
+        hold = self.state_dir / 'ios-alerts.json'
+        if read(hold, {}).get('none_until', 0) > now or not letter.get('body', '').strip():
+            return
         state = self._state()
-        body = letter["body"].strip()
-        if body:
-            cloud._request(
-                state["brnrd_url"], "POST", "/v1/daemons/loom/ios-notifications",
-                token=state["token"], retry=False, timeout=3.0,
-                json={
-                    "letter_id": letter["id"], "body": body[:2000],
-                    "kind": letter.get("notification_kind", "letter"),
-                    "ref": letter.get("notification_ref") or None,
-                },
-            )
+        answer = cloud._request(
+            state["brnrd_url"], "POST", "/v1/daemons/loom/ios-notifications",
+            token=state["token"], retry=False, timeout=3.0,
+            json={
+                "letter_id": letter["id"],
+                "kind": letter.get("notification_kind", "letter"),
+                "ref": letter.get("notification_ref") or None,
+            },
+        )
+        if answer.get('devices') == 0:
+            atomic_write(hold, json.dumps({'none_until': now + IOS_NONE_HOLD_S}))
+        elif hold.exists():
+            hold.unlink(missing_ok=True)
 
     def send_file(self, platform, chat, path, name, reply_to=None):
         """POST the file's bytes to /files; the server's ack, or RuntimeError with status_code."""
