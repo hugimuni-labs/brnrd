@@ -804,11 +804,13 @@ export class Board {
 		this.dropAbout();
 	}
 	startAnswer(wish: string) {
-		this.#about(this.#wishThread(wish));
+		this.#about(this.onScreen ?? undefined);
 		this.answering = wish;
 		this.focusAsk++;
 		this.keep();
 	}
+	// An answer or a correction goes where it went before the box stopped following the screen: the thread on the
+	// screen, else the conversation (its wish and verdict route it either way).
 	#about(thread: string | undefined) {
 		this.replying = null;
 		this.answering = null;
@@ -816,11 +818,6 @@ export class Board {
 		this.armedDelivery = undefined;
 		this.draftThread = thread ?? 'inbox';
 		this.keep();
-	}
-	// the thread a wish lives in, so its answer goes where it went before the box stopped following the screen
-	#wishThread(wish: string) {
-		const home = this.model?.wishes.find((w) => w.wish === wish)?.thread;
-		return home && this.model?.threads.some((t) => t.id === home) ? home : undefined;
 	}
 	#focusBox() {
 		this.focusAsk++;
@@ -1096,7 +1093,7 @@ export class Board {
 	async answer(wish: string, act: 'done' | 'agree' | 'correct', delivery_id?: string) {
 		if (act === 'correct') {
 			// write / correct: the dot goes on the card and nothing is pasted (his rule 2: no id in the box)
-			this.#about(this.#wishThread(wish));
+			this.#about(this.onScreen ?? undefined);
 			this.armed = wish;
 			this.armedDelivery = delivery_id;
 			this.focusAsk++;

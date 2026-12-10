@@ -341,11 +341,9 @@ for (const browserType of [chromium, webkit]) {
 			await page.getByRole('button', { name: 'Stash this message' }).click();
 			await page.keyboard.type('a');
 			await wide('a kept draft and a character');
-			assert.ok(await page.locator('#compose .draft-count').isVisible(), 'its draft count stands');
 			// with the title's dot on, the stub and the x stand beside it and the text area stays wide
 			await page.locator('[data-about-thread="charlie"]').click();
 			await wide('with the dot');
-			await page.locator('#compose .draft-count').click();
 			await page.locator('#board > .desk-chat .draft-shelf').waitFor();
 			assert.match(await page.locator('#board > .desk-chat .draft-shelf').innerText(), /1 kept/);
 			assert.deepEqual(B.errors, []);

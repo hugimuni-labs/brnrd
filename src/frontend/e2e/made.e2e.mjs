@@ -158,6 +158,6 @@ test('each step of a row trail opens what it names, and Correct arms the write b
 	// board-lens: Correct puts the box's dot on the delivery and pastes nothing (no id in the box)
 	await B.page.waitForFunction(() => window.__board.armed === 'w-alpha0000000');
 	await B.page.locator('#compose.about .about-x').waitFor();
-	assert.equal(await B.page.locator('#say').inputValue(), '');
+	equal(await B.page.locator('#say').inputValue(), '');
 	await shot('made-correct');
 });
