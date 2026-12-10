@@ -1121,6 +1121,8 @@ def conversation_parts(home: Home, person: str | None, letters: list[dict]) -> d
         if not row.get("person") and str(row.get("to", "")).startswith("channel:")
     }
     direct = {channel for channel in channels if person_dm(home, channel) == sender}
+    from .plain import for_person
+
     fields = ("id", "at", "from", "to", "body", "person", "threads", "re", "page")
     rows = [
         {key: row[key] for key in fields if key in row}
@@ -1130,6 +1132,11 @@ def conversation_parts(home: Home, person: str | None, letters: list[dict]) -> d
             (not row.get("person") and row["from"] != "loom" and row.get("to") in direct)
         )
     ]
+    # This is the person's chat, so it reads a reply as every other chat does (``router.speak_out``):
+    # the words without the ledger's ids. The thread parts keep the letter as written.
+    for row in rows:
+        if not row.get("person") and row.get("body"):
+            row["body"] = for_person(row["body"])
     rows.sort(key=lambda row: (row["at"], row["id"]))
     return {f"conversation/{i // CONVERSATION_PAGE}": rows[i:i + CONVERSATION_PAGE]
             for i in range(0, len(rows), CONVERSATION_PAGE)}
