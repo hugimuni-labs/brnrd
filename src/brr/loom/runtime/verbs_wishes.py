@@ -706,6 +706,19 @@ def _tell_closed(home, args, wish, thread) -> None:
                    body=f"I closed &{wish.id} ({line}) because it was done. Say if it needs more work.")
 
 
+def _in_chat(home, ref: str, chat: str) -> bool:
+    """``ref`` names a letter the person sees in ``chat``: one sent there, or one they wrote from it."""
+    from .project import reply_channels
+    facts = read_facts(home)
+    ident = ref.strip()
+    names = {ident, ident.removeprefix("letter:"), f"letter:{ident.removeprefix('letter:')}"}
+    for fact in facts:
+        if fact.kind == "letter" and str(fact.data.get("id") or fact.id) in names and fact.data.get("to") == chat:
+            return True
+    chats = reply_channels(facts, home)
+    return any(chats.get(name) == chat for name in names)
+
+
 def _tell_delivered(home, args, wish, result, thread) -> None:
     from .home import is_channel
     from .port import write_send
@@ -715,6 +728,11 @@ def _tell_delivered(home, args, wish, result, thread) -> None:
     if target is None:
         return
     channel = is_channel(target)
+    if channel and result.get("kind") == "letter" and _in_chat(home, result["ref"], target):
+        # The result is a letter already in this person's chat: a receipt would only repeat it, in the
+        # ledger's words. The wish.result fact and the board record the delivery.
+        print("delivered: the result is a letter in the person's chat; no receipt sent there", file=sys.stderr)
+        return
     room = _room(args.room)
     ref = result['ref']
     if channel and ref.startswith("/"):
@@ -732,6 +750,11 @@ def _tell_delivered(home, args, wish, result, thread) -> None:
     for said in (result.get("verified"), result.get("word"), result.get("weakened")):
         # In a chat, the check that only restates the path above ("<path> is on this machine")
         # is the ledger's, not the person's: it stays on the wish.result fact.
+        # The bare label ("letter:… on the body's word, unverified") is the ledger's provenance, and says
+        # nothing a person can use; a check that found something ("… did not answer") still goes.
+        from .verify import WORD
+        if channel and said == f"{result.get('kind')}:{result['ref']} {WORD}":
+            continue
         if said and not (channel and said == result.get("verified") and said.startswith(result['ref'] + " ")):
             body += said + "\n"
     attach = None

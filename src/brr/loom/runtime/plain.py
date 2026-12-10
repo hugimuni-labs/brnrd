@@ -28,7 +28,10 @@ _DELIVERED = re.compile(r"^delivered &\S+?: ", re.M)
 _ID = (r"w-[0-9a-z]{12}"
        r"|s-[0-9a-f]{4}-[0-9a-z]{6}(?:/[\w.-]*\w)?"
        r"|loom/[a-z][\w-]*-[0-9a-f]{10}"
-       r"|letter:[\w:/.-]*\w")
+       # A letter typed on the board page: ``<instance>:<user>:board-<mint>`` (``Parts.send``).
+       r"|[\w.-]+:[\w.-]+:board-[0-9a-z]{10}"
+       # A ``letter:`` id holds colons: it ends only where no ``:<word>`` follows, so it is never cut short.
+       r"|letter:[\w:/.-]*\w(?!:\w)")
 # An ``&ref`` as ``refs.REF`` reads it: after a space or an opening bracket, ending on a word character.
 _REF = r"(?<![^\s(\[])&[A-Za-z0-9](?:[\w:/#.-]*\w)?"
 _TOKEN = rf"(?:{_REF}|(?<![\w/-])(?:{_ID})(?![\w/-]))"
