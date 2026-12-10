@@ -1138,6 +1138,24 @@ def test_an_ask_call_carries_its_choices_its_answer_shape_and_the_letter_it_was_
     assert not {"choices", "answered_by", "letter"} & set(calls["w-plain"])
 
 
+def test_an_ask_with_no_mail_of_its_own_names_no_letter_a_later_notice_cited_it_in(parts):
+    """An ask filed by the ask verb with no mail is not asked in the loom's later notice that links it: that letter
+    goes to a thread, and his card would name it as where the question stood."""
+    root = parts.home.root
+    letter = inject_letter(root, to="thread:inbox", body="Work on web")
+    append(parts.home, Fact(kind="wish", by="person:test", id="w-web", data={
+        "wish": "w-web", "says": [[letter, 0, None]], "from": "person", "line": "Work on web", "thread": "web"}))
+    append(parts.home, Fact(kind="wish", by="strand:s-test-work", id="w-quiet", data={
+        "wish": "w-quiet", "says": [], "from": "resident", "line": "Ask w-quiet?", "thread": "web",
+        "parent": "w-web"}))
+    append(parts.home, Fact(kind="letter", by="loom:test", id="letter:notice", data={
+        "id": "letter:notice", "from": "loom:test", "to": "thread:web",
+        "body": "The person reopened w-quiet: Ask w-quiet?", "links": ["w-quiet"]}))
+    assert parts.step()
+    calls = {c["wish"]: c for c in parts.parts["thread/web"]["board"]["calls"] if c["kind"] == "ask"}
+    assert "letter" not in calls["w-quiet"]
+
+
 def test_holding_strand_shows_its_rest_reason():
     from brr.loom.runtime.board import board_state
 

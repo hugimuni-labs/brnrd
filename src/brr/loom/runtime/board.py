@@ -205,13 +205,15 @@ def steps_of(self_root: Path, thread: str) -> list[dict]:
 
 
 def asked_in(facts) -> dict[str, str]:
-    """The letter each ask was asked in: the first letter of the resident's that links it (``send --for``, or
-    ``ask`` mailing a person), so the card can show the question in the words around it."""
-    from .raises import _links
+    """The letter each ask was asked in: the first letter of the resident's to a person's channel that links it
+    (``send --for``, or ``ask`` mailing a person), so the card can show the question in the words around it. A
+    letter to a thread that links an ask (the loom's reopened or handed-back notice) was not where it was asked."""
+    from .raises import _links, is_channel
     first: dict[str, str] = {}
     for f in facts:
         d = f.data or {}
-        if f.kind == "letter" and not _person_side(str(d.get("from", ""))):
+        if (f.kind == "letter" and not _person_side(str(d.get("from", "")))
+                and is_channel(str(d.get("to", "")))):
             for ident in _links(d):
                 first.setdefault(ident, str(d.get("id") or f.id))
     return first
