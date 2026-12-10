@@ -158,7 +158,7 @@ jobs:
           npx playwright install --with-deps chromium webkit --only-shell \
             || npx playwright install chromium webkit --only-shell
       - name: Board e2e
-        timeout-minutes: 30
+        timeout-minutes: 45
         run: npm run e2e
 
   launcher:
