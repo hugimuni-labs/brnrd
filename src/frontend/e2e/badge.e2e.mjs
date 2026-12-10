@@ -1,10 +1,10 @@
-// The badge on a place (server-ui design §4): "N new" on a tab he is not in, from the server's counts on the event
-// stream. The tab in front of him is told as seen, so its count goes to zero on every screen.
+// The badge on a place (server-ui design §4): "N new" on a tab the person is not in, from the server's counts on the event
+// stream. The tab in front of the person is told as seen, so its count goes to zero on every screen.
 import { test } from 'node:test';
 import { deepEqual, equal, ok } from 'node:assert/strict';
 import { open } from './harness.mjs';
 
-test('a place shows its new rows until he opens it', async (t) => {
+test('a place shows its new rows until it is opened', async (t) => {
 	const B = await open({ viewport: { width: 390, height: 800 }, hasTouch: true });
 	t.after(() => B.close());
 	const page = B.page;
@@ -18,7 +18,7 @@ test('a place shows its new rows until he opens it', async (t) => {
 	await page.waitForFunction(() => document.querySelector('[data-phone-place="work"] .new'));
 	equal((await work.locator('.new').textContent()).trim(), '3 new');
 	await expectSeen(B, 'yours');
-	equal(await yours.locator('.new').count(), 0, 'the place he is in shows no badge');
+	equal(await yours.locator('.new').count(), 0, 'the open place shows no badge');
 
 	await work.tap();
 	await expectSeen(B, 'work');

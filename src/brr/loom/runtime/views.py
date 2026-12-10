@@ -172,7 +172,7 @@ def _check_type(type_: str, value: Any, at: str, out: list[str]) -> None:
         out.append(f"{at}: {value!r} is not a UTC time ending in Z")
 
 
-#: Whose "last seen" a counter reads: the person, shared by every screen (design §4, his answer to §7 question 1).
+#: Whose "last seen" a counter reads: the person, shared by every screen (design §4, the answer to §7 question 1).
 #: The store keeps a client column anyway, so counting per screen later changes only this value.
 SEEN_BY = "*"
 

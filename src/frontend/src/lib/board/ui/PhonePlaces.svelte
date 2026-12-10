@@ -24,7 +24,7 @@
 	const goals = $derived(b.model?.goals ?? []);
 	const wishes = $derived(b.model?.wishes ?? []);
 	const cards = $derived(placesOrder(b.lists, !!b.model?.yours));
-	// The tab in front of him is seen: its badge clears on every screen (server-ui design §4).
+	// The tab in front of the person is seen: its badge clears on every screen (server-ui design §4).
 	$effect(() => {
 		if (b.counts[place] && b.visible) void b.seen(place);
 	});

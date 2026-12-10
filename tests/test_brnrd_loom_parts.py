@@ -207,7 +207,7 @@ def test_events_send_the_index_hash(client, monkeypatch):
 
 
 def test_opening_a_tab_clears_its_badge_for_every_screen(client, monkeypatch):
-    """Server-ui design §4: POST /v1/loom/seen {view}; counts on the stream, per person (his answer to §7 q1)."""
+    """Server-ui design §4: POST /v1/loom/seen {view}; counts on the stream, per person (the answer to §7 q1)."""
     from brnrd.routers import loom
 
     monkeypatch.setattr(loom, "EVENTS_LIFE_S", 0.3)

@@ -68,13 +68,13 @@ export function yoursLists(lists: FocusLists, view: View | null | undefined): Fo
 	return { asks: [...lists.asks].sort(by), judge: [...lists.judge].sort(by) };
 }
 
-// How long a thing has sat: since it arrived, or since his last letter about it when that came later.
-// A letter of his from before it arrived is not a touch of it.
+// How long a thing has sat: since it arrived, or since the person's last letter about it when that came later.
+// A letter of theirs from before it arrived is not a touch of it.
 const sat = (c: { at: string; touched_at?: string }) =>
 	c.touched_at && c.touched_at > c.at ? c.touched_at : c.at;
 
 // The places' Yours list, asks and verdicts together. With view/yours held, the loom's rank as yoursLists left it
-// (his answer to design §7: the phone's Yours in the loom's rank); without, the oldest sat first, as before.
+// (the answer to design §7: the phone's Yours in the loom's rank); without, the oldest sat first, as before.
 export function placesOrder(lists: FocusLists, ranked: boolean): FocusCard[] {
 	const cards = [...lists.asks, ...lists.judge];
 	if (ranked) return cards;
