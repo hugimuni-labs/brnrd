@@ -6,6 +6,7 @@
 	import YoursCard from './YoursCard.svelte';
 	import Made from './Made.svelte';
 	import { judgedDeliveries } from '../item.ts';
+	import { madeFromView } from '../made.ts';
 	import { board } from './board.svelte.ts';
 
 	let { place = $bindable(), picked = $bindable() }: { place: PlaceMark; picked: string | null } =
@@ -44,7 +45,8 @@
 
 	const count = (goal: string) => cards.filter((c) => c.goal === goal).length;
 	const current = $derived(picked ? count(picked) : cards.length);
-	const made = $derived(judgedDeliveries(wishes, b.letters));
+	// With view/made held, the loom's rows and order (server-ui step 6); without, the web's own.
+	const made = $derived(madeFromView(judgedDeliveries(wishes, b.letters), b.model?.made, wishes));
 	const tabs = $derived<PlaceMark[]>(
 		made.length || place === 'made' ? ['yours', 'work', 'made'] : ['yours', 'work']
 	);

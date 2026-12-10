@@ -495,6 +495,7 @@ export class Store {
 	unthreaded: Wish[] = [];
 	yours: View | null = null;
 	work: View | null = null;
+	made: View | null = null;
 	held = new Map<string, string>();
 	private get: Get;
 	private loading: Promise<Beads> | null = null;
@@ -566,7 +567,7 @@ export class Store {
 			this.unthreaded = [];
 			this.held.delete('unthreaded');
 		}
-		for (const name of ['yours', 'work'] as const) {
+		for (const name of ['yours', 'work', 'made'] as const) {
 			const path = `view/${name}`;
 			const hash = index.parts[path];
 			if (hash && this.held.get(path) !== hash) {
@@ -656,6 +657,7 @@ export class Store {
 		m.topics = this.topics;
 		if (this.yours) m.yours = this.yours;
 		if (this.work) m.work = this.work;
+		if (this.made) m.made = this.made;
 		if (!this.index) m.partial = true;
 		return m;
 	}

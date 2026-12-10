@@ -779,6 +779,8 @@ def test_the_index_is_hashes_counts_and_short_rows(parts, monkeypatch):
         assert status == 200 and json.loads(got) == parts.parts["view/yours"]
         status, _, got = get(port, "/v1/loom/view/work")
         assert status == 200 and json.loads(got) == parts.parts["view/work"]
+        status, _, got = get(port, "/v1/loom/view/made")
+        assert status == 200 and json.loads(got) == parts.parts["view/made"]
         assert get(port, "/v1/loom/view/other")[0] == 404
     finally:
         parts.stop.set()
@@ -1763,6 +1765,22 @@ def test_compute_sends_view_work_only_when_it_keeps_the_contract(parts, monkeypa
     assert "view/yours" in parts.parts, "one refused view leaves the others"
     assert "view/work refused: view.v: 99 is not 1" in capsys.readouterr().err
 
+
+
+def test_compute_sends_view_made_only_when_it_keeps_the_contract(parts, monkeypatch, capsys):
+    from brr.loom.runtime import board, views
+
+    inject_letter(parts.home.root, to="thread:web", body="first")
+    assert parts.step()
+    made = parts.parts["view/made"]
+    assert views.problems(made) == [] and made["view"] == "made"
+
+    monkeypatch.setattr(board, "made_view", lambda told, letters, inbox: dict(made, v=99))
+    inject_letter(parts.home.root, to="thread:web", body="second")
+    assert parts.step()
+    assert "view/made" not in parts.parts and "view/made" not in parts.parts["index"]["parts"]
+    assert "view/work" in parts.parts, "one refused view leaves the others"
+    assert "view/made refused: view.v: 99 is not 1" in capsys.readouterr().err
 
 def _view(*moved):
     rows = [{"key": f"call:w-{i}:", "kind": "ask", "mark": {"kind": "ask", "state": "open"}, "title": str(i),
