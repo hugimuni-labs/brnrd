@@ -1069,6 +1069,10 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
                 choices=choices)
         except ValueError as exc:
             raise PortError(str(exc) if isinstance(exc, RaiseError) else f"send: {exc}") from exc
+        if ask is None and choices:
+            raise PortError("send: --choice names the replies of the ask this letter files, and it files none "
+                            "(it raises an ask already open, or asks nothing): restate that ask's choices with "
+                            "`ask \"<its line>\" --for <wish> --choice …`")
         if ask is not None:
             admit(ask)
             wish_stamps.append(ask)

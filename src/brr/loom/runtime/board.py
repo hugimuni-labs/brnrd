@@ -347,8 +347,8 @@ def ask_actions(c: dict) -> list[dict]:
     """An ask's buttons (board-lens rule 3), the same set the web's ``askButtons`` draws: no done.
 
     A press is one button named by what it does. Named choices are one button each, sending its words as the
-    answer, then ``other``, which opens the box on the ask. A reply with no choices has no button: the person
-    answers it by writing."""
+    answer. An ask answered by a reply always ends with the button that opens the box on the ask: ``other`` after
+    named choices, ``reply`` alone. A merge, a file or a date answers the rest: no button."""
     wish = c["wish"]
 
     def send(i: int, label: str, style: str = "") -> dict:
@@ -357,12 +357,13 @@ def ask_actions(c: dict) -> list[dict]:
                 "post": LETTERS_PATH, "body": body, "hides": True}
 
     choices = c.get("choices") or []
-    if c.get("answered_by") == "press" or c.get("ask_type") == "action":
+    shape = c.get("answered_by") or "reply"
+    if shape == "press" or c.get("ask_type") == "action":
         return [send(0, (choices or ["done"])[0], "primary")]
-    if not choices:
+    if shape != "reply":
         return []
     return [*(send(i, label, "primary" if i == 0 else "") for i, label in enumerate(choices)),
-            {"id": "other", "label": "other", "compose": {"wish": wish, "verdict": "agree"}}]
+            {"id": "answer", "label": "other" if choices else "reply", "compose": {"wish": wish, "verdict": "agree"}}]
 
 
 def yours_view(threads: list[dict], told: dict) -> dict:

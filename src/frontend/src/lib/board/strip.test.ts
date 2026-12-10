@@ -189,11 +189,15 @@ test('an ask has no done and no write…: a card outside a board draws no ask bu
 });
 
 // board-lens rule 3: the buttons the resident named, the same set the loom's view/yours gives (board.py ask_actions)
-test('askButtons: named replies then other; a press is one button; a plain reply has none', () => {
+test('askButtons: named replies then other; a plain reply has reply; a press is one button', () => {
 	const labels = (c: Partial<Call>) => askButtons(c).map((x) => `${x.kind}:${x.label}`);
-	deepEqual(labels({ choices: ['ship it', 'wait'] }), ['choice:ship it', 'choice:wait', 'other:other']);
-	deepEqual(labels({}), []);
-	deepEqual(labels({ ask_type: 'choice', rec: 'A' }), [], 'a rec is not a button');
+	deepEqual(labels({ choices: ['ship it', 'wait'] }), [
+		'choice:ship it',
+		'choice:wait',
+		'answer:other'
+	]);
+	deepEqual(labels({}), ['answer:reply']);
+	deepEqual(labels({ ask_type: 'choice', rec: 'A' }), ['answer:reply'], 'a rec is not a button');
 	deepEqual(labels({ answered_by: 'press' }), ['press:done']);
 	deepEqual(labels({ answered_by: 'press', choices: ['restarted'] }), ['press:restarted']);
 	deepEqual(labels({ ask_type: 'action', steps: ['x'] }), ['press:done']);

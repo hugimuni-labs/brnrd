@@ -99,12 +99,8 @@
 	{@render result?.()}
 	{#if !ask}
 		<div class="btns" class:pinned-btns={pinned}>
-			<button
-				type="button"
-				class="p"
-				data-act="agree"
-				disabled={sending}
-				onclick={() => onPick()}>{sending ? 'sending…' : 'accept'}</button
+			<button type="button" class="p" data-act="agree" disabled={sending} onclick={() => onPick()}
+				>{sending ? 'sending…' : 'accept'}</button
 			>
 			<button type="button" data-act="correct" onclick={() => onWrite()}>correct</button>
 		</div>

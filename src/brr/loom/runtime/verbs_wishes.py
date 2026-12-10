@@ -981,8 +981,8 @@ def cmd_ask(args):
         from .raises import choices_of
         choices = choices_of(args.choice)
         shape = answer_shape(args.answered_by, datetime.now(timezone.utc)) if args.answered_by else "reply"
-        if shape == "press" and len(choices) > 1:
-            raise ValueError("ask --answered-by press: one button, named by what it does: one --choice at most")
+        if shape == "press" and len(choices) != 1:
+            raise ValueError("ask --answered-by press: one button, named by what it does: give it one --choice")
         if shape not in ("reply", "press") and choices:
             raise ValueError(f"ask --answered-by {shape.partition(':')[0]}: the answer is not a reply, so no --choice")
         if same is None:
@@ -1087,7 +1087,8 @@ def _ask_arguments(parser):
     parser.add_argument("--rec", help="what you recommend; kept on the ask as its rec, apart from the answer")
     parser.add_argument("--choice", action="append", default=[], metavar="WORDS",
                         help="a short reply the person can send with one press (repeat, at most 4); with "
-                             "--answered-by press, the one button's name")
+                             "--answered-by press, the one button's name (required). A restated ask keeps its "
+                             "choices unless new ones are given; they are never cleared")
     parser.add_argument("--default-at", dest="default_at",
                         help="if nobody answers by then, you are woken to carry out your rec")
     from .trust import ASK_KINDS

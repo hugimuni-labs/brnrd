@@ -12,7 +12,7 @@ export type DeskKeyContext = {
 };
 
 const BOX = 'input, textarea, select, [contenteditable]';
-const ACT: Record<string, string> = { a: 'agree', c: 'correct', r: 'other' };
+const ACT: Record<string, string> = { a: 'agree', c: 'correct', r: 'answer' };
 
 const shown = (el: Element) => (el as HTMLElement).offsetParent !== null;
 const list = () => document.getElementById('overview');

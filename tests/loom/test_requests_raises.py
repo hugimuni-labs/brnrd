@@ -201,3 +201,6 @@ def test_a_question_names_its_short_replies_with_choice(ledger):
     assert "--choice goes with --for" in command(home, seat, "send", "--to", TO, "--choice", "yes", "Fine?",
                                                  ok=False)
     assert len(asks(home)) == 1
+    # a letter that raises the open ask files none, so its choices have nothing to sit on: refused, never dropped
+    assert "it files none" in command(home, seat, "send", "--to", TO, "--for", root, "--choice", "now",
+                                      f"Still: merge it now? &{ask.id}", ok=False)

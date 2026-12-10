@@ -176,10 +176,11 @@ def test_yours_rows_carry_what_the_web_card_does():
     assert first["post"] == "/v1/loom/letters" and first["hides"] is True and first["style"] == "primary"
     assert first["body"] == {"body": "all four &w-growth", "wish": "w-growth", "verdict": "agree"}
     assert second["label"] == "only the first two" and "style" not in second
-    assert other == {"id": "other", "label": "other", "compose": {"wish": "w-growth", "verdict": "agree"}}
+    assert other == {"id": "answer", "label": "other", "compose": {"wish": "w-growth", "verdict": "agree"}}
     live = view["sections"][0]["rows"][1]
     assert live["moved_at"] == "2026-12-01T08:00:00Z", "his later letter on it is its last move"
-    assert "line" not in live and "actions" not in live, "a reply with no choices: no why line and no button"
+    assert "line" not in live, "no why line without a goal"
+    assert [(a["id"], a["label"]) for a in live["actions"]] == [("answer", "reply")], "a reply always has its button"
     sent = view["sections"][0]["rows"][2]
     assert [a["label"] for a in sent["actions"]] == ["done"], "a press keeps one button named by what it does"
     verdict = view["sections"][1]["rows"][0]
