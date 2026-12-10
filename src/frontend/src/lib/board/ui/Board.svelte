@@ -150,19 +150,22 @@
 			? null
 			: (b.lists.asks.find(({ call }) => callKey(call) === b.selected) ?? null)
 	);
-	$effect(() => {
+	// b.go(INBOX) calls it once the picked card's chat stands, in place of going to the newest letter
+	function toAsked() {
 		const id = pickedCall?.call.letter;
-		if (!id || !chatShown) return;
-		untrack(() => {
-			const chat = main?.querySelector('.desk-chat');
-			const row = [id, 'letter:' + id]
-				.map((key) => chat?.querySelector<HTMLElement>(`[data-letter="${CSS.escape(key)}"]`))
-				.find(Boolean);
-			if (!row) return;
-			row.scrollIntoView({ block: 'center', behavior: 'instant' });
-			b.highlight = row.dataset.letter ?? id;
-		});
-	});
+		if (!id) return false;
+		const chat = main?.querySelector('.desk-chat');
+		const row = [id, 'letter:' + id]
+			.map((key) => chat?.querySelector<HTMLElement>(`[data-letter="${CSS.escape(key)}"]`))
+			.find(Boolean);
+		if (!row) return false;
+		row.scrollIntoView({ block: 'center', behavior: 'instant' });
+		const lit = (b.highlight = row.dataset.letter ?? id);
+		setTimeout(() => {
+			if (b.highlight === lit) b.highlight = null;
+		}, 1800);
+		return true;
+	}
 	// another way into another thread (a trail, a jump) moves the mark off the item he picked
 	$effect(() => {
 		if ((b.selectedThread && b.opened !== b.selectedThread) || (pickedCall && shown))
@@ -309,7 +312,7 @@
 			if (!b.wide) closeThread();
 			await flushed();
 			const pane = main?.querySelector<HTMLElement>('.desk-chat .messages');
-			if (pane) pane.scrollTop = pane.scrollHeight;
+			if (pane && !toAsked()) pane.scrollTop = pane.scrollHeight;
 			settleScreen();
 			return;
 		}
