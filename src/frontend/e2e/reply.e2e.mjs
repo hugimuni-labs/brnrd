@@ -224,3 +224,60 @@ test('on a desktop pointer the reply control shows on hover and from the keyboar
 	await D.page.locator('#compose:not(.about)').waitFor();
 	equal(D.errors.length, 0, D.errors.join('\n'));
 });
+
+// The dot's rail runs to the end of the chat's list and no further: a rail taller than the pane must not grow the
+// pane's scroll (board-lens PR 1; the inbox's read of 2026-12-10 00:29Z). Measured on the last message and on one in
+// the middle, at 390 and at 1440.
+function longTalk() {
+	const parts = fixture();
+	const rows = [];
+	for (let i = 0; i < 14; i++)
+		rows.push({
+			id: 'out-' + (100 + i),
+			at: at(200 + i * 5),
+			from: 's-inbox/x',
+			body:
+				'Message ' +
+				i +
+				': a line of the conversation, long enough to wrap once on a phone screen.',
+			person: false,
+			threads: ['inbox']
+		});
+	parts['conversation/0'] = rows;
+	return reindex(parts);
+}
+const paneHeight = (letter) =>
+	letter.evaluate((el) => {
+		let p = el.parentElement;
+		while (p && !/(auto|scroll)/.test(getComputedStyle(p).overflowY)) p = p.parentElement;
+		return p ? p.scrollHeight : -1;
+	});
+for (const width of [390, 1440]) {
+	test(`at ${width} the reply dot adds no scroll to the chat's pane, on the last message or one mid-list`, async (t) => {
+		const phone = width === 390;
+		const D = await open({
+			parts: longTalk(),
+			viewport: { width, height: phone ? 844 : 900 },
+			hasTouch: phone
+		});
+		t.after(() => D.close());
+		if (phone) await openChat(D);
+		const scope = phone ? D.page.locator('.conversation-sheet') : D.page.locator('.desk-chat');
+		for (const id of ['out-113', 'out-106']) {
+			const letter = scope.locator(`article[data-letter="${id}"]`);
+			await letter.waitFor();
+			const before = await paneHeight(letter);
+			ok(before > 0, 'a scrolling pane holds the chat');
+			if (phone) await swipe(D, letter);
+			else {
+				await letter.hover();
+				await letter.getByRole('button', { name: 'Reply to this message' }).click();
+			}
+			await letter.locator('[data-about-dot]').waitFor();
+			equal(await paneHeight(letter), before, `${id}: the pane's scrollHeight did not grow`);
+			await D.page.getByRole('button', { name: 'Drop what this is about' }).click();
+			await D.page.locator('#compose:not(.about)').waitFor();
+		}
+		equal(D.errors.length, 0, D.errors.join('\n'));
+	});
+}

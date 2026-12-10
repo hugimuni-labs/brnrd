@@ -3469,8 +3469,12 @@
 	background: var(--dot, #171717);
 	pointer-events: none;
 }
-/* a message in a column: the rail runs down to the bottom of its pane, which clips it */
-.brd .letter .about-dot::after,
+/* a chat message: the rail runs down to the end of the chat's list, which clips it (overflow-y: clip makes no scroll
+   container, so the pane's scrollHeight and any sticky child are untouched; a 100vh rail in the scrolling pane itself
+   grew its scroll by up to a screen). Letters in a thread column carry the dot only. */
+.brd .you {
+	overflow-y: clip;
+}
 .brd .you article .about-dot::after {
 	content: '';
 	position: absolute;
