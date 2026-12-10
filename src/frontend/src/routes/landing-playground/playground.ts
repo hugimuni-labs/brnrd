@@ -148,9 +148,7 @@ export function mountPlayground(
 		.add(P, 'medium', ['cinema', 'solid', 'etch', 'stipple', 'field', 'notation'])
 		.name('Medium')
 		.onChange(applyStudy);
-	studio
-		.add(P, 'projection', ['perspective', 'orthographic'])
-		.name('Graphic projection');
+	studio.add(P, 'projection', ['perspective', 'orthographic']).name('Graphic projection');
 	studio.add(P, 'ground', ['paper', 'night']).name('Graphic ground').onChange(applyStudy);
 	studio
 		.add(P, 'framing', ['observer', 'encounter', 'fragment', 'plate', 'peripheral'])
@@ -184,7 +182,7 @@ export function mountPlayground(
 	score.add(P, 'motionRate', 0.1, 2, 0.05).name('Clock rate');
 	score.add(P, 'freeze').name('Freeze ambient clock');
 	const scores = {
-		'Counterpoint': () => {
+		Counterpoint: () => {
 			Object.assign(P, {
 				solo: 'all',
 				spin: 0.35,
