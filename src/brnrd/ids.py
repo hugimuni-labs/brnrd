@@ -107,6 +107,10 @@ def session_token() -> str:
     return "bs_" + secrets.token_urlsafe(32)
 
 
+def ios_token() -> str:
+    return "bi_" + secrets.token_urlsafe(32)
+
+
 def daemon_token() -> str:
     return "bd_" + secrets.token_urlsafe(32)
 

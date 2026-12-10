@@ -154,6 +154,10 @@ def _member_github_logins() -> tuple[str, ...]:
 
 @dataclass(frozen=True)
 class Settings:
+    apns_team_id: str = os.environ.get("BRNRD_APNS_TEAM_ID", "")
+    apns_key_id: str = os.environ.get("BRNRD_APNS_KEY_ID", "")
+    apns_private_key_b64: str = os.environ.get("BRNRD_APNS_PRIVATE_KEY_B64", "")
+    apns_topic: str = os.environ.get("BRNRD_APNS_TOPIC", "")
     database_url: str = os.environ.get("BRNRD_DATABASE_URL", "sqlite:///./brnrd.db")
     public_base_url: str = os.environ.get("BRNRD_PUBLIC_BASE_URL", "http://localhost:8000")
     inbox_long_poll_max_s: float = _env_float("BRNRD_INBOX_LONGPOLL_MAX_S", 25.0)

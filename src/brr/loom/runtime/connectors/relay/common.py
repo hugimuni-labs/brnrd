@@ -64,6 +64,20 @@ class RelayClient:
             path = '/v1/daemons/messages'
         return cloud._request(state['brnrd_url'], 'POST', path, token=state['token'], json=payload, retry=False)
 
+    def notify_ios(self, letter):
+        state = self._state()
+        body = letter["body"].strip()
+        if body:
+            cloud._request(
+                state["brnrd_url"], "POST", "/v1/daemons/loom/ios-notifications",
+                token=state["token"], retry=False, timeout=3.0,
+                json={
+                    "letter_id": letter["id"], "body": body[:2000],
+                    "kind": letter.get("notification_kind", "letter"),
+                    "ref": letter.get("notification_ref") or None,
+                },
+            )
+
     def send_file(self, platform, chat, path, name, reply_to=None):
         """POST the file's bytes to /files; the server's ack, or RuntimeError with status_code."""
         state = self._state()

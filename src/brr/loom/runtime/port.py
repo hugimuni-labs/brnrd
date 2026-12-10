@@ -735,7 +735,8 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
                attach: str | None = None,
                triage: tuple[str, str] | None = None, receipt: bool = False,
                may_deliver: bool = False, page: tuple[str, str] | None = None,
-               without: str | None = None, not_answer: tuple[str, ...] | list[str] | None = None) -> str:
+               without: str | None = None, not_answer: tuple[str, ...] | list[str] | None = None,
+               notification: tuple[str, str] | None = None) -> str:
     """Write one letter (or note) into port/out, with the wish stamps it carries.
 
     ``receipt`` is the loom's own letter for a verified delivery (verbs_wishes): its words are
@@ -1116,6 +1117,8 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         "kind": "note" if note is not None else "letter",
         "id": letter_id, "to": to, "from": sender,
     }
+    if notification is not None:
+        fields["notification_kind"], fields["notification_ref"] = notification
     if is_channel(to) and note is None and captured is not None:
         fields["router_gen"] = str(captured)
     if re and note is None and body.strip() and re in letters:

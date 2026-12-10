@@ -763,7 +763,7 @@ def _tell_delivered(home, args, wish, result, thread) -> None:
         attach = f"{result['sha256']} {result['name']}"
     if channel:
         body += "Reply ok to accept, or say what is off.\n"
-    write_send(room, to=target, sender=strand_of_room(room), body=body, receipt=True,
+    write_send(room, to=target, sender=strand_of_room(room), body=body, receipt=True, notification=("delivery", wish.id),
                **({"attach": attach} if channel and attach else {}))
     if wish.sender == "person" and not channel:
         print(f"delivered to {target.removeprefix('thread:')}, not to the person: "
@@ -1094,7 +1094,9 @@ def cmd_ask(args):
             elif not _mailed(facts, room, to, marker) and not _ask_in_chat(facts, room, to, ident):
                 body = marker + args.what + "\n" + details
                 body += f"Reply to this message to answer &{ident}.\n"
-                write_send(room, to=to, sender=strand_of_room(room), body=body)
+                binary = shape == "reply" and [choice.casefold() for choice in ask.choices] == ["yes", "no"]
+                write_send(room, to=to, sender=strand_of_room(room), body=body,
+                           notification=("yes_no" if binary else "question", ident))
                 _say([f"sent to {to}: their reply answers {ident}"])
             else:
                 _say([f"already sent to {to}: not sent again"])

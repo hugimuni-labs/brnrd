@@ -1,0 +1,102 @@
+"""Best-effort APNs alerts for outbound loom letters."""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import logging
+import time
+from functools import lru_cache
+
+import httpx
+import jwt
+from sqlalchemy import delete, select
+
+from .. import home_access
+from ..auth import token_expired
+from ..models import IOSDevice, Token
+
+log = logging.getLogger(__name__)
+_HOSTS = {
+    "production": "https://api.push.apple.com",
+    "sandbox": "https://api.sandbox.push.apple.com",
+}
+_CATEGORIES = {
+    "letter": ("brnrd.reply", "New message"),
+    "question": ("brnrd.open", "Question for you"),
+    "yes_no": ("brnrd.yes-no", "Question for you"),
+    "delivery": ("brnrd.open", "Work ready"),
+}
+
+
+@lru_cache(maxsize=4)
+def _provider_token(team_id: str, key_id: str, key_b64: str, period: int) -> str:
+    return jwt.encode({"iss": team_id, "iat": period * 1800}, base64.b64decode(key_b64, validate=True),
+                      algorithm="ES256", headers={"kid": key_id})
+
+
+def send_letter(factory, settings, account_id: str, letter) -> None:
+    credentials = (settings.apns_team_id, settings.apns_key_id, settings.apns_private_key_b64)
+    if not all((*credentials, settings.apns_topic)):
+        return
+
+    with factory() as db:
+        if not home_access.decide(db, settings, account_id).allowed:
+            return
+        registrations = list(db.scalars(
+            select(IOSDevice).join(Token, IOSDevice.session_id == Token.id)
+            .where(Token.account_id == account_id, Token.kind == Token.KIND_IOS,
+                   Token.revoked.is_(False))
+        ))
+    if not registrations:
+        return
+
+    try:
+        provider = _provider_token(*credentials, int(time.time()) // 1800)
+    except (ValueError, binascii.Error, jwt.PyJWTError):
+        log.warning("APNs credentials could not be loaded")
+        return
+
+    category, title = _CATEGORIES[letter.kind]
+    preview = " ".join(letter.body.split())[:400]
+    payload = {
+        "aps": {"alert": {"title": title, "body": preview}, "category": category, "sound": "default"},
+        "letter_id": letter.letter_id,
+        **({"ref": letter.ref} if letter.ref else {}),
+    }
+    headers = {
+        "authorization": f"bearer {provider}",
+        "apns-topic": settings.apns_topic,
+        "apns-push-type": "alert",
+        "apns-expiration": str(int(time.time()) + 3600),
+    }
+    with httpx.Client(http2=True, timeout=5.0, trust_env=False) as client:
+        for device in registrations:
+            # Recheck after the snapshot in case sign-out or a re-registration
+            # occurred while an earlier device was being notified.
+            with factory() as db:
+                current = db.get(IOSDevice, (device.device_token, device.environment))
+                token = db.get(Token, device.session_id)
+                if (current is None or current.registration_id != device.registration_id
+                        or token is None or token.revoked or token_expired(token)):
+                    continue
+            try:
+                response = client.post(
+                    f"{_HOSTS[device.environment]}/3/device/{device.device_token}",
+                    headers=headers, json=payload,
+                )
+            except httpx.HTTPError:
+                log.warning("APNs request failed")
+                continue
+            if response.status_code == 410:
+                # Match this specific registration so a newer registration
+                # survives an APNs reply to an old request.
+                with factory() as db:
+                    db.execute(delete(IOSDevice).where(
+                        IOSDevice.device_token == device.device_token,
+                        IOSDevice.environment == device.environment,
+                        IOSDevice.registration_id == device.registration_id,
+                    ))
+                    db.commit()
+            elif response.status_code != 200:
+                log.warning("APNs rejected notification (HTTP %s)", response.status_code)

@@ -4,15 +4,20 @@ from __future__ import annotations
 
 import hmac
 import json
+import threading
+import time
+from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from .. import home_access, home_trial, ids, schemas
-from ..auth import Principal, get_db, require_account
+from ..auth import get_db
 from ..config import telegram_effective_bot_username
 from ..models import PairRequest, Repo, TgPairCode, Token
 from ..security import hash_token
@@ -56,9 +61,9 @@ def pair_requester(pair: PairRequest) -> dict[str, str]:
 
 
 def pair_kind(pair: PairRequest) -> str:
-    """``"loom"`` when a loom paired its self repo, else ``""``. Display-only:
-    the approve page asks for a computer, not a repository."""
-    return "loom" if pair_capabilities(pair).get("kind") == "loom" else ""
+    """The purpose fixed at pair start. Unknown values use daemon pairing."""
+    kind = pair_capabilities(pair).get("kind")
+    return kind if kind in ("loom", "ios") else ""
 
 
 def pair_board(pair: PairRequest) -> bool:
@@ -124,10 +129,12 @@ def _get_pair(db: Session, code: str) -> PairRequest:
 @router.post("", response_model=schemas.PairStarted)
 def start_pair(
     request: Request,
+    response: Response,
     payload: schemas.PairStartRequest | None = Body(None),
     db: Session = Depends(get_db),
 ):
     settings = request.app.state.settings
+    response.headers["Cache-Control"] = "no-store"
     for _ in range(8):
         code = ids.pair_code()
         if not db.execute(select(PairRequest).where(PairRequest.pair_code == code)).scalar_one_or_none():
@@ -136,10 +143,10 @@ def start_pair(
         raise HTTPException(status_code=503, detail="could not allocate pair code")
 
     secret = ids.poll_secret()
-    # Device-code flow: the human-entered, 40-bit one-time code is the
-    # initiator proof. The website no longer receives a long secret in its
-    # URL and then pointlessly prints the short code it already knows.
-    approve_secret = code
+    # Keep manual code entry for the CLI. iPhone approvals use the separate
+    # proof in the link opened by the app.
+    ios = payload is not None and payload.kind.strip() == "ios"
+    approve_secret = ids.pair_approve_secret() if ios else code
     expires_at = datetime.now(timezone.utc) + timedelta(seconds=settings.pair_ttl_s)
     # No auth yet at this point in the handshake (that's what pairing mints)
     # — capabilities ride in unauthenticated, exactly like the pair code
@@ -170,11 +177,8 @@ def start_pair(
         )
     )
     db.commit()
-    # The page's own deep link: the code in the path opens the approve step,
-    # and in the fragment (never sent to a server) it is the initiator proof.
-    # One tap or one scan, nothing typed; the page shows the code so the
-    # person can match it against their terminal.
-    pair_url = f"{settings.public_base_url.rstrip('/')}/connect/{code}#{code}"
+    # The path identifies the request. The fragment carries its approval proof.
+    pair_url = f"{settings.public_base_url.rstrip('/')}/connect/{code}#{approve_secret}"
     return schemas.PairStarted(pair_code=code, pair_url=pair_url, poll_secret=secret, approve_secret=approve_secret, expires_at=expires_at)
 
 
@@ -204,6 +208,8 @@ def approve_core(db: Session, account_id: str, code: str, repo_id: str, approve_
     _require_initiator_proof(pair, approve_secret)
     if pair.status != PairRequest.STATUS_PENDING:
         raise HTTPException(status_code=409, detail="pair code already used")
+    if pair_kind(pair) == "ios":
+        raise HTTPException(status_code=409, detail="approve iPhone pairing in the browser")
     repo = db.execute(select(Repo).where(Repo.id == repo_id, Repo.account_id == account_id)).scalar_one_or_none()
     if repo is None:
         raise HTTPException(status_code=404, detail="repo not found")
@@ -322,9 +328,98 @@ def telegram_pair_for_connect(
     return telegram_pair_core(db, settings, account_id, repo_id)
 
 
+# One per-process limit shared by both poll transports. Bound the cache even
+# when callers rotate addresses and only track codes that exist.
+_poll_lock = threading.Lock()
+_poll_windows: OrderedDict[tuple[str, str], tuple[float, int]] = OrderedDict()
+
+
+def _limit_poll(request: Request, code: str) -> None:
+    key = (request.client.host if request.client else "", code)
+    with _poll_lock:
+        now = time.monotonic()
+        started, count = _poll_windows.get(key, (now, 0))
+        if now - started >= 60:
+            started, count = now, 0
+        if count >= 30:
+            raise HTTPException(
+                status_code=429, detail="pairing polling limit",
+                headers={"Retry-After": str(60 - int(now - started))},
+            )
+        _poll_windows[key] = (started, count + 1)
+        _poll_windows.move_to_end(key)
+        if len(_poll_windows) > 4096:
+            _poll_windows.popitem(last=False)
+
+
+def approve_ios(db: Session, account_id: str, code: str, proof: str) -> None:
+    pair = _get_pair(db, code)
+    _require_initiator_proof(pair, proof)
+    if pair_kind(pair) != "ios":
+        raise HTTPException(status_code=404, detail="unknown iPhone pair code")
+    claimed = db.execute(
+        update(PairRequest)
+        .where(PairRequest.id == pair.id, PairRequest.status == PairRequest.STATUS_PENDING)
+        .values(status=PairRequest.STATUS_APPROVED, account_id=account_id)
+    ).rowcount
+    if claimed != 1:
+        raise HTTPException(status_code=409, detail="pair code already used")
+    db.commit()
+
+
+class IOSPollRequest(BaseModel):
+    poll_secret: str = Field(max_length=128)
+
+
+@router.post("/{code}/poll")
+def poll_ios(code: str, payload: IOSPollRequest, request: Request,
+             db: Session = Depends(get_db)):
+    pair = _get_pair(db, code)
+    _limit_poll(request, code)
+    if pair_kind(pair) != "ios":
+        raise HTTPException(status_code=404, detail="unknown iPhone pair code")
+    if not hmac.compare_digest(hash_token(payload.poll_secret), pair.poll_secret_hash):
+        raise HTTPException(status_code=401, detail="bad poll secret")
+    if pair.status == PairRequest.STATUS_PENDING:
+        return JSONResponse({"status": "pending"}, headers={"Cache-Control": "no-store"})
+    if pair.status != PairRequest.STATUS_APPROVED:
+        raise HTTPException(status_code=409, detail="pair code already redeemed")
+
+    from .accounts import SESSION_TTL
+
+    account_id = pair.account_id
+    pair_id = pair.id
+    label = pair_capabilities(pair).get("device_label") or "iPhone"
+    home_access.refuse_session(db, request.app.state.settings, account_id)
+    # End the read transaction before competing for the write on SQLite.
+    db.rollback()
+    claimed = db.execute(
+        update(PairRequest)
+        .where(
+            PairRequest.id == pair_id,
+            PairRequest.status == PairRequest.STATUS_APPROVED,
+            PairRequest.expires_at > datetime.now(timezone.utc),
+        )
+        .values(status=PairRequest.STATUS_CONSUMED)
+        .execution_options(synchronize_session=False)
+    ).rowcount
+    if claimed != 1:
+        raise HTTPException(status_code=409, detail="pair code already redeemed or expired")
+    raw = ids.ios_token()
+    expires = datetime.now(timezone.utc) + SESSION_TTL
+    db.add(Token(id=ids.token_id(), account_id=account_id, kind=Token.KIND_IOS,
+                 token_hash=hash_token(raw), label=label, expires_at=expires))
+    db.commit()
+    return JSONResponse({"status": "paired", "app_token": raw, "expires_at": expires.isoformat()},
+                        headers={"Cache-Control": "no-store"})
+
+
 @router.get("/{code}", response_model=schemas.PairStatus)
 def poll_pair(code: str, request: Request, poll_secret: str = Query(...), db: Session = Depends(get_db)):
     pair = _get_pair(db, code)
+    _limit_poll(request, code)
+    if pair_kind(pair) == "ios":
+        raise HTTPException(status_code=404, detail="unknown daemon pair code")
     if not hmac.compare_digest(hash_token(poll_secret), pair.poll_secret_hash):
         raise HTTPException(status_code=401, detail="bad poll secret")
     if pair.status == PairRequest.STATUS_PENDING:
