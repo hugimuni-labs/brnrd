@@ -146,6 +146,7 @@ def ingest(home, name, fm, attachments, authorize=None):
         _ingest_ask_action(home, name, fm, facts, source, source_id, action, authorize)
         return
     answered = source.data.get('re') if source else fm.get('re')
+    placed = {}
     binding = (reply_for_letter(facts, answered)
                or reply_for_message(facts, source.data['channel'] if source else fm['to'], answered))
     if source is None:
@@ -159,9 +160,12 @@ def ingest(home, name, fm, attachments, authorize=None):
         to = (f"thread:{fm['thread']}" if fm.get('thread') and not (binding and fm['thread'] == home.main_thread()) else
               route_bare(facts, f'{platform}/{chat}', binding[1] if binding else None,
                          home.main_thread()))
-        # A bare yes in reply to a delivery letter is the agree it asked for.
-        if not fm.get('verdict') and binding and sender.startswith('person:'):
-            fm = dict(fm, **_agree(facts, binding[0], fm['body']))
+        # A bare yes is the agree or the answer it can only mean, the newest when it is safe to guess (oks.py).
+        if sender.startswith('person:'):
+            from .oks import ok_of
+            placed = ok_of(home, facts, sender, binding[0] if binding else None, fm)
+            if 'verdict' in placed:
+                fm = dict(fm, verdict=placed['verdict'], wish=placed['wish'])
         # A verdict belongs to the thread that owns its wish, wherever it was given.
         owner = wishes(facts).get(fm.get('wish')) if fm.get('verdict') and sender.startswith('person:') else None
         if owner is not None and home.routable(owner.thread):
@@ -221,6 +225,8 @@ def ingest(home, name, fm, attachments, authorize=None):
         # A ref that names nothing never refuses the person's letter: it lands without that link.
         from .lifecycle import main_snapshot
         links, misses = link(facts, main_snapshot(home), fm['body'])
+        if placed.get('answers'):
+            links = [*links, placed['answers']]
         if links:
             data['links'] = links
         if misses:
@@ -263,6 +269,14 @@ def ingest(home, name, fm, attachments, authorize=None):
             fresh = read_facts(home)
             route_header(home, fresh, next(f for f in fresh if f.id == letter_id),
                          'thread' if fm.get('thread') else 'reply')
+    if placed.get('took') or placed.get('which'):
+        from .oks import open_which, tell_took
+        facts = read_facts(home)
+        letter = next(f for f in facts if f.id == letter_id)
+        if placed.get('which'):
+            open_which(home, facts, placed['which'], letter, source.data.get('channel'))
+        else:
+            tell_took(home, facts, placed['took'], letter, source.data.get('channel'))
     if draft_id := source.data.get("from_draft"):
         append(home, Fact(kind="draft.sent", by=source.data["from"], id=f"draft.sent:{draft_id}",
                           data={"id": draft_id, "letter": letter_id}, after=(letter_id,)))
@@ -516,18 +530,6 @@ def _speech(facts, channel, kind):
             thread = HOME_THREAD if letter.by.startswith('loom:') else None
         if thread:
             yield fact.data, letter, thread
-
-
-AGREE = frozenset({'ok', 'okay', 'yes', 'y', 'accept', 'accepted', 'agree', 'lgtm', 'good', 'done', '+1', '👍', '✅'})
-
-
-def _agree(facts, letter, body) -> dict:
-    """``{verdict, wish}`` when ``body`` is a bare yes to a letter that delivered one wish."""
-    if body.strip().strip('.!').lower() not in AGREE:
-        return {}
-    found = wishes(facts)
-    delivered = [i for i in letter.data.get('links') or () if i in found and found[i].state in {'delivered', 'expired'}]
-    return {'verdict': 'agree', 'wish': delivered[0]} if len(delivered) == 1 else {}
 
 
 def reply_for_letter(facts, letter_id):
