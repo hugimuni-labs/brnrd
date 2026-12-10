@@ -27,6 +27,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -169,6 +170,41 @@ def _check_type(type_: str, value: Any, at: str, out: list[str]) -> None:
         out.append(f"{at}: is not {type_}")
     elif type_ == "time" and not _TIME.fullmatch(value):
         out.append(f"{at}: {value!r} is not a UTC time ending in Z")
+
+
+#: Whose "last seen" a counter reads: the person, shared by every screen (design §4, his answer to §7 question 1).
+#: The store keeps a client column anyway, so counting per screen later changes only this value.
+SEEN_BY = "*"
+
+
+def _instant(stamp: Any) -> datetime | None:
+    if not isinstance(stamp, str) or not _TIME.fullmatch(stamp):
+        return None
+    return datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+
+
+def counts(views: dict[str, Any], seen: dict[str, datetime]) -> dict[str, int]:
+    """The badge on each tab: rows of a held view that moved after the person last opened that tab (design §4).
+
+    ``views`` maps a name of ``VIEWS`` to its view; ``seen`` maps a name to an aware UTC time. A row moved when its
+    ``moved_at`` (else ``at``) is later than seen; a row with neither never counts once its tab was opened. A tab never
+    opened counts every row. Only the views given are counted, so a loom that does not send ``view/work`` has no
+    count for it. Both servers count with this, so a badge reads the same on the loopback and on brnrd.dev.
+    """
+    out = {}
+    for name in VIEWS:
+        view = views.get(name)
+        if not isinstance(view, dict):
+            continue
+        since = seen.get(name)
+        n = 0
+        for section in view.get("sections") or ():
+            for row in section.get("rows") or ():
+                moved = _instant(row.get("moved_at") or row.get("at"))
+                if since is None or (moved is not None and moved > since):
+                    n += 1
+        out[name] = n
+    return out
 
 
 TS_PATH = Path(__file__).resolve().parents[3] / "frontend" / "src" / "lib" / "views.gen.ts"

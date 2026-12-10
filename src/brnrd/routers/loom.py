@@ -2,7 +2,8 @@
 
 The same contract the loom's loopback serves (``brr.loom.runtime.board.handler``),
 so one SPA reads either: GET ``/v1/loom/{index,beads,topics,unthreaded,thread/<id>,view/<name>}`` with ETag,
-GET ``/v1/loom/events`` (SSE of the index hash), POST ``/v1/loom/letters``. GET/POST ``/v1/loom/consent``
+GET ``/v1/loom/events`` (SSE of the index hash, and ``counts`` when a tab's badge moves), POST ``/v1/loom/letters``,
+POST ``/v1/loom/seen`` (a tab opened). GET/POST ``/v1/loom/consent``
 is the board prompt: whether the account's loom may send its board here, asked once on brnrd.dev.
 The parts come from ``PUT /v1/daemons/loom/parts``; every read is scoped to the
 session's account, and the account's loom is the daemon whose index moved last.
@@ -27,7 +28,7 @@ from sqlalchemy.orm import Session
 from brnrd import publish_scope, schemas
 from brnrd.auth import get_db
 from brnrd.looms import loom_repos as _loom_repos
-from brnrd.models import Account, BoardConsent, Daemon, LoomPart, Repo
+from brnrd.models import Account, BoardConsent, Daemon, LoomPart, Repo, ViewSeen
 
 from .. import home_access
 from ._session import _account_id, _json_body
@@ -155,6 +156,52 @@ def loom_view(name: str, request: Request, db: Session = Depends(get_db)) -> Res
     return _read(request, db, f"view/{name}")
 
 
+def _counts(db: Session, account_id: str) -> dict[str, int]:
+    """The badge per held view (``views.counts``), from the stored view parts and the person's last-seen rows."""
+    from brr.loom.runtime.views import SEEN_BY, VIEWS, counts
+
+    views = {}
+    for name in VIEWS:
+        if (row := _part(db, account_id, f"view/{name}")) is not None:
+            views[name] = json.loads(gzip.decompress(row.body))
+    seen = {
+        r.view: r.seen_at.replace(tzinfo=timezone.utc)
+        for r in db.execute(
+            select(ViewSeen).where(ViewSeen.account_id == account_id, ViewSeen.client == SEEN_BY)
+        ).scalars()
+    }
+    return counts(views, seen)
+
+
+def _seen_mark(db: Session, account_id: str) -> datetime | None:
+    """The newest last-seen of the person: the stream recounts when another screen opens a tab."""
+    from sqlalchemy import func
+
+    return db.execute(select(func.max(ViewSeen.seen_at)).where(ViewSeen.account_id == account_id)).scalar_one_or_none()
+
+
+@router.post("/seen", dependencies=[Depends(home_access.session_gate)])
+async def loom_seen(request: Request, db: Session = Depends(get_db)) -> JSONResponse:
+    """A tab was opened: ``{view}``. Its badge goes to zero for every screen of the person; answers the counts."""
+    from brr.loom.runtime.views import SEEN_BY, VIEWS
+
+    account_id = _account_id(request, db)
+    if account_id is None:
+        return JSONResponse({"error": "unauthenticated"}, status_code=401)
+    data = await _json_body(request)
+    view = data.get("view") if isinstance(data, dict) else None
+    if view not in VIEWS:
+        return JSONResponse({"error": f"no view {view!r}"}, status_code=400)
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    row = db.get(ViewSeen, (account_id, SEEN_BY, view))
+    if row is None:
+        db.add(ViewSeen(account_id=account_id, client=SEEN_BY, view=view, seen_at=now))
+    else:
+        row.seen_at = now
+    db.commit()
+    return JSONResponse({"counts": _counts(db, account_id)})
+
+
 @router.get("/thread/{thread_id}", dependencies=[Depends(home_access.session_gate)])
 def loom_thread(
     thread_id: str, request: Request, before: str | None = None, until: str | None = None,
@@ -177,22 +224,33 @@ async def loom_events(request: Request) -> Response:
     if account_id is None:
         return JSONResponse({"error": "unauthenticated"}, status_code=401)
 
-    def current() -> str | None:
+    def current() -> tuple[str | None, datetime | None]:
         with factory() as fresh:
             row = _part(fresh, account_id, "index")
-            return row.hash if row is not None else None
+            return (row.hash if row is not None else None), _seen_mark(fresh, account_id)
+
+    def recount() -> dict[str, int]:
+        with factory() as fresh:
+            return _counts(fresh, account_id)
 
     async def stream():
         yield b": " + b" " * 2048 + b"\n\n"  # past a proxy's first buffer
-        seen, quiet, began = None, time.monotonic(), time.monotonic()
+        seen, mark, told, quiet, began = None, None, None, time.monotonic(), time.monotonic()
         while time.monotonic() - began < EVENTS_LIFE_S:
             if await request.is_disconnected():
                 return
-            now = await asyncio.to_thread(current)
-            if now and now != seen:
+            now, opened = await asyncio.to_thread(current)
+            moved = bool(now) and now != seen
+            if moved:
                 seen, quiet = now, time.monotonic()
                 yield f"event: index\ndata: {now}\n\n".encode()
-            elif time.monotonic() - quiet >= EVENTS_KEEPALIVE_S:
+            # After the index: a badge moves when the views move (the index hash covers them) or a screen opens a tab.
+            if moved or opened != mark or told is None:
+                mark = opened
+                if (fresh := await asyncio.to_thread(recount)) != told:
+                    told, quiet, moved = fresh, time.monotonic(), True
+                    yield f"event: counts\ndata: {json.dumps(fresh, separators=(',', ':'))}\n\n".encode()
+            if not moved and time.monotonic() - quiet >= EVENTS_KEEPALIVE_S:
                 quiet = time.monotonic()
                 yield b": keepalive\n\n"
             await asyncio.sleep(EVENTS_POLL_S)

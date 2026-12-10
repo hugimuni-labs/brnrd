@@ -24,6 +24,10 @@
 	const goals = $derived(b.model?.goals ?? []);
 	const wishes = $derived(b.model?.wishes ?? []);
 	const cards = $derived(placesOrder(b.lists, !!b.model?.yours));
+	// The tab in front of him is seen: its badge clears on every screen (server-ui design §4).
+	$effect(() => {
+		if (b.counts[place] && b.visible) void b.seen(place);
+	});
 	const groups = $derived([
 		...new Set([...goals.map((g) => g.id), ...cards.flatMap((c) => (c.goal ? [c.goal] : []))]),
 		null
@@ -85,6 +89,7 @@
 			<Mark m={{ place: tab }} />
 			{placeWord(tab)}
 			{#if tab === 'yours'}<strong>{current}</strong>{/if}
+			{#if tab !== place && b.counts[tab]}<em class="new">{b.counts[tab]} new</em>{/if}
 		</button>
 	{/each}
 </nav>
@@ -189,6 +194,10 @@
 		color: #fff;
 		border-color: #222;
 		font-weight: 700;
+	}
+	.phone-places .new {
+		font-style: normal;
+		font-size: 12px;
 	}
 	.phone-feed.messages {
 		display: block;

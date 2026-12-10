@@ -241,3 +241,23 @@ def test_a_parked_ask_with_no_time_and_a_key_twice_still_make_a_view():
     assert row["open"]["id"] == "a", "no time sorts first, as focusLists' localeCompare does, and stands"
     assert row["title"] == "w-p" and "at" not in row and "moved_at" not in row
     assert view["at"] == views.EPOCH
+
+
+def test_counts_are_rows_moved_since_the_tab_was_opened():
+    from datetime import datetime, timezone
+
+    def row(key, **at):
+        return {"key": key, "kind": "ask", "mark": {"kind": "ask", "state": "open"}, "title": key, **at}
+
+    yours = {"view": "yours", "v": 1, "at": views.EPOCH, "title": "Yours", "sections": [
+        {"id": "asks", "title": "Asks", "rows": [row("a", moved_at="2026-12-10T10:00:00Z"),
+                                                  row("b", at="2026-12-10T12:00:00.5Z"),
+                                                  row("c")]}]}
+    seen = datetime(2026, 12, 10, 11, tzinfo=timezone.utc)
+    assert views.counts({"yours": yours}, {}) == {"yours": 3}, "never opened: every row"
+    assert views.counts({"yours": yours}, {"yours": seen}) == {"yours": 1}, "b moved after, a before, c has no time"
+    assert views.counts({"yours": yours}, {"work": seen}) == {"yours": 3}
+    assert views.counts({}, {}) == {}, "no view held, no badge"
+    late = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
+    assert views.counts({"yours": yours}, {"yours": late}) == {"yours": 1}, "a fraction of a second is later"
+

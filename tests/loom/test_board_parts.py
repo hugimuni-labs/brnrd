@@ -358,6 +358,10 @@ def test_loopback_serves_parts_and_streams_a_letter_within_budget(parts):
         assert events.fp.readline().decode().strip() == "event: index"
         assert events.fp.readline().decode().strip() == f"data: {seen}"
         events.fp.readline()
+        # then the badges (server-ui design §4), the same numbers brnrd.dev sends
+        assert events.fp.readline().decode().strip() == "event: counts"
+        assert json.loads(events.fp.readline().decode().strip().removeprefix("data: ")) == parts.counts()
+        events.fp.readline()
         sent = time.monotonic()
         inject_letter(root, to="thread:web", body="again")
         assert events.fp.readline().decode().strip() == "event: index"
@@ -1729,3 +1733,45 @@ def test_compute_sends_view_yours_only_when_it_keeps_the_contract(parts, monkeyp
     assert parts.step()
     assert "view/yours" not in parts.parts and "view/yours" not in parts.parts["index"]["parts"]
     assert "view/yours refused: view.v: 99 is not 1" in capsys.readouterr().err
+
+
+def _view(*moved):
+    rows = [{"key": f"call:w-{i}:", "kind": "ask", "mark": {"kind": "ask", "state": "open"}, "title": str(i),
+             "moved_at": at} for i, at in enumerate(moved)]
+    return {"view": "yours", "v": 1, "at": max(moved), "title": "Yours",
+            "sections": [{"id": "asks", "title": "Asks", "rows": rows}]}
+
+
+def test_opening_a_tab_clears_its_badge_and_the_stream_says_so(parts):
+    """POST /v1/loom/seen {view}: the tab's rows moved since count, kept in loom/board/seen.json (design §4)."""
+    parts.step()
+    parts.parts["view/yours"] = _view("2020-01-01T00:00:00Z", "2999-01-01T00:00:00Z")
+    assert parts.counts()["yours"] == 2, "a tab never opened counts every row"
+    server = serve(parts, 0)
+    port = server.server_address[1]
+    try:
+        assert post(port, {"view": "yours"}, route="seen", Origin="https://evil.test")[0] == 403
+        assert post(port, {"view": "other"}, route="seen", **page(port))[0] == 400
+        assert not parts.seen_path.exists()
+
+        stream = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        stream.request("GET", "/v1/loom/events", headers={"Host": f"127.0.0.1:{port}"})
+        events = stream.getresponse()
+        while events.fp.readline().decode().strip() != "event: counts":
+            pass
+        assert json.loads(events.fp.readline().decode().strip().removeprefix("data: "))["yours"] == 2
+
+        status, body = post(port, {"view": "yours"}, route="seen", **page(port))
+        assert status == 200 and json.loads(body)["counts"]["yours"] == 1, "only the row moved after it counts"
+        assert "yours" in json.loads(parts.seen_path.read_text())
+        events.fp.readline()
+        assert events.fp.readline().decode().strip() == "event: counts"
+        assert json.loads(events.fp.readline().decode().strip().removeprefix("data: "))["yours"] == 1
+        stream.close()
+        parts.seen_path.write_text("not json")
+        assert parts.counts()["yours"] == 2, "an unreadable file is a tab never opened, not an error"
+    finally:
+        parts.stop.set()
+        server.shutdown()
+        server.server_close()
+

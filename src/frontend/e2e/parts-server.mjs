@@ -22,6 +22,7 @@ export function partsServer(dir, port = 0, consent = null, site = null, lag = nu
 	const drafts = [],
 		sent = [],
 		answers = [],
+		seen = [],
 		streams = new Set(),
 		beadDeltas = {};
 	let mem = typeof dir === 'string' ? null : dir;
@@ -65,6 +66,13 @@ export function partsServer(dir, port = 0, consent = null, site = null, lag = nu
 		res.write(
 			`event: index\ndata: ${JSON.parse(read('index') || '{}').parts?.index ?? 'fixture'}\n\n`
 		);
+	// The badges (server-ui design §4): a test sets them; POST /v1/loom/seen zeroes one, as the servers do.
+	let tally = null;
+	const tell = (res) => tally && res.write(`event: counts\ndata: ${JSON.stringify(tally)}\n\n`);
+	const counts = (c) => {
+		tally = c;
+		for (const res of streams) tell(res);
+	};
 	const set = (parts) => {
 		mem = parts;
 		noteDelta(parts);
@@ -109,6 +117,18 @@ export function partsServer(dir, port = 0, consent = null, site = null, lag = nu
 			});
 			return;
 		}
+		if (req.method === 'POST' && path === 'seen') {
+			let body = '';
+			req.on('data', (c) => (body += c));
+			req.on('end', () => {
+				const { view } = JSON.parse(body || '{}');
+				seen.push(view);
+				if (tally) counts({ ...tally, [view]: 0 });
+				res.writeHead(200, { 'content-type': 'application/json' });
+				res.end(JSON.stringify({ counts: tally ?? {} }));
+			});
+			return;
+		}
 		if (path === 'consent' && consent) {
 			if (req.method === 'POST') {
 				let body = '';
@@ -129,6 +149,7 @@ export function partsServer(dir, port = 0, consent = null, site = null, lag = nu
 		if (path === 'events') {
 			res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
 			ping(res);
+			tell(res);
 			streams.add(res);
 			const t = setInterval(() => res.write(': keepalive\n\n'), 15000);
 			req.on('close', () => (clearInterval(t), streams.delete(res)));
@@ -178,7 +199,17 @@ export function partsServer(dir, port = 0, consent = null, site = null, lag = nu
 	});
 	return new Promise((ok) =>
 		server.listen(port, '127.0.0.1', () =>
-			ok({ server, sent, drafts, answers, set, holdIndex, port: server.address().port })
+			ok({
+				server,
+				sent,
+				drafts,
+				answers,
+				seen,
+				counts,
+				set,
+				holdIndex,
+				port: server.address().port
+			})
 		)
 	);
 }

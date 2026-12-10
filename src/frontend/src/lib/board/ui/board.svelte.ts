@@ -62,6 +62,10 @@ export class Board {
 		)
 	);
 	live = $state<'connecting' | 'live' | 'polled' | 'offline'>('connecting');
+	// The badge per tab (server-ui design §4): rows moved since the person last opened it, on any screen. The server
+	// counts and sends them on the event stream; an old server sends none and no badge shows.
+	counts = $state<Record<string, number>>({});
+	visible = $state(true);
 	error = $state('');
 	// letters sent from here that the ledger has not shown yet
 	pending = $state<Letter[]>([]);
@@ -342,6 +346,28 @@ export class Board {
 		}
 	}
 
+	// A tab in front of the person, on a screen in view: its badge goes to zero on every screen. Only a tab with a
+	// count is told, so an old server, which sends no counts, is never asked.
+	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- a guard against a second POST, never rendered
+	#seeing = new Set<string>();
+	async seen(view: string) {
+		if (!this.counts[view] || !this.visible || this.#seeing.has(view)) return;
+		this.#seeing.add(view);
+		try {
+			const r = await fetch(`${BASE}/seen`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ view })
+			});
+			const j = await r.json().catch(() => ({}));
+			if (r.ok && j.counts) this.counts = j.counts;
+		} catch {
+			// the next count on the stream tries again
+		} finally {
+			this.#seeing.delete(view);
+		}
+	}
+
 	// SSE first; a tunnel may hold the stream back, so a silent stream falls back to polling the index.
 	connect(): () => void {
 		let heard = 0;
@@ -351,7 +377,17 @@ export class Board {
 			this.live = 'live';
 			this.load();
 		});
+		es.addEventListener('counts', (e) => {
+			try {
+				this.counts = JSON.parse((e as MessageEvent).data);
+			} catch {
+				// a malformed line leaves the badges as they were
+			}
+		});
 		es.onerror = () => (this.live = 'offline');
+		const shown = () => (this.visible = !document.hidden);
+		shown();
+		document.addEventListener('visibilitychange', shown);
 		const poll = setInterval(() => {
 			if (Date.now() - heard < 20000 || document.hidden) return;
 			this.load().then(() => (this.live = this.error ? 'offline' : 'polled'));
@@ -359,6 +395,7 @@ export class Board {
 		const tick = setInterval(() => (this.now = Date.now()), 1000);
 		return () => {
 			es.close();
+			document.removeEventListener('visibilitychange', shown);
 			clearInterval(poll);
 			clearInterval(tick);
 		};

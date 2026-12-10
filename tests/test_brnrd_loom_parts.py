@@ -206,6 +206,30 @@ def test_events_send_the_index_hash(client, monkeypatch):
     assert "event: index\ndata: h-index\n\n" in r.text
 
 
+def test_opening_a_tab_clears_its_badge_for_every_screen(client, monkeypatch):
+    """Server-ui design §4: POST /v1/loom/seen {view}; counts on the stream, per person (his answer to §7 q1)."""
+    from brnrd.routers import loom
+
+    monkeypatch.setattr(loom, "EVENTS_LIFE_S", 0.3)
+    monkeypatch.setattr(loom, "EVENTS_POLL_S", 0.05)
+    rows = [{"key": f"call:w-{i}:", "kind": "ask", "mark": {"kind": "ask", "state": "open"}, "title": str(i),
+             "moved_at": at} for i, at in enumerate(("2020-01-01T00:00:00Z", "2999-01-01T00:00:00Z"))]
+    yours = {"view": "yours", "v": 1, "at": "2999-01-01T00:00:00Z", "title": "Yours",
+             "sections": [{"id": "asks", "title": "Asks", "rows": rows}]}
+    headers, session = _account(client)
+    relay = _relay_token(client, headers, _repo(client, headers))
+    assert client.post("/v1/loom/seen", json={"view": "yours"}).status_code == 401
+    assert _push(client, relay, parts={**PARTS, "view/yours": yours}).status_code == 200
+    _signed_in(client, session)
+    r = client.get("/v1/loom/events")
+    assert "event: index\ndata: h-index\n\nevent: counts\ndata: {\"yours\":2}\n\n" in r.text
+    assert client.post("/v1/loom/seen", json={"view": "other"}).status_code == 400
+    got = client.post("/v1/loom/seen", json={"view": "yours"})
+    assert got.status_code == 200 and got.json() == {"counts": {"yours": 1}}
+    assert 'event: counts\ndata: {"yours":1}' in client.get("/v1/loom/events").text
+    assert client.post("/v1/loom/seen", json={"view": "yours"}).json() == {"counts": {"yours": 1}}, "upserts"
+
+
 def test_a_board_letter_goes_through_the_relay(client):
     headers, session = _account(client)
     relay = _relay_token(client, headers, _repo(client, headers))
