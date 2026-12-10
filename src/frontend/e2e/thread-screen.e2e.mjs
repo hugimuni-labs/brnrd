@@ -184,6 +184,7 @@ test('one goal narrows both places and clearing from Work resets Yours', async (
 	await tab(/Yours/).click();
 	const yours = B.page.locator('[aria-label="Yours"]');
 	await yours.getByRole('button', { name: /growth/ }).click();
+	await B.page.getByRole('button', { name: 'Close inspector' }).click();
 	equal(await yours.locator('article').count(), 1);
 	await tab('Work').click();
 	const clear = work().getByRole('button', { name: 'Clear goal · growth' });

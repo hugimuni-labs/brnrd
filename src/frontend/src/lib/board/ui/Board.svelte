@@ -456,7 +456,8 @@
 	}
 	// Leaving the conversation closes the wish a jump opened above it: on a desktop, a thread taking the screen.
 	$effect(() => {
-		if (narrow ? showing !== INBOX : !chatShown) untrack(() => (b.conversationWish = null));
+		if (narrow ? showing !== INBOX : !chatShown || (!!shown && !b.selectedThread))
+			untrack(() => (b.conversationWish = null));
 	});
 	let left: string | undefined;
 	let leftSheet: boolean | undefined;

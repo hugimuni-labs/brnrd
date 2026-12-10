@@ -22,6 +22,7 @@ test('work views stay in reach on a phone and preserve the activity board', asyn
 	try {
 		const { page } = B;
 		await page.locator('[data-phone-goal="paid-subscriptions"]').click();
+		await page.getByRole('button', { name: 'Close inspector' }).click();
 		await page
 			.getByRole('navigation', { name: 'Board places' })
 			.getByRole('button', { name: /Work/ })

@@ -77,7 +77,8 @@ for (const browserType of [chromium, webkit]) {
 			);
 			assert.ok(row, 'a Work row');
 			assert.equal(await selected(B), 'thread:' + row, 'the first Work row');
-			await page.locator(`${thread}[data-column="${row}"]`).waitFor();
+			await page.getByRole('region', { name: 'Main conversation timeline' }).waitFor();
+			assert.equal(row, 'inbox');
 			await page.keyboard.press('Shift+Tab');
 			assert.equal(await pressed(B), 'yours');
 			await page.keyboard.press('3');
@@ -87,7 +88,9 @@ for (const browserType of [chromium, webkit]) {
 
 			// Esc in the list closes the thread and the mark
 			await page.keyboard.press('Escape');
-			await page.locator('#board > .slot.opened').waitFor({ state: 'detached' });
+			await page
+				.getByRole('region', { name: 'Main conversation timeline' })
+				.waitFor({ state: 'detached' });
 			assert.equal(await selected(B), null);
 			assert.deepEqual(B.errors, []);
 		} finally {

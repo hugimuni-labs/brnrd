@@ -100,7 +100,8 @@
 			>{/if}
 	</div>
 	{@render trail(w, ask ? 'ask' : 'delivery', () => {
-		b.choose(key, name, call.wish);
+		if (ask && name !== 'inbox') void b.openCall(call, thread);
+		else b.choose(key, name, call.wish);
 	})}
 	<p><Linked text={call.line} /></p>
 	{#if pane && call.why}<p class="support"><Linked text={call.why} /></p>{/if}

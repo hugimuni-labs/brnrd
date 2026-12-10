@@ -167,6 +167,7 @@ test("an ask's answer after a reply takes the dot and the send", async () => {
 	await back(B);
 	const page = B.page;
 	await page.locator('[data-phone-goal="growth"]').tap();
+	await page.getByRole('button', { name: 'Close inspector' }).tap();
 	await page.getByRole('button', { name: 'Clear goal · growth' }).tap();
 	const ask = page.locator('.phone-feed article.ask').filter({ hasText: 'which parser grammar?' });
 	await ask.getByRole('button', { name: 'other', exact: true }).tap();
