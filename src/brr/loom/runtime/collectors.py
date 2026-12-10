@@ -40,12 +40,14 @@ FIXES = {
     "claude": "log in to claude again (`claude`, then /login)",
     "codex": "log in to codex again (`codex login`), or check the account it runs on",
 }
-# Keep ambiguous billing and transport failures on the fuel display.
+# Keep ambiguous billing and transport failures on the fuel display. A stored
+# access key past its expiry is not one: the grok CLI renews it on its next run,
+# so a drained or idle grok reads "expired" while still logged in (2026-12-10:
+# three login asks in three days, each wrong).
 _GROK_AUTH_ERRORS = (
     "grok billing HTTP 401;",
     "grok access key absent or auth.json unreadable",
     "grok first-party access key absent",
-    "grok access key expired;",
 )
 #: How many refreshes in a row must carry the same error before it is an ask.
 READINGS = 2
