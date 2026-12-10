@@ -235,7 +235,8 @@ test('picking a thread puts its dot on the box, which still says to brnrd, and r
 	equal(await opened.locator('#compose label').textContent(), 'to brnrd');
 	equal(await opened.getByRole('button', { name: 'send', exact: true }).innerText(), 'send');
 	const x = opened.getByRole('button', { name: 'Drop what this is about' });
-	equal(await x.evaluate((el) => getComputedStyle(el).backgroundColor), colour);
+	// reply-look: the x is a glyph in the thread's colour, filled only on hover
+	equal(await x.evaluate((el) => getComputedStyle(el).color), colour);
 	equal(await opened.getByText('to: ' + LONG_THREAD, { exact: true }).count(), 0, 'no address row');
 	equal(await opened.locator('#say').inputValue(), 'Already typing when I picked a thread');
 	// x drops the dot and leaves him where he is; the text stays
