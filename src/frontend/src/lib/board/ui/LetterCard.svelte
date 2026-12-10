@@ -121,7 +121,7 @@
 					quoteOpen = !quoteOpen;
 				}}>{q[0]}</span
 			>{/if}
-		{#if l.person}<Thumbs id={l.id} />{/if}
+		<Thumbs letter={l} />
 		<div class="body"><Chips text={q[1]} /></div>
 		{#if l.pendingNote && l.away !== undefined}
 			<p class="away" data-testid="away">

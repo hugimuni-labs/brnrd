@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FILE_MAX, pastedName, putFile, thumbsFor, tooBig } from './files.ts';
+import { FILE_MAX, blobThumbs, label, pastedName, putFile, thumbsFor, tooBig } from './files.ts';
 
 test('tooBig: up to 10 MB passes; past it, a line that names the file and the cap', () => {
 	assert.equal(tooBig({ name: 'a.png', size: FILE_MAX }), '');
@@ -44,4 +44,24 @@ test('thumbsFor: by the exact id, or by the tail the cloud answered', () => {
 	assert.equal(thumbsFor(sent, 'loom:ada:board-1'), t);
 	assert.equal(thumbsFor(sent, 'letter:relay:loom:ada:board-1'), t);
 	assert.deepEqual(thumbsFor(sent, 'letter:relay:loom:ada:board-2'), []);
+});
+
+test('blobThumbs: a reloaded letter draws its pictures from the server, by sha only', () => {
+	const sha = 'a'.repeat(64);
+	assert.deepEqual(
+		blobThumbs(
+			[
+				{ sha, mime: 'image/png', size: 252560 },
+				{ sha: '../x', mime: 'image/png', size: 1 },
+				{ sha: 'b'.repeat(64), mime: 'application/pdf', size: 3 << 20 }
+			],
+			'/v1/loom'
+		),
+		[
+			{ url: `/v1/loom/file/${sha}`, name: 'picture · 247 KB', image: true, size: 252560 },
+			{ url: `/v1/loom/file/${'b'.repeat(64)}`, name: 'file · 3.0 MB', image: false, size: 3 << 20 }
+		]
+	);
+	assert.deepEqual(blobThumbs(undefined, '/v1/loom'), []);
+	assert.equal(label('video/mp4', 0), 'video');
 });

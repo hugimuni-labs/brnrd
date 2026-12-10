@@ -71,6 +71,22 @@ def test_a_persons_letter_does_not_wait(paced):
     assert len(computed) == 2
 
 
+def test_a_reply_to_a_person_does_not_wait(paced):
+    """A reply to the person's channel shows at once, as their own letter does (his 2026-12-10 20:54Z: replies
+    appeared a minute late); a letter between threads still waits."""
+    parts, computed, wall = paced
+    agent(parts, "first")
+    parts.step()
+    ident = "s-test/reply"
+    append(parts.home, Fact(kind="letter", by="strand:s-test", id=ident,
+                            data={"id": ident, "to": "channel:chat/42", "body": "the reply", "from": "s-test"}))
+    parts.step()
+    assert len(computed) == 2
+    agent(parts, "third")
+    parts.step()
+    assert len(computed) == 2
+
+
 def test_no_pace_computes_every_change(paced):
     parts, computed, _ = paced
     parts.pace = 0.0

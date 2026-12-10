@@ -45,7 +45,9 @@ def test_conversation_pages_only_the_enrolled_person_and_their_direct_replies(pa
     def letter(i, sender, to="thread:docs", **fields):
         return {"id": f"letter-{i}", "at": f"{i:04}", "from": sender, "to": to, "body": "text", **fields}
 
-    rows = [letter(i, "person:ada", person=True) for i in range(251)]
+    rows = [letter(i, "person:ada", person=True) for i in range(250)]
+    rows.append(letter(250, "person:ada", person=True, body="", blobs=[{"sha": "a" * 64, "mime": "image/png",
+                                                                          "size": 9}]))
     rows += [
         letter(251, "s-test/x", "channel:chat/42"),
         letter(252, "s-test/x", "channel:chat/43"),
@@ -59,9 +61,13 @@ def test_conversation_pages_only_the_enrolled_person_and_their_direct_replies(pa
     server = serve(parts, 0)
     try:
         port = server.server_address[1]
-        status, _, body = get(port, "/v1/loom/conversation/5")
+        # The newest page keeps the remainder: a reload opens on 52 letters, never on the 2 past a boundary
+        # (his 2026-12-10 20:54Z: one letter under "Older messages" and the rest of the day gone).
+        assert get(port, "/v1/loom/conversation/5")[0] == 404
+        status, _, body = get(port, "/v1/loom/conversation/4")
         assert status == 200
-        assert [row["id"] for row in json.loads(body)] == ["letter-250", "letter-251"]
+        assert [row["id"] for row in json.loads(body)] == [f"letter-{i}" for i in range(200, 252)]
+        assert json.loads(body)[50]["blobs"] == [{"sha": "a" * 64, "mime": "image/png", "size": 9}]
         status, _, body = get(port, "/v1/loom/conversation/0")
         assert status == 200
         assert [row["id"] for row in json.loads(body)] == [f"letter-{i}" for i in range(50)]
@@ -1547,6 +1553,16 @@ def test_a_file_put_on_the_board_becomes_the_letters_blob_with_its_attachment_li
         [line] = letter_attachments(root, facts)[sent["id"]]
         assert line.startswith("attachment: photo (image/png · 3x2 · ")
         assert f"blobs/{sha}.png · part of this letter" in line
+        # The board's row carries the picture, so a reload or another device draws it (his 2026-12-10 20:54Z:
+        # picture-only letters showed as bare times), and the board gives its bytes by sha, no other blob's.
+        parts.step()
+        [row] = [r for r in parts.parts["thread/docs"]["letters"] if r["id"] == sent["id"]]
+        assert row["blobs"] == [{"sha": sha, "mime": "image/png", "size": len(shot)}] and "body" not in row
+        status, _, got = get(port, f"/v1/loom/file/{sha}")
+        assert status == 200 and got == shot
+        (root / "blobs" / ("0" * 64)).write_bytes(b"not a letter's")
+        assert get(port, "/v1/loom/file/" + "0" * 64)[0] == 404
+        assert get(port, "/v1/loom/file/../loom/config.toml")[0] == 404
     finally:
         parts.stop.set()
         server.shutdown()
@@ -1822,3 +1838,14 @@ def test_opening_a_tab_clears_its_badge_and_the_stream_says_so(parts):
         server.shutdown()
         server.server_close()
 
+
+
+@pytest.mark.parametrize(("count", "sizes"), [(0, []), (1, [1]), (49, [49]), (50, [50]), (99, [99]), (100, [50, 50]),
+                                              (149, [50, 99]), (150, [50, 50, 50])])
+def test_the_newest_conversation_page_is_never_shorter_than_a_page(count, sizes):
+    """Older pages hold 50 and never move; the newest holds the rest, so a reload shows at least 50 letters."""
+    from brr.loom.runtime.board import conversation_pages
+    rows = [{"id": str(i)} for i in range(count)]
+    pages = conversation_pages(rows)
+    assert [len(pages[f"conversation/{n}"]) for n in range(len(pages))] == sizes
+    assert [row for n in range(len(pages)) for row in pages[f"conversation/{n}"]] == rows
