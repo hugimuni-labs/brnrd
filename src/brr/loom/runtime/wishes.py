@@ -109,6 +109,13 @@ class Wish:
     pick: dict | None = None
     # The goal this wish serves, by its file name under the self's goals/; empty: none named.
     goal: str = ""
+    # "same as?": open wishes this new one may duplicate (placing.py); a board offer, never an ask.
+    same: list[str] = field(default_factory=list)
+
+    @property
+    def same_as(self) -> str:
+        """The wish this one was merged into; empty: none."""
+        return str((self.verdict or {}).get("same_as") or "")
 
     def deferred(self, now: float) -> bool:
         return now < self.deferred_until
@@ -185,7 +192,7 @@ def wishes(facts: Iterable[Fact]) -> dict[str, Wish]:
     for fact in ordered:
         if fact.kind not in {"wish", "wish.read", "wish.result", "wish.verdict", "wish.left",
                              "wish.top", "wish.pick", "wish.goal", "ask.deferred", "wish.reopened", "ask.presentation",
-                             "wish.need"}:
+                             "wish.need", "wish.same"}:
             continue
         d = fact.data
         ident = d["wish"]
@@ -222,6 +229,10 @@ def wishes(facts: Iterable[Fact]) -> dict[str, Wish]:
                 wish.steps = d["steps"]
                 wish.rec = d["rec"]
                 wish.presentation = fact.id
+                continue
+            if fact.kind == "wish.same":
+                # An offer, not news on the wish: its age stays the last stamp's.
+                wish.same = [str(w) for w in d.get("candidates") or () if w != ident]
                 continue
             if fact.kind == "wish.need":
                 # A requirement is the plan's contract, not news: the wish's age stays the last stamp's.
@@ -611,14 +622,14 @@ def steer_candidates(found: dict[str, Wish], thread: str) -> list[Wish]:
                    and w.sender == "person"), key=lambda w: w.at, reverse=True)
 
 
-def pointed(found: dict[str, Wish], thread: str, body: str) -> list[Wish]:
-    """Open wishes and asks on ``thread`` a letter's words point at: named by id,
-    or sharing two words with its line; named first, then by words shared."""
+def pointed(found: dict[str, Wish], thread: str | None, body: str) -> list[Wish]:
+    """Open wishes and asks on ``thread`` (every thread: None) a letter's words point at:
+    named by id, or sharing two words with its line; named first, then by words shared."""
     from .recall import MIN_SHARED, words
     said = set(words(body))
     rows = []
     for w in found.values():
-        if w.thread != thread or not w.open:
+        if (thread is not None and w.thread != thread) or not w.open:
             continue
         named, shared = w.id in body, len(said & set(words(w.line)))
         if named or shared >= MIN_SHARED:

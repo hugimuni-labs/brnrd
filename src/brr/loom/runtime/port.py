@@ -1027,13 +1027,28 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
                 results.append(fact)
             cited.update(say.letter for say in says)
             wish_stamps.append(stamp)
-            if echo is not None and ident == "new":
-                from .wishes import steer_candidates, wishes
-                beside = [w.id for w in steer_candidates(wishes(facts), stamp.data["thread"])]
-                if beside:
-                    echo.append(f"new {stamp.data['wish']} beside open {', '.join(beside)}: "
-                                f"if it steers one, say so on it: wish {beside[0]} --say "
-                                f"{says[0].letter if says else letter_id}")
+            from .wishes import _person as said_by_person
+            placed = [say.letter for say in says if say.letter in letters and said_by_person(letters[say.letter])]
+            if placed:
+                # Placing a person's letter (linking design, rule 1): strong signals warn, words only offer.
+                from .placing import disagree, offer_line, same_as, signals
+                from .wishes import wishes as fold_wishes
+                found = fold_wishes(facts)
+                sigs = signals(facts, placed[0], found=found, letters=letters)
+                warning = disagree(sigs, stamp.data["wish"], placed[0])
+                if warning and echo is not None:
+                    echo.append(warning)
+                if ident == "new":
+                    candidates = same_as(found, sigs, str(letters[placed[0]].data.get("body") or ""),
+                                         stamp.data["wish"])
+                    if candidates:
+                        offer = Fact(kind="wish.same", by="strand:" + sender, id="wish.same:" + mint(12),
+                                     data={"wish": stamp.data["wish"], "candidates": candidates,
+                                           "letter": placed[0]})
+                        admit(offer)
+                        need_rows.append(offer)
+                        if echo is not None:
+                            echo.append(offer_line(found, stamp.data["wish"], candidates))
             if echo is not None:
                 from .dispositions import echo as echo_line
                 echo.append(echo_line(stamp.data["wish"], says, [
