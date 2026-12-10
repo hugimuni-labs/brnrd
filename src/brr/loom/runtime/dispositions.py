@@ -74,11 +74,20 @@ def letter_index(facts: Iterable[Fact]) -> dict[str, Fact]:
 
 
 def resolve(letters: dict[str, Fact], raw: str) -> str | None:
-    """A full letter id, or the one letter whose last segment is ``raw``."""
+    """The one letter ``raw`` names in any form the loom prints (ids.matches): the full id,
+    its last segment, ``<strand>/<stem>``, or a prefix such as ``draft-06e43337``. None for
+    none or several; :func:`resolve_or_refuse` says which, with the candidates."""
     if raw in letters:
         return raw
-    found = [ident for ident in letters if ident.endswith(("/" + raw, ":" + raw))]
+    from .ids import matches
+    found = matches(letters, raw)
     return found[0] if len(found) == 1 else None
+
+
+def resolve_or_refuse(letters: dict[str, Fact], raw: str, what: str = "letter") -> str:
+    """:func:`resolve`, or ValueError naming the closest letters and their first lines."""
+    from .ids import letter_pool, resolve as by_form
+    return raw if raw in letters else by_form(letter_pool(letters), raw, what)
 
 
 def place(body: str, quote: str) -> tuple[int, int] | None:

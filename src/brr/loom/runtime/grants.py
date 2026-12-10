@@ -162,7 +162,8 @@ def letter_for(facts: Iterable[Fact], cited: str, owner: set[str], now: datetime
     words = {w.strip(".,;()[]") for w in re.split(r"[\s,]+", cited or "") if w.strip(".,;()[]")}
     if not words or any(word.startswith('draft:') for word in words):
         return None
-    words = {word for word in words if not _ANCHOR.match(word) and not _GRANT_WORD.match(word)} | set(standing)
+    words = {word for word in words if not _ANCHOR.match(word) and not _GRANT_WORD.match(word)}
+    words |= _named_ids(facts, words) | set(standing)
     waiting = held(facts)
     stamped = {}
     for f in facts:
@@ -189,6 +190,36 @@ def letter_for(facts: Iterable[Fact], cited: str, owner: set[str], now: datetime
             best = (f.at, Grant(ident, stamped.get(ident, str(f.data.get("wish") or "")), person,
                                 f.at, str(f.data.get("body") or "")))
     return best[1] if best else None
+
+
+def _named_ids(facts: list, words: set[str]) -> set[str]:
+    """The full letter id each word names in a form the loom prints (ids.matches): a last segment,
+    ``<strand>/<stem>`` or a prefix like ``draft-06e43337``, when it names exactly one letter. A bare
+    number stays the recent-window rule's alone; a word naming two letters names neither; a word
+    with no digit is read as prose ("merge", "draft-"), never as an id: an owner's letter is a
+    board draft (a uuid) or a chat number, and both carry one."""
+    from .ids import matches
+    ids = [str(f.data.get("id", f.id)) for f in facts if f.kind == "letter"]
+    named = set()
+    for word in words:
+        if word.isdigit() or word in ids or not any(c.isdigit() for c in word):
+            continue
+        found = matches(ids, word)
+        if len(found) == 1:
+            named.add(found[0])
+    return named
+
+
+def owner_candidates(facts: list, owner: set[str], cited: str) -> str:
+    """The three owner letters closest to ``cited``, one per line with their first words."""
+    from .ids import candidate_lines, closest, letter_pool
+    pool = letter_pool({str(f.data.get("id", f.id)): f for f in facts
+                        if f.kind == "letter" and str(f.data.get("from") or "") in owner})
+    if not pool:
+        return ""
+    words = [w for w in re.split(r"[\s,]+", cited or "") if w]
+    near = closest(words[-1] if words else "", pool)
+    return "\nclosest letters of the owner's:\n" + candidate_lines(near, pool)
 
 
 def record(home, strand: str, gen: int | None, thread: str, cls: str, target: str, grant: Grant) -> Fact:
@@ -242,7 +273,8 @@ def judge(room: Path, what: str, cited: str) -> Judged:
         return Judged(False, (f"refused: {what} cannot be undone, and {cited or 'its mark'} names no letter of {who}'s "
                               f"(a bare number names only a letter of the last {RECENT_DAYS} days; an older one, "
                               f"its full id, or `agreement#<section>` when the owner's agreement cites it). Ask: `brnrd runtime ask \"{what}?\" --for <w-id> --rec \"yes\"`; "
-                              f"the person's answer is the letter the mark then cites."), what)
+                              f"the person's answer is the letter the mark then cites.")
+                       + owner_candidates(facts, owner, cited), what)
     scopes = mcp_scopes(what)
     if scopes and not set(scopes).intersection(line.strip() for line in grant.words.splitlines()):
         return Judged(False, f"refused: {grant.letter} does not cover this MCP act. Ask for one scope line:\n"
@@ -338,6 +370,9 @@ def find_letter(facts: Iterable[Fact], cited: str, now: datetime | None = None) 
     :data:`RECENT_DAYS` days ends with (the newest such)."""
     since = (now or datetime.now(timezone.utc)) - timedelta(days=RECENT_DAYS)
     cited = (cited or "").strip()
+    facts = list(facts)
+    named = _named_ids(facts, {cited}) if cited else set()
+    cited = next(iter(named), cited)
     best = None
     for f in facts:
         if f.kind != "letter":
