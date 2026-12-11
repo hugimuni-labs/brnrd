@@ -11,6 +11,9 @@
 	import TraceLines from './TraceLines.svelte';
 	import { gutterWidth, TimelineTrace } from './timelineTrace.svelte.ts';
 	import Ref from './Ref.svelte';
+	import Fold from './Fold.svelte';
+	import { foldBetween } from '../fold.ts';
+	import { SvelteSet } from 'svelte/reactivity';
 	import ResultStrip from './ResultStrip.svelte';
 	import { board } from './board.svelte.ts';
 	import {
@@ -120,6 +123,23 @@
 	const trace = new TimelineTrace(() => graph);
 	const trail = $derived(trace.trail);
 	const edges = $derived(rowEdges.length ? rowEdges : (trail?.edges ?? []));
+	// a picked item's chain stands joined (trace-fold): every run of unrelated items between two of its nodes folds into
+	// one 'N hidden' row, as in the conversation; a click opens that run, a new pick folds afresh
+	const unfolded = new SvelteSet<string>();
+	$effect(() => {
+		void trace.selected;
+		unfolded.clear();
+	});
+	const pieces = $derived(
+		trail
+			? foldBetween(
+					nodes,
+					(n) => trail.visible.has(n.id),
+					(n) => n.id,
+					unfolded
+				)
+			: nodes.map((item) => ({ item }))
+	);
 	// one set of lines at a time: a picked row's, or a picked letter's ancestry
 	$effect(() => {
 		if (picked?.kind === 'row') trace.selected = null;
@@ -229,14 +249,20 @@
 			{#each tops as w (w.wish)}<WishTop {w} bind:picked lit={litRow} {here} />{/each}
 		</li>
 	{/if}
-	{#each nodes as n (n.id)}
-		{#if 'news' in n}
+	{#each pieces as piece ('fold' in piece ? 'fold:' + piece.fold : piece.item.id)}
+		{#if 'fold' in piece}
+			<li class="fold-row" data-fold={piece.fold}>
+				<Fold count={piece.items.length} onopen={() => unfolded.add(piece.fold)} />
+			</li>
+		{:else if 'news' in piece.item}
+			{@const n = piece.item}
 			<li class="news" class:trace-dim={!!trail || !!rowEdges.length}>
 				<Mark m={{ kind: 'letter', state: 'loom' }} />
 				<span>{n.line}</span>
 				<time datetime={n.at}>{timeLabel(n.at, b.now)}</time>
 			</li>
 		{:else}
+			{@const n = piece.item}
 			{@const result = resultStrip(n.result, n.call?.kind === 'verdict' ? n.call : undefined)}
 			<li
 				class="thread-node"

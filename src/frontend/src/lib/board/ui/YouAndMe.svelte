@@ -5,6 +5,7 @@
 	import { CLAMP_LINES, dayLabel, timeLabel } from '../youandme.ts';
 	import { byAt, dated, threadColour } from '../text.ts';
 	import Thumbs from './Thumbs.svelte';
+	import Fold from './Fold.svelte';
 	import { replyGesture } from './reply.ts';
 	import type { Activity, Letter } from '../types.ts';
 	import { allCalls, callKey, resultStrip } from '../calls.ts';
@@ -280,25 +281,10 @@
 	{:else}
 		<p class="none">{loading ? 'Loading…' : 'No messages yet.'}</p>
 	{/each}
-	{#if hidden}<button type="button" class="fold" onclick={() => (folded = null)}
-			>{hidden} hidden</button
-		>{/if}
+	{#if hidden}<Fold count={hidden} onopen={() => (folded = null)} />{/if}
 </div>
 
 <style>
-	.fold {
-		align-self: stretch;
-		margin: 4px 0;
-		padding: 4px 0;
-		border: 0;
-		border-top: 1px dashed #ccc;
-		border-bottom: 1px dashed #ccc;
-		background: transparent;
-		color: #777;
-		font: inherit;
-		font-size: 12px;
-		cursor: pointer;
-	}
 	.you {
 		position: relative;
 		display: flex;
