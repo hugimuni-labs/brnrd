@@ -44,6 +44,6 @@ def test_a_render_reads_main_once_whatever_is_parked(ledger, monkeypatch):
         ident = heard(home, room, f"Ship number {number}")
         park(home, room, ident, "--wait", f"pr:{REPO}#{number}")
     five, text = _reads(home, room, monkeypatch)
-    assert "waiting: the merge" in text or f"pr:{REPO}#5" in text, "the parks reach the render"
+    assert "5 waiting, none to act on: 5 on CI/PRs" in text, "the parks reach the render, as one count"
     assert five == one, "a parked wish adds no read of main"
     assert five == {"ref": 2, "git": 1}, "main's ref is read once, and the self's history asked once"
