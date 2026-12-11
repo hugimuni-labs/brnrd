@@ -2,7 +2,24 @@
 
 A thin native shell. Chat is native. Yours, Work and Made are the website, drawn inside the app, and the app does not sort or label them. Sign-in is the Connect page; the bearer token stays in the Keychain. An alert carries only its kind: the app fetches the letter over the authenticated API.
 
-The Xcode build was not run. This machine has no room for it, and CI does not build Swift. Open `Brnrd.xcodeproj` in Xcode 15 or later (iOS 17).
+CI compiles it unsigned on every change here (`.github/workflows/ios.yml`). It needs Xcode 16 or later and runs on iOS 17 or later.
+
+## Put it on your phone
+
+About ten minutes the first time. A free Apple ID is enough: the Debug build carries no push or app-group entitlement, so a personal team can sign it.
+
+1. In Xcode: Settings, Components. Install the iOS platform if it is not there.
+2. Xcode: Settings, Accounts. Add your Apple ID.
+3. Open `apps/ios/Brnrd.xcodeproj`. Click the blue Brnrd project at the top left, then for each of the two targets, Brnrd and Share: Signing & Capabilities, Team, pick your name.
+4. Plug the iPhone in with a cable and unlock it. Tap Trust on the phone.
+5. On the iPhone: Settings, Privacy & Security, Developer Mode, on. It restarts.
+6. In Xcode, choose your iPhone in the bar at the top, then press Run (the triangle, or Cmd R).
+7. With a free Apple ID the first launch is refused. On the iPhone: Settings, General, VPN & Device Management, your Apple ID, Trust. Then open brnrd.
+8. In the app, tap Sign in. Safari opens brnrd.dev: approve the phone there, then come back to the app.
+
+If Xcode says the bundle id `dev.brnrd.ios` is not available, change it in step 3 to something of your own, like `dev.brnrd.ios.arseni`, and the Share one to the same plus `.share`.
+
+A free-account install stops opening after seven days; press Run again to renew it. Chat, Yours, Work and Made work. Alerts and the share sheet wait on the developer account below.
 
 ## What is not in this build
 

@@ -74,7 +74,7 @@ final class AppModel {
                         Task { await self?.refresh() }
                     }
                 } catch let failure as API.Failure where failure.unauthorized {
-                    await self?.signedOut()
+                    self.signedOut()
                     return
                 } catch {
                     if Task.isCancelled { return }

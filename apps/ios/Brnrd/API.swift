@@ -1,7 +1,7 @@
 import Foundation
 
 /// brnrd.dev as the iPhone session sees it. Alerts carry an id; the letter text is read here.
-enum API {
+struct API {
     static let host = URL(string: "https://brnrd.dev")!
     /// Debug runs talk to the sandbox gateway. A Release build (TestFlight, the store) uses production.
     static var pushEnvironment: String {

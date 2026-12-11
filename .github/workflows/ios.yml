@@ -1,0 +1,31 @@
+name: iOS
+
+# Compiles the iPhone shell in apps/ios, unsigned, for a generic iOS device.
+# Runs only when the app changes: macOS minutes cost ten Linux ones.
+on:
+  push:
+    branches: [main]
+    paths: ["apps/ios/**", ".github/workflows/ios.yml"]
+  pull_request:
+    paths: ["apps/ios/**", ".github/workflows/ios.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: iOS build (unsigned)
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Xcode version
+        run: xcodebuild -version
+      - name: Build for a device, unsigned
+        working-directory: apps/ios
+        run: |
+          set -o pipefail
+          xcodebuild -project Brnrd.xcodeproj -scheme Brnrd \
+            -configuration Debug -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/dd" \
+            CODE_SIGNING_ALLOWED=NO build | tail -n 80
