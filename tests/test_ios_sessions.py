@@ -165,6 +165,25 @@ def test_pair_proof_and_shared_polling_limit(client):
     assert 1 <= int(limited.headers["Retry-After"]) <= 60
 
 
+def test_an_expired_session_is_not_a_device(client, monkeypatch):
+    account, daemon, _ = brnrd_repo_and_daemon(client)
+    app = _signed_in(client, account)
+    assert client.put("/v1/loom/ios-device", headers=app,
+                      json={"device_token": "aa", "environment": "sandbox"}).status_code == 204
+    with client.app.state.SessionLocal() as db:
+        db.scalars(select(Token).where(Token.kind == Token.KIND_IOS)).one().expires_at = (
+            datetime.now(timezone.utc) - timedelta(seconds=1)
+        )
+        db.commit()
+        # Expiry leaves the registration. The count has to ignore it anyway.
+        assert db.scalars(select(IOSDevice.device_token)).all() == ["aa"]
+    calls = _record_apns(monkeypatch)
+    queued = client.post("/v1/daemons/loom/ios-notifications", headers=daemon,
+                         json={"letter_id": "strand/letter"})
+    assert (queued.status_code, queued.json()) == (202, {"devices": 0})
+    assert calls == []
+
+
 def test_no_iphone_means_no_push_and_says_so(client, monkeypatch):
     _, daemon, _ = brnrd_repo_and_daemon(client)
     calls = _record_apns(monkeypatch)

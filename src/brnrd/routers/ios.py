@@ -127,6 +127,14 @@ class OutboundLetter(BaseModel):
     ref: str | None = Field(default=None, max_length=128)
 
 
+def _session_live():
+    """Still able to take an alert. NULL ``expires_at`` is non-expiring, as ``token_expired``.
+
+    A set expiry uses the same SQL bound ``register_device`` already writes.
+    """
+    return or_(Token.expires_at.is_(None), Token.expires_at > datetime.now(timezone.utc))
+
+
 @router.post("/v1/daemons/loom/ios-notifications", status_code=202)
 def notify_ios(letter: OutboundLetter, request: Request, background: BackgroundTasks,
                principal: Principal = Depends(admit_ios_alert), db: Session = Depends(get_db)):
@@ -134,7 +142,8 @@ def notify_ios(letter: OutboundLetter, request: Request, background: BackgroundT
     account_id = principal.account_id
     devices = db.scalar(
         select(func.count()).select_from(IOSDevice).join(Token, IOSDevice.session_id == Token.id)
-        .where(Token.account_id == account_id, Token.kind == Token.KIND_IOS, Token.revoked.is_(False))
+        .where(Token.account_id == account_id, Token.kind == Token.KIND_IOS, Token.revoked.is_(False),
+               _session_live())
     ) or 0
     release_read(db, principal)
     db.rollback()
