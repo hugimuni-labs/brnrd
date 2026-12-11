@@ -33,8 +33,9 @@ from .health import Health, body_line
 from .roomsense import room_line
 from .library import problem_line
 from .since import since_gone
+from .receipts import source_root
 from .tally import counted, laps
-from .update import Updater, moved_line, checkout_lock
+from .update import Updater, moved_line, offer_line, checkout_lock
 from .home import Home, atomic_write, is_channel, mint, notice_id
 from .ledger import LedgerView, kind_facts, LedgerConflict, append, read_facts
 from .registry import KINDS
@@ -897,7 +898,8 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
                         repaired=_repaired(facts, strand, gen),
                         body=body_line(facts, home.install_id()), room=room_line(facts),
                         library=problem_line(facts, home.install_id()),
-                        moved=moved_line(facts, strand, gen, home.install_id()),
+                        moved="\n".join(filter(None, (moved_line(facts, strand, gen, home.install_id()),
+                            offer_line(facts, home.install_id(), source_root())))),
                         face=proposal_line(propose(facts, strand, gen, thread)),
                         left=_left(facts, thread, strand),
                         **_pull(home, facts, thread, strand, room),
@@ -2585,7 +2587,8 @@ def _render_boundary_once(home, facts, strand, gen, context, *, defer_budget=Fal
         repaired=_repaired(facts, strand, gen),
         body=body_line(facts, home.install_id()), room=room_line(facts),
         library=problem_line(facts, home.install_id()),
-        moved=moved_line(facts, strand, gen, home.install_id()),
+        moved="\n".join(filter(None, (moved_line(facts, strand, gen, home.install_id()),
+                            offer_line(facts, home.install_id(), source_root())))),
         cited=_cited(home, facts, strand, gen, context.thread),
         face=proposal_line(proposal),
         idle=_idle_acts(home, facts, strand, context, proposal, opened),

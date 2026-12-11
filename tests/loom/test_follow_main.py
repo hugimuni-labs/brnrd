@@ -53,6 +53,9 @@ def world(tmp_path, monkeypatch):
     """A home, an origin whose main is one merge ahead, and the checkout the loom runs from."""
     root = tmp_path / "home"
     write_thread(root, "brnrd", "Brnrd", "brnrd")
+    # Existing manual-take cases exercise the per-install opt-out.
+    with (root / "loom/config.toml").open("a") as stream:
+        stream.write('\nupdate_take = "off"\n')
     origin, source, upstream = tmp_path / "origin.git", tmp_path / "source", tmp_path / "upstream"
     _git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
     _git(tmp_path, "clone", "-q", str(origin), str(upstream))
@@ -599,7 +602,7 @@ def test_an_untouched_checkout_gets_one_letter_and_never_moves_until_take(world)
     [letter] = _update_letters(world)
     assert "#7 · Change 7\nDescription 7" in letter.data["body"]
     assert "0 own commits" in letter.data["body"]
-    assert "tracked files are committed" in letter.data["body"]
+    assert "checkout files are committed" in letter.data["body"]
     assert letter.data["to"] == f"thread:{Home(world.root).main_thread()}"
     assert _git(world.source, "rev-parse", "HEAD") == world.old
     assert not world.execs
@@ -1142,3 +1145,142 @@ def test_a_step_with_no_ledger_write_between_steps_does_not_scan_each_time(world
     for _ in range(20):
         updater.step(config, lambda young: False)
     assert len(scans) <= 2, f"{len(scans)} scans in 20 steps with no write between them, last from {scans[-1:]}"
+
+
+def _automatic(world):
+    cfg = world.root / "loom/config.toml"
+    text = cfg.read_text()
+    assert text.count('update_take = "off"') == 1
+    cfg.write_text(text.replace('update_take = "off"', ''))
+
+
+def test_clean_green_offer_is_automatically_taken_through_real_tick(world):
+    _automatic(world)
+    _run(world.root, lambda: world.execs, timeout=30)
+    assert _git(world.source, "rev-parse", "HEAD") == world.tip
+    home = Home(world.root)
+    facts = read_facts(home)
+    assert update.open_offer(facts, home, world.source) is None
+    checked = update.latest(facts, home, world.source, "update.checked")
+    assert checked.data["ok"] and checked.data["own"] == 0
+    letters = [f for f in facts if f.kind == "letter" and "Automatically took loom update" in f.data.get("body", "")]
+    assert len(letters) == 1
+    assert letters[0].data["notice"] is True
+    assert world.old in letters[0].data["body"] and world.tip in letters[0].data["body"]
+    assert "#7" in letters[0].data["body"]
+    _run(world.root, lambda: any(f.kind == "loom.moved" for f in read_facts(home)))
+    assert len([f for f in read_facts(home) if f.kind == "letter" and "Automatically took loom update" in f.data.get("body", "")]) == 1
+
+
+@pytest.mark.parametrize("local", ["own", "dirty", "untracked"])
+def test_automatic_take_keeps_local_changes_as_an_offer(world, local):
+    _automatic(world)
+    (world.source / ("untracked.py" if local == "untracked" else "loom.py")).write_text("mine\n")
+    if local == "own":
+        _git(world.source, "commit", "-qam", "own change")
+    before = _git(world.source, "rev-parse", "HEAD")
+    _run(world.root, lambda: len(world.forge.asked) >= 3 and _offered(world))
+    assert _git(world.source, "rev-parse", "HEAD") == before
+    assert update.open_offer(read_facts(Home(world.root)), Home(world.root), world.source)
+    assert not world.execs
+
+
+def test_automatic_take_waits_for_idle_before_changing_checkout(world, monkeypatch):
+    _automatic(world)
+    monkeypatch.setattr(loom, "_idle", lambda *a: False)
+    _run(world.root, lambda: len(world.forge.asked) >= 3 and _offered(world))
+    assert _git(world.source, "rev-parse", "HEAD") == world.old
+    assert not world.execs
+    monkeypatch.setattr(loom, "_idle", lambda *a: True)
+    _run(world.root, lambda: world.execs, timeout=30)
+    assert _git(world.source, "rev-parse", "HEAD") == world.tip
+
+
+@pytest.mark.parametrize("state", ["red", "pending"])
+def test_automatic_take_rechecks_every_check_on_exact_offered_sha(world, monkeypatch, state):
+    _automatic(world)
+    asked = []
+    def judge(url, sha, gates):
+        asked.append((sha, gates))
+        return (state if gates is None else "green"), "deploy"
+    monkeypatch.setattr(world.forge, "gates", lambda *a: {"Backend tests"})
+    monkeypatch.setattr(world.forge, "judge", judge)
+    _run(world.root, lambda: any(gates is None for sha, gates in asked))
+    assert all(sha == world.tip for sha, gates in asked)
+    assert _git(world.source, "rev-parse", "HEAD") == world.old
+    assert not world.execs
+
+
+def test_offer_age_survives_new_tip_and_repeats_on_port_until_closed(world, monkeypatch):
+    _offer(world)
+    home = Home(world.root)
+    offered = _offered(world)
+    now = datetime.now(timezone.utc)
+    facts = read_facts(home)
+    # Age the real durable offer rather than mocking the formatting helper.
+    aged = Fact(kind=offered.kind, by=offered.by, at=(now - timedelta(hours=9)).isoformat(),
+                data=offered.data)
+    facts = [aged if f.id == offered.id else f for f in facts]
+    status = update.offer_status(facts, home.install_id(), world.source, now)
+    assert "offer open 9h" in status["line"]
+    newer = Fact(kind="update.offered", by=offered.by, at=now.isoformat(),
+                 data={**offered.data, "new": "abcdef123456"})
+    facts.append(newer)
+    assert "offer open 9h" in update.offer_line(facts, home.install_id(), world.source, now)
+    assert "abcdef12" in update.offer_line(facts, home.install_id(), world.source, now)
+    assert update.offer_line(facts, "another-install", world.source, now) == ""
+    from brr.loom.runtime.board import compute
+    monkeypatch.setattr(update, "_moment", lambda stamp: now - timedelta(hours=9))
+    from brr.loom.runtime.config import load_config
+    parts = compute(home, facts, load_config(world.root), {}, {})
+    assert "offer open 9h" in parts["index"]["update_offer"]["line"]
+    facts.append(Fact(kind="update.decided", by=offered.by, data={
+        "install": home.install_id(), "root": str(world.source.resolve()),
+        "offer": offered.data["offer"], "tip": newer.data["new"], "action": "hold", "why": "testing"}))
+    assert update.offer_line(facts, home.install_id(), world.source, now) == ""
+    assert update.offer_status(facts, home.install_id(), world.source, now) is None
+
+
+def test_automatic_take_rolls_back_bad_candidate_once_and_keeps_offer(world):
+    _automatic(world)
+    _next_tip(world, "src/brr/loom/runtime/loom.py", "raise RuntimeError('broken candidate')\n")
+    home = Home(world.root)
+    def checked():
+        return update.latest(read_facts(home), home, world.source, "update.checked")
+    _run(world.root, lambda: checked(), timeout=30)
+    assert checked().data["ok"] is False
+    assert _git(world.source, "rev-parse", "HEAD") == world.old
+    assert update.open_offer(read_facts(home), home, world.source)
+    prior = len(world.forge.asked)
+    _run(world.root, lambda: len(world.forge.asked) >= prior + 3)
+    assert len([f for f in read_facts(home) if f.kind == "update.checked"]) == 1
+    assert not world.execs
+
+
+def test_automatic_take_checks_idle_again_after_ci_read(world, monkeypatch):
+    _automatic(world)
+    idle = [True]
+    monkeypatch.setattr(loom, "_idle", lambda *a: idle[0])
+    original = world.forge.judge
+    def judge(url, sha, gates):
+        if gates is None:
+            idle[0] = False
+        return original(url, sha, gates)
+    monkeypatch.setattr(world.forge, "judge", judge)
+    _run(world.root, lambda: _offered(world) and not idle[0])
+    assert _git(world.source, "rev-parse", "HEAD") == world.old
+    assert not world.execs
+
+
+def test_every_check_page_is_read_before_green(monkeypatch):
+    forge = update.GitHubChecks(None, token="")
+    calls = []
+    def get(repo, path):
+        calls.append(path)
+        if "page=2" in path:
+            return {"check_runs": [{"name": "last shard", "status": "completed", "conclusion": "failure"}]}
+        return {"total_count": 101, "check_runs": [
+            {"name": f"check {i}", "status": "completed", "conclusion": "success"} for i in range(100)]}
+    monkeypatch.setattr(forge, "_get", get)
+    assert forge.judge("https://github.com/o/r", "offered")[0] == "red"
+    assert len(calls) == 2

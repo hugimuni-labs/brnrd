@@ -11,6 +11,7 @@ import {
 	ancestors,
 	children,
 	headerFuel,
+	offerAge,
 	leadName,
 	machinesTitle,
 	moved,
@@ -795,4 +796,15 @@ test('person names label letters while model identities stay addresses', () => {
 	equal(l.from, 'person:login-slug');
 	equal(sender(l), 'login-slug');
 	equal(sender(L('legacy', '1', { from: 'p-login-slug', person: true }), names), 'Ada Lovelace');
+});
+
+test('an open update keeps aging even when the ledger stays quiet', () => {
+	const offer = {
+		opened: '2026-12-11T00:00:00Z',
+		age: 0,
+		new: 'abc',
+		line: 'offer open 0m · abc · 2 own commits'
+	};
+	equal(offerAge(offer, Date.parse('2026-12-11T09:00:00Z')), 'offer open 9h · abc · 2 own commits');
+	equal(offerAge(undefined, Date.now()), '');
 });

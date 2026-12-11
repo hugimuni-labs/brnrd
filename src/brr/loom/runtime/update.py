@@ -1,5 +1,5 @@
 """A green main tip, or with ``update = stable`` the newest green release tag, is offered to the resident;
-only ``update take`` merges it. Both move the same checkout the same way: stable is a target, not an install kind.
+clean updates without own commits are taken automatically by default. Both move the same checkout the same way: stable is a target, not an install kind.
 
 Offers and decisions live in the ledger. The loop polls off-thread, sends one
 notice per open offer, and re-execs only after take checked the merged tree.
@@ -144,7 +144,17 @@ class GitHubChecks:
         return {"number": number, "title": data["title"], "body": data.get("body") or ""}
 
     def _runs(self, repo: str, sha: str) -> list[dict]:
-        return self._get(repo, f"commits/{sha}/check-runs?per_page=100").get("check_runs") or []
+        path = f"commits/{sha}/check-runs?per_page=100"
+        data = self._get(repo, path)
+        runs = list(data.get("check_runs") or [])
+        page = 1
+        while len(runs) < data.get("total_count", len(runs)):
+            page += 1
+            more = self._get(repo, f"{path}&page={page}").get("check_runs") or []
+            if not more:
+                raise Refused("incomplete CI check listing; not taking update")
+            runs.extend(more)
+        return runs
 
     def ran(self, url: str, sha: str) -> bool:
         """Whether any check ran on ``sha``. A push made with a workflow's own token starts none: receipt-line.yml's
@@ -295,7 +305,7 @@ class DevSource:
             pulls.append(self.descriptions[key])
         return Offer(head, target, tuple(pulls), name)
 
-    def apply(self, offer: Offer) -> tuple[str, str, int]:
+    def apply(self, offer: Offer, *, fast_forward: bool = False) -> tuple[str, str, int]:
         """Merge on the current branch; abort conflicts without retaining tree changes."""
         if why := self.refusal():
             raise Refused(why)
@@ -303,11 +313,13 @@ class DevSource:
             raise Refused("a merge is already in progress; finish or abort it first")
         before = self._git("rev-parse", "HEAD")
         own = int(self._git("rev-list", "--count", f"{offer.new}..{before}"))
+        if fast_forward and (own or self._git("status", "--porcelain")):
+            raise Refused("automatic take requires a clean checkout with no own commits")
         mode = "merge" if own else "fast-forward"
         if self._ancestor(offer.new, before):
             return before, "merge" if own else "fast-forward", own
         result = git(self.root, "-c", "core.hooksPath=/dev/null", "merge", "--no-edit",
-                     "--no-autostash", "--ff", offer.new, check=False)
+                     "--no-autostash", "--ff-only" if fast_forward else "--ff", offer.new, check=False)
         if result.returncode:
             conflicts = self._git("diff", "--name-only", "--diff-filter=U")
             if self._git("rev-parse", "--verify", "-q", "MERGE_HEAD", check=False):
@@ -395,6 +407,7 @@ class Updater:
         self.home, self.log, self.root = home, log, root
         self.checked: float | None = None
         self.worker: threading.Thread | None = None
+        self.taker: threading.Thread | None = None
         self.failing: tuple[Exception, object] | None = None
         self.offer: Offer | None = None
         self.held: Held | None = None
@@ -457,7 +470,7 @@ class Updater:
         return [young for after, young in PATIENCE if waited >= after][-1]
 
     def step(self, config, idle) -> None:
-        """Offer without moving; a checked take alone enables the idle reload."""
+        """Offer, start eligible takes at idle, and load only a checked tree."""
         from .ledger import shared_reader, kind_facts
         source = self._source(config)
         self.pending = self.loading = False
@@ -499,11 +512,57 @@ class Updater:
             found, self.offer = self.offer, None
             if not source._ancestor(found.new, source._git("rev-parse", "HEAD")):
                 offer_update(self.home, self.root, facts, found)
+        # The loop already holds the checkout lock. Start work off-thread so CI,
+        # dependency installation and candidate imports never stall the tick.
+        offered = open_offer(facts, self.home, self.root)
+        failed = checked and not checked.data["ok"] and offered and checked.data["tip"] == offered.data["new"]
+        if (config.update_take == "on" and offered and not failed
+                and time.monotonic() - self.looked >= LOOK_EVERY
+                and not (self.taker and self.taker.is_alive())):
+            self.looked = time.monotonic()
+            if idle(None):
+                self.taker = threading.Thread(target=self._take, args=(source, offered.data["new"], idle),
+                                              name="loom-auto-take", daemon=True)
+                self.taker.start()
         self._attempt(source)
         if (held := self.held) is not None:
             self._say_once(f"{held.tip[:8]} is red on {held.check}; staying on {held.head[:8]}")
         if self.failing is not None:
             raise self.failing[0].with_traceback(self.failing[1])
+
+    def _take(self, source, tip, idle):
+        from .ledger import read_facts
+        try:
+            with checkout_lock(self.root):
+                facts = read_facts(self.home)
+                offered = open_offer(facts, self.home, self.root)
+                if not offered or offered.data["new"] != tip:
+                    return
+                from .config import load_config
+                if load_config(self.home.root).update_take != "on":
+                    return
+                if (source._git("status", "--porcelain")
+                        or int(source._git("rev-list", "--count", f"{tip}..HEAD"))):
+                    return
+                url = source._git("remote", "get-url", "origin")
+                # No gate-name filtering: every check on this exact offered SHA
+                # must have passed, including a deploy the ordinary poll omits.
+                if source.forge.judge(url, tip, None)[0] != "green":
+                    return
+                before = source._git("rev-parse", "HEAD")
+                if source._ancestor(tip, before):
+                    return
+                # CI may take seconds to read; a body can open a call meanwhile.
+                if not idle(None):
+                    return
+                _decide(self.home, self.root, source, facts, "take", automatic=True)
+                from .loom import notice
+                pulls = ", ".join(merges(self.root, before, tip)) or "no merged pull requests"
+                notice(self.home, read_facts(self.home), "update-taken", offered.id,
+                       f"Automatically took loom update {before} → {tip}; carried {pulls}. "
+                       "The checked tree loads at the next idle tick.", "No action needed.", passive=True)
+        except Exception as exc:
+            self.log(self.home, f"update: automatic take failed: {exc}")
 
     def _attempt(self, source) -> None:
         if self.worker and self.worker.is_alive():
@@ -574,6 +633,9 @@ def wake_line(facts, install: str, root: Path) -> str:
         main = (f"{name} {tip[:8]} is {count} commit{'s' * (count != '1')} ahead"
                 + (f", not loaded: {', '.join(pending)}" if pending else ""))
     last = next((f for f in reversed(kind_facts(facts, "loom.moved")) if f.data.get("install") == install), None)
+    status = offer_status(facts, install, root)
+    if status:
+        main += f"; {status['line']}"
     return (f"loom: runs {running[:8]}; {main}" + (f"; last {moved_text(last)}" if last else "")
             + f"; where its code lives and how a change reaches it: `{VERB} lib list`\n")
 
@@ -612,6 +674,36 @@ def open_offer(facts, home, root):
     return offered if offered and (not closed or closed.data["offer"] != offered.data["offer"]) else None
 
 
+def offer_status(facts, install: str, root: Path | None = None, now=None) -> dict | None:
+    """Age of this install's open offer, preserved when its target advances."""
+    from .ledger import kind_facts
+    offers = [f for f in kind_facts(facts, "update.offered")
+              if f.data.get("install") == install
+              and (root is None or f.data.get("root") == str(root.resolve()))]
+    if not offers:
+        return None
+    offered = offers[-1]
+    data = offered.data
+    closed = next((f for f in reversed(kind_facts(facts, "update.decided"))
+                   if f.data.get("install") == install and f.data.get("root") == data["root"]), None)
+    if closed and closed.data["offer"] == data["offer"]:
+        return None
+    opened = next(f.at for f in offers if f.data["offer"] == data["offer"])
+    at = _moment(opened)
+    if at is None:
+        return None
+    age = max(0, ((now or datetime.now(timezone.utc)) - at).total_seconds())
+    span = f"{int(age // 3600)}h" if age >= 3600 else f"{int(age // 60)}m"
+    return {"opened": opened, "age": age, "new": data["new"],
+            "line": f"offer open {span} · {data['new'][:8]} · {data['own']} own commits"
+                    + (" · dirty" if data["dirty"] else "")}
+
+
+def offer_line(facts, install: str, root: Path, now=None) -> str:
+    status = offer_status(facts, install, root, now)
+    return f"update: {status['line']}" if status and status["age"] >= 6 * 3600 else ""
+
+
 def record(home, root, kind, **data):
     from .ledger import Fact, append
     return append(home, Fact(kind=kind, by=f"loom:{home.install_id()}",
@@ -629,7 +721,7 @@ def offer_update(home, root, facts, found):
     letter = notice_id("update", subject)
     source = DevSource(root, None)
     own = int(source._git("rev-list", "--count", f"{found.new}..HEAD"))
-    dirty = bool(source._git("status", "--porcelain", "--untracked-files=no"))
+    dirty = bool(source._git("status", "--porcelain"))
     pulls, details, omitted = offer_details(found.pulls)
     # The notice id is stable while its target advances. Record first, so take
     # reads the offered target even if the loop exits before sending the notice.
@@ -641,7 +733,7 @@ def offer_update(home, root, facts, found):
         what = (("Main has a green update" if found.name == "main" else f"Release {found.name} is out and green")
                 + f", {found.new[:8]}, for {root}. "
                 f"Your checkout carries {own} own commits; "
-                f"tracked files {'have uncommitted changes' if dirty else 'are committed'}.\n\n"
+                f"checkout files {'have uncommitted changes' if dirty else 'are committed'}.\n\n"
                 + (details or "No merged pull requests since the merge base.") +
                 "\n\nRead what changed; look over your own additions, lessons and habits. "
                 "Take it when you judge it right, or hold and say why. "
@@ -727,60 +819,65 @@ def no_offer(home) -> str:
 
 def decide(home, root, action, why=""):
     from .config import load_config
-    from .ledger import read_facts, Fact, append
+    from .ledger import read_facts
     with checkout_lock(root):
         updater = Updater(home, lambda *args: None, root)
         source = updater._source(load_config(home.root))
         if source is None:
             raise Refused("updates are off or this install has no update source")
-        facts = read_facts(home)
-        offered = open_offer(facts, home, root)
-        if offered is None and action == "take":
-            decided = latest(facts, home, root, "update.decided")
-            if decided and decided.data["action"] in ("hold", "take"):
-                offered = latest(facts, home, root, "update.offered")
-        if offered is None:
-            raise Refused(no_offer(home))
-        data = offered.data
-        if action == "hold":
-            if not why.strip():
-                raise Refused("holding an update requires --why")
-            record(home, root, "update.decided", offer=data["offer"], tip=data["new"],
-                   action="hold", why=why)
-        else:
-            print(f"Taking offered {data.get('ref', 'main')} {data['new']} into {source._git('rev-parse', '--abbrev-ref', 'HEAD')}")
-            before = source._git("rev-parse", "HEAD")
-            mode, own, ok = "merge", 0, False
+        return _decide(home, root, source, read_facts(home), action, why)
+
+
+def _decide(home, root, source, facts, action, why="", *, automatic=False):
+    """The checked take, called only while holding the checkout lock."""
+    from .ledger import Fact, append
+    offered = open_offer(facts, home, root)
+    if offered is None and action == "take":
+        decided = latest(facts, home, root, "update.decided")
+        if decided and decided.data["action"] in ("hold", "take"):
+            offered = latest(facts, home, root, "update.offered")
+    if offered is None:
+        raise Refused(no_offer(home))
+    data = offered.data
+    if action == "hold":
+        if not why.strip():
+            raise Refused("holding an update requires --why")
+        record(home, root, "update.decided", offer=data["offer"], tip=data["new"],
+               action="hold", why=why)
+    else:
+        print(f"Taking offered {data.get('ref', 'main')} {data['new']} into {source._git('rev-parse', '--abbrev-ref', 'HEAD')}")
+        before = source._git("rev-parse", "HEAD")
+        mode, own, ok = "merge", 0, False
+        try:
+            before, mode, own = source.apply(Offer(data["old"], data["new"]), fast_forward=automatic)
+            from .launcher import dependencies, reinstall
+            changed = dependencies(root, before, source._git("rev-parse", "HEAD"))
             try:
-                before, mode, own = source.apply(Offer(data["old"], data["new"]))
-                from .launcher import dependencies, reinstall
-                changed = dependencies(root, before, source._git("rev-parse", "HEAD"))
-                try:
-                    if changed:
+                if changed:
+                    reinstall(root, sys.executable)
+                check_tree(root, home)
+            except BaseException as failure:
+                source._git("reset", "--hard", before)
+                if changed:
+                    try:
                         reinstall(root, sys.executable)
-                    check_tree(root, home)
-                except BaseException as failure:
-                    source._git("reset", "--hard", before)
-                    if changed:
-                        try:
-                            reinstall(root, sys.executable)
-                        except Exception as restore:
-                            raise Refused(f"take failed ({failure}); checkout restored to {before}, "
-                                          f"but dependency restoration failed ({restore}); "
-                                          "the launcher will retry it before starting") from failure
-                    raise
-                ok = True
-            finally:
-                record(home, root, "update.checked", offer=data["offer"], old=before,
-                       new=source._git("rev-parse", "HEAD"), tip=data["new"],
-                       base=source._git("merge-base", data["old"], data["new"]),
-                       mode=mode, own=own, ok=ok)
-            why = f"checked {mode} over {own} own commits; reload at the next idle tick"
-            record(home, root, "update.decided", offer=data["offer"], tip=data["new"],
-                   action="take", why=why)
-        append(home, Fact(kind="note", by=f"loom:{home.install_id()}",
-                          data={"re": data["offer"], "why": why}))
-        return why
+                    except Exception as restore:
+                        raise Refused(f"take failed ({failure}); checkout restored to {before}, "
+                                      f"but dependency restoration failed ({restore}); "
+                                      "the launcher will retry it before starting") from failure
+                raise
+            ok = True
+        finally:
+            record(home, root, "update.checked", offer=data["offer"], old=before,
+                   new=source._git("rev-parse", "HEAD"), tip=data["new"],
+                   base=source._git("merge-base", data["old"], data["new"]),
+                   mode=mode, own=own, ok=ok)
+        why = f"checked {mode} over {own} own commits; reload at the next idle tick"
+        record(home, root, "update.decided", offer=data["offer"], tip=data["new"],
+               action="take", why=why)
+    append(home, Fact(kind="note", by=f"loom:{home.install_id()}",
+                      data={"re": data["offer"], "why": why}))
+    return why
 
 
 def main(argv=None):

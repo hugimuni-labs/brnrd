@@ -1471,6 +1471,9 @@ def compute(home: Home, facts, config, tools: dict, live: dict, person: str | No
              "threads": [index_thread(t, counts.get(t["id"]), by_thread.get(t["id"]), rows.get(t["id"])) for t in threads],
              "activity": [e for e in all_activity if e["kind"] != "opened"][:ACTIVITY],
              "wishes": counts, **identity, "person_names": person_names(home.root / "self"), "parts": hashes, "faces": mood}
+    from .update import offer_status
+    if offered := offer_status(facts, home.install_id()):
+        index["update_offer"] = offered
     if machines := machines_of(home, facts):
         index["machines"] = machines
     from .reap import rooms_cached
