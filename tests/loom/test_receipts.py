@@ -125,6 +125,57 @@ def test_a_pull_request_whose_head_this_thread_never_pushed_is_refused(tmp_path:
         _kill(read_facts(Home(root)))
 
 
+def _upstream_of(tmp_path: Path, checkout: Path) -> Path:
+    """A second bare repo standing in for the fork's parent."""
+    upstream = tmp_path / "upstream.git"
+    git(tmp_path, "init", "--quiet", "--bare", str(upstream))
+    git(checkout, "push", "--quiet", str(upstream), "HEAD~1:refs/heads/main",
+        "HEAD:refs/heads/from-fork")
+    return upstream
+
+
+def test_a_pull_request_opened_from_a_fork_is_claimed_on_its_upstream(
+        tmp_path: Path, monkeypatch, capsys) -> None:
+    root, room, checkout, bare = _open(tmp_path)
+    try:
+        _note(checkout, room, "fix.txt", "fixed\n")
+        assert _verb(room, "widget").returncode == 0
+        head = _tip(checkout, "HEAD")
+        upstream = _upstream_of(tmp_path, checkout)
+        _pull(upstream, 9, head)
+        monkeypatch.setattr(publish_mod, "_upstream", lambda home, source: str(upstream))
+
+        assert publish_mod.main(["widget", "--room", str(room), "--pr", "9"]) == 0, capsys.readouterr().err
+        [opened] = _kinds(root, "pr.opened")
+        assert opened.data["number"] == 9 and opened.data["head"] == head
+
+        merge = _merge(upstream, head, "Merge pull request #9 from fork/loom/work")
+        assert publish_mod.main(["widget", "--room", str(room), "--merged", "9"]) == 0, capsys.readouterr().err
+        [merged] = _kinds(root, "pr.merged")
+        assert merged.data["merge_commit"] == merge
+    finally:
+        _kill(read_facts(Home(root)))
+
+
+def test_an_upstream_pull_request_whose_head_this_thread_never_pushed_is_refused(
+        tmp_path: Path, monkeypatch, capsys) -> None:
+    root, room, checkout, bare = _open(tmp_path)
+    try:
+        _note(checkout, room, "fix.txt", "fixed\n")
+        upstream = _upstream_of(tmp_path, checkout)
+        # Someone else's pull request on the upstream, under the number given.
+        _pull(upstream, 9, _tip(checkout, "HEAD"))
+        monkeypatch.setattr(publish_mod, "_upstream", lambda home, source: str(upstream))
+        assert publish_mod.main(["widget", "--room", str(room), "--pr", "9"]) == 1
+        assert "never pushed" in capsys.readouterr().err
+        # A number on neither repo names the declared source, as before.
+        assert publish_mod.main(["widget", "--room", str(room), "--pr", "10"]) == 1
+        assert f"{bare} has no pull request 10" in capsys.readouterr().err
+        assert _kinds(root, "pr.opened") == []
+    finally:
+        _kill(read_facts(Home(root)))
+
+
 class _FakeForge:
     """A pull request body the way GitHub keeps it: read, then rewritten whole."""
 

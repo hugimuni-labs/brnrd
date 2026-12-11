@@ -513,14 +513,18 @@ def pr_url(source: str, number: int) -> str:
     return source.rstrip("/").removesuffix(".git") + f"/pull/{number}"
 
 
+class _NoPull(PublishError):
+    """The source has no ``refs/pull/N/head``."""
+
+
 def _pr_head(who: _Caller, source: str, number: int) -> tuple[str, str]:
     """``(head, note)``: the source's ``refs/pull/N/head``, once it is a
     commit publish pushed for this thread's repo."""
     out, note = _remote(who, source, ["ls-remote", "--", source, f"refs/pull/{number}/head"])
     head = out.split("\t", 1)[0].strip() if out.strip() else ""
     if not head:
-        raise PublishError(f"publish: {source} has no pull request {number} "
-                           f"(no refs/pull/{number}/head)")
+        raise _NoPull(f"publish: {source} has no pull request {number} "
+                      f"(no refs/pull/{number}/head)")
     pushed = {str((fact.data or {}).get("commit")) for fact in who.facts
               if fact.kind == "branch.published" and (fact.data or {}).get("thread") == who.thread
               and (fact.data or {}).get("repo") == who.name}
@@ -595,6 +599,48 @@ class _Forge:
 
     def set_body(self, number: int, text: str) -> None:
         self._call(number, "PATCH", {"body": text})
+
+
+def _upstream(home, source: str) -> str | None:
+    """The https URL of the repository ``source`` is a fork of; none when it is
+    no GitHub fork or GitHub can't say. A pull request from a fork lives here."""
+    import json
+    import urllib.request
+    from .update import GitHubChecks, slug
+    repo = slug(source)
+    if repo is None:
+        return None
+    try:
+        token = GitHubChecks(load_config(home.root).forge_token)._token()
+        req = urllib.request.Request(
+            f"https://api.github.com/repos/{repo}",
+            headers={"Accept": "application/vnd.github+json",
+                     **({"Authorization": f"Bearer {token}"} if token else {})})
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            parent = (json.load(resp).get("parent") or {}).get("full_name")
+    except Exception:  # noqa: BLE001 - no answer is no upstream; the missing PR is said instead
+        return None
+    return f"https://github.com/{parent}" if parent else None
+
+
+def _pull_source(who: _Caller, source: str, number: int) -> tuple[str, str, str]:
+    """``(where, head, note)``: the repository pull request ``number`` lives on.
+
+    The declared source first; when it has no such pull request and is a fork,
+    its upstream, where a pull request opened from the fork lives. The head
+    must still be a commit this thread published, so a number on the upstream
+    can't claim someone else's pull request."""
+    try:
+        return (source, *_pr_head(who, source, number))
+    except _NoPull as missing:
+        upstream = _upstream(who.home, source)
+        if not upstream:
+            raise
+        try:
+            head, note = _pr_head(who, upstream, number)
+        except _NoPull:
+            raise missing from None
+        return upstream, head, note
 
 
 def _forge_for(home, source: str) -> _Forge | None:
@@ -754,8 +800,7 @@ def claim_pr(room: Path | str, name: str, number: int, *, merged: bool = False) 
     who = _caller(room, name)
     if number <= 0:
         raise PublishError(f"publish: {number} is not a pull request number")
-    source = _declared(who.home, who.thread, name)
-    head, note = _pr_head(who, source, number)
+    source, head, note = _pull_source(who, _declared(who.home, who.thread, name), number)
     data = {"thread": who.thread, "repo": name, "number": number, "head": head}
     if merged:
         data["merge_commit"] = _merge_of(who, source, head, number)
