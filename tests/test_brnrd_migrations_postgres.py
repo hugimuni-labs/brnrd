@@ -291,3 +291,47 @@ def test_a_real_change_on_tokens_lands_while_daemons_long_poll_back_to_back(db, 
             p.join(15)
     with db.connect() as conn:
         assert migrations._column_exists(conn, "tokens", "last_used_at")
+
+
+def test_identities_backfill_lands_on_the_old_schema_and_rolls_back(db):
+    """server-ui sign-in.md PR 1, on the schema production has today.
+
+    Production's ``accounts`` has ``github_id``/``github_login`` NOT NULL and
+    no ``account_identities``. A start of this revision must make both
+    nullable, create the table, write one ``github`` row per live account and
+    none for an erased one, and stay that way on the next start (the old
+    tightening loop must not set NOT NULL again). Then the rollback the PR
+    names must run: drop the table, set the columns NOT NULL again.
+    """
+    with db.begin() as conn:
+        conn.execute(text("DROP TABLE account_identities"))
+        conn.execute(text("ALTER TABLE accounts ALTER COLUMN github_id SET NOT NULL"))
+        conn.execute(text("ALTER TABLE accounts ALTER COLUMN github_login SET NOT NULL"))
+    from datetime import datetime
+
+    from sqlalchemy.orm import Session
+
+    from brnrd.models import Account
+
+    with Session(db) as session:
+        session.add(Account(id="acc_live", github_id="11", github_login="live"))
+        session.add(Account(id="acc_gone", github_id="deleted-0123", github_login="", deleted_at=datetime(2026, 1, 1)))
+        session.commit()
+
+    Base.metadata.create_all(db)
+    migrations.run_startup_migrations(db)
+    migrations.run_startup_migrations(db)
+
+    with db.connect() as conn:
+        assert migrations._column_nullable(conn, "accounts", "github_id")
+        assert migrations._column_nullable(conn, "accounts", "github_login")
+        rows = conn.execute(text("SELECT account_id, provider, subject FROM account_identities")).all()
+        assert [tuple(r) for r in rows] == [("acc_live", "github", "11")]
+
+    with db.begin() as conn:
+        conn.execute(text("DROP TABLE account_identities"))
+        conn.execute(text("ALTER TABLE accounts ALTER COLUMN github_id SET NOT NULL"))
+        conn.execute(text("ALTER TABLE accounts ALTER COLUMN github_login SET NOT NULL"))
+    with db.connect() as conn:
+        assert not migrations._table_exists(conn, "account_identities")
+        assert not migrations._column_nullable(conn, "accounts", "github_id")

@@ -26,8 +26,13 @@ def _publish_store(lane: str, purge: str) -> dict[str, str]:
 class Account(Base):
     __tablename__ = "accounts"
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    github_id: Mapped[str] = mapped_column(String(32), unique=True, index=True)
-    github_login: Mapped[str] = mapped_column(String(255), index=True)
+    # Sign-in without GitHub (server-ui sign-in.md, PR 1): how a person signs
+    # in now lives in ``AccountIdentity``. These two stay written for every
+    # GitHub sign-in, so a rollback to a revision that reads them finds them
+    # filled; they are nullable so an account made by another provider can
+    # exist. Nothing creates such an account yet.
+    github_id: Mapped[str | None] = mapped_column(String(32), unique=True, index=True, nullable=True)
+    github_login: Mapped[str | None] = mapped_column(String(255), index=True, nullable=True)
     # w-57 (2026-08-16): dead going forward. brnrd stopped requesting the
     # `user:email` GitHub scope and stopped writing this column
     # (routers/accounts.py::account_for_github_identity); migrations.py
@@ -175,6 +180,30 @@ class Repo(Base):
     github_bot_notice: Mapped[str | None] = mapped_column(Text, nullable=True)
     github_bot_checked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     account: Mapped["Account"] = relationship(back_populates="repos")
+
+
+class AccountIdentity(Base):
+    """One way a person signs in to an account (server-ui sign-in.md §2).
+
+    ``provider`` names the way in (``github`` today; ``email``, ``passkey``,
+    ``apple`` and ``google`` later) and ``subject`` is what that provider
+    calls the person: the numeric GitHub user id, never the login, which a
+    person can rename. One ``(provider, subject)`` reaches one account; one
+    account may hold several identities.
+
+    Created by ``create_all``; ``migrations._backfill_github_identities``
+    writes one ``github`` row per existing account. Erased with the account
+    (``account_deletion``), so a deleted account's GitHub id signs up fresh.
+    """
+
+    __tablename__ = "account_identities"
+    __table_args__ = (UniqueConstraint("provider", "subject", name="uq_account_identity_provider_subject"),)
+    PROVIDER_GITHUB = "github"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id"), index=True)
+    provider: Mapped[str] = mapped_column(String(32))
+    subject: Mapped[str] = mapped_column(String(320))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow)
 
 
 class Token(Base):

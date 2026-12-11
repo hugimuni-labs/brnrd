@@ -563,6 +563,7 @@ _SWEEP_ANSWERS = {
     "daemons": "deleted",
     "loom_parts": "deleted",
     "view_seen": "deleted",
+    "account_identities": "deleted",
     "daemon_repos": "deleted",
     "activity_records": "deleted",
     "events": "deleted",
