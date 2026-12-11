@@ -511,7 +511,8 @@ for letter in ctx.owed():
     try:
         wait_until((root / "successor").exists, 60, loom.dump)
         wish = (root / "parked").read_text()
-        waiting = f"waiting: {wish} on pr:{REPO}#5 since "
+        # A fresh PR park is counted, not named (linking step 4); the next-wake line still names it.
+        waiting = "1 waiting, none to act on: 1 on CI/PRs"
         successor = (root / "successor").read_text()
         assert waiting in successor
         next_wake = f"wakes at: pull request {REPO}#5"
@@ -601,7 +602,8 @@ for letter in ctx.owed():
     try:
         wait_until((root / "successor").exists, 60, loom.dump)
         wish = (root / "parked").read_text()
-        waiting = f"waiting: {wish} on pr:{REPO}#5 since "
+        # A fresh PR park is counted, not named (linking step 4); the next-wake line still names it.
+        waiting = "1 waiting, none to act on: 1 on CI/PRs"
         successor = (root / "successor").read_text()
         assert waiting in successor
         next_wake = f"wakes at: pull request {REPO}#5"
