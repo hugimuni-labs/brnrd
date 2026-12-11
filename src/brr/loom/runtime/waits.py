@@ -309,6 +309,77 @@ def thread_lines(home, facts, thread):
     return lines
 
 
+#: A typed wait older than this is overdue: it shows by name, because it may be a wall worth testing.
+#: ``at:`` and ``cond:`` fire on their own and are never overdue.
+OVERDUE = {"ci:": timedelta(hours=2), "pr:": timedelta(days=2), "wish:": timedelta(days=3),
+           "letter:": timedelta(days=2), "file:": timedelta(hours=12)}
+#: The count line's buckets, in the order it names them.
+BUCKETS = ("on you", "on dates", "on CI/PRs", "on a thread", "on replies", "on jobs", "on conditions")
+
+
+def _bucket(on: str, found: dict, asks: dict[str, str]) -> str:
+    """Who a typed wait is on. A wish of the person's, or an ask that reaches them, is on them."""
+    if on.startswith("at:"):
+        return "on dates"
+    if on.startswith(("ci:", "pr:")):
+        return "on CI/PRs"
+    if on.startswith("letter:"):
+        return "on replies"
+    if on.startswith("file:"):
+        return "on jobs"
+    if on.startswith("cond:"):
+        return "on conditions"
+    target = found.get(on.removeprefix("wish:"))
+    if target is not None and (target.sender == "person"
+                               or not asks.get(target.id, "thread:").startswith("thread:")):
+        return "on you"
+    return "on a thread"
+
+
+def shown_lines(home, facts, thread, now: datetime | None = None) -> list[str]:
+    """The waits worth a line at a decision moment, and one count line for the rest (linking step 4).
+
+    A wait shows by name only when the body could act on it: a prose park, which the loom
+    cannot watch, so it is a wall the body assumed; or a typed wait past its ``OVERDUE``
+    age. A wait whose condition came true arrives as its notice, never here. Waits on the
+    person are already asks and never repeat as rows; dates, fresh CI and threads wake the
+    body themselves. All of those fold into ``N waiting, none to act on: …``.
+    """
+    from .lifecycle import main_snapshot
+    from .wishes import told, waits_on
+    now = now or datetime.now(timezone.utc)
+    found = told(facts)
+    rows = [(wish, read) for wish, read in unresolved(found, facts)
+            if parker(home, facts, wish, read) == thread]
+    if not rows:
+        return []
+    asks = waits_on(found, main_snapshot(home)) if any(
+        str(read["wait"].get("on", "")).startswith("wish:") for _wish, read in rows) else {}
+    lines, counts = [], dict.fromkeys(BUCKETS, 0)
+    for wish, read in rows:
+        on = read["wait"].get("on")
+        if not on:
+            prose = read["reading"].removeprefix("waiting:").strip()
+            lines.append(f"waiting: {wish.id} on {prose} since {read['at']} · prose, the loom cannot watch it: test it")
+            continue
+        bucket = _bucket(on, found, asks)
+        limit = next((age for prefix, age in OVERDUE.items() if on.startswith(prefix)), None)
+        began = _instant(str(read.get("at", "")))
+        if bucket != "on you" and limit is not None and began is not None and now - began > limit:
+            lines.append(f"waiting: {wish.id} on {on} since {read['at']} · overdue, past {_span(limit)}")
+            continue
+        counts[bucket] += 1
+    rest = sum(counts.values())
+    if rest:
+        named = " · ".join(f"{n} {bucket}" for bucket, n in counts.items() if n)
+        lines.append(f"{rest} waiting, none to act on: {named}")
+    return lines
+
+
+def _span(age: timedelta) -> str:
+    return f"{age.days}d" if age.days else f"{age.seconds // 3600}h"
+
+
 def forge_wants(found: dict, facts=None) -> set[str]:
     rows = live(found) if facts is None else unresolved(found, facts)
     return {want(read) for _wish, read in [*rows, *answer_waits(found)]
