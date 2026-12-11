@@ -191,7 +191,7 @@ def test_stop_keeps_a_poll_loops_own_paused_text(tmp_path, monkeypatch):
     assert "paused: sleep 30" in reason
     assert "`brnrd runtime drop`" in reason
     assert "`brnrd runtime resume`" not in reason
-    assert "--wait" in reason
+    assert "`expect <" in reason and "`sense <name> -- <cmd>`" in reason
 
 
 def test_a_stop_repeats_only_what_was_not_said(tmp_path):

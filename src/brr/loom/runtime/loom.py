@@ -3178,6 +3178,9 @@ def tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
         facts = observe_conditions(home, facts, router.armed())
         # A fuel collector's error is an ask to the person, with the act that fixes it.
         facts = observe_collectors(home, facts, router.armed())
+        # What a sense heard reaches the body that is present (stream.py); it wakes nobody.
+        from .senses import observe as observe_senses
+        observe_senses(home, facts)
         lap("observe")
         if watcher is not None:
             from .comments import claims, observe_comments

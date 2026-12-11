@@ -516,20 +516,41 @@ def judge(on: str, wish, read, facts, found: dict, forge: dict, now: datetime, *
     return f"{kind}(…) came true, {len(parts)}/{len(parts)}: " + "; ".join(came), True
 
 
-def progress(on: str, wish, read, facts, found: dict, forge: dict, now: datetime, *, home=None) -> tuple[int, int] | None:
-    """How far an unresolved ``all`` or ``then`` has got: (came true, of); None for anything else."""
+def progress(on: str, wish, read, facts, found: dict, forge: dict, now: datetime, *,
+             home=None) -> tuple[int, int, str] | None:
+    """How far an unresolved ``all`` or ``then`` has got: (came true, of, the latest
+    words); None for anything else."""
     kind = composite(on)
     if kind not in ("all", "then"):
         return None
     parts = leaves(on)
-    came = 0
+    came, said = 0, ""
     for part in parts:
         got = _leaf(part, wish, read, facts, found, forge, now, home=home)
         if got is not None and got[1]:
-            came += 1
+            came, said = came + 1, got[0]
         elif kind == "then":
             break
-    return came, len(parts)
+    return came, len(parts), said
+
+
+#: The progress last streamed for each composite park, by ``subject``: a line per step, not per pass.
+_STREAMED: dict[str, int] = {}
+
+
+def _stream_progress(home, facts, wish, read, found, forge, now) -> None:
+    on = str(read["wait"].get("on") or "")
+    if composite(on) not in ("all", "then"):
+        return
+    got = progress(on, wish, read, facts, found, forge, now, home=home)
+    key = subject(wish, read)
+    if got is None or got[0] == _STREAMED.get(key, 0):
+        return
+    _STREAMED[key] = got[0]
+    if got[0]:
+        from .stream import say
+        say(home, facts, parker(home, facts, wish, read), f"wait {wish.id}",
+            f"{composite(on)}(…) {got[0]}/{got[1]}: {got[2]}")
 
 
 def _leaf(on: str, wish, read, facts, found: dict, forge: dict, now: datetime, *,
@@ -845,6 +866,11 @@ def observe_waits(home, facts, armed: bool, forge: dict | None = None, now: date
         local = read["wait"].get("job") or "sense:" in str(read["wait"].get("on") or "")
         said = outcome(wish, read, facts, found, forge or {}, now, **({"home": home} if local else {}))
         if said is None:
+            try:
+                _stream_progress(home, facts, wish, read, found, forge or {}, now)
+            except Exception as exc:  # noqa: BLE001 - a stream line is news, never a cost to the waits
+                from .loom import _log
+                _log(home, f"stream: skipped {wish.id} ({type(exc).__name__}: {exc})")
             if pace is not None and read["wait"].get("turn"):
                 try:
                     _turn(home, facts, wish, read, now, pace, held)

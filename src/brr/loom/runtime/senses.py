@@ -124,6 +124,33 @@ def judge(facts, on: str, at: str, home: Home | None) -> tuple[str, bool] | None
     return None
 
 
+#: How many said and exited facts each home's stream has been told of (``observe``).
+_HEARD: dict[str, tuple[int, int]] = {}
+
+
+def observe(home: Home, facts) -> None:
+    """Stream what a sense heard to its thread's live body: a line per said or exited
+    fact since the last pass. A park on the sense still gets its notice; this is the
+    body that is present seeing it as it happens. The first pass only takes the count."""
+    said, exited = kind_facts(facts, "sense.said"), kind_facts(facts, "sense.exited")
+    seen = _HEARD.get(str(home.root))
+    _HEARD[str(home.root)] = (len(said), len(exited))
+    if seen is None:
+        return
+    fresh = [*said[seen[0]:], *exited[seen[1]:]]
+    if not fresh:
+        return
+    from .stream import say
+    started = {fact.id: fact for fact in kind_facts(facts, "sense")}
+    for fact in fresh:
+        run = started.get(str(fact.data.get("run")))
+        if run is None:
+            continue
+        name = str(fact.data.get("sense", "")).rpartition("/")[2]
+        what = _clip(fact.data.get("line"), 240) if fact.kind == "sense.said" else _ended(fact)
+        say(home, facts, str(run.data.get("thread")), f"sense {name}", what, "fyi")
+
+
 def main(argv: list[str]) -> int:
     from .refusals import Parser, refuse
     parser = Parser(verb="sense", prog="brnrd runtime sense",

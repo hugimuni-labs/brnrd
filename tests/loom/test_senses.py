@@ -64,11 +64,11 @@ def test_then_counts_how_far_it_got_and_breaks_on_the_other_outcome():
     on = "then(ci:o/r@abc1234, pr:o/r#2419)"
     ci = waits.want_leaf("ci:o/r@abc1234", "2026-12-11T19:00:00Z")
     assert _judge(on, {}) is None
-    assert waits.progress(on, _Wish, _read(on), [], {}, {}, NOW) == (0, 2)
+    assert waits.progress(on, _Wish, _read(on), [], {}, {}, NOW) == (0, 2, "")
     # A merge that came before the green is not counted until the green comes.
     assert _judge(on, {"pr:o/r#2419": {"state": "merged", "at": "t", "url": "u"}}) is None
     green = {ci: {"state": "green"}}
-    assert waits.progress(on, _Wish, _read(on), [], {}, green, NOW) == (1, 2)
+    assert waits.progress(on, _Wish, _read(on), [], {}, green, NOW) == (1, 2, "ci:o/r@abc1234 is green")
     said, hoped = _judge(on, {**green, "pr:o/r#2419": {"state": "merged", "at": "t", "url": "u"}})
     assert hoped and said.startswith("then(…) came true, 2/2")
     said, hoped = _judge(on, {ci: {"state": "red"}})
