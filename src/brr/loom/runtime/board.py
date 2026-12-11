@@ -2005,6 +2005,73 @@ def _part_log(parts, message: str) -> None:
     log(home, message)
 
 
+def held_blob(held: dict, root: Path, sha: str) -> Path | None:
+    """The blob file for ``sha`` when a held letter carried it (its ``blobs``), else None: never any other blob."""
+    named = any(blob.get("sha") == sha
+                for name, part in held.items() if name.startswith(("conversation/", "thread/"))
+                for row in (part if isinstance(part, list) else part.get("letters") or ())
+                if isinstance(row, dict)
+                for blob in row.get("blobs") or ())
+    path = root / "blobs" / sha
+    return path if named and re.fullmatch(r"[0-9a-f]{64}", sha) and path.is_file() else None
+
+
+class FileAnswers:
+    """Answer brnrd.dev's wants for chat pictures from ``blobs/``, so the cloud never stores one.
+
+    A browser asks the cloud for ``/v1/loom/file/<sha>``; the cloud holds the want in RAM (``brnrd.file_proxy``)
+    and this thread, parked on ``GET /v1/daemons/loom/files/wanted``, answers each with ``PUT`` (the bytes of a
+    picture a held letter carried) or ``DELETE`` (anything else). A failure waits ``RETRY`` s; a cloud without
+    the route (404) waits ``ABSENT`` s, so an older server costs one request in ten minutes.
+    """
+
+    WAIT, RETRY, ABSENT = 25.0, 30.0, 600.0
+
+    def __init__(self, parts, gate: Path):
+        self.parts = parts
+        self.gate = gate
+        self.told: str | None = None
+
+    def run(self) -> None:
+        while True:
+            pause = self.once()
+            if pause:
+                time.sleep(pause)
+
+    def once(self) -> float:
+        """One long-poll and its answers; the pause before the next."""
+        from brr.gates import cloud
+        try:
+            state = cloud._load_state_from_dir(self.gate)
+            if not state.get("brnrd_url") or not state.get("token"):
+                return self.RETRY
+            base = state["brnrd_url"].rstrip("/") + "/v1/daemons/loom/files/"
+            headers = {"Authorization": f"Bearer {state['token']}"}
+            resp = cloud._send("GET", base + "wanted", params={"wait": self.WAIT}, headers=headers,
+                               timeout=self.WAIT + 15)
+            if resp.status_code == 404:
+                return self.ABSENT
+            if not 200 <= resp.status_code < 300:
+                raise RuntimeError(f"GET /v1/daemons/loom/files/wanted -> {resp.status_code}")
+            with self.parts.changed:
+                held = self.parts.parts
+            shas = [str(sha) for sha in resp.json().get("shas") or () if re.fullmatch(r"[0-9a-f]{64}", str(sha))]
+            for sha in shas[:20]:
+                path = held_blob(held, self.parts.home.root, sha)
+                if path is None:
+                    cloud._send("DELETE", base + sha, headers=headers, timeout=30)
+                else:
+                    cloud._send("PUT", base + sha, data=path.read_bytes(), headers=headers, timeout=60)
+            self.told = None
+            return 0.0
+        except Exception as exc:
+            message = f"loom pictures: {str(exc).splitlines()[0] if str(exc) else type(exc).__name__}"
+            if message != self.told:
+                _part_log(self.parts, message)
+                self.told = message
+            return self.RETRY
+
+
 class Pusher:
     """The parts whose hash moved, PUT to the cloud (``/v1/daemons/loom/parts``), at most once per ``EVERY`` s.
 
@@ -2022,6 +2089,8 @@ class Pusher:
         self.sent: dict[str, str] = {}
         self.attempted: float | None = None
         self.worker: threading.Thread | None = None
+        #: The thread answering brnrd.dev's picture wants (FileAnswers), started with the first step that has a gate.
+        self.answers: threading.Thread | None = None
         self.failing: tuple[Exception, object] | None = None
         #: The home gate's refusal while it stands (cloud.HomeSubscriptionNeeded), and the monotonic instant
         #: its Retry-After ends: no push before then, and the loom is told once, not a degraded step.
@@ -2047,6 +2116,9 @@ class Pusher:
         gate = state_dir(self.parts.home.root, config)
         if gate is None:
             return
+        if self.answers is None and isinstance(self.parts.home, Home):
+            self.answers = threading.Thread(target=FileAnswers(self.parts, gate).run, name="loom-files", daemon=True)
+            self.answers.start()
         with self.parts.changed:
             held, hashes = self.parts.parts, self.parts.hashes
         now = time.monotonic()
@@ -2404,12 +2476,8 @@ def handler(parts: Parts, port: int, spa=spa_root, door=None):
 
         def _blob(self, sha: str, held: dict):
             """GET /v1/loom/file/<sha>: a file a held letter carried (its ``blobs``), never any other blob."""
-            named = any(blob.get("sha") == sha
-                        for name, part in held.items() if name.startswith(("conversation/", "thread/"))
-                        for row in (part if isinstance(part, list) else part.get("letters") or ())
-                        for blob in row.get("blobs") or ())
-            path = parts.home.root / "blobs" / sha
-            if not named or not path.is_file():
+            path = held_blob(held, parts.home.root, sha)
+            if path is None:
                 self.send_error(HTTPStatus.NOT_FOUND)
                 return
             from .attachment import sniff

@@ -990,6 +990,68 @@ def loom_typing(request: Request, chats: list[str] = Body(...),
     return {"ok": True}
 
 
+@router.get("/loom/files/wanted")
+async def loom_files_wanted(request: Request, wait: float | None = Query(default=None, ge=0),
+                            principal: Principal = Depends(require_daemon), db: Session = Depends(get_db)):
+    """The picture shas a browser waits on for this account (``file_proxy``), long-polled like the inbox."""
+    account_id = principal.account_id
+    release_read(db, principal)
+    db.rollback()
+    limit = request.app.state.settings.inbox_long_poll_max_s
+    shas = await request.app.state.file_proxy.wanted(account_id, limit if wait is None else min(wait, limit))
+    return {"shas": shas}
+
+
+def _loom_file_answer(sha: str, request: Request, principal: Principal, db: Session,
+                            found: tuple[str, bytes] | None) -> Response:
+    account_id = principal.account_id
+    permitted = publish_scope.lane_permitted(db, repo_id=principal.repo_id, lane="activity")
+    release_read(db, principal)
+    db.rollback()
+    if not permitted:
+        request.app.state.file_proxy.answer(account_id, sha, None)
+        raise HTTPException(status_code=PUBLISH_WITHHELD_STATUS,
+                            detail="this repo's publish scope withholds the activity lane")
+    waited = request.app.state.file_proxy.answer(account_id, sha, found)
+    return Response(status_code=200 if waited else 204)
+
+
+@router.put("/loom/files/{sha}")
+async def put_loom_file(sha: str, request: Request, principal: Principal = Depends(require_daemon),
+                        db: Session = Depends(get_db)):
+    """A wanted picture's bytes, handed to the browser waiting on it; never written to the database or disk."""
+    import hashlib
+    from brr.loom.runtime.attachment import sniff
+    from ..file_proxy import IMAGE_TYPES
+
+    if not re.fullmatch(r"[0-9a-f]{64}", sha):
+        raise HTTPException(status_code=404, detail="no file")
+    cap = max(1, int(request.app.state.settings.telegram_media_max_mb)) << 20
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > cap:
+            request.app.state.file_proxy.answer(principal.account_id, sha, None)
+            raise HTTPException(status_code=413, detail="file too large")
+    raw = bytes(body)
+    if hashlib.sha256(raw).hexdigest() != sha:
+        raise HTTPException(status_code=422, detail="sha does not match the body")
+    mime = sniff(raw[:64])
+    if mime not in IMAGE_TYPES:
+        request.app.state.file_proxy.answer(principal.account_id, sha, None)
+        raise HTTPException(status_code=415, detail="file is not a picture")
+    return _loom_file_answer(sha, request, principal, db, (mime, raw))
+
+
+@router.delete("/loom/files/{sha}")
+async def refuse_loom_file(sha: str, request: Request, principal: Principal = Depends(require_daemon),
+                           db: Session = Depends(get_db)):
+    """The loom does not hold that picture, or will not show it: the browser stops waiting and draws its label."""
+    if not re.fullmatch(r"[0-9a-f]{64}", sha):
+        raise HTTPException(status_code=404, detail="no file")
+    return _loom_file_answer(sha, request, principal, db, None)
+
+
 @router.put("/loom/parts")
 async def put_loom_parts(request: Request, principal: Principal = Depends(admit_report), db: Session = Depends(get_db)):
     """Store the board parts whose hash moved; answer every hash now held.
