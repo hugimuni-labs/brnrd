@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from connector_support import drop_once, pull_once
+from brr.loom.runtime.clock import person_time
 from brr.loom.runtime.ledger import inject_letter
 
 from brr.loom.runtime.selfrepo import init_self
@@ -292,7 +293,7 @@ def _parked_home(tmp_path, monkeypatch, *, run="raise SystemExit('must park befo
         return real_run(args, **kw)
     monkeypatch.setattr(subprocess, "run", run_out)
     return SimpleNamespace(root=root, person=person, sent=sent, fuel=fuel, starts=starts,
-                           local_time=reset.astimezone().strftime("%H:%M"))
+                           local_time=person_time(reset))
 
 
 def _started(loom):

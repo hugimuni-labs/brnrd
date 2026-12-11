@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from brr import cli
+from brr.loom.runtime.clock import person_time
 from brr.loom.runtime import gates, update, update_now
 
 
@@ -170,7 +171,7 @@ def test_a_rate_limit_is_said_in_plain_words(machine, capsys):
     assert update_cli() == 1
     err = capsys.readouterr().err
     assert "GitHub rate-limited the CI read (HTTP 403); nothing moved" in err
-    assert "gh auth login" in err and "after 01:00Z" in err
+    assert "gh auth login" in err and f"after {person_time(1765155600)}" in err
     assert _git(machine["source"], "rev-parse", "HEAD") == machine["old"]
 
 
