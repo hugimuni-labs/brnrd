@@ -142,15 +142,20 @@ test('a thread opens newest at the bottom, with one chronology and its composer'
 		const pane = sheet().locator('.messages');
 		const history = pane.getByRole('list', { name: 'Thread history' });
 		await history.waitFor({ timeout: 3000 });
+		await pane.evaluate((p) => {
+			if (p.scrollHeight <= p.clientHeight || p.scrollHeight - p.clientHeight - p.scrollTop > 2)
+				throw new Error('thread did not open at the bottom');
+		});
+		// the card's item is picked on opening, and its chain folds what lies between (trace-fold): one fold at least,
+		// then the whole chronology once every fold is opened
+		const folds = history.locator('.fold-row button');
+		ok((await folds.count()) > 0);
+		while (await folds.count()) await folds.first().click();
 		const times = await history
 			.locator('li time')
 			.evaluateAll((times) => times.map((t) => t.dateTime));
 		deepEqual(times, [...times].sort());
 		ok(times.length > 20);
-		await pane.evaluate((p) => {
-			if (p.scrollHeight <= p.clientHeight || p.scrollHeight - p.clientHeight - p.scrollTop > 2)
-				throw new Error('thread did not open at the bottom');
-		});
 		ok(await history.getByText('Outreach ready for review').isVisible());
 		ok(await history.getByText('thread created', { exact: true }).isVisible());
 		ok(await history.getByText('waiting on you', { exact: true }).isVisible());
