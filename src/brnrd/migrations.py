@@ -32,7 +32,10 @@ from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.exc import OperationalError
 
 
-_ACCOUNT_REQUIRED_COLUMNS = {"id", "github_id", "github_login", "created_at"}
+# ``github_id`` and ``github_login`` left this set with sign-in without
+# GitHub (server-ui sign-in.md, PR 1): an account made by another provider
+# has neither, so the start must not set them NOT NULL again.
+_ACCOUNT_REQUIRED_COLUMNS = {"id", "created_at"}
 
 # How long one statement may queue for its table lock before the whole
 # migration rolls back and lets the live revision's requests through.
@@ -243,6 +246,8 @@ def _migrate_accounts(conn: Connection) -> None:
     )
 
     conn.execute(text("ALTER TABLE accounts ALTER COLUMN email DROP NOT NULL"))
+    conn.execute(text("ALTER TABLE accounts ALTER COLUMN github_id DROP NOT NULL"))
+    conn.execute(text("ALTER TABLE accounts ALTER COLUMN github_login DROP NOT NULL"))
     if _column_exists(conn, "accounts", "password_hash"):
         conn.execute(text("ALTER TABLE accounts ALTER COLUMN password_hash DROP NOT NULL"))
 
@@ -284,6 +289,39 @@ def _migrate_accounts(conn: Connection) -> None:
     conn.execute(text("ALTER TABLE accounts ADD COLUMN IF NOT EXISTS home_trial_started_at TIMESTAMP"))
 
     _tighten_required_account_columns(conn)
+    if _table_exists(conn, "account_identities"):
+        backfill_github_identities(conn)
+
+
+BACKFILL_GITHUB_IDENTITIES = """
+INSERT INTO account_identities (account_id, provider, subject, created_at)
+SELECT a.id, 'github', a.github_id, COALESCE(a.created_at, CURRENT_TIMESTAMP)
+FROM accounts a
+WHERE a.github_id IS NOT NULL
+  AND a.github_id <> ''
+  AND a.deleted_at IS NULL
+  AND NOT EXISTS (
+    SELECT 1 FROM account_identities i
+    WHERE i.provider = 'github' AND i.subject = a.github_id
+  )
+"""
+
+
+def backfill_github_identities(conn: Connection) -> None:
+    """One ``github`` identity for every live account that has a GitHub id.
+
+    Plain SQL both dialects run, so the SQLite suite drives the same
+    statement production does. Idempotent: an account that already has its
+    row is skipped, so every start after the first inserts nothing, and an
+    account a rolled-back revision made in between is picked up by the next
+    start. It takes no lock a request waits on: an INSERT … SELECT holds
+    ROW EXCLUSIVE on the new table and ACCESS SHARE on ``accounts``, which
+    conflict with no read or row write.
+
+    Erased accounts are skipped: their ``github_id`` is a ``deleted-…``
+    tombstone, and their identities went with them.
+    """
+    conn.execute(text(BACKFILL_GITHUB_IDENTITIES))
 
 
 def _migrate_github_installed_repos(conn: Connection) -> None:
