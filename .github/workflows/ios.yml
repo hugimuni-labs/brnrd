@@ -1,7 +1,7 @@
 name: iOS
 
-# Compiles the iPhone shell in apps/ios, unsigned, for a device and for the
-# simulator. Runs only when the app changes: macOS minutes cost ten Linux ones.
+# Compiles the iPhone shell in apps/ios, unsigned, for a generic iOS device.
+# Runs only when the app changes: macOS minutes cost ten Linux ones.
 on:
   push:
     branches: [main]
