@@ -225,6 +225,10 @@ def ingest(home, name, fm, attachments, authorize=None):
         # A ref that names nothing never refuses the person's letter: it lands without that link.
         from .lifecycle import main_snapshot
         links, misses = link(facts, main_snapshot(home), fm['body'])
+        # The composer names the ask in metadata; typed answers need not repeat
+        # its &ref in their prose for the ask projection to count the answer.
+        if owner is not None and owner.sender == 'resident' and owner.id not in links:
+            links = [*links, owner.id]
         if placed.get('answers'):
             links = [*links, placed['answers']]
         if links:
@@ -371,18 +375,30 @@ def _ingest_ask_action(home, name, fm, facts, source, source_id, action, authori
                      close=source.data.get("close"), source=source)
 
 
-def heard(home, letter_id, data):
-    """A person's verdict is news to its wish's thread and to the inbox; only a correct asks for work.
+def _agree_press(data, found):
+    """Only words equivalent to a button may be settled without a reply."""
+    import unicodedata
 
-    An agree is settled by the loom as it lands; each thread it reaches gets a
-    passive notice, shown once and owed by nobody. A correct stays owed on the
-    wish's thread, and the inbox, the center, is told of it the same way.
-    """
+    text = data.get('text', '').strip()
+    wish = data.get('wish', '')
+    if wish and text.endswith('&' + wish):
+        text = text[:-(len(wish) + 1)].rstrip()
+    text = text.casefold()
+    if text in {'', 'agree', 'done'} or (found and text in {c.casefold() for c in found.choices}):
+        return True
+    acknowledgement = ''.join(c for c in text if not (
+        c.isspace() or unicodedata.category(c).startswith('P') or c == '\ufe0f'))
+    return acknowledgement in {'ok', 'okay', 'yes', '👍'}
+
+
+def heard(home, letter_id, data):
+    """Presses are passive notices; corrections and typed answers stay owed."""
     from .loom import notice
     facts = read_facts(home)
     found = wishes(facts).get(data.get('wish'))
+    passive = data['verdict'] == 'agree' and _agree_press(data, found)
     from .waits import board_press
-    if found is not None and found.answered_by == 'press' and board_press(letter_id, data):
+    if (passive or data['verdict'] == 'correct') and found is not None and found.answered_by == 'press' and board_press(letter_id, data):
         if not any(f.kind == 'note' and f.data.get('re') == letter_id for f in facts):
             append(home, Fact(kind='note', by=f'loom:{home.install_id()}', id=f'note:verdict:{letter_id}',
                               data={'re': letter_id, 'body': 'the ask closure carries this board press'}))
@@ -390,24 +406,26 @@ def heard(home, letter_id, data):
     line = f' "{found.line}"' if found is not None and found.line else ''
     thread = data['to'].removeprefix('thread:')
     words = f"verdict: {data['verdict']} on {data['wish']}{line} from {data['from']} ({letter_id})"
+    if not passive and data.get('text', '').strip():
+        words += f' — {data["text"].strip().splitlines()[0]}'
     # A correct is itself the letter owed on its thread; that thread needs no notice of it.
     # Nor does a closed thread need one of an agree: no body reads it there, so it would
     # climb to an open ancestor and reach the inbox beside the inbox's own.
     from .lifecycle import CLOSED, read_thread
     closed = (read_thread(home, thread) or {}).get('status') in CLOSED
-    targets = {home.main_thread()} | ({thread} if data['verdict'] == 'agree' and not closed else set())
-    if data['verdict'] == 'agree':
+    targets = {home.main_thread()} | ({thread} if passive and not closed else set())
+    if passive:
         if not any(f.kind == 'note' and f.data.get('re') == letter_id for f in facts):
             append(home, Fact(kind='note', by=f'loom:{home.install_id()}', id=f'note:verdict:{letter_id}',
                               data={'re': letter_id, 'body': 'an agree is a notice: no reply owed'}))
     else:
         targets.discard(thread)
-    can = 'nothing owed' if data['verdict'] == 'agree' else f'nothing owed here; the letter is owed on thread {thread}'
+    can = 'nothing owed' if passive else f'nothing owed here; the letter is owed on thread {thread}'
     # A settled thread may still hold delivered wishes (silence archives a
     # thread, never accepts a wish). A letter to a closed thread climbs to its
     # open ancestor (owners); with none, a correct would wait on nobody, so
     # the inbox owes it instead.
-    orphan = data['verdict'] == 'correct' and not _open_ancestor(home, thread)
+    orphan = not passive and not _open_ancestor(home, thread)
     if orphan:
         targets.discard(thread)
         can = (f'thread {thread} is settled: reopen it with a letter to thread:{thread} '

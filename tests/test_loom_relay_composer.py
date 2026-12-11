@@ -84,7 +84,7 @@ def test_answer_to_the_composer_is_sent_without_a_wire_send(owner, monkeypatch):
 
 
 def verdict(ident="ev_v1", *, wish="w-board1", word="agree", login="arseni"):
-    event = composer(ident, text="yes, that's it", login=login)
+    event = composer(ident, text="agree &" + wish, login=login)
     event["reply_to"].update(wish=wish, verdict=word)
     return event
 
@@ -107,9 +107,10 @@ def strangers(home):
 
 
 def owed(home, thread):
+    from brr.loom.runtime.ledger import LedgerView
     from brr.loom.runtime.lifecycle import main_snapshot
     from brr.loom.runtime.owners import letters_for
-    return letters_for(read_facts(home), main_snapshot(home), thread)
+    return letters_for(LedgerView(read_facts(home)), main_snapshot(home), thread)
 
 
 def seat(home, thread, strand):
@@ -313,6 +314,70 @@ def test_cloud_board_press_closes_a_shaped_ask_on_its_thread(owner):
     [closure] = owed(owner, "first")
     assert closure.data["body"].startswith(f"closed &{ask}: board press agree (letter:relay:loom:")
     assert owed(owner, "inbox") == []
+
+
+@pytest.mark.parametrize("thread", ["inbox", "first"])
+@pytest.mark.parametrize("answered_by", ["reply", "press"])
+def test_typed_agree_answer_stays_owed_on_the_asking_thread(owner, thread, answered_by):
+    """Replay the 2026-12-11 19:33Z composer shape, through real intake and ownership."""
+    from brr.daemon2.facts import Fact
+    from brr.loom.runtime.ledger import append
+    from brr.loom.runtime.waits import observe_waits
+    from brr.loom.runtime.wishes import wishes
+
+    ask = "w-leads"
+    wish(owner)
+    append(owner, Fact(kind="wish", by="strand:s-aaaa-inbox1", id=ask, data={
+        "wish": ask, "says": [], "from": "resident", "line": "Which leads?", "thread": thread,
+        "parent": "w-board1", "answered_by": answered_by}))
+    text = "Use the two drafted nudges. Leave the other leads for tomorrow.\nI will handle the meetings."
+    event = verdict(wish=ask)
+    event["body"] = text
+    event["reply_to"]["thread"] = "second"
+    relay.pull_once(owner, FakeClient([event]), 0)
+    observe_waits(owner, read_facts(owner), True)
+    letter, = said(owner)
+    assert letter.data["to"] == "thread:" + thread and letter.data["body"] == text
+    assert letter in owed(owner, thread)
+    assert not any(f.data.get("re") == letter.id for f in kinds(owner, "note"))
+    assert wishes(read_facts(owner))[ask].state == "answered"
+    if thread != "inbox":
+        notice, = owed(owner, "inbox")
+        assert text.splitlines()[0] in notice.data["body"]
+    seat(owner, thread, "s-aaaa-reader1")
+    show(owner, "s-aaaa-reader1", owed(owner, thread))
+    assert letter in owed(owner, thread)  # reading is not replying
+
+
+@pytest.mark.parametrize("text", ["", "agree &w-board1", "done &w-board1", "ok", "OK!!!", "Okay…",
+                                  "YES!", "👍", "👍️!", "Use both &w-board1"])
+def test_button_equivalent_agrees_remain_passive(owner, text):
+    from brr.daemon2.facts import Fact
+    from brr.loom.runtime.ledger import append
+
+    wish(owner)
+    append(owner, Fact(kind="wish", by="strand:s-aaaa-first1", id="wish:choices:1", data={
+        "wish": "w-board1", "says": [], "from": "person", "line": "A board", "thread": "first",
+        "choices": ["Use both"]}))
+    event = verdict()
+    event["body"] = text
+    relay.pull_once(owner, FakeClient([event]), 0)
+    letter, = said(owner)
+    assert all(f.data["from"] == "loom" for f in owed(owner, "first"))
+    assert any(f.data.get("re") == letter.id for f in kinds(owner, "note"))
+    assert kinds(owner, "wish.verdict")[0].data["as"] == "accepted"
+
+
+@pytest.mark.parametrize("text", ["Yes, it works 👌", "ok, but wait", "👍 use both", "Do it &w-other"])
+def test_agree_with_more_than_acknowledgement_is_owed_and_still_accepts(owner, text):
+    wish(owner)
+    event = verdict()
+    event["body"] = text
+    relay.pull_once(owner, FakeClient([event]), 0)
+    letter, = said(owner)
+    assert letter in owed(owner, "first")
+    assert any(text in f.data["body"] for f in owed(owner, "inbox"))
+    assert kinds(owner, "wish.verdict")[0].data["as"] == "accepted"
 
 
 def test_delivery_scope_survives_relay_and_controls_acceptance(owner):
