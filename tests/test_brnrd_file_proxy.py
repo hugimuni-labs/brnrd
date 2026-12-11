@@ -129,7 +129,9 @@ def test_the_loom_answers_a_held_picture_and_refuses_any_other_blob(tmp_path, mo
         return SimpleNamespace(status_code=200)
 
     monkeypatch.setattr(cloud, "_send", send)
-    assert FileAnswers(parts, tmp_path).once() == 0.0
+    # No board in the cloud yet: nothing is asked.
+    assert FileAnswers(parts, tmp_path, ready=lambda: False).once() == FileAnswers.RETRY and calls == []
+    assert FileAnswers(parts, lambda: tmp_path, ready=lambda: True).once() == 0.0
     assert calls == [("GET", "wanted", None), ("PUT", SHA, PNG), ("DELETE", unheld, None)]
 
     monkeypatch.setattr(cloud, "_send", lambda method, url, **kw: SimpleNamespace(status_code=404))

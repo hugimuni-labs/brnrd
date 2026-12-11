@@ -1003,9 +1003,8 @@ async def loom_files_wanted(request: Request, wait: float | None = Query(default
 
 
 def _loom_file_answer(sha: str, request: Request, principal: Principal, db: Session,
-                            found: tuple[str, bytes] | None) -> Response:
+                      found: tuple[str, bytes] | None, permitted: bool) -> Response:
     account_id = principal.account_id
-    permitted = publish_scope.lane_permitted(db, repo_id=principal.repo_id, lane="activity")
     release_read(db, principal)
     db.rollback()
     if not permitted:
@@ -1040,7 +1039,9 @@ async def put_loom_file(sha: str, request: Request, principal: Principal = Depen
     if mime not in IMAGE_TYPES:
         request.app.state.file_proxy.answer(principal.account_id, sha, None)
         raise HTTPException(status_code=415, detail="file is not a picture")
-    return _loom_file_answer(sha, request, principal, db, (mime, raw))
+    # The board's lane: a repo whose publish scope withholds activity hands no picture on.
+    permitted = publish_scope.lane_permitted(db, repo_id=principal.repo_id, lane="activity")
+    return _loom_file_answer(sha, request, principal, db, (mime, raw), permitted)
 
 
 @router.delete("/loom/files/{sha}")
@@ -1049,7 +1050,8 @@ async def refuse_loom_file(sha: str, request: Request, principal: Principal = De
     """The loom does not hold that picture, or will not show it: the browser stops waiting and draws its label."""
     if not re.fullmatch(r"[0-9a-f]{64}", sha):
         raise HTTPException(status_code=404, detail="no file")
-    return _loom_file_answer(sha, request, principal, db, None)
+    permitted = publish_scope.lane_permitted(db, repo_id=principal.repo_id, lane="activity")
+    return _loom_file_answer(sha, request, principal, db, None, permitted)
 
 
 @router.put("/loom/parts")

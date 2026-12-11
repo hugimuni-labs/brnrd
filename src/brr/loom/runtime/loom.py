@@ -3460,6 +3460,11 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
             board = Parts(home, lambda: load_config(home.root), _log, pace=BOARD_PACE)
             threading.Thread(target=board.run, name="board", daemon=True).start()
             pusher = Pusher(board)
+            # brnrd.dev's chat pictures, answered live from blobs/ (board.FileAnswers); the cloud stores none.
+            from .board import FileAnswers
+            answers = FileAnswers(board, lambda: state_dir(home.root, load_config(home.root)),
+                                  ready=lambda: bool(pusher.sent))
+            threading.Thread(target=answers.run, name="loom-files", daemon=True).start()
         # A managed checkout retries missing board assets even before the
         # local web door is enabled. Generic developer trees build on demand.
         from . import entry as install_entry

@@ -2027,22 +2027,33 @@ class FileAnswers:
 
     WAIT, RETRY, ABSENT = 25.0, 30.0, 600.0
 
-    def __init__(self, parts, gate: Path):
+    def __init__(self, parts, gate, ready=None):
+        """``gate`` is the cloud gate's directory, or a callable answering it (None: no cloud, nothing to do).
+        ``ready`` says the cloud holds this board (the Pusher's first push landed): before it no browser can want a
+        picture, so nothing is asked."""
         self.parts = parts
         self.gate = gate
+        self.ready = ready
         self.told: str | None = None
 
     def run(self) -> None:
-        while True:
+        """Until the board stops (``parts.stop``, as ``Parts.run``)."""
+        stop = self.parts.stop
+        while not stop.is_set():
             pause = self.once()
             if pause:
-                time.sleep(pause)
+                stop.wait(pause)
 
     def once(self) -> float:
         """One long-poll and its answers; the pause before the next."""
         from brr.gates import cloud
+        if self.ready is not None and not self.ready():
+            return self.RETRY
         try:
-            state = cloud._load_state_from_dir(self.gate)
+            gate = self.gate() if callable(self.gate) else self.gate
+            if gate is None:
+                return self.ABSENT
+            state = cloud._load_state_from_dir(gate)
             if not state.get("brnrd_url") or not state.get("token"):
                 return self.RETRY
             base = state["brnrd_url"].rstrip("/") + "/v1/daemons/loom/files/"
@@ -2089,8 +2100,6 @@ class Pusher:
         self.sent: dict[str, str] = {}
         self.attempted: float | None = None
         self.worker: threading.Thread | None = None
-        #: The thread answering brnrd.dev's picture wants (FileAnswers), started with the first step that has a gate.
-        self.answers: threading.Thread | None = None
         self.failing: tuple[Exception, object] | None = None
         #: The home gate's refusal while it stands (cloud.HomeSubscriptionNeeded), and the monotonic instant
         #: its Retry-After ends: no push before then, and the loom is told once, not a degraded step.
@@ -2116,9 +2125,6 @@ class Pusher:
         gate = state_dir(self.parts.home.root, config)
         if gate is None:
             return
-        if self.answers is None and isinstance(self.parts.home, Home):
-            self.answers = threading.Thread(target=FileAnswers(self.parts, gate).run, name="loom-files", daemon=True)
-            self.answers.start()
         with self.parts.changed:
             held, hashes = self.parts.parts, self.parts.hashes
         now = time.monotonic()
