@@ -1359,6 +1359,22 @@ def conversation_pages(rows: list[dict]) -> dict[str, list[dict]]:
     return {f"conversation/{n}": rows[starts[n]:starts[n + 1]] for n in range(count) if rows[starts[n]:starts[n + 1]]}
 
 
+def ask_sources(calls: list[dict], wishes: dict, letters: dict) -> list[dict]:
+    """Keep the source letters of open asks and their parent wishes outside the paged thread history."""
+    seen, sources = set(), {}
+    for call in calls:
+        if call["kind"] != "ask" or call.get("closed") or call.get("stale"):
+            continue
+        ident = call["wish"]
+        while ident and ident not in seen and (wish := wishes.get(ident)):
+            seen.add(ident)
+            for say in wish["says"]:
+                if letter := letters.get(say["id"]):
+                    sources[letter["id"]] = letter
+            ident = wish.get("parent")
+    return list(sources.values())
+
+
 def compute(home: Home, facts, config, tools: dict, live: dict, person: str | None = None,
             typed: dict | None = None) -> dict[str, dict]:
     """Every part by name. The index is hashes, counts and short rows; fat rows ride in their own part.
@@ -1381,6 +1397,8 @@ def compute(home: Home, facts, config, tools: dict, live: dict, person: str | No
     threads = snap.get("threads") or []
     parts = conversation_parts(home, identity["person"], letters)
     by_thread: dict[str, list] = {}
+    by_letter = {row["id"]: row for row in letters}
+    by_wish = {row["wish"]: row for row in told}
     for row in letters:
         for name in row.get("threads") or ():
             by_thread.setdefault(name, []).append(row)
@@ -1408,6 +1426,8 @@ def compute(home: Home, facts, config, tools: dict, live: dict, person: str | No
             **thread_body(t),
             "id": t["id"], "count": len(mine), "letters": mine, "wishes": wished_here,
             **taped(t, tools, live)}
+        if sources := ask_sources((t.get("board") or {}).get("calls") or [], by_wish, by_letter):
+            part["ask_sources"] = sources
         if t["id"] != inbox:
             if events := activities.get(t["id"]):
                 part["activity"] = events

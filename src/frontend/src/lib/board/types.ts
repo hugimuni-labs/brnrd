@@ -357,6 +357,8 @@ export type ThreadPart = Partial<Thread> & {
 	tools: Record<string, ToolCall[]>;
 	live: Record<string, Live>;
 	more?: boolean;
+	// Source letters for active asks, including older letters outside the thread history window.
+	ask_sources?: Letter[];
 	// each wish's ancestors up to its root, and the person letters among them (board-chain)
 	chain?: Record<string, [string | null, string | null, string | null, string | null, string]>;
 };

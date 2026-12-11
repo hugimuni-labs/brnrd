@@ -93,7 +93,17 @@ export async function getJSON(path: string): Promise<unknown> {
 }
 
 // The index row is short. Steps, strands and calls ride on the thread part; join puts them back on the column.
-const PART_ONLY = new Set(['letters', 'wishes', 'tools', 'live', 'chain', 'more', 'count', 'id']);
+const PART_ONLY = new Set([
+	'letters',
+	'wishes',
+	'tools',
+	'live',
+	'chain',
+	'more',
+	'count',
+	'id',
+	'ask_sources'
+]);
 
 // The header line. One shell per provider, in the index's order (name order, the status line's without a seat
 // pulled forward). A collector error with no window is the word the index carries (`fails`); the error text stays off.
@@ -391,6 +401,10 @@ function assemble(index: Index, threads: Map<string, ThreadPart>, loose?: Wish[]
 				paused_at: time(v.paused_at) || undefined
 			};
 	}
+	const letters = [...byId.values()].sort(byAt);
+	for (const part of threads.values())
+		for (const letter of part.ask_sources ?? [])
+			if (dated(letter) && !byId.has(letter.id)) byId.set(letter.id, letter);
 	return {
 		goals: index.goals,
 		activity: index.activity,
@@ -398,7 +412,7 @@ function assemble(index: Index, threads: Map<string, ThreadPart>, loose?: Wish[]
 			.filter(([name]) => name.startsWith('conversation/'))
 			.sort(([a], [b]) => Number(a.slice(13)) - Number(b.slice(13))),
 		threads: index.threads.map((t) => join(t, threads.get(t.id))),
-		letters: [...byId.values()].sort(byAt),
+		letters,
 		byId,
 		wishes,
 		tools,

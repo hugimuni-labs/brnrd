@@ -25,7 +25,7 @@
 	const b = board();
 	let list = $state<HTMLDivElement>();
 	const phone = $derived(b.phone);
-	const verdictTrace = $derived(b.inspected ? null : b.activeVerdictTrace);
+	const callTrace = $derived(b.inspected ? null : b.activeCallTrace);
 	const wishes = $derived.by(() => {
 		if (!phone) return [];
 		const ids = new Set(letters.map((letter) => letter.id));
@@ -34,7 +34,7 @@
 			all.filter(
 				(wish) =>
 					wish.says?.some((say) => ids.has(say.id)) ||
-					(verdictTrace?.thread === 'inbox' && verdictTrace.wish === wish.wish)
+					(callTrace?.thread === 'inbox' && callTrace.wish === wish.wish)
 			),
 			all
 		);
@@ -44,8 +44,7 @@
 		const ids = new Set(wishes.map((wish) => wish.wish));
 		const calls = allCalls(b.model?.threads ?? []).filter(
 			(call) =>
-				ids.has(call.wish) ||
-				(verdictTrace?.thread === 'inbox' && verdictTrace.key === callKey(call))
+				ids.has(call.wish) || (callTrace?.thread === 'inbox' && callTrace.key === callKey(call))
 		);
 		return timeline({ id: 'inbox' }, wishes, letters, calls, b.pending).filter(
 			(node): node is TimelineNode => 'mark' in node && dated(node)
@@ -55,7 +54,7 @@
 	const trace = new TimelineTrace(() => graph);
 	const trail = $derived(trace.trail);
 	$effect(() => {
-		const request = verdictTrace;
+		const request = callTrace;
 		if (phone && request?.thread === 'inbox') trace.selected = request.item;
 	});
 

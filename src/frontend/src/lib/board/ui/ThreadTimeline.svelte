@@ -160,8 +160,8 @@
 		};
 	});
 	$effect(() => {
-		const request = b.activeVerdictTrace;
-		if (!provenance || !(b.wide || b.phone) || request?.thread !== t.id) return;
+		const request = b.activeCallTrace;
+		if (!provenance || request?.thread !== t.id) return;
 		trace.selected = request.item;
 		let current = true;
 		void tick().then(() => {
@@ -179,6 +179,8 @@
 			event.key !== 'Escape' ||
 			event.defaultPrevented ||
 			!trail ||
+			// On a compact desktop, Escape closes the list pick and its trace together.
+			(!b.wide && !b.phone && b.activeCallTrace?.thread === t.id) ||
 			!list?.getClientRects().length ||
 			(event.target instanceof Element &&
 				event.target.closest(
