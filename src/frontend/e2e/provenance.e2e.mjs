@@ -56,6 +56,14 @@ const row = (timeline, thread, step) =>
 const mark = (row) => row.getByRole('button', { name: /^Trace / });
 const selected = (timeline) => timeline.locator('.trace-mark[aria-pressed="true"]');
 const dimmed = (timeline) => timeline.locator('.trace-dim');
+const folds = (timeline) => timeline.locator('.fold-row');
+// what the pick set aside, dimmed in place or folded into an 'N hidden' row between the chain's nodes (trace-fold)
+const setAside = async (timeline) =>
+	(await dimmed(timeline).count()) + (await folds(timeline).count());
+// open every fold the pick made: the rows then stand where they stood before it
+async function openFolds(timeline) {
+	while (await folds(timeline).count()) await folds(timeline).first().getByRole('button').click();
+}
 
 async function layout(timeline) {
 	return timeline.evaluate((list) => {
@@ -139,6 +147,10 @@ for (const browserType of [chromium, webkit]) {
 			assert.ok(await threadReply.locator('.expanded-letter').isVisible());
 			assert.match(await row(thread, 'alpha', 0).getAttribute('class'), /trace-parent/);
 			assert.match(await row(thread, 'alpha', 5).getAttribute('class'), /trace-dim/);
+			await shot(page, browserType, 'thread-390');
+			// the wish beside the chain, between two of its letters, folds out of the way
+			assert.equal(await thread.locator('[data-fold="w-alpha0000000"]').innerText(), '1 hidden');
+			await openFolds(thread);
 			assert.deepEqual(await layout(thread), threadBefore);
 			assert.deepEqual(B.errors, []);
 		} finally {
@@ -166,7 +178,7 @@ for (const browserType of [chromium, webkit]) {
 			assert.ok(await target.getByRole('button', { name: 'agree', exact: true }).isVisible());
 			assert.ok(await target.getByRole('button', { name: 'correct', exact: true }).isVisible());
 			assert.equal(await thread.locator('.trace-parent').count(), 2);
-			assert.ok((await dimmed(thread).count()) > 0);
+			assert.ok((await setAside(thread)) > 0);
 			await mark(target).tap();
 			assert.equal(await selected(thread).count(), 0);
 			assert.equal(await dimmed(thread).count(), 0);
@@ -201,7 +213,7 @@ for (const browserType of [chromium, webkit]) {
 			const ancestors = timeline.locator('.trace-lines path.ancestor');
 			await ancestors.first().waitFor({ state: 'attached' });
 			assert.equal(await ancestors.count(), 2);
-			assert.ok((await dimmed(timeline).count()) > 0);
+			assert.ok((await setAside(timeline)) > 0);
 			assert.ok(await picked.getByRole('button', { name: 'agree', exact: true }).isVisible());
 			assert.ok(await picked.getByRole('button', { name: 'correct', exact: true }).isVisible());
 			assert.ok(await chat.isVisible());
@@ -243,7 +255,7 @@ for (const browserType of [chromium, webkit]) {
 			for (const step of [2, 3, 4])
 				assert.doesNotMatch(await row(timeline, 'alpha', step).getAttribute('class'), /trace-dim/);
 			assert.match(await row(timeline, 'alpha', 5).getAttribute('class'), /trace-dim/);
-			assert.deepEqual(await layout(timeline), before);
+			assert.equal(await folds(timeline).count(), 1, 'the wish beside the chain folds');
 
 			const fork = timeline.locator('.trace-lines path.split');
 			const continuation = timeline.locator('.trace-lines path:not(.split, .ancestor)');
@@ -260,6 +272,8 @@ for (const browserType of [chromium, webkit]) {
 				'none'
 			);
 			await shot(B.page, browserType, 'fork');
+			await openFolds(timeline);
+			assert.deepEqual(await layout(timeline), before);
 
 			await mark(reply).click();
 			assert.equal(await selected(timeline).count(), 0);
@@ -293,8 +307,10 @@ for (const browserType of [chromium, webkit]) {
 				assert.equal(await mark(leaf).getAttribute('aria-pressed'), 'true');
 				for (const step of [0, 1, 2])
 					assert.match(await row(timeline, thread, step).getAttribute('class'), /trace-parent/);
-				assert.match(await row(timeline, thread, 3).getAttribute('class'), /trace-dim/);
-				assert.deepEqual(await layout(timeline), before);
+				// trace-fold: the unrelated letter between two of the chain's nodes folds into one row, as the chat does
+				const fold = timeline.locator(`[data-fold="trace-${thread}-3"]`);
+				assert.equal(await fold.innerText(), '1 hidden');
+				assert.equal(await row(timeline, thread, 3).count(), 0);
 				if (thread === 'alpha') {
 					await timeline
 						.locator('.trace-lines path.ancestor')
@@ -302,11 +318,24 @@ for (const browserType of [chromium, webkit]) {
 						.waitFor({ state: 'attached' });
 					await shot(B.page, browserType, 'thread-ancestry');
 				}
+				await fold.getByRole('button', { name: '1 hidden' }).click();
+				assert.equal(
+					await mark(leaf).getAttribute('aria-pressed'),
+					'true',
+					'opening keeps the pick'
+				);
+				assert.match(await row(timeline, thread, 3).getAttribute('class'), /trace-dim/);
+				await openFolds(timeline);
+				assert.deepEqual(await layout(timeline), before);
 
 				const sibling = row(timeline, thread, 3);
 				await mark(sibling).click();
 				assert.equal(await mark(sibling).getAttribute('aria-pressed'), 'true');
 				assert.match(await leaf.getAttribute('class'), /trace-dim/);
+				assert.equal(
+					await timeline.locator(`[data-fold="trace-${thread}-2"]`).innerText(),
+					'1 hidden'
+				);
 				await B.page.keyboard.press('Escape');
 				assert.ok(await timeline.isVisible(), 'Escape leaves the conversation open');
 				assert.equal(await selected(timeline).count(), 0);
