@@ -836,3 +836,25 @@ def test_a_wait_wakes_the_thread_that_parked_not_the_wishs(ledger):
         "thread": "work", "repo": "brnrd", "number": 12, "head": "loom/x", "merge_commit": "abcdef1234"}))
     [notice] = told(home)
     assert notice.data["to"] == "thread:work"
+
+
+def test_a_wake_names_only_the_waits_it_could_act_on_and_counts_the_rest(ledger):
+    # linking step 4: thirteen inbox waits printed at every boundary taught the body to skim past them.
+    home, seat = ledger
+    fresh, old, dated, prose, person = (heard(home, seat, line) for line in ("CI", "PR", "Date", "Prose", "Mine"))
+    park(home, seat, fresh, "--wait", f"ci:{REPO}@abc1234")
+    stale = park(home, seat, old, "--wait", f"pr:{REPO}#7")
+    park(home, seat, dated, "--wait", "at:+2d")
+    command(home, seat, "wish", prose, "--read", "waiting: the vendor's reply")
+    park(home, seat, person, "--wait", f"wish:{fresh}")  # a person's wish: on them, an ask's business
+    now = later(hours=1)
+    assert waits.shown_lines(home, read_facts(home), "work", now) == [
+        f"waiting: {prose} on the vendor's reply since {view(home, prose).reads[-1]['at']}"
+        " · prose, the loom cannot watch it: test it",
+        "4 waiting, none to act on: 1 on you · 1 on dates · 2 on CI/PRs",
+    ]
+    lines = waits.shown_lines(home, read_facts(home), "work", later(days=3))
+    assert f"waiting: {old} on pr:{REPO}#7 since {stale['at']} · overdue, past 2d" in lines
+    assert any(line.startswith(f"waiting: {fresh} on ci:") and line.endswith("overdue, past 2h") for line in lines)
+    assert lines[-1] == "2 waiting, none to act on: 1 on you · 1 on dates", "never overdue: a date, a wait on him"
+    assert waits.shown_lines(home, read_facts(home), "other", now) == []
