@@ -20,6 +20,7 @@ import urllib.error
 from pathlib import Path
 
 from . import update
+from .clock import person_time
 from .update import Held, Refused
 
 FOLLOWS = {"dev": "follows main", "stable": "follows releases"}
@@ -162,7 +163,7 @@ def rate_limited(exc: urllib.error.HTTPError) -> str:
     when = "in an hour"
     try:
         if headers.get("X-RateLimit-Reset"):
-            when = "after " + time.strftime("%H:%MZ", time.gmtime(int(headers["X-RateLimit-Reset"])))
+            when = "after " + person_time(int(headers["X-RateLimit-Reset"]))
         elif headers.get("Retry-After"):
             when = f"in {int(headers['Retry-After'])} seconds"
     except ValueError:

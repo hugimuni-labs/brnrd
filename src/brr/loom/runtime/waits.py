@@ -48,6 +48,7 @@ from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
 
+from .clock import beside_z
 from .timers import parse_instant, stored_when
 
 #: A typed wait re-asks its thread after this long; ``--until`` overrides it.
@@ -924,7 +925,7 @@ def rest_parks(parks):
         wish, read = row
         kind, _, target = read["wait"].get("on", "").partition(":")
         if kind == "at" and (at := _instant(target)) is not None:
-            return f"{at:%Y-%m-%d %H:%MZ}"
+            return f"{at:%Y-%m-%d %H:%MZ}{beside_z(at, '%Y-%m-%d %H:%M')}"
         if kind == "pr":
             return f"pull request {target}"
         if kind == "ci":

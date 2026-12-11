@@ -26,6 +26,7 @@ from pathlib import Path
 from brr.daemon2.facts import Fact
 
 from .adapters import body_label, resolve
+from .clock import beside_z, person_time
 from .bodies import COMMANDS, TABLE, Observation, decide, fact_for, row_for, state_of
 from .faces import propose, proposal_line
 from .health import Health, body_line
@@ -1548,7 +1549,7 @@ def _start_failed_notice(home, facts, thread: str, gen: int, letter, channel: st
     retry = datetime.now(timezone.utc) + timedelta(seconds=600)
     notice(home, facts, "start-failed", f"{channel} {thread}:streak:{_home_streak(facts, thread, gen)}",
            "I couldn't start just now, so your message is waiting. "
-           f"I'll try again by about {retry.astimezone():%H:%M}, sooner if the fault is fixed first.",
+           f"I'll try again by about {person_time(retry)}, sooner if the fault is fixed first.",
            "Nothing to do; I'll answer once I start.",
            about=letter, channel=channel, passive=True)
 
@@ -2036,7 +2037,7 @@ def _park_notice(home, facts, thread, leased, park, letters, *, held=False):
     source = lease.data.get("body_source", "lease") if lease else "lease"
     provenance = f" On {body_label(*leased)}, from {source}."
     what = (f"{name}'s {window} limit is reached until about "
-            f"{datetime.fromtimestamp(when).astimezone():%H:%M}. "
+            f"{person_time(when)}. "
             "I'll keep your message and carry on when it resets." + provenance)
     choices = _continue_targets(home, facts, thread, leased)
     can = " ".join(f"Reply continue on {_subscription_name(shell)} to carry on there now."
@@ -2299,7 +2300,7 @@ def _wake_lines(home, facts, thread, leased, park, *, held=False):
     if park:
         window, left, when = park
         lines = [f"{retry} ({window} {left:g}%, "
-                 f"resets {datetime.fromtimestamp(when).astimezone():%a %H:%M})"]
+                 f"resets {person_time(when, '%a %H:%M')})"]
     else:
         lines = [retry]
     for shell in _wake_shells(home, leased[0]):
@@ -2615,10 +2616,10 @@ def _next_wake(home, facts, state, thread: str) -> str:
     from .waits import rest_parks
     wake = rest_parks(parks)
     if next_time:
-        wake.append(f"the timed letter at {next_time:%Y-%m-%d %H:%MZ}")
+        wake.append(f"the timed letter at {next_time:%Y-%m-%d %H:%MZ}{beside_z(next_time, '%Y-%m-%d %H:%M')}")
     drive = next_pass(home, facts, now)
     if drive:
-        wake.append(f"{drive:%H:%MZ} (morning pass in {HOME_THREAD}, {drive:%Y-%m-%d})")
+        wake.append(f"{drive:%H:%MZ}{beside_z(drive)} (morning pass in {HOME_THREAD}, {drive:%Y-%m-%d})")
     return ", or ".join([*wake, "the next letter"])
 
 
