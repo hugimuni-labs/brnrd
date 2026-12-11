@@ -135,22 +135,18 @@ test('Work keeps one compact row per thread, with its newest bead at the left', 
 });
 
 test('a thread opens newest at the bottom, with one chronology and its composer', async () => {
-	await tab(/Yours/).click();
-	const card = B.page.locator('[data-yours-wish="' + BRAVO + '"]');
-	await card.getByRole('button', { name: 'bravo', exact: true }).click();
+	// from its Work row nothing is picked, so nothing folds and the whole chronology overflows the pane
+	await tab('Work').click();
+	await work().locator('[data-thread="bravo"]').click();
 	try {
 		const pane = sheet().locator('.messages');
 		const history = pane.getByRole('list', { name: 'Thread history' });
 		await history.waitFor({ timeout: 3000 });
+		equal(await history.locator('.fold-row').count(), 0);
 		await pane.evaluate((p) => {
 			if (p.scrollHeight <= p.clientHeight || p.scrollHeight - p.clientHeight - p.scrollTop > 2)
 				throw new Error('thread did not open at the bottom');
 		});
-		// the card's item is picked on opening, and its chain folds what lies between (trace-fold): one fold at least,
-		// then the whole chronology once every fold is opened
-		const folds = history.locator('.fold-row button');
-		ok((await folds.count()) > 0);
-		while (await folds.count()) await folds.first().click();
 		const times = await history
 			.locator('li time')
 			.evaluateAll((times) => times.map((t) => t.dateTime));
@@ -163,6 +159,28 @@ test('a thread opens newest at the bottom, with one chronology and its composer'
 		ok(await history.getByText('Draft the outreach', { exact: true }).isVisible());
 		ok(await sheet().locator('#say').isVisible());
 		await shot('thread');
+	} finally {
+		await close();
+	}
+});
+
+test('a Yours card opens its thread with its item picked, and what lies between its chain folds', async () => {
+	await tab(/Yours/).click();
+	const card = B.page.locator('[data-yours-wish="' + BRAVO + '"]');
+	await card.getByRole('button', { name: 'bravo', exact: true }).click();
+	try {
+		const history = sheet().getByRole('list', { name: 'Thread history' });
+		await history.waitFor({ timeout: 3000 });
+		// trace-fold: one fold at least, then the whole chronology once every fold is opened
+		const folds = history.locator('.fold-row button');
+		await folds.first().waitFor({ timeout: 3000 });
+		const folded = await history.locator('li time').count();
+		while (await folds.count()) await folds.first().click();
+		const times = await history
+			.locator('li time')
+			.evaluateAll((times) => times.map((t) => t.dateTime));
+		deepEqual(times, [...times].sort());
+		ok(times.length > 20 && times.length > folded, JSON.stringify([folded, times.length]));
 	} finally {
 		await close();
 	}
