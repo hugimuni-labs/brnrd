@@ -384,3 +384,7 @@ def test_the_claude_body_writes_the_wall_only_behind_the_switch(tmp_path, monkey
         box = settings["sandbox"]
         assert box["enabled"] and box["network"]["strictAllowlist"] and box["network"]["allowedDomains"] == []
         assert str(room) in box["filesystem"]["allowWrite"]
+        if sys.platform == "darwin":
+            assert box["filesystem"]["denyRead"] == [str(Path.home() / "Library" / "Keychains")]
+        else:
+            assert "denyRead" not in box["filesystem"]

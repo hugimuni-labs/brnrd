@@ -34,6 +34,7 @@ import json
 import os
 import re
 import shlex
+import sys
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
@@ -486,24 +487,26 @@ def _addresses_board(command: str, room: Path) -> bool:
 
 
 def sandbox(room: Path) -> dict:
-    """Claude Code's sandbox block for a body in ``room``: the room, its scratch and caches are
-    writable, every read is allowed, no host is reachable, localhost is (the audit socket).
-    A cache is a copy by definition: writing one changes nothing a person holds.
+    """Claude Code's sandbox block for a body in ``room``.
 
-    This block cannot deny one loopback port. ``allowLocalBinding`` is every port on localhost,
-    and the audit writer is another port on 127.0.0.1, so the board is judged from the command
-    (:func:`_addresses_board`) rather than by a rule the sandbox settings cannot say."""
+    The room and caches are writable. Claude and its hooks run outside this
+    shell policy. The Keychain file rule only controls filesystem reads.
+
+    ``allowLocalBinding`` also admits the audit socket, so the board is judged
+    from the command (:func:`_addresses_board`)."""
     home = Path.home()
+    filesystem = {"allowWrite": [str(room), str(home / ".cache"),
+                                 str(home / "Library" / "Caches"), str(home / ".npm")]}
+    if sys.platform == "darwin":
+        filesystem["denyRead"] = [str(home / "Library" / "Keychains")]
     return {"enabled": True, "failIfUnavailable": False, "allowUnsandboxedCommands": True,
-            "filesystem": {"allowWrite": [str(room), str(home / ".cache"), str(home / "Library" / "Caches"),
-                                          str(home / ".npm")]},
+            "filesystem": filesystem,
             "network": {"allowedDomains": [], "strictAllowlist": True, "allowLocalBinding": True}}
 
 
 def main(argv: list[str] | None = None) -> int:
     """``mark "reach · what · for · back"``: kept for the next MCP call of this room.
     ``mark --check``: whether this process's BRNRD_SAY lets it through a door; exit 3 when not."""
-    import sys
     from .refusals import Parser, refuse
     parser = Parser(verb="mark", description="A one-shot mark for the next MCP tool call.")
     parser.add_argument("mark", nargs="?")
