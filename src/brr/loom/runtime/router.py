@@ -8,6 +8,7 @@ this one is still granting.
 
 from __future__ import annotations
 
+import functools
 import time
 from datetime import datetime, timezone
 
@@ -159,6 +160,8 @@ class Router:
         self.granting = False
         self.caught_up = False
         self._renew_bucket: int | None = None
+        #: The speech hand (speech.py), set by the loop; without one a send runs inline.
+        self.speaker = None
         # With lease_remote set, the git inbox lease decides who routes; the
         # local lease above follows it at its gen and stays the fence speak
         # authorizes against.
@@ -773,9 +776,15 @@ class Router:
         return facts
 
     def speak_out(self, facts: list[Fact]) -> list[Fact]:
+        speaker = getattr(self, "speaker", None)
+        if speaker is not None:
+            # What the speech hand finished since the last pass, said to the drafting thread.
+            for (fact, key, to, interview, person, thread), result in speaker.done():
+                if self._spoken(facts, fact, key, to, interview, person, thread, result):
+                    return facts
         if not self.armed() or self.lease is None:
             return facts
-        from .loom import _log, notice
+        from .loom import notice
         state = fold(facts)
         threads = sender_threads(facts)
         table = letter_owners(facts, main_snapshot(self.home))
@@ -789,10 +798,13 @@ class Router:
             key = str(fact.data.get("id") or "")
             if not key or key not in table or table[key].owner != "channel":
                 continue
+            if speaker is not None and speaker.busy(key):
+                continue
             # Recheck authority immediately before a pending send, not for
             # every historical fact (including already delivered letters).
             if not self.armed() or self.lease is None:
                 return facts
+            thread = threads.get(fact.by.removeprefix("strand:"))
             from .connector_ownership import allowed, problem
             instance = str(to).removeprefix('channel:').split('/', 1)[0]
             if not allowed(self.home, instance, self.armed):
@@ -800,41 +812,21 @@ class Router:
                        f'your draft {key} to {to} is waiting: ' +
                        (problem(self.home, instance) or 'current lease authority is unavailable'),
                        'restore connector ownership and lease authority; the draft remains pending',
-                       thread=threads.get(fact.by.removeprefix('strand:')), passive=True)
+                       thread=thread, passive=True)
                 continue
             raw = fact.data.get("router_gen")
             try:
                 grant = int(raw)
             except (TypeError, ValueError):
                 continue
-
-            def tell(kind: str, what: str, can: str) -> None:
-                # A loom-authored failure has no replying body to repair its send.
-                if is_notice(fact) and key.startswith("loom/failed-message-"):
-                    self._keep(facts, "letter.disposed", {"dispositions": [{
-                        "id": key, "outcome": "operator", "reason": f"{kind}: {what}",
-                    }]}, f"letter.disposed:{key}")
-                    return
-                # Always the thread that drafted it; the draft is never resent.
-                successor = notice(self.home, facts, kind, key,
-                       f"your message {key} to {to} {what}", can,
-                       thread=threads.get(fact.by.removeprefix("strand:")),
-                       about=fact, stands=True, draft_only=True)
-                if isinstance(successor, Fact):
-                    self._keep(facts, "letter.disposed", {"dispositions": [{
-                        "id": key, "outcome": "done", "reason": kind,
-                        "successor": successor.data,
-                    }]}, f"letter.disposed:{key}")
-
-            fresh = "send a fresh message if it still matters; this one is never sent again"
             if grant < self.lease.gen and self._held_since(facts, grant):
                 # Every router since the draft was this install: the same
                 # speaker, so the draft is sent under the current gen.
                 grant = self.lease.gen
             if grant != self.lease.gen:
                 if grant < self.lease.gen:
-                    tell("stale-speech", "was not sent: it was drafted under router "
-                         f"gen {grant} and a new router (gen {self.lease.gen}) took over", fresh)
+                    self._tell(facts, fact, key, to, thread, "stale-speech", "was not sent: it was drafted under router "
+                               f"gen {grant} and a new router (gen {self.lease.gen}) took over", FRESH)
                 continue
             interview = person = None
             try:
@@ -847,8 +839,8 @@ class Router:
                 if native is not None:
                     from .connector import person_dm
                     if person_dm(self.home, str(to)) is None:
-                        tell("speech-refused",
-                             "was refused: that is not a known person's direct chat", fresh)
+                        self._tell(facts, fact, key, to, thread, "speech-refused",
+                                   "was refused: that is not a known person's direct chat", FRESH)
                         continue
                     body = f"{_header(state, fact, facts, home=self.home)}\n\n{body}"
                     from .firstword import pending
@@ -864,39 +856,85 @@ class Router:
                 # and a reply binds by the platform receipt and those links.
                 from .plain import for_person
                 body = for_person(body)
-                status, speech, unsure = speak(
-                    self.home, self.lease, key, body, channel=str(to), context=context,
-                    authorize=self.armed,
-                )
+                lease = self.lease
+                # Inline, the send steps the router down itself, as it always has; on the
+                # hand's thread it only checks, and the loop's next armed() steps down.
+                authorize = self.armed if speaker is None else functools.partial(self._may_speak, lease)
+                call = functools.partial(speak, self.home, lease, key, body, channel=str(to), context=context,
+                                         authorize=authorize)
+                if speaker is not None:
+                    # The send leaves the loop; its outcome is recorded on a later pass.
+                    speaker.submit(key, call, (fact, key, to, interview, person, thread))
+                    continue
+                result = call()
             except Exception as exc:
-                why = f"was refused: {type(exc).__name__}: {exc}"
-                tell("speech-refused", why, fresh)
-                _log(self.home, f"speech {key} {why}")
-                continue
-            if status == "sent" and interview:
-                from .firstword import offered
-                facts.append(offered(self.home, person, key))
-            if status == "not-sent":
-                tell("speech-refused", f"was not sent: {speech.data['reason']}", fresh)
-            carried = speech.data.get("attach") if speech is not None else None
-            if status == "sent" and carried and not carried["sent"]:
-                # The text reached the person; the file did not. Only the
-                # drafting thread can send it again or link it instead.
-                from .loom import notice
-                notice(self.home, facts, "file-refused", key,
-                       f"your message {key} to {to} went, but its file {carried['name']} "
-                       f"did not: {carried['why']}",
-                       "send the file again if it still matters, or link it; the text is not resent",
-                       thread=threads.get(fact.by.removeprefix("strand:")), about=fact, passive=True)
-            if unsure:
-                tell("maybe-sent", f"may or may not have arrived: letter {', '.join(unsure)} "
-                     "was attempted and no receipt came back", fresh)
-            if speech is not None:
-                facts.append(speech)
-            if status == "stepped-down":
-                self.granting = False
+                result = exc
+            if self._spoken(facts, fact, key, to, interview, person, thread, result):
                 return facts
         return facts
+
+    def _may_speak(self, lease: Lease) -> bool:
+        """``armed`` for a send in flight, without its stepping down, which the loop's next
+        pass does: the speech hand reads the router from its own thread and writes nothing."""
+        if self.lease is None or self.lease.gen != lease.gen or not self.granting or not self.caught_up:
+            return False
+        if self.gate is not None and (self.gate_lease is None or not self.gate.authorize(self.gate_lease)):
+            return False
+        return self.authority.authorize(lease) and self._window()
+
+    def _tell(self, facts, fact: Fact, key: str, to, thread, kind: str, what: str, can: str) -> None:
+        """A send that did not go, said to the thread that drafted it; the draft is never resent."""
+        from .loom import notice
+        # A loom-authored failure has no replying body to repair its send.
+        if is_notice(fact) and key.startswith("loom/failed-message-"):
+            self._keep(facts, "letter.disposed", {"dispositions": [{
+                "id": key, "outcome": "operator", "reason": f"{kind}: {what}",
+            }]}, f"letter.disposed:{key}")
+            return
+        successor = notice(self.home, facts, kind, key,
+               f"your message {key} to {to} {what}", can,
+               thread=thread, about=fact, stands=True, draft_only=True)
+        if isinstance(successor, Fact):
+            self._keep(facts, "letter.disposed", {"dispositions": [{
+                "id": key, "outcome": "done", "reason": kind,
+                "successor": successor.data,
+            }]}, f"letter.disposed:{key}")
+
+    def _spoken(self, facts, fact: Fact, key: str, to, interview, person, thread, result) -> bool:
+        """Record one send's outcome; True when the router stepped down and speaking ends."""
+        from .loom import _log, notice
+        if isinstance(result, BaseException):
+            why = f"was refused: {type(result).__name__}: {result}"
+            self._tell(facts, fact, key, to, thread, "speech-refused", why, FRESH)
+            _log(self.home, f"speech {key} {why}")
+            return False
+        status, speech, unsure = result
+        if status == "sent" and interview:
+            from .firstword import offered
+            facts.append(offered(self.home, person, key))
+        if status == "not-sent":
+            self._tell(facts, fact, key, to, thread, "speech-refused", f"was not sent: {speech.data['reason']}", FRESH)
+        carried = speech.data.get("attach") if speech is not None else None
+        if status == "sent" and carried and not carried["sent"]:
+            # The text reached the person; the file did not. Only the
+            # drafting thread can send it again or link it instead.
+            notice(self.home, facts, "file-refused", key,
+                   f"your message {key} to {to} went, but its file {carried['name']} "
+                   f"did not: {carried['why']}",
+                   "send the file again if it still matters, or link it; the text is not resent",
+                   thread=thread, about=fact, passive=True)
+        if unsure:
+            self._tell(facts, fact, key, to, thread, "maybe-sent", "may or may not have arrived: letter "
+                       f"{', '.join(unsure)} was attempted and no receipt came back", FRESH)
+        if speech is not None:
+            facts.append(speech)
+        if status == "stepped-down":
+            self.granting = False
+            return True
+        return False
+
+
+FRESH = "send a fresh message if it still matters; this one is never sent again"
 
 
 LOOM_HEADER = "⌁ loom: an automatic notice, not the resident"

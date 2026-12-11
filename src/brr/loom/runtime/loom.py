@@ -3377,7 +3377,14 @@ def _converge_forge_token(home: Home) -> None:
     _log(home, f"converge:forge_token: {data}")
 
 
-def _reexec(bodies, inputs) -> None:
+#: How long a re-exec or a stop waits for the speech hand's sends to finish.
+SPEECH_SETTLE = 15.0
+
+
+def _reexec(bodies, inputs, speaker=None) -> None:
+    if speaker is not None:
+        # A send cut by execv is recorded as maybe-sent; most finish in a second or two.
+        speaker.settle(SPEECH_SETTLE)
     inputs.close()
     _shutdown(bodies)
     from .entry import reexec_argv
@@ -3434,7 +3441,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
     held = _hold_loop(home, stop)
     if held is None:
         return
-    inputs = board = shell = reach = audit_writer = ear = None
+    inputs = board = shell = reach = audit_writer = ear = router = None
     bodies: dict[str, Body] = {}
     try:
         if stop is not None and stop.is_set():
@@ -3464,6 +3471,9 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         next_usage = 0
         from .router import Router
         router = Router(home, config)
+        from .speech import Speaker
+        # Sends leave the loop (speech.py): the being keeps hearing while it speaks.
+        router.speaker = Speaker(home)
         lease_settings = _lease_settings(config)
         from .installs import refusal
         if why := refusal(home, router.gate):
@@ -3565,7 +3575,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
                 # a shared self. Never start its new relay on the old authority.
                 router._fence_local()
                 _log(home, "lease settings changed; re-executing loom before inputs")
-                _reexec(bodies, inputs)
+                _reexec(bodies, inputs, router.speaker)
                 return
             with tick_config(home.root, config, config_stamp), tick_inputs():
                 router.config = config
@@ -3625,11 +3635,14 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
                         source_moved = _source_fingerprint() != fingerprint
             if updater.moved is not None or source_moved:
                 _log(home, "runtime source changed; re-executing loom")
-                _reexec(bodies, inputs)
+                _reexec(bodies, inputs, router.speaker)
                 return
             if _pause(stop, tick, ear, breath):
                 break
     finally:
+        if router is not None and getattr(router, "speaker", None) is not None:
+            router.speaker.settle(SPEECH_SETTLE)
+            router.speaker.close()
         _shutdown(bodies)
         if ear is not None:
             ear.close()
