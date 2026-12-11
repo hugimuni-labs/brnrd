@@ -2,16 +2,28 @@
 	import { tick } from 'svelte';
 	import type { provenanceTrail } from '../provenance.ts';
 	import { gutterWidth } from './timelineTrace.svelte.ts';
+	import { AMBER, band, LINE, LINE_GLINT_A, LINE_GLINT_B, N } from '../dither.ts';
 
 	let {
 		list,
 		edges,
-		tag = 'li'
+		tag = 'li',
+		glow = false
 	}: {
 		list: HTMLElement | undefined;
 		edges: ReturnType<typeof provenanceTrail>['edges'];
 		tag?: 'li' | 'div';
+		// his conversation's lines (wish-glow): a dithered amber stroke, with two glint layers over it
+		glow?: boolean;
 	} = $props();
+	const uid = $props.id();
+	const layers = [
+		{ name: 'texture', cells: band(N, ...LINE) },
+		{ name: 'glint-a', cells: band(N, ...LINE_GLINT_A) },
+		{ name: 'glint-b', cells: band(N, ...LINE_GLINT_B) }
+	];
+	// on the pixel grid, so the dither's cells meet the stroke whole
+	const px = (n: number) => (glow ? Math.round(n) : n);
 	let paths = $state.raw<{ to: string; d: string; ancestor: boolean; split: boolean }[]>([]);
 	let width = $state(gutterWidth + 2);
 	$effect(() => {
@@ -70,7 +82,7 @@
 						const x = Math.max(2, gutterWidth - 6 - index * 5);
 						return {
 							...edge,
-							d: `M ${edge.a!.x} ${edge.start} H ${x} V ${edge.end} H ${edge.b!.x}`
+							d: `M ${px(edge.a!.x)} ${px(edge.start)} H ${x} V ${px(edge.end)} H ${px(edge.b!.x)}`
 						};
 					});
 				width =
@@ -97,12 +109,45 @@
 	});
 </script>
 
-<svelte:element this={tag} class="trace-lines" aria-hidden="true">
-	<svg {width} height="100%">
-		{#each paths as path (path.to)}
-			<path d={path.d} class:ancestor={path.ancestor} class:split={path.split} />
+<svelte:element this={tag} class="trace-lines" class:glow aria-hidden="true">
+	{#if glow}
+		<!-- one svg per layer: an svg element can have a layer of its own, a path cannot, so only opacity moves -->
+		{#each layers as layer (layer.name)}
+			<svg {width} height="100%" class={layer.name}>
+				<defs>
+					<pattern
+						id={uid + layer.name}
+						width={N}
+						height={N}
+						patternUnits="userSpaceOnUse"
+						shape-rendering="crispEdges"
+					>
+						{#each layer.cells as [x, y] (x + ',' + y)}<rect
+								{x}
+								{y}
+								width="1"
+								height="1"
+								fill={AMBER}
+							/>{/each}
+					</pattern>
+				</defs>
+				{#each paths as path (path.to)}
+					<path
+						d={path.d}
+						class:ancestor={path.ancestor}
+						class:split={path.split}
+						style:stroke={`url(#${uid + layer.name})`}
+					/>
+				{/each}
+			</svg>
 		{/each}
-	</svg>
+	{:else}
+		<svg {width} height="100%">
+			{#each paths as path (path.to)}
+				<path d={path.d} class:ancestor={path.ancestor} class:split={path.split} />
+			{/each}
+		</svg>
+	{/if}
 </svelte:element>
 
 <style>
@@ -125,5 +170,42 @@
 	.split {
 		stroke-dasharray: 2 5;
 		stroke-linecap: round;
+	}
+	.glow svg {
+		position: absolute;
+		inset: 0 auto 0 0;
+	}
+	.glow path {
+		stroke-linecap: square;
+	}
+	.glow .split {
+		stroke-dasharray: 2 4;
+		stroke-linecap: butt;
+	}
+	.glow .glint-a,
+	.glow .glint-b {
+		opacity: 0;
+		will-change: opacity;
+		animation: glint 4.7s ease-in-out infinite;
+	}
+	.glow .glint-b {
+		animation-duration: 6.3s;
+		animation-delay: -2.9s;
+	}
+	@keyframes glint {
+		0%,
+		100% {
+			opacity: 0;
+		}
+		50% {
+			opacity: 0.9;
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.glow .glint-a,
+		.glow .glint-b {
+			animation: none;
+			opacity: 0.5;
+		}
 	}
 </style>

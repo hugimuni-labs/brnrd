@@ -16,6 +16,7 @@
 	import TimelineActions from './TimelineActions.svelte';
 	import ResultStrip from './ResultStrip.svelte';
 	import { gutterWidth, TimelineTrace } from './timelineTrace.svelte.ts';
+	import { GLINT_A, GLINT_B, LINE, N, TEXTURE, tile } from '../dither.ts';
 
 	let {
 		letters,
@@ -131,6 +132,11 @@
 	// his letter written with a thread's dot on the box (board-lens): it stands here, carrying that thread's dot
 	const about = (l: Letter) => (l.person ? l.threads?.find((t) => t !== 'inbox') : undefined);
 	const mine = (l: Letter) => !l.person && !l.notice && l.from !== 'loom';
+	// the wish's glitter (wish-glow): a still dither on its edge, two glint bands that fade in and out on it
+	const EDGE = tile(N, ...LINE);
+	const HAZE = tile(N, ...TEXTURE);
+	const GLINT_A_TILE = tile(N, ...GLINT_A);
+	const GLINT_B_TILE = tile(N, ...GLINT_B);
 </script>
 
 <div
@@ -138,8 +144,12 @@
 	class:traced={phone && trace.hasLinks}
 	bind:this={list}
 	style:--trace-gutter={gutterWidth + 'px'}
+	style:--dither-edge={EDGE}
+	style:--dither-haze={HAZE}
+	style:--glint-a={GLINT_A_TILE}
+	style:--glint-b={GLINT_B_TILE}
 >
-	{#if trail?.edges.length}<TraceLines {list} edges={trail.edges} tag="div" />{/if}
+	{#if trail?.edges.length}<TraceLines {list} edges={trail.edges} tag="div" glow />{/if}
 	{#each rows as item, i (item.id)}
 		{#if i === 0 || day(rows[i - 1].at) !== day(item.at)}
 			<div class="day">{dayLabel(item.at, b.now)}</div>
@@ -244,7 +254,12 @@
 				class:trace-parent={trail?.parents.has(node.id)}
 				class:trace-selected={trace.selected === node.id}
 				class:trace-dim={trail && !trail.visible.has(node.id)}
+				class:wish-glow={node.mark.kind === 'wish'}
 			>
+				{#if node.mark.kind === 'wish'}<span class="glint a" aria-hidden="true"></span><span
+						class="glint b"
+						aria-hidden="true"
+					></span>{/if}
 				<button
 					type="button"
 					class="say"
@@ -311,6 +326,68 @@
 	.trace-item {
 		border-inline-start: 2px solid #83917e;
 		padding-inline-start: 8px;
+	}
+	/* the wish (wish-glow): no rule but a 3 px edge of amber checkerboard, and a haze of a sparser band of the same
+	   matrix fading into the block. The glints are two more bands on layers of their own; only their opacity moves,
+	   so the shimmer runs on the compositor and an idle chat paints nothing */
+	.trace-item.wish-glow {
+		position: relative;
+		isolation: isolate;
+		border-inline-start: 0;
+		padding-inline-start: 10px;
+	}
+	.trace-item.wish-glow::before,
+	.trace-item.wish-glow::after,
+	.trace-item.wish-glow .glint {
+		content: '';
+		position: absolute;
+		inset: 0;
+		z-index: -1;
+		pointer-events: none;
+		image-rendering: pixelated;
+	}
+	.trace-item.wish-glow::before {
+		right: auto;
+		width: 3px;
+		background: var(--dither-edge);
+	}
+	.trace-item.wish-glow::after,
+	.trace-item.wish-glow .glint {
+		-webkit-mask-image: linear-gradient(90deg, #000 3px, rgb(0 0 0 / 0.35) 4px, transparent 75%);
+		mask-image: linear-gradient(90deg, #000 3px, rgb(0 0 0 / 0.35) 4px, transparent 75%);
+	}
+	.trace-item.wish-glow::after {
+		background: var(--dither-haze);
+		opacity: 0.6;
+	}
+	.trace-item.wish-glow .glint {
+		background: var(--glint-a);
+		opacity: 0;
+		will-change: opacity;
+		animation: glint 5.3s ease-in-out infinite;
+	}
+	.trace-item.wish-glow .glint.b {
+		background: var(--glint-b);
+		animation-duration: 7.1s;
+		animation-delay: -3.2s;
+	}
+	.trace-item.wish-glow.trace-selected .say {
+		outline-color: var(--amber);
+	}
+	@keyframes glint {
+		0%,
+		100% {
+			opacity: 0;
+		}
+		50% {
+			opacity: 0.9;
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.trace-item.wish-glow .glint {
+			animation: none;
+			opacity: 0.45;
+		}
 	}
 	article {
 		align-self: flex-start;
