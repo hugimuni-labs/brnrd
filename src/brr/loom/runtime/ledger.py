@@ -391,12 +391,16 @@ TAIL = 256
 
 
 def mark_changed(facts_root) -> None:
+    """Stamp the folder for readers, and poke the home's loop (``wake.py``)."""
     path = os.path.join(str(facts_root), MARKER)
     try:
         os.utime(path, ns=(time.time_ns(), time.time_ns()))
     except FileNotFoundError:
         with open(path, "a"):
             pass
+    from .wake import poke
+    # ``<home>/ledger/facts``: the loop's pipe is ``<home>/loom/wake``.
+    poke(Path(facts_root).parent.parent)
 
 
 def _marker(root: str):

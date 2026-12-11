@@ -35,6 +35,8 @@ def _loom(argv: list[str]) -> int:
     parser.add_argument("--adapter", default=None)
     parser.add_argument("--core", default="haiku")
     parser.add_argument("--tick", type=float, default=0.2)
+    parser.add_argument("--breath", type=float, default=None,
+                        help="seconds a quiet loop waits for news; default ten ticks")
     if argv[:1] == ["check"]:
         from .check import run
         return run(argv[1:])
@@ -60,7 +62,7 @@ def _loom(argv: list[str]) -> int:
     try:
         run_loom(
             args.home, adapter=adapter, core=core, tick=args.tick,
-            install=args.install,
+            install=args.install, breath=args.breath,
         )
     finally:
         gc.set_threshold(*thresholds)

@@ -3225,15 +3225,24 @@ def _grant_opened(home: Home, facts: list[Fact]) -> list[Fact]:
     return facts
 
 
-def _pause(stop, seconds: float) -> bool:
+def _pause(stop, seconds: float, wake=None, breath: float = 0.0) -> bool:
+    """The rest between passes; True when ``stop`` ended it.
+
+    At least ``seconds``, so a burst of news is one pass and not one per fact.
+    Then, with a ``wake``, until a writer pokes it or ``breath`` has passed since
+    the rest began: a quiet home costs a pass per breath, not five a second.
+    """
     deadline = time.monotonic() + seconds
     while True:
         if stop is not None and stop.is_set():
             return True
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            return False
+            break
         time.sleep(min(0.02, remaining))
+    if wake is not None and breath > seconds:
+        wake.wait(breath - seconds, stop)
+    return stop is not None and stop.is_set()
 
 
 def _shutdown(bodies: dict[str, Body]) -> None:
@@ -3405,16 +3414,24 @@ def _serve_reach(board, port, hosts):
     return server
 
 
+#: A quiet loop looks this many ticks apart: a missed poke costs this much latency, never an event.
+BREATH = 10
+
+
 def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
-        tick: float = 0.2, stop=None, install: str | None = None) -> None:
+        tick: float = 0.2, stop=None, install: str | None = None,
+        breath: float | None = None) -> None:
+    """The loop. A pass runs when a writer pokes ``loom/wake`` (``wake.py``), at most
+    one per ``tick``, and at least one per ``breath`` (default ``BREATH`` ticks)."""
     if tick <= 0:
         raise ValueError("tick must be positive")
+    breath = tick * BREATH if breath is None else max(breath, tick)
     stop = _own_stop(stop)
     home = Home(root, install=install)
     held = _hold_loop(home, stop)
     if held is None:
         return
-    inputs = board = shell = reach = audit_writer = None
+    inputs = board = shell = reach = audit_writer = ear = None
     bodies: dict[str, Body] = {}
     try:
         if stop is not None and stop.is_set():
@@ -3422,6 +3439,9 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         if reaped := _reap_inherited():
             _log(home, f"reaped {reaped} exited children an earlier image left")
         home.install_id()
+        from .wake import Wake
+        # Opened before the first pass: a write during it pokes the second.
+        ear = Wake(home.root)
         from . import ledger
         ledger.ON_CONTENDED = _free_ledger
         # A pause outlives a re-exec on disk; the loop must still free its lock.
@@ -3604,10 +3624,12 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
                 _log(home, "runtime source changed; re-executing loom")
                 _reexec(bodies, inputs)
                 return
-            if _pause(stop, tick):
+            if _pause(stop, tick, ear, breath):
                 break
     finally:
         _shutdown(bodies)
+        if ear is not None:
+            ear.close()
         if audit_writer is not None:
             audit_writer.close()
         if board is not None:
