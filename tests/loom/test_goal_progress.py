@@ -1,5 +1,5 @@
 """A goal's progress on the board comes from the wishes linked to it (wish.goal), never from its prose."""
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -155,12 +155,12 @@ def test_board_and_wake_show_the_same_runnable_step_beside_an_open_ask(tmp_path,
         board = goal_progress([GOAL], told, waits, now=NOW.timestamp())[0]
         wake, = idle.goal_lines(home, now=NOW.timestamp(), told=told, waits=waits)
         assert board["asks"][0]["wish"] == "w-ask"
-        assert "open asks: w-ask" in wake
+        assert "\n  yours · w-ask: " in wake, "the goal tree: what waits on him, under the goal"
         assert board.get("move") == expected
         if expected:
-            assert f"ready {expected['wish']}: {expected['step']}" in wake
+            assert f"\n  mine · ready {expected['wish']}: {expected['step']}" in wake
         else:
-            assert " · ready " not in wake
+            assert " · ready " not in wake and f"\n  mine · now: {GOAL['now']}" in wake
 
     check({"wish": "w-board", "step": "Check the build"})
     rows.append(Fact(kind="wish.read", by="strand:s-aaaa-work", at=at(4),
@@ -171,3 +171,21 @@ def test_board_and_wake_show_the_same_runnable_step_beside_an_open_ask(tmp_path,
                      data={"wish": "w-board", "by": "resident", "reading": "CI passed"}))
     told = wishes(rows)
     check({"wish": "w-board", "step": "Check the build"})
+
+
+def test_the_pile_is_a_shape_with_its_five_stalest_named_and_grows_loud():
+    # linking step 5, design part 5: the whole list once at wake, as a shape, never as rows.
+    from brr.loom.runtime.wishes import Wish
+    now = NOW.timestamp()
+
+    def aged(ident, days):
+        return Wish(id=ident, line=f"Line {ident}", at=(NOW - timedelta(days=days)).isoformat(), born="x")
+
+    told = {w.id: w for w in [aged("w-new", 1), aged("w-a", 8), aged("w-b", 20), aged("w-c", 40)]}
+    head, stalest, work = idle.pile_lines(told, now)
+    assert head == "pile: 4 open wishes · untouched >7d 3 · >14d 2 · >30d 1"
+    assert stalest == "  stalest · w-c 40d Line w-c · w-b 20d Line w-b · w-a 8d Line w-a", "fresh ones are never named"
+    assert "give three an outcome" in work and "before resting" not in work
+    told.update({f"w-s{n}": aged(f"w-s{n}", 15) for n in range(idle.STALE_LOUD)})
+    assert "before resting" in idle.pile_lines(told, now)[-1], "a pile that hurts gets cleaned"
+    assert idle.pile_lines({"w-new": aged("w-new", 1)}, now) == [], "nothing stale: no line"

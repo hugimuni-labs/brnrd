@@ -1059,7 +1059,7 @@ def _fit_held_rows(rows: list[str], budget: int, receipt: str, limit: int | None
 
 def fit_held(goals: list[str], asks: list[str], queue: list[str], budget: int, *,
              queue_limit: int | None = None) -> str:
-    """Goals get first claim on Held. Standing asks use at most 960 bytes of its usual 3 KB."""
+    """Goals get first claim on Held. Standing asks use at most 960 bytes of its usual 4 KB."""
     heading = "## Held\n"
     if not (goals or asks or queue):
         empty = heading + "No goals or queue rows recorded.\n"
@@ -1163,6 +1163,10 @@ _LEGACY_WAKE_RECEIPTS = (
 
 # The hands list's share of the wake: 750 bytes of the usual 24,000.
 HANDS_SHARE = 32
+
+
+#: Held's share of the wake: a sixth, since goals carry their branches and the home thread its pile (linking step 5).
+HELD_SHARE = 6
 
 
 def wake_budget() -> int:
@@ -1317,6 +1321,11 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
 
         waits = waits_on(told_wishes, main)
         goal_rows = goal_lines(home, told=told_wishes, waits=waits)
+        if thread == home.main_thread():
+            # The whole open list once, as a shape: the home thread is where the pile is cleared.
+            from .idle import pile_lines
+            if pile := pile_lines(told_wishes):
+                goal_rows.append("\n".join(pile))
         ask_rows = standing_ask_rows(told_wishes, waits, thread, env_names)
         queue_rows = held_rows_for(told_wishes, waits, thread, home.main_thread())
     from .briefing import section as briefing_section
@@ -1331,7 +1340,7 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
     # Reserve what the loom adds before the recipe fits its tree/README to the budget:
     # the tree is what gives way to the topic heads.
     limit = wake_budget()
-    held = fit_held(goal_rows, ask_rows, queue_rows, limit // 8)
+    held = fit_held(goal_rows, ask_rows, queue_rows, limit // HELD_SHARE)
     # What each limb last did (notes.hands_section): the record of what worked, read before the
     # engine's manual is believed about this body's hands.
     hands = ""
@@ -1396,7 +1405,7 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
         if proc.returncode == 3:
             # Over budget: the loom's own parts give way before the wake is refused.
             # Each is whole one command away; a refused wake costs the person a letter.
-            hard = fit_held(goal_rows, ask_rows, queue_rows, limit // 8, queue_limit=0)
+            hard = fit_held(goal_rows, ask_rows, queue_rows, limit // HELD_SHARE, queue_limit=0)
             if hands:
                 hands = ""
                 folded.append("hands")

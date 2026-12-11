@@ -1273,6 +1273,13 @@ def goal_progress(goals: list[dict], told: dict, waits: dict[str, str], now: flo
                 continue
             row["move"] = {"wish": w.id, "step": " ".join(left["steps"][0].split())[:240]}
             break
+        # The goal tree's done branch (linking step 5): each wish once, at its newest delivery, newest first.
+        newest: dict[str, tuple] = {}
+        for at, w, r in delivered:
+            if at > newest.get(w.id, ("",))[0]:
+                newest[w.id] = (at, w, r)
+        row["done"] = [{"wish": w.id, "line": r.get("line") or w.line, "at": _iso(at)}
+                       for at, w, r in sorted(newest.values(), key=lambda d: d[0], reverse=True)[:5]]
         if delivered:
             at, w, r = max(delivered, key=lambda d: d[0])
             row["delivery"] = {"wish": w.id, "line": r.get("line") or w.line, "ref": r.get("ref"),
