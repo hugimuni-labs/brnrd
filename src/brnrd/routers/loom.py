@@ -3,7 +3,7 @@
 The same contract the loom's loopback serves (``brr.loom.runtime.board.handler``),
 so one SPA reads either: GET ``/v1/loom/{index,beads,topics,unthreaded,thread/<id>,view/<name>}`` with ETag,
 GET ``/v1/loom/events`` (SSE of the index hash, and ``counts`` when a tab's badge moves), POST ``/v1/loom/letters``,
-POST ``/v1/loom/seen`` (a tab opened). GET/POST ``/v1/loom/consent``
+POST ``/v1/loom/seen`` (a tab opened), GET ``/v1/loom/file/<sha>`` (a chat picture, live from the loom). GET/POST ``/v1/loom/consent``
 is the board prompt: whether the account's loom may send its board here, asked once on brnrd.dev.
 The parts come from ``PUT /v1/daemons/loom/parts``; every read is scoped to the
 session's account, and the account's loom is the daemon whose index moved last.
@@ -110,6 +110,29 @@ def _read(request: Request, db: Session, key: str, before: str | None = None, un
     if (held := _not_modified(request, etag)) is not None:
         return held
     return JSONResponse(cut, headers={**headers, "ETag": f'"{etag}"'})
+
+
+@router.get("/file/{sha}", dependencies=[Depends(_cookie_gate)])
+async def loom_file_bytes(sha: str, request: Request, db: Session = Depends(get_db)) -> Response:
+    """A picture a letter carried, fetched live from the account's loom (``file_proxy``); nothing is stored here.
+
+    The browser caches it under its sha, which names the bytes for good. A loom offline or without the picture
+    answers 404, uncached, and the board draws the picture's label."""
+    if not re.fullmatch(r"[0-9a-f]{64}", sha):
+        return Response(status_code=404)
+    account_id = _loom_account(request, db)
+    if account_id is None:
+        return Response(status_code=401)
+    db.rollback()
+    from brnrd import file_proxy
+    found = await request.app.state.file_proxy.fetch(account_id, sha, file_proxy.WAIT_S)
+    if found is None:
+        return Response(status_code=404, headers={"Cache-Control": "no-store"})
+    mime, raw = found
+    return Response(raw, media_type=mime, headers={
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "private, max-age=31536000, immutable",
+    })
 
 
 @router.get("/index", dependencies=[Depends(_cookie_gate)])
