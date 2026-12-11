@@ -186,6 +186,16 @@ def _person(letter) -> bool:
 
 
 def wishes(facts: Iterable[Fact]) -> dict[str, Wish]:
+    """Every wish, folded from its facts.
+
+    On the tick's ledger view this is :func:`told`: the same result, kept until
+    one of its kinds grows. Unkept, each call unions and walks the whole ledger
+    (2.5 s on a 155k-fact home). A plain list, such as a ``read_facts`` copy or a
+    what-if with an unwritten stamp, is folded fresh.
+    """
+    from .ledger import LedgerView
+    if isinstance(facts, LedgerView):
+        return told(facts)
     ordered = union(facts)
     letters = {str(f.data.get("id", f.id)): f for f in ordered if f.kind == "letter"}
     found: dict[str, Wish] = {}

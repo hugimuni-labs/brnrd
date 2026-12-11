@@ -792,7 +792,14 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
         if fact.data.get("source") not in (f"strand/{parent}", None):
             _log(home, f"start {strand}: seeded from {fact.data['source']} "
                        f"({fact.data.get('error', 'no error')})")
-    facts = [*facts, *repaired, *fell]
+    # Both are on the ledger already. On the tick's view they join it as every
+    # hand's append does: a list copy drops every incremental projection, and
+    # each read below then replays the whole ledger (seconds per body start on
+    # a long-lived home, so a burst of starts outran the router lease).
+    if isinstance(facts, LedgerView):
+        facts.extend([*repaired, *fell])
+    else:
+        facts = [*facts, *repaired, *fell]
     clone = room / "self"
     owed_path = room / "port" / "owed.json"
     attachments = letter_attachments(home.root, facts)
@@ -3463,6 +3470,11 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
             board = Parts(home, lambda: load_config(home.root), _log, pace=BOARD_PACE)
             threading.Thread(target=board.run, name="board", daemon=True).start()
             pusher = Pusher(board)
+            # brnrd.dev's chat pictures, answered live from blobs/ (board.FileAnswers); the cloud stores none.
+            from .board import FileAnswers
+            answers = FileAnswers(board, lambda: state_dir(home.root, load_config(home.root)),
+                                  ready=lambda: bool(pusher.sent))
+            threading.Thread(target=answers.run, name="loom-files", daemon=True).start()
         # A managed checkout retries missing board assets even before the
         # local web door is enabled. Generic developer trees build on demand.
         from . import entry as install_entry

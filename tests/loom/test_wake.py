@@ -908,6 +908,8 @@ def test_crowded_inbox_wake_keeps_goals_and_only_the_newest_asks(tmp_path, monke
     held = out.getvalue().split("## Held\n", 1)[1].split("\n## ", 1)[0]
     rows = held.splitlines()
     assert rows[0].startswith("goal launch: First draft")
+    assert rows[1] == "  mine · now: Send to the team", "the goal's branch, under it (linking step 5)"
+    rows = rows[1:]
     assert [row.split()[3] for row in rows[1:4]] == ["w-ask-15", "w-ask-14", "w-ask-13"]
     assert all(len(row.split(" · ")[2]) == 120 for row in rows[1:4])
     assert rows[4] == "[13 more open asks. Whole in brnrd runtime asks.]"

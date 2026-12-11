@@ -16,6 +16,7 @@ from .inbox import Forwarder, make_default_forwarder
 from .migrations import run_startup_migrations
 from .pack_relay import PackRelayStore
 from .web_files import WebFileStore
+from .file_proxy import FileProxy
 from .page_views import PROMO_STATUS, PageViewMiddleware
 from .routers import accounts, admin, billing, config_approval, daemons, dev, github_app, ios, pairing, pages, render, stats, webhooks
 from .routers import dashboard as dashboard_router
@@ -161,6 +162,8 @@ def create_app(
     app.state.pack_relay = PackRelayStore(default_ttl_s=settings.pack_relay_ttl_s)
     # Files a person attaches on the board wait here, RAM-only, until the loom pulls them (web_files).
     app.state.web_files = WebFileStore()
+    # A chat picture on brnrd.dev comes live from the person's loom, through RAM only (file_proxy).
+    app.state.file_proxy = FileProxy()
 
     # One list, in registration order — and the same object the SPA fallback
     # reads its namespace set from below (#847). Anything appended here is
