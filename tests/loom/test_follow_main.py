@@ -423,21 +423,21 @@ def test_the_idle_look_folds_the_ledger_once_not_at_every_look(tmp_path, monkeyp
     assert len(loom.fold(loom.read_facts(home)).holder) == 0 and whole == [1]  # the copied list is what folds whole
 
 
-def test_a_move_kept_waiting_by_busy_bodies_loosens_its_gate_and_lands(world, monkeypatch):
-    # Seated bodies with long calls seldom all pause at once (2026-10-26: 35 s of 44 min).
-    monkeypatch.setattr(update, "PATIENCE", ((0, None), (0.3, 60)))
+def test_a_checked_move_reloads_at_the_ceiling_even_when_idle_always_refuses(world, monkeypatch):
+    monkeypatch.setattr(update, "MAX_WAIT", 0.3)
+    # The ceiling is a tick boundary, even when the next ordinary idle look is far away.
+    monkeypatch.setattr(update, "LOOK_EVERY", 3600)
     asked = []
-
     def idle(home, young=None):
         asked.append(young)
-        return young is not None  # a call is always open, but none is younger than a minute
+        return False
     monkeypatch.setattr(loom, "_idle", idle)
     _load(world)
-    assert asked[0] is None and asked[-1] == 60
+    assert all(young is None for young in asked)
     assert _git(world.source, "rev-parse", "HEAD") == world.tip
     log = (world.root / "loom/loom.log").read_text()
     assert f"update: {world.tip[:8]} checked; waiting for an idle tick" in log
-    assert "(open calls under 60s held it)" in log
+    assert "(0.3s wait ceiling reached)" in log
 
 
 def test_an_open_call_older_than_the_limit_does_not_hold_the_move(tmp_path, monkeypatch):
@@ -1284,3 +1284,91 @@ def test_every_check_page_is_read_before_green(monkeypatch):
     monkeypatch.setattr(forge, "_get", get)
     assert forge.judge("https://github.com/o/r", "offered")[0] == "red"
     assert len(calls) == 2
+
+
+def test_forced_reload_inherits_a_body_with_an_open_call_and_it_finishes_once(world, monkeypatch):
+    from brr.loom.runtime.ledger import inject_letter
+    from brr.loom.runtime import tooltrace
+    from test_lifecycle import bodies
+    ready, resume, finished = (world.root / name for name in ("ready", "resume", "finished"))
+    bodies(world.root, f'''import json, os, sys, time
+from pathlib import Path
+from brr.loom.runtime.fakebody import Ctx
+from brr.loom.runtime import tooltrace
+ctx = Ctx(Path(sys.argv[1]))
+ctx.owed()
+call = json.dumps({{"tool_name": "Bash", "tool_use_id": "held", "tool_input": {{"command": "attend"}}}})
+tooltrace.note(ctx.room, call, "pre")
+ctx.handoff({str(ready)!r}, json.dumps({{"pid": os.getpid(), "room": str(ctx.room)}}))
+deadline = time.monotonic() + 60
+while not Path({str(resume)!r}).exists():
+    assert time.monotonic() < deadline
+    time.sleep(0.03)
+tooltrace.note(ctx.room, call, "post")
+for letter in ctx.owed():
+    ctx.send("channel:fake", json.dumps({{"answer": letter.body, "pid": os.getpid()}}), re=letter.id)
+ctx.handoff({str(finished)!r}, str(os.getpid()))
+''')
+    inject_letter(world.root, to="thread:brnrd", body="finish across forced update")
+    first, second = Loom(world.root, tick=0.01), Loom(world.root, tick=0.01)
+    first.start()
+    try:
+        wait_until(lambda: ready.exists() and _offered(world), 30, first.dump)
+        live = json.loads(ready.read_text())
+        room = Path(live["room"])
+        assert tooltrace.live(room)["open"] and not loom._idle(Home(world.root))
+        assert _take(world) == 0
+        wait_until(lambda: "waiting for an idle tick" in (world.root / "loom/loom.log").read_text(), 30, first.dump)
+        assert not world.execs
+        monkeypatch.setattr(update, "MAX_WAIT", 0)
+        wait_until(lambda: world.execs, 30, first.dump)
+        first.halt()
+        assert loom.body_alive(room) and tooltrace.live(room)["open"]
+        second.start()
+        wait_until(lambda: any(f.kind == "loom.moved" for f in second.facts()), 30, second.dump)
+        assert loom.body_alive(room)
+        resume.touch()
+        sent = world.root / "loom/channel-fake.jsonl"
+        wait_until(lambda: finished.exists() and sent.exists()
+                   and any(f.kind == "body.exited" for f in second.facts()), 30, second.dump)
+        assert int(finished.read_text()) == live["pid"]
+        answers = [json.loads(row) for row in sent.read_text().splitlines()]
+        messages = [json.loads(row["text"]) for row in answers]
+        own = [row for row in messages if row.get("answer") == "finish across forced update"]
+        assert own == [{"answer": "finish across forced update", "pid": live["pid"]}]
+        exits = [f for f in second.facts() if f.kind == "body.exited"]
+        # The mocked exec lets Popen's destructor reap before the new loop;
+        # inherited exit status may then be unknown. The body wrote completion.
+        assert len(exits) == 1
+        assert len([f for f in second.facts() if f.kind == "body.started"]) == 1
+        assert len(world.execs) == 1
+    finally:
+        resume.touch()
+        first.halt()
+        if second.thread.ident is not None:
+            second.halt()
+    assert not first.errors and not second.errors
+
+
+def test_the_ceiling_counts_since_the_check_not_the_first_idle_look(world, monkeypatch):
+    # The current image is still running when the checked take is already old.
+    # A new image starting from the taken checkout would already have loaded it.
+    monkeypatch.setattr(update, "_moment", lambda stamp: datetime.now(timezone.utc) - timedelta(hours=1))
+    monkeypatch.setattr(loom, "_idle", lambda *a: False)
+    _load(world)
+    assert _git(world.source, "rev-parse", "HEAD") == world.tip
+    assert "(300s wait ceiling reached)" in (world.root / "loom/loom.log").read_text()
+
+
+def test_a_pending_all_check_gate_does_not_spend_ci_quota_on_every_idle_look(world, monkeypatch):
+    _automatic(world)
+    asked = []
+    monkeypatch.setattr(world.forge, "gates", lambda *a: {"Backend tests"})
+    def judge(url, sha, gates):
+        asked.append(gates)
+        return ("pending" if gates is None else "green"), ""
+    monkeypatch.setattr(world.forge, "judge", judge)
+    _run(world.root, lambda: asked.count(None) >= 1 and len(asked) >= 8)
+    assert asked.count(None) == 1
+    assert _git(world.source, "rev-parse", "HEAD") == world.old
+    assert not world.execs

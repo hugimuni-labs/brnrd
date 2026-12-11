@@ -3,7 +3,7 @@ clean updates without own commits are taken automatically by default. Both move 
 
 Offers and decisions live in the ledger. The loop polls off-thread, sends one
 notice per open offer, and re-execs only after take checked the merged tree.
-The existing CI gate judgment and progressively looser idle gate are shared.
+The existing CI gate judgment is shared; checked reloads have a bounded idle wait.
 """
 
 from __future__ import annotations
@@ -32,6 +32,8 @@ from .selfrepo import git
 EVERY = 300
 #: Seconds between looks for an idle tick while an offer waits: a look reads the ledger.
 LOOK_EVERY = 5
+#: Red/pending all-check CI reads use the normal poll cadence, not the idle look cadence.
+RETRY_EVERY = EVERY
 #: Check conclusions that count as passed; any other completed one is red.
 PASSED = {"success", "neutral", "skipped"}
 #: Seconds a ``since`` judgment with no run started since reads pending: GitHub
@@ -51,12 +53,9 @@ def _moment(text) -> datetime | None:
     except (TypeError, ValueError):
         return None
     return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
-#: (seconds a green move has waited, how young an open tool call must be to hold it back);
-#: ``None`` is any open call. A call that has run a minute waits on CI or tests; it is not
-#: importing the checkout. On 6 h of this loom's calls (2026-10-26) the strict gate was open
-#: 39% of the time with 7 waits over 10 min, and once 1% of a 44 min busy stretch; under 60 s
-#: the longest wait was 8 min, under 15 s 1 min.
-PATIENCE = ((0, None), (600, 60), (1800, 15))
+#: A checked tree waits at most five minutes for open calls to end. Re-exec
+#: preserves live body processes; the next image inherits their rooms.
+MAX_WAIT = 300
 _MERGE = re.compile(r"^Merge pull request #(\d+)")
 #: GitHub's squash and rebase-squash title: the pull request's title, then `` (#N)``.
 _SQUASH = re.compile(r"\(#(\d+)\)$")
@@ -408,6 +407,7 @@ class Updater:
         self.checked: float | None = None
         self.worker: threading.Thread | None = None
         self.taker: threading.Thread | None = None
+        self.retry_after: tuple[str, float] | None = None
         self.failing: tuple[Exception, object] | None = None
         self.offer: Offer | None = None
         self.held: Held | None = None
@@ -464,11 +464,6 @@ class Updater:
             self.source_mode = (mode, config.forge_token)
         return self.source
 
-    def young(self) -> float | None:
-        """How young an open tool call must be to hold back the waiting move."""
-        waited = time.monotonic() - (self.waiting or time.monotonic())
-        return [young for after, young in PATIENCE if waited >= after][-1]
-
     def step(self, config, idle) -> None:
         """Offer, start eligible takes at idle, and load only a checked tree."""
         from .ledger import shared_reader, kind_facts
@@ -496,16 +491,18 @@ class Updater:
             if why := source.refusal():
                 raise Refused(why)
             if self.waiting is None:
-                self.waiting = time.monotonic()
+                at = _moment(checked.at)
+                age = max(0, (datetime.now(timezone.utc) - at).total_seconds()) if at else 0
+                self.waiting = time.monotonic() - age
                 self._say_once(f"{checked.data['new'][:8]} checked; waiting for an idle tick")
-            if time.monotonic() - self.looked >= LOOK_EVERY:
+            forced = time.monotonic() - self.waiting >= MAX_WAIT
+            if forced or time.monotonic() - self.looked >= LOOK_EVERY:
                 self.looked = time.monotonic()
-                young = self.young()
-                if idle(young):
+                if forced or idle(None):
                     self.moved = Offer(checked.data["old"], checked.data["new"])
+                    gate = f"{MAX_WAIT:g}s wait ceiling reached" if forced else "any open call held it"
                     self.log(self.home, f"update: loading checked {checked.data['mode']} "
-                             f"{checked.data['new'][:8]} (" +
-                             ("any open call" if young is None else f"open calls under {young:.0f}s") + " held it)")
+                             f"{checked.data['new'][:8]} ({gate})")
             return
         self.waiting = None
         if self.offer is not None:
@@ -516,7 +513,10 @@ class Updater:
         # dependency installation and candidate imports never stall the tick.
         offered = open_offer(facts, self.home, self.root)
         failed = checked and not checked.data["ok"] and offered and checked.data["tip"] == offered.data["new"]
-        if (config.update_take == "on" and offered and not failed
+        retry_ready = (self.retry_after is None or offered is None
+                       or self.retry_after[0] != offered.data["new"]
+                       or time.monotonic() >= self.retry_after[1])
+        if (config.update_take == "on" and offered and not failed and retry_ready
                 and time.monotonic() - self.looked >= LOOK_EVERY
                 and not (self.taker and self.taker.is_alive())):
             self.looked = time.monotonic()
@@ -539,7 +539,8 @@ class Updater:
                 if not offered or offered.data["new"] != tip:
                     return
                 from .config import load_config
-                if load_config(self.home.root).update_take != "on":
+                config = load_config(self.home.root)
+                if config.update == "off" or config.update_take != "on":
                     return
                 if (source._git("status", "--porcelain")
                         or int(source._git("rev-list", "--count", f"{tip}..HEAD"))):
@@ -547,8 +548,10 @@ class Updater:
                 url = source._git("remote", "get-url", "origin")
                 # No gate-name filtering: every check on this exact offered SHA
                 # must have passed, including a deploy the ordinary poll omits.
+                self.retry_after = (tip, time.monotonic() + RETRY_EVERY)
                 if source.forge.judge(url, tip, None)[0] != "green":
                     return
+                self.retry_after = None
                 before = source._git("rev-parse", "HEAD")
                 if source._ancestor(tip, before):
                     return
