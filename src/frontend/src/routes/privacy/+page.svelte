@@ -316,6 +316,14 @@
 								>
 							</tr>
 							<tr class="border-b border-stone-900">
+								<td class="py-2 pr-4">Files you attach on this website</td>
+								<td class="py-2"
+									>Held in memory only, never in the database or on disk, until your daemon fetches
+									them: gone 10 minutes after that, after 24 hours at most, or when the server
+									restarts.</td
+								>
+							</tr>
+							<tr class="border-b border-stone-900">
 								<td class="py-2 pr-4">Dashboard mirror — your pages and run bodies</td>
 								<td class="py-2"
 									>No timer. It is a cache, replaced wholesale each time your daemon publishes, and

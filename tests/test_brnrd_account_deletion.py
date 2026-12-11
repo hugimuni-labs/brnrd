@@ -515,6 +515,7 @@ def test_delete_endpoint_with_a_loom_connected_succeeds_under_fk_enforcement(mon
         LoomPart,
         RunReleaseRequest,
         RunRespawnRequest,
+        ViewSeen,
     )
 
     monkeypatch.setattr(stripe_api, "cancel_subscription_now", lambda *a, **k: None)
@@ -529,6 +530,7 @@ def test_delete_endpoint_with_a_loom_connected_succeeds_under_fk_enforcement(mon
         db.add(LoomPart(daemon_id=daemon.id, key="beads", account_id=account_id, repo_id=None, hash="h", body=b"x"))
         db.add(DaemonRepo(id=ids.daemon_repo_id(), daemon_id=daemon.id, repo_id=repo_id))
         db.add(BoardConsent(repo_id=repo_id))
+        db.add(ViewSeen(account_id=account_id, client="*", view="yours"))
         db.add(RunReleaseRequest(id=ids.run_release_request_id(), account_id=account_id, run_id="r", expires_at=expires))
         db.add(RunRespawnRequest(id=ids.run_respawn_request_id(), account_id=account_id, run_id="r", expires_at=expires))
         db.commit()
@@ -543,6 +545,7 @@ def test_delete_endpoint_with_a_loom_connected_succeeds_under_fk_enforcement(mon
         assert db.query(LoomPart).count() == 0
         assert db.query(DaemonRepo).count() == 0
         assert db.query(BoardConsent).count() == 0
+        assert db.query(ViewSeen).count() == 0
         assert db.query(RunReleaseRequest).count() == 0
         assert db.query(RunRespawnRequest).count() == 0
         assert db.get(Account, account_id).deleted_at is not None
@@ -556,8 +559,11 @@ _SWEEP_ANSWERS = {
     "terms_acceptances": "deleted",
     "repos": "deleted",
     "tokens": "deleted",
+    "ios_devices": "deleted",
     "daemons": "deleted",
     "loom_parts": "deleted",
+    "view_seen": "deleted",
+    "account_identities": "deleted",
     "daemon_repos": "deleted",
     "activity_records": "deleted",
     "events": "deleted",

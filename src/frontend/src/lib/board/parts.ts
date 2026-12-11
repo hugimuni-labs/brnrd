@@ -3,6 +3,7 @@
 // GET /v1/loom/beads?since=<hash>, so a letter does not refetch the whole part. /v1/loom/events sends the index hash
 // whenever it moves.
 import type {
+	Bodies,
 	BeadsDelta,
 	Fuel,
 	Index,
@@ -17,6 +18,7 @@ import type {
 } from './types.ts';
 import { byAt, dated, time } from './text.ts';
 import type { Held } from './cache.ts';
+import type { View } from '../views.gen.ts';
 
 export const BASE = '/v1/loom';
 
@@ -91,7 +93,17 @@ export async function getJSON(path: string): Promise<unknown> {
 }
 
 // The index row is short. Steps, strands and calls ride on the thread part; join puts them back on the column.
-const PART_ONLY = new Set(['letters', 'wishes', 'tools', 'live', 'chain', 'more', 'count', 'id']);
+const PART_ONLY = new Set([
+	'letters',
+	'wishes',
+	'tools',
+	'live',
+	'chain',
+	'more',
+	'count',
+	'id',
+	'ask_sources'
+]);
 
 // The header line. One shell per provider, in the index's order (name order, the status line's without a seat
 // pulled forward). A collector error with no window is the word the index carries (`fails`); the error text stays off.
@@ -134,6 +146,110 @@ function gaugeBit(
 // The face is awake while a body holds the inbox seat (working or holding), quiet otherwise.
 export const awake = (p: Presence | undefined): boolean =>
 	p?.state === 'working' || p?.state === 'holding';
+
+// The seat in the conversation bar (his 12400): the engine, its model, its state. The model is the lease's core as a
+// person would say it (claude/fable → Claude Fable, codex/gpt-6.1-sol → Codex GPT-6.1-Sol); with no core the engine
+// alone. An empty seat shows only its resting state: no engine, no model.
+const ENGINES: Record<string, string> = {
+	claude: 'Claude',
+	codex: 'Codex',
+	grok: 'Grok',
+	vibe: 'Vibe',
+	gemini: 'Gemini'
+};
+const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
+export function modelWord(shell: string, core: string): string {
+	let bare = core.replace(/-\d{8}$/u, '');
+	if (bare.toLowerCase().startsWith(shell.toLowerCase() + '-')) bare = bare.slice(shell.length + 1);
+	if (/^gpt-/iu.test(bare))
+		return bare
+			.split('-')
+			.map((part, i) => (i ? capital(part) : 'GPT'))
+			.join('-');
+	// a bare version (grok-4.7 under grok) or a family with a dashed version (fable-5-2 → Fable 5.2)
+	const m = /^([a-z]+)?((?:-?\d+(?:\.\d+)*)+)?$/iu.exec(bare);
+	if (!m) return bare;
+	const family = m[1] ? capital(m[1].toLowerCase()) : '';
+	const version = m[2] ? m[2].replace(/^-/u, '').split('-').join('.') : '';
+	return [family, version].filter(Boolean).join(' ');
+}
+export function seatParts(p: Presence | undefined): {
+	engine: string;
+	model: string;
+	how: string;
+	state: string;
+} {
+	if (!p) return { engine: '', model: '', how: '', state: '' };
+	if (!awake(p))
+		return {
+			engine: '',
+			model: '',
+			how: '',
+			state: !p.state || p.state === 'empty' || p.state === 'idle' ? 'resting' : p.state
+		};
+	const body = p.body || p.shell || '';
+	const cut = body.indexOf('/');
+	const shell = cut < 0 ? body : body.slice(0, cut);
+	// the model the engine named at its first reply wins over the lease's core: with no core it is the only name
+	const core = p.model || (cut < 0 ? '' : body.slice(cut + 1));
+	return {
+		engine: shell ? (ENGINES[shell.toLowerCase()] ?? capital(shell)) : '',
+		model: shell && core ? modelWord(shell, core) : '',
+		how: p.chosen ?? '',
+		state: p.state ?? ''
+	};
+}
+
+// A body choice (`claude/haiku`, `codex`) as a person says it.
+export function bodyWords(choice: string): string {
+	const cut = choice.indexOf('/');
+	const shell = cut < 0 ? choice : choice.slice(0, cut);
+	const engine = ENGINES[shell.toLowerCase()] ?? capital(shell);
+	return cut < 0 ? engine : `${engine} ${modelWord(shell, choice.slice(cut + 1))}`;
+}
+
+function fuelWords(row: Fuel | undefined): string {
+	if (!row) return 'fuel unknown';
+	if (row.gauges?.length)
+		return row.gauges.map((g) => `${g.window} ${g.left_pct}% left`).join(', ');
+	if (row.state === 'unmetered' && !row.error) return 'unmetered';
+	return 'fuel unknown';
+}
+
+// The hover on the seat (issue 3074): what runs and why, the other bodies this install can run with the fuel each has,
+// and how to change it. A person changes it by asking; there is no switch here on purpose.
+export function seatHover(
+	p: Presence | undefined,
+	bodies: Bodies | undefined,
+	fuel: Fuel[] | undefined
+): string {
+	const seat = seatParts(p);
+	const lines: string[] = [];
+	if (seat.engine) {
+		const name = [seat.engine, seat.model].filter(Boolean).join(' ');
+		lines.push(
+			`Running: ${name}${seat.how ? ` (${seat.how})` : ''}${seat.state ? ` · ${seat.state}` : ''}`
+		);
+		if (p?.model_was) {
+			const shell = (p.body || p.shell || '').split('/')[0];
+			lines.push(
+				`Model changed: the last body ran ${seat.engine} ${modelWord(shell, p.model_was)}.`
+			);
+		}
+	} else if (seat.state) lines.push(`Seat ${seat.state}`);
+	const choices = bodies?.choices ?? [];
+	if (choices.length) {
+		lines.push('', 'Bodies this install can run:');
+		for (const choice of choices) {
+			const shell = choice.split('/')[0];
+			const mark = choice === bodies?.default ? ' (default)' : '';
+			const row = (fuel ?? []).find((f) => f.shell === shell);
+			lines.push(`  ${bodyWords(choice)}${mark}: ${fuelWords(row)}`);
+		}
+	}
+	lines.push('', 'Ask brnrd to change it.');
+	return lines.join('\n');
+}
 
 // The resident row, as sentences. Empty when the index has no presence yet.
 export function residentText(p: Presence | undefined, fuel: Fuel[] | undefined): string[] {
@@ -218,6 +334,21 @@ export function residentClosed(
 	return { who, plan, pace, line };
 }
 
+// The header's room count. The loom measured the bytes on the last reap pass; a render does not walk rooms/.
+function roomSize(bytes: number): string {
+	if (bytes >= 1024 ** 3)
+		return `${(bytes / 1024 ** 3).toFixed(bytes >= 10 * 1024 ** 3 ? 0 : 1)} GB`;
+	if (bytes >= 1024 ** 2) return `${Math.round(bytes / 1024 ** 2)} MB`;
+	if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+	return `${bytes} B`;
+}
+
+export function roomLine(rooms: { count: number; bytes: number } | undefined): string {
+	if (!rooms || typeof rooms.count !== 'number' || typeof rooms.bytes !== 'number') return '';
+	const n = rooms.count;
+	return `${n} room${n === 1 ? '' : 's'} · ${roomSize(rooms.bytes)}`;
+}
+
 // The leading machine, and on hover every machine this install has heard of. `seen` is the newest router beat
 // that reached this install, not liveness: a peer's facts come through the shuttle a couple of minutes late.
 export function leadName(machines: Machine[] | undefined): string {
@@ -270,6 +401,10 @@ function assemble(index: Index, threads: Map<string, ThreadPart>, loose?: Wish[]
 				paused_at: time(v.paused_at) || undefined
 			};
 	}
+	const letters = [...byId.values()].sort(byAt);
+	for (const part of threads.values())
+		for (const letter of part.ask_sources ?? [])
+			if (dated(letter) && !byId.has(letter.id)) byId.set(letter.id, letter);
 	return {
 		goals: index.goals,
 		activity: index.activity,
@@ -277,14 +412,16 @@ function assemble(index: Index, threads: Map<string, ThreadPart>, loose?: Wish[]
 			.filter(([name]) => name.startsWith('conversation/'))
 			.sort(([a], [b]) => Number(a.slice(13)) - Number(b.slice(13))),
 		threads: index.threads.map((t) => join(t, threads.get(t.id))),
-		letters: [...byId.values()].sort(byAt),
+		letters,
 		byId,
 		wishes,
 		tools,
 		live,
 		fuel: [...new Map((index.fuel || []).map((s) => [s.shell, s])).values()],
 		presence: index.presence,
+		bodies: index.bodies,
 		machines: index.machines || [],
+		rooms: index.rooms,
 		faces: index.faces,
 		drafts: index.drafts,
 		closed_drafts: index.closed_drafts,
@@ -370,6 +507,9 @@ export class Store {
 	beads: Beads | null = null;
 	topics: Topic[] = [];
 	unthreaded: Wish[] = [];
+	yours: View | null = null;
+	work: View | null = null;
+	made: View | null = null;
 	held = new Map<string, string>();
 	private get: Get;
 	private loading: Promise<Beads> | null = null;
@@ -440,6 +580,18 @@ export class Store {
 		if (!index.parts.unthreaded) {
 			this.unthreaded = [];
 			this.held.delete('unthreaded');
+		}
+		for (const name of ['yours', 'work', 'made'] as const) {
+			const path = `view/${name}`;
+			const hash = index.parts[path];
+			if (hash && this.held.get(path) !== hash) {
+				this[name] = (await this.get(`${BASE}/${path}`)) as View;
+				this.held.set(path, hash);
+			}
+			if (!hash) {
+				this[name] = null;
+				this.held.delete(path);
+			}
 		}
 		this.index = index;
 		this.cold = null;
@@ -517,6 +669,9 @@ export class Store {
 			this.held.has('unthreaded') || index.parts.unthreaded ? this.unthreaded : undefined;
 		const m = assemble(index, this.threads, loose);
 		m.topics = this.topics;
+		if (this.yours) m.yours = this.yours;
+		if (this.work) m.work = this.work;
+		if (this.made) m.made = this.made;
 		if (!this.index) m.partial = true;
 		return m;
 	}

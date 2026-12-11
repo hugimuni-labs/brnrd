@@ -35,7 +35,8 @@ async function shot(B, name) {
 	await B.page.screenshot({ path: `${process.env.YOU_SHOTS}/${name}.png`, animations: 'disabled' });
 }
 
-for (const width of [390, 1280]) {
+// A desktop's chat is a standing column, not a sheet the seat opens: desk.e2e and chat.e2e read it there.
+for (const width of [390]) {
 	test(`The brnrd chat at ${width}px opens from the seat, starts at the newest, and loads older messages on scroll`, async () => {
 		const B = await open({ parts: talk(), viewport: { width, height: 844 } });
 		try {
@@ -81,3 +82,61 @@ for (const width of [390, 1280]) {
 		}
 	});
 }
+
+test('The brnrd chat at 1280px stands beside the places, starts at the newest, and loads older messages on scroll', async () => {
+	const B = await open({ parts: talk(), viewport: { width: 1280, height: 844 } });
+	try {
+		const { page } = B;
+		const chat = page.locator('.desk-chat');
+		const newest = chat.getByText('Line 1 of the report.', { exact: false });
+		await newest.waitFor();
+		await page.waitForFunction(() => {
+			const el = document.querySelector('.desk-chat .messages');
+			return el && el.scrollHeight - el.scrollTop - el.clientHeight < 4;
+		});
+		assert.equal(
+			B.requests.filter((p) => p.startsWith('/v1/loom/conversation/')).join(','),
+			'/v1/loom/conversation/1'
+		);
+		for (const text of await chat.locator('article').allInnerTexts())
+			assert.match(text, /\d\d:\d\d/);
+		await shot(B, 'you-1280');
+		await chat.locator('.messages').evaluate((el) => {
+			el.scrollTop = 0;
+		});
+		await chat.getByText('The first message is only in history.').waitFor();
+		assert.deepEqual(B.errors, []);
+	} finally {
+		await B.close();
+	}
+});
+
+// His 12404: the loom leaves `body` out of a letter with no words, and the chat must still draw.
+test('a message with no words draws in the chat at 1280px and 390px', async () => {
+	const parts = talk();
+	parts['conversation/1'].push({
+		id: 'in-bare',
+		at: at(212),
+		from: 'person:ada',
+		person: true,
+		threads: ['inbox']
+	});
+	for (const viewport of [
+		{ width: 1280, height: 844 },
+		{ width: 390, height: 844 }
+	]) {
+		const B = await open({ parts: structuredClone(parts), viewport });
+		try {
+			const { page } = B;
+			if (viewport.width < 800)
+				await page.getByRole('button', { name: 'Open brnrd', exact: true }).click();
+			const bare = page.locator('article[data-letter="in-bare"]');
+			await bare.waitFor({ timeout: 10_000 });
+			assert.equal(await bare.locator('.more').count(), 0);
+			assert.equal(await page.getByText('The board could not be drawn').count(), 0);
+			assert.deepEqual(B.errors, []);
+		} finally {
+			await B.close();
+		}
+	}
+});

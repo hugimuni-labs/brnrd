@@ -163,6 +163,51 @@ def test_webhook_fails_closed_on_a_non_ascii_secret_header(env):
     assert r.status_code == 403, r.text
 
 
+def test_start_on_a_chat_paired_to_another_account_names_the_way_out(env):
+    app, client, sends = env
+    old = _account(client)
+    old_repo = _repo(client, old, name="oldhome")
+    old_code = _tg_pair_code(client, old, old_repo)
+    assert client.post(
+        "/v1/webhooks/telegram", json=_message(555, f"/start {old_code}"), headers=_HDR
+    ).status_code == 200
+    new = brnrd_account_headers(
+        client.app, github_id="999", login="strayunicorn", email="sasha@example.com"
+    )
+    new_repo = _repo(client, new, name="newhome")
+    code = "PK-NEWR"
+    with app.state.SessionLocal() as db:
+        repo = db.get(Repo, new_repo)
+        db.add(TgPairCode(
+            id=ids.tg_pair_code_id(),
+            code=code,
+            account_id=repo.account_id,
+            repo_id=new_repo,
+            relay_text=code,
+            expires_at=datetime.now(timezone.utc) + timedelta(seconds=600),
+        ))
+        db.commit()
+        holder = db.get(Repo, old_repo).account_id
+    before = len(sends)
+    assert client.post(
+        "/v1/webhooks/telegram", json=_message(555, f"/start {code}"), headers=_HDR
+    ).status_code == 200
+    assert len(sends) == before + 1
+    text = sends[-1]["text"]
+    assert "already paired" in text and "revoke this chat" in text
+    assert "o…t" in text and "octocat" not in text
+    with app.state.SessionLocal() as db:
+        binding = db.execute(
+            select(ChannelRoute).where(ChannelRoute.channel_id == "555")
+        ).scalar_one()
+        assert binding.repo_id == old_repo and binding.account_id == holder
+        minted = db.execute(select(TgPairCode).where(TgPairCode.code == code)).scalar_one()
+        assert minted.consumed is False
+        bodies = [row.body or "" for row in db.execute(
+            select(Event).where(Event.repo_id == new_repo)).scalars()]
+    assert any("revoke this chat" in body for body in bodies)
+
+
 def test_start_binds_chat_and_confirms(env):
     app, client, sends = env
     acc = _account(client)
@@ -509,7 +554,8 @@ def test_no_daemon_online_gets_a_nudge_and_still_enqueues(env):
     )
     assert r.status_code == 200
     assert sends
-    assert "no brnrd of yours" in sends[0]["text"].lower()
+    assert sends[0]["text"].startswith("brnrd · automatic notice\n")
+    assert "No brnrd has checked in for this account yet." in sends[0]["text"]
     assert "account connect" in sends[0]["text"]
 
     with app.state.SessionLocal() as db:
@@ -573,15 +619,33 @@ def test_a_daemon_parked_in_its_long_poll_reads_online(env, monkeypatch):
     assert seen == [True], "a daemon inside its long-poll must read online to the webhook"
 
 
-def test_stale_daemon_heartbeat_names_last_seen_and_no_remedy(env):
-    """#1486 — the live incident: a *paired* account whose daemon has gone
-    quiet (asleep, offline, rebooting) is not the same as never-paired, and
-    every remedy `_NO_RUNNER_TEXT` names is destructive against a working
-    install that only needs to be left alone. Measured 2026-08-18: the
-    maintainer re-ran `brnrd account connect` on a healthy laptop because
-    this branch used to hand out that exact instruction. The negative
-    assertion on `account connect` is the whole point of the issue — this
-    reply must never suggest re-pairing a live account."""
+@pytest.mark.parametrize(
+    ("quiet_for", "expected_notices"),
+    [
+        pytest.param(timedelta(minutes=2, seconds=30), [], id="brief-restart"),
+        pytest.param(
+            timedelta(minutes=6),
+            [
+                "brnrd · automatic notice\n"
+                "Your message is saved. The brnrd on your computer last checked in 6 minutes ago "
+                "and is not answering right now. It may be asleep, offline or restarting. "
+                "Nothing to do: the reply comes when it is back."
+            ],
+            id="away-for-six-minutes",
+        ),
+        pytest.param(
+            timedelta(hours=1),
+            [
+                "brnrd · automatic notice\n"
+                "Your message is saved. The brnrd on your computer last checked in 1 hour ago "
+                "and is not answering right now. It may be asleep, offline or restarting. "
+                "Nothing to do: the reply comes when it is back."
+            ],
+            id="away-for-an-hour",
+        ),
+    ],
+)
+def test_stale_daemon_heartbeat_still_enqueues(env, quiet_for, expected_notices):
     app, client, sends = env
     acc = _account(client)
     rid = _repo(client, acc)
@@ -597,7 +661,7 @@ def test_stale_daemon_heartbeat_names_last_seen_and_no_remedy(env):
     # doesn't flip a flag announcing its own absence.
     with app.state.SessionLocal() as db:
         daemon = db.execute(select(Daemon)).scalar_one()
-        daemon.last_seen_at = datetime.now(timezone.utc) - timedelta(minutes=6)
+        daemon.last_seen_at = datetime.now(timezone.utc) - quiet_for
         db.commit()
 
     r = client.post(
@@ -606,26 +670,66 @@ def test_stale_daemon_heartbeat_names_last_seen_and_no_remedy(env):
         headers=_HDR,
     )
     assert r.status_code == 200
-    assert sends
-    text = sends[0]["text"]
-    assert "account connect" not in text, (
-        "the stale-heartbeat branch must never hand out the pairing remedy — "
-        "re-pairing a live account to fix a sleeping laptop is strictly worse "
-        "than waiting, and is exactly the live incident #1486 reports (the "
-        f"reply sent was: {text!r})"
-    )
-    assert "runners doctor" not in text, (
-        "no remedy at all is correct here, not a different remedy "
-        f"(the reply sent was: {text!r})"
-    )
-    assert "6 minutes ago" in text, (
-        "the reply must name when the daemon was last seen as a fact the "
-        f"reader can act on, not just claim it's unreachable (got: {text!r})"
-    )
+    assert [send["text"] for send in sends] == expected_notices
 
     with app.state.SessionLocal() as db:
         event = db.execute(select(Event).where(Event.source == "telegram")).scalar_one()
         assert event.body == "do the thing"  # still queued — a daemon that wakes up drains it
+
+
+def test_the_offline_notice_is_said_once_while_the_machine_is_quiet(env):
+    """Three messages to a quiet machine draw one notice, not three (the inbox's 5jsv1)."""
+    app, client, sends = env
+    acc = _account(client)
+    rid = _repo(client, acc)
+    code = _tg_pair_code(client, acc, rid)
+    client.post("/v1/webhooks/telegram", json=_message(555, f"/start {code}"), headers=_HDR)
+    sends.clear()
+    dmn = _daemon_headers(client, acc, rid)
+    _register_daemon(client, dmn)
+    with app.state.SessionLocal() as db:
+        daemon = db.execute(select(Daemon)).scalar_one()
+        daemon.last_seen_at = datetime.now(timezone.utc) - timedelta(minutes=6)
+        db.commit()
+    for n, text in enumerate(("one", "two", "three")):
+        assert client.post("/v1/webhooks/telegram", json=_message(555, text, message_id=50 + n),
+                           headers=_HDR).status_code == 200
+    assert len([s for s in sends if "not answering right now" in s["text"]]) == 1
+    assert len(sends) == 1
+    with app.state.SessionLocal() as db:
+        assert len(db.execute(select(Event).where(Event.source == "telegram")).scalars().all()) == 3
+
+
+def test_a_message_in_the_first_minutes_of_quiet_does_not_silence_the_notice(env):
+    """A message at 3 minutes of quiet draws no notice and must not hold back the one at 6 (the inbox's srm70)."""
+    app, client, sends = env
+    acc = _account(client)
+    rid = _repo(client, acc)
+    code = _tg_pair_code(client, acc, rid)
+    client.post("/v1/webhooks/telegram", json=_message(555, f"/start {code}"), headers=_HDR)
+    sends.clear()
+    dmn = _daemon_headers(client, acc, rid)
+    _register_daemon(client, dmn)
+
+    def quiet_for(minutes):
+        with app.state.SessionLocal() as db:
+            daemon = db.execute(select(Daemon)).scalar_one()
+            daemon.last_seen_at = datetime.now(timezone.utc) - timedelta(minutes=minutes)
+            db.commit()
+
+    quiet_for(3)
+    client.post("/v1/webhooks/telegram", json=_message(555, "early", message_id=60), headers=_HDR)
+    assert sends == []
+    with app.state.SessionLocal() as db:  # the first message was sent 3 minutes into the quiet
+        early = db.execute(select(Event).where(Event.body == "early")).scalar_one()
+        daemon = db.execute(select(Daemon)).scalar_one()
+        daemon.last_seen_at = daemon.last_seen_at - timedelta(minutes=3)
+        early.created_at = daemon.last_seen_at + timedelta(minutes=3)
+        db.commit()
+    client.post("/v1/webhooks/telegram", json=_message(555, "later", message_id=61), headers=_HDR)
+    client.post("/v1/webhooks/telegram", json=_message(555, "later still", message_id=62), headers=_HDR)
+    assert len([s for s in sends if "not answering right now" in s["text"]]) == 1
+    assert len(sends) == 1
 
 
 @pytest.mark.parametrize("reply_target", [None, 17])

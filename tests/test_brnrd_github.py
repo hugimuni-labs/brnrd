@@ -335,6 +335,8 @@ def test_named_unconnected_repo_uses_only_its_accounts_app_grant(env, monkeypatc
         assert response.headers["Cache-Control"] == "no-store"
     else:
         assert response.status_code == 404, response.text
+        detail = response.json()["detail"]
+        assert "personal/fresh-fork" in detail and "install the App" in detail
         assert seen == {}
 
 

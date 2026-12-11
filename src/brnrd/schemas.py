@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from types import UnionType
 from typing import Any, ClassVar, Literal, Union, get_args, get_origin
@@ -64,6 +65,7 @@ class PairStartRequest(BaseModel):
     # computer, and the repo is the loom's storage, never shown or picked.
     # Display-only, like `forge`.
     kind: str = ""
+    device_label: str = ""
     # A loom's terminal asked to show its board on brnrd.dev: the approve
     # page's board box starts ticked. The yes is the signed-in click.
     board: bool = False
@@ -608,8 +610,10 @@ class LoomLetterPost(BaseModel):
     """The board's composer: one letter to a loom thread, via the relay inbox."""
 
     thread: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")
-    text: str = Field(min_length=1, max_length=20_000)
+    text: str = Field(default="", max_length=20_000)
     body: str | None = Field(default=None, pattern=r"^[a-z0-9._-]+/[A-Za-z0-9._-]+$", max_length=128)
+    # Tokens ``POST /v1/loom/files`` answered: the letter's files, in the order picked.
+    files: list[str] = Field(default_factory=list, max_length=10)
     # The board's verdict on a delivered wish; the text is the person's word.
     wish: str | None = Field(default=None, pattern=r"^w-[A-Za-z0-9]{1,32}$")
     verdict: Literal["agree", "correct"] | None = None
@@ -617,18 +621,26 @@ class LoomLetterPost(BaseModel):
     from_draft: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$")
     # Held send, aside: the loom opens a small thread of its own for it, never the inbox (brr aside.py).
     aside: bool = False
-    ask_action: Literal["your-call", "later"] | None = None
+    # The ledger id of the letter this one answers: the loom binds it as a chat's reply (connector.reply_for_letter).
+    # The cloud holds no ledger, so an id naming no letter lands unbound at the loom rather than refused here.
+    re: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.:/%#-]{1,200}$")
+    ask_action: Literal["your-call", "later", "reopen", "done", "decline"] | None = None
     ask_request: str | None = None
 
-    @field_validator("text")
+    @field_validator("files")
     @classmethod
-    def _text_not_blank(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("text must not be blank")
+    def _files_are_tokens(cls, value: list[str]) -> list[str]:
+        if not all(isinstance(t, str) and re.fullmatch(r"[A-Za-z0-9_-]{16,64}", t) for t in value):
+            raise ValueError("files are upload tokens")
         return value
 
     @model_validator(mode="after")
     def _verdict_names_its_wish(self) -> "LoomLetterPost":
+        if not self.text.strip() and not self.files:
+            raise ValueError("text must not be blank")
+        if self.files and self.ask_action:
+            # The loopback board's own rule (board.Parts.send): one rule on both boards.
+            raise ValueError("an answer to an ask carries no file")
         from brr.loom.runtime.ask_actions import action_message_id
         if action_message_id(self.wish, self.ask_action, self.ask_request, verdict=self.verdict,
                              aside=self.aside, from_draft=self.from_draft, delivery_id=self.delivery_id):
@@ -1726,7 +1738,7 @@ class AccountDeletionOut(BaseModel):
 
 class LetterPresence(BaseModel):
     event_id: str = Field(min_length=1, max_length=64)
-    verb: Literal['seen', 'working']
+    verb: Literal['seen', 'working', 'disposed']
     on: bool = False
 
 

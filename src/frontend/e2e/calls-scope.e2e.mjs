@@ -1,7 +1,6 @@
-// The overview counts what waits on him over every thread; the inbox's folded line counts its own share and says so,
-// "1 of 2", so the two numbers on one screen read as one question at two scopes (live board, 2026-11-28: 18 and 15).
-// Opening that line opens the asks and the verdicts; the unmarked stay behind their own count until it is pressed
-// (his 11986: 290 cards on one tap).
+// Yours counts what waits on him over every thread, in one number on its tab: an ask raised in a thread counts beside
+// the conversation's, and a stale delivery waits behind nothing (live board, 2026-11-28: 18 and 15 at two scopes; the
+// desktop now shows the phone's one list, desk-flow).
 import { after, before, test } from 'node:test';
 import { equal } from 'node:assert/strict';
 import { open } from './harness.mjs';
@@ -35,31 +34,17 @@ const parts = () => {
 let B;
 before(async () => {
 	B = await open({ parts: parts() });
-	await B.page.waitForSelector('[data-column="inbox"] .cfold');
+	await B.page.locator('#overview [data-yours-wish]').first().waitFor();
 });
 after(() => B?.close());
 
-test('the inbox line counts its share of the overview’s asks, in the overview’s own number', async () => {
-	const sw = B.page.locator('#overview [data-focus-switch]');
-	equal(await sw.locator('[data-place="asks"]').getAttribute('data-count'), '2');
-	equal(await sw.locator('[data-place="judge"]').getAttribute('data-count'), '1');
-	equal(
-		await B.page.locator('[data-column="inbox"] .cfold').innerText(),
-		'▸ 1 of 2 asks · 1 to judge · 2 older to judge · 1 answered'
-	);
-});
-
-test('opening the line opens asks and verdicts; the unmarked open on their own count', async () => {
-	const col = B.page.locator('[data-column="inbox"]');
-	await col.locator('.cfold').first().click();
-	equal(await col.locator('.call').count(), 3, 'the ask, the verdict and the answered one');
-	equal(await col.locator('.cunmark').innerText(), '▸ 2 older to judge');
-	await col.locator('.cunmark').click();
-	equal(await col.locator('.call').count(), 5);
-	equal(await col.locator('.cunmark').count(), 0);
-	// shut and open again: the unmarked are behind their count once more
-	await col.locator('.cfold').first().click();
-	await col.locator('.cfold').first().click();
-	equal(await col.locator('.call').count(), 3);
+test('Yours counts the asks and the delivery over every thread, and no stale one', async () => {
+	const yours = B.page.locator('#overview [data-phone-place="yours"]');
+	equal(await yours.locator('strong').innerText(), '3');
+	const cards = await B.page
+		.locator('#overview [data-yours-wish]')
+		.evaluateAll((cs) => cs.map((c) => c.dataset.yoursWish).sort());
+	equal(cards.join(), ['w-bravo0000000', 'w-charlie0000000', 'w-delta0000000'].join());
+	equal(await B.page.locator('#overview [data-yours-wish^="w-stale"]').count(), 0);
 	equal(B.errors.length, 0, B.errors.join('\n'));
 });

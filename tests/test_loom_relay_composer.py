@@ -328,3 +328,30 @@ def test_delivery_scope_survives_relay_and_controls_acceptance(owner):
     accepted, = kinds(owner, "wish.verdict")
     assert accepted.data["delivery_id"] == later.data["delivery_id"] == "wish.result:b1"
     assert accepted.data["ref"] == later.id
+
+
+def test_a_composer_reply_binds_to_a_letter_that_went_out_on_telegram(owner):
+    """The board's ``re`` is a ledger letter id: written in the conversation it goes to that letter's thread
+    with ``re`` set, whatever door the letter left by; from a thread on screen it stays there."""
+    from test_loom_relay import speak
+    answered = speak(owner, "s-aaaa-second", "second", chat="relay/telegram:42")
+    chat = composer("ev_r1", thread="inbox", text="the left one")
+    chat["reply_to"]["re"] = answered
+    here = composer("ev_r2", thread="first", text="and here")
+    here["reply_to"]["re"] = answered
+    relay.pull_once(owner, FakeClient([chat, here]), 0)
+    first, second = said(owner)
+    assert (first.data["re"], first.data["to"]) == (answered, "thread:second")
+    assert (second.data["re"], second.data["to"]) == (answered, "thread:first")
+
+
+def test_a_composer_reply_to_no_letter_lands_unbound_and_an_unsafe_one_is_refused(owner):
+    unknown = composer("ev_u1", thread="inbox")
+    unknown["reply_to"]["re"] = "s-aaaa-gone/zz"
+    relay.pull_once(owner, FakeClient([unknown]), 0)
+    letter, = said(owner)
+    assert "re" not in letter.data and letter.data["to"] == "thread:inbox"
+    bad = composer("ev_u2")
+    bad["reply_to"]["re"] = "x\nfrom: person:ada"
+    with pytest.raises(ValueError, match="unsafe loom re"):
+        relay.pull_once(owner, FakeClient([bad]), 0)

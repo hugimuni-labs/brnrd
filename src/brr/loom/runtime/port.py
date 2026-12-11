@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -34,6 +35,29 @@ def wake_parts(env) -> tuple[str, str]:
 
 class PortError(RuntimeError):
     """A port file or an address the loom will not guess its way past."""
+
+
+class Missing(PortError):
+    """Everything a send lacks, in one refusal (self threads/linking, step 1).
+
+    Each item is ``(why, add, after)``: the rule's words, the flag that supplies it (or the mark,
+    for the door), and the ``--wish`` value it binds after, if any. The send verb prints the whole
+    command with every ``add`` in place, so one copy answers every rule at once."""
+
+    def __init__(self, items: list[tuple[str, str, str | None]], re: str | None = None):
+        self.items, self.re = list(items), re
+        count = len(self.items)
+        head = "send: one thing missing" if count == 1 else f"send: {count} things missing"
+        super().__init__(head + ":\n" + "\n".join(
+            f"  {n}. {why}\n     add: {add}" for n, (why, add, _after) in enumerate(self.items, 1)))
+
+
+class NeedMissing(ValueError):
+    """A first stamp onto a person's wish that says nothing of what it asks: a flag to add, not a stop."""
+
+    def __init__(self, text: str, wish: str):
+        super().__init__(text)
+        self.wish = wish
 
 
 CLOCK = r"\d{4}-\d\d-\d\d \d\d:\d\dZ"
@@ -304,6 +328,30 @@ def _letter_lines(letter: Fact, reply: str, compact: bool,
 MOVING = frozenset({"working", "holding", "paced", "pending", "unidentified"})
 
 
+@dataclass
+class BoundaryText:
+    """A rendered boundary with slots for the two accounting fields."""
+
+    header: str
+    status: str
+    before_over: str
+    after_over: str
+    _display: tuple[str, str] | None = field(default=None, init=False)
+    _text: str = field(default="", init=False)
+
+    def with_budget(self, budget: str = "", over: str = "") -> str:
+        display = (budget, over)
+        if self._display != display:
+            budget_suffix = f" · {budget}" if budget else ""
+            over_line = f"{over}\n" if over else ""
+            self._text = (
+                f"{self.header}{budget_suffix}{self.status}\n"
+                f"{self.before_over}{over_line}{self.after_over}"
+            )
+            self._display = display
+        return self._text
+
+
 def render_boundary(strand: str, gen: int, thread: str, letters: list[Fact],
                     shown: set[str], sender_threads: dict[str, str], fuel: str = "",
                     settled: str | None = None,
@@ -318,7 +366,8 @@ def render_boundary(strand: str, gen: int, thread: str, letters: list[Fact],
                     done: str = "", room: str = "", cited: str = "", idle: str = "",
                     park_reminder: str = "", next_wake: str = "",
                     waits: tuple[str, ...] | list[str] = (), held_next: str = "",
-                    rest_price: str = "", pace: str = "") -> str:
+                    rest_price: str = "", pace: str = "",
+                    defer_budget: bool = False) -> str | BoundaryText:
     """Shown letters keep their first line, reply context and attachments when compacted.
 
     ``budget`` sits before the plan: the jack compares what follows `` · plan ``,
@@ -332,8 +381,7 @@ def render_boundary(strand: str, gen: int, thread: str, letters: list[Fact],
         f"<!-- port {strand} gen {gen} · {clock()} · owed "
         + " ".join(str(letter.data['id']) for letter in letters) + " -->",
         f"status: thread {thread}"
-        + (f" · {fuel}" if fuel else "") + (f" · {budget}" if budget else "")
-        + (f" · {plan}" if plan else ""),
+        + (f" · {fuel}" if fuel else ""),
         "owed:",
     ]
     lines[2:2] = waits
@@ -361,8 +409,8 @@ def render_boundary(strand: str, gen: int, thread: str, letters: list[Fact],
     if face:
         # Its own line, never after `` · plan``: a proposal is not news that wakes a held body.
         lines.insert(2, face)
-    if over:
-        lines.insert(2, over)
+    over_slot = object()
+    lines.insert(2, over_slot)
     if repaired:
         lines.insert(2, repaired)
     if library:
@@ -416,7 +464,14 @@ def render_boundary(strand: str, gen: int, thread: str, letters: list[Fact],
     if held_next:
         lines.append(f"held next: {held_next}")
     lines.append("")
-    return "\n".join(lines)
+    over_index = lines.index(over_slot)
+    text = BoundaryText(
+        "\n".join(lines[:2]),
+        f" · {plan}" if plan else "",
+        "".join(f"{line}\n" for line in lines[2:over_index]),
+        "\n".join(lines[over_index + 1:]),
+    )
+    return text if defer_budget else text.with_budget(budget, over)
 
 
 def parse_frontmatter(text: str) -> dict[str, str]:
@@ -488,6 +543,22 @@ def _full_re(room: Path, re: str) -> str:
         return re
     matches = [item for item in ids if item.endswith("/" + re)]
     return matches[0] if len(matches) == 1 else re
+
+
+def _letter_re(letters: dict, re: str) -> str:
+    """``--re`` in any form the loom prints (ids.matches) as the one full letter id it names.
+
+    A whole id the ledger does not hold passes as given, as it always has: a notice (``loom/…``), a
+    reply naming a letter held elsewhere (``<strand>/<stem>``, ``cloud:…``). A short form that
+    names several letters, or a prefix (``draft-06e4``) that names none, is refused with the
+    closest letters and their first lines."""
+    from .ids import PREFIX_MIN, letter_pool, matches, refusal
+    found = matches(letters, re)
+    if len(found) == 1:
+        return found[0]
+    if not found and ("/" in re or ":" in re or len(re) < PREFIX_MIN):
+        return re
+    raise PortError("send --re: " + refusal("letter", re, found, letter_pool(letters)))
 
 
 _CLEAN_KINDS = frozenset({"found", "done", "failed", "question", "proposal"})
@@ -669,6 +740,26 @@ def _refuse_unopened(room: Path, re: str) -> None:
         + ". It is part of the letter: open it, then send again (a second send goes as written).")
 
 
+def _newest_router(facts) -> tuple[int, str] | None:
+    """The newest router gen this ledger shows, and the install that holds it."""
+    from .ledger import kind_facts
+    newest = None
+    for fact in kind_facts(facts, "router"):
+        try:
+            gen = int(fact.data["gen"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if newest is None or gen > newest[0]:
+            newest = (gen, str(fact.data.get("install") or ""))
+    return newest
+
+
+def _newest_router_gen(facts) -> int | None:
+    """The newest router gen this ledger shows: what a channel letter is drafted under."""
+    newest = _newest_router(facts)
+    return newest[0] if newest else None
+
+
 def write_send(room: Path, *, to: str, sender: str, body: str = "",
                re: str | None = None, note: str | None = None,
                clean: bool = False, kind: str | None = None,
@@ -679,9 +770,12 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
                wish: str | tuple | list | None = None,
                budget: int | None = None, chatter: list[str] | None = None,
                echo: list[str] | None = None, reopen: bool = False,
-               ask_for: str | None = None, attach: str | None = None,
+               ask_for: str | None = None, choices: tuple[str, ...] | list[str] = (),
+               attach: str | None = None,
                triage: tuple[str, str] | None = None, receipt: bool = False,
-               may_deliver: bool = False, page: tuple[str, str] | None = None) -> str:
+               may_deliver: bool = False, page: tuple[str, str] | None = None,
+               without: str | None = None, not_answer: tuple[str, ...] | list[str] | None = None,
+               notification: tuple[str, str] | None = None) -> str:
     """Write one letter (or note) into port/out, with the wish stamps it carries.
 
     ``receipt`` is the loom's own letter for a verified delivery (verbs_wishes): its words are
@@ -703,6 +797,9 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
     for a correction, a silent letter or a held one.
     """
     home = home_of_room(Path(room))
+    queued, captured = False, None
+    # Every rule that a flag answers is collected here and refused once, before anything is written.
+    missing: list[tuple[str, str, str | None]] = []
     if re and re.startswith("draft:"):
         raise PortError("send: a draft accepts only a draft comment")
     if spend and body_choice is not None:
@@ -713,10 +810,28 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         from .mark import door_refusal
         refusal = door_refusal(room) if note is None and reincarnate is None and not receipt else None
         if refusal:
-            raise PortError("send: " + refusal)
-        if _fenced(home, read_facts(home)):
+            missing.append((refusal, 'BRNRD_SAY="final · <what> · <letter it serves>" before the command', None))
+        from .loom import _handed_away
+        seen = read_facts(home)
+        if _handed_away(home, seen):
             raise PortError(
-                "send: this machine lost the inbox lease; a letter to a person "
+                "send: this machine handed the inbox lease to another; a letter to a person "
+                "would go out from here. Send to a thread or land with send-self."
+            )
+        # A lapse is not a refusal: the words are kept in port/out (the reaper
+        # leaves a room whose outbox is not empty) under the router gen seen
+        # now. The loom sends them once this install holds every gen since
+        # (Router._held_since); another install's gen in between holds them
+        # for review as stale-speech, never re-stamped. Only this install's
+        # own lapse queues: once another install's gen is the newest here, a
+        # gen stamped now would be the new holder's, and it would send at once.
+        queued = _fenced(home, seen)
+        newest = _newest_router(seen)
+        captured = newest[0] if newest else None
+        if queued and (newest is None or newest[1] != home.install_id()):
+            held = f"router gen {newest[0]} is {newest[1] or 'unknown'}'s" if newest else "no router gen is known"
+            raise PortError(
+                f"send: this machine does not hold the inbox lease ({held}); a letter to a person "
                 "would go out from here. Send to a thread or land with send-self."
             )
     opening = None
@@ -811,7 +926,7 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         raise PortError(OPEN_NEEDS_WISH)
     stem = mint(5)
     letter_id = f"{sender}/{stem}"
-    wish_stamps, results, cited = [], [], set()
+    wish_stamps, results, cited, need_rows = [], [], set(), []
     letters: dict = {}
     if triage is not None:
         from .dispositions import triage as triage_field
@@ -829,17 +944,20 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         if branch == "held" and (note is not None or not body.strip()):
             raise PortError("send --hold is the check through a second path: a letter with words, never a --note")
     if asked or chatter is not None or re:
-        from .dispositions import letter_index, resolve, result_of, say_of
+        from .dispositions import letter_index, result_of, say_of
         from .ledger import read_facts
         facts = read_facts(home)
         letters = letter_index(facts)
+        if re and re not in letters:
+            re = _letter_re(letters, re)
     if chatter is not None:
+        from .dispositions import resolve_or_refuse
         named = []
         for raw in chatter:
-            ident = resolve(letters, raw)
-            if ident is None:
-                raise PortError(f"send --chatter: no letter {raw}")
-            named.append(ident)
+            try:
+                named.append(resolve_or_refuse(letters, raw))
+            except ValueError as exc:
+                raise PortError(f"send --chatter: {exc}") from exc
         if not chatter and not re and not is_channel(to):
             raise PortError("send --chatter names the letters it cites, or needs --re")
         # A bare --chatter cites the --re letter; a notice it answers is no letter and cites nothing.
@@ -853,8 +971,10 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         from .verbs_wishes import say_span, wish_fact
         from .wishes import Say
         if not re and opening is None:
-            raise PortError("send --wish requires --re <the letter it answers>, unless the letter opens a thread; "
-                            "to name a wish in a follow-up without stamping one, write &<w-id> in the body")
+            missing.append(("--wish stamps the letter it answers, unless the letter opens a thread; "
+                            "to name a wish in a follow-up without stamping one, write &<w-id> in the body",
+                            "--re <id>", None))
+            asked = []
         line = next((l.strip() for l in (note or body).splitlines() if l.strip()), letter_id)[:160]
         for item in asked:
             value = item["value"]
@@ -871,13 +991,33 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
                 stamp = wish_fact(facts, by="strand:" + sender, ident=ident, says=says, line=wished,
                                   thread=opening or (own_thread(Path(room)) if ident == "new" else None))
                 admit(stamp)
+                try:
+                    rows = _need_facts(facts, stamp, item, re, letters, says, sender)
+                except NeedMissing as exc:
+                    missing.append((str(exc), '--need "<words>" (or --no-need)', value))
+                    rows = []
+                for row in rows:
+                    admit(row)
+                need_rows += rows
                 refs_of = [result_of(raw) for raw in item.get("refs") or ()]
             except ValueError as exc:
                 raise PortError(f"send: {exc}") from exc
             if item.get("answered"):
                 if note is not None:
                     raise PortError("send --answered: a note has no words to be the receipt")
-                refs_of.append({"kind": "letter", "ref": letter_id, "delivered": True})
+                answer = {"kind": "letter", "ref": letter_id, "delivered": True}
+                from .needs import refuse_held
+                from .wishes import wishes as fold
+                held_wish = fold([*facts, stamp, *need_rows]).get(stamp.data["wish"])
+                try:
+                    named = refuse_held(held_wish, item.get("not_yet")) if held_wish is not None else []
+                except ValueError as exc:
+                    raise PortError(f"send --answered: {exc}") from exc
+                if named:
+                    answer["not_yet"] = [r["n"] for r in named]
+                refs_of.append(answer)
+            elif item.get("not_yet"):
+                raise PortError("send: --not-yet names what a delivery leaves; it goes with --answered")
             if pictured:
                 # A picture or page sent to a person is a round of the wish it names.
                 refs_of.append({"kind": "round", "ref": letter_id})
@@ -888,13 +1028,27 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
                 results.append(fact)
             cited.update(say.letter for say in says)
             wish_stamps.append(stamp)
-            if echo is not None and ident == "new":
-                from .wishes import steer_candidates, wishes
-                beside = [w.id for w in steer_candidates(wishes(facts), stamp.data["thread"])]
-                if beside:
-                    echo.append(f"new {stamp.data['wish']} beside open {', '.join(beside)}: "
-                                f"if it steers one, say so on it: wish {beside[0]} --say "
-                                f"{says[0].letter if says else letter_id}")
+            from .wishes import _person as said_by_person
+            placed = [say.letter for say in says if say.letter in letters and said_by_person(letters[say.letter])]
+            if placed:
+                # Placing a person's letter (linking design, rule 1): strong signals warn, words only offer.
+                from .placing import disagree, offer_line, same_as, signals
+                from .wishes import wishes as fold_wishes
+                found = fold_wishes(facts)
+                sigs = signals(facts, placed[0], found=found, letters=letters)
+                warning = disagree(sigs, stamp.data["wish"], placed[0])
+                if warning and echo is not None:
+                    echo.append(warning)
+                if ident == "new":
+                    candidates = same_as(found, stamp.data["wish"], wished or "")
+                    if candidates:
+                        offer = Fact(kind="wish.same", by="strand:" + sender, id="wish.same:" + mint(12),
+                                     data={"wish": stamp.data["wish"], "candidates": candidates,
+                                           "letter": placed[0]})
+                        admit(offer)
+                        need_rows.append(offer)
+                        if echo is not None:
+                            echo.append(offer_line(found, stamp.data["wish"], candidates))
             if echo is not None:
                 from .dispositions import echo as echo_line
                 echo.append(echo_line(stamp.data["wish"], says, [
@@ -916,9 +1070,10 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         from .project import sender_threads
         if is_person(letters[re]) and sender_threads(facts).get(sender) == home.main_thread():
             try:
-                carried = _carried(home, facts, wish_stamps, re, thread_of(to), sender)
+                carried, rows = _carried(home, facts, wish_stamps, re, thread_of(to), sender, without=without)
             except ValueError as exc:
                 raise PortError(f"send: {exc}") from exc
+            need_rows += rows
             wish_stamps += carried
             if echo is not None:
                 echo += [f"{s.data['wish']} → thread:{s.data['thread']}" if s.id.startswith("wish:")
@@ -930,14 +1085,17 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
             from .project import sender_threads
             from .wishes import steers_refusal, wishes
             steer = steers_refusal(wishes(facts), sender_threads(facts).get(sender))
-            raise PortError(
-                f"send: {re} is a person letter with no disposition yet; "
+            missing.append((
+                f"{re} is a person letter with no disposition yet; "
                 + (steer + '--wish new:"<line>"' if steer else 'carry one: --wish <w-id>|new:"<line>"')
-                + ' [--says "quote"] [--ref kind:ref] [--answered]; --chatter if it wants nothing;'
+                + ' [--says "quote"] [--ref kind:ref] [--answered [--not-yet N,N]];'
+                + ' a later letter onto a wish adds --need "<words>" or --no-need; --chatter if it wants nothing;'
                 ' --correction <path> if it changes a page, scar or README;'
                 ' --silent joke|test|mistake with one word or a --note;'
                 ' --hold out-of-pattern|sender-mismatch with the check, when it is irreversible and unlike them'
-                ' or not them (out of pattern but reversible: --wish, and say it loudly)')
+                ' or not them (out of pattern but reversible: --wish, and say it loudly)',
+                '--wish <w-id> --need "<words>" (an existing wish; --no-need if it asks nothing new)'
+                ' | --wish new:"<line>" | --chatter', None))
     if echo is not None and re in letters and not asked and reincarnate is None:
         from .dispositions import is_person
         from .wishes import untouched_line, wishes
@@ -946,7 +1104,7 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
             from .project import sender_threads
             echo.append(untouched_line(found, sender_threads(facts).get(sender), re,
                                        str(letters[re].data.get("body") or "")))
-    links, misses = [], []
+    links, misses, concerns = [], [], []
     if refs_mod.tokens(note or body):
         from .ledger import read_facts
         from .lifecycle import main_snapshot
@@ -961,9 +1119,10 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
             and not re and not asked and not chatter and not links):
         from .ledger import read_facts
         latest = _latest_between(read_facts(home), sender, to)
-        raise PortError(f"send: a letter to {to} cites nothing. A follow-up answers the letter it follows: "
+        missing.append((f"a letter to {to} cites nothing. A follow-up answers the letter it follows: "
                         + (f"--re {latest} (the latest between you)" if latest else "--re <id>")
-                        + ", or names what it is about with an &ref in the body (&<w-id>, &<letter>)")
+                        + ", or names what it is about with an &ref in the body (&<w-id>, &<letter>)",
+                        f"--re {latest}" if latest else "--re <id>", None))
     if is_channel(to) and note is None and reincarnate is None:
         from .ledger import read_facts
         from .project import sender_threads
@@ -974,15 +1133,45 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
             refuse(facts, Path(room), links)
             ask = None if chatter is not None else capture(
                 facts, by="strand:" + sender, thread=sender_threads(facts).get(sender),
-                main=home.main_thread(), body=body, links=links, ask_for=ask_for)
+                main=home.main_thread(), body=body, links=links, ask_for=ask_for,
+                choices=choices)
         except ValueError as exc:
             raise PortError(str(exc) if isinstance(exc, RaiseError) else f"send: {exc}") from exc
+        if ask is None and choices:
+            raise PortError("send: --choice names the replies of the ask this letter files, and it files none "
+                            "(it raises an ask already open, or asks nothing): restate that ask's choices with "
+                            "`ask \"<its line>\" --for <wish> --choice …`")
         if ask is not None:
             admit(ask)
             wish_stamps.append(ask)
             links.append(ask.data["wish"])
             if echo is not None:
                 echo.append(f"ask {ask.data['wish']} under {ask.data['parent']}: {ask.data['line']}")
+        from .raises import about as ask_about
+        from .wishes import wishes as all_wishes
+        concerns = ask_about(all_wishes(facts), sender_threads(facts).get(sender), links)
+    # Only the send verb passes not_answer: the loom's own letters (receipts, relays) are never asked.
+    if re in letters and not_answer is not None:
+        from .raises import ask_lines, unsettled
+        from .wishes import wishes as all_wishes
+        open_asks = unsettled(all_wishes(facts), letters, re,
+                              {*not_answer, *(item["value"] for item in asked)} - {"all"})
+        if "all" in not_answer:
+            # The judgement stays, the typing goes: 'all' settles every ask listed, and prints them as it passes.
+            not_answer = [a for a in not_answer if a != "all"] + [a.id for a in open_asks]
+            if open_asks and echo is not None:
+                echo += [f"not answering {len(open_asks)} ask(s), each stays open:", *ask_lines(open_asks)]
+            open_asks = []
+        if open_asks:
+            missing.append((
+                f"{re} replies to a letter that carried {len(open_asks)} open ask(s); say for each whether it answers"
+                " (newest first, oldest last):\n" + "\n".join(ask_lines(open_asks))
+                + "\n--wish <ask> stamps the letter on it as the answer; --not-answer <ask> if it does not;"
+                " --not-answer all for every one listed that it does not answer",
+                " ".join(f"--not-answer {a.id}" for a in open_asks)
+                + " (or --wish <ask> for one it answers)", None))
+    if missing:
+        raise Missing(missing, re)
     if misses:
         if echo is not None:
             echo.append(refs_mod.miss_words(misses))
@@ -999,6 +1188,10 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         "kind": "note" if note is not None else "letter",
         "id": letter_id, "to": to, "from": sender,
     }
+    if notification is not None:
+        fields["notification_kind"], fields["notification_ref"] = notification
+    if is_channel(to) and note is None and captured is not None:
+        fields["router_gen"] = str(captured)
     if re and note is None and body.strip() and re in letters:
         from .dispositions import is_person
         if is_person(letters[re]):
@@ -1015,6 +1208,10 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         fields["triage"] = triage
     if links:
         fields["links"] = " ".join(links)
+    if concerns:
+        fields["about"] = " ".join(concerns)
+    if not_answer:
+        fields["not_answer"] = " ".join(not_answer)
     if reincarnate:
         fields["reincarnate"] = reincarnate
     if attach:
@@ -1062,6 +1259,8 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
             append(home, fact)
         for stamp in wish_stamps:
             append(home, stamp)
+        for row in need_rows:
+            append(home, row)
     if results:
         from .ledger import append
         for result in results:
@@ -1070,6 +1269,10 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         # The send door: a letter to a person's channel, recorded with its mark (refused above without one).
         from .audit import passage
         passage(Path(room), "send", "letter", to)
+        if queued:
+            print(f"Queued for delivery: this install's inbox lease (router gen {captured}) has lapsed. "
+                  "The letter goes out when this install holds the lease again; if another machine "
+                  "takes over first, it is held for review and sent by no one.", file=sys.stderr)
     return letter_id
 
 
@@ -1127,19 +1330,52 @@ def _inferred_round(facts, answers: str, letter_id: str, sender: str, body: str,
     return [fact]
 
 
-def _carried(home, facts, stamped, re, target, sender) -> list:
+def _need_facts(facts, stamp, item, re, letters, says, sender) -> list:
+    """``--need`` rows for one ``--wish`` group, or the refusal of a first stamp that says none.
+
+    The first stamp of a person's letter onto an existing wish must add a row, change
+    one (``7:"<words>"``) or say the letter asks nothing new of it (``--no-need``)."""
+    from .dispositions import is_person
+    from .needs import birth_facts
+    from .wishes import Wish, wishes
+    needs, no_need = list(item.get("needs") or ()), bool(item.get("no_need"))
+    ident = stamp.data["wish"]
+    if needs and no_need:
+        raise ValueError(f"--wish {ident}: --need or --no-need, not both")
+    if no_need:
+        from .needs import remind_no_need
+        remind_no_need(wishes(facts).get(ident))
+    if not needs:
+        # A birth is exempt: its line is what the letter asks, and the loom drafts no row from it.
+        if not no_need and stamp.id != ident and re in letters and is_person(letters[re]):
+            known = wishes(facts).get(ident)
+            if (known is not None and known.sender != "resident"
+                    and not any(say.letter == re for say in known.says)):
+                raise NeedMissing(
+                    f"--wish {ident}: the first stamp of {re} onto it says what it asks of the wish: "
+                    '--need "<words>" (a new row), --need <n>:"<words>" (row n changed), '
+                    "or --no-need (it asks nothing new)", ident)
+        return []
+    wish = wishes(facts).get(ident) or Wish(ident)
+    source = says[0].row() if says else {"proposal": True}
+    return birth_facts(wish, needs, by="strand:" + sender, source=source)
+
+
+def _carried(home, facts, stamped, re, target, sender, without=None) -> tuple[list, list]:
     """The home thread forwarding a person letter carries the wish it says.
 
-    The first forward moves the wish to the target thread; a later forward of
-    the same letter, once the wish has left home, makes a child wish there.
+    The first forward moves the wish to the target thread, rows and all; a later
+    forward of the same letter, once the wish has left home, makes a child wish
+    there, which takes the parent's waiting rows (``--without`` leaves some out).
     """
+    from .needs import carried_facts, numbers
     from .registry import admit
     from .verbs_wishes import say_span, wish_fact
     from .wishes import wishes
     seen = [*facts, *stamped]
     known = wishes(seen)
     says_re = {w.id for w in known.values() if any(say.letter == re for say in w.says)}
-    out = []
+    out, rows = [], []
     for ident in sorted(says_re):
         wish = known[ident]
         if wish.parent in says_re or wish.thread == target or any(
@@ -1150,17 +1386,37 @@ def _carried(home, facts, stamped, re, target, sender) -> list:
         else:
             stamp = wish_fact(seen, by="strand:" + sender, ident="new", line=wish.line,
                               thread=target, parent=ident, says=[say_span(re, facts)])
+            for row in carried_facts(wish, stamp.data["wish"], by="strand:" + sender,
+                                     without=numbers(without) if without else ()):
+                admit(row)
+                rows.append(row)
         admit(stamp)
         out.append(stamp)
-    return out
+    return out, rows
 
 
 def write_reincarnate(room: Path, why: str, *, fresh: bool = False,
                       cites: str | None = None, carry: str | None = None,
-                      friction: dict | None = None) -> str:
-    """Record a molt using the existing reincarnate wire and ledger kind."""
+                      friction: dict | None = None, body: str | None = None,
+                      reason: str | None = None) -> str:
+    """Record a molt using the existing reincarnate wire and ledger kind.
+
+    ``body`` names the successor's ``shell/core`` and ``reason`` says why: the
+    next lease on this thread runs it, and the board says "chosen by brnrd".
+    """
     if not why:
         raise PortError("molt: --why is empty")
+    if body is not None:
+        from .adapters import body_label, parse_body
+        try:
+            body = body_label(*parse_body(body))
+        except ValueError as exc:
+            raise PortError(f"molt: {exc}") from exc
+        reason = " ".join(str(reason or "").split())
+        if not reason:
+            raise PortError('molt: --body needs --reason "<why this body>"')
+    elif reason:
+        raise PortError("molt: --reason explains a --body")
     from .ledger import read_facts
     from .project import sender_threads
     from .merge import send_to_self
@@ -1181,6 +1437,11 @@ def write_reincarnate(room: Path, why: str, *, fresh: bool = False,
         from .friction import check as check_friction
         friction = dict(friction, **dict(zip(("line", "at"), check_friction(
             home, friction["line"], friction.get("sink"), friction.get("at")))))
+    from .blocks import refusal as blocked
+    # Before anything lands, and for --fresh too: a person said not yet.
+    said = blocked(facts, thread)
+    if said:
+        raise PortError(said)
     from .wishes import owed_lefts, wishes
     owed = owed_lefts(wishes(facts), facts, thread, strand)
     if owed:
@@ -1214,6 +1475,10 @@ def write_reincarnate(room: Path, why: str, *, fresh: bool = False,
         fields["fresh"] = "true"
     if cites:
         fields["cites"] = cites
+    if body is not None:
+        # `body` in a port file is its text; the choice travels as `next_body`.
+        fields["next_body"] = body
+        fields["body_reason"] = reason
     if friction is not None:
         from .friction import room_gen, facts_for
         from .ledger import append
@@ -1373,6 +1638,10 @@ def fact_from_port(fm: dict[str, str], strand: str, gen: int | None,
             data["triage"] = fm["triage"]
         if fm.get("links"):
             data["links"] = fm["links"].split()
+        if fm.get("about"):
+            data["about"] = fm["about"].split()
+        if fm.get("not_answer"):
+            data["not_answer"] = fm["not_answer"].split()
         if fm.get("edit"):
             data["edit"] = fm["edit"]
         if fm.get("attach"):
@@ -1404,6 +1673,11 @@ def fact_from_port(fm: dict[str, str], strand: str, gen: int | None,
                 data["label"] = sender.as_dict()
         if fm.get("sent_at"):
             data["sent_at"] = float(fm["sent_at"])
+        if fm.get("router_gen") and is_channel(data["to"]):
+            try:
+                data["router_gen"] = int(fm["router_gen"])
+            except ValueError as exc:
+                raise PortError(f"letter {fact_id}: router_gen {fm['router_gen']!r} is not a gen") from exc
         return Fact(kind="letter", by=f"strand:{strand}", data=data, id=fact_id)
     if kind == "note":
         if not fm.get("re") or not fm.get("note"):
@@ -1422,7 +1696,8 @@ def fact_from_port(fm: dict[str, str], strand: str, gen: int | None,
             raise PortError(f"shown {fact_id} has no gen")
         return Fact(
             kind="shown", by=f"strand:{strand}", id=fact_id,
-            data={"strand": owner, "gen": int(fm["gen"]), "ids": fm.get("ids", "").split()},
+            data={"strand": owner, "gen": int(fm["gen"]), "ids": fm.get("ids", "").split(),
+                  **({"read": fm["read"].split()} if fm.get("read") else {})},
         )
     if kind == "left-asked":
         # The jack refused a stop on these wishes; once asked, the next stop passes.
@@ -1438,6 +1713,7 @@ def fact_from_port(fm: dict[str, str], strand: str, gen: int | None,
                   **({"cites": fm["cites"]} if fm.get("cites") else {}),
                   **({"context": int(fm["context"])} if fm.get("context", "").isdigit() else {}),
                   **({"carry": fm["carry"]} if "carry" in fm else {}),
+                  **({"body": fm["next_body"], "body_reason": fm.get("body_reason", "")} if fm.get("next_body") else {}),
                   **({"friction": {"id": fm["friction"], "line": fm.get("friction_line", ""),
                                    "sink": fm.get("friction_sink", "")}} if fm.get("friction") else {})},
         )

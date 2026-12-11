@@ -313,6 +313,12 @@ def shell_act(command: str) -> Act:
     return Act(frozenset(verbs), text)
 
 
+def prose_act(text: str) -> Act:
+    """A letter or a wish line as the matcher reads it: every word counts as named, since
+    prose has no program to be the verb."""
+    return Act(frozenset(w.lower() for w in re.findall(r"[A-Za-z][A-Za-z0-9_-]*", text)), text)
+
+
 def act(payload: dict) -> Act:
     """What a call does: its command's verbs and objects, a file's path, a page's host; never
     its result, a message it carries or a pattern it searches for."""
@@ -421,8 +427,33 @@ def _hand_key(payload: dict) -> str | None:
     return None
 
 
+# Per-note stamps, beside the program and host keys: ``{path: {worked, blocked, why, by}}``.
+NOTES = "/notes"
+
+
+def _own(found: list[tuple[Note, str]], done: Act) -> list[Note]:
+    """The notes a call is about: a note alone of its kind (limb or not), else each with a
+    phrase no other touched note of its kind shares. An ``osascript`` call that names
+    ``brnrd.dev`` is the Safari limb's, not the Amazon limb's that also lists ``osascript``;
+    a call that names only what both share is neither's. A scar that shares a limb's phrase
+    takes nothing from the limb."""
+    hits = {n.path: {p.lower() for p in n.phrases if _hit(p, done)} for n, _ in found}
+
+    def limb(path: str) -> bool:
+        return path.startswith(LIMBS)
+
+    out = []
+    for note, _ in found:
+        others = set().union(*(h for path, h in hits.items()
+                               if path != note.path and limb(path) == limb(note.path)))
+        if hits[note.path] - others:
+            out.append(note)
+    return out
+
+
 def saw(room: Path, payload: dict, failed: bool, why: str = "") -> str | None:
-    """Record a marked hand's stamp and the outcome of any scars shown for this call."""
+    """Record a marked hand's stamp, per program or host and per note the call was about,
+    and the outcome of any scars shown for this call."""
     from .scar_log import record_outcome
 
     try:
@@ -434,14 +465,20 @@ def saw(room: Path, payload: dict, failed: bool, why: str = "") -> str | None:
     if not key:
         return None
     try:
+        done = act(payload)
+        own = [n.path for n in _own(touched(load(room), done), done)]
+    except Exception:  # noqa: BLE001 - a note that cannot be read still leaves the key's stamp
+        own = []
+    try:
         with _edit_hands(_hands_path(room)) as record:
             record.pop("/scar-displays", None)  # Discard history from the earlier writer.
-            entry = record.setdefault(key, {})
             now = time.time()
-            if failed:
-                entry.update(blocked=now, why=why[:200], by=room.name)
-            else:
-                entry["worked"] = now
+            per_note = record.setdefault(NOTES, {})
+            for entry in [record.setdefault(key, {}), *(per_note.setdefault(p, {}) for p in own)]:
+                if failed:
+                    entry.update(blocked=now, why=why[:200], by=room.name)
+                else:
+                    entry["worked"] = now
     except OSError:
         return None
     return key
@@ -451,12 +488,33 @@ def _when(seconds: float) -> str:
     return time.strftime("%Y-%m-%d %H:%MZ", time.gmtime(seconds))
 
 
-def stamp(note: Note, record: dict, now: float | None = None) -> str:
-    """What the loom saw for the programs and hosts a note's phrases name; unverified past 30 days."""
-    now = time.time() if now is None else now
+def _keys(note: Note) -> set[str]:
     # A program or host stands for itself and for the phrases it opens ("gh" for "gh pr checks").
-    keys = {p for p in note.phrases} | {p.split()[0] for p in note.phrases if p.split()}
-    seen = [(k, record[k]) for k in sorted(keys) if isinstance(record.get(k), dict)]
+    return {p for p in note.phrases} | {p.split()[0] for p in note.phrases if p.split()}
+
+
+def shared_keys(notes: list[Note]) -> frozenset[str]:
+    """Programs and hosts two or more notes name: a stamp on one is no note's own."""
+    count: dict[str, int] = {}
+    for note in notes:
+        for k in _keys(note):
+            count[k] = count.get(k, 0) + 1
+    return frozenset(k for k, c in count.items() if c > 1)
+
+
+def _seen(note: Note, record: dict, shared: frozenset[str] = frozenset()) -> list[tuple[str, dict]]:
+    """What the loom saw for a note: its own stamp, else the keys it names that no other note does."""
+    own = (record.get(NOTES) or {}).get(note.path)
+    if isinstance(own, dict) and own:
+        return [(note.path, own)]
+    return [(k, record[k]) for k in sorted(_keys(note) - shared)
+            if k != NOTES and isinstance(record.get(k), dict)]
+
+
+def stamp(note: Note, record: dict, now: float | None = None, shared: frozenset[str] = frozenset()) -> str:
+    """What the loom saw for a note (:func:`_seen`); unverified past 30 days."""
+    now = time.time() if now is None else now
+    seen = _seen(note, record, shared)
     worked = max((e.get("worked", 0) for _, e in seen), default=0)
     parts = []
     if worked:
@@ -480,10 +538,11 @@ def shown_at(room: Path, payload: dict, already: set[str],
     if not found:
         return "", []
     record = hands(room)
+    shared = shared_keys(load(room))
     lines = []
     for note, phrase in found:
         where = note.path if note.path.startswith("brnrd:") else f"self/{note.path}"
-        said = stamp(note, record)
+        said = stamp(note, record, shared=shared)
         lines.append(f"note ({phrase}): {where}: {note.head}" + (f" [{said}]" if said else ""))
         if note.path.startswith(SCAR_PREFIX) and note.path not in before:
             lines.extend("  " + ln for ln in scar_text(room, note.path))
@@ -515,3 +574,74 @@ def blocked_since(room: Path, since: float) -> list[tuple[str, str]]:
     name = Path(room).name
     return sorted((k, e.get("why", "")) for k, e in hands(room).items()
                   if isinstance(e, dict) and e.get("by") == name and e.get("blocked", 0) >= since)
+
+
+# --- hands: the limbs, by what the loom saw them do -------------------------
+
+LIMBS = ("memory/limbs/", "brnrd:limbs/")
+HANDS_TITLE = "## Hands (last worked)\n"
+
+
+def _short(seconds: float) -> str:
+    return time.strftime("%m-%d", time.gmtime(seconds))
+
+
+def limbs_seen(room: Path, now: float | None = None, within: float = STALE) -> list[tuple[Note, float, float, str]]:
+    """Each limb note that worked or blocked within ``within``: ``(note, worked, blocked, why)``,
+    the most recent first. A limb is a note under ``memory/limbs/`` or a product hand note."""
+    now = time.time() if now is None else now
+    loaded = load(room)
+    record, shared = hands(room), shared_keys(loaded)
+    out = []
+    for note in loaded:
+        if not note.path.startswith(LIMBS):
+            continue
+        seen = [e for _, e in _seen(note, record, shared)]
+        worked = max((e.get("worked", 0) for e in seen), default=0)
+        last = max(seen, key=lambda e: e.get("blocked", 0), default={})
+        blocked = last.get("blocked", 0)
+        worked, blocked = (worked if now - worked <= within else 0), (blocked if now - blocked <= within else 0)
+        if worked or blocked:
+            out.append((note, worked, blocked, str(last.get("why") or "") if blocked else ""))
+    return sorted(out, key=lambda r: -max(r[1], r[2]))
+
+
+def _label(note: Note) -> str:
+    head = re.sub(r"(?i)^limb:\s*", "", note.head).strip()
+    if not re.search(r"[A-Za-z]", head):  # a frontmatter fence, not a title
+        head = note.path.rsplit("/", 1)[-1].removesuffix(".md")
+    return head if len(head) <= 48 else head[:47] + "…"
+
+
+def hand_line(note: Note, worked: float, blocked: float, why: str) -> str:
+    parts = [_short(worked)] if worked else []
+    if blocked:
+        short = " ".join(why.split())
+        short = short if len(short) <= 40 else short[:39] + "…"
+        parts.append(f"blocked {_short(blocked)}" + (f" ({short})" if short else ""))
+    return f"- {_label(note)}: " + " · ".join(parts)
+
+
+def hands_section(room: Path, budget: int, now: float | None = None) -> str:
+    """``## Hands (last worked)``: what each limb did in the last 30 days, fitted to ``budget``
+    bytes; ``""`` when nothing worked or blocked, or nothing fits. A never-read record costs
+    the wake nothing."""
+    try:
+        rows = [hand_line(*r) for r in limbs_seen(room, now)]
+    except Exception:  # noqa: BLE001 - the list is a bonus; the wake never pays for it
+        return ""
+    if not rows:
+        return ""
+    text, kept = HANDS_TITLE, 0
+    for i, row in enumerate(rows):
+        more = len(rows) - i - 1
+        tail = f"[{more} more in memory/limbs/]\n" if more else ""
+        if len((text + row + "\n" + tail).encode("utf-8")) > budget:
+            break
+        text += row + "\n"
+        kept += 1
+    if kept == 0:
+        return ""
+    if kept < len(rows):
+        text += f"[{len(rows) - kept} more in memory/limbs/]\n"
+    return text

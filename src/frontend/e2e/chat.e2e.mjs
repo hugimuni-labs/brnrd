@@ -73,7 +73,7 @@ test('the face sits at the left of the write box, quiet while no body works', as
 	const face = boxFace(B);
 	equal(await face.getAttribute('aria-label'), 'brnrd is quiet. Open chat');
 	equal(await face.getAttribute('data-face'), 'quiet');
-	equal(await face.innerText(), 'b-n-d', 'quiet holds the idle frame with its eyes shut');
+	equal(await face.innerText(), 'b-_-d', 'quiet holds the idle frame with its eyes shut');
 	const [f, box] = [await face.boundingBox(), await B.page.locator('#say').boundingBox()];
 	ok(f.x + f.width <= box.x + 1, 'the face stands left of the box');
 	ok(f.width >= 44 && f.height >= 44, `a 44 px target: ${f.width}x${f.height}`);
@@ -128,7 +128,7 @@ test('send with no thread picked: the letter goes to brnrd and the chat opens wi
 test('a thread on the screen takes the box: the letter goes into that thread and the chat stays shut', async () => {
 	await B.page.evaluate(() => window.__board.go('bravo'));
 	await B.page.waitForFunction(() => window.__board.onScreen === 'bravo');
-	equal(await B.page.locator('#say').getAttribute('placeholder'), 'write in bravo…');
+	equal(await B.page.locator('#say').getAttribute('placeholder'), 'write to brnrd…');
 	await B.page.locator('#say').fill('Into bravo');
 	await B.page.locator('#compose').getByRole('button', { name: 'send', exact: true }).click();
 	await B.page.waitForFunction(() => !document.querySelector('#say').value);
@@ -176,10 +176,7 @@ test('the face is awake while a body works, and plays its frames', async () => {
 			seen.add(await face.innerText());
 			await W.page.waitForTimeout(150);
 		}
-		ok(seen.size > 1, `the awake face moves: ${[...seen]}`);
-		await W.page.waitForFunction(
-			() => document.querySelector('#compose .face').textContent !== 'brnrd'
-		);
+		deepEqual([...seen].sort(), ['b°O°d', 'b°o°d', 'b·_·d'].sort());
 		await shot(W, 'face-awake');
 		await face.click();
 		await chat(W).waitFor();

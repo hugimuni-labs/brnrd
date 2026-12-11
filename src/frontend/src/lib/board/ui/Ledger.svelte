@@ -1,8 +1,10 @@
 <script lang="ts">
 	import type { Letter, Thread } from '../types.ts';
 	import { ledger, threadWishes, type LedgerRow } from '../ledger.ts';
-	import { deliveries, wishState, verdictMark } from '../item.ts';
-	import { allCalls, answered } from '../calls.ts';
+	import { leftFor, wishRowsTitle } from '../needs.ts';
+	import { answeredInLetter, deliveries, wishState, verdictMark } from '../item.ts';
+	import { allCalls, answered, callsForThread } from '../calls.ts';
+	import { timelineWishes, withWishAncestors } from '../timeline.ts';
 	import { stageOf } from '../stages.ts';
 	import { byAt, hm, stepText } from '../text.ts';
 	import { kindWord, mark } from '../../marks.ts';
@@ -21,21 +23,13 @@
 	const tw = $derived(
 		threadWishes(only ? { ...t, opened_for: [{ wish: only }] } : t, letters, b.model?.wishes || [])
 	);
-	const calls = $derived.by(() => {
-		const ids = new Set(tw.W.map((w) => w.wish));
-		return [
-			...new Set([
-				...(t.board?.calls ?? []),
-				...allCalls(b.model?.threads ?? []).filter(
-					(c) => ids.has(c.wish) || (c.parent && ids.has(c.parent))
-				)
-			])
-		];
-	});
-	const timelineWishes = $derived.by(() => {
+	const calls = $derived(callsForThread(t, tw.W, allCalls(b.model?.threads ?? [])));
+	const chronologicalWishes = $derived.by(() => {
 		const wishes = b.model?.wishes ?? [];
-		const ids = new Set(tw.W.map((w) => w.wish));
-		return [...tw.W, ...wishes.filter((w) => w.parent && ids.has(w.parent) && !ids.has(w.wish))];
+		const request = b.activeCallTrace;
+		const picked = request?.thread === t.id && wishes.find((wish) => wish.wish === request.wish);
+		const own = timelineWishes(tw.W, wishes);
+		return picked ? withWishAncestors([...own, picked], wishes) : own;
 	});
 	const L = $derived(
 		ledger({ ...t, board: { ...t.board, calls } }, tw, b.model?.wishes || [], b.pending)
@@ -142,6 +136,11 @@
 				>{w.line}{#if w.origin === 'derived'}
 					<small class="outline-tag">assumed</small>{/if}</span
 			>
+			{#if w.needs?.total}<span
+					class="outline-rows"
+					class:due={w.needs.met < w.needs.total}
+					title={wishRowsTitle(w)}>{w.needs.met}/{w.needs.total}</span
+				>{/if}
 			<span class="outline-state">{mark('wish', life).word}</span>
 		</button>
 		{#if expanded}
@@ -167,6 +166,7 @@
 					</div>
 				{/each}
 				{#each closedAsks.filter((ask) => ask.parent === w.wish) as ask (ask.wish)}
+					{@const inLetter = answeredInLetter(ask)}
 					<div
 						class="outline-row"
 						class:highlight={b.highlight === ask.wish + ':ask'}
@@ -174,9 +174,28 @@
 					>
 						<Mark m={{ kind: 'ask', state: 'done' }} />
 						<span class="outline-text">{ask.line}</span>
-						<span class="outline-state"
-							>answered {hm(ask.verdict?.at ?? ask.stamps.at(-1)?.at)}</span
-						>
+						{#if inLetter}
+							<span class="outline-state" data-answered-in={inLetter.ref}
+								>answered in your message at {hm(
+									b.model?.byId.get(inLetter.ref ?? '')?.at ?? inLetter.at
+								)}</span
+							>
+							{#if b.askReceipt(ask.wish)}
+								<span role="status">{b.askReceipt(ask.wish)}</span>
+							{:else}
+								<button
+									type="button"
+									data-act="undo"
+									disabled={b.sending.has(ask.wish)}
+									onclick={() => b.actOnAsk(ask.wish, ask.thread ?? t.id, 'reopen', inLetter.id)}
+									>undo</button
+								>
+							{/if}
+						{:else}
+							<span class="outline-state"
+								>answered {hm(ask.verdict?.at ?? ask.stamps.at(-1)?.at)}</span
+							>
+						{/if}
 					</div>
 				{/each}
 				{#each shipped as delivery, i (delivery.result.delivery_id ?? i)}
@@ -198,7 +217,10 @@
 					<div class="outline-row" class:highlight={b.highlight === item} data-item={item}>
 						<Mark m={{ kind: 'delivery', state: v.kind === 'delivery' ? 'open' : 'done' }} />
 						<span class="outline-text"
-							>{res.line || call?.line || 'delivery'} <Ref ref={res.ref} /></span
+							>{res.line || call?.line || 'delivery'}
+							<Ref ref={res.ref} />{#if res.not_yet?.length}
+								<small class="outline-tag">{`for later: ${leftFor(w, res.not_yet)}`}</small
+								>{/if}</span
 						>
 						<span class="outline-state"
 							>{#if v.kind === 'verdict'}<Mark m={v} />{/if}
@@ -245,7 +267,7 @@
 {/snippet}
 
 {#if chronological}
-	<ThreadTimeline {t} {letters} wishes={timelineWishes} {calls} />
+	<ThreadTimeline {t} {letters} wishes={chronologicalWishes} {calls} provenance />
 {:else}
 	<div class="lg">
 		{#each L.sections as section (section.k)}

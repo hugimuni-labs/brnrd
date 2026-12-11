@@ -1,5 +1,5 @@
 // At 390 px the overview opens on Yours, groups its calls, and opens the linked items.
-// Work returns to the same scroll when a sheet closes. The desktop keeps its filters and activity.
+// Work returns to the same scroll when a sheet closes. The desktop shows the same places, and keeps its activity line.
 import { after, before, test } from 'node:test';
 import { deepEqual, equal, ok } from 'node:assert/strict';
 import { open } from './harness.mjs';
@@ -104,53 +104,38 @@ test('the first screen holds the switch and the threads that still have work', a
 	equal(await B.page.locator('[data-focus-switch]').count(), 0);
 	equal(await yours.locator('strong').innerText(), '3');
 	const feed = B.page.locator('#overview .messages[aria-label="Yours"]');
-	deepEqual(
-		await feed.locator('article').evaluateAll((rows) => rows.map((row) => row.dataset.yoursWish)),
-		['w-grammar0000000', BRAVO, 'w-delta0000000']
-	);
+	const order = () =>
+		feed.locator('article').evaluateAll((rows) => rows.map((row) => row.dataset.yoursWish));
+	const grammarId = 'w-grammar0000000';
+	const deltaId = 'w-delta0000000';
+	// Judgement comes first within a topic, even when the ask was untouched for longer.
+	deepEqual(await order(), [BRAVO, grammarId, deltaId]);
+	deepEqual(await feed.locator('h4').allTextContents(), [
+		'Work to judge',
+		'Things only you have',
+		'Things only you have'
+	]);
 	ok(await feed.getByText('No goal', { exact: true }).isVisible());
 	ok(await feed.getByText('judge', { exact: true }).isVisible());
-	const untouched = home();
-	delete untouched['thread/inbox'].board.calls.find((c) => c.wish === BRAVO).touched_at;
-	B.loom.set(reindex(untouched));
-	await B.page.waitForFunction(
-		(wish) => document.querySelector('[data-yours-wish]')?.getAttribute('data-yours-wish') === wish,
-		BRAVO
-	);
-	B.loom.set(home());
-	await B.page.waitForFunction(
-		() =>
-			document.querySelector('[data-yours-wish]')?.getAttribute('data-yours-wish') ===
-			'w-grammar0000000'
-	);
-	// A letter of his from before the ask arrived is not a touch of the ask: bravo, which arrived first, leads.
-	const earlier = home();
-	const calls = earlier['thread/inbox'].board.calls;
-	delete calls.find((c) => c.wish === BRAVO).touched_at;
-	calls.find((c) => c.wish === 'w-grammar0000000').touched_at = '2026-10-01T00:00:00Z';
-	B.loom.set(reindex(earlier));
-	await B.page.waitForFunction(
-		(wish) => document.querySelector('[data-yours-wish]')?.getAttribute('data-yours-wish') === wish,
-		BRAVO
-	);
-	B.loom.set(home());
-	await B.page.waitForFunction(
-		() =>
-			document.querySelector('[data-yours-wish]')?.getAttribute('data-yours-wish') ===
-			'w-grammar0000000'
-	);
+	const sameTopic = home();
+	sameTopic['thread/delta'].wishes[0].goal = 'growth';
+	const delta = sameTopic['thread/inbox'].board.calls.find((c) => c.wish === deltaId);
+	delta.touched_at = '2026-10-01T00:00:00Z'; // Before it arrived, so this does not change its age.
+	B.loom.set(reindex(sameTopic));
+	await feed.getByText('No goal', { exact: true }).waitFor({ state: 'detached' });
+	deepEqual(await order(), [BRAVO, grammarId, deltaId]);
 	const sort = feed.getByRole('button', { name: 'oldest first' });
 	await sort.click();
-	deepEqual(
-		await feed.locator('article').evaluateAll((rows) => rows.map((row) => row.dataset.yoursWish)),
-		[BRAVO, 'w-grammar0000000', 'w-delta0000000']
-	);
+	deepEqual(await order(), [BRAVO, deltaId, grammarId]);
+	B.loom.set(home());
+	await feed.getByText('No goal', { exact: true }).waitFor();
 	await sw.locator('[data-phone-place="work"]').click();
 	await yours.click();
 	ok(await sort.isVisible(), 'returning to Yours starts with oldest first');
 
 	await shot('yours', 1040);
 	await feed.locator('[data-phone-goal="growth"]').click();
+	await B.page.getByRole('button', { name: 'Close inspector' }).click();
 	equal(await feed.locator('article').count(), 2);
 	equal(await yours.locator('strong').innerText(), '2');
 	await shot('goal-picked');
@@ -204,7 +189,8 @@ const until = (fn, arg) => B.page.waitForFunction(fn, arg, { timeout: 5000 });
 
 test('a Work row opens the sheet and ‹ or browser back returns to the same Work scroll', async () => {
 	await B.page.setViewportSize({ width: 390, height: 360 });
-	const pane = B.page.locator('#overview .messages');
+	await B.page.locator('#overview [data-phone-place="work"]').click();
+	const pane = B.page.locator('#overview [data-work-rows]');
 	await pane.evaluate((p) => (p.scrollTop = p.scrollHeight));
 	const last = B.page.locator('#overview [data-work-rows] [data-thread="echo"]');
 	await last.scrollIntoViewIfNeeded();
@@ -239,34 +225,34 @@ test('a Work row opens the sheet and ‹ or browser back returns to the same Wor
 	await B.page.setViewportSize({ width: 390, height: 844 });
 });
 
-test('quiet and settled columns still open from the filter set', async () => {
+test('at 900 wide a quiet and a settled thread open from their Work rows', async () => {
 	await B.page.setViewportSize({ width: 900, height: 800 });
-	await B.page.locator('#overview .ov-fold-line').click();
-	const press = (name) => B.page.locator('#overview .ov-filters button', { hasText: name }).click();
-	await press('Quiet');
-	await B.page.locator('#overview .ov-fold [data-thread="foxtrot"] .chip').click();
-	await B.page.waitForSelector('[data-column="foxtrot"]');
-	await press('Settled');
-	await B.page.locator('#overview .ov-fold [data-thread="~settled"] .chip').click();
-	await B.page.waitForSelector('[data-column="~settled"]');
-	await press('Quiet');
-	await press('Settled');
-	await B.page.waitForSelector('[data-column="foxtrot"]', { state: 'detached' });
-	equal(await B.page.locator('[data-column="~settled"]').count(), 0);
+	await B.page.locator('#overview [data-phone-place="work"]').click();
+	const rows = B.page.locator('#overview [data-work-rows]');
+	await rows.getByRole('button', { name: /quiet$/ }).click();
+	await rows.locator('[data-thread="foxtrot"]').click();
+	await B.page.locator('#board > .slot.opened [data-column="foxtrot"]').waitFor();
+	await rows.getByRole('button', { name: /settled$/ }).click();
+	await rows.locator('[data-thread="golf"]').click();
+	await B.page.locator('#board > .slot.opened [data-column="golf"]').waitFor();
+	equal(await B.page.locator('[data-column="foxtrot"]').count(), 0, 'one thread at a time');
+	await B.page.keyboard.press('Escape');
+	await B.page.locator('#board > .desk-chat').waitFor();
 });
 
-test('at 900 wide the overview and the one thread it opened stand side by side, the thread whole', async () => {
+test('at 900 wide the places and the one thread picked stand side by side, the thread whole', async () => {
 	await B.page.setViewportSize({ width: 900, height: 800 });
 	for (const id of ['#filters', '#rail', '#tabs'])
 		equal(await B.page.locator(id).isVisible(), false, `${id} is off a desktop`);
-	await B.page.locator('#overview [data-thread="alpha"] .chip').click();
+	await B.page.locator('#overview [data-phone-place="work"]').click();
+	await B.page.locator('#overview [data-work-rows] [data-thread="alpha"]').click();
 	await B.page.locator('[data-column="alpha"]').waitFor();
 	equal(await B.page.locator('[data-column="alpha"] h2 .home').isVisible(), false);
 	ok(
 		await B.page
-			.locator('#overview [data-thread="alpha"]')
-			.evaluate((li) => li.classList.contains('opened')),
-		'its line is marked as the one opened'
+			.locator('#overview [data-work-rows] [data-thread="alpha"]')
+			.evaluate((row) => row.classList.contains('selected')),
+		'its row is marked as the one picked'
 	);
 	const seen = await B.page.evaluate(() => {
 		const ov = document.querySelector('#overview').getBoundingClientRect();
@@ -283,10 +269,14 @@ test('at 900 wide the overview and the one thread it opened stand side by side, 
 			shown: shown.length
 		};
 	});
-	ok(seen.left >= seen.ov - 1, `alpha starts after the overview: ${JSON.stringify(seen)}`);
+	ok(seen.left >= seen.ov - 1, `alpha starts after the places: ${JSON.stringify(seen)}`);
 	ok(seen.right <= 900, `the column ends at ${seen.right}`);
 	ok(seen.both, `alpha is whole: ${JSON.stringify(seen)}`);
-	equal(seen.shown, 1, 'one thread column beside the overview');
+	equal(seen.shown, 1, 'one thread column beside the places');
+	ok(await B.page.locator('.desk-chat').isVisible(), 'the chat stays beside the inspector');
+	await B.page.keyboard.press('Escape');
+	await B.page.locator('.desk-chat').waitFor();
+	await B.page.locator('#overview [data-phone-place="yours"]').click();
 	await B.page.setViewportSize({ width: 390, height: 844 });
 	await B.page.evaluate(() => (document.querySelector('#board').scrollLeft = 0));
 });

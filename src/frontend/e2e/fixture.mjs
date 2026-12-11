@@ -181,6 +181,8 @@ export function fixture() {
 					wish: 'w-charlie0000000',
 					actionable: true,
 					line: 'which parser grammar?',
+					// board-lens rule 3: the replies the resident named, one button each, then other
+					choices: ['the previous one', 'the new one'],
 					at: at(15),
 					waits: 'ada',
 					ref: 's-test-char2/a9'
@@ -295,8 +297,8 @@ export function fixture() {
 		],
 		threads: [indexThread(inbox), ...threads.map((t) => indexThread(t, counts[t.id]))],
 		faces: {
-			running: ['brnrd', 'brvrd', 'br^rd', 'brvrd', 'brnrd'],
-			idle: ['brnrd', 'b-n-d', 'brnrd']
+			running: ['b°O°d', 'b°o°d', 'b·_·d'],
+			idle: ['b-_-d']
 		},
 		fuel: [
 			{

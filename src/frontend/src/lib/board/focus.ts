@@ -1,12 +1,10 @@
 // The first screen's three lists, one projection (rule 5: the number on a switch
 // position is the length of the list it opens). Asks and verdicts sit in the
 // resident's order: the rank the loom already keeps, else a goal first and then
-// the oldest (board.py rank_asks). Work is the same projection as a tree: a
-// thread once, under the goal of its oldest unfinished wish. The rows are the
-// ledger's goals, in that order, even with nothing under them.
-import { allCalls, answered } from './calls.ts';
-import { CLOSED } from './item.ts';
-import type { Call, Goal, Letter, Thread, Wish } from './types.ts';
+// the oldest (board.py rank_asks).
+import { allCalls, answered, callKey } from './calls.ts';
+import type { Call, Letter, Thread, Wish } from './types.ts';
+import type { View } from '../views.gen.ts';
 
 export type Place = 'work' | 'asks' | 'judge';
 
@@ -56,25 +54,35 @@ export function focusLists(threads: Thread[], wishes: Wish[], pending: Letter[])
 	};
 }
 
-// A finished result waiting on a verdict is `delivered`. Closed wishes are the same set item.ts exports.
-const FINISHED = new Set<string>([...CLOSED, 'delivered']);
+// Yours in the loom's order (server-ui step 3): the view's rows, by key, mapped back to the cards focusLists made, so
+// YoursCard draws them as before. The cards keep the web's own filter (stale, answered from this page); a card the
+// view does not name yet (its thread part arrived first) follows in the web's order rather than vanish.
+export function yoursLists(lists: FocusLists, view: View | null | undefined): FocusLists {
+	if (!view) return lists;
+	const order = new Map<string, number>();
+	for (const s of view.sections)
+		for (const r of s.rows) if (!order.has(r.key)) order.set(r.key, order.size);
+	const rank = (c: FocusCard) => order.get(callKey(c.call)) ?? Number.POSITIVE_INFINITY;
+	// Array.sort is stable: the cards the view does not name keep focusLists' order after the rest.
+	const by = (a: FocusCard, b: FocusCard) => rank(a) - rank(b) || 0;
+	return { asks: [...lists.asks].sort(by), judge: [...lists.judge].sort(by) };
+}
 
-export type WorkThread = {
-	id: string;
-	line: string;
-	ask: boolean;
-	also: string[];
-};
+// How long a thing has sat: since it arrived, or since the person's last letter about it when that came later.
+// A letter of theirs from before it arrived is not a touch of it.
+const sat = (c: { at: string; touched_at?: string }) =>
+	c.touched_at && c.touched_at > c.at ? c.touched_at : c.at;
 
-export type WorkGroup = {
-	goal: string | null;
-	threads: WorkThread[];
-};
-
-export type WorkTree = {
-	groups: WorkGroup[];
-	count: number;
-};
+// The places' Yours list, asks and verdicts together. With view/yours held, the loom's rank as yoursLists left it
+// (the answer to design §7: the phone's Yours in the loom's rank); without, the oldest sat first, as before.
+export function placesOrder(lists: FocusLists, ranked: boolean): FocusCard[] {
+	const cards = [...lists.asks, ...lists.judge];
+	if (ranked) return cards;
+	return cards.sort(
+		({ call: a }, { call: b }) =>
+			sat(a).localeCompare(sat(b)) || a.at.localeCompare(b.at) || a.wish.localeCompare(b.wish)
+	);
+}
 
 function wishGoal(wish: Wish | undefined, byId: Map<string, Wish>): string | undefined {
 	const seen = new Set<string>();
@@ -85,80 +93,4 @@ function wishGoal(wish: Wish | undefined, byId: Map<string, Wish>): string | und
 		cur = cur.parent ? byId.get(cur.parent) : undefined;
 	}
 	return undefined;
-}
-
-function unfinishedOf(id: string, wishes: Wish[]): Wish[] {
-	return wishes
-		.filter((w) => w.thread === id && !FINISHED.has(w.state))
-		.sort((a, b) => (a.at ?? '').localeCompare(b.at ?? '') || a.wish.localeCompare(b.wish));
-}
-
-// An ask is filed on whichever board holds the call. The thread it marks is the wish's thread.
-function askThreads(threads: Thread[], wishes: Wish[], pending: Letter[]): Set<string> {
-	const byWish = new Map(wishes.map((w) => [w.wish, w]));
-	const ids = new Set<string>();
-	for (const t of threads) {
-		for (const c of t.board?.calls ?? []) {
-			if (c.kind !== 'ask' || c.stale || answered(c, pending)) continue;
-			ids.add(byWish.get(c.wish)?.thread || t.id);
-		}
-	}
-	return ids;
-}
-
-export function workTree(
-	threads: Thread[],
-	wishes: Wish[],
-	pending: Letter[],
-	goals: Pick<Goal, 'id'>[] = []
-): WorkTree {
-	const byId = new Map(wishes.map((w) => [w.wish, w]));
-	const asks = askThreads(threads, wishes, pending);
-	const rows: (WorkThread & { goal: string | null; at: string })[] = [];
-	for (const t of threads) {
-		if (t.status === 'settled' || t.board?.state === 'settled') continue;
-		const open = unfinishedOf(t.id, wishes);
-		if (!open.length) continue;
-		const goal = wishGoal(open[0], byId) ?? null;
-		const also: string[] = [];
-		for (const w of open.slice(1)) {
-			const other = wishGoal(w, byId);
-			if (other && other !== goal && !also.includes(other)) also.push(other);
-		}
-		rows.push({
-			id: t.id,
-			line: t.board?.why || open[0].line,
-			ask: asks.has(t.id),
-			also,
-			goal,
-			at: open[0].at ?? ''
-		});
-	}
-	rows.sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id));
-	// The ledger's order, including a goal with nothing under it. A goal that only a wish names follows them.
-	const groups: WorkGroup[] = [];
-	const byGoal = new Map<string, WorkGroup>();
-	for (const g of goals) {
-		if (!g.id || byGoal.has(g.id)) continue;
-		const group: WorkGroup = { goal: g.id, threads: [] };
-		byGoal.set(g.id, group);
-		groups.push(group);
-	}
-	const none: WorkGroup = { goal: null, threads: [] };
-	for (const row of rows) {
-		const thread: WorkThread = { id: row.id, line: row.line, ask: row.ask, also: row.also };
-		if (!row.goal) {
-			none.threads.push(thread);
-			continue;
-		}
-		let group = byGoal.get(row.goal);
-		if (!group) {
-			group = { goal: row.goal, threads: [] };
-			byGoal.set(row.goal, group);
-			groups.push(group);
-		}
-		group.threads.push(thread);
-	}
-	if (none.threads.length) groups.push(none);
-	return { groups, count: rows.length };
 }

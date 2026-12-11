@@ -35,6 +35,9 @@ DEFAULT_MARGIN = 1.0
 #: that never comes back is signalled at this deadline. 3s killed the
 #: settle test's ``send-self`` mid-land.
 DEFAULT_STOP_GRACE = 60.0
+#: Seen on one host going over the CPU bar together (gate.py).
+DEFAULT_HEAVY = ("pytest", "npm test", "npm run build", "npm run check", "vite", "playwright",
+                 "chromium", "cargo build")
 
 
 class ConfigError(ValueError):
@@ -47,7 +50,8 @@ class Key:
     (how to get a value: ``command:``, ``file:`` or ``env:``), ``seconds``
     (a number >= 0), ``positive`` (a number > 0), ``percent`` (0 or more, and
     at most ``ceiling`` when the key sets one), ``hour`` (an integer 0 to 23,
-    or ``off``) or ``choice``."""
+    or ``off``), ``count`` (a whole number >= 0), ``words`` (an array of
+    commands) or ``choice``."""
 
     name: str
     kind: str
@@ -58,6 +62,10 @@ class Key:
 
 
 KEYS: tuple[Key, ...] = (
+    Key("cost_on_pr", "choice", "off",
+        "Write what the pull request's wish has cost so far (tokens, time, bodies) above its footer at "
+        "publish --pr. Off by default: a public pull request shows it to everyone.",
+        choices=("off", "on")),
     Key("audit", "choice", "off",
         "Record tool-hook digests in the local durable journal. Record-only, fail-open; read at loom start.",
         choices=("off", "on")),
@@ -145,12 +153,35 @@ KEYS: tuple[Key, ...] = (
         "The self's https URL whose refs/leases/inbox decides which install routes and runs "
         "connectors, so two machines can share one resident; that lease lasts router_ttl but at "
         "least 180 s. Unset, the router lease is this machine's alone."),
+    Key("lease_token", "secret", None,
+        "An HTTPS token source for the shared inbox lease and ledger shuttle. Use a "
+        "dedicated GitHub bot credential with write access to the self, independent of "
+        "brnrd.dev (for example \"file: ~/.config/brnrd/lease-token\"). "
+        "Unset: use forge_token. A configured source that fails does not fall back."),
     Key("lease_mode", "choice", "contested",
         "contested: a holder that cannot reach lease_remote keeps routing unless a peer's "
         "ledger moved there in the last 10 minutes; strict: it stops at the end of its ttl.",
         choices=("contested", "strict")),
+    Key("heavy_limit", "count", 1,
+        "How many heavy local commands (see heavy) may run at once on this machine, across "
+        "every room, home and engine of this OS user; the rest wait in line and say what they wait "
+        "behind. 0: off, every command runs as it did. Read at each heavy command, so a change "
+        "applies to the next one in line."),
+    Key("heavy_wait", "positive", 1200.0,
+        "Seconds a heavy command waits for its turn at most; past it, it runs ungated and says so, "
+        "so one hung holder cannot stall every heavy command on the machine."),
+    Key("heavy", "words", DEFAULT_HEAVY,
+        "Commands that count as heavy, each the words it starts with after any env, npx, uv run, "
+        "python -m or perl -e launcher (options may sit between: npm --prefix web run build). "
+        "A body's shell call and brnrd runtime job running one of them wait for heavy_limit."),
     Key("board_port", "text", None,
         "Loopback port the board's parts are served on (127.0.0.1); unset, the board is off. Read at start."),
+    Key("reach_port", "text", None,
+        "Loopback port of the guarded board a tunnel you run forwards to (127.0.0.1; `brnrd reach on` sets it); "
+        "every request needs a sign-in from `brnrd reach link`. Unset, it is off. Read at start."),
+    Key("reach_hosts", "text", None,
+        "The HTTPS names the guarded board answers on, comma separated (your tunnel's address, e.g. "
+        "mac.tail1234.ts.net); a leading dot matches any name under it. Read at start."),
 )
 BY_NAME = {k.name: k for k in KEYS}
 
@@ -229,6 +260,15 @@ def _coerce(key: Key, value: object, path: Path) -> object:
         if len(set(names)) != len(names):
             raise refuse("unique connector names")
         return tuple(value)
+    if key.kind == "words":
+        if not isinstance(value, (list, tuple)) or any(not isinstance(v, str) or not v.split() for v in value):
+            raise refuse('an array of commands, e.g. ["pytest", "npm run build"]')
+        return tuple(" ".join(v.split()) for v in value)
+    if key.kind == "count":
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0 or (
+                isinstance(value, float) and not value.is_integer()):
+            raise refuse("a whole number, 0 or more")
+        return int(value)
     if key.kind in {"text", "path"}:
         if not isinstance(value, str):
             raise refuse("a quoted string")

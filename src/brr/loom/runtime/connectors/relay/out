@@ -16,8 +16,18 @@ def deliver(path, state, client):
     letter = parse_frontmatter(path.read_text())
     platform, _, chat = letter['to'].partition(':')
     if platform == 'loom' and chat:
-        # brnrd.dev reads the answer from the loom's snapshot; nothing to send.
-        print(json.dumps(dict(ids=[])))
+        # The snapshot carries the message itself. Push is only an alert, so
+        # an offline home or a failed push must not change its receipt.
+        try:
+            client.notify_ios(letter)
+        except Exception:
+            pass
+        # A file still needs its answer, or the letter reads as uncertain: the
+        # board chat draws no file, so it stays on the host.
+        out = dict(ids=[])
+        if letter.get('attach'):
+            out['attach'] = dict(sent=False, why='the board chat does not show files yet')
+        print(json.dumps(out))
         return 0
     if platform not in {'telegram', 'whatsapp', 'github'} or not chat:
         print('relay: unknown platform or chat', file=sys.stderr)
@@ -94,7 +104,8 @@ def _attach(letter, platform, chat, reply_to, client):
 
 
 if __name__ == '__main__':
+    from brr.loom.runtime.gates import missing_gate
     config, state, gate = settings()
     if gate is None:
-        sys.exit('relay: no cloud gate in loom/gates: run brnrd account connect')
+        sys.exit('relay: ' + missing_gate('loom/gates'))
     sys.exit(deliver(Path(sys.argv[1]), state, RelayClient(gate)))

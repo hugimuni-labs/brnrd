@@ -108,7 +108,7 @@ def test_successor_wake_carries_a_standing_ask_after_parent_delivery(ledger):
     assert wake.index("## Held\n") < wake.index(standing) < wake.index("## threads/work/README.md")
 
     followup = inject_letter(home.root, to="thread:work", body="Any update on the pilot?")
-    command(home, seat, "send", "--re", followup, "--to", "thread:work", "--wish", parent,
+    command(home, seat, "send", "--re", followup, "--to", "thread:work", "--wish", parent, "--no-need",
             "--note", f"Qualification is delivered. Waiting for an answer to {ask}.")
     assert view(home, ask).open
 
@@ -414,3 +414,20 @@ def test_a_wish_born_with_no_citation_is_only_the_loom_s_resident_wish():
     for by, sender in (("person:ada", "person"), ("strand:s-1", "person"), ("loom:aaaa", "person")):
         with pytest.raises(ValueError):
             admit(fact(by, sender))
+
+
+def test_retype_open_ask_in_place_keeps_existing_wait(ledger):
+    home, seat = ledger
+    parent = heard(home, seat, "Set up the switch")
+    ask = command(home, seat, "ask", "Please run the setup", "--for", parent,
+                  "--answered-by", "merge:owner/repo#12", "--rec", "Run it locally")
+    before = view(home, ask)
+    step = "line one\n  line two"
+    for _ in range(2):
+        command(home, seat, "wish", ask, "--ask-type", "action", "--step", step, "--step", "Finish")
+    facts = read_facts(home)
+    after = wishes(facts)[ask]
+    assert (after.id, after.born, after.parent, after.answered_by) == (
+        before.id, before.born, parent, before.answered_by)
+    assert (after.ask_type, after.steps, after.rec) == ("action", [step, "Finish"], before.rec)
+    assert sum(f.kind == "ask.presentation" for f in facts) == 1

@@ -40,7 +40,7 @@ from .. import (
     wake_requests,
 )
 from ..activity_records import ACTIVITY_STALE_TTL
-from ..auth import Principal, get_db, require_daemon
+from ..auth import Principal, get_db, release_read, require_daemon
 from ..looms import LOOM_DAEMON_NAME
 from ..models import Account, ActivityRecord, ChannelRoute, Daemon, DaemonRepo, LoomPart, Event, GitHubInstallation, GitHubInstalledRepo, Repo
 from ..platforms import github_app as github_app_client
@@ -120,6 +120,8 @@ def _ceiling(lane: str) -> Callable[..., Principal]:
 #: The account's install sends (a person's chat, or the pack relay's memory) and reports (publishes, presence).
 admit_send = _ceiling("sends")
 admit_report = _ceiling("reports")
+#: iPhone alerts for loom chat letters: their own lane, never the chat platforms' sends.
+admit_ios_alert = _ceiling("ios_alerts")
 
 
 def _cloud_chat_target(stream: str) -> tuple[str, str, int | None] | None:
@@ -453,8 +455,14 @@ def publishing_credential(
             Repo.account_id == principal.account_id,
             Repo.repo_full_name == payload.repo_full_name,
         )).scalar_one_or_none()
-    if (repo is None and payload is None) or (repo is not None and repo.forge != "github"):
-        raise HTTPException(status_code=404, detail="GitHub repo not found")
+    if repo is None and payload is None:
+        raise HTTPException(status_code=404, detail=(
+            "GitHub repo not found: this daemon is bound to no repo; name one "
+            "(brnrd runtime forge-token --repo OWNER/NAME) that the brnrd GitHub App "
+            "is installed on"))
+    if repo is not None and repo.forge != "github":
+        raise HTTPException(status_code=404, detail=(
+            f"GitHub repo not found: {repo.repo_full_name} is not a GitHub repo"))
     # The App grant can predate a cloud connection. A named checkout must
     # select its account's installation without first becoming a relay Repo.
     requested_name = repo.repo_full_name if repo is not None else payload.repo_full_name
@@ -488,7 +496,9 @@ def publishing_credential(
         ).first()
     if installed is None:
         if repo is None:
-            raise HTTPException(status_code=404, detail="GitHub repo not found")
+            raise HTTPException(status_code=404, detail=(
+                f"GitHub repo not found: no brnrd GitHub App installation on this account "
+                f"covers {requested_name}; install the App on its owner or grant it the repo"))
         raise HTTPException(status_code=409, detail="GitHub App is not installed for this repo")
     installed_repo, installation = installed
     if repo is not None and installed_repo.repo_full_name != repo.repo_full_name:
@@ -568,6 +578,7 @@ def put_activity(request: Request, payload: schemas.ActivityReport, principal: P
         stale_event_horizon=timedelta(
             hours=settings.inbox_stale_event_horizon_hours,
         ),
+        tell=functools.partial(_tell_expired, settings, {}),
     )
     now = datetime.now(timezone.utc)
     db.execute(
@@ -854,7 +865,42 @@ def put_loom(doc: dict[str, Any] = Body(...), principal: Principal = Depends(adm
 #: set so a thread that left the board leaves the store.
 _MAX_PARTS_GZIP = 4_000_000
 _MAX_PARTS_BYTES = 40_000_000
-_PART_KEY = re.compile(r"^(index|beads|topics|unthreaded|conversation/[0-9]{1,10}|thread/[A-Za-z0-9._-]{1,180})$")
+_PART_KEY = re.compile(
+    r"^(index|beads|topics|unthreaded|conversation/[0-9]{1,10}|thread/[A-Za-z0-9._-]{1,180}|view/(yours|work|made))$")
+
+
+#: Said to a person whose message waited past the horizon unread (Arseni's 12610, the inbox's 4lrn1).
+_EXPIRED_TEXT = (
+    "brnrd · automatic notice\n"
+    "This message was not delivered: the brnrd on your computer did not come back within {wait}, "
+    "and a message waits that long at most. Please send it again when your computer is on."
+)
+
+
+def _tell_expired(settings, sweep, origin) -> bool:
+    """Tell a Telegram sender their message expired unread. False only when a notice was owed and did not go.
+
+    *sweep* is one dict per sweep: after the first failed send, the rest of the sweep calls Telegram
+    no more and keeps its rows for the next one, so a Telegram outage cannot hold a publish for minutes.
+    """
+    if origin.get('platform') != 'telegram' or not origin.get('chat_id') or not settings.telegram_bot_token:
+        return True  # Nobody this cloud can tell; the row closes as before.
+    if sweep.get('down'):
+        return False
+    from ..platforms import telegram as tg
+    hours = settings.inbox_stale_event_horizon_hours
+    wait = "two days" if hours == 48 else f"{hours:g} hours"
+    try:
+        message = origin.get('message_id')
+        topic = origin.get('topic_id')
+        tg.send_message(settings.telegram_bot_token, origin['chat_id'], _EXPIRED_TEXT.format(wait=wait),
+                        topic_id=int(topic) if topic else None,
+                        reply_to_message_id=int(message) if message else None, timeout=5)
+    except Exception:
+        logger.warning('expired-message notice failed chat=%s; kept for the next sweep', origin.get('chat_id'))
+        sweep['down'] = True
+        return False
+    return True
 
 
 def _letter_presence(settings, origin, verb, on):
@@ -894,15 +940,28 @@ def loom_presence(request: Request, operations: list[schemas.LetterPresence] = B
     """Authorize each event against its owning account, then use its stored origin."""
     if len(operations) > 100:
         raise HTTPException(status_code=422, detail='at most 100 presence operations')
+    failed = []
     for op in operations:
         event = _account_event(db, principal, op.event_id)
+        if op.verb == 'disposed':
+            # Retained events close silently; a purged or inaccessible event
+            # has no row this account can close. Replay is harmless.
+            if event is not None:
+                inbox_service.close_noted(db, event)
+            continue
         if event is None:
+            failed.append(f'{op.event_id} {op.verb}: unknown event')
             continue
         try:
             _letter_presence(request.app.state.settings, inbox_service.reply_to_of(event), op.verb, op.on)
-        except Exception:
+        except Exception as exc:
             logger.warning('letter presence failed event=%s verb=%s', op.event_id, op.verb)
-    return {'ok': True}
+            # The cloud holds shared bot credentials: its exception text leaves only redacted.
+            from brr.redact import redact_detail
+            detail = redact_detail(_safe_detail(str(exc)))[:200]
+            failed.append(f'{op.event_id} {op.verb}: {type(exc).__name__}: {detail}')
+    # The loom logs what failed: a mark nobody sees must not fail silently.
+    return {'ok': not failed, 'failed': failed}
 
 
 @router.post("/loom/typing")
@@ -973,7 +1032,7 @@ def _store_loom_parts(raw: bytes, encoding: str | None, principal: Principal, db
         keys = set(doc["keys"])
         parts = dict(doc.get("parts") or {})
         if not all(isinstance(k, str) and _PART_KEY.match(k) for k in keys | set(parts)):
-            raise ValueError("a part key is index, beads, topics, unthreaded or thread/<id>")
+            raise ValueError("a part key is index, beads, topics, unthreaded, conversation/<n>, thread/<id> or view/<name>")
         if not set(parts) <= keys:
             raise ValueError("a pushed part is not in keys")
         rows = {k: (str(v["hash"])[:64], v["part"]) for k, v in parts.items()}
@@ -1312,8 +1371,12 @@ def put_run_ledger(payload: schemas.RunLedgerReport, principal: Principal = Depe
 
 @router.get("/inbox", response_model=schemas.InboxResponse)
 async def inbox(request: Request, since: int | None = Query(default=None), wait: float | None = Query(default=None),
-                loom_drafts: bool = False, principal: Principal = Depends(home_access.daemon_gate)):
+                loom_drafts: bool = False, principal: Principal = Depends(home_access.daemon_gate),
+                db: Session = Depends(get_db)):
     settings = request.app.state.settings
+    # The auth read must not outlive this line: the wait below is up to 25 s,
+    # and every read after it uses its own short session (auth.release_read).
+    release_read(db, principal)
     since_seq = since if since is not None else 0
     repo_ids, repo_labels, since_seq = await anyio.to_thread.run_sync(
         _inbox_scope,
@@ -1792,6 +1855,15 @@ def event_attachment(event_id: str, index: int, request: Request, principal: Pri
         _touch_daemon(db, principal)
         media_type = str(info.get("mime_type") or pointer.get("mime_type") or "application/octet-stream")
         return Response(content=content, media_type=media_type)
+    if platform == "web":
+        # A file picked on the board: the bytes wait in RAM until this fetch (web_files), never on disk.
+        token = str(pointer.get("token") or "")
+        held = request.app.state.web_files.get(token, principal.account_id)
+        if held is None:
+            raise HTTPException(status_code=404, detail="web attachment expired")
+        request.app.state.web_files.fetched(token)
+        _touch_daemon(db, principal)
+        return Response(content=held.content, media_type=held.mime)
     if platform != "telegram":
         raise HTTPException(status_code=502, detail="unsupported attachment platform")
     if not settings.telegram_bot_token:

@@ -1,11 +1,12 @@
-// The signed-out landing on a phone (threads/landing-phone in brnrd-self): at 390x844 the h1's type-reveal ends on
-// the headline even when frames stop arriving, and the install line shows through `| sh` without a hidden scroll.
+// The signed-out landing on a phone (threads/landing-phone, then threads/landing-story in brnrd-self): the h1 is the
+// headline from the first look (no typewriter, W9), and the install line, one nav click away (P40), shows through
+// `| sh` without a hidden scroll.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium, webkit } from 'playwright';
 import { open } from './harness.mjs';
 
-const HEADLINE = 'Message it the work. Get back a pull request.';
+const HEADLINE = 'Intelligence that carries work forward.';
 const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true };
 
 let B;
@@ -26,31 +27,10 @@ async function landing(options = {}, init = null) {
 const h1 = (page) =>
 	page.evaluate(() => document.querySelector('[data-landing] h1').textContent.trim());
 
-// What the round-4 shell did: the reveal draws its first frame, then rAF never fires again. Every frame requested
-// once the h1 holds its per-character cells is dropped after the first, so only the timer fallback can settle it.
-function starveFramesAfterTheFirstDraw() {
-	const raf = window.requestAnimationFrame.bind(window);
-	let drawn = 0;
-	window.requestAnimationFrame = (cb) => {
-		const building = document.querySelector('[data-landing] h1 span');
-		if (building && drawn++ >= 1) return 0;
-		return raf(cb);
-	};
-}
-
-test('the h1 ends on the headline even when frames stop after the first draw', async () => {
-	const { ctx, page } = await landing({}, starveFramesAfterTheFirstDraw);
-	await page.waitForFunction(() => document.querySelector('[data-landing] h1 span'), null, {
-		polling: 100,
-		timeout: 10_000
-	});
-	await page.waitForFunction(
-		(want) => document.querySelector('[data-landing] h1').textContent.trim() === want,
-		HEADLINE,
-		// Interval polling: waitForFunction's default polls on rAF, which this test starves.
-		{ polling: 100, timeout: 10_000 }
-	);
-	assert.equal(await page.locator('[data-landing] h1 span').count(), 0, 'no cell scaffolding left');
+test('the h1 is the headline from the first look, with no reveal', async () => {
+	const { ctx, page } = await landing();
+	assert.equal(await h1(page), HEADLINE);
+	assert.equal(await page.locator('[data-landing] h1 span').count(), 0);
 	await ctx.close();
 });
 
@@ -74,7 +54,7 @@ test('both install lines show through `| sh` at 390 wide, wrapped rather than sc
 				right: p.getBoundingClientRect().right
 			}))
 	);
-	assert.equal(lines.length, 2, 'the hero line and the install section line');
+	assert.equal(lines.length, 1, 'the install line on the start slide');
 	for (const line of lines) {
 		assert.match(line.text, /curl -fsSL https:\/\/brnrd\.dev\/install \| sh/);
 		assert.ok(line.hidden <= 0, `nothing scrolled out of view (${line.hidden}px hidden)`);
@@ -99,7 +79,7 @@ for (const [engine, browserType] of [
 		['narrow phone', { width: 360, height: 740 }, true],
 		['desktop', { width: 1280, height: 800 }, false]
 	]) {
-		test(`${engine}: the install line and its copy button sit in the first ${name} viewport`, async () => {
+		test(`${engine}: the nav's install link brings the line and its copy button into the ${name} viewport`, async () => {
 			const E = await open({ browserType });
 			try {
 				const ctx = await E.browser.newContext({ viewport, isMobile: touch, hasTouch: touch });
@@ -115,10 +95,35 @@ for (const [engine, browserType] of [
 							configurable: true
 						});
 					});
+				// The status text is cleared 1.5 s after a press. A slow click returns after that,
+				// so the text has to be kept from the moment it appears.
+				await page.addInitScript(() => {
+					window.__installStatus = '';
+					const latch = () => {
+						const t = document.querySelector('[role="status"]')?.textContent || '';
+						if (t) window.__installStatus = t;
+					};
+					const arm = () =>
+						new MutationObserver(latch).observe(document.documentElement, {
+							subtree: true,
+							childList: true,
+							characterData: true
+						});
+					if (document.documentElement) arm();
+					else addEventListener('DOMContentLoaded', arm);
+				});
 				await page.route('**/v1/loom/**', (r) => r.fulfill({ status: 401, body: '{}' }));
 				await page.route('**/v1/dashboard/**', (r) => r.fulfill({ status: 401, body: '{}' }));
 				await page.goto(E.base);
 				await page.locator('[data-landing] h1').waitFor();
+				await page.locator('[data-boot]').waitFor({ state: 'detached', timeout: 60_000 });
+				await page.locator('[data-landing] a[href="#install"]').click();
+				await page.waitForFunction(() => {
+					const r = document
+						.querySelector('pre[aria-label="install brnrd"]')
+						.getBoundingClientRect();
+					return r.top >= 0 && r.bottom <= innerHeight;
+				});
 				const fit = await page.evaluate(() => {
 					const box = (el) => el.getBoundingClientRect();
 					const line = box(document.querySelector('pre[aria-label="install brnrd"]'));
@@ -137,37 +142,39 @@ for (const [engine, browserType] of [
 						sideways: document.documentElement.scrollWidth - innerWidth,
 						lines: (() => {
 							const pre = document.querySelector('pre[aria-label="install brnrd"]');
-							const cs = getComputedStyle(pre);
-							const pad = [
-								'paddingTop',
-								'paddingBottom',
-								'borderTopWidth',
-								'borderBottomWidth'
-							].reduce((n, k) => n + parseFloat(cs[k]), 0);
-							return (pre.getBoundingClientRect().height - pad) / parseFloat(cs.lineHeight);
+							// Line boxes counted by their tops: a font with a taller strut does not add a line.
+							const tops = new Set();
+							const walk = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT);
+							for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+								const range = document.createRange();
+								range.selectNodeContents(t);
+								for (const r of range.getClientRects())
+									if (r.width > 0) tops.add(Math.round(r.top));
+							}
+							return tops.size;
 						})()
 					};
 				});
-				assert.equal(fit.scrolled, 0);
-				assert.ok(fit.lineIn, 'the install line is inside the first viewport');
-				assert.ok(fit.btnIn, 'the copy button is inside the first viewport');
+				assert.ok(fit.scrolled > 0, 'the link scrolled the page');
+				assert.ok(fit.lineIn, 'the install line is inside the viewport');
+				assert.ok(fit.btnIn, 'the copy button is inside the viewport');
 				assert.equal(fit.sideways, 0, 'nothing scrolls sideways');
-				assert.ok(fit.lines <= 2.05, `the install line wraps over ${fit.lines} lines, at most two`);
+				assert.ok(fit.lines <= 2, `the install line wraps over ${fit.lines} lines, at most two`);
 				const text = await page.locator('pre[aria-label="install brnrd"]').innerText();
 				assert.equal(text.replace(/^\$\s*/, '').trim(), INSTALL);
 				// The button is server-rendered before it hydrates: press until the handler is there.
-				const copied = page.getByRole('status').getByText('Install command copied');
-				for (let i = 0; i < 60 && !((await copied.isVisible()) || (await copied.count())); i++) {
+				let seen = false;
+				for (let i = 0; i < 40 && !seen; i++) {
 					await page.locator('[data-copy-install]').click();
-					await page.waitForTimeout(300);
+					seen = await page.evaluate(() => window.__installStatus === 'Install command copied');
+					if (!seen) await new Promise((r) => setTimeout(r, 200));
 				}
-				const written = () =>
+				assert.ok(seen, 'the status said "Install command copied" after a press');
+				const written =
 					engine === 'chromium'
-						? page.evaluate(() => navigator.clipboard.readText())
-						: page.evaluate(() => window.__clip);
-				await copied.waitFor({ state: 'attached' });
-				assert.equal(await written(), INSTALL);
-				assert.equal(await page.getByRole('status').innerText(), 'Install command copied');
+						? await page.evaluate(() => navigator.clipboard.readText())
+						: await page.evaluate(() => window.__clip);
+				assert.equal(written, INSTALL);
 				const h = (await page.locator('[data-copy-install]').boundingBox()).height;
 				assert.ok(h >= 44, `copy button is ${h}px high`);
 				await ctx.close();

@@ -119,3 +119,37 @@ def test_hook_help_with_multiple_installations_is_quiet(installed, tmp_path):
     result = run_cli(installed, [installed.parent, old.parent], 'hook', '--help')
     assert result.returncode == 0, result.stderr
     assert result.stderr == ''
+
+
+def npm_launcher(tmp_path, ships_installer):
+    """npm's global layout: <prefix>/bin/brnrd -> ../lib/node_modules/brnrd/bin/brnrd.js."""
+    package = tmp_path / 'npm' / 'lib' / 'node_modules' / 'brnrd'
+    (package / 'bin').mkdir(parents=True)
+    (package / 'package.json').write_text('{"name": "brnrd"}\n')
+    if ships_installer:
+        (package / 'install.sh').write_text('#!/bin/sh\n')
+    script = package / 'bin' / 'brnrd.js'
+    script.write_text('#!/bin/sh\nexit 97\n')
+    script.chmod(0o755)
+    link = tmp_path / 'npm' / 'bin' / 'brnrd'
+    link.parent.mkdir()
+    link.symlink_to(script)
+    return link
+
+
+def test_npm_launcher_that_ships_the_installer_is_not_a_second_install(installed, tmp_path):
+    # `npm install -g brnrd` puts the launcher first on PATH and the shim it made second;
+    # the launcher hands every call to that shim, so a stranger's first `brnrd setup` is quiet.
+    launcher = npm_launcher(tmp_path, ships_installer=True)
+    result = run_cli(installed, [launcher.parent, installed.parent], 'setup', '--help')
+    assert result.returncode == 0, result.stderr
+    assert result.stderr == ''
+
+
+def test_older_npm_launcher_still_counts(installed, tmp_path):
+    # Up to 0.7.x the launcher installed its own copy from PyPI: a real second install.
+    launcher = npm_launcher(tmp_path, ships_installer=False)
+    result = run_cli(installed, [launcher.parent, installed.parent], 'setup', '--help')
+    assert result.returncode == 0, result.stderr
+    assert result.stderr.count('warning: multiple brnrd installations') == 1
+    assert f'{launcher} -> ' in result.stderr

@@ -117,7 +117,14 @@ as answered. A stop again with no call and the same list passes, so nothing is
 trapped: the lefts still owed become a `left.asked` fact, and the wake shows
 each open wish as done, left and the steers since. A Plan row that cites a wish (` · re: <letter-id>, <w-id>`) with a
 receipt still grants it, and a pull request opened on a thread with one open
-wish is that wish's result. `settle` refuses while a delivered wish
+wish is that wish's result. A person may block the molt until they resolve an ask or wish: set it from
+their letter with `block --cites <letter> --until <w-id>`. `molt` refuses while
+it stands. A block on an ask lifts when they reply to the message that asked,
+accept on the board, or run `block --lift` at their own terminal; a message that
+is not a reply to it lifts nothing, even a plain yes. A block on a wish lifts on
+their accept or that command only. Nothing a body records lifts it. Tell the
+person that in one line when you set the block, and again when a plain letter of
+theirs arrives while it stands. `settle` refuses while a delivered wish
 awaits a verdict; `--hand-to <thread>` moves those to a thread that will carry
 them. Heard and working wishes stay with their thread.
 
@@ -156,7 +163,11 @@ or merged and loaded, not loaded or unknown by the loom's latest start.
 Merging your own pull request under the merges agreement ends with
 `--merged N`. What you need from the person is an ask: `ask
 "<the decision or act>" --for <w-id> --rec "<what you recommend>"`, where
-`--for` names the wish it unblocks; their verdict closes it. An ask goes to
+`--for` names the wish it unblocks; their verdict closes it. When their own
+letter answers a choice ask, close it on that letter: `wish <ask> --met
+letter:<id>`, never `--result`, which would ask them to grant an answer they
+already gave; the board shows "answered in your message" with an undo. An
+action ask closes only on a checked act or their own "done". An ask goes to
 your thread's opener; when that is a thread, the ask mails it, and it answers
 or asks onward with `--for <your ask>`, so the wait passes along until it
 reaches a person. The same ask again (same line, same `--for`) while it is

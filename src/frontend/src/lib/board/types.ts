@@ -1,11 +1,15 @@
 // The loom's board parts as the SPA reads them (brr.loom.runtime.board.compute): an index, one part per
 // thread, and beads. Shapes follow board.py; fields the board does not read are left out.
 
+import type { View } from '../views.gen.ts';
+
 export type Stamp = { stamp: string; at: string; ref?: string; line?: string; by?: string };
 type Verdict = {
 	as: string;
 	at: string;
 	evidence?: string;
+	writer?: string;
+	id?: string;
 	ref?: string;
 	delivery_id?: string;
 };
@@ -16,8 +20,52 @@ export type Result = {
 	line?: string;
 	at?: string;
 	delivered?: boolean;
+	// the waiting rows a delivery named as left for later (--not-yet)
+	not_yet?: number[];
+	// what the wish cost, counted at delivery from the engines' records (cost.py stored())
+	cost?: Cost;
+};
+export type Cost = {
+	usage: { input: number; output: number; cache_read: number; cache_write: number };
+	weighted: number;
+	raw: number;
+	seconds: number;
+	bodies: number;
+	molts?: number;
+	engines: string[];
+	unread: string[];
+	// bodies whose engine record is gone (a reaped Codex room): named, never read as zero
+	lost?: string[];
+	shared: string[];
+	teller?: string | null;
+	threads?: string[];
+	start?: string;
+	end?: string;
+	wish?: string;
 };
 type Say = { id: string; quote: string; cites: string };
+
+// A requirement row (wish.need), as board.py's board_rows sends it.
+export type Need = {
+	n: number;
+	words: string;
+	state: 'open' | 'proposed' | 'met' | 'dropped' | 'changed';
+	source?: string;
+	ref?: string;
+	met_by?: 'checked' | 'word';
+	by_row?: number;
+	// the letter the row came from, and when (12798: each letter shows what it changed)
+	letter?: string;
+	at?: string;
+};
+export type Needs = {
+	total: number;
+	met: number;
+	open: number;
+	proposed: number;
+	checked?: number;
+	rows: Need[];
+};
 
 export type Wish = {
 	wish: string;
@@ -37,6 +85,9 @@ export type Wish = {
 	goal?: string;
 	parent?: string;
 	yours?: boolean;
+	needs?: Needs | null;
+	// the headline's versions, oldest first, when it changed: each with the letters of the stamp that set it
+	versions?: { at: string; line: string; letters: string[] }[];
 };
 
 export type DraftComment = { id: string; body: string; at: string };
@@ -55,7 +106,8 @@ export type Letter = {
 	at: string;
 	from: string;
 	to?: string;
-	body: string;
+	// absent when the letter has no words: the loom drops an empty field from a row
+	body?: string;
 	re?: string;
 	person?: boolean;
 	notice?: boolean;
@@ -73,8 +125,12 @@ export type Letter = {
 	open?: boolean;
 	// a letter sent from this page that the ledger has not shown yet
 	pendingNote?: boolean;
+	// A pending letter sent while the machine was not connected: when it was last seen ('' for never).
+	away?: string;
 	// a live page this letter published: one link, opened in a new tab
 	page?: { url: string; name: string };
+	// the files the letter carried, as the ledger stored them (board.letter_files); a picture opens at <BASE>/file/<sha>
+	blobs?: { sha: string; mime: string; size: number }[];
 	wish?: string;
 	verdict?: string;
 	delivery_id?: string;
@@ -82,6 +138,15 @@ export type Letter = {
 
 export type Call = {
 	actionable?: boolean;
+	ask_type?: 'action' | 'choice';
+	steps?: string[];
+	rec?: string;
+	presentation?: string;
+	// How the person answers (board-lens rule 3, board.py calls_of): absent is a reply. `choices` are the short replies
+	// the resident named, one button each; `letter` is the letter the ask was asked in.
+	answered_by?: string;
+	choices?: string[];
+	letter?: string;
 	kind: 'ask' | 'verdict';
 	delivery_id?: string;
 	wish: string;
@@ -114,6 +179,7 @@ export type Thread = {
 	id: string;
 	title?: string;
 	status?: string;
+	blocked_on?: string;
 	url?: string;
 	opened_at?: string;
 	last_at?: string;
@@ -183,10 +249,17 @@ export type Presence = {
 	body?: string;
 	last_body?: string;
 	shell?: string;
+	// the model the engine named at its first reply (claude-opus-5-5), and how the body was chosen in plain words
+	model?: string;
+	chosen?: string;
+	// the model the previous body on the same engine and core ran, when it differs: the default moved
+	model_was?: string;
 	letters?: PresenceLetter[];
 	letters_more?: number;
 	wait?: string;
 };
+// The bodies this install can run (snapshot.bodies): `shell` or `shell/core`, the default first.
+export type Bodies = { default?: string; choices?: string[] };
 export type Fuel = {
 	shell: string;
 	gauges: Gauge[];
@@ -249,10 +322,13 @@ export type Index = {
 	v: number;
 	threads: Thread[];
 	presence?: Presence;
+	bodies?: Bodies;
 	fuel?: Fuel[];
 	// the resident's installs, the one leading inbox first (absent until a router fact is heard)
 	machines?: Machine[];
-	// the rail's face frames by 'running' / 'idle' (brr.emotes.for_telemetry)
+	// rooms/ as the last reap pass measured it: count, and bytes. Absent before any pass.
+	rooms?: { count: number; bytes: number };
+	// the inbox mood animation and resting face
 	faces?: Record<string, string[]>;
 	wishes: Record<string, Record<string, number>>;
 	// absent once those wishes ride in the unthreaded part; kept for an index that still sends them
@@ -281,6 +357,8 @@ export type ThreadPart = Partial<Thread> & {
 	tools: Record<string, ToolCall[]>;
 	live: Record<string, Live>;
 	more?: boolean;
+	// Source letters for active asks, including older letters outside the thread history window.
+	ask_sources?: Letter[];
 	// each wish's ancestors up to its root, and the person letters among them (board-chain)
 	chain?: Record<string, [string | null, string | null, string | null, string | null, string]>;
 };
@@ -302,12 +380,20 @@ export type Model = {
 	live: Record<string, Live>;
 	fuel: Fuel[];
 	presence?: Presence;
+	bodies?: Bodies;
 	machines: Machine[];
+	rooms?: { count: number; bytes: number };
 	faces?: Record<string, string[]>;
 	person: string | null;
 	person_names?: Record<string, string>;
 	via?: string | null;
 	topics?: Topic[];
+	// view/yours, the loom's order of his open calls (server-ui step 3); absent when the loom sends none.
+	yours?: View;
+	// view/work, the loom's order and sections of the threads (server-ui step 5); absent when the loom sends none.
+	work?: View;
+	// view/made, the loom's judged deliveries by day (server-ui step 6); absent when the loom sends none.
+	made?: View;
 };
 
 export type Topic = {

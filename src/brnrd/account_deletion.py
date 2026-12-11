@@ -43,6 +43,7 @@ from . import stripe_api
 from .config import Settings
 from .models import (
     Account,
+    AccountIdentity,
     ActivityRecord,
     BoardConsent,
     ChannelRoute,
@@ -66,8 +67,10 @@ from .models import (
     Subscription,
     TermsAcceptance,
     TgPairCode,
+    IOSDevice,
     Token,
     BillingLedgerEntry,
+    ViewSeen,
 )
 
 # Every row is reached through one of four id sets, and the order below is
@@ -76,7 +79,7 @@ from .models import (
 #   repos   <- tokens.repo_id, daemons.repo_id, events, activity_records,
 #              loom_parts, daemon_repos, channel_routes, tg_pair_codes,
 #              config_change_requests
-#   tokens  <- daemons.token_id, activity_records.token_id
+#   tokens  <- daemons.token_id, activity_records.token_id, ios_devices.session_id
 #   daemons <- loom_parts.daemon_id, daemon_repos.daemon_id,
 #              activity_records.daemon_id
 #   accounts <- everything with an account_id (the account row itself is
@@ -225,6 +228,10 @@ def delete_account(db: Session, settings: Settings, account: Account) -> Deletio
         _in(LoomPart.daemon_id, daemon_ids),
         _in(LoomPart.repo_id, repo_ids),
     )
+    db.execute(delete(ViewSeen).where(ViewSeen.account_id == account_id))
+    # Every way in goes, so the same GitHub id (or, later, address) signs up
+    # to a fresh account rather than reaching the tombstone.
+    db.execute(delete(AccountIdentity).where(AccountIdentity.account_id == account_id))
     # No foreign key (see LivePage): the bytes still go with the account.
     db.execute(delete(LivePage).where(LivePage.account_id == account_id))
     db.execute(delete(LivePageVersion).where(LivePageVersion.account_id == account_id))
@@ -246,6 +253,7 @@ def delete_account(db: Session, settings: Settings, account: Account) -> Deletio
     # own session cookie with repo_id=None, so a repo-scoped-only sweep
     # would leave the very session performing this deletion still valid.
     if token_ids:
+        db.execute(delete(IOSDevice).where(IOSDevice.session_id.in_(token_ids)))
         db.execute(delete(Token).where(Token.id.in_(token_ids)))
 
     for model in _ACCOUNT_ID_REQUEST_MODELS:

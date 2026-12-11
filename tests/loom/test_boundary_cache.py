@@ -21,6 +21,24 @@ from brr.loom.runtime.selfrepo import _commit, git
 
 from _step import write_thread
 
+
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _no_live_gauge_refresh(monkeypatch):
+    """A stale or absent gauge starts ``usage._refresh`` on a thread, and that thread runs
+    the real collector, reads the gauge file outside the tick's cache and rewrites it.
+    Under a counted ``read_text`` or a watched render, its timing decided the result
+    (main red at aff0baa9 and 4d6d3389). These tests write the gauge file themselves."""
+    from brr.loom.runtime import usage
+
+    def refreshed(path, *args):
+        usage._REFRESHING.discard(path)
+        usage._STARTED.pop(path, None)
+
+    monkeypatch.setattr(usage, "_refresh", refreshed)
+
 LABEL = "\n\nLoom-Label: taint=0; audience=self\n"
 CHILD = "---\nid: c-1\nstatus: open\ntense: plan\nopened-by: thread:w-1\n---\n# child\n"
 

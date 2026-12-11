@@ -80,11 +80,29 @@ queued messages drain by themselves as soon as the machine is awake again.
 
 ## Update
 
-There is no `brnrd update` command. The loom updates its own checkout: it
-offers a green main (or, with `update = "stable"`, the newest release) and
+`brnrd update` moves this install to its newest green main (or, with
+`update = "stable"`, the newest release) now, then refreshes the interpreter
+and the loom service. It needs no running loom, no open offer and no cloud key.
+The running loom also offers the same move to its resident, and
 `brnrd runtime update take` merges it. See
 [Install](../../getting-started/install/#updates-from-main).
 `npm update -g brnrd` updates only the npm launcher.
+
+If `brnrd runtime update` says brnrd.dev refused this home's cloud key, the
+loom cannot read CI with it and has stopped offering updates. Run
+`brnrd setup channel` to sign this computer in again; `brnrd update` works
+meanwhile.
+
+## Another brnrd answers
+
+`brnrd doctor` lists every brnrd on this computer: the installed one at
+`~/.brnrd/bin/brnrd`, each on your `PATH`, an old uv tool, pipx, npm or
+installer copy, which one a new terminal runs and which checkout the loom
+service runs. It names the command that removes each other copy and deletes
+nothing itself. `brnrd doctor --fix` writes the `PATH` line for
+`~/.brnrd/bin` to your shell profile, as the installer does. When another
+install shadows this one, any `brnrd` command typed in a terminal says so once
+a day.
 
 ## `brnrd: command not found`
 

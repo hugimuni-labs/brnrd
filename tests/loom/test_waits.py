@@ -213,6 +213,30 @@ def test_a_ci_park_with_no_run_since_judges_what_is_there_after_the_grace(ledger
     assert checks.judge(url, "abc", since=since, now=start) == ("red", "Backend tests")
 
 
+def test_a_ci_park_keeps_a_red_no_run_of_its_name_replaced(monkeypatch):
+    """a806f808, 2026-12-08: a shard failed at 08:23Z, the park came after it, and the publishes main
+    started at 08:49Z made the park read green. Another check starting is no rerun of the red one."""
+    import io
+    from brr.loom.runtime import update
+    runs = [{"name": "Backend shard 3/3", "status": "completed", "conclusion": "failure",
+             "started_at": "2026-12-08T08:18:20Z", "completed_at": "2026-12-08T08:23:26Z"},
+            {"name": "publish", "status": "completed", "conclusion": "success",
+             "started_at": "2026-12-08T08:33:36Z", "completed_at": "2026-12-08T08:34:46Z"},
+            {"name": "publish", "status": "completed", "conclusion": "skipped",
+             "started_at": "2026-12-08T08:49:05Z", "completed_at": "2026-12-08T08:49:05Z"}]
+    monkeypatch.setattr(update.urllib.request, "urlopen",
+                        lambda req, timeout: io.BytesIO(json.dumps({"check_runs": runs}).encode()))
+    checks = update.GitHubChecks("t")
+    monkeypatch.setattr(checks, "_token", lambda: "t")
+    url, since = "https://github.com/o/r.git", "2026-12-08T08:40:00+00:00"
+    now = datetime(2026, 12, 8, 8, 50, tzinfo=timezone.utc)
+    assert checks.judge(url, "abc", since=since, now=now) == ("red", "Backend shard 3/3")
+    # The shard's own rerun, started after the park, is what replaces its red.
+    runs.append({"name": "Backend shard 3/3", "status": "completed", "conclusion": "success",
+                 "started_at": "2026-12-08T09:10:00Z", "completed_at": "2026-12-08T09:14:00Z"})
+    assert checks.judge(url, "abc", since=since, now=now) == ("green", "")
+
+
 def test_a_wish_wait_resolves_on_a_settled_state_or_a_citing_letter(ledger):
     home, seat = ledger
     waiter, target = heard(home, seat, "Waiter"), heard(home, seat, "Target")
@@ -487,7 +511,8 @@ for letter in ctx.owed():
     try:
         wait_until((root / "successor").exists, 60, loom.dump)
         wish = (root / "parked").read_text()
-        waiting = f"waiting: {wish} on pr:{REPO}#5 since "
+        # A fresh PR park is counted, not named (linking step 4); the next-wake line still names it.
+        waiting = "1 waiting, none to act on: 1 on CI/PRs"
         successor = (root / "successor").read_text()
         assert waiting in successor
         next_wake = f"wakes at: pull request {REPO}#5"
@@ -577,7 +602,8 @@ for letter in ctx.owed():
     try:
         wait_until((root / "successor").exists, 60, loom.dump)
         wish = (root / "parked").read_text()
-        waiting = f"waiting: {wish} on pr:{REPO}#5 since "
+        # A fresh PR park is counted, not named (linking step 4); the next-wake line still names it.
+        waiting = "1 waiting, none to act on: 1 on CI/PRs"
         successor = (root / "successor").read_text()
         assert waiting in successor
         next_wake = f"wakes at: pull request {REPO}#5"
@@ -812,3 +838,25 @@ def test_a_wait_wakes_the_thread_that_parked_not_the_wishs(ledger):
         "thread": "work", "repo": "brnrd", "number": 12, "head": "loom/x", "merge_commit": "abcdef1234"}))
     [notice] = told(home)
     assert notice.data["to"] == "thread:work"
+
+
+def test_a_wake_names_only_the_waits_it_could_act_on_and_counts_the_rest(ledger):
+    # linking step 4: thirteen inbox waits printed at every boundary taught the body to skim past them.
+    home, seat = ledger
+    fresh, old, dated, prose, person = (heard(home, seat, line) for line in ("CI", "PR", "Date", "Prose", "Mine"))
+    park(home, seat, fresh, "--wait", f"ci:{REPO}@abc1234")
+    stale = park(home, seat, old, "--wait", f"pr:{REPO}#7")
+    park(home, seat, dated, "--wait", "at:+2d")
+    command(home, seat, "wish", prose, "--read", "waiting: the vendor's reply")
+    park(home, seat, person, "--wait", f"wish:{fresh}")  # a person's wish: on them, an ask's business
+    now = later(hours=1)
+    assert waits.shown_lines(home, read_facts(home), "work", now) == [
+        f"waiting: {prose} on the vendor's reply since {view(home, prose).reads[-1]['at']}"
+        " · prose, the loom cannot watch it: test it",
+        "4 waiting, none to act on: 1 on you · 1 on dates · 2 on CI/PRs",
+    ]
+    lines = waits.shown_lines(home, read_facts(home), "work", later(days=3))
+    assert f"waiting: {old} on pr:{REPO}#7 since {stale['at']} · overdue, past 2d" in lines
+    assert any(line.startswith(f"waiting: {fresh} on ci:") and line.endswith("overdue, past 2h") for line in lines)
+    assert lines[-1] == "2 waiting, none to act on: 1 on you · 1 on dates", "never overdue: a date, a wait on him"
+    assert waits.shown_lines(home, read_facts(home), "other", now) == []

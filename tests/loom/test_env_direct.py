@@ -50,7 +50,7 @@ def test_long_grant_park_requires_a_reason(ledger, monkeypatch):
     assert view(home, ident).state == "granting"
     # A daytime park is accepted and reminds in its receipt and boundary.
     from test_wake import cli as process_cli
-    receipt = process_cli(["wish", "--room", str(seat), ident, "--read", "waiting: his review",
+    receipt = process_cli(["wish", "--room", str(seat), ident, "--read", "waiting: the second render",
                            "--wait", "at:+6h"])
     assert receipt.returncode == 0 and "this wait idles 6.0 h" in receipt.stderr
     from brr.loom.runtime.loom import park_reminders
@@ -62,7 +62,7 @@ def test_long_grant_park_requires_a_reason(ledger, monkeypatch):
     assert reminder in boundary
     assert "this wait idles 6.0 h" in reminder and "until the afternoon of 2026-11-07" in reminder
     before = view(home, ident).reads
-    error = command(home, seat, "wish", ident, "--read", "waiting: his review",
+    error = command(home, seat, "wish", ident, "--read", "waiting: the second render",
                     "--wait", "at:+13h", ok=False)
     assert "13.0 h" in error and "fuel in hand" in error and "until the afternoon of 2026-11-07" in error
     assert 'idle: <why>' in error and "or shorten" in error

@@ -11,7 +11,9 @@ from _step import Loom, wait_until, write_thread, kill_bodies
 
 @pytest.mark.parametrize("fault", ["plan", "identity", "stance"])
 def test_a_home_that_cannot_build_its_wake_boots_on_the_minimal_wake(tmp_path, fault):
-    """A start is never refused for the home's sake (his 11737, 2026-11-23): the first attempt boots."""
+    """A start is never refused for the home's sake (his 11737, 2026-11-23): the first attempt boots.
+
+    A plan no recipe can fit boots on the minimal wake. A long identity or stance boots on the whole one."""
     root = tmp_path / "home"
     write_thread(root, "work", "The ask", "answer-fast", wait="0")
     clone = root / "self"
@@ -37,13 +39,24 @@ def test_a_home_that_cannot_build_its_wake_boots_on_the_minimal_wake(tmp_path, f
         facts = loom.facts()
         ends = [f for f in facts if f.kind == "attempt.ended" and f.data["thread"] == "work"]
         assert not any(f.data["evidence"].get("home_failure") for f in ends)
-        [minimal] = [f for f in facts if f.kind == "wake.fallback" and f.data.get("want") == "minimal"]
-        assert "wake exited 3" in minimal.data["error"]
-        [sizes] = [f for f in facts if f.kind == "wake.sizes" and f.data["strand"] == minimal.data["strand"]]
-        assert sizes.data["folded"] == ["minimal"]
-        wake = (loom.home.room(minimal.data["strand"]) / "port/wake.md").read_text()
-        assert "[Minimal wake: the recipe could not build this one (wake exited 3" in wake
-        assert "Please answer" in wake and ("x" * 30000 in wake) == (fault != "plan")
+        fallbacks = [f for f in facts if f.kind == "wake.fallback" and f.data.get("want") == "minimal"]
+        if fault == "plan":
+            [minimal] = fallbacks
+            assert "wake exited 3" in minimal.data["error"]
+            [sizes] = [f for f in facts if f.kind == "wake.sizes" and f.data["strand"] == minimal.data["strand"]]
+            assert sizes.data["folded"] == ["minimal"]
+            wake = (loom.home.room(minimal.data["strand"]) / "port/wake.md").read_text()
+            assert "[Minimal wake: the recipe could not build this one (wake exited 3" in wake
+            assert "Please answer" in wake and "x" * 30000 not in wake
+        else:
+            # A long identity or stance no longer costs the rest of the wake: the default budget
+            # leaves both outside itself (selfrepo.core_room), so the recipe builds this one whole.
+            assert not fallbacks
+            [sizes] = [f for f in facts if f.kind == "wake.sizes" and f.data["thread"] == "work"]
+            assert "minimal" not in (sizes.data.get("folded") or [])
+            wake = (loom.home.room(sizes.data["strand"]) / "port/wake.md").read_text()
+            assert "Minimal wake" not in wake
+            assert "Please answer" in wake and "x" * 30000 in wake
         assert not any(f.kind == "letter" and f.id.startswith(("loom/self-refusal-", "loom/start-failed-"))
                        for f in facts)
     finally:

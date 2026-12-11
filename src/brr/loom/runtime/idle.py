@@ -30,6 +30,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .home import is_git
 from .usage import _reset
 
 TOP = 3
@@ -315,7 +316,7 @@ def active_goals(home, tip: str | None = None) -> list[dict[str, str]]:
     from .lifecycle import main_tip
 
     repo = home.root / "self"
-    if not (repo / ".git").exists():
+    if not is_git(repo):
         return []
     tip = tip or main_tip(repo)
     key = (str(repo), tip)
@@ -353,7 +354,7 @@ def goal_lines(home, now: float | None = None, *, told=None, waits=None) -> list
     from .selfrepo import git
 
     repo = home.root / "self"
-    if not (repo / ".git").exists():
+    if not is_git(repo):
         return []
     now = time.time() if now is None else now
     tip = main_tip(repo)

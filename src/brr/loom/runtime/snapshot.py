@@ -50,6 +50,10 @@ _TEXTS: dict[str, str] = {}
 
 
 def _iso(value) -> str:
+    # A ledger time is already UTC ISO text: its first 19 characters are the answer. A board
+    # recompute asks ~76,000 times, and parsing and formatting each was a tenth of it.
+    if type(value) is str and len(value) > 19 and value[10] == "T" and value[19] in ".+" and value.endswith("+00:00"):
+        return value[:19] + "Z"
     when = (datetime.fromtimestamp(value, timezone.utc) if isinstance(value, (int, float))
             else datetime.fromisoformat(value))
     return when.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -194,6 +198,7 @@ def _wish_rows(told, facts) -> list[dict]:
 
     def last(wish):
         return max((_when(r["at"]) for r in wish.results), default=_when(wish.at))
+    from .needs import board_rows
     plans = wish_plans(told, facts)
     rows = []
     for w in sorted(told.values(), key=lambda w: (not w.open, -last(w).timestamp(), w.id))[:WISHES]:
@@ -214,11 +219,14 @@ def _wish_rows(told, facts) -> list[dict]:
             "wait": _bare({"on": parked["wait"].get("on"), "since": _iso(parked["at"]),
                            "until": parked["wait"].get("until")}) if parked is not None else None,
             "results": [_bare({"kind": r.get("kind"), "ref": r.get("ref"), "line": r.get("line"),
-                               "delivered": bool(r.get("delivered")), "at": _iso(r["at"])})
+                               "delivered": bool(r.get("delivered")), "at": _iso(r["at"]),
+                               "not_yet": r.get("not_yet")})
                         for r in w.results],
             "left": _bare({"steps": left["steps"], "gen": left["gen"], "by": left["by"],
                            "at": _iso(left["at"])}) if left else None,
             "steered": [i for letters in since for i in letters],
+            # The person's requirements: total, met, open and proposed counts for the x/y bar, then the rows.
+            "needs": board_rows(w) if w.needs else None,
             "verdict": _bare({"as": w.verdict["as"], "evidence": w.verdict.get("evidence"),
                               "at": _iso(w.verdict["at"])}) if w.verdict else None,
             "answer": {"verdict": answer.data["verdict"], "at": _iso(answer.at),
@@ -249,8 +257,13 @@ class View:
         self.ends = {f.data["strand"]: f.data["cause"]
                      for f in self.state.accepted if f.kind == "attempt.ended"}
         self.leases, cores = {}, {}
+        from .ledger import kind_facts
+        # Outside the fold's accepted rows: written by the jack, read only here (seatmodel.py).
+        self.models = {(f.data.get("strand"), f.data.get("gen")): f for f in kind_facts(facts, "seat.model")}
+        self.lease_order = []
         for f in self.state.accepted:
             if f.kind == "lease" and f.data.get("shell"):
+                self.lease_order.append(f)
                 self.leases.setdefault(f.data["thread"], {})[f.data["strand"]] = f
                 if f.data.get("core"):
                     cores.setdefault(f.data["shell"], set()).add(f.data["core"])
@@ -288,6 +301,18 @@ def thread(v: View, row: dict) -> dict:
     data = v.main.get(thread, {})
     now = _state(row["now"])
     turn = _turn(v, row)
+    blocked_on = row["restart"] if turn == "blocked" else None
+    from .loom import CLAUDE_LOGIN, _auth_block, _subscription_name
+    if turn != "none" and now != "working" and _auth_block(v.facts, thread, v.home.install_id()):
+        turn, blocked_on = "blocked", CLAUDE_LOGIN
+    elif now == "parked" and (holder := v.state.holder.get(thread)):
+        park = v.state.bodies.get(holder[0])
+        if park and park.kind == "body.parked" and park.data.get("window"):
+            lease = v.leases.get(thread, {}).get(holder[0])
+            if lease:
+                name = _subscription_name(lease.data["shell"])
+                reset = datetime.fromtimestamp(park.data["until"]).astimezone()
+                blocked_on = f"{name}'s {park.data['window']} limit is reached until about {reset:%H:%M}."
     strands = []
     for strand, lease in v.leases.get(thread, {}).items():
         word = now if v.held.get(strand) == thread else _state(v.ends.get(strand, ""))
@@ -297,7 +322,7 @@ def thread(v: View, row: dict) -> dict:
     told = v.told
     entry = {"id": thread, "title": _SENTENCE.split(data.get("headline", ""), 1)[0],
              "status": data.get("status"), "turn": turn, "rest": row.get("rest"),
-             "blocked_on": row["restart"] if turn == "blocked" else None,
+             "blocked_on": blocked_on,
              "opened_by": data.get("opened-by"),
              "waits_on": v.waits.get(thread),
              "opened_for": [{"wish": ident, **({"line": told[ident].line, "state": told[ident].state}
@@ -479,6 +504,8 @@ def presence(v: View) -> dict | None:
         if match is not None:
             step = match.left["steps"][0]
     letters, more = _seat_letters(v, strand)
+    from .seatmodel import seat as seat_model
+    model = seat_model(v.models, v.lease_order, strand, lease) if seated else {}
     entry = {
         "strand": strand, "thread": thread,
         "state": word if seated else "empty",
@@ -487,6 +514,7 @@ def presence(v: View) -> dict | None:
         "body": label if seated else None,
         "last_body": None if seated else label,
         "shell": shell or None,
+        **model,
         "letters": letters, "letters_more": more or None,
         "wait": _wake_line(v, thread, row, seated, strand, word),
     }
@@ -525,10 +553,11 @@ def _raise(step, fn, *args):
     fn(*args)
 
 
-def assemble(home: Home, facts: list, config, guard=_raise, told: dict | None = None) -> dict:
+def assemble(home: Home, facts: list, config, guard=_raise, told: dict | None = None,
+             skip: tuple[str, ...] = ()) -> dict:
     """The snapshot document, ``at`` included; pure reads of what is held.
 
-    Each section runs through ``guard`` as ``publisher.<section>``: the loop's
+    ``skip`` names sections a caller would drop: they are not built. Each section runs through ``guard`` as ``publisher.<section>``: the loop's
     guard leaves a section that raises out of this document and keeps its streak.
     """
     v = View(home, facts, config, told)
@@ -537,6 +566,8 @@ def assemble(home: Home, facts: list, config, guard=_raise, told: dict | None = 
                 "log": log, "wishes": lambda v: _wish_rows(v.told, v.facts)}
     doc = {"v": 1, "at": _iso(time.time())}
     for name, section in sections.items():
+        if name in skip:
+            continue
         guard(f"publisher.{name}", lambda name=name, section=section: doc.__setitem__(name, section(v)))
     return {k: val for k, val in doc.items() if val not in (None, [], {})}
 
@@ -616,6 +647,8 @@ class Publisher:
                            json=doc, retry=False)
             self.failing = None
         except Exception as exc:
+            from .gates import as_loom
+            exc = as_loom(exc)
             # Withheld is the board's condition, said once by the parts pusher (board.BoardWithheld); this push
             # keeps its idle pace and raises nothing, so one missing yes is not a second degraded step.
             # The home gate's refusal is the parts pusher's to tell too (board.Pusher._tell_refused): quiet here.

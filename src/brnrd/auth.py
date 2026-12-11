@@ -26,6 +26,22 @@ class Principal:
         return self.token.repo_id
 
 
+def release_read(db: Session, principal: Principal) -> None:
+    """End the request session's transaction before the request waits.
+
+    ``get_db`` is a yield dependency: its session stays open until the
+    response is sent, and the ``Token`` read in ``_resolve`` keeps a lock on
+    ``tokens`` for as long as its transaction lives. Through a 25 s inbox
+    long-poll that lock starved every deploy whose startup migration had a
+    real change to make (deploy-gap, 2026-12-08). The token is detached
+    first so its already-loaded columns stay readable; it has no
+    relationships to lazy-load, and nothing after a wait writes to it.
+    """
+    if principal.token in db:
+        db.expunge(principal.token)
+    db.rollback()
+
+
 def get_db(request: Request) -> Session:
     session_factory = request.app.state.SessionLocal
     db = session_factory()
@@ -130,6 +146,16 @@ def require_account_or_session(
                 raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="session credential required")
             return Principal(token=token)
     return require_account(authorization=authorization, db=db)
+
+
+def require_ios(
+    authorization: str | None = Header(default=None),
+    db: Session = Depends(get_db),
+) -> Principal:
+    token = _resolve(db, _bearer(authorization))
+    if token.kind != Token.KIND_IOS:
+        raise HTTPException(status_code=403, detail="iPhone session required")
+    return Principal(token=token)
 
 
 def require_daemon(

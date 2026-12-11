@@ -154,7 +154,7 @@ def test_a_reply_that_touched_no_wish_says_so_once_and_names_what_the_letter_poi
     assert f"{plain} touched no wish\n" in quiet.stderr
     # A reply that steers a wish touched one: nothing to say.
     steer = inject_letter(home.root, to="thread:work", body="hovered column again")
-    stamped = cli(["send", "--room", str(seat), "--to", "thread:other", "--re", steer, "--wish", old, "ok"])
+    stamped = cli(["send", "--room", str(seat), "--to", "thread:other", "--re", steer, "--wish", old, "--no-need", "ok"])
     assert stamped.returncode == 0 and "touched no wish" not in stamped.stderr
 
 
@@ -175,18 +175,22 @@ def test_refusal_without_open_wishes_is_unchanged(ledger):
     assert 'carry one: --wish <w-id>|new:"<line>"' in refused and "steers" not in refused
 
 
-def test_new_beside_open_wishes_echoes_the_steer(ledger):
+def test_new_beside_open_wishes_offers_same_as_only_on_shared_words(ledger):
+    """An open wish beside a new one is no reason to nag (linking design, step 2): only shared
+    a headline sharing rare words makes a "same as?" offer, and the old "beside open" line is gone."""
     home, seat = ledger
     old = heard(home, seat, "Hovered column holds still")
     letter = inject_letter(home.root, to="thread:work", body="and the inspect sheet")
     sent = cli(["send", "--room", str(seat), "--to", "thread:other", "--re", letter,
-                "--wish", "new:Sheet holds still", "ok"])
+                "--wish", "new:Inspect sheet opens", "ok"])
     assert sent.returncode == 0, sent.stderr
-    new = next(w.id for w in wishes(read_facts(home)).values() if w.line == "Sheet holds still")
-    assert f"new {new} beside open {old}: if it steers one, say so on it: wish {old} --say {letter}" in sent.stderr
-    alone = inject_letter(home.root, to="thread:work", body="x")
-    quiet = cli(["send", "--room", str(seat), "--to", "thread:other", "--re", alone, "--chatter", "ok"])
-    assert "beside open" not in quiet.stderr
+    assert "beside open" not in sent.stderr and "same as?" not in sent.stderr
+    near = inject_letter(home.root, to="thread:work", body="the hovered column holds badly")
+    again = cli(["send", "--room", str(seat), "--to", "thread:other", "--re", near,
+                 "--wish", "new:Hovered column holds still, again", "ok"])
+    assert again.returncode == 0, again.stderr
+    new = next(w.id for w in wishes(read_facts(home)).values() if w.line == "Hovered column holds still, again")
+    assert f"same as? new {new} may be {old}" in again.stderr
 
 
 def test_parse_plan_reads_plain_rows():

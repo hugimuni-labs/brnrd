@@ -4,8 +4,63 @@
 import { mark } from '../marks.ts';
 import type { Result, Wish } from './types.ts';
 import { verdictOf } from './item.ts';
+import type { Row, View } from '../views.gen.ts';
 
-export type MadeRow = { w: Wish; result: Result; at: string; as?: string };
+export type MadeRow = {
+	w: Wish;
+	result: Result;
+	at: string;
+	as?: string;
+	resident?: boolean;
+	evidence?: string;
+};
+// A judged delivery's key: its delivery id, else its wish and time. The loom's view/made keys its rows the same way
+// (board.py made_key).
+export const madeKey = (row: Pick<MadeRow, 'w' | 'result' | 'at'>) =>
+	'made:' + (row.result.delivery_id || row.w.wish + row.at);
+
+// Made in the loom's order (server-ui step 6). The loom reads every letter, so it names deliveries judged in a letter
+// the web's window does not hold: such a row is rebuilt from its wish. A row the view does not name yet (a verdict
+// given since) follows in the web's order rather than vanish. Without a view, the web's own rows stand.
+export function madeFromView(
+	rows: MadeRow[],
+	view: View | null | undefined,
+	wishes: Wish[]
+): MadeRow[] {
+	if (!view) return rows;
+	const have = new Map(rows.map((r) => [madeKey(r), r]));
+	const named = new Set<string>();
+	const out: MadeRow[] = [];
+	for (const s of view.sections)
+		for (const r of s.rows) {
+			if (named.has(r.key)) continue;
+			const row = have.get(r.key) ?? fromRow(r, wishes);
+			if (!row) continue;
+			named.add(r.key);
+			out.push(row);
+		}
+	return [...out, ...rows.filter((r) => !named.has(madeKey(r)))];
+}
+
+function fromRow(r: Row, wishes: Wish[]): MadeRow | undefined {
+	const at = r.at;
+	if (!at || !r.key.startsWith('made:')) return undefined;
+	const id = r.key.slice('made:'.length);
+	const made = (w: Wish, result: Result): MadeRow =>
+		r.kind === 'closed'
+			? { w, result, at, resident: true, evidence: r.line?.split(' · ')[1] }
+			: { w, result, at, as: r.mark.state };
+	for (const w of wishes) {
+		const result = (w.results ?? []).find((x) => x.delivery_id === id);
+		if (result) return made(w, result);
+	}
+	const w = wishes.find((x) => id === x.wish + at);
+	if (!w) return undefined;
+	const done = (w.results ?? []).filter((x) => x.delivered || x.delivery_id);
+	const newest = [...done].sort((a, b) => String(b.at ?? '').localeCompare(String(a.at ?? '')))[0];
+	return made(w, newest ?? {});
+}
+
 export type MadeKind = 'code' | 'picture' | 'file' | 'link' | 'letter' | 'other';
 export type Chip = { id: string; word: string; axis: 'kind' | 'verdict' };
 
@@ -62,7 +117,15 @@ export function madeFilter(rows: MadeRow[], query: string, chip: Chip | null): M
 	return rows.filter((row) => {
 		if (chip?.axis === 'kind' && madeKind(row.result) !== chip.id) return false;
 		if (chip?.axis === 'verdict' && verdictState(row) !== chip.id) return false;
-		const text = [row.result.line, row.result.ref, row.w.line, row.w.thread, row.w.goal, row.w.wish]
+		const text = [
+			row.result.line,
+			row.result.ref,
+			row.evidence,
+			row.w.line,
+			row.w.thread,
+			row.w.goal,
+			row.w.wish
+		]
 			.filter(Boolean)
 			.join(' ')
 			.toLowerCase();

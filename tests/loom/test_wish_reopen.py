@@ -79,7 +79,7 @@ def test_a_steer_on_a_settled_threads_wish_reopens_it(inbox):
     settle(home.root)
     assert state(home, "work")[1] == "settled"
     steer = inject_letter(home.root, to="thread:inbox", body="Make it dimmable too")
-    run("wish", ident, "--room", str(seat), "--say", steer)
+    run("wish", ident, "--room", str(seat), "--say", steer, "--no-need")
     assert state(home, "work")[1] == "open"
     assert wishes(read_facts(home))[ident].open
     assert [f.data["wish"] for f in read_facts(home) if f.kind == "thread.reopened"] == [ident, ident]
@@ -126,9 +126,33 @@ def test_a_cite_on_a_delivered_wish_leaves_its_thread_settled_and_says_so(inbox)
     run("wish", ident, "--room", str(seat), "--result", "url:https://example.com/1", "--line", "Done", "--deliver")
     settle(home.root)
     cite = inject_letter(home.root, to="thread:inbox", body="nice, as I said in the switch letter")
-    said = cli(["wish", ident, "--room", str(seat), "--say", cite])
+    said = cli(["wish", ident, "--room", str(seat), "--say", cite, "--no-need"])
     assert said.returncode == 0, said.stderr
     assert f"recorded on work (settled); nobody wakes: {ident} is not back in hand" in said.stderr
     assert state(home, "work")[1] == "settled"
     assert wishes(read_facts(home))[ident].state == "delivered"
     assert len([f for f in read_facts(home) if f.kind == "thread.reopened"]) == 1
+
+
+@pytest.mark.parametrize("delivered", [False, True])
+def test_board_reopen_wakes_the_wishs_settled_thread(inbox, delivered):
+    from brr.loom.runtime.ask_actions import apply_ask_action
+
+    home, seat = inbox
+    letter = inject_letter(home.root, to="thread:inbox", body="Build the switch")
+    ident = run("wish", "new", "--room", str(seat), "--line", "Build the switch", "--say", letter,
+                "--thread", "work")
+    if delivered:
+        run("wish", ident, "--room", str(seat), "--result", "url:https://example.com/switch",
+            "--line", "The switch is built", "--deliver")
+    run("wish", ident, "--room", str(seat), "--accept", "implied", "--ref", "Checked the switch")
+    close = wishes(read_facts(home))[ident].verdict["id"]
+    settle(home.root)
+    assert state(home, "work")[1] == "settled"
+
+    apply_ask_action(home, ident, "reopen", request_id="first", close=close)
+    assert state(home, "work")[1] == "open"
+    facts = read_facts(home)
+    assert wishes(facts)[ident].state == ("delivered" if delivered else "heard")
+    [wake] = [f for f in facts if f.kind == "letter" and f.data.get("body", "").startswith("The person reopened")]
+    assert wake.data["to"] == "thread:work"

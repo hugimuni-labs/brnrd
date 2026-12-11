@@ -47,7 +47,7 @@ export function splitQuote(l: Letter, byId: Map<string, Letter>): [string | null
 	}
 	if (l.person && l.re) {
 		const q = byId.get(l.re) || byId.get('letter:' + l.re);
-		if (q && q.id !== l.id) return [q.body, b];
+		if (q && q.id !== l.id) return [q.body ?? '', b];
 	}
 	return [null, b];
 }
@@ -87,6 +87,41 @@ export function chips(text: string): Run[] {
 			bare ? { text: bare, bead: bare, amp: false } : { text: '&' + tok, bead: tok, amp: true }
 		);
 		last = m.index! + all.length;
+	}
+	if (last < s.length) out.push({ text: s.slice(last) });
+	return out;
+}
+
+// Addresses in a message, as runs (his draft-bae96b7f): http and https only, the text kept as written. A message is
+// a person's or a body's text, so the component renders the runs as nodes and nothing is ever set as HTML.
+// Punctuation that ends a sentence and a closing bracket the address did not open stay outside the link.
+export type LinkRun = { text: string; href?: string };
+const URL_RE = /(?<![\w@])https?:\/\/[^\s<>"'`]+/gi;
+const TRAIL = /[.,;:!?'"’”»*_]$/;
+const CLOSE: Record<string, string> = { ')': '(', ']': '[', '}': '{', '>': '<' };
+function trimUrl(url: string): string {
+	for (;;) {
+		const last = url.slice(-1);
+		if (TRAIL.test(last)) url = url.slice(0, -1);
+		else if (last in CLOSE) {
+			const open = CLOSE[last];
+			const count = (c: string) => url.split(c).length - 1;
+			if (count(last) > count(open)) url = url.slice(0, -1);
+			else return url;
+		} else return url;
+	}
+}
+export function links(text: string): LinkRun[] {
+	const s = String(text ?? ''),
+		out: LinkRun[] = [];
+	let last = 0;
+	for (const m of s.matchAll(URL_RE)) {
+		const url = trimUrl(m[0]);
+		// a bare scheme ('https://') is no address
+		if (!/^https?:\/\/[^/]/i.test(url)) continue;
+		if (m.index! > last) out.push({ text: s.slice(last, m.index!) });
+		out.push({ text: url, href: url });
+		last = m.index! + url.length;
 	}
 	if (last < s.length) out.push({ text: s.slice(last) });
 	return out;

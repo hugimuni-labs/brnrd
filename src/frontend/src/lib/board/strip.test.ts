@@ -13,6 +13,7 @@ const ui = join(here, 'ui');
 const markGen = join(here, '..', '.mark.strip.generated.mjs');
 const cardGen = join(ui, '.callCard.strip.generated.mjs');
 const resultGen = join(ui, '.resultStrip.strip.generated.mjs');
+const askGen = join(ui, '.askButtons.strip.generated.mjs');
 
 const verdict = (wish: string, o: Partial<Call> = {}): Call => ({
 	kind: 'verdict',
@@ -146,17 +147,20 @@ const wipe = () => {
 	rmSync(markGen, { force: true });
 	rmSync(cardGen, { force: true });
 	rmSync(resultGen, { force: true });
+	rmSync(askGen, { force: true });
 };
 after(wipe);
 
 async function card(call: Call, extra: Record<string, unknown> = {}) {
 	writeFileSync(markGen, compileFile(join(here, '..', 'Mark.svelte'), 'Mark', []));
 	writeFileSync(resultGen, compileFile(join(ui, 'ResultStrip.svelte'), 'ResultStrip', []));
+	writeFileSync(askGen, compileFile(join(ui, 'AskButtons.svelte'), 'AskButtons', []));
 	writeFileSync(
 		cardGen,
 		compileFile(join(ui, 'CallCard.svelte'), 'CallCard', [
 			[`from '../../Mark.svelte'`, `from '../../.mark.strip.generated.mjs'`],
-			[`from './ResultStrip.svelte'`, `from './.resultStrip.strip.generated.mjs'`]
+			[`from './ResultStrip.svelte'`, `from './.resultStrip.strip.generated.mjs'`],
+			[`from './AskButtons.svelte'`, `from './.askButtons.strip.generated.mjs'`]
 		])
 	);
 	try {
@@ -178,13 +182,10 @@ test('a verdict card has exactly two buttons below the sentence, accept then cor
 	ok(!html.includes('write…'), 'a verdict has no write… button');
 });
 
-test('an ask keeps its own buttons: done, then write…', async () => {
-	const html = await card(verdict('w-q', { kind: 'ask' }));
-	const btns = html.slice(html.indexOf('class="btns'));
-	deepEqual(
-		[...btns.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map((m) => m[1]),
-		['done', 'write…']
-	);
+test('an ask has no done and no write…: a card outside a board draws no ask button', async () => {
+	const html = await card(verdict('w-q', { kind: 'ask', choices: ['yes'] }));
+	ok(!html.includes('class="btns'), 'no box to answer into, so no buttons');
+	ok(!/>done</.test(html) && !html.includes('write…'));
 });
 
 test('the strip sits under the sentence, before the buttons, only when a result is given', async () => {

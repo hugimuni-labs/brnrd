@@ -26,6 +26,7 @@ from pathlib import Path
 from brr.daemon2.facts import Fact
 
 from .adapters import body_label, resolve
+from .clock import beside_z, person_time
 from .bodies import COMMANDS, TABLE, Observation, decide, fact_for, row_for, state_of
 from .faces import propose, proposal_line
 from .health import Health, body_line
@@ -42,13 +43,13 @@ from .port import (
     parse_boundary, parse_frontmatter, render_boundary,
 )
 from .tick_inputs import stat as _stat, tick_inputs, watch_inputs
-from .project import projection_cache, fold, generation, is_notice, reply_channels, sender_threads
+from .project import cached_projection, projection_cache, fold, generation, is_notice, reply_channels, sender_threads
 from .owners import active_owners, letters_for, letter_owners
-from .lifecycle import main_snapshot
+from .lifecycle import keeping, main_snapshot
 from .timers import observe_due
 from .collectors import observe_collectors
 from .conditions import observe_conditions
-from .waits import Watcher, forge_wants, observe_waits, thread_lines as wait_lines
+from .waits import Watcher, forge_wants, observe_waits, shown_lines as wait_lines
 from .selfrepo import (
     AUTHOR_EMAIL, AUTHOR_NAME, SelfError, _env_without_pin, git,
     ensure_room, forge_threads, repaired_line, run_wake, seed_root,
@@ -626,15 +627,18 @@ def route_header(home: Home, facts, letter: Fact, rule: str, *, who: str | None 
 
 
 def _closures(home: Home, facts: list[Fact], threads: list[str]) -> list[Fact]:
-    from .lifecycle import CLOSED, closing_commit, landed_reader
+    from .lifecycle import CLOSED, closing_commit, landed_reader, main_tree
     writers = sender_threads(facts)
     ids = facts.by_id if isinstance(facts, LedgerView) else {fact.id for fact in facts}
     read_thread = landed_reader(home)
+    tree = None
     for thread in threads:
         data = read_thread(thread)
         if data.get("status") not in CLOSED:
             continue
-        commit, why, writer = closing_commit(home, thread)
+        # main is read once for the pass: ~180 closed threads each asked for it.
+        tree = tree or main_tree(home.root / "self")
+        commit, why, writer = closing_commit(home, thread, tree)
         ident = f"thread.closed:{thread}:{commit}"
         if ident not in ids:
             facts.append(_record(home, "thread.closed", {
@@ -773,7 +777,7 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
     repaired: list[Fact] = []
 
     def ensure() -> None:
-        _clone, repair = ensure_room(home.root, strand, gen)
+        _clone, repair = ensure_room(home.root, strand, gen, thread, parent, facts)
         if repair is not None:
             _log(home, f"start {strand}: {repaired_line(repair)}")
             repaired.append(repair)
@@ -951,6 +955,8 @@ def _collect_exit(body: Body) -> int | None:
     except subprocess.TimeoutExpired:
         pass
     try:
+        # Continue, then kill, so a stopped member of this group does not stay in state T.
+        os.killpg(body.proc.pid, signal.SIGCONT)
         os.killpg(body.proc.pid, signal.SIGKILL)
     except OSError:
         pass
@@ -1082,7 +1088,13 @@ def _signal_group(pid: int, sig: int) -> None:
 
 
 def _end_group(pid: int) -> None:
-    """SIGTERM, then SIGKILL if the group is still there."""
+    """Continue the group, then SIGTERM, then SIGKILL if it is still there.
+
+    A stopped member of the body's own group ignores SIGTERM until it is
+    continued. A setsid child is another group; release finishes that from
+    the pause record.
+    """
+    _signal_group(pid, signal.SIGCONT)
     _signal_group(pid, signal.SIGTERM)
     deadline = time.monotonic() + 0.4
     while time.monotonic() < deadline:
@@ -1213,14 +1225,18 @@ def _may_ingest(home: Home, strand: str, facts: list[Fact], ttl: float) -> bool:
 
 
 def _stamp_router(fact: Fact, facts: list[Fact]) -> None:
-    if fact.kind != "letter" or not is_channel(fact.data.get("to")):
+    """A channel letter carries the router gen it was drafted under.
+
+    ``write_send`` stamps it at capture; only a letter without one (an older
+    port file, or none visible then) takes the newest gen at ingest. A later
+    gen at ingest is never stamped over the capture: that would let another
+    install's router send words drafted under this one's."""
+    if fact.kind != "letter" or not is_channel(fact.data.get("to")) or "router_gen" in fact.data:
         return
-    gens = [
-        int(item.data["gen"]) for item in kind_facts(facts, "router")
-        if item.kind == "router" and "gen" in item.data
-    ]
-    if gens:
-        fact.data["router_gen"] = max(gens)
+    from .port import _newest_router_gen
+    gen = _newest_router_gen(facts)
+    if gen is not None:
+        fact.data["router_gen"] = gen
 
 
 #: Outboxes last read with nothing to ingest, by their (inode, mtime) then.
@@ -1402,6 +1418,10 @@ def provenance(letter: Fact, owner: set[str]) -> str:
 def _budget(home: Home, thread: str, facts, strand: str | None = None) -> dict[str, str]:
     """``spent/allocation`` for the status line, and the fact once past it."""
     over = _over(home, thread, facts, strand)
+    return _budget_lines(over)
+
+
+def _budget_lines(over) -> dict[str, str]:
     return {"budget": over["budget"], "over": over["line"]} if over else {}
 
 
@@ -1431,7 +1451,7 @@ def _over(home: Home, thread: str, facts, strand: str | None) -> dict:
     return out
 
 
-def _over_notice(home: Home, facts, thread: str, strand: str) -> None:
+def _over_notice(home: Home, facts, thread: str, strand: str) -> dict[str, str] | None:
     """At the crossing the door hears it once per allocation: a raise then a new breach is news."""
     from .spend import over_notice
     try:
@@ -1441,9 +1461,11 @@ def _over_notice(home: Home, facts, thread: str, strand: str) -> None:
     if over.get("line"):
         what, can = over_notice(thread, over["spent"], over["allocated"], over["boot"])
         notice(home, facts, "over", f"{thread}:{over['allocated']}", what, can, thread=over["door"])
+    return _budget_lines(over)
 
 
 def _release(home, facts, strand, thread, gen):
+    _BOUNDARY_BUDGETS.pop(home.room(strand), None)
     facts.append(_record(home, "released", {
         "thread": thread, "strand": strand, "gen": gen,
         "why": "body ended", "install": home.install_id(),
@@ -1527,7 +1549,7 @@ def _start_failed_notice(home, facts, thread: str, gen: int, letter, channel: st
     retry = datetime.now(timezone.utc) + timedelta(seconds=600)
     notice(home, facts, "start-failed", f"{channel} {thread}:streak:{_home_streak(facts, thread, gen)}",
            "I couldn't start just now, so your message is waiting. "
-           f"I'll try again by about {retry.astimezone():%H:%M}, sooner if the fault is fixed first.",
+           f"I'll try again by about {person_time(retry)}, sooner if the fault is fixed first.",
            "Nothing to do; I'll answer once I start.",
            about=letter, channel=channel, passive=True)
 
@@ -1562,6 +1584,19 @@ def _body_origin(facts, strand, gen):
         return ""
     d = lease.data
     return f" On {body_label(d['shell'], d['core'])}, from {d.get('body_source', 'lease')}."
+
+
+CLAUDE_LOGIN = "Claude Code is logged out on the Mac. Run claude auth login on that Mac."
+AUTH_RETRY_SECONDS = 60
+
+
+def _auth_block(facts, thread, install):
+    """The latest attempt on this install owns this thread's recovery state."""
+    from .router import install_of
+    fact = fold(facts).ends.get(thread)
+    if fact and install_of(fact.data["strand"]) == install:
+        return fact.data.get("evidence", {}).get("auth_block")
+    return None
 
 
 def _end_attempt(home, facts, strand, thread, gen, code, letters, cause, failure="",
@@ -1640,6 +1675,20 @@ def _end_attempt(home, facts, strand, thread, gen, code, letters, cause, failure
                f"thread {thread} could not start from its own state: {failure or tail}",
                f"repair the home's wake recipe or context; its letters remain owed on {thread}",
                thread=repair_thread)
+    auth_block = None
+    lease = fact_for(facts, "lease", strand, gen)
+    if (failure_kind == AUTH_ERROR and failure_origin != "home" and lease
+            and lease.data["shell"] == "claude"
+            and re.search(r"oauth|not (?:logged in|authenticated)|login required|failed to authenticate", tail, re.I)):
+        previous = _auth_block(facts, thread, home.install_id())
+        command = lease.data.get("wake_letter") or (previous or {}).get("command")
+        auth_block = {"core": lease.data["core"], "retry_at": time.time() + AUTH_RETRY_SECONDS,
+                      "episode": previous["episode"] if previous else f"{strand}:{gen}",
+                      "command": command}
+        for letter, channel in _person_dms(home, facts, thread, include=command):
+            notice(home, facts, "auth-block", f"{auth_block['episode']}:{channel}", CLAUDE_LOGIN,
+                   "Your message is kept. I’ll retry automatically.", about=letter,
+                   channel=channel, passive=True)
     for letter in letters:
         ident, author = letter.id, str(letter.data.get("from", ""))
         if cause == "failed" and failure_origin == "home" and ident not in failure_letters:
@@ -1647,6 +1696,9 @@ def _end_attempt(home, facts, strand, thread, gen, code, letters, cause, failure
             channel = channels.get(ident)
             if author.startswith(("p-", "person:")) and channel:
                 _start_failed_notice(home, facts, thread, gen, letter, channel)
+            continue
+        if auth_block:
+            dispositions.append({"id": ident, "outcome": "retry", "reason": "Claude Code login"})
             continue
         if limit:
             dispositions.append({"id": ident, "outcome": "retry", "reason": "core limit; wait or permitted move"})
@@ -1700,10 +1752,16 @@ def _end_attempt(home, facts, strand, thread, gen, code, letters, cause, failure
                 continue
         dispositions.append({"id": ident, "outcome": "operator", "reason":
                              f"failed attempt limit or no opener: {failure or tail}"})
+    try:
+        from .reap import clear_scratch
+        clear_scratch(room)
+    except Exception as exc:  # noqa: BLE001 - leftover scratch beats an attempt that never ends
+        _log(home, f"scratch {strand}: {type(exc).__name__}: {exc}")
     facts.append(_record(home, "attempt.ended", {
         "thread": thread, "strand": strand, "gen": gen, "ids": ids,
         "cause": cause, "code": code, "dispositions": dispositions,
         "evidence": {"tail": tail, "readme_changed": changed, "fuel": tank, **limit,
+                     **({"auth_block": auth_block} if auth_block else {}),
                      **({"home_failure": True} if cause == "failed" and failure_origin == "home" else {}),
                      **({"self_revision": retry_revision} if retry_revision else {}),
                      **({"reads": reads} if reads else {}),
@@ -1872,9 +1930,8 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
     # Only an existing, still-empty park may choose an automatic target.
     target = None
     if state.name == "parked" and not (woken or force or closed or fenced or away):
-        from .adapters import quota_choice
-        from .body_limits import next_core
-        target = (next_core(facts, shell, core) if limit and not shell_empty else None) or (quota_choice(home, thread, shell) if empty else None)
+        if empty:
+            target = _quota_target(home, facts, thread, shell, core, limit, shell_empty)
     move = fact_for(facts, "body.moved", strand, gen)
     if move and woken == (move.data["to_shell"], move.data["to_core"]):
         _quota_move_notice(home, facts, move)
@@ -1904,7 +1961,8 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
                     woken="/".join(woken) if woken else "", fenced=fenced, held=held, away=away,
                     handed=handed, pressed=squeeze is not None, target=body_label(*target) if target else "")
     row = TABLE[row_for(facts, o)]
-    if row.next == "parked" and not fenced:
+    if row.next == "parked" and not (fenced or target) and (
+            state.name == "parked" or not _quota_target(home, facts, thread, shell, core, limit, shell_empty)):
         park = fact_for(facts, "body.parked", strand, gen)
         _park_notice(home, facts, thread, (shell, core),
                      (empty["name"], empty["left_pct"], until) if empty else
@@ -1961,6 +2019,13 @@ def _held_dry(room: Path) -> bool:
         return False
 
 
+def _quota_target(home, facts, thread, shell, core, limit, shell_empty):
+    from .adapters import quota_choice
+    from .body_limits import next_core
+    return ((next_core(facts, shell, core) if limit and not shell_empty else None)
+            or quota_choice(home, thread, shell))
+
+
 def _park_notice(home, facts, thread, leased, park, letters, *, held=False):
     """Tell each person whose letter waits on fuel, once a letter, with the bodies to wake.
 
@@ -1972,14 +2037,18 @@ def _park_notice(home, facts, thread, leased, park, letters, *, held=False):
     source = lease.data.get("body_source", "lease") if lease else "lease"
     provenance = f" On {body_label(*leased)}, from {source}."
     what = (f"{name}'s {window} limit is reached until about "
-            f"{datetime.fromtimestamp(when).astimezone():%H:%M}. "
+            f"{person_time(when)}. "
             "I'll keep your message and carry on when it resets." + provenance)
     choices = _continue_targets(home, facts, thread, leased)
     can = " ".join(f"Reply continue on {_subscription_name(shell)} to carry on there now."
                    for shell, _core in choices)
     can = (can + " " if can else "") + "Reply wake to retry now; the limit may still prevent it."
+    from .body_limits import dry_core
+    limit = dry_core(facts, *leased) or {}
+    episode = limit.get("spell") or (lease.id if lease else int(when))
     for letter, channel in letters:
-        notice(home, facts, "parked", letter.id, what, can,
+        subject = letter.id if held else f"{thread}:{episode}:{window}:{channel}"
+        notice(home, facts, "parked", subject, what, can,
                about=letter, channel=channel, passive=True)
 
 
@@ -2004,7 +2073,10 @@ def _continue_targets(home, facts, thread, leased):
     return targets
 
 
-CONTINUE = re.compile(r"continue on ([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9_-])?)(?:\s+please)?[.!?]*", re.IGNORECASE)
+CONTINUE = re.compile(
+    r"continue on ([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9_-])?)(?:/([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9_-])?))?"
+    r"(?:\s+please)?[.!?]*", re.IGNORECASE,
+)
 
 
 MOLT_COMMAND = r"(?:molt|reincarnate)"
@@ -2086,17 +2158,7 @@ def _wake_letter(home, facts, thread, leased, letter, channel, *, parked=True, h
     if invalid:
         named = f"Invalid body argument; use wake <shell>[/<core>]. {_wake_catalog(home, facts, thread, leased)}"
     elif continuation:
-        shell = continuation[1].lower()
-        if shell == leased[0]:
-            named = leased
-        else:
-            named = next((target for target in _continue_targets(home, facts, thread, leased)
-                          if target[0] == shell), None)
-            if named is None:
-                # Fuel is the one refusal, and the person holds its override (11739).
-                named = (f"{_subscription_name(shell)} isn't available with a healthy limit right now. "
-                         + (f"Reply wake {shell} to start it anyway."
-                            if shell in _wake_shells(home, leased[0]) else ""))
+        named = _continue_body(home, facts, thread, leased, continuation)
     else:
         named = _wake_body(home, facts, thread, leased, said)
     disposition = {"id": ident, "outcome": "done"}
@@ -2126,6 +2188,30 @@ def _wake_letter(home, facts, thread, leased, letter, channel, *, parked=True, h
     except LedgerConflict:
         pass
     return named
+
+
+def _continue_body(home, facts, thread, leased, said):
+    from brr.runner_cores import CLAUDE_ALIASES
+    from .body_limits import dry_core
+
+    shell, core = said[1].lower(), said[2]
+    if core is None and shell in CLAUDE_ALIASES:
+        shell, core = "claude", shell
+    if shell not in _wake_shells(home, leased[0]):
+        return f"No body {shell!r} here. {_wake_catalog(home, facts, thread, leased)}"
+    match = WAKE.fullmatch(f"wake {shell}/{core}" if core else f"wake {shell}")
+    body = _wake_body(home, facts, thread, leased, match)
+    if isinstance(body, str):
+        return body
+    if shell == "claude" and _auth_block(facts, thread, home.install_id()):
+        # Keep the requested body while login recovery already owns the wake.
+        return body
+    if ((shell == leased[0] and not (core and dry_core(facts, *body)))
+            or (not dry_core(facts, *body) and any(
+                target[0] == shell for target in _continue_targets(home, facts, thread, leased)))):
+        return body
+    return (f"{_subscription_name(shell)} isn't available with a healthy limit right now. "
+            f"Reply wake {body_label(*body) if core else shell} to start it anyway.")
 
 
 def _misworded_wake(home, leased, text):
@@ -2214,7 +2300,7 @@ def _wake_lines(home, facts, thread, leased, park, *, held=False):
     if park:
         window, left, when = park
         lines = [f"{retry} ({window} {left:g}%, "
-                 f"resets {datetime.fromtimestamp(when).astimezone():%a %H:%M})"]
+                 f"resets {person_time(when, '%a %H:%M')})"]
     else:
         lines = [retry]
     for shell in _wake_shells(home, leased[0]):
@@ -2238,7 +2324,7 @@ def _wake_selection(facts, thread):
     """
     if isinstance(facts, LedgerView):
         key = ("wake-choice", thread)
-        revision = tuple(len(facts.by_kind[k]) for k in ("lease", "letter.disposed", "body.moved"))
+        revision = tuple(len(facts.by_kind[k]) for k in ("lease", "letter.disposed", "body.moved", "reincarnate"))
         prior = facts.cache.get(key)
         if prior is not None and prior[0] == revision:
             return prior[1]
@@ -2252,12 +2338,26 @@ def _uncached_wake_choice(facts, thread):
     from .adapters import parse_body
 
     move = None
-    for f in reversed(facts):
+    moved_at = None
+    chosen = {}  # (strand, gen) -> (age, its newest molt naming a body); a molt names no thread, its lease does
+    for age, f in enumerate(reversed(facts)):
+        if f.kind == "reincarnate" and f.data.get("body"):
+            chosen.setdefault((f.data.get("strand"), f.data.get("gen")), (age, f))
         if f.data.get("thread") == thread:
             if f.kind == "lease":
+                age_molt = chosen.get((f.data.get("strand"), f.data.get("gen")))
+                # The newer of a molt's choice and a move on fuel wins.
+                if age_molt is not None and (moved_at is None or age_molt[0] < moved_at):
+                    molt = age_molt[1]
+                    try:
+                        body = parse_body(molt.data["body"])
+                    except ValueError:
+                        break
+                    why = str(molt.data.get("body_reason") or "").strip()
+                    return *body, "chosen by brnrd" + (f": {why}" if why else "")
                 break
             if f.kind == "body.moved" and move is None:
-                move = (f.data["to_shell"], f.data["to_core"], "quota recovery")
+                move, moved_at = (f.data["to_shell"], f.data["to_core"], "quota recovery"), age
         if f.kind == "letter.disposed" and f.by.startswith("loom:"):
             for d in reversed(f.data.get("dispositions", ())):
                 if d.get("thread") == thread and d.get("body"):
@@ -2283,11 +2383,16 @@ def _continuation_choice(facts, thread):
     return None
 
 
-def _person_dms(home, facts, thread):
-    """Owed letters on ``thread`` that a person wrote in their own direct chat."""
+def _person_dms(home, facts, thread, *, include=None):
+    """Owed letters and an optional admitted wake command, from their author's direct chat."""
     from .connector import person_dm
     channels = reply_channels(facts, home)
-    for letter in letters_for(facts, main_snapshot(home), thread):
+    letters = letters_for(facts, main_snapshot(home), thread)
+    if include:
+        command = next((f for f in kind_facts(facts, "letter") if f.id == include), None)
+        if command and command not in letters:
+            letters = [*letters, command]
+    for letter in letters:
         author = str(letter.data.get("from", ""))
         channel = channels.get(letter.id)
         if (author.startswith(("p-", "person:")) and channel and person_dm(home, channel)
@@ -2329,8 +2434,15 @@ def _note_read(event, args):
         # A module first imported inside a render opens its source and writes
         # or reads its bytecode. Neither is an input of the text, and another
         # process importing the same module rewrites the .pyc under a kept render.
-        if not (path.endswith(".py") or _BYTECODE in path):
-            reading[1].add(path)
+        if path.endswith(".py") or _BYTECODE in path:
+            return
+        # A scratch file the render makes (git's stderr in threads._newest) sits
+        # in the temp dir and is gone when it returns. Neither it nor that dir is
+        # an input, and every process on the machine moves the dir's mtime.
+        scratch = tempfile.tempdir
+        if scratch and (path == scratch or os.path.dirname(path) == scratch):
+            return
+        reading[1].add(path)
 
 
 sys.addaudithook(_note_read)
@@ -2377,16 +2489,37 @@ def _rendered(facts, key, render):
     return text
 
 
+# Keep the last budget display per live room so an unchanged boundary is
+# still a single cached render. A new generation starts without a display.
+_BOUNDARY_BUDGETS: dict[Path, tuple[int, dict[str, str]]] = {}
+
+
 def _boundary(home, facts, strand, gen, context):
-    _over_notice(home, facts, context.thread, strand)
+    room = home.room(strand)
+    budget_gen, budget = _BOUNDARY_BUDGETS.get(room, (gen, {}))
+    prior = budget if budget_gen == gen else {}
+    def render():
+        return _render_boundary(home, facts, strand, gen, context, defer_budget=True)
+
     if isinstance(facts, LedgerView):
         # The view is replaced on repair and only appended to otherwise; a
         # renewal is the one append no boundary reads.
         key = (strand, gen, facts.semantic_revision, context.thread, context.fuel, context.why)
-        text = _rendered(facts, key, lambda: _render_boundary(home, facts, strand, gen, context))
+        boundary = _rendered(facts, key, render)
     else:
-        text = _render_boundary(home, facts, strand, gen, context)
-    path = home.room(strand) / "port/in/boundary.md"
+        boundary = render()
+    path = room / "port/in/boundary.md"
+    _write_boundary(path, boundary.with_budget(**prior))
+
+    # Accounting can read transcripts and rebuild the allocation projection.
+    # Publish mail before either, then refresh the display only if it changed.
+    current = _over_notice(home, facts, context.thread, strand)
+    if current is not None and current != prior:
+        atomic_write(path, boundary.with_budget(**current))
+        _BOUNDARY_BUDGETS[room] = (gen, current)
+
+
+def _write_boundary(path, text):
     if not path.is_file() or path.read_text() != text:
         atomic_write(path, text)
     else:
@@ -2423,7 +2556,14 @@ def _pace_line(home, facts, context) -> str:
     return lines_for(home, facts, getattr(context, "shell", "") or "", context.thread)
 
 
-def _render_boundary(home, facts, strand, gen, context):
+def _render_boundary(home, facts, strand, gen, context, *, defer_budget=False):
+    # One main for the whole render: parked wishes ask it once each otherwise.
+    from .home import one_main
+    with one_main():
+        return _render_boundary_once(home, facts, strand, gen, context, defer_budget=defer_budget)
+
+
+def _render_boundary_once(home, facts, strand, gen, context, *, defer_budget=False):
     from .threads import thread_table
     main, state = main_snapshot(home), fold(facts)
     owed = letters_for(facts, main, context.thread)
@@ -2452,7 +2592,8 @@ def _render_boundary(home, facts, strand, gen, context):
         left=_left(facts, context.thread, strand),
         pace=_pace_line(home, facts, context),
         **_pull(home, facts, context.thread, strand, home.room(strand)),
-        **_budget(home, context.thread, facts, strand),
+        defer_budget=defer_budget,
+        **({} if defer_budget else _budget(home, context.thread, facts, strand)),
     )
     return text
 
@@ -2475,10 +2616,10 @@ def _next_wake(home, facts, state, thread: str) -> str:
     from .waits import rest_parks
     wake = rest_parks(parks)
     if next_time:
-        wake.append(f"the timed letter at {next_time:%Y-%m-%d %H:%MZ}")
+        wake.append(f"the timed letter at {next_time:%Y-%m-%d %H:%MZ}{beside_z(next_time, '%Y-%m-%d %H:%M')}")
     drive = next_pass(home, facts, now)
     if drive:
-        wake.append(f"{drive:%H:%MZ} (morning pass in {HOME_THREAD}, {drive:%Y-%m-%d})")
+        wake.append(f"{drive:%H:%MZ}{beside_z(drive)} (morning pass in {HOME_THREAD}, {drive:%Y-%m-%d})")
     return ", or ".join([*wake, "the next letter"])
 
 
@@ -2739,16 +2880,6 @@ def _quota_move_notice(home, facts, move):
             f"continuing on {body_label(d['to_shell'], d['to_core'])}.")
     can = f"To go back after reset: wake {body_label(d['from_shell'], d['from_core'])}."
     notice(home, facts, "quota-move", move.id, what, can, thread=d["thread"], passive=True)
-    # The person waiting in a direct chat must see the same recovery receipt.
-    from .body_limits import dry_core
-    limit = dry_core(facts, d["from_shell"], d["from_core"])
-    spell = f"core:{d['from_shell']}:{d['from_core']}:{limit['spell']}" if limit and limit.get("spell") else move.id
-    channels = set()
-    for letter, channel in list(_person_dms(home, facts, d["thread"])):
-        if channel not in channels:
-            notice(home, facts, "quota-move", f"{spell}:{channel}", what, can,
-                   about=letter, channel=channel, passive=True)
-            channels.add(channel)
 
 
 
@@ -2902,7 +3033,7 @@ LIVE_OBSERVE_EVERY = 0.8
 _live_observation_time = time.monotonic
 
 
-def _advance_bodies(home, bodies, facts, choice, *, reader=None, observations=None):
+def _advance_bodies(home, bodies, facts, choice, *, reader=None, observations=None, keep=None):
     from .router import install_of
     holders = {strand: (thread, gen) for thread, (strand, gen) in fold(facts).holder.items()}
     observations = observations if observations is not None else {}
@@ -2910,6 +3041,8 @@ def _advance_bodies(home, bodies, facts, choice, *, reader=None, observations=No
         del observations[strand]
     now = _live_observation_time()
     for strand in holders.keys() | bodies.keys():
+        if keep is not None:
+            keep()
         if install_of(strand) == home.install_id():
             if strand in holders:
                 thread, gen = holders[strand]
@@ -2995,14 +3128,19 @@ def tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
     from .router import Router
     if router is None:
         router = Router(home)
-    lap = laps("tick")
+    timed = laps("tick")
+
+    def lap(stage: str) -> None:
+        timed(stage)
+        router.keep()
+
     _unstick(home)
     facts = router.reader.refresh(home)
     lap("read")
     if router.projection_revision != router.reader.revision:
         router.projections.clear()
         router.projection_revision = router.reader.revision
-    with projection_cache(router.projections), tick_inputs():
+    with projection_cache(router.projections), tick_inputs(), keeping(router.keep):
         facts = router.begin_tick(facts)
         lap("ingest.begin")
         facts = _ingest(home, facts, router.config.router_ttl)
@@ -3015,7 +3153,7 @@ def tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
         render_stats = _RENDER_STATS.set({})
         try:
             facts = _advance_bodies(home, bodies, facts, (adapter, core), reader=router.reader,
-                                    observations=router.live_observations)
+                                    observations=router.live_observations, keep=router.keep)
         finally:
             _RENDER_STATS.reset(render_stats)
         lap("bodies")
@@ -3040,7 +3178,9 @@ def tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
             from .waits import open_claims
             from .wishes import told
             watcher.wants = forge_wants(told(facts), facts)
-            claimed = receipts(facts, home.install_id())
+            install = home.install_id()
+            claimed = cached_projection(facts, "claimed", install, lambda rows: receipts(rows, install),
+                                        kinds=("pr.opened", "pr.merged", "loom.started"))
             watcher.prs = open_claims(claimed)
             watcher.owners = claims(claimed)
             facts = observe_comments(home, facts, True, watcher.take()) if router.armed() else facts
@@ -3136,6 +3276,10 @@ def _hold_loop(home: Home, stop) -> int | None:
     return None
 
 
+#: The board's recomputes take about one part in this of a core, at most (``board.Parts``).
+BOARD_PACE = 10.0
+
+
 #: Seconds between walks of the runtime source for a hand edit.
 SOURCE_EVERY = 5.0
 
@@ -3146,6 +3290,15 @@ def _source_fingerprint():
         (str(p.relative_to(root)), p.stat().st_mtime_ns)
         for p in sorted(root.rglob("*")) if p.is_file() and "__pycache__" not in p.parts
     ]).encode()).hexdigest()
+
+
+def _live_bodies(home: Home) -> int:
+    """This install's bodies that are running. Not ``len(bodies)``, the processes this image
+    started: after a re-exec it holds none of those it inherited, and the gauge read 0."""
+    from .ledger import shared_reader
+    from .router import install_of
+    return sum(install_of(strand) == home.install_id() and body_alive(home.room(strand))
+               for strand, _gen in fold(shared_reader(home).refresh(home)).holder.values())
 
 
 #: An open call older than this is a lost post hook, not a body at work.
@@ -3215,7 +3368,8 @@ def _reexec(bodies, inputs) -> None:
 
 def _lease_settings(config):
     # These values are captured by gate_for and Router at construction.
-    return (config.lease_remote, config.lease_mode, config.router_ttl, config.forge_token)
+    return (config.lease_remote, config.lease_mode, config.router_ttl,
+            config.lease_token or config.forge_token)
 
 
 def _read_usage(home, usage) -> None:
@@ -3234,6 +3388,16 @@ def _serve_board(board, port):
     return server
 
 
+def _serve_reach(board, port, hosts):
+    from .reach import parse_hosts, serve
+    try:
+        server = serve(board, int(port), parse_hosts(hosts))
+    except (OSError, ValueError, OverflowError) as exc:
+        raise RuntimeError(f"reach port {port}: {exc}") from exc
+    _log(board.home, f"reach: serving 127.0.0.1:{server.server_address[1]} for {hosts}, sign-in required")
+    return server
+
+
 def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         tick: float = 0.2, stop=None, install: str | None = None) -> None:
     if tick <= 0:
@@ -3243,7 +3407,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
     held = _hold_loop(home, stop)
     if held is None:
         return
-    inputs = board = shell = audit_writer = None
+    inputs = board = shell = reach = audit_writer = None
     bodies: dict[str, Body] = {}
     try:
         if stop is not None and stop.is_set():
@@ -3286,14 +3450,14 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         github = CredentialCheck(home, _log)
         from .snapshot import Publisher
         publisher = Publisher(home, _log, functools.partial(health.guard, backoff=False))
-        board_port = None
+        board_port = reach_port = None
         spa = None
         pusher = None
         # The board's parts feed the loopback (board_port) and the cloud (its gate); both read at start.
         from .gates import state_dir
-        if config.board_port or state_dir(home.root, config):
+        if config.board_port or config.reach_port or state_dir(home.root, config):
             from .board import Parts, Pusher
-            board = Parts(home, lambda: load_config(home.root), _log)
+            board = Parts(home, lambda: load_config(home.root), _log, pace=BOARD_PACE)
             threading.Thread(target=board.run, name="board", daemon=True).start()
             pusher = Pusher(board)
         # A managed checkout retries missing board assets even before the
@@ -3302,7 +3466,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         from .spabuild import SpaBuild
         frontend = Path(__file__).resolve().parents[3] / "frontend"
         managed_prefix = install_entry.prefix().parent.resolve() == (install_entry.root() / 'envs').resolve()
-        if (config.board_port or managed_prefix) and (frontend / "package.json").is_file() and not os.environ.get("BRNRD_FRONTEND_DIR"):
+        if (config.board_port or config.reach_port or managed_prefix) and (frontend / "package.json").is_file() and not os.environ.get("BRNRD_FRONTEND_DIR"):
             spa = SpaBuild(frontend, lambda text: _log(home, text))
         if config.board_port:  # read at start: a port change waits for the next re-exec
             board_port = config.board_port
@@ -3312,6 +3476,14 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
                 shell = _serve_board(board, board_port)
 
             health.guard("board", start_board)
+        if config.reach_port:  # read at start, as the board's port
+            reach_port, reach_hosts = config.reach_port, config.reach_hosts
+
+            def start_reach():
+                nonlocal reach
+                reach = _serve_reach(board, reach_port, reach_hosts)
+
+            health.guard("reach", start_reach)
         from .mirror import Mirror
         mirror = Mirror(home, _log)
         from .library import Keeper
@@ -3325,7 +3497,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         memory = MemoryFloor(home)
         cpu = CpuWatch(on_high=sampler.start)
         from .cpugauge import Gauge
-        cpu_gauge = Gauge(lambda message: _log(home, message), lambda: len(bodies))
+        cpu_gauge = Gauge(lambda message: _log(home, message), functools.partial(_live_bodies, home))
         from .receipts import source_root
         updater = Updater(home, _log, source_root())
         router.watcher = Watcher(home.root / "loom" / "prs.json", home.root / "loom" / "pr-comments.json")
@@ -3362,6 +3534,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
                 return
             with tick_config(home.root, config, config_stamp), tick_inputs():
                 router.config = config
+                health.progress = router.keep
                 github.step(config.forge_token)
                 if time.monotonic() >= next_usage:
                     health.guard("usage", _read_usage, home, usage, backoff=False)
@@ -3394,6 +3567,8 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
                 health.guard("reap", reaper.step, backoff=False)
                 if board_port and shell is None:
                     health.guard("board", start_board)
+                if reach_port and reach is None:
+                    health.guard("reach", start_reach)
                 if spa is not None:  # the board's build follows the checkout; a failed one stays degraded
                     health.guard("spa", spa.step, functools.partial(_idle, home), backoff=False)
                 # Capture asked for and absent (failed start, append stopped the writer) stays degraded.
@@ -3425,9 +3600,10 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
             audit_writer.close()
         if board is not None:
             board.stop.set()
-        if shell is not None:
-            shell.shutdown()
-            shell.server_close()
+        for server in (shell, reach):
+            if server is not None:
+                server.shutdown()
+                server.server_close()
         if inputs is not None:
             inputs.close()
         fcntl.flock(held, fcntl.LOCK_UN)

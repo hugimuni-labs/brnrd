@@ -152,6 +152,35 @@ def _cut_from(dest: Path, thread: str, parent: str | None, name: str | None = No
     return f"origin/{default}" if default else "the default branch"
 
 
+def _adopted_from(room: Path) -> str | None:
+    """The parent whose clones this room took (``selfrepo.adopt_room``), or None."""
+    from .selfrepo import ADOPTED
+    marker = room / "self" / ".git" / ADOPTED
+    try:
+        return marker.read_text(encoding="utf-8").strip() or None
+    except OSError:
+        return None
+
+
+def _folder_state(source: str) -> str:
+    """What a clone of a person's own folder does not carry, said on its wake line.
+
+    The checkout is cut from the folder's commits. Its uncommitted edits stay
+    in the folder, and the branch it sits on may not be the one the work
+    should start from; the body hears both, to tell the person.
+    """
+    if not source.startswith("/") or not (Path(source) / ".git").exists():
+        return ""  # a URL or a bare repository has no working tree to differ from
+    branch = git(Path(source), "branch", "--show-current", check=False).stdout.strip()
+    dirty = git(Path(source), "--no-optional-locks", "status", "--porcelain",
+                check=False).stdout.splitlines()
+    said = f"; the folder {source} is on {branch or 'a detached HEAD'}"
+    if dirty:
+        said += (f" with {len(dirty)} uncommitted path(s) this checkout does not hold; "
+                 "ask the person to commit them before work starts from them")
+    return said
+
+
 def prepare_repos(home: Home, strand: str, thread: str,
                   declared: list[tuple[str, str]], parent: str | None,
                   ) -> tuple[str, tuple[str, ...]]:
@@ -177,6 +206,9 @@ def prepare_repos(home: Home, strand: str, thread: str,
             continue
         if (dest / ".git").exists():
             line = f"repo {name}: {dest} on loom/{thread}, left as it stands"
+            if parent and _adopted_from(home.room(strand)) == parent:
+                line = (f"repo {name}: {dest} on loom/{thread}, taken from parent {parent} "
+                        "with its commits and edits")
             if failed:
                 line += "; fetch failed"
                 failures.append(line)
@@ -205,7 +237,7 @@ def prepare_repos(home: Home, strand: str, thread: str,
         except BaseException:
             shutil.rmtree(tmp, ignore_errors=True)
             raise
-        line = f"repo {name}: {dest} on loom/{thread}, cut from {cut}"
+        line = f"repo {name}: {dest} on loom/{thread}, cut from {cut}" + _folder_state(source)
         if failed:
             sha = git(mirror, "rev-parse", "--short", "HEAD").stdout.strip()
             line += f"; fetch failed, on the last fetched state {sha}"

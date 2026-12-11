@@ -8,6 +8,7 @@
 	<url><loc>https://brnrd.dev/privacy</loc></url>
 	<url><loc>https://brnrd.dev/legal-notice</loc></url>
 	<url><loc>https://brnrd.dev/learn</loc></url>
+	<url><loc>https://brnrd.dev/learn/run-coding-agents-overnight</loc></url>
 	<url><loc>https://brnrd.dev/learn/what-is-an-ai-harness</loc></url>
 	<url><loc>https://brnrd.dev/learn/ai-harness-vs-coding-agent</loc></url>
 	<url><loc>https://brnrd.dev/learn/codex-cli-vs-claude-code</loc></url>
@@ -16,5 +17,6 @@
 	<url><loc>https://brnrd.dev/learn/coding-agents-from-telegram</loc></url>
 	<url><loc>https://brnrd.dev/learn/agent-orchestration</loc></url>
 	<url><loc>https://brnrd.dev/log</loc></url>
+	<url><loc>https://brnrd.dev/log/the-night-shift</loc></url>
 	<url><loc>https://brnrd.dev/log/retired-codex-models-still-selectable</loc></url>
 </urlset>

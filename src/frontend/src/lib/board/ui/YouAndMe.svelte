@@ -1,9 +1,22 @@
 <script lang="ts">
+	import { tick, untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { board } from './board.svelte.ts';
 	import { CLAMP_LINES, dayLabel, timeLabel } from '../youandme.ts';
-	import { byAt, dated } from '../text.ts';
+	import { byAt, dated, threadColour } from '../text.ts';
+	import Thumbs from './Thumbs.svelte';
+	import { replyGesture } from './reply.ts';
 	import type { Activity, Letter } from '../types.ts';
+	import { allCalls, callKey, resultStrip } from '../calls.ts';
+	import { provenanceGraph } from '../provenance.ts';
+	import { timeline, timelineWishes, type TimelineNode } from '../timeline.ts';
+	import { kindWord } from '../../marks.ts';
+	import TraceLines from './TraceLines.svelte';
+	import Linked from './Linked.svelte';
+	import TimelineActions from './TimelineActions.svelte';
+	import ResultStrip from './ResultStrip.svelte';
+	import { gutterWidth, TimelineTrace } from './timelineTrace.svelte.ts';
+	import { GLINT_A, GLINT_B, LINE, N, TEXTURE, tile } from '../dither.ts';
 
 	let {
 		letters,
@@ -11,15 +24,82 @@
 		loading = false
 	}: { letters: Letter[]; events?: Activity[]; loading?: boolean } = $props();
 	const b = board();
+	let list = $state<HTMLDivElement>();
+	const phone = $derived(b.phone);
+	const callTrace = $derived(b.inspected ? null : b.activeCallTrace);
+	const wishes = $derived.by(() => {
+		if (!phone) return [];
+		const ids = new Set(letters.map((letter) => letter.id));
+		const all = b.model?.wishes ?? [];
+		return timelineWishes(
+			all.filter(
+				(wish) =>
+					wish.says?.some((say) => ids.has(say.id)) ||
+					(callTrace?.thread === 'inbox' && callTrace.wish === wish.wish)
+			),
+			all
+		);
+	});
+	const nodes = $derived.by(() => {
+		if (!phone) return [];
+		const ids = new Set(wishes.map((wish) => wish.wish));
+		const calls = allCalls(b.model?.threads ?? []).filter(
+			(call) =>
+				ids.has(call.wish) || (callTrace?.thread === 'inbox' && callTrace.key === callKey(call))
+		);
+		return timeline({ id: 'inbox' }, wishes, letters, calls, b.pending).filter(
+			(node): node is TimelineNode => 'mark' in node && dated(node)
+		);
+	});
+	const graph = $derived(provenanceGraph(nodes, wishes));
+	const trace = new TimelineTrace(() => graph);
+	const trail = $derived(trace.trail);
+	$effect(() => {
+		const request = callTrace;
+		if (phone && request?.thread === 'inbox') trace.selected = request.item;
+	});
+
 	const items = $derived(
 		[
 			...letters.filter(dated).map((letter) => ({ id: letter.id, at: letter.at, letter })),
+			...nodes.filter((node) => !node.letter).map((node) => ({ id: node.id, at: node.at, node })),
 			...events.filter(dated).map((event, i) => ({ id: 'event-' + i, at: event.at, event }))
 		].sort(byAt)
 	);
+	// Replying to a message more than a screen up (board-lens row 6): the messages between it and the box fold into one
+	// 'n hidden' row that opens on a click, so the dot's rail runs a short way, not across the screen.
+	let folded = $state<string | null>(null);
+	$effect(() => {
+		const id = b.replying?.id;
+		untrack(() => {
+			folded = null;
+			if (!id || !list) return;
+			const row = list.querySelector<HTMLElement>(`[data-letter="${CSS.escape(id)}"]`);
+			const pane = list.closest<HTMLElement>('.messages');
+			const end = list.lastElementChild;
+			if (!row || !pane || !end) return;
+			const gap = end.getBoundingClientRect().bottom - row.getBoundingClientRect().bottom;
+			if (gap <= pane.clientHeight) return;
+			folded = id;
+			void tick().then(() => (pane.scrollTop = pane.scrollHeight));
+		});
+	});
+	const foldAt = $derived(folded ? items.findIndex((item) => item.id === folded) : -1);
+	const hidden = $derived(foldAt >= 0 ? items.length - foldAt - 1 : 0);
+	const rows = $derived(hidden ? items.slice(0, foldAt + 1) : items);
 	const opened = new SvelteSet<string>();
-	const long = (body: string) => body.split('\n').length > CLAMP_LINES || body.length > 200;
-	const toggle = (id: string) => (opened.has(id) ? opened.delete(id) : opened.add(id));
+	// the loom sends no `body` for a letter with no words (a picture alone): nothing to clamp
+	const long = (body = '') => body.split('\n').length > CLAMP_LINES || body.length > 200;
+	function openItem(node: TimelineNode) {
+		const call = node.call;
+		if (call?.kind === 'verdict' && trace.selected !== node.id) b.choose(callKey(call), null);
+		else trace.toggle(node.id);
+	}
+	// a letter grows in place on every screen; only a wish or a call on the phone selects a trace
+	function toggle(id: string) {
+		if (opened.has(id)) opened.delete(id);
+		else opened.add(id);
+	}
 	const eventLabel: Record<Activity['kind'], string> = {
 		delivered: 'Result sent',
 		ask: 'Asked you',
@@ -29,11 +109,49 @@
 		opened: 'Pull request opened'
 	};
 	const day = (at: string) => new Date(at).toDateString();
+	// his reply names my message by `re`: its first words, one line above his own
+	const answered = (re: string) =>
+		letters.find((l) => l.id === re || l.id === 'letter:' + re) ?? b.model?.byId.get(re);
+	// the first words of the letter a reply answers, on one line; null when it is not known
+	const quoted = (re: string) => {
+		const words = String(answered(re)?.body ?? '')
+			.replace(/\s+/g, ' ')
+			.trim();
+		return words || null;
+	};
+	// the letter answered, where it stands in this chat; one older than the page loaded is found by the board
+	function goTo(id: string) {
+		const row = list?.querySelector<HTMLElement>('[data-letter="' + CSS.escape(id) + '"]');
+		if (!row) return void b.openThing(id, 'inbox');
+		row.scrollIntoView({ block: 'center', behavior: 'instant' });
+		b.highlight = id;
+		setTimeout(() => {
+			if (b.highlight === id) b.highlight = null;
+		}, 1800);
+	}
+	// his letter written with a thread's dot on the box (board-lens): it stands here, carrying that thread's dot
+	const about = (l: Letter) => (l.person ? l.threads?.find((t) => t !== 'inbox') : undefined);
+	const mine = (l: Letter) => !l.person && !l.notice && l.from !== 'loom';
+	// the wish's glitter (wish-glow): a still dither on its edge, two glint bands that fade in and out on it
+	const EDGE = tile(N, ...LINE);
+	const HAZE = tile(N, ...TEXTURE);
+	const GLINT_A_TILE = tile(N, ...GLINT_A);
+	const GLINT_B_TILE = tile(N, ...GLINT_B);
 </script>
 
-<div class="you">
-	{#each items as item, i (item.id)}
-		{#if i === 0 || day(items[i - 1].at) !== day(item.at)}
+<div
+	class="you"
+	class:traced={phone && trace.hasLinks}
+	bind:this={list}
+	style:--trace-gutter={gutterWidth + 'px'}
+	style:--dither-edge={EDGE}
+	style:--dither-haze={HAZE}
+	style:--glint-a={GLINT_A_TILE}
+	style:--glint-b={GLINT_B_TILE}
+>
+	{#if trail?.edges.length}<TraceLines {list} edges={trail.edges} tag="div" glow />{/if}
+	{#each rows as item, i (item.id)}
+		{#if i === 0 || day(rows[i - 1].at) !== day(item.at)}
 			<div class="day">{dayLabel(item.at, b.now)}</div>
 		{/if}
 		{#if 'letter' in item && item.letter}
@@ -42,27 +160,117 @@
 			<article
 				class:his={letter.person}
 				class:open
+				class:trace-parent={trail?.parents.has(letter.id)}
+				class:trace-dim={trail && !trail.visible.has(letter.id)}
+				data-trace-node={phone ? letter.id : undefined}
 				class:highlight={b.highlight === letter.id}
+				class:about-on={b.replying?.id === letter.id}
 				data-letter={letter.id}
+				use:replyGesture={mine(letter) ? () => b.startReply(letter) : null}
 			>
-				<button type="button" class="say" aria-expanded={open} onclick={() => toggle(letter.id)}>
-					<span class="at">{timeLabel(letter.at, b.now)}</span>
-					<span class="body" class:clamp={!open}>{letter.body}</span>
-					{#if !open && long(letter.body)}<span class="more">More</span>{/if}
-				</button>
+				{#if b.replying?.id === letter.id}<span
+						class="about-dot"
+						data-about-dot
+						style:--dot={b.aboutColour}
+						aria-hidden="true"
+					></span>{/if}
+				<!-- a div, not a button: a held mouse selects text in a div in every engine, and in no WebKit button -->
+				<div
+					class="say"
+					role="button"
+					tabindex="0"
+					aria-expanded={open}
+					onclick={() => String(getSelection() ?? '') || toggle(letter.id)}
+					onkeydown={(e) => {
+						if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
+						e.preventDefault();
+						toggle(letter.id);
+					}}
+				>
+					<!-- what it answers: its first words on the time's line, after a ↩, never a row of its own (board-lens
+					     row 1; reply-look: a ring in the gutter said nothing); a tap goes to it -->
+					<span class="at"
+						>{#if letter.re && quoted(letter.re)}<span class="when"
+								>{timeLabel(letter.at, b.now)}</span
+							><button
+								type="button"
+								class="quote-line"
+								title={'Answers: ' + quoted(letter.re)}
+								onclick={(e) => {
+									e.stopPropagation();
+									goTo(answered(letter.re!)!.id);
+								}}><span class="quote-words">{quoted(letter.re)}</span></button
+							>{:else}{timeLabel(letter.at, b.now)}{/if}</span
+					>
+					{#if letter.body}<span class="body" class:clamp={!open}
+							><Linked text={letter.body} /></span
+						>{/if}
+					{#if long(letter.body)}<span class="more">{open ? 'Less' : 'More'}</span>{/if}
+				</div>
+				{#if about(letter)}{@const thread = about(letter)!}<button
+						type="button"
+						class="thread-dot"
+						style:--dot={threadColour(thread)}
+						title={'About ' + thread}
+						aria-label={'About ' + thread + ', open it'}
+						onclick={() => void b.go(thread)}
+					></button>{/if}
+				<Thumbs {letter} />
+				{#if mine(letter)}<button
+						type="button"
+						class="reply-to"
+						aria-label="Reply to this message"
+						title="Reply to this message"
+						onclick={() => b.startReply(letter)}>↩</button
+					>{/if}
 				{#if open}
 					<div class="details">
 						{#if letter.threads?.length}<span>{letter.threads.join(', ')}</span>{/if}
 						<span>{letter.id}</span>
-						{#if letter.re}<span>Reply to {letter.re}</span>{/if}
 						{#if letter.page}
 							<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an external live page -->
 							<a href={letter.page.url} target="_blank" rel="noopener noreferrer"
 								>{letter.page.name}</a
 							>
 						{/if}
+						{#if mine(letter)}<button
+								type="button"
+								class="reply-link"
+								onclick={() => b.startReply(letter)}>Reply</button
+							>{/if}
 					</div>
 				{/if}
+			</article>
+		{:else if 'node' in item && item.node}
+			{@const node = item.node}
+			{@const result = resultStrip(
+				node.result,
+				node.call?.kind === 'verdict' ? node.call : undefined
+			)}
+			<article
+				class="trace-item"
+				data-trace-node={node.id}
+				data-item={node.item}
+				class:trace-parent={trail?.parents.has(node.id)}
+				class:trace-selected={trace.selected === node.id}
+				class:trace-dim={trail && !trail.visible.has(node.id)}
+				class:wish-glow={node.mark.kind === 'wish'}
+			>
+				{#if node.mark.kind === 'wish'}<span class="glint a" aria-hidden="true"></span><span
+						class="glint b"
+						aria-hidden="true"
+					></span>{/if}
+				<button
+					type="button"
+					class="say"
+					aria-pressed={trace.selected === node.id}
+					onclick={() => openItem(node)}
+				>
+					<span class="at">{kindWord(node.mark.kind)} · {timeLabel(node.at, b.now)}</span>
+					{node.line}
+				</button>
+				{#if result}<ResultStrip strip={result} />{/if}
+				{#if node.call}<TimelineActions call={node.call} thread="inbox" />{/if}
 			</article>
 		{:else if 'event' in item && item.event}
 			<div class="event">
@@ -72,10 +280,27 @@
 	{:else}
 		<p class="none">{loading ? 'Loading…' : 'No messages yet.'}</p>
 	{/each}
+	{#if hidden}<button type="button" class="fold" onclick={() => (folded = null)}
+			>{hidden} hidden</button
+		>{/if}
 </div>
 
 <style>
+	.fold {
+		align-self: stretch;
+		margin: 4px 0;
+		padding: 4px 0;
+		border: 0;
+		border-top: 1px dashed #ccc;
+		border-bottom: 1px dashed #ccc;
+		background: transparent;
+		color: #777;
+		font: inherit;
+		font-size: 12px;
+		cursor: pointer;
+	}
 	.you {
+		position: relative;
 		display: flex;
 		flex-direction: column;
 		gap: 12px;
@@ -86,6 +311,84 @@
 		font-size: 15px;
 		line-height: 1.4;
 	}
+	.you.traced {
+		padding-inline-start: var(--trace-gutter);
+	}
+	.trace-parent .say {
+		background: #f2f4f0;
+	}
+	.trace-selected .say {
+		outline: 1px solid #83917e;
+	}
+	.trace-dim {
+		opacity: 0.55;
+	}
+	.trace-item {
+		border-inline-start: 2px solid #83917e;
+		padding-inline-start: 8px;
+	}
+	/* the wish (wish-glow): no rule but a 3 px edge of amber checkerboard, and a haze of a sparser band of the same
+	   matrix fading into the block. The glints are two more bands on layers of their own; only their opacity moves,
+	   so the shimmer runs on the compositor and an idle chat paints nothing */
+	.trace-item.wish-glow {
+		position: relative;
+		isolation: isolate;
+		border-inline-start: 0;
+		padding-inline-start: 10px;
+	}
+	.trace-item.wish-glow::before,
+	.trace-item.wish-glow::after,
+	.trace-item.wish-glow .glint {
+		content: '';
+		position: absolute;
+		inset: 0;
+		z-index: -1;
+		pointer-events: none;
+		image-rendering: pixelated;
+	}
+	.trace-item.wish-glow::before {
+		right: auto;
+		width: 3px;
+		background: var(--dither-edge);
+	}
+	.trace-item.wish-glow::after,
+	.trace-item.wish-glow .glint {
+		-webkit-mask-image: linear-gradient(90deg, #000 3px, rgb(0 0 0 / 0.35) 4px, transparent 75%);
+		mask-image: linear-gradient(90deg, #000 3px, rgb(0 0 0 / 0.35) 4px, transparent 75%);
+	}
+	.trace-item.wish-glow::after {
+		background: var(--dither-haze);
+		opacity: 0.6;
+	}
+	.trace-item.wish-glow .glint {
+		background: var(--glint-a);
+		opacity: 0;
+		will-change: opacity;
+		animation: glint 5.3s ease-in-out infinite;
+	}
+	.trace-item.wish-glow .glint.b {
+		background: var(--glint-b);
+		animation-duration: 7.1s;
+		animation-delay: -3.2s;
+	}
+	.trace-item.wish-glow.trace-selected .say {
+		outline-color: var(--amber);
+	}
+	@keyframes glint {
+		0%,
+		100% {
+			opacity: 0;
+		}
+		50% {
+			opacity: 0.9;
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.trace-item.wish-glow .glint {
+			animation: none;
+			opacity: 0.45;
+		}
+	}
 	article {
 		align-self: flex-start;
 		min-width: 0;
@@ -95,6 +398,117 @@
 	article.his {
 		align-self: flex-end;
 		text-align: right;
+	}
+	article {
+		position: relative;
+	}
+	/* the line it answers, after the time: as quiet as the time, cut to the width it has */
+	.at {
+		display: flex;
+		align-items: baseline;
+		gap: 8px;
+		min-width: 0;
+	}
+	.his .at {
+		justify-content: flex-end;
+	}
+	.when {
+		flex: none;
+		white-space: nowrap;
+	}
+	.quote-line {
+		display: flex;
+		align-items: baseline;
+		gap: 4px;
+		min-width: 0;
+		min-height: 0;
+		max-width: 34ch;
+		padding: 0;
+		border: 0;
+		background: transparent;
+		color: #8a8174;
+		font: inherit;
+		letter-spacing: 0.02em;
+		text-align: left;
+		cursor: pointer;
+	}
+	.quote-line::before {
+		content: '↩';
+		flex: none;
+	}
+	.quote-line:hover,
+	.quote-line:focus-visible {
+		color: #25211d;
+	}
+	.quote-line:hover .quote-words {
+		text-decoration: underline;
+	}
+	/* the thread his letter was about: its dot in the gutter, at the foot, clear of the answer's mark at the top */
+	.thread-dot {
+		position: absolute;
+		left: -20px;
+		bottom: 3px;
+		width: 20px;
+		height: 20px;
+		padding: 0;
+		border: 0;
+		background: transparent;
+		cursor: pointer;
+	}
+	.thread-dot::before {
+		content: '';
+		position: absolute;
+		left: 5.5px;
+		top: 5.5px;
+		width: 9px;
+		height: 9px;
+		border-radius: 50%;
+		background: var(--dot);
+	}
+	.quote-words {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.reply-link {
+		margin-left: auto;
+		min-height: 32px;
+		padding: 0 4px;
+		border: 0;
+		background: transparent;
+		color: #25211d;
+		font: inherit;
+		font-size: 12px;
+		text-decoration: underline;
+		cursor: pointer;
+	}
+	/* a desktop pointer: the reply control shows on hover or keyboard focus; a phone has the swipe */
+	.reply-to {
+		position: absolute;
+		top: 0;
+		right: -28px;
+		width: 26px;
+		height: 26px;
+		padding: 0;
+		border: 1px solid #c9c1b5;
+		border-radius: 13px;
+		background: #fff;
+		color: #60584d;
+		opacity: 0;
+	}
+	article:hover .reply-to,
+	.reply-to:focus-visible {
+		opacity: 1;
+	}
+	@media not ((hover: hover) and (pointer: fine)) {
+		.reply-to:not(:focus-visible) {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+		}
 	}
 	.say {
 		display: block;
@@ -107,6 +521,8 @@
 		border: 0;
 		background: transparent;
 		cursor: pointer;
+		user-select: text;
+		-webkit-user-select: text;
 	}
 	.at,
 	.day,
@@ -117,7 +533,6 @@
 		letter-spacing: 0.08em;
 	}
 	.at {
-		display: block;
 		margin-bottom: 2px;
 	}
 	.day {

@@ -1,147 +1,26 @@
 <script lang="ts">
-	// The first column. The switch and its two card lists, and under work the
-	// thread tree: one line per thread that still has unfinished work, under the
-	// goal of its oldest open wish. A tap on a goal name opens that goal. A tap
-	// on a thread's tag opens the thread. Under the tree, the fold from main:
-	// the threads the filters leave out, and the same six filters. Open, it also
-	// lists every thread the filters show that the tree does not.
-	import { onMount, tick } from 'svelte';
-	import type { FocusCard } from '../focus.ts';
-	import { BOARD_STATES, SETTLED, STATE_LABEL } from '../order.ts';
-	import { landAt } from '../place.ts';
-	import { hue } from '../text.ts';
-	import type { BoardState } from '../types.ts';
+	// The first column, at every width: the phone's places (Yours, Work, Made). On a desktop it is the left column
+	// beside the chat and the picked thread (desk-flow, layout A); on a phone it is the first screen.
 	import { board } from './board.svelte.ts';
-	import FocusCards from './FocusCards.svelte';
-	import WorkTree from './WorkTree.svelte';
 	import PhoneWork from './PhoneWork.svelte';
 	import PhonePlaces from './PhonePlaces.svelte';
 	import type { PlaceMark } from '../../marks.ts';
 
 	let {
-		order,
-		counts,
-		settled,
 		onCalls
 	}: {
-		order: string[];
-		counts: Record<BoardState, number>;
-		settled: number;
 		onCalls: (view: 'goals' | 'needs' | 'ready') => void;
 	} = $props();
 	const b = board();
-	const answerCard = (card: FocusCard, act: 'pick' | 'write') => {
-		if (b.fresh === card.call.wish) b.fresh = null;
-		const ask = card.call.kind === 'ask';
-		void b.answer(
-			card.call.wish,
-			act === 'write' ? 'correct' : ask ? 'done' : 'agree',
-			card.call.delivery_id
-		);
-	};
-	const pickGoal = (id: string) => (b.opened = 'goal:' + id);
-	const treeIds = $derived(new Set(b.work.groups.flatMap((g) => g.threads.map((t) => t.id))));
-	const aside = $derived(order.filter((id) => id !== 'inbox' && !treeIds.has(id)));
-	const hidden = $derived(BOARD_STATES.filter((s) => !b.filters.has(s) && counts[s]));
-	let fold = $state(false);
-	const asideName = (id: string) => (id === SETTLED ? `${STATE_LABEL.settled} ${settled}` : id);
-
-	let pane: HTMLElement | undefined = $state();
 	let place = $state<PlaceMark>('yours');
 	let picked = $state<string | null>(null);
-	let phone = $state(false);
-	onMount(() => {
-		const width = matchMedia('(max-width: 799px)');
-		const update = () => (phone = width.matches);
-		update();
-		width.addEventListener('change', update);
-		return () => width.removeEventListener('change', update);
-	});
 	$effect(() => {
 		if (!b.sheet) b.sheetWish = null;
 	});
-	let landed = false;
-	$effect(() => {
-		if (landed || !pane || !b.work.count) return;
-		landed = true;
-		const at = landAt(b.place.y.overview);
-		if (at != null) tick().then(() => pane && (pane.scrollTop = at));
-	});
 </script>
 
-<section class="overview" id="overview" aria-label="overview">
-	{#if phone}
-		<PhonePlaces bind:place bind:picked />
-		{#if place === 'work'}<PhoneWork bind:picked onGoalDetails={() => onCalls('goals')} />{/if}
-	{:else}
-		<FocusCards
-			place={b.lens}
-			work={b.work.count}
-			asks={b.lists.asks}
-			judge={b.lists.judge}
-			wishes={b.model?.wishes ?? []}
-			fresh={!!b.fresh}
-			onPlace={(place) => (b.lens = place)}
-			onPick={(card) => answerCard(card, 'pick')}
-			onWrite={(card) => answerCard(card, 'write')}
-			onTag={(card) => {
-				b.sheetWish = null;
-				b.go(card.thread);
-			}}
-			onStrip={(card) => {
-				// the result opens in its own thread's sheet, though the loom may have raised the call in the inbox
-				b.sheetWish = card.call.wish;
-				b.go(b.model?.wishes.find((w) => w.wish === card.call.wish)?.thread || card.thread);
-			}}
-			onOpen={(card) => b.openCall(card.call, card.thread)}
-		/>
-	{/if}
-	{#if !phone && b.lens === 'work'}
-		<div class="messages overview-work" bind:this={pane}>
-			<WorkTree
-				groups={b.work.groups}
-				opened={b.opened}
-				onOpen={(id) => {
-					b.sheetWish = null;
-					b.go(id);
-				}}
-				onGoal={pickGoal}
-			/>
-			<div class="ov-fold">
-				<button
-					type="button"
-					class="ov-fold-line"
-					aria-expanded={fold}
-					title="the threads the filters leave out: open the filters"
-					onclick={() => (fold = !fold)}
-					>{#if hidden.length}{hidden.map((s) => `${STATE_LABEL[s]} ${counts[s]}`).join(' · ')} not shown{:else}every
-						thread shown{/if}
-					{fold ? '▾' : '▸'}</button
-				>
-				{#if fold}
-					<div class="ov-filters" role="group" aria-label="show threads">
-						{#each BOARD_STATES as s (s)}<button
-								type="button"
-								data-state={s}
-								aria-pressed={b.filters.has(s)}
-								onclick={() => b.filter(s)}>{STATE_LABEL[s]} {counts[s]}</button
-							>{/each}
-					</div>
-					<div class="aside">
-						{#each aside as id (id)}
-							<div class="tl" class:opened={b.opened === id} data-thread={id}>
-								<button
-									type="button"
-									class="chip"
-									data-tag={id}
-									style:--h={hue(id)}
-									onclick={() => b.go(id)}>{asideName(id)}</button
-								>
-							</div>
-						{/each}
-					</div>
-				{/if}
-			</div>
-		</div>
-	{/if}
+<!-- the list: it takes the desktop's keys (deskKeys.ts), so it can hold the focus -->
+<section class="overview" id="overview" aria-label="overview" tabindex="-1">
+	<PhonePlaces bind:place bind:picked />
+	{#if place === 'work'}<PhoneWork bind:picked onGoalDetails={() => onCalls('goals')} />{/if}
 </section>

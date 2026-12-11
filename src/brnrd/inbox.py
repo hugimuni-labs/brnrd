@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -16,7 +17,9 @@ from sqlalchemy.orm import Session, sessionmaker
 from brr.channels.telegram import TRUNCATION_MARKER, trim_to_limit, utf16_len
 
 from . import github_summons, ids
-from .models import Event, LivePage, LivePageVersion
+from .models import Event, LivePage, LivePageVersion, Repo
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -768,7 +771,7 @@ RESPONSE_STATUS_NOTED = "noted"
 RESPONSE_STATUS_EXPIRED = "expired"
 
 
-def _close_noted(db: Session, event: Event) -> Event:
+def close_noted(db: Session, event: Event) -> Event:
     """Retire *event* server-side with no platform forward.
 
     Idempotent: a second post for an already-closed event is a quiet ACK,
@@ -831,7 +834,7 @@ def record_response(db: Session, *, repo_id: str, event_id: str, body_markdown: 
         event.conversation_id = conversation_id
         db.commit()
     if status == RESPONSE_STATUS_NOTED:
-        return RecordedResponse(_close_noted(db, event))
+        return RecordedResponse(close_noted(db, event))
     sha = _body_sha(body_markdown)
     if event.status == Event.STATUS_RESPONDED and sha == event.response_sha:
         # Idempotent retry of the last forwarded message: quiet ACK.
@@ -911,10 +914,36 @@ def reset_gc_throttle() -> None:
     _gc_state["at"] = float("-inf")
 
 
-def _expire_stale_queued(db: Session, *, now: datetime, horizon: timedelta) -> int:
+#: How long past the horizon a row whose sender could not be told stays queued, retried each sweep.
+_EXPIRY_TELL_GRACE = timedelta(hours=24)
+
+
+def _came_back(db: Session, event: Event, created: datetime, horizon: timedelta) -> bool:
+    """Whether a computer of *event*'s account answered or noted a message while this one waited.
+
+    A close the computer made (never the server's own ``expired``) inside the wait is the one stored
+    proof that it was polling while the message was still there to take.
+    """
+    account = select(Repo.account_id).where(Repo.id == event.repo_id).scalar_subquery()
+    return db.execute(
+        select(Event.seq)
+        .join(Repo, Repo.id == Event.repo_id)
+        .where(
+            Repo.account_id == account,
+            Event.status == Event.STATUS_RESPONDED,
+            Event.response_status != RESPONSE_STATUS_EXPIRED,
+            Event.responded_at > created,
+            Event.responded_at < created + horizon,
+        )
+        .limit(1)
+    ).first() is not None
+
+
+def _expire_stale_queued(db: Session, *, now: datetime, horizon: timedelta,
+                         tell: Callable[[dict], bool] | None = None) -> int:
     """Close every queued row older than *horizon* as `expired`.
 
-    brnrd#1388's server half: `_close_noted` above only ever closes a row a
+    brnrd#1388's server half: `close_noted` above only ever closes a row a
     connected daemon deliberately noted; a row whose daemon never noted it
     — crashed, uninstalled, or simply never running long enough to see it —
     stayed queued forever, which is exactly the shape that pinned
@@ -923,10 +952,10 @@ def _expire_stale_queued(db: Session, *, now: datetime, horizon: timedelta) -> i
     Closing on the server's own clock, independent of any daemon, is what
     makes that floor self-heal on a schedule instead of on a hope.
 
-    Same per-row close shape as `_close_noted` (nulls body/attachments,
+    Same per-row close shape as `close_noted` (nulls body/attachments,
     stamps `response_*` identically) — deliberately not a bulk `UPDATE`,
     since `response_ms` is computed per row against that row's own
-    `created_at`, the same reason `_close_noted` and `record_response`'s
+    `created_at`, the same reason `close_noted` and `record_response`'s
     terminal branch are per-row too. Volume is bounded by cadence: this
     runs at most once an hour (`gc_events`'s own throttle), over whatever
     crossed the horizon since the last tick, not the whole table.
@@ -944,6 +973,18 @@ def _expire_stale_queued(db: Session, *, now: datetime, horizon: timedelta) -> i
         created = event.created_at
         if created.tzinfo is None:
             created = created.replace(tzinfo=timezone.utc)
+        # Its sender is told before the words are dropped (Arseni's 12610, the inbox's 5jsv1). A row whose
+        # notice did not go stays queued, body kept, and is tried again next sweep, up to the grace.
+        # The notice says the computer never came back. Where it closed another of the account's messages
+        # while this one waited, that is false: this one was there to take, and the server cannot tell a
+        # message taken and never answered by its own id from one never read (Arseni's 12938: notices for
+        # messages his computer had held for two days). Such a row closes as it did before the notice.
+        origin = reply_to_of(event)
+        if (tell is not None and origin and not _came_back(db, event, created, horizon)
+                and not tell(origin)):
+            if now - created < horizon + _EXPIRY_TELL_GRACE:
+                continue
+            logger.warning("expired unread and its sender was never told event=%s", event.event_id)
         event.response_status = RESPONSE_STATUS_EXPIRED
         event.response_len = 0
         event.response_ms = int((now - created).total_seconds() * 1000)
@@ -974,8 +1015,12 @@ def gc_events(
     now: datetime | None = None,
     force: bool = False,
     stale_event_horizon: timedelta | None = None,
+    tell: Callable[[dict], bool] | None = None,
 ) -> None:
     """Opportunistic sweep, throttled process-wide to once an hour.
+
+    ``tell(origin) -> bool`` is asked, before a queued message expires unread,
+    to tell its sender; a False keeps the row (and its words) for the next sweep.
 
     Piggybacks on the activity publish (`PUT /v1/daemons/activity`) the same
     way the stale-activity delete does — any online daemon keeps the table
@@ -1001,7 +1046,7 @@ def gc_events(
         else stale_event_horizon
     )
     if horizon > timedelta(0):
-        _expire_stale_queued(db, now=now, horizon=horizon)
+        _expire_stale_queued(db, now=now, horizon=horizon, tell=tell)
     # Draft transport rows expire without recording an unanswered message.
     draft_ttl = min(horizon, _EVENT_BODY_TTL) if horizon > timedelta(0) else _EVENT_BODY_TTL
     db.execute(delete(Event).where(Event.source == LOOM_DRAFT_SOURCE, Event.created_at < now - draft_ttl))

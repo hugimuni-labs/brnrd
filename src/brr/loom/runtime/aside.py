@@ -2,9 +2,9 @@
 
 A board letter flagged ``aside`` (local POST ``/v1/loom/letters`` or the cloud relay's ``reply_to.aside``)
 reaches the intake (``connector.ingest``) like any other. There, instead of routing to the home thread, the
-loom opens a thread named from the message's first words, seated on the engine ``send --spend`` would pick
-(``adapters.spend_choice``), opened by the person so its body answers and delivers to them, with the letter
-as its opening letter. The inbox gets one passive line and owes nothing.
+loom opens a thread named from the message's first words, seated on the first engine in spend order above
+the fuel floor (``adapters.spend_choice`` without the initiative pace), opened by the person so its body
+answers and delivers to them, with the letter as its opening letter. The inbox gets one passive line and owes nothing.
 
 No engine with fuel is a refusal, never a silent fall into the inbox: the local board refuses the POST and
 the text stays in the box; a cloud letter already on its way lands in the inbox with a line saying why.
@@ -32,13 +32,14 @@ class AsideRefused(ValueError):
 
 
 def engine(home) -> str | None:
-    """The engine an aside runs on, chosen as ``send --spend`` chooses; None when only one is installed.
+    """The engine an aside runs on: the first in spend order above the fuel floor; None when only one is installed.
 
-    Raises ``AsideRefused`` when spend order finds no engine with fuel.
+    An aside is a person's letter, so the initiative pace that ``send --spend`` also asks for does not apply,
+    and ``spend.keep`` stays reserved. Raises ``AsideRefused`` when no engine in spend order is above the floor.
     """
     from .adapters import spend_choice
     try:
-        return spend_choice(home)
+        return spend_choice(home, paced=False)
     except ValueError as exc:
         raise AsideRefused(REFUSED) from exc
 

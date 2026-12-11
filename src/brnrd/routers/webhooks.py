@@ -88,12 +88,11 @@ _PAIR_CODE_EXPIRED_TEXT = "This pairing code expired — run brnrd account conne
 # right below it is #1486's fix for the other case: a paired account whose
 # daemon has gone quiet.
 _NO_RUNNER_TEXT = (
-    "I'm bound to this chat but no brnrd of yours is online right now, so "
-    "nothing is listening for this message yet. Run brnrd account connect "
-    "on the machine you want to run agents from (it pairs and starts "
-    "brnrd), with claude or codex installed and logged in so it has a "
-    "runner to use — brnrd runners doctor checks that. Your message is "
-    "saved; I'll answer once your brnrd is online."
+    "brnrd · automatic notice\n"
+    "Your message is saved. No brnrd has checked in for this account yet. "
+    "Run brnrd account connect on the computer you want to use. It pairs and starts brnrd. "
+    "Install and sign in to Claude or Codex on that computer. "
+    "Run brnrd runners doctor to check the setup. The reply comes when your brnrd is online."
 )
 # #1486 — a *paired* account whose daemon has gone quiet (asleep, offline,
 # rebooting) is a completely different situation from never-paired, and
@@ -104,20 +103,19 @@ _NO_RUNNER_TEXT = (
 # `brnrd runners doctor`, nothing to run. Waiting is the correct fix, and
 # the queue already does that on its own.
 _STALE_DAEMON_TEXT = (
-    "I'm bound to this chat, but your brnrd {last_seen_label} and isn't "
-    "reachable right now — could be asleep, offline, or between reboots. "
-    "Nothing to do on your end: your message is saved and I'll answer the "
-    "moment it checks back in."
+    "brnrd · automatic notice\n"
+    "Your message is saved. The brnrd on your computer {last_seen_label} and is not answering right now. "
+    "It may be asleep, offline or restarting. Nothing to do: the reply comes when it is back."
 )
 # #1457 — an account-level pairing succeeded but the account has no repos,
 # so a task message has no project to run against. The message is NOT
 # queued (an event needs a repo lane for a daemon to drain) — say the drop
 # out loud rather than letting a silent success-shape imply delivery.
 _NO_REPO_YET_TEXT = (
-    "I hear you — but no project is connected to your account yet, so I "
-    "have nowhere to run. Connect a repository at brnrd.dev (or install "
-    "the CLI and run brnrd in a checkout on your computer). Messages sent "
-    "before that aren't queued, so resend once it's connected."
+    "brnrd · automatic notice\n"
+    "No project is connected to your account yet. Connect a repository at brnrd.dev "
+    "or install the CLI and run brnrd in a checkout on your computer. "
+    "This message was not queued. Resend it once a project is connected."
 )
 _BACKLOG_GRACE = timedelta(seconds=1)
 
@@ -296,6 +294,29 @@ def _enqueue_telegram_event(db: Session, parsed: tg.ParsedMessage, *, repo_id: s
 # dashboard's batched capability scan, not a per-message check on the
 # webhook's synchronous hot path.
 _DAEMON_ONLINE_AFTER = timedelta(minutes=2)
+# Give an update restart time to finish, then tell the sender their message is saved.
+_STALE_DAEMON_NOTICE_AFTER = timedelta(minutes=5)
+
+
+def _first_waiting_in_chat(db: Session, repo_id: str, chat_id: str, since: datetime | None) -> bool:
+    """Whether the message just queued is the only one waiting from this chat since the machine went quiet.
+
+    The offline notice is said once per quiet stretch, not on every message (the inbox's 5jsv1):
+    a second message from the same chat while the first still waits gets no notice of its own.
+    Only messages that came once the notice was due count: one sent in the first minutes of quiet
+    drew no notice, so it must not silence the next (the inbox's srm70).
+    """
+    query = select(Event.reply_to).where(
+        Event.repo_id == repo_id, Event.source == "telegram", Event.status == Event.STATUS_QUEUED)
+    if since is not None:
+        query = query.where(Event.created_at >= since + _STALE_DAEMON_NOTICE_AFTER)
+    waiting = 0
+    for blob in db.execute(query.order_by(Event.seq.desc()).limit(200)).scalars():
+        if str(inbox_service.decode_reply_to(blob).get("chat_id")) == str(chat_id):
+            waiting += 1
+            if waiting > 1:
+                return False
+    return True
 
 
 def _account_daemon_status(db: Session, account_id: str) -> tuple[bool, datetime | None]:
@@ -806,6 +827,30 @@ def _whatsapp_display_name(parsed: "wa.ParsedMessage") -> str:
     return parsed.user or parsed.user_id or parsed.chat_id
 
 
+def _mask_login(login: str | None) -> str | None:
+    """First and last character, so a refusal can name a holder without the login."""
+    text = (login or "").strip()
+    if len(text) < 3:
+        return None
+    return f"{text[0]}…{text[-1]}"
+
+
+def _already_paired(account) -> str:
+    """The chat stays where it is. Name the holder and the release, and do not move it."""
+    masked = _mask_login(account.github_login) if account is not None else None
+    if masked:
+        holder = f"{masked}'s account"
+    elif account is not None and account.created_at is not None:
+        holder = f"the account created {account.created_at:%Y-%m-%d}"
+    else:
+        holder = "another account"
+    return (
+        f"This chat is already paired to {holder}. "
+        "On that account's board, open Telegram and WhatsApp and revoke this chat. "
+        "This setup did not move it."
+    )
+
+
 def _handle_start(db: Session, settings, parsed: tg.ParsedMessage, code: str) -> None:
     if parsed.user_id is None:
         # Anonymous admin / channel-post sender_chat — no personal
@@ -831,7 +876,12 @@ def _handle_start(db: Session, settings, parsed: tg.ParsedMessage, code: str) ->
     chat_title = parsed.chat_title or None
     existing = db.execute(select(ChannelRoute).where(ChannelRoute.platform == "telegram", ChannelRoute.channel_id == parsed.chat_id, ChannelRoute.topic_id == topic_id)).scalar_one_or_none()
     if existing is not None and existing.account_id != pc.account_id:
-        _reply(settings, parsed, "This chat/topic is already paired to another account.")
+        # Anyone who can type in the chat could cut the old account off, so
+        # the route stays. The minting loom hears the same sentence.
+        sentence = _already_paired(db.get(Account, existing.account_id))
+        _reply(settings, parsed, sentence)
+        if pc.repo_id is not None:
+            _enqueue_telegram_event(db, parsed, repo_id=pc.repo_id, body=sentence)
         return
     if existing is None:
         existing = ChannelRoute(id=ids.channel_route_id(), platform="telegram", channel_id=parsed.chat_id, topic_id=topic_id, account_id=pc.account_id, repo_id=pc.repo_id, paired_principal_id=str(parsed.user_id), paired_user_display=display, chat_title=chat_title)
@@ -867,7 +917,7 @@ def _handle_start(db: Session, settings, parsed: tg.ParsedMessage, code: str) ->
         # one step (connect a project) that stands between here and work.
         target = _route_target_repo(db, existing)
         if target is None:
-            _reply(settings, parsed, f"Paired with {login}'s brnrd account — this chat now reaches your resident. " + _NO_REPO_YET_TEXT)
+            _reply(settings, parsed, f"Paired with {login}'s brnrd account — this chat now reaches your resident.\n\n" + _NO_REPO_YET_TEXT)
         else:
             _reply(settings, parsed, f"Paired with {login}'s brnrd account. Send me tasks anytime — I'll route them to the right project (currently '{target.repo_full_name}'; /repo owner/name pins one, /repo auto un-pins).")
         return
@@ -1036,7 +1086,10 @@ def _handle_whatsapp_pair(
     existing = _wa_channel_route(db, parsed)
     if existing is not None and existing.account_id != pc.account_id:
         _wa_audit(trace, "pair_rejected", "reason=bound_elsewhere")
-        _wa_reply(settings, parsed, "This chat is already paired to another account.")
+        sentence = _already_paired(db.get(Account, existing.account_id))
+        _wa_reply(settings, parsed, sentence)
+        if pc.repo_id is not None:
+            _enqueue_whatsapp_event(db, parsed, repo_id=pc.repo_id, body=sentence)
         return
     display = _whatsapp_display_name(parsed)
     if existing is None:
@@ -1061,7 +1114,7 @@ def _handle_whatsapp_pair(
         # here, so the confirmation names the auto-routing only.
         target = _route_target_repo(db, existing)
         if target is None:
-            _wa_reply(settings, parsed, f"Paired with {login}'s brnrd account — this chat now reaches your resident. " + _NO_REPO_YET_TEXT)
+            _wa_reply(settings, parsed, f"Paired with {login}'s brnrd account — this chat now reaches your resident.\n\n" + _NO_REPO_YET_TEXT)
         else:
             _wa_reply(settings, parsed, f"Paired with {login}'s brnrd account. Send me tasks anytime — I'll route them to the right project (currently '{target.repo_full_name}').")
         return
@@ -1293,18 +1346,9 @@ def telegram_webhook(request: Request, payload: dict, x_telegram_bot_api_secret_
                 _reply(settings, parsed, f"I couldn’t take this message. {decision.message}")
             return {"ok": True}
         _enqueue_telegram_event(db, parsed, repo_id=repo.id, body=body)
-        if settings.telegram_bot_token:
-            # Admission is committed before best-effort presence. A blocked reaction
-            # (chat permissions, old message, Telegram outage) never loses the letter.
-            for action in (
-                lambda: tg.mark_seen(settings.telegram_bot_token, parsed.chat_id, parsed.message_id),
-                lambda: tg.send_chat_action(settings.telegram_bot_token, parsed.chat_id,
-                                            topic_id=parsed.topic_id, timeout=2.0),
-            ):
-                try:
-                    action()
-                except Exception as exc:
-                    logger.warning("telegram first-word acknowledgement failed: %s", exc)
+        # No mark here: the cloud holding a message says nothing about the resident.
+        # The loom marks 👀 when a body is shown it and types once it has read it
+        # (connector_presence; Arseni's 12620, 12628).
         online, last_seen_at = _account_daemon_status(db, route.account_id)
         if not online:
             # #1282 / #1486 — still enqueue either way (a daemon that comes
@@ -1314,9 +1358,11 @@ def telegram_webhook(request: Request, payload: dict, x_telegram_bot_api_secret_
             # never-paired case `_NO_RUNNER_TEXT` was always meant for;
             # otherwise it's a paired daemon gone quiet, and #1486 is exactly
             # about not handing that case the never-paired remedy.
-            if last_seen_at is None:
+            if not _first_waiting_in_chat(db, repo.id, parsed.chat_id, last_seen_at):
+                pass  # Told once for this quiet stretch; the rest wait without a notice each.
+            elif last_seen_at is None:
                 _reply(settings, parsed, _NO_RUNNER_TEXT)
-            else:
+            elif datetime.now(timezone.utc) - last_seen_at >= _STALE_DAEMON_NOTICE_AFTER:
                 _reply(settings, parsed, _STALE_DAEMON_TEXT.format(last_seen_label=_last_seen_label(last_seen_at)))
     return {"ok": True}
 

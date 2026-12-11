@@ -1,5 +1,5 @@
-// The board on the synthetic home: its own layout, the column order (board.html's proof-order and proof-stall), the
-// inbox's call stack (proof-calls), a fact moving within the §D7 second, and the composer's letter.
+// The board on the synthetic home: its own layout, a thread column's heading (board.html's proof-stall), a fact moving
+// within the §D7 second, and the composer's letter in the brnrd chat.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { open } from './harness.mjs';
@@ -26,98 +26,26 @@ test('the board has its own layout: no app fetches, no grain, no page errors', a
 	assert.deepEqual(B.errors, []);
 });
 
-test('the default shows inbox and active columns in order', async () => {
-	const cols = await B.page.$$eval('#board > .slot > .column', (cs) =>
-		cs.map((c) => ({ id: c.dataset.column, b: c.dataset.b, stall: c.classList.contains('stall') }))
-	);
-	assert.deepEqual(
-		cols.map((c) => c.id),
-		['inbox', 'alpha', 'bravo', 'charlie', 'echo', 'delta']
-	);
-	assert.deepEqual(
-		cols.filter((c) => c.stall).map((c) => c.id),
-		['delta']
-	);
-	const delta = B.page.locator('[data-column="delta"] .heading');
+test('a thread column says its strongest thing under its name', async () => {
+	await B.show('delta');
+	const delta = B.page.locator('[data-column="delta"]');
+	assert.ok(await delta.evaluate((c) => c.classList.contains('stall')), 'delta is stuck');
 	// one line under the name: the stuck thread's own words, which already begin with "no body"
 	assert.match(
-		await delta.locator('.state .say').innerText(),
+		await delta.locator('.heading .state .say').innerText(),
 		/^no body, \d+ open wish(es)? \(.+\): wake or settle$/
 	);
-	assert.equal(await delta.locator('.why').count(), 0);
+	assert.equal(await delta.locator('.heading .why').count(), 0);
+	await B.show('echo');
 	assert.equal(
 		await B.page.locator('[data-column="echo"] .why').innerText(),
 		'waiting: the forge to come back'
 	);
+	await B.show('bravo');
 	assert.equal(
 		await B.page.locator('[data-column="bravo"] .state .say').innerText(),
 		'waits for you: delivered: your verdict'
 	);
-});
-
-test('the counted filters select a union, persist on reload and return to the default', async () => {
-	const parts = fixture();
-	const quietPart = parts['thread/foxtrot'];
-	const quietWish = quietPart.wishes[0];
-	quietWish.state = 'delivered';
-	quietWish.verdict = null;
-	quietWish.stamps = quietWish.stamps.filter((s) => s.stamp !== 'accepted');
-	quietPart.board.calls = [
-		{
-			kind: 'verdict',
-			wish: quietWish.wish,
-			line: quietWish.line,
-			at: quietWish.results[0].at,
-			stale: true
-		}
-	];
-	B.loom.set(reindex(parts));
-	const page = B.page;
-	// the filter tiles are off the first screen; a person presses the same set from the fold under the tree
-	const filters = page.locator('#filters');
-	const labels = (buttons) => buttons.map((button) => button.getAttribute('aria-label'));
-	const click = async (name) => {
-		const line = page.locator('#overview .ov-fold-line');
-		if ((await line.getAttribute('aria-expanded')) !== 'true') await line.click();
-		await page.locator('#overview .ov-filters button', { hasText: name }).click();
-	};
-	assert.deepEqual(await filters.locator('button').evaluateAll(labels), [
-		'Working 1',
-		'Waits for you 1',
-		'Waiting 1',
-		'Stuck 2',
-		'Quiet 1',
-		'Settled 2'
-	]);
-	const pressed = () => filters.locator('button[aria-pressed="true"]').evaluateAll(labels);
-	const defaults = ['Working 1', 'Waits for you 1', 'Waiting 1', 'Stuck 2'];
-	assert.deepEqual(await pressed(), defaults);
-	const columns = () =>
-		page.locator('#board > .slot > .column').evaluateAll((cs) => cs.map((c) => c.dataset.column));
-	const active = ['inbox', 'alpha', 'bravo', 'charlie', 'echo', 'delta'];
-	const withoutWorking = active.filter((id) => id !== 'alpha');
-	await click('Working 1');
-	assert.deepEqual(await pressed(), defaults.slice(1));
-	assert.deepEqual(await columns(), withoutWorking);
-	await click('Quiet 1');
-	assert.deepEqual(await pressed(), [...defaults.slice(1), 'Quiet 1']);
-	assert.deepEqual(await columns(), [...withoutWorking, 'foxtrot']);
-	const quietCard = page.locator('[data-column="foxtrot"] .outline-wish');
-	await B.show('foxtrot');
-	await quietCard.locator('.outline-head').waitFor();
-	await page.reload();
-	// the opened column is kept with the place: foxtrot comes back open beside the overview
-	await quietCard.waitFor();
-	assert.deepEqual(await pressed(), [...defaults.slice(1), 'Quiet 1']);
-	assert.deepEqual(await columns(), [...withoutWorking, 'foxtrot']);
-	for (const name of defaults.slice(1)) await click(name);
-	assert.deepEqual(await pressed(), ['Quiet 1']);
-	assert.deepEqual(await columns(), ['inbox', 'foxtrot']);
-	await click('Quiet 1');
-	assert.deepEqual(await pressed(), defaults);
-	assert.deepEqual(await columns(), active);
-	await B.show('inbox');
-	B.loom.set(fixture());
 });
 
 test('topics has its own path; a quote opens and back returns to the board', async () => {
@@ -132,13 +60,13 @@ test('topics has its own path; a quote opens and back returns to the board', asy
 	assert.match(await row.locator('.from-body').innerText(), /Chose four states/);
 	await page.getByRole('link', { name: '‹ board', exact: true }).click();
 	await page.waitForURL(B.base);
-	await page.locator('[data-column="alpha"]').waitFor({ state: 'attached' });
+	await page.locator('#overview [data-phone-place="yours"]').waitFor();
 	await page.goto(new URL('topics', B.base).href);
 	await page.locator('[data-topic="board"]').waitFor();
 	assert.deepEqual(B.errors, []);
 	await page.getByRole('link', { name: '‹ board', exact: true }).click();
 	await page.waitForURL(B.base);
-	await page.locator('[data-column="alpha"]').waitFor({ state: 'attached' });
+	await page.locator('#overview [data-phone-place="yours"]').waitFor();
 });
 
 test('a new letter patches beads; the part is not fetched whole again', async () => {
@@ -178,52 +106,33 @@ test('a new letter patches beads; the part is not fetched whole again', async ()
 	}
 });
 
-test('a settled thread opens beside the stack and folds back', async () => {
-	const line = B.page.locator('#overview .ov-fold-line');
-	if ((await line.getAttribute('aria-expanded')) !== 'true') await line.click();
-	const press = (name) => B.page.locator('#overview .ov-filters button', { hasText: name }).click();
-	await press('Settled');
-	await B.page.locator('#overview .ov-fold [data-thread="~settled"] .chip').click();
-	await B.page.locator('[data-column="~settled"] .srow', { hasText: 'golf' }).click();
-	await B.page.waitForSelector('[data-column="golf"]', { state: 'attached' });
-	await B.show('golf');
-	await B.page.locator('[data-column="golf"] .unsettle').click();
-	await B.page.waitForSelector('[data-column="golf"]', { state: 'detached' });
-	await press('Settled');
-	await B.page.waitForSelector('[data-column="~settled"]', { state: 'detached' });
-	await B.show('inbox');
+test('a settled thread opens from its Work row', async () => {
+	await B.page.locator('#overview [data-phone-place="work"]').click();
+	const row = B.page.locator('#overview .work-row[data-thread="golf"]');
+	assert.equal(await row.count(), 0, 'settled threads wait behind their control');
+	await B.page.locator('#overview [data-settled-toggle]').click();
+	assert.match(await row.innerText(), /settled/);
+	await row.click();
+	await B.page.locator('#board > .slot.opened [data-column="golf"]').waitFor();
+	await B.page.locator('#overview [data-phone-place="yours"]').click();
 });
 
-test('the inbox stacks the calls as one counted line that opens on a tap', async () => {
-	const calls = B.page.locator('[data-column="inbox"] .calls');
-	assert.equal(await calls.locator('.call').count(), 0);
-	assert.equal(await calls.locator('.cfold').innerText(), '▸ 1 ask · 1 to judge · 1 answered');
-	await calls.locator('.cfold').click();
-	assert.equal(await calls.locator('.call').count(), 3);
-	assert.equal(await calls.locator('.call.ask [data-act="done"]').count(), 1);
-	assert.equal(await calls.locator('.call.shut').count(), 1);
-	assert.equal(await calls.locator('.call:not(.ask):not(.shut) [data-act="agree"]').count(), 1);
-	await calls.locator('.cfold').click();
-});
-
-test('the seated column shows its body at work: tape, now-line, plan', async () => {
+test('the seated column shows its body at work and its plan', async () => {
 	await B.show('alpha');
 	const alpha = B.page.locator('[data-column="alpha"]');
-	assert.match(
-		await alpha.locator('.nowbar').innerText(),
-		/^now · step 2 · building alpha · running \S+ · Bash · npm run build$/
-	);
+	// the phone's thread screen has no now-line; the heading says the body is working
+	assert.match(await alpha.locator('.heading .state').innerText(), /claude\/opus is working/);
 	assert.match(await alpha.locator('.heading .state').innerText(), /plan 1\/2/);
 });
 
-// A thread is its wishes with the letters folded under each: this opens every fold in a column and says whether a
-// letter with the text now stands there. Polled, so a fold that appears with the new letter is opened too.
+// A thread is one timeline, oldest at the top: this says whether a letter with the text now stands in it. Polled.
 const unfolded = (col, text) =>
 	B.page.waitForFunction(
 		([c, t]) => {
 			const el = document.querySelector(`[data-column="${c}"]`);
-			el?.querySelectorAll('.lg-fold:not(.open)').forEach((b) => b.click());
-			return [...(el?.querySelectorAll('.letter') ?? [])].some((l) => l.textContent.includes(t));
+			return [...(el?.querySelectorAll('[data-letter]') ?? [])].some((l) =>
+				l.textContent.includes(t)
+			);
 		},
 		[col, text],
 		{ timeout: 1000, polling: 50 }
@@ -248,7 +157,7 @@ test('a new letter in a part reaches its column within a second (design §D7)', 
 	console.log(`fact visible in ${Date.now() - t0} ms`);
 });
 
-test('a letter is a two-line head until a press opens it whole', async () => {
+test('a long letter is its first line until a press opens it whole', async () => {
 	const parts = fixture();
 	parts['thread/echo'].letters.push({
 		id: 's-test-echo4/long',
@@ -263,27 +172,28 @@ test('a letter is a two-line head until a press opens it whole', async () => {
 	B.loom.set(reindex(parts));
 	await unfolded('echo', 'line 0 of a long report');
 	const card = B.page.locator('[data-column="echo"] [data-letter="s-test-echo4/long"]');
-	const lines = () =>
-		card
-			.locator('.body')
-			.evaluate((e) => Math.round(e.clientHeight / parseFloat(getComputedStyle(e).lineHeight)));
-	assert.equal(await lines(), 2);
-	await card.locator('.body').click();
-	await B.page.locator('[data-column="echo"] [data-letter="s-test-echo4/long"].sel').waitFor();
-	assert.equal(await lines(), 12);
-	await card.locator('.body').click();
-	assert.equal(await lines(), 2);
+	const fold = card.locator('details');
+	assert.equal(await fold.evaluate((d) => d.open), false);
+	assert.match(await card.locator('summary').innerText(), /^line 0 of a long report…$/);
+	await card.locator('summary').click();
+	assert.equal(await fold.evaluate((d) => d.open), true);
+	assert.match(await fold.locator('p').innerText(), /line 11 of a long report/);
+	await card.locator('summary').click();
+	assert.equal(await fold.evaluate((d) => d.open), false);
 	await B.show('inbox');
 });
 
 test('the composer sends a letter to the inbox and shows it pending', async () => {
 	await B.show('inbox');
 	await B.page.fill('#say', 'hello from the board');
-	await B.page.getByRole('button', { name: 'send', exact: true }).click();
+	await B.page
+		.locator('.desk-chat')
+		.getByRole('button', { name: /^send(?: to .+)?$/ })
+		.click();
 	await B.page.waitForFunction(() => document.querySelector('#say').value === '');
 	assert.equal(B.loom.sent.at(-1).body, 'hello from the board');
 	await B.page
-		.locator('[data-column="inbox"] .letter', { hasText: 'hello from the board' })
+		.locator('.desk-chat [data-letter]', { hasText: 'hello from the board' })
 		.waitFor({ timeout: 2000 });
 	assert.deepEqual(B.errors, []);
 });

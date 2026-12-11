@@ -5,6 +5,7 @@ import { open } from './harness.mjs';
 import { at, fixture, reindex } from './fixture.mjs';
 
 const BRAVO = 'w-bravo0000000';
+const LONG_THREAD = 'a-thread-name-that-cannot-fit-on-a-phone-send-button';
 function seeded() {
 	const parts = fixture();
 	const alpha = parts['thread/alpha'];
@@ -61,6 +62,9 @@ function seeded() {
 		waits: 'ada',
 		closed: { verdict: 'agree', at: at(9), letter: 'letter:mine:118' }
 	});
+	const longThread = { id: LONG_THREAD, title: 'Long name', board: { state: 'seated' } };
+	parts.index.threads.push(longThread);
+	parts['thread/' + LONG_THREAD] = { ...longThread, wishes: [], letters: [] };
 	return reindex(parts);
 }
 
@@ -92,21 +96,32 @@ test('a phone mounts no conversation column, only the thread the reader opens', 
 	await B.page.locator('#board').evaluate((p) => p.scrollTo({ left: 1400, behavior: 'instant' }));
 	equal(await B.page.locator('#board').evaluate((p) => p.scrollLeft), 0);
 	await tab('Work').click();
-	await work().getByRole('button', { name: /bravo/ }).click();
+	await work().locator('[data-thread="bravo"]').click();
 	equal(await B.page.locator('#board .threadcol').count(), 1);
 	await close();
-	await work().getByRole('button', { name: /bravo/ }).waitFor();
+	await work().locator('[data-thread="bravo"]').waitFor();
 	equal(await B.page.locator('#board .threadcol').count(), 0);
 });
 
 test('Work keeps one compact row per thread, with its newest bead at the left', async () => {
 	await tab('Work').click();
-	const alpha = work().getByRole('button', { name: /alpha/ });
+	const alpha = work().locator('[data-thread="alpha"]');
 	await alpha.waitFor({ timeout: 3000 });
-	deepEqual(
-		await alpha.locator('[data-kind]').evaluateAll((marks) => marks.map((m) => m.dataset.kind)),
-		['wish', 'verdict']
+	const beadKinds = (marks) => marks.evaluateAll((items) => items.map((m) => m.dataset.kind));
+	const rowKinds = await beadKinds(alpha.locator('.beads [data-kind]'));
+	await alpha.click();
+	const history = B.page.locator('[data-sheet="alpha"] [aria-label="Thread history"]');
+	await history.waitFor();
+	const threadKinds = await beadKinds(history.locator('.thread-node > .trace-mark > [data-kind]'));
+	ok(
+		threadKinds.includes('letter') && threadKinds.some((kind) => kind !== 'letter'),
+		JSON.stringify(threadKinds)
 	);
+	deepEqual(rowKinds, threadKinds.slice(-6).reverse());
+	await B.page
+		.locator('[data-sheet="alpha"]')
+		.getByRole('button', { name: 'back to the overview' })
+		.click();
 	ok(await alpha.getByText('working').isVisible());
 	ok(await alpha.locator('time[datetime]').isVisible());
 	ok(await work().getByText('to judge', { exact: true }).isVisible());
@@ -154,11 +169,13 @@ test('answering an ask in the Thread timeline focuses the phone composer', async
 		.getByRole('button', { name: /charlie/ })
 		.tap();
 	const opened = B.page.locator('[data-sheet="charlie"]');
-	await opened.getByRole('button', { name: 'answer', exact: true }).tap();
+	await opened.locator('button[data-act=answer]').tap();
 	const say = opened.locator('textarea#say');
 	equal(await say.evaluate((input) => document.activeElement === input), true);
-	ok(await opened.getByText('Answering: which parser grammar?').isVisible());
-	await opened.getByRole('button', { name: 'cancel', exact: true }).tap();
+	// board-lens: the answer is the box's dot on the ask, never an 'Answering:' row
+	await opened.locator('[data-about-dot]').first().waitFor();
+	equal(await opened.getByText(/^Answering:/).count(), 0);
+	await opened.getByRole('button', { name: 'Drop what this is about' }).tap();
 	await opened.getByRole('button', { name: 'back to the overview' }).tap();
 	await opened.waitFor({ state: 'detached' });
 });
@@ -167,15 +184,16 @@ test('one goal narrows both places and clearing from Work resets Yours', async (
 	await tab(/Yours/).click();
 	const yours = B.page.locator('[aria-label="Yours"]');
 	await yours.getByRole('button', { name: /growth/ }).click();
+	await B.page.getByRole('button', { name: 'Close inspector' }).click();
 	equal(await yours.locator('article').count(), 1);
 	await tab('Work').click();
 	const clear = work().getByRole('button', { name: 'Clear goal · growth' });
 	await clear.waitFor({ timeout: 3000 });
 	equal(await work().locator('[data-thread]').count(), 1);
-	ok(await work().getByRole('button', { name: /bravo/ }).isVisible());
+	ok(await work().locator('[data-thread="bravo"]').isVisible());
 	await shot('goal-picked');
 	await clear.click();
-	ok(await work().getByRole('button', { name: /alpha/ }).isVisible());
+	ok(await work().locator('[data-thread="alpha"]').isVisible());
 	await tab(/Yours/).click();
 	ok((await yours.locator('article').count()) > 1);
 });
@@ -200,4 +218,40 @@ test('the same thread colour follows a name from Yours into the opened thread', 
 		.getByText('bravo', { exact: true });
 	equal(await workName.evaluate((e) => getComputedStyle(e).color), colour);
 	equal(B.errors.length, 0, B.errors.join('\n'));
+});
+
+test('picking a thread puts its dot on the box, which still says to brnrd, and routes an existing draft', async () => {
+	await tab('Work').click();
+	const plain = B.page.getByRole('button', { name: 'send', exact: true });
+	await plain.waitFor();
+	await B.page.locator('#say').fill('Already typing when I picked a thread');
+	const row = work().locator('[data-thread="' + LONG_THREAD + '"]');
+	const colour = await row.locator('.row-head b').evaluate((el) => getComputedStyle(el).color);
+	await row.click();
+	const opened = B.page.locator('[data-sheet="' + LONG_THREAD + '"]');
+	// board-lens: the box never switches; the thread's dot, in its colour, says where the letter goes
+	const dotted = opened.locator('#compose.about[data-about="' + LONG_THREAD + '"]');
+	await dotted.waitFor();
+	equal(await opened.locator('#compose label').textContent(), 'to brnrd');
+	equal(await opened.getByRole('button', { name: 'send', exact: true }).innerText(), 'send');
+	const x = opened.getByRole('button', { name: 'Drop what this is about' });
+	// reply-look: the x is a glyph in the thread's colour, filled only on hover
+	equal(await x.evaluate((el) => getComputedStyle(el).color), colour);
+	equal(await opened.getByText('to: ' + LONG_THREAD, { exact: true }).count(), 0, 'no address row');
+	equal(await opened.locator('#say').inputValue(), 'Already typing when I picked a thread');
+	// x drops the dot and leaves him where he is; the text stays
+	await x.click();
+	await opened.locator('#compose:not(.about)').waitFor();
+	equal(await opened.locator('#say').inputValue(), 'Already typing when I picked a thread');
+	await opened.getByRole('button', { name: 'back to the overview' }).tap();
+	await opened.waitFor({ state: 'detached' });
+	equal(await B.page.locator('#say').inputValue(), 'Already typing when I picked a thread');
+	await tab('Work').click();
+	await work()
+		.locator('[data-thread="' + LONG_THREAD + '"]')
+		.click();
+	await dotted.waitFor();
+	await opened.getByRole('button', { name: 'send', exact: true }).click();
+	await opened.getByText('Already typing when I picked a thread', { exact: true }).waitFor();
+	equal(B.loom.sent.at(-1).thread, LONG_THREAD);
 });

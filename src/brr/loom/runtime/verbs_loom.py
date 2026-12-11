@@ -12,8 +12,9 @@ from pathlib import Path
 from .home import Home, home_of_room, mint, resolve_home, strand_of_room
 from .jack import run as run_jack
 from .ledger import read_facts
+from .raises import choices_of
 from .loom import pending_bodies, run as run_loom
-from .port import PortError, write_reincarnate, write_send
+from .port import Missing, PortError, write_reincarnate, write_send
 from .spend import parse_tokens
 from .project import fold, is_notice
 from .selfrepo import SelfError
@@ -114,7 +115,7 @@ def _attention(argv: list[str]) -> int:
 
 
 class _Wish(argparse.Action):
-    """``--wish`` opens a group; ``--says``, ``--ref`` and ``--answered`` after it bind to it.
+    """``--wish`` opens a group; ``--says``, ``--ref``, ``--answered``, ``--need`` and ``--no-need`` after it bind to it.
 
     A ``--ref`` before any ``--wish`` stays the clean letter's ref.
     """
@@ -124,13 +125,15 @@ class _Wish(argparse.Action):
             namespace.wish = []
         groups = namespace.wish
         if self.dest == "wish":
-            groups.append({"value": value, "says": [], "refs": [], "answered": False})
+            groups.append({"value": value, "says": [], "refs": [], "needs": [], "answered": False, "no_need": False, "not_yet": None})
         elif self.dest == "ref" and not groups:
             namespace.ref = (namespace.ref or []) + [value]
         elif not groups:
             parser.error(f"{option} binds to the --wish before it")
-        elif self.dest == "answered":
-            groups[-1]["answered"] = True
+        elif self.dest in ("answered", "no_need"):
+            groups[-1][self.dest] = True
+        elif self.dest == "not_yet":
+            groups[-1]["not_yet"] = value
         else:
             groups[-1][self.dest + ("" if self.dest == "says" else "s")].append(value)
 
@@ -148,12 +151,25 @@ def _send(argv: list[str]) -> int:
     parser.add_argument("--wish", action=_Wish, default=None, help='w-id or new:"<line>"')
     parser.add_argument("--says", action=_Wish, help='"quote" or <letter id>:"quote"; never refused')
     parser.add_argument("--answered", action=_Wish, nargs=0, help="this send's words are the receipt")
+    parser.add_argument("--need", action=_Wish,
+                        help='after --wish: a requirement the --re letter sets, "<words>", or 7:"<new words>" '
+                             "to replace row 7; repeat for each")
+    parser.add_argument("--no-need", dest="no_need", action=_Wish, nargs=0,
+                        help="after --wish: the --re letter asks nothing new of this wish")
+    parser.add_argument("--not-yet", dest="not_yet", metavar="N,N", action=_Wish,
+                        help="after --wish ... --answered: the waiting rows this delivery leaves")
+    parser.add_argument("--without", metavar="N,N",
+                        help="a forwarded letter's child wish leaves these parent rows out, recorded")
     parser.add_argument("--chatter", action="store_true", help="cites the --re letter as no wish")
+    parser.add_argument("--not-answer", dest="not_answer", action="append", default=[], metavar="ASK",
+                        help="an open ask the --re letter's thread carried that this person letter does not answer; 'all' for every one the refusal listed")
     parser.add_argument("--correction", metavar="PATH", help="the --re letter changes this page, scar or README")
     parser.add_argument("--silent", metavar="KIND", help="joke, test or mistake: one word or a --note")
     parser.add_argument("--hold", metavar="WHY", help="out-of-pattern or sender-mismatch: this send is the check")
     parser.add_argument("--for", dest="ask_for", metavar="W-ID",
                         help="a question to a person files an ask under this wish")
+    parser.add_argument("--choice", action="append", default=[], metavar="WORDS",
+                        help="with --for: a short reply the person can send with one press; repeat for each")
     parser.add_argument("--chatter-of", dest="chatter_of", default=None, help=argparse.SUPPRESS)
     parser.add_argument("--reopen", metavar="TEXT")
     parser.add_argument("--at", help="YYYY-MM-DDTHH:MM:SSZ, +<n>m, +<n>h, or +<n>d")
@@ -256,11 +272,14 @@ def _send(argv: list[str]) -> int:
             refs=tuple(args.ref or ()), body_choice=args.body_choice, spend=args.spend,
             repo_sources=args.repo, at=args.at, may_deliver=args.may_deliver,
             wish=args.wish, budget=None if args.budget is None else parse_tokens(args.budget),
-            chatter=chatter, ask_for=args.ask_for, triage=branches[0] if branches else None,
+            chatter=chatter, ask_for=args.ask_for, choices=choices_of(args.choice, args.ask_for), triage=branches[0] if branches else None,
             echo=echo, reopen=args.reopen is not None, attach=attach, page=page,
+            without=args.without, not_answer=args.not_answer,
         )
+    except Missing as exc:
+        return refuse("send", f"{exc}{corrected_send(room, args, argv, exc)}")
     except (PortError, SelfError, ValueError, OSError) as exc:
-        return refuse("send", exc)
+        return refuse("send", f"{exc}{_ready_reply(room, args, argv, exc, branches, chatter)}")
     sys.stdout.write(letter_id + "\n")
     # stdout stays the letter id; the graph this send wrote goes beside it.
     sys.stderr.write("".join(line + "\n" for line in echo))
@@ -271,9 +290,83 @@ def _send(argv: list[str]) -> int:
     return 0
 
 
+def ready_mark(room: Path, letter: str) -> str:
+    """The final mark a reply to ``letter`` carries, when that mark would be granted; else "".
+
+    Only for a reply: the letter cited is the letter answered, so naming it takes no judgement
+    (qfbik). A merge, a publish or a delivery names its letter by the body's own judgement."""
+    from .grants import judge
+    what = f"reply on {letter}"
+    try:
+        granted = judge(room, what, letter).granted
+    except Exception:  # noqa: BLE001 - a hint never costs the refusal it rides on
+        return ""
+    return f'BRNRD_SAY="final · {what} · {letter}"' if granted else ""
+
+
+def _first_choice(add: str) -> str:
+    """The flags an item adds when copied as is: its text before any alternative or aside."""
+    for stop in (" | ", " ("):
+        add = add.split(stop, 1)[0]
+    return add.strip()
+
+
+def corrected_send(room: Path, args, argv: list[str], exc) -> str:
+    """The whole send with every missing flag in place, and its mark when the door wanted one.
+
+    A ``--need`` goes right after the ``--wish`` it binds to; the rest go at the end. A placeholder
+    (``<w-id>``) stays where only judgement can fill it. Printed, never run."""
+    import shlex
+    words, prefix, tail, granted = list(argv), "", [], False
+    for _why, add, after in exc.items:
+        if add.startswith("BRNRD_SAY="):
+            answered = exc.re or args.re
+            prefix = ready_mark(room, answered) if answered and args.note is None else ""
+            granted = bool(prefix)
+            prefix = prefix or _first_choice(add).removesuffix(" before the command")
+            continue
+        try:
+            tokens = shlex.split(_first_choice(add))
+        except ValueError:
+            tokens = _first_choice(add).split()
+        at = next((i + 2 for i in range(len(words) - 1)
+                   if after is not None and words[i] == "--wish" and words[i + 1] == after), None)
+        at = at if at is not None else next((i + 1 for i, w in enumerate(words)
+                                             if after is not None and w == f"--wish={after}"), None)
+        if at is None:
+            tail += tokens
+        else:
+            words[at:at] = tokens
+    line = shlex.join(["brnrd", "runtime", "send", *words, *tail])
+    if granted and len(exc.items) == 1:
+        return "\n  ready, the same send with its mark: " + f"{prefix} {line}"
+    return "\n  the whole send, every flag in place (fill each <…>):\n  " + (f"{prefix} {line}" if prefix else line)
+
+
+def _ready_reply(room: Path, args, argv: list[str], exc: object, branches: list, chatter) -> str:
+    """A reply to a person refused at the door for its mark: the same send, marked. Printed, never run."""
+    from .home import is_channel
+    if ("refused at the door" not in str(exc) or not args.re or args.note is not None
+            or not is_channel(args.to or "")):
+        return ""
+    mark = ready_mark(room, args.re)
+    if not mark:
+        return ""
+    import shlex
+    line = f"{mark} {shlex.join(['brnrd', 'runtime', 'send', *argv])}"
+    if not (args.wish or chatter is not None or branches):
+        from .dispositions import disposed, is_person
+        facts = read_facts(home_of_room(room))
+        letter = next((f for f in facts if f.kind == "letter" and f.data.get("id") == args.re), None)
+        if letter is not None and is_person(letter) and args.re not in disposed(facts, room):
+            return ("\n  marked, it still needs a disposition (--wish <w-id>|new:\"<line>\", or --chatter): "
+                    + line)
+    return "\n  ready, the same send with its mark: " + line
+
+
 def _move_extras(args) -> bool:
     """A forward or a return carries the letter that already exists."""
-    return bool(args.body or args.note or args.wish or args.chatter or args.chatter_of
+    return bool(args.body or args.note or args.wish or args.without or args.chatter or args.chatter_of
                 or args.correction or args.silent or args.hold or args.ask_for
                 or args.reopen or args.at or args.body_choice or args.spend
                 or args.may_deliver or args.repo or args.budget or args.clean
@@ -289,6 +382,8 @@ def _molt(argv: list[str]) -> int:
     handover.add_argument("--why", help="leave a text note instead of a carry file")
     parser.add_argument("--fresh", action="store_true", help="start from main (requires --why)")
     parser.add_argument("--cites", metavar="LETTER_ID", help="the letter on this thread it answers: its receipt")
+    parser.add_argument("--body", metavar="SHELL[/CORE]", help="the body the next context runs on (see: runtime body)")
+    parser.add_argument("--reason", metavar="WHY", help="why that body (with --body); the board shows it")
     from .friction import SINKS
     parser.add_argument("--friction", metavar="LINE", help="what cost this gen most, recorded as brnrd runtime friction")
     parser.add_argument("--sink", choices=SINKS, help="where the friction went (with --friction)")
@@ -313,13 +408,67 @@ def _molt(argv: list[str]) -> int:
             why = args.why
             if not fresh:
                 sys.stderr.write(_stakes(room))
-        fact_id = write_reincarnate(room, why, fresh=fresh, carry=carry, cites=args.cites, friction=friction)
+        fact_id = write_reincarnate(room, why, fresh=fresh, carry=carry, cites=args.cites, friction=friction,
+                                    body=args.body, reason=args.reason)
     except (PortError, SelfError, ValueError, OSError) as exc:
         return refuse("molt", exc)
     if not fresh:
         from .reincarnate import wake_preview
         sys.stderr.write(wake_preview(room, why, carry, args.carry))
     sys.stdout.write(fact_id + "\n")
+    return 0
+
+
+def body_lines(home, facts, strand: str | None) -> list[str]:
+    """This seat's body and how it was chosen, every body it can run, and their fuel."""
+    from types import SimpleNamespace
+    from .adapters import body_label
+    from .config import load_config
+    from .ledger import kind_facts
+    from .seatmodel import seat
+    from .snapshot import bodies
+    from .usage import fuels
+    leases = [f for f in kind_facts(facts, "lease") if f.data.get("shell")]
+    mine = next((f for f in reversed(leases) if strand and f.data.get("strand") == strand), None)
+    models = {(f.data.get("strand"), f.data.get("gen")): f for f in kind_facts(facts, "seat.model")}
+    cores: dict[str, set] = {}
+    for f in leases:
+        if f.data.get("core"):
+            cores.setdefault(f.data["shell"], set()).add(f.data["core"])
+    view = SimpleNamespace(home=home, config=load_config(home.root),
+                           cores={shell: sorted(c) for shell, c in cores.items()})
+    lines = []
+    shell = ""
+    if mine is not None:
+        shell = mine.data["shell"]
+        said = seat(models, leases, strand, mine)
+        words = [body_label(shell, mine.data.get("core") or "")]
+        words += [said[k] for k in ("model", "chosen") if said.get(k)]
+        if said.get("model_was"):
+            words.append(f"was {said['model_was']}")
+        lines.append("now: " + " · ".join(words))
+    found = bodies(view)
+    if found.get("choices"):
+        lines.append("can run: " + ", ".join(
+            c + (" (default)" if c == found.get("default") else "") for c in found["choices"]))
+    fuel = fuels(home, shell)
+    if fuel:
+        lines.append(fuel)
+    lines.append('to switch: brnrd runtime molt --carry <file> --body <shell[/core]> --reason "<why>"')
+    return lines
+
+
+def _body(argv: list[str]) -> int:
+    parser = Parser(verb="body", prog="brnrd runtime body")
+    parser.add_argument("--room")
+    args = parser.parse_args(argv)
+    try:
+        room = _room(args.room)
+        home = home_of_room(room)
+        lines = body_lines(home, read_facts(home), strand_of_room(room))
+    except (PortError, ValueError, OSError) as exc:
+        return refuse("body", exc)
+    sys.stdout.write("\n".join(lines) + "\n")
     return 0
 
 
@@ -407,6 +556,54 @@ def _hold(argv: list[str]) -> int:
     except (PortError, SelfError, ValueError, OSError) as exc:
         return refuse("hold", exc)
     sys.stdout.write(fact.id + "\n")
+    return 0
+
+
+def _block(argv: list[str]) -> int:
+    """``block``: a person's "no molt until this is resolved", set by a body from their
+    letter. With no flags, the standing blocks. ``--lift`` is the operator's alone."""
+    from .blocks import TELL, describe, how, lift_block, set_block, standing
+    from .ledger import read_facts
+    from .lifecycle import own_thread
+    parser = Parser(verb="block", prog="brnrd runtime block")
+    parser.add_argument("--room")
+    parser.add_argument("--home")
+    parser.add_argument("--cites", metavar="LETTER_ID", help="the person's letter that asks for the block")
+    parser.add_argument("--until", metavar="ID", help="the ask or wish they must resolve first")
+    parser.add_argument("--lift", metavar="BLOCK_ID", help="operator only, outside a room")
+    args = parser.parse_args(argv)
+    try:
+        in_room = bool(args.room or os.environ.get("BRNRD_ROOM"))
+        if in_room and args.home:
+            raise PortError("block: --home is not allowed inside a strand room")
+        room = _room(args.room) if in_room else None
+        home = home_of_room(room) if in_room else Home(resolve_home(args.home)[0])
+        if args.lift:
+            if args.cites or args.until:
+                raise PortError("block: --lift goes alone")
+            if in_room:
+                raise PortError(
+                    "block: --lift is not a body's to run. It is the person's, at their own terminal; "
+                    "`block` with no flags lists what else lifts each one.")
+            ident = lift_block(home, args.lift).id
+        elif args.cites or args.until:
+            if not (args.cites and args.until):
+                raise PortError("block: --cites and --until go together")
+            if not in_room:
+                raise PortError("block: --cites and --until are set from the thread's room")
+            ident = set_block(home, strand=strand_of_room(room), thread=own_thread(room),
+                              letter=args.cites, until=args.until).id
+            block = next((b for b in standing(read_facts(home)) if b.id == ident), None)
+            if block is not None:
+                # The id alone is stdout; the words for the person go beside it.
+                sys.stderr.write(f"{how(read_facts(home), block)}\n{TELL}\n")
+        else:
+            facts = read_facts(home)
+            ident = "\n".join(f"{describe(facts, b)}\n  {how(facts, b)}"
+                              for b in standing(facts)) or "no standing blocks"
+    except (PortError, SelfError, ValueError, OSError) as exc:
+        return refuse("block", exc)
+    sys.stdout.write(ident + "\n")
     return 0
 
 

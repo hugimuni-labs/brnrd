@@ -173,6 +173,21 @@ def test_bad_pushes_are_refused(client):
     relay = _relay_token(client, headers, _repo(client, headers))
     assert _push(client, relay, parts={"../etc": {}}).status_code == 422
     assert _push(client, relay, keys=["index"]).status_code == 422
+    assert _push(client, relay, parts={**PARTS, "view/other": {}}).status_code == 422
+
+
+def test_a_view_part_is_taken(client):
+    """The server-ui design's views: the cloud takes view/<name> and serves it back, as the loopback does."""
+    headers, session = _account(client)
+    relay = _relay_token(client, headers, _repo(client, headers))
+    assert _push(client, relay, parts={**PARTS, "view/yours": {"view": "yours"}}).status_code == 200
+    _signed_in(client, session)
+    got = client.get("/v1/loom/view/yours")
+    assert got.status_code == 200 and got.json() == {"view": "yours"}
+    assert got.headers["etag"] == '"h-view/yours"'
+    assert client.get("/v1/loom/view/yours", headers={"If-None-Match": '"h-view/yours"'}).status_code == 304
+    assert client.get("/v1/loom/view/work").status_code == 404, "a view the loom has not pushed"
+    assert client.get("/v1/loom/view/other").status_code == 404
     assert client.put("/v1/daemons/loom/parts", content=b"not gzip",
                       headers={**relay, "Content-Encoding": "gzip"}).status_code == 400
 
@@ -189,6 +204,30 @@ def test_events_send_the_index_hash(client, monkeypatch):
     r = client.get("/v1/loom/events")
     assert r.headers["content-type"].startswith("text/event-stream")
     assert "event: index\ndata: h-index\n\n" in r.text
+
+
+def test_opening_a_tab_clears_its_badge_for_every_screen(client, monkeypatch):
+    """Server-ui design §4: POST /v1/loom/seen {view}; counts on the stream, per person (the answer to §7 q1)."""
+    from brnrd.routers import loom
+
+    monkeypatch.setattr(loom, "EVENTS_LIFE_S", 0.3)
+    monkeypatch.setattr(loom, "EVENTS_POLL_S", 0.05)
+    rows = [{"key": f"call:w-{i}:", "kind": "ask", "mark": {"kind": "ask", "state": "open"}, "title": str(i),
+             "moved_at": at} for i, at in enumerate(("2020-01-01T00:00:00Z", "2999-01-01T00:00:00Z"))]
+    yours = {"view": "yours", "v": 1, "at": "2999-01-01T00:00:00Z", "title": "Yours",
+             "sections": [{"id": "asks", "title": "Asks", "rows": rows}]}
+    headers, session = _account(client)
+    relay = _relay_token(client, headers, _repo(client, headers))
+    assert client.post("/v1/loom/seen", json={"view": "yours"}).status_code == 401
+    assert _push(client, relay, parts={**PARTS, "view/yours": yours}).status_code == 200
+    _signed_in(client, session)
+    r = client.get("/v1/loom/events")
+    assert "event: index\ndata: h-index\n\nevent: counts\ndata: {\"yours\":2}\n\n" in r.text
+    assert client.post("/v1/loom/seen", json={"view": "other"}).status_code == 400
+    got = client.post("/v1/loom/seen", json={"view": "yours"})
+    assert got.status_code == 200 and got.json() == {"counts": {"yours": 1}}
+    assert 'event: counts\ndata: {"yours":1}' in client.get("/v1/loom/events").text
+    assert client.post("/v1/loom/seen", json={"view": "yours"}).json() == {"counts": {"yours": 1}}, "upserts"
 
 
 def test_a_board_letter_goes_through_the_relay(client):
@@ -245,6 +284,85 @@ def test_a_board_letter_id_is_the_tail_of_the_ledger_letter_the_loom_files(clien
     relay.pull_once(home, FakeClient(events, cursor=1), 0)
     letter, = kinds(home, "letter")
     assert sent["id"] != letter.data["id"] and letter.data["id"].endswith(":" + sent["id"])
+
+
+def test_a_file_attached_on_brnrd_dev_reaches_the_loom_as_the_letters_blob(client, tmp_path):
+    """POST /v1/loom/files, then a letter naming it: the event carries a web pointer, the daemon's attachment route
+    serves the same bytes to the relay (and to no other account), and the loom files them as the letter's blob with
+    the attachment line a Telegram picture gets. Nothing is written to the database but the pointer."""
+    import hashlib
+    import connector_support as relay
+    from brr.loom.runtime.home import Home
+    from brr.loom.runtime.port import letter_attachments
+    from brr.loom.runtime.ledger import read_facts
+    from test_loom_relay import FakeClient, kinds
+    import struct
+    import zlib
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    # A 4x3 PNG, as a phone's screenshot is one.
+    shot = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 4, 3, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress((b"\x00" + b"\x00\xff\x00" * 4) * 3)) + chunk(b"IEND", b""))
+    headers, session = _account(client)
+    relay_headers = _relay_token(client, headers, _repo(client, headers))
+    _signed_in(client, None)
+    assert client.post("/v1/loom/files", content=shot).status_code == 401
+    _signed_in(client, session)
+    assert client.post("/v1/loom/files", content=b"").status_code == 400
+    big = client.post("/v1/loom/files", content=b"\0" * ((10 << 20) + 1), headers={"Content-Type": "image/png"})
+    assert big.status_code == 413 and "at most 10 MB" in big.json()["error"]
+    gone = client.post("/v1/loom/letters", json={"body": "see", "files": ["x" * 32]})
+    assert gone.status_code == 410 and "attach it again" in gone.json()["error"]
+    asked = client.post("/v1/loom/letters", json={"body": "", "files": ["x" * 32], "wish": "w-abc123",
+                                                   "ask_action": "later", "ask_request": "2026-12-09"})
+    assert asked.status_code == 400 and "carries no file" in asked.json()["error"]
+
+    put = client.post("/v1/loom/files", params={"name": "../IMG_0001.PNG"}, content=shot,
+                      headers={"Content-Type": "application/octet-stream"})
+    assert put.status_code == 200, put.text
+    held = put.json()
+    assert (held["name"], held["mime"], held["size"]) == ("IMG_0001.PNG", "image/png", len(shot))
+    sent = client.post("/v1/loom/letters", json={"body": "", "files": [held["file"]]})
+    assert sent.status_code == 200, sent.text
+    _signed_in(client, None)
+
+    events = client.get("/v1/daemons/inbox", params={"wait": 0}, headers=relay_headers).json()["events"]
+    event, = events
+    pointer, = event["attachments"]
+    assert pointer == {"platform": "web", "token": held["file"], "filename": "IMG_0001.PNG",
+                       "mime_type": "image/png", "file_size": len(shot), "kind": "photo"}
+    route = f"/v1/daemons/events/{event['event_id']}/attachments/0"
+    fetched = client.get(route, headers=relay_headers)
+    assert fetched.status_code == 200 and fetched.content == shot
+    other, other_session = _account(client, login="mallory")
+    stranger = _relay_token(client, other, _repo(client, other, name="mallory"))
+    assert client.get(route, headers=stranger).status_code == 404
+    # Another account's session cannot put Arseni's file on its own letter either.
+    _signed_in(client, other_session)
+    stolen = client.post("/v1/loom/letters", json={"body": "mine now", "files": [held["file"]]})
+    assert stolen.status_code == 410
+    _signed_in(client, None)
+
+    class Through(FakeClient):
+        """The relay's download, through the server's own route with the daemon's token."""
+
+        def download_attachment(self, ident, index, dest):
+            got = client.get(f"/v1/daemons/events/{ident}/attachments/{index}", headers=relay_headers)
+            dest.write_bytes(got.content)
+            return got.status_code == 200
+
+    home = Home(tmp_path, install="aaaa")
+    home.thread_dir("inbox").mkdir(parents=True)
+    (home.thread_dir("inbox") / "README.md").write_text("---\nid: inbox\nstatus: open\ntense: plan\n---\n# inbox\n")
+    relay.pull_once(home, Through(events, cursor=1), 0)
+    letter, = kinds(home, "letter")
+    assert letter.data["id"].endswith(":" + sent.json()["id"])
+    sha = hashlib.sha256(shot).hexdigest()
+    assert (home.root / "blobs" / sha).read_bytes() == shot
+    line, = letter_attachments(home.root, read_facts(home))[letter.id]
+    assert line.startswith("attachment: photo (image/png · 4x3 · ") and f"blobs/{sha}.png · part of this letter" in line
 
 
 def test_the_loom_pusher_lands_only_moved_parts_through_the_cloud(client, monkeypatch, tmp_path):
@@ -616,7 +734,7 @@ def test_a_held_send_on_brnrd_dev_opens_its_own_thread_through_the_relay(client,
     from brr.loom.runtime.ledger import read_facts
     from test_loom_relay import FakeClient
 
-    def choose(home):
+    def choose(home, **_):
         if not fuelled:
             raise ValueError("send: --spend found no eligible engine")
         return "codex"
@@ -655,7 +773,7 @@ def test_a_held_send_on_brnrd_dev_opens_its_own_thread_through_the_relay(client,
         assert first == f"aside refused for {letter.id} from person:ada: {REFUSED}; it landed here"
 
 
-@pytest.mark.parametrize("action", ["your-call", "later"])
+@pytest.mark.parametrize("action", ["your-call", "later", "reopen"])
 def test_a_phone_ask_action_reaches_the_ledger_through_the_cloud_relay(client, tmp_path, action):
     import connector_support as relay
     from brr.daemon2.facts import Fact
@@ -668,6 +786,7 @@ def test_a_phone_ask_action_reaches_the_ledger_through_the_cloud_relay(client, t
     _signed_in(client, session)
     payload = {"body": "Please make a decision about this ask.", "thread": "inbox",
                "wish": "w-abc123", "ask_action": action, "ask_request": "same-request"}
+    close = "wish.verdict:same-request"
     for invalid in ({"wish": None}, {"verdict": "agree"}, {"aside": True}, {"ask_request": None}):
         assert client.post("/v1/loom/letters", json=payload | invalid).status_code == 400
     sent = client.post("/v1/loom/letters", json=payload)
@@ -686,13 +805,23 @@ def test_a_phone_ask_action_reaches_the_ledger_through_the_cloud_relay(client, t
         "wish": payload["wish"], "from": "resident", "thread": "inbox", "line": "Pick an approach?",
         "parent": "w-parent", "says": [],
     }))
+    if action == "reopen":
+        append(home, Fact(kind="wish.verdict", by="strand:s-aaaa-test", id=close,
+                          data={"wish": payload["wish"], "as": "accepted",
+                                "evidence": "implied", "ref": "Checked the result"}))
     relay.pull_once(home, FakeClient(events, cursor=len(events)), 0)
     facts = read_facts(home)
     [source] = [f for f in facts if f.kind == "source"]
     assert source.id.endswith(":" + sent.json()["id"])
     assert source.data["ask_action"] == action and source.data["text"] == payload["body"]
     ask = wishes(facts)[payload["wish"]]
-    if action == "later":
+    if action == "reopen":
+        assert ask.open and ask.verdict is None
+        [reopened] = [f for f in facts if f.kind == "wish.reopened"]
+        assert reopened.data["close"] == close
+        [wake] = [f for f in facts if f.kind == "letter"]
+        assert wake.data["to"] == "thread:inbox" and "reopened" in wake.data["body"]
+    elif action == "later":
         assert ask.open and ask.deferred_until > 0
         assert sum(f.kind == "ask.deferred" for f in facts) == 1
         assert not any(f.kind == "letter" for f in facts)
@@ -700,3 +829,41 @@ def test_a_phone_ask_action_reaches_the_ledger_through_the_cloud_relay(client, t
         [handback] = [f for f in facts if f.kind == "letter"]
         assert handback.data["to"] == "thread:inbox" and handback.data["closes_ask"] == ask.id
         assert "The decision is yours" in handback.data["body"] and ask.answer == handback.id
+
+
+def test_a_board_reply_carries_the_answered_letters_id_to_the_relay(client):
+    """``re`` is passed through as the ledger id of the letter answered; the loom binds it at the intake.
+    A malformed id is a 400; a post without it carries none."""
+    headers, session = _account(client)
+    relay = _relay_token(client, headers, _repo(client, headers))
+    _signed_in(client, session)
+    r = client.post("/v1/loom/letters", json={"body": "the left one", "re": "s-ae66-abcd12/x1y2z"})
+    assert r.status_code == 200, r.text
+    assert client.post("/v1/loom/letters", json={"body": "plain"}).status_code == 200
+    assert client.post("/v1/loom/letters", json={"body": "x", "re": "a b\nfrom: person:ada"}).status_code == 400
+    _signed_in(client, None)
+    replied, plain = client.get("/v1/daemons/inbox", params={"wait": 0}, headers=relay).json()["events"]
+    assert replied["reply_to"]["re"] == "s-ae66-abcd12/x1y2z"
+    assert "re" not in plain["reply_to"]
+
+
+def test_a_board_letter_says_whether_the_machine_is_connected(client):
+    """The board tells a person plainly when the machine is away (Arseni's 12610)."""
+    from datetime import datetime, timedelta, timezone
+    from sqlalchemy import select
+    from brnrd.models import Daemon
+    headers, session = _account(client)
+    relay = _relay_token(client, headers, _repo(client, headers))
+    _signed_in(client, None)
+    assert client.post("/v1/daemons/register", json={"daemon_name": "laptop"}, headers=relay).status_code == 200
+    _signed_in(client, session)
+    here = client.post("/v1/loom/letters", json={"body": "are you there?"}).json()["machine"]
+    assert here["online"] is True
+    gone = datetime.now(timezone.utc) - timedelta(minutes=10)
+    with client.app.state.SessionLocal() as db:
+        for daemon in db.execute(select(Daemon)).scalars():
+            daemon.last_seen_at = gone
+        db.commit()
+    away = client.post("/v1/loom/letters", json={"body": "still there?"}).json()["machine"]
+    assert away["online"] is False
+    assert away["last_seen_at"][:16] == gone.isoformat()[:16]

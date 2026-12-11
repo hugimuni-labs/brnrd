@@ -16,16 +16,29 @@
 	import Calls from './Calls.svelte';
 	import Ref from './Ref.svelte';
 	import { strip } from '../calls.ts';
+	import { rowsTitle, threadRows } from '../needs.ts';
 
 	import { board, WINDOW } from './board.svelte.ts';
 	import { landAt } from '../place.ts';
 	let { t, inbox = false, letters }: { t: Thread; inbox?: boolean; letters: Letter[] } = $props();
 	const b = board();
 	const B = $derived(t.board || {});
-	// A thread drawn as a sheet: rolled up over the first screen on a phone, the third column when three stand.
-	const chatSheet = $derived(!inbox && b.sheet === t.id);
+	// A thread drawn as the phone's thread screen: rolled up over the first screen on a phone, the thread column on a
+	// desktop (desk-flow: the same chronological timeline at every width).
+	const chatSheet = $derived(!inbox && (b.sheet === t.id || b.third === t.id));
+	// the box's dot on this thread's title (board-lens): pressed, or the box stands under this thread and nothing
+	// more specific holds the dot
+	const titleDot = $derived(
+		!inbox &&
+			!b.replying &&
+			!b.answering &&
+			!b.armed &&
+			(b.draftThread === t.id ||
+				(b.draftThread === undefined &&
+					(b.sheet === t.id || (!b.phone && !b.wide && b.third === t.id))))
+	);
 	const colour = $derived(chatSheet ? threadColour(t.id) : hue(t.id));
-	const sheeted = $derived(chatSheet || (!inbox && b.third === t.id));
+	const sheeted = $derived(chatSheet);
 	const sheetCard = $derived.by(() => {
 		if (!sheeted || (chatSheet && !b.sheetWish)) return;
 		const wishes = new Set(b.model?.wishes.filter((w) => w.thread === t.id).map((w) => w.wish));
@@ -38,6 +51,7 @@
 		return mine.find((card) => card.call.wish === b.sheetWish) ?? mine[0];
 	});
 	const strand = $derived((t.strands || []).slice(-1)[0]);
+	const rows = $derived(inbox ? null : threadRows(b.model?.wishes ?? [], t.id));
 	const now = $derived(
 		strand && strand.state === 'working' ? liveOf(strand, b.model?.live || {}) : null
 	);
@@ -51,6 +65,7 @@
 				? B.why
 				: `${head}: ${B.why}`;
 	const line = $derived.by(() => {
+		if (t.blocked_on) return { text: t.blocked_on, kind: 'mine' };
 		if (waiting && B.ready) return { text: `${WORDS.waits}: to settle`, kind: 'due' };
 		if (waiting) return { text: say(WORDS.waits), kind: 'due' };
 		const ready = B.ready ? ' · to settle' : '';
@@ -189,7 +204,15 @@
 				>‹</button
 			>{#if !inbox}<Mark m={{ kind: 'thread', state: 'one' }} />{/if}<span class="name"
 				>{inbox ? 'conversation' : t.id}</span
-			>{#if B.state === 'settled'}<button
+			>{#if !inbox}<button
+					type="button"
+					class="about-title"
+					data-about-thread={t.id}
+					aria-pressed={titleDot}
+					aria-label={titleDot ? 'Drop: what you write is about ' + t.id : 'Write about ' + t.id}
+					title={titleDot ? 'what you write is about this thread' : 'write about this thread'}
+					onclick={() => (titleDot ? b.dropAbout() : b.talkAbout(t.id))}><i></i></button
+				>{/if}{#if B.state === 'settled'}<button
 					type="button"
 					class="unsettle"
 					title="back into the settled stack"
@@ -199,7 +222,11 @@
 					class="shut"
 					aria-label="close the thread"
 					title="close the thread"
-					onclick={() => (b.opened = null)}>×</button
+					onclick={() => {
+						b.opened = null;
+						b.selected = null;
+						b.selectedThread = null;
+					}}>×</button
 				>{/if}{#if t.url}<a
 					class="forge"
 					href={t.url}
@@ -221,7 +248,18 @@
 					class:hold={strand.state === 'holding'}
 				></span>{/if}<span class="say">{line.text}</span>{#if t.plan?.total}
 				{line.text ? ' · ' : ''}<span class="plan">plan {t.plan.done}/{t.plan.total}</span
-				>{/if}{#if inbox && t.plan?.bytes != null && t.plan?.cap}
+				>{/if}{#if rows}
+				{line.text || t.plan?.total ? ' · ' : ''}<span
+					class="rows"
+					class:due={rows.met < rows.total}
+					title={rowsTitle(rows)}
+					style:--met="{(100 * rows.checked) / rows.total}%"
+					style:--word="{(100 * rows.met) / rows.total}%"
+					>rows {rows.met}/{rows.total}<i class="rows-bar" aria-hidden="true"></i></span
+				>{#if rows.yours}
+					· <span class="rows-yours" title="proposed rows: each waits on your word"
+						>{rows.yours} waits on you</span
+					>{/if}{/if}{#if inbox && t.plan?.bytes != null && t.plan?.cap}
 				· <span
 					class="bytes"
 					class:over={t.plan.bytes > t.plan.cap * 0.9}

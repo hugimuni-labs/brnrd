@@ -147,16 +147,14 @@ for (const browserType of [chromium, webkit]) {
 	}
 }
 
-test('chromium: at 1280px esc and a click outside close the page, and the text stays in the column it came from', async () => {
+test('chromium: at 1280px esc and a click outside close the page, and the text stays in the one box', async () => {
 	const B = await open({ viewport: desk, opened: 'bravo' });
 	try {
 		const { page } = B;
-		const box = page.locator('#say-thread');
+		const box = page.locator('#say');
 		const dialog = page.locator('dialog.write-page');
-		const mark = page
-			.locator('#compose-thread')
-			.getByRole('button', { name: 'Open the writing page' });
-		const label = await page.locator('#compose-thread label').textContent();
+		const mark = page.locator('#compose').getByRole('button', { name: 'Open the writing page' });
+		const label = await page.locator('#compose label').textContent();
 		await box.click();
 		await page.keyboard.type('Typed in the box');
 		for (const how of ['esc', 'outside', 'back']) {
@@ -164,28 +162,27 @@ test('chromium: at 1280px esc and a click outside close the page, and the text s
 			await dialog.waitFor();
 			const d = await dialog.boundingBox();
 			assert.ok(d.width > desk.width * 0.7 && d.width < desk.width, 'almost full over the columns');
-			const text = dialog.locator('#say-page-thread');
+			const text = dialog.locator('#say-page');
 			assert.equal(await text.inputValue(), 'Typed in the box');
 			if (how === 'esc') await page.keyboard.press('Escape');
 			else if (how === 'outside') await page.mouse.click(4, 4);
 			else await dialog.getByRole('button', { name: /back/ }).click();
 			await dialog.waitFor({ state: 'detached' });
 			assert.equal(await box.inputValue(), 'Typed in the box');
-			assert.equal(await page.locator('#compose-thread label').textContent(), label);
+			assert.equal(await page.locator('#compose label').textContent(), label);
 		}
 		// typed on the page, back, and the same box holds it
 		await mark.click();
 		await dialog.waitFor();
-		await dialog.locator('#say-page-thread').click();
+		await dialog.locator('#say-page').click();
 		await page.keyboard.type(' and more');
 		await page.keyboard.press('Escape');
 		await dialog.waitFor({ state: 'detached' });
 		assert.equal(await box.inputValue(), 'Typed in the box and more');
+		// the dot on bravo's title sends it there (board-lens: the box itself never switches)
+		await page.locator('[data-about-thread="bravo"]').click();
 		const before = sentCount(B);
-		await page
-			.locator('#compose-thread')
-			.getByRole('button', { name: 'send', exact: true })
-			.click();
+		await page.locator('#compose').getByRole('button', { name: 'send', exact: true }).click();
 		assert.equal((await waitSent(B, before)).thread, 'bravo');
 		assert.deepEqual(B.errors, []);
 	} finally {

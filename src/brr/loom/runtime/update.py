@@ -103,23 +103,39 @@ def slug(url: str) -> str | None:
     return path if path.count("/") == 1 else None
 
 
-class GitHubChecks:
-    """A commit's check runs, read with the home's forge token or the machine's gh login."""
+def gh_login() -> str:
+    """This machine's gh token; ``""`` when gh is missing or signed out."""
+    try:
+        gh = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True,
+                            timeout=20, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return gh.stdout.strip() if gh.returncode == 0 else ""
 
-    def __init__(self, forge_token: str | None):
-        self.forge_token = forge_token
+
+class GitHubChecks:
+    """A commit's check runs, read with the home's forge token, else the machine's gh
+    login, else no token: GitHub's public API reads a public repository's checks."""
+
+    def __init__(self, forge_token: str | None, token: str | None = None):
+        #: ``token``, when given, is the value itself; ``""`` reads a public repository with none.
+        self.forge_token, self.token = forge_token, token
 
     def _token(self) -> str:
+        if self.token is not None:
+            return self.token
         if self.forge_token:
             return resolve_secret(self.forge_token)
-        return subprocess.run(["gh", "auth", "token"], capture_output=True, text=True,
-                              timeout=20, check=True).stdout.strip()
+        # A stranger who never ran `gh auth login` follows main anonymously; a raise
+        # here was re-raised every tick and reached their chat (stranger-walk, snag 2).
+        return gh_login()
 
     def _get(self, repo: str, path: str) -> dict:
+        token = self._token()
         req = urllib.request.Request(
             f"https://api.github.com/repos/{repo}/{path}",
-            headers={"Authorization": f"Bearer {self._token()}",
-                     "Accept": "application/vnd.github+json"})
+            headers={"Accept": "application/vnd.github+json",
+                     **({"Authorization": f"Bearer {token}"} if token else {})})
         with urllib.request.urlopen(req, timeout=20) as resp:
             return json.load(resp)
 
@@ -160,9 +176,9 @@ class GitHubChecks:
               now: datetime | None = None) -> tuple[str, str]:
         """(``verdict``, the first red check's name or ``""``), over ``gates`` when given.
 
-        ``since``, a park's time, drops the runs that had concluded before it once
-        any run started at or after it: a park made after ``gh run rerun`` waits
-        for the new attempt, not the old red. With none started since, the first
+        ``since``, a park's time, drops a run that had concluded before it once
+        a run of the same name started at or after it: a park made after ``gh run rerun``
+        waits for the new attempt, not the old red. With none started since, the first
         ``RERUN_GRACE`` seconds read pending (the rerun not yet registered), then
         every run counts, as without ``since``."""
         repo = slug(url)
@@ -174,9 +190,12 @@ class GitHubChecks:
             def before(r, field):
                 moment = _moment(r.get(field))
                 return moment is not None and moment < parked
-            if any(not before(r, "started_at") for r in runs):
-                # A run queued but not started counts as started since: it is the rerun.
-                runs = [r for r in runs if not before(r, "completed_at")]
+            # A run queued but not started counts as started since: it is the rerun.
+            again = {r.get("name") for r in runs if not before(r, "started_at")}
+            if again:
+                # Only a check that ran again drops its old attempt. A deploy main starts after the park
+                # reruns nothing: a806f808 read green over a red shard, on six publishes (2026-12-08).
+                runs = [r for r in runs if not (before(r, "completed_at") and r.get("name") in again)]
             elif ((now or datetime.now(timezone.utc)) - parked).total_seconds() < RERUN_GRACE:
                 return "pending", ""
         # A run with a conclusion is done, even when GitHub left its status in_progress.
@@ -207,6 +226,9 @@ class DevSource:
     def __init__(self, root: Path, forge):
         self.root, self.forge = root, forge
         self.descriptions = {}
+        #: Read each landing pull request's description for the offer. ``brnrd update`` prints none, so it
+        #: turns this off: one request per merged PR spent an anonymous hour's 60 on an install 197 merges behind.
+        self.describe = True
 
     def _git(self, *args: str, check: bool = True) -> str:
         return git(self.root, *args, check=check).stdout.strip()
@@ -262,11 +284,13 @@ class DevSource:
                 continue
             key = (url, number)
             if key not in self.descriptions:
-                try:
-                    data = self.forge.description(url, number)
-                except Exception:
-                    # Descriptive enrichment must never block a green update.
-                    data = {"number": number, "title": subject, "body": ""}
+                data = {"number": number, "title": subject, "body": ""}
+                if self.describe:
+                    try:
+                        data = self.forge.description(url, number)
+                    except Exception:
+                        # Descriptive enrichment must never block a green update.
+                        pass
                 self.descriptions[key] = pull_summary(url, number, data)
             pulls.append(self.descriptions[key])
         return Offer(head, target, tuple(pulls), name)
@@ -533,6 +557,7 @@ def moved_line(facts, strand: str, gen: int, install: str) -> str:
 def wake_line(facts, install: str, root: Path) -> str:
     """``loom:`` for a wake: the commit this loom runs against main as last fetched,
     the pull requests main holds that it has not loaded, and what its last move loaded."""
+    from .entry import VERB
     from .ledger import kind_facts
     running = next((str(f.data["commit"]) for f in reversed(kind_facts(facts, "loom.started"))
                     if f.data.get("install") == install and f.data.get("commit")), "")
@@ -549,7 +574,8 @@ def wake_line(facts, install: str, root: Path) -> str:
         main = (f"{name} {tip[:8]} is {count} commit{'s' * (count != '1')} ahead"
                 + (f", not loaded: {', '.join(pending)}" if pending else ""))
     last = next((f for f in reversed(kind_facts(facts, "loom.moved")) if f.data.get("install") == install), None)
-    return f"loom: runs {running[:8]}; {main}" + (f"; last {moved_text(last)}" if last else "") + "\n"
+    return (f"loom: runs {running[:8]}; {main}" + (f"; last {moved_text(last)}" if last else "")
+            + f"; where its code lives and how a change reaches it: `{VERB} lib list`\n")
 
 
 @lru_cache(maxsize=8)
@@ -658,17 +684,19 @@ def offer_details(pulls):
 
 
 def check_tree(root: Path, home) -> None:
-    """Fresh interpreter, candidate imports and the real home's config; no service starts."""
+    """Fresh interpreter, candidate imports and the real home's config; no service starts.
+    ``home`` None (``brnrd update`` on a machine with no home yet) checks the imports alone."""
     code = """
 import sys
 from pathlib import Path
-root, home = map(Path, sys.argv[1:])
+root = Path(sys.argv[1])
 sys.path.insert(0, str(root / 'src'))
 import brr
 assert Path(brr.__file__).resolve().is_relative_to(root / 'src'), brr.__file__
 from brr.loom.runtime import loom, __main__
 from brr.loom.runtime.config import load_config
-load_config(home)
+if len(sys.argv) > 2:
+    load_config(Path(sys.argv[2]))
 """
     env = os.environ.copy()
     env.pop("PYTHONPATH", None)
@@ -677,12 +705,24 @@ load_config(home)
         # git can give two different sources the same timestamp and byte length.
         with tempfile.TemporaryDirectory(prefix="brnrd-update-check-") as cache:
             result = subprocess.run([sys.executable, "-B", "-X", f"pycache_prefix={cache}",
-                                     "-c", code, str(root.resolve()), str(home.root)],
+                                     "-c", code, str(root.resolve()), *([str(home.root)] if home else [])],
                                     cwd=root, env=env, capture_output=True, text=True, timeout=60)
     except subprocess.TimeoutExpired as exc:
         raise Refused("merged tree check timed out after 60s") from exc
     if result.returncode:
         raise Refused("merged tree check failed: " + (result.stderr or result.stdout).strip())
+
+
+def no_offer(home) -> str:
+    """Why there is nothing to take. A refused cloud key stops every offer, and is said as that:
+    a home on yellowcat sat 720 commits behind main reading only "no open update offer" (2026-12-07)."""
+    from .config import ConfigError, load_config
+    from .gates import REFUSED, key_refused
+    try:
+        refused = key_refused(home.root, load_config(home.root))
+    except ConfigError:
+        refused = False
+    return f"no open update offer: {REFUSED}" if refused else "no open update offer"
 
 
 def decide(home, root, action, why=""):
@@ -700,7 +740,7 @@ def decide(home, root, action, why=""):
             if decided and decided.data["action"] in ("hold", "take"):
                 offered = latest(facts, home, root, "update.offered")
         if offered is None:
-            raise Refused("no open update offer")
+            raise Refused(no_offer(home))
         data = offered.data
         if action == "hold":
             if not why.strip():
@@ -767,7 +807,7 @@ def main(argv=None):
                     held = decided
                     offered = latest(facts, home, root, "update.offered")
             if offered is None:
-                raise Refused("no open update offer")
+                raise Refused(no_offer(home))
             data = dict(offered.data)
             if held is not None:
                 data["held"] = {"why": held.data["why"]}

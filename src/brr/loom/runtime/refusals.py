@@ -70,6 +70,8 @@ FLAGS: dict[str, list[tuple[str, str]]] = {
     "machines": [("prefer", "machines prefer <install>")],
     "face": [("nothing is proposed", "face b·w·d")],
     "publish": [("--pr", "publish <repo> --pr <n>"), ("--merged", "publish <repo> --merged <n>")],
+    "molt": [("--reason", 'molt --carry <file> --body claude/sonnet --reason "<why this body>"'),
+             ("--body", 'molt --carry <file> --body claude/sonnet --reason "<why this body>"')],
 }
 
 VERB: dict[str, str] = {
@@ -81,12 +83,17 @@ VERB: dict[str, str] = {
     "send": 'send --re <letter id> --to thread:inbox "reply"',
     "settle": 'settle <thread> --why "what it became"',
     "molt": "molt --carry <file>",
+    "body": "body",
+    "block": "block --cites <letter id> --until <w-id>",
     "friction": 'friction "<what cost you>" --sink upstream --at memory/scars/<domain>/<slug>.md',
     "rest": 'rest --why "<why the runnable work can wait>"',
     "hold": 'hold --why "mid-way on <what>, by name"',
     "wish": 'wish <w-id> --left "next step"',
     "wishes": "wishes --all",
+    "cost": "cost <w-id>",
+    "job": "job --wish <w-id> -- python render.py",
     "ask": 'ask "merge #12?" --for <w-id> --rec "yes" --kind merge',
+    "grant": 'grant --re <letter id> --quote "merge green ones yourself" --hand "gh pr merge" "merge green PRs"',
     "recall": 'recall "wake budget topic heads"',
     "threads": "threads --left",
     "asks": "asks",

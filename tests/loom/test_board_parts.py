@@ -6,6 +6,7 @@ import http.client
 import json
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 
@@ -44,13 +45,17 @@ def test_conversation_pages_only_the_enrolled_person_and_their_direct_replies(pa
     def letter(i, sender, to="thread:docs", **fields):
         return {"id": f"letter-{i}", "at": f"{i:04}", "from": sender, "to": to, "body": "text", **fields}
 
-    rows = [letter(i, "person:ada", person=True) for i in range(251)]
+    rows = [letter(i, "person:ada", person=True) for i in range(250)]
+    rows.append(letter(250, "person:ada", person=True, body="", blobs=[{"sha": "a" * 64, "mime": "image/png",
+                                                                          "size": 9}]))
     rows += [
         letter(251, "s-test/x", "channel:chat/42"),
         letter(252, "s-test/x", "channel:chat/43"),
         letter(253, "s-test/x", "channel:chat/42", notice=True),
         letter(254, "s-test/x"),
         letter(255, "person:bob", person=True),
+        letter(256, "loom", "channel:chat/42", notice=True, id="loom/auth-block-ada"),
+        letter(257, "loom", "channel:chat/43", notice=True, id="loom/auth-block-bob"),
     ]
     pages = conversation_parts(parts.home, "ada", list(reversed(rows)))
     parts.parts = pages
@@ -58,9 +63,13 @@ def test_conversation_pages_only_the_enrolled_person_and_their_direct_replies(pa
     server = serve(parts, 0)
     try:
         port = server.server_address[1]
-        status, _, body = get(port, "/v1/loom/conversation/5")
+        # The newest page keeps the remainder: a reload opens on 52 letters, never on the 2 past a boundary
+        # (2026-12-10 20:54Z: one letter under "Older messages" and the rest of the day gone).
+        assert get(port, "/v1/loom/conversation/5")[0] == 404
+        status, _, body = get(port, "/v1/loom/conversation/4")
         assert status == 200
-        assert [row["id"] for row in json.loads(body)] == ["letter-250", "letter-251"]
+        assert [row["id"] for row in json.loads(body)] == [f"letter-{i}" for i in range(200, 252)] + ["loom/auth-block-ada"]
+        assert json.loads(body)[50]["blobs"] == [{"sha": "a" * 64, "mime": "image/png", "size": 9}]
         status, _, body = get(port, "/v1/loom/conversation/0")
         assert status == 200
         assert [row["id"] for row in json.loads(body)] == [f"letter-{i}" for i in range(50)]
@@ -196,8 +205,26 @@ def test_a_wish_ships_in_its_thread_part_and_the_index_keeps_counts(parts):
     assert "w-fast" not in json.dumps(rest)
     web = next(t for t in index["threads"] if t["id"] == "web")
     assert web["row"] == [["w-fast", "open"]] and "w-fast" not in json.dumps({k: v for k, v in web.items() if k != "row"})
-    assert index["faces"]["running"][0] == index["faces"]["idle"][0] == "brnrd"  # the rail's faces, at rest on the name
+    assert index["faces"]["idle"] == ["b-_-d"]
+    assert index["faces"]["running"][0] == "b°O°d"
     assert len(index["faces"]["running"]) > 1
+
+
+def test_index_uses_the_inbox_bodys_decided_face(parts):
+    inbox = parts.home.main_thread()
+    strand = "s-aaaa-inbox"
+    append(parts.home, Fact(kind="router", by="loom:aaaa", data={"gen": 1}))
+    append(parts.home, Fact(kind="lease", by="loom:aaaa", data={
+        "thread": inbox, "strand": strand, "gen": 1, "install": "aaaa", "router_gen": 1,
+        "shell": "fake", "core": "fake", "repos": []}))
+    append(parts.home, Fact(kind="face", by=f"strand:{strand}", data={
+        "strand": strand, "gen": 1, "face": "b°O°d"}))
+    assert parts.step()
+    assert parts.parts["index"]["faces"]["running"][0] == "b°O°d"
+    append(parts.home, Fact(kind="face", by=f"strand:{strand}", data={
+        "strand": strand, "gen": 1, "face": "b^‿^d"}))
+    assert parts.step()
+    assert parts.parts["index"]["faces"]["running"][0] == "b^‿^d"
 
 
 def test_letter_has_one_annotation_per_wish_with_multiple_says(parts):
@@ -240,6 +267,24 @@ def test_a_wish_row_names_its_goal_parent_and_whether_a_person_asked(parts):
     assert rows["w-yours"].get("yours") is True and "goal" not in rows["w-yours"]
     assert rows["w-mine"]["goal"] == "growth" and "yours" not in rows["w-mine"]
     assert rows["w-ask"]["parent"] == "w-mine"
+
+
+def test_an_open_ask_ships_its_parent_source_outside_the_history_window(parts):
+    from brr.loom.runtime.board import ship_part
+
+    root = parts.home.root
+    source = inject_letter(root, to="thread:docs", body="summarize the documentation")
+    append(parts.home, Fact(kind="wish", by="person:ada", id="w-summary", data={
+        "wish": "w-summary", "says": [[source, 0, None]], "from": "person",
+        "line": "summarize the documentation", "thread": "docs"}))
+    append(parts.home, Fact(kind="wish", by="strand:s-test-web001", id="w-ask", data={
+        "wish": "w-ask", "says": [], "from": "resident", "line": "which format?",
+        "thread": "web", "parent": "w-summary"}))
+    assert parts.step()
+    published = window(ship_part("thread/web", parts.parts["thread/web"]))
+    assert [call["wish"] for call in published["board"]["calls"]] == ["w-ask"]
+    assert source not in {letter["id"] for letter in published["letters"]}
+    assert [letter["id"] for letter in published["ask_sources"]] == [source]
 
 
 def test_an_index_row_marks_its_newest_wishes_by_what_waits_on_the_person(parts):
@@ -338,6 +383,10 @@ def test_loopback_serves_parts_and_streams_a_letter_within_budget(parts):
         events.fp.readline()
         assert events.fp.readline().decode().strip() == "event: index"
         assert events.fp.readline().decode().strip() == f"data: {seen}"
+        events.fp.readline()
+        # then the badges (server-ui design §4), the same numbers brnrd.dev sends
+        assert events.fp.readline().decode().strip() == "event: counts"
+        assert json.loads(events.fp.readline().decode().strip().removeprefix("data: ")) == parts.counts()
         events.fp.readline()
         sent = time.monotonic()
         inject_letter(root, to="thread:web", body="again")
@@ -751,6 +800,14 @@ def test_the_index_is_hashes_counts_and_short_rows(parts, monkeypatch):
         assert status == 200 and json.loads(got)[0]["wish"] == "w-loose"
         idx = json.loads(get(port, "/v1/loom/index")[2])
         assert "unthreaded" not in idx and idx["parts"]["unthreaded"] == parts.hashes["unthreaded"]
+        # the view the cloud serves at the same path (routers/loom.py loom_view)
+        status, _, got = get(port, "/v1/loom/view/yours")
+        assert status == 200 and json.loads(got) == parts.parts["view/yours"]
+        status, _, got = get(port, "/v1/loom/view/work")
+        assert status == 200 and json.loads(got) == parts.parts["view/work"]
+        status, _, got = get(port, "/v1/loom/view/made")
+        assert status == 200 and json.loads(got) == parts.parts["view/made"]
+        assert get(port, "/v1/loom/view/other")[0] == 404
     finally:
         parts.stop.set()
         server.shutdown()
@@ -1091,9 +1148,50 @@ def test_asks_are_ranked_by_what_they_hold_then_by_age_each_with_its_reason(part
     calls = [c for t in ("web", "docs") for c in parts.parts[f"thread/{t}"]["board"]["calls"]]
     ranked = sorted((c for c in calls if c["kind"] == "ask"), key=lambda c: c["rank"])
     assert [c["wish"] for c in ranked] == ["w-growth", "w-oldest", "w-older"]
-    assert ranked[0]["why"].startswith("first: holds the growth goal; open since ")
-    assert ranked[1]["why"].startswith("holds only its wish, no goal; open since ")
-    assert "first" not in ranked[1]["why"]
+    assert ranked[0]["why"] == "holds the growth goal"
+    # board-lens rule 3: only a goal earns a line on his card; the loom's own reasons stay off it
+    assert "why" not in ranked[1]
+
+
+def test_an_ask_call_carries_its_choices_its_answer_shape_and_the_letter_it_was_asked_in(parts):
+    """board-lens rule 3: the card draws an ask's named replies, a press as one button, and links the letter the
+    question stood in."""
+    root = parts.home.root
+    letter = inject_letter(root, to="thread:inbox", body="Work on web")
+    append(parts.home, Fact(kind="wish", by="person:test", id="w-web", data={
+        "wish": "w-web", "says": [[letter, 0, None]], "from": "person", "line": "Work on web", "thread": "web"}))
+    for ident, extra in (("w-pick", {"choices": ["ship it", "wait"]}), ("w-press", {"answered_by": "press"}),
+                         ("w-plain", {})):
+        append(parts.home, Fact(kind="wish", by="strand:s-test-work", id=ident, data={
+            "wish": ident, "says": [], "from": "resident", "line": f"Ask {ident}?", "thread": "web",
+            "parent": "w-web", **extra}))
+    append(parts.home, Fact(kind="letter", by="strand:s-test-work", id="letter:asked", data={
+        "id": "letter:asked", "from": "s-test-work", "to": "channel:mine/1", "body": "Context. Ask w-pick?",
+        "links": ["w-pick"]}))
+    assert parts.step()
+    calls = {c["wish"]: c for c in parts.parts["thread/web"]["board"]["calls"] if c["kind"] == "ask"}
+    assert calls["w-pick"]["choices"] == ["ship it", "wait"] and calls["w-pick"]["letter"] == "letter:asked"
+    assert "answered_by" not in calls["w-pick"], "a reply is the default and goes unsaid"
+    assert calls["w-press"]["answered_by"] == "press" and "choices" not in calls["w-press"]
+    assert not {"choices", "answered_by", "letter"} & set(calls["w-plain"])
+
+
+def test_an_ask_with_no_mail_of_its_own_names_no_letter_a_later_notice_cited_it_in(parts):
+    """An ask filed by the ask verb with no mail is not asked in the loom's later notice that links it: that letter
+    goes to a thread, and his card would name it as where the question stood."""
+    root = parts.home.root
+    letter = inject_letter(root, to="thread:inbox", body="Work on web")
+    append(parts.home, Fact(kind="wish", by="person:test", id="w-web", data={
+        "wish": "w-web", "says": [[letter, 0, None]], "from": "person", "line": "Work on web", "thread": "web"}))
+    append(parts.home, Fact(kind="wish", by="strand:s-test-work", id="w-quiet", data={
+        "wish": "w-quiet", "says": [], "from": "resident", "line": "Ask w-quiet?", "thread": "web",
+        "parent": "w-web"}))
+    append(parts.home, Fact(kind="letter", by="loom:test", id="letter:notice", data={
+        "id": "letter:notice", "from": "loom:test", "to": "thread:web",
+        "body": "The person reopened w-quiet: Ask w-quiet?", "links": ["w-quiet"]}))
+    assert parts.step()
+    calls = {c["wish"]: c for c in parts.parts["thread/web"]["board"]["calls"] if c["kind"] == "ask"}
+    assert "letter" not in calls["w-quiet"]
 
 
 def test_holding_strand_shows_its_rest_reason():
@@ -1402,3 +1500,372 @@ def test_loopback_ask_action_post_uses_the_connector_intake(parts, action):
         parts.stop.set()
         server.shutdown()
         server.server_close()
+
+
+def _png(width=3, height=2):
+    import struct
+    import zlib
+    raw = b"".join(b"\x00" + b"\xff\x00\x00" * width for _ in range(height))
+    chunk = lambda kind, data: (struct.pack(">I", len(data)) + kind + data
+                                + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+def put(port, content, name, mime="image/png", **headers):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    conn.request("POST", f"/v1/loom/files?name={quote(name)}", body=content,
+                 headers={"Host": f"127.0.0.1:{port}", "Content-Type": mime, **headers})
+    resp = conn.getresponse()
+    body = resp.read()
+    conn.close()
+    return resp.status, body
+
+
+def test_a_file_put_on_the_board_becomes_the_letters_blob_with_its_attachment_line(parts):
+    """POST /v1/loom/files, then a letter naming it: the intake stores the same bytes as the letter's blob, and the
+    body reads it by the attachment line a Telegram picture gets. A foreign page puts nothing; an unknown token
+    sends nothing."""
+    import hashlib
+    from brr.loom.runtime.connector import drain
+    from brr.loom.runtime.port import letter_attachments
+    root = parts.home.root
+    (root / "loom/config.toml").write_text('connectors = ["mine=fake"]\n')
+    (root / "self/people/ada").mkdir(parents=True)
+    (root / "self/people/ada/channels.toml").write_text('channels = ["mine:42"]\n')
+    parts.step()
+    server = serve(parts, 0)
+    port = server.server_address[1]
+    shot = _png()
+    try:
+        assert put(port, shot, "x.png", Origin="https://evil.test", **{"Sec-Fetch-Site": "cross-site"})[0] == 403
+        assert put(port, b"", "x.png", **page(port))[0] == 400
+        # Past the cap the answer comes from the headers, before a byte is read.
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.putrequest("POST", "/v1/loom/files?name=big.png", skip_host=True)
+        for key, value in {"Host": f"127.0.0.1:{port}", "Content-Type": "image/png",
+                           "Content-Length": str((10 << 20) + 1), **page(port)}.items():
+            conn.putheader(key, value)
+        conn.endheaders()
+        resp = conn.getresponse()
+        assert resp.status == 413 and b"at most 10 MB" in resp.read()
+        conn.close()
+        assert parts.uploads == {}
+        status, body = post(port, {"body": "see", "files": ["nope"]}, **page(port))
+        assert status == 400 and b"attach it again" in body
+        assert not list(root.glob("loom/connectors/mine/state/in/*"))
+
+        status, body = put(port, shot, "Screenshot 2026-12-02.png", mime="application/octet-stream", **page(port))
+        assert status == 200, body
+        held = json.loads(body)
+        assert (held["name"], held["mime"], held["size"]) == ("Screenshot 2026-12-02.png", "image/png", len(shot))
+        # With no words: a picture alone is a letter.
+        status, body = post(port, {"body": "", "files": [held["file"]], "thread": "docs"}, **page(port))
+        assert status == 200, body
+        sent = json.loads(body)
+        assert parts.uploads == {}
+        drain(parts.home, "mine", root / "loom/connectors/mine/state/in", {})
+        facts = read_facts(parts.home)
+        letter = next(f for f in facts if f.id == sent["id"])
+        assert letter.data["from"] == "person:ada" and letter.data["to"] == "thread:docs"
+        sha = hashlib.sha256(shot).hexdigest()
+        assert (root / "blobs" / sha).read_bytes() == shot
+        [line] = letter_attachments(root, facts)[sent["id"]]
+        assert line.startswith("attachment: photo (image/png · 3x2 · ")
+        assert f"blobs/{sha}.png · part of this letter" in line
+        # The board's row carries the picture, so a reload or another device draws it (2026-12-10 20:54Z:
+        # picture-only letters showed as bare times), and the board gives its bytes by sha, no other blob's.
+        parts.step()
+        [row] = [r for r in parts.parts["thread/docs"]["letters"] if r["id"] == sent["id"]]
+        assert row["blobs"] == [{"sha": sha, "mime": "image/png", "size": len(shot)}] and "body" not in row
+        status, _, got = get(port, f"/v1/loom/file/{sha}")
+        assert status == 200 and got == shot
+        (root / "blobs" / ("0" * 64)).write_bytes(b"not a letter's")
+        assert get(port, "/v1/loom/file/" + "0" * 64)[0] == 404
+        assert get(port, "/v1/loom/file/../loom/config.toml")[0] == 404
+    finally:
+        parts.stop.set()
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.parametrize(("action", "ask_type", "condition", "expected"), [
+    ("done", "action", "reply", "answered"),
+    ("done", "action", "merge:owner/repo#12", "heard"),
+    ("decline", "action", "reply", "answered"),
+    ("your-call", "choice", "reply", "answered"),
+    ("your-call", "action", "reply", "heard"),
+])
+def test_typed_ask_answer_binds_to_the_presented_card(parts, action, ask_type, condition, expected):
+    from datetime import datetime, timezone
+
+    from brr.loom.runtime.connector import drain
+    from brr.loom.runtime.waits import outcome
+    from brr.loom.runtime.wishes import wishes
+
+    home = parts.home
+    root = home.root
+    (root / "loom/config.toml").write_text('connectors = ["mine=fake"]\n')
+    person = root / "self/people/ada"
+    person.mkdir(parents=True)
+    (person / "channels.toml").write_text('channels = ["mine:42"]\n')
+    ident = "w-abc123"
+    append(home, Fact(kind="wish", by="strand:s-test-web001", id=ident, data={
+        "wish": ident, "says": [], "from": "resident", "line": "Run or choose",
+        "thread": "web", "parent": "w-parent", "answered_by": condition,
+    }))
+    append(home, Fact(kind="ask.presentation", by="strand:s-test-web001", id="ask.presentation:shown",
+                      data={"wish": ident, "ask_type": ask_type, "steps": ["first\n  second"], "rec": "Pick B"}))
+    assert parts.step() and _board_has_ask(parts, ident)
+    wait = {"at": datetime.now(timezone.utc).isoformat(), "wait": {"on": f"wish:{ident}", "was": "heard"}}
+    server = serve(parts, 0)
+    try:
+        port = server.server_address[1]
+        data = {"body": "client body", "thread": "web", "wish": ident, "ask_action": action}
+        for token in ("stale", "shown", "shown"):
+            assert post(port, data | {"ask_request": token}, **page(port))[0] == 200
+            drain(home, "mine", root / "loom/connectors/mine/state/in")
+        facts = read_facts(home)
+        found = wishes(facts)
+        assert found[ident].state == expected
+        if action == "your-call" and ask_type == "action":
+            assert not any(f.kind == "letter" for f in facts)
+        else:
+            [letter] = [f for f in facts if f.kind == "letter"]
+            assert letter.data["from"] == "person:ada" and letter.data["links"] == [ident]
+            assert letter.data["body"] == {
+                "done": "Done.", "decline": "I'm not doing it.",
+                "your-call": "Go with your recommendation: Pick B",
+            }[action]
+        assert bool(outcome(None, wait, facts, found, {}, datetime.now(timezone.utc))) == (expected == "answered")
+
+    finally:
+        parts.stop.set()
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_retried_send_with_a_file_answers_the_same_letter_and_files_it_once(parts):
+    """The board retries a send whose answer was lost under the same draft id: the second post names tokens the
+    first already spent, and it is the same letter, not a refusal and not a second blob."""
+    from brr.loom.runtime.connector import drain
+    root = parts.home.root
+    (root / "loom/config.toml").write_text('connectors = ["mine=fake"]\n')
+    (root / "self/people/ada").mkdir(parents=True)
+    (root / "self/people/ada/channels.toml").write_text('channels = ["mine:42"]\n')
+    parts.step()
+    server = serve(parts, 0)
+    port = server.server_address[1]
+    try:
+        held = json.loads(put(port, _png(), "a.png", **page(port))[1])
+        letter = {"body": "see", "files": [held["file"]], "from_draft": "draft-retry"}
+        first = post(port, letter, **page(port))
+        again = post(port, letter, **page(port))
+        assert first[0] == again[0] == 200, again
+        assert json.loads(first[1])["id"] == json.loads(again[1])["id"]
+        drain(parts.home, "mine", root / "loom/connectors/mine/state/in", {})
+        facts = read_facts(parts.home)
+        assert len([f for f in facts if f.kind == "letter"]) == 1
+        assert len([f for f in facts if f.kind == "blob"]) == 1
+        # Another letter cannot take a spent file.
+        status, body = post(port, {"body": "mine", "files": [held["file"]]}, **page(port))
+        assert status == 400 and b"attach it again" in body
+    finally:
+        parts.stop.set()
+        server.shutdown()
+        server.server_close()
+
+
+def test_an_upload_with_a_bad_length_is_a_400(parts):
+    server = serve(parts, 0)
+    port = server.server_address[1]
+    try:
+        for length in ("-5", "lots"):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn.putrequest("POST", "/v1/loom/files?name=x.png", skip_host=True)
+            for key, value in {"Host": f"127.0.0.1:{port}", "Content-Type": "image/png",
+                               "Content-Length": length, **page(port)}.items():
+                conn.putheader(key, value)
+            conn.endheaders()
+            resp = conn.getresponse()
+            assert resp.status == 400, (length, resp.status)
+            conn.close()
+        assert parts.uploads == {}
+    finally:
+        parts.stop.set()
+        server.shutdown()
+        server.server_close()
+
+
+def _said_by_a_strand(home, thread="docs", strand="s-ab-docs01", ident="s-ab-docs01/l1", to="channel:tg/99"):
+    """A letter a strand on ``thread`` sent out by another door (Telegram here), as the board shows it."""
+    if not any(f.kind == "router" for f in read_facts(home)):
+        append(home, Fact(kind="router", by="loom:aaaa", id="router:1",
+                          data={"gen": 1, "until": time.time() + 600, "install": "aaaa"}))
+    append(home, Fact(kind="lease", by="loom:aaaa", id=f"lease:{thread}:1",
+                      data={"thread": thread, "strand": strand, "gen": 1, "router_gen": 1, "install": "aaaa"}))
+    append(home, Fact(kind="letter", by=f"strand:{strand}", id=ident,
+                      data={"id": ident, "from": strand, "to": to, "body": "which door did it take?",
+                            "gen": 1, "router_gen": 1}))
+    return ident
+
+
+@pytest.mark.parametrize("on", [None, "web"])
+def test_a_board_reply_names_the_letter_it_answers_whatever_door_it_left_by(parts, on):
+    """``re`` is the answered letter's ledger id: from the conversation the reply goes to that letter's thread with
+    ``re`` set; from a thread on screen it stays there. An id naming no letter is a 400, and nothing is dropped."""
+    from brr.loom.runtime.connector import drain
+    root = parts.home.root
+    (root / "loom/config.toml").write_text('connectors = ["mine=fake"]\n')
+    (root / "self/people/ada").mkdir(parents=True)
+    (root / "self/people/ada/channels.toml").write_text('channels = ["mine:42"]\n')
+    answered = _said_by_a_strand(parts.home)
+    parts.step()
+    server = serve(parts, 0)
+    port = server.server_address[1]
+    drop = root / "loom/connectors/mine/state/in"
+    try:
+        own = page(port)
+        assert post(port, {"body": "x", "re": "s-ab-docs01/nope"}, **own)[0] == 400
+        assert post(port, {"body": "x", "re": answered, "aside": True}, **own)[0] == 400
+        assert not list(drop.glob("*"))
+        status, body = post(port, {"body": "the left one", "re": answered, **({"thread": on} if on else {})}, **own)
+        assert status == 200, body
+        sent = json.loads(body)
+        drain(parts.home, "mine", drop, {})
+        letter = next(f for f in read_facts(parts.home) if f.id == sent["id"])
+        assert letter.data["re"] == answered
+        assert letter.data["to"] == f"thread:{on or 'docs'}"
+    finally:
+        parts.stop.set()
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_board_letter_with_no_re_carries_none(parts):
+    from brr.loom.runtime.connector import drain
+    root = parts.home.root
+    (root / "loom/config.toml").write_text('connectors = ["mine=fake"]\n')
+    (root / "self/people/ada").mkdir(parents=True)
+    (root / "self/people/ada/channels.toml").write_text('channels = ["mine:42"]\n')
+    _said_by_a_strand(parts.home)
+    parts.step()
+    sent = parts.send("plain")
+    drain(parts.home, "mine", root / "loom/connectors/mine/state/in", {})
+    letter = next(f for f in read_facts(parts.home) if f.id == sent["id"])
+    assert "re" not in letter.data and letter.data["to"] == "thread:inbox"
+
+
+def test_compute_sends_view_yours_only_when_it_keeps_the_contract(parts, monkeypatch, capsys):
+    from brr.loom.runtime import board, views
+
+    inject_letter(parts.home.root, to="thread:web", body="first")
+    assert parts.step()
+    yours = parts.parts["view/yours"]
+    assert views.problems(yours) == [] and yours["view"] == "yours"
+    held = parts.hashes["view/yours"]
+    inject_letter(parts.home.root, to="thread:docs", body="other")
+    assert parts.step()
+    assert parts.hashes["view/yours"] == held, "a letter that moves no call leaves the view's hash"
+
+    monkeypatch.setattr(board, "yours_view", lambda threads, told: dict(yours, v=99))
+    inject_letter(parts.home.root, to="thread:web", body="third")
+    assert parts.step()
+    assert "view/yours" not in parts.parts and "view/yours" not in parts.parts["index"]["parts"]
+    assert "view/yours refused: view.v: 99 is not 1" in capsys.readouterr().err
+
+
+def test_compute_sends_view_work_only_when_it_keeps_the_contract(parts, monkeypatch, capsys):
+    from datetime import datetime
+
+    from brr.loom.runtime import board, views
+
+    inject_letter(parts.home.root, to="thread:web", body="first")
+    assert parts.step()
+    work = parts.parts["view/work"]
+    assert views.problems(work) == [] and work["view"] == "work"
+    keys = [r["key"] for s in work["sections"] for r in s["rows"]]
+    assert "thread:web" in keys and f"thread:{parts.home.main_thread()}" not in keys
+    inject_letter(parts.home.root, to="thread:web", body="second")
+    assert parts.step()
+    # A letter moves its thread's row: the row's moved_at is no older than the newest letter on it.
+    row = next(r for s in parts.parts["view/work"]["sections"] for r in s["rows"] if r["key"] == "thread:web")
+    newest = next(t for t in parts.parts["index"]["threads"] if t["id"] == "web")["letter_at"]
+    instant = lambda s: datetime.fromisoformat(s.replace("Z", "+00:00"))  # noqa: E731
+    assert instant(row["moved_at"]) >= instant(newest), "a letter on a thread moves its row"
+
+    monkeypatch.setattr(board, "work_view", lambda threads, told, inbox: dict(work, v=99))
+    inject_letter(parts.home.root, to="thread:web", body="third")
+    assert parts.step()
+    assert "view/work" not in parts.parts and "view/work" not in parts.parts["index"]["parts"]
+    assert "view/yours" in parts.parts, "one refused view leaves the others"
+    assert "view/work refused: view.v: 99 is not 1" in capsys.readouterr().err
+
+
+
+def test_compute_sends_view_made_only_when_it_keeps_the_contract(parts, monkeypatch, capsys):
+    from brr.loom.runtime import board, views
+
+    inject_letter(parts.home.root, to="thread:web", body="first")
+    assert parts.step()
+    made = parts.parts["view/made"]
+    assert views.problems(made) == [] and made["view"] == "made"
+
+    monkeypatch.setattr(board, "made_view", lambda told, letters, inbox: dict(made, v=99))
+    inject_letter(parts.home.root, to="thread:web", body="second")
+    assert parts.step()
+    assert "view/made" not in parts.parts and "view/made" not in parts.parts["index"]["parts"]
+    assert "view/work" in parts.parts, "one refused view leaves the others"
+    assert "view/made refused: view.v: 99 is not 1" in capsys.readouterr().err
+
+def _view(*moved):
+    rows = [{"key": f"call:w-{i}:", "kind": "ask", "mark": {"kind": "ask", "state": "open"}, "title": str(i),
+             "moved_at": at} for i, at in enumerate(moved)]
+    return {"view": "yours", "v": 1, "at": max(moved), "title": "Yours",
+            "sections": [{"id": "asks", "title": "Asks", "rows": rows}]}
+
+
+def test_opening_a_tab_clears_its_badge_and_the_stream_says_so(parts):
+    """POST /v1/loom/seen {view}: the tab's rows moved since count, kept in loom/board/seen.json (design §4)."""
+    parts.step()
+    parts.parts["view/yours"] = _view("2020-01-01T00:00:00Z", "2999-01-01T00:00:00Z")
+    assert parts.counts()["yours"] == 2, "a tab never opened counts every row"
+    server = serve(parts, 0)
+    port = server.server_address[1]
+    try:
+        assert post(port, {"view": "yours"}, route="seen", Origin="https://evil.test")[0] == 403
+        assert post(port, {"view": "other"}, route="seen", **page(port))[0] == 400
+        assert not parts.seen_path.exists()
+
+        stream = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        stream.request("GET", "/v1/loom/events", headers={"Host": f"127.0.0.1:{port}"})
+        events = stream.getresponse()
+        while events.fp.readline().decode().strip() != "event: counts":
+            pass
+        assert json.loads(events.fp.readline().decode().strip().removeprefix("data: "))["yours"] == 2
+
+        status, body = post(port, {"view": "yours"}, route="seen", **page(port))
+        assert status == 200 and json.loads(body)["counts"]["yours"] == 1, "only the row moved after it counts"
+        assert "yours" in json.loads(parts.seen_path.read_text())
+        events.fp.readline()
+        assert events.fp.readline().decode().strip() == "event: counts"
+        assert json.loads(events.fp.readline().decode().strip().removeprefix("data: "))["yours"] == 1
+        stream.close()
+        parts.seen_path.write_text("not json")
+        assert parts.counts()["yours"] == 2, "an unreadable file is a tab never opened, not an error"
+    finally:
+        parts.stop.set()
+        server.shutdown()
+        server.server_close()
+
+
+
+@pytest.mark.parametrize(("count", "sizes"), [(0, []), (1, [1]), (49, [49]), (50, [50]), (99, [99]), (100, [50, 50]),
+                                              (149, [50, 99]), (150, [50, 50, 50])])
+def test_the_newest_conversation_page_is_never_shorter_than_a_page(count, sizes):
+    """Older pages hold 50 and never move; the newest holds the rest, so a reload shows at least 50 letters."""
+    from brr.loom.runtime.board import conversation_pages
+    rows = [{"id": str(i)} for i in range(count)]
+    pages = conversation_pages(rows)
+    assert [len(pages[f"conversation/{n}"]) for n in range(len(pages))] == sizes
+    assert [row for n in range(len(pages)) for row in pages[f"conversation/{n}"]] == rows

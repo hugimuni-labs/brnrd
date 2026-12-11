@@ -1,13 +1,15 @@
 <script lang="ts">
 	// One card for an ask and a verdict: mark, time, thread tag, optional goal
-	// star, one sentence, the resident's why, then the buttons. The first button
-	// is the resident's pick. The last is write…, which is the correct path.
+	// star, one sentence, the resident's why, then the buttons. A verdict has
+	// accept and correct; an ask has its own (AskButtons), never a done.
 	// A tap on the tag opens the thread. There is no open button.
 	import type { Snippet } from 'svelte';
 	import Mark from '../../Mark.svelte';
 	import ResultStrip from './ResultStrip.svelte';
+	import AskButtons from './AskButtons.svelte';
 	import { callMark } from '../calls.ts';
 	import { hm, hue } from '../text.ts';
+	import { board } from './board.svelte.ts';
 	import type { Strip } from '../calls.ts';
 	import type { Call } from '../types.ts';
 
@@ -54,6 +56,10 @@
 	} = $props();
 
 	const ask = $derived(call.kind === 'ask');
+	// the box's dot is on this card (board-lens): its answer or its correction is being written; a card drawn outside
+	// a board (a test, a page) has no box
+	const b = board() as ReturnType<typeof board> | undefined;
+	const dotted = $derived(!!b && (b.answering === call.wish || b.armed === call.wish));
 	const name = $derived(thread === 'inbox' ? 'conversation' : thread);
 </script>
 
@@ -64,6 +70,7 @@
 	class:open={opened}
 	class:linked
 	class:desk-call={desk}
+	class:about-on={dotted}
 	data-wish={call.wish}
 	data-kind={call.kind}
 	data-thread={thread}
@@ -74,6 +81,8 @@
 		onOpen?.();
 	}}
 >
+	{#if dotted}<span class="about-dot" data-about-dot style:--dot={b?.aboutColour} aria-hidden="true"
+		></span>{/if}
 	<div class="k">
 		<span>
 			{#if call.rank != null}<span class="rank">{call.rank}</span>{/if}
@@ -82,23 +91,25 @@
 			<button type="button" class="chip" data-tag={thread} onclick={() => onTag()}>{name}</button>
 			{#if goal}<span class="goal"><Mark m={{ kind: 'goal', state: 'one' }} /> {goal}</span>{/if}
 		</span>
-		{#if later}<button type="button" class="later" onclick={() => later()}>later ▴</button>{/if}
+		{#if later && !ask}<button type="button" class="later" onclick={() => later()}>later ▴</button
+			>{/if}
 	</div>
 	<p class="sentence">{call.line}</p>
 	{#if call.why}<div class="why" class:desk-why={desk} data-rank={call.rank}>{call.why}</div>{/if}
 	{#if strip}<ResultStrip {strip} onOpen={onStrip} />{/if}
 	{@render result?.()}
-	<div class="btns" class:pinned-btns={pinned}>
-		<button
-			type="button"
-			class="p"
-			data-act={ask ? 'done' : 'agree'}
-			disabled={sending}
-			onclick={() => onPick()}>{sending ? 'sending…' : ask ? 'done' : 'accept'}</button
-		>
-		<button type="button" data-act="correct" onclick={() => onWrite()}
-			>{ask ? 'write…' : 'correct'}</button
-		>
-	</div>
+	{#if !ask}
+		<div class="btns" class:pinned-btns={pinned}>
+			<button type="button" class="p" data-act="agree" disabled={sending} onclick={() => onPick()}
+				>{sending ? 'sending…' : 'accept'}</button
+			>
+			<button type="button" data-act="correct" onclick={() => onWrite()}>correct</button>
+		</div>
+	{:else if b}
+		<!-- The ask actions use the same controls as Yours and the chat. -->
+		<div class="btns" class:pinned-btns={pinned}>
+			<AskButtons {call} {thread} onLater={later ?? undefined} />
+		</div>
+	{/if}
 	{@render children?.()}
 </div>

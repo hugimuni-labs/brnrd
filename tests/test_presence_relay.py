@@ -4,8 +4,11 @@ read-status recording."""
 
 from __future__ import annotations
 
+import json
+import sys
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pytest
 
@@ -192,7 +195,8 @@ def test_cloud_chat_target_parses_and_rejects():
     assert daemons_router._cloud_chat_target("") is None
 
 
-def test_first_word_acknowledges_admitted_telegram_without_model(env, monkeypatch):
+def test_admission_marks_nothing_in_the_chat(env, monkeypatch):
+    """The cloud holding a message says nothing about the resident (Arseni's 12620, 12628)."""
     app, client, _, _ = env
     acc = _account(client)
     rid = _repo(client, acc)
@@ -202,28 +206,9 @@ def test_first_word_acknowledges_admitted_telegram_without_model(env, monkeypatc
     monkeypatch.setattr('brnrd.platforms.telegram.send_chat_action', lambda *a, **kw: actions.append(('typing', a[1:])))
     response = client.post('/v1/webhooks/telegram', json=_tg_message(555, 'check it', message_id=100), headers=_TG_HDR)
     assert response.status_code == 200
-    assert actions == [('seen', ('555', 100)), ('typing', ('555',))]
+    assert actions == []
     with app.state.SessionLocal() as db:
         assert db.execute(select(Event).where(Event.body == 'check it')).scalar_one()
-    actions.clear()
-    client.post('/v1/webhooks/telegram', json=_tg_message(555, 'intruder', message_id=101, user_id=999), headers=_TG_HDR)
-    assert actions == []
-
-
-def test_first_word_ack_failure_preserves_letter_and_attempts_typing(env, monkeypatch):
-    app, client, _, _ = env
-    acc = _account(client)
-    rid = _repo(client, acc)
-    _pair_telegram(client, acc, rid)
-    def fail(*a, **kw):
-        raise RuntimeError('reaction unavailable')
-    actions = []
-    monkeypatch.setattr('brnrd.platforms.telegram.mark_seen', fail)
-    monkeypatch.setattr('brnrd.platforms.telegram.send_chat_action', lambda *a, **kw: actions.append(a[1]))
-    assert client.post('/v1/webhooks/telegram', json=_tg_message(555, 'saved', message_id=100), headers=_TG_HDR).status_code == 200
-    assert actions == ['555']
-    with app.state.SessionLocal() as db:
-        assert db.execute(select(Event).where(Event.body == 'saved')).scalar_one()
 
 
 def test_typing_endpoint_authorizes_paired_chat(env, monkeypatch):
@@ -271,8 +256,11 @@ def test_letter_presence_authorizes_event_and_preserves_origin(env, monkeypatch)
     monkeypatch.setattr(daemons_router, '_last_typing_sent', {})
     operations = [dict(event_id=e, verb='seen') for e in ('mine', 'theirs', 'missing')]
     operations += [dict(event_id='mine', verb='working', on=True), dict(event_id='mine', verb='working', on=False)]
-    assert client.post('/v1/daemons/loom/presence', json=operations, headers=headers).status_code == 200
+    answer = client.post('/v1/daemons/loom/presence', json=operations, headers=headers)
+    assert answer.status_code == 200
     assert calls == [('seen', ('555', '12')), ('working', ('555',))]
+    # Another account's event and a missing one read the same: unknown, never whose.
+    assert answer.json() == {'ok': False, 'failed': ['theirs seen: unknown event', 'missing seen: unknown event']}
     assert client.post('/v1/daemons/loom/presence', json=operations).status_code == 401
     assert client.post('/v1/daemons/loom/presence', json=operations * 21, headers=headers).status_code == 422
     assert client.post('/v1/daemons/loom/presence', json=[dict(event_id='mine', verb='send')], headers=headers).status_code == 422
@@ -322,5 +310,240 @@ def test_presence_transport_failure_is_best_effort(env, monkeypatch):
         db.add(Event(event_id='fail', repo_id=rid, reply_to='{"platform":"telegram","chat_id":"555","message_id":"12"}'))
         db.commit()
     monkeypatch.setattr('brnrd.platforms.telegram.mark_seen', lambda *a, **kw: (_ for _ in ()).throw(RuntimeError('offline')))
-    assert client.post('/v1/daemons/loom/presence', headers=headers,
-                       json=[dict(event_id='fail', verb='seen')]).status_code == 200
+    answer = client.post('/v1/daemons/loom/presence', headers=headers, json=[dict(event_id='fail', verb='seen')])
+    assert answer.status_code == 200
+    assert answer.json() == {'ok': False, 'failed': ['fail seen: RuntimeError: offline']}
+
+
+def test_presence_failure_text_leaves_the_cloud_redacted(env, monkeypatch):
+    app, client, _, _ = env
+    acc = _account(client)
+    rid = _repo(client, acc)
+    headers = _daemon_headers(client, acc, rid)
+    with app.state.SessionLocal() as db:
+        db.add(Event(event_id='leak', repo_id=rid, reply_to='{"platform":"telegram","chat_id":"555","message_id":"12"}'))
+        db.commit()
+    bot = '123456789:' + 'A' * 35
+    gh = 'ghs_' + 'b' * 36
+    why = f'POST https://api.telegram.org/bot{bot}/setMessageReaction failed; Authorization: Bearer EAAG{"c" * 40}; {gh}'
+    monkeypatch.setattr('brnrd.platforms.telegram.mark_seen', lambda *a, **kw: (_ for _ in ()).throw(RuntimeError(why)))
+    answer = client.post('/v1/daemons/loom/presence', headers=headers, json=[dict(event_id='leak', verb='seen')])
+    [line] = answer.json()['failed']
+    assert line.startswith('leak seen: RuntimeError: POST https://api.telegram.org/bot<redacted>')
+    for secret in (bot, gh, 'EAAG'):
+        assert secret not in line
+
+
+def test_a_message_expired_unread_tells_its_sender(env, monkeypatch):
+    """Nothing expires at the horizon without the person being told (the inbox's 4lrn1)."""
+    from datetime import datetime, timedelta, timezone
+    from brnrd import inbox
+    app, client, _, _ = env
+    acc = _account(client)
+    rid = _repo(client, acc)
+    _pair_telegram(client, acc, rid)
+    headers = _daemon_headers(client, acc, rid)
+    assert client.post('/v1/webhooks/telegram', json=_tg_message(555, 'kept too long', message_id=100),
+                       headers=_TG_HDR).status_code == 200
+    with app.state.SessionLocal() as db:
+        event = db.execute(select(Event).where(Event.body == 'kept too long')).scalar_one()
+        event.created_at = datetime.now(timezone.utc) - timedelta(hours=49)
+        db.commit()
+    sent = []
+    monkeypatch.setattr('brnrd.platforms.telegram.send_message',
+                        lambda token, chat, text, **kw: sent.append((chat, text, kw.get('reply_to_message_id'))))
+    inbox.reset_gc_throttle()
+    assert client.put('/v1/daemons/activity', json={'records': []}, headers=headers).status_code == 200
+    assert [(chat, reply) for chat, _, reply in sent] == [('555', 100)]
+    assert 'was not delivered' in sent[0][1] and 'two days' in sent[0][1]
+    inbox.reset_gc_throttle()
+    sent.clear()
+    client.put('/v1/daemons/activity', json={'records': []}, headers=headers)
+    assert sent == []  # told once: the row is closed
+
+
+@pytest.mark.parametrize('closed_after_hours, told', [(1, False), (-1, True), (49, True)])
+def test_no_expiry_notice_when_the_computer_closed_a_message_while_this_one_waited(
+        env, monkeypatch, closed_after_hours, told):
+    """The notice says the computer never came back: a reply it sent inside the wait proves it did (his 12938).
+
+    A reply from before the message arrived, or from after its two days, proves nothing about the wait.
+    """
+    from datetime import datetime, timedelta, timezone
+    from brnrd import inbox
+    app, client, _, _ = env
+    acc = _account(client)
+    rid = _repo(client, acc)
+    _pair_telegram(client, acc, rid)
+    headers = _daemon_headers(client, acc, rid)
+    for n, text in enumerate(('taken, never answered', 'answered')):
+        assert client.post('/v1/webhooks/telegram', json=_tg_message(555, text, message_id=300 + n),
+                           headers=_TG_HDR).status_code == 200
+    arrived = datetime.now(timezone.utc) - timedelta(hours=49)
+    with app.state.SessionLocal() as db:
+        waiting = db.execute(select(Event).where(Event.body == 'taken, never answered')).scalar_one()
+        waiting.created_at = arrived
+        answered = db.execute(select(Event).where(Event.body == 'answered')).scalar_one()
+        answered.status, answered.response_status = Event.STATUS_RESPONDED, 'done'
+        answered.responded_at = arrived + timedelta(hours=closed_after_hours)
+        waiting_id = waiting.event_id
+        db.commit()
+    sent = []
+    monkeypatch.setattr('brnrd.platforms.telegram.send_message',
+                        lambda token, chat, text, **kw: sent.append(kw.get('reply_to_message_id')))
+    inbox.reset_gc_throttle()
+    assert client.put('/v1/daemons/activity', json={'records': []}, headers=headers).status_code == 200
+    assert sent == ([300] if told else [])
+    with app.state.SessionLocal() as db:
+        waiting = db.execute(select(Event).where(Event.event_id == waiting_id)).scalar_one()
+        assert (waiting.status, waiting.response_status) == (Event.STATUS_RESPONDED, 'expired')
+
+
+def test_an_expiry_notice_that_fails_keeps_the_words_for_the_next_sweep(env, monkeypatch):
+    """The sender is told before the body goes; a failed send drops nothing (the inbox's 5jsv1)."""
+    from datetime import datetime, timedelta, timezone
+    from brnrd import inbox
+    app, client, _, _ = env
+    acc = _account(client)
+    rid = _repo(client, acc)
+    _pair_telegram(client, acc, rid)
+    headers = _daemon_headers(client, acc, rid)
+    assert client.post('/v1/webhooks/telegram', json=_tg_message(555, 'still mine', message_id=101),
+                       headers=_TG_HDR).status_code == 200
+    with app.state.SessionLocal() as db:
+        event = db.execute(select(Event).where(Event.body == 'still mine')).scalar_one()
+        event.created_at = datetime.now(timezone.utc) - timedelta(hours=49)
+        db.commit()
+    def down(*a, **kw):
+        raise RuntimeError('telegram down')
+    monkeypatch.setattr('brnrd.platforms.telegram.send_message', down)
+    inbox.reset_gc_throttle()
+    assert client.put('/v1/daemons/activity', json={'records': []}, headers=headers).status_code == 200
+    with app.state.SessionLocal() as db:
+        event = db.execute(select(Event).where(Event.event_id == event.event_id)).scalar_one()
+        assert (event.status, event.body) == (Event.STATUS_QUEUED, 'still mine')
+    sent = []
+    monkeypatch.setattr('brnrd.platforms.telegram.send_message',
+                        lambda token, chat, text, **kw: sent.append(chat))
+    inbox.reset_gc_throttle()
+    client.put('/v1/daemons/activity', json={'records': []}, headers=headers)
+    assert sent == ['555']
+    with app.state.SessionLocal() as db:
+        event = db.execute(select(Event).where(Event.event_id == event.event_id)).scalar_one()
+        assert event.status == Event.STATUS_RESPONDED and event.body is None
+
+
+def test_one_failed_expiry_notice_stops_the_sweep_calling_telegram(env, monkeypatch):
+    """With Telegram down, a sweep makes one call, not one per row, and every row keeps its words (srm70)."""
+    from datetime import datetime, timedelta, timezone
+    from brnrd import inbox
+    app, client, _, _ = env
+    acc = _account(client)
+    rid = _repo(client, acc)
+    _pair_telegram(client, acc, rid)
+    headers = _daemon_headers(client, acc, rid)
+    for n, text in enumerate(('first kept', 'second kept')):
+        assert client.post('/v1/webhooks/telegram', json=_tg_message(555, text, message_id=201 + n),
+                           headers=_TG_HDR).status_code == 200
+    with app.state.SessionLocal() as db:
+        for event in db.execute(select(Event).where(Event.body.in_(['first kept', 'second kept']))).scalars():
+            event.created_at = datetime.now(timezone.utc) - timedelta(hours=49)
+        db.commit()
+    calls = []
+
+    def down(*a, **kw):
+        calls.append(a)
+        raise RuntimeError('telegram down')
+    monkeypatch.setattr('brnrd.platforms.telegram.send_message', down)
+    inbox.reset_gc_throttle()
+    assert client.put('/v1/daemons/activity', json={'records': []}, headers=headers).status_code == 200
+    assert len(calls) == 1
+    with app.state.SessionLocal() as db:
+        kept = db.execute(select(Event).where(Event.body.in_(['first kept', 'second kept']))).scalars().all()
+        assert sorted(e.body for e in kept) == ['first kept', 'second kept']
+        assert all(e.status == Event.STATUS_QUEUED for e in kept)
+
+
+def test_loom_presence_with_disposed_closes_noted_event(env, monkeypatch):
+    """`/loom/presence` with `verb=disposed` closes a held noted event and treats an unknown event as a no-op."""
+    app, client, _, _ = env
+    acc = _account(client)
+    rid = _repo(client, acc)
+    _pair_telegram(client, acc, rid)
+    headers = _daemon_headers(client, acc, rid)
+    # Create an event
+    assert client.post('/v1/webhooks/telegram', json=_tg_message(555, 'test'),
+                       headers=_TG_HDR).status_code == 200
+    with app.state.SessionLocal() as db:
+        event = db.execute(select(Event).where(Event.body == 'test')).scalar_one()
+        assert event.status == Event.STATUS_QUEUED
+    # Post disposed for this event
+    operations = [dict(event_id=event.event_id, verb='disposed')]
+    answer = client.post('/v1/daemons/loom/presence', json=operations, headers=headers)
+    assert answer.status_code == 200
+    assert answer.json() == {'ok': True, 'failed': []}
+    with app.state.SessionLocal() as db:
+        event = db.execute(select(Event).where(Event.event_id == event.event_id)).scalar_one()
+        assert event.status == Event.STATUS_RESPONDED
+        assert event.response_status == 'noted'
+    # Post disposed again for the same event - should be a no-op
+    operations = [dict(event_id=event.event_id, verb='disposed')]
+    answer = client.post('/v1/daemons/loom/presence', json=operations, headers=headers)
+    assert answer.status_code == 200
+    assert answer.json() == {'ok': True, 'failed': []}
+    # Post disposed for an unknown event - should be a no-op
+    operations = [dict(event_id='unknown-event-id', verb='disposed')]
+    answer = client.post('/v1/daemons/loom/presence', json=operations, headers=headers)
+    assert answer.status_code == 200
+    assert answer.json() == {'ok': True, 'failed': []}
+
+
+def test_relay_presence_script_exits_nonzero_for_disposed_with_no_cloud_link(tmp_path):
+    """A disposed op with no cloud gate exits nonzero and says the link is unavailable.
+
+    The home is real and unpaired, so ``settings()`` succeeds and the gate is None:
+    the exit is the missing link, not missing configuration.
+    """
+    import subprocess
+    import json
+    import os
+    import sys
+    from pathlib import Path
+    home = tmp_path / 'home'
+    state = tmp_path / 'state'
+    (home / 'connectors' / 'relay').mkdir(parents=True)
+    state.mkdir()
+    script = Path(__file__).parent.parent / 'src' / 'brr' / 'loom' / 'runtime' / 'connectors' / 'relay' / 'presence'
+    env = {k: v for k, v in os.environ.items() if not k.startswith('BRNRD_')}
+    env.update(BRNRD_CONFIG=str(home / 'connectors' / 'relay' / 'config.json'), BRNRD_STATE=str(state))
+    operations = [{'verb': 'disposed', 'letter': {'letter': 'letter:tg:42:1', 'native': 'tg:42:1'}}]
+    result = subprocess.run([sys.executable, str(script)], input=json.dumps(operations),
+                            text=True, capture_output=True, env=env)
+    assert result.returncode == 1
+    assert result.stderr == 'relay: cloud link unavailable for disposition acknowledgement\n'
+    assert result.stdout == ''
+
+
+def test_relay_presence_apply_with_cloud_link(tmp_path, monkeypatch, capsys):
+    """With a cloud link, a disposed op is posted for its mapped event and reports no failure."""
+    import importlib.util
+    import json
+    import runpy
+    import sys
+    from pathlib import Path
+    from unittest.mock import MagicMock
+    folder = Path(__file__).parent.parent / 'src' / 'brr' / 'loom' / 'runtime' / 'connectors' / 'relay'
+    spec = importlib.util.spec_from_file_location('common', folder / 'common.py')
+    common = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(common)
+    monkeypatch.setitem(sys.modules, 'common', common)
+    monkeypatch.setattr(sys, 'path', list(sys.path))
+    apply = runpy.run_path(str(folder / 'presence'))['apply']
+    (tmp_path / 'messages.json').write_text(json.dumps({'tg:42:1': 'event-123'}))
+    client = MagicMock()
+    client.presence = MagicMock(return_value={'ok': True, 'failed': []})
+    operations = [{'verb': 'disposed', 'letter': {'letter': 'letter:tg:42:1', 'native': 'tg:42:1'}}]
+    apply(operations, tmp_path, client)
+    client.presence.assert_called_once_with([{'event_id': 'event-123', 'verb': 'disposed', 'on': False}])
+    assert capsys.readouterr().err == ''
+

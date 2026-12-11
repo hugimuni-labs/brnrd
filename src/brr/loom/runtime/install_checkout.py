@@ -43,15 +43,22 @@ def prepare(source: Path) -> str:
     if not managed_source(source):
         raise RuntimeError('candidate must use an installer-owned environment and an upstream checkout')
     head = git(source, 'rev-parse', 'HEAD')
-    spa = SpaBuild(source / 'src' / 'frontend', print)
+    # The board's notes (a 404 for this commit, an older board served) are the loom's log
+    # lines; at install they print only when no board came, to say why.
+    notes: list[str] = []
+    spa = SpaBuild(source / 'src' / 'frontend', notes.append)
     wanted = spa.wanted()
     if not wanted or not spa.upstream:
         raise RuntimeError('checkout has no upstream main ancestor; not activated')
     if spa.built() != wanted:
         spa._build(wanted)
     if (spa.build / '200.html').is_file():
-        board = f'{spa.build} (tree {spa.built()})'
+        older = spa.fetched()
+        older = f', from older commit {older[:8]}' if older and older != spa.upstream[0] else ''
+        board = f'{spa.build} (tree {spa.built()}{older})'
     else:
+        for note in notes:
+            print(note)
         board = 'unavailable; installation continues (retry command printed above)'
     if git(source, 'rev-parse', 'HEAD') != head:
         raise RuntimeError('checkout HEAD moved during preparation; rerun the installer')

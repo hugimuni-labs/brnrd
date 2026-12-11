@@ -4,6 +4,8 @@
 import type { Call, Letter, Result, Thread, Wish } from './types.ts';
 import type { MarkRef } from '../marks.ts';
 
+export const callKey = (call: Call) => 'call:' + call.wish + ':' + (call.delivery_id ?? '');
+
 type Answer = { verdict: string; at?: string; pending: boolean };
 
 export function answered(c: Call, pending: Letter[]): Answer | null {
@@ -16,6 +18,16 @@ export function answered(c: Call, pending: Letter[]): Answer | null {
 
 // once per threads array and per calls array: every outline wish asks both, on every sync
 const all = new WeakMap<Thread[], Call[]>();
+export function callsForThread(thread: Thread, wishes: Wish[], calls: Call[]): Call[] {
+	const ids = new Set(wishes.map((w) => w.wish));
+	return [
+		...new Set([
+			...(thread.board?.calls ?? []),
+			...calls.filter((c) => ids.has(c.wish) || (c.parent && ids.has(c.parent)))
+		])
+	];
+}
+
 export const allCalls = (threads: Thread[]): Call[] => {
 	let c = all.get(threads);
 	if (!c) all.set(threads, (c = threads.flatMap((t) => t.board?.calls || [])));
@@ -71,10 +83,31 @@ export const verdictLetter = (act: 'done' | 'agree', wish: string) => ({
 	wish,
 	verdict: 'agree'
 });
-// A correct click arms the composer; the letter carries verdict=correct while the &ref is still in it.
-export const correctDraft = (wish: string) => `Not quite on &${wish}, I think: `;
-export const armedVerdict = (armed: string | null, body: string) =>
-	armed && body.includes('&' + armed) ? { wish: armed, verdict: 'correct' } : {};
+// A correct click puts the dot on the card; the letter carries verdict=correct while the dot stays (x drops it).
+export const armedVerdict = (armed: string | null) =>
+	armed ? { wish: armed, verdict: 'correct' } : {};
+
+// An ask's buttons (board-lens rule 3), the set the loom's view/yours gives too (board.py ask_actions): no done. A
+// press is one button named by what it does; named choices are a button each that sends its words. Every ask
+// has an answer button: `other` after named choices, `reply` alone.
+export type AskButton =
+	| { kind: 'press'; label: string }
+	| { kind: 'choice'; label: string; first: boolean }
+	| { kind: 'answer'; label: 'other' | 'reply' };
+export function askButtons(c: Pick<Call, 'answered_by' | 'ask_type' | 'choices'>): AskButton[] {
+	const choices = c.choices ?? [];
+	if (c.answered_by === 'press' || c.ask_type === 'action') {
+		const press = choices[0];
+		return [
+			...(press ? [{ kind: 'press' as const, label: press }] : []),
+			{ kind: 'answer', label: press ? 'other' : 'reply' }
+		];
+	}
+	return [
+		...choices.map((label, i) => ({ kind: 'choice' as const, label, first: i === 0 })),
+		{ kind: 'answer', label: choices.length ? 'other' : 'reply' }
+	];
+}
 
 // A card's mark, from the one table: an ask waits for him until answered; a delivery waits to be judged until his
 // verdict is in.

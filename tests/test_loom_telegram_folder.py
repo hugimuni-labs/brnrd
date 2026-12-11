@@ -290,9 +290,26 @@ def test_telegram_setup_interrupted_during_the_check_keeps_the_old_token(bot, mo
     def interrupted(*_args, **_kwargs):
         raise KeyboardInterrupt
     monkeypatch.setattr(urllib.request, 'urlopen', interrupted)
-    with pytest.raises(KeyboardInterrupt):
+    with pytest.raises(SystemExit) as stopped:
         run_setup(bot, monkeypatch, '123:ABC-def_9')
+    assert stopped.value.code == 130  # skipped quietly; setup asks what next
     assert (bot.state / 'token').read_text() == before
+
+
+def test_ctrl_c_at_the_token_prompt_skips_the_door_without_a_traceback(bot):
+    # A stranger who has no BotFather token yet presses Ctrl-C at the prompt, as setup says.
+    import signal
+    child = subprocess.Popen([str(bot.folder / 'setup')], env=bot.env, stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        assert 'BotFather' in child.stdout.readline()
+        time.sleep(0.5)  # the prompt line has no newline; give input() time to block
+        child.send_signal(signal.SIGINT)
+        out, err = child.communicate(timeout=30)
+    finally:
+        child.kill()
+    assert child.returncode == 130
+    assert 'Traceback' not in err and 'KeyboardInterrupt' not in err
 
 
 def test_out_sends_an_attached_file_as_a_document_under_the_text(bot, tmp_path):

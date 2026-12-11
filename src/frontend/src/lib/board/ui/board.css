@@ -181,6 +181,10 @@
 	box-shadow: 5px 0 0 #0000000a;
 }
 /* Distance one, the overview: the first column on a desktop, the first screen on a phone. */
+/* the list holds the focus for the desktop's keys (deskKeys.ts); the picked item carries the mark */
+.brd #overview:focus {
+	outline: none;
+}
 .brd #overview {
 	flex: 0 0 260px;
 	min-width: 0;
@@ -427,12 +431,46 @@
 .brd .resident {
 	align-self: flex-start;
 }
+/* a desktop pointer: the reply control shows on hover or keyboard focus; a phone has the press and the swipe */
+.brd .letter.resident {
+	position: relative;
+}
+.brd .letter .reply-to {
+	position: absolute;
+	top: 4px;
+	right: 4px;
+	width: 26px;
+	height: 26px;
+	padding: 0;
+	border: 1px solid #c9c1b5;
+	border-radius: 13px;
+	background: #fff;
+	color: #60584d;
+	opacity: 0;
+}
+.brd .letter:hover .reply-to,
+.brd .letter .reply-to:focus-visible {
+	opacity: 1;
+}
+@media not ((hover: hover) and (pointer: fine)) {
+	.brd .letter .reply-to:not(:focus-visible) {
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+	}
+}
 .brd .letter.notice {
 	background: #fff6ec;
 }
 .brd .letter.pending {
 	opacity: 0.55;
 	--line: dotted;
+}
+.brd .letter .away {
+	margin: 4px 0 0;
+	color: #555;
+	font-size: 11px;
 }
 .brd .letter small {
 	display: block;
@@ -556,22 +594,18 @@
 	border: 1px solid var(--h);
 	box-shadow: 0 2px 8px rgb(0 0 0 / 0.18);
 }
-.brd #compose .send-menu button,
-.brd #compose-thread .send-menu button {
+.brd #compose .send-menu button {
 	min-height: 44px;
 	padding: 0 16px;
 	text-align: left;
 	border: 0;
 	background: #fff;
 }
-.brd #compose .send-menu button + button,
-.brd #compose-thread .send-menu button + button {
+.brd #compose .send-menu button + button {
 	border-top: 1px solid #ddd;
 }
 .brd #compose .send-menu button:focus-visible,
-.brd #compose-thread .send-menu button:focus-visible,
-.brd #compose .send-menu button:hover,
-.brd #compose-thread .send-menu button:hover {
+.brd #compose .send-menu button:hover {
 	background: #ffef9a;
 }
 .brd .letter.collapsed {
@@ -830,6 +864,49 @@
 }
 .brd .heading .plan {
 	text-decoration: underline dotted;
+}
+/* rows m/t (wish rows): a thin bar, solid for rows met against a check, pale for rows met on word */
+.brd .heading .rows {
+	color: #777;
+	white-space: nowrap;
+}
+.brd .work-rows {
+	color: #777;
+	font-size: 12px;
+	white-space: nowrap;
+}
+.brd .work-rows-total {
+	margin: 4px 8px 8px;
+	color: #555;
+	font-size: 13px;
+}
+.brd .heading .rows-yours,
+.brd .work-rows .rows-yours,
+.brd .work-rows-total .rows-yours {
+	color: var(--h);
+}
+.brd .thread-node .not-yet {
+	color: #777;
+	font-size: 12px;
+}
+.brd .outline-rows {
+	color: #777;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+.brd .rows-bar {
+	display: inline-block;
+	width: 3em;
+	height: 4px;
+	margin-left: 0.35em;
+	vertical-align: middle;
+	border-radius: 2px;
+	background: linear-gradient(
+		to right,
+		var(--h) var(--met),
+		color-mix(in srgb, var(--h) 40%, transparent) var(--met) var(--word),
+		#ddd var(--word)
+	);
 }
 .brd .lg {
 	font-size: 12px;
@@ -1675,7 +1752,7 @@
 		font-weight: 400;
 	}
 	.brd #overview {
-		flex-basis: 300px;
+		flex-basis: 360px;
 		border-top: 0;
 	}
 	/* one line per thread: the name, its one mark at the end; one wish's words under the name */
@@ -2091,6 +2168,12 @@
 	position: relative;
 	border-bottom: 1px solid #eee;
 }
+.brd .desk-chat .conversation-wish .outline-row:has(button[data-act]) {
+	flex-wrap: wrap;
+}
+.brd .desk-chat .conversation-wish .outline-row:has(button[data-act]) .outline-text {
+	flex-basis: calc(100% - 32px);
+}
 .brd .conversation-wish > .close {
 	position: absolute;
 	top: 2px;
@@ -2196,6 +2279,18 @@
 	}
 	.brd #compose button {
 		padding-inline: 8px;
+	}
+	/* From the second line (Composer's `multi`) the box is a row of its own and the buttons one row beneath it, in the
+	   same order: the face and + at the left, stash and send at the right. */
+	.brd #compose.multi {
+		flex-wrap: wrap;
+	}
+	.brd #compose.multi .say-wrap {
+		order: -1;
+		flex-basis: 100%;
+	}
+	.brd #compose.multi .attach {
+		margin-right: auto;
 	}
 }
 
@@ -2421,7 +2516,7 @@
 	gap: 6px;
 	margin-top: 4px;
 }
-.brd .call.fcard .btns button {
+.brd .call.fcard .btns > button {
 	font: inherit;
 	font-size: 12.5px;
 	line-height: 1.4;
@@ -2431,9 +2526,8 @@
 	border: 1px solid #171717;
 	cursor: pointer;
 }
-.brd .call.fcard .btns button.p,
-.brd .call.fcard.ask .btns button[data-act='done'],
-.brd .call.fcard .btns button[data-act='agree'] {
+.brd .call.fcard .btns > button.p,
+.brd .call.fcard .btns > button[data-act='agree'] {
 	background: #171717;
 	color: #fff;
 	border-color: #171717;
@@ -2683,6 +2777,39 @@
 	color: inherit;
 	font-size: 22px;
 	cursor: pointer;
+}
+/* who is in the seat, after the name in the conversation bar (12400): small and grey, on one line. Where the bar is
+   short, the state goes first, then the model; the engine stays. */
+.brd .chat-head {
+	container: seat-bar / inline-size;
+}
+.brd .chat-head .seat-who {
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	color: #8a857c;
+	font-size: 12px;
+	font-weight: 400;
+}
+.brd .conversation-sheet .chat-head:has(.seat-who) h2 {
+	flex: 0 0 auto;
+}
+@container seat-bar (max-width: 420px) {
+	.brd .chat-head .seat-how {
+		display: none;
+	}
+}
+@container seat-bar (max-width: 330px) {
+	.brd .chat-head .seat-engine ~ .seat-state {
+		display: none;
+	}
+}
+@container seat-bar (max-width: 270px) {
+	.brd .chat-head .seat-model {
+		display: none;
+	}
 }
 /* the resident's face (Face.svelte): ink and moving while a body works, grey and still when none does */
 .brd .face {
@@ -2965,38 +3092,115 @@
 	border-top: 1px solid #171717;
 }
 
-/* Three columns (slice 5, figure F4): from 1200 px the first column is the phone screen whole at 390, the second is the
-   conversation, always open, the third is the one opened thread, drawn as the sheet is drawn on a phone, or what waits
-   (the desk, a goal, the stream) when none is open. Last in the file, so the 800 px desktop rules above stand under it;
-   below 1200 nothing here applies. The switch re-draws the first column only: the other two are siblings of it in
-   the row, with a box of their own each. */
+.brd #board > .desk-lens.as-sheet {
+	position: fixed;
+	inset: 0;
+	z-index: 30;
+	background: #fff;
+	padding: 16px;
+	overflow: auto;
+}
+.brd .desk-lens > header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+.brd .desk-lens .inspector-close {
+	border: 1px solid #aaa;
+	padding: 2px 8px;
+}
+
+/* Three columns (board-lens PR 3, shape B): from 1200 px the places at 390, the lens at 400 (the picked thread, drawn
+   as the phone's thread screen, or the main conversation's history), and the brnrd chat in the rest, its messages and
+   box held to a 760 px measure. Nothing picked: the places and the chat. Last in the file, so the 800 px desktop rules
+   above stand under it. */
 @media (min-width: 1200px) {
 	.brd #overview {
 		flex: 0 0 390px;
 	}
-	.brd #board > .slot.conv,
-	.brd #board > .slot.opened {
+}
+/* desk-flow, layout A: from 800 px the places, then the brnrd chat or the picked thread, each a column with its own
+   write box; from 1200 px the chat and the thread stand side by side. */
+@media (min-width: 800px) {
+	.brd #board > .desk-chat,
+	.brd #board > .slot.opened,
+	.brd #board > .desk-lens {
 		display: flex;
 		flex-direction: column;
+		flex: 1 1 0;
 		min-width: 0;
 		min-height: 0;
 	}
-	.brd #board > .slot.conv {
-		order: 1;
-		flex: 0 0 400px;
+	.brd #board > .desk-chat {
+		border-right: 1px solid #aaa;
+		background: #fff;
 	}
-	.brd #board > .slot.opened,
-	.brd #board > .desk,
-	.brd #board > .stream {
-		order: 2;
+	@media (min-width: 1200px) {
+		.brd #board > .slot.opened,
+		.brd #board > .desk-lens {
+			flex: 0 0 400px;
+			border-right: 1px solid #aaa;
+		}
+		.brd #board > .desk-chat {
+			border-right: 0;
+		}
+		.brd #board > .desk-chat > .messages,
+		.brd #board > .desk-chat > .write-area {
+			padding-inline: max(16px, calc((100% - 760px) / 2));
+		}
+		/* The reply rail under the measure (his read of PR 3's pictures): one line from the dot through any fold to the x
+		   on the box, and the box's top bar ending at the box's own edges. The box takes the measure's full width (no
+		   inner padding, so the bar is the box's width), the messages take the same width with the dot's rail at the
+		   box's x, and the list fills the pane so a short one still carries the rail down to the box. */
+		.brd #board > .desk-chat > .messages {
+			display: flex;
+			flex-direction: column;
+			align-items: center;
+		}
+		.brd #board > .desk-chat > .messages > .you {
+			flex: 1 0 auto;
+			align-self: stretch;
+			max-width: none;
+			margin: 0;
+			padding-inline-end: 20px;
+		}
+		.brd #board > .desk-chat > .messages > .you:not(.traced) {
+			padding-inline-start: 20px;
+		}
+		.brd #board > .desk-chat #compose {
+			padding-inline: 0;
+		}
 	}
-	.brd #board > .slot.opened {
-		flex: 1 1 0;
+	.brd .desk-chat .chat-head {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		flex: 0 0 auto;
+		padding: 0 12px 0 6px;
+		border-bottom: 1px solid #e6e1d6;
 	}
-	.brd #board > .slot.conv > .column,
+	.brd .desk-chat h2 {
+		margin: 0;
+		font-size: 15px;
+		font-weight: 700;
+	}
+	.brd .desk-chat .messages {
+		min-height: 0;
+		padding: 0;
+	}
+	/* the main conversation's lens, where a thread would stand */
+	.brd #board > .desk-lens {
+		min-width: 0;
+		margin: 0;
+		padding: 20px 24px;
+		overflow: auto;
+		background: #fff;
+	}
 	.brd #board > .slot.opened > .column {
 		flex: 1 1 0;
 		min-height: 0;
+		border-top: 0;
 	}
 	.brd .sheet-call {
 		margin-bottom: 12px;
@@ -3014,115 +3218,39 @@
 		margin-left: 0;
 	}
 
-	/* The two write boxes (Composer's `box`): the thread's carries suffixed ids, so the rules keyed on #compose and #refs are
-	   stated again for it. */
-	.brd #compose-thread {
-		flex-shrink: 0;
-		border-top: 5px solid var(--h);
-		padding: 10px 16px;
-		display: flex;
-		gap: 10px;
-		align-items: stretch;
-		background: #fff;
-	}
-	.brd #compose-thread label {
-		color: var(--h);
-		font-weight: bold;
-		align-self: center;
-		white-space: nowrap;
-	}
-	.brd #compose-thread textarea {
-		flex: 1;
-		min-width: 0;
-		box-sizing: border-box;
-		width: 100%;
-		font: inherit;
-		font-size: 14px;
-		line-height: 1.4;
-		resize: none;
-		border: 1px solid #bbb;
-		padding: 6px 8px;
-	}
-	.brd #compose-thread button {
-		font: inherit;
-		padding: 0 18px;
-	}
-	.brd #compose-thread .err,
-	.brd #compose-thread .note {
-		color: #b00;
-		font-size: 11px;
-		align-self: center;
-	}
-	.brd #compose-thread .note {
-		color: #525252;
-	}
-	.brd #compose-thread .say-expand {
-		position: absolute;
-		top: -12px;
-		right: 6px;
-		min-height: 0;
-		width: 30px;
-		height: 22px;
-		line-height: 1;
-		padding: 0;
-		border: 1px solid #bbb;
-		background: #fff;
-		color: #222;
-		cursor: pointer;
-	}
-	.brd #refs-thread:empty {
-		display: none;
-	}
-	.brd #refs-thread {
-		flex-shrink: 0;
-		padding: 4px 16px;
-		font-size: 11px;
-		border-top: 1px solid #eee;
-		display: flex;
-		gap: 6px 14px;
-		flex-wrap: wrap;
-		background: #fff;
-	}
-	.brd #refs-thread .ref.miss {
-		color: #c22;
-		border-bottom-style: solid;
-	}
-	.brd #refs-thread .dim {
-		border: 0;
-	}
-	.brd #board > .slot.conv > .write-area,
+	.brd #board > .desk-chat > .write-area,
 	.brd #board > .slot.opened > .write-area {
 		flex: 0 0 auto;
 	}
-	/* Two boxes share the width, so each form is two rows: the text area alone at the full inner width, then the
+	/* A desktop's box is two rows: the text area alone at the full inner width, then the
 	   label at the left and the buttons at the right with the error or note between. In one row a 400 px form left
 	   the text area 125 px once a draft count and send stood beside it (measured at 1261, 2026-12-01). */
-	.brd #board > .slot.conv #compose,
-	.brd #compose-thread {
+	.brd #board > .desk-chat #compose,
+	.brd #board > .slot.opened #compose {
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 6px 10px;
 	}
-	.brd #board > .slot.conv #compose .say-wrap,
-	.brd #compose-thread .say-wrap {
+	.brd #board > .desk-chat #compose .say-wrap,
+	.brd #board > .slot.opened #compose .say-wrap {
 		order: 0;
 		flex: 1 0 100%;
 	}
-	.brd #board > .slot.conv #compose > label,
-	.brd #compose-thread > label {
+	.brd #board > .desk-chat #compose > label,
+	.brd #board > .slot.opened #compose > label {
 		order: 1;
 		margin-right: auto;
 	}
-	.brd #board > .slot.conv #compose > .err,
-	.brd #board > .slot.conv #compose > .note,
-	.brd #compose-thread > .err,
-	.brd #compose-thread > .note {
+	.brd #board > .desk-chat #compose > .err,
+	.brd #board > .desk-chat #compose > .note,
+	.brd #board > .slot.opened #compose > .err,
+	.brd #board > .slot.opened #compose > .note {
 		order: 1;
 		flex: 1 1 0;
 		min-width: 0;
 	}
-	.brd #board > .slot.conv #compose > button,
-	.brd #compose-thread > button {
+	.brd #board > .desk-chat #compose > button,
+	.brd #board > .slot.opened #compose > button {
 		order: 2;
 		min-height: 28px;
 		padding: 0 12px;
@@ -3140,5 +3268,404 @@
 		width: 44px;
 		height: 44px;
 		transform: translateX(-50%);
+	}
+}
+/* The thread's wish on top, one line until tapped; under a letter, what it changed on the wish; a pick lights
+   what it touched (12798, 12809, 12822). */
+.brd .wish-top {
+	margin: 0;
+	padding: 0;
+	border: 1px solid #ddd;
+	border-left: 2px solid var(--h);
+	background: color-mix(in srgb, var(--h), white 96%);
+	overflow-wrap: anywhere;
+}
+.brd .wish-top .versions {
+	display: block;
+	margin-top: 6px;
+	border: 0;
+	padding: 0;
+	background: none;
+	color: #595959;
+	font: inherit;
+	text-decoration: underline dotted;
+	cursor: pointer;
+}
+.brd .wish-top .versions[aria-pressed='true'] {
+	color: var(--h);
+}
+.brd .wish-top .headline-moved {
+	margin-top: 4px;
+	padding-left: 6px;
+	border-left: 2px solid #ddd;
+	color: #777;
+}
+.brd .wish-top .headline-moved small {
+	display: block;
+}
+.brd .wish-top-rows {
+	list-style: none;
+	/* beneath the headline, offset right: the headline is the thing the rows belong to (12832) */
+	margin: 6px 0 0 14px;
+	padding: 0;
+	display: grid;
+	font-size: 12px;
+}
+.brd .wish-top-rows > li {
+	padding: 3px 4px;
+	border-top: 1px solid #e6e6e6;
+}
+.brd .wish-top-rows .row-pick {
+	display: grid;
+	grid-template-columns: 1.6em minmax(0, 1fr);
+	gap: 4px;
+	width: 100%;
+	min-height: 0;
+	border: 0;
+	padding: 0;
+	background: none;
+	color: inherit;
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+.brd .wish-top-rows .n {
+	color: #777;
+	font-variant-numeric: tabular-nums;
+	text-align: right;
+}
+.brd .wish-top-rows > li.lit,
+.brd .wish-top-rows > li.picked {
+	background: color-mix(in srgb, var(--h), white 84%);
+}
+.brd .wish-top-rows > li.picked {
+	outline: 1px solid var(--h);
+}
+.brd .rows-met {
+	margin-top: 4px;
+	font-size: 12px;
+}
+.brd .rows-met summary {
+	color: #2f7d32;
+	cursor: pointer;
+}
+.brd .wish-top .row-letter {
+	color: inherit;
+	text-decoration: underline dotted;
+}
+/* a row's letter that lives in another thread: its sender and words, read in place */
+.brd .wish-top .row-letter-away q {
+	color: #333;
+}
+.brd .letter-change {
+	display: block;
+	margin-top: 3px;
+	border: 0;
+	padding: 0;
+	background: none;
+	color: #595959;
+	font: inherit;
+	font-size: 12px;
+	text-align: left;
+	cursor: pointer;
+}
+.brd .letter-change span {
+	color: var(--h);
+}
+.brd .letter-change[aria-pressed='true'] {
+	color: var(--h);
+	font-weight: 600;
+}
+.brd .thread-node.wish-lit .node,
+.brd .thread-node.wish-picked .node {
+	background: color-mix(in srgb, var(--h), white 86%);
+}
+.brd .thread-node.wish-picked .node {
+	outline: 1px solid var(--h);
+}
+/* The wish is one line until tapped, at every width (12822): the count and the headline, pinned over the
+   letters as the pane scrolls. The pane's top padding is 16px on a desktop and 12px on a phone. */
+.brd .wish-tops {
+	position: sticky;
+	top: -16px;
+	z-index: 3;
+	background: #fff;
+}
+.brd .wish-pin {
+	display: flex;
+	gap: 6px;
+	align-items: baseline;
+	width: 100%;
+	min-height: 36px;
+	padding: 7px 8px;
+	border: 0;
+	background: none;
+	font: inherit;
+	text-align: left;
+	color: inherit;
+	cursor: pointer;
+}
+.brd .wish-pin .pin-count {
+	flex: none;
+	font-size: 12px;
+	color: #595959;
+	font-variant-numeric: tabular-nums;
+}
+.brd .wish-pin .pin-line {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	white-space: nowrap;
+	text-overflow: ellipsis;
+	font-weight: 600;
+}
+.brd .wish-pin::after {
+	content: '▾';
+	flex: none;
+	color: #595959;
+}
+.brd .wish-top.open .wish-pin::after {
+	content: '▴';
+}
+/* a grid item sizes to its unwrapped text unless told otherwise: the one-line headline would widen the timeline */
+.brd .wish-tops,
+.brd .wish-top {
+	min-width: 0;
+}
+.brd .wish-top .wish-line {
+	margin: 0 0 4px;
+	font-size: 12px;
+	color: #444;
+}
+.brd .wish-top .all-rows {
+	display: block;
+	margin-top: 4px;
+	border: 0;
+	padding: 0;
+	background: none;
+	color: #595959;
+	font: inherit;
+	font-size: 12px;
+	text-decoration: underline dotted;
+	cursor: pointer;
+}
+.brd .wish-top .wish-body {
+	max-height: 60vh;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	padding: 0 8px 8px;
+}
+/* a row's story: when it was asked, each rewording with the words it replaced, where it stands */
+.brd .row-story {
+	list-style: none;
+	margin: 2px 0 4px 22px;
+	padding: 0 0 0 8px;
+	border-left: 1px solid #ccc;
+	font-size: 12px;
+	color: #595959;
+}
+.brd .row-story > li {
+	margin: 2px 0;
+}
+.brd .row-story .verb {
+	color: #333;
+}
+.brd .wish-top-rows .row-tag {
+	margin-left: 6px;
+	color: var(--h);
+	font-size: 11px;
+}
+.brd .row-story del {
+	display: block;
+	color: #777;
+}
+@media (max-width: 799px) {
+	.brd .wish-tops {
+		top: -12px;
+	}
+	/* room under the open wish for the letter a pick connects it to, above the composer */
+	.brd .wish-top .wish-body {
+		max-height: 40vh;
+	}
+}
+/* an address in a message: opens in a new tab; a long one wraps anywhere rather than widening the card */
+.brd .msg-link {
+	color: inherit;
+	text-decoration: underline;
+	text-underline-offset: 2px;
+	overflow-wrap: anywhere;
+}
+
+/* What the box's message is about (board-lens, his rules 1 and 2): a dot in the gutter of the message, ask or thread
+   title it answers, and a rail down toward the one box; the box carries a stub and an x on its edge in the same colour
+   (Composer.svelte). Never a row of its own. None of these elements is sticky: `position: relative` on them is safe. */
+.brd .about-on {
+	position: relative;
+}
+.brd .about-dot {
+	position: absolute;
+	inset: 0;
+	border: 1.5px solid var(--dot, #171717);
+	pointer-events: none;
+}
+/* In the chat (reply-look): no dot. A line leaves the message's time at its left, turns down the gutter and runs into
+   the box's left edge, which takes the same colour: one line from the message to the box, at every width. The gutter
+   is 20 px wide at 390 and at 1440, and the box's left edge stands where it starts (Composer.svelte, `pointed`). The
+   chat's list is at least as tall as its pane, so the line reaches the box with no gap; `overflow-y: clip` ends it
+   there (it makes no scroll container, so the pane's scrollHeight and any sticky child are untouched). Letters in a
+   thread column carry the dot only. */
+.brd .you {
+	overflow-y: clip;
+}
+/* a phone's chat: the list fills its pane, so its end is the box's top */
+.brd .conversation-sheet > .messages {
+	display: flex;
+	flex-direction: column;
+}
+.brd .conversation-sheet > .messages > .you {
+	flex: 1 0 auto;
+	width: 100%;
+	box-sizing: border-box;
+}
+.brd .you article .about-dot {
+	right: auto;
+	bottom: auto;
+	left: -20px;
+	top: 7px;
+	width: 16px;
+	height: 9px;
+	box-sizing: border-box;
+	border: solid var(--dot, #171717);
+	border-width: 1px 0 0 1px;
+	border-top-left-radius: 6px;
+	background: transparent;
+}
+.brd .you article .about-dot::after {
+	content: '';
+	position: absolute;
+	left: -1px;
+	top: 100%;
+	width: 1px;
+	height: 100vh;
+	background: var(--dot, #171717);
+}
+/* the message answered: its own rule takes the line's colour */
+.brd .you article.about-on .body {
+	border-left-color: var(--dot, #171717);
+}
+.brd .heading .about-title {
+	flex: none;
+	width: 22px;
+	height: 22px;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	cursor: pointer;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+}
+.brd .heading .about-title i {
+	width: 9px;
+	height: 9px;
+	border-radius: 50%;
+	border: 1.5px solid var(--h);
+	box-sizing: border-box;
+}
+.brd .heading .about-title[aria-pressed='true'] i,
+.brd .heading .about-title:hover i {
+	background: var(--h);
+}
+/* the stub joins the chat's line only when the thing answered stands in the chat; an ask in the list has no line */
+.brd:has(.you .about-on) #compose .about-stub {
+	display: block;
+}
+/* The box: its border takes the colour, and what it answers stands on its top edge as a legend, with the x at its
+   end. No bar over the box, no disc on its corner. */
+.brd #compose.about {
+	border-top-width: 0;
+}
+.brd #compose.about textarea {
+	border-color: var(--h);
+	padding-top: 11px;
+}
+.brd #compose.about textarea:focus {
+	outline: none;
+	box-shadow: inset 0 0 0 1px var(--h);
+}
+.brd #compose.about .say-expand {
+	border-color: var(--h);
+}
+.brd #compose .about-stub {
+	display: none;
+	position: absolute;
+	left: 0;
+	bottom: 100%;
+	width: 1px;
+	height: 18px;
+	background: var(--h);
+	pointer-events: none;
+}
+.brd #compose .about-tag {
+	position: absolute;
+	left: 8px;
+	top: -8px;
+	z-index: 1;
+	display: flex;
+	align-items: center;
+	gap: 5px;
+	max-width: calc(100% - 60px);
+	height: 16px;
+	padding: 0 2px 0 5px;
+	background: #fff;
+	color: #60584d;
+	font:
+		11px/16px system-ui,
+		sans-serif;
+	letter-spacing: 0.02em;
+}
+.brd #compose .about-tag b {
+	flex: none;
+	color: var(--h);
+	font-weight: 600;
+}
+.brd #compose .about-words {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.brd #compose .about-x {
+	position: relative;
+	flex: none;
+	width: 16px;
+	height: 16px;
+	min-height: 0;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: var(--h);
+	font:
+		15px/16px system-ui,
+		sans-serif;
+	text-align: center;
+	cursor: pointer;
+}
+.brd #compose .about-x:hover,
+.brd #compose .about-x:focus-visible {
+	color: #fff;
+	background: var(--h);
+	border-radius: 2px;
+}
+/* a thumb needs 44 by 44; the mark keeps its size */
+@media (max-width: 799px) {
+	.brd #compose .about-x::after {
+		content: '';
+		position: absolute;
+		left: 50%;
+		top: 50%;
+		width: 44px;
+		height: 44px;
+		transform: translate(-50%, -50%);
 	}
 }

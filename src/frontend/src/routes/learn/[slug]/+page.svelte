@@ -1,21 +1,25 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
+	import { searchMetadata } from '$lib/searchMetadata';
 	import { SOCIAL_IMAGE } from '$lib/seo';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
 	let topic = $derived(data.topic);
+	let description = $derived(
+		searchMetadata(`/learn/${topic.slug}`)?.description ?? topic.description
+	);
 	let pageTitle = $derived(`${topic.title} · brnrd`);
 </script>
 
 <svelte:head>
 	<title>{pageTitle}</title>
-	<meta name="description" content={topic.description} />
+	<meta name="description" content={description} />
 	<meta property="og:title" content={pageTitle} />
-	<meta property="og:description" content={topic.description} />
+	<meta property="og:description" content={description} />
 	<meta property="og:image" content={SOCIAL_IMAGE} />
 	<meta name="twitter:title" content={pageTitle} />
-	<meta name="twitter:description" content={topic.description} />
+	<meta name="twitter:description" content={description} />
 </svelte:head>
 
 <div class="mx-auto max-w-3xl p-5 sm:p-6">
@@ -73,6 +77,30 @@
 								{/each}
 							</ul>
 						{/if}
+						{#if section.comparison}
+							<table
+								class="mt-5 w-full table-fixed text-left text-sm text-stone-400"
+								aria-labelledby={`section-${section.heading.toLowerCase().replaceAll(/[^a-z0-9]+/g, '-')}`}
+							>
+								<thead class="text-stone-300">
+									<tr>
+										<th scope="col" class="w-1/3 py-2 pr-3">Tool</th>
+										<th scope="col" class="py-2">Workflow</th>
+									</tr>
+								</thead>
+								<tbody>
+									{#each section.comparison as { tool, url, workflow } (tool)}
+										<tr class="border-t border-stone-800 align-top">
+											<th scope="row" class="py-2 pr-3 font-normal">
+												<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- an external source -->
+												<a href={url} class="text-sky-400 underline underline-offset-2">{tool}</a>
+											</th>
+											<td class="py-2">{workflow}</td>
+										</tr>
+									{/each}
+								</tbody>
+							</table>
+						{/if}
 					</section>
 				{/each}
 			</div>
@@ -82,9 +110,8 @@
 					where brnrd fits
 				</p>
 				<p class="mt-2 text-sm leading-relaxed text-stone-400">
-					brnrd keeps persistent identity, project context and routing above bounded coding-harness
-					runs. The open-source resident executes on your machine; brnrd.dev is an optional control
-					plane for hosted reach and coordination.
+					{topic.relationship ??
+						'brnrd keeps persistent identity, project context and routing above bounded coding-harness runs. The open-source resident executes on your machine; brnrd.dev is an optional control plane for hosted reach and coordination.'}
 				</p>
 				<div class="mt-4 flex flex-wrap gap-4 font-mono text-[11px]">
 					<a class="text-sky-400 underline underline-offset-2" href={resolve('/')}>see brnrd →</a>

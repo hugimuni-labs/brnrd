@@ -12,7 +12,10 @@ before(async () => (B = await open()));
 after(() => B?.close());
 
 const ready = () =>
-	B.page.waitForSelector('.brd .column.threadcol', { state: 'attached', timeout: 60_000 });
+	B.page.waitForSelector('.brd:not([data-partial]) #overview', {
+		state: 'attached',
+		timeout: 60_000
+	});
 const newer = () => B.page.evaluate(() => (window.__board.newer = true));
 const mark = () => B.page.evaluate(() => (window.__same = 1));
 const state = () =>
@@ -67,7 +70,7 @@ test('a reply in progress comes back after a reload', async () => {
 		'Use the parser grammar from the previous release.'
 	);
 	assert.equal(await B.page.evaluate(() => window.__board.answering), 'w-charlie0000000');
-	await B.page.getByRole('button', { name: 'cancel', exact: true }).click();
+	await B.page.getByRole('button', { name: 'Drop what this is about' }).click();
 });
 
 test('a failed fetch with a newer page out makes the mark loud, and still no reload', async () => {
@@ -110,8 +113,8 @@ test('keep seven drafts, reload, reopen one and send it as a closed envelope', a
 		await assertShelf();
 		await pick.filter({ hasText: 'Thought 7' }).click();
 		assert.equal(await editor.inputValue(), 'Thought 7');
-		await page.getByRole('button', { name: 'send', exact: true }).click();
-		await page.locator('[data-letter="letter:test:1"] [data-state="sent"]').waitFor();
+		await page.getByRole('button', { name: /^send(?: to .+)?$/ }).click();
+		await page.locator('.desk-chat [data-letter="letter:test:1"]').waitFor();
 		assert.equal(loom.sent[0].body, 'Thought 7');
 		const saved = loom.drafts.find((entry) => entry.body === 'Thought 7');
 		assert.equal(loom.sent[0].from_draft, saved.id);
@@ -127,7 +130,10 @@ test('typing stays local until five seconds of quiet', async () => {
 	const board = await open();
 	try {
 		const { page, loom } = board;
+		// An installed clock still runs with real time. Paused, only runFor moves it: on a slow runner the
+		// real milliseconds after runFor(4999) used to reach the fifth second and save the draft early.
 		await page.clock.install();
+		await page.clock.pauseAt(Date.now() + 1000);
 		await page.locator('#say').fill('a few words');
 		await page.clock.runFor(4000);
 		await page.locator('#say').fill('a few more words');
@@ -150,7 +156,7 @@ test('typing during a draft send keeps the next letter separate', async () => {
 	try {
 		const { page, loom } = board;
 		const editor = page.locator('#say');
-		const send = page.getByRole('button', { name: 'send', exact: true });
+		const send = page.getByRole('button', { name: /^send(?: to .+)?$/ });
 		await editor.fill('First letter');
 		await page.getByRole('button', { name: 'Stash this message' }).click();
 		await page.locator('.draft-pick').filter({ hasText: 'First letter' }).click();
@@ -166,10 +172,10 @@ test('typing during a draft send keeps the next letter separate', async () => {
 		await first;
 		await editor.fill('Second letter');
 		release();
-		await page.locator('[data-letter="letter:test:1"] [data-state="sent"]').waitFor();
+		await page.locator('.desk-chat [data-letter="letter:test:1"]').waitFor();
 		assert.equal(await editor.inputValue(), 'Second letter');
 		await send.click();
-		await page.locator('[data-letter="letter:test:2"] [data-state="sent"]').waitFor();
+		await page.locator('.desk-chat [data-letter="letter:test:2"]').waitFor();
 		assert.deepEqual(
 			loom.sent.map((letter) => letter.body),
 			['First letter', 'Second letter']

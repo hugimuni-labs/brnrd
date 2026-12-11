@@ -145,21 +145,27 @@ def ingest(home, name, fm, attachments, authorize=None):
     if action is not None:
         _ingest_ask_action(home, name, fm, facts, source, source_id, action, authorize)
         return
-    binding = reply_for_message(facts, source.data['channel'] if source else fm['to'],
-                                source.data.get('re') if source else fm.get('re'))
+    answered = source.data.get('re') if source else fm.get('re')
+    placed = {}
+    binding = (reply_for_letter(facts, answered)
+               or reply_for_message(facts, source.data['channel'] if source else fm['to'], answered))
     if source is None:
         platform, chat = channel_parts(fm['to'], home)
         raw_sender = fm.get('from', '')
         sender = _sender(home, platform, raw_sender.partition(':')[2]
                          if raw_sender.startswith(platform + ':') else None)
         clean = clean_accepts(home.root / 'self', fm['kind'], fm.get('refs', '').split(), fm['body'])
-        # A connector may name the thread a letter was written on; else route it.
-        to = (f"thread:{fm['thread']}" if fm.get('thread') else
+        # A connector may name the thread a letter was written on; else route it. A reply written in the
+        # conversation (the main thread) goes where the letter it answers lives, as a chat's reply does.
+        to = (f"thread:{fm['thread']}" if fm.get('thread') and not (binding and fm['thread'] == home.main_thread()) else
               route_bare(facts, f'{platform}/{chat}', binding[1] if binding else None,
                          home.main_thread()))
-        # A bare yes in reply to a delivery letter is the agree it asked for.
-        if not fm.get('verdict') and binding and sender.startswith('person:'):
-            fm = dict(fm, **_agree(facts, binding[0], fm['body']))
+        # A bare yes is the agree or the answer it can only mean, the newest when it is safe to guess (oks.py).
+        if sender.startswith('person:'):
+            from .oks import ok_of
+            placed = ok_of(home, facts, sender, binding[0] if binding else None, fm)
+            if 'verdict' in placed:
+                fm = dict(fm, verdict=placed['verdict'], wish=placed['wish'])
         # A verdict belongs to the thread that owns its wish, wherever it was given.
         owner = wishes(facts).get(fm.get('wish')) if fm.get('verdict') and sender.startswith('person:') else None
         if owner is not None and home.routable(owner.thread):
@@ -219,6 +225,8 @@ def ingest(home, name, fm, attachments, authorize=None):
         # A ref that names nothing never refuses the person's letter: it lands without that link.
         from .lifecycle import main_snapshot
         links, misses = link(facts, main_snapshot(home), fm['body'])
+        if placed.get('answers'):
+            links = [*links, placed['answers']]
         if links:
             data['links'] = links
         if misses:
@@ -261,6 +269,14 @@ def ingest(home, name, fm, attachments, authorize=None):
             fresh = read_facts(home)
             route_header(home, fresh, next(f for f in fresh if f.id == letter_id),
                          'thread' if fm.get('thread') else 'reply')
+    if placed.get('took') or placed.get('which'):
+        from .oks import open_which, tell_took
+        facts = read_facts(home)
+        letter = next(f for f in facts if f.id == letter_id)
+        if placed.get('which'):
+            open_which(home, facts, placed['which'], letter, source.data.get('channel'))
+        else:
+            tell_took(home, facts, placed['took'], letter, source.data.get('channel'))
     if draft_id := source.data.get("from_draft"):
         append(home, Fact(kind="draft.sent", by=source.data["from"], id=f"draft.sent:{draft_id}",
                           data={"id": draft_id, "letter": letter_id}, after=(letter_id,)))
@@ -299,7 +315,7 @@ def ingest(home, name, fm, attachments, authorize=None):
 
 def _ingest_ask_action(home, name, fm, facts, source, source_id, action, authorize):
     """The typed action binds to the ask without becoming an ordinary person reply."""
-    from .ask_actions import apply_ask_action, check_action
+    from .ask_actions import action_message_id, answer_matches, apply_ask_action, check_action, resident_close
     from .board import person_of
     from .connector_ownership import require
     from .lifecycle import main_snapshot
@@ -316,7 +332,25 @@ def _ingest_ask_action(home, name, fm, facts, source, source_id, action, authori
         if not sender.startswith("person:"):
             return
         found = wishes(facts)
-        head = waits_on(found, main_snapshot(home), include_deferred=True).get(wish)
+        close = None
+        if action == "reopen":
+            from .project import reply_channels
+
+            item = found.get(wish)
+            if not (close := resident_close(item)):
+                return
+            chats = reply_channels(facts, home)
+            target = next((chats[s.letter] for s in reversed(item.says) if s.letter in chats), None)
+            head = person_dm(home, target) if target else "operator"
+            token = close["id"].removeprefix("wish.verdict:")
+            expected = action_message_id(wish, action, token)
+            if fm["id"].rsplit(":", 1)[-1] != expected:
+                return
+        else:
+            head = waits_on(found, main_snapshot(home), include_deferred=True).get(wish)
+        item = found.get(wish)
+        if not answer_matches(item, action, fm["id"].rsplit(":", 1)[-1]):
+            return
         if head == "operator":
             try:
                 head = "person:" + person_of(home, None)[0]
@@ -329,9 +363,12 @@ def _ingest_ask_action(home, name, fm, facts, source, source_id, action, authori
             "origin": f"{name}:{fm['id']}", "platform": platform, "chat": chat, "channel": fm["to"],
             "from": sender, "text": fm["body"], "to": f"thread:{found[wish].thread}", "blobs": [],
             "label": {"taint": False, "audience": ["self"]}, "wish": wish, "ask_action": action,
+            **({"close": close["id"]} if close else {}),
+            **({"presentation": item.presentation} if item and item.presentation else {}),
         }))
     require(home, name, authorize)
-    apply_ask_action(home, source.data["wish"], action, request_id=source.id)
+    apply_ask_action(home, source.data["wish"], action, request_id=source.id,
+                     close=source.data.get("close"), source=source)
 
 
 def heard(home, letter_id, data):
@@ -495,16 +532,27 @@ def _speech(facts, channel, kind):
             yield fact.data, letter, thread
 
 
-AGREE = frozenset({'ok', 'okay', 'yes', 'y', 'accept', 'accepted', 'agree', 'lgtm', 'good', 'done', '+1', '👍', '✅'})
+def reply_for_letter(facts, letter_id):
+    """The letter a ledger id names and its thread: the board answers the letter it shows, whatever door it left by.
 
-
-def _agree(facts, letter, body) -> dict:
-    """``{verdict, wish}`` when ``body`` is a bare yes to a letter that delivered one wish."""
-    if body.strip().strip('.!').lower() not in AGREE:
-        return {}
-    found = wishes(facts)
-    delivered = [i for i in letter.data.get('links') or () if i in found and found[i].state in {'delivered', 'expired'}]
-    return {'verdict': 'agree', 'wish': delivered[0]} if len(delivered) == 1 else {}
+    A letter of a strand lives in that strand's thread, one the loom wrote in the home thread, a person's in the
+    thread it was sent to. None when no accepted letter has that id (a channel's native id falls to the receipts).
+    """
+    if not letter_id:
+        return None
+    ordered = union(facts)
+    letter = next((f for f in fold(ordered).accepted
+                   if f.kind == 'letter' and str(f.data.get('id') or f.id) == str(letter_id)), None)
+    if letter is None:
+        return None
+    if letter.by.startswith('strand:'):
+        thread = sender_threads(ordered).get(letter.by.removeprefix('strand:'))
+    elif letter.by.startswith('loom:'):
+        thread = HOME_THREAD
+    else:
+        to = str(letter.data.get('to') or '')
+        thread = to.removeprefix('thread:') if to.startswith('thread:') else None
+    return letter, thread
 
 
 def reply_for_message(facts, channel, message_id):

@@ -1,15 +1,16 @@
 <script lang="ts">
+	import { threadColour } from '../text.ts';
 	import { board } from './board.svelte.ts';
 	import Mark from '../../Mark.svelte';
 	import CallCard from './CallCard.svelte';
 	import DraftComments from './DraftComments.svelte';
 	import Face from './Face.svelte';
 	import { tick, untrack } from 'svelte';
-	// `box` is set only where two boxes stand on one screen (a desktop's conversation and its opened thread): the
-	// thread's box suffixes its ids (the conversation's keeps the bare ones), and the live text shows in the box of its
-	// own thread only. Without it nothing here differs.
-	let { thread, box, onPull }: { thread?: string; box?: string; onPull?: () => void } = $props();
-	const sfx = $derived(box === 'thread' ? '-thread' : '');
+	// One write box on the screen at every width (board-lens, his rule 1): it always says "to brnrd" and never follows
+	// the screen. `thread` is set where the box stands under a thread (a phone's sheet, or a narrow desktop's thread
+	// column): there the thread's dot is lit until he drops it. What a message is about is a dot (rule 2): a stub and
+	// an x on the box's edge in the thread's colour, and the dot on the message, ask or title it answers.
+	let { thread, onPull }: { thread?: string; onPull?: () => void } = $props();
 	const b = board();
 	const freshCard = $derived(
 		b.fresh ? (b.lists.asks.find((c) => c.call.wish === b.fresh) ?? null) : null
@@ -25,37 +26,37 @@
 			card.call.delivery_id
 		);
 	};
-	// the thread on the screen (Board.onScreen), else the conversation
-	const mine = $derived(thread ?? b.onScreen ?? 'inbox');
-	// the conversation's box also holds a draft whose thread has no box on the screen
-	const owns = $derived(
-		!box ||
-			(b.draftThread ?? b.onScreen ?? 'inbox') === mine ||
-			(mine === 'inbox' && (b.draftThread ?? 'inbox') !== b.third)
+	const text = $derived(b.draft);
+	const answering = $derived(b.answering);
+	// where the letter goes: the dot's thread, else the thread this box stands under, else the conversation
+	const target = $derived(b.draftThread ?? thread ?? 'inbox');
+	const threadTarget = $derived(target !== 'inbox' ? target : null);
+	const callLine = (wish: string | null) =>
+		wish ? b.lists.asks.find(({ call }) => call.wish === wish)?.call.line : undefined;
+	// What the dot is on, in words for a screen reader and the x's title only: never a row on the screen.
+	const about = $derived(
+		b.replying
+			? b.replying.line
+			: answering
+				? callLine(answering) || 'the ask'
+				: b.armed
+					? callLine(b.armed) || 'the delivery'
+					: threadTarget
 	);
-	const text = $derived(owns ? b.draft : '');
-	const answering = $derived(owns ? b.answering : null);
-	const answerLine = $derived(
-		answering ? b.lists.asks.find(({ call }) => call.wish === answering)?.call.line : undefined
-	);
-	const target = $derived(
-		box
-			? owns
-				? (b.draftThread ?? mine)
-				: mine
-			: (b.draftThread ?? thread ?? b.onScreen ?? undefined)
-	);
+	const aboutColour = $derived(threadColour(target));
+	// A dot that stands on something in the chat (a message, an ask, a delivery), not on a thread's title: its line
+	// runs down the chat's gutter into the box's left edge, and on a phone the box takes the full width for it.
+	const pointed = $derived(!!(b.replying || answering || b.armed));
 	const typed = (value: string) => {
 		b.force = false;
-		if (box && !owns) void b.saveDraft(true);
-		b.typeDraft(value, box ? mine : thread);
+		b.typeDraft(value, thread);
 		if (b.draft.includes('&') && !b.beads) void b.wantBeads();
 	};
 	let expanded = $state(false);
 	// The shelf holds the stashed messages only. The one in the box is saved too, after a pause, but listing it there
 	// put a row under his finger and its drop emptied the box (his phone, 2026-11-30 12:17Z).
 	const stashed = $derived(
-		(box ? b.draftsOf(mine) : b.draftsHere).filter((d) => d.id !== b.draftId)
+		b.draftItems.filter((d) => d.id !== b.draftId).sort((a, c) => a.at.localeCompare(c.at))
 	);
 	const count = $derived(stashed.length);
 	const chosen = $derived(b.draftItems.find((d) => d.id === b.draftId));
@@ -73,6 +74,14 @@
 			: b.clearDraft();
 	let ta: HTMLTextAreaElement | undefined = $state();
 	let area: HTMLDivElement | undefined = $state();
+	// Files (self threads/web-files): the picker (a phone offers its photos and camera there) or a pasted image.
+	let picker: HTMLInputElement | undefined = $state();
+	const paste = (e: ClipboardEvent) => {
+		const files = [...(e.clipboardData?.files ?? [])];
+		if (!files.length) return;
+		e.preventDefault();
+		b.attach(files, true);
+	};
 	// The shelf folds when he presses or focuses something outside the composer. Not on focusout: Safari gives a
 	// tapped button no focus, so a tap on a stashed row blurred the box with nowhere to go, the shelf folded under
 	// his finger and the row was never picked (his phone, 2026-11-30).
@@ -131,7 +140,7 @@
 	const holdEnd = () => clearTimeout(holdTimer);
 	const sendAs = (aside: boolean) => {
 		closeMenu();
-		if (owns) void b.send(box ? mine : thread, aside ? { aside } : undefined);
+		void b.send(thread, aside ? { aside } : undefined);
 	};
 	const menuKey = (e: KeyboardEvent) => {
 		const items = [...(sendWrap?.querySelectorAll<HTMLButtonElement>('[role=menuitem]') ?? [])];
@@ -183,6 +192,10 @@
 	// The box grows with the text up to six lines, then scrolls inside itself. A pane above it that was at its end
 	// stays at its end, so the letter he is answering does not slide under the growing box.
 	const LINES = 6;
+	// From the second line the box takes a row of its own and the buttons go under it (a phone, board.css): at 390 px
+	// they left it 45% of the width, 14 characters a line (his phone, 2026-12-02 14:33Z). It goes back only when the
+	// box empties, so a text that fits one wide line does not flip the row back and forth.
+	let multi = $state(false);
 	const fit = () => {
 		if (!ta) return;
 		const before = ta.offsetHeight;
@@ -198,6 +211,8 @@
 		const pad = parseFloat(css.paddingTop) + parseFloat(css.paddingBottom);
 		const cap = parseFloat(css.lineHeight) * LINES + pad + border;
 		ta.style.height = Math.min(ta.scrollHeight + border, cap) + 'px';
+		if (!ta.value.trim()) multi = false;
+		else if (ta.scrollHeight + border > parseFloat(css.lineHeight) + pad + border + 4) multi = true;
 		const grew = ta.offsetHeight - before;
 		if (grew) for (const el of held) el.scrollTop += grew;
 	};
@@ -205,6 +220,12 @@
 		void text;
 		void ta;
 		fit();
+	});
+	$effect(() => {
+		// the row moved: the box has a new width, so its height is measured again
+		void multi;
+		void pointed;
+		void tick().then(fit);
 	});
 	$effect(() => {
 		addEventListener('resize', fit);
@@ -227,8 +248,7 @@
 	};
 	const closePage = () => paged?.close();
 	const pageSend = async () => {
-		if (!owns) return;
-		await b.send(box ? mine : thread);
+		await b.send(thread);
 		if (!b.draft.trim()) closePage();
 	};
 	const pageKeep = () => {
@@ -261,7 +281,6 @@
 		const n = b.focusAsk;
 		if (n === pressed || !ta) return;
 		pressed = n;
-		if (!owns) return;
 		ta.focus();
 		ta.setSelectionRange(ta.value.length, ta.value.length);
 	});
@@ -278,7 +297,7 @@
 		}
 	}}
 >
-	{#if freshCard && (box ? box === 'conv' : !thread)}
+	{#if freshCard && !thread}
 		<div class="fresh" data-fresh={freshCard.call.wish}>
 			<CallCard
 				call={freshCard.call}
@@ -345,7 +364,7 @@
 			{#if chosen?.comments?.length}<DraftComments comments={chosen.comments} />{/if}
 		</section>
 	{/if}
-	{#if owns && b.refs.length}<div id={'refs' + sfx}>
+	{#if b.refs.length}<div id="refs">
 			<span class="dim">refs</span>
 			{#each b.refs as r (r.t)}{#if r.id}<button
 						type="button"
@@ -378,34 +397,75 @@
 			}}><i></i></button
 		>
 	{/if}
-	{#if answering}
-		<div class="answer-context">
-			<span id={'answer-context' + sfx}>Answering: {answerLine || answering}</span>
-			<button
-				type="button"
-				onclick={() => {
-					b.answering = null;
-					b.keep();
-				}}>cancel</button
-			>
-		</div>
-	{/if}
+	{#if b.attached.length || b.fileNote}<div class="attached" id="attached">
+			{#each b.attached as a (a.id)}<span class="attached-file"
+					>{#if a.file.type.startsWith('image/')}<img src={a.url} alt={a.file.name} />{:else}<span
+							class="attached-name">{a.file.name}</span
+						>{/if}<button
+						type="button"
+						aria-label={'Remove ' + a.file.name}
+						disabled={b.sendingMessage}
+						onclick={() => b.unattach(a.id)}>×</button
+					></span
+				>{/each}
+			{#if b.fileNote}<span class="file-note" role="status">{b.fileNote}</span>{/if}
+		</div>{/if}
 	<form
-		id={'compose' + sfx}
+		id="compose"
+		class:multi={multi || pointed}
+		class:about={!!about}
+		class:pointed
+		style:--h={about ? aboutColour : undefined}
+		data-about={about ? target : undefined}
 		onsubmit={(e) => {
 			e.preventDefault();
-			if (owns) b.send(box ? mine : thread);
+			b.send(thread);
 		}}
 	>
-		<!-- the face at the left of the box on every screen (not a desktop's second box): a tap opens the brnrd chat -->
-		{#if box !== 'thread'}<Face onclick={() => b.go('inbox')} />{/if}
-		<label for={'say' + sfx}
-			>{answering ? 'answer' : target && target !== 'inbox' ? 'in ' + target : 'to brnrd'}</label
+		{#if about}<span id="about-what" hidden>About: {about}</span>{/if}
+		<!-- the face at the left of the box on every screen: a tap opens the brnrd chat -->
+		<Face onclick={() => b.go('inbox')} />
+		<label for="say">to brnrd</label>
+		<input
+			type="file"
+			multiple
+			hidden
+			bind:this={picker}
+			onchange={(e) => {
+				const input = e.currentTarget;
+				if (input.files?.length) b.attach(input.files);
+				input.value = '';
+			}}
+		/><button
+			type="button"
+			class="attach"
+			aria-label="Attach a file"
+			title="Attach a picture or a file, up to 10 MB"
+			disabled={b.sendingMessage}
+			onclick={() => picker?.click()}>+</button
 		>
 		<span class="say-wrap"
-			><textarea
-				id={'say' + sfx}
-				aria-describedby={answering ? 'answer-context' + sfx : undefined}
+			><!-- what the box answers, on its top edge (a legend, never a row of its own); the line from the chat meets
+			     the box's left edge at the stub -->{#if about}{#if pointed}<span
+						class="about-stub"
+						aria-hidden="true"
+					></span>{/if}<span class="about-tag"
+					><b aria-hidden="true">{pointed ? '↩' : 'about'}</b><span
+						class="about-words"
+						aria-hidden="true">{about}</span
+					><button
+						type="button"
+						class="about-x"
+						aria-label="Drop what this is about"
+						title={'About: ' + about + ' (Esc drops it)'}
+						onclick={() => {
+							b.dropAbout();
+							ta?.focus();
+						}}>×</button
+					></span
+				>{/if}<textarea
+				id="say"
+				aria-describedby={about ? 'about-what' : undefined}
 				rows="1"
 				bind:this={ta}
 				value={text}
@@ -417,16 +477,18 @@
 					// an answer starts with the kept-drafts shelf shut, so the ask stays in view above the box
 					if (!answering) expanded = true;
 				}}
-				placeholder={answering
-					? 'write your answer…'
-					: target && target !== 'inbox'
-						? 'write in ' + target + '…'
-						: 'write to brnrd…'}
+				placeholder="write to brnrd…"
 				oninput={(e) => typed(e.currentTarget.value)}
+				onpaste={paste}
 				onkeydown={(e) => {
 					if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
 						e.preventDefault();
-						if (owns) b.send(box ? mine : thread);
+						b.send(thread);
+					} else if (e.key === 'Escape' && b.about) {
+						// Esc drops the dot first; the desk's Esc (close the thread) waits for the next press
+						e.preventDefault();
+						e.stopPropagation();
+						b.dropAbout();
 					}
 				}}></textarea><button
 				type="button"
@@ -453,6 +515,7 @@
 		<span class="send-wrap" bind:this={sendWrap}
 			><button
 				class="send"
+				aria-label="send"
 				disabled={b.sendingMessage}
 				aria-haspopup="menu"
 				aria-expanded={menu}
@@ -479,7 +542,7 @@
 						e.preventDefault();
 						openMenu(true);
 					}
-				}}>send</button
+				}}><span>send</span></button
 			>{#if menu}<span
 					class="send-menu"
 					role="menu"
@@ -518,22 +581,15 @@
 			<div class="wp-body">
 				<div class="wp-top">
 					<button type="button" class="wp-back" onclick={closePage}>‹ back</button>
-					<span class="wp-where"
-						><b>{target && target !== 'inbox' ? target : 'to brnrd'}</b>{answering
-							? ' · answer'
-							: ''}</span
-					>
-					<button
-						type="button"
-						class="wp-send"
-						disabled={b.sendingMessage || !owns}
-						onclick={pageSend}>send</button
+					<span class="wp-where"><b>to brnrd</b>{about ? ' · about ' + about : ''}</span>
+					<button type="button" class="wp-send" disabled={b.sendingMessage} onclick={pageSend}
+						>send</button
 					>
 				</div>
 				<textarea
-					id={'say-page' + sfx}
+					id="say-page"
 					class="wp-text"
-					aria-label={target && target !== 'inbox' ? 'write in ' + target : 'write to brnrd'}
+					aria-label="write to brnrd"
 					bind:this={pageTa}
 					value={text}
 					placeholder="write…"
@@ -562,23 +618,59 @@
 </div>
 
 <style>
-	.answer-context {
+	.attached {
+		display: flex;
+		gap: 8px;
+		padding: 6px 8px 0;
+		overflow-x: auto;
+	}
+	.attached-file {
+		position: relative;
+		flex: none;
 		display: flex;
 		align-items: center;
-		justify-content: space-between;
-		gap: 8px;
-		padding: 4px 8px;
-	}
-	.answer-context span {
-		min-width: 0;
-		display: -webkit-box;
-		-webkit-box-orient: vertical;
-		-webkit-line-clamp: 2;
+		height: 56px;
+		max-width: 160px;
+		border: 1px solid #c9c1b5;
+		border-radius: 8px;
 		overflow: hidden;
-		overflow-wrap: anywhere;
+		background: #f6f2ec;
 	}
-	.answer-context button {
-		padding: 4px 8px;
-		border: 1px solid currentColor;
+	.attached-file img {
+		width: 56px;
+		height: 56px;
+		object-fit: cover;
+	}
+	.attached-name {
+		padding: 0 28px 0 8px;
+		font-size: 12px;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.attached-file button {
+		position: absolute;
+		top: 2px;
+		right: 2px;
+		width: 24px;
+		height: 24px;
+		border-radius: 12px;
+		border: 0;
+		background: rgb(37 33 29 / 0.75);
+		color: #fff;
+		font-size: 15px;
+		line-height: 1;
+	}
+	.file-note {
+		align-self: center;
+		color: #a3271c;
+		font-size: 13px;
+	}
+	.attach {
+		flex: none;
+		min-width: 32px;
+		min-height: 32px;
+		font-size: 20px;
+		line-height: 1;
 	}
 </style>

@@ -21,11 +21,9 @@ Conditions, one row each in ``KINDS``, resolve on any terminal outcome:
 - ``cond:<name>[,<name>…]`` or ``cond:all``: stands; ``outcome`` never resolves it.
   Each firing of a named condition (``conditions``) is its own notice to the
   parker's thread, so one park keeps receiving them until it is re-read.
-- ``file:<path>``: the path holds something. A body that starts a long command
-  itself runs ``(cmd; echo $? > <path>) &``, parks on the path and stops; the
-  jack holds it and the notice says what the file says. The shell creates the
-  file before it writes it, so an empty file is still pending. The loom reads the path on
-  its own machine, so it is absolute, and it is the room's machine.
+- ``file:<path>``: the path holds something. An empty file is still pending.
+  The loom reads the absolute path on its own machine. A ``job`` parks on
+  its exit file and adds the launcher PID so the loom can detect its death.
 
 A park that waits on someone (``TURNED``, or prose) also carries a ``turn``
 (config ``turn``): each time one passes while it still waits, the loom judges
@@ -48,8 +46,9 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
+from .clock import beside_z
 from .timers import parse_instant, stored_when
 
 #: A typed wait re-asks its thread after this long; ``--until`` overrides it.
@@ -263,13 +262,40 @@ def want(read) -> str:
     return f"{on} since {read['at']}" if on.startswith("ci:") else on
 
 
+def closed_parks(facts):
+    """``gone(read)``: true for a park its own thread recorded and then closed on.
+
+    A settled thread has no body to take a turn or read a notice, and its notices
+    climb to the opener, which cannot clear another thread's park (aside, 2026-12-02:
+    a prose park outlived its settle by a day of two-hourly turns). A thread reopened
+    after its close keeps its parks."""
+    from .ledger import kind_facts
+    closed: dict[str, str] = {}
+    for fact in kind_facts(facts, "thread.closed"):
+        thread = str(fact.data.get("thread") or "")
+        closed[thread] = max(closed.get(thread, ""), str(fact.at))
+    if not closed:
+        return lambda read: False
+    reopened: dict[str, str] = {}
+    for fact in kind_facts(facts, "thread.reopened"):
+        thread = str(fact.data.get("thread") or "")
+        reopened[thread] = max(reopened.get(thread, ""), str(fact.at))
+
+    def gone(read) -> bool:
+        thread = read.get("thread")
+        at = closed.get(thread) if thread else None
+        return bool(at) and at > str(read.get("at", "")) and reopened.get(thread, "") < at
+    return gone
+
+
 def unresolved(found, facts):
-    """Live waits that have yet to produce their terminal notice."""
+    """Live waits that have yet to produce their terminal notice, but a closed thread's own."""
     from .home import notice_id
     from .ledger import LedgerView, kind_facts
     ids = facts.by_id if isinstance(facts, LedgerView) else {f.id for f in kind_facts(facts, "letter")}
+    gone = closed_parks(facts)
     return [(wish, read) for wish, read in live(found)
-            if notice_id("wait", subject(wish, read)) not in ids]
+            if notice_id("wait", subject(wish, read)) not in ids and not gone(read)]
 
 
 def thread_lines(home, facts, thread):
@@ -282,6 +308,77 @@ def thread_lines(home, facts, thread):
         on = read["wait"].get("on") or read["reading"].removeprefix("waiting:").strip()
         lines.append(f"waiting: {wish.id} on {on} since {read['at']}")
     return lines
+
+
+#: A typed wait older than this is overdue: it shows by name, because it may be a wall worth testing.
+#: ``at:`` and ``cond:`` fire on their own and are never overdue.
+OVERDUE = {"ci:": timedelta(hours=2), "pr:": timedelta(days=2), "wish:": timedelta(days=3),
+           "letter:": timedelta(days=2), "file:": timedelta(hours=12)}
+#: The count line's buckets, in the order it names them.
+BUCKETS = ("on you", "on dates", "on CI/PRs", "on a thread", "on replies", "on jobs", "on conditions")
+
+
+def _bucket(on: str, found: dict, asks: dict[str, str]) -> str:
+    """Who a typed wait is on. A wish of the person's, or an ask that reaches them, is on them."""
+    if on.startswith("at:"):
+        return "on dates"
+    if on.startswith(("ci:", "pr:")):
+        return "on CI/PRs"
+    if on.startswith("letter:"):
+        return "on replies"
+    if on.startswith("file:"):
+        return "on jobs"
+    if on.startswith("cond:"):
+        return "on conditions"
+    target = found.get(on.removeprefix("wish:"))
+    if target is not None and (target.sender == "person"
+                               or not asks.get(target.id, "thread:").startswith("thread:")):
+        return "on you"
+    return "on a thread"
+
+
+def shown_lines(home, facts, thread, now: datetime | None = None) -> list[str]:
+    """The waits worth a line at a decision moment, and one count line for the rest (linking step 4).
+
+    A wait shows by name only when the body could act on it: a prose park, which the loom
+    cannot watch, so it is a wall the body assumed; or a typed wait past its ``OVERDUE``
+    age. A wait whose condition came true arrives as its notice, never here. Waits on the
+    person are already asks and never repeat as rows; dates, fresh CI and threads wake the
+    body themselves. All of those fold into ``N waiting, none to act on: …``.
+    """
+    from .lifecycle import main_snapshot
+    from .wishes import told, waits_on
+    now = now or datetime.now(timezone.utc)
+    found = told(facts)
+    rows = [(wish, read) for wish, read in unresolved(found, facts)
+            if parker(home, facts, wish, read) == thread]
+    if not rows:
+        return []
+    asks = waits_on(found, main_snapshot(home)) if any(
+        str(read["wait"].get("on", "")).startswith("wish:") for _wish, read in rows) else {}
+    lines, counts = [], dict.fromkeys(BUCKETS, 0)
+    for wish, read in rows:
+        on = read["wait"].get("on")
+        if not on:
+            prose = read["reading"].removeprefix("waiting:").strip()
+            lines.append(f"waiting: {wish.id} on {prose} since {read['at']} · prose, the loom cannot watch it: test it")
+            continue
+        bucket = _bucket(on, found, asks)
+        limit = next((age for prefix, age in OVERDUE.items() if on.startswith(prefix)), None)
+        began = _instant(str(read.get("at", "")))
+        if bucket != "on you" and limit is not None and began is not None and now - began > limit:
+            lines.append(f"waiting: {wish.id} on {on} since {read['at']} · overdue, past {_span(limit)}")
+            continue
+        counts[bucket] += 1
+    rest = sum(counts.values())
+    if rest:
+        named = " · ".join(f"{n} {bucket}" for bucket, n in counts.items() if n)
+        lines.append(f"{rest} waiting, none to act on: {named}")
+    return lines
+
+
+def _span(age: timedelta) -> str:
+    return f"{age.days}d" if age.days else f"{age.seconds // 3600}h"
 
 
 def forge_wants(found: dict, facts=None) -> set[str]:
@@ -312,7 +409,7 @@ def _answers(facts, target: str, since: str, replied: str | None = None,
     return None
 
 
-def outcome(wish, read, facts, found: dict, forge: dict, now: datetime, *, self_repo=None) -> str | None:
+def outcome(wish, read, facts, found: dict, forge: dict, now: datetime, *, self_repo=None, home=None) -> str | None:
     """What came true for this park, in words, or None while it still waits."""
     wait = read["wait"]
     on = wait.get("on")
@@ -367,19 +464,50 @@ def outcome(wish, read, facts, found: dict, forge: dict, now: datetime, *, self_
             tip = main_tip(self_repo)
             path = on[5:]
             return f"{on} exists on self main ({tip})" if tip and _main_has_file(self_repo, tip, path) else None
-        try:
-            with open(on[5:], "rb") as handle:
-                head = handle.read(200).decode("utf-8", "replace").strip()
-        except FileNotFoundError:
+        path = Path(on[5:])
+        job = wait.get("job")
+        if job is None:
+            head = _file_head(path)
+        elif home is not None and job["install"] == home.install_id():
+            head = _job_head(home, path, job["pid"])
+            # A local job is observable as long as it runs.
+            return f"{path} exists ({head})" if head else None
+        else:
             head = None
-        except OSError as exc:
-            head = f"unreadable: {exc.strerror}"
         if head:
-            return f"{on[5:]} exists ({head.splitlines()[0]})"
+            return f"{path} exists ({head})"
     until = parse_instant(str(wait.get("until", "")))
     if until is not None and until <= now:
         return f"nothing resolved by {wait['until']}"
     return None
+
+
+def _file_head(path: Path) -> str:
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(200).decode("utf-8", "replace").strip()
+    except FileNotFoundError:
+        return ""
+    except OSError as exc:
+        return f"unreadable: {exc.strerror}"
+    return head.splitlines()[0] if head else ""
+
+
+def _job_head(home, path: Path, pid: int) -> str:
+    from .jobs import alive, mark_death
+
+    if path.name != "exit" or path.parent.parent != home.root / "loom" / "jobs":
+        return "invalid job exit path"
+    head = _file_head(path)
+    if head or alive(pid):
+        return head
+    # The worker may have written its marker between the first read and
+    # the PID check. Once it is gone, its final write is visible.
+    head = _file_head(path)
+    if not head:
+        mark_death(path)
+        head = _file_head(path)
+    return head
 
 
 def _advice(wish, read, resolved: bool, said: str = "") -> str:
@@ -569,14 +697,19 @@ def observe_waits(home, facts, armed: bool, forge: dict | None = None, now: date
     def held() -> frozenset:
         from .project import fold
         return frozenset(fold(facts).holder)
+    # The pending index outlives a close (it rebuilds on wish facts), so judge it here too.
+    gone = closed_parks(facts)
     for wish, read in rows:
+        if not read.get("closes_ask") and gone(read):
+            continue
         if read.get("closes_ask"):
             said = outcome(wish, read, facts, found, forge or {}, now, self_repo=home.root / "self")
             if said is not None:
                 notice(home, facts, "ask-closed", wish.id, f"closed &{wish.id}: {said}",
                        "The ask is answered.", thread=wish.thread, closes_ask=wish.id)
             continue
-        said = outcome(wish, read, facts, found, forge or {}, now)
+        options = {"home": home} if read["wait"].get("job") else {}
+        said = outcome(wish, read, facts, found, forge or {}, now, **options)
         if said is None:
             if pace is not None and read["wait"].get("turn"):
                 try:
@@ -792,7 +925,7 @@ def rest_parks(parks):
         wish, read = row
         kind, _, target = read["wait"].get("on", "").partition(":")
         if kind == "at" and (at := _instant(target)) is not None:
-            return f"{at:%Y-%m-%d %H:%MZ}"
+            return f"{at:%Y-%m-%d %H:%MZ}{beside_z(at, '%Y-%m-%d %H:%M')}"
         if kind == "pr":
             return f"pull request {target}"
         if kind == "ci":

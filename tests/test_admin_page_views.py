@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import datetime as dt
 
+import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from brnrd.app import create_app
 from brnrd.config import Settings
@@ -111,11 +113,14 @@ def test_metrics_uses_operator_gate_and_renders_fourteen_utc_days(tmp_path):
         db.add(PageViewCount(day=oldest, path="/learn/oldest", referer_host="", ua_family="chrome", status=200, views=1))
         db.add(PageViewCount(day=oldest - dt.timedelta(days=1), path="/learn/outside", referer_host="", ua_family="chrome", status=200, views=1))
         db.commit()
+    # The campaign visits come from a client with no session: a signed-in request is not counted.
+    visitor = TestClient(client.app)
     for ua in ("Chrome/120", "Twitterbot/1.0"):
-        client.get(
+        visitor.get(
             "/hi", headers={"referer": "https://t.co/private", "user-agent": ua},
             follow_redirects=False,
         )
+    client.get("/hi", headers={"referer": "https://t.co/private", "user-agent": "Chrome/120"}, follow_redirects=False)
 
     response = client.get("/metrics")
     assert response.status_code == 200
@@ -124,7 +129,8 @@ def test_metrics_uses_operator_gate_and_renders_fourteen_utc_days(tmp_path):
     assert response.text.count("<th scope='row'>") == 22
     year, week, _ = today.isocalendar()
     assert f"{year}-W{week:02d}" in response.text
-    # Landing 8 (bots left out), /hi 1, signups 1 (the operator's login is left out).
+    # Landing 8 (bots left out), /hi 1 (the bot and the signed-in operator's click left out), signups 1 (the
+    # operator's login is left out).
     assert f"<th scope='row'>{today}</th><td>8</td><td>1</td><td>1</td><td>0</td><td>0</td><td>0</td><td>0</td>" in response.text
     assert f"<th scope='row'>{oldest}</th><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td><td>0</td>" in response.text
     assert "<td>/hi</td><td>t.co</td><td>1</td><td>1</td>" in response.text
@@ -259,3 +265,159 @@ def test_metrics_is_closed_when_operator_list_is_empty(tmp_path):
     response = client.get("/metrics")
     assert response.status_code == 404
     assert response.headers["cache-control"] == "private, no-store"
+
+
+@pytest.fixture
+def accounts_client(tmp_path, monkeypatch):
+    from brnrd import funnel
+    from brnrd.models import BillingLedgerEntry, ChannelRoute, Daemon, Event, Repo, Token
+
+    start = dt.datetime(2026, 11, 23, 12, 0, 30)
+    build = funnel.build
+    monkeypatch.setattr(funnel, "build", lambda db, settings: build(db, settings, today=dt.date(2026, 11, 30)))
+    app = create_app(Settings(
+        database_url=f"sqlite:///{tmp_path}/accounts.db",
+        admin_github_logins=("operator",),
+        home_gate_member_github_logins=("member",),
+        first_subscribers_exclude=("subscriber",),
+        funnel_exclude_github_logins=("team",),
+    ))
+    with app.state.SessionLocal() as db:
+        for index, login in enumerate((
+            "signup", "computer", "repo", "chat", "message", "return", "paid",
+            "Team", "member", "subscriber", "outside", "future", "oldest", "operator",
+        )):
+            account = account_for_github_identity(db, GitHubIdentity(
+                github_id=str(index), login=login, email="hidden@example.test",
+            ))
+            account.created_at = {
+                "outside": dt.datetime(2026, 10, 11, 23, 59, 59),
+                "future": dt.datetime(2026, 12, 1),
+                "oldest": dt.datetime(2026, 10, 12),
+            }.get(login, start + dt.timedelta(seconds=index))
+            if 1 <= index <= 6:
+                account.home_trial_started_at = start + dt.timedelta(minutes=1)
+            if 2 <= index <= 6:
+                repo_id = f"repo-{login}"
+                db.add(Repo(id=repo_id, account_id=account.id, repo_full_name=f"{login}/test",
+                            repo_owner=login, repo_name="test"))
+                db.flush()
+            if 3 <= index <= 6:
+                db.add(ChannelRoute(id=f"route-{login}", account_id=account.id, channel_id=login,
+                                    platform="telegram", paired_principal_id="private-chat-principal",
+                                    created_at=start + dt.timedelta(minutes=2)))
+            if login == "repo":
+                db.add(ChannelRoute(id="unpaired", account_id=account.id, channel_id="unpaired"))
+                db.add_all(Event(event_id=source, repo_id=repo_id, source=source,
+                                 created_at=start + dt.timedelta(days=5))
+                           for source in ("github", "loom.draft", "dev", "config.approval"))
+            if login == "message":
+                db.add(ChannelRoute(id="route-wa", account_id=account.id, channel_id="wa",
+                                    platform="whatsapp", paired_principal_id="private-chat-principal",
+                                    created_at=start + dt.timedelta(minutes=3)))
+                db.add(Repo(id="repo-other", account_id=account.id, repo_full_name="message/other",
+                            repo_owner="message", repo_name="other"))
+                db.flush()
+                db.add(Event(event_id="web-msg", repo_id=repo_id, source="web",
+                             created_at=start + dt.timedelta(minutes=4)))
+                db.add(Event(event_id="wa-msg", repo_id="repo-other", source="whatsapp",
+                             created_at=start + dt.timedelta(minutes=5)))
+            if login in ("computer", "return"):
+                for number, seen in enumerate((
+                    start + dt.timedelta(hours=1),
+                    start + dt.timedelta(days=3, seconds=59 if login == "computer" else 60),
+                )):
+                    token_id = f"token-{login}-{number}"
+                    db.add(Token(id=token_id, account_id=account.id, kind=Token.KIND_DAEMON,
+                                 token_hash=f"private-token-{login}-{number}"))
+                    db.flush()
+                    db.add(Daemon(id=f"d-{login}-{number}", account_id=account.id, token_id=token_id,
+                                  daemon_name=str(number), last_seen_at=seen))
+            if login == "paid":
+                for minutes, op in ((0, "subscription_created"), (9, "grant_subscriber_monthly"),
+                                    (10, "grant_subscriber_monthly")):
+                    db.add(BillingLedgerEntry(id=f"entry-{minutes}", account_id=account.id, op=op,
+                                              created_at=start + dt.timedelta(minutes=minutes)))
+        db.commit()
+
+    client = TestClient(app)
+    _sign_in(client, "operator", github_id="13")
+    return client
+
+
+@pytest.mark.parametrize(("login", "stopped_at"), [
+    ("signup", "signed up"),
+    ("computer", "computer connected"),
+    ("repo", "repo connected"),
+    ("chat", "chat paired"),
+    ("message", "first message"),
+    ("return", "returned after 72 h"),
+    ("paid", "paid"),
+])
+def test_accounts_report_each_funnel_step(accounts_client, login, stopped_at):
+    response = accounts_client.get("/v1/admin/metrics")
+    assert response.status_code == 200
+    row = next(row for row in response.json()["accounts"] if row["github_login"] == login)
+    assert row["stopped_at"] == stopped_at
+
+
+def test_accounts_table_matches_private_json_and_funnel_cohort(accounts_client):
+    response = accounts_client.get("/v1/admin/metrics")
+    page = accounts_client.get("/metrics")
+    assert response.status_code == page.status_code == 200
+    assert response.headers["cache-control"] == page.headers["cache-control"] == "private, no-store"
+    payload = response.json()
+    rows = {r["github_login"]: r for r in payload["accounts"]}
+    assert list(rows) == ["paid", "return", "message", "chat", "repo", "computer", "signup", "oldest"]
+    assert sum(week["signups"] for week in payload["weeks"]) == len(rows)
+    assert rows["oldest"]["signed_up"] == "2026-10-12T00:00Z"
+    assert rows["signup"]["first_computer_connected"] is None
+    assert rows["repo"]["chat_paired"] == "none"
+    assert rows["repo"]["messages_from_person"] == 0
+    assert rows["repo"]["last_message"] is None
+    assert rows["chat"]["chat_paired"] == "telegram"
+    assert rows["message"] == {
+        "github_login": "message",
+        "signed_up": "2026-11-23T12:00Z",
+        "first_computer_connected": "2026-11-23T12:01Z",
+        "last_daemon_sighting": None,
+        "repos_connected": 2,
+        "chat_paired": "whatsapp",
+        "messages_from_person": 2,
+        "last_message": "2026-11-23T12:05Z",
+        "first_paid_invoice": None,
+        "account_deleted": None,
+        "stopped_at": "first message",
+    }
+    assert rows["return"]["last_daemon_sighting"] == "2026-11-26T12:01Z"
+    assert rows["paid"]["first_paid_invoice"] == "2026-11-23T12:09Z"
+    assert '<table aria-label="Accounts">' in page.text
+    for row in rows.values():
+        cells = "".join(f"<td>{value if value is not None else '—'}</td>" for value in row.values())
+        assert f"<tr>{cells}</tr>" in page.text
+    for private in ("hidden@example.test", "private-chat-principal", "private-token"):
+        assert private not in response.text and private not in page.text
+
+
+def test_deleted_account_row_says_it_was_deleted(accounts_client):
+    from brnrd import account_deletion
+    from brnrd.models import Account
+
+    app = accounts_client.app
+    with app.state.SessionLocal() as db:
+        account = db.execute(select(Account).where(Account.github_login == "chat")).scalar_one()
+        account_deletion.delete_account(db, app.state.settings, account)
+        db.commit()
+
+    payload = accounts_client.get("/v1/admin/metrics").json()
+    page = accounts_client.get("/metrics").text
+    deleted = [row for row in payload["accounts"] if row["account_deleted"] is not None]
+    assert len(deleted) == 1 and len(payload["accounts"]) == 8
+    row = deleted[0]
+    assert row["github_login"] is None
+    assert row["signed_up"] == "2026-11-23T12:00Z"
+    assert row["first_computer_connected"] == "2026-11-23T12:01Z"
+    # The repo, the paired route and the daemon rows are erased with the account.
+    assert (row["repos_connected"], row["chat_paired"]) == (0, "none")
+    assert row["stopped_at"] == "deleted, at least: computer connected"
+    assert f"<td>{row['account_deleted']}</td><td>deleted, at least: computer connected</td>" in page

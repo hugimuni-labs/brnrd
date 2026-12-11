@@ -23,6 +23,20 @@ const MADE = [
 	['foxtrot', 'doc', 'threads/foxtrot/README.md', 'foxtrot notes', older, 'accepted']
 ];
 
+// What the loom stored on a delivered result (cost.py stored()): deploy-gap's two bodies on 2026-12-08.
+const COST = {
+	usage: { input: 396, output: 131_766, cache_read: 39_239_899, cache_write: 397_372 },
+	weighted: 5_079_930,
+	raw: 39_769_433,
+	seconds: 7_590,
+	bodies: 2,
+	molts: 1,
+	engines: ['claude'],
+	unread: [],
+	shared: [],
+	teller: 'inbox'
+};
+
 const home = () => {
 	const parts = fixture();
 	for (const [id, kind, ref, line, at, as] of MADE) {
@@ -31,6 +45,7 @@ const home = () => {
 		const delivery_id = `wish.result:${id}`;
 		w.state = as;
 		w.results = [{ ref, kind, line, at, delivered: true, delivery_id }];
+		if (id === 'alpha') w.results[0].cost = COST;
 		w.verdict = { as, at, delivery_id };
 		part.letters.push({
 			id: `letter:mine:verdict-${id}`,
@@ -99,6 +114,16 @@ test('Made lists judged deliveries by day, newest first, with a search and chips
 	equal(await made().locator('article').count(), 4);
 });
 
+test('a delivery the loom counted says what it cost, and what it left out; one it did not count says nothing', async () => {
+	const cost = made().locator('[data-made-wish="w-alpha0000000"] [data-cost]');
+	equal(
+		(await cost.innerText()).replace(/\s+/g, ' ').trim(),
+		"cost 5.1M weighted (39.8M raw, 99% cache reads) · 2h06m · 2 bodies not counted: inbox's reading and review"
+	);
+	equal(await made().locator('[data-made-wish="w-echo0000000"] [data-cost]').count(), 0);
+	await shot('made-cost');
+});
+
 test('each step of a row trail opens what it names, and Correct arms the write box', async () => {
 	const row = () => made().locator('[data-made-wish="w-alpha0000000"]');
 	equal(
@@ -130,8 +155,9 @@ test('each step of a row trail opens what it names, and Correct arms the write b
 	await B.page.locator('[data-phone-place="made"]').click();
 
 	await row().getByRole('button', { name: 'Correct' }).click();
-	await B.page.waitForFunction(() =>
-		document.querySelector('#say')?.value?.startsWith('Not quite on &w-alpha0000000')
-	);
+	// board-lens: Correct puts the box's dot on the delivery and pastes nothing (no id in the box)
+	await B.page.waitForFunction(() => window.__board.armed === 'w-alpha0000000');
+	await B.page.locator('#compose.about .about-x').waitFor();
+	equal(await B.page.locator('#say').inputValue(), '');
 	await shot('made-correct');
 });

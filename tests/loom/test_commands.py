@@ -118,8 +118,8 @@ def test_failed_core_with_healthy_shell_gauge_falls_past_pin_or_parks(tmp_path, 
         if successor:
             wait_until(lambda: not mail(home.root, loom.facts(), "inbox"), 10, loom.dump)
             assert starts.read_text().splitlines() == [core, successor]
-            assert any("continuing on claude/opus" in sent["body"] and "wake claude/fable" in sent["body"]
-                       and "seat pin" in sent["body"] for sent in home.sent)
+            assert not any("limit is reached" in sent["body"] or "continuing on" in sent["body"]
+                           for sent in home.sent)
             assert _leases(loom, "inbox")[0] == ("claude", core)
             assert _leases(loom, "inbox")[-1] == ("claude", successor)
             move = next(f for f in loom.facts() if f.kind == "body.moved")
@@ -137,8 +137,8 @@ def test_failed_core_with_healthy_shell_gauge_falls_past_pin_or_parks(tmp_path, 
     assert not loom.errors
 
 
-@pytest.mark.parametrize("message, count", [("Connection closed mid-response", 2), ("Authentication failed", 1)])
-def test_transport_retries_but_auth_notifies_immediately(tmp_path, monkeypatch, message, count):
+def test_transport_retries_before_terminal_failure(tmp_path, monkeypatch):
+    message = "Connection closed mid-response"
     from test_lifecycle import _parked_home
     starts = tmp_path / "failed-starts"
     program = (f"from pathlib import Path\n"
@@ -149,9 +149,73 @@ def test_transport_retries_but_auth_notifies_immediately(tmp_path, monkeypatch, 
     loom.start()
     try:
         wait_until(lambda: any("could not take your letter" in sent["body"] for sent in home.sent), 15, loom.dump)
-        assert starts.read_text().splitlines() == ["start"] * count
+        assert starts.read_text().splitlines() == ["start", "start"]
         notice = next(sent for sent in home.sent if "could not take your letter" in sent["body"])
         assert "claude/echo" in notice["body"] and "seat pin" in notice["body"]
+    finally:
+        loom.halt()
+        kill_bodies(loom)
+    assert not loom.errors
+
+
+@pytest.mark.parametrize("command", ["continue on claude/opus", "Continue on opus."])
+def test_continue_selects_opus_and_recovers_the_original_letter_after_login(tmp_path, monkeypatch, command):
+    from pathlib import Path
+
+    from brr.loom.runtime import loom as runtime, usage
+    from brr.loom.runtime.board import compute
+    from brr.loom.runtime.config import load_config
+    from test_lifecycle import _parked_home
+
+    logged_in = tmp_path / "logged-in"
+    fake = Path(usage.__file__).parent / "bodies/fake/run"
+    run = (
+        "import os, sys\nfrom pathlib import Path\n"
+        f"if not Path({str(logged_in)!r}).exists():\n"
+        "    raise SystemExit('Failed to authenticate: OAuth session expired and could not be refreshed')\n"
+        f"os.execv({str(fake)!r}, [{str(fake)!r}, *sys.argv[1:]])\n"
+    )
+    home = _parked_home(tmp_path, monkeypatch, run=run, left="100")
+    repo = home.root / "self"
+    (repo / "threads/inbox/seat").write_text("body: claude/fable\n")
+    git(repo, "add", "threads/inbox/seat")
+    git(repo, "commit", "-m", "Choose Fable")
+    (repo / "people/ada/channels.toml").write_text(
+        'channels = ["relay:telegram:42", "relay:loom:ada"]\n')
+    loom = Loom(home.root)
+    web = _Composer(loom.home).says("web-request", "inbox", "please help with the app")
+    home.person.says("opus", command)
+    monkeypatch.setattr(runtime, "AUTH_RETRY_SECONDS", 3)
+    original = "letter:relay:telegram:42:park"
+
+    def failures():
+        return [f for f in loom.facts() if f.kind == "attempt.ended"
+                and f.data.get("evidence", {}).get("auth_block")]
+
+    loom.start()
+    try:
+        wait_until(lambda: failures() and any("claude auth login" in m["body"] for m in home.sent), 15, loom.dump)
+        assert _leases(loom, "inbox")[0] == ("claude", "opus")
+        assert original in {f.id for f in mail(home.root, loom.facts(), "inbox")}
+        assert failures()[0].data["dispositions"][0]["outcome"] == "retry"
+        parts = compute(loom.home, loom.facts(), load_config(home.root), {}, {}, "ada")
+        inbox = parts["thread/inbox"]
+        assert inbox["board"]["state"] == "mine"
+        assert "Claude Code is logged out on the Mac" in inbox["board"]["why"]
+        messages = [row for key, rows in parts.items() if key.startswith("conversation/") for row in rows]
+        assert {row["re"] for row in messages if row["id"].startswith("loom/auth-block-")
+                and "claude auth login" in row["body"]} == {original, web}
+        assert web in {f.id for f in mail(home.root, loom.facts(), "inbox")}
+
+        home.person.says("again", "are you there?")
+        wait_until(lambda: len(failures()) >= 2, 15, loom.dump)
+        login_notices = [m for m in home.sent if "claude auth login" in m["body"]]
+        assert sorted(m["to"] for m in login_notices) == ["loom:ada", "telegram:42"]
+        assert not any("healthy limit" in m["body"] or "OAuth" in m["body"] for m in home.sent)
+        logged_in.touch()
+        wait_until(lambda: not {original, web}.intersection(
+            f.id for f in mail(home.root, loom.facts(), "inbox")), 15, loom.dump)
+        assert set(_leases(loom, "inbox")) == {("claude", "opus")}
     finally:
         loom.halt()
         kill_bodies(loom)
@@ -222,7 +286,7 @@ def test_resolver_names_automatic_move_as_quota_recovery():
     assert adapters.resolve_body(None, facts, "work") == ("claude", "opus", "quota recovery")
 
 
-def test_repeated_real_core_failures_share_one_dm_and_increase_hold(tmp_path, monkeypatch):
+def test_repeated_real_core_failures_recover_quietly_and_increase_hold(tmp_path, monkeypatch):
     from pathlib import Path
     from types import SimpleNamespace
     from brr.loom.runtime import usage
@@ -257,7 +321,7 @@ def test_repeated_real_core_failures_share_one_dm_and_increase_hold(tmp_path, mo
         assert len(limits) == 2
         assert limits[1]["until"] - clock[0] == 1800
         assert limits[1]["spell"] == limits[0]["spell"]
-        assert len([sent for sent in home.sent if "continuing on claude/opus" in sent["body"]]) == 1
+        assert not any("limit is reached" in sent["body"] or "continuing on" in sent["body"] for sent in home.sent)
         assert len([f for f in loom.facts() if f.kind == "body.moved"]) == 2
     finally:
         loom.halt()

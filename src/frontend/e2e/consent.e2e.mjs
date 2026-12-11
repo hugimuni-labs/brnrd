@@ -30,7 +30,10 @@ test('a loom never asked: the prompt names what is sent, and a yes waits for the
 		await B.page.waitForSelector('[data-consent="waiting"]');
 		assert.deepEqual(B.loom.answers, [true]);
 		B.loom.set(fixture());
-		await B.page.waitForSelector('.brd .column.threadcol', { state: 'attached', timeout: 15_000 });
+		await B.page.waitForSelector('.brd:not([data-partial]) #overview', {
+			state: 'attached',
+			timeout: 15_000
+		});
 		assert.deepEqual(oldApp(B), []);
 		assert.deepEqual(B.errors, []);
 	} finally {

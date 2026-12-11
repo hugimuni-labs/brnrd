@@ -36,8 +36,16 @@ def test_the_briefing_offers_only_the_hands_this_installation_has():
 
 #: main f3c07534's briefing, in bytes. Every wake pays for each one (test_wishes'
 #: row-cap wake had under 60 to spare): a new sentence pays for itself here, by name.
-BRIEFING_CEILING = 5037
+#: +32 (wish rows, brnrd#3045): a later letter onto a wish says --need or --no-need.
+BRIEFING_CEILING = 5069
 
 
 def test_the_briefing_costs_no_more_than_it_did():
     assert len(briefing.BRIEFING.encode("utf-8")) <= BRIEFING_CEILING
+
+
+def test_the_briefing_says_a_wait_told_to_a_person_ends_with_word_that_it_arrived():
+    # The handoff walk of 2026-12-10: the inbox told the person "wait for that fix", the thread landed it three
+    # seconds later, and nobody said so.
+    assert "Told them to wait for something? Park on it" in briefing.BRIEFING
+    assert "say when it has arrived" in briefing.BRIEFING

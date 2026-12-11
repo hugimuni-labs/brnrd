@@ -15,6 +15,33 @@ export type TimelineNode = Entry & {
 };
 type News = Entry & { news: true };
 
+export function timelineWishes(own: Wish[], wishes: Wish[]): Wish[] {
+	const ids = new Set(own.map((w) => w.wish));
+	return [...own, ...wishes.filter((w) => w.parent && ids.has(w.parent) && !ids.has(w.wish))];
+}
+
+// A picked ask can belong to a different thread from the wish it blocks.
+export function withWishAncestors(own: Wish[], wishes: Wish[]): Wish[] {
+	const byId = new Map(wishes.map((wish) => [wish.wish, wish]));
+	const chain = new Map(own.map((wish) => [wish.wish, wish]));
+	for (const wish of chain.values()) {
+		const parent = wish.parent && byId.get(wish.parent);
+		if (parent && !chain.has(parent.wish)) chain.set(parent.wish, parent);
+	}
+	return [...chain.values()];
+}
+
+export function timelineLetters(wishes: Wish[], letters: Letter[], byId: Map<string, Letter>) {
+	const known = new Map(letters.map((l) => [l.id, byId.get(l.id) ?? l]));
+	for (const w of wishes) {
+		for (const id of [...(w.letters ?? []), ...(w.says ?? []).map((s) => s.id)]) {
+			const l = byId.get(id);
+			if (l && !known.has(id)) known.set(id, l);
+		}
+	}
+	return [...known.values()];
+}
+
 export function timeline(
 	t: Thread,
 	wishes: Wish[],
@@ -41,7 +68,7 @@ export function timeline(
 			nodes.push({
 				id: letter.id,
 				at: letter.at,
-				line: letter.body,
+				line: letter.body ?? '',
 				letter,
 				mark: {
 					kind: 'letter',
@@ -83,6 +110,7 @@ export function timeline(
 				id,
 				item,
 				at: result.at ?? '',
+				wish: w.wish,
 				line: result.line ?? call?.line ?? w.line,
 				mark: { kind: 'delivery', state: mark.kind === 'verdict' ? 'done' : 'open' },
 				result,
@@ -108,6 +136,7 @@ export function timeline(
 			id: item,
 			item,
 			at: call.at,
+			wish: call.wish,
 			line: call.line,
 			mark: { kind: 'delivery', state: answer ? 'done' : 'open' },
 			call: !answer && !call.stale ? call : undefined

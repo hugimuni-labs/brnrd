@@ -1,4 +1,4 @@
-"""Wishes are a projection of four facts, never a second store."""
+"""Wishes are a projection of ledger facts (``wish`` and its ``wish.*`` kinds), never a second store."""
 
 from __future__ import annotations
 
@@ -74,6 +74,9 @@ class Wish:
     reading: str = ""
     # An ask's recommendation: the asker's proposal, never a reading of the person's answer.
     rec: str = ""
+    ask_type: str = ""
+    steps: list[str] = field(default_factory=list)
+    presentation: str = ""
     # An ask's kind: the verb and act it was for (ASK_KINDS), the row its answer counts in.
     kind: str = ""
     reads: list[dict] = field(default_factory=list)
@@ -83,15 +86,22 @@ class Wish:
     origin: str = "derived"
     born: str = ""
     lefts: list[dict] = field(default_factory=list)
+    # The person's requirements, by row number (needs.py): kept, never replaced whole like a left.
+    needs: dict[int, dict] = field(default_factory=dict)
     stamps: list[dict] = field(default_factory=list)
+    # The headline's versions, oldest first: each line a stamp set, with the letters that stamp carried (12798).
+    lines: list[dict] = field(default_factory=list)
     # An ask's answer: the first letter of whoever it waits on that replies to it,
     # cites it, replies to a letter that raised it, or is stamped on it.
     answer: str = ""
     answered_by: str = "reply"
+    # An ask's short replies, named by the resident (ask/send --choice): each is a button that sends its words.
+    choices: list[str] = field(default_factory=list)
     deferred_until: float = 0
     # The last time a person's letter named the wish (a stamp, or a verdict letter):
     # one after the delivery means they looked, so it stays delivered and never expires.
     heard_at: str = ""
+    reopened_at: str = ""
     # Rank is the person's alone: the letter a wish was said in, and each later
     # letter of theirs that moved it to the top. Pick is the resident's.
     said_at: str = ""
@@ -99,6 +109,13 @@ class Wish:
     pick: dict | None = None
     # The goal this wish serves, by its file name under the self's goals/; empty: none named.
     goal: str = ""
+    # "same as?": open wishes this new one may duplicate (placing.py); a board offer, never an ask.
+    same: list[str] = field(default_factory=list)
+
+    @property
+    def same_as(self) -> str:
+        """The wish this one was merged into; empty: none."""
+        return str((self.verdict or {}).get("same_as") or "")
 
     def deferred(self, now: float) -> bool:
         return now < self.deferred_until
@@ -125,6 +142,10 @@ class Wish:
             return "answered"
         delivered = max((r["at"] for r in self.results if r["delivered"]), default="")
         if delivered:
+            # A row the person wrote after the handover is work again, not a footnote on it.
+            from .needs import born_after
+            if born_after(self, delivered):
+                return "granting"
             # Delivered, then expired once nobody looked for EXPIRES: never an
             # acceptance. A correct or a steer after it keeps it delivered.
             if self.heard_at <= delivered and (
@@ -170,7 +191,8 @@ def wishes(facts: Iterable[Fact]) -> dict[str, Wish]:
     found: dict[str, Wish] = {}
     for fact in ordered:
         if fact.kind not in {"wish", "wish.read", "wish.result", "wish.verdict", "wish.left",
-                             "wish.top", "wish.pick", "wish.goal", "ask.deferred"}:
+                             "wish.top", "wish.pick", "wish.goal", "ask.deferred", "wish.reopened", "ask.presentation",
+                             "wish.need", "wish.same"}:
             continue
         d = fact.data
         ident = d["wish"]
@@ -182,24 +204,53 @@ def wishes(facts: Iterable[Fact]) -> dict[str, Wish]:
             for say in read_says(d.get("says")):
                 if say not in wish.says:
                     wish.says.append(say)
+            if not wish.lines or wish.lines[-1]["line"] != d["line"]:
+                wish.lines.append({"at": fact.at, "line": d["line"],
+                                   "letters": [say.letter for say in read_says(d.get("says"))]})
             wish.sender, wish.line, wish.thread = d["from"], d["line"], d["thread"]
             wish.parent = d.get("parent") or wish.parent
             wish.rec = d.get("rec") or wish.rec
+            if d.get("ask_type"):
+                wish.ask_type = d["ask_type"]
+                wish.steps = d["steps"]
+                wish.presentation = fact.id
             kind = d.get("kind")
             wish.kind = ("molt" if kind == "reincarnate" else kind) or wish.kind
             wish.answered_by = d.get("answered_by") or wish.answered_by
+            if d.get("choices"):
+                wish.choices = [str(c) for c in d["choices"]]
             wish.verdict = None
         else:
             if ident not in found:
                 continue
             wish = found[ident]
+            if fact.kind == "ask.presentation":
+                wish.ask_type = d["ask_type"]
+                wish.steps = d["steps"]
+                wish.rec = d["rec"]
+                wish.presentation = fact.id
+                continue
+            if fact.kind == "wish.same":
+                # An offer, not news on the wish: its age stays the last stamp's.
+                wish.same = [str(w) for w in d.get("candidates") or () if w != ident]
+                continue
+            if fact.kind == "wish.need":
+                # A requirement is the plan's contract, not news: the wish's age stays the last stamp's.
+                from .needs import fold
+                fold(wish, fact)
+                continue
             if fact.kind == "ask.deferred":
                 at = datetime.fromisoformat(fact.at).timestamp()
                 # A second press on a stale device must not extend an active deferral.
                 if not wish.deferred(at):
                     wish.deferred_until = at + d["seconds"]
                 continue
-            if fact.kind == "wish.read":
+            if fact.kind == "wish.reopened":
+                if (wish.verdict or {}).get("id") != d["close"]:
+                    continue
+                wish.verdict = None
+                wish.reopened_at = fact.at
+            elif fact.kind == "wish.read":
                 wish.reading = d["reading"]
                 wish.reads.append(dict(d, at=fact.at, writer=fact.by))
             elif fact.kind == "wish.result":
@@ -220,8 +271,10 @@ def wishes(facts: Iterable[Fact]) -> dict[str, Wish]:
                 # A left is the plan, not news on the wish: its age stays the last stamp's.
                 continue
             else:
-                wish.verdict = dict(d, at=fact.at, writer=fact.by)
+                wish.verdict = dict(d, at=fact.at, writer=fact.by, id=fact.id)
         wish.at = fact.at
+    from .needs import cross
+    cross(found)
     asked = [w for w in found.values() if w.sender == "resident"]
     if asked:
         _answer(asked, letters, ordered)
@@ -241,7 +294,7 @@ def wishes(facts: Iterable[Fact]) -> dict[str, Wish]:
         scope = (wish.verdict or {}).get("delivery_id")
         if scope and scope != delivery_id(wish):
             wish.verdict = None
-        wish.heard_at = max([named.get(wish.id, ""), *(s["at"] for s in wish.stamps
+        wish.heard_at = max([named.get(wish.id, ""), wish.reopened_at, *(s["at"] for s in wish.stamps
                              if any(i in letters and _person(letters[i]) for i in s["letters"]))])
         if wish.sender == "person":
             wish.said_at = min((letters[s.letter].at for s in wish.says
@@ -289,6 +342,11 @@ def _answer(asked: list[Wish], letters: dict, ordered: list[Fact]) -> None:
         for link in links:
             linking.setdefault(link, []).append(ident)
     for ask in asked:
+        verdict = ask.verdict or {}
+        if verdict.get("as") == "answered" and verdict.get("ref") in letters:
+            # The resident stamped the person's letter that answered it (wish <ask> --met letter:).
+            ask.answer = verdict["ref"]
+            continue
         if ask.id in closed or ask.answered_by != "reply":
             ask.answer = closed.get(ask.id, "")
             continue
@@ -315,11 +373,11 @@ def _answer(asked: list[Wish], letters: dict, ordered: list[Fact]) -> None:
         ask.answer = next((i for i in sorted(near, key=place.__getitem__) if answers(letters[i])), "")
 
 
-WISH_KINDS = ("wish", "wish.read", "wish.result", "wish.verdict", "wish.left", "wish.top", "wish.pick", "wish.goal",
+WISH_KINDS = ("wish", "wish.read", "wish.result", "wish.verdict", "wish.left", "wish.need", "wish.top", "wish.pick", "wish.goal",
               # A merged result reads delivered only by the commit the loom runs: without
               # loom.started here, told() keeps a finished wish granting and Next build.
               "loom.started",
-              "letter", "lease", "ask.deferred")
+              "letter", "lease", "ask.deferred", "wish.reopened", "ask.presentation")
 
 
 def told(facts) -> dict[str, Wish]:
@@ -378,12 +436,13 @@ def waits_on(found: dict[str, Wish], main: dict, *, now: float | None = None,
 
 def progress(found: dict[str, Wish], thread: str) -> dict | None:
     """A thread's plan is its person wishes: delivered or accepted over all not dropped."""
-    rows = [w for w in found.values() if w.thread == thread and w.sender == "person"
-            and w.state != "dropped"]
+    # ``state`` is worked out on every read: read it once per row.
+    rows = [(w, state) for w in found.values() if w.thread == thread and w.sender == "person"
+            and (state := w.state) != "dropped"]
     if not rows:
         return None
-    plan = {"done": sum(w.state in {"delivered", "accepted", "expired"} for w in rows), "total": len(rows)}
-    waiting = sorted((w for w in rows if w.open and w.state != "delivered"), key=lambda w: w.at)
+    plan = {"done": sum(state in {"delivered", "accepted", "expired"} for _, state in rows), "total": len(rows)}
+    waiting = sorted((w for w, state in rows if state not in SHUT and state != "delivered"), key=lambda w: w.at)
     if waiting:
         plan["next"] = waiting[0].line
     return plan
@@ -563,14 +622,14 @@ def steer_candidates(found: dict[str, Wish], thread: str) -> list[Wish]:
                    and w.sender == "person"), key=lambda w: w.at, reverse=True)
 
 
-def pointed(found: dict[str, Wish], thread: str, body: str) -> list[Wish]:
-    """Open wishes and asks on ``thread`` a letter's words point at: named by id,
-    or sharing two words with its line; named first, then by words shared."""
+def pointed(found: dict[str, Wish], thread: str | None, body: str) -> list[Wish]:
+    """Open wishes and asks on ``thread`` (every thread: None) a letter's words point at:
+    named by id, or sharing two words with its line; named first, then by words shared."""
     from .recall import MIN_SHARED, words
     said = set(words(body))
     rows = []
     for w in found.values():
-        if w.thread != thread or not w.open:
+        if (thread is not None and w.thread != thread) or not w.open:
             continue
         named, shared = w.id in body, len(said & set(words(w.line)))
         if named or shared >= MIN_SHARED:
@@ -640,13 +699,20 @@ def wish_plans(told: dict, facts=None, *, thread=None) -> dict:
     return {wish.id: (*wish_plan(wish), parked.get(wish.id)) for wish in told.values()}
 
 
-def wish_tree(wish: Wish, bodies: dict[str, str] | None = None, rows=(), *, plan=None) -> list[str]:
+def wish_tree(wish: Wish, bodies: dict[str, str] | None = None, rows=(), *, plan=None,
+              heard: list[tuple[str, str]] = ()) -> list[str]:
     """One open wish as the wake shows it: done from its results, the latest left,
     and the steers that came after it. ``rows`` are Plan rows, read only for a wish
-    that has no left yet."""
+    that has no left yet. ``heard`` is ``(at, letter)`` for each person letter, oldest first:
+    an open ask lists those since it was raised, so the body checks each for its answer."""
     lines = [wish_line(wish)]
     if wish.sender == "resident":
-        return lines
+        return lines + ask_heard(wish, bodies, heard)
+    from .needs import count_line, wake_rows
+    if wish.needs:
+        # One count line and the first five waiting rows, then how many more; the whole list is one read away.
+        lines.append(f"  {count_line(wish)} · whole list: wish {wish.id} --needs")
+        lines += wake_rows(wish)
     refs = list(dict.fromkeys(r["ref"] for r in wish.results))
     if refs:
         more = f" · +{len(refs) - 5}" if len(refs) > 5 else ""
@@ -671,6 +737,26 @@ def wish_tree(wish: Wish, bodies: dict[str, str] | None = None, rows=(), *, plan
     return lines
 
 
+def ask_heard(ask: Wish, bodies: dict[str, str] | None, heard) -> list[str]:
+    """The person's letters since an open ask was raised: one may already answer it (#3077)."""
+    since = [ident for at, ident in heard if at >= ask.born]
+    if not since:
+        return []
+    said = " · ".join(f'{_letter_word(i)} "{_short((bodies or {}).get(i, ""), 60)}"' for i in since[-3:])
+    more = f" · +{len(since) - 3} more" if len(since) > 3 else ""
+    if ask.ask_type == "action":
+        close = f"closes on a checked act (wish {ask.id} --accept act --ref <receipt>) or their own 'done'"
+    else:
+        close = f"if one answers it: wish {ask.id} --met letter:<id>"
+    return [f"  the person wrote since it was asked: {said}{more} · {close}"]
+
+
+def _delivered_lines(wish: Wish) -> list[str]:
+    """A delivered wish's one line, and its count line while rows it left wait."""
+    from .needs import count_line, waiting
+    return [wish_line(wish)] + ([f"  {count_line(wish)}"] if waiting(wish) else [])
+
+
 def wake_wishes(facts: Iterable[Fact], thread: str, plan_rows=(), told: dict | None = None) -> str:
     facts = list(facts)
     told = wishes(facts) if told is None else told
@@ -679,6 +765,8 @@ def wake_wishes(facts: Iterable[Fact], thread: str, plan_rows=(), told: dict | N
         return ""
     rows.sort(key=lambda w: (w.sender != "resident", w.id))
     bodies = {str(f.data.get("id", f.id)): str(f.data.get("body", "")) for f in facts if f.kind == "letter"}
+    heard = sorted((f.at, str(f.data.get("id", f.id))) for f in facts if f.kind == "letter" and _person(f)) \
+        if any(w.sender == "resident" for w in rows) else []
     section = "## Wishes\n"
     # The last reopen, while the wish that reopened it is still open here.
     held = {w.id for w in rows}
@@ -693,7 +781,7 @@ def wake_wishes(facts: Iterable[Fact], thread: str, plan_rows=(), told: dict | N
     # it takes its one line, without the tree, instead of crowding the README out.
     plans = wish_plans({w.id: w for w in rows[:20]}, facts, thread=thread)
     section += "".join(line + "\n" for w in rows[:20]
-                       for line in ([wish_line(w)] if w.state == "delivered" else wish_tree(w, bodies, plan_rows, plan=plans[w.id])))
+                       for line in (_delivered_lines(w) if w.state == "delivered" else wish_tree(w, bodies, plan_rows, plan=plans[w.id], heard=heard)))
     if len(rows) > 20:
         section += f"+{len(rows) - 20} more · wishes --thread {thread}\n"
     return section

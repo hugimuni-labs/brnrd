@@ -1468,8 +1468,17 @@ def enqueue_loom_letter(request: Request, db: Session, account: Account, payload
         again = _same_verdict(db, repo_id, account.github_login, payload.wish, payload.verdict, payload.delivery_id)
         if again is not None:
             return again
+    pointers = []
+    for token in payload.files:
+        held = request.app.state.web_files.get(token, account.id)
+        if held is None:
+            return JSONResponse({"detail": "a file is gone from the server: attach it again"}, status_code=410)
+        kind = "photo" if held.mime.startswith("image/") else "document"
+        pointers.append({"platform": "web", "token": token, "filename": held.name, "mime_type": held.mime,
+                         "file_size": len(held.content), "kind": kind})
     limits.raise_if_denied(
-        limits.check_event_admission(db, request.app.state.settings, account, body=payload.text, draft=draft is not None)
+        limits.check_event_admission(db, request.app.state.settings, account, body=payload.text,
+                                     attachment_count=len(pointers), draft=draft is not None)
     )
     ask_id = action_message_id(payload.wish, payload.ask_action, payload.ask_request)
     reply_to: dict[str, Any] = {
@@ -1487,6 +1496,8 @@ def enqueue_loom_letter(request: Request, db: Session, account: Account, payload
         reply_to.update(wish=payload.wish, verdict=payload.verdict)
     if payload.delivery_id:
         reply_to["delivery_id"] = payload.delivery_id
+    if payload.re and not payload.aside and not payload.ask_action:
+        reply_to["re"] = payload.re
     if draft:
         reply_to.update(draft)
     if payload.from_draft:
@@ -1494,7 +1505,8 @@ def enqueue_loom_letter(request: Request, db: Session, account: Account, payload
     if payload.aside:
         reply_to["aside"] = True
     return inbox_service.enqueue(db, repo_id=repo_id, body=payload.text,
-                                 source=inbox_service.LOOM_DRAFT_SOURCE if draft else "web", reply_to=reply_to)
+                                 source=inbox_service.LOOM_DRAFT_SOURCE if draft else "web", reply_to=reply_to,
+                                 attachments=pointers or None)
 
 
 #: A repeat of the same verdict on the same wish within this window is the same letter (10099: a slow agree

@@ -8,7 +8,9 @@
 	import { wishWord } from '../item.ts';
 	import Mark from '../../Mark.svelte';
 	import Chips from './Chips.svelte';
+	import Thumbs from './Thumbs.svelte';
 	import { board } from './board.svelte.ts';
+	import { replyGesture } from './reply.ts';
 	let { l, col, inbox }: { l: Letter; col: string; inbox: boolean } = $props();
 	const b = board();
 	const who = $derived(sender(l, b.model?.person_names));
@@ -27,6 +29,9 @@
 	const side = $derived(!inbox && inSide(l, col, b.model?.threads || []));
 	const isSel = $derived(b.isSel(l.id, col));
 	const isLinked = $derived(b.linked.has(l.id) && b.sel !== l.id);
+	// a message of mine he can answer: a swipe left on it, or its control on hover or focus (reply.ts)
+	const mine = $derived(!l.person && !l.notice && l.from !== 'loom' && !l.pendingNote);
+	const reply = () => b.startReply(l, col);
 	let quoteOpen = $state(false);
 	function press() {
 		if (shut || (internal(l) && inbox && !l.re)) return b.toggle(b.open, 'l:' + l.id);
@@ -55,10 +60,18 @@
 	class:sel={isSel}
 	class:highlight={b.highlight === l.id}
 	class:linked={isLinked}
+	class:about-on={b.replying?.id === l.id}
 	style:--h={mark.thread ? hue(mark.thread) : ME}
 	style:--line={mark.line}
 	onclick={press}
+	use:replyGesture={mine ? reply : null}
 >
+	{#if b.replying?.id === l.id}<span
+			class="about-dot"
+			data-about-dot
+			style:--dot={b.aboutColour}
+			aria-hidden="true"
+		></span>{/if}
 	<!-- his letter: processed once the loom says so (board.py's one rule), sent until then and while it is pending -->
 	<Mark
 		m={{
@@ -108,7 +121,14 @@
 					quoteOpen = !quoteOpen;
 				}}>{q[0]}</span
 			>{/if}
+		<Thumbs letter={l} />
 		<div class="body"><Chips text={q[1]} /></div>
+		{#if l.pendingNote && l.away !== undefined}
+			<p class="away" data-testid="away">
+				Your computer is not connected{l.away ? ` (last seen ${hm(l.away)})` : ''}. This message
+				waits for it, up to two days.
+			</p>
+		{/if}
 		{#if l.page}
 			<!-- eslint-disable svelte/no-navigation-without-resolve -- an external page: the link is the key -->
 			<a
@@ -121,6 +141,16 @@
 			>
 			<!-- eslint-enable svelte/no-navigation-without-resolve -->
 		{/if}
+		{#if mine}<button
+				type="button"
+				class="reply-to"
+				aria-label="Reply to this message"
+				title="Reply to this message"
+				onclick={(e) => {
+					e.stopPropagation();
+					reply();
+				}}>↩</button
+			>{/if}
 		{#if st.length}<div class="stamps">
 				{#each st as s, i (i)}<span class="stamp {s.cls}" title={s.title}>{s.text}</span>{/each}
 			</div>{/if}
@@ -140,7 +170,9 @@
 								''
 							)}</b
 						>
-						{hm(x!.at)}<br />{String(x!.body).replace(/\s+/g, ' ').slice(0, 140)}
+						{hm(x!.at)}<br />{String(x!.body ?? '')
+							.replace(/\s+/g, ' ')
+							.slice(0, 140)}
 					</div>{:else}<div class="dim">none yet</div>{/each}
 			</div>
 		{/if}

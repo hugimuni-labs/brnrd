@@ -128,6 +128,11 @@ def pull_once(drop, state, client, cursor, failures=None):
                     if not re.fullmatch(ID, origin["from_draft"]):
                         raise ValueError("relay: invalid from_draft")
                     fields["from_draft"] = origin["from_draft"]
+                if origin.get("re") and origin.get("aside") is not True:
+                    # The board's reply: a ledger letter id, bound at the intake (connector.reply_for_letter).
+                    if not re.fullmatch(r"[A-Za-z0-9_.:/%#-]{1,200}", str(origin["re"])):
+                        raise ValueError("relay: unsafe loom re")
+                    fields["re"] = str(origin["re"])
                 if origin.get("aside") is True:
                     # Held send, aside: the intake opens a thread of its own (aside.py), never the inbox.
                     fields["aside"] = "yes"
@@ -148,9 +153,9 @@ def pull_once(drop, state, client, cursor, failures=None):
             if large:
                 # Past the relay's cap: no retry fetches it, and the letter says so.
                 fields['large'] = ' '.join(large)
-            atomic_write(drop / f'{ident}.md', _front(fields, event.get('body') or ''))
             mapping[ident] = event_id
             atomic_write(state / 'messages.json', json.dumps(mapping))
+            atomic_write(drop / f'{ident}.md', _front(fields, event.get('body') or ''))
             failures.pop(key, None)
         except Exception as exc:
             failures[key] = failures.get(key, 0) + 1
@@ -224,9 +229,10 @@ def poll_forever(drop, state, client, lock, stop, log=stamped, clock=time.monoto
 
 
 if __name__ == '__main__':
+    from brr.loom.runtime.gates import missing_gate
     config, state, gate = settings()
     if gate is None:
-        sys.exit('relay: no cloud gate in loom/gates: run brnrd account connect')
+        sys.exit('relay: ' + missing_gate('loom/gates'))
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())

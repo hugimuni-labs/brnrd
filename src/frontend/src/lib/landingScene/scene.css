@@ -1,0 +1,73 @@
+/* The scene stands fixed behind the landing; the page scrolls over it as plain HTML. */
+.landing-scene-active {
+	position: relative;
+	isolation: isolate;
+}
+
+.landing-scene-layer {
+	position: fixed;
+	z-index: -1;
+	inset: 0;
+	pointer-events: none;
+	opacity: 0;
+	transition: opacity 0.9s ease;
+}
+
+.landing-scene-layer.ready {
+	opacity: 1;
+}
+
+/* the work slide is a flat panel; the scene steps back behind it */
+.landing-scene-layer.ready.dim {
+	opacity: 0.22;
+}
+
+.landing-scene-layer canvas,
+.landing-scene-grain {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+}
+
+.landing-scene-grain {
+	mix-blend-mode: overlay;
+}
+
+/* a quiet region on the left for the copy (observer layout); the scene is weighted right */
+.landing-scene-layer::after {
+	content: '';
+	position: absolute;
+	inset: 0;
+	background: linear-gradient(90deg, rgb(7 8 8 / 82%), rgb(7 8 8 / 45%) 40%, transparent 62%);
+}
+
+@media (max-width: 760px) {
+	.landing-scene-layer::after {
+		background: linear-gradient(rgb(7 8 8 / 30%), rgb(7 8 8 / 78%) 45%, rgb(7 8 8 / 78%));
+	}
+}
+
+.landing-scene-pause {
+	position: fixed;
+	right: 1rem;
+	bottom: 1rem;
+	z-index: 3;
+	padding: 0.35rem 0.7rem;
+	font-size: 0.75rem;
+	color: #a3a7a5;
+	background: rgb(7 8 8 / 60%);
+	border: 1px solid rgb(236 236 232 / 16%);
+}
+
+/* a phone's Start slide is taller than the screen, so "Get started" (#start) comes to rest with its
+   buttons along the bottom edge. There the control lives in the nav's second row, beside the mark,
+   where no slide comes to rest */
+@media (max-width: 760px) {
+	.landing-scene-pause {
+		top: 2.65rem;
+		right: auto;
+		bottom: auto;
+		left: 5.75rem;
+	}
+}

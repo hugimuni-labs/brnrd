@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from .. import account_deletion, github_marker, home_access, ids, limits, publish_scope, schemas, stripe_api
 from ..activity_records import dedupe_activity_records, fresh_activity_records
 from ..auth import Principal, get_db, require_account, require_account_or_session
-from ..models import ActivityRecord, Account, GitHubInstallation, GitHubInstalledRepo, Repo, Token
+from ..models import AccountIdentity, ActivityRecord, Account, GitHubInstallation, GitHubInstalledRepo, Repo, Token
 from ..oauth import GitHubIdentity
 from ..security import hash_token
 
@@ -44,19 +44,46 @@ def repo_out(repo: Repo) -> schemas.RepoOut:
 
 
 def account_for_github_identity(db: Session, identity: GitHubIdentity) -> Account:
-    # w-57 (2026-08-16): never writes `Account.email` — brnrd stopped
-    # collecting it. Deliberately not even ``account.email = identity.email``
-    # (identity.email is always ``None`` now, see oauth.fetch_identity): an
-    # existing row's column is left exactly as it was, so a pre-migration
-    # residual value is never re-synced or "resurrected" by a later login.
-    account = db.execute(select(Account).where(Account.github_id == identity.github_id)).scalar_one_or_none()
+    """The account a GitHub sign-in reaches, made on first sign-in.
+
+    Found through its ``github`` row in ``account_identities`` (server-ui
+    sign-in.md, PR 1). An account with no such row yet (one a revision before
+    this one made, between the startup backfill and now) is found by
+    ``Account.github_id`` as before, and gets its row here.
+
+    ``Account.github_id`` and ``github_login`` are still written on every
+    sign-in, so rolling back to a revision that reads only them loses nothing.
+
+    w-57 (2026-08-16): never writes ``Account.email``. brnrd stopped
+    collecting it, and an existing row's column is left exactly as it was, so
+    a residual value is never re-synced by a later login.
+    """
+    account: Account | None = None
+    row = db.execute(
+        select(AccountIdentity).where(
+            AccountIdentity.provider == AccountIdentity.PROVIDER_GITHUB,
+            AccountIdentity.subject == identity.github_id,
+        )
+    ).scalar_one_or_none()
+    if row is not None:
+        account = db.get(Account, row.account_id)
+    if account is None:
+        account = db.execute(select(Account).where(Account.github_id == identity.github_id)).scalar_one_or_none()
     if account is None:
         account = Account(id=ids.account_id(), github_id=identity.github_id, github_login=identity.login)
         db.add(account)
-        db.commit()
-        db.refresh(account)
-        return account
-    account.github_login = identity.login
+        db.flush()
+    else:
+        account.github_id = identity.github_id
+        account.github_login = identity.login
+    if row is None:
+        db.add(
+            AccountIdentity(
+                account_id=account.id,
+                provider=AccountIdentity.PROVIDER_GITHUB,
+                subject=identity.github_id,
+            )
+        )
     db.commit()
     db.refresh(account)
     return account

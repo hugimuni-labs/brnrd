@@ -101,8 +101,11 @@ def standing_ask_rows(found: dict[str, Wish], heads: dict[str, str], thread: str
 
 
 def held_rows_for(found: dict[str, Wish], heads: dict[str, str], thread: str, home_thread: str) -> list[str]:
+    from .needs import wake_rows
     q = queues(found, heads)
-    return [held_row(wish, q.blocked.get(wish.id, []))
+    # A held wish carries the person's waiting rows under it: the inbox wakes with
+    # other threads' wishes only here, and a row it never sees is a row it can drop.
+    return ["\n".join([held_row(wish, q.blocked.get(wish.id, [])), *wake_rows(wish, "  ")])
             for wish in (*q.mine, *q.idle)
             if thread == home_thread or wish.thread == thread]
 

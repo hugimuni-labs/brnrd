@@ -1,7 +1,15 @@
 <script lang="ts">
+	import type { Letter } from '../types.ts';
+	import { timelineWishes, withWishAncestors } from '../timeline.ts';
+	import { allCalls, callsForThread } from '../calls.ts';
+	import ThreadTimeline from './ThreadTimeline.svelte';
+	import { threadColour } from '../text.ts';
 	import HomeAccess from '../../HomeAccess.svelte';
 	import { personLabel } from '../sides.ts';
 	import RenderScope from './RenderScope.svelte';
+	import { deskKey } from './deskKeys.ts';
+	import { rememberLoomLine } from '../cache.ts';
+	import { nextPop } from '../asksSeen.ts';
 	// The board (design §C): every thread as a column, the overview on the left, a thread on the right, the composer
 	// below. Data is the loom's parts (design §D1), live over SSE; the order moves at most once per 10 s and holds while
 	// the pointer is on a thread column (order.ts arrange).
@@ -12,24 +20,22 @@
 	import { version } from '$app/environment';
 	import { site } from '$lib/site';
 	import './board.css';
+	import { arrange, bst, byThread, SETTLED, sortThreads, wanted } from '../order.ts';
 	import {
-		arrange,
-		BOARD_STATES,
-		bst,
-		byThread,
-		SETTLED,
-		sortThreads,
-		STATE_LABEL,
-		wanted
-	} from '../order.ts';
-	import type { BoardState } from '../types.ts';
-	import { headerFuel, leadName, machinesTitle, residentClosed, residentText } from '../parts.ts';
+		headerFuel,
+		leadName,
+		machinesTitle,
+		roomLine,
+		residentClosed,
+		residentText,
+		seatHover,
+		seatParts
+	} from '../parts.ts';
 	import { barGauge } from '../../loomSnapshot.ts';
 	import FuelMarks from '../../FuelMarks.svelte';
 	import { INBOX } from '../sides.ts';
-	import { hue } from '../text.ts';
-	import { allCalls, answered } from '../calls.ts';
 	import Column from './Column.svelte';
+	import Ledger from './Ledger.svelte';
 	import ConversationSheet from './ConversationSheet.svelte';
 	import Face from './Face.svelte';
 	import Topics from './Topics.svelte';
@@ -38,9 +44,6 @@
 	import Stack from './Stack.svelte';
 	import Composer from './Composer.svelte';
 	import Overview from './Overview.svelte';
-	import Desk from './Desk.svelte';
-	import Stream from './Stream.svelte';
-	import { minuteOf } from '../stream.ts';
 	import Activity from './Activity.svelte';
 	import { Board, provide } from './board.svelte.ts';
 	import type { Held } from '../cache.ts';
@@ -60,46 +63,51 @@
 	// Three columns from 1200 px (slice 5). Read once here, kept by a listener below.
 	const WIDE = '(min-width: 1200px)';
 	b.wide = typeof matchMedia === 'function' && matchMedia(WIDE).matches;
+	// A phone shows one screen at a time; from 800 px the places, the chat and the picked thread stand side by side
+	// (desk-flow, layout A). Read here too, so a phone's first paint is a phone's.
+	const PHONE = '(max-width: 799px)';
+	let narrow = $state(typeof matchMedia === 'function' && matchMedia(PHONE).matches);
+	b.phone = untrack(() => narrow);
 	// A new ask bulges the asks position. The first whole model only seeds the set, so a cold load does not pop every ask.
 	let seenAsks: Set<string> | null = null;
 	$effect(() => {
-		const ids = b.lists.asks.map((c) => c.call.wish);
+		const asks = b.lists.asks.map((c) => ({ wish: c.call.wish, at: c.call.at }));
 		if (!b.model || b.model.partial) return;
 		untrack(() => {
-			if (!seenAsks) {
-				seenAsks = new Set(ids);
-				return;
-			}
-			const neu = ids.find((id) => !seenAsks!.has(id));
-			seenAsks = new Set(ids);
-			if (neu) b.fresh = neu;
-			else if (b.fresh && !ids.includes(b.fresh)) b.fresh = null;
+			const { pop, seen } = nextPop(seenAsks, asks);
+			seenAsks = seen;
+			if (pop) b.fresh = pop;
+			else if (b.fresh && !asks.some((a) => a.wish === b.fresh)) b.fresh = null;
 		});
 	});
-	const stateDescription = {
-		seated: 'Work in progress',
-		'your-call': 'Waits for your reply',
-		waiting: 'Waiting on a step',
-		mine: 'Work is blocked',
-		quiet: 'No work underway',
-		settled: 'Thread closed'
-	};
-
 	const by = $derived(byThread(b.letters));
 	const sorted = $derived(sortThreads(b.model?.threads || [], by));
 	const byId = $derived(new Map(sorted.map((t) => [t.id, t])));
+	let conversationLetters = $state.raw<Letter[]>();
+	const conversationIds = $derived(
+		new Set((conversationLetters ?? by.get(INBOX))?.map((letter) => letter.id))
+	);
 	const inbox = $derived(b.model?.threads.find((t) => t.id === INBOX) || { id: INBOX });
-	const counts = $derived.by(() => {
-		const counts = Object.fromEntries(BOARD_STATES.map((state) => [state, 0])) as Record<
-			BoardState,
-			number
-		>;
-		for (const thread of sorted) {
-			const state = bst(thread);
-			counts[state]++;
-		}
-		return counts;
+	const inspectorGoal = $derived(b.model?.goals?.find((goal) => goal.id === b.inspected?.goal));
+	const historyWishes = $derived.by(() => {
+		const wishes = b.model?.wishes ?? [];
+		const target = b.inspected?.wish;
+		const own = wishes.filter((wish) =>
+			inspectorGoal
+				? wish.goal === inspectorGoal.id
+				: target
+					? wish.wish === target
+					: wish.says?.some((say) => conversationIds.has(say.id))
+		);
+		return withWishAncestors(timelineWishes(own, wishes), wishes);
 	});
+	const historyCalls = $derived(
+		callsForThread(inbox, historyWishes, allCalls(b.model?.threads ?? [])).filter(
+			(call) =>
+				call.wish === b.inspected?.wish ||
+				historyWishes.some((wish) => wish.wish === call.wish || wish.wish === call.parent)
+		)
+	);
 	const settled = $derived(sorted.filter((t) => bst(t) === 'settled'));
 
 	let order = $state<string[]>([]);
@@ -133,34 +141,64 @@
 		void tick;
 		return Date.now();
 	});
-	// The top bar's two counts (board-focus design, the desktop): a tap there brings what waits back to the middle.
-	const waiting = $derived(
-		allCalls(b.model?.threads ?? []).filter((c) => !c.stale && !answered(c, b.pending))
-	);
-	const asks = $derived(waiting.filter((c) => c.kind === 'ask').length);
-	// The middle on a desktop: what waits (the desk), a goal (the desk, picked), or one column; with nothing waiting
-	// and nothing picked, the stream of everything (Stream.svelte). Once the desk is up it stays
-	// until he picks something else: answering the last call must not swap the middle under the card that still says
-	// sending (the inbox's jrq6p). Plain, not $state: only this derivation reads it, and it reruns on what moves it.
-	let deskHeld = false;
-	const middle = $derived.by(() => {
-		const o = b.opened;
-		// the conversation has its own column when three stand; it is never the third one
-		if (o?.startsWith('goal:') || (o && order.includes(o) && !(b.wide && o === INBOX))) {
-			deskHeld = false;
-			return o;
-		}
-		if (waiting.length) deskHeld = true;
-		return deskHeld ? 'desk' : 'stream';
-	});
-	// the stream's clock: a number that changes once a minute, so the 400 ms face tick does not re-lay the middle
-	// ($derived passes on only a changed value)
-	const streamNow = $derived(minuteOf(fuelNow));
+	// The thread column on a desktop (desk-flow): the thread of what he picked, else none. From 1200 px it stands
+	// beside the chat; under 1200 it takes the chat's place until he closes it.
+	const shown = $derived(isThread(b.opened) ? b.opened : null);
 	$effect(() => {
-		b.third = b.wide && isThread(middle) ? middle : null;
+		b.third = !narrow ? shown : null;
 	});
-	// two write boxes on a desktop's board: the conversation's and the opened thread's (Composer's `box`)
-	const twin = $derived(b.wide && view === 'board' && !workView);
+	// The selected thread keeps its mark until another navigation opens a different thread.
+	$effect(() => {
+		if (b.selectedThread && b.opened !== b.selectedThread)
+			untrack(() => {
+				b.selected = null;
+				b.selectedThread = null;
+			});
+	});
+	const chatShown = $derived(!narrow && (b.wide || !shown || !!b.selectedThread));
+	const cloud = $derived($site?.deployment === 'cloud');
+	const loomLine = $derived(
+		`loom ${b.heard.slice(11, 19)}Z · ${b.letters.length} letters · as ${
+			personLabel('person:' + (b.model?.person || ''), b.model?.person_names) || '?'
+		}`
+	);
+	// the account page shows the last loom line it can read (LOOM_LINE in cache.ts)
+	$effect(() => {
+		if (b.heard) rememberLoomLine(loomLine);
+	});
+	const closeThread = () => {
+		if (b.inspected) b.callTrace = null;
+		b.inspected = null;
+		b.opened = null;
+		b.selected = null;
+		b.selectedThread = null;
+	};
+	// The main conversation's lens (board-lens PR 3, shape B): from 1200 px its history with provenance stands where a
+	// thread would, between the list and the chat. The face in the chat's head opens it and closes it, Esc closes it,
+	// and a thread opened takes its place.
+	let lens = $state(false);
+	const lensShown = $derived(!!b.inspected || (lens && !narrow && b.wide && !shown));
+	$effect(() => {
+		if (shown || b.inspected) untrack(() => (lens = false));
+	});
+	// The lens opens at its newest letter, as the chat does: his conversation runs to thousands of letters.
+	let lensPane = $state<HTMLElement | null>(null);
+	$effect(() => {
+		const pane = lensPane;
+		if (!pane) return;
+		void flushed().then(() => (pane.scrollTop = pane.scrollHeight));
+	});
+	const face = () => {
+		if (b.wide || b.inspected) {
+			const was = lensShown;
+			if (shown || b.inspected) closeThread();
+			lens = !was;
+		}
+		void b.go(INBOX);
+	};
+	// One write box on a desktop's board (board-lens, his rule 1): under the chat while the chat stands, else under the
+	// thread that took the chat's place (under 1200 px), where that thread's dot is lit.
+	const desk = $derived(!narrow && view === 'board' && !workView);
 	const resident = $derived(residentText(b.model?.presence, b.model?.fuel));
 	const conversationOpen = $derived(!!page.state.conversation && !workView && view === 'board');
 	const openConversation = () => {
@@ -168,6 +206,8 @@
 		if (!page.state.conversation) pushState('', { ...page.state, conversation: true });
 	};
 	const closed = $derived(residentClosed(b.model?.presence, b.model?.fuel));
+	// who is in the seat, after the name in the conversation bar (his 12400)
+	const seat = $derived(seatParts(b.model?.presence));
 	// Closed until he taps. A newer snapshot updates the words and leaves this open.
 	let residentOpen = $state(false);
 	// A newer page (v44hse5kpf, 4912; his steer 4a46d017): never reloaded for him. A tiny `update` mark beside the
@@ -207,11 +247,9 @@
 	// A phone shows one column at a time and the overview is the first (board-focus design: Back returns to the last
 	// place with its scroll). A row tap there pushes one shallow entry, so the browser's back and the back button in any column's
 	// heading both return; the overview stays mounted, so its scroll is where he left it.
-	const PHONE = '(max-width: 799px)';
-	let narrow = $state(false);
 	// The brnrd chat is never a column on a phone: it opens as its own screen (the conversation sheet), so the board
 	// does not scroll sideways there at all.
-	const slots = $derived(narrow ? (b.sheet ? [b.sheet] : []) : order);
+	const slots = $derived(narrow ? (b.sheet ? [b.sheet] : []) : shown ? [shown] : []);
 	const column = (id: string) => document.querySelector(`[data-column="${CSS.escape(id)}"]`);
 	// On a desktop a row opens its thread as the one column beside the overview (everything | thread | item).
 	const goToThing = (id: string) =>
@@ -243,6 +281,7 @@
 		if (pane) pane.scrollTop = pane.scrollHeight;
 	};
 	b.go = async (id, o) => {
+		b.inspected = null;
 		if (view === 'topics') {
 			await goToThing('thread:' + id);
 			return;
@@ -258,6 +297,15 @@
 		// where a send leaves from: the column on the screen, so back returns to it
 		const phone = matchMedia(PHONE).matches;
 		if (phone && id === INBOX) return openChat();
+		// a desktop's chat is a column of its own: under 1200 px it comes back in the thread's place
+		if (!phone && id === INBOX) {
+			if (!b.wide) closeThread();
+			await flushed();
+			const pane = main?.querySelector<HTMLElement>('.desk-chat .messages');
+			if (pane) pane.scrollTop = pane.scrollHeight;
+			settleScreen();
+			return;
+		}
 		const leavingSheet = b.sheet;
 		const asSheet = phone && isThread(id);
 		const from = phone ? (leavingSheet ?? centred()) : null;
@@ -274,7 +322,10 @@
 		}
 		b.opened = id;
 		b.sheet = asSheet ? id : null;
-		if (asSheet) settleScreen();
+		if (asSheet) {
+			settleScreen();
+			if (!o?.push) b.retargetDraft(id);
+		}
 		await flushed();
 		const c = column(id);
 		if (id === INBOX) toNewest(id);
@@ -314,6 +365,7 @@
 			);
 	};
 	b.home = () => {
+		if (b.phone) b.callTrace = null;
 		if (page.state.conversation || page.state.overview) history.back();
 		else {
 			b.opened = null;
@@ -360,8 +412,9 @@
 			})?.dataset.column ?? null
 		);
 	};
-	const isThread = (id: string | null | undefined): id is string =>
-		!!id && id !== INBOX && id !== SETTLED && byId.has(id);
+	function isThread(id: string | null | undefined): id is string {
+		return !!id && id !== INBOX && id !== SETTLED && byId.has(id);
+	}
 	// What is on the screen is where a message goes (Board.onScreen): the middle on a desktop, the centred column on a
 	// phone; nothing on /topics or behind a work view.
 	let showing = $state<string | null>(null);
@@ -373,11 +426,11 @@
 					? null
 					: matchMedia(PHONE).matches
 						? centred()
-						: middle;
+						: shown;
 		b.onScreen = isThread(showing) ? showing : null;
 	}
 	$effect(() => {
-		void middle;
+		void shown;
 		void workView;
 		void order;
 		void main;
@@ -399,15 +452,20 @@
 		if (rest) clearTimeout(rest);
 		rest = setTimeout(() => ((rest = null), phoneColumn()), 150);
 	}
-	// Leaving the conversation closes the wish a jump opened above it.
+	// Leaving the conversation closes the wish a jump opened above it: on a desktop, a thread taking the screen.
 	$effect(() => {
-		if (showing !== INBOX) untrack(() => (b.conversationWish = null));
+		if (narrow ? showing !== INBOX : !chatShown || (!!shown && !b.selectedThread))
+			untrack(() => (b.conversationWish = null));
 	});
 	let left: string | undefined;
 	let leftSheet: boolean | undefined;
 	$effect(() => {
 		const now = page.state.overview;
 		const sheet = page.state.sheet;
+		if (leftSheet && !sheet)
+			untrack(() => {
+				if (b.phone && b.callTrace?.thread !== INBOX) b.callTrace = null;
+			});
 		if (left && !now) {
 			b.opened = null;
 			b.sheet = null;
@@ -463,6 +521,7 @@
 		wide.addEventListener('change', widened);
 		const resized = () => {
 			narrow = phone.matches;
+			b.phone = narrow;
 			if (!narrow && b.sheet) {
 				b.sheet = null;
 				if (page.state.sheet) replaceState('', { overview: page.state.overview });
@@ -475,6 +534,23 @@
 		const faces = setInterval(() => tick++, 400);
 		const off = b.connect();
 		const hide = () => document.hidden && remember();
+		// The desktop's keyboard (desk-flow §3, deskKeys.ts); a phone has none
+		const escape = (e: KeyboardEvent) => {
+			if (narrow || view !== 'board' || workView) return;
+			// Esc drops the box's dot before it closes anything (board-lens, his rule 2)
+			if (e.key === 'Escape' && b.about) {
+				e.preventDefault();
+				b.dropAbout();
+				return;
+			}
+			const c = {
+				selected: b.selected,
+				open: !!(b.opened || b.selected) || lensShown,
+				close: () => (b.opened || b.selected ? closeThread() : (lens = false))
+			};
+			if (deskKey(e, c)) e.preventDefault();
+		};
+		window.addEventListener('keydown', escape);
 		document.addEventListener('visibilitychange', hide);
 		window.addEventListener('pagehide', remember);
 		return () => {
@@ -489,12 +565,26 @@
 			off();
 			document.removeEventListener('visibilitychange', hide);
 			window.removeEventListener('pagehide', remember);
+			window.removeEventListener('keydown', escape);
 		};
 	});
 </script>
 
-{#snippet composer(thread?: string, box?: string, onPull?: () => void)}
-	<RenderScope name="Composer"><Composer {thread} {box} {onPull} /></RenderScope>
+{#snippet seatLine()}
+	{#if seat.state}<span
+			class="seat-who"
+			data-seat
+			title={seatHover(b.model?.presence, b.model?.bodies, b.model?.fuel)}
+			>{#if seat.engine}<span class="seat-engine">· {seat.engine}</span>{#if seat.model}<span
+						class="seat-model">&nbsp;{seat.model}</span
+					>{/if}{#if seat.how}<span class="seat-how">&nbsp;· {seat.how}</span>{/if}{/if}<span
+				class="seat-state">&nbsp;· {seat.state}</span
+			></span
+		>{/if}
+{/snippet}
+
+{#snippet composer(thread?: string, onPull?: () => void)}
+	<RenderScope name="Composer"><Composer {thread} {onPull} /></RenderScope>
 {/snippet}
 
 {#snippet grip()}
@@ -544,46 +634,39 @@
 				>leads <b>{leadName(b.model?.machines)}</b></span
 			>
 		{/if}
-		<span id="open" style="color:#d33">{b.letters.filter((l) => l.open).length} open</span>
-		<!-- who is reading, and on brnrd.dev their account beside the name (his 11408: not trailing after
-		     everything); a local loom has no subscription, so no link -->
+		<!-- brnrd.dev keeps the top bar to what the phone keeps: the loom line and `show internal` are on the
+		     account page (desk-flow §4, his 12371). A local loom has no account page, so they stay here. -->
 		<span id="me">
-			<span class="dim" id="at"
-				>loom {b.heard.slice(11, 19)}Z · {b.letters.length} letters · as {personLabel(
-					'person:' + (b.model?.person || ''),
-					b.model?.person_names
-				) || '?'}</span
-			>
-			{#if $site?.deployment === 'cloud'}
+			{#if cloud}
 				<a id="account" class="topics-link" href={resolve('/account')}>account</a>
 				<HomeAccess compact />
+			{:else}
+				<span class="dim" id="at">{loomLine}</span>
+				{#if roomLine(b.model?.rooms)}
+					<span class="dim" id="rooms">{roomLine(b.model?.rooms)}</span>
+				{/if}
 			{/if}
 		</span>
-		<span id="live" class="dim" class:off={b.live === 'offline'}>{b.error || b.live}</span>
+		<!-- only a board that is not live says so -->
+		<span
+			id="live"
+			class="dim"
+			class:off={b.live === 'offline'}
+			hidden={!b.error && b.live === 'live'}>{b.error || b.live}</span
+		>
 		{#if b.newer}<button
 				id="update"
 				class:loud={!!b.error}
 				title="load the newer page (your message stays)"
 				onclick={update}>update</button
 			>{/if}
-		<label id="internal" class="dim"
-			><input type="checkbox" bind:checked={b.showAll} onchange={() => b.persist()} /> show internal</label
-		>
+		{#if !cloud}<label id="internal" class="dim"
+				><input type="checkbox" bind:checked={b.showAll} onchange={() => b.persist()} /> show internal</label
+			>{/if}
 	</header>
-	{#if view === 'board'}
-		<!-- the top bar's counts stand on a desktop even with no resident line; a phone without one shows no bar -->
+	{#if view === 'board' && narrow}
+		<!-- the phone's seat line; a desktop has the chat's own column instead (desk-flow §4) -->
 		<div id="resident" class:bare={!resident.length}>
-			<button
-				type="button"
-				id="waits"
-				class:on={middle === 'desk'}
-				title="waits for you"
-				onclick={() => (b.opened = null)}
-				><span class="ov-asks" class:none={!asks}>asks {asks}</span> ·
-				<span class="ov-ready" class:none={waiting.length === asks}
-					>to judge {waiting.length - asks}</span
-				></button
-			>
 			<button
 				type="button"
 				class="seat-conversation"
@@ -617,50 +700,45 @@
 	{#if view === 'board'}
 		<WorkViews bind:view={workView} />
 		<div hidden={!!workView} class="board-columns">
-			<div id="filters" role="group" aria-labelledby="filter-label">
-				<span id="filter-label">Show threads</span>
-				{#each BOARD_STATES as state (state)}
-					<button
-						type="button"
-						aria-label={`${STATE_LABEL[state]} ${counts[state]}`}
-						aria-describedby={`filter-description-${state}`}
-						title={stateDescription[state]}
-						aria-pressed={b.filters.has(state)}
-						onclick={() => b.filter(state)}
-					>
-						{STATE_LABEL[state]} <span>{counts[state]}</span>
-						<small id={`filter-description-${state}`}>{stateDescription[state]}</small>
-					</button>
-				{/each}
-			</div>
-			<nav id="tabs" aria-label="columns">
-				{#each order as id (id)}<a
-						href="#{id}"
-						style:--h={hue(id)}
-						onclick={(e) => {
-							e.preventDefault();
-							void b.go(id);
-						}}>{id === SETTLED ? STATE_LABEL.settled : id === INBOX ? 'conversation' : id}</a
-					>{/each}
-			</nav>
 			<main id="board" bind:this={main} onscrollcapture={scrolled} onscrollend={phoneColumn}>
 				{#if !b.model}<div class="empty">{b.error || 'loading the board'}</div>{:else}<RenderScope
-						name="Overview"
-						><Overview
-							{order}
-							{counts}
-							settled={settled.length}
-							onCalls={(v) => (workView = v)}
-						/></RenderScope
-					>{#if middle === 'desk' || middle.startsWith('goal:')}<RenderScope name="Desk"
-							><Desk goal={middle.startsWith('goal:') ? middle.slice(5) : null} /></RenderScope
-						>{:else if middle === 'stream'}<RenderScope name="Stream"
-							><Stream {order} now={streamNow} /></RenderScope
-						>{/if}{/if}
+						name="Overview"><Overview onCalls={(v) => (workView = v)} /></RenderScope
+					>{#if lensShown}<section
+							class="desk-lens inbox-history"
+							class:as-sheet={narrow}
+							data-sheet={narrow ? 'inspector' : undefined}
+							bind:this={lensPane}
+							aria-label={inspectorGoal
+								? inspectorGoal.id + ' timeline'
+								: 'Main conversation timeline'}
+							style:--h={threadColour(INBOX)}
+						>
+							<header>
+								<h2>{inspectorGoal?.id ?? 'Main conversation'}</h2>
+								{#if b.inspected}
+									<button
+										type="button"
+										class="inspector-close"
+										onclick={closeThread}
+										aria-label="Close inspector">×</button
+									>
+								{/if}
+							</header>
+							{#if inspectorGoal}<p>{inspectorGoal.stands || inspectorGoal.now}</p>{/if}
+							<ThreadTimeline
+								t={inbox}
+								letters={b.inspected?.wish || inspectorGoal
+									? []
+									: (conversationLetters ?? by.get(INBOX) ?? [])}
+								provenance
+								wishes={historyWishes}
+								calls={historyCalls}
+							/>
+						</section>{/if}{/if}
 				{#each slots as id (id)}
 					<div
 						class="slot"
-						class:opened={id === middle}
+						class:opened={id === shown}
 						class:conv={id === INBOX}
 						class:as-sheet={b.sheet === id}
 						data-sheet={b.sheet === id ? id : undefined}
@@ -675,16 +753,28 @@
 								><Column t={byId.get(id)!} letters={by.get(id) || []} /></RenderScope
 							>{/if}
 						{#if b.sheet === id && !workView && !conversationOpen}{@render composer(id)}{/if}
-						{#if twin && !conversationOpen && id === INBOX}{@render composer(
-								b.third ? INBOX : undefined,
-								'conv',
-								openConversation
-							)}{:else if twin && !conversationOpen && id === b.third}{@render composer(
-								undefined,
-								'thread'
-							)}{/if}
+						{#if desk && !conversationOpen && !chatShown && id === shown}{@render composer(id)}{/if}
 					</div>
 				{/each}
+				{#if b.model && chatShown}
+					<section class="desk-chat" aria-label="brnrd">
+						<div class="chat-head">
+							<Face onclick={face} />
+							<h2>brnrd</h2>
+							{@render seatLine()}
+						</div>
+						{#if b.conversationWish}<div class="conversation-wish">
+								<button
+									type="button"
+									class="close"
+									aria-label="close the wish"
+									onclick={() => (b.conversationWish = null)}>×</button
+								><Ledger t={inbox} letters={[]} only={b.conversationWish} />
+							</div>{/if}
+						<ConversationSheet onTimelineLetters={(letters) => (conversationLetters = letters)} />
+						{#if desk && !conversationOpen}{@render composer()}{/if}
+					</section>
+				{/if}
 			</main>
 		</div>
 	{:else}
@@ -696,24 +786,19 @@
 			<div class="chat-head">
 				<button type="button" class="home" aria-label="Back" onclick={() => b.home()}>‹</button>
 				<h2>brnrd</h2>
+				{@render seatLine()}
 				<Face onclick={() => void openChat()} />
 			</div>
 			<ConversationSheet />
 			{@render composer(INBOX)}
 		</section>
-	{:else if !twin && (!b.sheet || workView || view !== 'board')}
-		{@render composer(
-			undefined,
-			undefined,
-			view === 'board' && !workView ? openConversation : undefined
-		)}
+	{:else if !desk && (!b.sheet || workView || view !== 'board')}
+		{@render composer(undefined, view === 'board' && !workView ? openConversation : undefined)}
 	{/if}
 	{#if view === 'board' && !narrow}<RenderScope name="Activity"><Activity /></RenderScope>{/if}
 	<footer>
-		{#if view === 'board'}goals and threads · what waits in the middle / pick a goal or a name to
-			open it / the counts bring back what waits /
-		{:else}topics · tap a page to unfold its newest entry /
-		{/if} <span data-page-version>{version.slice(0, 8)}</span>
+		{#if view !== 'board'}topics · tap a page to unfold its newest entry /{/if}
+		<span data-page-version>{version.slice(0, 8)}</span>
 		{#if $site?.tree && $site.tree !== version}
 			/
 			<!-- eslint-disable svelte/no-navigation-without-resolve -- reload this document, including its query -->

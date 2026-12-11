@@ -48,7 +48,7 @@ def test_the_delivery_letter_names_the_file_and_stamps_it(monkeypatch, tmp_path)
     monkeypatch.setattr(port, "write_send", lambda room, **kw: sent.append(kw))
     monkeypatch.setattr(verbs_loom, "_room", lambda raw: tmp_path / "s-aaaa-work")
     monkeypatch.setattr(verbs_wishes, "strand_of_room", lambda room: "s-aaaa-work")
-    wish = SimpleNamespace(id="w-want", line="A report", sender="person", says=[Say("L1")])
+    wish = SimpleNamespace(id="w-want", line="A report", sender="person", says=[Say("L1")], needs={})
     sha = "ab" * 32
     verbs_wishes._tell_delivered(Home(tmp_path), SimpleNamespace(room=None), wish, dict(
         kind="host", ref="/h/report.pdf", line="The report", sha256=sha, size=1258291, name="report.pdf"), "inbox")
@@ -92,7 +92,7 @@ def test_a_chat_receipt_for_a_file_in_the_persons_folder_reads_as_their_path(mon
     monkeypatch.setattr(verbs_loom, "_room", lambda raw: tmp_path / "s-aaaa-work")
     monkeypatch.setattr(verbs_wishes, "strand_of_room", lambda room: "s-aaaa-work")
     monkeypatch.setattr(verbs_wishes.Path, "home", classmethod(lambda cls: Path("/Users/dana")))
-    wish = SimpleNamespace(id="w-want", line="A recap", sender="person", says=[Say("L1")])
+    wish = SimpleNamespace(id="w-want", line="A recap", sender="person", says=[Say("L1")], needs={})
     ref = "/Users/dana/Documents/halvard/recap.md"
     verbs_wishes._tell_delivered(Home(tmp_path), SimpleNamespace(room=None), wish, dict(
         kind="file", ref=ref, line="The recap", verified=f"{ref} is on this machine"), "inbox")
