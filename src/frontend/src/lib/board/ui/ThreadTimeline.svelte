@@ -179,6 +179,8 @@
 			event.key !== 'Escape' ||
 			event.defaultPrevented ||
 			!trail ||
+			// On a compact desktop, Escape closes the list pick and its trace together.
+			(!b.wide && !b.phone && b.activeCallTrace?.thread === t.id) ||
 			!list?.getClientRects().length ||
 			(event.target instanceof Element &&
 				event.target.closest(
