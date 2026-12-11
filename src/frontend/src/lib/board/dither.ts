@@ -53,7 +53,7 @@ export const N = 8;
 export const TEXTURE: [number, number] = [0, 16];
 export const GLINT_A: [number, number] = [16, 20];
 export const GLINT_B: [number, number] = [20, 24];
-// a line is thinner than a block's edge, so its texture is denser: half the cells, a checkerboard
+// a line and the block's 3 px edge are thin, so their texture is denser: half the cells, a checkerboard
 export const LINE: [number, number] = [0, 32];
 export const LINE_GLINT_A: [number, number] = [32, 38];
 export const LINE_GLINT_B: [number, number] = [38, 44];
