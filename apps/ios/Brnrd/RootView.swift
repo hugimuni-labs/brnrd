@@ -69,8 +69,10 @@ struct RootView: View {
             Group {
                 if model.place == .chat {
                     ChatView(model: model)
-                } else if let token = model.token {
+                } else if model.usesWeb(model.place), let token = model.token {
                     BoardWeb(token: token, place: model.place, wish: model.boardWish)
+                } else {
+                    NativeBoard(model: model)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -103,7 +105,13 @@ struct RootView: View {
             }
             HStack(spacing: 6) {
                 ForEach(Place.allCases, id: \.self) { place in
-                    Button(place.title) { model.place = place }
+                    Button(place.title) {
+                        if place == .chat {
+                            model.reading = "inbox"
+                            Task { await model.refresh() }
+                        }
+                        model.place = place
+                    }
                         .font(.subheadline.weight(model.place == place ? .semibold : .regular))
                         .padding(.vertical, 6)
                         .padding(.horizontal, 10)
@@ -112,6 +120,12 @@ struct RootView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            if model.place == .chat, model.reading != "inbox" {
+                Text(model.reading)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(Color.quiet)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)
@@ -121,6 +135,18 @@ struct RootView: View {
         VStack(alignment: .leading, spacing: 8) {
             if let note = model.note {
                 Text(note).font(.footnote).foregroundStyle(Color.amber)
+            }
+            if let wish = model.composeWish {
+                HStack(spacing: 8) {
+                    Text(wish).font(.caption.monospaced()).foregroundStyle(Color.amber)
+                    Button {
+                        model.composeExtra = [:]
+                    } label: {
+                        Image(systemName: "xmark")
+                    }
+                    .font(.caption)
+                    .accessibilityLabel("Dismiss")
+                }
             }
             if !model.attachments.isEmpty {
                 ScrollView(.horizontal) {

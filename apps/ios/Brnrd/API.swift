@@ -89,6 +89,89 @@ struct API {
         var machine: Machine?
     }
 
+    /// One JSON value, so an action body can be posted back as the server sent it.
+    enum JSONValue: Equatable {
+        case string(String)
+        case int(Int)
+        case double(Double)
+        case bool(Bool)
+        case object([String: JSONValue])
+        case array([JSONValue])
+        case null
+
+        var foundation: Any {
+            switch self {
+            case .string(let value): return value
+            case .int(let value): return value
+            case .double(let value): return value
+            case .bool(let value): return value
+            case .object(let value): return value.mapValues { $0.foundation }
+            case .array(let value): return value.map { $0.foundation }
+            case .null: return NSNull()
+            }
+        }
+
+        var string: String? {
+            if case .string(let value) = self { return value }
+            return nil
+        }
+    }
+
+    /// The view contract (views.py). Unknown fields are ignored. Order is the array order.
+    struct LoomView: Decodable, Equatable {
+        var view: String
+        var v: Int
+        var at: String
+        var title: String
+        var sections: [LoomSection]
+    }
+
+    struct LoomSection: Decodable, Equatable, Identifiable {
+        var id: String
+        var title: String
+        var rows: [LoomRow]
+    }
+
+    struct LoomMark: Decodable, Equatable {
+        var kind: String
+        var state: String
+    }
+
+    struct LoomOpen: Decodable, Equatable {
+        var view: String
+        var id: String
+    }
+
+    struct LoomAction: Decodable, Equatable, Identifiable {
+        var id: String
+        var label: String
+        var style: String?
+        var post: String?
+        var body: [String: JSONValue]?
+        var hides: Bool?
+        var compose: [String: JSONValue]?
+    }
+
+    struct LoomRow: Decodable, Equatable, Identifiable {
+        var key: String
+        var kind: String
+        var mark: LoomMark
+        var title: String
+        var line: String?
+        var at: String?
+        var movedAt: String?
+        var goal: String?
+        var open: LoomOpen?
+        var actions: [LoomAction]?
+
+        var id: String { key }
+
+        enum CodingKeys: String, CodingKey {
+            case key, kind, mark, title, line, at, goal, open, actions
+            case movedAt = "moved_at"
+        }
+    }
+
     let token: String
 
     func startPair(label: String) async throws -> Pairing {
@@ -138,6 +221,40 @@ struct API {
         return nil
     }
 
+    /// One list screen, as the server computed it. The caller draws `sections` in order.
+    func loomView(_ name: String) async throws -> LoomView {
+        try await send("GET", "/v1/loom/view/\(path(name))")
+    }
+
+    func seen(_ name: String) async throws {
+        let _: Empty = try await send("POST", "/v1/loom/seen", json: ["view": name])
+    }
+
+    /// POSTs an action body to its path. The path has to be on this host.
+    func post(path: String, json: [String: JSONValue]) async throws {
+        guard Self.onHost(path) else {
+            throw Failure(unauthorized: false, text: "that action is not on this host")
+        }
+        var payload: [String: Any] = [:]
+        for (key, value) in json { payload[key] = value.foundation }
+        let _: Empty = try await send("POST", path, jsonObject: payload)
+    }
+
+    /// An action button is drawn only when it has exactly one of a host path or a composer.
+    static func drawable(_ action: LoomAction) -> Bool {
+        let post = action.post.map(onHost) ?? false
+        let compose = action.compose != nil
+        return post != compose
+    }
+
+    /// A path on this host: starts with `/`, and the next character is not `/` or `\`.
+    static func onHost(_ path: String) -> Bool {
+        guard path.hasPrefix("/") else { return false }
+        guard path.count >= 2 else { return true }
+        let second = path[path.index(path.startIndex, offsetBy: 1)]
+        return second != "/" && second != "\\"
+    }
+
     func upload(name: String, mime: String, data: Data) async throws -> String {
         var parts = URLComponents(url: Self.host, resolvingAgainstBaseURL: false)!
         parts.path = "/v1/loom/files"
@@ -154,10 +271,13 @@ struct API {
         return file
     }
 
-    func sendLetter(text: String, re: String?, files: [String]) async throws -> Sent {
+    func sendLetter(text: String, re: String?, files: [String], extra: [String: JSONValue] = [:]) async throws -> Sent {
         var payload: [String: Any] = ["thread": "inbox", "body": text]
         if let re, !re.isEmpty { payload["re"] = re }
         if !files.isEmpty { payload["files"] = files }
+        for (key, value) in extra where !["thread", "body", "files", "re"].contains(key) {
+            payload[key] = value.foundation
+        }
         return try await send("POST", "/v1/loom/letters", jsonObject: payload)
     }
 
@@ -216,6 +336,7 @@ struct API {
         var parts = URLComponents(url: Self.host, resolvingAgainstBaseURL: false)!
         let split = path.split(separator: "?", maxSplits: 1).map(String.init)
         parts.path = split[0]
+        if split.count == 2 { parts.percentEncodedQuery = split[1] }
         return parts.url!
     }
 
@@ -231,6 +352,48 @@ struct API {
             let parsed = (try? JSONSerialization.jsonObject(with: body) as? [String: Any]) ?? [:]
             let text = (parsed["error"] as? String) ?? (parsed["detail"] as? String) ?? "the server said \(http.statusCode)"
             throw Failure(unauthorized: http.statusCode == 401, text: text)
+        }
+    }
+}
+
+extension API.JSONValue: Decodable {
+    private struct Key: CodingKey {
+        var stringValue: String
+        var intValue: Int?
+        init?(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { return nil }
+    }
+
+    init(from decoder: Decoder) throws {
+        if let keyed = try? decoder.container(keyedBy: Key.self) {
+            var object: [String: API.JSONValue] = [:]
+            for key in keyed.allKeys {
+                object[key.stringValue] = try keyed.decode(API.JSONValue.self, forKey: key)
+            }
+            self = .object(object)
+            return
+        }
+        if var unkeyed = try? decoder.unkeyedContainer() {
+            var values: [API.JSONValue] = []
+            while !unkeyed.isAtEnd {
+                values.append(try unkeyed.decode(API.JSONValue.self))
+            }
+            self = .array(values)
+            return
+        }
+        let box = try decoder.singleValueContainer()
+        if box.decodeNil() {
+            self = .null
+        } else if let value = try? box.decode(Bool.self) {
+            self = .bool(value)
+        } else if let value = try? box.decode(Int.self) {
+            self = .int(value)
+        } else if let value = try? box.decode(Double.self) {
+            self = .double(value)
+        } else if let value = try? box.decode(String.self) {
+            self = .string(value)
+        } else {
+            throw DecodingError.dataCorruptedError(in: box, debugDescription: "unknown json")
         }
     }
 }
