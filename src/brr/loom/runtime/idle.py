@@ -367,20 +367,77 @@ def goal_lines(home, now: float | None = None, *, told=None, waits=None) -> list
     for goal in goals:
         name = goal["id"]
         path = f"goals/{name}.md"
-        line = (f"goal {name}: {goal['stands']} · next: {goal['next']}"
-                f" · now: {goal['now']} · stake: {goal['stake']}")
         changed = git(repo, "log", "-1", "--format=%ct", tip, "--", f":(literal){path}").stdout.strip()
         days = int((now - int(changed)) // 86400) if changed else 0
-        if days >= 3:
-            line += f" · unmoved {days}d"
-        if move := goal.get("move"):
-            line += f" · ready {move['wish']}: {move['step']}"
-        if asks := goal.get("asks"):
-            line += " · open asks: " + ", ".join(a["wish"] for a in asks[:3])
-            if len(asks) > 3:
-                line += f" +{len(asks) - 3} more"
-        lines.append(line)
+        unmoved = f" · unmoved {days}d" if days >= 3 else ""
+        if told is None:
+            lines.append(f"goal {name}: {goal['stands']} · next: {goal['next']}"
+                         f" · now: {goal['now']} · stake: {goal['stake']}{unmoved}")
+            continue
+        lines.append("\n".join([f"goal {name}: {goal['stands']} · next: {goal['next']}"
+                                f" · stake: {goal['stake']}{unmoved}", *goal_tree(goal)]))
     return lines
+
+
+def goal_tree(goal: dict) -> list[str]:
+    """A goal's branches at a decision moment (linking step 5): what waits on the person, what is mine, what is done.
+
+    ``yours``: its open asks, oldest first, at most three. ``mine``: the first runnable step, else the
+    goal's ``now``. ``done``: its newest deliveries, at most five, newest first.
+    """
+    from .wishes import _short
+    out = []
+    asks = sorted(goal.get("asks") or (), key=lambda a: (a["at"], a["wish"]))
+    for ask in asks[:3]:
+        out.append(f"  yours · {ask['wish']}: {_short(ask['line'], 70)} · since {ask['at'][:10]}")
+    if len(asks) > 3:
+        out.append(f"  yours · +{len(asks) - 3} more open asks: brnrd runtime asks")
+    if move := goal.get("move"):
+        out.append(f"  mine · ready {move['wish']}: {move['step']}")
+    else:
+        out.append(f"  mine · now: {goal['now']}")
+    if done := goal.get("done"):
+        out.append("  done · " + " · ".join(f"{_short(d['line'], 36)} ({d['at'][5:10]})" for d in done))
+    return out
+
+
+#: Days without a fact after which an open wish counts as stale, and the counts the pile line gives.
+STALE_DAYS = (7, 14, 30)
+#: Past this many wishes untouched for 14 days, the pile line stops being quiet.
+STALE_LOUD = 30
+
+
+def pile_lines(told: dict, now: float | None = None) -> list[str]:
+    """The whole open list once, as a shape (linking step 5, design part 5), for the home thread's wake.
+
+    Delivered wishes wait on the person's verdict and expire on their own: they are not the pile.
+    The five stalest are named, so the morning pass can give three of them an outcome.
+    """
+    from .wishes import _short
+    now = time.time() if now is None else now
+    rows = []
+    for wish in told.values():
+        if not wish.open or wish.state == "delivered" or not wish.at:
+            continue
+        try:
+            moved = datetime.fromisoformat(wish.at).timestamp()
+        except ValueError:
+            continue
+        rows.append((int((now - moved) // 86400), wish))
+    if not rows:
+        return []
+    rows.sort(key=lambda r: (-r[0], r[1].id))
+    counts = [sum(age > days for age, _ in rows) for days in STALE_DAYS]
+    if not counts[0]:
+        return [f"pile: {len(rows)} open wishes, none untouched past {STALE_DAYS[0]}d"]
+    head = (f"pile: {len(rows)} open wishes · untouched " +
+            " · ".join(f">{days}d {n}" for days, n in zip(STALE_DAYS, counts)))
+    stalest = " · ".join(f"{w.id} {age}d {_short(w.line, 36)}" for age, w in rows[:5] if age > STALE_DAYS[0])
+    work = ("give three an outcome this pass: drop, `--same-as <w-id>`, settle with what it became, "
+            "or keep with a new `--left` and a date")
+    if counts[1] >= STALE_LOUD:
+        work = f"{counts[1]} past 14d is past {STALE_LOUD}: work three before resting; " + work
+    return [head, f"  stalest · {stalest}", f"  {work}"]
 
 
 def inbox_block(home) -> str:
