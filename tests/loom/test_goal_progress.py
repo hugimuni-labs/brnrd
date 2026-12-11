@@ -188,4 +188,4 @@ def test_the_pile_is_a_shape_with_its_five_stalest_named_and_grows_loud():
     assert "give three an outcome" in work and "before resting" not in work
     told.update({f"w-s{n}": aged(f"w-s{n}", 15) for n in range(idle.STALE_LOUD)})
     assert "before resting" in idle.pile_lines(told, now)[-1], "a pile that hurts gets cleaned"
-    assert idle.pile_lines({"w-new": aged("w-new", 1)}, now) == ["pile: 1 open wishes, none untouched past 7d"]
+    assert idle.pile_lines({"w-new": aged("w-new", 1)}, now) == [], "nothing stale: no line"

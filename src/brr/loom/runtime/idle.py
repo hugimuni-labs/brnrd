@@ -429,7 +429,7 @@ def pile_lines(told: dict, now: float | None = None) -> list[str]:
     rows.sort(key=lambda r: (-r[0], r[1].id))
     counts = [sum(age > days for age, _ in rows) for days in STALE_DAYS]
     if not counts[0]:
-        return [f"pile: {len(rows)} open wishes, none untouched past {STALE_DAYS[0]}d"]
+        return []  # A pile with nothing stale is not news.
     head = (f"pile: {len(rows)} open wishes · untouched " +
             " · ".join(f">{days}d {n}" for days, n in zip(STALE_DAYS, counts)))
     stalest = " · ".join(f"{w.id} {age}d {_short(w.line, 36)}" for age, w in rows[:5] if age > STALE_DAYS[0])
