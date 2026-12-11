@@ -71,7 +71,8 @@
 {#snippet row(t: Thread)}
 	{@const marks = beads(t)}
 	{@const rows = threadRows(wishes, t.id)}
-	{@const headline = marks[0]?.line || t.activity?.[0]?.line || t.title || t.board?.why}
+	{@const headline =
+		t.blocked_on || marks[0]?.line || t.activity?.[0]?.line || t.title || t.board?.why}
 	{@const at = [t.last_at, t.letter_at, t.board?.since, t.opened_at, t.activity?.[0]?.at]
 		.filter(Boolean)
 		.sort()

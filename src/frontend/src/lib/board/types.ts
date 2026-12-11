@@ -179,6 +179,7 @@ export type Thread = {
 	id: string;
 	title?: string;
 	status?: string;
+	blocked_on?: string;
 	url?: string;
 	opened_at?: string;
 	last_at?: string;

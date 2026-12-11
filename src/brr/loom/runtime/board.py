@@ -639,6 +639,8 @@ def board_state(t: dict, calls: list[dict], left: int = 0, end: tuple | None = N
     calls = [c for c in cards if not c.get("closed") and not c.get("stale")]
     # Whose move is apart from motion (4909): open calls badge the column, seated or not.
     calling = {"open": len(calls), "red": any(c["kind"] == "ask" for c in calls)} if calls else {}
+    if t.get("turn") == "blocked" and t.get("blocked_on"):
+        return {"state": "mine", "why": t["blocked_on"], **shown, **calling}
     if held or (t.get("turn") == "mine" and (left or from_person)):
         word = held["state"] if held else (t.get("strands") or [{}])[-1].get("state") or "starting"
         rest = {"why": t["rest"]} if word == "holding" and t.get("rest") else {}
@@ -1076,7 +1078,7 @@ def digest(part) -> str:
 
 
 # What a column header, the rail and the column order read off the index. The index is fetched whole on every letter.
-_INDEX_THREAD = ("id", "title", "status", "last_at", "opened_at")
+_INDEX_THREAD = ("id", "title", "status", "last_at", "opened_at", "blocked_on")
 # Every board key the column order sorts by (order.ts sortThreads, rank).
 _INDEX_BOARD = ("state", "since", "stall")
 
@@ -1324,14 +1326,17 @@ def conversation_parts(home: Home, person: str | None, letters: list[dict]) -> d
     direct = {channel for channel in channels if person_dm(home, channel) == sender}
     from .plain import for_person
 
-    fields = ("id", "at", "from", "to", "body", "person", "threads", "re", "page", "blobs")
+    fields = ("id", "at", "from", "to", "body", "person", "threads", "re", "page", "blobs", "notice")
+    wake_notices = ("loom/auth-block-", "loom/parked-", "loom/failed-message-", "loom/wake-refused-")
     rows = [
         {key: row[key] for key in fields if key in row}
         for row in letters
-        if not row.get("notice") and (
-            row["from"] == sender or
-            (not row.get("person") and row["from"] != "loom" and row.get("to") in direct)
-        )
+        if (row.get("notice") and row["from"] == "loom" and row.get("to") in direct
+            and row["id"].startswith(wake_notices))
+        or (not row.get("notice") and (
+            row["from"] == sender
+            or (not row.get("person") and row["from"] != "loom" and row.get("to") in direct)
+        ))
     ]
     # This is the person's chat, so it reads a reply as every other chat does (``router.speak_out``):
     # the words without the ledger's ids. The thread parts keep the letter as written.
