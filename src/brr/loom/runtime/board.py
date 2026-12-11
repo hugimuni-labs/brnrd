@@ -1331,9 +1331,11 @@ def conversation_parts(home: Home, person: str | None, letters: list[dict]) -> d
     rows = [
         {key: row[key] for key in fields if key in row}
         for row in letters
-        if row["from"] == sender or (row.get("to") in direct and (
-            (not row.get("notice") and row["from"] != "loom") or
-            (row["from"] == "loom" and row["id"].startswith(wake_notices))
+        if (row.get("notice") and row["from"] == "loom" and row.get("to") in direct
+            and row["id"].startswith(wake_notices))
+        or (not row.get("notice") and (
+            row["from"] == sender
+            or (not row.get("person") and row["from"] != "loom" and row.get("to") in direct)
         ))
     ]
     # This is the person's chat, so it reads a reply as every other chat does (``router.speak_out``):

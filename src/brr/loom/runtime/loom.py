@@ -2073,7 +2073,7 @@ def _continue_targets(home, facts, thread, leased):
 
 
 CONTINUE = re.compile(
-    r"continue on ([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9_-])?)(?:/([A-Za-z0-9._-]+))?"
+    r"continue on ([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9_-])?)(?:/([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9_-])?))?"
     r"(?:\s+please)?[.!?]*", re.IGNORECASE,
 )
 

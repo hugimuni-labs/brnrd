@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from brr.daemon2.facts import Fact
 from brr.daemon2.leases import Lease, LocalLeaseAuthority
 
+from .adapters import body_label
 from .config import LoomConfig, granting_window, load_config, loom_clock
 from .home import HOME_THREAD, Home, is_channel, mint
 from .ledger import LedgerConflict, LedgerView, kind_facts, shared_reader

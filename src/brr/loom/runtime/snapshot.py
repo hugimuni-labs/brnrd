@@ -307,7 +307,7 @@ def thread(v: View, row: dict) -> dict:
         turn, blocked_on = "blocked", CLAUDE_LOGIN
     elif now == "parked" and (holder := v.state.holder.get(thread)):
         park = v.state.bodies.get(holder[0])
-        if park and park.kind == "body.parked":
+        if park and park.kind == "body.parked" and park.data.get("window"):
             lease = v.leases.get(thread, {}).get(holder[0])
             if lease:
                 name = _subscription_name(lease.data["shell"])

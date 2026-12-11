@@ -510,9 +510,8 @@ def test_body_held_dry_in_its_stop_hook_tells_the_person_of_each_letter(tmp_path
         monkeypatch.setattr(usage, "CACHE_TTL", 30)
         wait_until(lambda: (home.root / "loom/usage/spare.json").is_file(), 10, loom.dump)
         home.person.says("again", "are you there?")
-        wait_until(lambda: any(f.id == "letter:relay:telegram:42:again"
-                               for f in mail(home.root, loom.facts(), "inbox")), 10, loom.dump)
-        told = next(m for m in home.sent if m["re"] == "telegram:42:park")
+        wait_until(lambda: any(m["re"] == "telegram:42:again" for m in home.sent), 10, loom.dump)
+        told = next(m for m in home.sent if m["re"] == "telegram:42:again")
         assert "Claude's session limit is reached" in told["body"]
         assert "I'll keep your message" in told["body"]
         assert "Reply wake to retry now" in told["body"]
