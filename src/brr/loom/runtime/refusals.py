@@ -92,6 +92,8 @@ VERB: dict[str, str] = {
     "wishes": "wishes --all",
     "cost": "cost <w-id>",
     "job": "job --wish <w-id> -- python render.py",
+    "sense": "sense ci-3154 -- gh run watch 48127967591 --exit-status",
+    "expect": "expect sense:ci-3154 --until +45m",
     "ask": 'ask "merge #12?" --for <w-id> --rec "yes" --kind merge',
     "grant": 'grant --re <letter id> --quote "merge green ones yourself" --hand "gh pr merge" "merge green PRs"',
     "recall": 'recall "wake budget topic heads"',
