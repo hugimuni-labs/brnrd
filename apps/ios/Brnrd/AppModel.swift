@@ -45,6 +45,11 @@ final class AppModel {
     var quietOn = Quiet.on
     var quietStart = Quiet.start
     var quietEnd = Quiet.end
+    var reading = "inbox"
+    var boards: [Place: API.LoomView] = [:]
+    var boardFailed: Set<Place> = []
+    var hidden: Set<String> = []
+    var composeExtra: [String: API.JSONValue] = [:]
 
     private var events: Task<Void, Never>?
     private var poll: Task<Void, Never>?
@@ -89,13 +94,14 @@ final class AppModel {
     func refresh() async {
         guard let token else { return }
         do {
-            let part = try await API(token: token).thread("inbox")
+            let part = try await API(token: token).thread(reading)
             letters = part.letters
             pending.removeAll { held in
                 part.letters.contains { $0.id == held.id || $0.id.hasSuffix(":" + held.id) }
             }
             seenAt = Date()
             stale = nil
+            if place != .chat { await loadBoard(place) }
         } catch let failure as API.Failure where failure.unauthorized {
             signedOut()
         } catch {
@@ -146,6 +152,80 @@ final class AppModel {
         }
     }
 
+    /// The view for one tab. A failure with nothing already drawn leaves the website in place.
+    func loadBoard(_ place: Place, markSeen: Bool = false) async {
+        guard let token, place != .chat else { return }
+        do {
+            let screen = try await API(token: token).loomView(place.rawValue)
+            guard screen.v == 1, screen.view == place.rawValue else {
+                markFailed(place)
+                return
+            }
+            let previous = boards[place]
+            var next = boards
+            next[place] = screen
+            boards = next
+            if previous != screen { hidden = [] }
+            var failed = boardFailed
+            failed.remove(place)
+            boardFailed = failed
+            if markSeen { try? await API(token: token).seen(place.rawValue) }
+        } catch let failure as API.Failure where failure.unauthorized {
+            signedOut()
+        } catch is CancellationError {
+            return
+        } catch let url as URLError where url.code == .cancelled {
+            return
+        } catch {
+            if boards[place] == nil { markFailed(place) }
+        }
+    }
+
+    func openThread(_ id: String) async {
+        reading = id
+        place = .chat
+        await refresh()
+    }
+
+    func beginCompose(_ fields: [String: API.JSONValue]) {
+        var extra = fields
+        if let text = extra.removeValue(forKey: "draft")?.string {
+            draft = text
+        }
+        composeExtra = extra
+    }
+
+    var composeWish: String? { composeExtra["wish"]?.string }
+
+    func perform(_ action: API.LoomAction, on row: API.LoomRow) async {
+        guard let token, let path = action.post else { return }
+        do {
+            try await API(token: token).post(path: path, json: action.body ?? [:])
+            if action.hides == true {
+                var next = hidden
+                next.insert(row.key)
+                hidden = next
+            }
+            note = nil
+        } catch let failure as API.Failure where failure.unauthorized {
+            signedOut()
+        } catch let failure as API.Failure {
+            note = failure.text
+        } catch {
+            note = "Could not send."
+        }
+    }
+
+    func usesWeb(_ place: Place) -> Bool {
+        place != .chat && boardFailed.contains(place)
+    }
+
+    private func markFailed(_ place: Place) {
+        var next = boardFailed
+        next.insert(place)
+        boardFailed = next
+    }
+
     func cancelPair() {
         poll?.cancel()
         pairing = nil
@@ -171,9 +251,10 @@ final class AppModel {
             for item in attachments {
                 files.append(try await api.upload(name: item.name, mime: item.mime, data: item.data))
             }
-            let sent = try await api.sendLetter(text: text, re: nil, files: files)
+            let sent = try await api.sendLetter(text: text, re: nil, files: files, extra: composeExtra)
             draft = ""
             attachments = []
+            composeExtra = [:]
             note = nil
             pending.append(API.Letter(
                 id: sent.id, at: iso(Date()), from: "person", body: text.isEmpty ? nil : text,
@@ -295,6 +376,11 @@ final class AppModel {
         stale = nil
         machine = nil
         pairing = nil
+        reading = "inbox"
+        boards = [:]
+        boardFailed = []
+        hidden = []
+        composeExtra = [:]
     }
 
     private func stuck(_ machine: API.Machine?) -> String? {

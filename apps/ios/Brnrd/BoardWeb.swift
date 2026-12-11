@@ -1,7 +1,7 @@
 import SwiftUI
 import WebKit
 
-/// Yours, Work and Made, drawn by the website. The app does not sort or label them.
+/// The website, for a tab whose native view did not load. The app does not sort or label it.
 struct BoardWeb: UIViewRepresentable {
     var token: String
     var place: Place

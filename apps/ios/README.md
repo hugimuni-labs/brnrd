@@ -1,6 +1,6 @@
 # brnrd on the iPhone
 
-A thin native shell. Chat is native. Yours, Work and Made are the website, drawn inside the app, and the app does not sort or label them. Sign-in is the Connect page; the bearer token stays in the Keychain. An alert carries only its kind: the app fetches the letter over the authenticated API.
+A thin native shell. Chat, Yours, Work and Made are native. Yours, Work and Made draw the view the server computed (`GET /v1/loom/view/{name}`), sections and rows in the order sent, and the website stays behind a tab whose view did not load. The app does not sort or label them. Sign-in is the Connect page; the bearer token stays in the Keychain. An alert carries only its kind: the app fetches the letter over the authenticated API.
 
 CI compiles it unsigned on every change here (`.github/workflows/ios.yml`). It needs Xcode 16 or later and runs on iOS 17 or later.
 

@@ -11,6 +11,7 @@
 		B10000000000000000000002 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000002 /* AppModel.swift */; };
 		B10000000000000000000003 /* API.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000003 /* API.swift */; };
 		B10000000000000000000004 /* BoardWeb.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000004 /* BoardWeb.swift */; };
+		B1000000000000000000000B /* BoardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000000B /* BoardView.swift */; };
 		B10000000000000000000005 /* ChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000005 /* ChatView.swift */; };
 		B10000000000000000000006 /* Notifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000006 /* Notifications.swift */; };
 		B10000000000000000000007 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000007 /* RootView.swift */; };
@@ -48,6 +49,7 @@
 		A10000000000000000000002 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		A10000000000000000000003 /* API.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = API.swift; sourceTree = "<group>"; };
 		A10000000000000000000004 /* BoardWeb.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoardWeb.swift; sourceTree = "<group>"; };
+		A1000000000000000000000B /* BoardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BoardView.swift; sourceTree = "<group>"; };
 		A10000000000000000000005 /* ChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatView.swift; sourceTree = "<group>"; };
 		A10000000000000000000006 /* Notifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Notifications.swift; sourceTree = "<group>"; };
 		A10000000000000000000007 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
@@ -95,6 +97,7 @@
 				A10000000000000000000002 /* AppModel.swift */,
 				A10000000000000000000003 /* API.swift */,
 				A10000000000000000000004 /* BoardWeb.swift */,
+				A1000000000000000000000B /* BoardView.swift */,
 				A10000000000000000000005 /* ChatView.swift */,
 				A10000000000000000000006 /* Notifications.swift */,
 				A10000000000000000000007 /* RootView.swift */,
@@ -225,6 +228,7 @@
 				B10000000000000000000002 /* AppModel.swift in Sources */,
 				B10000000000000000000003 /* API.swift in Sources */,
 				B10000000000000000000004 /* BoardWeb.swift in Sources */,
+				B1000000000000000000000B /* BoardView.swift in Sources */,
 				B10000000000000000000005 /* ChatView.swift in Sources */,
 				B10000000000000000000006 /* Notifications.swift in Sources */,
 				B10000000000000000000007 /* RootView.swift in Sources */,
