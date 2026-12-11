@@ -54,6 +54,8 @@ def test_conversation_pages_only_the_enrolled_person_and_their_direct_replies(pa
         letter(253, "s-test/x", "channel:chat/42", notice=True),
         letter(254, "s-test/x"),
         letter(255, "person:bob", person=True),
+        letter(256, "loom", "channel:chat/42", notice=True, id="loom/auth-block-ada"),
+        letter(257, "loom", "channel:chat/43", notice=True, id="loom/auth-block-bob"),
     ]
     pages = conversation_parts(parts.home, "ada", list(reversed(rows)))
     parts.parts = pages
@@ -66,7 +68,7 @@ def test_conversation_pages_only_the_enrolled_person_and_their_direct_replies(pa
         assert get(port, "/v1/loom/conversation/5")[0] == 404
         status, _, body = get(port, "/v1/loom/conversation/4")
         assert status == 200
-        assert [row["id"] for row in json.loads(body)] == [f"letter-{i}" for i in range(200, 252)]
+        assert [row["id"] for row in json.loads(body)] == [f"letter-{i}" for i in range(200, 252)] + ["loom/auth-block-ada"]
         assert json.loads(body)[50]["blobs"] == [{"sha": "a" * 64, "mime": "image/png", "size": 9}]
         status, _, body = get(port, "/v1/loom/conversation/0")
         assert status == 200

@@ -301,6 +301,18 @@ def thread(v: View, row: dict) -> dict:
     data = v.main.get(thread, {})
     now = _state(row["now"])
     turn = _turn(v, row)
+    blocked_on = row["restart"] if turn == "blocked" else None
+    from .loom import CLAUDE_LOGIN, _auth_block, _subscription_name
+    if turn != "none" and now != "working" and _auth_block(v.facts, thread, v.home.install_id()):
+        turn, blocked_on = "blocked", CLAUDE_LOGIN
+    elif now == "parked" and (holder := v.state.holder.get(thread)):
+        park = v.state.bodies.get(holder[0])
+        if park and park.kind == "body.parked":
+            lease = v.leases.get(thread, {}).get(holder[0])
+            if lease:
+                name = _subscription_name(lease.data["shell"])
+                reset = datetime.fromtimestamp(park.data["until"]).astimezone()
+                blocked_on = f"{name}'s {park.data['window']} limit is reached until about {reset:%H:%M}."
     strands = []
     for strand, lease in v.leases.get(thread, {}).items():
         word = now if v.held.get(strand) == thread else _state(v.ends.get(strand, ""))
@@ -310,7 +322,7 @@ def thread(v: View, row: dict) -> dict:
     told = v.told
     entry = {"id": thread, "title": _SENTENCE.split(data.get("headline", ""), 1)[0],
              "status": data.get("status"), "turn": turn, "rest": row.get("rest"),
-             "blocked_on": row["restart"] if turn == "blocked" else None,
+             "blocked_on": blocked_on,
              "opened_by": data.get("opened-by"),
              "waits_on": v.waits.get(thread),
              "opened_for": [{"wish": ident, **({"line": told[ident].line, "state": told[ident].state}

@@ -1585,6 +1585,19 @@ def _body_origin(facts, strand, gen):
     return f" On {body_label(d['shell'], d['core'])}, from {d.get('body_source', 'lease')}."
 
 
+CLAUDE_LOGIN = "Claude Code is logged out on the Mac. Run claude auth login on that Mac."
+AUTH_RETRY_SECONDS = 60
+
+
+def _auth_block(facts, thread, install):
+    """The latest attempt on this install owns this thread's recovery state."""
+    from .router import install_of
+    fact = fold(facts).ends.get(thread)
+    if fact and install_of(fact.data["strand"]) == install:
+        return fact.data.get("evidence", {}).get("auth_block")
+    return None
+
+
 def _end_attempt(home, facts, strand, thread, gen, code, letters, cause, failure="",
                  failure_origin="", failure_letters=(), repair_thread=None,
                  await_repair=True):
@@ -1661,6 +1674,20 @@ def _end_attempt(home, facts, strand, thread, gen, code, letters, cause, failure
                f"thread {thread} could not start from its own state: {failure or tail}",
                f"repair the home's wake recipe or context; its letters remain owed on {thread}",
                thread=repair_thread)
+    auth_block = None
+    lease = fact_for(facts, "lease", strand, gen)
+    if (failure_kind == AUTH_ERROR and failure_origin != "home" and lease
+            and lease.data["shell"] == "claude"
+            and re.search(r"oauth|not (?:logged in|authenticated)|login required|failed to authenticate", tail, re.I)):
+        previous = _auth_block(facts, thread, home.install_id())
+        command = lease.data.get("wake_letter") or (previous or {}).get("command")
+        auth_block = {"core": lease.data["core"], "retry_at": time.time() + AUTH_RETRY_SECONDS,
+                      "episode": previous["episode"] if previous else f"{strand}:{gen}",
+                      "command": command}
+        for letter, channel in _person_dms(home, facts, thread, include=command):
+            notice(home, facts, "auth-block", f"{auth_block['episode']}:{channel}", CLAUDE_LOGIN,
+                   "Your message is kept. I’ll retry automatically.", about=letter,
+                   channel=channel, passive=True)
     for letter in letters:
         ident, author = letter.id, str(letter.data.get("from", ""))
         if cause == "failed" and failure_origin == "home" and ident not in failure_letters:
@@ -1668,6 +1695,9 @@ def _end_attempt(home, facts, strand, thread, gen, code, letters, cause, failure
             channel = channels.get(ident)
             if author.startswith(("p-", "person:")) and channel:
                 _start_failed_notice(home, facts, thread, gen, letter, channel)
+            continue
+        if auth_block:
+            dispositions.append({"id": ident, "outcome": "retry", "reason": "Claude Code login"})
             continue
         if limit:
             dispositions.append({"id": ident, "outcome": "retry", "reason": "core limit; wait or permitted move"})
@@ -1730,6 +1760,7 @@ def _end_attempt(home, facts, strand, thread, gen, code, letters, cause, failure
         "thread": thread, "strand": strand, "gen": gen, "ids": ids,
         "cause": cause, "code": code, "dispositions": dispositions,
         "evidence": {"tail": tail, "readme_changed": changed, "fuel": tank, **limit,
+                     **({"auth_block": auth_block} if auth_block else {}),
                      **({"home_failure": True} if cause == "failed" and failure_origin == "home" else {}),
                      **({"self_revision": retry_revision} if retry_revision else {}),
                      **({"reads": reads} if reads else {}),
@@ -1898,9 +1929,8 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
     # Only an existing, still-empty park may choose an automatic target.
     target = None
     if state.name == "parked" and not (woken or force or closed or fenced or away):
-        from .adapters import quota_choice
-        from .body_limits import next_core
-        target = (next_core(facts, shell, core) if limit and not shell_empty else None) or (quota_choice(home, thread, shell) if empty else None)
+        if empty:
+            target = _quota_target(home, facts, thread, shell, core, limit, shell_empty)
     move = fact_for(facts, "body.moved", strand, gen)
     if move and woken == (move.data["to_shell"], move.data["to_core"]):
         _quota_move_notice(home, facts, move)
@@ -1930,7 +1960,8 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
                     woken="/".join(woken) if woken else "", fenced=fenced, held=held, away=away,
                     handed=handed, pressed=squeeze is not None, target=body_label(*target) if target else "")
     row = TABLE[row_for(facts, o)]
-    if row.next == "parked" and not fenced:
+    if row.next == "parked" and not (fenced or target) and (
+            state.name == "parked" or not _quota_target(home, facts, thread, shell, core, limit, shell_empty)):
         park = fact_for(facts, "body.parked", strand, gen)
         _park_notice(home, facts, thread, (shell, core),
                      (empty["name"], empty["left_pct"], until) if empty else
@@ -1987,6 +2018,13 @@ def _held_dry(room: Path) -> bool:
         return False
 
 
+def _quota_target(home, facts, thread, shell, core, limit, shell_empty):
+    from .adapters import quota_choice
+    from .body_limits import next_core
+    return ((next_core(facts, shell, core) if limit and not shell_empty else None)
+            or quota_choice(home, thread, shell))
+
+
 def _park_notice(home, facts, thread, leased, park, letters, *, held=False):
     """Tell each person whose letter waits on fuel, once a letter, with the bodies to wake.
 
@@ -2004,8 +2042,12 @@ def _park_notice(home, facts, thread, leased, park, letters, *, held=False):
     can = " ".join(f"Reply continue on {_subscription_name(shell)} to carry on there now."
                    for shell, _core in choices)
     can = (can + " " if can else "") + "Reply wake to retry now; the limit may still prevent it."
+    from .body_limits import dry_core
+    limit = dry_core(facts, *leased) or {}
+    episode = limit.get("spell") or (lease.id if lease else int(when))
     for letter, channel in letters:
-        notice(home, facts, "parked", letter.id, what, can,
+        subject = letter.id if held else f"{thread}:{episode}:{window}:{channel}"
+        notice(home, facts, "parked", subject, what, can,
                about=letter, channel=channel, passive=True)
 
 
@@ -2030,7 +2072,10 @@ def _continue_targets(home, facts, thread, leased):
     return targets
 
 
-CONTINUE = re.compile(r"continue on ([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9_-])?)(?:\s+please)?[.!?]*", re.IGNORECASE)
+CONTINUE = re.compile(
+    r"continue on ([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9_-])?)(?:/([A-Za-z0-9._-]+))?"
+    r"(?:\s+please)?[.!?]*", re.IGNORECASE,
+)
 
 
 MOLT_COMMAND = r"(?:molt|reincarnate)"
@@ -2112,17 +2157,7 @@ def _wake_letter(home, facts, thread, leased, letter, channel, *, parked=True, h
     if invalid:
         named = f"Invalid body argument; use wake <shell>[/<core>]. {_wake_catalog(home, facts, thread, leased)}"
     elif continuation:
-        shell = continuation[1].lower()
-        if shell == leased[0]:
-            named = leased
-        else:
-            named = next((target for target in _continue_targets(home, facts, thread, leased)
-                          if target[0] == shell), None)
-            if named is None:
-                # Fuel is the one refusal, and the person holds its override (11739).
-                named = (f"{_subscription_name(shell)} isn't available with a healthy limit right now. "
-                         + (f"Reply wake {shell} to start it anyway."
-                            if shell in _wake_shells(home, leased[0]) else ""))
+        named = _continue_body(home, facts, thread, leased, continuation)
     else:
         named = _wake_body(home, facts, thread, leased, said)
     disposition = {"id": ident, "outcome": "done"}
@@ -2152,6 +2187,30 @@ def _wake_letter(home, facts, thread, leased, letter, channel, *, parked=True, h
     except LedgerConflict:
         pass
     return named
+
+
+def _continue_body(home, facts, thread, leased, said):
+    from brr.runner_cores import CLAUDE_ALIASES
+    from .body_limits import dry_core
+
+    shell, core = said[1].lower(), said[2]
+    if core is None and shell in CLAUDE_ALIASES:
+        shell, core = "claude", shell
+    if shell not in _wake_shells(home, leased[0]):
+        return f"No body {shell!r} here. {_wake_catalog(home, facts, thread, leased)}"
+    match = WAKE.fullmatch(f"wake {shell}/{core}" if core else f"wake {shell}")
+    body = _wake_body(home, facts, thread, leased, match)
+    if isinstance(body, str):
+        return body
+    if shell == "claude" and _auth_block(facts, thread, home.install_id()):
+        # Keep the requested body while login recovery already owns the wake.
+        return body
+    if ((shell == leased[0] and not (core and dry_core(facts, *body)))
+            or (not dry_core(facts, *body) and any(
+                target[0] == shell for target in _continue_targets(home, facts, thread, leased)))):
+        return body
+    return (f"{_subscription_name(shell)} isn't available with a healthy limit right now. "
+            f"Reply wake {body_label(*body) if core else shell} to start it anyway.")
 
 
 def _misworded_wake(home, leased, text):
@@ -2323,11 +2382,16 @@ def _continuation_choice(facts, thread):
     return None
 
 
-def _person_dms(home, facts, thread):
-    """Owed letters on ``thread`` that a person wrote in their own direct chat."""
+def _person_dms(home, facts, thread, *, include=None):
+    """Owed letters and an optional admitted wake command, from their author's direct chat."""
     from .connector import person_dm
     channels = reply_channels(facts, home)
-    for letter in letters_for(facts, main_snapshot(home), thread):
+    letters = letters_for(facts, main_snapshot(home), thread)
+    if include:
+        command = next((f for f in kind_facts(facts, "letter") if f.id == include), None)
+        if command and command not in letters:
+            letters = [*letters, command]
+    for letter in letters:
         author = str(letter.data.get("from", ""))
         channel = channels.get(letter.id)
         if (author.startswith(("p-", "person:")) and channel and person_dm(home, channel)
@@ -2815,16 +2879,6 @@ def _quota_move_notice(home, facts, move):
             f"continuing on {body_label(d['to_shell'], d['to_core'])}.")
     can = f"To go back after reset: wake {body_label(d['from_shell'], d['from_core'])}."
     notice(home, facts, "quota-move", move.id, what, can, thread=d["thread"], passive=True)
-    # The person waiting in a direct chat must see the same recovery receipt.
-    from .body_limits import dry_core
-    limit = dry_core(facts, d["from_shell"], d["from_core"])
-    spell = f"core:{d['from_shell']}:{d['from_core']}:{limit['spell']}" if limit and limit.get("spell") else move.id
-    channels = set()
-    for letter, channel in list(_person_dms(home, facts, d["thread"])):
-        if channel not in channels:
-            notice(home, facts, "quota-move", f"{spell}:{channel}", what, can,
-                   about=letter, channel=channel, passive=True)
-            channels.add(channel)
 
 
 

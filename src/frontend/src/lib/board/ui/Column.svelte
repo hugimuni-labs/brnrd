@@ -65,6 +65,7 @@
 				? B.why
 				: `${head}: ${B.why}`;
 	const line = $derived.by(() => {
+		if (t.blocked_on) return { text: t.blocked_on, kind: 'mine' };
 		if (waiting && B.ready) return { text: `${WORDS.waits}: to settle`, kind: 'due' };
 		if (waiting) return { text: say(WORDS.waits), kind: 'due' };
 		const ready = B.ready ? ' · to settle' : '';

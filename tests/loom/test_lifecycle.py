@@ -352,7 +352,7 @@ def test_parked_body_starts_when_its_gauge_refills_before_until(tmp_path, monkey
     assert not loom.errors
 
 
-def test_letter_during_park_is_told_and_wake_starts_the_leased_body(tmp_path, monkeypatch):
+def test_letter_during_park_is_kept_without_another_notice_and_wake_starts_the_leased_body(tmp_path, monkeypatch):
     starts = tmp_path / "home/starts"
     home = _parked_home(tmp_path, monkeypatch, run=_claude_starts(starts))
     from brr.loom.runtime import adapters, usage
@@ -364,14 +364,15 @@ def test_letter_during_park_is_told_and_wake_starts_the_leased_body(tmp_path, mo
         wait_until(lambda: any(f.kind == "body.parked" for f in loom.facts()), 10, loom.dump)
         wait_until(lambda: (home.root / "loom/usage/spare.json").is_file(), 10, loom.dump)  # spare's gauge has read
         home.person.says("again", "are you there?")
-        wait_until(lambda: any(m["re"] == "telegram:42:again" for m in home.sent), 10, loom.dump)
-        told = next(m for m in home.sent if m["re"] == "telegram:42:again")
+        wait_until(lambda: any(f.id == "letter:relay:telegram:42:again"
+                               for f in mail(home.root, loom.facts(), "inbox")), 10, loom.dump)
+        told = next(m for m in home.sent if m["re"] == "telegram:42:park")
         assert "Claude's session limit is reached" in told["body"]
         assert "Reply wake to retry now" in told["body"]
         assert "Reply continue on spare to carry on there now." in told["body"]
         assert "codex" not in told["body"]  # a shell with no gauge is not enabled
         time.sleep(0.3)
-        assert [m["re"] for m in home.sent] == ["telegram:42:park", "telegram:42:again"]
+        assert [m["re"] for m in home.sent] == ["telegram:42:park"]
         home.person.says("wake", "  /WAKE ")
         wait_until(lambda: _start_lines(starts), 10, loom.dump)
         assert starts.read_text() == "claude\n"
@@ -509,8 +510,9 @@ def test_body_held_dry_in_its_stop_hook_tells_the_person_of_each_letter(tmp_path
         monkeypatch.setattr(usage, "CACHE_TTL", 30)
         wait_until(lambda: (home.root / "loom/usage/spare.json").is_file(), 10, loom.dump)
         home.person.says("again", "are you there?")
-        wait_until(lambda: any(m["re"] == "telegram:42:again" for m in home.sent), 10, loom.dump)
-        told = next(m for m in home.sent if m["re"] == "telegram:42:again")
+        wait_until(lambda: any(f.id == "letter:relay:telegram:42:again"
+                               for f in mail(home.root, loom.facts(), "inbox")), 10, loom.dump)
+        told = next(m for m in home.sent if m["re"] == "telegram:42:park")
         assert "Claude's session limit is reached" in told["body"]
         assert "I'll keep your message" in told["body"]
         assert "Reply wake to retry now" in told["body"]
@@ -609,13 +611,12 @@ def test_printed_continue_reply_moves_the_thread(tmp_path, monkeypatch):
     monkeypatch.setattr(usage, "CACHE_TTL", 30)
     monkeypatch.setattr(adapters, "installed_shells", lambda home: ["claude", "spare"])
     loom = Loom(home.root)
+    wait_until(lambda: usage.reading(loom.home, "spare"), 10, loom.dump)
     loom.start()
     try:
         wait_until(lambda: any(f.kind == "body.parked" for f in loom.facts()), 10, loom.dump)
-        wait_until(lambda: (home.root / "loom/usage/spare.json").is_file(), 10, loom.dump)
-        home.person.says("options", "how can we continue?")
-        wait_until(lambda: any(m["re"] == "telegram:42:options" for m in home.sent), 10, loom.dump)
-        text = next(m["body"] for m in home.sent if m["re"] == "telegram:42:options")
+        wait_until(lambda: home.sent, 10, loom.dump)
+        text = home.sent[0]["body"]
         reply = re.search(r"Reply (continue on [A-Za-z0-9._-]+) to carry on there now.", text)
         assert reply, text
         assert not any(word in text.lower() for word in ("body", "shell", "park"))

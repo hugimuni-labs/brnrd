@@ -527,8 +527,9 @@ class Router:
                 main = main if main is not None else main_snapshot(home)
                 mailed, mail = len(facts), mail_by_thread(facts, main)
             letters = [f for f in mail.get(thread, ()) if not f.data.get("notice")]
-            from .loom import _wake_choice
-            if not letters and not _wake_choice(facts, thread):
+            from .loom import _auth_block, _wake_choice
+            auth = _auth_block(facts, thread, install)
+            if not letters and not _wake_choice(facts, thread) and not (auth and auth.get("command")):
                 continue
             if not armed():
                 break
@@ -548,8 +549,14 @@ class Router:
                 text = seat_text(home, thread)
                 from .adapters import resolve_body
                 shell, core, source = resolve_body(home, facts, thread, default, text)
+                explicit = source in {"wake word", "continue command"} or source.startswith("chosen by brnrd")
+                if auth and (shell == "claude" or (auth["command"] and not explicit)):
+                    if source != "wake word" and time.time() < auth["retry_at"]:
+                        continue
+                    if not explicit:
+                        shell, core, source = "claude", auth["core"], "login recovery"
                 choice = (shell, core)
-                if source not in {"wake word", "continue command", "quota recovery", "this thread's seat pin"}:
+                if source not in {"wake word", "continue command", "quota recovery", "login recovery", "this thread's seat pin"}:
                     fallen = fall_down(home, choice, lambda shell: _can_run(home, shell))
                     if fallen != choice:
                         source = f"body order after {source}"
@@ -589,6 +596,15 @@ class Router:
                 "install": install, "router_gen": self.lease.gen if holding else _newest_router(facts),
                 "shell": choice[0], "core": choice[1], "repos": declared, "body_source": source,
             }
+            if source in {"wake word", "continue command"}:
+                for fact in reversed(kind_facts(facts, "lease", "letter.disposed")):
+                    if fact.kind == "lease" and fact.data.get("thread") == thread:
+                        break
+                    command = next((d["id"].removesuffix("#wake") for d in fact.data.get("dispositions", ())
+                                    if d.get("thread") == thread and d.get("body") == body_label(*choice)), None)
+                    if command:
+                        data["wake_letter"] = command
+                        break
             if pinned_to(facts, thread) == install:
                 # Counts whatever router leads: only the pinned install grants it.
                 data["pin"] = install
