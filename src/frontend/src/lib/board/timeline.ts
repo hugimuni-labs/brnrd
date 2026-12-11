@@ -20,6 +20,17 @@ export function timelineWishes(own: Wish[], wishes: Wish[]): Wish[] {
 	return [...own, ...wishes.filter((w) => w.parent && ids.has(w.parent) && !ids.has(w.wish))];
 }
 
+// A picked ask can belong to a different thread from the wish it blocks.
+export function withWishAncestors(own: Wish[], wishes: Wish[]): Wish[] {
+	const byId = new Map(wishes.map((wish) => [wish.wish, wish]));
+	const chain = new Map(own.map((wish) => [wish.wish, wish]));
+	for (const wish of chain.values()) {
+		const parent = wish.parent && byId.get(wish.parent);
+		if (parent && !chain.has(parent.wish)) chain.set(parent.wish, parent);
+	}
+	return [...chain.values()];
+}
+
 export function timelineLetters(wishes: Wish[], letters: Letter[], byId: Map<string, Letter>) {
 	const known = new Map(letters.map((l) => [l.id, byId.get(l.id) ?? l]));
 	for (const w of wishes) {

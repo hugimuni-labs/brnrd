@@ -163,3 +163,53 @@ test('at 390 the threadless card has no tag either, and the phone flow is otherw
 		await B.close();
 	}
 });
+
+for (const width of [1440, 390]) {
+	for (const home of ['inbox', 'charlie']) {
+		test(`an ask traces back to its parent and source in ${home} at ${width}px`, async (t) => {
+			const parts = looseAsk();
+			const inbox = parts['thread/inbox'];
+			const owner = parts['thread/' + home];
+			const ask = inbox.board.calls.find(({ wish }) => wish === LOOSE);
+			const wish = inbox.wishes.find(({ wish }) => wish === LOOSE);
+			const parent = 'w-summary000000';
+			const source = inbox.letters.find(({ id }) => id === 'letter:mine:loose');
+			Object.assign(ask, { parent });
+			Object.assign(wish, { thread: home, origin: 'resident', parent, says: [], letters: [] });
+			inbox.board.calls = inbox.board.calls.filter((call) => call !== ask);
+			inbox.wishes = inbox.wishes.filter((row) => row !== wish);
+			owner.board.calls = [...(owner.board.calls ?? []), ask];
+			owner.wishes.push(wish, {
+				...wish,
+				wish: parent,
+				origin: 'derived',
+				parent: undefined,
+				line: 'A weekly summary reaches Ada',
+				says: [{ id: source.id, quote: source.body, cites: 'whole' }],
+				letters: [source.id]
+			});
+			const B = await open({
+				parts: reindex(parts),
+				viewport: { width, height: 900 },
+				hasTouch: width < 800
+			});
+			t.after(() => B.close());
+			await card(B).locator('p').first().click();
+			const inspector =
+				home === 'inbox'
+					? B.page.getByRole('region', { name: 'Main conversation timeline' })
+					: B.page.locator('[data-column="charlie"]');
+			const timeline = inspector.locator('.timeline');
+			await timeline.locator(`[data-trace-node="${LOOSE}:ask"]`).waitFor();
+			const shots = process.env.BRNRD_ASK_TRACE_SHOTS;
+			if (shots) await B.page.screenshot({ path: join(shots, `${home}-${width}.png`) });
+			await timeline.locator(`[data-trace-node="${LOOSE}:ask"] [aria-pressed="true"]`).waitFor({
+				timeout: 3000
+			});
+			for (const id of [parent, source.id])
+				await timeline.locator(`[data-trace-node="${id}"].trace-parent`).waitFor();
+			await timeline.locator('.trace-lines path.ancestor').first().waitFor({ state: 'attached' });
+			assert.deepEqual(B.errors, []);
+		});
+	}
+}

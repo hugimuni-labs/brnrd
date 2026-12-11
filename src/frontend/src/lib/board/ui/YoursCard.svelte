@@ -99,10 +99,7 @@
 				onclick={() => b.choose(key, name, call.wish)}>{name}</button
 			>{/if}
 	</div>
-	{@render trail(w, ask ? 'ask' : 'delivery', () => {
-		if (ask && name !== 'inbox') void b.openCall(call, thread);
-		else b.choose(key, name, call.wish);
-	})}
+	{@render trail(w, ask ? 'ask' : 'delivery', () => b.choose(key, name, call.wish))}
 	<p><Linked text={call.line} /></p>
 	{#if pane && call.why}<p class="support"><Linked text={call.why} /></p>{/if}
 	{#if call.result && call.result !== call.line && !artifact}<p class="support">

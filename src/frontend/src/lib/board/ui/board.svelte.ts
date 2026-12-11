@@ -119,22 +119,24 @@ export class Board {
 	inspected = $state<{ goal?: string; wish?: string } | null>(null);
 	selected = $state<string | null>(null);
 	selectedThread = $state<string | null>(null);
-	verdictTrace = $state<{ key: string; thread: string; wish: string; item: string } | null>(null);
-	activeVerdictTrace = $derived(
-		this.phone || this.verdictTrace?.key === this.selected ? this.verdictTrace : null
+	callTrace = $state<{ key: string; thread: string; wish: string; item: string } | null>(null);
+	activeCallTrace = $derived(
+		this.phone || this.callTrace?.key === this.selected ? this.callTrace : null
 	);
 	choose(key: string, thread: string | null, wish?: string) {
 		this.inspected = null;
 		const fromChat = thread === null && key.startsWith('call:');
 		this.sheetWish = null;
-		this.verdictTrace = null;
-		const verdict = this.lists.judge.find(({ call }) => callKey(call) === key);
-		if (verdict) {
-			const { call } = verdict;
+		this.callTrace = null;
+		const picked =
+			this.lists.judge.find(({ call }) => callKey(call) === key) ??
+			this.lists.asks.find(({ call }) => callKey(call) === key);
+		if (picked) {
+			const { call } = picked;
 			const record = this.model?.wishes.find((wish) => wish.wish === call.wish);
 			const threads = this.model?.threads ?? [];
 			const home =
-				[record?.thread, thread, verdict.thread].find(
+				[record?.thread, thread, picked.thread].find(
 					(id) => id !== 'inbox' && threads.some((candidate) => candidate.id === id)
 				) ??
 				threads.find(
@@ -144,11 +146,11 @@ export class Board {
 				)?.id;
 			thread = home ?? 'inbox';
 			wish = call.wish;
-			this.verdictTrace = {
+			this.callTrace = {
 				key,
 				thread,
 				wish: call.wish,
-				item: call.delivery_id ?? call.wish + ':delivery'
+				item: call.delivery_id ?? call.wish + (call.kind === 'ask' ? ':ask' : ':delivery')
 			};
 		}
 		if (fromChat && thread === 'inbox' && this.phone) return;

@@ -267,6 +267,24 @@ def test_a_wish_row_names_its_goal_parent_and_whether_a_person_asked(parts):
     assert rows["w-ask"]["parent"] == "w-mine"
 
 
+def test_an_open_ask_ships_its_parent_source_outside_the_history_window(parts):
+    from brr.loom.runtime.board import ship_part
+
+    root = parts.home.root
+    source = inject_letter(root, to="thread:docs", body="summarize the documentation")
+    append(parts.home, Fact(kind="wish", by="person:ada", id="w-summary", data={
+        "wish": "w-summary", "says": [[source, 0, None]], "from": "person",
+        "line": "summarize the documentation", "thread": "docs"}))
+    append(parts.home, Fact(kind="wish", by="strand:s-test-web001", id="w-ask", data={
+        "wish": "w-ask", "says": [], "from": "resident", "line": "which format?",
+        "thread": "web", "parent": "w-summary"}))
+    assert parts.step()
+    published = window(ship_part("thread/web", parts.parts["thread/web"]))
+    assert [call["wish"] for call in published["board"]["calls"]] == ["w-ask"]
+    assert source not in {letter["id"] for letter in published["letters"]}
+    assert [letter["id"] for letter in published["ask_sources"]] == [source]
+
+
 def test_an_index_row_marks_its_newest_wishes_by_what_waits_on_the_person(parts):
     from brr.loom.runtime.board import ROW
     root = parts.home.root

@@ -4,7 +4,7 @@
 	import { leftFor, wishRowsTitle } from '../needs.ts';
 	import { answeredInLetter, deliveries, wishState, verdictMark } from '../item.ts';
 	import { allCalls, answered, callsForThread } from '../calls.ts';
-	import { timelineWishes } from '../timeline.ts';
+	import { timelineWishes, withWishAncestors } from '../timeline.ts';
 	import { stageOf } from '../stages.ts';
 	import { byAt, hm, stepText } from '../text.ts';
 	import { kindWord, mark } from '../../marks.ts';
@@ -24,7 +24,13 @@
 		threadWishes(only ? { ...t, opened_for: [{ wish: only }] } : t, letters, b.model?.wishes || [])
 	);
 	const calls = $derived(callsForThread(t, tw.W, allCalls(b.model?.threads ?? [])));
-	const chronologicalWishes = $derived(timelineWishes(tw.W, b.model?.wishes ?? []));
+	const chronologicalWishes = $derived.by(() => {
+		const wishes = b.model?.wishes ?? [];
+		const request = b.activeCallTrace;
+		const picked = request?.thread === t.id && wishes.find((wish) => wish.wish === request.wish);
+		const own = timelineWishes(tw.W, wishes);
+		return picked ? withWishAncestors([...own, picked], wishes) : own;
+	});
 	const L = $derived(
 		ledger({ ...t, board: { ...t.board, calls } }, tw, b.model?.wishes || [], b.pending)
 	);

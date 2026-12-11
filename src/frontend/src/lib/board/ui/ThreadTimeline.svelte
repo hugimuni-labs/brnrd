@@ -160,8 +160,8 @@
 		};
 	});
 	$effect(() => {
-		const request = b.activeVerdictTrace;
-		if (!provenance || !(b.wide || b.phone) || request?.thread !== t.id) return;
+		const request = b.activeCallTrace;
+		if (!provenance || request?.thread !== t.id) return;
 		trace.selected = request.item;
 		let current = true;
 		void tick().then(() => {

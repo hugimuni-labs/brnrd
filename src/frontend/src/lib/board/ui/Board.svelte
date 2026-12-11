@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { Letter } from '../types.ts';
-	import { timelineWishes } from '../timeline.ts';
+	import { timelineWishes, withWishAncestors } from '../timeline.ts';
 	import { allCalls, callsForThread } from '../calls.ts';
 	import ThreadTimeline from './ThreadTimeline.svelte';
 	import { threadColour } from '../text.ts';
@@ -92,16 +92,14 @@
 	const historyWishes = $derived.by(() => {
 		const wishes = b.model?.wishes ?? [];
 		const target = b.inspected?.wish;
-		return timelineWishes(
-			wishes.filter((wish) =>
-				inspectorGoal
-					? wish.goal === inspectorGoal.id
-					: target
-						? wish.wish === target
-						: wish.says?.some((say) => conversationIds.has(say.id))
-			),
-			wishes
+		const own = wishes.filter((wish) =>
+			inspectorGoal
+				? wish.goal === inspectorGoal.id
+				: target
+					? wish.wish === target
+					: wish.says?.some((say) => conversationIds.has(say.id))
 		);
+		return withWishAncestors(timelineWishes(own, wishes), wishes);
 	});
 	const historyCalls = $derived(
 		callsForThread(inbox, historyWishes, allCalls(b.model?.threads ?? [])).filter(
@@ -169,7 +167,7 @@
 		if (b.heard) rememberLoomLine(loomLine);
 	});
 	const closeThread = () => {
-		if (b.inspected) b.verdictTrace = null;
+		if (b.inspected) b.callTrace = null;
 		b.inspected = null;
 		b.opened = null;
 		b.selected = null;
@@ -367,7 +365,7 @@
 			);
 	};
 	b.home = () => {
-		if (b.phone) b.verdictTrace = null;
+		if (b.phone) b.callTrace = null;
 		if (page.state.conversation || page.state.overview) history.back();
 		else {
 			b.opened = null;
@@ -466,7 +464,7 @@
 		const sheet = page.state.sheet;
 		if (leftSheet && !sheet)
 			untrack(() => {
-				if (b.phone && b.verdictTrace?.thread !== INBOX) b.verdictTrace = null;
+				if (b.phone && b.callTrace?.thread !== INBOX) b.callTrace = null;
 			});
 		if (left && !now) {
 			b.opened = null;
