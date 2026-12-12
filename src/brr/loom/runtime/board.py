@@ -18,6 +18,7 @@ from __future__ import annotations
 import functools
 import gzip
 import hashlib
+import html as html_text
 from collections import Counter
 from datetime import datetime, timezone
 import json
@@ -569,26 +570,173 @@ def made_rows(told: list[dict], letters: list[dict]) -> list[dict]:
 
 
 def made_key(row: dict) -> str:
-    """made.ts ``madeKey``: a judged delivery's key, its delivery id, else its wish and time."""
+    """made.ts ``madeKey``: a judged delivery's key, its delivery id, else its wish and time; a sent thing's own key."""
+    if "sent" in row:
+        return row["sent"]["key"]
     return "made:" + (row["result"].get("delivery_id") or row["wish"]["wish"] + row["at"])
 
 
-def made_view(told: list[dict], letters: list[dict], inbox: str) -> dict:
-    """``view/made``: the judged deliveries as a view (views.py), what the web's Made draws today (made.ts).
+# What a resident letter to a person carried for reading (self threads/made-shelf): a live page, a file on GitHub
+# meant for reading or looking at, a file attached. made.ts ``sentThings`` keeps the same rule; the shared fixture
+# (made.fixture.json) holds both to it.
+SENT_PAGE = re.compile(r"https?://[^\s/()<>]+/p/([A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])")
+SENT_FILE = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)/blob/[^\s/]+/([^\s()<>\[\]\"'`#?]+)")
+SENT_READ = re.compile(r"\.(md|html?|pdf|txt|csv|png|jpe?g|gif|webp|svg|mp4|mov|webm)$", re.I)
+SENT_PICTURE = re.compile(r"\.(png|jpe?g|gif|webp|svg)$", re.I)
+SENT_TITLE = 200
+
+
+def _sent_in(letter: dict) -> list[dict]:
+    """The things one letter carried, in the order written: ``{key, kind, title, url?, sha?, fold}``.
+
+    ``fold`` is what a judged delivery names when it is the same thing: a page's token, a file's path in its repo.
+    """
+    body = str(letter.get("body") or "")
+    found: dict[str, dict] = {}
+    page = letter.get("page") or {}
+    for url in [str(page.get("url") or ""), *(m.group(0) for m in SENT_PAGE.finditer(body))]:
+        if m := SENT_PAGE.fullmatch(url):
+            found.setdefault(f"made:page:{m.group(1)}", {"kind": "page", "url": url, "fold": m.group(1)})
+    for m in SENT_FILE.finditer(body):
+        path = m.group(2).rstrip(".,;:!")
+        if not SENT_READ.search(path):
+            continue
+        url = m.group(0)[:m.start(2) - m.start(0)] + path
+        found.setdefault(f"made:file:{m.group(1)}/{path}",
+                         {"kind": "picture" if SENT_PICTURE.search(path) else "file", "url": url, "fold": path,
+                          "name": path.rsplit("/", 1)[-1]})
+    for blob in letter.get("blobs") or ():
+        sha = str(blob.get("sha") or "")
+        if re.fullmatch(r"[0-9a-f]{64}", sha):
+            found.setdefault(f"made:blob:{sha}", {"kind": "picture" if str(blob.get("mime") or "").startswith("image/")
+                                                  else "file", "sha": sha, "fold": sha,
+                                                  "name": str(blob.get("name") or "")})
+    first = next((line.strip().lstrip("#").strip() for line in body.splitlines() if line.strip()), "")
+    first = first.rstrip(":").strip()[:SENT_TITLE]
+    out = []
+    for key, thing in found.items():
+        # One thing: the letter's first line names it. Several: each its own name, where it has one.
+        title = first if len(found) == 1 or thing["kind"] == "page" else thing.get("name") or first
+        out.append({"key": key, **{k: v for k, v in thing.items() if k != "name"}, "title": title or thing["kind"]})
+    return out
+
+
+def _folds(result: dict) -> str | None:
+    """The page token or file path a judged delivery's ref names, to meet the same thing sent by letter."""
+    ref = str(result.get("ref") or "")
+    if m := SENT_PAGE.search(ref):
+        return m.group(1)
+    if m := SENT_FILE.search(ref):
+        return m.group(2).rstrip(".,;:!")
+    if SENT_READ.search(ref) and not re.match(r"[a-z]+:", ref):
+        return ref.lstrip("./")
+    return None
+
+
+def sent_rows(letters: list[dict], judged: list[dict], inbox: str = "inbox") -> list[dict]:
+    """made.ts ``sentThings``: each thing a resident letter to a person's channel carried, once, at its latest send.
+
+    A thing a judged delivery already names stays that row (the verdict is the stronger fact), so it is not here.
+    """
+    named = {f for row in judged if (f := _folds(row.get("result") or {}))}
+    out: dict[str, dict] = {}
+    for letter in sorted(letters, key=lambda l: str(l.get("at") or "")):
+        if letter.get("person") or letter.get("notice") or not str(letter.get("to") or "").startswith("channel:"):
+            continue
+        for thing in _sent_in(letter):
+            if thing["fold"] in named:
+                continue
+            out[thing["key"]] = {"sent": {**thing, "letter": letter["id"],
+                                          "thread": (letter.get("threads") or [inbox])[0]},
+                                 "at": str(letter.get("at") or "")}
+    return sorted(out.values(), key=lambda row: (row["at"], row["sent"]["key"]), reverse=True)
+
+
+_TITLES: dict[tuple, str | None] = {}
+
+
+def made_look(home: Home, facts):
+    """``look`` for :func:`made_view`: what the loom can read about a sent thing that its letter does not say.
+
+    A page: its ``<title>``, and whether it is withdrawn or past its days. A file in this home's own self: its first
+    heading (Markdown) or ``<title>`` (HTML), read from the self's main checkout.
+    """
+    from .pages import expired, fold_pages
+    pages = fold_pages(kind_facts(facts, "page"))
+    root = home.root / "self"
+    try:
+        remote = re.search(r'\[remote "origin"\][^\[]*?url\s*=\s*(\S+)', (root / ".git" / "config").read_text())
+    except OSError:
+        remote = None
+    slug = re.sub(r"(\.git)?/*$", "", remote.group(1)).split("github.com", 1)[-1].strip(":/") if remote else ""
+
+    def title_of(path: Path, html: bool, key: tuple) -> str | None:
+        if key not in _TITLES:
+            try:
+                with path.open("rb") as stream:
+                    head = stream.read(1 << 16).decode("utf-8", "replace")
+            except OSError:
+                return None
+            m = (re.search(r"<title[^>]*>(.*?)</title>", head, re.S | re.I) if html
+                 else re.search(r"^#\s+(.+)$", head, re.M))
+            _TITLES[key] = (re.sub(r"\s+", " ", html_text.unescape(m.group(1))).strip()[:SENT_TITLE] or None) if m else None
+        return _TITLES[key]
+
+    def look(sent: dict) -> dict:
+        if sent["kind"] == "page":
+            page = pages.get(sent["fold"])
+            if page is None:
+                return {}
+            if page.revoked or expired(page.made):
+                return {"gone": "page withdrawn" if page.revoked else "page expired"}
+            title = title_of(home.root / "blobs" / page.sha, True, ("page", page.sha))
+            return {"title": title} if title else {}
+        mine = f"made:file:{slug}/"
+        if not slug or not sent["key"].startswith(mine):
+            return {}
+        path = sent["key"].removeprefix(mine)
+        if not re.search(r"\.(md|html?)$", path, re.I):
+            return {}
+        file = (root / path).resolve()
+        if not file.is_relative_to(root.resolve()) or not file.is_file():  # a link's path never leaves the self
+            return {}
+        stat = file.stat()
+        title = title_of(file, not path.lower().endswith(".md"), ("self", path, stat.st_mtime_ns, stat.st_size))
+        return {"title": title} if title else {}
+
+    return look
+
+
+def made_view(told: list[dict], letters: list[dict], inbox: str, look=None) -> dict:
+    """``view/made``: the judged deliveries and the things sent to read, as a view (views.py); made.ts draws the same.
 
     One section a day (UTC, as the ledger keeps it), newest first; a row is a delivery with the person's verdict on
-    it (mark verdict/<state>, kind ``delivery``) or a wish the resident closed itself (kind ``closed``). The search and
-    the chips stay in the client: they filter the rows sent, they do not decide which exist. The loom reads every
-    letter, so a verdict the web's window does not hold is here too.
+    it (mark verdict/<state>, kind ``delivery``), a wish the resident closed itself (kind ``closed``), or a thing a
+    resident letter carried to a person (kind ``page``, ``file`` or ``picture``, mark letter/res; ``url`` opens the
+    thing, ``letter`` is the letter that carried it). ``look`` (:func:`made_look`) adds what only the loom can read:
+    a page's or a self file's own title, and a page gone. The search and the chips stay in the client: they filter
+    the rows sent, they do not decide which exist. The loom reads every letter, so a verdict the web's window does
+    not hold is here too, and so is every thing sent since the first letter.
     """
     sections: dict[str, list] = {}
     keys, newest = set(), []
-    for row in sorted(made_rows(told, letters), key=lambda row: (row["at"], made_key(row)), reverse=True):
+    judged = made_rows(told, letters)
+    rows = judged + sent_rows(letters, judged, inbox)
+    for row in sorted(rows, key=lambda row: (row["at"], made_key(row)), reverse=True):
         at, key = _utc(row["at"]), made_key(row)
         if not at or key in keys:  # a key twice would refuse the whole view; the newest stands
             continue
         keys.add(key)
         newest.append(at)
+        if sent := row.get("sent"):
+            seen = look(sent) if look else {}
+            sections.setdefault(at[:10], []).append({
+                "key": key, "kind": sent["kind"], "mark": {"kind": "letter", "state": "res"},
+                "title": seen.get("title") or sent["title"], **({"line": seen["gone"]} if seen.get("gone") else {}),
+                "at": at, "moved_at": at, "open": {"view": "thread", "id": sent["thread"]},
+                **({"url": sent["url"]} if sent.get("url") and not seen.get("gone") else {}),
+                "letter": sent["letter"]})
+            continue
         w, result = row["wish"], row["result"]
         state = "agree" if row.get("resident") else _verdict_state(row["as"])
         line = "brnrd closed it" if row.get("resident") else mark_word("verdict", state)
@@ -1482,7 +1630,7 @@ def compute(home: Home, facts, config, tools: dict, live: dict, person: str | No
         sys.stderr.write(f"view/work refused: {'; '.join(wrong[:3])}\n")
     else:
         parts["view/work"] = work
-    made = made_view(told, letters, inbox)
+    made = made_view(told, letters, inbox, made_look(home, facts))
     if wrong := view_problems(made):
         sys.stderr.write(f"view/made refused: {'; '.join(wrong[:3])}\n")
     else:

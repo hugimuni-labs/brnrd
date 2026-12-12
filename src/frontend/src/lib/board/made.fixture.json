@@ -1,5 +1,5 @@
 {
-	"about": "One ledger, read by made.test.ts (judgedDeliveries, the web) and tests/test_views.py (made_view, the loom): both must give these rows, in this order.",
+	"about": "One ledger, read by made.test.ts (judgedDeliveries, the web) and tests/test_views.py (made_view, the loom): both must give these rows, in this order. The resident letters r1 to r7 carry things sent to read: a page sent twice (its row at the later send), two GitHub files in one letter (each titled by its name), an attachment, a picture a judged delivery already names (folded into d2), and letters that carry nothing to Made (to a thread, from a person, a code file).",
 	"inbox": "inbox",
 	"wishes": [
 		{
@@ -18,7 +18,11 @@
 					"delivery_id": "d1"
 				}
 			],
-			"verdict": { "as": "agree", "at": "2026-12-10T09:00:00Z", "delivery_id": "d1" }
+			"verdict": {
+				"as": "agree",
+				"at": "2026-12-10T09:00:00Z",
+				"delivery_id": "d1"
+			}
 		},
 		{
 			"wish": "w-twice",
@@ -43,14 +47,23 @@
 					"delivery_id": "d3"
 				}
 			],
-			"verdict": { "as": "correct", "at": "2026-12-10T11:00:00Z", "delivery_id": "d3" }
+			"verdict": {
+				"as": "correct",
+				"at": "2026-12-10T11:00:00Z",
+				"delivery_id": "d3"
+			}
 		},
 		{
 			"wish": "w-dropped",
 			"line": "a note",
 			"state": "delivered",
 			"results": [
-				{ "kind": "letter", "ref": "x/1", "delivered": true, "at": "2026-12-09T09:00:00Z" }
+				{
+					"kind": "letter",
+					"ref": "x/1",
+					"delivered": true,
+					"at": "2026-12-09T09:00:00Z"
+				}
 			]
 		},
 		{
@@ -103,7 +116,11 @@
 					"delivery_id": "d6"
 				}
 			],
-			"verdict": { "as": "maybe", "at": "2026-12-10T14:00:00Z", "delivery_id": "d6" }
+			"verdict": {
+				"as": "maybe",
+				"at": "2026-12-10T14:00:00Z",
+				"delivery_id": "d6"
+			}
 		}
 	],
 	"letters": [
@@ -129,20 +146,138 @@
 			"wish": "w-waiting",
 			"verdict": "agree",
 			"delivery_id": "d5"
+		},
+		{
+			"id": "r2",
+			"at": "2026-12-09T16:00:00Z",
+			"from": "s-1",
+			"to": "channel:cloud/loom:A",
+			"threads": ["research"],
+			"body": "Two drawings and the design:\n- https://github.com/o/self/blob/main/threads/x/design.md\n- https://github.com/o/self/blob/main/threads/x/shots/a.png:\n- the code, https://github.com/o/brnrd/blob/main/src/x.py#L3\n- [the page](https://brnrd.dev/p/fixture-buyers-page-0123456789abcdefghijklm)"
+		},
+		{
+			"id": "r1",
+			"at": "2026-12-10T14:00:00Z",
+			"from": "s-2",
+			"to": "channel:cloud/loom:A",
+			"threads": ["inbox"],
+			"body": "My own read on where the buyers are is ready:\nhttps://brnrd.dev/p/fixture-buyers-page-0123456789abcdefghijklm\n\nThe short version: two lines."
+		},
+		{
+			"id": "r3",
+			"at": "2026-12-09T12:00:00Z",
+			"from": "s-3",
+			"to": "channel:telegram/1",
+			"threads": ["art"],
+			"body": "## The board after the fix:\nas you asked.",
+			"blobs": [
+				{
+					"sha": "abababababababababababababababababababababababababababababababab",
+					"mime": "image/png",
+					"size": 2048,
+					"name": "shot.png"
+				}
+			]
+		},
+		{
+			"id": "r4",
+			"at": "2026-12-10T15:00:00Z",
+			"from": "s-4",
+			"to": "thread:research",
+			"threads": ["research"],
+			"body": "For the thread, not for him: https://brnrd.dev/p/fixture-person-page-0123456789abcdefghijklm"
+		},
+		{
+			"id": "r5",
+			"at": "2026-12-10T15:30:00Z",
+			"from": "person:a",
+			"person": true,
+			"to": "thread:inbox",
+			"body": "Look at this: https://brnrd.dev/p/fixture-person-page-0123456789abcdefghijklm"
+		},
+		{
+			"id": "r6",
+			"at": "2026-12-10T16:00:00Z",
+			"from": "loom",
+			"notice": true,
+			"to": "channel:cloud/loom:A",
+			"body": "A notice: https://brnrd.dev/p/fixture-person-page-0123456789abcdefghijklm"
+		},
+		{
+			"id": "r7",
+			"at": "2026-12-09T13:00:00Z",
+			"from": "s-3",
+			"to": "channel:telegram/1",
+			"threads": ["art"],
+			"body": "And the first try again: https://github.com/o/self/blob/main/a.png"
 		}
 	],
 	"expect": {
-		"keys": ["made:d4", "made:d3", "made:d1", "made:d2", "made:w-dropped2026-12-09T10:00:00Z"],
+		"keys": [
+			"made:page:fixture-buyers-page-0123456789abcdefghijklm",
+			"made:d4",
+			"made:d3",
+			"made:d1",
+			"made:file:o/self/threads/x/shots/a.png",
+			"made:file:o/self/threads/x/design.md",
+			"made:d2",
+			"made:blob:abababababababababababababababababababababababababababababababab",
+			"made:w-dropped2026-12-09T10:00:00Z"
+		],
 		"days": {
-			"2026-12-10": ["made:d4", "made:d3", "made:d1"],
-			"2026-12-09": ["made:d2", "made:w-dropped2026-12-09T10:00:00Z"]
+			"2026-12-10": [
+				"made:page:fixture-buyers-page-0123456789abcdefghijklm",
+				"made:d4",
+				"made:d3",
+				"made:d1"
+			],
+			"2026-12-09": [
+				"made:file:o/self/threads/x/shots/a.png",
+				"made:file:o/self/threads/x/design.md",
+				"made:d2",
+				"made:blob:abababababababababababababababababababababababababababababababab",
+				"made:w-dropped2026-12-09T10:00:00Z"
+			]
 		},
 		"verdicts": {
 			"made:d4": "agree",
 			"made:d3": "correct",
 			"made:d1": "agree",
 			"made:d2": "agree",
-			"made:w-dropped2026-12-09T10:00:00Z": "drop"
+			"made:w-dropped2026-12-09T10:00:00Z": "drop",
+			"made:page:fixture-buyers-page-0123456789abcdefghijklm": "res",
+			"made:file:o/self/threads/x/shots/a.png": "res",
+			"made:file:o/self/threads/x/design.md": "res",
+			"made:blob:abababababababababababababababababababababababababababababababab": "res"
+		},
+		"sent": {
+			"made:page:fixture-buyers-page-0123456789abcdefghijklm": {
+				"kind": "page",
+				"title": "My own read on where the buyers are is ready",
+				"url": "https://brnrd.dev/p/fixture-buyers-page-0123456789abcdefghijklm",
+				"letter": "r1",
+				"thread": "inbox"
+			},
+			"made:file:o/self/threads/x/shots/a.png": {
+				"kind": "picture",
+				"title": "a.png",
+				"url": "https://github.com/o/self/blob/main/threads/x/shots/a.png",
+				"letter": "r2",
+				"thread": "research"
+			},
+			"made:file:o/self/threads/x/design.md": {
+				"kind": "file",
+				"title": "design.md",
+				"url": "https://github.com/o/self/blob/main/threads/x/design.md",
+				"letter": "r2",
+				"thread": "research"
+			},
+			"made:blob:abababababababababababababababababababababababababababababababab": {
+				"kind": "picture",
+				"title": "The board after the fix",
+				"letter": "r3",
+				"thread": "art"
+			}
 		}
 	}
 }

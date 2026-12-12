@@ -1,25 +1,29 @@
 <script lang="ts">
 	// Made on a phone: finished things by day, newest day first, with a search and one row of chips that scrolls
-	// sideways. Every row carries its trail (letter, wish, this), and 'Correct' stays one tap away.
+	// sideways. A judged row carries its trail (letter, wish, this), and 'Correct' stays one tap away. A thing sent to
+	// read (a page, a doc, a picture) opens itself on a tap, and its trail is the letter that carried it.
 	import { verdictWord } from '../item.ts';
 	import { costKinds, costMissing, costShort } from '../cost.ts';
 	import Mark from '../../Mark.svelte';
 	import { hm, threadColour } from '../text.ts';
 	import {
 		dayWord,
+		isSent,
 		kindName,
 		madeChips,
 		madeFilter,
 		madeKey,
 		madeKind,
 		type Chip,
-		type MadeRow
+		type Made,
+		type Sent
 	} from '../made.ts';
+	import { BASE } from '../parts.ts';
 	import type { Wish } from '../types.ts';
 	import { board } from './board.svelte.ts';
 	import Rounds from './Rounds.svelte';
 
-	let { made }: { made: MadeRow[] } = $props();
+	let { made }: { made: Made[] } = $props();
 	const b = board();
 	let query = $state('');
 	let chip = $state<Chip | null>(null);
@@ -38,6 +42,13 @@
 			cited[0] ??
 			w.letters?.map((id) => byLetter.get(id)).find((l) => l?.person)
 		);
+	}
+	// The thing itself: its page or file, else the file the letter attached; none when a page is gone.
+	const hrefOf = (s: Sent) => s.url ?? (s.sha ? `${BASE}/file/${s.sha}` : undefined);
+	function openSent(s: Sent) {
+		const href = hrefOf(s);
+		if (href) window.open(href, '_blank', 'noopener');
+		else void b.openThing(s.letter);
 	}
 </script>
 
@@ -68,99 +79,143 @@
 	{/if}
 	{#each days as day (day)}
 		<h3 class="day">{dayWord(day)}</h3>
-		{#each rows.filter( (x) => x.at.startsWith(day) ) as { w, result, at, as, resident, evidence } (result.delivery_id ?? w.wish + at)}
-			{@const kind = kindName(madeKind(result))}
-			{@const letter = source(w)}
-			{@const open = () =>
-				b.openThing(w.wish, undefined, result.delivery_id ?? w.wish + ':delivery')}
-			{@const key = madeKey({ w, result, at })}
-			<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-			<article
-				class="made-row"
-				class:selected={b.selected === key}
-				data-key={key}
-				onclick={(e) => {
-					if ((e.target as Element).closest('button, a, input')) return;
-					b.choose(key, w.thread ?? 'inbox', w.wish);
-				}}
-				data-made-wish={w.wish}
-				style:--thread-colour={threadColour(w.thread ?? 'inbox')}
-			>
-				<div class="made-head">
-					<Mark m={{ kind: 'delivery', state: 'done' }} />
-					{#if result.kind}<span class="kind">{kind}</span>{/if}
-					<b>{result.line || w.line}</b>
-				</div>
-				{#if resident}
-					<div class="closure">
-						<Mark m={{ kind: 'letter', state: 'res' }} /> brnrd closed it
-						{#if evidence}<span class="evidence">{evidence}</span>{/if}
+		{#each rows.filter((x) => x.at.startsWith(day)) as row (madeKey(row))}
+			{#if isSent(row)}
+				{@const s = row.sent}
+				{@const href = hrefOf(s)}
+				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+				<article
+					class="made-row sent"
+					class:selected={b.selected === s.key}
+					data-key={s.key}
+					data-made-sent={s.kind}
+					onclick={(e) => {
+						if ((e.target as Element).closest('button, a, input')) return;
+						openSent(s);
+					}}
+					style:--thread-colour={threadColour(s.thread)}
+				>
+					<div class="made-head">
+						<Mark m={{ kind: 'delivery', state: 'done' }} />
+						<span class="kind">{kindName(s.kind)}</span>
+						{#if href}
+							<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- the thing itself, outside the app -->
+							<a {href} target="_blank" rel="external noopener"><b>{s.title}</b></a>
+						{:else}
+							<b>{s.title}</b>
+						{/if}
 					</div>
-				{:else if as}
-					<div class="closure">{verdictWord(as)}</div>
-				{/if}
-				<div class="meta">
-					{#if w.thread}
-						{@const thread = w.thread}
-						<button type="button" class="thread-name" onclick={() => b.choose(key, thread, w.wish)}
-							>{thread === 'inbox' ? 'conversation' : thread}</button
+					{#if s.gone}<div class="closure">{s.gone}</div>{/if}
+					<div class="meta">
+						<button type="button" class="thread-name" onclick={() => b.choose(s.key, s.thread)}
+							>{s.thread === 'inbox' ? 'conversation' : s.thread}</button
 						>
-					{/if}
-					<time datetime={at}>{at.slice(11, 16)}</time>
-				</div>
-				{#if result.cost}
-					{@const cost = result.cost}
-					{@const missing = costMissing(cost)}
-					<div class="cost" data-cost>
-						cost {costShort(cost)}
-						{#if b.selected === key}<span>{costKinds(cost)}</span>{/if}
-						{#if missing}<span>{missing}</span>{/if}
+						<time datetime={row.at}>{row.at.slice(11, 16)}</time>
 					</div>
-				{/if}
-				<div class="trail" role="group" aria-label="Trace this work">
-					{#if letter}
-						<button type="button" data-trail="letter" onclick={() => b.openThing(letter.id)}
-							>letter {hm(letter.at)}</button
+					<div class="trail" role="group" aria-label="Trace this work">
+						<button type="button" data-trail="letter" onclick={() => b.openThing(s.letter)}
+							>letter {hm(row.at)}</button
 						>
-						<span aria-hidden="true">·</span>
+					</div>
+				</article>
+			{:else}
+				{@const { w, result, at, as, resident, evidence } = row}
+				{@const kind = kindName(madeKind(result))}
+				{@const letter = source(w)}
+				{@const open = () =>
+					b.openThing(w.wish, undefined, result.delivery_id ?? w.wish + ':delivery')}
+				{@const key = madeKey({ w, result, at })}
+				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+				<article
+					class="made-row"
+					class:selected={b.selected === key}
+					data-key={key}
+					onclick={(e) => {
+						if ((e.target as Element).closest('button, a, input')) return;
+						b.choose(key, w.thread ?? 'inbox', w.wish);
+					}}
+					data-made-wish={w.wish}
+					style:--thread-colour={threadColour(w.thread ?? 'inbox')}
+				>
+					<div class="made-head">
+						<Mark m={{ kind: 'delivery', state: 'done' }} />
+						{#if result.kind}<span class="kind">{kind}</span>{/if}
+						<b>{result.line || w.line}</b>
+					</div>
+					{#if resident}
+						<div class="closure">
+							<Mark m={{ kind: 'letter', state: 'res' }} /> brnrd closed it
+							{#if evidence}<span class="evidence">{evidence}</span>{/if}
+						</div>
+					{:else if as}
+						<div class="closure">{verdictWord(as)}</div>
 					{/if}
-					<button
-						type="button"
-						data-trail="wish"
-						class="trail-wish"
-						title={w.line}
-						onclick={() => b.openThing(w.wish)}>wish “{w.line}”</button
-					>
-					{#if result.kind}
-						<span aria-hidden="true">·</span>
-						<button type="button" data-trail="this" onclick={open}>{kind}</button>
+					<div class="meta">
+						{#if w.thread}
+							{@const thread = w.thread}
+							<button
+								type="button"
+								class="thread-name"
+								onclick={() => b.choose(key, thread, w.wish)}
+								>{thread === 'inbox' ? 'conversation' : thread}</button
+							>
+						{/if}
+						<time datetime={at}>{at.slice(11, 16)}</time>
+					</div>
+					{#if result.cost}
+						{@const cost = result.cost}
+						{@const missing = costMissing(cost)}
+						<div class="cost" data-cost>
+							cost {costShort(cost)}
+							{#if b.selected === key}<span>{costKinds(cost)}</span>{/if}
+							{#if missing}<span>{missing}</span>{/if}
+						</div>
 					{/if}
-				</div>
-				<Rounds {w} />
-				{#if resident}
-					{#if b.askReceipt(w.wish)}
-						<p role="status">{b.askReceipt(w.wish)}</p>
+					<div class="trail" role="group" aria-label="Trace this work">
+						{#if letter}
+							<button type="button" data-trail="letter" onclick={() => b.openThing(letter.id)}
+								>letter {hm(letter.at)}</button
+							>
+							<span aria-hidden="true">·</span>
+						{/if}
+						<button
+							type="button"
+							data-trail="wish"
+							class="trail-wish"
+							title={w.line}
+							onclick={() => b.openThing(w.wish)}>wish “{w.line}”</button
+						>
+						{#if result.kind}
+							<span aria-hidden="true">·</span>
+							<button type="button" data-trail="this" onclick={open}>{kind}</button>
+						{/if}
+					</div>
+					<Rounds {w} />
+					{#if resident}
+						{#if b.askReceipt(w.wish)}
+							<p role="status">{b.askReceipt(w.wish)}</p>
+						{:else}
+							<button
+								type="button"
+								class="correct"
+								disabled={b.sending.has(w.wish)}
+								onclick={() => b.actOnAsk(w.wish, w.thread ?? 'inbox', 'reopen', w.verdict?.id)}
+								>Reopen</button
+							>
+						{/if}
+						{#if b.askErrors.get(w.wish)}<p role="alert">{b.askErrors.get(w.wish)}</p>{/if}
 					{:else}
 						<button
 							type="button"
 							class="correct"
-							disabled={b.sending.has(w.wish)}
-							onclick={() => b.actOnAsk(w.wish, w.thread ?? 'inbox', 'reopen', w.verdict?.id)}
-							>Reopen</button
+							onclick={() => b.answer(w.wish, 'correct', result.delivery_id)}>Correct</button
 						>
 					{/if}
-					{#if b.askErrors.get(w.wish)}<p role="alert">{b.askErrors.get(w.wish)}</p>{/if}
-				{:else}
-					<button
-						type="button"
-						class="correct"
-						onclick={() => b.answer(w.wish, 'correct', result.delivery_id)}>Correct</button
-					>
-				{/if}
-			</article>
+				</article>
+			{/if}
 		{/each}
 	{:else}
-		<p>{made.length ? 'Nothing made matches.' : 'No judged deliveries available.'}</p>
+		<p>{made.length ? 'Nothing made matches.' : 'Nothing made yet.'}</p>
 	{/each}
 </div>
 
@@ -223,7 +278,14 @@
 		gap: 5px;
 		min-width: 0;
 	}
+	.made-head a {
+		min-width: 0;
+		overflow: hidden;
+		color: inherit;
+		text-decoration: none;
+	}
 	.made-head b {
+		display: block;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
