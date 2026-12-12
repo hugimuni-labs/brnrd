@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import { equal, deepEqual, ok } from 'node:assert/strict';
 import { join } from 'node:path';
+import { mkdir } from 'node:fs/promises';
 import { deflateSync } from 'node:zlib';
 import { at, fixture, reindex } from './fixture.mjs';
 import { open } from './harness.mjs';
@@ -45,6 +46,8 @@ function png(width, height) {
 const picture = png(240, 140);
 for (const width of [390, 1440]) {
 	test(`resident files survive a chat reload at ${width}px`, async (t) => {
+		if (process.env.BRNRD_CHAT_FILES_SHOTS)
+			await mkdir(process.env.BRNRD_CHAT_FILES_SHOTS, { recursive: true });
 		const parts = fixture();
 		const sha = 'a'.repeat(64),
 			doc = 'b'.repeat(64);
@@ -80,9 +83,9 @@ for (const width of [390, 1440]) {
 			equal(await link.getAttribute('href'), `/v1/loom/file/${doc}?name=report.txt`);
 			const box = await img.boundingBox();
 			ok(box.x >= 0 && box.x + box.width <= width);
-			if (process.env.BRNRD_FILES_SHOTS && reload)
+			if (process.env.BRNRD_CHAT_FILES_SHOTS && reload)
 				await B.page.screenshot({
-					path: join(process.env.BRNRD_FILES_SHOTS, `resident-files-${width}.png`)
+					path: join(process.env.BRNRD_CHAT_FILES_SHOTS, `resident-files-${width}.png`)
 				});
 		}
 		deepEqual(B.errors, []);
