@@ -133,8 +133,8 @@
 	],
 	"expect": {
 		"asks": [
-			{ "wish": "w-growth", "thread": "first-people", "goal": "growth" },
-			{ "wish": "w-live", "thread": "live-pages" }
+			{ "wish": "w-live", "thread": "live-pages" },
+			{ "wish": "w-growth", "thread": "first-people", "goal": "growth" }
 		],
 		"judge": [
 			{ "wish": "w-goal", "thread": "positioning", "goal": "ownership" },

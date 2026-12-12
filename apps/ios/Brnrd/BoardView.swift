@@ -56,9 +56,16 @@ struct NativeBoard: View {
                         Text(goal).font(.caption).foregroundStyle(Color.quiet)
                     }
                     if let at = row.at, !at.isEmpty {
-                        Text(Clock.short(at))
-                            .font(.caption.monospaced())
-                            .foregroundStyle(Color.quiet)
+                        if row.kind == "ask", let date = Clock.parse(at) {
+                            (Text(date, style: .relative) + Text(" ago"))
+                                .font(.caption.monospaced())
+                                .foregroundStyle(Color.quiet)
+                                .accessibilityLabel(Text("Asked ") + Text(date, style: .relative) + Text(" ago"))
+                        } else {
+                            Text(Clock.short(at))
+                                .font(.caption.monospaced())
+                                .foregroundStyle(Color.quiet)
+                        }
                     }
                 }
             }

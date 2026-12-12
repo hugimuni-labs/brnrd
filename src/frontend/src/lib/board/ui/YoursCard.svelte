@@ -11,6 +11,7 @@
 	import AskButtons from './AskButtons.svelte';
 	import type { Call, Wish } from '../types.ts';
 	import { hm, threadColour } from '../text.ts';
+	import { ago } from '../../loomSnapshot.ts';
 	import { board } from './board.svelte.ts';
 
 	let {
@@ -93,6 +94,7 @@
 			><Mark m={ask ? { kind: 'ask', state: 'open' } : { kind: 'delivery', state: 'open' }} />
 			<span>{ask ? kindWord('ask') : WORDS.judge}</span></span
 		>
+		{#if ask && call.at}<time datetime={call.at} title={call.at}>{ago(call.at, b.now)}</time>{/if}
 		{#if name !== 'inbox'}<button
 				type="button"
 				class="thread-name"

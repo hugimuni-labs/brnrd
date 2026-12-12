@@ -371,8 +371,8 @@ def ask_actions(c: dict) -> list[dict]:
 def yours_view(threads: list[dict], told: dict) -> dict:
     """``view/yours``: the person's open calls as a view (views.py), what the web's ``focusLists`` draws today.
 
-    Every call on every thread's board that is neither closed nor stale. Asks first in the loom's order
-    (``rank``), then verdicts: a goal first, then the oldest. ``hides`` stands in for the web's pending answer.
+    Every call on every thread's board that is neither closed nor stale. Asks newest first,
+    then verdicts in the loom's rank: a goal first, then the oldest. ``hides`` stands in for the web's pending answer.
     ``at`` is the newest moment a row shows, not the clock, so an unchanged view keeps its hash and is not pushed.
     """
     cards = []
@@ -385,6 +385,9 @@ def yours_view(threads: list[dict], told: dict) -> dict:
 
     def order(card):
         c, _, goal = card
+        if c["kind"] == "ask":
+            instant = datetime.fromisoformat(c["at"].replace("Z", "+00:00")) if c["at"] else None
+            return (-(instant.timestamp()) if instant else float("inf"), c["wish"])
         return (c.get("rank", float("inf")), not goal, c["at"], c["wish"])
 
     sections, newest, keys = [], [], set()

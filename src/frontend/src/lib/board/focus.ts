@@ -1,7 +1,6 @@
 // The first screen's three lists, one projection (rule 5: the number on a switch
 // position is the length of the list it opens). Asks and verdicts sit in the
-// resident's order: the rank the loom already keeps, else a goal first and then
-// the oldest (board.py rank_asks).
+// newest-first order for asks; verdicts keep the resident's rank (board.py yours_view).
 import { allCalls, answered, callKey } from './calls.ts';
 import type { Call, Letter, Thread, Wish } from './types.ts';
 import type { View } from '../views.gen.ts';
@@ -28,6 +27,9 @@ function callGoal(call: Call, byId: Map<string, Wish>): string | undefined {
 	return wishGoal(byId.get(call.wish) ?? byId.get(call.parent ?? ''), byId);
 }
 
+const newestAsk = (a: FocusCard, b: FocusCard) =>
+	b.call.at.localeCompare(a.call.at) || a.call.wish.localeCompare(b.call.wish);
+
 const byResident = (a: FocusCard, b: FocusCard) => {
 	const ra = a.call.rank ?? Number.POSITIVE_INFINITY;
 	const rb = b.call.rank ?? Number.POSITIVE_INFINITY;
@@ -49,7 +51,7 @@ export function focusLists(threads: Thread[], wishes: Wish[], pending: Letter[])
 		goal: callGoal(call, byId)
 	}));
 	return {
-		asks: cards.filter((c) => c.call.kind === 'ask').sort(byResident),
+		asks: cards.filter((c) => c.call.kind === 'ask').sort(newestAsk),
 		judge: cards.filter((c) => c.call.kind === 'verdict').sort(byResident)
 	};
 }
@@ -68,20 +70,9 @@ export function yoursLists(lists: FocusLists, view: View | null | undefined): Fo
 	return { asks: [...lists.asks].sort(by), judge: [...lists.judge].sort(by) };
 }
 
-// How long a thing has sat: since it arrived, or since the person's last letter about it when that came later.
-// A letter of theirs from before it arrived is not a touch of it.
-const sat = (c: { at: string; touched_at?: string }) =>
-	c.touched_at && c.touched_at > c.at ? c.touched_at : c.at;
-
-// The places' Yours list, asks and verdicts together. With view/yours held, the loom's rank as yoursLists left it
-// (the answer to design §7: the phone's Yours in the loom's rank); without, the oldest sat first, as before.
+// Keep the server's sections and order when held; the fallback follows the same ask order.
 export function placesOrder(lists: FocusLists, ranked: boolean): FocusCard[] {
-	const cards = [...lists.asks, ...lists.judge];
-	if (ranked) return cards;
-	return cards.sort(
-		({ call: a }, { call: b }) =>
-			sat(a).localeCompare(sat(b)) || a.at.localeCompare(b.at) || a.wish.localeCompare(b.wish)
-	);
+	return [...(ranked ? lists.asks : [...lists.asks].sort(newestAsk)), ...lists.judge];
 }
 
 function wishGoal(wish: Wish | undefined, byId: Map<string, Wish>): string | undefined {
