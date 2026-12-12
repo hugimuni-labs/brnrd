@@ -120,11 +120,9 @@ jobs:
         run: ruff check . --select F821 --output-format github
 
   frontend:
-    name: Frontend tests
+    name: Frontend unit, lint and types
     runs-on: ubuntu-latest
-    # Browser dependency installation can take 35 minutes on a slow apt mirror.
-    # Give the browser suite its own deadline so installation cannot spend it.
-    timeout-minutes: 85
+    timeout-minutes: 30
     permissions:
       contents: read
     defaults:
@@ -148,7 +146,34 @@ jobs:
         run: |
           npx svelte-kit sync
           npm run check
-      # The board over synthetic parts (e2e/fixture.mjs): vite dev + headless chromium.
+
+  # The board over synthetic parts (e2e/fixture.mjs): vite dev + headless chromium.
+  # One file at a time took 26 of the old job's 28 minutes (run 48924615122), so the
+  # files are split across runners by node's own --test-shard, as the backend is.
+  e2e:
+    name: Board e2e ${{ matrix.shard }}/4
+    runs-on: ubuntu-latest
+    # Browser dependency installation can take 35 minutes on a slow apt mirror.
+    # Give the browser suite its own deadline so installation cannot spend it.
+    timeout-minutes: 85
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: src/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: src/frontend/package-lock.json
+      - name: Install
+        run: npm ci
       - name: Install Board e2e browsers
         timeout-minutes: 45
         run: |
@@ -159,7 +184,19 @@ jobs:
             || npx playwright install chromium webkit --only-shell
       - name: Board e2e
         timeout-minutes: 45
-        run: npm run e2e
+        # npm run e2e, this runner's share of the files
+        run: node --test --test-concurrency=1 --test-shard=${{ matrix.shard }}/4 e2e/*.e2e.mjs
+
+  # The check branch protection names. Green only when the checks and every e2e shard are.
+  frontend-tests:
+    name: Frontend tests
+    if: always()
+    needs: [frontend, e2e]
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Every part passed
+        run: test "${{ needs.frontend.result }}" = success && test "${{ needs.e2e.result }}" = success
 
   launcher:
     name: npm launcher package
