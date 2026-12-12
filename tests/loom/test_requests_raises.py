@@ -291,3 +291,35 @@ def test_cross_thread_ask_links_and_must_be_dispositioned_in_a_reply(ledger, exp
         append(home, fact_from_port(sent(other, settled), strand, 1))
         assert wishes(read_facts(home))[ask.id].open
         command(home, other, "send", "--re", reply, "--to", TO, "--chatter", "I'll send the recording.")
+
+
+def test_recent_asks_are_ranked_by_raise_across_only_that_persons_channels(ledger):
+    from brr.loom.runtime.raises import recent_by_person
+    from brr.loom.runtime.wishes import Wish
+
+    home, _ = ledger
+    channel(home)
+    people = home.root / "self/people"
+    (people / "test/channels.toml").write_text('channels = ["mine:42", "mine:44"]\n')
+    (people / "other").mkdir()
+    (people / "other/channels.toml").write_text('channels = ["mine:43"]\n')
+    now = datetime.now(timezone.utc)
+    found = {f"w-{i:012d}": Wish(f"w-{i:012d}", thread="work" if i % 2 else "other",
+                                sender="resident", line=f"Question {i}?") for i in range(13)}
+
+    def raise_at(i, to, ago):
+        return Fact(kind="letter", by="strand:s-aaaa-test", at=(now - ago).isoformat(),
+                    data={"to": to, "links": [f"w-{i:012d}"]})
+
+    facts = [raise_at(i, TO if i % 2 else "channel:mine/44", timedelta(hours=25 - i)) for i in range(10)]
+    facts.extend([
+        raise_at(0, "channel:mine/44", timedelta(minutes=5)),
+        raise_at(10, TO, timedelta(days=8)),
+        raise_at(11, "channel:mine/43", timedelta(minutes=1)),
+        raise_at(12, TO, timedelta(minutes=1)),
+    ])
+    found["w-000000000012"].answer = "p-test/answered"
+    rows = recent_by_person(home, facts, found, {"person:test"}, now)["person:test"]
+    assert rows[1] == '  w-000000000000 · thread:other · "Question 0?"'
+    assert [int(row.split()[0].removeprefix("w-")) for row in rows[1:-1]] == [0, 9, 8, 7, 6, 5, 4, 3]
+    assert rows[-1] == "  2 more"
