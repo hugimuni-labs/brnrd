@@ -11,7 +11,7 @@
 	let { place = $bindable(), picked = $bindable() }: { place: PlaceMark; picked: string | null } =
 		$props();
 	const b = board();
-	let newestFirst = $state(false);
+	let oldestFirst = $state(false);
 	let copyStatus = $state('');
 	async function copyStep(step: string) {
 		try {
@@ -79,7 +79,7 @@
 						.closest('#overview')
 						?.querySelector('.messages')
 						?.scrollTo({ top: 0, behavior: 'smooth' });
-				if (tab !== 'yours') newestFirst = false;
+				if (tab !== 'yours') oldestFirst = false;
 				place = tab;
 			}}
 		>
@@ -121,13 +121,13 @@
 			<div class="list-heading">
 				<h3>{goal ?? 'No goal'}</h3>
 				{#if index === 0}
-					<button type="button" class="order-toggle" onclick={() => (newestFirst = !newestFirst)}>
-						{newestFirst ? 'newest first' : 'oldest first'}
+					<button type="button" class="order-toggle" onclick={() => (oldestFirst = !oldestFirst)}>
+						{oldestFirst ? 'oldest first' : 'newest first'}
 					</button>
 				{/if}
 			</div>
 			{#each ['verdict', 'ask'] as kind (kind)}
-				{@const lane = (newestFirst ? [...rows].reverse() : rows).filter(
+				{@const lane = (oldestFirst ? [...rows].reverse() : rows).filter(
 					({ call }) => call.kind === kind
 				)}
 				{#if lane.length}
