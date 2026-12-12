@@ -11,9 +11,9 @@ population was empty of third parties, so no re-acceptance was owed).
 
 Hash snapshot:
 
-- Date: 2026-12-11
+- Date: 2026-12-12
 - Source revision (parent of this pin update):
-  `4cc0b81fb979756b902ba38da439e9f9db7292fc`
+  `af44a7128999484535cf33ab2950419a52d03f66`
 - Algorithm: SHA-256 over raw repository file bytes
 - Machine-readable list: [`SHA256SUMS`](SHA256SUMS)
 - Verification from the repository root:
@@ -45,7 +45,7 @@ hashes below remain authoritative for the snapshot if a deployed page changes.
 | Legal Notice / *mentions légales* | [`src/frontend/src/routes/legal-notice/+page.svelte`](../../../src/frontend/src/routes/legal-notice/+page.svelte) | `d0f996654db687200b29d648510f1482bd8dfe05a667def38119999e4ba32c2b` |
 | K-bis-backed company and host facts rendered by the Legal Notice | [`src/frontend/src/lib/legalNotice.ts`](../../../src/frontend/src/lib/legalNotice.ts) | `e2fc3b4c0c956e35f151c6bd52cc5f256b1f123e2b50574a6794280c0b1d6d20` |
 | Sub-processor list | [`src/frontend/src/routes/sub-processors/+page.svelte`](../../../src/frontend/src/routes/sub-processors/+page.svelte) | `4e0f5df17271fcc32fb4ab677b4ff499a6493a0cab0a68a49fcdfd702230fb75` |
-| Data Processing Agreement | [`docs/legal/dpa.md`](../dpa.md) | `8eb7514717dad028926dd6e7279f98813409ccbcac1ae32ff1fe1240b93b1680` |
+| Data Processing Agreement | [`docs/legal/dpa.md`](../dpa.md) | `97115762759125bca7b2e7c9e1b7b2afc3506aa2200108dc39335ad9c71f02ad` |
 | Article 30 record of processing | [`docs/legal/art-30-record.md`](../art-30-record.md) | `84d3186f7cf3263cf67d5377aca4d6a94fc56facf0416710cfc0390abb4c446f` |
 | Driven data-flow and trust inventory | [`SECURITY.md`](../../../SECURITY.md) | `bbf16df63b52bdf49b8793223047a5fa6177fe7720bc092bcc56489892d32a99` |
 | Pricing and offer page | [`src/frontend/src/routes/pricing/+page.svelte`](../../../src/frontend/src/routes/pricing/+page.svelte) | `58306d9c2a98484ff35edbf537ecc27f051706b8e9cec09b98b001e3c62f94ed` |
