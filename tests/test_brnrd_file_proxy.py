@@ -32,7 +32,9 @@ def _wanted(client, relay, expect):
     raise AssertionError(f"{expect} never wanted")
 
 
-def test_the_browser_gets_the_picture_from_the_loom_and_nothing_is_stored(client, monkeypatch):
+@pytest.mark.parametrize("raw,mime", [(PNG, "image/png"), (b"%PDF-1.7 report", "application/octet-stream")])
+def test_the_browser_gets_the_picture_from_the_loom_and_nothing_is_stored(client, monkeypatch, raw, mime):
+    PNG, SHA = raw, hashlib.sha256(raw).hexdigest()
     monkeypatch.setattr(file_proxy, "WAIT_S", 10.0)
     with client:
         headers, session = _account(client)
@@ -46,7 +48,7 @@ def test_the_browser_gets_the_picture_from_the_loom_and_nothing_is_stored(client
         browser.join(15)
         assert answer.status_code == 200, answer.text
         assert got[0].status_code == 200 and got[0].content == PNG
-        assert got[0].headers["content-type"] == "image/png"
+        assert got[0].headers["content-type"] == mime
         assert "immutable" in got[0].headers["cache-control"]
         # A reload within KEEP_S is served from RAM: the loom is not asked again.
         assert client.get(f"/v1/loom/file/{SHA}").content == PNG
@@ -73,17 +75,24 @@ def test_a_loom_without_the_picture_ends_the_wait_and_an_offline_loom_times_out(
         assert client.get(f"/v1/loom/file/{'b' * 64}").status_code == 404
 
 
-def test_only_a_picture_whose_bytes_match_its_sha_is_taken(client):
+def test_only_matching_bytes_are_taken_and_active_documents_download(client):
     with client:
-        headers, _session = _account(client)
+        headers, session = _account(client)
         relay = _relay_token(client, headers, _repo(client, headers))
+        _signed_in(client, session)
         html = b"<html><script>alert(1)</script></html>"
         assert client.put(f"/v1/daemons/loom/files/{SHA}", content=html, headers=relay).status_code == 422
         sha = hashlib.sha256(html).hexdigest()
-        assert client.put(f"/v1/daemons/loom/files/{sha}", content=html, headers=relay).status_code == 415
+        assert client.put(f"/v1/daemons/loom/files/{sha}", content=html, headers=relay).status_code == 204
+        downloaded = client.get(f"/v1/loom/file/{sha}", params={"name": 'report.html\r\nX-Evil: yes'})
+        assert downloaded.content == html
+        assert downloaded.headers["content-type"] == "application/octet-stream"
+        assert downloaded.headers["content-disposition"].startswith("attachment; filename*=UTF-8''report.html%0D%0A")
+        assert "x-evil" not in downloaded.headers
+        assert downloaded.headers["content-security-policy"] == "sandbox"
         svg = b"<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>"
         assert client.put(f"/v1/daemons/loom/files/{hashlib.sha256(svg).hexdigest()}", content=svg,
-                          headers=relay).status_code == 415
+                          headers=relay).status_code == 204
         assert client.put("/v1/daemons/loom/files/..%2Fx", content=PNG, headers=relay).status_code == 404
         assert client.get("/v1/daemons/loom/files/wanted", params={"wait": 0}).status_code in (401, 403)
 

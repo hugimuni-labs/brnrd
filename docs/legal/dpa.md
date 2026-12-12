@@ -148,8 +148,9 @@ The purposes are exactly three:
 - **Review-pack content** — file paths, line numbers, and agent prose
   about a reviewed diff (not the diff itself).
   <!-- src/brnrd/pack_relay.py:1-20 module docstring -->
-- **Image-attachment pointers** (`file_id`, filename, kind) — never the
-  image bytes themselves.
+- **Image-attachment pointers** (`file_id`, filename, kind). Chat files
+  fetched from Customer's own home pass through bounded process memory
+  only (Annex II); their bytes are never written to the database or disk.
   <!-- src/brnrd/models.py:184-189 -->
 - **Files attached on the website**, held in process memory only until
   Customer's own daemon fetches them (Annex II).
@@ -438,7 +439,7 @@ avoid.
 
 ### II. Data minimisation
 
-- **Image attachments** are never stored as bytes in the database or on
+- **Incoming attachments** are never stored as bytes in the database or on
   disk: the database holds only a pointer (`file_id`, filename, kind), and
   the actual bytes stream to Customer's own daemon on request through a
   dedicated endpoint. A file attached on the website has no messaging
@@ -449,6 +450,16 @@ avoid.
   restart.
   <!-- src/brnrd/web_files.py (module docstring, TTL_S, FETCHED_GRACE_S, ACCOUNT_BYTES); cap: src/brnrd/routers/loom.py loom_file -->
   <!-- pointer fields: src/brnrd/models.py:184-189; streaming endpoint: src/brnrd/routers/daemons.py:541 -->
+- **Files viewed or downloaded in chat** remain in Customer's own home's
+  blob store. On an authenticated request, the cloud fetches the named
+  file live from that home, scoped to the account and its published chat
+  letters. Bytes are held in the cloud service's process memory during
+  the request and for at most 10 minutes afterward, with a 64 MB ceiling
+  across accounts and a 50 MB limit per file; older cached files are
+  evicted first. A process restart clears them. No file bytes are written
+  to the cloud database or disk. The browser may cache the response on
+  Customer's device. An offline home may leave a file unavailable.
+  <!-- src/brnrd/file_proxy.py; src/brnrd/routers/loom.py loom_file_bytes -->
 - **Review packs are never written to the database or to disk.** They
   live only in process memory, behind an unguessable token
   (`secrets.token_urlsafe(24)`), for a bounded TTL (default 3,600

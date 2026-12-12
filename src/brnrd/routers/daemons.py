@@ -1025,7 +1025,7 @@ async def put_loom_file(sha: str, request: Request, principal: Principal = Depen
 
     if not re.fullmatch(r"[0-9a-f]{64}", sha):
         raise HTTPException(status_code=404, detail="no file")
-    cap = max(1, int(request.app.state.settings.telegram_media_max_mb)) << 20
+    cap = 50 << 20  # the resident send path also carries documents up to 50 MB
     body = bytearray()
     async for chunk in request.stream():
         body.extend(chunk)
@@ -1037,8 +1037,8 @@ async def put_loom_file(sha: str, request: Request, principal: Principal = Depen
         raise HTTPException(status_code=422, detail="sha does not match the body")
     mime = sniff(raw[:64])
     if mime not in IMAGE_TYPES:
-        request.app.state.file_proxy.answer(principal.account_id, sha, None)
-        raise HTTPException(status_code=415, detail="file is not a picture")
+        # Active formats (HTML/SVG included) are downloads, never same-origin pages.
+        mime = "application/octet-stream"
     # The board's lane: a repo whose publish scope withholds activity hands no picture on.
     permitted = publish_scope.lane_permitted(db, repo_id=principal.repo_id, lane="activity")
     return _loom_file_answer(sha, request, principal, db, (mime, raw), permitted)

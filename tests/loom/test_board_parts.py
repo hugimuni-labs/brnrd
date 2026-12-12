@@ -1869,3 +1869,56 @@ def test_the_newest_conversation_page_is_never_shorter_than_a_page(count, sizes)
     pages = conversation_pages(rows)
     assert [len(pages[f"conversation/{n}"]) for n in range(len(pages))] == sizes
     assert [row for n in range(len(pages)) for row in pages[f"conversation/{n}"]] == rows
+
+
+def test_resident_attachments_survive_board_reload_and_use_the_existing_file_route(parts):
+    import hashlib
+    from brr.loom.runtime.port import fact_from_port
+
+    root = parts.home.root
+    (root / "self/people/ada").mkdir(parents=True)
+    (root / "self/people/ada/channels.toml").write_text('channels = ["cloud:loom:ada"]\n')
+    (root / "loom/config.toml").write_text('connectors = ["cloud=relay"]\n')
+    append(parts.home, Fact(kind="lease", by="loom:test", data={"strand": "s-test-web001", "gen": 1, "thread": "web"}))
+    (root / "blobs").mkdir(exist_ok=True)
+    for number, (raw, name, mime) in enumerate([
+        (_png(), "the board.png", "image/png"),
+        (b"<html><script>alert(1)</script></html>", "report.html", "application/octet-stream"),
+    ]):
+        sha = hashlib.sha256(raw).hexdigest()
+        (root / "blobs" / sha).write_bytes(raw)
+        ident = f"s-test-web001/file{number}"
+        # The real outbox parser, with the same attach field runtime send writes.
+        fact = fact_from_port({"kind": "letter", "id": ident, "to": "channel:cloud/loom:ada",
+                               "attach": f"{sha} {name}", "body": "Here it is."}, "s-test-web001", 1)
+        append(parts.home, fact)
+    parts.step()
+    server = serve(parts, 0)
+    try:
+        port = server.server_address[1]
+        for number, name in enumerate(["the board.png", "report.html"]):
+            rows = [row for key, part in parts.parts.items() if key.startswith("conversation/")
+                    for row in part if row["id"] == f"s-test-web001/file{number}"]
+            assert rows, parts.parts.keys()
+            [blob] = rows[0]["blobs"]
+            assert blob["name"] == name
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+            conn.request("GET", f'/v1/loom/file/{blob["sha"]}?name={quote(name)}')
+            response = conn.getresponse()
+            status, headers, raw = response.status, dict(response.getheaders()), response.read()
+            conn.close()
+            assert status == 200 and hashlib.sha256(raw).hexdigest() == blob["sha"]
+            if number:
+                assert headers["Content-Type"] == "application/octet-stream"
+                assert headers["Content-Disposition"].startswith("attachment;")
+            else:
+                assert headers["Content-Type"] == "image/png"
+        # Fresh projection: no composer-local object URLs or transient send state.
+        fresh = Parts(parts.home, lambda: load_config(root))
+        fresh.step()
+        assert any(row.get("blobs") for key, part in fresh.parts.items() if key.startswith("conversation/") for row in part)
+        fresh.stop.set()
+    finally:
+        parts.stop.set()
+        server.shutdown()
+        server.server_close()

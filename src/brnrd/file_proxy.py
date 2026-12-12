@@ -28,7 +28,7 @@ KEEP_S = 10 * 60
 TOTAL_BYTES = 64 * 1024 * 1024
 #: A want nobody collected is dropped after this long (the browser has stopped waiting).
 WANT_TTL_S = 60.0
-#: The picture types served: raster images only. An SVG can carry script, so it never comes through here.
+#: Types served inline: raster images only. Every other file downloads as application/octet-stream.
 IMAGE_TYPES = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/heic"})
 
 

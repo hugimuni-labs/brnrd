@@ -694,12 +694,14 @@ def thread_marks(threads: list[dict], told: dict, unanswered: dict[str, tuple[st
     return marks
 
 
-def letter_files(facts) -> dict[str, list[dict]]:
+def letter_files(facts, root: Path | None = None) -> dict[str, list[dict]]:
     """Letter id → the files its source carried, ``{sha, mime, size}`` in the order they came.
 
     The letter fact names its source (``cites``); the source names the blob facts it stored (``after``), each
     with the bytes' sha, type and size (port._letter_attachments reads the same chain for the body's lines). A
-    picture-only letter has an empty body, so without these the board drew it as a bare time."""
+    picture-only letter has an empty body, so without these the board drew it as a bare time.
+    Resident letters name their file directly in ``attach`` (sha and filename). With the home root, read its
+    type and size from that same blob store, including letters sent before this projection existed."""
     blobs = {f.id: f.data for f in kind_facts(facts, "blob")}
     by_source: dict[str, list[dict]] = {}
     for source in kind_facts(facts, "source"):
@@ -708,13 +710,26 @@ def letter_files(facts) -> dict[str, list[dict]]:
                  for ref in source.after if (b := blobs.get(ref)) is not None and b.get("sha") in named]
         if files:
             by_source[source.id] = files
-    if not by_source:
-        return {}
-    return {str(f.data.get("id") or f.id): by_source[cites] for f in kind_facts(facts, "letter")
-            if (cites := f.data.get("cites")) in by_source}
+    files = {str(f.data.get("id") or f.id): by_source[cites] for f in kind_facts(facts, "letter")
+             if (cites := f.data.get("cites")) in by_source}
+    if root is not None:
+        from .attachment import sniff
+        for f in kind_facts(facts, "letter"):
+            sha, _, name = str(f.data.get("attach") or "").partition(" ")
+            if not re.fullmatch(r"[0-9a-f]{64}", sha):
+                continue
+            path = root / "blobs" / sha
+            try:
+                with path.open("rb") as stream:
+                    mime = sniff(stream.read(64)) or "application/octet-stream"
+                size = path.stat().st_size
+            except OSError:
+                continue
+            files[str(f.data.get("id") or f.id)] = [{"sha": sha, "name": name, "mime": mime, "size": size}]
+    return files
 
 
-def letters_of(facts, typed: dict | None = None, told: dict | None = None) -> tuple[list[dict], list[dict]]:
+def letters_of(facts, typed: dict | None = None, told: dict | None = None, root: Path | None = None) -> tuple[list[dict], list[dict]]:
     """Every accepted letter, full text, with the stamps it has gathered; and every wish with its stamps."""
     state = fold(facts)
     writers = sender_threads(facts)
@@ -789,7 +804,7 @@ def letters_of(facts, typed: dict | None = None, told: dict | None = None) -> tu
     commanded = {str(d["id"]): True for f in facts if f.kind == "letter.disposed"
                  for d in f.data.get("dispositions") or () if d.get("id")
                  and str(d.get("reason") or "").startswith("wake:") and "#" not in str(d["id"])}
-    files = letter_files(facts)
+    files = letter_files(facts, root)
     rows = []
     for f in state.accepted:
         if f.kind != "letter":
@@ -908,7 +923,7 @@ def board_threads(home: Home, facts, config, person: str | None = None, typed: d
         if t.get("plan") and (size := plan_bytes(root, t["id"])) is not None:
             t["plan"] = dict(t["plan"], bytes=size, **({"cap": PLAN_CAP} if t["id"] == main_name else {}))
     lap("steps")
-    letters, told = letters_of(facts, typed, raw)
+    letters, told = letters_of(facts, typed, raw, home.root)
     lap("letters")
     calls = calls_of(snap.get("threads") or [], raw, facts)
     lap("calls")
@@ -2498,8 +2513,16 @@ def handler(parts: Parts, port: int, spa=spa_root, door=None):
                 return
             from .attachment import sniff
             raw = path.read_bytes()
+            mime = sniff(raw[:64])
+            images = {"image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/heic"}
             self.send_response(HTTPStatus.OK)
-            self.send_header("Content-Type", sniff(raw[:64]) or "application/octet-stream")
+            if mime not in images:
+                from urllib.parse import quote
+                mime = "application/octet-stream"
+                name = (parse_qs(urlsplit(self.path).query).get("name") or ["file"])[0]
+                self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + quote(name, safe=""))
+                self.send_header("Content-Security-Policy", "sandbox")
+            self.send_header("Content-Type", mime)
             self.send_header("X-Content-Type-Options", "nosniff")
             # named by its sha: the bytes under one name never change
             self.send_header("Cache-Control", "private, max-age=31536000, immutable")

@@ -130,7 +130,7 @@ export type Letter = {
 	// a live page this letter published: one link, opened in a new tab
 	page?: { url: string; name: string };
 	// the files the letter carried, as the ledger stored them (board.letter_files); a picture opens at <BASE>/file/<sha>
-	blobs?: { sha: string; mime: string; size: number }[];
+	blobs?: { sha: string; mime: string; size: number; name?: string }[];
 	wish?: string;
 	verdict?: string;
 	delivery_id?: string;
