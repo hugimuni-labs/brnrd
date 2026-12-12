@@ -173,8 +173,9 @@ def describe(records: list[dict]) -> str:
     if any(POLL.search(str(r.get("argv", ""))) for r in records):
         from .waits import GRAMMAR
         return head + ("It is a sleep or poll loop, and no letter lands inside one: `brnrd runtime drop` "
-                       "it, answer the letter, then re-park this as `wish <w-id> --read \"waiting: …\" "
-                       f"--wait <{GRAMMAR}>` and stop; the loom's letter wakes you when it comes true. "
+                       "it, answer the letter, then hand the wait to the loom: `expect <" + GRAMMAR + ">`, "
+                       "or for a command you were polling `sense <name> -- <cmd>` and `expect sense:<name>`; "
+                       "then stop, and the loom's letter wakes you when it comes true. "
                        f"Unanswered, it resumes in {CAP / 60:.0f} min.")
     return head + ("`brnrd runtime resume` lets it finish in the background (its exit status is gone); "
                    f"`brnrd runtime drop` ends it. Unanswered, it resumes in {CAP / 60:.0f} min.")

@@ -24,6 +24,15 @@ Conditions, one row each in ``KINDS``, resolve on any terminal outcome:
 - ``file:<path>``: the path holds something. An empty file is still pending.
   The loom reads the absolute path on its own machine. A ``job`` parks on
   its exit file and adds the launcher PID so the loom can detect its death.
+- ``sense:<thread>/<name>``: the sense's run ended (``senses``), with its exit
+  code; ``sense:<name>~/<regex>/`` comes true at the first line it said that
+  matches, or ends unmatched when the run does. A bare name is the parker's thread.
+- ``all(a, b, …)``, ``any(a, b, …)``, ``then(a, b, …)``: two or more of the
+  conditions above. ``all`` comes true when every one has, ``any`` with the
+  first, ``then`` reads them in order and counts how far it got. A condition
+  that resolved the other way (CI red, a pull request closed unmerged, a run
+  that exited non-zero, a wish dropped) breaks ``all`` and ``then`` at once:
+  the thread hears it now, not at the deadline.
 
 A park that waits on someone (``TURNED``, or prose) also carries a ``turn``
 (config ``turn``): each time one passes while it still waits, the loom judges
@@ -66,10 +75,29 @@ _PR = re.compile(r"^pr:(?:([\w.-]+/[\w.-]+))?#(\d+)$")
 _CI = re.compile(r"^ci:(?:([\w.-]+/[\w.-]+))?@([0-9a-f]{7,40})$")
 _WISH = re.compile(r"^wish:(w-[a-z0-9]+)$")
 _LETTER = re.compile(r"^letter:(\S+)$")
+_SENSE = re.compile(r"^sense:([A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)?)(?:~/(.*)/)?$", re.S)
+_COMPOSITE = re.compile(r"^(all|any|then)\((.*)\)$", re.S)
+#: What a composite takes: a condition that resolves. A ``cond:`` stands and ``press`` is an ask's.
+_LEAVES = ("pr:", "ci:", "wish:", "letter:", "at:", "file:", "sense:")
+_NESTED = re.compile(r"\b(?:all|any|then)\(")
+_SPLIT = re.compile(r",\s*(?=(?:" + "|".join(_LEAVES) + r"))")
 #: Conditions that wait on someone, so a park on them carries a turn; a prose park does too.
 TURNED = ("letter:", "wish:", "pr:")
 #: ``cond:`` names its conditions, ``conditions.NAMES``; its parse error lists them.
-GRAMMAR = "pr:[owner/repo]#N, ci:[owner/repo]@sha, wish:<w-id>, letter:<id>, at:<when>, file:<path>, cond:<names>|all"
+GRAMMAR = ("pr:[owner/repo]#N, ci:[owner/repo]@sha, wish:<w-id>, letter:<id>, at:<when>, file:<path>, "
+           "sense:<name>[~/regex/], cond:<names>|all, all|any|then(<a>, <b>, …)")
+
+
+def leaves(on: str) -> list[str]:
+    """The conditions a wait is made of: its own, or a composite's, in order."""
+    shape = _COMPOSITE.fullmatch(on)
+    return [part.strip() for part in _SPLIT.split(shape.group(2))] if shape else [on]
+
+
+def composite(on: str) -> str | None:
+    """``all``, ``any`` or ``then`` for a composite wait, else None."""
+    shape = _COMPOSITE.fullmatch(on)
+    return shape.group(1) if shape else None
 
 
 def _iso(moment: datetime) -> str:
@@ -95,12 +123,37 @@ def when(text: str, now: datetime, flag: str) -> str:
         raise ValueError(f"{flag}: expected YYYY-MM-DDTHH:MM:SSZ, +<n>m, +<n>h or +<n>d, not {text!r}") from None
 
 
-def canonical(text: str, now: datetime, repo=None) -> str:
+def canonical(text: str, now: datetime, repo=None, scope: str | None = None) -> str:
     """The condition as stored: repo filled in, a relative ``at`` made absolute.
 
     ``repo(number)`` names the repo of a bare ``pr:#N``/``ci:@sha`` or None.
+    ``scope`` is the parker's thread, which a bare ``sense:<name>`` belongs to.
     """
     text = text.strip()
+    shape = _COMPOSITE.fullmatch(text)
+    if shape:
+        parts = leaves(text)
+        if len(parts) < 2:
+            raise ValueError(f"--wait {text}: {shape.group(1)}(…) takes two or more conditions, "
+                             f"separated by commas")
+        for part in parts:
+            if _NESTED.search(part) or not part.startswith(_LEAVES):
+                raise ValueError(f"--wait {text}: {part!r} cannot go inside {shape.group(1)}(…); "
+                                 f"it takes {', '.join(_LEAVES)} conditions, not nested ones")
+        return f"{shape.group(1)}(" + ", ".join(canonical(part, now, repo, scope) for part in parts) + ")"
+    sense = _SENSE.fullmatch(text)
+    if sense:
+        name, pattern = sense.groups()
+        if pattern is not None:
+            try:
+                re.compile(pattern)
+            except re.error as exc:
+                raise ValueError(f"--wait {text}: the pattern does not compile: {exc}") from None
+        if "/" not in name:
+            if not scope:
+                raise ValueError(f"--wait {text}: name the thread, sense:<thread>/{name}")
+            name = f"{scope}/{name}"
+        return f"sense:{name}" + (f"~/{pattern}/" if pattern is not None else "")
     for pattern, kind in ((_PR, "pr"), (_CI, "ci")):
         match = pattern.fullmatch(text)
         if match:
@@ -192,7 +245,7 @@ def park(wish, condition: str | None, until: str | None, now: datetime, *, found
         wait["until"] = _iso(now + span)
     if default is not None:
         wait["default"] = default
-    if turn > 0 and (condition is None or condition.startswith(TURNED)):
+    if turn > 0 and (condition is None or any(leaf.startswith(TURNED) for leaf in leaves(condition))):
         wait["turn"] = int(turn)
     return wait
 
@@ -258,8 +311,12 @@ def want(read) -> str:
     A ``ci:`` key carries the park's time, ``ci:<repo>@<sha> since <at>``: the
     verdict counts only the attempt running since (``GitHubChecks.judge``), so two
     parks on one sha may read differently."""
-    on = str(read["wait"].get("on", ""))
-    return f"{on} since {read['at']}" if on.startswith("ci:") else on
+    return want_leaf(str(read["wait"].get("on", "")), read["at"])
+
+
+def want_leaf(on: str, at: str) -> str:
+    """``want`` for one condition of a park made at ``at``."""
+    return f"{on} since {at}" if on.startswith("ci:") else on
 
 
 def closed_parks(facts):
@@ -319,14 +376,16 @@ BUCKETS = ("on you", "on dates", "on CI/PRs", "on a thread", "on replies", "on j
 
 
 def _bucket(on: str, found: dict, asks: dict[str, str]) -> str:
-    """Who a typed wait is on. A wish of the person's, or an ask that reaches them, is on them."""
+    """Who a typed wait is on. A wish of the person's, or an ask that reaches them, is on them.
+    A composite is on whoever its first condition is on."""
+    on = leaves(on)[0]
     if on.startswith("at:"):
         return "on dates"
     if on.startswith(("ci:", "pr:")):
         return "on CI/PRs"
     if on.startswith("letter:"):
         return "on replies"
-    if on.startswith("file:"):
+    if on.startswith(("file:", "sense:")):
         return "on jobs"
     if on.startswith("cond:"):
         return "on conditions"
@@ -383,8 +442,8 @@ def _span(age: timedelta) -> str:
 
 def forge_wants(found: dict, facts=None) -> set[str]:
     rows = live(found) if facts is None else unresolved(found, facts)
-    return {want(read) for _wish, read in [*rows, *answer_waits(found)]
-            if str(read["wait"].get("on", "")).startswith(("pr:", "ci:"))}
+    return {want_leaf(leaf, read["at"]) for _wish, read in [*rows, *answer_waits(found)]
+            for leaf in leaves(str(read["wait"].get("on", ""))) if leaf.startswith(("pr:", "ci:"))}
 
 
 def _answers(facts, target: str, since: str, replied: str | None = None,
@@ -413,10 +472,92 @@ def outcome(wish, read, facts, found: dict, forge: dict, now: datetime, *, self_
     """What came true for this park, in words, or None while it still waits."""
     wait = read["wait"]
     on = wait.get("on")
+    if on is not None:
+        said = judge(on, wish, read, facts, found, forge, now, self_repo=self_repo, home=home)
+        if said is not None:
+            return said[0]
+        if on.startswith("file:"):
+            job = wait.get("job")
+            if read.get("closes_ask", False) or (
+                    job is not None and home is not None and job["install"] == home.install_id()):
+                # An ask closed by a file on main has no deadline, and a local job is
+                # observable as long as it runs: its death is an outcome (``_job_head``).
+                return None
+    until = parse_instant(str(wait.get("until", "")))
+    if until is not None and until <= now:
+        return f"nothing resolved by {wait['until']}"
+    return None
+
+
+def judge(on: str, wish, read, facts, found: dict, forge: dict, now: datetime, *,
+          self_repo=None, home=None) -> tuple[str, bool] | None:
+    """``(words, as hoped)`` once ``on`` resolved, else None. A composite resolves on its
+    conditions (``leaves``): one that went the other way ends ``all`` and ``then`` at once."""
+    kind = composite(on)
+    if kind is None:
+        return _leaf(on, wish, read, facts, found, forge, now, self_repo=self_repo, home=home)
+    parts = leaves(on)
+    came: list[str] = []
+    for index, part in enumerate(parts, 1):
+        got = _leaf(part, wish, read, facts, found, forge, now, self_repo=self_repo, home=home)
+        if kind == "any":
+            if got is not None:
+                return f"{part} came first: {got[0]}", got[1]
+            continue
+        if got is None:
+            if kind == "then":
+                return None
+            continue
+        if not got[1]:
+            return f"{kind}(…) broke at {index}/{len(parts)}, {part}: {got[0]}", False
+        came.append(got[0])
+    if kind == "any" or len(came) < len(parts):
+        return None
+    return f"{kind}(…) came true, {len(parts)}/{len(parts)}: " + "; ".join(came), True
+
+
+def progress(on: str, wish, read, facts, found: dict, forge: dict, now: datetime, *,
+             home=None) -> tuple[int, int, str] | None:
+    """How far an unresolved ``all`` or ``then`` has got: (came true, of, the latest
+    words); None for anything else."""
+    kind = composite(on)
+    if kind not in ("all", "then"):
+        return None
+    parts = leaves(on)
+    came, said = 0, ""
+    for part in parts:
+        got = _leaf(part, wish, read, facts, found, forge, now, home=home)
+        if got is not None and got[1]:
+            came, said = came + 1, got[0]
+        elif kind == "then":
+            break
+    return came, len(parts), said
+
+
+#: The progress last streamed for each composite park, by ``subject``: a line per step, not per pass.
+_STREAMED: dict[str, int] = {}
+
+
+def _stream_progress(home, facts, wish, read, found, forge, now) -> None:
+    on = str(read["wait"].get("on") or "")
+    if composite(on) not in ("all", "then"):
+        return
+    got = progress(on, wish, read, facts, found, forge, now, home=home)
+    key = subject(wish, read)
+    if got is None or got[0] == _STREAMED.get(key, 0):
+        return
+    _STREAMED[key] = got[0]
+    if got[0]:
+        from .stream import say
+        say(home, facts, parker(home, facts, wish, read), f"wait {wish.id}",
+            f"{composite(on)}(…) {got[0]}/{got[1]}: {got[2]}")
+
+
+def _leaf(on: str, wish, read, facts, found: dict, forge: dict, now: datetime, *,
+          self_repo=None, home=None) -> tuple[str, bool] | None:
+    wait = read["wait"]
     closing = read.get("closes_ask", False)
-    if on is None:
-        pass
-    elif on.startswith("pr:"):
+    if on.startswith("pr:"):
         number = int(on.rpartition("#")[2])
         repo = on[3:].partition("#")[0]
         from .ledger import kind_facts
@@ -424,61 +565,61 @@ def outcome(wish, read, facts, found: dict, forge: dict, now: datetime, *, self_
                  if int(f.data.get("number") or 0) == number and pr_repo(f.data) == repo}
         for merged in kind_facts(facts, "pr.merged"):
             if merged.data.get("repo") in names and int(merged.data.get("number") or 0) == number:
-                return f"{on} merged ({merged.data.get('merge_commit', '')[:8]})"
+                return f"{on} merged ({merged.data.get('merge_commit', '')[:8]})", True
         state = forge.get(on)
         if state and (state.get("state") == "merged" or (not closing and state.get("state") == "closed")):
-            return f"{on} {state['state']} at {state.get('at')}: {state.get('url')}"
+            return f"{on} {state['state']} at {state.get('at')}: {state.get('url')}", state["state"] == "merged"
         if not closing and state and state.get("state") == "unreadable":
-            return f"{on} cannot be read: {state.get('error')}"
+            return f"{on} cannot be read: {state.get('error')}", False
     elif on.startswith("ci:"):
-        state = forge.get(want(read))
+        state = forge.get(want_leaf(on, read["at"]))
         if state and state.get("state") in ("green", "red"):
-            return f"{on} is {state['state']}"
+            return f"{on} is {state['state']}", state["state"] == "green"
     elif on.startswith("wish:"):
         target = found.get(on[5:])
         if target is not None and target.state in SETTLED and target.state != wait.get("was"):
-            return f"{target.id} is {target.state}"
+            return f"{target.id} is {target.state}", target.state not in ("dropped", "expired")
         if target is None or target.answered_by == "reply":
             from .wishes import _person
             answer = _answers(facts, on[5:], read["at"], citer=_person)
             if answer is not None:
-                return f"{on[5:]} was answered by {answer}"
+                return f"{on[5:]} was answered by {answer}", True
     elif on.startswith("letter:"):
         answer = _answers(facts, on[7:], read["at"], replied="")
         if answer is not None:
-            return f"{on[7:]} was answered by {answer}"
+            return f"{on[7:]} was answered by {answer}", True
     elif on.startswith("at:"):
         due = parse_instant(on[3:])
         if due is not None and due <= now:
-            return f"{on[3:]} has passed"
+            return f"{on[3:]} has passed", True
     elif on == "press":
         from .ledger import kind_facts
         for letter in reversed(kind_facts(facts, "letter")):
             if letter.at < wish.born:
                 break
             if letter.data.get("wish") == wish.id and board_press(letter.id, letter.data):
-                return f"board press {letter.data['verdict']} ({letter.id})"
+                return f"board press {letter.data['verdict']} ({letter.id})", True
     elif on.startswith("file:"):
         if closing:
             from .lifecycle import main_tip
             tip = main_tip(self_repo)
             path = on[5:]
-            return f"{on} exists on self main ({tip})" if tip and _main_has_file(self_repo, tip, path) else None
+            return (f"{on} exists on self main ({tip})", True) if tip and _main_has_file(self_repo, tip, path) else None
         path = Path(on[5:])
         job = wait.get("job")
         if job is None:
             head = _file_head(path)
         elif home is not None and job["install"] == home.install_id():
             head = _job_head(home, path, job["pid"])
-            # A local job is observable as long as it runs.
-            return f"{path} exists ({head})" if head else None
         else:
             head = None
         if head:
-            return f"{path} exists ({head})"
-    until = parse_instant(str(wait.get("until", "")))
-    if until is not None and until <= now:
-        return f"nothing resolved by {wait['until']}"
+            # A job's exit file holds its exit code: anything but 0 went the other way.
+            code = head.split(" ", 1)[0]
+            return f"{path} exists ({head})", not (job is not None and code.lstrip("-").isdigit() and code != "0")
+    elif on.startswith("sense:"):
+        from .senses import judge as sensed
+        return sensed(facts, on, read["at"], home)
     return None
 
 
@@ -602,8 +743,10 @@ class _Pending:
     """Indexes for one wish projection; the clock visits only due parks.
 
     Rebuilt when wish/letter inputs change, discarded with a repaired ledger.
-    Files are external inputs and must still be checked each tick. Forge
-    values are copied: the watcher may replace or mutate its state mapping.
+    Files are external inputs and must still be checked each tick, and so are
+    senses (a runner can die without a word). Forge values are copied: the
+    watcher may replace or mutate its state mapping. A composite is indexed
+    under every condition it is made of.
     """
 
     def __init__(self, found, facts, now):
@@ -614,6 +757,8 @@ class _Pending:
         self.states = {}
         self.prs = set()
         self.pr_revision = None
+        self.senses = set()
+        self.sense_revision = None
         self.due = []
         self.first = True
         self.retry = set()
@@ -621,15 +766,20 @@ class _Pending:
             key = wish.id if read.get("closes_ask") else subject(wish, read)
             self.rows[key] = (wish, read)
             on = str(read["wait"].get("on") or "")
-            if on.startswith("file:"):
-                self.files.add(key)
-            if on.startswith(("pr:", "ci:")):
-                self.forge.setdefault(want(read), set()).add(key)
-            if on.startswith("pr:"):
-                self.prs.add(key)
+            parts = leaves(on) if on else []
             times = [parse_instant(str(read["wait"].get("until", "")))]
-            if on.startswith("at:"):
-                times.append(parse_instant(on[3:]))
+            for part in parts:
+                if part.startswith("file:"):
+                    self.files.add(key)
+                if part.startswith(("pr:", "ci:")):
+                    self.forge.setdefault(want_leaf(part, read["at"]), set()).add(key)
+                if part.startswith("pr:"):
+                    self.prs.add(key)
+                if part.startswith("sense:"):
+                    self.senses.add(key)
+                    self.files.add(key)
+                if part.startswith("at:"):
+                    times.append(parse_instant(part[3:]))
             for due in times:
                 if due is not None:
                     heapq.heappush(self.due, (due, key))
@@ -651,6 +801,10 @@ class _Pending:
         if revision != self.pr_revision:
             selected.update(self.prs)
             self.pr_revision = revision
+        heard = tuple(len(facts.by_kind[k]) for k in ("sense", "sense.said", "sense.exited"))
+        if heard != self.sense_revision:
+            selected.update(self.senses)
+            self.sense_revision = heard
         for condition, keys in self.forge.items():
             state = dict(forge.get(condition) or {})
             if self.states.get(condition) != state:
@@ -708,9 +862,15 @@ def observe_waits(home, facts, armed: bool, forge: dict | None = None, now: date
                 notice(home, facts, "ask-closed", wish.id, f"closed &{wish.id}: {said}",
                        "The ask is answered.", thread=wish.thread, closes_ask=wish.id)
             continue
-        options = {"home": home} if read["wait"].get("job") else {}
-        said = outcome(wish, read, facts, found, forge or {}, now, **options)
+        # A job's and a sense's death is read on this machine, so they need the home.
+        local = read["wait"].get("job") or "sense:" in str(read["wait"].get("on") or "")
+        said = outcome(wish, read, facts, found, forge or {}, now, **({"home": home} if local else {}))
         if said is None:
+            try:
+                _stream_progress(home, facts, wish, read, found, forge or {}, now)
+            except Exception as exc:  # noqa: BLE001 - a stream line is news, never a cost to the waits
+                from .loom import _log
+                _log(home, f"stream: skipped {wish.id} ({type(exc).__name__}: {exc})")
             if pace is not None and read["wait"].get("turn"):
                 try:
                     _turn(home, facts, wish, read, now, pace, held)
@@ -806,8 +966,10 @@ class Watcher:
     so the loop's guard records an outage, not one bad condition.
     """
 
-    def __init__(self, path=None, comments=None):
+    def __init__(self, path=None, comments=None, wake=None):
         from .comments import Cursor
+        #: The loop's pipe: a finished poll is news a park may be waiting on.
+        self.wake = wake
         self.states: dict[str, dict] = {}
         self.wants: set[str] = set()
         self.prs: set[str] = set()
@@ -911,6 +1073,9 @@ class Watcher:
         self.states = {on: state for on, state in states.items() if on in wants} if wants else self.states
         self.errors = errors
         self.failing = (missed, missed.__traceback__) if missed is not None and not read else None
+        if self.wake is not None:
+            from .wake import poke_path
+            poke_path(self.wake)
 
 
 def rest_parks(parks):

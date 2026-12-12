@@ -343,6 +343,19 @@ def _left(room: Path, fresh: bool) -> str:
                     *(f"- {line}\n" for line in lines)]) if lines else ""
 
 
+def _streamed(room: Path, state: dict) -> str:
+    """The stream lines this body has not seen (``stream.unread``), marked as seen."""
+    from .stream import unread
+    try:
+        lines, mark = unread(room, state.get("stream") or {})
+    except OSError:
+        return ""
+    if not lines:
+        return ""
+    _set_state(room, stream=mark)
+    return "stream:\n" + "\n".join(lines)
+
+
 def _clocked(text: str) -> str:
     header = _HEADER_LINE.match(text)
     if header:
@@ -1456,6 +1469,7 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
         return _clocked(text if text.endswith("\n") else text + "\n")
     if event == "post":
         state = _state(room)
+        streamed = _streamed(room, state)
         plan_changed = plan != state.get("plan", "")
         settled_changed = parsed.settled is not None and parsed.settled != state.get("settled")
         paused = describe(read_paused_record(room / "port"))
@@ -1480,11 +1494,13 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
             _set_state(room, plan=plan)
             if parsed.settled is not None:
                 _set_state(room, settled=parsed.settled)
-            if not paused and not over and not guarded and not left and not people and not later:
+            if not paused and not over and not guarded and not left and not people and not later and not streamed:
                 return ""
             return _json({"hookSpecificOutput": {"hookEventName": hook, "additionalContext": "\n".join(
-                filter(None, (later, guarded, paused, over, left, people)))}})
+                filter(None, (later, guarded, paused, over, left, people, streamed)))}})
         text = later + news if later else news
+        if streamed:
+            text = text.rstrip("\n") + "\n" + streamed + "\n"
         text = _with(text, _kits_in_letters(room, news))
         if people:
             text = text.rstrip("\n") + "\n" + people + "\n"

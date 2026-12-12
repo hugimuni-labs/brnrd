@@ -18,6 +18,7 @@ from common import RelayClient, atomic_write, cloud, message_id, read, settings
 FETCH_MAX = 20 * 2**20
 from brr.gates.relay_lock import RelayLock
 from brr.loom.runtime.port import _front
+from brr.loom.runtime.wake import poke_drop
 from brr.loom.runtime.drafts import ID, KINDS, fields as draft_fields
 
 
@@ -166,6 +167,8 @@ def pull_once(drop, state, client, cursor, failures=None):
             atomic_write(drop / f'{key}.md', json.dumps(event))
             mapping[key] = event_id or key
             atomic_write(state / 'messages.json', json.dumps(mapping))
+    if result.get('events'):
+        poke_drop(drop)
     if retry is not None:
         raise retry
     write_cursor(state, next_cursor)

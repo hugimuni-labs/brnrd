@@ -1891,6 +1891,8 @@ class Parts:
         drop.mkdir(parents=True, exist_ok=True)
         envelope = dict(fields, kind=kind, id=ident, to=user, thread=thread, **{"from": user})
         atomic_write(drop / f"{ident}.md", _front(envelope, body))
+        from .wake import poke
+        poke(self.home.root)
         return {"id": data["id"], "thread": thread}
 
     def seen(self) -> dict[str, datetime]:
@@ -1981,6 +1983,8 @@ class Parts:
                 ext = ext if ext.isalnum() else _EXT.get(mime, "")
                 atomic_write(folder / (f"{index}.{ext}" if ext else str(index)), content)
         atomic_write(drop / f"{ident}.md", _front(fields, body))
+        from .wake import poke
+        poke(self.home.root)
         # An aside's thread is named at the intake; the board finds it on the next index.
         return {"id": f"letter:{instance}:{ident}", "thread": lands, **({"aside": True} if aside else {})}
 

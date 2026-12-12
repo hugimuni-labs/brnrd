@@ -35,6 +35,8 @@ def _loom(argv: list[str]) -> int:
     parser.add_argument("--adapter", default=None)
     parser.add_argument("--core", default="haiku")
     parser.add_argument("--tick", type=float, default=0.2)
+    parser.add_argument("--breath", type=float, default=None,
+                        help="seconds a quiet loop waits for news; default ten ticks")
     if argv[:1] == ["check"]:
         from .check import run
         return run(argv[1:])
@@ -60,7 +62,7 @@ def _loom(argv: list[str]) -> int:
     try:
         run_loom(
             args.home, adapter=adapter, core=core, tick=args.tick,
-            install=args.install,
+            install=args.install, breath=args.breath,
         )
     finally:
         gc.set_threshold(*thresholds)
@@ -148,7 +150,8 @@ def _send(argv: list[str]) -> int:
     parser.add_argument("--off-topic", action="store_true",
                         help="send the --re letter back to the inbox; no --to")
     parser.add_argument("--note")
-    parser.add_argument("--wish", action=_Wish, default=None, help='w-id or new:"<line>"')
+    parser.add_argument("--wish", "--answer", dest="wish", action=_Wish, default=None,
+                        help='w-id or new:"<line>"; --answer is the explicit verdict on an ask')
     parser.add_argument("--says", action=_Wish, help='"quote" or <letter id>:"quote"; never refused')
     parser.add_argument("--answered", action=_Wish, nargs=0, help="this send's words are the receipt")
     parser.add_argument("--need", action=_Wish,
@@ -162,7 +165,7 @@ def _send(argv: list[str]) -> int:
                         help="a forwarded letter's child wish leaves these parent rows out, recorded")
     parser.add_argument("--chatter", action="store_true", help="cites the --re letter as no wish")
     parser.add_argument("--not-answer", dest="not_answer", action="append", default=[], metavar="ASK",
-                        help="an open ask the --re letter's thread carried that this person letter does not answer; 'all' for every one the refusal listed")
+                        help="an open ask the --re letter's thread carried that this person letter does not answer; 'all' skips asks needing an explicit verdict")
     parser.add_argument("--correction", metavar="PATH", help="the --re letter changes this page, scar or README")
     parser.add_argument("--silent", metavar="KIND", help="joke, test or mistake: one word or a --note")
     parser.add_argument("--hold", metavar="WHY", help="out-of-pattern or sender-mismatch: this send is the check")

@@ -68,8 +68,55 @@ def choices_of(choices, ask_for: str | None = "") -> list[str]:
     return words
 
 
-def _asks(found: dict, links) -> list:
+def linked_asks(found: dict, links) -> list:
     return [found[i] for i in links if i in found and found[i].open and found[i].sender == "resident"]
+
+
+def recent_by_person(home, facts, found, people, now: datetime | None = None) -> dict[str, list[str]]:
+    """Each person's eight latest raises of still-open asks, across enrolled channels."""
+    from .connector import person_dm
+    from .dispositions import is_person
+    from .ledger import kind_facts
+    from .threads import _age
+
+    now = now or datetime.now(timezone.utc)
+    cutoff = now - timedelta(days=7)
+    open_ids = {ask.id for ask in linked_asks(found, found)}
+    if not open_ids:
+        return {}
+    channels = {}
+    raised: dict[str, dict[str, datetime]] = {}
+    for letter in kind_facts(facts, "letter"):
+        channel = str(letter.data.get("to") or "")
+        if not is_channel(channel) or is_person(letter):
+            continue
+        ids = open_ids.intersection(_links(letter.data))
+        if not ids:
+            continue
+        at = datetime.fromisoformat(letter.at)
+        if not cutoff <= at <= now:
+            continue
+        if channel not in channels:
+            channels[channel] = person_dm(home, channel)
+        person = channels[channel]
+        if person not in people:
+            continue
+        times = raised.setdefault(person, {})
+        for ident in ids:
+            times[ident] = max(at, times.get(ident, at))
+
+    result = {}
+    for person, times in raised.items():
+        ordered = sorted(times, key=lambda ident: (times[ident], ident), reverse=True)
+        rows = ["recent open asks raised to this person (last 7 days):"]
+        for ident in ordered[:8]:
+            ask = found[ident]
+            age = _age((now - times[ident]).total_seconds())
+            rows.append(f'  {ident} · thread:{ask.thread} · raised {age} ago · "{ask.line}"')
+        if len(ordered) > 8:
+            rows.append(f"  {len(ordered) - 8} more")
+        result[person] = rows
+    return result
 
 
 def about(found: dict, thread: str | None, links) -> list[str]:
@@ -118,6 +165,60 @@ def unsettled(found: dict, letters: dict, re: str, settled) -> list:
     return out
 
 
+# Ordinary conversation and work verbs are not evidence of an answer. Keep
+# names (including lowercase names), identifiers and domain terms case-insensitive.
+_ANSWER_STOP = frozenset("""
+    the and for that this with you your yours our ours they their them its
+    from have has had was were are will would could should may can must not
+    but what when where which who why how does did done doing do let lets
+    please thanks thank yes now then there here about into just also all any
+    some same another other only still first next last before after since
+    been being more most much each these those want like need know think
+    mean believe understand plan proceed permission ahead use using used
+    run ran running send sent says said letter reply ask asked open clean
+    setup update updated updates check record recording commands command
+""".split())
+
+
+def plausible_answers(asks, letter, letters: dict) -> list[tuple[object, str]]:
+    """Asks that bulk disposal must leave to an explicit verdict.
+
+    A direct raise is strong evidence even for 'yes'. Otherwise score overlap
+    with the line/card: a rare word of six characters is enough, two shorter
+    terms are enough, and terms shared by many candidate asks weigh less.
+    This only requires review; it never infers an answer or closes an ask.
+    """
+    from collections import Counter
+
+    def words(text):
+        return {word for word in re.findall(r"[^\W_]+", text.casefold())
+                if len(word) >= 3 and word not in _ANSWER_STOP and not word.isdecimal()}
+
+    parent = letters.get(str(letter.data.get("re") or ""))
+    raised = set(_links(parent.data)) if parent else set()
+    documents = {}
+    for ask in asks:
+        text = f"{ask.line} {ask.rec} {' '.join(ask.steps)}"
+        # The card also shows the surrounding words of the first raise.
+        first = next((f for f in letters.values()
+                      if is_channel(str(f.data.get("to") or "")) and ask.id in _links(f.data)), None)
+        if first:
+            text += " " + str(first.data.get("body") or "")
+        documents[ask.id] = words(text)
+    frequency = Counter(word for terms in documents.values() for word in terms)
+    incoming = words(str(letter.data.get("body") or ""))
+    out = []
+    for ask in asks:
+        if ask.id in raised:
+            out.append((ask, "raised in the letter this person replied to"))
+            continue
+        shared = incoming & documents[ask.id]
+        score = sum((2 if len(word) >= 6 else 1) / frequency[word] for word in shared)
+        if score >= 2:
+            out.append((ask, "shared distinctive words: " + ", ".join(sorted(shared))))
+    return out
+
+
 def ask_lines(asks, now: datetime | None = None) -> list[str]:
     """One line per ask with its age, newest first and oldest last: an ask weeks old reads as stale."""
     from .threads import _age
@@ -148,7 +249,7 @@ def capture(facts, *, by: str, thread: str | None, main: str, body: str, links, 
     if not asked or thread is None:
         return None
     found = wishes(facts)
-    if _asks(found, links):
+    if linked_asks(found, links):
         return None
     parent = ask_for
     if parent is None:
@@ -233,11 +334,11 @@ def refuse(facts, room: Path, links, now: datetime | None = None) -> None:
     """Raise ``RaiseError`` when a linked ask is unchanged and was raised under a day ago."""
     from .wishes import wishes
     now = now or datetime.now(timezone.utc)
-    for ask in _asks(wishes(facts), links):
+    for ask in linked_asks(wishes(facts), links):
         last = last_raise(facts, room, ask.id)
         if last is not None and now - last < RAISE_GAP and not moved(facts, ask, last):
             again = (last + RAISE_GAP).strftime("%Y-%m-%d %H:%MZ")
             raise RaiseError(
                 f"send: {ask.id} was raised at {last.strftime('%Y-%m-%d %H:%MZ')} and nothing moved since; "
                 f"raise it again after {again}, or when it moves (a letter of theirs, a new rec), "
-                "or drop the &ref")
+                "or remove the ask ID from the letter")

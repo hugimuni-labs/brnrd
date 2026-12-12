@@ -261,13 +261,27 @@ def loom_verbs_only(command: str) -> bool:
         if words[0] == "cd" and len(words) <= 2:
             continue
         if words[0] in _verb_paths() and words[1:2] == ["runtime"]:
+            if _wraps(words[2:]):
+                return False
             verbs += 1
             continue
         if re.fullmatch(r"python3?", words[0]) and words[1:3] == ["-m", "brr.loom.runtime"]:
+            if _wraps(words[3:]):
+                return False
             verbs += 1
             continue
         return False
     return verbs > 0
+
+
+#: Verbs that run the command after ``--`` themselves, detached and outside the wall.
+WRAPPERS = frozenset({"job", "sense"})
+
+
+def _wraps(verb: list[str]) -> bool:
+    """``job``/``sense`` with a command after ``--``: that command is the call's reach, so it
+    needs the mark it would need alone; the loom verb around it is not a way out of the wall."""
+    return bool(verb) and verb[0] in WRAPPERS and "--" in verb[1:]
 
 
 def _verb_paths() -> set[str]:

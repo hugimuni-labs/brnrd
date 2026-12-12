@@ -76,6 +76,12 @@ def test_what_is_no_mark(text, why):
     ("PYTHONPATH=/x python3 -m brr.loom.runtime wish w-1 --left same", False),
     ("./x/brnrd runtime send --to thread:x hi", False),
     ("gh pr view 1", False),
+    # job and sense run the command after -- outside the wall: it needs its own mark.
+    ("brnrd runtime job --wish w-1 -- gh pr merge 1", False),
+    ("brnrd runtime sense ci -- curl https://example.com", False),
+    ("python3 -m brr.loom.runtime job --wish w-1 -- python render.py", False),
+    ("brnrd runtime sense ci --stop", True),
+    ("brnrd runtime send --to thread:x 'a -- b'", True),
 ])
 def test_the_loom_verbs_alone(command, only):
     assert mark.loom_verbs_only(command) is only

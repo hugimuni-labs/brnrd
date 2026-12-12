@@ -29,7 +29,6 @@
 	const phone = $derived(b.phone);
 	const callTrace = $derived(b.inspected ? null : b.activeCallTrace);
 	const wishes = $derived.by(() => {
-		if (!phone) return [];
 		const ids = new Set(letters.map((letter) => letter.id));
 		const all = b.model?.wishes ?? [];
 		return timelineWishes(
@@ -42,7 +41,6 @@
 		);
 	});
 	const nodes = $derived.by(() => {
-		if (!phone) return [];
 		const ids = new Set(wishes.map((wish) => wish.wish));
 		const calls = allCalls(b.model?.threads ?? []).filter(
 			(call) =>
@@ -93,7 +91,11 @@
 	const long = (body = '') => body.split('\n').length > CLAMP_LINES || body.length > 200;
 	function openItem(node: TimelineNode) {
 		const call = node.call;
-		if (call?.kind === 'verdict' && trace.selected !== node.id) b.choose(callKey(call), null);
+		if (!phone) {
+			if (call) b.choose(callKey(call), 'inbox');
+			else b.choose(node.id, 'inbox', node.wish);
+		} else if (call?.kind === 'verdict' && trace.selected !== node.id)
+			b.choose(callKey(call), null);
 		else trace.toggle(node.id);
 	}
 	// a letter grows in place on every screen; only a wish or a call on the phone selects a trace
