@@ -8,6 +8,8 @@ on:
     paths: ["apps/ios/**", ".github/workflows/ios.yml"]
   pull_request:
     paths: ["apps/ios/**", ".github/workflows/ios.yml"]
+  # Run again on main once brnrd.dev serves the board's service worker: the probe below then reads "registered".
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -66,6 +68,19 @@ jobs:
             sleep 6
             xcrun simctl io "$UDID" screenshot "$RUNNER_TEMP/shots/first-screen-$look.png"
           done
+      # The board's service worker can run in this app's web view: WebKit allows it only on app-bound domains
+      # (Info.plist WKAppBoundDomains, limitsNavigationsToAppBoundDomains). The Debug build's probe registers
+      # /service-worker.js on brnrd.dev and prints what WebKit said. "Job rejected for non app-bound domain" fails.
+      - name: Service worker in the app's web view
+        run: |
+          xcrun simctl terminate "$UDID" dev.brnrd.ios || true
+          xcrun simctl launch --stdout="$RUNNER_TEMP/probe.txt" "$UDID" dev.brnrd.ios -probe-service-worker
+          for i in $(seq 1 45); do grep -q BRNRD_PROBE "$RUNNER_TEMP/probe.txt" 2>/dev/null && break; sleep 2; done
+          cat "$RUNNER_TEMP/probe.txt"
+          line=$(grep BRNRD_PROBE "$RUNNER_TEMP/probe.txt")
+          echo "$line" | grep -q '"sw":true'
+          if echo "$line" | grep -qi 'app-bound'; then echo "WebKit refused the worker: not app-bound"; exit 1; fi
+          echo "$line" | sed 's/^BRNRD_PROBE //' > "$RUNNER_TEMP/shots/service-worker.json"
       - uses: actions/upload-artifact@v4
         with:
           name: ios-screenshots

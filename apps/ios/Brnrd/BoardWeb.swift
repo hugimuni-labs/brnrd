@@ -18,11 +18,18 @@ final class BoardHost: NSObject {
     private var place: Place = .yours
     private var watch: NSKeyValueObservation?
 
-    init(token: String, model: AppModel) {
-        self.model = model
+    /// The board's web view settings, shared with the CI probe below. `limitsNavigationsToAppBoundDomains` is what
+    /// opens the restricted APIs on brnrd.dev (cookies, user scripts, message handlers, and service workers).
+    static func configuration() -> WKWebViewConfiguration {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
         configuration.limitsNavigationsToAppBoundDomains = true
+        return configuration
+    }
+
+    init(token: String, model: AppModel) {
+        self.model = model
+        let configuration = Self.configuration()
         configuration.userContentController.addUserScript(
             WKUserScript(source: Self.script, injectionTime: .atDocumentStart, forMainFrameOnly: true)
         )
@@ -178,3 +185,53 @@ struct Outside: Identifiable {
     let url: URL
     var id: String { url.absoluteString }
 }
+
+#if DEBUG
+/// CI's proof that the board's service worker can run in this app (ios.yml, launch argument `-probe-service-worker`):
+/// the board's own web view settings open brnrd.dev, register `/service-worker.js` there and print what WebKit said
+/// as one `BRNRD_PROBE` line on stdout. Outside app-bound domains WebKit refuses the job itself; on brnrd.dev before
+/// the worker is deployed, the fetch of the script fails instead.
+@MainActor
+final class ServiceWorkerProbe: NSObject, WKNavigationDelegate {
+    static var running: ServiceWorkerProbe?
+    private let web = WKWebView(frame: .zero, configuration: BoardHost.configuration())
+
+    static func startIfAsked() {
+        guard ProcessInfo.processInfo.arguments.contains("-probe-service-worker") else { return }
+        let probe = ServiceWorkerProbe()
+        running = probe
+        probe.web.navigationDelegate = probe
+        probe.web.load(URLRequest(url: API.host))
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        Task {
+            let script = """
+            const out = { page: location.href, sw: "serviceWorker" in navigator };
+            if (out.sw) {
+              const wait = (ms) => new Promise((r) => setTimeout(() => r("timeout"), ms));
+              try {
+                const reg = await navigator.serviceWorker.register("/service-worker.js");
+                out.register = "registered " + reg.scope;
+                out.ready = await Promise.race([navigator.serviceWorker.ready.then(() => "active"), wait(15000)]);
+              } catch (e) {
+                out.register = "refused: " + e.message;
+              }
+            }
+            return JSON.stringify(out);
+            """
+            let said: String
+            do {
+                said = (try await webView.callAsyncJavaScript(script, contentWorld: .page) as? String) ?? "no answer"
+            } catch {
+                said = "{\"error\": \"\(error.localizedDescription)\"}"
+            }
+            FileHandle.standardOutput.write(Data("BRNRD_PROBE \(said)\n".utf8))
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        FileHandle.standardOutput.write(Data("BRNRD_PROBE {\"load\": \"\(error.localizedDescription)\"}\n".utf8))
+    }
+}
+#endif
