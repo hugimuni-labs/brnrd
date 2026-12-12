@@ -1383,13 +1383,22 @@ def _reply_context(facts, thread: str, letters, room: Path | None = None) -> dic
     """Reply context. What a person letter steers is said at the reply that touched
     no wish (``untouched_line``), never as a standing list under it. Beside a
     letter whose author is not the owner, its provenance (``provenance``). Under
-    a person's letter, how they read (``reads``): the wake and every boundary
-    render this, so the line is said once, here."""
+    a person's letter, how they read (``reads``), the asks their reply may
+    answer and their recent raises. Both the wake and boundary use this context."""
+    from .dispositions import is_person, letter_index
     from .home import home_of_room
     from .people import person_of
+    from .raises import ask_lines, recent_by_person, unsettled
     from .reads import reads_line
+    from .wishes import wishes
+
     context = dict(letter_replies(facts))
-    self_dir = home_of_room(Path(room)).root / "self" if room is not None else None
+    home = home_of_room(Path(room)) if room is not None else None
+    self_dir = home.root / "self" if home is not None else None
+    people = {"person:" + person_of(str(letter.data["from"])) for letter in letters if is_person(letter)}
+    found = wishes(facts) if people else {}
+    indexed = letter_index(facts) if found else {}
+    recent = recent_by_person(home, facts, found, people) if home is not None and found else {}
     owner = None
     for letter in letters:
         ident = str(letter.data.get("id", letter.id))
@@ -1398,8 +1407,12 @@ def _reply_context(facts, thread: str, letters, room: Path | None = None) -> dic
             owner = owners(self_dir) if self_dir is not None else set()
         person = person_of(str(letter.data.get("from") or "")) if letter.kind == "letter" else ""
         reads = reads_line(self_dir, person) if person and self_dir is not None else ""
-        # How they read sits right under their words, before the conversation tail.
-        joined = "\n".join(part for part in (reads, context.get(ident, ""), provenance(letter, owner)) if part)
+        asks = unsettled(found, indexed, ident, ()) if person and letter.data.get("re") else []
+        obligations = ["unsettled asks carried by the letter this person replied to:", *ask_lines(asks)] if asks else []
+        joined = "\n".join(part for part in (
+            reads, context.get(ident, ""), provenance(letter, owner),
+            *obligations, *recent.get("person:" + person, ()),
+        ) if part)
         if joined:
             context[ident] = joined
     return context
