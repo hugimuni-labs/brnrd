@@ -779,9 +779,12 @@ class Router:
         speaker = getattr(self, "speaker", None)
         if speaker is not None:
             # What the speech hand finished since the last pass, said to the drafting thread.
+            stepped = False
             for (fact, key, to, interview, person, thread), result in speaker.done():
-                if self._spoken(facts, fact, key, to, interview, person, thread, result):
-                    return facts
+                # done() hands each result once: record them all, then stop if one stepped down.
+                stepped = self._spoken(facts, fact, key, to, interview, person, thread, result) or stepped
+            if stepped:
+                return facts
         if not self.armed() or self.lease is None:
             return facts
         from .loom import notice

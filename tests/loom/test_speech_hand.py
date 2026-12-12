@@ -124,3 +124,34 @@ def test_a_refusal_in_the_hand_is_said_to_the_drafting_thread(home, monkeypatch)
                 in row["successor"]["body"])
     finally:
         router.speaker.close()
+
+
+def test_a_send_that_stepped_down_does_not_drop_the_next_ones_outcome(home, monkeypatch):
+    home, seat = home
+    calls = []
+
+    def first_steps_down(*args, **kwargs):
+        calls.append(args[2])
+        if len(calls) == 1:
+            return "stepped-down", None, []
+        raise RuntimeError("the connector is gone")
+
+    monkeypatch.setattr(router_module, "speak", first_steps_down)
+    write_send(seat, to=CHANNEL, sender=seat.name, body="first")
+    write_send(seat, to=CHANNEL, sender=seat.name, body="second")
+    _ingest(home)
+    router = Router(home)
+    router.speaker = Speaker(home)
+    try:
+        facts = router.begin_tick(read_facts(home))
+        router.speak_out(facts)
+        assert router.speaker.settle(5) and len(calls) == 2
+        # Both results come back in one batch; the step-down must not swallow the refusal after it.
+        router.speak_out(facts)
+        assert not router.granting
+        disposed = [row for f in read_facts(home) if f.kind == "letter.disposed"
+                    for row in f.data["dispositions"]]
+        assert [row["id"] for row in disposed] == [calls[1]]
+        assert disposed[0]["reason"] == "speech-refused"
+    finally:
+        router.speaker.close()
