@@ -72,6 +72,8 @@ SHAPES: dict[str, tuple[Field, ...]] = {
         Field("moved_at", "time", False, "when it last moved"),
         Field("goal", "str", False, "the goal it holds up, by name; a client may group rows by it"),
         Field("open", "Open", False, "where a tap goes"),
+        Field("url", "str", False, "the thing itself at its own address (a page, a file): a tap opens it, not open"),
+        Field("letter", "str", False, "the letter that carried the thing, by id; its trail opens there"),
         Field("actions", "Action[]", False, "buttons under the row, in order"),
     ),
     "Mark": (

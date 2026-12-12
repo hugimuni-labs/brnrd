@@ -4,8 +4,7 @@
 	import { placesOrder } from '../focus.ts';
 	import YoursCard from './YoursCard.svelte';
 	import Made from './Made.svelte';
-	import { judgedDeliveries } from '../item.ts';
-	import { madeFromView } from '../made.ts';
+	import { isSent, madeFromView, madeRows, type MadeRow } from '../made.ts';
 	import { board } from './board.svelte.ts';
 
 	let { place = $bindable(), picked = $bindable() }: { place: PlaceMark; picked: string | null } =
@@ -45,7 +44,9 @@
 	const count = (goal: string) => cards.filter((c) => c.goal === goal).length;
 	const current = $derived(picked ? count(picked) : cards.length);
 	// With view/made held, the loom's rows and order (server-ui step 6); without, the web's own.
-	const made = $derived(madeFromView(judgedDeliveries(wishes, b.letters), b.model?.made, wishes));
+	const made = $derived(madeFromView(madeRows(wishes, b.letters), b.model?.made, wishes));
+	// News on Yours stays what was judged; a thing sent to read is in Made only.
+	const judged = $derived(made.filter((r): r is MadeRow => !isSent(r)));
 	const tabs = $derived<PlaceMark[]>(
 		made.length || place === 'made' ? ['yours', 'work', 'made'] : ['yours', 'work']
 	);
@@ -139,13 +140,13 @@
 			{/each}
 		{/each}
 		{#if !current}<p>Nothing waiting for you.</p>{/if}
-		{#if made.length}
+		{#if judged.length}
 			<div class="list-heading">
 				<h3>News</h3>
 				<button type="button" class="order-toggle" onclick={() => (place = 'made')}>See Made</button
 				>
 			</div>
-			{#each made.slice(0, 3) as row (row.w.wish + row.at + (row.result.delivery_id ?? ''))}
+			{#each judged.slice(0, 3) as row (row.w.wish + row.at + (row.result.delivery_id ?? ''))}
 				{@const key = 'news:' + row.w.wish + ':' + row.at}
 				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
 				<p

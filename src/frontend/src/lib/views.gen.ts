@@ -41,6 +41,10 @@ export interface Row {
 	goal?: string;
 	/** where a tap goes */
 	open?: Open;
+	/** the thing itself at its own address (a page, a file): a tap opens it, not open */
+	url?: string;
+	/** the letter that carried the thing, by id; its trail opens there */
+	letter?: string;
 	/** buttons under the row, in order */
 	actions?: Action[];
 }

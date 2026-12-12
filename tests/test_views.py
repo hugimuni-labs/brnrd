@@ -279,7 +279,60 @@ def test_made_rows_carry_what_the_web_row_does():
     note = rows["made:w-dropped2026-12-09T10:00:00Z"]
     assert note["title"] == "a note", "the wish's line when the result has none"
     assert note["open"] == {"view": "thread", "id": "inbox"}, "a wish with no thread opens the conversation"
-    assert view["at"] == "2026-12-10T12:00:00Z", "the newest moment a row shows, not the clock"
+    assert view["at"] == "2026-12-10T14:00:00Z", "the newest moment a row shows (the page sent last), not the clock"
+
+
+def test_made_lists_what_my_letters_carried_to_a_person_once_each():
+    view, fx = _made()
+    rows = {r["key"]: r for s in view["sections"] for r in s["rows"]}
+    got = {key: {"kind": r["kind"], "title": r["title"], **({"url": r["url"]} if "url" in r else {}),
+                 "letter": r["letter"], "thread": r["open"]["id"]}
+           for key, r in rows.items() if r["mark"] == {"kind": "letter", "state": "res"}}
+    assert got == fx["expect"]["sent"]
+    page = next(k for k in got if k.startswith("made:page:"))
+    assert rows[page]["at"] == "2026-12-10T14:00:00Z", "a page sent twice is one row, at its latest send"
+    assert not any(k.endswith("/a.png") and "shots" not in k for k in rows), "a judged delivery names a.png: one row"
+
+
+def test_made_reads_a_page_title_and_a_self_heading_and_says_a_page_is_gone(tmp_path):
+    from brr.loom.runtime.board import made_look, made_view
+    from brr.loom.runtime.home import Home
+
+    from brr.daemon2.facts import Fact
+
+    token, gone = "p" * 43, "q" * 43
+    (tmp_path / "blobs").mkdir()
+    (tmp_path / "blobs" / ("a" * 64)).write_text("<html><title>Where the buyers &amp; sellers are</title></html>")
+    (tmp_path / "self" / ".git").mkdir(parents=True)
+    (tmp_path / "self" / ".git" / "config").write_text('[remote "origin"]\n\turl = https://github.com/o/self.git\n')
+    (tmp_path / "self" / "threads" / "x").mkdir(parents=True)
+    (tmp_path / "self" / "threads" / "x" / "design.md").write_text("---\nid: x\n---\n# The design, decided\n\nbody\n")
+    facts = [Fact(kind="page", by="strand:s", id="page:1", data={"thread": "t", "name": "buyers", "sha": "a" * 64,
+                                                                  "token": token, "made": "2099-01-01T00:00:00Z"}),
+             Fact(kind="page", by="strand:s", id="page:2", data={"thread": "t", "name": "old", "sha": "a" * 64,
+                                                                  "token": gone, "made": "2020-01-01T00:00:00Z"})]
+    letters = [{"id": "r1", "at": "2026-12-10T14:00:00Z", "to": "channel:x/1", "threads": ["t"],
+                "body": f"Ready: https://brnrd.dev/p/{token} and https://brnrd.dev/p/{gone}\n"
+                        "https://github.com/o/self/blob/main/threads/x/design.md "
+                        "https://github.com/o/self/blob/main/../../etc/passwd.md "
+                        "https://github.com/o/other/blob/main/threads/x/design.md"}]
+    view = made_view([], letters, "inbox", made_look(Home(tmp_path), facts))
+    assert views.problems(view) == []
+    rows = {r["key"]: r for s in view["sections"] for r in s["rows"]}
+    assert rows[f"made:page:{token}"]["title"] == "Where the buyers & sellers are"
+    assert "line" not in rows[f"made:page:{token}"]
+    old = rows[f"made:page:{gone}"]
+    assert old["line"] == "page expired" and "url" not in old, "a gone page opens its letter, not a dead link"
+    assert rows["made:file:o/self/threads/x/design.md"]["title"] == "The design, decided"
+    assert rows["made:file:o/other/threads/x/design.md"]["title"] == "design.md", "another repo's file is not read"
+    assert rows["made:file:o/self/../../etc/passwd.md"]["title"] == "passwd.md", "a path out of the self is not read"
+
+    # A letter is kept forever: a path no file can have still gives a row, and the view still builds.
+    odd = [{"id": "r2", "at": "2026-12-10T15:00:00Z", "to": "channel:x/1",
+            "body": "https://github.com/o/self/blob/main/a\x00b.md and https://github.com/o/self/blob/main/"
+                    + "n" * 300 + ".md"}]
+    view = made_view([], odd, "inbox", made_look(Home(tmp_path), facts))
+    assert views.problems(view) == [] and sum(len(s["rows"]) for s in view["sections"]) == 2
 
 
 def test_an_empty_made_has_no_sections_and_a_still_time():

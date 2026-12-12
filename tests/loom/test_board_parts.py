@@ -1811,7 +1811,7 @@ def test_compute_sends_view_made_only_when_it_keeps_the_contract(parts, monkeypa
     made = parts.parts["view/made"]
     assert views.problems(made) == [] and made["view"] == "made"
 
-    monkeypatch.setattr(board, "made_view", lambda told, letters, inbox: dict(made, v=99))
+    monkeypatch.setattr(board, "made_view", lambda *args, **kwargs: dict(made, v=99))
     inject_letter(parts.home.root, to="thread:web", body="second")
     assert parts.step()
     assert "view/made" not in parts.parts and "view/made" not in parts.parts["index"]["parts"]
