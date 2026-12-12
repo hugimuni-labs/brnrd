@@ -22,11 +22,11 @@ def deliver(path, state, client):
             client.notify_ios(letter)
         except Exception:
             pass
-        # A file still needs its answer, or the letter reads as uncertain: the
-        # board chat draws no file, so it stays on the host.
+        # The snapshot carries the attachment sha too; FileAnswers serves its
+        # bytes from the same blob store when the chat requests them.
         out = dict(ids=[])
         if letter.get('attach'):
-            out['attach'] = dict(sent=False, why='the board chat does not show files yet')
+            out['attach'] = dict(sent=True)
         print(json.dumps(out))
         return 0
     if platform not in {'telegram', 'whatsapp', 'github'} or not chat:

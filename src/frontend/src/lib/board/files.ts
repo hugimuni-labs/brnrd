@@ -46,14 +46,14 @@ export function thumbsFor(sent: Map<string, Thumb[]>, id: string): Thumb[] {
 /** The files a letter carried as the ledger holds them, after a reload or from another device: each at
  * `<base>/file/<sha>`, a picture drawn, anything else named. Bytes the server cannot give fall back to the label. */
 export function blobThumbs(
-	blobs: { sha: string; mime: string; size: number }[] | undefined,
+	blobs: { sha: string; mime: string; size: number; name?: string }[] | undefined,
 	base: string
 ): Thumb[] {
 	return (blobs ?? [])
 		.filter((f) => /^[0-9a-f]{64}$/.test(f.sha))
 		.map((f) => ({
-			url: `${base}/file/${f.sha}`,
-			name: label(f.mime, f.size),
+			url: `${base}/file/${f.sha}${f.name ? `?name=${encodeURIComponent(f.name)}` : ''}`,
+			name: f.name || label(f.mime, f.size),
 			image: f.mime.startsWith('image/'),
 			size: f.size
 		}));

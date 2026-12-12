@@ -34,4 +34,4 @@ Live notifications and TestFlight need Arseni's Apple Developer account. Nothing
 
 Quiet hours hold a banner back only while the app is open. A locked phone still shows Apple's banner.
 
-A picture the phone sends goes up with the letter. A picture already on a letter is fetched from `GET /v1/loom/file/<sha>`, which the cloud router does not serve, so the phone shows the file's kind and size instead.
+A picture the phone sends goes up with the letter. Pictures on incoming and resident letters are fetched from `GET /v1/loom/file/<sha>`, live from the home's blob store through the cloud's bounded RAM proxy. An offline home leaves the kind and size visible until the picture can be fetched.

@@ -184,8 +184,17 @@ jobs:
             || npx playwright install chromium webkit --only-shell
       - name: Board e2e
         timeout-minutes: 45
+        env:
+          BRNRD_CHAT_FILES_SHOTS: ${{ runner.temp }}/chat-files
         # npm run e2e, this runner's share of the files
         run: node --test --test-concurrency=1 --test-shard=${{ matrix.shard }}/4 e2e/*.e2e.mjs
+      - name: Chat file screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chat-files-${{ matrix.shard }}
+          path: ${{ runner.temp }}/chat-files
+          if-no-files-found: ignore
 
   # The check branch protection names. Green only when the checks and every e2e shard are.
   frontend-tests:

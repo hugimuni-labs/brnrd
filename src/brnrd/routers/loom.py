@@ -129,7 +129,14 @@ async def loom_file_bytes(sha: str, request: Request, db: Session = Depends(get_
     if found is None:
         return Response(status_code=404, headers={"Cache-Control": "no-store"})
     mime, raw = found
+    from urllib.parse import quote
+    from ..file_proxy import IMAGE_TYPES
+    download = {} if mime in IMAGE_TYPES else {
+        "Content-Disposition": "attachment; filename*=UTF-8''" + quote(request.query_params.get("name") or "file", safe=""),
+        "Content-Security-Policy": "sandbox",
+    }
     return Response(raw, media_type=mime, headers={
+        **download,
         "X-Content-Type-Options": "nosniff",
         "Cache-Control": "private, max-age=31536000, immutable",
     })
