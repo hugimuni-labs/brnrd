@@ -245,7 +245,7 @@ def test_the_loom_briefing_wakes_after_the_stance_within_the_budget(tmp_path: Pa
     clone = selfrepo.room(home, "seeded")
     stance = (clone / "memory" / "stance.md").read_text(encoding="utf-8")
     brief = briefing(Home(home))
-    assert "--wait <" in brief and "sleep or poll loop" in brief
+    assert "runtime expect <" in brief and "sleep or poll loop" in brief
     part = tmp_path / "part"
     part.write_text("loom part\n", encoding="utf-8")
     core = tmp_path / "core.md"

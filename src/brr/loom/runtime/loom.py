@@ -3194,6 +3194,9 @@ def tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
         facts = observe_conditions(home, facts, router.armed())
         # A fuel collector's error is an ask to the person, with the act that fixes it.
         facts = observe_collectors(home, facts, router.armed())
+        # What a sense heard reaches the body that is present (stream.py); it wakes nobody.
+        from .senses import observe as observe_senses
+        observe_senses(home, facts)
         lap("observe")
         if watcher is not None:
             from .comments import claims, observe_comments
@@ -3241,15 +3244,24 @@ def _grant_opened(home: Home, facts: list[Fact]) -> list[Fact]:
     return facts
 
 
-def _pause(stop, seconds: float) -> bool:
+def _pause(stop, seconds: float, wake=None, breath: float = 0.0) -> bool:
+    """The rest between passes; True when ``stop`` ended it.
+
+    At least ``seconds``, so a burst of news is one pass and not one per fact.
+    Then, with a ``wake``, until a writer pokes it or ``breath`` has passed since
+    the rest began: a quiet home costs a pass per breath, not five a second.
+    """
     deadline = time.monotonic() + seconds
     while True:
         if stop is not None and stop.is_set():
             return True
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            return False
+            break
         time.sleep(min(0.02, remaining))
+    if wake is not None and breath > seconds:
+        wake.wait(breath - seconds, stop)
+    return stop is not None and stop.is_set()
 
 
 def _shutdown(bodies: dict[str, Body]) -> None:
@@ -3381,7 +3393,14 @@ def _converge_forge_token(home: Home) -> None:
     _log(home, f"converge:forge_token: {data}")
 
 
-def _reexec(bodies, inputs) -> None:
+#: How long a re-exec or a stop waits for the speech hand's sends to finish.
+SPEECH_SETTLE = 15.0
+
+
+def _reexec(bodies, inputs, speaker=None) -> None:
+    if speaker is not None:
+        # A send cut by execv is recorded as maybe-sent; most finish in a second or two.
+        speaker.settle(SPEECH_SETTLE)
     inputs.close()
     _shutdown(bodies)
     from .entry import reexec_argv
@@ -3421,16 +3440,24 @@ def _serve_reach(board, port, hosts):
     return server
 
 
+#: A quiet loop looks this many ticks apart: a missed poke costs this much latency, never an event.
+BREATH = 10
+
+
 def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
-        tick: float = 0.2, stop=None, install: str | None = None) -> None:
+        tick: float = 0.2, stop=None, install: str | None = None,
+        breath: float | None = None) -> None:
+    """The loop. A pass runs when a writer pokes ``loom/wake`` (``wake.py``), at most
+    one per ``tick``, and at least one per ``breath`` (default ``BREATH`` ticks)."""
     if tick <= 0:
         raise ValueError("tick must be positive")
+    breath = tick * BREATH if breath is None else max(breath, tick)
     stop = _own_stop(stop)
     home = Home(root, install=install)
     held = _hold_loop(home, stop)
     if held is None:
         return
-    inputs = board = shell = reach = audit_writer = None
+    inputs = board = shell = reach = audit_writer = ear = router = None
     bodies: dict[str, Body] = {}
     try:
         if stop is not None and stop.is_set():
@@ -3438,6 +3465,9 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         if reaped := _reap_inherited():
             _log(home, f"reaped {reaped} exited children an earlier image left")
         home.install_id()
+        from .wake import Wake, path_of as wake_path
+        # Opened before the first pass: a write during it pokes the second.
+        ear = Wake(home.root)
         from . import ledger
         ledger.ON_CONTENDED = _free_ledger
         # A pause outlives a re-exec on disk; the loop must still free its lock.
@@ -3457,6 +3487,9 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         next_usage = 0
         from .router import Router
         router = Router(home, config)
+        from .speech import Speaker
+        # Sends leave the loop (speech.py): the being keeps hearing while it speaks.
+        router.speaker = Speaker(home)
         lease_settings = _lease_settings(config)
         from .installs import refusal
         if why := refusal(home, router.gate):
@@ -3528,7 +3561,8 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         cpu_gauge = Gauge(lambda message: _log(home, message), functools.partial(_live_bodies, home))
         from .receipts import source_root
         updater = Updater(home, _log, source_root())
-        router.watcher = Watcher(home.root / "loom" / "prs.json", home.root / "loom" / "pr-comments.json")
+        router.watcher = Watcher(home.root / "loom" / "prs.json", home.root / "loom" / "pr-comments.json",
+                                 wake_path(home.root))
         from .friction import ScarWatch
         scars = ScarWatch(home, _log)
         from .receipts import record_start
@@ -3558,7 +3592,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
                 # a shared self. Never start its new relay on the old authority.
                 router._fence_local()
                 _log(home, "lease settings changed; re-executing loom before inputs")
-                _reexec(bodies, inputs)
+                _reexec(bodies, inputs, router.speaker)
                 return
             with tick_config(home.root, config, config_stamp), tick_inputs():
                 router.config = config
@@ -3618,12 +3652,17 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
                         source_moved = _source_fingerprint() != fingerprint
             if updater.moved is not None or source_moved:
                 _log(home, "runtime source changed; re-executing loom")
-                _reexec(bodies, inputs)
+                _reexec(bodies, inputs, router.speaker)
                 return
-            if _pause(stop, tick):
+            if _pause(stop, tick, ear, breath):
                 break
     finally:
+        if router is not None and getattr(router, "speaker", None) is not None:
+            router.speaker.settle(SPEECH_SETTLE)
+            router.speaker.close()
         _shutdown(bodies)
+        if ear is not None:
+            ear.close()
         if audit_writer is not None:
             audit_writer.close()
         if board is not None:

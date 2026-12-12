@@ -53,7 +53,7 @@ def _kind(kind: str, resource: str, fields: str, writer: str, scope: str, once: 
     return Kind(kind, resource, tuple(fields.split()), tuple(writer.split()), scope, once)
 
 
-CLOSED = ("body", "wish", "pr", "loom", "board", "rest", "draft", "page", "block", "grant")
+CLOSED = ("body", "wish", "pr", "loom", "board", "rest", "draft", "page", "block", "grant", "sense")
 ROLES = ("loom", "strand", "person")
 SCOPES = ("global", "machine")
 
@@ -142,6 +142,10 @@ REGISTRY = (
     _kind("place.dismissed",   "place",   "place",                                            "strand",      "global"),
     # What the loopback saw on an accepted POST. Never the body; an overview joins on letter.
     _kind("board.post",        "board",   "origin route letter wish? verdict?",           "loom",        "machine"),
+    # A sense: a command the loom keeps for a thread (senses.py). The run is the fact's id.
+    _kind("sense",             "sense",   "sense thread command every for lines pid install log",     "strand person", "global"),
+    _kind("sense.said",        "sense",   "sense run line code?",                                       "loom",        "global"),
+    _kind("sense.exited",      "sense",   "sense run code last why",                                    "loom",        "global"),
     # A live page. The token is the capability; a later fact with the same token revokes it or replaces the bytes.
     _kind("page",              "page",    "thread name sha token made revoked? replace?",              "strand",      "global"),
 )

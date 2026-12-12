@@ -98,6 +98,17 @@ def union(*streams: Iterable[Fact], duplicates: list[Fact] | None = None) -> lis
                 by_id[fact.id] = keep(old, fact)
                 if duplicates is not None:
                     duplicates.append(fact if by_id[fact.id] is old else old)
+    def order(ident: str) -> tuple:
+        fact = by_id[ident]
+        # Legacy/shadow facts have no HLC and retain their timestamp order.
+        return (fact.hlc or (int(datetime.fromisoformat(fact.at).timestamp() * 1000),
+                             0, fact.by), fact.id)
+    # If the total order already respects every edge, it is also the least
+    # topological order the heap below would produce. Cold ledger reads need
+    # neither a graph nor a heap per historical fact in this common case.
+    if all(order(predecessor) < order(fact.id)
+           for fact in by_id.values() for predecessor in fact.after if predecessor in by_id):
+        return [by_id[ident] for ident in sorted(by_id, key=order)]
     outgoing: dict[str, list[str]] = {ident: [] for ident in by_id}
     incoming: dict[str, int] = {ident: 0 for ident in by_id}
     for fact in by_id.values():
@@ -105,11 +116,6 @@ def union(*streams: Iterable[Fact], duplicates: list[Fact] | None = None) -> lis
             if predecessor in by_id:
                 outgoing[predecessor].append(fact.id)
                 incoming[fact.id] += 1
-    def order(ident: str) -> tuple:
-        fact = by_id[ident]
-        # Legacy/shadow facts have no HLC and retain their timestamp order.
-        return (fact.hlc or (int(datetime.fromisoformat(fact.at).timestamp() * 1000),
-                             0, fact.by), fact.id)
     ready = [(order(ident), ident) for ident, count in incoming.items() if count == 0]
     heapq.heapify(ready)
     result = []

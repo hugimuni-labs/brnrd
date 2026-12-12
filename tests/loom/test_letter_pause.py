@@ -147,7 +147,7 @@ ctx.handoff({str(seen)!r}, view.raw)
     assert not loom.errors
     said = json.loads(seen.read_text())["hookSpecificOutput"]["additionalContext"]
     assert said.partition(chr(10))[2].startswith("paused: sh ") and "sleep or poll loop" in said
-    assert f're-park this as `wish <w-id> --read "waiting: …" --wait <{GRAMMAR}>` and stop' in said
+    assert f"hand the wait to the loom: `expect <{GRAMMAR}>`" in said and "`sense <name> -- <cmd>`" in said
 
 
 def test_call_begun_before_the_last_boundary_is_left_running(tmp_path, monkeypatch):

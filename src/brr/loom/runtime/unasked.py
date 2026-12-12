@@ -21,7 +21,7 @@ from .idle import WAITS_ON
 _OWNS, _OWNS_OR_OBJ, _, _OBJ, _SUBJ, _SUBJ_F, _ = WAITS_ON.split("|")
 
 #: Waits ended by something other than the words: a person's act the loom sees, or the machine.
-ENDED = ("pr:", "letter:", "wish:", "ci:", "file:", "cond:")
+ENDED = ("pr:", "letter:", "wish:", "ci:", "file:", "cond:", "sense:")
 
 #: A person's act, as a noun after a possessive: "<their> pick", "Arseni's read".
 NOUNS = ("word", "words", "go", "yes", "ok", "okay", "nod", "pick", "picks", "answer", "answers", "reply",
@@ -99,7 +99,8 @@ def open_ask(found: dict, ident: str):
 
 def check(found: dict, ident: str, on: str | None, reading: str, names=()) -> None:
     """Refuse a park on a person's act that nothing on the board shows them."""
-    if on and on.startswith(ENDED):
+    from .waits import leaves
+    if on and any(leaf.startswith(ENDED) for leaf in leaves(on)):
         return
     wish = found.get(ident)
     # An ask parked is the ask itself on the board. Own-origin wishes are sender "self" and are checked.

@@ -11,6 +11,7 @@ from common import call, download, message_id, state
 from brr.channels.telegram import extract_attachments, parse_update
 from brr.loom.runtime.home import atomic_write
 from brr.loom.runtime.port import _front
+from brr.loom.runtime.wake import poke_drop
 
 
 # A bot may fetch a file of at most 20 MB: https://core.telegram.org/bots/api#getfile
@@ -63,6 +64,7 @@ def receive(drop, update, more=()):
     if large:
         fields['large'] = ' '.join(large)
     atomic_write(drop / f'{ident}.md', _front(fields, '\n'.join(texts)))
+    poke_drop(drop)
 
 
 def batch(updates):

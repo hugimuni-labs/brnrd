@@ -906,9 +906,11 @@ def _wait(home, facts, ident, condition, until, default=None, *, thread=None, wr
     now = datetime.now(timezone.utc)
     found = wishes(facts)
     if condition is not None:
-        condition = waits.canonical(condition, now, repo=lambda number: _repo(facts, number))
-        if condition.startswith("wish:") and condition[5:] not in found:
-            raise ValueError(f"--wait {condition}: no wish {condition[5:]}")
+        condition = waits.canonical(condition, now, repo=lambda number: _repo(facts, number),
+                                    scope=thread or found[ident].thread)
+        for leaf in waits.leaves(condition):
+            if leaf.startswith("wish:") and leaf[5:] not in found:
+                raise ValueError(f"--wait {condition}: no wish {leaf[5:]}")
     wait = waits.park(found[ident], condition, until, now, found=found, default=default,
                       turn=float(load_config(home.root).turn or 0), owner=thread or writer)
     wait["thread"] = thread or found[ident].thread
