@@ -136,3 +136,43 @@ else:
     finally:
         loom.halt()
     assert not loom.errors
+
+
+@pytest.mark.parametrize("drained", [False, True])
+@pytest.mark.parametrize("kind", ["face", "note", "letter"])
+def test_take_rejects_a_consumed_proposal_even_when_the_boundary_is_stale(tmp_path, monkeypatch, capsys, drained, kind):
+    from types import SimpleNamespace
+    from brr.loom.runtime import verbs_faces, project
+    from brr.loom.runtime.faces import propose, proposal_line
+    from brr.loom.runtime.ledger import read_facts
+    from brr.loom.runtime.port import _front, fact_from_port, write_port
+
+    from _step import home_with_install
+    home = home_with_install(tmp_path, "aaaa")
+    strand, gen = "s-aaaa-test", 1
+    room = tmp_path / "rooms" / strand
+    rows = [
+        Fact(kind="body.started", by="loom:aaaa", data={"strand": strand, "gen": gen, "pid": 1, "shell": "fake", "core": "haiku", "readme": "test", "lstart": "test"}),
+        Fact(kind="letter", by="person:test", id="ask", data={"id": "ask", "from": "person:test", "to": "thread:work", "body": "hi"}),
+        Fact(kind="shown", by=f"strand:{strand}", data={"strand": strand, "gen": gen, "ids": ["ask"]}),
+    ]
+    for row in rows:
+        append(home, row)
+    # Only holder admission is outside this verb's concern; the trigger and
+    # decision run through the real ledger, port wire, and face projection.
+    monkeypatch.setattr(project, "fold", lambda facts: SimpleNamespace(holder={"work": (strand, gen)}))
+    proposal = propose(read_facts(home), strand, gen, "work")
+    assert proposal is not None
+    boundary = room / "port/in/boundary.md"
+    boundary.parent.mkdir(parents=True)
+    boundary.write_text(f"<!-- port {strand} gen {gen} · owed -->\n" + proposal_line(proposal) + "\n")
+    assert verbs_faces._proposed(room) == "b°O°d"
+    fields = {"kind": kind, "id": "decision", "face": "b°O°d", "to": "thread:other", "body": "done", "note": "done", "re": "ask"}
+    write_port(room, "decision", _front(fields))
+    if drained:
+        append(home, fact_from_port(fields, strand, gen, room=room))
+        (room / "port/out/decision.md").unlink()
+    assert verbs_faces._face(["take", "--room", str(room)]) == 1
+    assert "nothing is proposed" in capsys.readouterr().err
+    assert "face? " in boundary.read_text()  # no refreshed boundary made it pass
+    assert not [p for p in (room / "port/out").glob("*.md") if p.stem != "decision"]

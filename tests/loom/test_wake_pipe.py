@@ -160,3 +160,15 @@ def test_a_finished_forge_poll_pokes_the_loop(tmp_path):
         assert wake.wait(1.0, None)
     finally:
         wake.close()
+
+
+def test_a_body_output_pokes_before_the_ledger_has_ingested_it(tmp_path):
+    from brr.loom.runtime.port import write_port
+    room = tmp_path / "rooms" / "s-aaaa-test"
+    wake = Wake(tmp_path)
+    try:
+        write_port(room, "note", "---\nkind: note\nid: test\n---\n")
+        assert wake.wait(0.1) is True
+        assert (room / "port/out/note.md").is_file()
+    finally:
+        wake.close()

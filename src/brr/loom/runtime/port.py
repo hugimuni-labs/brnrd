@@ -524,6 +524,9 @@ def _front(fields: dict[str, str], body: str = "") -> str:
 
 def write_port(room: Path, stem: str, text: str) -> None:
     atomic_write(Path(room) / "port" / "out" / f"{stem}.md", text)
+    from .wake import poke
+    if Path(room).parent.name == "rooms":
+        poke(home_of_room(room).root)
 
 
 def _full_re(room: Path, re: str) -> str:
