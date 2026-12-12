@@ -9,6 +9,8 @@ import type { Index, ThreadPart, Topic, Wish } from './types.ts';
 
 const NAME = 'brnrd-board';
 const FLAG = 'board.cached';
+// When the held index was stored: a board painted from the cache with no network says how old it is (ios-app split).
+const AT = 'board.cachedAt';
 
 export type Held = {
 	index: Index;
@@ -16,6 +18,7 @@ export type Held = {
 	topics: Topic[] | null;
 	unthreaded: Wish[] | null;
 	beads: Beads | null;
+	at: string | null;
 };
 
 const store = async () => {
@@ -39,7 +42,10 @@ async function remember(path: string, json: unknown): Promise<void> {
 			path,
 			new Response(JSON.stringify(json), { headers: { 'content-type': 'application/json' } })
 		);
-		if (path === `${BASE}/index`) localStorage.setItem(FLAG, '1');
+		if (path === `${BASE}/index`) {
+			localStorage.setItem(FLAG, '1');
+			localStorage.setItem(AT, new Date().toISOString());
+		}
 	} catch {
 		/* a full or refused cache is no cache */
 	}
@@ -79,6 +85,7 @@ export const loomLine = () =>
 export async function forget(): Promise<void> {
 	try {
 		localStorage.removeItem(FLAG);
+		localStorage.removeItem(AT);
 		localStorage.removeItem(LOOM_LINE);
 		if (typeof caches !== 'undefined') await caches.delete(NAME);
 	} catch {
@@ -112,6 +119,7 @@ export async function restore(): Promise<Held | null> {
 		threads,
 		topics: topics as Topic[] | null,
 		unthreaded: unthreaded as Wish[] | null,
-		beads: beads as Beads | null
+		beads: beads as Beads | null,
+		at: localStorage.getItem(AT)
 	};
 }

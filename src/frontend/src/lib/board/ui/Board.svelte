@@ -167,6 +167,14 @@
 	$effect(() => {
 		if (b.heard) rememberLoomLine(loomLine);
 	});
+	// A board that is not live shows the last state it holds, and says how old that is (the ios-app split): the
+	// time of the last sync, or of the index the cache held. The raw error stays in the title.
+	let online = $state(typeof navigator === 'undefined' || navigator.onLine);
+	const liveWords = $derived(
+		(b.error || b.live === 'offline') && b.model && b.heard
+			? `${online ? 'not live' : 'offline'} · as of ${b.heard.slice(11, 16)}Z`
+			: b.error || b.live
+	);
 	const closeThread = () => {
 		if (b.inspected) b.callTrace = null;
 		b.inspected = null;
@@ -571,6 +579,8 @@
 	});
 </script>
 
+<svelte:window ononline={() => (online = true)} onoffline={() => (online = false)} />
+
 {#snippet seatLine()}
 	{#if seat.state}<span
 			class="seat-who"
@@ -657,8 +667,9 @@
 		<span
 			id="live"
 			class="dim"
-			class:off={b.live === 'offline'}
-			hidden={!b.error && b.live === 'live'}>{b.error || b.live}</span
+			class:off={b.live === 'offline' || !!b.error}
+			title={b.error || undefined}
+			hidden={!b.error && b.live === 'live'}>{liveWords}</span
 		>
 		{#if b.newer}<button
 				id="update"
