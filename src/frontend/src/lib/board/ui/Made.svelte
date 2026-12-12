@@ -1,7 +1,7 @@
 <script lang="ts">
 	// Made on a phone: finished things by day, newest day first, with a search and one row of chips that scrolls
-	// sideways. A judged row carries its trail (letter, wish, this), and 'Correct' stays one tap away. A thing sent to
-	// read (a page, a doc, a picture) opens itself on a tap, and its trail is the letter that carried it.
+	// sideways. A row is its title and one meta line; a tap opens the rest (verdict, cost, trail, Correct). The title of
+	// a thing sent to read (a page, a doc, a picture) opens the thing itself; its trail is the letter that carried it.
 	import { verdictWord } from '../item.ts';
 	import { costKinds, costMissing, costShort } from '../cost.ts';
 	import Mark from '../../Mark.svelte';
@@ -45,10 +45,12 @@
 	}
 	// The thing itself: its page or file, else the file the letter attached; none when a page is gone.
 	const hrefOf = (s: Sent) => s.url ?? (s.sha ? `${BASE}/file/${s.sha}` : undefined);
-	function openSent(s: Sent) {
-		const href = hrefOf(s);
-		if (href) window.open(href, '_blank', 'noopener');
-		else void b.openThing(s.letter);
+	// A tap opens the row's rest under it (verdict, cost, trail, Correct) and closes it again; it stays open when he
+	// follows a trail and comes back. On a desktop it also opens the thread beside, as before.
+	function tap(e: MouseEvent, key: string, thread: string, wish?: string) {
+		if ((e.target as Element).closest('button, a, input')) return;
+		b.madeOpen = b.madeOpen === key ? null : key;
+		if (!b.phone) b.choose(key, thread, wish);
 	}
 </script>
 
@@ -80,42 +82,48 @@
 	{#each days as day (day)}
 		<h3 class="day">{dayWord(day)}</h3>
 		{#each rows.filter((x) => x.at.startsWith(day)) as row (madeKey(row))}
+			{@const key = madeKey(row)}
+			{@const shown = b.madeOpen === key}
 			{#if isSent(row)}
 				{@const s = row.sent}
 				{@const href = hrefOf(s)}
 				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
 				<article
 					class="made-row sent"
-					class:selected={b.selected === s.key}
-					data-key={s.key}
+					class:open={shown}
+					class:selected={b.selected === key}
+					data-key={key}
 					data-made-sent={s.kind}
-					onclick={(e) => {
-						if ((e.target as Element).closest('button, a, input')) return;
-						openSent(s);
-					}}
+					onclick={(e) => tap(e, key, s.thread)}
 					style:--thread-colour={threadColour(s.thread)}
 				>
-					<div class="made-head">
-						<Mark m={{ kind: 'delivery', state: 'done' }} />
-						<span class="kind">{kindName(s.kind)}</span>
+					<Mark m={{ kind: 'delivery', state: 'done' }} />
+					<div class="made-body">
 						{#if href}
 							<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- the thing itself, outside the app -->
-							<a {href} target="_blank" rel="external noopener"><b>{s.title}</b></a>
+							<a class="title" {href} target="_blank" rel="external noopener">{s.title}</a>
 						{:else}
-							<b>{s.title}</b>
+							<b class="title">{s.title}</b>
 						{/if}
-					</div>
-					{#if s.gone}<div class="closure">{s.gone}</div>{/if}
-					<div class="meta">
-						<button type="button" class="thread-name" onclick={() => b.choose(s.key, s.thread)}
-							>{s.thread === 'inbox' ? 'conversation' : s.thread}</button
-						>
-						<time datetime={row.at}>{row.at.slice(11, 16)}</time>
-					</div>
-					<div class="trail" role="group" aria-label="Trace this work">
-						<button type="button" data-trail="letter" onclick={() => b.openThing(s.letter)}
-							>letter {hm(row.at)}</button
-						>
+						<div class="meta">
+							<span class="kind">{kindName(s.kind)}</span>
+							<span aria-hidden="true">·</span>
+							<button type="button" class="thread-name" onclick={() => b.choose(key, s.thread)}
+								>{s.thread === 'inbox' ? 'conversation' : s.thread}</button
+							>
+							<span aria-hidden="true">·</span>
+							<time datetime={row.at}>{row.at.slice(11, 16)}</time>
+						</div>
+						{#if shown}
+							<div class="details">
+								{#if s.gone}<div class="closure">{s.gone}</div>{/if}
+								<div class="trail" role="group" aria-label="Trace this work">
+									<button type="button" data-trail="letter" onclick={() => b.openThing(s.letter)}
+										>letter {hm(row.at)}</button
+									>
+								</div>
+							</div>
+						{/if}
 					</div>
 				</article>
 			{:else}
@@ -124,93 +132,97 @@
 				{@const letter = source(w)}
 				{@const open = () =>
 					b.openThing(w.wish, undefined, result.delivery_id ?? w.wish + ':delivery')}
-				{@const key = madeKey({ w, result, at })}
 				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
 				<article
 					class="made-row"
+					class:open={shown}
 					class:selected={b.selected === key}
 					data-key={key}
-					onclick={(e) => {
-						if ((e.target as Element).closest('button, a, input')) return;
-						b.choose(key, w.thread ?? 'inbox', w.wish);
-					}}
+					onclick={(e) => tap(e, key, w.thread ?? 'inbox', w.wish)}
 					data-made-wish={w.wish}
 					style:--thread-colour={threadColour(w.thread ?? 'inbox')}
 				>
-					<div class="made-head">
-						<Mark m={{ kind: 'delivery', state: 'done' }} />
-						{#if result.kind}<span class="kind">{kind}</span>{/if}
-						<b>{result.line || w.line}</b>
-					</div>
-					{#if resident}
-						<div class="closure">
-							<Mark m={{ kind: 'letter', state: 'res' }} /> brnrd closed it
-							{#if evidence}<span class="evidence">{evidence}</span>{/if}
+					<Mark m={{ kind: 'delivery', state: 'done' }} />
+					<div class="made-body">
+						<b class="title">{result.line || w.line}</b>
+						<div class="meta">
+							{#if result.kind}<span class="kind">{kind}</span>
+								<span aria-hidden="true">·</span>{/if}
+							{#if w.thread}
+								{@const thread = w.thread}
+								<button
+									type="button"
+									class="thread-name"
+									onclick={() => b.choose(key, thread, w.wish)}
+									>{thread === 'inbox' ? 'conversation' : thread}</button
+								>
+								<span aria-hidden="true">·</span>
+							{/if}
+							<time datetime={at}>{at.slice(11, 16)}</time>
 						</div>
-					{:else if as}
-						<div class="closure">{verdictWord(as)}</div>
-					{/if}
-					<div class="meta">
-						{#if w.thread}
-							{@const thread = w.thread}
-							<button
-								type="button"
-								class="thread-name"
-								onclick={() => b.choose(key, thread, w.wish)}
-								>{thread === 'inbox' ? 'conversation' : thread}</button
-							>
+						{#if shown}
+							<div class="details">
+								{#if resident}
+									<div class="closure">
+										<Mark m={{ kind: 'letter', state: 'res' }} /> brnrd closed it
+										{#if evidence}<span class="evidence">{evidence}</span>{/if}
+									</div>
+								{:else if as}
+									<div class="closure">{verdictWord(as)}</div>
+								{/if}
+								{#if result.cost}
+									{@const cost = result.cost}
+									{@const missing = costMissing(cost)}
+									<div class="cost" data-cost>
+										cost {costShort(cost)}
+										<span>{costKinds(cost)}</span>
+										{#if missing}<span>{missing}</span>{/if}
+									</div>
+								{/if}
+								<div class="trail" role="group" aria-label="Trace this work">
+									{#if letter}
+										<button type="button" data-trail="letter" onclick={() => b.openThing(letter.id)}
+											>letter {hm(letter.at)}</button
+										>
+										<span aria-hidden="true">·</span>
+									{/if}
+									<button
+										type="button"
+										data-trail="wish"
+										class="trail-wish"
+										title={w.line}
+										onclick={() => b.openThing(w.wish)}>wish “{w.line}”</button
+									>
+									{#if result.kind}
+										<span aria-hidden="true">·</span>
+										<button type="button" data-trail="this" onclick={open}>{kind}</button>
+									{/if}
+								</div>
+								<Rounds {w} />
+								{#if resident}
+									{#if b.askReceipt(w.wish)}
+										<p role="status">{b.askReceipt(w.wish)}</p>
+									{:else}
+										<button
+											type="button"
+											class="correct"
+											disabled={b.sending.has(w.wish)}
+											onclick={() =>
+												b.actOnAsk(w.wish, w.thread ?? 'inbox', 'reopen', w.verdict?.id)}
+											>Reopen</button
+										>
+									{/if}
+									{#if b.askErrors.get(w.wish)}<p role="alert">{b.askErrors.get(w.wish)}</p>{/if}
+								{:else}
+									<button
+										type="button"
+										class="correct"
+										onclick={() => b.answer(w.wish, 'correct', result.delivery_id)}>Correct</button
+									>
+								{/if}
+							</div>
 						{/if}
-						<time datetime={at}>{at.slice(11, 16)}</time>
 					</div>
-					{#if result.cost}
-						{@const cost = result.cost}
-						{@const missing = costMissing(cost)}
-						<div class="cost" data-cost>
-							cost {costShort(cost)}
-							{#if b.selected === key}<span>{costKinds(cost)}</span>{/if}
-							{#if missing}<span>{missing}</span>{/if}
-						</div>
-					{/if}
-					<div class="trail" role="group" aria-label="Trace this work">
-						{#if letter}
-							<button type="button" data-trail="letter" onclick={() => b.openThing(letter.id)}
-								>letter {hm(letter.at)}</button
-							>
-							<span aria-hidden="true">·</span>
-						{/if}
-						<button
-							type="button"
-							data-trail="wish"
-							class="trail-wish"
-							title={w.line}
-							onclick={() => b.openThing(w.wish)}>wish “{w.line}”</button
-						>
-						{#if result.kind}
-							<span aria-hidden="true">·</span>
-							<button type="button" data-trail="this" onclick={open}>{kind}</button>
-						{/if}
-					</div>
-					<Rounds {w} />
-					{#if resident}
-						{#if b.askReceipt(w.wish)}
-							<p role="status">{b.askReceipt(w.wish)}</p>
-						{:else}
-							<button
-								type="button"
-								class="correct"
-								disabled={b.sending.has(w.wish)}
-								onclick={() => b.actOnAsk(w.wish, w.thread ?? 'inbox', 'reopen', w.verdict?.id)}
-								>Reopen</button
-							>
-						{/if}
-						{#if b.askErrors.get(w.wish)}<p role="alert">{b.askErrors.get(w.wish)}</p>{/if}
-					{:else}
-						<button
-							type="button"
-							class="correct"
-							onclick={() => b.answer(w.wish, 'correct', result.delivery_id)}>Correct</button
-						>
-					{/if}
 				</article>
 			{/if}
 		{/each}
@@ -265,30 +277,38 @@
 		font-size: 13px;
 		font-weight: 600;
 	}
+	/* A row is its title (two lines at most) and one meta line: kind, thread, time. A tap opens the rest under it:
+	   the verdict, cost, trail and Correct. self threads/made-shelf, step 2. */
 	.made-row {
-		position: relative;
+		display: grid;
+		grid-template-columns: 14px minmax(0, 1fr);
+		column-gap: 6px;
+		align-items: start;
 		border-bottom: 1px solid #ddd;
 		border-left: 3px solid var(--thread-colour);
-		padding: 8px 76px 8px 7px;
+		padding: 7px 8px 6px 7px;
 		font-size: 13px;
 	}
-	.made-head {
-		display: flex;
-		align-items: center;
-		gap: 5px;
+	.made-row > :global(:first-child) {
+		margin-top: 3px;
+	}
+	.made-body {
 		min-width: 0;
 	}
-	.made-head a {
-		min-width: 0;
+	.title {
+		display: -webkit-box;
 		overflow: hidden;
+		-webkit-box-orient: vertical;
+		-webkit-line-clamp: 2;
+		line-clamp: 2;
+		font-weight: 700;
+		line-height: 1.3;
+		overflow-wrap: anywhere;
 		color: inherit;
 		text-decoration: none;
 	}
-	.made-head b {
+	.made-row.open .title {
 		display: block;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
 	}
 	.kind {
 		color: #666;
@@ -306,10 +326,27 @@
 	.meta {
 		display: flex;
 		align-items: center;
-		gap: 8px;
-		padding-top: 2px;
+		gap: 5px;
+		min-width: 0;
 		color: #666;
 		font-size: 12px;
+		white-space: nowrap;
+	}
+	.meta button {
+		min-height: 26px;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.made .meta .thread-name {
+		flex: 0 1 auto;
+		min-width: 0;
+		color: var(--thread-colour);
+		font-weight: 600;
+	}
+	.details {
+		display: grid;
+		gap: 2px;
+		padding: 2px 0 4px;
 	}
 	.cost {
 		color: #666;
@@ -319,13 +356,8 @@
 	.cost span {
 		display: block;
 	}
-	.meta button,
 	.trail button {
 		min-height: 30px;
-	}
-	.made .meta .thread-name {
-		color: var(--thread-colour);
-		font-weight: 600;
 	}
 	.trail {
 		display: flex;
@@ -333,7 +365,6 @@
 		align-items: center;
 		min-width: 0;
 		column-gap: 4px;
-		margin-top: 2px;
 		font-size: 12px;
 	}
 	.trail > * {
@@ -351,10 +382,7 @@
 		white-space: nowrap;
 	}
 	.made .made-row .correct {
-		position: absolute;
-		top: 50%;
-		right: 0;
-		transform: translateY(-50%);
+		justify-self: start;
 		min-height: 36px;
 		border: 1px solid #ccc;
 		padding: 0 9px;
@@ -365,9 +393,7 @@
 		outline-offset: -2px;
 		background: #f4f7fd;
 	}
-	@media (min-width: 800px) {
-		.made-row {
-			cursor: pointer;
-		}
+	.made-row {
+		cursor: pointer;
 	}
 </style>

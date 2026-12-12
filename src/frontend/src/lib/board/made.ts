@@ -186,11 +186,12 @@ export type MadeKind = 'code' | 'page' | 'picture' | 'file' | 'link' | 'letter' 
 export type Chip = { id: string; word: string; axis: 'kind' | 'verdict' };
 
 const IMAGE = /\.(?:png|jpe?g|gif|webp|svg)(?:[?#].*)?$/i;
+// In the order the chips show them: what was made to read first (self threads/made-shelf, step 2).
 const KIND_WORD: Record<MadeKind, [string, string]> = {
-	code: ['code', 'code'],
 	page: ['page', 'pages'],
-	picture: ['picture', 'pictures'],
 	file: ['file', 'files'],
+	picture: ['picture', 'pictures'],
+	code: ['code', 'code'],
 	link: ['link', 'links'],
 	letter: ['letter', 'letters'],
 	other: ['result', 'other']
