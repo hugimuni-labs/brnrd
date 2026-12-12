@@ -367,6 +367,7 @@ def test_letter_during_park_is_kept_without_another_notice_and_wake_starts_the_l
         home.person.says("again", "are you there?")
         wait_until(lambda: any(f.id == "letter:relay:telegram:42:again"
                                for f in mail(home.root, loom.facts(), "inbox")), 10, loom.dump)
+        wait_until(lambda: any(m["re"] == "telegram:42:park" for m in home.sent), 10, loom.dump)
         told = next(m for m in home.sent if m["re"] == "telegram:42:park")
         assert "Claude's session limit is reached" in told["body"]
         assert "Reply wake to retry now" in told["body"]
