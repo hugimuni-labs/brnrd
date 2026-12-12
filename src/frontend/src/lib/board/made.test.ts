@@ -74,8 +74,8 @@ test('things my letters carried to a person are rows: once each, at the latest s
 		madeChips(madeRows(fx.wishes, fx.letters))
 			.filter((c) => c.axis === 'kind')
 			.map((c) => c.id),
-		['code', 'page', 'picture', 'file', 'letter'],
-		'pages get their own chip'
+		['page', 'file', 'picture', 'code', 'letter'],
+		'pages and files first, each with its chip'
 	);
 });
 

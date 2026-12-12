@@ -1,8 +1,8 @@
 // A wish's rounds at 390 px: each picture or page sent to him for it is a wish.result of kind round whose ref is
-// the letter that carried it. The Made row of the accepted delivery shows it with the earlier rounds and his replies
-// under it; the Yours card of a delivery to judge shows the rounds so far. A round opens its letter.
+// the letter that carried it. The Made row of the accepted delivery, tapped open, shows it with the earlier rounds and
+// his replies under it; the Yours card of a delivery to judge shows the rounds so far. A round opens its letter.
 import { after, before, test } from 'node:test';
-import { deepEqual } from 'node:assert/strict';
+import { deepEqual, equal } from 'node:assert/strict';
 import { join } from 'node:path';
 import { open } from './harness.mjs';
 import { at, fixture, reindex } from './fixture.mjs';
@@ -87,6 +87,9 @@ test('the accepted round on Made shows the earlier rounds and his replies under 
 	await B.page.locator('[data-phone-place="made"]').click();
 	const row = B.page.locator('[aria-label="Made"] [data-made-wish="w-alpha0000000"]');
 	const list = row.getByRole('list', { name: 'Rounds' });
+	// The rounds sit in the row's rest, under it once tapped open; it stays open across the trips below.
+	equal(await list.count(), 0);
+	await row.locator('.meta time').click();
 	deepEqual(await texts(list.locator('li > button:first-child')), [
 		'round 2 · accepted · 10-27 09:50 · grey screen',
 		'round 1 · 10-27 09:40 · blue screen'

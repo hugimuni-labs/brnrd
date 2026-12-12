@@ -118,6 +118,8 @@ export class Board {
 	// List picks open the owning thread, or the timeline inspector for a goal or the inbox.
 	inspected = $state<{ goal?: string; wish?: string } | null>(null);
 	selected = $state<string | null>(null);
+	// The Made row opened by a tap (its verdict, cost, trail, Correct), kept while he follows a trail and comes back.
+	madeOpen = $state<string | null>(null);
 	selectedThread = $state<string | null>(null);
 	callTrace = $state<{ key: string; thread: string; wish: string; item: string } | null>(null);
 	activeCallTrace = $derived(

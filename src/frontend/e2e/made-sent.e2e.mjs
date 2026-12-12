@@ -1,5 +1,6 @@
 // self threads/made-shelf: a page or a doc my letter carried to a person is a Made row with no verdict. At 390 px it
-// wears its kind (pages get a chip), a tap on it opens the thing itself in a new tab, and its trail is the letter.
+// wears its kind (pages get a chip), its title opens the thing itself in a new tab, and a tap shows its trail: the
+// letter that carried it.
 import { after, before, test } from 'node:test';
 import { deepEqual, equal, ok } from 'node:assert/strict';
 import { join } from 'node:path';
@@ -47,9 +48,10 @@ test('a page and a doc my letter carried are rows of their own, newest first, wi
 		['file', 'made:file:o/self/threads/plan/report.md']
 	]);
 	const page = sent.first();
+	equal(await page.locator('.title').innerText(), 'My own read on where the buyers are is ready');
 	equal(
-		(await page.locator('.made-head').innerText()).replace(/\s+/g, ' ').trim(),
-		'page My own read on where the buyers are is ready'
+		(await page.locator('.meta').innerText()).replace(/\s+/g, ' ').trim(),
+		'page · conversation · ' + at.slice(11, 16)
 	);
 	equal(
 		await page.getByRole('button', { name: 'Correct' }).count(),
@@ -64,16 +66,18 @@ test('a page and a doc my letter carried are rows of their own, newest first, wi
 	await chips.getByRole('button', { name: 'all' }).click();
 });
 
-test('a tap opens the thing in a new tab, and the trail opens the letter that carried it', async () => {
+test('its title opens the thing in a new tab, and a tap on the row shows the letter that carried it', async () => {
 	const page = () => made().locator(`article[data-key="made:page:${TOKEN}"]`);
+	equal(await page().locator('a.title').getAttribute('href'), PAGE);
 	const [tab] = await Promise.all([
 		B.page.context().waitForEvent('page'),
-		page().locator('.meta time').click()
+		page().locator('a.title').click()
 	]);
-	equal(tab.url().startsWith(PAGE), true, 'the row opens the page: ' + tab.url());
+	equal(tab.url().startsWith(PAGE), true, 'the title opens the page: ' + tab.url());
 	await tab.close();
-	equal(await page().locator('.made-head a').getAttribute('href'), PAGE);
 
+	equal(await page().locator('[data-trail="letter"]').count(), 0);
+	await page().locator('.meta time').click();
 	await page().locator('[data-trail="letter"]').click();
 	await B.page.locator(`[data-letter="${SENT}"].highlight`).waitFor();
 });

@@ -1,5 +1,6 @@
-// At 390 px Made shows judged deliveries by day, newest day first, with a search and one row of chips; every row's
-// trail (letter, wish, this) opens what it names, and Correct arms the write box on that delivery.
+// At 390 px Made shows judged deliveries by day, newest day first, with a search and one row of chips. A row is its
+// title and one meta line; a tap opens its verdict, cost and trail (letter, wish, this), each of which opens what it
+// names, and Correct, which arms the write box on that delivery (self threads/made-shelf, step 2).
 import { after, before, test } from 'node:test';
 import { deepEqual, equal, ok } from 'node:assert/strict';
 import { join } from 'node:path';
@@ -93,7 +94,18 @@ test('Made lists judged deliveries by day, newest first, with a search and chips
 	const chips = made().getByRole('group', { name: 'Filter Made' });
 	deepEqual(
 		(await chips.getByRole('button').allInnerTexts()).map((t) => t.trim()),
-		['all', 'code', 'pictures', 'files', 'agreed', 'dropped']
+		['all', 'files', 'pictures', 'code', 'agreed', 'dropped']
+	);
+	equal(
+		await made().getByRole('button', { name: 'Correct' }).count(),
+		0,
+		'a row shows its title and meta line; the rest waits for a tap'
+	);
+	equal(
+		(await made().locator('[data-made-wish="w-alpha0000000"] .meta').innerText())
+			.replace(/\s+/g, ' ')
+			.trim(),
+		'code · alpha · ' + today.slice(11, 16)
 	);
 	await shot('made');
 
@@ -116,15 +128,23 @@ test('Made lists judged deliveries by day, newest first, with a search and chips
 
 test('a delivery the loom counted says what it cost, and what it left out; one it did not count says nothing', async () => {
 	const cost = made().locator('[data-made-wish="w-alpha0000000"] [data-cost]');
+	equal(await cost.count(), 0);
+	await made().locator('[data-made-wish="w-alpha0000000"] .meta time').click();
 	equal(
 		(await cost.innerText()).replace(/\s+/g, ' ').trim(),
-		"cost 5.1M weighted (39.8M raw, 99% cache reads) · 2h06m · 2 bodies not counted: inbox's reading and review"
+		"cost 5.1M weighted (39.8M raw, 99% cache reads) · 2h06m · 2 bodies input 396 · output 131k · cache read 39.2M · cache write 397k · claude not counted: inbox's reading and review",
+		'the opened row says the whole cost, its kinds included'
 	);
 	equal(await made().locator('[data-made-wish="w-echo0000000"] [data-cost]').count(), 0);
+	ok(
+		await made().locator('[data-made-wish="w-alpha0000000"]').getByText('agreed').isVisible(),
+		'the verdict word shows on the opened row'
+	);
 	await shot('made-cost');
 });
 
 test('each step of a row trail opens what it names, and Correct arms the write box', async () => {
+	// alpha was opened by the tap above, and stays open while each trail is followed and Made is opened again
 	const row = () => made().locator('[data-made-wish="w-alpha0000000"]');
 	equal(
 		(await row().getByRole('group', { name: 'Trace this work' }).innerText()).replace(/\s+/g, ' '),
