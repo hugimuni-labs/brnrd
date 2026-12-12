@@ -315,7 +315,11 @@ def cmd_wish(args):
                              thread=args.thread or (thread if args.id == "new" else None), sender=args.sender,
                              parent=args.parent)
         target = fact.data["thread"] if "thread" in fact.data else wishes(facts)[args.id].thread
-        if not home.routable(target):
+        # Ending a wish only records the end. A thread folder removed from main must not keep
+        # its wishes open for ever; a delivery or a park still needs the thread.
+        ends = (fact.kind == "wish.verdict" and args.accept != "implied") or (
+            fact.kind == "wish.result" and not args.deliver)
+        if not ends and not home.routable(target):
             raise ValueError("wish: thread must exist on main")
         if fact.kind == "wish":
             from .lifecycle import CLOSED, read_thread, reopen_for

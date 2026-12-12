@@ -431,3 +431,24 @@ def test_retype_open_ask_in_place_keeps_existing_wait(ledger):
         before.id, before.born, parent, before.answered_by)
     assert (after.ask_type, after.steps, after.rec) == ("action", [step, "Finish"], before.rec)
     assert sum(f.kind == "ask.presentation" for f in facts) == 1
+
+
+def test_a_wish_whose_thread_left_main_can_still_end(ledger):
+    import shutil
+
+    home, seat = ledger
+    letter = inject_letter(home.root, to="thread:work", body="Please: tidy the other thread")
+    dropped = command(home, seat, "wish", "new", "--line", "Tidy other", "--say", letter, "--thread", "other")
+    granted = command(home, seat, "wish", "new", "--line", "Ship other", "--say", letter, "--thread", "other")
+    shutil.rmtree(home.root / "self" / "threads" / "other")
+    commit(home.root / "self", "other leaves main")
+    assert not home.routable("other")
+    # A delivery still needs the thread.
+    refused = command(home, seat, "wish", granted, "--result", "url:https://example.com/2",
+                      "--line", "Shipped", "--deliver", ok=False)
+    assert "thread must exist on main" in refused
+    # Ending it only records the end.
+    command(home, seat, "wish", dropped, "--drop", "Its thread is gone")
+    assert view(home, dropped).state == "dropped"
+    command(home, seat, "wish", granted, "--result", "url:https://example.com/2", "--line", "Shipped")
+    assert view(home, granted).state == "granting"
