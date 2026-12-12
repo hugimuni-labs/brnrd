@@ -351,6 +351,14 @@ export function roomLine(rooms: { count: number; bytes: number } | undefined): s
 
 // The leading machine, and on hover every machine this install has heard of. `seen` is the newest router beat
 // that reached this install, not liveness: a peer's facts come through the shuttle a couple of minutes late.
+export function offerAge(offer: Index['update_offer'], now: number): string {
+	if (!offer) return '';
+	const minutes = Math.max(0, Math.floor((now - Date.parse(offer.opened)) / 60000));
+	if (!Number.isFinite(minutes)) return offer.line;
+	const age = minutes >= 60 ? `${Math.floor(minutes / 60)}h` : `${minutes}m`;
+	return offer.line.replace(/^offer open \S+/u, `offer open ${age}`);
+}
+
 export function leadName(machines: Machine[] | undefined): string {
 	if (!machines || machines.length < 2) return '';
 	return machines.find((m) => m.lead)?.name || 'Other computer';
@@ -421,6 +429,7 @@ function assemble(index: Index, threads: Map<string, ThreadPart>, loose?: Wish[]
 		presence: index.presence,
 		bodies: index.bodies,
 		machines: index.machines || [],
+		update_offer: index.update_offer,
 		rooms: index.rooms,
 		faces: index.faces,
 		drafts: index.drafts,

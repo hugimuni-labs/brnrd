@@ -23,6 +23,7 @@
 	import { arrange, bst, byThread, SETTLED, sortThreads, wanted } from '../order.ts';
 	import {
 		headerFuel,
+		offerAge,
 		leadName,
 		machinesTitle,
 		roomLine,
@@ -629,6 +630,11 @@
 				</span>
 			{/each}
 		</span>
+		{#if b.model?.update_offer}
+			<span class="dim" title={b.model.update_offer.new}
+				>{offerAge(b.model.update_offer, fuelNow)}</span
+			>
+		{/if}
 		{#if leadName(b.model?.machines)}
 			<span id="lead" class="dim" title={machinesTitle(b.model?.machines)}
 				>leads <b>{leadName(b.model?.machines)}</b></span
