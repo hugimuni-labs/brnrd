@@ -697,10 +697,15 @@ def made_look(home: Home, facts):
         path = sent["key"].removeprefix(mine)
         if not re.search(r"\.(md|html?)$", path, re.I):
             return {}
-        file = (root / path).resolve()
-        if not file.is_relative_to(root.resolve()) or not file.is_file():  # a link's path never leaves the self
+        # The path is a letter's words, kept forever: one that cannot be a file (a NUL, a name past the system's
+        # length) is a row without a heading, never a board that cannot render.
+        try:
+            file = (root / path).resolve()
+            if not file.is_relative_to(root.resolve()) or not file.is_file():  # a link's path never leaves the self
+                return {}
+            stat = file.stat()
+        except (OSError, ValueError):
             return {}
-        stat = file.stat()
         title = title_of(file, not path.lower().endswith(".md"), ("self", path, stat.st_mtime_ns, stat.st_size))
         return {"title": title} if title else {}
 

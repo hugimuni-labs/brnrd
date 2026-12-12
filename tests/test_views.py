@@ -327,6 +327,13 @@ def test_made_reads_a_page_title_and_a_self_heading_and_says_a_page_is_gone(tmp_
     assert rows["made:file:o/other/threads/x/design.md"]["title"] == "design.md", "another repo's file is not read"
     assert rows["made:file:o/self/../../etc/passwd.md"]["title"] == "passwd.md", "a path out of the self is not read"
 
+    # A letter is kept forever: a path no file can have still gives a row, and the view still builds.
+    odd = [{"id": "r2", "at": "2026-12-10T15:00:00Z", "to": "channel:x/1",
+            "body": "https://github.com/o/self/blob/main/a\x00b.md and https://github.com/o/self/blob/main/"
+                    + "n" * 300 + ".md"}]
+    view = made_view([], odd, "inbox", made_look(Home(tmp_path), facts))
+    assert views.problems(view) == [] and sum(len(s["rows"]) for s in view["sections"]) == 2
+
 
 def test_an_empty_made_has_no_sections_and_a_still_time():
     from brr.loom.runtime.board import made_view
