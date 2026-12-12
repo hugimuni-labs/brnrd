@@ -123,15 +123,16 @@ test('the first screen holds the switch and the threads that still have work', a
 	delta.touched_at = '2026-10-01T00:00:00Z'; // Before it arrived, so this does not change its age.
 	B.loom.set(reindex(sameTopic));
 	await feed.getByText('No goal', { exact: true }).waitFor({ state: 'detached' });
-	deepEqual(await order(), [BRAVO, grammarId, deltaId]);
-	const sort = feed.getByRole('button', { name: 'oldest first' });
-	await sort.click();
 	deepEqual(await order(), [BRAVO, deltaId, grammarId]);
+	const sort = feed.getByRole('button', { name: 'newest first' });
+	await sort.click();
+	deepEqual(await order(), [BRAVO, grammarId, deltaId]);
+	await feed.getByRole('button', { name: 'oldest first' }).waitFor();
 	B.loom.set(home());
 	await feed.getByText('No goal', { exact: true }).waitFor();
 	await sw.locator('[data-phone-place="work"]').click();
 	await yours.click();
-	ok(await sort.isVisible(), 'returning to Yours starts with oldest first');
+	ok(await sort.isVisible(), 'returning to Yours starts with newest first');
 
 	await shot('yours', 1040);
 	await feed.locator('[data-phone-goal="growth"]').click();

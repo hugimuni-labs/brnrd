@@ -169,7 +169,7 @@ def test_yours_gives_the_shared_fixture_the_lists_focus_lists_gives():
 def test_yours_rows_carry_what_the_web_card_does():
     view, _ = _yours()
     assert [s["id"] for s in view["sections"]] == ["asks", "judge"]
-    ask = view["sections"][0]["rows"][0]
+    ask = next(r for r in view["sections"][0]["rows"] if r["key"] == "call:w-growth:")
     assert ask["mark"] == {"kind": "ask", "state": "open"} and ask["line"] == "holds the growth goal"
     # board-lens rule 3: no done; each named choice sends its words, and other opens the box on the ask
     first, second, other = ask["actions"]
@@ -177,7 +177,7 @@ def test_yours_rows_carry_what_the_web_card_does():
     assert first["body"] == {"body": "all four &w-growth", "wish": "w-growth", "verdict": "agree"}
     assert second["label"] == "only the first two" and "style" not in second
     assert other == {"id": "answer", "label": "other", "compose": {"wish": "w-growth", "verdict": "agree"}}
-    live = view["sections"][0]["rows"][1]
+    live = next(r for r in view["sections"][0]["rows"] if r["key"] == "call:w-live:")
     assert live["moved_at"] == "2026-12-01T08:00:00Z", "his later letter on it is its last move"
     assert "line" not in live, "no why line without a goal"
     assert [(a["id"], a["label"]) for a in live["actions"]] == [("answer", "reply")], "a reply always has its button"
@@ -331,9 +331,9 @@ def test_a_parked_ask_with_no_time_and_a_key_twice_still_make_a_view():
     ], "wishes": []})
     assert views.problems(view) == []
     (row,) = view["sections"][0]["rows"]
-    assert row["open"]["id"] == "a", "no time sorts first, as focusLists' localeCompare does, and stands"
-    assert row["title"] == "w-p" and "at" not in row and "moved_at" not in row
-    assert view["at"] == views.EPOCH
+    assert row["open"]["id"] == "b", "a dated ask precedes an undated duplicate"
+    assert row["title"] == "again" and row["at"] == row["moved_at"] == "2026-12-01T00:00:00Z"
+    assert view["at"] == "2026-12-01T00:00:00Z"
 
 
 def test_counts_are_rows_moved_since_the_tab_was_opened():
@@ -354,3 +354,14 @@ def test_counts_are_rows_moved_since_the_tab_was_opened():
     late = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
     assert views.counts({"yours": yours}, {"yours": late}) == {"yours": 1}, "a fraction of a second is later"
 
+
+def test_yours_asks_newest_first_even_when_rank_or_touch_favours_old():
+    calls = [
+        {"kind": "ask", "wish": "old", "line": "old", "at": "2026-11-01T00:00:00Z", "rank": 1,
+         "touched_at": "2026-12-12T00:00:00Z"},
+        {"kind": "ask", "wish": "new", "line": "new", "at": "2026-12-11T00:00:00Z", "rank": 99},
+        {"kind": "ask", "wish": "undated", "line": "undated", "at": "", "rank": 0},
+    ]
+    view, _ = _yours({"threads": [{"id": "t", "board": {"calls": calls}}], "wishes": []})
+    assert [r["title"] for r in view["sections"][0]["rows"]] == ["new", "old", "undated"]
+    assert view["sections"][0]["rows"][0]["at"] == "2026-12-11T00:00:00Z"

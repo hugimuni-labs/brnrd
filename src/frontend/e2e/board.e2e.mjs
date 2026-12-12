@@ -233,3 +233,11 @@ test('a signed-in cloud page without a board opens Account', async () => {
 	assert.equal(new URL(page.url()).pathname, '/account');
 	await ctx.close();
 });
+
+test('Yours shows each dated ask age on its card', async () => {
+	await B.page.locator('#overview [data-phone-place="yours"]').click();
+	const age = B.page.locator('#overview [data-yours-wish="w-charlie0000000"] time');
+	await age.waitFor();
+	assert.equal(await age.getAttribute('datetime'), at(15));
+	assert.match(await age.innerText(), /ago|now/);
+});

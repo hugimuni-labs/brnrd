@@ -210,9 +210,13 @@
 <svelte:head>
 	<title
 		>{phase === 'done'
-			? 'computer connected'
+			? iosPair
+				? 'iPhone connected'
+				: 'computer connected'
 			: phase === 'confirm'
-				? 'approve this computer'
+				? iosPair
+					? 'approve this iPhone'
+					: 'approve this computer'
 				: 'connect a computer'} · brnrd</title
 	>
 </svelte:head>
@@ -236,7 +240,13 @@
 	     screen wearing the first one's URL — and the second screen is the
 	     thing this flow exists to have deleted. -->
 		<h1 class="mt-1 font-mono text-2xl font-semibold tracking-tight text-amber-100">
-			{phase === 'done' ? 'Computer connected' : 'Connect your computer'}
+			{iosPair
+				? phase === 'done'
+					? 'Your iPhone is connected'
+					: 'Connect your iPhone'
+				: phase === 'done'
+					? 'Computer connected'
+					: 'Connect your computer'}
 		</h1>
 
 		<section class="mt-6">

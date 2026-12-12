@@ -75,12 +75,12 @@ const threads = [
 answeredAsk.closed = { verdict: 'agree', letter: 'letter:z', at: '2026-11-02T00:00:00Z' };
 const wishes = [wish('w-growth', 'growth'), wish('w-goal', 'ownership')];
 
-test("asks and verdicts are the resident's order, and the counts are those lists", () => {
+test('asks are newest first, verdicts keep resident order, and counts match', () => {
 	const lists = focusLists(threads, wishes, pending);
 	deepEqual(
 		lists.asks.map((c) => c.call.wish),
-		['w-growth', 'w-live'],
-		'rank 1 before rank 2, though rank 2 is newer'
+		['w-live', 'w-growth'],
+		'newest ask before the older high-ranked ask'
 	);
 	deepEqual(
 		lists.judge.map((c) => c.call.wish),
@@ -89,8 +89,8 @@ test("asks and verdicts are the resident's order, and the counts are those lists
 	);
 	equal(lists.asks.length, 2);
 	equal(lists.judge.length, 3);
-	equal(lists.asks[0].goal, 'growth');
-	equal(lists.asks[0].thread, 'first-people');
+	equal(lists.asks.find((c) => c.call.wish === 'w-growth')?.goal, 'growth');
+	equal(lists.asks.find((c) => c.call.wish === 'w-growth')?.thread, 'first-people');
 	ok(!lists.asks.some((c) => c.call.wish === 'w-done' || c.call.wish === 'w-sent'));
 	ok(!lists.judge.some((c) => c.call.wish === 'w-old'));
 });
@@ -150,8 +150,8 @@ test('yoursLists orders the cards by the view, keeps unnamed ones after', () => 
 	equal(yoursLists(lists, undefined), lists);
 });
 
-// The places' Yours (PhonePlaces): the loom's rank when view/yours is held, else the oldest sat first.
-test('placesOrder keeps the rank with a view, sorts by sat without one', () => {
+// The places' Yours keeps the view order; its fallback also puts newest asks first.
+test('placesOrder keeps the view order and newest-first asks without one', () => {
 	const late = call('w-late', { rank: 1, at: '2026-12-02T00:00:00Z' });
 	const early = call('w-early', { rank: 2, at: '2026-12-01T00:00:00Z' });
 	const touched = call('w-touched', {
@@ -166,6 +166,25 @@ test('placesOrder keeps the rank with a view, sorts by sat without one', () => {
 	);
 	deepEqual(
 		placesOrder(lists, false).map((x) => x.call.wish),
-		['w-early', 'w-late', 'w-touched']
+		['w-late', 'w-early', 'w-touched']
+	);
+});
+
+test('asks are newest first without a view, regardless of resident rank or touch', () => {
+	const old = call('old', {
+		at: '2026-11-01T00:00:00Z',
+		rank: 1,
+		touched_at: '2026-12-12T00:00:00Z'
+	});
+	const fresh = call('fresh', { at: '2026-12-11T00:00:00Z', rank: 99 });
+	const undated = call('undated', { at: '', rank: 0 });
+	const lists = focusLists([thread('t', [old, fresh, undated])], [], []);
+	deepEqual(
+		lists.asks.map((x) => x.call.wish),
+		['fresh', 'old', 'undated']
+	);
+	deepEqual(
+		placesOrder(lists, false).map((x) => x.call.wish),
+		['fresh', 'old', 'undated']
 	);
 });

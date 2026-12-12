@@ -141,3 +141,28 @@ test('Account shows the bound handle and the unconnected messenger', async () =>
 		await B.close();
 	}
 });
+
+test('iPhone pairing names the iPhone before and after approval', async () => {
+	const B = await open({ site: cloud, ready: '.brd header' });
+	try {
+		await B.page.route('**/v1/connect/BR-12345678', (r) =>
+			r.fulfill(
+				json(
+					r.request().method() === 'POST'
+						? { ok: true, notice: 'Approved' }
+						: { code: 'BR-12345678', status: 'pending', kind: 'ios', repos: [] }
+				)
+			)
+		);
+		await B.page.goto(B.base + 'connect/BR-12345678#BR-12345678');
+		await B.page.getByRole('button', { name: 'Connect iPhone', exact: true }).waitFor();
+		equal(await B.page.locator('h1').innerText(), 'Connect your iPhone');
+		equal(await B.page.title(), 'approve this iPhone · brnrd');
+		await B.page.getByRole('button', { name: 'Connect iPhone', exact: true }).click();
+		await B.page.getByRole('heading', { name: 'Your iPhone is connected', exact: true }).waitFor();
+		equal(await B.page.title(), 'iPhone connected · brnrd');
+		equal(B.errors.length, 0);
+	} finally {
+		await B.close();
+	}
+});
