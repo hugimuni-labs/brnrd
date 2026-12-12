@@ -2,7 +2,7 @@
 
 import json
 
-from brr.loom.runtime.faces import face_of, faces
+from brr.loom.runtime.faces import face_of
 from brr.loom.runtime.home import Home
 from brr.loom.runtime.ledger import Fact, append, inject_letter
 from brr.loom.runtime.selfrepo import init_self
