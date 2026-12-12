@@ -192,7 +192,10 @@ test('Made distinguishes who closed the work and reopens the resident close at 3
 	await page.locator('[data-phone-place="made"]').tap();
 	const human = page.locator('[data-made-wish="' + person.wish + '"]');
 	const closed = page.locator('[data-made-wish="' + resident.wish + '"]');
+	// A row shows its verdict and trail once tapped open, and one row is open at a time.
+	await human.locator('.meta time').tap();
 	await human.getByText('agreed', { exact: true }).waitFor();
+	await closed.locator('.meta time').tap();
 	await closed.getByText('Verified in the running build').waitFor();
 	await closed.getByText('Work brnrd closed', { exact: true }).waitFor();
 	await closed.locator('[data-trail="this"]').tap();
