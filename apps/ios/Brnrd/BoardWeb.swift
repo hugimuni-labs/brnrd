@@ -1,3 +1,8 @@
+import SafariServices
+import SwiftUI
+import UIKit
+import WebKit
+
 /// The app is brnrd.dev's board: one web view that lives as long as the session, so leaving the app and coming back
 /// finds it where it was. The board draws everything a person reads and writes, the conversation included; the app
 /// adds only what a web page cannot do (sign-in that stays, alerts, the share sheet). The phone's key rides as the
