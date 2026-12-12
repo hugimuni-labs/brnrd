@@ -32,6 +32,18 @@ def tokens(body: str) -> list[str]:
     return list(dict.fromkeys(REF.findall(QUOTE.sub("", CODE.sub("", body or "")))))
 
 
+BARE_ASK = re.compile(r"(?<![\w/&-])w-[a-z0-9]{12}(?![\w/-])")
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})[^\n]*\n.*?(?:^ {0,3}\1[`~]*[ \t]*$|\Z)", re.M | re.S)
+URL = re.compile(r"(?:[a-z][a-z0-9+.-]*://|www\.)[^\s<>]+", re.I)
+
+
+def bare_asks(body: str) -> list[str]:
+    """Full ask IDs in prose, outside URLs, code and quoted lines."""
+    prose = CODE.sub(" ", FENCE.sub("\n", QUOTE.sub("", body)))
+    prose = "\n".join(line for line in prose.splitlines() if not line.startswith(("    ", "\t")))
+    return list(dict.fromkeys(m.group() for m in BARE_ASK.finditer(URL.sub(" ", prose))))
+
+
 def kind_of(ident: str) -> str:
     """The kind a stored link names, read from its shape."""
     if ident.startswith("thread:"):

@@ -2,7 +2,16 @@
 import os
 import time
 
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from brr.daemon2.facts import Fact
 from brr.loom.runtime.ledger import append, inject_letter, read_facts
+from brr.loom.runtime.loom import _prepare
+from brr.loom.runtime.project import sender_threads
+from brr.loom.runtime.selfrepo import room
 from brr.loom.runtime.port import fact_from_port, parse_frontmatter
 from brr.loom.runtime.raises import questions
 from brr.loom.runtime.wishes import wishes
@@ -226,3 +235,59 @@ def test_choices_added_to_an_ask_he_already_has_are_not_mailed_again(ledger):
     assert "already sent to" in out.stderr
     again, = asks(home)
     assert again.choices == ["merge", "not yet"]
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_cross_thread_ask_links_and_must_be_dispositioned_in_a_reply(ledger, explicit):
+    home, seat = ledger
+    channel(home)
+    (home.root / "self/people/test/channels.toml").write_text('channels = ["mine:42", "mine:44"]\n')
+    person_wish(home, seat, "Record a clean setup")
+    first = command(home, seat, "send", "--to", TO, "May I reuse the key for a clean setup?")
+    ask, = asks(home)
+    earlier = datetime.now(timezone.utc) - timedelta(days=8)
+    append(home, replace(fact_from_port(sent(seat, first), "s-aaaa-test", 1), at=earlier.isoformat()))
+
+    strand = "s-aaaa-other"
+    other = room(home.root, strand).parent
+    append(home, Fact(kind="lease", by="loom:aaaa", data={
+        "thread": "other", "strand": strand, "gen": 1,
+        "install": "aaaa", "router_gen": 1, "shell": "fake", "core": "fake", "repos": [],
+    }))
+    hidden = command(home, other, "send", "--to", TO,
+                     f"Example:\nhttps://example.test/?ask={ask.id}\n```\n{ask.id}\n```")
+    assert "links" not in sent(other, hidden)
+    token = f"&{ask.id}" if explicit else ask.id
+    result = cli(["send", "--room", str(other), "--to", "channel:mine/44",
+                  f"Still open: the key ({token})."])
+    assert result.returncode == 0, result.stderr
+    assert result.stderr.splitlines().count(f'linked {ask.id}: "{ask.line}"') == 1
+    parent = result.stdout.strip()
+    fm = sent(other, parent)
+    assert fm["links"].split() == [ask.id]
+    assert "about" not in fm
+    append(home, fact_from_port(fm, strand, 1))
+
+    re_raise = command(home, other, "send", "--to", TO, f"Still open: the key ({ask.id}).", ok=False)
+    assert f"{ask.id} was raised at" in re_raise
+
+    reply = inject_letter(home.root, to="thread:other", body="What do you plan to do with it?", re=parent)
+    facts = read_facts(home)
+    letter = next(f for f in facts if f.id == reply)
+    _prepare(home, strand, "other", 1, [letter], sender_threads(facts), facts, "hand")
+    wake = (other / "port/wake.md").read_text()
+    assert "unsettled asks carried by the letter this person replied to:" in wake
+    assert "recent open asks raised to this person (last 7 days):" in wake
+    assert f'{ask.id} · thread:work · "{ask.line}"' in wake
+
+    refused = command(home, other, "send", "--re", reply, "--to", TO, "--chatter", "A clean setup.", ok=False)
+    assert f"--not-answer {ask.id}" in refused
+    if explicit:
+        command(home, other, "send", "--re", reply, "--to", TO, "--wish", ask.id, "A clean setup.")
+        assert wishes(read_facts(home))[ask.id].answer == reply
+    else:
+        settled = command(home, other, "send", "--re", reply, "--to", TO, "--chatter",
+                          "--not-answer", ask.id, "A clean setup.")
+        append(home, fact_from_port(sent(other, settled), strand, 1))
+        assert wishes(read_facts(home))[ask.id].open
+        command(home, other, "send", "--re", reply, "--to", TO, "--chatter", "I'll send the recording.")

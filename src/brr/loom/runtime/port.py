@@ -1105,6 +1105,7 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
             echo.append(untouched_line(found, sender_threads(facts).get(sender), re,
                                        str(letters[re].data.get("body") or "")))
     links, misses, concerns = [], [], []
+    review_asks = False
     if refs_mod.tokens(note or body):
         from .ledger import read_facts
         from .lifecycle import main_snapshot
@@ -1126,9 +1127,16 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
     if is_channel(to) and note is None and reincarnate is None:
         from .ledger import read_facts
         from .project import sender_threads
-        from .raises import RaiseError, capture, refuse
+        from .raises import RaiseError, about as ask_about, capture, linked_asks, refuse
         from .registry import admit
+        from .wishes import wishes as all_wishes
         facts = read_facts(home)
+        found = all_wishes(facts)
+        links.extend(a.id for a in linked_asks(found, refs_mod.bare_asks(body)) if a.id not in links)
+        named_asks = linked_asks(found, links)
+        review_asks = bool(named_asks)
+        if echo is not None:
+            echo.extend(f'linked {a.id}: "{a.line}"' for a in named_asks)
         try:
             refuse(facts, Path(room), links)
             ask = None if chatter is not None else capture(
@@ -1147,9 +1155,7 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
             links.append(ask.data["wish"])
             if echo is not None:
                 echo.append(f"ask {ask.data['wish']} under {ask.data['parent']}: {ask.data['line']}")
-        from .raises import about as ask_about
-        from .wishes import wishes as all_wishes
-        concerns = ask_about(all_wishes(facts), sender_threads(facts).get(sender), links)
+        concerns = ask_about(found, sender_threads(facts).get(sender), links)
     # Only the send verb passes not_answer: the loom's own letters (receipts, relays) are never asked.
     if re in letters and not_answer is not None:
         from .raises import ask_lines, unsettled
@@ -1208,6 +1214,8 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         fields["triage"] = triage
     if links:
         fields["links"] = " ".join(links)
+    if review_asks:
+        fields["review_asks"] = "yes"
     if concerns:
         fields["about"] = " ".join(concerns)
     if not_answer:
@@ -1638,6 +1646,8 @@ def fact_from_port(fm: dict[str, str], strand: str, gen: int | None,
             data["triage"] = fm["triage"]
         if fm.get("links"):
             data["links"] = fm["links"].split()
+        if fm.get("review_asks") == "yes":
+            data["review_asks"] = True
         if fm.get("about"):
             data["about"] = fm["about"].split()
         if fm.get("not_answer"):
