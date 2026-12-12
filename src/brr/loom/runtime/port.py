@@ -1160,11 +1160,18 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         concerns = ask_about(found, sender_threads(facts).get(sender), links)
     # Only the send verb passes not_answer: the loom's own letters (receipts, relays) are never asked.
     if re in letters and not_answer is not None:
-        from .raises import ask_lines, unsettled
+        from .raises import ask_lines, plausible_answers, unsettled
         from .wishes import wishes as all_wishes
         open_asks = unsettled(all_wishes(facts), letters, re,
                               {*not_answer, *(item["value"] for item in asked)} - {"all"})
         if "all" in not_answer:
+            plausible = plausible_answers(open_asks, letters[re], letters)
+            if plausible:
+                lines = [f'  {a.id} · "{a.line}" · {why}\n'
+                         f'    --answer {a.id} or --not-answer {a.id} "<why>"'
+                         for a, why in plausible]
+                raise PortError("send: --not-answer all cannot dismiss a plausible answer; "
+                                "give each ask its own verdict:\n" + "\n".join(lines))
             # The judgement stays, the typing goes: 'all' settles every ask listed, and prints them as it passes.
             not_answer = [a for a in not_answer if a != "all"] + [a.id for a in open_asks]
             if open_asks and echo is not None:

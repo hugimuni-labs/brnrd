@@ -1,0 +1,8 @@
+{
+  "letter_id": "letter:cloud:loom:Gurio:draft-caa079eb-2948-47f9-a555-563aeec2d807-0eaa781711a4052a2a45d988a2ab7bcd6ff617bd27e9b635063699439ba90a8d",
+  "letter_at": "2026-12-11T16:16:02.093356+00:00",
+  "body": "> but your running loom is still fd994b1d, 27 commits behind main\n\nshouldn't we fix it? I mean I would like to understand first why no auto update happened and what it is the current update process. The idea was, I believe, to notify you about every update and let you consciously merge the updates as long as you have done some local modifications and update semi-automatically if not. Typing that it strikes me as undersigned, and requiring enough indicators and telemetry exposed to you which I doubt we have.\n\nyellowcat update: ran the key maintenance commands, what do you plan to do on it?",
+  "ask_id": "w-5acjnw61xh7g",
+  "ask_at": "2026-12-08T07:03:32.784520+00:00",
+  "line": "Yellowcat: you made the key last night for the update. May I use the same key to run a clean setup of 0.9.0 in a second folder there, record it, and send you the recording? The install I updated stays untouched."
+}

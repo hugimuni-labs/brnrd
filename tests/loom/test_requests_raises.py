@@ -278,7 +278,8 @@ def test_cross_thread_ask_links_and_must_be_dispositioned_in_a_reply(ledger, exp
     wake = (other / "port/wake.md").read_text()
     assert "unsettled asks carried by the letter this person replied to:" in wake
     assert "recent open asks raised to this person (last 7 days):" in wake
-    assert f'{ask.id} · thread:work · "{ask.line}"' in wake
+    row = next(row for row in wake.splitlines() if row.startswith(f"  {ask.id} · thread:work"))
+    assert " · raised " in row and f' ago · "{ask.line}"' in row
 
     refused = command(home, other, "send", "--re", reply, "--to", TO, "--chatter", "A clean setup.", ok=False)
     assert f"--not-answer {ask.id}" in refused
@@ -320,6 +321,6 @@ def test_recent_asks_are_ranked_by_raise_across_only_that_persons_channels(ledge
     ])
     found["w-000000000012"].answer = "p-test/answered"
     rows = recent_by_person(home, facts, found, {"person:test"}, now)["person:test"]
-    assert rows[1] == '  w-000000000000 · thread:other · "Question 0?"'
+    assert rows[1] == '  w-000000000000 · thread:other · raised 5m ago · "Question 0?"'
     assert [int(row.split()[0].removeprefix("w-")) for row in rows[1:-1]] == [0, 9, 8, 7, 6, 5, 4, 3]
     assert rows[-1] == "  2 more"
