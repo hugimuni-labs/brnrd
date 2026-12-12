@@ -2079,7 +2079,8 @@
 	--mark-paper: var(--void);
 }
 @media (max-width: 799px) {
-	.brd .overview .messages {
+	/* Work rows need their full content height when the list scrolls. */
+	.brd .overview .messages:not(.phone-work) {
 		display: flex;
 		flex-direction: column;
 	}
