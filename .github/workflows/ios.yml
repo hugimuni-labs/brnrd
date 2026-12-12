@@ -29,3 +29,28 @@ jobs:
             -configuration Debug -destination 'generic/platform=iOS' \
             -derivedDataPath "$RUNNER_TEMP/dd" \
             CODE_SIGNING_ALLOWED=NO build | tail -n 80
+      # A build that compiles can still be refused at install: on 2026-12-12
+      # the share extension had no CFBundleDisplayName, and every iPhone,
+      # simulated or real, refused the app. Install and open it once.
+      - name: Install and open on a simulator
+        working-directory: apps/ios
+        run: |
+          set -o pipefail
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          for runtime in sorted(devices, reverse=True):
+              if ".iOS-" not in runtime:
+                  continue
+              for d in devices[runtime]:
+                  if d["isAvailable"] and d["name"].startswith("iPhone"):
+                      print(d["udid"])
+                      sys.exit(0)
+          sys.exit("no available iPhone simulator")
+          ')
+          xcrun simctl boot "$UDID"
+          xcodebuild -project Brnrd.xcodeproj -scheme Brnrd \
+            -configuration Debug -destination "id=$UDID" \
+            -derivedDataPath "$RUNNER_TEMP/sim" build | tail -n 40
+          xcrun simctl install "$UDID" "$RUNNER_TEMP/sim/Build/Products/Debug-iphonesimulator/Brnrd.app"
+          xcrun simctl launch "$UDID" dev.brnrd.ios
