@@ -1,18 +1,32 @@
+import AuthenticationServices
 import PhotosUI
 import SwiftUI
 
+/// The app's colours, light and dark. Light follows the board (white, ink #171717, quiet #777).
 extension Color {
-    static let void = Color(red: 12 / 255, green: 9 / 255, blue: 6 / 255)
-    static let parchment = Color(red: 243 / 255, green: 232 / 255, blue: 216 / 255)
-    static let quiet = Color(red: 168 / 255, green: 162 / 255, blue: 158 / 255)
-    static let amber = Color(red: 244 / 255, green: 194 / 255, blue: 122 / 255)
-    static let card = Color(red: 20 / 255, green: 16 / 255, blue: 12 / 255)
-    static let line = Color(red: 58 / 255, green: 50 / 255, blue: 42 / 255)
+    private static func pair(_ light: UInt32, _ dark: UInt32) -> Color {
+        func rgb(_ v: UInt32) -> UIColor {
+            UIColor(
+                red: CGFloat((v >> 16) & 0xff) / 255,
+                green: CGFloat((v >> 8) & 0xff) / 255,
+                blue: CGFloat(v & 0xff) / 255,
+                alpha: 1
+            )
+        }
+        return Color(UIColor { $0.userInterfaceStyle == .dark ? rgb(dark) : rgb(light) })
+    }
+    static let void = pair(0xffffff, 0x0c0906)
+    static let parchment = pair(0x171717, 0xf3e8d8)
+    static let quiet = pair(0x777777, 0xa8a29e)
+    static let amber = pair(0x8f5410, 0xf4c27a)
+    static let card = pair(0xf5f2ed, 0x14100c)
+    static let line = pair(0xe2ddd5, 0x3a322a)
 }
 
 struct RootView: View {
     @Bindable var model: AppModel
     @Environment(\.scenePhase) private var scene
+    @Environment(\.webAuthenticationSession) private var webAuthenticationSession
     @State private var photos = false
     @State private var files = false
     @State private var settings = false
@@ -28,6 +42,7 @@ struct RootView: View {
             }
         }
         .foregroundStyle(Color.parchment)
+        .tint(Color.amber)
         .onChange(of: scene) { _, phase in
             guard phase == .active else { return }
             model.collectShares()
@@ -39,7 +54,7 @@ struct RootView: View {
     private var pair: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("brnrd").font(.title.weight(.semibold))
-            Text(model.pairing ?? "Sign in through the page you already use. The phone keeps its own key.")
+            Text(model.pairing ?? "Sign in with the brnrd.dev account you already use. The phone keeps its own key.")
                 .foregroundStyle(Color.quiet)
             if let code = model.pairCode {
                 Text(code).font(.title3.monospaced()).foregroundStyle(Color.amber)
@@ -48,10 +63,11 @@ struct RootView: View {
                 Text(note).foregroundStyle(Color.amber)
             }
             if model.pairing == nil {
-                Button("Sign in") { model.beginPair() }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Color.amber)
-                    .foregroundStyle(Color.void)
+                Button("Sign in") {
+                    Task { await model.signIn(with: webAuthenticationSession) }
+                }
+                .buttonStyle(.borderedProminent)
+                .foregroundStyle(Color.void)
             } else {
                 Button("Cancel") { model.cancelPair() }
             }
@@ -60,25 +76,33 @@ struct RootView: View {
         .padding(24)
     }
 
+    /// The board stays mounted under Chat, so switching back finds it where it was.
     private var shell: some View {
         VStack(spacing: 0) {
-            header
-            if let machine = model.machine {
-                Text(machine).font(.footnote).foregroundStyle(Color.amber).padding(.horizontal, 16).padding(.top, 8)
-            }
-            Group {
+            bar
+            ZStack {
+                if let board = model.board {
+                    BoardWeb(host: board)
+                        .opacity(model.place == .chat ? 0 : 1)
+                        .allowsHitTesting(model.place != .chat)
+                        .accessibilityHidden(model.place == .chat)
+                    if model.boardFailed, model.place != .chat {
+                        unreachable(board)
+                    }
+                }
                 if model.place == .chat {
-                    ChatView(model: model)
-                } else if model.usesWeb(model.place), let token = model.token {
-                    BoardWeb(token: token, place: model.place, wish: model.boardWish)
-                } else {
-                    NativeBoard(model: model)
+                    chat
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            composer
         }
-        .sheet(isPresented: $settings) { quietSheet }
+        .onChange(of: model.place) { _, place in
+            model.board?.show(place)
+            if place == .chat { Task { await model.refresh() } }
+        }
+        .sheet(isPresented: $settings) { settingsSheet }
+        .sheet(item: $model.outside) { page in
+            SafariSheet(url: page.url).ignoresSafeArea()
+        }
         .photosPicker(isPresented: $photos, selection: $picked, matching: .images)
         .onChange(of: picked) { _, items in
             guard !items.isEmpty else { return }
@@ -96,57 +120,62 @@ struct RootView: View {
         }
     }
 
-    private var header: some View {
-        VStack(spacing: 8) {
-            HStack {
-                Text("brnrd").font(.headline)
-                Spacer()
-                Button("Quiet") { settings = true }.font(.subheadline).foregroundStyle(Color.quiet)
+    private var bar: some View {
+        HStack(spacing: 12) {
+            if model.place != .chat, model.boardBack {
+                Button { model.board?.web.goBack() } label: {
+                    Image(systemName: "chevron.backward")
+                }
+                .accessibilityLabel("Back")
             }
-            HStack(spacing: 6) {
+            Picker("Place", selection: $model.place) {
                 ForEach(Place.allCases, id: \.self) { place in
-                    Button(place.title) {
-                        if place == .chat {
-                            model.reading = "inbox"
-                            Task { await model.refresh() }
-                        }
-                        model.place = place
-                    }
-                        .font(.subheadline.weight(model.place == place ? .semibold : .regular))
-                        .padding(.vertical, 6)
-                        .padding(.horizontal, 10)
-                        .background(model.place == place ? Color.card : Color.clear, in: Capsule())
-                        .overlay(Capsule().stroke(Color.line, lineWidth: 1))
+                    Text(place.title).tag(place)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if model.place == .chat, model.reading != "inbox" {
-                Text(model.reading)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(Color.quiet)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            .pickerStyle(.segmented)
+            Button { settings = true } label: {
+                Image(systemName: "gearshape")
             }
+            .accessibilityLabel("Settings")
         }
         .padding(.horizontal, 16)
-        .padding(.top, 8)
+        .padding(.vertical, 8)
+    }
+
+    private var chat: some View {
+        VStack(spacing: 0) {
+            if let machine = model.machine {
+                Text(machine)
+                    .font(.footnote)
+                    .foregroundStyle(Color.amber)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+            }
+            ChatView(model: model)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            composer
+        }
+        .background(Color.void)
+    }
+
+    private func unreachable(_ board: BoardHost) -> some View {
+        VStack(spacing: 12) {
+            Text("brnrd.dev did not answer, and this phone holds no board yet.")
+                .foregroundStyle(Color.quiet)
+                .multilineTextAlignment(.center)
+            Button("Try again") { board.reload() }
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.void)
     }
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let note = model.note {
                 Text(note).font(.footnote).foregroundStyle(Color.amber)
-            }
-            if let wish = model.composeWish {
-                HStack(spacing: 8) {
-                    Text(wish).font(.caption.monospaced()).foregroundStyle(Color.amber)
-                    Button {
-                        model.composeExtra = [:]
-                    } label: {
-                        Image(systemName: "xmark")
-                    }
-                    .font(.caption)
-                    .accessibilityLabel("Dismiss")
-                }
             }
             if !model.attachments.isEmpty {
                 ScrollView(.horizontal) {
@@ -171,7 +200,9 @@ struct RootView: View {
             }
             HStack(alignment: .bottom, spacing: 8) {
                 Button { photos = true } label: { Image(systemName: "photo") }
+                    .accessibilityLabel("Attach a picture")
                 Button { files = true } label: { Image(systemName: "paperclip") }
+                    .accessibilityLabel("Attach a file")
                 TextField("Message", text: $model.draft, axis: .vertical)
                     .textFieldStyle(.plain)
                     .lineLimit(1...6)
@@ -180,33 +211,41 @@ struct RootView: View {
                 Button("Send") { Task { await model.send() } }
                     .disabled(model.sending || (model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && model.attachments.isEmpty))
                     .fontWeight(.semibold)
-                    .foregroundStyle(Color.amber)
             }
         }
         .padding(12)
         .background(Color.void)
     }
 
-    private var quietSheet: some View {
+    private var settingsSheet: some View {
         NavigationStack {
             Form {
-                Toggle("Quiet hours", isOn: $model.quietOn)
-                Stepper("From \(model.quietStart):00", value: $model.quietStart, in: 0...23)
-                Stepper("Until \(model.quietEnd):00", value: $model.quietEnd, in: 0...23)
-                Text("While the app is open, banners wait until quiet hours end. A locked phone still shows them: that needs the Apple account.")
-                    .font(.footnote)
-                    .foregroundStyle(Color.quiet)
-                if let push = model.pushNote {
-                    Text(push).font(.footnote)
+                Section {
+                    Toggle("Quiet hours", isOn: $model.quietOn)
+                    Stepper("From \(model.quietStart):00", value: $model.quietStart, in: 0...23)
+                    Stepper("Until \(model.quietEnd):00", value: $model.quietEnd, in: 0...23)
+                } footer: {
+                    Text("While the app is open, banners wait until quiet hours end. A locked phone still shows them: that needs the Apple account.")
                 }
-                Button("Sign out", role: .destructive) {
-                    settings = false
-                    Task { await model.signOut() }
+                if let push = model.pushNote {
+                    Section { Text(push).font(.footnote) }
+                }
+                Section {
+                    Button("Account on brnrd.dev") {
+                        settings = false
+                        model.openOutside(API.host.appendingPathComponent("account"))
+                    }
+                } footer: {
+                    Text("Opens in Safari, where you are signed in.")
+                }
+                Section {
+                    Button("Sign out", role: .destructive) {
+                        settings = false
+                        Task { await model.signOut() }
+                    }
                 }
             }
-            .scrollContentBackground(.hidden)
-            .background(Color.void)
-            .navigationTitle("Quiet")
+            .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -217,7 +256,6 @@ struct RootView: View {
                 }
             }
         }
-        .preferredColorScheme(.dark)
     }
 
     private func attach(_ items: [PhotosPickerItem]) async {

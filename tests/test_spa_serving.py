@@ -123,6 +123,7 @@ def spa_client(tmp_path):
     (build / "index.html").write_text("<!doctype html><title>brnrd</title>", encoding="utf-8")
     (build / "_app" / "app.js").write_text("export const x = 1;\n", encoding="utf-8")
     (build / "robots.txt").write_text("User-agent: *\n", encoding="utf-8")
+    (build / "service-worker.js").write_text("self.addEventListener('fetch', () => {});\n", encoding="utf-8")
     settings = Settings(
         database_url="sqlite://",
         telegram_auto_webhook=False,
@@ -130,6 +131,15 @@ def spa_client(tmp_path):
     )
     with TestClient(create_app(settings)) as client:
         yield client
+
+
+def test_the_board_service_worker_is_script_and_revalidates(spa_client):
+    """It names one build's shell cache; a heuristically cached copy pins a phone to the last build."""
+    r = spa_client.get("/service-worker.js")
+    assert r.status_code == 200
+    assert "javascript" in r.headers["content-type"]
+    assert r.headers.get("cache-control") == "no-cache"
+    assert spa_client.get("/_app/app.js").headers.get("cache-control") is None
 
 
 def test_deep_spa_route_serves_the_shell(spa_client):

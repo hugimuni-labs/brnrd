@@ -14,6 +14,7 @@
 	import { mountLandingScene } from '$lib/landingScene/mount';
 	import { BASE, leaving, probeBoard } from '$lib/board/parts';
 	import { cached, forget, restore, type Held } from '$lib/board/cache';
+	import { holdShell } from '$lib/board/shell';
 
 	// One bundle, two doors. /v1/site declares the loopback: it always draws the board, whose own loading state
 	// handles missing parts. Cloud and older backends retain the index/sign-in/consent flow. The last page's cached
@@ -91,10 +92,26 @@
 			const s = await deployment;
 			if (gone || s?.deployment === 'loopback') return;
 			if (j.kind === 'ready') {
+				// his board, signed in on brnrd.dev: its shell is held on this device for an open with no network
+				if (s?.deployment === 'cloud') void holdShell();
 				const h = await fromCache;
 				if (gone || mode === 'board') return;
 				held = h;
 				return show(j.index);
+			}
+			// No answer is not a refusal. With no network the board the cache holds stays on the screen, and its top
+			// bar says how old it is (the ios-app split); wiping it here dropped a phone with no signal to the landing.
+			if (j.kind === 'error') {
+				const h = await fromCache;
+				if (gone) return;
+				if (h) {
+					if (mode === 'board') return;
+					held = h;
+					pending = probe;
+					mode = 'board';
+					document.documentElement.classList.add('board');
+					return;
+				}
 			}
 			// not his board: whatever the cache held is not to be shown again on this browser
 			held = null;

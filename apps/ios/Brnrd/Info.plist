@@ -15,6 +15,10 @@
 			</array>
 		</dict>
 	</array>
+	<key>WKAppBoundDomains</key>
+	<array>
+		<string>brnrd.dev</string>
+	</array>
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<key>NSPhotoLibraryUsageDescription</key>

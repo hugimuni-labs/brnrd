@@ -120,6 +120,23 @@ def test_invalid_session_cannot_read_board_or_send_chat(client, invalidate):
     assert client.post("/v1/loom/letters", headers=app, json={"body": "Hello"}).status_code == 401
 
 
+def test_the_app_web_view_reads_the_board_with_the_key_as_a_cookie(client):
+    """The app's web view sends the phone's key as `brnrd_app` (BoardWeb.swift): pictures and the event stream carry
+    no Authorization header. It passes where the bearer passes, and nowhere an iPhone key would not."""
+    account = brnrd_account_headers(client.app)
+    app = _signed_in(client, account)
+    cookie = {"Cookie": f"brnrd_app={app['Authorization'][7:]}"}
+    assert client.get("/v1/loom/index", headers=cookie).status_code == 404  # board absent, as with the bearer
+    assert client.post("/v1/loom/letters", headers=cookie, json={}).status_code != 401
+    account_key = {"Cookie": f"brnrd_app={account['Authorization'][7:]}"}
+    assert client.get("/v1/loom/index", headers=account_key).status_code == 403  # an account key is not a phone
+    assert client.get("/v1/accounts/ios-sessions", headers=cookie).status_code in (401, 403)  # loom routes only
+    browser = _browser(client, account)
+    device, = client.get("/v1/accounts/ios-sessions", headers=browser).json()
+    assert client.delete(f"/v1/accounts/ios-sessions/{device['id']}", headers=browser).status_code == 204
+    assert client.get("/v1/loom/index", headers=cookie).status_code == 401
+
+
 def test_ios_session_is_refused_by_account_and_daemon_routes(client):
     app = _signed_in(client, brnrd_account_headers(client.app))
     assert client.post("/v1/accounts/repos", headers=app, json={"repo_full_name": "me/repo"}).status_code == 403

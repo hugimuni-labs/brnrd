@@ -221,7 +221,11 @@ def mount_frontend(app: FastAPI, directory: Path, claimed: frozenset[str]) -> No
             # same lifetime. Caching either across a deploy is #1732 one
             # route over: a page that renders a previous build's UI and
             # never asks whether it is current.
-            if asset.suffix == ".html":
+            #
+            # The board's service worker (src/frontend/src/service-worker.ts)
+            # names one build's shell cache: a stale copy would keep a phone
+            # on the previous build's page, so it revalidates like the shell.
+            if asset.suffix == ".html" or spa_path == "service-worker.js":
                 response.headers["Cache-Control"] = _SHELL_CACHE_CONTROL
             return response
         # `_app/` is SvelteKit's own build namespace — every URL under it is

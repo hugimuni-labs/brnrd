@@ -24,6 +24,9 @@ const KEY = Symbol('board');
 // A send whose answer never came: the network failed (Safari says only "Load failed") or a proxy between us gave
 // up. The letter may have landed, so it is tried again under the same send id; the server folds a repeat.
 export class Unsent extends Error {}
+// The phone says it has no network: a send that got no answer says offline, not that brnrd was silent.
+const offline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
+const noAnswer = () => (offline() ? 'offline' : 'no answer from brnrd');
 // A send the server answered and turned down: its words are shown, and nothing is tried again.
 export class Refused extends Error {}
 // Short, so the phone's write box keeps its width beside it; the next keystroke clears it.
@@ -260,6 +263,8 @@ export class Board {
 					this.store.prime(held);
 					this.model = this.store.model();
 					this.beads = this.store.beads;
+					// the held board is as old as its index: the top bar says so until a sync comes back
+					this.heard = held.at ?? '';
 					this.land();
 				} catch {
 					// A torn or older cached part must not prevent mounting and the first network sync.
@@ -927,9 +932,9 @@ export class Board {
 			});
 		} catch (e) {
 			if (cancelled(e)) throw e;
-			throw new Unsent('no answer from brnrd');
+			throw new Unsent(noAnswer());
 		}
-		if (GATEWAY.has(r.status)) throw new Unsent('no answer from brnrd');
+		if (GATEWAY.has(r.status)) throw new Unsent(noAnswer());
 		const j = await r.json().catch(() => ({}));
 		if (r.status === 402) this.onRefused?.();
 		if (!r.ok)
@@ -1013,7 +1018,9 @@ export class Board {
 					if (!(e instanceof Unsent)) throw e;
 					// the ledger already shows it: the letter landed and only its answer was lost
 					if (went()) break;
-					this.sendError = 'not sent yet, trying again';
+					this.sendError = offline()
+						? 'offline: not sent yet, trying again'
+						: 'not sent yet, trying again';
 					await new Promise((r) => setTimeout(r, retryIn(attempt)));
 					if (went()) break;
 				}
