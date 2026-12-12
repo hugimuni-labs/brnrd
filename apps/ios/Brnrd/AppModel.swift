@@ -6,57 +6,29 @@ import UIKit
 import UserNotifications
 import WebKit
 
-enum Place: String, CaseIterable {
-    case chat, yours, work, made
-    var title: String {
-        switch self {
-        case .chat: "Chat"
-        case .yours: "Yours"
-        case .work: "Work"
-        case .made: "Made"
-        }
-    }
-}
-
-struct Attachment: Identifiable, Equatable {
-    var id = UUID()
-    var name: String
-    var mime: String
-    var data: Data
-}
-
 @MainActor
 @Observable
 final class AppModel {
     static var shared: AppModel?
 
     var token: String?
-    var place: Place = .chat
-    var letters: [API.Letter] = []
-    var pending: [API.Letter] = []
-    var draft = ""
-    var attachments: [Attachment] = []
-    var sending = false
     var note: String?
-    var stale: String?
-    var machine: String?
-    var focus: String?
-    var boardWish: String?
     var pushNote: String?
     var pairing: String?
     var pairCode: String?
     var quietOn = Quiet.on
     var quietStart = Quiet.start
     var quietEnd = Quiet.end
-    /// The board's web view: it can go back (a page opened from the board), or its first open found no network.
-    var boardBack = false
+    /// The board asked for the app's settings (its first screen shows the button only inside the app).
+    var settings = false
+    /// The web view shows a page that is not the board (a Made page opened in place): the app shows a way back.
+    var offBoard = false
+    /// The board's first open found no network and nothing held.
     var boardFailed = false
     var outside: Outside?
 
     private(set) var board: BoardHost?
-    private var events: Task<Void, Never>?
     private var poll: Task<Void, Never>?
-    private var seenAt: Date?
     @ObservationIgnored private var deviceHex: String?
 
     init() {
@@ -65,55 +37,20 @@ final class AppModel {
         if token != nil { start() }
     }
 
-    var shown: [API.Letter] {
-        letters + pending.filter { held in
-            !letters.contains { $0.id == held.id || $0.id.hasSuffix(":" + held.id) }
-        }
-    }
-
     func start() {
-        events?.cancel()
-        let current = token
-        if let current, board == nil { board = BoardHost(token: current, model: self) }
-        events = Task { @MainActor [weak self] in
-            while !Task.isCancelled {
-                guard let self, let current else { return }
-                do {
-                    try await API(token: current).events { [weak self] in
-                        Task { await self?.refresh() }
-                    }
-                } catch let failure as API.Failure where failure.unauthorized {
-                    self.signedOut()
-                    return
-                } catch {
-                    if Task.isCancelled { return }
-                    try? await Task.sleep(for: .seconds(3))
-                }
-            }
-        }
-        Task { await refresh() }
+        if let token, board == nil { board = BoardHost(token: token, model: self) }
         askForNotifications()
     }
 
-    func refresh() async {
+    /// The key still opens the account. A revoked key (the account page, another device) signs the app out;
+    /// no network leaves the held board as it is.
+    func checkKey() async {
         guard let token else { return }
         do {
-            let part = try await API(token: token).thread("inbox")
-            letters = part.letters
-            pending.removeAll { held in
-                part.letters.contains { $0.id == held.id || $0.id.hasSuffix(":" + held.id) }
-            }
-            seenAt = Date()
-            stale = nil
+            try await API(token: token).check()
         } catch let failure as API.Failure where failure.unauthorized {
             signedOut()
-        } catch {
-            if letters.isEmpty, pending.isEmpty {
-                stale = "Could not load the chat."
-            } else if let seenAt {
-                stale = "Showing the last letters, from \(Clock.short(iso(seenAt))). Could not refresh."
-            }
-        }
+        } catch {}
     }
 
     /// The Connect page in an in-app Safari sheet that shares his brnrd.dev sign-in. Approving the phone sends the
@@ -185,117 +122,69 @@ final class AppModel {
         pairCode = nil
     }
 
-    /// A link off the board: a page on another host opens in Safari's sheet; a page that needs his browser sign-in,
-    /// or a link that is not a web page, goes to the system.
+    /// A link off the board. A web page on another host opens in Safari's sheet; a brnrd.dev page that needs his
+    /// browser sign-in opens in Safari. Of the other schemes only mail and phone go to the system: letters carry
+    /// links other people wrote, and a link must not open an arbitrary app.
     func openOutside(_ url: URL) {
-        if ["http", "https"].contains(url.scheme ?? ""), url.host() != API.host.host() {
-            outside = Outside(url: url)
-        } else {
+        switch url.scheme?.lowercased() {
+        case "https", "http":
+            if url.host() == API.host.host() { UIApplication.shared.open(url) } else { outside = Outside(url: url) }
+        case "mailto", "tel":
             UIApplication.shared.open(url)
+        default:
+            return
         }
     }
 
-    func send() async {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let token, !sending, !text.isEmpty || !attachments.isEmpty else { return }
-        if attachments.count > 10 {
-            note = "A letter carries at most 10 files."
-            return
-        }
-        if let huge = attachments.first(where: { $0.data.count > 10 * 1024 * 1024 }) {
-            note = "\(huge.name) is over 10 MB."
-            return
-        }
-        sending = true
-        defer { sending = false }
-        do {
-            let api = API(token: token)
-            var files: [String] = []
-            for item in attachments {
-                files.append(try await api.upload(name: item.name, mime: item.mime, data: item.data))
-            }
-            let sent = try await api.sendLetter(text: text, re: nil, files: files)
-            draft = ""
-            attachments = []
-            note = nil
-            pending.append(API.Letter(
-                id: sent.id, at: iso(Date()), from: "person", body: text.isEmpty ? nil : text,
-                person: true, re: nil, blobs: nil, page: nil
-            ))
-            machine = stuck(sent.machine)
-            await refresh()
-        } catch let failure as API.Failure where failure.unauthorized {
-            signedOut()
-        } catch let failure as API.Failure {
-            note = failure.text
-        } catch {
-            note = "Could not send."
-        }
-    }
-
+    /// An answer typed into the alert itself (Reply, Yes, No): it goes without opening the app.
     func reply(_ text: String, to letter: String?) async {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let token, !body.isEmpty else { return }
         do {
-            _ = try await API(token: token).sendLetter(text: body, re: letter, files: [])
-            await refresh()
+            _ = try await API(token: token).sendLetter(text: body, re: letter)
         } catch let failure as API.Failure where failure.unauthorized {
             signedOut()
         } catch {
-            note = "Could not send the reply."
+            pushNote = "Could not send the reply from the alert."
         }
     }
 
+    /// A tapped alert opens what it is about on the board: the work it delivered, or its letter.
     func act(on response: UNNotificationResponse) async {
         let info = response.notification.request.content.userInfo
         let letter = info["letter_id"] as? String
         let ref = info["ref"] as? String
         if response.actionIdentifier == "reply" {
             await reply((response as? UNTextInputNotificationResponse)?.userText ?? "", to: letter)
-        } else if response.actionIdentifier == "yes" || response.actionIdentifier == "no" {
+            return
+        }
+        if response.actionIdentifier == "yes" || response.actionIdentifier == "no" {
             await reply(response.actionIdentifier, to: letter)
+            return
         }
-        let alert = response.notification.request.content.body
-        let category = response.notification.request.content.categoryIdentifier
-        if category == "brnrd.open", alert == "Work is ready", let ref {
-            place = .work
-            boardWish = ref
-            if let token { await board?.open(token: token, wish: ref) }
-        } else {
-            place = .chat
-            focus = letter
-            if let token, let letter, let found = try? await API(token: token).letter(letter) {
-                if !letters.contains(where: { $0.id == found.id }) {
-                    letters.append(found)
-                }
-                focus = found.id
-            }
-        }
+        let delivered = response.notification.request.content.categoryIdentifier == "brnrd.open"
+        guard let thing = (delivered ? ref : nil) ?? letter else { return }
+        board?.show(thing: thing)
     }
 
-    func attach(name: String, mime: String, data: Data) {
-        guard !data.isEmpty else { return }
-        var copy = attachments
-        copy.append(Attachment(name: name, mime: sniffed(data, fallback: mime), data: data))
-        attachments = copy
-    }
-
+    /// Files shared from another app wait in the app group until the app is open, then go to the board's write box.
     func collectShares() {
-        guard let folder = FileManager.default.containerURL(
+        guard let board, let folder = FileManager.default.containerURL(
             forSecurityApplicationGroupIdentifier: "group.dev.brnrd.ios"
         )?.appendingPathComponent("inbox", isDirectory: true) else { return }
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        var taken: [(name: String, mime: String, data: Data)] = []
         for manifest in files where manifest.pathExtension == "json" {
             guard let raw = try? Data(contentsOf: manifest),
                   let row = try? JSONSerialization.jsonObject(with: raw) as? [String: String],
                   let name = row["name"], let file = row["file"],
                   let data = try? Data(contentsOf: folder.appendingPathComponent(file))
             else { continue }
-            attach(name: name, mime: row["mime"] ?? "", data: data)
+            if !data.isEmpty { taken.append((name, sniffed(data, fallback: row["mime"] ?? ""), data)) }
             try? FileManager.default.removeItem(at: manifest)
             try? FileManager.default.removeItem(at: folder.appendingPathComponent(file))
         }
-        if !attachments.isEmpty { place = .chat }
+        board.hand(taken)
     }
 
     func saveQuiet() {
@@ -327,40 +216,18 @@ final class AppModel {
         }
     }
 
-    /// Everything the session held goes: the key, the chat, and the board's page, parts, cookie and worker.
+    /// Everything the session held goes: the key, and the board's page, parts, cookie and worker.
     private func signedOut() {
-        events?.cancel()
         poll?.cancel()
         Session.clear()
         token = nil
-        letters = []
-        pending = []
-        draft = ""
-        attachments = []
-        stale = nil
-        machine = nil
         pairing = nil
         board = nil
-        boardBack = false
+        offBoard = false
         boardFailed = false
-        boardWish = nil
-        place = .chat
+        settings = false
         let store = WKWebsiteDataStore.default()
         store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {}
-    }
-
-    private func stuck(_ machine: API.Machine?) -> String? {
-        guard let machine, !machine.online else { return nil }
-        if let raw = machine.lastSeenAt, let seen = Clock.parse(raw), Date().timeIntervalSince(seen) < 60 {
-            return "Your computer is not taking messages right now."
-        }
-        return "Your computer looks stuck. This message is waiting."
-    }
-
-    private func iso(_ date: Date) -> String {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter.string(from: date)
     }
 
     private func sniffed(_ data: Data, fallback: String) -> String {

@@ -1,5 +1,4 @@
 import AuthenticationServices
-import PhotosUI
 import SwiftUI
 
 /// The app's colours, light and dark. Light follows the board (white, ink #171717, quiet #777).
@@ -27,10 +26,6 @@ struct RootView: View {
     @Bindable var model: AppModel
     @Environment(\.scenePhase) private var scene
     @Environment(\.webAuthenticationSession) private var webAuthenticationSession
-    @State private var photos = false
-    @State private var files = false
-    @State private var settings = false
-    @State private var picked: [PhotosPickerItem] = []
 
     var body: some View {
         ZStack {
@@ -46,7 +41,7 @@ struct RootView: View {
         .onChange(of: scene) { _, phase in
             guard phase == .active else { return }
             model.collectShares()
-            Task { await model.refresh() }
+            Task { await model.checkKey() }
         }
         .onOpenURL { _ in model.collectShares() }
     }
@@ -76,88 +71,33 @@ struct RootView: View {
         .padding(24)
     }
 
-    /// The board stays mounted under Chat, so switching back finds it where it was.
+    /// The board, whole: its places, its conversation and its write box are the web's. The app adds a way back only
+    /// on a page opened from the board, which has none of its own.
     private var shell: some View {
         VStack(spacing: 0) {
-            bar
+            if model.offBoard, let board = model.board {
+                HStack {
+                    Button { board.web.goBack() } label: {
+                        Label("Board", systemImage: "chevron.backward")
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+            }
             ZStack {
                 if let board = model.board {
                     BoardWeb(host: board)
-                        .opacity(model.place == .chat ? 0 : 1)
-                        .allowsHitTesting(model.place != .chat)
-                        .accessibilityHidden(model.place == .chat)
-                    if model.boardFailed, model.place != .chat {
+                    if model.boardFailed {
                         unreachable(board)
                     }
                 }
-                if model.place == .chat {
-                    chat
-                }
             }
         }
-        .onChange(of: model.place) { _, place in
-            model.board?.show(place)
-            if place == .chat { Task { await model.refresh() } }
-        }
-        .sheet(isPresented: $settings) { settingsSheet }
+        .sheet(isPresented: $model.settings) { settingsSheet }
         .sheet(item: $model.outside) { page in
             SafariSheet(url: page.url).ignoresSafeArea()
         }
-        .photosPicker(isPresented: $photos, selection: $picked, matching: .images)
-        .onChange(of: picked) { _, items in
-            guard !items.isEmpty else { return }
-            picked = []
-            Task { await attach(items) }
-        }
-        .fileImporter(isPresented: $files, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
-            guard case .success(let urls) = result else { return }
-            for url in urls {
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                guard let data = try? Data(contentsOf: url) else { continue }
-                model.attach(name: url.lastPathComponent, mime: "", data: data)
-            }
-        }
-    }
-
-    private var bar: some View {
-        HStack(spacing: 12) {
-            if model.place != .chat, model.boardBack {
-                Button { model.board?.web.goBack() } label: {
-                    Image(systemName: "chevron.backward")
-                }
-                .accessibilityLabel("Back")
-            }
-            Picker("Place", selection: $model.place) {
-                ForEach(Place.allCases, id: \.self) { place in
-                    Text(place.title).tag(place)
-                }
-            }
-            .pickerStyle(.segmented)
-            Button { settings = true } label: {
-                Image(systemName: "gearshape")
-            }
-            .accessibilityLabel("Settings")
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-    }
-
-    private var chat: some View {
-        VStack(spacing: 0) {
-            if let machine = model.machine {
-                Text(machine)
-                    .font(.footnote)
-                    .foregroundStyle(Color.amber)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
-                    .padding(.top, 8)
-            }
-            ChatView(model: model)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            composer
-        }
-        .background(Color.void)
     }
 
     private func unreachable(_ board: BoardHost) -> some View {
@@ -169,51 +109,6 @@ struct RootView: View {
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.void)
-    }
-
-    private var composer: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let note = model.note {
-                Text(note).font(.footnote).foregroundStyle(Color.amber)
-            }
-            if !model.attachments.isEmpty {
-                ScrollView(.horizontal) {
-                    HStack {
-                        ForEach(model.attachments) { item in
-                            HStack(spacing: 4) {
-                                Text(item.name).font(.caption).lineLimit(1)
-                                Button {
-                                    model.attachments.removeAll { $0.id == item.id }
-                                } label: {
-                                    Image(systemName: "xmark")
-                                }
-                                .font(.caption)
-                                .accessibilityLabel("Remove \(item.name)")
-                            }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Color.card, in: Capsule())
-                        }
-                    }
-                }
-            }
-            HStack(alignment: .bottom, spacing: 8) {
-                Button { photos = true } label: { Image(systemName: "photo") }
-                    .accessibilityLabel("Attach a picture")
-                Button { files = true } label: { Image(systemName: "paperclip") }
-                    .accessibilityLabel("Attach a file")
-                TextField("Message", text: $model.draft, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .lineLimit(1...6)
-                    .padding(10)
-                    .background(Color.card, in: RoundedRectangle(cornerRadius: 12))
-                Button("Send") { Task { await model.send() } }
-                    .disabled(model.sending || (model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && model.attachments.isEmpty))
-                    .fontWeight(.semibold)
-            }
-        }
-        .padding(12)
         .background(Color.void)
     }
 
@@ -232,7 +127,7 @@ struct RootView: View {
                 }
                 Section {
                     Button("Account on brnrd.dev") {
-                        settings = false
+                        model.settings = false
                         model.openOutside(API.host.appendingPathComponent("account"))
                     }
                 } footer: {
@@ -240,7 +135,7 @@ struct RootView: View {
                 }
                 Section {
                     Button("Sign out", role: .destructive) {
-                        settings = false
+                        model.settings = false
                         Task { await model.signOut() }
                     }
                 }
@@ -251,24 +146,10 @@ struct RootView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") {
                         model.saveQuiet()
-                        settings = false
+                        model.settings = false
                     }
                 }
             }
         }
-    }
-
-    private func attach(_ items: [PhotosPickerItem]) async {
-        for item in items {
-            guard let data = try? await item.loadTransferable(type: Data.self) else { continue }
-            let stamp = isoStamp()
-            model.attach(name: "screenshot-\(stamp).jpg", mime: "image/jpeg", data: data)
-        }
-    }
-
-    private func isoStamp() -> String {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime]
-        return formatter.string(from: Date()).replacingOccurrences(of: ":", with: "-")
     }
 }
