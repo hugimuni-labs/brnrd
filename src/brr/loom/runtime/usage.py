@@ -146,6 +146,10 @@ def _refresh(path, script, after=0) -> None:
                 claim.close()
             _REFRESHING.discard(path)
             _STARTED.pop(path, None)
+            if attempted:
+                # A start waits on this reading: the loop should not wait a breath to see it.
+                from .wake import NAME, poke_path
+                poke_path(path.parent.parent / NAME)
 
 
 def _stuck(path) -> float | None:

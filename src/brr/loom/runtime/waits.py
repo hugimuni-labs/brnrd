@@ -966,8 +966,10 @@ class Watcher:
     so the loop's guard records an outage, not one bad condition.
     """
 
-    def __init__(self, path=None, comments=None):
+    def __init__(self, path=None, comments=None, wake=None):
         from .comments import Cursor
+        #: The loop's pipe: a finished poll is news a park may be waiting on.
+        self.wake = wake
         self.states: dict[str, dict] = {}
         self.wants: set[str] = set()
         self.prs: set[str] = set()
@@ -1071,6 +1073,9 @@ class Watcher:
         self.states = {on: state for on, state in states.items() if on in wants} if wants else self.states
         self.errors = errors
         self.failing = (missed, missed.__traceback__) if missed is not None and not read else None
+        if self.wake is not None:
+            from .wake import poke_path
+            poke_path(self.wake)
 
 
 def rest_parks(parks):

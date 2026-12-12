@@ -3449,7 +3449,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         if reaped := _reap_inherited():
             _log(home, f"reaped {reaped} exited children an earlier image left")
         home.install_id()
-        from .wake import Wake
+        from .wake import Wake, path_of as wake_path
         # Opened before the first pass: a write during it pokes the second.
         ear = Wake(home.root)
         from . import ledger
@@ -3545,7 +3545,8 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         cpu_gauge = Gauge(lambda message: _log(home, message), functools.partial(_live_bodies, home))
         from .receipts import source_root
         updater = Updater(home, _log, source_root())
-        router.watcher = Watcher(home.root / "loom" / "prs.json", home.root / "loom" / "pr-comments.json")
+        router.watcher = Watcher(home.root / "loom" / "prs.json", home.root / "loom" / "pr-comments.json",
+                                 wake_path(home.root))
         from .friction import ScarWatch
         scars = ScarWatch(home, _log)
         from .receipts import record_start

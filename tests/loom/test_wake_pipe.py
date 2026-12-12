@@ -129,3 +129,34 @@ def test_the_loop_rests_a_breath_and_a_write_brings_the_next_pass(tmp_path, monk
         stop.set()
         runner.join(10)
     assert not runner.is_alive()
+
+
+def test_a_finished_gauge_refresh_pokes_the_loop(tmp_path):
+    # A start waits on the reading. With the cache shorter than a breath, a pass that
+    # only came each breath found every reading stale and refreshed again, forever.
+    script = tmp_path / "usage"
+    script.write_text(f"#!{sys.executable}\nprint('{{\"windows\": []}}')\n")
+    script.chmod(0o755)
+    wake = Wake(tmp_path)
+    try:
+        usage._refresh(tmp_path / "loom/usage/claude.json", script)
+        assert wake.wait(1.0, None)
+    finally:
+        wake.close()
+
+
+def test_a_finished_forge_poll_pokes_the_loop(tmp_path):
+    from brr.loom.runtime.waits import Watcher
+
+    class Forge:
+        def pull(self, repo, number):
+            return {"state": "merged"}
+
+    wake = Wake(tmp_path)
+    try:
+        watcher = Watcher(wake=path_of(tmp_path))
+        watcher._poll(Forge(), {"pr:o/r#1"})
+        assert watcher.states == {"pr:o/r#1": {"state": "merged"}}
+        assert wake.wait(1.0, None)
+    finally:
+        wake.close()
