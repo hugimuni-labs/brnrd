@@ -155,3 +155,39 @@ def test_a_send_that_stepped_down_does_not_drop_the_next_ones_outcome(home, monk
         assert disposed[0]["reason"] == "speech-refused"
     finally:
         router.speaker.close()
+
+
+def test_reexec_waits_for_active_and_queued_sends_before_closing_inputs(home, held, monkeypatch):
+    from brr.loom.runtime import loom
+    from types import SimpleNamespace
+
+    home, seat = home
+    gate, calls = held
+    first = write_send(seat, to=CHANNEL, sender=seat.name, body="first")
+    second = write_send(seat, to=CHANNEL, sender=seat.name, body="second")
+    _ingest(home)
+    router = Router(home)
+    router.speaker = Speaker(home)
+    closed, execs = [], []
+    inputs = SimpleNamespace(close=lambda: closed.append(True))
+    monkeypatch.setattr(loom.os, "execv", lambda *args: execs.append(args))
+    try:
+        router.speak_out(router.begin_tick(read_facts(home)))
+        wait_until(lambda: len(calls) == 1, 5, "first send did not enter the hand")
+        assert router.speaker.jobs.unfinished_tasks == 2  # one active, one queued
+        assert loom._reexec({}, inputs, router.speaker) is False
+        assert not closed and not execs and not _carried(home)
+        gate.set()
+        assert router.speaker.settle(5)
+        assert loom._reexec({}, inputs, router.speaker) is True
+        assert closed == [True] and len(execs) == 1
+        assert sorted(_carried(home)) == sorted([first, second])
+        # A successor reads durable receipts, without the old speaker's in-memory results.
+        successor = Router(home)
+        successor.speak_out(successor.begin_tick(read_facts(home)))
+        assert sorted(_carried(home)) == sorted([first, second])
+        assert len(calls) == 2
+    finally:
+        gate.set()
+        router.speaker.settle(5)
+        router.speaker.close()

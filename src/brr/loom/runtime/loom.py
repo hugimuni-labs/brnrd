@@ -3397,15 +3397,18 @@ def _converge_forge_token(home: Home) -> None:
 SPEECH_SETTLE = 15.0
 
 
-def _reexec(bodies, inputs, speaker=None) -> None:
+def _reexec(bodies, inputs, speaker=None) -> bool:
     if speaker is not None:
-        # A send cut by execv is recorded as maybe-sent; most finish in a second or two.
-        speaker.settle(SPEECH_SETTLE)
+        # Do not cut an intended send into maybe-sent before its connector runs.
+        # Keep the loop alive and retry the update after the hand has drained.
+        if not speaker.settle(0):
+            return False
     inputs.close()
     _shutdown(bodies)
     from .entry import reexec_argv
     argv = reexec_argv() or [sys.executable, *sys.orig_argv[1:]]
     os.execv(argv[0], argv)
+    return True  # execv returns only in tests
 
 
 def _lease_settings(config):
@@ -3592,8 +3595,11 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
                 # a shared self. Never start its new relay on the old authority.
                 router._fence_local()
                 _log(home, "lease settings changed; re-executing loom before inputs")
-                _reexec(bodies, inputs, router.speaker)
-                return
+                if _reexec(bodies, inputs, router.speaker):
+                    return
+                if _pause(stop, tick, ear, breath):
+                    break
+                continue
             with tick_config(home.root, config, config_stamp), tick_inputs():
                 router.config = config
                 health.progress = router.keep
@@ -3652,8 +3658,8 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
                         source_moved = _source_fingerprint() != fingerprint
             if updater.moved is not None or source_moved:
                 _log(home, "runtime source changed; re-executing loom")
-                _reexec(bodies, inputs, router.speaker)
-                return
+                if _reexec(bodies, inputs, router.speaker):
+                    return
             if _pause(stop, tick, ear, breath):
                 break
     finally:
