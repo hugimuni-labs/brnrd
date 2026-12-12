@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { durationLabel } from '../../runLedger.ts';
 	import { tick, untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { board } from './board.svelte.ts';
@@ -219,6 +220,22 @@
 						onclick={() => void b.go(thread)}
 					></button>{/if}
 				<Thumbs {letter} />
+				{#if letter.timing}
+					<div class="reply-time">
+						{#if letter.timing.intake_to_read === null}
+							Read time unavailable
+						{:else}
+							Received to read {durationLabel(letter.timing.intake_to_read)}
+						{/if}
+						{#if letter.timing.read_to_reply !== null}
+							<span> · Read to reply {durationLabel(letter.timing.read_to_reply)}</span>
+						{:else if letter.timing.replied}
+							<span> · Reply time unavailable</span>
+						{:else}
+							<span> · No confirmed reply</span>
+						{/if}
+					</div>
+				{/if}
 				{#if mine(letter)}<button
 						type="button"
 						class="reply-to"
@@ -287,6 +304,12 @@
 </div>
 
 <style>
+	.reply-time {
+		font-size: 0.75rem;
+		opacity: 0.8;
+		margin-top: 0.25rem;
+	}
+
 	.you {
 		position: relative;
 		display: flex;

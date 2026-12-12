@@ -25,6 +25,18 @@ function talk(state) {
 		message('in-1', 200, 'Can I see the chat tonight?', true),
 		message('out-1', 210, 'The chat is up: tap my face to open it.')
 	];
+	parts.index.reply_times = Array.from({ length: 7 }, (_, i) => ({
+		day: '2026-12-' + String(12 - i).padStart(2, '0'),
+		messages: 23 - i,
+		intake_to_read: { n: 17 - i, median: 22 + i * 6, p90: 82 + i * 35 },
+		read_to_reply: { n: 17 - i, median: 121 + i * 21, p90: 289 + i * 55 }
+	}));
+	parts['conversation/0'].find(({ id }) => id === 'in-1').timing = {
+		day: '2026-12-12',
+		intake_to_read: 10.429,
+		read_to_reply: 113.756,
+		replied: true
+	};
 	return reindex(parts);
 }
 
@@ -185,4 +197,18 @@ test('the face is awake while a body works, and plays its frames', async () => {
 	} finally {
 		await W.close();
 	}
+});
+
+test('response times show the daily percentiles and the individual message on a phone', async () => {
+	await boxFace(B).click();
+	const c = chat(B);
+	await c.getByText('Received to read 10s', { exact: false }).waitFor();
+	await c.getByText('Read to reply 1m 54s', { exact: false }).waitFor();
+	await c.getByText('Response times', { exact: true }).click();
+	equal(await c.getByRole('row').count(), 8);
+	await c.getByRole('row', { name: /12-12.*22s \/ 82s.*17 of 23/ }).waitFor();
+	await c.locator('.messages').evaluate((p) => (p.scrollTop = p.scrollHeight));
+	await atNewest(B);
+	await shot(B, 'response-times');
+	await back(B);
 });

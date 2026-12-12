@@ -100,7 +100,24 @@ export type Draft = {
 	comments?: DraftComment[];
 };
 
+export type MessageTiming = {
+	day: string;
+	intake_to_read: number | null;
+	read_to_reply: number | null;
+	replied: boolean;
+};
+
+type TimingStats = { n: number; median: number | null; p90: number | null };
+
+export type DailyTiming = {
+	day: string;
+	messages: number;
+	intake_to_read: TimingStats;
+	read_to_reply: TimingStats;
+};
+
 export type Letter = {
+	timing?: MessageTiming;
 	draft_comments?: DraftComment[];
 	id: string;
 	at: string;
@@ -315,6 +332,7 @@ export type Activity = {
 };
 
 export type Index = {
+	reply_times?: DailyTiming[];
 	drafts?: Draft[];
 	closed_drafts?: string[];
 	goals?: Goal[];
@@ -366,6 +384,7 @@ export type ThreadPart = Partial<Thread> & {
 
 // What the board reads at once, assembled from the parts (parts.ts).
 export type Model = {
+	reply_times?: DailyTiming[];
 	drafts?: Draft[];
 	closed_drafts?: string[];
 	// Painted from a cold sync before its last part arrived: some threads are still missing.

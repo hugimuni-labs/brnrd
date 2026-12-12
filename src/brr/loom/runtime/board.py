@@ -1490,7 +1490,7 @@ def goal_blocker(goals: list[dict], told: dict, waits: dict[str, str], thread: s
 CONVERSATION_PAGE = 50
 
 
-def conversation_parts(home: Home, person: str | None, letters: list[dict]) -> dict[str, list[dict]]:
+def conversation_parts(home: Home, person: str | None, letters: list[dict], timings=None) -> dict[str, list[dict]]:
     """Page the enrolled person's letters and direct resident replies before applying any thread limits."""
     from .connector import person_dm
 
@@ -1519,6 +1519,8 @@ def conversation_parts(home: Home, person: str | None, letters: list[dict]) -> d
     # This is the person's chat, so it reads a reply as every other chat does (``router.speak_out``):
     # the words without the ledger's ids. The thread parts keep the letter as written.
     for row in rows:
+        if timings is not None and row["id"] in timings:
+            row["timing"] = timings[row["id"]]
         if not row.get("person") and row.get("body"):
             row["body"] = for_person(row["body"])
     rows.sort(key=lambda row: (row["at"], row["id"]))
@@ -1573,7 +1575,9 @@ def compute(home: Home, facts, config, tools: dict, live: dict, person: str | No
     if identity["person"]:
         snap.update(board_drafts(facts, identity["person"], letters))
     threads = snap.get("threads") or []
-    parts = conversation_parts(home, identity["person"], letters)
+    from .reply_times import reply_times
+    timings, timing_days = reply_times(facts, identity["person"]) if identity["person"] else ({}, [])
+    parts = conversation_parts(home, identity["person"], letters, timings)
     by_thread: dict[str, list] = {}
     by_letter = {row["id"]: row for row in letters}
     by_wish = {row["wish"]: row for row in told}
@@ -1649,6 +1653,8 @@ def compute(home: Home, facts, config, tools: dict, live: dict, person: str | No
              "threads": [index_thread(t, counts.get(t["id"]), by_thread.get(t["id"]), rows.get(t["id"])) for t in threads],
              "activity": [e for e in all_activity if e["kind"] != "opened"][:ACTIVITY],
              "wishes": counts, **identity, "person_names": person_names(home.root / "self"), "parts": hashes, "faces": mood}
+    if timing_days:
+        index["reply_times"] = timing_days
     from .update import offer_status
     if offered := offer_status(facts, home.install_id()):
         index["update_offer"] = offered

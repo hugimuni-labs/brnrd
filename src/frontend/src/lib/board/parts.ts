@@ -415,6 +415,7 @@ function assemble(index: Index, threads: Map<string, ThreadPart>, loose?: Wish[]
 			if (dated(letter) && !byId.has(letter.id)) byId.set(letter.id, letter);
 	return {
 		goals: index.goals,
+		reply_times: index.reply_times,
 		activity: index.activity,
 		conversation: Object.entries(index.parts)
 			.filter(([name]) => name.startsWith('conversation/'))
