@@ -353,6 +353,25 @@ def test_parked_body_starts_when_its_gauge_refills_before_until(tmp_path, monkey
     assert not loom.errors
 
 
+def test_a_person_speaking_never_truncates_the_config_a_live_speech_thread_reads(tmp_path):
+    """``says`` re-enables the relay on every pull while the loom runs. A truncating
+    rewrite let the speech thread read an empty config.toml and refuse the park
+    notice for good ("no channel relay; enabled: (none)", run 48934534024)."""
+    from brr.loom.runtime.home import Home
+    from connector_support import enable
+    home = Home(tmp_path / "home")
+    enable(home)
+    config = home.root / "loom/config.toml"
+    carries = home.root / "loom/connectors/relay/carries"
+    before = (config.stat().st_ino, config.stat().st_mtime_ns, carries.stat().st_ino)
+    enable(home)
+    assert (config.stat().st_ino, config.stat().st_mtime_ns, carries.stat().st_ino) == before
+    enable(home, names=("relay",))
+    assert config.stat().st_ino != before[0]  # replaced whole, never rewritten in place
+    assert config.read_text().count("connectors =") == 1
+    assert 'connectors = ["relay"]' in config.read_text()
+
+
 def test_letter_during_park_is_kept_without_another_notice_and_wake_starts_the_leased_body(tmp_path, monkeypatch):
     starts = tmp_path / "home/starts"
     home = _parked_home(tmp_path, monkeypatch, run=_claude_starts(starts))

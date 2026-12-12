@@ -23,16 +23,27 @@ append = source.append
 
 
 def enable(home, names=('relay', 'fake')):
+    # Called on every pull, also while a test's loom runs. The speech thread reads
+    # config.toml and carries fresh on each send, and a truncating write left it an
+    # empty file: "no channel relay; enabled: (none)", the send refused for good
+    # (brnrd#3166's run 48934534024). So write only a change, and atomically.
     config = home.root / 'loom/config.toml'
     config.parent.mkdir(parents=True, exist_ok=True)
-    lines = config.read_text().splitlines() if config.exists() else []
-    lines = [l for l in lines if not l.startswith('connectors =')]
-    config.write_text('\n'.join([*lines, 'connectors = ' + json.dumps(list(names))]) + '\n')
+    old = config.read_text() if config.exists() else ''
+    lines = [l for l in old.splitlines() if not l.startswith('connectors =')]
+    text = '\n'.join([*lines, 'connectors = ' + json.dumps(list(names))]) + '\n'
+    if text != old:
+        atomic_write(config, text)
     # A passive local input is a valid folder: the tests drive transport polls.
     local = home.root / 'loom/connectors/relay'
     local.mkdir(parents=True, exist_ok=True)
     for file in ('carries', 'out', 'common.py'):
-        shutil.copy2(FOLDER / file, local / file)
+        target = local / file
+        if target.exists() and target.read_bytes() == (FOLDER / file).read_bytes():
+            continue
+        staged = target.with_name(f'{file}.copy')
+        shutil.copy2(FOLDER / file, staged)
+        staged.replace(target)
     if not (local / 'in').exists():
         (local / 'in').mkdir()
     return home
