@@ -45,10 +45,19 @@ EVENTS_KEEPALIVE_S = 15.0
 MAIN_THREAD = "inbox"
 
 
+#: The iPhone app's own web view holds the phone's key as this cookie (apps/ios BoardWeb.swift), so the board's
+#: pictures, files and event stream load there as they do in a browser. The app sets it in its own cookie store; the
+#: server never sends it. Only these loom routes read it, only an iPhone key passes, and a browser session wins.
+APP_COOKIE = "brnrd_app"
+
+
 def _loom_account(request: Request, db: Session) -> str | None:
     authorization = request.headers.get("authorization")
     if authorization is None:
-        return _account_id(request, db)
+        key = request.cookies.get(APP_COOKIE)
+        if not key or request.cookies.get(request.app.state.settings.session_cookie):
+            return _account_id(request, db)
+        authorization = f"Bearer {key}"
     principal = require_ios(authorization, db)
     home_access.refuse_session(db, request.app.state.settings, principal.account_id)
     return principal.account_id

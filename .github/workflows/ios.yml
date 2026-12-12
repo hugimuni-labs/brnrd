@@ -54,3 +54,19 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/sim" build | tail -n 40
           xcrun simctl install "$UDID" "$RUNNER_TEMP/sim/Build/Products/Debug-iphonesimulator/Brnrd.app"
           xcrun simctl launch "$UDID" dev.brnrd.ios
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+      # What a person sees first, light and dark: a receipt for a change nobody here can open on a phone.
+      - name: Screenshots
+        run: |
+          mkdir -p "$RUNNER_TEMP/shots"
+          for look in light dark; do
+            xcrun simctl ui "$UDID" appearance "$look"
+            xcrun simctl terminate "$UDID" dev.brnrd.ios || true
+            xcrun simctl launch "$UDID" dev.brnrd.ios
+            sleep 6
+            xcrun simctl io "$UDID" screenshot "$RUNNER_TEMP/shots/first-screen-$look.png"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-screenshots
+          path: ${{ runner.temp }}/shots

@@ -23,6 +23,8 @@
 	} from '$lib/connect';
 	import MessengerDoors from '$lib/MessengerDoors.svelte';
 	import { fetchRepos, type MessengerDoor } from '$lib/repos';
+	// The iPhone app's scheme (apps/ios Info.plist): its sign-in sheet closes on it, and plain Safari opens the app.
+	const IOS_RETURN = 'brnrd://paired';
 
 	// The merged single-screen connect flow. Handles three phases in-place:
 	//
@@ -190,7 +192,9 @@
 			if (result.ok) {
 				approvedLoom = loomPair;
 				approved = true;
-				if (iosPair) return;
+				// The app opened this page in its own Safari sheet (apps/ios, ASWebAuthenticationSession), which closes when
+				// it is sent to the app's scheme; the app then reads its key. In plain Safari the link below does the same.
+				if (iosPair) return void (location.href = IOS_RETURN);
 				try {
 					const repos = await fetchRepos(fetch, { accountOnly: true });
 					messengerDoors = repos.messenger_doors ?? null;
@@ -476,7 +480,11 @@
 				{/if}
 			{:else}
 				<!-- Phase 3: done -->
-				{#if approvedLoom}
+				{#if iosPair}
+					<p class="text-sm text-amber-200">This iPhone is connected.</p>
+					<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- the app's own scheme, not a route -->
+					<a class="mt-4 inline-block underline" href={IOS_RETURN}>Back to the app</a>
+				{:else if approvedLoom}
 					<p class="text-sm text-amber-200" data-testid="back-to-terminal">
 						Setup continues in your terminal. You can also connect a phone chat here.
 					</p>

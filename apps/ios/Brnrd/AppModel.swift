@@ -1,7 +1,10 @@
+import AuthenticationServices
 import Foundation
 import Observation
+import SwiftUI
 import UIKit
 import UserNotifications
+import WebKit
 
 enum Place: String, CaseIterable {
     case chat, yours, work, made
@@ -45,12 +48,12 @@ final class AppModel {
     var quietOn = Quiet.on
     var quietStart = Quiet.start
     var quietEnd = Quiet.end
-    var reading = "inbox"
-    var boards: [Place: API.LoomView] = [:]
-    var boardFailed: Set<Place> = []
-    var hidden: Set<String> = []
-    var composeExtra: [String: API.JSONValue] = [:]
+    /// The board's web view: it can go back (a page opened from the board), or its first open found no network.
+    var boardBack = false
+    var boardFailed = false
+    var outside: Outside?
 
+    private(set) var board: BoardHost?
     private var events: Task<Void, Never>?
     private var poll: Task<Void, Never>?
     private var seenAt: Date?
@@ -71,6 +74,7 @@ final class AppModel {
     func start() {
         events?.cancel()
         let current = token
+        if let current, board == nil { board = BoardHost(token: current, model: self) }
         events = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 guard let self, let current else { return }
@@ -94,14 +98,13 @@ final class AppModel {
     func refresh() async {
         guard let token else { return }
         do {
-            let part = try await API(token: token).thread(reading)
+            let part = try await API(token: token).thread("inbox")
             letters = part.letters
             pending.removeAll { held in
                 part.letters.contains { $0.id == held.id || $0.id.hasSuffix(":" + held.id) }
             }
             seenAt = Date()
             stale = nil
-            if place != .chat { await loadBoard(place) }
         } catch let failure as API.Failure where failure.unauthorized {
             signedOut()
         } catch {
@@ -113,123 +116,83 @@ final class AppModel {
         }
     }
 
-    func beginPair() {
+    /// The Connect page in an in-app Safari sheet that shares his brnrd.dev sign-in. Approving the phone sends the
+    /// sheet to `brnrd://paired`, which closes it; the poll then reads the key. Closing the sheet by hand asks once more.
+    func signIn(with session: WebAuthenticationSession) async {
         poll?.cancel()
         note = nil
-        poll = Task { [weak self] in
-            guard let self else { return }
+        do {
+            let started = try await API(token: "").startPair(label: UIDevice.current.name)
+            guard let url = URL(string: started.pairURL) else {
+                throw API.Failure(unauthorized: false, text: "the server sent no sign-in page")
+            }
+            pairCode = started.pairCode
+            pairing = "Approve this phone on brnrd.dev."
+            let deadline = Clock.parse(started.expiresAt) ?? Date().addingTimeInterval(600)
+            poll = Task { [weak self] in
+                await self?.awaitKey(code: started.pairCode, secret: started.pollSecret, until: deadline)
+            }
             do {
-                let started = try await API(token: "").startPair(label: UIDevice.current.name)
-                pairCode = started.pairCode
-                pairing = "Approve this phone on the page that opened, then come back."
-                if let url = URL(string: started.pairURL) {
-                    await UIApplication.shared.open(url)
-                }
-                let deadline = Clock.parse(started.expiresAt) ?? Date().addingTimeInterval(600)
-                while !Task.isCancelled, Date() < deadline {
-                    try await Task.sleep(for: .seconds(2.5))
-                    let answer = try await API(token: "").poll(code: started.pairCode, secret: started.pollSecret)
-                    if answer.status == "paired", let raw = answer.appToken {
-                        Session.save(raw)
-                        token = raw
-                        pairing = nil
-                        pairCode = nil
-                        start()
-                        await registerIfKnown()
-                        return
-                    }
-                }
-                pairing = nil
-                note = "The sign-in page expired. Try again."
-            } catch let failure as API.Failure {
-                pairing = nil
-                note = failure.text
+                _ = try await session.authenticate(
+                    using: url, callbackURLScheme: "brnrd", preferredBrowserSession: .shared
+                )
+                await pollOnce(code: started.pairCode, secret: started.pollSecret)
             } catch {
-                if Task.isCancelled { return }
-                pairing = nil
-                note = "Could not reach brnrd.dev."
+                if await pollOnce(code: started.pairCode, secret: started.pollSecret) { return }
+                if token == nil { cancelPair() }
             }
-        }
-    }
-
-    /// The view for one tab. A failure with nothing already drawn leaves the website in place.
-    func loadBoard(_ place: Place, markSeen: Bool = false) async {
-        guard let token, place != .chat else { return }
-        do {
-            let screen = try await API(token: token).loomView(place.rawValue)
-            guard screen.v == 1, screen.view == place.rawValue else {
-                markFailed(place)
-                return
-            }
-            let previous = boards[place]
-            var next = boards
-            next[place] = screen
-            boards = next
-            if previous != screen { hidden = [] }
-            var failed = boardFailed
-            failed.remove(place)
-            boardFailed = failed
-            if markSeen { try? await API(token: token).seen(place.rawValue) }
-        } catch let failure as API.Failure where failure.unauthorized {
-            signedOut()
-        } catch is CancellationError {
-            return
-        } catch let url as URLError where url.code == .cancelled {
-            return
-        } catch {
-            if boards[place] == nil { markFailed(place) }
-        }
-    }
-
-    func openThread(_ id: String) async {
-        reading = id
-        place = .chat
-        await refresh()
-    }
-
-    func beginCompose(_ fields: [String: API.JSONValue]) {
-        var extra = fields
-        if let text = extra.removeValue(forKey: "draft")?.string {
-            draft = text
-        }
-        composeExtra = extra
-    }
-
-    var composeWish: String? { composeExtra["wish"]?.string }
-
-    func perform(_ action: API.LoomAction, on row: API.LoomRow) async {
-        guard let token, let path = action.post else { return }
-        do {
-            try await API(token: token).post(path: path, json: action.body ?? [:])
-            if action.hides == true {
-                var next = hidden
-                next.insert(row.key)
-                hidden = next
-            }
-            note = nil
-        } catch let failure as API.Failure where failure.unauthorized {
-            signedOut()
         } catch let failure as API.Failure {
+            pairing = nil
             note = failure.text
         } catch {
-            note = "Could not send."
+            pairing = nil
+            note = "Could not reach brnrd.dev."
         }
     }
 
-    func usesWeb(_ place: Place) -> Bool {
-        place != .chat && boardFailed.contains(place)
+    private func awaitKey(code: String, secret: String, until deadline: Date) async {
+        while !Task.isCancelled, Date() < deadline, token == nil {
+            if await pollOnce(code: code, secret: secret) { return }
+            try? await Task.sleep(for: .seconds(2))
+        }
+        if !Task.isCancelled, token == nil {
+            pairing = nil
+            pairCode = nil
+            note = "The sign-in page expired. Try again."
+        }
     }
 
-    private func markFailed(_ place: Place) {
-        var next = boardFailed
-        next.insert(place)
-        boardFailed = next
+    @discardableResult
+    private func pollOnce(code: String, secret: String) async -> Bool {
+        if token != nil { return true }
+        guard let answer = try? await API(token: "").poll(code: code, secret: secret),
+              answer.status == "paired", let raw = answer.appToken
+        else { return false }
+        guard token == nil else { return true }
+        Session.save(raw)
+        token = raw
+        pairing = nil
+        pairCode = nil
+        poll?.cancel()
+        start()
+        await registerIfKnown()
+        return true
     }
 
     func cancelPair() {
         poll?.cancel()
         pairing = nil
         pairCode = nil
+    }
+
+    /// A link off the board: a page on another host opens in Safari's sheet; a page that needs his browser sign-in,
+    /// or a link that is not a web page, goes to the system.
+    func openOutside(_ url: URL) {
+        if ["http", "https"].contains(url.scheme ?? ""), url.host() != API.host.host() {
+            outside = Outside(url: url)
+        } else {
+            UIApplication.shared.open(url)
+        }
     }
 
     func send() async {
@@ -251,10 +214,9 @@ final class AppModel {
             for item in attachments {
                 files.append(try await api.upload(name: item.name, mime: item.mime, data: item.data))
             }
-            let sent = try await api.sendLetter(text: text, re: nil, files: files, extra: composeExtra)
+            let sent = try await api.sendLetter(text: text, re: nil, files: files)
             draft = ""
             attachments = []
-            composeExtra = [:]
             note = nil
             pending.append(API.Letter(
                 id: sent.id, at: iso(Date()), from: "person", body: text.isEmpty ? nil : text,
@@ -298,6 +260,7 @@ final class AppModel {
         if category == "brnrd.open", alert == "Work is ready", let ref {
             place = .work
             boardWish = ref
+            if let token { await board?.open(token: token, wish: ref) }
         } else {
             place = .chat
             focus = letter
@@ -364,6 +327,7 @@ final class AppModel {
         }
     }
 
+    /// Everything the session held goes: the key, the chat, and the board's page, parts, cookie and worker.
     private func signedOut() {
         events?.cancel()
         poll?.cancel()
@@ -376,11 +340,13 @@ final class AppModel {
         stale = nil
         machine = nil
         pairing = nil
-        reading = "inbox"
-        boards = [:]
-        boardFailed = []
-        hidden = []
-        composeExtra = [:]
+        board = nil
+        boardBack = false
+        boardFailed = false
+        boardWish = nil
+        place = .chat
+        let store = WKWebsiteDataStore.default()
+        store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {}
     }
 
     private func stuck(_ machine: API.Machine?) -> String? {

@@ -1,6 +1,10 @@
 # brnrd on the iPhone
 
-A thin native shell. Chat, Yours, Work and Made are native. Yours, Work and Made draw the view the server computed (`GET /v1/loom/view/{name}`), sections and rows in the order sent, and the website stays behind a tab whose view did not load. The app does not sort or label them. Sign-in is the Connect page; the bearer token stays in the Keychain. An alert carries only its kind: the app fetches the letter over the authenticated API.
+A thin native shell around the server's board. Yours, Work and Made are brnrd.dev's board in one web view that lives as long as the session: one UI codebase, so a web change reaches the phone at its next open. The phone's key rides as the `brnrd_app` cookie on `/v1/loom/*` (set in the app's own cookie store), so pictures, files and the event stream load as in a browser. brnrd.dev is the app's bound domain (`WKAppBoundDomains`), which lets the board's service worker keep its page on the phone: the board opens on the last state it held, with no network, and says how old it is. Links off brnrd.dev open in Safari's sheet; the account page opens in Safari, where you are signed in.
+
+Native where the phone needs it: Chat (the inbox conversation), alerts, the share sheet, sign-in and settings. Sign-in is the Connect page in an in-app Safari sheet that shares your brnrd.dev sign-in and closes itself when you approve the phone; the key stays in the Keychain. An alert carries only its kind: the app fetches the letter over the authenticated API. Signing out clears the key and everything the web view held.
+
+The split (what is stored, how stale state is marked, what a tap does offline) is in the self, `threads/ios-app`.
 
 CI compiles it unsigned on every change here (`.github/workflows/ios.yml`). It needs Xcode 16 or later and runs on iOS 17 or later.
 
@@ -15,7 +19,7 @@ About ten minutes the first time. A free Apple ID is enough: the Debug build car
 5. On the iPhone: Settings, Privacy & Security, Developer Mode, on. It restarts.
 6. In Xcode, choose your iPhone in the bar at the top, then press Run (the triangle, or Cmd R).
 7. With a free Apple ID the first launch is refused. On the iPhone: Settings, General, VPN & Device Management, your Apple ID, Trust. Then open brnrd.
-8. In the app, tap Sign in. Safari opens brnrd.dev: approve the phone there, then come back to the app.
+8. In the app, tap Sign in. A Safari sheet opens brnrd.dev (sign in with GitHub if it asks). Tap Connect iPhone: the sheet closes and the app opens on the board.
 
 If Xcode says the bundle id `dev.brnrd.ios` is not available, change it in step 3 to something of your own, like `dev.brnrd.ios.arseni`, and the Share one to the same plus `.share`.
 

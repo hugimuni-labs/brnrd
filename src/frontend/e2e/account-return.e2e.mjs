@@ -161,6 +161,11 @@ test('iPhone pairing names the iPhone before and after approval', async () => {
 		await B.page.getByRole('button', { name: 'Connect iPhone', exact: true }).click();
 		await B.page.getByRole('heading', { name: 'Your iPhone is connected', exact: true }).waitFor();
 		equal(await B.page.title(), 'iPhone connected · brnrd');
+		// the app's sign-in sheet closes on its scheme; plain Safari gets a link back
+		equal(
+			await B.page.getByRole('link', { name: 'Back to the app', exact: true }).getAttribute('href'),
+			'brnrd://paired'
+		);
 		equal(B.errors.length, 0);
 	} finally {
 		await B.close();

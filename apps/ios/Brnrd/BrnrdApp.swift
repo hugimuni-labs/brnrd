@@ -10,7 +10,6 @@ struct BrnrdApp: App {
     var body: some Scene {
         WindowGroup {
             RootView(model: model)
-                .preferredColorScheme(.dark)
         }
     }
 }
