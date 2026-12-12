@@ -367,6 +367,10 @@ def _answer(asked: list[Wish], letters: dict, ordered: list[Fact]) -> None:
             re = str(letter.data.get("re") or "")
             replies = re == ask.id or ask.id in raised.get(re, ())
             if _person(letter):
+                # A reminder can carry several existing asks. Its reply is
+                # evidence to review, and a stamp (above) is what answers one.
+                if ask.id in raised.get(re, ()) and letters[re].data.get("review_asks"):
+                    return False
                 return replies or ask.id in (letter.data.get("links") or ())
             # A thread asked onward answers only by replying: a mention is not an answer.
             # The home thread relays to the person and never answers for them.

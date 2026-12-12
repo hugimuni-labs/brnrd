@@ -68,8 +68,53 @@ def choices_of(choices, ask_for: str | None = "") -> list[str]:
     return words
 
 
-def _asks(found: dict, links) -> list:
+def linked_asks(found: dict, links) -> list:
     return [found[i] for i in links if i in found and found[i].open and found[i].sender == "resident"]
+
+
+def recent_by_person(home, facts, found, people, now: datetime | None = None) -> dict[str, list[str]]:
+    """Each person's eight latest raises of still-open asks, across enrolled channels."""
+    from .connector import person_dm
+    from .dispositions import is_person
+    from .ledger import kind_facts
+
+    now = now or datetime.now(timezone.utc)
+    cutoff = now - timedelta(days=7)
+    open_ids = {ask.id for ask in linked_asks(found, found)}
+    if not open_ids:
+        return {}
+    channels = {}
+    raised: dict[str, dict[str, datetime]] = {}
+    for letter in kind_facts(facts, "letter"):
+        channel = str(letter.data.get("to") or "")
+        if not is_channel(channel) or is_person(letter):
+            continue
+        ids = open_ids.intersection(_links(letter.data))
+        if not ids:
+            continue
+        at = datetime.fromisoformat(letter.at)
+        if not cutoff <= at <= now:
+            continue
+        if channel not in channels:
+            channels[channel] = person_dm(home, channel)
+        person = channels[channel]
+        if person not in people:
+            continue
+        times = raised.setdefault(person, {})
+        for ident in ids:
+            times[ident] = max(at, times.get(ident, at))
+
+    result = {}
+    for person, times in raised.items():
+        ordered = sorted(times, key=lambda ident: (times[ident], ident), reverse=True)
+        rows = ["recent open asks raised to this person (last 7 days):"]
+        for ident in ordered[:8]:
+            ask = found[ident]
+            rows.append(f'  {ident} · thread:{ask.thread} · "{ask.line}"')
+        if len(ordered) > 8:
+            rows.append(f"  {len(ordered) - 8} more")
+        result[person] = rows
+    return result
 
 
 def about(found: dict, thread: str | None, links) -> list[str]:
@@ -148,7 +193,7 @@ def capture(facts, *, by: str, thread: str | None, main: str, body: str, links, 
     if not asked or thread is None:
         return None
     found = wishes(facts)
-    if _asks(found, links):
+    if linked_asks(found, links):
         return None
     parent = ask_for
     if parent is None:
@@ -233,11 +278,11 @@ def refuse(facts, room: Path, links, now: datetime | None = None) -> None:
     """Raise ``RaiseError`` when a linked ask is unchanged and was raised under a day ago."""
     from .wishes import wishes
     now = now or datetime.now(timezone.utc)
-    for ask in _asks(wishes(facts), links):
+    for ask in linked_asks(wishes(facts), links):
         last = last_raise(facts, room, ask.id)
         if last is not None and now - last < RAISE_GAP and not moved(facts, ask, last):
             again = (last + RAISE_GAP).strftime("%Y-%m-%d %H:%MZ")
             raise RaiseError(
                 f"send: {ask.id} was raised at {last.strftime('%Y-%m-%d %H:%MZ')} and nothing moved since; "
                 f"raise it again after {again}, or when it moves (a letter of theirs, a new rec), "
-                "or drop the &ref")
+                "or remove the ask ID from the letter")
