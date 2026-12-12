@@ -1134,7 +1134,9 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         found = all_wishes(facts)
         links.extend(a.id for a in linked_asks(found, refs_mod.bare_asks(body)) if a.id not in links)
         named_asks = linked_asks(found, links)
-        review_asks = bool(named_asks)
+        # Only the send verb asks the resident to review a reply. The ask
+        # verb's own card still treats a native reply as its answer.
+        review_asks = not_answer is not None and bool(named_asks)
         if echo is not None:
             echo.extend(f'linked {a.id}: "{a.line}"' for a in named_asks)
         try:
