@@ -87,6 +87,103 @@ test('phone goals and every Yours and Made section keep their content height', a
 	}
 });
 
+test('phone goal attempts line sits inside its row, under the goal text, above the next row', async () => {
+	const parts = fixture();
+	const attempt = (wish, overdue) => ({
+		wish,
+		line: 'Free watched first runs with the three warm leads',
+		expect: 'one call booked within seven days of the send',
+		by: '2026-12-18T00:00:00Z',
+		cost: 'two evenings',
+		because: 'they said yes',
+		overdue,
+		moved: 0
+	});
+	const verdict = (wish, hit) => ({
+		wish,
+		line: 'Cold mail',
+		expect: 'one person names a task',
+		by: '2026-12-12T00:00:00Z',
+		verdict: 'stop',
+		hit,
+		came: 'two replies, both no',
+		at: '2026-12-13T12:00:00Z'
+	});
+	const stands =
+		'A long standing description that must occupy two full lines on a phone, with more words to fill the second line.';
+	parts.index.goals = [
+		{
+			id: 'growth',
+			stands,
+			next: '',
+			now: '',
+			stake: '',
+			trying: [attempt('w-a', true), attempt('w-b', false)],
+			judged: [verdict('w-c', false), verdict('w-d', true)],
+			score: { judged: 3, hit: 1 }
+		},
+		{
+			id: 'earning',
+			stands,
+			next: '',
+			now: '',
+			stake: '',
+			trying: [],
+			judged: [],
+			score: { judged: 0, hit: 0 }
+		},
+		// from a loom before attempts: no line at all
+		{ id: 'ownership', stands, next: '', now: '', stake: '' }
+	];
+	const B = await open({ parts: reindex(parts), viewport, browserType: webkit });
+	try {
+		const list = B.page.locator('#overview .messages');
+		const goals = list.locator('.phone-goal');
+		equal(await goals.count(), 3);
+		await shot(B.page, 'goal-attempts');
+		const boxes = await goals.evaluateAll((els) =>
+			els.map((el) => {
+				const box = (e) => {
+					if (!e) return null;
+					const r = e.getBoundingClientRect();
+					return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, h: r.height };
+				};
+				return {
+					row: box(el),
+					stands: box(el.querySelector('.goal-stands')),
+					attempts: box(el.querySelector('.goal-attempts'))
+				};
+			})
+		);
+		const [growth, earning, ownership] = boxes;
+		ok(growth.attempts && earning.attempts, 'both goals with attempts draw the line');
+		equal(ownership.attempts, null, 'a goal from a loom before attempts draws none');
+		equal(
+			await goals.nth(0).locator('.goal-attempts').textContent(),
+			'1 overdue · 1 trying · came true 1 of 3'
+		);
+		equal(await goals.nth(1).locator('.goal-attempts').textContent(), 'no open attempt');
+		for (const g of [growth, earning]) {
+			const { row, stands: s, attempts: a } = g;
+			ok(a.h > 0, `attempts line has height: ${JSON.stringify(a)}`);
+			ok(a.top + 1 >= s.bottom, `attempts line under the goal text: ${JSON.stringify(g)}`);
+			ok(
+				a.top + 1 >= row.top && a.bottom <= row.bottom + 1,
+				`attempts line inside its row: ${JSON.stringify(g)}`
+			);
+			ok(a.left + 1 >= row.left && a.right <= row.right + 1, 'attempts line within the width');
+		}
+		for (let i = 1; i < boxes.length; i++)
+			ok(
+				boxes[i - 1].row.bottom <= boxes[i].row.top + 1,
+				`goal row ${i} starts below row ${i - 1}`
+			);
+		await contained(list, '.phone-goal');
+	} finally {
+		await B.close();
+	}
+});
+
 test('phone draft save failure leaves a usable write box and a separate status line', async () => {
 	const B = await open({ viewport, browserType: webkit });
 	try {

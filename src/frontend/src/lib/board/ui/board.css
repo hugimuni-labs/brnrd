@@ -2275,12 +2275,15 @@
 /* Only a mounted phone board locks the document; account and other pages keep their scrolling. */
 html.phone-board,
 html.phone-board body {
-	overflow: hidden;
-	overscroll-behavior: none;
-}
-html.phone-board body {
+	/* Lock the scroll root too: overflow:hidden on a layout-height body still lets iOS pan it for the caret. */
 	position: fixed;
-	inset: 0;
+	top: 0;
+	left: 0;
+	width: 100%;
+	height: var(--phone-height, 100dvh);
+	min-height: 0;
+	overflow: clip;
+	overscroll-behavior: none;
 }
 @media (max-width: 799px) {
 	.brd {

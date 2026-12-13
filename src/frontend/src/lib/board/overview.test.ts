@@ -1,6 +1,15 @@
 import { test } from 'node:test';
 import { deepEqual, equal } from 'node:assert/strict';
-import { activityLine, goalLines, marksByWish, ROW_MARK, rows, working } from './overview.ts';
+import {
+	activityLine,
+	attemptLines,
+	attemptSummary,
+	goalLines,
+	marksByWish,
+	ROW_MARK,
+	rows,
+	working
+} from './overview.ts';
 import type { Goal, Thread, Wish } from './types.ts';
 
 const thread = (id: string, extra: Partial<Thread> = {}): Thread => ({ id, ...extra });
@@ -144,4 +153,82 @@ test('every wish carries the mark its thread row draws, so a goal lists them in 
 			['w-3', 'due']
 		]
 	);
+});
+
+test('a goal shows its attempts: overdue first, what each expects, the verdicts, the count; deliveries as sent', () => {
+	const goal = {
+		id: 'growth',
+		trying: [
+			{
+				wish: 'w-runs',
+				line: 'Free runs',
+				expect: '1 call booked',
+				by: '2026-12-26T00:00:00Z',
+				cost: '0 euros',
+				because: 'they said yes',
+				overdue: false,
+				moved: 1,
+				sent: ''
+			},
+			{
+				wish: 'w-notes',
+				line: '14 cold notes',
+				expect: '2 people name a task',
+				by: '2026-12-16T00:00:00Z',
+				cost: '2 hours',
+				because: 'b',
+				overdue: true,
+				moved: 0,
+				sent: '2026-12-14T09:00:00Z'
+			}
+		],
+		judged: [
+			{
+				wish: 'w-hero',
+				line: 'Reddit posts',
+				expect: 'e',
+				by: 'b',
+				verdict: 'stop',
+				hit: false,
+				came: 'read as ads',
+				at: '2026-12-10T00:00:00Z',
+				sent: '2026-12-04T00:00:00Z'
+			}
+		],
+		score: { judged: 3, hit: 1 },
+		unexpected: 2
+	} as unknown as Goal;
+	deepEqual(
+		attemptLines(goal).map((l) => [l.kind, l.text]),
+		[
+			['overdue', 'Overdue · 14 cold notes · expected 2 people name a task by 12-16 · sent 12-14'],
+			[
+				'trying',
+				'Trying · Free runs · expects 1 call booked by 12-26 · cost 0 euros · moved 1× before judging'
+			],
+			[
+				'verdict',
+				'Stopped · Reddit posts · did not come true: read as ads (sent 12-04, judged 12-10)'
+			],
+			['score', 'Judged 3 · came true 1'],
+			['unexpected', '2 linked with no expectation']
+		]
+	);
+	equal(attemptSummary(goal), '1 overdue · 1 trying · came true 1 of 3');
+});
+
+test('a goal with nothing being tried asks for an attempt; a loom before attempts shows nothing', () => {
+	const empty = {
+		id: 'earning',
+		trying: [],
+		judged: [],
+		score: { judged: 0, hit: 0 }
+	} as unknown as Goal;
+	deepEqual(attemptLines(empty), [
+		{ kind: 'none', text: 'No open attempt: what are we trying, and what do we expect?' }
+	]);
+	equal(attemptSummary(empty), 'no open attempt');
+	const old = { id: 'earning' } as unknown as Goal;
+	deepEqual(attemptLines(old), []);
+	equal(attemptSummary(old), '');
 });

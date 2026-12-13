@@ -2,6 +2,7 @@
 	import Mark from '../../Mark.svelte';
 	import { placeWord, type PlaceMark } from '../../marks.ts';
 	import { placesOrder } from '../focus.ts';
+	import { attemptSummary } from '../overview.ts';
 	import YoursCard from './YoursCard.svelte';
 	import Made from './Made.svelte';
 	import { isSent, madeFromView, madeRows, type MadeRow } from '../made.ts';
@@ -122,6 +123,7 @@
 				<b><Mark m={{ kind: 'goal', state: 'one' }} /> {goal.id}</b>
 				<span class="goal-stands">{goal.stands || goal.now}</span>
 				<small>{goal.moved ? age(goal.moved) + ' · ' : ''}you {count(goal.id)}</small>
+				{#if attemptSummary(goal)}<span class="goal-attempts">{attemptSummary(goal)}</span>{/if}
 			</button>
 		{/each}
 		{#each visibleGroups as { goal, rows }, index (goal)}
@@ -270,6 +272,12 @@
 		align-self: center;
 	}
 	.phone-goal small {
+		color: #555;
+	}
+	.goal-attempts {
+		grid-row: 3;
+		grid-column: 1 / -1;
+		font-size: 12px;
 		color: #555;
 	}
 	.phone-feed .clear {

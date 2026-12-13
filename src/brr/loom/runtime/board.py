@@ -1472,7 +1472,8 @@ def _attempt_rows(goal: str, told: dict, linked: list, now: float) -> dict:
             if a.get("judged"):
                 judged.append({"wish": w.id, "line": w.line, "expect": a["expect"], "by": a["by"],
                                "verdict": a["judged"].get("verdict", ""), "hit": bool(a["judged"].get("hit")),
-                               "came": a["judged"].get("came", ""), "at": _iso(a["judged"]["at"])})
+                               "came": a["judged"].get("came", ""), "at": _iso(a["judged"]["at"]),
+                               "sent": _sent(w, a)})
             elif i == len(w.attempts) - 1:
                 try:
                     due = datetime.fromisoformat(a["by"].replace("Z", "+00:00")).timestamp()
@@ -1480,13 +1481,22 @@ def _attempt_rows(goal: str, told: dict, linked: list, now: float) -> dict:
                     due = now
                 trying.append({"wish": w.id, "line": w.line, "expect": a["expect"], "by": a["by"],
                                "cost": a["cost"], "because": a["because"], "overdue": now >= due,
-                               "moved": sum(1 for b in w.attempts[:i] if not b.get("judged"))})
+                               "moved": sum(1 for b in w.attempts[:i] if not b.get("judged")),
+                               "sent": _sent(w, a)})
     judged.sort(key=lambda j: j["at"], reverse=True)
     trying.sort(key=lambda t: (not t["overdue"], t["by"]))
     expected = {t["wish"] for t in trying}
     return {"trying": trying, "judged": judged[:3],
             "score": {"judged": len(judged), "hit": sum(1 for j in judged if j["hit"])},
             "unexpected": sum(1 for w in linked if w.open and w.id not in expected and not w.attempt_open)}
+
+
+def _sent(w, a: dict) -> str:
+    """When the attempt's work was delivered: its wish's newest delivery after the attempt began and
+    before its verdict; empty while nothing is. Shown under the attempt, never counted as progress."""
+    end = (a.get("judged") or {}).get("at") or "￿"
+    ats = [r["at"] for r in w.results if r.get("delivered") and a["at"] <= r["at"] <= end]
+    return _iso(max(ats)) if ats else ""
 
 
 def goal_blocker(goals: list[dict], told: dict, waits: dict[str, str], thread: str, home_thread: str) -> str:
