@@ -2272,10 +2272,40 @@
 .brd #compose textarea {
 	min-width: 0;
 }
+/* Only a mounted phone board locks the document; account and other pages keep their scrolling. */
+html.phone-board,
+html.phone-board body {
+	overflow: hidden;
+	overscroll-behavior: none;
+}
+html.phone-board body {
+	position: fixed;
+	inset: 0;
+}
 @media (max-width: 799px) {
+	.brd {
+		position: fixed;
+		top: var(--visible-top, 0px);
+		left: 0;
+		right: 0;
+		height: var(--visible-height, 100dvh);
+		overflow: hidden;
+		overscroll-behavior: none;
+	}
+	.brd > .write-area {
+		padding-bottom: var(--keyboard-safe-bottom, env(safe-area-inset-bottom));
+	}
 	.brd .draft-shelf {
 		--draft-row-height: 45px;
 		padding-inline: 8px;
+		max-height: min(220px, max(0px, calc((var(--visible-height, 100dvh) - 300px) / 2)));
+		overflow-y: auto;
+		overscroll-behavior: contain;
+	}
+	.brd #compose textarea {
+		/* Leave room for the header, photo, draft shelf and controls when the keyboard opens. */
+		max-height: max(46px, calc(var(--visible-height, 100dvh) - 340px));
+		overscroll-behavior: contain;
 	}
 	.brd .draft-row button,
 	.brd .draft-count {
@@ -2284,8 +2314,8 @@
 	.brd #compose button {
 		padding-inline: 8px;
 	}
-	/* From the second line (Composer's `multi`) the box is a row of its own and the buttons one row beneath it, in the
-	   same order: the face and + at the left, stash and send at the right. */
+	/* A stable phone layout: the box above, face and + at the left, drafts/stash and send at the right.
+	   A kept-draft count must never push send alone onto a third row. */
 	.brd #compose {
 		flex-wrap: wrap;
 	}
@@ -2295,13 +2325,11 @@
 		order: 1;
 	}
 	.brd #compose .say-wrap {
-		min-width: min(160px, 100%);
-	}
-	.brd #compose.multi .say-wrap {
+		min-width: 0;
 		order: -1;
 		flex-basis: 100%;
 	}
-	.brd #compose.multi .attach {
+	.brd #compose .attach {
 		margin-right: auto;
 	}
 }
@@ -2670,8 +2698,9 @@
 		z-index: 30;
 		left: 0;
 		right: 0;
-		bottom: 0;
-		top: 0;
+		bottom: auto;
+		top: var(--visible-top, 0px);
+		height: var(--visible-height, 100dvh);
 		overscroll-behavior: contain;
 		background: #fff;
 		overflow: hidden;
@@ -2692,7 +2721,7 @@
 	}
 	.brd .as-sheet > .write-area {
 		background: white;
-		padding-bottom: env(safe-area-inset-bottom);
+		padding-bottom: var(--keyboard-safe-bottom, env(safe-area-inset-bottom));
 	}
 	.brd .sheet-call {
 		margin-bottom: 12px;
@@ -2871,7 +2900,7 @@
 	padding: 0;
 }
 .brd .conversation-sheet > .write-area {
-	padding-bottom: env(safe-area-inset-bottom);
+	padding-bottom: var(--keyboard-safe-bottom, env(safe-area-inset-bottom));
 }
 .brd .chat-page {
 	display: block;
@@ -2902,7 +2931,9 @@
 	}
 	/* a full screen, the way a thread opens */
 	.brd .conversation-sheet {
-		top: 0;
+		top: var(--visible-top, 0px);
+		bottom: auto;
+		height: var(--visible-height, 100dvh);
 		border: 0;
 		box-shadow: none;
 	}

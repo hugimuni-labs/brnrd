@@ -207,6 +207,19 @@
 		border-color: transparent;
 		color: #666;
 	}
+	@media (max-width: 799px) {
+		.phone-places {
+			flex-wrap: wrap;
+			gap: 4px;
+			padding: 6px;
+		}
+		.phone-places button {
+			flex: 1 0 auto;
+		}
+		.phone-places .app-settings {
+			flex: 1 0 auto;
+		}
+	}
 	.phone-places .new {
 		font-style: normal;
 		font-size: 12px;
