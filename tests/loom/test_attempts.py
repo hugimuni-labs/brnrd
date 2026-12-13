@@ -149,6 +149,17 @@ def test_an_open_attempt_is_never_dropped_or_unlinked_unjudged(goal_command, cap
     assert run("w-runs", "--goal", "none") == 0
 
 
+def test_an_open_attempt_is_never_closed_as_a_duplicate_unjudged(goal_command, capsys):
+    run("w-runs", "--goal", "growth", *four())
+    before = goal_command.facts()
+    assert run("w-runs", "--same-as", "w-hero") == 1
+    assert "--same-as: w-runs has an open attempt under goal growth: judge it first" in capsys.readouterr().err
+    assert goal_command.facts() == before
+    run("w-runs", "--judge", "stop", "--came", "the same ask as w-hero", "--hit", "no")
+    assert run("w-runs", "--same-as", "w-hero") == 0
+    assert not wishes(goal_command.facts())["w-runs"].open
+
+
 def test_an_open_attempt_is_never_left_behind_by_a_link_to_another_goal(goal_command, monkeypatch, capsys):
     monkeypatch.setattr(idle, "active_goals", lambda home: [GOAL, {**GOAL, "id": "earning"}])
     run("w-runs", "--goal", "growth", *four())

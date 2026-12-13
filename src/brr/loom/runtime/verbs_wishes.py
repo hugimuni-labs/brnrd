@@ -425,6 +425,10 @@ def _merge(home, facts, args, by) -> int:
         raise ValueError(f"--same-as: {dup.id} is {dup.state} already")
     if not found[keep].open:
         raise ValueError(f"--same-as: {keep} is {found[keep].state}; reopen it, or merge the other way")
+    if by.startswith("strand:") and dup.attempt_open:
+        raise ValueError(f"--same-as: {dup.id} has an open attempt under goal {dup.attempt['goal']}: "
+                         f"judge it first (wish {dup.id} --judge stop --came \"…\" --hit yes|no), "
+                         "so an attempt is never closed unjudged")
     if not args.force:
         waiters = wish_waiters(home, facts, found, dup.id, datetime.now(timezone.utc))
         if waiters:
