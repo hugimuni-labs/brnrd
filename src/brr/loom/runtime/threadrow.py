@@ -60,12 +60,12 @@ def work_row(thread, found, parks=(), *, now=None, person=None, ask_waits=None, 
         return got
     # Failure/owed work must remain visible even with no open wishes or a park.
     if failed or thread.get('owed'):
-        why = board.get('why') or thread.get('blocked_on') or ('failed strand' if failed else 'reply owed')
-        return row('resident', 'the resident: ' + ('failed · ' if failed and not why.lower().startswith('failed') else '') + why, 'mine')
+        why = board.get('why') or thread.get('blocked_on') or ('strand ended' if failed else 'reply owed')
+        return row('resident', ('failed: ' if failed and not why.lower().startswith('failed') else '') + why, 'mine')
     if board.get('ready'):
         if board.get('open') or board.get('waits'):
             return row('person', 'waits for you: to settle', 'due')
-        return row('resident', 'the resident: to settle', 'mine')
+        return row('resident', 'to settle', 'mine')
     calls = [c for c in board.get('calls', []) if not c.get('closed') and not c.get('stale')]
     if calls:
         def call_words(c):
@@ -78,9 +78,12 @@ def work_row(thread, found, parks=(), *, now=None, person=None, ask_waits=None, 
         return waiting([('person', call_words(c)) for c in calls])
     if thread.get('blocked_on'):
         return row('external', 'waits on ' + thread['blocked_on'])
+    # A thread never names itself as what it waits on: its own move is the resident's.
+    self_head = 'thread:' + str(thread.get('id'))
     heads = thread.get('waits_on') or []
     if heads:
-        return waiting([('thread' if h.startswith('thread:') else 'person', h) for h in heads])
+        return waiting([('resident', 'the resident') if h == self_head
+                        else ('thread' if h.startswith('thread:') else 'person', h) for h in heads])
     moved = [found[o['wish']] for o in thread.get('opened_for', []) if o.get('wish') in found
              and found[o['wish']].thread and found[o['wish']].thread != thread['id']
              and found[o['wish']].open and found[o['wish']].state != 'delivered']
@@ -92,7 +95,9 @@ def work_row(thread, found, parks=(), *, now=None, person=None, ask_waits=None, 
         words = read.get('reading', '').removeprefix('waiting:').strip()
         target = found.get(on.removeprefix('wish:')) if on.startswith('wish:') else None
         holder = (ask_waits or {}).get(target.id) if target else None
-        if holder:
+        if holder == self_head or (target and target.thread == thread.get('id') and not holder):
+            pending.append(('resident', f'the resident: {target.line or target.id}'))
+        elif holder:
             pending.append(('thread' if holder.startswith('thread:') else 'person', holder + ': ' + (target.line or target.id)))
         elif target:
             pending.append(('thread' if target.thread else 'resident',
@@ -102,7 +107,7 @@ def work_row(thread, found, parks=(), *, now=None, person=None, ask_waits=None, 
         elif on.startswith('letter:'):
             source = (letter_threads or {}).get(on[7:])
             pending.append(('thread' if source else 'external',
-                            'a reply from ' + source if source else 'the recorded letter'))
+                            'a reply from ' + source if source else 'a reply to a letter not on record'))
         elif on.startswith('at:'):
             try:
                 words = datetime.fromisoformat(on[3:].replace('Z', '+00:00')).astimezone().strftime('%H:%M %Z')
@@ -124,15 +129,17 @@ def work_row(thread, found, parks=(), *, now=None, person=None, ask_waits=None, 
     if refs:
         return waiting([('external', ref) for ref in refs])
     if results:
-        return row('resident', 'the resident: result recorded, not delivered', 'hold')
+        return row('resident', 'result not delivered', 'hold')
     deferred = [w.deferral_line() for w in active if w.deferred(now)]
     if deferred:
         return waiting([('date', text) for text in deferred])
     if active and not remaining and not reported and strands and last in {'idle', 'stopped', 'holding', 'molted'}:
         return row('nobody', 'NOBODY holds the next move', 'mine')
     if board.get('state') == 'mine' or active or reported:
-        why = 'report sent; next move remains with the resident' if reported else board.get('why') or 'record the next move'
-        return row('resident', 'the resident: ' + ('no body · ' if board.get('stall') and not why.lower().startswith('no body') else '') + why, 'mine')
+        why = 'report sent' if reported else board.get('why') or 'record the next move'
+        if board.get('stall') and not why.lower().startswith('no body'):
+            why += ', no body'
+        return row('resident', why, 'mine')
     if last == 'holding':
-        return row('resident', 'the resident: holding; no wait recorded', 'hold')
+        return row('resident', 'holding, no wait recorded', 'hold')
     return row('none', 'quiet')

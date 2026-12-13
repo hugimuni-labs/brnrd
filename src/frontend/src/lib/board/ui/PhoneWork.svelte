@@ -96,15 +96,16 @@
 	>
 		<span class="row-head">
 			<b>{t.id === 'inbox' ? 'Main conversation' : t.id}</b>
+			{#if at}<time datetime={at}>{hm(at)}</time>{/if}
+		</span>
+		<span class="row-state" title={work?.title}>
 			<span
-				title={work?.title}
 				style:color={work?.red || work?.owner === 'nobody' ? '#e34b43' : undefined}
 				style:font-weight={work?.owner === 'nobody' ? 'bold' : undefined}
 				>{work?.line || stateWord(t)}</span
-			>
-			{#if at}<time datetime={at}>{hm(at)}</time>{/if}
+			>{#if work?.plan}
+				<small data-work-plan>{work.plan}</small>{/if}
 		</span>
-		{#if work?.plan}<span data-work-plan>{work.plan}</span>{/if}
 		<span class="row-detail">
 			<span class="headline">{headline}</span>
 		</span>
@@ -225,6 +226,17 @@
 		color: #555;
 		font-size: 11px;
 	}
+	.row-state {
+		min-width: 0;
+		overflow-wrap: anywhere;
+		color: #222;
+		font-size: 12px;
+	}
+	.row-state small {
+		color: #777;
+		font-size: 10px;
+		white-space: nowrap;
+	}
 	.row-head b,
 	.headline {
 		overflow: hidden;
@@ -234,15 +246,7 @@
 	.row-head b {
 		color: var(--thread-colour);
 		font-size: 14px;
-		max-width: 38%;
 		min-width: 0;
-	}
-	.row-head > span {
-		flex: 1;
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
 	}
 	time {
 		flex-shrink: 0;

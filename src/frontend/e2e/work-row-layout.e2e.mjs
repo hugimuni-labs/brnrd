@@ -34,15 +34,31 @@ for (const width of [390, 1440]) {
 			await work.evaluate((list) => (list.scrollTop = 0));
 			const alpha = work.locator('[data-thread="alpha"]');
 			const next = alpha.locator('+ [data-thread]');
-			const head = alpha.locator('.row-head');
-			const state = await head.locator(':scope > span').boundingBox();
-			const stamp = await head.locator('time').boundingBox();
-			const headBox = await head.boundingBox();
-			ok(state && stamp && headBox);
-			ok(state.height <= stamp.height + 1, 'an 88-character state stays on one line');
-			ok(state.x + state.width <= stamp.x, 'the state leaves room for the timestamp');
-			ok(stamp.x + stamp.width <= headBox.x + headBox.width + 1, 'timestamp stays in the row');
-			ok((await head.locator(':scope > span').getAttribute('title')).length > 88);
+			const state = alpha.locator('[title^="waits on you"]');
+			const size = await state.evaluate((el) => ({
+				w: el.clientWidth,
+				sw: el.scrollWidth,
+				h: el.clientHeight,
+				sh: el.scrollHeight
+			}));
+			ok(size.w > 0, 'the state has a box of its own');
+			ok(
+				size.sw <= size.w && size.sh <= size.h + 1,
+				`an 88-character state is clipped: ${JSON.stringify(size)}`
+			);
+			const stateBox = await state.boundingBox();
+			const rowBox = await alpha.boundingBox();
+			ok(
+				stateBox && rowBox && stateBox.width > rowBox.width * 0.9,
+				'the state has the full row width'
+			);
+			ok((await state.getAttribute('title')).length > 88);
+			const headBox = await alpha.locator('.row-head').boundingBox();
+			const stamp = await alpha.locator('.row-head time').boundingBox();
+			ok(
+				headBox && stamp && stamp.x + stamp.width <= headBox.x + headBox.width + 1,
+				'timestamp stays in the row'
+			);
 			const progress = await alpha.locator('.work-rows').boundingBox();
 			const trail = await alpha.locator('.beads').boundingBox();
 			const nextName = await next.locator('.row-head b').boundingBox();

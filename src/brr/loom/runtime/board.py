@@ -1064,6 +1064,33 @@ def _person_owed(facts, home: Home) -> dict[str, bool]:
             if any(_person_side(str(letter.data.get("from") or "")) for letter in letters)}
 
 
+def _reply_holder(facts):
+    """``(thread, id) → who holds the reply`` a ``letter:<id>`` park waits for, from that thread's side.
+
+    The id may name a letter or the note that held one (followed by its ``re``). The holder is the letter's
+    sender; when the thread wrote it itself, its addressee."""
+    from .dispositions import letter_index, resolve
+    index, writers = letter_index(facts), sender_threads(facts)
+    notes = {f.id: f for f in kind_facts(facts, "note")}
+
+    def holder(thread: str, raw: str) -> str | None:
+        ident = resolve(index, raw)
+        if ident is None and raw in notes:
+            ident = resolve(index, str(notes[raw].data.get("re") or ""))
+        if ident is None:
+            return None
+        data = index[ident].data
+        sender = str(data.get("from") or index[ident].by).removeprefix("strand:")
+        sender = writers.get(sender, sender.removeprefix("thread:"))
+        if sender == thread:
+            sender = str(data.get("to") or "").removeprefix("thread:")
+        if sender.startswith("channel:"):
+            return "you"
+        return "the loom" if sender.startswith("loom:") else sender or None
+
+    return holder
+
+
 def board_threads(home: Home, facts, config, person: str | None = None, typed: dict | None = None) -> tuple[dict, dict, list, dict]:
     """``(snapshot, told, letters, wish rows)``: snapshot v1 with each thread's board state, steps and opening."""
     lap = laps("bt")
@@ -1112,7 +1139,7 @@ def board_threads(home: Home, facts, config, person: str | None = None, typed: d
         thread = strand_threads.get(sender)
         if thread and letter.get('to') and letter['to'] not in {thread, 'thread:' + thread} and not letter.get('notice'):
             reported.add(thread)
-    letter_threads = {l['id']: strand_threads.get(str(l.get('from') or '').removeprefix('strand:')) or next(iter(l.get('threads') or []), None) for l in letters}
+    reply_from = _reply_holder(facts)
     row_parks = {}
     row_asks = waits_on(raw, main_snapshot(home))
     for wish, read in unresolved(raw, facts):
@@ -1137,7 +1164,10 @@ def board_threads(home: Home, facts, config, person: str | None = None, typed: d
         if t["board"]["state"] != "settled":
             t["board"].update(marks.get(t["id"], {}))
         from .threadrow import work_row
-        t["work"] = work_row(t, raw, row_parks.get(t["id"], ()), now=now, person=person, ask_waits=row_asks, reported=t["id"] in reported, letter_threads=letter_threads)
+        t["work"] = work_row(t, raw, row_parks.get(t["id"], ()), now=now, person=person, ask_waits=row_asks, reported=t["id"] in reported,
+                             letter_threads={on[7:]: reply_from(t["id"], on[7:])
+                                             for _, read in row_parks.get(t["id"], ())
+                                             if (on := (read.get("wait") or {}).get("on") or "").startswith("letter:")})
         if t["id"] in opened:
             t["opened_at"] = _iso(opened[t["id"]])
     lap("state")

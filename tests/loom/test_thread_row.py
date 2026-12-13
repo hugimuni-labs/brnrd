@@ -47,7 +47,7 @@ def test_person_thread_and_date_are_named():
 def test_a_result_alone_is_not_a_handoff_and_a_working_body_is_not_nobody():
     w = wish(results=[{'at': '2026-12-13T20:00:00Z', 'delivered': False}])
     assert work_row({'id': 'work'}, {w.id: w})['line'] == (
-        'the resident: result recorded, not delivered')
+        'result not delivered')
     assert work_row({'id': 'work', 'strands': [{'state': 'working'}]}, {w.id: w})['owner'] == 'resident'
 
 
@@ -155,6 +155,54 @@ def test_wait_labels_and_holder_cleanup_preserve_a_wishs_words():
                        letter_threads={'s-aaaa-other/one': 'design'})
         assert row['line'] == 'waits on ' + expected
     assert work_row({'id': 'work', 'strands': [{'state': 'failed'}],
-                     'board': {'why': 'failed: restart'}}, {})['line'] == 'the resident: failed: restart'
+                     'board': {'why': 'failed: restart'}}, {})['line'] == 'failed: restart'
     assert work_row({'id': 'work', 'board': {'state': 'mine', 'stall': True,
-                     'why': 'no body, 4 open wishes'}}, {})['line'] == 'the resident: no body, 4 open wishes'
+                     'why': 'no body, 4 open wishes'}}, {})['line'] == 'no body, 4 open wishes'
+
+
+def test_parks_name_the_other_party_and_never_the_thread_itself(tmp_path):
+    from brr.daemon2.facts import Fact
+    from brr.loom.runtime import board
+    from brr.loom.runtime.config import load_config
+    from brr.loom.runtime.home import Home
+    from brr.loom.runtime.ledger import append, read_facts
+    from _step import write_thread
+
+    home = Home(tmp_path / 'home')
+    for name in ('inbox', 'own-wish', 'sent', 'received', 'noted', 'design'):
+        write_thread(home.root, name, '# ' + name, 'answer-fast', wait='0')
+    append(home, Fact(kind='router', by='loom:aaaa', data={'gen': 1}))
+    for thread in ('own-wish', 'sent', 'received', 'noted', 'design'):
+        append(home, Fact(kind='lease', by='loom:aaaa', data={
+            'thread': thread, 'strand': f's-aaaa-{thread}', 'gen': 1, 'install': 'aaaa',
+            'router_gen': 1, 'shell': 'codex', 'core': 'gpt-6.1-sol', 'repos': []}))
+
+    def letter(ident, sender, to):
+        append(home, Fact(kind='letter', by=f'strand:{sender}', id=ident,
+                          data={'id': ident, 'from': sender, 'to': to, 'body': 'x'}))
+
+    letter('s-aaaa-sent/one', 's-aaaa-sent', 'thread:inbox')
+    letter('s-aaaa-design/two', 's-aaaa-design', 'thread:received')
+    letter('s-aaaa-design/three', 's-aaaa-design', 'thread:noted')
+    append(home, Fact(kind='note', by='strand:s-aaaa-noted', id='s-aaaa-noted/held',
+                      data={'gen': '1', 're': 's-aaaa-design/three', 'why': 'holding'}))
+
+    def park(thread, on):
+        wish_id = f'w-{thread}'
+        append(home, Fact(kind='wish', by=f'strand:s-aaaa-{thread}', id=wish_id, data={
+            'wish': wish_id, 'says': [], 'from': 'person', 'line': f'{thread} wish', 'thread': thread, 'parent': 'w-root'}))
+        append(home, Fact(kind='wish.read', by=f'strand:s-aaaa-{thread}', id=f'wish.read:{thread}', data={
+            'wish': wish_id, 'by': 'resident', 'reading': 'waiting: later',
+            'wait': {'thread': thread, 'on': on}}))
+
+    park('own-wish', 'wish:w-own-wish')
+    park('sent', 'letter:s-aaaa-sent/one')
+    park('received', 'letter:s-aaaa-design/two')
+    park('noted', 'letter:s-aaaa-noted/held')
+
+    snapshot, *_ = board.board_threads(home, read_facts(home), load_config(home.root))
+    lines = {t['id']: t['work']['line'] for t in snapshot['threads']}
+    assert lines['own-wish'] == 'waits on the resident: own-wish wish'
+    assert lines['sent'] == 'waits on a reply from inbox'
+    assert lines['received'] == 'waits on a reply from design'
+    assert lines['noted'] == 'waits on a reply from design'
