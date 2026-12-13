@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>A question worth keeping · brnrd</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <main>
+      <header>
+        <a href="/brnrd/">brnrd</a
+        ><a href="checks.html">Inspect the checks ↗</a>
+      </header>
+      <p class="eyebrow">A client-brief handoff adapter</p>
+      <h1>A question<br />worth keeping.</h1>
+      <p class="lede">
+        Read the brief. Keep the evidence. Come back to the decision.
+      </p>
+      <aside>
+        <strong id="mode-label">SCRIPTED REPLAY · not a model answer</strong>
+        <p id="mode-detail">
+          No provider call. This synthetic example is a scripted replay,
+          available without a key.
+        </p>
+      </aside>
+      <details>
+        <summary>AI model settings (optional)</summary>
+        <form id="settings-form">
+          <p>
+            A visitor key is kept in this tab, never in cookies or the handoff.
+            Your browser sends it only to the router below. Check its address
+            before applying. Provider usage may incur charges under your
+            account.
+          </p>
+          <label
+            >API key <input id="api-key" type="password" autocomplete="off"
+          /></label>
+          <label
+            >Router base URL
+            <input
+              id="router"
+              type="url"
+              value="https://api.otari.ai/api/v1"
+              required
+          /></label>
+          <label
+            >Model <input id="model" value="alibaba/qwen3.8-flash" required
+          /></label>
+          <label
+            >max_tokens
+            <input
+              id="max-tokens"
+              type="number"
+              min="128"
+              max="4096"
+              value="1024"
+              required
+          /></label>
+          <button id="apply-settings">Use visitor router</button
+          ><button type="button" id="replay-mode">
+            Forget key and use scripted replay
+          </button>
+          <p id="settings-status" role="status"></p>
+        </form>
+      </details>
+      <section>
+        <h2>One outcome</h2>
+        <p>
+          Turn fictional Fern Studio’s redesign brief into a decision-ready
+          handoff. Flag what you still need from me.
+        </p>
+        <p>
+          <a href="brief.md">Read the synthetic brief</a> ·
+          <a href="handoff.network.json">Inspect the portable graph</a>
+        </p>
+        <button id="start" disabled>
+          Read the brief and prepare a handoff
+        </button>
+      </section>
+      <section id="continuity" hidden>
+        <p class="eyebrow">Saved in this browser</p>
+        <h2 id="question"></h2>
+        <p id="summary"></p>
+        <ul id="sources"></ul>
+        <form id="answer-form">
+          <label for="answer">Your answer (synthetic data only)</label
+          ><input
+            id="answer"
+            required
+            maxlength="500"
+            autocomplete="off"
+          /><button>Continue this handoff</button>
+        </form>
+        <p id="answered"></p>
+        <button id="export">Export Markdown capsule ↓</button>
+      </section>
+      <p id="status" role="status">
+        Choose scripted replay or configure a visitor router.
+      </p>
+      <p id="call-count"></p>
+      <button id="clear" class="quiet">Clear local run</button>
+      <details>
+        <summary>Execution receipts</summary>
+        <pre id="trace"></pre>
+      </details>
+      <footer>
+        This is a browser preview. It does no work while closed. Export creates
+        a file; it does not contact or deliver to an installed resident.
+        <a href="README.md">Scope and setup</a>
+      </footer>
+    </main>
+    <script type="module" src="page.js"></script>
+  </body>
+</html>

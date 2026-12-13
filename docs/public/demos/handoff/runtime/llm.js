@@ -1,5 +1,5 @@
 // Modified by brnrd: max_tokens, no cookies/redirects, redact credential before tracing; see ../PATCHES.md.
-import {withoutKey} from "../settings.js";
+import {withoutKey, redactedStream} from "../settings.js";
 // llm.js — the LlmClient intrinsic: an OpenAI-compatible chat-completions client.
 // Changed by agentic-web. See README.md in this folder for what changed.
 
@@ -197,6 +197,11 @@ export class LlmClient {
     let usage = null;
     let model = null;
 
+    const emitContent = redactedStream(this.secret, (text) => {
+      if (signal?.aborted) return;
+      onContentDelta?.(text);
+      this.trace?.update(span, { streamChunk: text });
+    });
     const handleChunk = (json) => {
       if (json.model) model = json.model;
       if (json.usage) usage = json.usage;
@@ -205,10 +210,7 @@ export class LlmClient {
       const delta = choice.delta || {};
       if (delta.content) {
         content += delta.content;
-        if (!signal?.aborted && !this.secret) {
-          onContentDelta?.(delta.content);
-          this.trace?.update(span, { streamChunk: delta.content });
-        }
+        emitContent(delta.content);
       }
       if (delta.tool_calls) {
         for (const tc of delta.tool_calls) {
@@ -239,7 +241,7 @@ export class LlmClient {
           const payload = line.slice(5).trim();
           if (payload === "[DONE]") continue;
           try {
-            handleChunk(withoutKey(JSON.parse(payload), this.secret));
+            handleChunk(JSON.parse(payload));
           } catch {
             /* ignore malformed keep-alive lines */
           }
@@ -249,6 +251,7 @@ export class LlmClient {
       signal?.removeEventListener("abort", cancel);
     }
 
+    emitContent('', true);
     // A call with no arguments can arrive as ""; send it back as valid JSON.
     for (const t of toolCalls) if (t && !t.function.arguments.trim()) t.function.arguments = "{}";
 

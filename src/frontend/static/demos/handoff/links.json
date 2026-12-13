@@ -1,7 +1,0 @@
-{
-  "networks": {
-    "handoff": {
-      "client_constraints": "https://hugimuni-labs.github.io/brnrd/demos/client-brief/client_constraints"
-    }
-  }
-}

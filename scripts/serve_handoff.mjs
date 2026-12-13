@@ -5,8 +5,8 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const mainRoot = path.join(root, "src/frontend/static");
-const peerRoot = path.join(root, "docs/public");
+const mainRoot = path.join(root, "docs/public");
+const peerRoot = path.join(root, "src/frontend/static");
 export const mainPort = Number(process.env.HANDOFF_MAIN_PORT || 8765);
 export const peerPort = Number(process.env.HANDOFF_PEER_PORT || 8766);
 const mainOrigin = `http://127.0.0.1:${mainPort}`;
@@ -74,7 +74,7 @@ function complete(body) {
           throw new Error(
             "Test double refuses to fabricate a successful handoff from failed tools.",
           );
-        const briefUrl = `${mainOrigin}/demos/handoff/brief.md`;
+        const briefUrl = `${mainOrigin}/brnrd/demos/handoff/brief.md`;
         capsule = {
           outcome:
             "Turn the fictional Fern Studio redesign brief into a decision-ready handoff; flag what you still need from me.",
@@ -201,7 +201,15 @@ function createServer(folder, isPeer, isRouter = false) {
           "Content-Type": "text/event-stream",
           "X-Nsdeploy-LLM-Route": "mock",
         });
-        res.write(`data: ${JSON.stringify(result)}\n\n`);
+        if (isRouter && result.choices[0].delta.content) {
+          const text = result.choices[0].delta.content;
+          // Split the canary itself across SSE events, not just transport reads.
+          const split = text.length - 7;
+          for (const part of [text.slice(0, split), text.slice(split)])
+            res.write(
+              `data: ${JSON.stringify({ ...result, choices: [{ delta: { content: part } }] })}\n\n`,
+            );
+        } else res.write(`data: ${JSON.stringify(result)}\n\n`);
         res.end("data: [DONE]\n\n");
         return;
       }
@@ -216,7 +224,10 @@ function createServer(folder, isPeer, isRouter = false) {
         authorizationPresent: !!req.headers.authorization,
         cookiePresent: !!req.headers.cookie,
       });
-      const relative = decodeURIComponent(url.pathname).replace(/^\/+/, "");
+      const relative = decodeURIComponent(url.pathname).replace(
+        !isPeer ? /^\/brnrd\// : /^\/+/,
+        "",
+      );
       let target = path.resolve(folder, relative);
       if (!target.startsWith(folder + path.sep))
         throw new Error("Invalid path.");
@@ -231,10 +242,10 @@ function createServer(folder, isPeer, isRouter = false) {
             .replaceAll("http://127.0.0.1:8765", mainOrigin)
             .replaceAll("http://127.0.0.1:8766", peerOrigin)
             .replaceAll(
-              "https://hugimuni-labs.github.io/brnrd/demos/client-brief",
+              "https://brnrd.dev/demos/client-brief",
               `${peerOrigin}/demos/client-brief`,
             )
-            .replaceAll("https://hugimuni-labs.github.io", peerOrigin),
+            .replaceAll("https://brnrd.dev", peerOrigin),
         );
       res.setHeader(
         "Content-Type",
@@ -258,7 +269,7 @@ servers[2].listen(routerPort, "127.0.0.1", () =>
   console.log(`Canary router stub http://127.0.0.1:${routerPort}/api/v1`),
 );
 servers[0].listen(mainPort, "127.0.0.1", () =>
-  console.log(`LOCAL TEST DOUBLE ONLY ${mainOrigin}/demos/handoff/`),
+  console.log(`LOCAL TEST DOUBLE ONLY ${mainOrigin}/brnrd/demos/handoff/`),
 );
 servers[1].listen(peerPort, "127.0.0.1", () =>
   console.log(`Read-only synthetic peer ${peerOrigin}/demos/client-brief/`),

@@ -13,12 +13,12 @@
     "mode": "static"
   },
   "llm_router": {
-    "base_url": "browser://mock",
+    "base_url": "https://api.otari.ai/api/v1",
     "byok_router": "https://api.otari.ai/api/v1",
-    "mock": true
+    "mock": false
   },
   "allowed_peers": [
-    "https://hugimuni-labs.github.io"
+    "https://brnrd.dev"
   ],
   "actions": {
     "version": 1,
