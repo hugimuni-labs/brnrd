@@ -522,7 +522,8 @@
 		});
 	});
 	onMount(() => {
-		// e2e reads the board's state here (src/frontend/e2e), as the board.html proofs read its globals
+		// e2e reads the board's state here (src/frontend/e2e), as the board.html proofs read its globals. The iPhone
+		// app calls it too (apps/ios BoardWeb.swift): openThing for a tapped alert, go('inbox') and attach for a share.
 		(window as unknown as { __board?: Board }).__board = b;
 		const phone = matchMedia(PHONE);
 		const wide = matchMedia(WIDE);

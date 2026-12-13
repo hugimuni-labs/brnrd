@@ -1,8 +1,8 @@
 # brnrd on the iPhone
 
-A thin native shell around the server's board. Yours, Work and Made are brnrd.dev's board in one web view that lives as long as the session: one UI codebase, so a web change reaches the phone at its next open. The phone's key rides as the `brnrd_app` cookie on `/v1/loom/*` (set in the app's own cookie store), so pictures, files and the event stream load as in a browser. brnrd.dev is the app's bound domain (`WKAppBoundDomains`), which lets the board's service worker keep its page on the phone: the board opens on the last state it held, with no network, and says how old it is. Links off brnrd.dev open in Safari's sheet; the account page opens in Safari, where you are signed in.
+A thin native shell around the server's board. The app is brnrd.dev's board, whole (Yours, Work, Made and the conversation with brnrd, with the board's own write box), in one web view that lives as long as the session: one UI codebase, so a web change reaches the phone at its next open. The phone's key rides as the `brnrd_app` cookie on `/v1/loom/*` (set in the app's own cookie store), so pictures, files and the event stream load as in a browser. brnrd.dev is the app's bound domain (`WKAppBoundDomains`), which lets the board's service worker keep its page on the phone: the board opens on the last state it held, with no network, and says how old it is. Links off brnrd.dev open in Safari's sheet; the account page opens in Safari, where you are signed in.
 
-Native where the phone needs it: Chat (the inbox conversation), alerts, the share sheet, sign-in and settings. Sign-in is the Connect page in an in-app Safari sheet that shares your brnrd.dev sign-in and closes itself when you approve the phone; the key stays in the Keychain. An alert carries only its kind: the app fetches the letter over the authenticated API. Signing out clears the key and everything the web view held.
+Native only where a web page cannot reach: alerts, the share sheet, sign-in that stays, and settings. Sign-in is the Connect page in an in-app Safari sheet that shares your brnrd.dev sign-in and closes itself when you approve the phone; the key stays in the Keychain. An alert carries only its kind and an id; tapping it opens that letter or that delivered work on the board, and Reply, Yes and No answer from the alert itself. A shared file lands in the conversation's write box. Settings open from the board's first screen (a button the board shows only inside the app). Links in letters open in Safari's sheet; of other schemes only mail and phone links open, so a link someone wrote cannot launch an arbitrary app. Signing out clears the key and everything the web view held.
 
 The split (what is stored, how stale state is marked, what a tap does offline) is in the self, `threads/ios-app`.
 
@@ -23,7 +23,7 @@ About ten minutes the first time. A free Apple ID is enough: the Debug build car
 
 If Xcode says the bundle id `dev.brnrd.ios` is not available, change it in step 3 to something of your own, like `dev.brnrd.ios.arseni`, and the Share one to the same plus `.share`.
 
-A free-account install stops opening after seven days; press Run again to renew it. Chat, Yours, Work and Made work. Alerts and the share sheet wait on the developer account below.
+A free-account install stops opening after seven days; press Run again to renew it. The board works, the conversation included. Alerts and the share sheet wait on the developer account below.
 
 ## What is not in this build
 

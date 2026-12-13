@@ -3,10 +3,12 @@ import SwiftUI
 import UIKit
 import WebKit
 
-/// Yours, Work and Made: brnrd.dev's board in one web view that lives as long as the session, so a tab switch keeps
-/// its place. The phone's key rides as the `brnrd_app` cookie on `/v1/loom/*` (routers/loom.py), so pictures, files
-/// and the event stream load as in a browser. brnrd.dev is the app-bound domain (Info.plist), which lets the board's
-/// service worker keep its page on the phone: it opens on the last board with no network.
+/// The app is brnrd.dev's board: one web view that lives as long as the session, so leaving the app and coming back
+/// finds it where it was. The board draws everything a person reads and writes, the conversation included; the app
+/// adds only what a web page cannot do (sign-in that stays, alerts, the share sheet). The phone's key rides as the
+/// `brnrd_app` cookie on `/v1/loom/*` (routers/loom.py), so pictures, files and the event stream load as in a
+/// browser. brnrd.dev is the app-bound domain (Info.plist), which lets the board's service worker keep its page on
+/// the phone: it opens on the last board with no network.
 @MainActor
 final class BoardHost: NSObject {
     static let cookie = "brnrd_app"
@@ -15,8 +17,9 @@ final class BoardHost: NSObject {
 
     let web: WKWebView
     weak var model: AppModel?
-    private var place: Place = .yours
-    private var watch: NSKeyValueObservation?
+    private var watch: [NSKeyValueObservation] = []
+    /// What an alert or a share asked for before the board had loaded: done once it has.
+    private var waiting: [(String, [String: Any])] = []
 
     /// The board's web view settings, shared with the CI probe below. `limitsNavigationsToAppBoundDomains` is what
     /// opens the restricted APIs on brnrd.dev (cookies, user scripts, message handlers, and service workers).
@@ -42,14 +45,17 @@ final class BoardHost: NSObject {
         web.isOpaque = false
         web.backgroundColor = .systemBackground
         web.underPageBackgroundColor = .systemBackground
-        watch = web.observe(\.canGoBack, options: [.new]) { [weak self] web, _ in
-            Task { @MainActor in self?.model?.boardBack = web.canGoBack }
-        }
-        Task { await open(token: token, wish: nil) }
+        watch = [
+            web.observe(\.url, options: [.new]) { [weak self] web, _ in
+                let away = web.url.map { $0.path != "/" && $0.path != "" } ?? false
+                Task { @MainActor in self?.model?.offBoard = away }
+            },
+        ]
+        Task { await open(token: token, thing: nil) }
     }
 
-    /// Sets the key cookie, then loads the board, at a wish when an alert named one.
-    func open(token: String, wish: String?) async {
+    /// Sets the key cookie, then loads the board, at a thing when an alert named one.
+    func open(token: String, thing: String?) async {
         if let host = API.host.host(), let cookie = HTTPCookie(properties: [
             .domain: host,
             .path: "/v1/loom",
@@ -63,27 +69,51 @@ final class BoardHost: NSObject {
             await web.configuration.websiteDataStore.httpCookieStore.setCookie(cookie)
         }
         model?.boardFailed = false
-        web.load(URLRequest(url: Self.page(wish: wish)))
+        web.load(URLRequest(url: Thing.page(thing, on: API.host)))
     }
 
-    func show(_ place: Place) {
-        guard place != .chat else { return }
-        self.place = place
-        web.evaluateJavaScript("window.brnrdPlace && window.brnrdPlace('\(place.rawValue)')")
+    /// A letter or wish an alert named, opened by the board itself: in the conversation or in its thread.
+    func show(thing: String) {
+        guard Thing.safe(thing) else { return }
+        run("b.openThing(thing)", ["thing": thing])
+    }
+
+    /// Files shared to brnrd from another app go into the conversation's write box, where he adds words and sends.
+    func hand(_ files: [(name: String, mime: String, data: Data)]) {
+        guard !files.isEmpty else { return }
+        let rows = files.map { ["name": $0.name, "mime": $0.mime, "data": $0.data.base64EncodedString()] }
+        run(
+            "await b.go('inbox'); b.attach(files.map((f) => new File("
+                + "[Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0))], f.name, { type: f.mime })))",
+            ["files": rows]
+        )
+    }
+
+    /// `window.__board` is the board's own handle (Board.svelte): the app calls it, never the board's markup. What
+    /// the call carries goes in as arguments, never into the script's text.
+    private func run(_ body: String, _ arguments: [String: Any]) {
+        guard web.url?.path == "/", !web.isLoading else {
+            waiting.append((body, arguments))
+            return
+        }
+        // The page can still be mounting the board after its load finished: wait for its handle, up to ten seconds.
+        let script = "for (let i = 0; i < 100 && !window.__board; i++) await new Promise((r) => setTimeout(r, 100)); "
+            + "const b = window.__board; if (!b) return false; \(body); return true;"
+        web.callAsyncJavaScript(script, arguments: arguments, in: nil, in: .page) { [weak self] result in
+            if case .success(let done) = result, done as? Bool == true { return }
+            Task { @MainActor in self?.waiting.append((body, arguments)) }
+        }
+    }
+
+    private func flush() {
+        let held = waiting
+        waiting = []
+        for (body, arguments) in held { run(body, arguments) }
     }
 
     func reload() {
         model?.boardFailed = false
-        if web.url == nil { web.load(URLRequest(url: Self.page(wish: nil))) } else { web.reload() }
-    }
-
-    static func page(wish: String?) -> URL {
-        var parts = URLComponents(url: API.host, resolvingAgainstBaseURL: false)!
-        parts.path = "/"
-        if let wish, wish.range(of: "^w-[A-Za-z0-9]{1,32}$", options: .regularExpression) != nil {
-            parts.queryItems = [URLQueryItem(name: "wish", value: wish)]
-        }
-        return parts.url!
+        if web.url == nil { web.load(URLRequest(url: Thing.page(nil, on: API.host))) } else { web.reload() }
     }
 
     static func onBoard(_ url: URL) -> Bool {
@@ -91,23 +121,13 @@ final class BoardHost: NSObject {
             && !webOnly.contains { url.path == $0 || url.path.hasPrefix($0 + "/") }
     }
 
-    /// The board draws its own places; the app's bar replaces their row and picks one. A link the board's router
-    /// would take in the page (account, sign-in) or one off brnrd.dev goes to the app instead.
+    /// A link the board's router would take in the page (account, sign-in) or one off brnrd.dev goes to the app.
+    /// `brnrdApp` tells the board it runs inside the app, which shows the app's Settings on its first screen.
     static let script = """
     (function () {
-      const style = document.createElement("style");
-      style.textContent = "nav.phone-places{display:none !important}";
-      document.documentElement.appendChild(style);
-      let want = null;
-      const apply = () => {
-        if (!want) return;
-        const button = document.querySelector('[data-phone-place="' + want + '"]');
-        if (!button) return;
-        if (button.getAttribute("aria-pressed") === "true") want = null;
-        else button.click();
+      window.brnrdApp = {
+        settings: function () { window.webkit.messageHandlers.brnrd.postMessage({ settings: true }); }
       };
-      window.brnrdPlace = function (name) { want = name; apply(); };
-      new MutationObserver(apply).observe(document, { childList: true, subtree: true });
       const webOnly = /^\\/(account|login|connect|dashboard|logout|auth)(\\/|$)/;
       addEventListener("click", function (e) {
         const a = e.target instanceof Element ? e.target.closest("a[href]") : null;
@@ -146,7 +166,7 @@ extension BoardHost: WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        show(place)
+        flush()
     }
 
     /// No page and nothing held: the first open with no network. The service worker answers every later one.
@@ -162,9 +182,12 @@ private final class Relay: NSObject, WKScriptMessageHandler {
     init(_ host: BoardHost) { self.host = host }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let body = message.body as? [String: Any], let raw = body["open"] as? String,
-              let url = URL(string: raw) else { return }
-        MainActor.assumeIsolated { host?.model?.openOutside(url) }
+        guard let body = message.body as? [String: Any] else { return }
+        if body["settings"] as? Bool == true {
+            MainActor.assumeIsolated { host?.model?.settings = true }
+        } else if let raw = body["open"] as? String, let url = URL(string: raw) {
+            MainActor.assumeIsolated { host?.model?.openOutside(url) }
+        }
     }
 }
 
