@@ -1105,7 +1105,7 @@ def board_threads(home: Home, facts, config, person: str | None = None, typed: d
     from .waits import parker, unresolved
     now = time.time()
     # An outgoing report assigns follow-up to its recipient/resident; it is not unowned work.
-    strand_threads = {s['id']: t['id'] for t in snap.get('threads', []) for s in t.get('strands', [])}
+    strand_threads = {t['strands'][-1]['id']: t['id'] for t in snap.get('threads', []) if t.get('strands')}
     reported = set()
     for letter in letters:
         sender = str(letter.get('from') or '').removeprefix('strand:')
