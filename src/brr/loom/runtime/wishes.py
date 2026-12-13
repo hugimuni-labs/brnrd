@@ -109,6 +109,9 @@ class Wish:
     pick: dict | None = None
     # The goal this wish serves, by its file name under the self's goals/; empty: none named.
     goal: str = ""
+    # Each expectation written on a goal link, oldest first (an attempt): goal, because, expect,
+    # by, cost, the link fact's id, and ``judged`` once a wish.judged names that link.
+    attempts: list[dict] = field(default_factory=list)
     # "same as?": open wishes this new one may duplicate (placing.py); a board offer, never an ask.
     same: list[str] = field(default_factory=list)
 
@@ -128,6 +131,16 @@ class Wish:
     def ranked_at(self) -> str:
         """When the person last put this wish on top; empty: never, so it is idle."""
         return max([self.said_at, *(t["at"] for t in self.tops)])
+
+    @property
+    def attempt(self) -> dict | None:
+        """The current expectation: the last one written, judged or not; None: never one."""
+        return self.attempts[-1] if self.attempts else None
+
+    @property
+    def attempt_open(self) -> bool:
+        """An expectation stands and has no verdict yet."""
+        return bool(self.attempts) and not self.attempts[-1].get("judged")
 
     @property
     def left(self) -> dict | None:
@@ -201,8 +214,8 @@ def wishes(facts: Iterable[Fact]) -> dict[str, Wish]:
     found: dict[str, Wish] = {}
     for fact in ordered:
         if fact.kind not in {"wish", "wish.read", "wish.result", "wish.verdict", "wish.left",
-                             "wish.top", "wish.pick", "wish.goal", "ask.deferred", "wish.reopened", "ask.presentation",
-                             "wish.need", "wish.same"}:
+                             "wish.top", "wish.pick", "wish.goal", "wish.judged", "ask.deferred", "wish.reopened",
+                             "ask.presentation", "wish.need", "wish.same"}:
             continue
         d = fact.data
         ident = d["wish"]
@@ -274,6 +287,16 @@ def wishes(facts: Iterable[Fact]) -> dict[str, Wish]:
             elif fact.kind == "wish.goal":
                 # Which goal the work serves: a link, not news on the wish.
                 wish.goal = str(d.get("goal") or "")
+                if d.get("expect") and wish.goal:
+                    wish.attempts.append({"id": fact.id, "goal": wish.goal, "at": fact.at, "writer": fact.by,
+                                          **{k: str(d.get(k) or "") for k in ("because", "expect", "by", "cost")},
+                                          "judged": None})
+                continue
+            elif fact.kind == "wish.judged":
+                # The verdict lands on the link it names; a verdict is not news on the wish either.
+                for attempt in wish.attempts:
+                    if attempt["id"] == d.get("of"):
+                        attempt["judged"] = dict(d, at=fact.at, writer=fact.by)
                 continue
             elif fact.kind == "wish.left":
                 steps = wish.left["steps"] if d.get("same") and wish.left else list(d.get("steps") or ())
@@ -388,6 +411,7 @@ def _answer(asked: list[Wish], letters: dict, ordered: list[Fact]) -> None:
 
 
 WISH_KINDS = ("wish", "wish.read", "wish.result", "wish.verdict", "wish.left", "wish.need", "wish.top", "wish.pick", "wish.goal",
+              "wish.judged",
               # A merged result reads delivered only by the commit the loom runs: without
               # loom.started here, told() keeps a finished wish granting and Next build.
               "loom.started",

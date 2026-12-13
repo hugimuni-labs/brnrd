@@ -19,6 +19,12 @@ install, and writing it is the record: nothing else is stored.
   ``cond:`` park do not move it, and neither is required. The notice
   carries the week's pace for that thread's shell and up to three
   candidate moves. ``BRNRD_LOOM_PASS=off`` is test-only and sends none.
+- ``attempt-due``: an attempt (a goal link with an expectation) whose ``by``
+  has passed with no verdict. The key is the wish, the date and the whole
+  weeks since it, so a new date fires again and an unjudged one fires again
+  every ``JUDGE_AGAIN``: ``signal-unread`` skips the loom's own notices, so
+  nothing else would bring it back. Like ``pass-due`` it skips the routing
+  and wakes the wish's thread, or the home thread once that one is settled.
 
 A firing goes to its thread when a seat holds it; otherwise to the thread of
 a live ``cond:`` park that names the condition (the inbox's); with neither it
@@ -36,7 +42,11 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-NAMES = ("signal-unread", "ask-moot", "wish-stale", "room-kept", "pass-due")
+NAMES = ("signal-unread", "ask-moot", "wish-stale", "room-kept", "pass-due", "attempt-due")
+#: An attempt past its date and still unjudged is told again this often.
+JUDGE_AGAIN = timedelta(days=7)
+#: Conditions told straight to their own thread: a seat and a ``cond:`` park are not required.
+DIRECT = ("pass-due", "attempt-due")
 #: A loom notice owed this long without a disposition is unread.
 UNREAD = timedelta(hours=24)
 #: An open wish with no fact and no left this long, and no park, is stale.
@@ -273,9 +283,38 @@ def pass_due(home, facts, now: datetime, known: set[str]) -> list[Firing]:
     return [Firing("pass-due", day, HOME_THREAD, what, _pass_lines(home, facts))]
 
 
+def attempt_due(home, found: dict, now: datetime) -> list[Firing]:
+    """Each attempt whose date has passed with no verdict, once per week since its date."""
+    from .home import HOME_THREAD
+    from .lifecycle import CLOSED, read_thread
+    rows = []
+    for wish in found.values():
+        attempt = wish.attempt
+        if not wish.attempt_open:
+            continue
+        due = _instant(attempt["by"])
+        if due is None or now < due:
+            continue
+        weeks = int((now - due) / JUDGE_AGAIN)
+        thread = wish.thread or HOME_THREAD
+        try:
+            settled = home is None or not home.routable(thread) or read_thread(home, thread).get("status") in CLOSED
+        except (OSError, ValueError):
+            settled = True
+        late = f", {_age(due, now)} late" if weeks else ""
+        rows.append(Firing(
+            "attempt-due", f"{wish.id}|{attempt['by']}|{weeks}", HOME_THREAD if settled else thread,
+            f"attempt-due: {wish.id} (\"{_first(wish.line)}\") under goal {attempt['goal']} expected "
+            f"\"{_first(attempt['expect'])}\" by {attempt['by'][:16]}Z{late}; cost limit: {_first(attempt['cost'])}",
+            f"judge it: `brnrd runtime wish {wish.id} --judge keep|change|stop --came \"what came back, and where "
+            "you read it\" --hit yes|no`; keep takes a new --by, change a new --expect and --by. "
+            "If only the person knows what came back, ask them."))
+    return rows
+
+
 def firings(home, facts, found: dict, state, now: datetime, known: set[str] | None = None) -> list[Firing]:
     return [*signal_unread(facts, state, now), *ask_moot(found), *wish_stale(found, now),
-            *room_kept(home, facts), *pass_due(home, facts, now, known or set())]
+            *room_kept(home, facts), *pass_due(home, facts, now, known or set()), *attempt_due(home, found, now)]
 
 
 def parks(home, facts, found: dict) -> tuple[dict[str, str], dict[str, set[str]]]:
@@ -321,13 +360,13 @@ def observe_conditions(home, facts, armed: bool, now: datetime | None = None, fo
     for firing in firings(home, facts, found, state, now, ids):
         if notice_id("cond", firing.subject) in ids:
             continue
-        # pass-due always wakes the home thread. The notice is the wake: route
+        # pass-due always wakes the home thread, attempt-due its wish's. The notice is the wake: route
         # starts a body for an owed letter on an unheld thread, the same path
         # every other notice uses.
-        primary = firing.thread if firing.name == "pass-due" or firing.thread in held else parked.get(firing.name)
+        primary = firing.thread if firing.name in DIRECT or firing.thread in held else parked.get(firing.name)
         if primary is None:
             continue
-        others = () if firing.name == "pass-due" else sorted(subscribed.get(firing.name, set()) - {primary})
+        others = () if firing.name in DIRECT else sorted(subscribed.get(firing.name, set()) - {primary})
         # Keep the original firing id as its completion marker. Write it last
         # so a partial fanout can retry without duplicating existing notices.
         for thread in others:

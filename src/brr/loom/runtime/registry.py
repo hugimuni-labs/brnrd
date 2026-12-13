@@ -89,7 +89,10 @@ REGISTRY = (
     _kind("wish.top",          "wish",    "wish ref",                                          "strand person", "global"),
     _kind("wish.pick",         "wish",    "wish why",                                          "strand",        "global"),
     _kind("wish.same",         "wish",    "wish candidates letter",                            "strand",        "global"),
-    _kind("wish.goal",         "wish",    "wish goal",                                         "strand person", "global"),
+    # A link with ``expect`` is an attempt (threads/attempts): why, what must come back, by when, at what cost.
+    _kind("wish.goal",         "wish",    "wish goal because? expect? by? cost?",              "strand person", "global"),
+    # The attempt's verdict, on the link fact it judges (``of``); the wish's own state stays apart.
+    _kind("wish.judged",       "wish",    "wish of verdict came hit spent? tokens?",          "strand person", "global"),
     _kind("left.asked",        "wish",    "strand gen wishes letters?",                        "strand",        "global"),
     _kind("thread.reopened",   "wish",    "thread wish was closed? why?",                      "strand",        "global"),
     _kind("pr.opened",         "pr",      "thread repo number url head",                       "strand",        "global"),
