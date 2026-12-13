@@ -1,0 +1,32 @@
+{
+  "metadata": {
+    "description": "Read-only synthetic client constraints. No actions, private context, executable code or inference route."
+  },
+  "llm_config": {
+    "model_name": "openrouter/free"
+  },
+  "max_steps": 1,
+  "tools": [
+    {
+      "name": "constraints",
+      "instructions": "ROLE:constraints. Fixed synthetic client constraints: WCAG 2.2 AA intent; three pages only; no tracking pixels; EUR 1,200 maximum; obtain content approval owner before scheduling launch. Source: client-brief.network.json tools[0].instructions. Return only these public constraints with the source coordinate.",
+      "function": {
+        "description": "constraints",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "string",
+              "maxLength": 1000
+            }
+          },
+          "required": [
+            "request"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "tools": []
+    }
+  ]
+}

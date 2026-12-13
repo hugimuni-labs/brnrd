@@ -1,0 +1,212 @@
+// LOCAL TEST DOUBLE ONLY. No inference provider, account, credential or deploy.
+// Two loopback origins; never run this server as the public demonstration.
+import http from "node:http";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const mainRoot = path.join(root, "src/frontend/static");
+const peerRoot = path.join(root, "docs/public");
+export const mainPort = Number(process.env.HANDOFF_MAIN_PORT || 8765);
+export const peerPort = Number(process.env.HANDOFF_PEER_PORT || 8766);
+const mainOrigin = `http://127.0.0.1:${mainPort}`;
+const peerOrigin = `http://127.0.0.1:${peerPort}`;
+const records = [];
+let sequence = 0;
+const mime = {
+  ".html": "text/html",
+  ".js": "text/javascript",
+  ".mjs": "text/javascript",
+  ".css": "text/css",
+  ".json": "application/json",
+  ".md": "text/plain",
+};
+const fixtureQuestion = "Who can approve the final content before launch?";
+function complete(body) {
+  const messages = body.messages;
+  const system = messages[0]?.content || "";
+  const lastUser =
+    [...messages].reverse().find((m) => m.role === "user")?.content || "";
+  const results = messages.filter((m) => m.role === "tool");
+  const called = new Set(results.map((m) => m.name));
+  const calls = [];
+  function tool(name, args) {
+    if (!body.tools?.some((t) => t.function.name === name))
+      throw new Error(`Test double was not offered ${name}`);
+    calls.push({
+      index: calls.length,
+      id: `double-${++sequence}`,
+      type: "function",
+      function: { name, arguments: JSON.stringify(args) },
+    });
+  }
+  let content = "";
+  if (system.includes("ROLE:evidence")) {
+    if (!called.has("website_read_brief")) tool("website_read_brief", {});
+    else content = `LOCAL TEST DOUBLE evidence: ${results[0].content}`;
+  } else if (system.includes("ROLE:constraints")) {
+    content =
+      "LOCAL TEST DOUBLE public constraints: three pages; WCAG 2.2 AA intent; no tracking pixels; EUR 1,200 ceiling; content approver required. Source: client-brief.network.json tools[0].instructions.";
+  } else if (system.includes("ROLE:front")) {
+    const resume = lastUser.startsWith("RESUME:")
+      ? JSON.parse(lastUser.slice(7))
+      : null;
+    if (!resume && !called.has("evidence")) {
+      tool("evidence", {
+        request:
+          "Read the fixed synthetic brief and report source coordinates and the missing content approver.",
+      });
+      tool("client_constraints", {
+        request:
+          "Return only the public synthetic redesign constraints with source coordinates.",
+      });
+    } else if (!called.has("website_save_handoff")) {
+      let capsule;
+      if (resume)
+        capsule = { ...resume.capsule, question: "", answer: resume.answer };
+      else {
+        const evidence =
+          results.find((m) => m.name === "evidence")?.content || "";
+        const peer =
+          results.find((m) => m.name === "client_constraints")?.content || "";
+        if (/Error from|Skipped|declined|unknown/.test(evidence + " " + peer))
+          throw new Error(
+            "Test double refuses to fabricate a successful handoff from failed tools.",
+          );
+        const briefUrl = `${mainOrigin}/demos/handoff/brief.md`;
+        capsule = {
+          outcome:
+            "Turn the fictional Fern Studio redesign brief into a decision-ready handoff; flag what you still need from me.",
+          summary:
+            "Three-page accessible portfolio. EUR 1,200 ceiling. Launch target 20 January 2027, conditional on identifying the content approver. No tracking pixels.",
+          question: fixtureQuestion,
+          answer: "",
+          sources: [
+            `${briefUrl} lines 3–7`,
+            `${peerOrigin}/demos/client-brief/client-brief.network.json tools[0].instructions`,
+          ],
+        };
+      }
+      tool("website_save_handoff", capsule);
+    } else {
+      const receipt = results.find(
+        (m) => m.name === "website_save_handoff",
+      ).content;
+      content = `LOCAL TEST DOUBLE completion (not a model answer). Save receipt: ${receipt}`;
+    }
+  } else throw new Error("Unrecognized test-double role.");
+  return {
+    model: "local-test-double-not-a-model",
+    choices: [
+      {
+        delta: { content, ...(calls.length ? { tool_calls: calls } : {}) },
+        finish_reason: calls.length ? "tool_calls" : "stop",
+      },
+    ],
+  };
+}
+function createServer(folder, isPeer) {
+  return http.createServer(async (req, res) => {
+    const origin = isPeer ? peerOrigin : mainOrigin;
+    const url = new URL(req.url, origin);
+    if (isPeer) res.setHeader("Access-Control-Allow-Origin", mainOrigin);
+    res.setHeader("X-Handoff-Test-Double", "true");
+    try {
+      if (
+        !isPeer &&
+        req.method === "GET" &&
+        url.pathname === "/api/demos/handoff/status"
+      ) {
+        res.setHeader("Content-Type", "application/json");
+        res.end(JSON.stringify({ testDouble: true, records }));
+        return;
+      }
+      if (
+        !isPeer &&
+        req.method === "POST" &&
+        url.pathname === "/api/demos/handoff/chat/completions"
+      ) {
+        if (req.headers.origin !== mainOrigin || req.headers.authorization)
+          throw new Error("Origin or credential refused.");
+        let raw = "";
+        for await (const chunk of req) {
+          raw += chunk;
+          if (raw.length > 64000) throw new Error("Request too large.");
+        }
+        const body = JSON.parse(raw);
+        if (
+          body.model !== "openrouter/free" ||
+          !Array.isArray(body.messages) ||
+          body.messages.length > 40 ||
+          Object.keys(body).some(
+            (k) =>
+              !["model", "messages", "tools", "tool_choice", "stream"].includes(
+                k,
+              ),
+          )
+        )
+          throw new Error("Invalid bounded inference shape.");
+        records.push({
+          kind: "inference",
+          path: url.pathname,
+          body,
+          authorizationPresent: !!req.headers.authorization,
+        });
+        const result = complete(body);
+        res.writeHead(200, {
+          "Content-Type": "text/event-stream",
+          "X-LLM-Route": "mock",
+        });
+        res.write(`data: ${JSON.stringify(result)}\n\n`);
+        res.end("data: [DONE]\n\n");
+        return;
+      }
+      if (req.method !== "GET") {
+        res.writeHead(405);
+        res.end();
+        return;
+      }
+      records.push({
+        kind: isPeer ? "peer" : "main",
+        path: url.pathname,
+        authorizationPresent: !!req.headers.authorization,
+      });
+      const relative = decodeURIComponent(url.pathname).replace(/^\/+/, "");
+      let target = path.resolve(folder, relative);
+      if (!target.startsWith(folder + path.sep))
+        throw new Error("Invalid path.");
+      if (target.endsWith(path.sep) || !path.extname(target))
+        target = path.join(target, "index.html");
+      let data = await readFile(target);
+      // Local ports can change together for isolated browser tests.
+      if ([".json", ".js", ".html"].includes(path.extname(target)))
+        data = Buffer.from(
+          data
+            .toString()
+            .replaceAll("http://127.0.0.1:8765", mainOrigin)
+            .replaceAll("http://127.0.0.1:8766", peerOrigin),
+        );
+      res.setHeader(
+        "Content-Type",
+        mime[path.extname(target)] || "application/octet-stream",
+      );
+      res.end(data);
+    } catch (error) {
+      res.writeHead(error.code === "ENOENT" ? 404 : 400, {
+        "Content-Type": "text/plain",
+      });
+      res.end(error.message);
+    }
+  });
+}
+const servers = [createServer(mainRoot, false), createServer(peerRoot, true)];
+servers[0].listen(mainPort, "127.0.0.1", () =>
+  console.log(`LOCAL TEST DOUBLE ONLY ${mainOrigin}/demos/handoff/`),
+);
+servers[1].listen(peerPort, "127.0.0.1", () =>
+  console.log(`Read-only synthetic peer ${peerOrigin}/demos/client-brief/`),
+);
+for (const signal of ["SIGINT", "SIGTERM"])
+  process.on(signal, () => {
+    for (const server of servers) server.close();
+  });

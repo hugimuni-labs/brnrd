@@ -1,0 +1,31 @@
+{
+  "protocol": "nsdeploy",
+  "version": "1",
+  "brand": "brnrd handoff adapter",
+  "networks": [
+    {
+      "name": "handoff",
+      "hocon": "handoff.network.json",
+      "front_man": "front"
+    }
+  ],
+  "deployment": {
+    "mode": "static"
+  },
+  "llm_router": {
+    "base_url": "http://127.0.0.1:8765/api/demos/handoff",
+    "publisher_funded": true,
+    "mock": false
+  },
+  "allowed_peers": [
+    "http://127.0.0.1:8766"
+  ],
+  "actions": {
+    "version": 1,
+    "module": "actions.js",
+    "agentTools": [
+      "read_brief",
+      "save_handoff"
+    ]
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "networks": {
+    "handoff": {
+      "client_constraints": "http://127.0.0.1:8766/demos/client-brief/client_constraints"
+    }
+  }
+}

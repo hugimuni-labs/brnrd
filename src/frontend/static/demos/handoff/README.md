@@ -1,0 +1,44 @@
+# A question worth keeping
+
+An account-free engineering slice of a client-brief handoff adapter. The browser runs a pinned reference agent interpreter, reads a synthetic brief, consults one read-only peer, confirms a local save, restores the unanswered question after closing/reopening, and exports a Markdown capsule. **Every inference-shaped response comes from a labelled local test double. This is not a model demonstration or a shipped entry.**
+
+From the repository root:
+
+```sh
+node scripts/serve_handoff.mjs
+```
+
+Open `http://127.0.0.1:8765/demos/handoff/`. The peer is on the different origin `http://127.0.0.1:8766/demos/client-brief/`. Inspect `checks.html` for the four required failures, exact-name mismatch, successful delegation/action/composition, and private-context canaries. It asks for consent and local-write confirmation. Clear local state before starting another run. Test-server ports can be changed together with `HANDOFF_MAIN_PORT` and `HANDOFF_PEER_PORT`; this rewrites local URLs in served text only.
+
+The local server has no forwarding code and no credentials. It binds to loopback, refuses authorization headers on inference requests, records requests in memory for canary inspection, and provides streaming OpenAI-compatible test responses at `POST /api/demos/handoff/chat/completions`. Its `/status` route is instrumentation for this local harness, never a production endpoint. Do not expose this server publicly. The static page refuses to run outside loopback or without the explicit test-double status response.
+
+## What the receipt proves
+
+The full scripted flow uses **8 inference-shaped requests**: front starts evidence + peer together (1), evidence reads then summarizes (2), peer replies (1), front proposes save then acknowledges receipt (2); answering after reload proposes save and acknowledges it (2). Initial turn: 6. Resumed turn: 2. At 50 provider requests/day, this shape permits at most 6 complete runs/day before other usage, retries or changed model behavior. This is a deterministic integration count, not a measured real-model count or an availability guarantee.
+
+The shared eight-call budget is persisted separately from the confirmed capsule, so reload does not silently reset it. A save receipt records `callsAtSave` (5 initially, 7 on the resumed save); the final acknowledgement is itself another call. Markdown export reads the cumulative budget ledger. It contains the same capsule and save identifier as the action read-back. It is an export, not delivery, import or an installed resident running in the tab. No work occurs while closed.
+
+Local save is treated as confirmation-required even though clearing it is possible. The runtime validates an immutable proposal, presents its exact arguments, writes origin-scoped localStorage, reads it back, and returns its request ID. Cancelling leaves the capsule unchanged. Browser storage can be deleted by its owner or browser; this is reload continuity, not durable hosted execution.
+
+## Reference pin and inspection boundary
+
+[runtime-lock.json](runtime-lock.json) pins Cognizant AI Labs `agentic-web` commit `c664b0f2a7b8bb9a7d2a82468dfe474c4725001a`; the baseline is Profile 0.2 at `e4a8727d5c6807233b8976f28494bbdac7bc1c6e`. The profile's intervening change is editorial, documented in the entry plan. Full runtime at the pin: 39 files, 2,000,815 bytes. The engine's static closure is 23 files, 4,738 lines, 218,294 bytes. Only that closure plus the worker, upstream README and Apache 2.0 licence is copied; optional widget UI, BYOK/OAuth, LangChain runner and its 1,573,971-byte generated bundle are absent. The interpreter, streaming client, MCP client and site-action dispatch remain the reference implementation. [PATCHES.md](PATCHES.md) names the two modified files. Hashes in the lock are upstream hashes, not hashes of patched files.
+
+Read for this slice: repository Apache 2.0 licence and runtime licence/README; engine, runner, remote loader, kernel, generated graph/validation, HOCON parser, model/client, MCP client, action registry/transport, sandbox host/worker and turn-control. Inspected the imports and network/code-execution sites to bound the copied closure. This is a targeted integration review, **not an exhaustive security audit**. Not read line by line: form-actions, discovered-actions, CRUSE normalization, execution-stream, provider-http-error, web-crypto, trusted-types, trace support internals; not read: optional UI, BYOK/OAuth, LangChain bundle or its transitive dependencies, nsdeploy/neuro-san source history and normative HOCON reference at a separately pinned revision. These unexercised features are not a basis for a conformance claim.
+
+The runtime fetches manifests, resolved HOCON/JSON graphs and links; the LLM client POSTs streaming completions to its selected router. Site-owned action modules are imported on their own origin. MCP supports initialize/tools-list/tools-call over HTTP. Optional coded tools would fetch a bundle and execute it in a worker requiring a restrictive worker CSP. The demo rejects coded bundles, REST toolbox definitions and peer action adapters before compilation; the read-only peer supplies data/instructions only. No peer JavaScript is fetched or executed. The only imported action module is ours on the caller origin. The omitted LangChain bundle is never requested.
+
+There is **no comprehensive external graph JSON Schema validator** in the reference runtime. `generated/validation.gen.mjs` checks nonempty tools, names, front-agent existence and missing references; it accepted duplicate names in the probe. Our adapter adds unique names, bounds, function input schema checks, explicit front-agent matching, executable-definition rejection and no private-context forwarding. Registered actions use the runtime's strict bounded JSON Schema subset (`actions.js`), rejecting unknown fields/unsupported keywords. Graph instructions are public untrusted model input; data-only does not make them trustworthy. Peer manifests cannot select the caller's router. Redirects on manifest/graph/link fetches fail closed.
+
+Limits: max 8 inference attempts per complete local run including failures, 2 concurrent inference calls, 15 seconds per inference call, 4 model steps per invocation, plus reference composition limits (depth 5, 4 remote calls, 1 per peer, 24 agent invocations and 90-second admission deadline; visitor confirmation time excluded). The reference 90-second check is an admission check, not an absolute abort for every in-flight operation; per-fetch/LLM timeouts bound those operations. No cross-site writes, credential UI, arbitrary endpoint or infrastructure decisions.
+
+## What real inference still needs
+
+1. Backend code for the exact same-origin route, accepting only the demo's bounded message/tool shape, fixed `openrouter/free`, no user-selected upstream/model URL, no paid plugins or fallback. Validate sizes, tool allowlist and schemas, bound tokens/timeout/concurrency, stream upstream SSE and safely propagate quota/provider failures. Add server-owned run budgets, per-client abuse limits and a shared daily quota. Browser limits alone can be bypassed and are not protection for a public credential.
+2. A separate permitted server-side provider credential, established without spending or drawing on household subscriptions; keep it off all browser artifacts and logs. No credential path or actual model behavior has been tested. Tool-capable free routing and sufficient anonymous judging capacity must be proven with a real end-to-end run. Eight calls is a test-double count only.
+3. Change the local-only bootstrap, router URL and peer link/allowlist to the approved HTTPS destinations; real mode must remove test-double labels only after inference is real and tested, and never reuse scripted replies as model output. Add a real-mode provenance field instead of `testDouble: true` in saves.
+4. Inference is browser → same-origin backend → provider: **no provider browser CORS is needed**. Keep the inference route same-origin, validate Origin and reject cross-origin credentialed use. Public manifest, graph and links on both published origins need correct JSON MIME and artifact-only CORS. Pages already normally supplies public CORS, but the new paths must be verified after authorized deployment. Never broaden account/board API CORS.
+
+## What was not verified
+
+No provider/account/key, live inference, deployed routing, public HTTPS/CORS, anonymous judging access, free quota reliability, actual model call count/quality, browser engines beyond Chromium, hostile-model prompt injection or optional MCP/worker execution. No public conformance claim. No employer/customer data, hosting product, new infrastructure, organizer contact, account creation or deployment. Pages build/copy and frontend static packaging must be checked before release; source directory placement alone is not proof of deployed files.
