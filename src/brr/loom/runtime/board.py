@@ -1104,10 +1104,13 @@ def board_threads(home: Home, facts, config, person: str | None = None, typed: d
         left[w.thread] = left.get(w.thread, 0) + 1
     from .waits import parker, unresolved
     now = time.time()
+    row_parks = {}
+    row_asks = waits_on(raw, main_snapshot(home))
     for wish, read in unresolved(raw, facts):
         if read.get("by") == "person" or wish.deferred(now):
             continue
         thread = parker(home, facts, wish, read)
+        row_parks.setdefault(thread, []).append((wish, read))
         at = _iso(read["at"])
         if at > parked.get(thread, ("",))[0]:
             parked[thread] = (at, read["reading"], wish.id)
@@ -1124,6 +1127,8 @@ def board_threads(home: Home, facts, config, person: str | None = None, typed: d
                                  from_person=bool(person_owed.get(t["id"])), now=now)
         if t["board"]["state"] != "settled":
             t["board"].update(marks.get(t["id"], {}))
+        from .threadrow import work_row
+        t["work"] = work_row(t, raw, row_parks.get(t["id"], ()), now=now, person=person, ask_waits=row_asks)
         if t["id"] in opened:
             t["opened_at"] = _iso(opened[t["id"]])
     lap("state")
