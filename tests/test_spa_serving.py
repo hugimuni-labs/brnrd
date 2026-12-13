@@ -483,3 +483,83 @@ def test_site_is_public_and_reports_the_served_build(tmp_path):
             assert response.headers["cache-control"] == "no-cache"
         stamp.write_text("broken")
         assert client.get("/v1/site").json()["tree"] is None
+
+
+@pytest.fixture
+def handoff_peer_client(tmp_path):
+    # Use the actual public data files, through create_app's production fallback.
+    import shutil
+
+    build = tmp_path / "build"
+    peer = build / "demos" / "client-brief"
+    shutil.copytree(REPO_ROOT / "src/frontend/static/demos/client-brief", peer)
+    (build / "200.html").write_text("SIGNED-IN SHELL")
+    # Even an accidental extra file in a future build must not become public.
+    (peer / "private.json").write_text('{"private": true}')
+    with _client_for(build) as client:
+        yield client, peer
+
+
+@pytest.mark.parametrize("name,media", [
+    ("agent-manifest.json", "application/json"),
+    ("client-brief.network.json", "application/json"),
+    ("links.json", "application/json"),
+    ("index.html", "text/html"),
+])
+@pytest.mark.parametrize("method", ["GET", "HEAD"])
+def test_handoff_peer_is_public_exact_file_cors_without_session_variation(handoff_peer_client, name, media, method):
+    client, peer = handoff_peer_client
+    path = f"/demos/client-brief/{name}"
+    anonymous = client.request(method, path, headers={"Origin": "https://hugimuni-labs.github.io"})
+    cookie = client.request(method, path, headers={
+        "Origin": "https://hugimuni-labs.github.io",
+        "Cookie": "brnrd_session=SESSION_CANARY_MUST_NOT_CHANGE_PUBLIC_BYTES",
+    })
+    other = client.request(method, path, headers={"Origin": "https://unapproved.example"})
+    for response in (anonymous, cookie, other):
+        assert response.status_code == 200
+        assert response.headers["content-type"].startswith(media)
+        assert response.headers["access-control-allow-origin"] == "https://hugimuni-labs.github.io"
+        assert "access-control-allow-credentials" not in response.headers
+        assert "set-cookie" not in response.headers
+        assert "location" not in response.headers
+        assert response.content == ((peer / name).read_bytes() if method == "GET" else b"")
+    assert anonymous.content == cookie.content == other.content
+    assert anonymous.headers == cookie.headers == other.headers
+
+
+@pytest.mark.parametrize("path", [
+    "/demos/client-brief", "/demos/client-brief/", "/demos/client-brief/missing.json",
+    "/demos/client-brief/private.json", "/demos/client-brief/nested/index.html",
+])
+@pytest.mark.parametrize("method", ["GET", "HEAD"])
+def test_handoff_peer_unknown_paths_never_serve_shell_or_extra_files(handoff_peer_client, path, method):
+    client, _ = handoff_peer_client
+    response = client.request(method, path)
+    assert response.status_code == 404
+    assert b"SIGNED-IN SHELL" not in response.content
+    assert "access-control-allow-origin" not in response.headers
+    assert "set-cookie" not in response.headers
+
+
+def test_handoff_peer_missing_allowed_file_is_not_shell(handoff_peer_client):
+    client, peer = handoff_peer_client
+    (peer / "links.json").unlink()
+    (peer / "links.json.html").write_text("NOT THE GRAPH")
+    assert client.get("/demos/client-brief/links.json").status_code == 404
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT", "DELETE", "OPTIONS"])
+def test_handoff_peer_cors_does_not_authorize_writes(handoff_peer_client, method):
+    client, _ = handoff_peer_client
+    response = client.request(method, "/demos/client-brief/agent-manifest.json")
+    assert response.status_code == 404
+    assert "access-control-allow-origin" not in response.headers
+
+
+def test_handoff_peer_does_not_broaden_board_or_api_cors(handoff_peer_client):
+    client, _ = handoff_peer_client
+    for path in ("/", "/v1/accounts/not-a-route", "/demos/elsewhere"):
+        response = client.get(path, headers={"Origin": "https://hugimuni-labs.github.io"})
+        assert "access-control-allow-origin" not in response.headers
+        assert "access-control-allow-credentials" not in response.headers

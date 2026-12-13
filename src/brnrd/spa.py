@@ -211,6 +211,23 @@ def mount_frontend(app: FastAPI, directory: Path, claimed: frozenset[str]) -> No
         if head in MOVED_TO_DASHBOARD:
             query = f"?{request.url.query}" if request.url.query else ""
             return RedirectResponse(f"/dashboard/{spa_path}{query}", status_code=308)
+        # Public, data-only peer for the Pages handoff. This namespace never
+        # falls back to the signed-in shell and never consults a session.
+        if spa_path == "demos/client-brief" or spa_path.startswith("demos/client-brief/"):
+            name = spa_path.removeprefix("demos/client-brief/")
+            media_type = {
+                "agent-manifest.json": "application/json",
+                "client-brief.network.json": "application/json",
+                "links.json": "application/json",
+                "index.html": "text/html",
+            }.get(name)
+            asset = _safe_file(root, spa_path) if media_type else None
+            if asset is None or asset != (root / spa_path).resolve():
+                return JSONResponse({"detail": "Not Found"}, status_code=404)
+            return FileResponse(asset, media_type=media_type, headers={
+                "Access-Control-Allow-Origin": "https://hugimuni-labs.github.io",
+                "Cache-Control": _SHELL_CACHE_CONTROL,
+            })
         asset = _safe_file(root, spa_path)
         if asset is not None:
             response = FileResponse(asset)
