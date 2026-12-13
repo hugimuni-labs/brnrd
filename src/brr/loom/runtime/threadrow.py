@@ -2,12 +2,13 @@
 import re
 import time
 from pathlib import PurePosixPath
+from datetime import datetime
 from .lifecycle import CLOSED
 
 LIMIT = 88
 
 
-def work_row(thread, found, parks=(), *, now=None, person=None, ask_waits=None, reported=False):
+def work_row(thread, found, parks=(), *, now=None, person=None, ask_waits=None, reported=False, letter_threads=None):
     now = time.time() if now is None else now
     board = thread.get('board') or {}
     strands = thread.get('strands') or []
@@ -21,9 +22,13 @@ def work_row(thread, found, parks=(), *, now=None, person=None, ask_waits=None, 
     failed = last == 'failed'
 
     def clean(text):
-        text = re.sub(r'\b(?:operator|person:' + re.escape(person or 'operator') + r')\b', 'you', text)
+        text = re.sub(r'\bthe operator\b', 'you', text)
+        if person:
+            text = re.sub(r'\bperson:' + re.escape(person) + r'\b', 'you', text)
         text = re.sub(r'file:([^\s;,)]+)', lambda m: 'file:' + PurePosixPath(m[1]).name, text)
-        return re.sub(r'(ci:[^\s;]+@)([0-9a-f]{7})[0-9a-f]{1,33}', r'\1\2', text)
+        text = re.sub(r'https://github.com/[^/]+/([^/]+)/pull/(\d+)', r'PR \1#\2', text)
+        text = re.sub(r'pr:(?:[^/\s]+/)?([^/#\s]+)#(\d+)', r'PR \1#\2', text)
+        return re.sub(r'ci:(?:[^/\s]+/)?([^@\s]+)@[0-9a-f]+', r'CI on \1', text)
 
     def row(owner, text, kind='', extra=0):
         full = clean(' '.join(text.split()))
@@ -46,10 +51,17 @@ def work_row(thread, found, parks=(), *, now=None, person=None, ask_waits=None, 
 
     if thread.get('status') in CLOSED:
         return row('none', 'settled')
+    # A running body owns its reply; an unanswered envelope is not a stalled body.
+    working = next((s for s in reversed(strands) if s.get('state') == 'working'), None)
+    if working:
+        got = row('resident', f"{working.get('body') or 'resident'} is working", 'work')
+        if thread.get('owed'):
+            got['title'] += f" · {thread['owed']} {'reply' if thread['owed'] == 1 else 'replies'} owed"
+        return got
     # Failure/owed work must remain visible even with no open wishes or a park.
     if failed or thread.get('owed'):
         why = board.get('why') or thread.get('blocked_on') or ('failed strand' if failed else 'reply owed')
-        return row('resident', 'the resident: ' + ('failed · ' if failed else '') + why, 'mine')
+        return row('resident', 'the resident: ' + ('failed · ' if failed and not why.lower().startswith('failed') else '') + why, 'mine')
     if board.get('ready'):
         if board.get('open') or board.get('waits'):
             return row('person', 'waits for you: to settle', 'due')
@@ -61,6 +73,7 @@ def work_row(thread, found, parks=(), *, now=None, person=None, ask_waits=None, 
                 return 'you: verdict on ' + c['line']
             words = c['line'].removeprefix('waiting:').strip()
             holder = c.get('waits') or 'you'
+            holder = 'you' if holder == 'operator' else holder
             return words if words.lower().startswith(holder.lower() + ' ') else holder + ': ' + words
         return waiting([('person', call_words(c)) for c in calls])
     if thread.get('blocked_on'):
@@ -86,8 +99,16 @@ def work_row(thread, found, parks=(), *, now=None, person=None, ask_waits=None, 
                             f'thread:{target.thread}: {target.line or target.id}' if target.thread else target.line or words))
         elif person and re.search(rf'\b{re.escape(person)}\b', words, re.I):
             pending.append(('person', words))
+        elif on.startswith('letter:'):
+            source = (letter_threads or {}).get(on[7:])
+            pending.append(('thread' if source else 'external',
+                            'a reply from ' + source if source else 'the recorded letter'))
         elif on.startswith('at:'):
-            pending.append(('date', on[3:]))
+            try:
+                words = datetime.fromisoformat(on[3:].replace('Z', '+00:00')).astimezone().strftime('%H:%M %Z')
+            except ValueError:
+                words = on[3:]
+            pending.append(('date', words))
         elif on.startswith('file:'):
             pending.append(('external', words or 'file:' + PurePosixPath(on[5:]).name))
         else:
@@ -97,24 +118,21 @@ def work_row(thread, found, parks=(), *, now=None, person=None, ask_waits=None, 
     results = [r for w in active for r in w.results]
     prs = [r for r in thread.get('receipts') or [] if r.get('state') == 'opened']
     if prs:
-        return waiting([('external', f"PR {r.get('repo', '')}#{r['number']} (review or merge)") for r in prs])
+        return waiting([('external', f"PR {r.get('repo', '').split('/')[-1]}#{r['number']} (review or merge)") for r in prs])
     # A PR result not yet in the receipts projection is still a recorded dependency, not an alarm.
     refs = [r.get('ref', '') for r in results if re.search(r'https://github.com/[^/]+/[^/]+/pull/\d+', r.get('ref', ''))]
     if refs:
-        return waiting([('external', 'PR ' + ref) for ref in refs])
+        return waiting([('external', ref) for ref in refs])
     if results:
         return row('resident', 'the resident: result recorded, not delivered', 'hold')
     deferred = [w.deferral_line() for w in active if w.deferred(now)]
     if deferred:
         return waiting([('date', text) for text in deferred])
-    working = next((s for s in reversed(strands) if s.get('state') == 'working'), None)
-    if working:
-        return row('resident', f"{working.get('body') or 'resident'} is working", 'work')
     if active and not remaining and not reported and strands and last in {'idle', 'stopped', 'holding', 'molted'}:
         return row('nobody', 'NOBODY holds the next move', 'mine')
     if board.get('state') == 'mine' or active or reported:
         why = 'report sent; next move remains with the resident' if reported else board.get('why') or 'record the next move'
-        return row('resident', 'the resident: ' + ('no body · ' if board.get('stall') else '') + why, 'mine')
+        return row('resident', 'the resident: ' + ('no body · ' if board.get('stall') and not why.lower().startswith('no body') else '') + why, 'mine')
     if last == 'holding':
         return row('resident', 'the resident: holding; no wait recorded', 'hold')
     return row('none', 'quiet')

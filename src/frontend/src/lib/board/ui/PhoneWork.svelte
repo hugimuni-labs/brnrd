@@ -234,8 +234,18 @@
 	.row-head b {
 		color: var(--thread-colour);
 		font-size: 14px;
+		max-width: 38%;
+		min-width: 0;
+	}
+	.row-head > span {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 	time {
+		flex-shrink: 0;
 		margin-left: auto;
 		white-space: nowrap;
 	}

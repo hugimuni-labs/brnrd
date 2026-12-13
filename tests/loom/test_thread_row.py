@@ -39,7 +39,9 @@ def test_person_thread_and_date_are_named():
     row = work_row(t, {w.id: w, other.id: other}, [(w, {'wait': {'on': 'wish:w-other'}})])
     assert (row['owner'], row['line']) == ('thread', 'waits on thread:renderer: w-other')
     row = work_row(t, {w.id: w}, [(w, {'wait': {'on': 'at:2026-12-14T07:00:00Z'}})])
-    assert (row['owner'], row['line']) == ('date', 'waits on 2026-12-14T07:00:00Z')
+    from datetime import datetime
+    assert row['owner'] == 'date'
+    assert row['line'] == 'waits on ' + datetime.fromisoformat('2026-12-14T07:00:00+00:00').astimezone().strftime('%H:%M %Z')
 
 
 def test_a_result_alone_is_not_a_handoff_and_a_working_body_is_not_nobody():
@@ -109,3 +111,50 @@ def test_row_text_is_bounded_deduplicated_and_keeps_its_full_title():
 def test_ready_state_survives_work_projection():
     row = work_row({'id': 'work', 'board': {'ready': True, 'open': 1}}, {})
     assert row['line'] == 'waits for you: to settle' and row['kind'] == 'due'
+
+
+def test_a_working_body_with_an_owed_letter_reaches_board_threads(tmp_path, monkeypatch):
+    import json
+    from brr.daemon2.facts import Fact
+    from brr.loom.runtime import board, loom
+    from brr.loom.runtime.config import load_config
+    from brr.loom.runtime.home import Home
+    from brr.loom.runtime.ledger import append, inject_letter, read_facts
+    from _step import write_thread
+
+    home = Home(tmp_path / 'home')
+    write_thread(home.root, 'work', '# Work', 'answer-fast', wait='0')
+    append(home, Fact(kind='router', by='loom:aaaa', data={'gen': 1}))
+    append(home, Fact(kind='lease', by='loom:aaaa', data={
+        'thread': 'work', 'strand': 's-aaaa-worker', 'gen': 1, 'install': 'aaaa',
+        'router_gen': 1, 'shell': 'codex', 'core': 'gpt-6.1-sol', 'repos': []}))
+    inject_letter(home.root, to='thread:work', body='Please finish the row')
+    port = home.room('s-aaaa-worker') / 'port'
+    port.mkdir(parents=True)
+    (port / 'jack-state.json').write_text(json.dumps({'stop_blocks': 0}))
+    monkeypatch.setattr(loom, 'body_alive', lambda room: True)
+    snapshot, *_ = board.board_threads(home, read_facts(home), load_config(home.root))
+    thread = next(t for t in snapshot['threads'] if t['id'] == 'work')
+    assert thread['owed'] == 1
+    assert thread['strands'][-1]['state'] == 'working'
+    assert thread['work']['line'] == 'codex/gpt-6.1-sol is working'
+    assert '1 reply owed' in thread['work']['title']
+
+
+def test_wait_labels_and_holder_cleanup_preserve_a_wishs_words():
+    w = wish()
+    t = {'id': 'work', 'board': {'calls': [
+        {'kind': 'ask', 'waits': 'operator', 'line': 'operator manual review'}]}}
+    assert work_row(t, {})['line'] == 'waits on you: operator manual review'
+    for condition, expected in [
+        ('ci:hugimuni-labs/brnrd@' + 'a' * 40, 'CI on brnrd'),
+        ('pr:hugimuni-labs/animations#5', 'PR animations#5'),
+        ('letter:s-aaaa-other/one', 'a reply from design'),
+    ]:
+        row = work_row({'id': 'work'}, {w.id: w}, [(w, {'wait': {'on': condition}})],
+                       letter_threads={'s-aaaa-other/one': 'design'})
+        assert row['line'] == 'waits on ' + expected
+    assert work_row({'id': 'work', 'strands': [{'state': 'failed'}],
+                     'board': {'why': 'failed: restart'}}, {})['line'] == 'the resident: failed: restart'
+    assert work_row({'id': 'work', 'board': {'state': 'mine', 'stall': True,
+                     'why': 'no body, 4 open wishes'}}, {})['line'] == 'the resident: no body, 4 open wishes'

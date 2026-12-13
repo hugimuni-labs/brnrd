@@ -1112,6 +1112,7 @@ def board_threads(home: Home, facts, config, person: str | None = None, typed: d
         thread = strand_threads.get(sender)
         if thread and letter.get('to') and letter['to'] not in {thread, 'thread:' + thread} and not letter.get('notice'):
             reported.add(thread)
+    letter_threads = {l['id']: strand_threads.get(str(l.get('from') or '').removeprefix('strand:')) or next(iter(l.get('threads') or []), None) for l in letters}
     row_parks = {}
     row_asks = waits_on(raw, main_snapshot(home))
     for wish, read in unresolved(raw, facts):
@@ -1136,7 +1137,7 @@ def board_threads(home: Home, facts, config, person: str | None = None, typed: d
         if t["board"]["state"] != "settled":
             t["board"].update(marks.get(t["id"], {}))
         from .threadrow import work_row
-        t["work"] = work_row(t, raw, row_parks.get(t["id"], ()), now=now, person=person, ask_waits=row_asks, reported=t["id"] in reported)
+        t["work"] = work_row(t, raw, row_parks.get(t["id"], ()), now=now, person=person, ask_waits=row_asks, reported=t["id"] in reported, letter_threads=letter_threads)
         if t["id"] in opened:
             t["opened_at"] = _iso(opened[t["id"]])
     lap("state")
