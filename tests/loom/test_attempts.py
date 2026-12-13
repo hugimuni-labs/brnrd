@@ -13,6 +13,7 @@ from brr.loom.runtime import conditions, idle, registry, verbs_wishes
 from brr.loom.runtime.board import goal_progress
 from brr.loom.runtime.home import HOME_THREAD
 from brr.loom.runtime.ledger import LedgerView, append, read_facts
+from brr.loom.runtime.snapshot import _iso
 from brr.loom.runtime.wishes import wishes
 
 from test_requests_lifecycle import NOW, at, delivered, letter, wish
@@ -221,5 +222,9 @@ def test_the_goal_tree_shows_attempts_and_verdicts_and_no_deliveries():
     assert "  trying · w-runs: w-runs · expects 2 calls · by " in tree and "moved 1× before judging" in tree
     assert "  stop · w-hero (" in tree and "did not come true; no list merged" in tree
     assert "  judged 1 · came true 0" in tree and "done ·" not in tree
+    [stopped] = row["judged"]
+    assert stopped["sent"] == _iso(at(10)), "the delivery shows under the attempt it served"
+    assert f"(sent {at(10)[5:10]}, judged {at(2)[5:10]})" in tree
+    assert trying["sent"] == "", "a delivery before this attempt began belongs to none of it"
     late = goal_progress([GOAL], wishes(rows), {}, now=NOW.timestamp() + 8 * 86400)[0]
     assert "  overdue · w-runs" in "\n".join(idle.goal_tree(late))
