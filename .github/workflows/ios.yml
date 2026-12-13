@@ -23,6 +23,13 @@ jobs:
       - uses: actions/checkout@v4
       - name: Xcode version
         run: xcodebuild -version
+      # The id a tapped alert names reaches the board only through Thing (apps/ios/Brnrd/Thing.swift). On 2026-12-12
+      # its rule refused every letter id ("<strand>/<stem>"), and the alert opened nothing. Real ids, run on the Mac.
+      - name: Alert ids reach the board
+        working-directory: apps/ios
+        run: |
+          swiftc -parse-as-library -o "$RUNNER_TEMP/thing-check" Brnrd/Thing.swift Checks/ThingCheck.swift
+          "$RUNNER_TEMP/thing-check"
       - name: Build for a device, unsigned
         working-directory: apps/ios
         run: |

@@ -69,12 +69,12 @@ final class BoardHost: NSObject {
             await web.configuration.websiteDataStore.httpCookieStore.setCookie(cookie)
         }
         model?.boardFailed = false
-        web.load(URLRequest(url: Self.page(thing: thing)))
+        web.load(URLRequest(url: Thing.page(thing, on: API.host)))
     }
 
     /// A letter or wish an alert named, opened by the board itself: in the conversation or in its thread.
     func show(thing: String) {
-        guard Self.safeThing(thing) else { return }
+        guard Thing.safe(thing) else { return }
         run("b.openThing(thing)", ["thing": thing])
     }
 
@@ -113,21 +113,7 @@ final class BoardHost: NSObject {
 
     func reload() {
         model?.boardFailed = false
-        if web.url == nil { web.load(URLRequest(url: Self.page(thing: nil))) } else { web.reload() }
-    }
-
-    static func page(thing: String?) -> URL {
-        var parts = URLComponents(url: API.host, resolvingAgainstBaseURL: false)!
-        parts.path = "/"
-        if let thing, safeThing(thing) {
-            parts.queryItems = [URLQueryItem(name: "thing", value: thing)]
-        }
-        return parts.url!
-    }
-
-    /// An id the server put in an alert: a wish (`w-...`) or a letter id. Nothing that could leave a JS string.
-    static func safeThing(_ raw: String) -> Bool {
-        raw.count <= 200 && raw.range(of: "^[A-Za-z0-9:._-]+$", options: .regularExpression) != nil
+        if web.url == nil { web.load(URLRequest(url: Thing.page(nil, on: API.host))) } else { web.reload() }
     }
 
     static func onBoard(_ url: URL) -> Bool {
