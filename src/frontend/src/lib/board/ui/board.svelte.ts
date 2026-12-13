@@ -1249,7 +1249,7 @@ export class Board {
 								id: a.id,
 								name: a.file.name,
 								type: a.file.type,
-								bytes: await a.file.arrayBuffer(),
+								bytes: await a.file.arrayBuffer().catch(() => a.file),
 								...(a.token ? { token: a.token } : {})
 							}))
 						),

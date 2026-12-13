@@ -15,7 +15,7 @@ export type Queued = {
 		delivery_id?: string;
 		re?: string;
 	};
-	files: { id: string; name: string; type: string; bytes: ArrayBuffer; token?: string }[];
+	files: { id: string; name: string; type: string; bytes: ArrayBuffer | File; token?: string }[];
 	held?: string;
 	renewedFiles?: boolean;
 };
