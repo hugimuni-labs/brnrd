@@ -2079,10 +2079,13 @@
 	--mark-paper: var(--void);
 }
 @media (max-width: 799px) {
-	/* Work rows need their full content height when the list scrolls. */
-	.brd .overview .messages:not(.phone-work) {
+	.brd .overview .messages {
 		display: flex;
 		flex-direction: column;
+	}
+	/* Scrolling lists keep every row and heading at its content height. */
+	.brd .messages > * {
+		flex-shrink: 0;
 	}
 	.brd .ov-rows,
 	.brd .ov-resident {
@@ -2283,8 +2286,16 @@
 	}
 	/* From the second line (Composer's `multi`) the box is a row of its own and the buttons one row beneath it, in the
 	   same order: the face and + at the left, stash and send at the right. */
-	.brd #compose.multi {
+	.brd #compose {
 		flex-wrap: wrap;
+	}
+	.brd #compose > .err,
+	.brd #compose > .note {
+		flex-basis: 100%;
+		order: 1;
+	}
+	.brd #compose .say-wrap {
+		min-width: min(160px, 100%);
 	}
 	.brd #compose.multi .say-wrap {
 		order: -1;
