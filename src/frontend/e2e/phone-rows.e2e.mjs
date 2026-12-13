@@ -40,6 +40,7 @@ test('phone goals and every Yours and Made section keep their content height', a
 		for (const call of part?.board?.calls ?? [])
 			call.line = 'Long work to review with enough detail to fill the screen. '.repeat(30);
 	}
+	parts['thread/golf'].wishes[0].results[0].kind = 'pr';
 	parts.index.goals = ['earning', 'growth', 'ownership'].map((id) => ({
 		id,
 		stands:
@@ -76,6 +77,9 @@ test('phone goals and every Yours and Made section keep their content height', a
 		await list.evaluate((e) => (e.scrollTop = e.scrollHeight));
 		await shot(B.page, 'yours-bottom');
 		await B.page.locator('[data-phone-place="made"]').click();
+		await list.locator('.chips').waitFor();
+		await contained(list, ':scope > *');
+		await list.locator('.made-row').first().click();
 		await contained(list, ':scope > *');
 		await shot(B.page, 'made');
 	} finally {
