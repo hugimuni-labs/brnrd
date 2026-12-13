@@ -17,7 +17,7 @@ import { EMPTY, PLACE, paneScroll, readPlace, type Place } from '../place.ts';
 import { CHAT } from '../replyBox.ts';
 
 import { DRAFT_PAUSE_MS, DRAFTS_KEY, postDraft, readDrafts, type LocalDraft } from '../drafts.ts';
-import { FILES_MAX, pastedName, putFile, tooBig, type Attached, type Thumb } from '../files.ts';
+import { FILES_MAX, pastedName, putFiles, tooBig, type Attached, type Thumb } from '../files.ts';
 
 const KEY = Symbol('board');
 
@@ -993,8 +993,13 @@ export class Board {
 			this.force = false;
 			const verdict = answer ? { wish: answer, verdict: 'agree' } : armedVerdict(armed);
 			// The files go first, once: a retry of the letter names the same tokens.
-			const put: string[] = [];
-			for (const a of files) put.push(await putFile(BASE, a.file));
+			const put = await putFiles(BASE, files, async (attempt) => {
+				this.sendError = offline()
+					? 'offline: not sent yet, trying again'
+					: 'not sent yet, trying again';
+				await new Promise((r) => setTimeout(r, retryIn(attempt)));
+			});
+			this.sendError = '';
 			const carried = put.length ? { files: put } : {};
 			const went = () => this.model?.closed_drafts?.includes(from_draft);
 			let sent: { id?: string; thread?: string } = {};
