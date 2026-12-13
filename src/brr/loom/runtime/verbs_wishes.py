@@ -147,7 +147,18 @@ def _wish_arguments(parser):
     parser.add_argument("--pick", metavar="WHY", help="the resident works this wish next, and why")
     parser.add_argument("--goal", metavar="GOAL",
                         help="the active goal this wish serves (its file name under goals/), or none; "
-                             "use alone or with --pick")
+                             "use alone or with --pick. A body's link is an attempt and names all four of "
+                             "--because, --expect, --by and --cost")
+    parser.add_argument("--because", help="with --goal: why this should move the goal")
+    parser.add_argument("--expect", help="with --goal: what must come back, checkable by anyone (a reply, a count, a payment)")
+    parser.add_argument("--by", help="with --goal: when to judge it: YYYY-MM-DDTHH:MM:SSZ, +<n>h or +<n>d")
+    parser.add_argument("--cost", help="with --goal: the most it may cost (money, hours, calls)")
+    parser.add_argument("--judge", choices=("keep", "change", "stop"),
+                        help="the verdict on the wish's open attempt, with --came and --hit; "
+                             "keep takes a new --by, change a new --expect and --by")
+    parser.add_argument("--came", help="with --judge: what came back, and where it was read")
+    parser.add_argument("--hit", choices=("yes", "no"), help="with --judge: did the expectation come true")
+    parser.add_argument("--spent", help="with --judge: what it cost, in the words of --cost")
     from .trust import ANSWERS
     parser.add_argument("--answer", choices=ANSWERS,
                         help="how the person answered this ask: took the rec, changed it, or said never")
@@ -183,7 +194,7 @@ def cmd_wish(args):
         if args.ask_type is not None or args.step is not None or args.rec is not None:
             if (args.say or args.left or args.force or args.deliver or args.clear_wait or
                     any(getattr(args, flag) is not None for flag in (
-                        "goal", "top", "pick", "answer", "read", "result", "accept", "drop",
+                        "goal", "judge", "top", "pick", "answer", "read", "result", "accept", "drop",
                         "line", "sender", "thread", "parent", "ref", "wait", "until"))):
                 raise ValueError("ask presentation takes no other wish changes")
             _retype_ask(home, facts, args, by, thread)
@@ -203,9 +214,18 @@ def cmd_wish(args):
             return _merge(home, facts, args, by)
         if args.force and args.drop is None:
             raise ValueError("--force requires --drop or --same-as")
+        if args.judge is not None:
+            for row in _judge_facts(home, args, facts, by):
+                append(home, row)
+            print(args.id)
+            return 0
+        if args.goal is None and any(getattr(args, flag) is not None for flag in ATTEMPT_PARTS + JUDGE_PARTS):
+            raise ValueError("--because, --expect, --by and --cost go with --goal; --came, --hit and --spent with --judge")
         if args.goal is not None:
             goal = _goal_fact(home, args, facts, by)
             pick = _rank_fact(args, facts, by) if args.pick is not None else None
+            if goal.data.get("expect"):
+                _say(_dead_attempts(wishes(facts), goal.data["goal"]))
             append(home, goal)
             if pick is not None:
                 append(home, pick)
@@ -286,6 +306,10 @@ def cmd_wish(args):
                     else:
                         _cost(home, facts, data, found)
             else:
+                if args.drop is not None and by.startswith("strand:") and found[args.id].attempt_open:
+                    raise ValueError(f"{args.id} has an open attempt under goal {found[args.id].attempt['goal']}: "
+                                     f"judge it first (wish {args.id} --judge stop --came \"…\" --hit yes|no), "
+                                     "so an attempt is never dropped unjudged")
                 if args.drop is not None and not args.force:
                     waiters = wish_waiters(home, facts, found, args.id, datetime.now(timezone.utc))
                     if waiters:
@@ -608,23 +632,116 @@ def _rank_fact(args, facts, by):
     return Fact(kind="wish.top", by=by, id="wish.top:" + mint(12), data={"wish": args.id, "ref": ident})
 
 
+#: The expectation an attempt carries on its goal link (threads/attempts in the self), and the verdict's words.
+ATTEMPT_PARTS = ("because", "expect", "by", "cost")
+JUDGE_PARTS = ("came", "hit", "spent")
+
+
+def _parts(args) -> dict:
+    """The attempt parts given, whitespace folded; ``by`` stored as an instant."""
+    parts = {k: " ".join(str(getattr(args, k, None) or "").split()) for k in ATTEMPT_PARTS
+             if getattr(args, k, None) is not None}
+    if "by" in parts:
+        from .waits import when
+        parts["by"] = when(parts["by"], datetime.now(timezone.utc), "--by")
+    return parts
+
+
 def _goal_fact(home, args, facts, by):
-    """``--goal``: link a wish to the active goal it serves, so the board counts it there; ``none`` unlinks."""
+    """``--goal``: link a wish to the active goal it serves, so the board counts it there; ``none`` unlinks.
+
+    A body's link to a goal is an attempt: it names why it should work, what must come back, by when,
+    and the most it may cost, or it is refused. A person's link needs none of them. Written again before
+    its date, the old expectation stays on the record as moved, never replaced quietly.
+    """
     from .idle import active_goals
     if (any(x is not None for x in (args.top, args.read, args.result, args.accept, args.drop,
                                    args.answer, args.line, args.sender, args.thread, args.parent,
-                                   args.ref, args.wait, args.until))
+                                   args.ref, args.wait, args.until, getattr(args, "judge", None),
+                                   *(getattr(args, k, None) for k in JUDGE_PARTS)))
             or args.left or args.clear_wait or args.say or args.force or args.deliver):
         raise ValueError("--goal goes alone or with --pick")
-    if args.id not in wishes(facts):
+    found = wishes(facts)
+    if args.id not in found:
         raise ValueError(f"no wish {args.id}")
     goal = args.goal.strip()
+    parts = _parts(args)
     if goal == "none":
         goal = ""
+        if parts:
+            raise ValueError("--goal none unlinks: it takes no --because, --expect, --by or --cost")
+        if by.startswith("strand:") and found[args.id].attempt_open:
+            raise ValueError(f"{args.id} has an open attempt under goal {found[args.id].attempt['goal']}: "
+                             f"judge it before unlinking (wish {args.id} --judge stop --came \"…\" --hit yes|no)")
     elif goal not in {g["id"] for g in active_goals(home)}:
         names = ", ".join(sorted(g["id"] for g in active_goals(home))) or "none landed"
         raise ValueError(f"--goal {goal}: not an active goal on the self's main (active: {names})")
-    return Fact(kind="wish.goal", by=by, id="wish.goal:" + mint(12), data={"wish": args.id, "goal": goal})
+    elif parts or (by.startswith("strand:")
+                   and not (found[args.id].attempt_open and found[args.id].attempt["goal"] == goal)):
+        # A re-link to the goal of the attempt that stands needs no parts: it would only move them.
+        missing = [f"--{k}" for k in ATTEMPT_PARTS if not parts.get(k)]
+        if missing:
+            raise ValueError(
+                f"--goal {goal}: work for a goal is an attempt; name {', '.join(missing)} "
+                f"(wish {args.id} --goal {goal} --because \"why it should work\" --expect \"what must come back\" "
+                "--by +14d --cost \"the most it may cost\")")
+    return Fact(kind="wish.goal", by=by, id="wish.goal:" + mint(12), data={"wish": args.id, "goal": goal, **parts})
+
+
+def _judge_facts(home, args, facts, by) -> list:
+    """``--judge``: the verdict on the open attempt (``wish.judged``); keep and change write the next expectation.
+
+    The verdict is the attempt's, never the wish's: the work can be delivered and accepted while
+    the attempt did not come true. The wish's measured tokens ride beside ``--spent`` when it has a thread.
+    """
+    if (any(x is not None for x in (args.top, args.pick, args.read, args.result, args.accept, args.drop,
+                                   args.answer, args.line, args.sender, args.thread, args.parent,
+                                   args.ref, args.wait, args.until, args.goal, args.because, args.cost))
+            or args.left or args.clear_wait or args.say or args.force or args.deliver):
+        raise ValueError("--judge goes with --came, --hit, --spent, and the next --expect or --by only")
+    found = wishes(facts)
+    wish = found.get(args.id)
+    if wish is None:
+        raise ValueError(f"no wish {args.id}")
+    if not wish.attempt_open:
+        raise ValueError(f"{args.id} has no open attempt to judge; one starts with "
+                         f"wish {args.id} --goal <goal> --because … --expect … --by … --cost …")
+    came = " ".join(str(args.came or "").split())
+    if not came or args.hit is None:
+        raise ValueError("--judge needs --came \"what came back, and where it was read\" and --hit yes|no")
+    need = {"keep": ("by",), "change": ("expect", "by"), "stop": ()}[args.judge]
+    given = [k for k in ("expect", "by") if getattr(args, k) is not None]
+    if sorted(given) != sorted(need):
+        what = " and ".join(f"--{k}" for k in need) or "no --expect or --by"
+        raise ValueError(f"--judge {args.judge} takes {what}")
+    attempt = wish.attempt
+    data = {"wish": args.id, "of": attempt["id"], "verdict": args.judge, "came": came, "hit": args.hit == "yes"}
+    if args.spent is not None:
+        data["spent"] = " ".join(args.spent.split())
+    _cost(home, facts, data, found)
+    if "cost" in data:
+        data["tokens"] = data.pop("cost")
+    rows = [Fact(kind="wish.judged", by=by, id="wish.judged:" + mint(12), data=data)]
+    if need:
+        nxt = {k: attempt[k] for k in ATTEMPT_PARTS if attempt.get(k)}
+        nxt.update(_parts(args))
+        rows.append(Fact(kind="wish.goal", by=by, id="wish.goal:" + mint(12),
+                         data={"wish": args.id, "goal": attempt["goal"], **nxt}))
+    return rows
+
+
+def _dead_attempts(found: dict, goal: str) -> list[str]:
+    """What this goal already tried and judged stop or change, newest first: read before writing the next."""
+    from .wishes import _short
+    rows = sorted(((a["judged"]["at"], w, a) for w in found.values() for a in w.attempts
+                   if a["goal"] == goal and a.get("judged") and a["judged"].get("verdict") in ("stop", "change")),
+                  key=lambda r: r[0], reverse=True)
+    if not rows:
+        return []
+    return [f"goal {goal}: judged before, read before this one:",
+            *(f"  {a['judged']['verdict']} · {w.id} ({at[:10]}): {_short(w.line, 50)} · "
+              f"expected {_short(a['expect'], 50)} · came {_short(a['judged'].get('came', ''), 60)}"
+              for at, w, a in rows[:5])]
 
 
 HOST_FILE_MAX = 1 << 30

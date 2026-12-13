@@ -380,10 +380,12 @@ def goal_lines(home, now: float | None = None, *, told=None, waits=None) -> list
 
 
 def goal_tree(goal: dict) -> list[str]:
-    """A goal's branches at a decision moment (linking step 5): what waits on the person, what is mine, what is done.
+    """A goal's branches at a decision moment (linking step 5): what waits on the person, what is mine,
+    and what we are trying with what we expect (threads/attempts).
 
     ``yours``: its open asks, oldest first, at most three. ``mine``: the first runnable step, else the
-    goal's ``now``. ``done``: its newest deliveries, at most five, newest first.
+    goal's ``now``. ``overdue`` and ``trying``: every unjudged attempt with its expectation and date.
+    ``judged``: the last three verdicts and the score. A delivery is not listed: it is output, not progress.
     """
     from .wishes import _short
     out = []
@@ -396,8 +398,25 @@ def goal_tree(goal: dict) -> list[str]:
         out.append(f"  mine · ready {move['wish']}: {move['step']}")
     else:
         out.append(f"  mine · now: {goal['now']}")
-    if done := goal.get("done"):
-        out.append("  done · " + " · ".join(f"{_short(d['line'], 36)} ({d['at'][5:10]})" for d in done))
+    for t in goal.get("trying") or ():
+        moved = f" · moved {t['moved']}× before judging" if t["moved"] else ""
+        if t["overdue"]:
+            out.append(f"  overdue · {t['wish']}: {_short(t['line'], 50)} · expected {_short(t['expect'], 70)}"
+                       f" · by {t['by'][5:10]}{moved} · judge it: wish {t['wish']} --judge keep|change|stop")
+        else:
+            out.append(f"  trying · {t['wish']}: {_short(t['line'], 50)} · expects {_short(t['expect'], 70)}"
+                       f" · by {t['by'][5:10]} · cost {_short(t['cost'], 40)}{moved}")
+    for j in goal.get("judged") or ():
+        came = "came true" if j["hit"] else "did not come true"
+        out.append(f"  {j['verdict']} · {_short(j['line'], 40)} ({j['at'][5:10]}): {came}; {_short(j['came'], 60)}")
+    score = goal.get("score") or {}
+    if score.get("judged"):
+        out.append(f"  judged {score['judged']} · came true {score['hit']}")
+    if "trying" in goal and not goal["trying"]:
+        out.append(f"  no open attempt: what are we trying, and what do we expect? "
+                   f"wish <w-id> --goal {goal['id']} --because … --expect … --by … --cost …")
+    if goal.get("unexpected"):
+        out.append(f"  {goal['unexpected']} linked with no expectation: give each its four parts, or --goal none")
     return out
 
 

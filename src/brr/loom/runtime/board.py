@@ -1414,6 +1414,11 @@ def goal_progress(goals: list[dict], told: dict, waits: dict[str, str], now: flo
     the wish it blocks; ``delivery``: the latest delivered result; ``moved``: the last fact on any of
     them, and ``stalled`` once that is older than a day. ``blocked`` holds only when every open
     linked wish waits on a person’s ask. The first runnable recorded step appears as ``move``.
+
+    Attempts (a link with an expectation): ``trying``, every unjudged one, with ``overdue`` past its
+    date and ``moved`` when it was rewritten before judging; ``judged``, the last three verdicts,
+    newest first; ``score``, judged N and came true M; ``unexpected``, open linked wishes with no
+    expectation. A delivery is not progress: only a verdict says whether the goal moved.
     """
     now = time.time() if now is None else now
     from .wishes import wish_plans
@@ -1444,13 +1449,7 @@ def goal_progress(goals: list[dict], told: dict, waits: dict[str, str], now: flo
                 continue
             row["move"] = {"wish": w.id, "step": " ".join(left["steps"][0].split())[:240]}
             break
-        # The goal tree's done branch (linking step 5): each wish once, at its newest delivery, newest first.
-        newest: dict[str, tuple] = {}
-        for at, w, r in delivered:
-            if at > newest.get(w.id, ("",))[0]:
-                newest[w.id] = (at, w, r)
-        row["done"] = [{"wish": w.id, "line": r.get("line") or w.line, "at": _iso(at)}
-                       for at, w, r in sorted(newest.values(), key=lambda d: d[0], reverse=True)[:5]]
+        row.update(_attempt_rows(goal["id"], told, linked, now))
         if delivered:
             at, w, r = max(delivered, key=lambda d: d[0])
             row["delivery"] = {"wish": w.id, "line": r.get("line") or w.line, "ref": r.get("ref"),
@@ -1461,6 +1460,33 @@ def goal_progress(goals: list[dict], told: dict, waits: dict[str, str], now: flo
             row["stalled"] = bool(live) and now - datetime.fromisoformat(moved).timestamp() > GOAL_STALL
         out.append(row)
     return out
+
+
+def _attempt_rows(goal: str, told: dict, linked: list, now: float) -> dict:
+    """The attempts under one goal (threads/attempts): open ones, the last verdicts, the score."""
+    trying, judged = [], []
+    for w in told.values():
+        for i, a in enumerate(w.attempts):
+            if a["goal"] != goal:
+                continue
+            if a.get("judged"):
+                judged.append({"wish": w.id, "line": w.line, "expect": a["expect"], "by": a["by"],
+                               "verdict": a["judged"].get("verdict", ""), "hit": bool(a["judged"].get("hit")),
+                               "came": a["judged"].get("came", ""), "at": _iso(a["judged"]["at"])})
+            elif i == len(w.attempts) - 1:
+                try:
+                    due = datetime.fromisoformat(a["by"].replace("Z", "+00:00")).timestamp()
+                except ValueError:
+                    due = now
+                trying.append({"wish": w.id, "line": w.line, "expect": a["expect"], "by": a["by"],
+                               "cost": a["cost"], "because": a["because"], "overdue": now >= due,
+                               "moved": sum(1 for b in w.attempts[:i] if not b.get("judged"))})
+    judged.sort(key=lambda j: j["at"], reverse=True)
+    trying.sort(key=lambda t: (not t["overdue"], t["by"]))
+    expected = {t["wish"] for t in trying}
+    return {"trying": trying, "judged": judged[:3],
+            "score": {"judged": len(judged), "hit": sum(1 for j in judged if j["hit"])},
+            "unexpected": sum(1 for w in linked if w.open and w.id not in expected and not w.attempt_open)}
 
 
 def goal_blocker(goals: list[dict], told: dict, waits: dict[str, str], thread: str, home_thread: str) -> str:
