@@ -149,6 +149,19 @@ def test_an_open_attempt_is_never_dropped_or_unlinked_unjudged(goal_command, cap
     assert run("w-runs", "--goal", "none") == 0
 
 
+def test_an_open_attempt_is_never_left_behind_by_a_link_to_another_goal(goal_command, monkeypatch, capsys):
+    monkeypatch.setattr(idle, "active_goals", lambda home: [GOAL, {**GOAL, "id": "earning"}])
+    run("w-runs", "--goal", "growth", *four())
+    before = goal_command.facts()
+    assert run("w-runs", "--goal", "earning", *four()) == 1
+    assert "open attempt under goal growth: judge it before linking it to goal earning" in capsys.readouterr().err
+    assert goal_command.facts() == before
+    goal_command.who["by"] = "person:arseni"
+    assert run("w-runs", "--goal", "earning") == 0, "the person may move it; the attempt stays open under growth"
+    runs = wishes(goal_command.facts())["w-runs"]
+    assert runs.goal == "earning" and runs.attempt_open and runs.attempt["goal"] == "growth"
+
+
 def test_a_new_attempt_prints_what_the_goal_already_judged_dead(goal_command, capsys):
     run("w-hero", "--goal", "growth", *four())
     run("w-hero", "--judge", "stop", "--came", "read as an ad", "--hit", "no")

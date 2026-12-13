@@ -666,18 +666,20 @@ def _goal_fact(home, args, facts, by):
         raise ValueError(f"no wish {args.id}")
     goal = args.goal.strip()
     parts = _parts(args)
+    standing = found[args.id].attempt if found[args.id].attempt_open else None
     if goal == "none":
         goal = ""
         if parts:
             raise ValueError("--goal none unlinks: it takes no --because, --expect, --by or --cost")
-        if by.startswith("strand:") and found[args.id].attempt_open:
-            raise ValueError(f"{args.id} has an open attempt under goal {found[args.id].attempt['goal']}: "
-                             f"judge it before unlinking (wish {args.id} --judge stop --came \"…\" --hit yes|no)")
     elif goal not in {g["id"] for g in active_goals(home)}:
         names = ", ".join(sorted(g["id"] for g in active_goals(home))) or "none landed"
         raise ValueError(f"--goal {goal}: not an active goal on the self's main (active: {names})")
-    elif parts or (by.startswith("strand:")
-                   and not (found[args.id].attempt_open and found[args.id].attempt["goal"] == goal)):
+    if by.startswith("strand:") and standing and standing["goal"] != goal:
+        # Unlinked or moved to another goal, the open attempt would stand unjudged where no row reads it.
+        where = f"linking it to goal {goal}" if goal else "unlinking"
+        raise ValueError(f"{args.id} has an open attempt under goal {standing['goal']}: judge it before "
+                         f"{where} (wish {args.id} --judge stop --came \"…\" --hit yes|no)")
+    if goal and (parts or (by.startswith("strand:") and not standing)):
         # A re-link to the goal of the attempt that stands needs no parts: it would only move them.
         missing = [f"--{k}" for k in ATTEMPT_PARTS if not parts.get(k)]
         if missing:
