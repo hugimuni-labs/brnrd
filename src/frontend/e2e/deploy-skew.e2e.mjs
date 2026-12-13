@@ -204,7 +204,8 @@ test(
 			link.textContent = 'lazy pricing';
 			link.id = 'deploy-pricing';
 			link.dataset.sveltekitPreloadData = 'off';
-			document.body.append(link);
+			// The phone board owns the viewport; a link after it is covered by its fixed header.
+			document.querySelector('.brd > header').prepend(link);
 		});
 		await page.locator('#deploy-pricing').click();
 		await page.waitForSelector('#pricing-title[data-deploy-build="B"]', { timeout: 30_000 });
@@ -212,6 +213,11 @@ test(
 			await page.locator('html').getAttribute('data-deploy-build'),
 			'B',
 			'recovery loaded the new document'
+		);
+		assert.equal(
+			await page.evaluate(() => document.documentElement.classList.contains('phone-board')),
+			false,
+			'leaving the board releases its document scroll lock'
 		);
 		assert.ok(
 			misses.some((path) => oldOnly.includes(path)),
