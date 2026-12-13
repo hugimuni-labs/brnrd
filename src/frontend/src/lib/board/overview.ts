@@ -64,6 +64,80 @@ export function goalLines(
 	}));
 }
 
+// A goal's attempts as lines (threads/attempts in the self): the overdue ones first, then what is being tried with
+// what it expects, the last verdicts, the count. A delivery shows under its attempt as `sent`, never as progress.
+// Empty from a loom before attempts, which sends no `trying`.
+export type AttemptLine = {
+	kind: 'overdue' | 'trying' | 'verdict' | 'score' | 'none' | 'unexpected';
+	text: string;
+	wish?: string;
+};
+const VERDICT: Record<string, string> = { stop: 'Stopped', keep: 'Kept', change: 'Changed' };
+const day = (iso: string) => iso.slice(5, 10);
+
+export function attemptLines(goal: Goal): AttemptLine[] {
+	if (!goal.trying) return [];
+	const out: AttemptLine[] = [];
+	for (const t of [...goal.trying].sort((a, b) => Number(b.overdue) - Number(a.overdue))) {
+		const tail = [
+			...(t.moved ? [`moved ${t.moved}× before judging`] : []),
+			...(t.sent ? [`sent ${day(t.sent)}`] : [])
+		];
+		out.push(
+			t.overdue
+				? {
+						kind: 'overdue',
+						wish: t.wish,
+						text: [`Overdue · ${t.line}`, `expected ${t.expect} by ${day(t.by)}`, ...tail].join(
+							' · '
+						)
+					}
+				: {
+						kind: 'trying',
+						wish: t.wish,
+						text: [
+							`Trying · ${t.line}`,
+							`expects ${t.expect} by ${day(t.by)}`,
+							`cost ${t.cost}`,
+							...tail
+						].join(' · ')
+					}
+		);
+	}
+	if (!goal.trying.length) {
+		out.push({ kind: 'none', text: 'No open attempt: what are we trying, and what do we expect?' });
+	}
+	for (const j of goal.judged ?? []) {
+		const when = (j.sent ? `sent ${day(j.sent)}, ` : '') + `judged ${day(j.at)}`;
+		out.push({
+			kind: 'verdict',
+			wish: j.wish,
+			text: `${VERDICT[j.verdict] ?? j.verdict} · ${j.line} · ${j.hit ? 'came true' : 'did not come true'}: ${j.came} (${when})`
+		});
+	}
+	if (goal.score?.judged) {
+		out.push({ kind: 'score', text: `Judged ${goal.score.judged} · came true ${goal.score.hit}` });
+	}
+	if (goal.unexpected) {
+		out.push({ kind: 'unexpected', text: `${goal.unexpected} linked with no expectation` });
+	}
+	return out;
+}
+
+// The same in one short line, for the phone's goal row: what is overdue, what is being tried, the count.
+export function attemptSummary(goal: Goal): string {
+	if (!goal.trying) return '';
+	const overdue = goal.trying.filter((t) => t.overdue).length;
+	const trying = goal.trying.length - overdue;
+	const parts = [
+		...(overdue ? [`${overdue} overdue`] : []),
+		...(trying ? [`${trying} trying`] : []),
+		...(goal.trying.length ? [] : ['no open attempt']),
+		...(goal.score?.judged ? [`came true ${goal.score.hit} of ${goal.score.judged}`] : [])
+	];
+	return parts.join(' · ');
+}
+
 // Strands working: the threads whose column is seated, the inbox included.
 export function working(threads: Thread[]): number {
 	return threads.filter((t) => t.board?.state === 'seated').length;
