@@ -904,3 +904,17 @@ def test_outbox_owner_and_send_are_scoped_to_the_current_session(client):
                        json={'body': 'must not land'}).status_code == 409
     assert client.post('/v1/loom/files?name=test.txt', headers={'X-Outbox-Account': owner + '-other',
                        'Content-Type': 'text/plain'}, content=b'must not upload').status_code == 409
+
+
+def test_press_time_header_reaches_the_relay_without_changing_letter_json(client):
+    headers, session = _account(client)
+    relay = _relay_token(client, headers, _repo(client, headers))
+    _signed_in(client, session)
+    pressed = '2026-12-13T20:00:00.000Z'
+    reply = client.post('/v1/loom/letters', headers={'X-Pressed-At': pressed},
+                        json={'body': 'header metadata', 'from_draft': 'header-test'})
+    assert reply.status_code == 200, reply.text
+    _signed_in(client, None)
+    event = client.get('/v1/daemons/inbox', params={'wait': 0}, headers=relay).json()['events'][0]
+    assert event['body'] == 'header metadata'
+    assert event['reply_to']['pressed_at'] == pressed
