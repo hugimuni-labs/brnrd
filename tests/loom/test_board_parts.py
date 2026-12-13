@@ -1922,3 +1922,17 @@ def test_resident_attachments_survive_board_reload_and_use_the_existing_file_rou
         parts.stop.set()
         server.shutdown()
         server.server_close()
+
+
+def test_missing_upload_refusal_matches_the_phone_recovery_contract(parts):
+    """The phone recognises this loopback 400 by its exact words; cloud uses 410."""
+    server = serve(parts, 0)
+    try:
+        port = server.server_address[1]
+        status, body = post(port, {"body": "keep this", "files": ["missing-token"],
+                                   "from_draft": "recover-missing"}, **page(port))
+        assert status == 400
+        assert json.loads(body) == {"error": "a file is gone from the board: attach it again"}
+    finally:
+        server.shutdown()
+        server.server_close()

@@ -17,7 +17,7 @@ import { EMPTY, PLACE, paneScroll, readPlace, type Place } from '../place.ts';
 import { CHAT } from '../replyBox.ts';
 
 import { DRAFT_PAUSE_MS, DRAFTS_KEY, postDraft, readDrafts, type LocalDraft } from '../drafts.ts';
-import { FILES_MAX, pastedName, putFile, tooBig, type Attached, type Thumb } from '../files.ts';
+import { FILES_MAX, pastedName, putFiles, tooBig, type Attached, type Thumb } from '../files.ts';
 
 const KEY = Symbol('board');
 
@@ -27,8 +27,14 @@ export class Unsent extends Error {}
 // The phone says it has no network: a send that got no answer says offline, not that brnrd was silent.
 const offline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
 const noAnswer = () => (offline() ? 'offline' : 'no answer from brnrd');
-// A send the server answered and turned down: its words are shown, and nothing is tried again.
-export class Refused extends Error {}
+// A server refusal: only a missing upload can be repaired, once, before showing its words.
+export class Refused extends Error {
+	readonly filesGone: boolean;
+	constructor(message: string, filesGone = false) {
+		super(message);
+		this.filesGone = filesGone;
+	}
+}
 // Short, so the phone's write box keeps its width beside it; the next keystroke clears it.
 type AskAction = 'your-call' | 'later' | 'reopen' | 'done' | 'decline';
 type AskReceipt = { action: AskAction; until: number };
@@ -938,7 +944,11 @@ export class Board {
 		const j = await r.json().catch(() => ({}));
 		if (r.status === 402) this.onRefused?.();
 		if (!r.ok)
-			throw new Refused('not sent: ' + (j.error || j.detail || `the server said ${r.status}`));
+			throw new Refused(
+				'not sent: ' + (j.error || j.detail || `the server said ${r.status}`),
+				r.status === 410 ||
+					(r.status === 400 && j.error === 'a file is gone from the board: attach it again')
+			);
 		// An aside lands in a thread the loom names as it takes the letter: no pending copy in the conversation.
 		if (extra.aside || extra.ask_action) return j;
 		this.pending = [
@@ -992,12 +1002,20 @@ export class Board {
 			}
 			this.force = false;
 			const verdict = answer ? { wish: answer, verdict: 'agree' } : armedVerdict(armed);
-			// The files go first, once: a retry of the letter names the same tokens.
-			const put: string[] = [];
-			for (const a of files) put.push(await putFile(BASE, a.file));
+			// Reuse acknowledged uploads; a missing-file refusal below renews their tokens once.
+			const upload = () =>
+				putFiles(BASE, files, async (attempt) => {
+					this.sendError = offline()
+						? 'offline: not sent yet, trying again'
+						: 'not sent yet, trying again';
+					await new Promise((r) => setTimeout(r, retryIn(attempt)));
+				});
+			const put = await upload();
+			this.sendError = '';
 			const carried = put.length ? { files: put } : {};
 			const went = () => this.model?.closed_drafts?.includes(from_draft);
 			let sent: { id?: string; thread?: string } = {};
+			let repairedFiles = false;
 			for (let attempt = 0; ; attempt++) {
 				try {
 					sent = await this.post(
@@ -1015,6 +1033,14 @@ export class Board {
 					);
 					break;
 				} catch (e) {
+					if (e instanceof Refused && e.filesGone && files.length) {
+						for (const a of files) delete a.token;
+						if (!repairedFiles) {
+							repairedFiles = true;
+							carried.files = await upload();
+							continue;
+						}
+					}
 					if (!(e instanceof Unsent)) throw e;
 					// the ledger already shows it: the letter landed and only its answer was lost
 					if (went()) break;
