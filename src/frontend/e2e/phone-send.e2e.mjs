@@ -204,6 +204,10 @@ test('T9 another account never sees or sends original account outbox', async () 
 			(await page.locator('[data-outbox]').count()) === 0,
 			'other account cannot see held message'
 		);
+		ok(
+			!(await page.locator('body').innerText()).includes('account one secret'),
+			'queued text never leaks through the editor or drafts'
+		);
 		ok(B.loom.sent.length === 0, 'other account cannot send held message');
 	} finally {
 		await B.close();

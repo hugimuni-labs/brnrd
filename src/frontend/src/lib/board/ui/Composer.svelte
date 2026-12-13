@@ -56,7 +56,9 @@
 	// The shelf holds the stashed messages only. The one in the box is saved too, after a pause, but listing it there
 	// put a row under his finger and its drop emptied the box (his phone, 2026-11-30 12:17Z).
 	const stashed = $derived(
-		b.draftItems.filter((d) => d.id !== b.draftId).sort((a, c) => a.at.localeCompare(c.at))
+		b.draftItems
+			.filter((d) => d.id !== b.draftId && !b.outbox.some((q) => q.id === d.id))
+			.sort((a, c) => a.at.localeCompare(c.at))
 	);
 	const count = $derived(stashed.length);
 	const chosen = $derived(b.draftItems.find((d) => d.id === b.draftId));
@@ -117,7 +119,7 @@
 	let holdTimer: ReturnType<typeof setTimeout> | undefined;
 	let held = false;
 	const openMenu = (focus = false) => {
-		if (answering || b.sendingMessage) return;
+		if (answering || b.enqueuing) return;
 		menu = true;
 		if (focus)
 			void tick().then(() =>
@@ -181,7 +183,7 @@
 		const s = swipe,
 			p = e.changedTouches[0];
 		swipe = null;
-		if (!s || !p || b.sendingMessage) return;
+		if (!s || !p || b.enqueuing) return;
 		const up = s.y - p.clientY,
 			side = Math.abs(p.clientX - s.x);
 		if (up >= 60 && side < up / 2 && e.timeStamp - s.t < 700) {
@@ -333,7 +335,7 @@
 								type="button"
 								class="draft-drop"
 								aria-label={'Drop draft ' + row.body.slice(0, 40)}
-								disabled={b.sendingMessage}
+								disabled={b.enqueuing}
 								onclick={() => b.dropDraft(row.id)}>drop</button
 							>
 						</div>
@@ -355,7 +357,7 @@
 								type="button"
 								class="draft-drop"
 								aria-label="Drop the message you are writing"
-								disabled={b.sendingMessage}
+								disabled={b.enqueuing}
 								onclick={dropLive}>drop</button
 							>
 						</div>{/if}
@@ -404,7 +406,7 @@
 						>{/if}<button
 						type="button"
 						aria-label={'Remove ' + a.file.name}
-						disabled={b.sendingMessage}
+						disabled={b.enqueuing}
 						onclick={() => b.unattach(a.id)}>×</button
 					></span
 				>{/each}
@@ -414,7 +416,7 @@
 			{#each b.outbox as q (q.id)}
 				<div class="outbox-message" role="status" data-outbox={q.id}>
 					<small>pressed {new Date(q.at).toLocaleTimeString()}</small>
-					<p>{q.body}</p>
+					<p>{q.held ? 'held' : 'not sent yet'}: {q.body}</p>
 					<p>{q.held || 'not sent yet — kept on this device'}</p>
 					<button type="button" disabled={b.activeSend === q.id} onclick={() => b.dropQueued(q.id)}
 						>drop held message</button
@@ -453,7 +455,7 @@
 			class="attach"
 			aria-label="Attach a file"
 			title="Attach a picture or a file, up to 10 MB"
-			disabled={b.sendingMessage}
+			disabled={b.enqueuing}
 			onclick={() => picker?.click()}>+</button
 		>
 		<span class="say-wrap"
@@ -521,14 +523,14 @@
 				class="keep-draft"
 				aria-label="Stash this message"
 				title="Keep this message with your drafts and start another; tap it there to come back"
-				disabled={b.sendingMessage}
+				disabled={b.enqueuing}
 				onclick={stash}>stash</button
 			>{/if}
 		<span class="send-wrap" bind:this={sendWrap}
 			><button
 				class="send"
 				aria-label="send"
-				disabled={b.sendingMessage}
+				disabled={b.enqueuing}
 				aria-haspopup="menu"
 				aria-expanded={menu}
 				title="send; hold for aside"
@@ -594,7 +596,7 @@
 				<div class="wp-top">
 					<button type="button" class="wp-back" onclick={closePage}>‹ back</button>
 					<span class="wp-where"><b>to brnrd</b>{about ? ' · about ' + about : ''}</span>
-					<button type="button" class="wp-send" disabled={b.sendingMessage} onclick={pageSend}
+					<button type="button" class="wp-send" disabled={b.enqueuing} onclick={pageSend}
 						>send</button
 					>
 				</div>
@@ -620,7 +622,7 @@
 					<button
 						type="button"
 						class="wp-keep"
-						disabled={b.sendingMessage || !text.trim()}
+						disabled={b.enqueuing || !text.trim()}
 						onclick={pageKeep}>keep</button
 					>
 				</div>

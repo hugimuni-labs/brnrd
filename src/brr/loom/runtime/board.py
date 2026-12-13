@@ -2801,7 +2801,7 @@ def handler(parts: Parts, port: int, spa=spa_root, door=None):
                                   data.get("from_draft") or None, data.get("aside") is True,
                                   ask_action=data.get("ask_action"), ask_request=data.get("ask_request"),
                                   files=data.get("files") or None, re_=data.get("re") or None,
-                                  pressed_at=data.get("pressed_at"))
+                                  pressed_at=self.headers.get("X-Pressed-At") or data.get("pressed_at"))
             except (ValueError, KeyError, TypeError, AttributeError, LookupError) as exc:
                 raw = json.dumps({"error": str(exc)}).encode()
                 self.send_response(HTTPStatus.BAD_REQUEST)
