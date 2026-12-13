@@ -124,6 +124,22 @@ function createServer(folder, isPeer, isRouter = false) {
         return;
       }
     }
+    // Match spa.py's closed peer namespace: links identify a network, not
+    // another fetchable endpoint. Never let the double hide a fifth request.
+    if (
+      isPeer &&
+      ![
+        "/demos/client-brief/agent-manifest.json",
+        "/demos/client-brief/client-brief.network.json",
+        "/demos/client-brief/links.json",
+        "/demos/client-brief/index.html",
+      ].includes(url.pathname)
+    ) {
+      res.removeHeader("Access-Control-Allow-Origin");
+      res.writeHead(404, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ detail: "Not Found" }));
+      return;
+    }
     res.setHeader("X-Handoff-Test-Double", "true");
     try {
       if (

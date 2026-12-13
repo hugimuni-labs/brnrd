@@ -52,9 +52,10 @@ async function save() {
 }
 test('question survives close/reopen, answer resumes, export matches read-back, eight calls', async () => {
 	const contacts = [];
-	page.on('request', (req) => {
+	const watchPeer = (req) => {
 		if (req.url().startsWith(peer)) contacts.push(req.url());
-	});
+	};
+	context.on('request', watchPeer);
 	await page.goto(`${origin}/brnrd/demos/handoff/?harness=1`);
 	await page
 		.getByRole('button', { name: 'Read the brief and prepare a handoff', exact: true })
@@ -73,6 +74,7 @@ test('question survives close/reopen, answer resumes, export matches read-back, 
 	equal(await page.evaluate(() => window.handoff.engine.inference.calls), 6);
 	ok(first.capsule.question);
 	ok(contacts.length >= 3);
+
 	await page.close();
 	page = await context.newPage();
 	page.on('pageerror', (error) => errors.push(error.message));
@@ -98,6 +100,22 @@ test('question survives close/reopen, answer resumes, export matches read-back, 
 	ok(exported.includes('LOCAL TEST DOUBLE: not a model answer'));
 	const status = await fetch(`${origin}/api/demos/handoff/status`).then((r) => r.json());
 	equal(status.records.filter((r) => r.kind === 'inference').length, 8);
+	for (const url of contacts) {
+		ok(
+			[
+				'/demos/client-brief/agent-manifest.json',
+				'/demos/client-brief/client-brief.network.json',
+				'/demos/client-brief/links.json',
+				'/demos/client-brief/index.html'
+			].includes(new URL(url).pathname),
+			`Unexpected peer request: ${url}`
+		);
+	}
+	const missingPeer = await fetch(`${peer}/demos/client-brief/client_constraints`);
+	equal(missingPeer.status, 404);
+	equal(missingPeer.headers.get('access-control-allow-origin'), null);
+
+	context.off('request', watchPeer);
 	deepEqual(errors, []);
 });
 test('checks page runs delegation, peer, action, four failures and canaries', async () => {
