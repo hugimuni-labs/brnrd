@@ -70,9 +70,10 @@
 
 {#snippet row(t: Thread)}
 	{@const marks = beads(t)}
+	{@const work = t.id === 'inbox' ? undefined : t.work}
 	{@const rows = threadRows(wishes, t.id)}
 	{@const headline =
-		t.work?.owner === 'nobody'
+		work?.owner === 'nobody'
 			? 'no park recorded'
 			: t.blocked_on || marks[0]?.line || t.activity?.[0]?.line || t.title || t.board?.why}
 	{@const at = [t.last_at, t.letter_at, t.board?.since, t.opened_at, t.activity?.[0]?.at]
@@ -96,13 +97,14 @@
 		<span class="row-head">
 			<b>{t.id === 'inbox' ? 'Main conversation' : t.id}</b>
 			<span
-				style:color={t.work?.owner === 'nobody' ? '#e34b43' : undefined}
-				style:font-weight={t.work?.owner === 'nobody' ? 'bold' : undefined}
-				>{t.work?.line || stateWord(t)}</span
+				title={work?.title}
+				style:color={work?.red || work?.owner === 'nobody' ? '#e34b43' : undefined}
+				style:font-weight={work?.owner === 'nobody' ? 'bold' : undefined}
+				>{work?.line || stateWord(t)}</span
 			>
 			{#if at}<time datetime={at}>{hm(at)}</time>{/if}
 		</span>
-		{#if t.work?.plan}<span data-work-plan>{t.work.plan}</span>{/if}
+		{#if work?.plan}<span data-work-plan>{work.plan}</span>{/if}
 		<span class="row-detail">
 			<span class="headline">{headline}</span>
 		</span>

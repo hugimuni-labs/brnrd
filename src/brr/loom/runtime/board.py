@@ -1104,6 +1104,14 @@ def board_threads(home: Home, facts, config, person: str | None = None, typed: d
         left[w.thread] = left.get(w.thread, 0) + 1
     from .waits import parker, unresolved
     now = time.time()
+    # An outgoing report assigns follow-up to its recipient/resident; it is not unowned work.
+    strand_threads = {s['id']: t['id'] for t in snap.get('threads', []) for s in t.get('strands', [])}
+    reported = set()
+    for letter in letters:
+        sender = str(letter.get('from') or '').removeprefix('strand:')
+        thread = strand_threads.get(sender)
+        if thread and letter.get('to') and letter['to'] not in {thread, 'thread:' + thread} and not letter.get('notice'):
+            reported.add(thread)
     row_parks = {}
     row_asks = waits_on(raw, main_snapshot(home))
     for wish, read in unresolved(raw, facts):
@@ -1128,7 +1136,7 @@ def board_threads(home: Home, facts, config, person: str | None = None, typed: d
         if t["board"]["state"] != "settled":
             t["board"].update(marks.get(t["id"], {}))
         from .threadrow import work_row
-        t["work"] = work_row(t, raw, row_parks.get(t["id"], ()), now=now, person=person, ask_waits=row_asks)
+        t["work"] = work_row(t, raw, row_parks.get(t["id"], ()), now=now, person=person, ask_waits=row_asks, reported=t["id"] in reported)
         if t["id"] in opened:
             t["opened_at"] = _iso(opened[t["id"]])
     lap("state")

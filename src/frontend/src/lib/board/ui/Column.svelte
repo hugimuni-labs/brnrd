@@ -66,7 +66,7 @@
 				: `${head}: ${B.why}`;
 	const line = $derived.by(() => {
 		if (!inbox && t.work)
-			return { text: t.work.line, kind: t.work.owner === 'nobody' ? 'mine' : '' };
+			return { text: t.work.line, kind: t.work.kind || (t.work.owner === 'nobody' ? 'mine' : '') };
 		if (t.blocked_on) return { text: t.blocked_on, kind: 'mine' };
 		if (waiting && B.ready) return { text: `${WORDS.waits}: to settle`, kind: 'due' };
 		if (waiting) return { text: say(WORDS.waits), kind: 'due' };
@@ -192,7 +192,7 @@
 	aria-label={inbox ? 'conversation' : t.id}
 	class:inbox
 	class:threadcol={!inbox}
-	class:red={B.red || (!inbox && t.work?.owner === 'nobody')}
+	class:red={B.red || (!inbox && (t.work?.red || t.work?.owner === 'nobody'))}
 	class:stall={B.stall}
 	data-column={t.id}
 	data-b={inbox ? '' : bst(t)}
@@ -241,9 +241,11 @@
 		<div
 			class="state"
 			data-say={line.kind || undefined}
-			title={strand
-				? `${strand.id.slice(-6)} ${strand.body || ''} ${strand.state || ''}`
-				: undefined}
+			title={!inbox && t.work?.title
+				? t.work.title
+				: strand
+					? `${strand.id.slice(-6)} ${strand.body || ''} ${strand.state || ''}`
+					: undefined}
 		>
 			{#if strand?.state === 'working' || strand?.state === 'holding'}<span
 					class="pulse"

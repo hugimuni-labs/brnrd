@@ -1,50 +1,78 @@
-"""Dashboard row wording. Presentation only: never changes scheduling or rest eligibility."""
+"""Dashboard wording only; ownership and waits come from the existing projections."""
+import re
+import time
+from pathlib import PurePosixPath
+from .lifecycle import CLOSED
+
+LIMIT = 88
 
 
-def work_row(thread, found, parks=(), *, now=None, person=None, ask_waits=None):
-    """Use recorded steps, live parks and calls; a holding engine alone owns no next move.
-
-    ``parks`` are already filtered by waits.unresolved and attributed by waits.parker.
-    README steps are legacy recorded steps; wish.left is the current remaining list.
-    Wish progress (delivered wishes / person wishes) is deliberately not a step count.
-    """
-    import re
-    import time
-    from .lifecycle import CLOSED
-
+def work_row(thread, found, parks=(), *, now=None, person=None, ask_waits=None, reported=False):
     now = time.time() if now is None else now
+    board = thread.get('board') or {}
+    strands = thread.get('strands') or []
+    last = strands[-1].get('state') if strands else None
     own = [w for w in found.values() if w.thread == thread['id']]
     active = [w for w in own if w.open and w.state != 'delivered']
-    remaining = [step for w in active for step in (w.left or {}).get('steps', [])]
-    active_ids = {w.id for w in active}
+    remaining = [s for w in active for s in (w.left or {}).get('steps', [])]
     completed = sum(bool(s.get('receipt')) for s in thread.get('steps') or []
-                    if active_ids.intersection(s.get('wishes') or []))
-    # Only receipts tied to these wishes count as complete. Removing a left step is not a receipt.
-    plan = (f"steps {completed}/{completed + len(remaining)}" if remaining
-            else 'no steps recorded' if active else '')
+                    if {w.id for w in active}.intersection(s.get('wishes') or []))
+    plan = f'steps {completed}/{completed + len(remaining)}' if remaining else 'no steps recorded' if active else ''
+    failed = last == 'failed'
 
-    def row(owner, line):
-        return {'owner': owner, 'line': line, 'plan': plan}
+    def clean(text):
+        text = re.sub(r'\b(?:operator|person:' + re.escape(person or 'operator') + r')\b', 'you', text)
+        text = re.sub(r'file:([^\s;,)]+)', lambda m: 'file:' + PurePosixPath(m[1]).name, text)
+        return re.sub(r'(ci:[^\s;]+@)([0-9a-f]{7})[0-9a-f]{1,33}', r'\1\2', text)
+
+    def row(owner, text, kind='', extra=0):
+        full = clean(' '.join(text.split()))
+        tail = f' +{extra}' if extra else ''
+        line = full[:LIMIT - len(tail) - 1].rstrip() + '…' if len(full) + len(tail) > LIMIT else full
+        line += tail
+        if extra:
+            full += f' (+{extra} more)'
+        return {'owner': owner, 'line': line, 'title': full, 'plan': plan,
+                'kind': kind or ('mine' if owner == 'nobody' or failed else
+                                 'due' if owner == 'person' else ''),
+                'red': bool(owner == 'nobody' or failed or board.get('red'))}
+
+    def waiting(items):
+        unique = list(dict.fromkeys((owner, clean(words)) for owner, words in items))
+        owner, words = unique[0]
+        got = row(owner, 'waits on ' + words, extra=len(unique) - 1)
+        got['title'] = '; '.join('waits on ' + text for _, text in unique)
+        return got
 
     if thread.get('status') in CLOSED:
         return row('none', 'settled')
-    calls = [c for c in (thread.get('board') or {}).get('calls', [])
-             if not c.get('closed') and not c.get('stale')]
+    # Failure/owed work must remain visible even with no open wishes or a park.
+    if failed or thread.get('owed'):
+        why = board.get('why') or thread.get('blocked_on') or ('failed strand' if failed else 'reply owed')
+        return row('resident', 'the resident: ' + ('failed · ' if failed else '') + why, 'mine')
+    if board.get('ready'):
+        if board.get('open') or board.get('waits'):
+            return row('person', 'waits for you: to settle', 'due')
+        return row('resident', 'the resident: to settle', 'mine')
+    calls = [c for c in board.get('calls', []) if not c.get('closed') and not c.get('stale')]
     if calls:
-        return row('person', 'waits on ' + '; '.join(
-            f"{c.get('waits') or 'you'}: {c['line']}" if c['kind'] == 'ask'
-            else 'you: verdict on ' + c['line'] for c in calls))
+        def call_words(c):
+            if c['kind'] != 'ask':
+                return 'you: verdict on ' + c['line']
+            words = c['line'].removeprefix('waiting:').strip()
+            holder = c.get('waits') or 'you'
+            return words if words.lower().startswith(holder.lower() + ' ') else holder + ': ' + words
+        return waiting([('person', call_words(c)) for c in calls])
     if thread.get('blocked_on'):
         return row('external', 'waits on ' + thread['blocked_on'])
     heads = thread.get('waits_on') or []
     if heads:
-        return row('thread' if all(h.startswith('thread:') for h in heads) else 'person',
-                   'waits on ' + ', '.join(heads))
-    moved = [found[o['wish']] for o in thread.get('opened_for', [])
-             if o.get('wish') in found and found[o['wish']].thread and found[o['wish']].thread != thread['id']
+        return waiting([('thread' if h.startswith('thread:') else 'person', h) for h in heads])
+    moved = [found[o['wish']] for o in thread.get('opened_for', []) if o.get('wish') in found
+             and found[o['wish']].thread and found[o['wish']].thread != thread['id']
              and found[o['wish']].open and found[o['wish']].state != 'delivered']
     if moved:
-        return row('thread', 'waits on ' + '; '.join(f'thread:{w.thread} (wish:{w.id})' for w in moved))
+        return waiting([('thread', f'thread:{w.thread} ({w.line or w.id})') for w in moved])
     pending = []
     for wish, read in parks:
         on = (read.get('wait') or {}).get('on') or ''
@@ -52,25 +80,41 @@ def work_row(thread, found, parks=(), *, now=None, person=None, ask_waits=None):
         target = found.get(on.removeprefix('wish:')) if on.startswith('wish:') else None
         holder = (ask_waits or {}).get(target.id) if target else None
         if holder:
-            pending.append(('thread' if holder.startswith('thread:') else 'person', holder + f' ({on})'))
+            pending.append(('thread' if holder.startswith('thread:') else 'person', holder + ': ' + (target.line or target.id)))
+        elif target:
+            pending.append(('thread' if target.thread else 'resident',
+                            f'thread:{target.thread}: {target.line or target.id}' if target.thread else target.line or words))
         elif person and re.search(rf'\b{re.escape(person)}\b', words, re.I):
             pending.append(('person', words))
-        elif target and target.thread and target.thread != thread['id']:
-            pending.append(('thread', f"thread:{target.thread} ({on})"))
         elif on.startswith('at:'):
             pending.append(('date', on[3:]))
+        elif on.startswith('file:'):
+            pending.append(('external', words or 'file:' + PurePosixPath(on[5:]).name))
         else:
             pending.append(('external', on or words or 'recorded wait'))
     if pending:
-        return row(pending[0][0], 'waits on ' + '; '.join(words for _, words in pending))
+        return waiting(pending)
+    results = [r for w in active for r in w.results]
+    prs = [r for r in thread.get('receipts') or [] if r.get('state') == 'opened']
+    if prs:
+        return waiting([('external', f"PR {r.get('repo', '')}#{r['number']} (review or merge)") for r in prs])
+    # A PR result not yet in the receipts projection is still a recorded dependency, not an alarm.
+    refs = [r.get('ref', '') for r in results if re.search(r'https://github.com/[^/]+/[^/]+/pull/\d+', r.get('ref', ''))]
+    if refs:
+        return waiting([('external', 'PR ' + ref) for ref in refs])
+    if results:
+        return row('resident', 'the resident: result recorded, not delivered', 'hold')
     deferred = [w.deferral_line() for w in active if w.deferred(now)]
     if deferred:
-        return row('date', '; '.join(deferred))
-    working = next((s for s in reversed(thread.get('strands') or []) if s.get('state') == 'working'), None)
+        return waiting([('date', text) for text in deferred])
+    working = next((s for s in reversed(strands) if s.get('state') == 'working'), None)
     if working:
-        return row('resident', f"{working.get('body') or 'resident'} is working")
-    if active:
-        # A report sent by letter, a stopped/holding engine or steps alone is no handoff.
-        return row('nobody', 'NOBODY holds the next move' +
-                   (' · result recorded, no handoff' if any(w.results for w in active) else ''))
+        return row('resident', f"{working.get('body') or 'resident'} is working", 'work')
+    if active and not remaining and not reported and strands and last in {'idle', 'stopped', 'holding', 'molted'}:
+        return row('nobody', 'NOBODY holds the next move', 'mine')
+    if board.get('state') == 'mine' or active or reported:
+        why = 'report sent; next move remains with the resident' if reported else board.get('why') or 'record the next move'
+        return row('resident', 'the resident: ' + ('no body · ' if board.get('stall') else '') + why, 'mine')
+    if last == 'holding':
+        return row('resident', 'the resident: holding; no wait recorded', 'hold')
     return row('none', 'quiet')
