@@ -1957,7 +1957,9 @@ def test_unowned_work_and_live_parks_reach_the_thread_part(parts):
     assert parts.step()
     row = parts.parts["thread/web"]["work"]
     assert row["owner"] == "date"
-    assert row["line"] == "waits on 2099-12-14T07:00:00Z"
+    from datetime import datetime
+    local = datetime.fromisoformat('2099-12-14T07:00:00+00:00').astimezone()
+    assert row["line"] == 'waits on ' + local.strftime('%H:%M %Z')
 
     parts.person = "ada"
     append(parts.home, Fact(kind="wish.read", by="strand:s-test-web001", id="read:person-truth", data={
