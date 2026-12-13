@@ -81,13 +81,15 @@ test('at 390px the board does not scroll sideways, by swipe or by tab, and mount
 	equal(await B.page.getByText('You and me').count(), 0);
 });
 
-test('the face sits at the left of the write box, quiet while no body works', async () => {
+test('the face sits at the left of the controls under the write box, quiet while no body works', async () => {
 	const face = boxFace(B);
 	equal(await face.getAttribute('aria-label'), 'brnrd is quiet. Open chat');
 	equal(await face.getAttribute('data-face'), 'quiet');
 	equal(await face.innerText(), 'b-_-d', 'quiet holds the idle frame with its eyes shut');
 	const [f, box] = [await face.boundingBox(), await B.page.locator('#say').boundingBox()];
-	ok(f.x + f.width <= box.x + 1, 'the face stands left of the box');
+	const attach = await B.page.locator('#compose .attach').boundingBox();
+	ok(f.y >= box.y + box.height - 1, 'the face stands in the controls below the box');
+	ok(f.x + f.width <= attach.x + 1, 'the face stays left of the controls');
 	ok(f.width >= 44 && f.height >= 44, `a 44 px target: ${f.width}x${f.height}`);
 	await shot(B, 'face-quiet');
 });

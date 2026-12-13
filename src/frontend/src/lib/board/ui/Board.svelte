@@ -69,6 +69,38 @@
 	const PHONE = '(max-width: 799px)';
 	let narrow = $state(typeof matchMedia === 'function' && matchMedia(PHONE).matches);
 	b.phone = untrack(() => narrow);
+	let boardElement: HTMLDivElement;
+	// iOS keeps the layout viewport tall while its keyboard shrinks and pans the visual viewport.
+	// Bound the whole board, including its fixed sheets, to the visible part, not just the writing dialog.
+	$effect(() => {
+		if (!narrow || !boardElement) return;
+		const el = boardElement;
+		const root = document.documentElement;
+		const vv = window.visualViewport;
+		root.classList.add('phone-board');
+		const follow = () => {
+			// Do not reflow the board during a pinch zoom.
+			if (vv && vv.scale !== 1) return;
+			el.style.setProperty('--visible-height', (vv?.height ?? innerHeight) + 'px');
+			el.style.setProperty('--visible-top', (vv?.offsetTop ?? 0) + 'px');
+			// The keyboard already covers the home indicator's safe area.
+			if (vv && innerHeight - vv.height > 100)
+				el.style.setProperty('--keyboard-safe-bottom', '0px');
+			else el.style.removeProperty('--keyboard-safe-bottom');
+		};
+		follow();
+		vv?.addEventListener('resize', follow);
+		vv?.addEventListener('scroll', follow);
+		window.addEventListener('resize', follow);
+		return () => {
+			root.classList.remove('phone-board');
+			vv?.removeEventListener('resize', follow);
+			vv?.removeEventListener('scroll', follow);
+			window.removeEventListener('resize', follow);
+			for (const name of ['--visible-height', '--visible-top', '--keyboard-safe-bottom'])
+				el.style.removeProperty(name);
+		};
+	});
 	// A new ask bulges the asks position. The first whole model only seeds the set, so a cold load does not pop every ask.
 	let seenAsks: Set<string> | null = null;
 	$effect(() => {
@@ -616,6 +648,7 @@
 
 <div
 	class="brd"
+	bind:this={boardElement}
 	class:sheet-open={(!!b.sheet || conversationOpen) && !workView}
 	data-partial={b.model?.partial ? '1' : undefined}
 >
