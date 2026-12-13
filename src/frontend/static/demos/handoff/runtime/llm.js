@@ -1,3 +1,5 @@
+// Modified by brnrd: max_tokens, no cookies/redirects, redact credential before tracing; see ../PATCHES.md.
+import {withoutKey} from "../settings.js";
 // llm.js — the LlmClient intrinsic: an OpenAI-compatible chat-completions client.
 // Changed by agentic-web. See README.md in this folder for what changed.
 
@@ -91,6 +93,7 @@ export class LlmClient {
       model,
       messages,
       stream: true,
+      max_tokens: this.maxTokens || 1024,
     };
     if (tools && tools.length) {
       body.tools = tools;
@@ -128,10 +131,11 @@ export class LlmClient {
         method: "POST",
         headers,
         body: JSON.stringify(body),
+        redirect: "error", credentials: "omit",
         signal,
       });
       if (!resp.ok) {
-        const txt = await resp.text().catch(() => "");
+        const txt = withoutKey(await resp.text().catch(() => ""), this.secret);
         // A publisher-funded router's plain-text refusal (its free allowance is used
         // up, say) is written for the visitor, so show it as it is. The trace keeps the
         // status, and an empty body falls back to the usual message.
@@ -150,7 +154,7 @@ export class LlmClient {
       }
 
       const routeKind = resp.headers.get("X-Nsdeploy-LLM-Route") || "";
-      const result = await this._readSse(resp, onContentDelta, span, signal);
+      const result = withoutKey(await this._readSse(resp, onContentDelta, span, signal),this.secret);
       const respMock = isMockResponse(this.mock, routeKind, result.model);
       this.trace?.end(span, {
         finishReason: result.finishReason,
@@ -201,7 +205,7 @@ export class LlmClient {
       const delta = choice.delta || {};
       if (delta.content) {
         content += delta.content;
-        if (!signal?.aborted) {
+        if (!signal?.aborted && !this.secret) {
           onContentDelta?.(delta.content);
           this.trace?.update(span, { streamChunk: delta.content });
         }
@@ -235,7 +239,7 @@ export class LlmClient {
           const payload = line.slice(5).trim();
           if (payload === "[DONE]") continue;
           try {
-            handleChunk(JSON.parse(payload));
+            handleChunk(withoutKey(JSON.parse(payload), this.secret));
           } catch {
             /* ignore malformed keep-alive lines */
           }

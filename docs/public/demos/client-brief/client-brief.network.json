@@ -3,7 +3,7 @@
     "description": "Read-only synthetic client constraints. No actions, private context, executable code or inference route."
   },
   "llm_config": {
-    "model_name": "openrouter/free"
+    "model_name": "alibaba/qwen3.8-flash"
   },
   "max_steps": 1,
   "tools": [

@@ -1,14 +1,26 @@
+import { readSetup, saveSetup, forgetSetup, withoutKey, EU_OTARI, OTARI } from './settings.js';
+import { ActionRegistry } from './runtime/actions.js';
+import { registerActions } from './actions.js';
 import { HandoffEngine, storedState, markdown, OUTCOME, STATE_KEY, BUDGET_KEY } from './adapter.js';
 import { reviewActions } from './runtime/action-transport.js';
 const $ = (id) => document.getElementById(id);
 let engine;
+let setup = readSetup();
+const harness =
+	new URLSearchParams(location.search).get('harness') === '1' &&
+	['127.0.0.1', 'localhost'].includes(location.hostname);
+const isReplay = () => !setup && !harness;
+const prefix = () => (isReplay() ? 'SCRIPTED REPLAY · ' : harness ? 'LOCAL TEST DOUBLE · ' : '');
 function render() {
 	const state = storedState();
 	$('continuity').hidden = !state;
 	$('start').hidden = !!state;
 	if (state) {
-		$('question').textContent = state.capsule.question || 'The missing decision is answered.';
-		$('summary').textContent = state.capsule.summary;
+		$('question').textContent =
+			(isReplay() && state.testDouble ? 'SCRIPTED REPLAY · ' : '') +
+			(state.capsule.question || 'The missing decision is answered.');
+		$('summary').textContent =
+			(state.testDouble ? 'SCRIPTED REPLAY · ' : '') + state.capsule.summary;
 		$('sources').replaceChildren(
 			...state.capsule.sources.map((source) => {
 				const li = document.createElement('li');
@@ -21,7 +33,7 @@ function render() {
 	}
 	if (engine)
 		$('call-count').textContent =
-			`Inference-shaped calls: ${engine.inference.calls}/8 across this local run. All handled by the local test double.`;
+			`Inference-shaped calls: ${engine.inference.calls}/8 across this local run. ${engine.mode === 'real' ? 'Visitor router; model output.' : 'Scripted output, not a model answer.'}`;
 }
 export function consent(info) {
 	return new Promise((resolve) => {
@@ -54,12 +66,16 @@ async function run(text) {
 	$('start').disabled = true;
 	$('clear').disabled = true;
 	$('answer-form').querySelector('button').disabled = true;
-	$('status').textContent = 'Local test harness running…';
+	$('status').textContent = prefix() + 'Running…';
 	try {
-		const result = await engine.runTurn(text);
-		$('status').textContent = result.text;
+		if (isReplay() && storedState()?.testDouble === false)
+			throw new Error('Re-enter your visitor key to resume the saved real handoff.');
+		const result = isReplay()
+			? await replay(text)
+			: await engine.runTurn(withoutKey(text, setup?.key));
+		$('status').textContent = prefix() + result.text;
 	} catch (error) {
-		$('status').textContent = `Stopped: ${error.message}`;
+		$('status').textContent = `Stopped: ${withoutKey(error.message, setup?.key)}`;
 	} finally {
 		render();
 		$('start').disabled = false;
@@ -86,24 +102,111 @@ $('clear').onclick = () => {
 	location.reload();
 };
 window.addEventListener('handoff-saved', render);
+async function replay(text) {
+	const resumed = text.startsWith('RESUME:') ? JSON.parse(text.slice(7)) : null;
+	const capsule = resumed
+		? { ...resumed.capsule, question: '', answer: resumed.answer }
+		: {
+				outcome: OUTCOME,
+				summary:
+					'Scripted fixture: three-page portfolio, EUR 1,200 ceiling; content approver missing. No peer was contacted.',
+				question: 'Who can approve the final content before launch?',
+				answer: '',
+				sources: [
+					new URL('brief.md', import.meta.url).href +
+						' lines 3–7 (scripted fixture, not freshly read)'
+				]
+			};
+	const action = engine.actions
+		.catalog({ base: engine.base, network: 'handoff' })
+		.find((a) => a.name === 'save_handoff');
+	const plan = engine.actions.prepare({ kind: 'action', action: action.ref, arguments: capsule });
+	const receipts = await engine.actions.execute(
+		plan,
+		(items) => reviewActions(items, 'Save this scripted replay?'),
+		crypto.randomUUID()
+	);
+	return {
+		text: receipts
+			? 'Scripted replay saved locally. No model or peer was contacted.'
+			: 'Scripted replay cancelled; nothing saved.'
+	};
+}
+$('settings-form').onsubmit = (event) => {
+	event.preventDefault();
+	try {
+		saveSetup({
+			key: $('api-key').value,
+			router: $('router').value,
+			model: $('model').value,
+			maxTokens: Number($('max-tokens').value)
+		});
+		if (storedState()?.testDouble !== false) {
+			localStorage.removeItem(STATE_KEY);
+			localStorage.removeItem(BUDGET_KEY);
+		}
+		location.href = location.pathname;
+	} catch (error) {
+		$('settings-status').textContent = withoutKey(error.message, $('api-key').value);
+	}
+};
+$('api-key').addEventListener('input', () => {
+	if ($('api-key').value.startsWith('otk_'))
+		$('router').value = $('api-key').value.startsWith('otk_v1_eu_') ? EU_OTARI : OTARI;
+});
+$('replay-mode').onclick = () => {
+	forgetSetup();
+	localStorage.removeItem(STATE_KEY);
+	localStorage.removeItem(BUDGET_KEY);
+	location.href = location.pathname;
+};
 try {
 	render();
-	if (!['127.0.0.1', 'localhost'].includes(location.hostname))
-		throw new Error('This slice is local-only; real inference is not configured.');
-	const status = await fetch('/api/demos/handoff/status').then((r) => r.json());
-	if (status.testDouble !== true) throw new Error('A labelled local test server is required.');
-	engine = new HandoffEngine({ originUrl: new URL('./', import.meta.url).href.replace(/\/$/, '') });
-	engine.onConsent = consent;
-	engine.onActionConfirm = (items) => reviewActions(items, 'Save this handoff in this browser?');
+	if (isReplay()) {
+		engine = {
+			mode: 'replay',
+			inference: { calls: 0 },
+			base: new URL('./', import.meta.url).href.replace(/\/$/, ''),
+			actions: new ActionRegistry()
+		};
+		registerActions({
+			register: (definition) =>
+				engine.actions.register({ base: engine.base, network: 'handoff' }, definition)
+		});
+	} else {
+		if (harness) {
+			const status = await fetch('/api/demos/handoff/status').then((r) => r.json());
+			if (!status.testDouble) throw new Error('Local harness unavailable.');
+		}
+		engine = new HandoffEngine({
+			originUrl: new URL('./', import.meta.url).href.replace(/\/$/, ''),
+			mode: harness ? 'harness' : 'real',
+			setup: harness ? undefined : setup
+		});
+		engine.onConsent = consent;
+		engine.onActionConfirm = (items) => reviewActions(items, 'Save this handoff in this browser?');
+		engine.trace.addEventListener('event', () => {
+			$('trace').textContent = JSON.stringify(engine.trace.export(), null, 2);
+			render();
+		});
+	}
 	window.handoff = { engine };
-	engine.trace.addEventListener('event', () => {
-		$('trace').textContent = JSON.stringify(engine.trace.export(), null, 2);
-		render();
-	});
-	await engine.loadTop();
+	if (engine.loadTop) await engine.loadTop();
+	$('mode-label').textContent = prefix() || 'VISITOR ROUTER · real inference mode';
+	$('mode-detail').textContent = isReplay()
+		? 'Scripted fixture, no model or peer contact.'
+		: harness
+			? 'Local integration stub, not a model answer.'
+			: `Your browser calls ${setup.router}; peer graphs cannot replace it. A real-provider run is not yet verified by us.`;
+	if (setup) {
+		$('api-key').value = setup.key;
+		$('router').value = setup.router;
+		$('model').value = setup.model;
+		$('max-tokens').value = setup.maxTokens;
+	}
 	$('start').disabled = false;
-	$('status').textContent = 'Ready. Local test double only; no model has answered.';
+	$('status').textContent = prefix() + 'Ready.';
 	render();
 } catch (error) {
-	$('status').textContent = `Unavailable: ${error.message}`;
+	$('status').textContent = 'Unavailable: ' + withoutKey(error.message, setup?.key);
 }

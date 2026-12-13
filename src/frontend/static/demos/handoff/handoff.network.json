@@ -3,7 +3,7 @@
     "description": "Synthetic client brief handoff with an unanswered question surviving reload."
   },
   "llm_config": {
-    "model_name": "openrouter/free"
+    "model_name": "alibaba/qwen3.8-flash"
   },
   "max_steps": 4,
   "link_slots": {

@@ -48,6 +48,7 @@ async function runChecks() {
 	localStorage.removeItem(STATE_KEY);
 	localStorage.removeItem(BUDGET_KEY);
 	const engine = new HandoffEngine({
+		mode: 'harness',
 		originUrl: new URL('./', import.meta.url).href.replace(/\/$/, '')
 	});
 	window.handoff = { engine };

@@ -1,3 +1,4 @@
+import { withoutKey } from './settings.js';
 // Handoff adapter. Reference interpreter remains unchanged; policies are ours.
 import { Engine } from './runtime/engine.js';
 import { AgentNetwork, validateNetwork } from './runtime/kernel.js';
@@ -63,8 +64,7 @@ export function validateGraph(config, manifest, isTop) {
 	return network;
 }
 
-// One shared inference seam for top and peer: bounded same-origin HTTP, no BYOK.
-// Real forwarding is deliberately absent. The local server labels every reply.
+// Shared call budget: visitor-selected browser router, or explicit local harness.
 export class InferenceBudget {
 	constructor(limit = MAX_CALLS) {
 		this.limit = limit;
@@ -95,7 +95,17 @@ export class InferenceBudget {
 
 export class HandoffEngine extends Engine {
 	constructor(options) {
-		super(options);
+		super({
+			...options,
+			byokKey: options.setup?.key,
+			routerOverride: options.setup?.router,
+			modelOverride: options.setup?.model
+		});
+		this.mode = options.mode || 'real';
+		this.maxTokens = options.setup?.maxTokens || 1024;
+		const secret = options.setup?.key;
+		const emit = this.trace._emit.bind(this.trace);
+		this.trace._emit = (event) => emit(withoutKey(event, secret));
 		this.inference = new InferenceBudget();
 		this.inference.calls = Number(localStorage.getItem(BUDGET_KEY) || 0);
 		this.inference.onCount = (calls) => localStorage.setItem(BUDGET_KEY, String(calls));
@@ -105,6 +115,13 @@ export class HandoffEngine extends Engine {
 		if (!Array.isArray(manifest.networks) || manifest.networks.length !== 1)
 			throw new Error('Invalid manifest network index.');
 		const isTop = options.isTop === true;
+		if (isTop) {
+			manifest.llm_router =
+				this.mode === 'harness'
+					? { base_url: `${location.origin}/api/demos/handoff`, mock: true }
+					: { base_url: this.routerOverride, byok_router: this.routerOverride, mock: false };
+			this.top.manifest = manifest;
+		}
 		if (entry.name !== (isTop ? 'handoff' : 'client_constraints'))
 			throw new Error('Exact network-name mismatch.');
 		if (!isTop && !this.approvedOrigins.has(new URL(base).origin))
@@ -131,8 +148,22 @@ export class HandoffEngine extends Engine {
 		// validator on exactly this immutable config, not a second network fetch.
 		const compiled = await this.compileValidated(base, manifest, entry, text, options);
 		const client = compiled.llm;
-		if (new URL(client.baseUrl).href !== `${location.origin}/api/demos/handoff`)
-			throw new Error('Inference must use the caller origin.');
+		if (this.mode === 'real' && client.baseUrl !== this.routerOverride)
+			throw new Error('Peer attempted to change the caller router.');
+		client.maxTokens = this.maxTokens;
+		client.secret = this.byokKey;
+		const chat = client.chat.bind(client);
+		client.chat = async (input) => {
+			try {
+				return withoutKey(await chat(input), this.byokKey);
+			} catch (error) {
+				/* eslint-disable preserve-caught-error -- Raw provider causes may contain credentials; retain a sanitized cause only. */
+				throw new Error(withoutKey(String(error.message), this.byokKey), {
+					cause: withoutKey(String(error), this.byokKey)
+				});
+				/* eslint-enable preserve-caught-error */
+			}
+		};
 		compiled.llm = { ...client, chat: (input) => this.inference.call(client, input) };
 		return compiled;
 	}

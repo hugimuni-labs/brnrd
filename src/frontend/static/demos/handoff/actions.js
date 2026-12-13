@@ -31,7 +31,7 @@ export function registerActions(actions) {
 				capsule,
 				requestId,
 				savedAt: new Date().toISOString(),
-				testDouble: true,
+				testDouble: window.handoff.engine.mode !== 'real',
 				callsAtSave: window.handoff.engine.inference.calls
 			};
 			localStorage.setItem(STATE_KEY, JSON.stringify(state));

@@ -1,7 +1,7 @@
 {
   "networks": {
     "handoff": {
-      "client_constraints": "http://127.0.0.1:8766/demos/client-brief/client_constraints"
+      "client_constraints": "https://hugimuni-labs.github.io/brnrd/demos/client-brief/client_constraints"
     }
   }
 }

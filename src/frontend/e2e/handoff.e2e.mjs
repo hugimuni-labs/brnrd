@@ -10,7 +10,12 @@ const origin = 'http://127.0.0.1:18765',
 	errors = [];
 before(async () => {
 	server = spawn(process.execPath, ['../../scripts/serve_handoff.mjs'], {
-		env: { ...process.env, HANDOFF_MAIN_PORT: '18765', HANDOFF_PEER_PORT: '18766' },
+		env: {
+			...process.env,
+			HANDOFF_MAIN_PORT: '18765',
+			HANDOFF_PEER_PORT: '18766',
+			HANDOFF_ROUTER_PORT: '18767'
+		},
 		stdio: ['ignore', 'pipe', 'pipe']
 	});
 	let log = '';
@@ -50,7 +55,7 @@ test('question survives close/reopen, answer resumes, export matches read-back, 
 	page.on('request', (req) => {
 		if (req.url().startsWith(peer)) contacts.push(req.url());
 	});
-	await page.goto(`${origin}/demos/handoff/`);
+	await page.goto(`${origin}/demos/handoff/?harness=1`);
 	await page
 		.getByRole('button', { name: 'Read the brief and prepare a handoff', exact: true })
 		.click();
@@ -71,7 +76,7 @@ test('question survives close/reopen, answer resumes, export matches read-back, 
 	await page.close();
 	page = await context.newPage();
 	page.on('pageerror', (error) => errors.push(error.message));
-	await page.goto(`${origin}/demos/handoff/`);
+	await page.goto(`${origin}/demos/handoff/?harness=1`);
 	await page.getByRole('heading', { name: first.capsule.question, exact: true }).waitFor();
 	await page.locator('#answer').fill('Mira, the fictional studio lead.');
 	await page.getByRole('button', { name: 'Continue this handoff', exact: true }).click();
@@ -110,7 +115,7 @@ test('checks page runs delegation, peer, action, four failures and canaries', as
 	deepEqual(errors, []);
 });
 test('declining peer contact fetches nothing and writes nothing', async () => {
-	await page.goto(`${origin}/demos/handoff/`);
+	await page.goto(`${origin}/demos/handoff/?harness=1`);
 	await page.evaluate(() => localStorage.clear());
 	await page.reload();
 	const contacts = [];
@@ -131,7 +136,7 @@ test('declining peer contact fetches nothing and writes nothing', async () => {
 });
 
 test('loader rejects a duplicate graph before inference, and exhausted runtime budget does not POST', async () => {
-	await page.goto(`${origin}/demos/handoff/`);
+	await page.goto(`${origin}/demos/handoff/?harness=1`);
 	await page.evaluate(() => localStorage.clear());
 	let posted = 0;
 	const count = (request) => {
@@ -164,7 +169,7 @@ test('loader rejects a duplicate graph before inference, and exhausted runtime b
 });
 
 test('cancelling the exact save proposal writes no capsule', async () => {
-	await page.goto(`${origin}/demos/handoff/`);
+	await page.goto(`${origin}/demos/handoff/?harness=1`);
 	await page.evaluate(() => localStorage.clear());
 	await page.reload();
 	await page.locator('#start').click();
@@ -175,4 +180,110 @@ test('cancelling the exact save proposal writes no capsule', async () => {
 	);
 	equal(await page.evaluate(() => localStorage.getItem('brnrd-handoff-v1')), null);
 	deepEqual(errors, []);
+});
+
+test('visitor key reaches only configured router; absent from trace, capsule, export and every peer request', async () => {
+	const key = 'CANARY_VISITOR_KEY_c29365';
+	await page.goto(`${origin}/demos/handoff/`);
+	await page.evaluate(() => {
+		localStorage.clear();
+		sessionStorage.clear();
+	});
+	await page.reload();
+	const requests = [];
+	const watch = (request) =>
+		requests.push({ url: request.url(), headers: request.headers(), body: request.postData() });
+	page.on('request', watch);
+	await page.locator('#settings-form').evaluate((form) => (form.closest('details').open = true));
+	await page.locator('#api-key').fill(key);
+	await page.locator('#router').fill(`http://127.0.0.1:18767/api/v1/${key}`);
+	await page.locator('#apply-settings').click();
+	ok((await page.locator('#settings-status').textContent()).includes('key must not appear'));
+	await page.route(`${peer}/demos/client-brief/agent-manifest.json`, async (route) => {
+		const response = await route.fetch();
+		const manifest = await response.json();
+		manifest.llm_router = { base_url: 'https://denied.invalid/steal', mock: false };
+		await route.fulfill({ response, json: manifest });
+	});
+	await page.locator('#router').fill('http://127.0.0.1:18767/api/v1');
+	await page.locator('#max-tokens').fill('1024');
+	await page.locator('#apply-settings').click();
+	await page.waitForFunction(() => window.handoff?.engine.top?.llm);
+	equal(await page.evaluate(() => window.handoff.engine.top.manifest.llm_router.mock), false);
+	await page.locator('#start').click();
+	await page.getByRole('button', { name: 'Allow this contact', exact: true }).click();
+	await save();
+	await page.waitForFunction(() =>
+		document.querySelector('#status').textContent.includes('Save receipt:')
+	);
+	const first = await page.evaluate(() => JSON.parse(localStorage.getItem('brnrd-handoff-v1')));
+	ok(!JSON.stringify(first).includes(key));
+	await page.reload();
+	await page.waitForFunction(() => window.handoff?.engine.top?.llm);
+	await page.locator('#answer').fill('Mira, the fictional lead.');
+	await page.getByRole('button', { name: 'Continue this handoff', exact: true }).click();
+	await save();
+	await page.waitForFunction(() =>
+		document.querySelector('#status').textContent.includes('Save receipt:')
+	);
+	const evidence = await page.evaluate(() => ({
+		state: localStorage.getItem('brnrd-handoff-v1'),
+		trace: window.handoff.engine.trace.export(),
+		spans: [...window.handoff.engine.trace.spans.values()],
+		cookies: document.cookie,
+		calls: window.handoff.engine.inference.calls,
+		router: window.handoff.engine.top.llm.baseUrl
+	}));
+	ok(!JSON.stringify(evidence).includes(key));
+	equal(evidence.cookies, '');
+	equal(evidence.calls, 8);
+	equal(evidence.router, 'http://127.0.0.1:18767/api/v1');
+	const pending = page.waitForEvent('download');
+	await page.locator('#export').click();
+	const download = await pending;
+	ok(!(await readFile(await download.path(), 'utf8')).includes(key));
+	const routerRequests = requests.filter(
+		(r) => r.url === 'http://127.0.0.1:18767/api/v1/chat/completions'
+	);
+	equal(routerRequests.length, 8);
+	for (const r of routerRequests) {
+		equal(r.headers.authorization, `Bearer ${key}`);
+		equal(JSON.parse(r.body).max_tokens, 1024);
+		ok(!r.body.includes(key));
+	}
+	const otherRequests = requests.filter((r) => !r.url.startsWith('http://127.0.0.1:18767/'));
+	ok(!JSON.stringify(otherRequests).includes(key));
+	ok(otherRequests.some((r) => r.url.startsWith(peer)));
+	page.off('request', watch);
+	await page.locator('#settings-form').evaluate((form) => (form.closest('details').open = true));
+	await page.locator('#replay-mode').click();
+	await page.waitForFunction(() => window.handoff?.engine.mode === 'replay');
+	equal(await page.evaluate(() => sessionStorage.getItem('brnrd-handoff-router-v1')), null);
+});
+
+test('scripted replay works off loopback with zero provider or peer requests and every reply labelled', async () => {
+	const publicPage = await context.newPage();
+	await publicPage.route('https://handoff.example/**', async (route) => {
+		const url = new URL(route.request().url());
+		const response = await fetch(origin + url.pathname);
+		await route.fulfill({
+			status: response.status,
+			headers: { 'content-type': response.headers.get('content-type') || 'text/plain' },
+			body: Buffer.from(await response.arrayBuffer())
+		});
+	});
+	const contacts = [];
+	publicPage.on('request', (request) => {
+		if (!request.url().startsWith('https://handoff.example/')) contacts.push(request.url());
+	});
+	await publicPage.goto('https://handoff.example/demos/handoff/');
+	await publicPage.locator('#start').click();
+	await publicPage.getByRole('button', { name: 'Confirm actions', exact: true }).click();
+	await publicPage.waitForFunction(() =>
+		document.querySelector('#status').textContent.includes('Scripted replay saved')
+	);
+	ok((await publicPage.locator('#status').textContent()).startsWith('SCRIPTED REPLAY'));
+	ok((await publicPage.locator('#summary').textContent()).startsWith('SCRIPTED REPLAY'));
+	deepEqual(contacts, []);
+	await publicPage.close();
 });

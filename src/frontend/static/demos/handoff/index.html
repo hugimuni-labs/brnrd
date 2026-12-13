@@ -13,12 +13,34 @@
 			<h1>A question<br />worth keeping.</h1>
 			<p class="lede">Read the brief. Keep the evidence. Come back to the decision.</p>
 			<aside>
-				<strong>LOCAL TEST DOUBLE · not a model answer</strong>
-				<p>
-					This engineering slice runs a deterministic test harness. It makes no provider calls and
-					is not the shipped demo.
+				<strong id="mode-label">SCRIPTED REPLAY · not a model answer</strong>
+				<p id="mode-detail">
+					No provider call. This synthetic example is a scripted replay, available without a key.
 				</p>
 			</aside>
+			<details>
+				<summary>AI model settings (optional)</summary>
+				<form id="settings-form">
+					<p>
+						A visitor key is kept in this tab, never in cookies or the handoff. Your browser sends
+						it only to the router below. Check its address before applying. Provider usage may incur
+						charges under your account.
+					</p>
+					<label>API key <input id="api-key" type="password" autocomplete="off" /></label>
+					<label
+						>Router base URL
+						<input id="router" type="url" value="https://api.otari.ai/api/v1" required
+					/></label>
+					<label>Model <input id="model" value="alibaba/qwen3.8-flash" required /></label>
+					<label
+						>max_tokens
+						<input id="max-tokens" type="number" min="128" max="4096" value="1024" required
+					/></label>
+					<button id="apply-settings">Use visitor router</button
+					><button type="button" id="replay-mode">Forget key and use scripted replay</button>
+					<p id="settings-status" role="status"></p>
+				</form>
+			</details>
 			<section>
 				<h2>One outcome</h2>
 				<p>

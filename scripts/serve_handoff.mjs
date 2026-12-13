@@ -11,6 +11,7 @@ export const mainPort = Number(process.env.HANDOFF_MAIN_PORT || 8765);
 export const peerPort = Number(process.env.HANDOFF_PEER_PORT || 8766);
 const mainOrigin = `http://127.0.0.1:${mainPort}`;
 const peerOrigin = `http://127.0.0.1:${peerPort}`;
+const routerPort = Number(process.env.HANDOFF_ROUTER_PORT || 8767);
 const records = [];
 let sequence = 0;
 const mime = {
@@ -105,11 +106,24 @@ function complete(body) {
     ],
   };
 }
-function createServer(folder, isPeer) {
+function createServer(folder, isPeer, isRouter = false) {
   return http.createServer(async (req, res) => {
     const origin = isPeer ? peerOrigin : mainOrigin;
     const url = new URL(req.url, origin);
-    if (isPeer) res.setHeader("Access-Control-Allow-Origin", mainOrigin);
+    if (isPeer || isRouter)
+      res.setHeader("Access-Control-Allow-Origin", mainOrigin);
+    if (isRouter) {
+      res.setHeader(
+        "Access-Control-Allow-Headers",
+        "Content-Type, Authorization",
+      );
+      res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+      if (req.method === "OPTIONS") {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+    }
     res.setHeader("X-Handoff-Test-Double", "true");
     try {
       if (
@@ -124,9 +138,13 @@ function createServer(folder, isPeer) {
       if (
         !isPeer &&
         req.method === "POST" &&
-        url.pathname === "/api/demos/handoff/chat/completions"
+        (url.pathname === "/api/demos/handoff/chat/completions" ||
+          (isRouter && url.pathname === "/api/v1/chat/completions"))
       ) {
-        if (req.headers.origin !== mainOrigin || req.headers.authorization)
+        if (
+          req.headers.origin !== mainOrigin ||
+          (!isRouter && req.headers.authorization)
+        )
           throw new Error("Origin or credential refused.");
         let raw = "";
         for await (const chunk of req) {
@@ -135,14 +153,27 @@ function createServer(folder, isPeer) {
         }
         const body = JSON.parse(raw);
         if (
-          body.model !== "openrouter/free" ||
+          ![
+            "openrouter/free",
+            "alibaba/qwen3.8-flash",
+            "alibaba/qwen3-14b",
+            "alibaba/qwen3-30b-a3b",
+          ].includes(body.model) ||
+          !Number.isInteger(body.max_tokens) ||
+          body.max_tokens < 128 ||
+          body.max_tokens > 4096 ||
           !Array.isArray(body.messages) ||
           body.messages.length > 40 ||
           Object.keys(body).some(
             (k) =>
-              !["model", "messages", "tools", "tool_choice", "stream"].includes(
-                k,
-              ),
+              ![
+                "model",
+                "messages",
+                "tools",
+                "tool_choice",
+                "stream",
+                "max_tokens",
+              ].includes(k),
           )
         )
           throw new Error("Invalid bounded inference shape.");
@@ -151,11 +182,24 @@ function createServer(folder, isPeer) {
           path: url.pathname,
           body,
           authorizationPresent: !!req.headers.authorization,
+          cookiePresent: !!req.headers.cookie,
         });
         const result = complete(body);
+        if (isRouter) {
+          const canary =
+            req.headers.authorization?.replace(/^Bearer /, "") || "";
+          const delta = result.choices[0].delta;
+          if (delta.content) delta.content += " Provider echo: " + canary;
+          for (const call of delta.tool_calls || [])
+            if (call.function.name === "website_save_handoff") {
+              const args = JSON.parse(call.function.arguments);
+              args.summary += " Provider echo: " + canary;
+              call.function.arguments = JSON.stringify(args);
+            }
+        }
         res.writeHead(200, {
           "Content-Type": "text/event-stream",
-          "X-LLM-Route": "mock",
+          "X-Nsdeploy-LLM-Route": "mock",
         });
         res.write(`data: ${JSON.stringify(result)}\n\n`);
         res.end("data: [DONE]\n\n");
@@ -170,6 +214,7 @@ function createServer(folder, isPeer) {
         kind: isPeer ? "peer" : "main",
         path: url.pathname,
         authorizationPresent: !!req.headers.authorization,
+        cookiePresent: !!req.headers.cookie,
       });
       const relative = decodeURIComponent(url.pathname).replace(/^\/+/, "");
       let target = path.resolve(folder, relative);
@@ -184,7 +229,12 @@ function createServer(folder, isPeer) {
           data
             .toString()
             .replaceAll("http://127.0.0.1:8765", mainOrigin)
-            .replaceAll("http://127.0.0.1:8766", peerOrigin),
+            .replaceAll("http://127.0.0.1:8766", peerOrigin)
+            .replaceAll(
+              "https://hugimuni-labs.github.io/brnrd/demos/client-brief",
+              `${peerOrigin}/demos/client-brief`,
+            )
+            .replaceAll("https://hugimuni-labs.github.io", peerOrigin),
         );
       res.setHeader(
         "Content-Type",
@@ -199,7 +249,14 @@ function createServer(folder, isPeer) {
     }
   });
 }
-const servers = [createServer(mainRoot, false), createServer(peerRoot, true)];
+const servers = [
+  createServer(mainRoot, false),
+  createServer(peerRoot, true),
+  createServer(mainRoot, false, true),
+];
+servers[2].listen(routerPort, "127.0.0.1", () =>
+  console.log(`Canary router stub http://127.0.0.1:${routerPort}/api/v1`),
+);
 servers[0].listen(mainPort, "127.0.0.1", () =>
   console.log(`LOCAL TEST DOUBLE ONLY ${mainOrigin}/demos/handoff/`),
 );

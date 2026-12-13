@@ -13,12 +13,12 @@
     "mode": "static"
   },
   "llm_router": {
-    "base_url": "http://127.0.0.1:8765/api/demos/handoff",
-    "publisher_funded": true,
-    "mock": false
+    "base_url": "browser://mock",
+    "byok_router": "https://api.otari.ai/api/v1",
+    "mock": true
   },
   "allowed_peers": [
-    "http://127.0.0.1:8766"
+    "https://hugimuni-labs.github.io"
   ],
   "actions": {
     "version": 1,
