@@ -26,7 +26,9 @@ const measure = (page) =>
 			nav: rect('.phone-places'),
 			scroll: scrollY,
 			docHeight: document.documentElement.scrollHeight,
-			vvHeight: visualViewport.height
+			vvHeight: visualViewport.height,
+			bodyHeight: document.body.getBoundingClientRect().height,
+			rootHeight: document.documentElement.getBoundingClientRect().height
 		};
 	});
 test('phone composer, app tabs and keyboard keep the board inside the visible viewport', async () => {
@@ -87,9 +89,54 @@ test('phone composer, app tabs and keyboard keep the board inside the visible vi
 		ok(idle.settings.right <= 375, 'Settings fits entirely');
 		ok(idle.form.bottom >= idle.board.bottom - 1, 'no empty band below composer');
 		equal(keyboard.scroll, 0, 'document cannot scroll');
+		equal(keyboard.bodyHeight, 440, 'body ends at the visual viewport, not behind the keyboard');
+		equal(keyboard.rootHeight, 440, 'root ends at the visual viewport');
 		equal(keyboard.header.y, 80, 'header follows visible viewport top');
 		equal(keyboard.board.height, 440, 'board follows keyboard height');
 		ok(keyboard.form.bottom <= 520, 'composer clears keyboard');
+		ok(
+			await page.locator('#compose .send').evaluate((button) => {
+				const r = button.getBoundingClientRect();
+				return button.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+			}),
+			'send is hit-testable above the keyboard, including below the root box when panned'
+		);
+
+		const swipes = await page.evaluate(() => {
+			const box = document.querySelector('#say');
+			const swipe = (target, dy, dx = 0, fingers = 1) => {
+				const fire = (type, x, y) => {
+					const event = new Event(type, { bubbles: true, cancelable: true, composed: true });
+					Object.defineProperty(event, 'touches', {
+						value: Array.from({ length: fingers }, () => ({ clientX: x, clientY: y }))
+					});
+					target.dispatchEvent(event);
+					return event.defaultPrevented;
+				};
+				fire('touchstart', 100, 100);
+				return fire('touchmove', 100 + dx, 100 + dy);
+			};
+			box.scrollTop = 0;
+			const top = swipe(box, 30);
+			const inside = swipe(box, -30);
+			box.scrollTop = box.scrollHeight;
+			return {
+				overflows: box.scrollHeight > box.clientHeight,
+				top,
+				inside,
+				bottom: swipe(box, -30),
+				background: swipe(document.querySelector('.brd > header'), 30),
+				horizontal: swipe(box, 2, 30),
+				pinch: swipe(box, 30, 0, 2)
+			};
+		});
+		ok(swipes.overflows, 'the real editor has scrollable content');
+		equal(swipes.top, true, 'editor top cannot hand a downward swipe to the document');
+		equal(swipes.inside, false, 'editor can scroll through its text');
+		equal(swipes.bottom, true, 'editor bottom cannot hand an upward swipe to the document');
+		equal(swipes.background, true, 'a swipe outside a scroll pane cannot pan the document');
+		equal(swipes.horizontal, false, 'horizontal gestures remain available');
+		equal(swipes.pinch, false, 'pinch zoom remains available');
 		// A shorter keyboard viewport still leaves the send row and picture usable.
 		await page.evaluate(() => {
 			Object.defineProperty(visualViewport, 'height', { configurable: true, value: 360 });

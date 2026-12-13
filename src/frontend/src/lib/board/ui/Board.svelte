@@ -81,19 +81,54 @@
 		const follow = () => {
 			// Do not reflow the board during a pinch zoom.
 			if (vv && vv.scale !== 1) return;
+			root.style.setProperty('--phone-height', (vv?.height ?? innerHeight) + 'px');
 			el.style.setProperty('--visible-height', (vv?.height ?? innerHeight) + 'px');
 			el.style.setProperty('--visible-top', (vv?.offsetTop ?? 0) + 'px');
+			if (window.scrollX || window.scrollY) window.scrollTo(0, 0);
 			// The keyboard already covers the home indicator's safe area.
 			if (vv && innerHeight - vv.height > 100)
 				el.style.setProperty('--keyboard-safe-bottom', '0px');
 			else el.style.removeProperty('--keyboard-safe-bottom');
 		};
+		// iOS can hand a boundary swipe to its outer web-view scroll even with overflow locked.
+		// Consume only that hand-off; actual message/editor scrolling and pinch zoom keep working.
+		let touchY = 0;
+		let touchX = 0;
+		const start = (event: TouchEvent) => {
+			if (event.touches.length !== 1) return;
+			touchY = event.touches[0].clientY;
+			touchX = event.touches[0].clientX;
+		};
+		const move = (event: TouchEvent) => {
+			if (event.touches.length !== 1) return;
+			const y = event.touches[0].clientY;
+			const x = event.touches[0].clientX;
+			const sideways = Math.abs(x - touchX);
+			touchX = x;
+			const delta = touchY - y;
+			touchY = y;
+			if (!delta || sideways > Math.abs(delta)) return;
+			for (const node of event.composedPath()) {
+				if (!(node instanceof HTMLElement) || node === document.body || node === root) continue;
+				if (!/(auto|scroll)/.test(getComputedStyle(node).overflowY)) continue;
+				const end = node.scrollHeight - node.clientHeight;
+				if (end > 0 && (delta > 0 ? node.scrollTop < end - 1 : node.scrollTop > 0)) return;
+			}
+			if (event.cancelable) event.preventDefault();
+		};
+		root.addEventListener('touchstart', start, { passive: true });
+		root.addEventListener('touchmove', move, { passive: false });
+		window.addEventListener('scroll', follow);
 		follow();
 		vv?.addEventListener('resize', follow);
 		vv?.addEventListener('scroll', follow);
 		window.addEventListener('resize', follow);
 		return () => {
+			root.removeEventListener('touchstart', start);
+			root.removeEventListener('touchmove', move);
+			window.removeEventListener('scroll', follow);
 			root.classList.remove('phone-board');
+			root.style.removeProperty('--phone-height');
 			vv?.removeEventListener('resize', follow);
 			vv?.removeEventListener('scroll', follow);
 			window.removeEventListener('resize', follow);
