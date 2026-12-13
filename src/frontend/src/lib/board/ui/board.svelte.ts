@@ -1,3 +1,5 @@
+import { keepQueued, readQueued, removeQueued, type Queued } from '../outbox.ts';
+import { traceSend, flushTrace } from '../sendTrace.ts';
 import { answeredInLetter, residentClose } from '../item.ts';
 // The board's live state: the parts Store, what the person has opened, the outline and the composer. One instance
 // per page, handed to every component by context; the logic it calls is the tested modules one level up.
@@ -261,6 +263,7 @@ export class Board {
 			} catch {
 				// The receipt still works on this page when storage is unavailable.
 			}
+			window.addEventListener('online', () => void this.resumeOutbox());
 			this.place = readPlace(localStorage.getItem(PLACE));
 			if (this.place.opened) this.opened = this.place.opened;
 			// the last page's parts: the board paints now, and load() syncs it against the index
@@ -331,6 +334,7 @@ export class Board {
 				else if (this.beads && !this.store.beads) this.beads = await this.store.loadBeads();
 			}
 			this.reconcileDrafts();
+			void this.resumeOutbox();
 			this.#reconcileAsks();
 			this.land();
 			// eslint-disable-next-line svelte/prefer-svelte-reactivity -- a temporary, not state
@@ -701,9 +705,12 @@ export class Board {
 			await postDraft(row);
 			const current = this.draftItems.find((d) => d.id === row.id);
 			if (current?.rev === row.rev) this.#putDraft({ ...current, queued: true });
-			if (this.draftItems.every((d) => d.queued)) this.draftNote = '';
+			if (this.draftNote !== ASIDE_SENT && this.draftItems.every((d) => d.queued))
+				this.draftNote = '';
 		} catch (error) {
 			if (cancelled(error)) return;
+			if (!this.draftItems.some((d) => d.id === row.id)) return;
+			traceSend('drafts');
 			this.draftNote = 'drafts kept on this device; saving them again shortly';
 			clearTimeout(this.#draftRetry);
 			this.#draftRetry = setTimeout(() => {
@@ -811,6 +818,8 @@ export class Board {
 	closeDraft(id: string) {
 		this.closedDrafts = [...this.closedDrafts, id];
 		this.draftItems = this.draftItems.filter((d) => d.id !== id);
+		if (this.draftNote !== ASIDE_SENT && this.draftItems.every((d) => d.queued))
+			this.draftNote = '';
 		this.keep();
 	}
 	startPhoneAnswer(wish: string) {
@@ -922,19 +931,25 @@ export class Board {
 			delivery_id?: string;
 			thread?: string;
 			from_draft?: string;
+			pressed_at?: string;
 			aside?: boolean;
 			ask_action?: AskAction;
 			ask_request?: string;
 			files?: string[];
 			re?: string;
-		}
+		},
+		owner?: string,
+		typedBy = this.typedBy
 	) {
 		let r: Response;
 		try {
 			r = await fetch(`${BASE}/letters`, {
 				method: 'POST',
-				headers: { 'Content-Type': 'application/json' },
-				body: JSON.stringify({ body, ...extra, typed_by: this.typedBy || undefined })
+				headers: {
+					'Content-Type': 'application/json',
+					...(owner ? { 'X-Outbox-Account': owner } : {})
+				},
+				body: JSON.stringify({ body, ...extra, typed_by: typedBy || undefined })
 			});
 		} catch (e) {
 			if (cancelled(e)) throw e;
@@ -970,25 +985,180 @@ export class Board {
 		];
 		return j;
 	}
-	// `aside`: held send, aside. The letter skips the inbox for a small thread of its own (brr aside.py); it carries
-	// no verdict and names no thread.
+	// The editor is released only after IndexedDB commits the whole message and its files.
+	outbox = $state<Queued[]>([]);
+	#owner = '';
+	#draining = false;
+	#outboxAttempt = 0;
+	activeSend = $state('');
+	#outboxTimer: ReturnType<typeof setTimeout> | undefined;
+	#resuming: Promise<void> | null = null;
+	resumeOutbox() {
+		return (this.#resuming ??= this.#resumeOutbox().finally(() => {
+			this.#resuming = null;
+		}));
+	}
+	#retryOutbox() {
+		clearTimeout(this.#outboxTimer);
+		this.#outboxTimer = setTimeout(() => void this.resumeOutbox(), retryIn(this.#outboxAttempt++));
+	}
+	async #resumeOutbox() {
+		try {
+			const r = await fetch(`${BASE}/send-owner`, {
+				cache: 'no-store',
+				signal: AbortSignal.timeout(15000)
+			});
+			if (r.status === 401 || r.status === 403) {
+				this.#owner = '';
+				this.outbox = [];
+				this.pending = [];
+				return;
+			}
+			if (!r.ok) throw new Unsent(noAnswer());
+			const { owner } = await r.json();
+			if (typeof owner !== 'string' || !owner) return;
+			if (this.#owner && this.#owner !== owner) {
+				this.outbox = [];
+				this.pending = [];
+			}
+			this.#owner = owner;
+			clearTimeout(this.#outboxTimer);
+			void flushTrace();
+			this.outbox = await readQueued(owner);
+			void this.#drainOutbox();
+			void flushTrace();
+		} catch {
+			// A broken route may never emit an online event: keep trying while this page holds work.
+			if (this.outbox.length) this.#retryOutbox();
+		}
+	}
+	async dropQueued(id: string) {
+		if (this.activeSend === id) return;
+		try {
+			await navigator.locks.request('board.outbox:' + this.#owner, async () => {
+				await removeQueued(this.#owner, id);
+				this.outbox = await readQueued(this.#owner);
+			});
+			void this.#drainOutbox();
+		} catch {
+			this.sendError = 'not dropped: device storage refused the change';
+		}
+	}
+	async #drainOutbox() {
+		if (this.#draining || !this.outbox.length) return;
+		this.#draining = true;
+		try {
+			await navigator.locks.request('board.outbox:' + this.#owner, async () => {
+				this.outbox = await readQueued(this.#owner);
+				await this.#drainLocked();
+			});
+		} catch {
+			this.sendError = 'not sent: cannot read or coordinate device outbox; messages stay kept';
+		} finally {
+			this.#draining = false;
+			this.activeSend = '';
+		}
+	}
+	async #drainLocked() {
+		try {
+			while (this.outbox.length) {
+				const q = this.outbox[0];
+				if (q.held) break;
+				let step: 'files' | 'letters' = q.files.length ? 'files' : 'letters';
+				try {
+					this.activeSend = q.id;
+					const identity = await fetch(`${BASE}/send-owner`, {
+						cache: 'no-store',
+						signal: AbortSignal.timeout(15000)
+					});
+					if (!identity.ok) throw new Unsent(noAnswer());
+					if ((await identity.json()).owner !== q.owner) {
+						this.outbox = [];
+						this.pending = [];
+						this.#owner = '';
+						break;
+					}
+					const files = q.files.map((file, i) => ({ id: String(i), file, url: '' }));
+					const uploaded = await putFiles(
+						BASE,
+						files,
+						async () => {
+							throw new Unsent(noAnswer());
+						},
+						(url, init) =>
+							fetch(url, { ...init, headers: { ...init?.headers, 'X-Outbox-Account': q.owner } })
+					).catch((error) => {
+						if (error instanceof Unsent) throw error;
+						throw new Refused((error as Error).message);
+					});
+					step = 'letters';
+					const sent = await this.post(
+						q.body,
+						{ ...q.extra, pressed_at: q.at, ...(uploaded.length ? { files: uploaded } : {}) },
+						q.owner,
+						q.typedBy ?? ''
+					);
+					if (sent.id && q.files.length)
+						this.sentFiles.set(
+							sent.id,
+							q.files.map((file) => ({
+								url: URL.createObjectURL(file),
+								name: file.name,
+								image: file.type.startsWith('image/')
+							}))
+						);
+					if (q.extra.aside && !this.draft) this.draftNote = ASIDE_SENT;
+					// Keep the time of the press, while the ledger itself retains arrival order.
+					this.pending = this.pending.map((l) =>
+						l.id === sent.id ? { ...l, pressed_at: q.at } : l
+					);
+					if (!q.extra.aside)
+						void this.#showSent(sent.thread ?? q.extra.thread ?? 'inbox', sent.id);
+					await removeQueued(q.owner, q.id);
+					this.outbox = await readQueued(q.owner);
+					void flushTrace();
+					this.#outboxAttempt = 0;
+				} catch (e) {
+					if (e instanceof Refused && e.filesGone && q.files.length && !q.renewedFiles) {
+						q.renewedFiles = true;
+						await keepQueued($state.snapshot(q));
+						continue;
+					}
+					if (e instanceof Refused) {
+						q.held = e.message;
+						await keepQueued($state.snapshot(q));
+						this.outbox = this.outbox.map((x) => (x.id === q.id ? { ...x, held: q.held } : x));
+						break;
+					}
+					traceSend(step, this.#outboxAttempt);
+					this.#retryOutbox();
+					break;
+				}
+			}
+		} finally {
+			this.activeSend = '';
+		}
+	}
 	async send(screen?: string, o?: { aside?: boolean }) {
-		const body = this.draft;
-		const files = this.attached;
+		const body = this.draft,
+			files = this.attached;
 		if ((!body.trim() && !files.length) || this.sendingMessage) return;
-		const aside = !!o?.aside;
-		const answer = aside ? null : this.answering;
-		const re = aside || answer ? undefined : this.replying?.id;
-		const armed = aside ? null : this.armed;
-		const delivery_id = this.armedDelivery;
-		// Every letter goes as a draft id, so a retry after a lost answer names the same letter (the server's send_id)
-		// and the ledger's closed_drafts says when it landed.
-		const from_draft = (this.draftId ??= crypto.randomUUID());
-		const on = this.draftThread ?? screen;
+		// Snapshot the press before account verification, reference lookup or storage can yield.
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- immutable press timestamp
+		const at = new Date().toISOString();
+		const id = (this.draftId ??= crypto.randomUUID()),
+			aside = !!o?.aside;
+		const answer = this.answering,
+			armed = this.armed,
+			oldThread = this.draftThread;
+		const on = oldThread ?? screen,
+			re = this.replying?.id,
+			delivery_id = this.armedDelivery;
+		const verdict = aside ? {} : answer ? { wish: answer, verdict: 'agree' } : armedVerdict(armed);
 		const thread =
 			on && on !== 'inbox' && this.model?.threads.some((t) => t.id === on) ? on : undefined;
-		this.sendError = '';
 		this.sendingMessage = true;
+		this.sendError = '';
 		try {
 			const tokens = refTokens(body);
 			if (tokens.length) {
@@ -1000,88 +1170,53 @@ export class Board {
 					return;
 				}
 			}
-			this.force = false;
-			const verdict = answer ? { wish: answer, verdict: 'agree' } : armedVerdict(armed);
-			// Reuse acknowledged uploads; a missing-file refusal below renews their tokens once.
-			const upload = () =>
-				putFiles(BASE, files, async (attempt) => {
-					this.sendError = offline()
-						? 'offline: not sent yet, trying again'
-						: 'not sent yet, trying again';
-					await new Promise((r) => setTimeout(r, retryIn(attempt)));
-				});
-			const put = await upload();
-			this.sendError = '';
-			const carried = put.length ? { files: put } : {};
-			const went = () => this.model?.closed_drafts?.includes(from_draft);
-			let sent: { id?: string; thread?: string } = {};
-			let repairedFiles = false;
-			for (let attempt = 0; ; attempt++) {
-				try {
-					sent = await this.post(
-						body,
-						aside
-							? { from_draft, aside, ...carried }
-							: {
-									...verdict,
-									thread,
-									from_draft,
-									delivery_id: !answer && verdict.wish ? delivery_id : undefined,
-									...(re ? { re } : {}),
-									...carried
-								}
-					);
-					break;
-				} catch (e) {
-					if (e instanceof Refused && e.filesGone && files.length) {
-						for (const a of files) delete a.token;
-						if (!repairedFiles) {
-							repairedFiles = true;
-							carried.files = await upload();
-							continue;
-						}
-					}
-					if (!(e instanceof Unsent)) throw e;
-					// the ledger already shows it: the letter landed and only its answer was lost
-					if (went()) break;
-					this.sendError = offline()
-						? 'offline: not sent yet, trying again'
-						: 'not sent yet, trying again';
-					await new Promise((r) => setTimeout(r, retryIn(attempt)));
-					if (went()) break;
+			if (!this.#owner) await this.resumeOutbox();
+			if (!this.#owner)
+				throw new Error('not queued: reconnect once to verify your account; message stays here');
+			const q: Queued = {
+				id,
+				owner: this.#owner,
+				body,
+				at,
+				typedBy: this.typedBy,
+				files: files.map((a) => a.file),
+				extra: {
+					from_draft: id,
+					...(aside
+						? { aside }
+						: {
+								...verdict,
+								thread,
+								delivery_id: !answer && verdict.wish ? delivery_id : undefined,
+								...(!answer && re ? { re } : {})
+							})
 				}
+			};
+			try {
+				await keepQueued(q);
+			} catch {
+				throw new Error(
+					'not queued: device storage is full or unavailable; message and files stay here'
+				);
 			}
-			this.sendError = '';
-			if (files.length) {
-				if (sent.id)
-					this.sentFiles.set(
-						sent.id,
-						files.map((a) => ({
-							url: a.url,
-							name: a.file.name,
-							image: a.file.type.startsWith('image/')
-						}))
-					);
-				this.attached = this.attached.filter((a) => !files.includes(a));
-			}
-			const sameDraft = this.draftId === from_draft;
-			if (sameDraft) {
-				this.draftId = undefined;
-				this.draftThread = undefined;
-			}
-			if (from_draft) this.closeDraft(from_draft);
-			if (aside) {
-				// It shows as a Work row once the loom has named it; the screen stays where it is.
-				if (sameDraft && this.draft === body) this.clearDraft();
-				else this.keep();
-				this.draftNote = ASIDE_SENT;
-				return;
-			}
-			if (re && this.replying?.id === re) this.replying = null;
-			if (sameDraft && this.draft === body && this.answering === answer && this.armed === armed)
+			this.outbox = [...this.outbox.filter((x) => x.id !== q.id), q];
+			this.force = false;
+			this.closeDraft(id);
+			if (
+				this.draftId === id &&
+				this.draft === body &&
+				this.answering === answer &&
+				this.armed === armed &&
+				this.draftThread === oldThread
+			)
 				this.clearDraft();
-			else this.keep();
-			void this.#showSent(sent.thread ?? thread ?? 'inbox', sent.id);
+			else {
+				if (this.draftId === id) this.draftId = undefined;
+				this.keep();
+			}
+			this.attached = this.attached.filter((a) => !files.includes(a));
+			if (this.draftItems.every((d) => d.queued)) this.draftNote = '';
+			void this.#drainOutbox();
 		} catch (e) {
 			if (!cancelled(e)) this.sendError = (e as Error).message;
 		} finally {

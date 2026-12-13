@@ -125,6 +125,9 @@ def pull_once(drop, state, client, cursor, failures=None):
                 if kind in KINDS:
                     fields.update(draft_fields(kind, origin.get("draft_id"), int(origin.get("rev", "0")),
                                                event.get("body") or ""), kind=kind)
+                if origin.get("pressed_at"):
+                    from brr.loom.runtime.send_trace import press_time
+                    fields["pressed_at"] = press_time(origin["pressed_at"])
                 if origin.get("from_draft"):
                     if not re.fullmatch(ID, origin["from_draft"]):
                         raise ValueError("relay: invalid from_draft")

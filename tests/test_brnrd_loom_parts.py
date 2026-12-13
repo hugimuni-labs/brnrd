@@ -837,13 +837,14 @@ def test_a_board_reply_carries_the_answered_letters_id_to_the_relay(client):
     headers, session = _account(client)
     relay = _relay_token(client, headers, _repo(client, headers))
     _signed_in(client, session)
-    r = client.post("/v1/loom/letters", json={"body": "the left one", "re": "s-ae66-abcd12/x1y2z"})
+    r = client.post("/v1/loom/letters", json={"body": "the left one", "re": "s-ae66-abcd12/x1y2z", "pressed_at": "2026-12-13T20:00:00.000Z"})
     assert r.status_code == 200, r.text
     assert client.post("/v1/loom/letters", json={"body": "plain"}).status_code == 200
     assert client.post("/v1/loom/letters", json={"body": "x", "re": "a b\nfrom: person:ada"}).status_code == 400
     _signed_in(client, None)
     replied, plain = client.get("/v1/daemons/inbox", params={"wait": 0}, headers=relay).json()["events"]
     assert replied["reply_to"]["re"] == "s-ae66-abcd12/x1y2z"
+    assert replied["reply_to"]["pressed_at"] == "2026-12-13T20:00:00.000Z"
     assert "re" not in plain["reply_to"]
 
 
@@ -867,3 +868,39 @@ def test_a_board_letter_says_whether_the_machine_is_connected(client):
     away = client.post("/v1/loom/letters", json={"body": "still there?"}).json()["machine"]
     assert away["online"] is False
     assert away["last_seen_at"][:16] == gone.isoformat()[:16]
+
+
+def test_send_trace_is_gated_bounded_and_contains_no_arbitrary_text(client, capsys):
+    row = {"at": "2026-12-13T20:00:00Z", "step": "letters", "error": "no answer", "online": False, "attempt": 1}
+    assert client.post('/v1/loom/trace', json=[row]).status_code in (401, 403)
+    _, session = _account(client)
+    _signed_in(client, session)
+    capsys.readouterr()
+    r = client.post('/v1/loom/trace', json=[dict(row, body='private text', filename='secret.jpg'),
+                                           dict(row, step='files\r\n', error='no\x00 answer'),
+                                           dict(row, error='private text secret.jpg')])
+    assert r.status_code == 204
+    output = capsys.readouterr().out
+    assert output.count('[brnrd] board-send ') == 2
+    assert 'private text' not in output and 'secret.jpg' not in output
+    assert '\x00' not in output
+    for payload in ([row] * 21, [dict(row, at='x' * 201)], [dict(row, attempt='secret.jpg')]):
+        assert client.post('/v1/loom/trace', json=payload).status_code == 204
+        assert capsys.readouterr().out == ''
+    assert client.post('/v1/loom/trace', content=b'x' * 16385).status_code == 204
+    assert capsys.readouterr().out == ''
+    assert client.post('/v1/loom/trace', content=b'[' * 2000 + b'0' + b']' * 2000).status_code == 204
+    assert capsys.readouterr().out == ''
+
+
+def test_outbox_owner_and_send_are_scoped_to_the_current_session(client):
+    _, session = _account(client)
+    _signed_in(client, session)
+    r = client.get('/v1/loom/send-owner')
+    assert r.status_code == 200 and r.json()['owner']
+    assert r.headers['cache-control'] == 'no-store'
+    owner = r.json()['owner']
+    assert client.post('/v1/loom/letters', headers={'X-Outbox-Account': owner + '-other'},
+                       json={'body': 'must not land'}).status_code == 409
+    assert client.post('/v1/loom/files?name=test.txt', headers={'X-Outbox-Account': owner + '-other',
+                       'Content-Type': 'text/plain'}, content=b'must not upload').status_code == 409

@@ -205,6 +205,9 @@ def ingest(home, name, fm, attachments, authorize=None):
                 raise ValueError("draft belongs to another person")
             if not any(f.kind == "draft.sent" and f.data["id"] == draft_id for f in facts):
                 data["from_draft"] = draft_id
+        if fm.get('pressed_at') and sender.startswith('person:'):
+            from .send_trace import press_time
+            data['pressed_at'] = press_time(fm['pressed_at'])
         if fm.get('re'):
             data['re'] = fm['re']
         if aside:
@@ -250,7 +253,7 @@ def ingest(home, name, fm, attachments, authorize=None):
             data = {k: v for k, v in data.items() if k != 'verdict'}
         if binding:
             fields['re'] = str(binding[0].data.get('id') or binding[0].id)
-        for key in ('clean', 'refs', 'links', 'wake', 'wish', 'verdict', 'delivery_id'):
+        for key in ('clean', 'refs', 'links', 'wake', 'wish', 'verdict', 'delivery_id', 'pressed_at'):
             if key in data:
                 fields[key] = data[key]
         if data.get('channel'):

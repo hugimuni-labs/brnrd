@@ -410,6 +410,18 @@
 				>{/each}
 			{#if b.fileNote}<span class="file-note" role="status">{b.fileNote}</span>{/if}
 		</div>{/if}
+	{#if b.outbox.length}<section class="outbox" aria-label="Messages waiting to send">
+			{#each b.outbox as q (q.id)}
+				<div class="outbox-message" role="status" data-outbox={q.id}>
+					<small>pressed {new Date(q.at).toLocaleTimeString()}</small>
+					<p>{q.body}</p>
+					<p>{q.held || 'not sent yet — kept on this device'}</p>
+					<button type="button" disabled={b.activeSend === q.id} onclick={() => b.dropQueued(q.id)}
+						>drop held message</button
+					>
+				</div>
+			{/each}
+		</section>{/if}
 	<form
 		id="compose"
 		class:multi={multi || pointed}
@@ -618,6 +630,22 @@
 </div>
 
 <style>
+	.outbox {
+		max-height: 25dvh;
+		overflow-y: auto;
+		flex-shrink: 0;
+		border-top: 1px solid #c9c1b5;
+		padding: 8px;
+	}
+	.outbox-message {
+		padding: 8px 0;
+		overflow-wrap: anywhere;
+	}
+	.outbox-message p {
+		margin: 4px 0;
+		white-space: pre-wrap;
+	}
+
 	.attached {
 		display: flex;
 		gap: 8px;

@@ -121,6 +121,9 @@
 					quoteOpen = !quoteOpen;
 				}}>{q[0]}</span
 			>{/if}
+		{#if l.pressed_at}<small title="{l.pressed_at} · time on the sending device"
+				>pressed {hm(l.pressed_at)}</small
+			>{/if}
 		<Thumbs letter={l} />
 		<div class="body"><Chips text={q[1]} /></div>
 		{#if l.pendingNote && l.away !== undefined}

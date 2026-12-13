@@ -56,11 +56,45 @@ def _loom_account(request: Request, db: Session) -> str | None:
     if authorization is None:
         key = request.cookies.get(APP_COOKIE)
         if not key or request.cookies.get(request.app.state.settings.session_cookie):
-            return _account_id(request, db)
+            account = _account_id(request, db)
+            _outbox_account(request, account)
+            return account
         authorization = f"Bearer {key}"
     principal = require_ios(authorization, db)
     home_access.refuse_session(db, request.app.state.settings, principal.account_id)
+    _outbox_account(request, principal.account_id)
     return principal.account_id
+
+
+def _outbox_account(request: Request, account: str | None) -> None:
+    expected = request.headers.get("x-outbox-account")
+    if expected is not None and expected != account:
+        raise HTTPException(409, "account changed; message held on its original account")
+
+
+@router.get("/send-owner")
+def send_owner(request: Request, db: Session = Depends(get_db)):
+    _cookie_gate(request, db)
+    account = _loom_account(request, db)
+    if account is None:
+        raise HTTPException(401, "sign in")
+    return JSONResponse({"owner": account}, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/trace")
+async def send_trace(request: Request, db: Session = Depends(get_db)):
+    from brr.loom.runtime.send_trace import clean_trace, TRACE_CAP
+    _cookie_gate(request, db)
+    if _loom_account(request, db) is None:
+        raise HTTPException(401, "sign in")
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > TRACE_CAP:
+            return Response(status_code=204)
+        raw.extend(chunk)
+    for record in clean_trace(bytes(raw)):
+        print("[brnrd] board-send " + json.dumps(record, ensure_ascii=True), flush=True)
+    return Response(status_code=204)
 
 
 def _cookie_gate(request: Request, db: Session = Depends(get_db)) -> None:
@@ -348,6 +382,7 @@ async def loom_letter(request: Request, db: Session = Depends(get_db)) -> JSONRe
             verdict=None if saving else data.get("verdict") or None,
             delivery_id=None if saving else data.get("delivery_id") or None,
             from_draft=None if saving else data.get("from_draft") or None,
+            pressed_at=None if saving else data.get("pressed_at") or None,
             aside=not saving and data.get("aside") is True,
             files=[] if saving else data.get("files") or [],
             ask_action=None if saving else data.get("ask_action"),
