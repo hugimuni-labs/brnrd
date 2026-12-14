@@ -16,7 +16,7 @@ async function phone(persistent = false) {
 }
 async function press(B, text) {
 	await B.form.locator('textarea').fill(text);
-	await B.form.locator('.send').tap({ force: true });
+	await B.form.locator('.send').tap();
 }
 async function eventually(fn, message) {
 	for (let i = 0; i < 100; i++) {
@@ -366,7 +366,7 @@ test('T15 a page opened without send-owner queues under the kept account', async
 			.setInputFiles({ name: 'proof.txt', mimeType: 'text/plain', buffer: Buffer.from('proof') });
 		const form = page.locator('#compose:visible');
 		await form.locator('textarea').fill('pressed blind');
-		await form.locator('.send').tap({ force: true });
+		await form.locator('.send').tap();
 		await page.locator('[data-outbox]').filter({ hasText: 'pressed blind' }).waitFor();
 		ok(B.loom.sent.length === 0);
 		await context.unroute('**/v1/loom/send-owner');
