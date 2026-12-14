@@ -40,6 +40,11 @@ def test_the_empty_held_line_is_41_bytes():
     assert len(text.encode("utf-8")) == 41
 
 
+def test_a_goal_link_with_no_home_is_not_a_floor():
+    assert held_floor(None) == ""
+    assert selfrepo.floor_refusal(None, facts=[], extra=Fact(kind="wish.goal", by="t", id="x", data={})) is None
+
+
 def test_an_attempt_row_names_who_it_waits_on_and_the_now_line_does_not():
     row = {
         "id": "earning", "stands": "s", "next": "n", "now": "the route", "stake": "k",

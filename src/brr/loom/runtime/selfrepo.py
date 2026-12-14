@@ -1432,7 +1432,12 @@ def wake_floor(home, thread: str) -> str:
 
 
 def held_floor(home, facts=None, *, repo=None, tip: str | None = None, extra=None) -> str:
-    """The floor of ``repo`` at ``tip`` (the home self's main when omitted), with ``extra`` folded in."""
+    """The floor of ``repo`` at ``tip`` (the home self's main when omitted), with ``extra`` folded in.
+
+    A caller with no home has no self to measure, the same as a tree that is not git.
+    """
+    if home is None:
+        return ""
     from .home import is_git
     from .idle import goal_lines
     from .ledger import read_facts
