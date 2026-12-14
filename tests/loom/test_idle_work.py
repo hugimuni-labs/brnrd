@@ -485,6 +485,22 @@ def test_two_unease_calls_inside_the_interval_render_the_fixed_parts_once(ledger
     assert calls["n"] == 1
 
 
+def test_two_keys_for_one_thread_leave_one_fixed_slot(tmp_path, monkeypatch):
+    idle._FIXED.clear()
+    root = tmp_path / "self"
+    root.mkdir()
+    monkeypatch.setattr("brr.loom.runtime.selfrepo.default_loom_part", lambda *args, **kwargs: "")
+    wake = SimpleNamespace(fixed_parts=lambda *args, **kwargs: {"readme": "x"})
+    first = (str(root), "work", 1, 10)
+    second = (str(root), "work", 2, 20)
+    other = (str(root), "inbox", 1, 10)
+    idle._cached_fixed(wake, root, "work", first)
+    idle._cached_fixed(wake, root, "inbox", other)
+    idle._cached_fixed(wake, root, "work", second)
+    assert set(idle._FIXED) == {second, other}
+    idle._FIXED.clear()
+
+
 def test_the_oldest_unanswered_ask_is_the_inbox_unease(ledger, monkeypatch):
     home, seat = ledger
     monkeypatch.setenv("LOOM_BUDGET_BYTES", "10000000")

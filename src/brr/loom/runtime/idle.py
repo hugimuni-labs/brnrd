@@ -57,7 +57,8 @@ _KEEP = ("cache keepalive, fuel ahead of pace ({pace}): first name in one line w
 WAITS_ON = r"his|her|hers|him|he|she|the person"
 _WAKE_NOTE = re.compile(r"\[(?:Folded|Cut|the wake (?:folded|cut)) [^\]\n]*\]\n")
 # Fixed parts of a wake, and the loom's own reservation around them, recomputed at this pace
-# while the README is unchanged. A README edit busts both at once.
+# while the README is unchanged. A README edit busts both at once. One slot per root and
+# thread: the next key drops the previous parts, README included.
 _FIXED: dict[tuple, tuple[float, dict]] = {}
 _AROUND: dict[str, tuple[tuple, float, int]] = {}
 _WAKE = None
@@ -567,7 +568,9 @@ def _cached_fixed(wake, root: Path, thread: str, key: tuple) -> dict | None:
     """The recipe's fixed parts, at most once per ``EVERY`` while ``key`` holds.
 
     The total and the README unease share the slot. A second read inside the
-    interval does not render the tree, the topics or the pages again.
+    interval does not render the tree, the topics or the pages again. A new key
+    for the same root and thread drops the previous slot, so one thread keeps
+    one copy of the parts.
     """
     slot = _FIXED.get(key)
     if slot and time.monotonic() - slot[0] < EVERY:
@@ -583,6 +586,8 @@ def _cached_fixed(wake, root: Path, thread: str, key: tuple) -> dict | None:
         parts = wake.fixed_parts(root, thread, default_loom_part(root, thread), owed)
     except SystemExit:
         return None
+    for old in [item for item in _FIXED if item[0] == key[0] and item[1] == key[1] and item != key]:
+        del _FIXED[old]
     _FIXED[key] = (time.monotonic(), parts)
     return parts
 
