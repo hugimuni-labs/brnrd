@@ -233,6 +233,7 @@
 		font-size: 12px;
 	}
 	.row-state small {
+		margin-left: 8px;
 		color: #777;
 		font-size: 10px;
 		white-space: nowrap;
