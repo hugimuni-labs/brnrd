@@ -22,6 +22,23 @@ import { DRAFT_PAUSE_MS, DRAFTS_KEY, postDraft, readDrafts, type LocalDraft } fr
 import { FILES_MAX, pastedName, putFile, tooBig, type Attached, type Thumb } from '../files.ts';
 
 const KEY = Symbol('board');
+// The last account the server named: a page opened with no network queues under it.
+const OWNER_KEY = 'board.sendOwner';
+function keptOwner() {
+	try {
+		return localStorage.getItem(OWNER_KEY) ?? '';
+	} catch {
+		return '';
+	}
+}
+function keepOwner(owner: string) {
+	try {
+		if (owner) localStorage.setItem(OWNER_KEY, owner);
+		else localStorage.removeItem(OWNER_KEY);
+	} catch {
+		// Without it a page opened offline refuses to queue, and says so.
+	}
+}
 
 // A send whose answer never came: the network failed (Safari says only "Load failed") or a proxy between us gave
 // up. The letter may have landed, so it is tried again under the same send id; the server folds a repeat.
@@ -689,6 +706,7 @@ export class Board {
 		const queued = this.outbox.find((q) => q.id === this.draftId);
 		if (queued && body !== queued.body) {
 			this.draftId = undefined;
+			this.#releaseContext(queued);
 			this.attached = this.attached.filter((a) => !queued.files.some((f) => f.id === a.id));
 			this.sendError = '';
 		}
@@ -1015,6 +1033,16 @@ export class Board {
 	#mirror(q: Queued) {
 		return this.draftId === q.id && this.draft === q.body;
 	}
+	// What a queued message answers went with it (it holds its own copy): the next one does not carry it.
+	#releaseContext({ extra: { wish, re } }: Queued) {
+		if (re && this.replying?.id === re) this.replying = null;
+		if (!wish) return;
+		if (this.answering === wish) this.answering = null;
+		if (this.armed === wish) {
+			this.armed = null;
+			this.armedDelivery = undefined;
+		}
+	}
 	#sendingState() {
 		this.sendingMessage = this.enqueuing || this.outbox.some((q) => !q.held);
 	}
@@ -1052,6 +1080,7 @@ export class Board {
 				signal: AbortSignal.timeout(15000)
 			});
 			if (r.status === 401 || r.status === 403) {
+				keepOwner('');
 				this.#owner = '';
 				this.outbox = [];
 				this.pending = [];
@@ -1066,6 +1095,7 @@ export class Board {
 				this.pending = [];
 			}
 			this.#owner = owner;
+			keepOwner(owner);
 			clearTimeout(this.#outboxTimer);
 			void flushTrace();
 			this.outbox = await readQueued(owner);
@@ -1112,7 +1142,7 @@ export class Board {
 		while (this.outbox.length) {
 			const q = this.outbox[0];
 			if (q.held) break;
-			let step: 'files' | 'letters' = q.files.length ? 'files' : 'letters';
+			let step: 'owner' | 'files' | 'letters' = 'owner';
 			try {
 				this.activeSend = q.id;
 				if (this.model?.closed_drafts?.includes(q.id)) {
@@ -1123,13 +1153,16 @@ export class Board {
 					cache: 'no-store',
 					signal: AbortSignal.timeout(15000)
 				});
+				if (identity.status === 401 || identity.status === 403) keepOwner('');
 				if (!identity.ok) throw new Unsent(noAnswer());
 				if ((await identity.json()).owner !== q.owner) {
+					keepOwner('');
 					this.outbox = [];
 					this.pending = [];
 					this.#owner = '';
 					break;
 				}
+				step = q.files.length ? 'files' : 'letters';
 				for (const f of q.files)
 					if (!f.token) {
 						const file = new File([f.bytes], f.name, { type: f.type });
@@ -1234,6 +1267,10 @@ export class Board {
 				}
 			}
 			if (!this.#owner) await this.resumeOutbox();
+			if (!this.#owner && keptOwner()) {
+				this.#owner = keptOwner();
+				this.outbox = await readQueued(this.#owner).catch(() => []);
+			}
 			if (!this.#owner)
 				throw new Error('not queued: reconnect once to verify your account; message stays here');
 			const q: Queued = previous
@@ -1277,10 +1314,12 @@ export class Board {
 			this.draftItems = this.draftItems.filter((d) => d.id !== id);
 			if (this.draftId === id && this.draft !== body) {
 				this.draftId = undefined;
+				this.#releaseContext(q);
 				this.attached = this.attached.filter((a) => !files.includes(a));
 			}
 			this.keep();
 			void this.#drainOutbox();
+			return true;
 		} catch (e) {
 			if (!cancelled(e)) this.sendError = (e as Error).message;
 		} finally {

@@ -250,8 +250,8 @@
 	};
 	const closePage = () => paged?.close();
 	const pageSend = async () => {
-		await b.send(thread);
-		if (!b.draft.trim()) closePage();
+		// kept counts as gone: the box mirrors it until the server answers
+		if ((await b.send(thread)) || !b.draft.trim()) closePage();
 	};
 	const pageKeep = () => {
 		void b.saveDraft(true);
@@ -413,13 +413,13 @@
 			{#if b.fileNote}<span class="file-note" role="status">{b.fileNote}</span>{/if}
 		</div>{/if}
 	{#if b.outbox.length}<section class="outbox" aria-label="Messages waiting to send">
-			{#each b.outbox as q (q.id)}
+			{#each b.outbox as q, i (q.id)}
 				<div class="outbox-message" role="status" data-outbox={q.id}>
 					<small>pressed {new Date(q.at).toLocaleTimeString()}</small>
-					<p>{q.held ? 'held' : 'not sent yet'}: {q.body}</p>
-					<p>{q.held || 'not sent yet — kept on this device'}</p>
+					<p>{q.held || 'not sent yet, kept on this phone'}: {q.body}</p>
+					{#if q.held && i === 0 && b.outbox.length > 1}<p>the others wait for this one</p>{/if}
 					<button type="button" disabled={b.activeSend === q.id} onclick={() => b.dropQueued(q.id)}
-						>drop held message</button
+						>drop</button
 					>
 				</div>
 			{/each}

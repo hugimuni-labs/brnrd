@@ -26,7 +26,7 @@ def clean_trace(raw: bytes) -> list[dict]:
                 return ""
             return "".join(c for c in value if not unicodedata.category(c).startswith("C") and c not in "\r\n\u2028\u2029")
         step, error, at = text("step"), text("error"), text("at")
-        if step not in {"files", "letters", "drafts"} or error != "no answer":
+        if step not in {"owner", "files", "letters", "drafts"} or error != "no answer":
             continue
         if not re.fullmatch(r"[0-9T:Z.+-]{1,40}", at):
             continue

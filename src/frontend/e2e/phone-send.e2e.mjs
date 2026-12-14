@@ -121,7 +121,7 @@ test('T6 failed send trace flushes online without message contents', async () =>
 		await B.page.waitForFunction(
 			() =>
 				JSON.parse(localStorage.getItem('board.sendTrace') || '[]').some(
-					(row) => row.step === 'letters'
+					(row) => row.step === 'owner'
 				),
 			null,
 			{ timeout: 10000 }
@@ -171,7 +171,7 @@ test('T8 held refusal is visible and dropping it releases next message', async (
 		await B.page
 			.locator('[data-outbox]')
 			.filter({ hasText: 'test refusal' })
-			.getByRole('button', { name: 'drop held message' })
+			.getByRole('button', { name: 'drop', exact: true })
 			.click();
 		await eventually(() => B.loom.sent.length === 1, 'drop releases next message');
 		ok(B.loom.sent[0].body === 'after held');
@@ -297,7 +297,7 @@ test('T12 upload refusal is held and can be dropped', async () => {
 		await held.waitFor();
 		if (process.env.BRNRD_BOARD_SHOTS)
 			await B.page.screenshot({ path: process.env.BRNRD_BOARD_SHOTS + '/held-upload.png' });
-		await held.getByRole('button', { name: 'drop held message' }).click();
+		await held.getByRole('button', { name: 'drop', exact: true }).click();
 		await held.waitFor({ state: 'detached' });
 		ok(B.loom.sent.length === 0);
 	} finally {
@@ -319,6 +319,93 @@ test('T13 retries a broken network route without an online event', async () => {
 			'retry survives failed identity probes without online event'
 		);
 		ok(attempts >= 3);
+	} finally {
+		await B.close();
+	}
+});
+
+for (const [kind, start, fields] of [
+	['answer', () => window.__board.startPhoneAnswer('w-askaskaskask'), ['wish', 'verdict']],
+	['reply', () => window.__board.startReply({ id: 'letter-1', body: 'earlier words' }), ['re']]
+])
+	test(`T14 a queued ${kind} does not ride on the next message`, async () => {
+		const B = await phone();
+		try {
+			await B.page.context().setOffline(true);
+			await B.page.evaluate(start);
+			await press(B, 'first');
+			await B.page.locator('[data-outbox]').filter({ hasText: 'first' }).waitFor();
+			await press(B, 'second');
+			await B.page.locator('[data-outbox]').filter({ hasText: 'second' }).waitFor();
+			await B.page.context().setOffline(false);
+			await eventually(() => B.loom.sent.length === 2, 'both arrive');
+			const [first, second] = B.loom.sent;
+			for (const f of fields) {
+				ok(first[f], `first carries ${f}`);
+				ok(!second[f], `second carries no ${f}`);
+			}
+		} finally {
+			await B.close();
+		}
+	});
+
+test('T15 a page opened without send-owner queues under the kept account', async () => {
+	const B = await phone(true);
+	try {
+		await B.page.evaluate(() => window.__board.resumeOutbox());
+		const context = B.page.context();
+		await context.route('**/v1/loom/send-owner', (r) => r.abort('failed'));
+		const page = await context.newPage();
+		await B.page.close();
+		await page.goto(B.base);
+		await page.locator('#overview').waitFor();
+		await page.evaluate(() => window.__board.go('inbox'));
+		await page.locator('.conversation-sheet').waitFor();
+		await page
+			.locator('input[type=file]')
+			.setInputFiles({ name: 'proof.txt', mimeType: 'text/plain', buffer: Buffer.from('proof') });
+		const form = page.locator('#compose:visible');
+		await form.locator('textarea').fill('pressed blind');
+		await form.locator('.send').tap({ force: true });
+		await page.locator('[data-outbox]').filter({ hasText: 'pressed blind' }).waitFor();
+		ok(B.loom.sent.length === 0);
+		await context.unroute('**/v1/loom/send-owner');
+		await eventually(() => B.loom.sent.length === 1, 'arrives once the account answers');
+		await page.waitForTimeout(500);
+		ok(B.loom.sent.length === 1, 'exactly once');
+		ok(B.loom.sent[0].files?.length === 1, 'with its file');
+	} finally {
+		await B.close();
+	}
+});
+
+test('T16 outbox rows say their state once', async () => {
+	const B = await phone();
+	try {
+		const shot = (name) =>
+			process.env.BRNRD_BOARD_SHOTS &&
+			B.page.screenshot({ path: `${process.env.BRNRD_BOARD_SHOTS}/${name}.png` });
+		let refuse = false;
+		await B.page.route('**/v1/loom/letters', (r) =>
+			refuse
+				? r.fulfill({
+						status: 403,
+						body: '{"error":"test refusal"}',
+						contentType: 'application/json'
+					})
+				: r.abort('failed')
+		);
+		await press(B, 'first words');
+		const rows = B.page.locator('[data-outbox]');
+		await rows.first().waitFor();
+		ok((await rows.first().innerText()).includes('not sent yet, kept on this phone: first words'));
+		await shot('outbox-waiting');
+		refuse = true;
+		await rows.filter({ hasText: 'test refusal' }).waitFor({ timeout: 20000 });
+		await press(B, 'second words');
+		await rows.filter({ hasText: 'second words' }).waitFor();
+		ok((await rows.first().innerText()).includes('the others wait for this one'));
+		await shot('outbox-held');
 	} finally {
 		await B.close();
 	}
