@@ -1059,31 +1059,70 @@ def _fit_held_rows(rows: list[str], budget: int, receipt: str, limit: int | None
 
 def fit_held(goals: list[str], asks: list[str], queue: list[str], budget: int, *,
              queue_limit: int | None = None) -> str:
-    """Goals get first claim on Held. Standing asks use at most 960 bytes of its usual 4 KB."""
+    """Goals get first claim on Held. Standing asks use at most 960 bytes of its usual 4 KB.
+
+    A cut queue names the person's waiting rows when that note fits in what the
+    goals left. When it does not, the line is the count of cut rows. A goal
+    narrows to leave room for the count, and a note that overflows no longer
+    drops the goals with it.
+    """
     heading = "## Held\n"
     if not (goals or asks or queue):
         empty = heading + "No goals or queue rows recorded.\n"
-        return empty if len(empty) <= budget else ""
-    held = heading + _fit_held_rows(goals, budget - len(heading),
-                                   "[Cut {} goal rows. Whole in goals/.]")
+        return empty if len(empty.encode("utf-8")) <= budget else ""
+    goal_cut = "[Cut {} goal rows. Whole in goals/.]"
+    queue_cut = "[Cut {} queue rows. Whole in brnrd runtime wishes.]"
     ask_note = "[{} more open asks. Whole in brnrd runtime asks.]"
     ask_help = (
         "Keep or amend the same ask with wish --line or --parent. For status, cite the ask ID "
         "and attach the letter to the work wish. Attaching it to the ask records an answer.\n"
     )
-    ask_budget = min(960, budget - len(held.encode("utf-8")))
-    if asks and ask_budget >= len(ask_help) + len(ask_note.format(len(asks))) + 1:
-        held += _fit_held_rows(asks, ask_budget - len(ask_help), ask_note, limit=3) + ask_help
-    else:
-        held += _fit_held_rows(asks, ask_budget, ask_note, limit=3)
+
+    def nbytes(text: str) -> int:
+        return len(text.encode("utf-8"))
+
+    def fit_front(reserve: int) -> str:
+        room = budget - reserve
+        if room < nbytes(heading):
+            return ""
+        out = heading + _fit_held_rows(goals, room - nbytes(heading), goal_cut)
+        ask_budget = min(960, room - nbytes(out))
+        if asks and ask_budget >= len(ask_help) + len(ask_note.format(len(asks))) + 1:
+            out += _fit_held_rows(asks, ask_budget - len(ask_help), ask_note, limit=3) + ask_help
+        else:
+            out += _fit_held_rows(asks, max(0, ask_budget), ask_note, limit=3)
+        return out
+
+    def queue_accounted(text: str) -> bool:
+        if not queue:
+            return True
+        if "queue rows. Whole in brnrd runtime wishes.]" in text:
+            return True
+        return all(row in text for row in queue)
+
+    front = fit_front(0)
     # A held row with lines under it carries the person's waiting rows (queues.held_rows_for).
-    # A cut never hides those in silence: the wishes it cut that carry them are named, with a count.
+    # Those wishes are named when the note fits. Otherwise the count is the whole receipt.
     bearing = [row for row in queue if "\n" in row]
     worst = _rows_cut_note(bearing)
-    held += _fit_held_rows(queue, budget - len(held.encode("utf-8")) - len(worst.encode("utf-8")),
-                           "[Cut {} queue rows. Whole in brnrd runtime wishes.]", limit=queue_limit)
-    held += _rows_cut_note([row for row in bearing if row not in held])
-    return held if len(held.encode("utf-8")) <= budget else ""
+    room = budget - nbytes(front)
+    if queue and room >= nbytes(worst):
+        named = front + _fit_held_rows(
+            queue, room - nbytes(worst), queue_cut, limit=queue_limit)
+        named += _rows_cut_note([row for row in bearing if row not in named])
+        if nbytes(named) <= budget and queue_accounted(named):
+            return named
+    if not queue:
+        return front if nbytes(front) <= budget else ""
+    short = (queue_cut.format(len(queue)) + "\n") if queue else ""
+    if short and room < nbytes(short):
+        front = fit_front(nbytes(short))
+        room = budget - nbytes(front)
+    placed = front + _fit_held_rows(queue, max(0, room), queue_cut, limit=queue_limit)
+    if nbytes(placed) <= budget and queue_accounted(placed):
+        return placed
+    forced = fit_front(nbytes(short)) + _fit_held_rows(queue, nbytes(short), queue_cut, limit=0)
+    return forced if nbytes(forced) <= budget else ""
 
 
 def _rows_cut_note(rows: list[str]) -> str:

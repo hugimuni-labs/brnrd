@@ -411,15 +411,94 @@ def test_a_readme_cut_at_wake_names_the_recipes_own_numbers(ledger, monkeypatch)
     monkeypatch.setenv("LOOM_BUDGET_BYTES", str(total - excess + reserved))
     key_line, line = idle.unease(home, read_facts(home), "work", seat)
     size = len(text.encode())
-    folded = wake.fold(text, excess)
-    saved = size - len(folded.encode())
-    recipe_limit = total - excess
-    rendered = wake.clip(folded, excess - saved, recipe_limit) if excess - saved > 0 else folded
+    from brr.loom.runtime.selfrepo import default_loom_part
+    owed = root.parent / "loom" / "wake-owed" / "work"
+    parts = wake.fixed_parts(root, "work", default_loom_part(root, "work"), owed)
+    rendered = wake.fit_fixed(
+        parts, total - excess, "", readme_title="threads/work/README.md", readme_named=size,
+    )["readme"][len("## threads/work/README.md\n"):]
     cut = idle._bytes_removed(text, rendered)
     note = re.search(r"Cut (\d+) of (\d+) README bytes", rendered)
     assert note and int(note.group(1)) == cut and int(note.group(2)) == size
     assert (key_line, line) == ("readme:work",
                                 f"unease: cut {cut} of {size} README bytes at wake. Whole on disk.")
+
+
+def test_squeezes_that_cover_the_excess_leave_the_unease_line_unsaid(ledger, monkeypatch):
+    home, seat = ledger
+    root = home.root / "self"
+    topics = root / "topics"
+    topics.mkdir(exist_ok=True)
+    for i in range(8):
+        (topics / f"t{i}.md").write_text(
+            f"# T\n\n### 2026-12-{i + 1:02d} · " + ("title " * 40) + "\n",
+            encoding="utf-8",
+        )
+    idle._FIXED.clear()
+    idle._AROUND.clear()
+    monkeypatch.setenv("LOOM_BUDGET_BYTES", "10000000")
+    wake = idle._seed_wake()
+    from brr.loom.runtime.selfrepo import default_loom_part
+    owed = root.parent / "loom" / "wake-owed" / "work"
+    owed.parent.mkdir(parents=True, exist_ok=True)
+    owed.write_text("[]", encoding="utf-8")
+    parts = wake.fixed_parts(root, "work", default_loom_part(root, "work"), owed)
+    total = sum(len(part.encode("utf-8")) for part in parts.values())
+    savings = wake.squeeze_savings(parts, "")
+    assert savings > 400
+    reserved = idle._around(home, root, "work", read_facts(home), ("probe",))
+    monkeypatch.setenv("LOOM_BUDGET_BYTES", str(total - 400 + reserved))
+    idle._FIXED.clear()
+    key, line = idle.unease(home, read_facts(home), "work", seat)
+    assert not str(key).startswith("readme:")
+    assert "README bytes" not in line
+
+
+def test_two_unease_calls_inside_the_interval_render_the_fixed_parts_once(ledger, monkeypatch):
+    home, seat = ledger
+    path = home.root / "self" / "threads" / "work" / "README.md"
+    path.write_text("line of the readme\n" * 4000, encoding="utf-8")
+    root = home.root / "self"
+    idle._FIXED.clear()
+    idle._AROUND.clear()
+    monkeypatch.setenv("LOOM_BUDGET_BYTES", "10000000")
+    wake = idle._seed_wake()
+    from brr.loom.runtime.selfrepo import default_loom_part
+    owed = root.parent / "loom" / "wake-owed" / "work"
+    owed.parent.mkdir(parents=True, exist_ok=True)
+    owed.write_text("[]", encoding="utf-8")
+    parts = wake.fixed_parts(root, "work", default_loom_part(root, "work"), owed)
+    total = sum(len(part.encode("utf-8")) for part in parts.values())
+    reserved = idle._around(home, root, "work", read_facts(home), ("probe",))
+    monkeypatch.setenv("LOOM_BUDGET_BYTES", str(total - 2500 + reserved))
+    idle._FIXED.clear()
+    calls = {"n": 0}
+    real = wake.fixed_parts
+
+    def counting(*args, **kwargs):
+        calls["n"] += 1
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(wake, "fixed_parts", counting)
+    idle.unease(home, read_facts(home), "work", seat)
+    idle.unease(home, read_facts(home), "work", seat)
+    assert calls["n"] == 1
+
+
+def test_two_keys_for_one_thread_leave_one_fixed_slot(tmp_path, monkeypatch):
+    idle._FIXED.clear()
+    root = tmp_path / "self"
+    root.mkdir()
+    monkeypatch.setattr("brr.loom.runtime.selfrepo.default_loom_part", lambda *args, **kwargs: "")
+    wake = SimpleNamespace(fixed_parts=lambda *args, **kwargs: {"readme": "x"})
+    first = (str(root), "work", 1, 10)
+    second = (str(root), "work", 2, 20)
+    other = (str(root), "inbox", 1, 10)
+    idle._cached_fixed(wake, root, "work", first)
+    idle._cached_fixed(wake, root, "inbox", other)
+    idle._cached_fixed(wake, root, "work", second)
+    assert set(idle._FIXED) == {second, other}
+    idle._FIXED.clear()
 
 
 def test_the_oldest_unanswered_ask_is_the_inbox_unease(ledger, monkeypatch):

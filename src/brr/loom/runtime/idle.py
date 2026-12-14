@@ -57,8 +57,9 @@ _KEEP = ("cache keepalive, fuel ahead of pace ({pace}): first name in one line w
 WAITS_ON = r"his|her|hers|him|he|she|the person"
 _WAKE_NOTE = re.compile(r"\[(?:Folded|Cut|the wake (?:folded|cut)) [^\]\n]*\]\n")
 # Fixed parts of a wake, and the loom's own reservation around them, recomputed at this pace
-# while the README is unchanged. A README edit busts both at once.
-_FIXED: dict[tuple, tuple[float, int]] = {}
+# while the README is unchanged. A README edit busts both at once. One slot per root and
+# thread: the next key drops the previous parts, README included.
+_FIXED: dict[tuple, tuple[float, dict]] = {}
 _AROUND: dict[str, tuple[tuple, float, int]] = {}
 _WAKE = None
 
@@ -563,7 +564,14 @@ def _bytes_removed(original: str, rendered: str) -> int:
     return max(0, len(original.encode("utf-8")) - kept)
 
 
-def _fixed_total(wake, root: Path, thread: str, key: tuple) -> int | None:
+def _cached_fixed(wake, root: Path, thread: str, key: tuple) -> dict | None:
+    """The recipe's fixed parts, at most once per ``EVERY`` while ``key`` holds.
+
+    The total and the README unease share the slot. A second read inside the
+    interval does not render the tree, the topics or the pages again. A new key
+    for the same root and thread drops the previous slot, so one thread keeps
+    one copy of the parts.
+    """
     slot = _FIXED.get(key)
     if slot and time.monotonic() - slot[0] < EVERY:
         return slot[1]
@@ -578,9 +586,17 @@ def _fixed_total(wake, root: Path, thread: str, key: tuple) -> int | None:
         parts = wake.fixed_parts(root, thread, default_loom_part(root, thread), owed)
     except SystemExit:
         return None
-    total = sum(len(part.encode("utf-8")) for part in parts.values())
-    _FIXED[key] = (time.monotonic(), total)
-    return total
+    for old in [item for item in _FIXED if item[0] == key[0] and item[1] == key[1] and item != key]:
+        del _FIXED[old]
+    _FIXED[key] = (time.monotonic(), parts)
+    return parts
+
+
+def _fixed_total(wake, root: Path, thread: str, key: tuple) -> int | None:
+    parts = _cached_fixed(wake, root, thread, key)
+    if parts is None:
+        return None
+    return sum(len(part.encode("utf-8")) for part in parts.values())
 
 
 def _around(home, root: Path, thread: str, facts, key: tuple) -> int:
@@ -611,7 +627,8 @@ def _around(home, root: Path, thread: str, facts, key: tuple) -> int:
 def _readme_unease(home, facts, thread: str) -> tuple[str, str] | None:
     """The README is cut at wake when the recipe folds or clips it and the wake still fits.
 
-    The budget, the fold and the clip are the seed recipe's. The reservation is
+    The budget and the rendered README are the seed recipe's ``fit_fixed``: the
+    same fold, squeeze and end cut the wake prints. The reservation is
     ``run_wake``'s, measured against an empty occasion: the next letter's size
     is not known at a quiet stop. A wake that would still refuse after the cut
     (exit 3) is not this line; trimming the README would not deliver it.
@@ -633,16 +650,18 @@ def _readme_unease(home, facts, thread: str) -> tuple[str, str] | None:
     if total is None:
         return None
     recipe_limit = max(0, limit - _around(home, root, thread, facts, key))
-    excess = total - recipe_limit
-    if excess <= 0:
+    if total - recipe_limit <= 0:
         return None
     size = len(text.encode("utf-8"))
-    folded = wake.fold(text, excess)
-    saved = size - len(folded.encode("utf-8"))
-    rest = excess - saved
-    rendered = wake.clip(folded, rest, recipe_limit) if rest > 0 else folded
-    if total - size + len(rendered.encode("utf-8")) > recipe_limit:
+    title = f"threads/{thread}/README.md"
+    parts = _cached_fixed(wake, root, thread, key)
+    if parts is None:
         return None
+    fitted = wake.fit_fixed(parts, recipe_limit, "", readme_title=title, readme_named=size)
+    if sum(len(part.encode("utf-8")) for part in fitted.values()) > recipe_limit:
+        return None
+    prefix = f"## {title}\n"
+    rendered = fitted["readme"][len(prefix):]
     cut = _bytes_removed(text, rendered)
     if cut <= 0:
         return None
