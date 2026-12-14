@@ -417,6 +417,88 @@ def test_budget_cuts_the_tree_and_refuses_a_fat_identity(tmp_path: Path) -> None
     assert "LOOM_PART" in broken.stderr
 
 
+def _wake_module(clone: Path):
+    import importlib.util
+    from importlib.machinery import SourceFileLoader
+    path = clone / "core" / "loom" / "wake"
+    loader = SourceFileLoader("wake_geometry", str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def _squeezed_total(module, parts: dict[str, str], limit: int) -> int:
+    """The fixed-part total after the recipe's squeeze loop, at this budget."""
+    work = dict(parts)
+    for name, receipt in module.SQUEEZE:
+        if sum(len(text.encode("utf-8")) for text in work.values()) <= limit:
+            break
+        if name == "loom":
+            work[name] = module.fold_waits(work[name])
+        elif name == "repos":
+            work["loom"] = module.fold_repos(work["loom"], "")
+        elif work[name]:
+            work[name] = receipt
+    return sum(len(text.encode("utf-8")) for text in work.values())
+
+
+def test_the_squeeze_runs_before_a_readme_cut_and_the_cut_names_the_file(tmp_path: Path) -> None:
+    # 2026-12-14 inbox gen 805: the README was clipped by the whole excess before the
+    # topic squeeze, and the receipt named the folded remainder as the file.
+    home = tmp_path / "home"
+    assert cli(["init", "--home", str(home)]).returncode == 0
+    self_dir = home / "self"
+    middle = "".join(f"spec line {i} stays above the fold.\n" for i in range(12))
+    plan = "## Plan\n\n" + "".join(f"- row {i} " + "y" * 80 + "\n" for i in range(40))
+    write_thread(self_dir, "w-1", "Headline\n\nSPEC-MARKER\n" + middle + "END-MARKER\n\n" + plan)
+    topics = self_dir / "topics"
+    topics.mkdir()
+    for i in range(10):
+        (topics / f"t{i}.md").write_text(
+            f"# T\n\n### 2026-12-{i + 1:02d} · " + ("title " * 20) + "\n",
+            encoding="utf-8",
+        )
+    commit(self_dir, "fat plan and topics")
+    clone = selfrepo.room(home, "s1")
+    owed = tmp_path / "owed.json"
+    owed.write_text("[]", encoding="utf-8")
+    module = _wake_module(clone)
+    part = clone / ".loom-part"
+    if not part.exists():
+        part.write_text("loom part goes here verbatim\n", encoding="utf-8")
+    raw = module.fixed_parts(clone, "w-1", part.read_text(encoding="utf-8"), owed)
+    total = sum(len(text.encode("utf-8")) for text in raw.values())
+    readme = (clone / "threads" / "w-1" / "README.md").read_text(encoding="utf-8")
+    real = len(readme.encode("utf-8"))
+    folded = module.fold(readme, total)
+    saved = real - len(folded.encode("utf-8"))
+    folded_parts = dict(raw)
+    folded_parts["readme"] = module.section("threads/w-1/README.md", folded)
+    floor = _squeezed_total(module, folded_parts, 0)
+    end_at = folded.encode("utf-8").rfind(b"END-MARKER")
+    assert end_at > 0
+    tail = len(folded.encode("utf-8")) - end_at
+    clip_by = tail + 80
+    limit = floor - clip_by
+    assert _squeezed_total(module, folded_parts, limit) == floor
+    main_rest = (total - limit) - saved
+    assert main_rest > len(folded.encode("utf-8"))
+    assert len(folded.encode("utf-8")) - (clip_by + 90) > folded.find("SPEC-MARKER") + len("SPEC-MARKER")
+    cut = wake(clone, "w-1", owed, LOOM_BUDGET_BYTES=str(limit))
+    assert cut.returncode == 0, cut.stderr
+    assert "SPEC-MARKER" in cut.stdout
+    assert "END-MARKER" not in cut.stdout
+    match = re.search(
+        r"\[Cut (\d+) of (\d+) README bytes \((\d+)-byte budget\)\. Whole on disk\.\]",
+        cut.stdout,
+    )
+    assert match
+    assert int(match.group(2)) == real
+    assert int(match.group(3)) == limit
+
+
 def test_a_fat_thread_readme_is_cut_and_the_letter_still_wakes(tmp_path: Path) -> None:
     # 2026-10-16: a 7.3 KB inbox Plan made two of the owner's letters bounce.
     home = tmp_path / "home"
