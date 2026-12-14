@@ -611,7 +611,8 @@ def _around(home, root: Path, thread: str, facts, key: tuple) -> int:
 def _readme_unease(home, facts, thread: str) -> tuple[str, str] | None:
     """The README is cut at wake when the recipe folds or clips it and the wake still fits.
 
-    The budget, the fold and the clip are the seed recipe's. The reservation is
+    The budget and the rendered README are the seed recipe's ``fit_fixed``: the
+    same fold, squeeze and end cut the wake prints. The reservation is
     ``run_wake``'s, measured against an empty occasion: the next letter's size
     is not known at a quiet stop. A wake that would still refuse after the cut
     (exit 3) is not this line; trimming the README would not deliver it.
@@ -633,16 +634,23 @@ def _readme_unease(home, facts, thread: str) -> tuple[str, str] | None:
     if total is None:
         return None
     recipe_limit = max(0, limit - _around(home, root, thread, facts, key))
-    excess = total - recipe_limit
-    if excess <= 0:
+    if total - recipe_limit <= 0:
         return None
     size = len(text.encode("utf-8"))
-    folded = wake.fold(text, excess)
-    saved = size - len(folded.encode("utf-8"))
-    rest = excess - saved
-    rendered = wake.clip(folded, rest, recipe_limit) if rest > 0 else folded
-    if total - size + len(rendered.encode("utf-8")) > recipe_limit:
+    title = f"threads/{thread}/README.md"
+    from .selfrepo import default_loom_part
+    owed = root.parent / "loom" / "wake-owed" / (thread.replace("/", "_") or "_")
+    owed.parent.mkdir(parents=True, exist_ok=True)
+    owed.write_text("[]", encoding="utf-8")
+    try:
+        parts = wake.fixed_parts(root, thread, default_loom_part(root, thread), owed)
+    except SystemExit:
         return None
+    fitted = wake.fit_fixed(parts, recipe_limit, "", readme_title=title, readme_named=size)
+    if sum(len(part.encode("utf-8")) for part in fitted.values()) > recipe_limit:
+        return None
+    prefix = f"## {title}\n"
+    rendered = fitted["readme"][len(prefix):]
     cut = _bytes_removed(text, rendered)
     if cut <= 0:
         return None

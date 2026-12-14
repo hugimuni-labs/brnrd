@@ -411,15 +411,47 @@ def test_a_readme_cut_at_wake_names_the_recipes_own_numbers(ledger, monkeypatch)
     monkeypatch.setenv("LOOM_BUDGET_BYTES", str(total - excess + reserved))
     key_line, line = idle.unease(home, read_facts(home), "work", seat)
     size = len(text.encode())
-    folded = wake.fold(text, excess)
-    saved = size - len(folded.encode())
-    recipe_limit = total - excess
-    rendered = wake.clip(folded, excess - saved, recipe_limit) if excess - saved > 0 else folded
+    from brr.loom.runtime.selfrepo import default_loom_part
+    owed = root.parent / "loom" / "wake-owed" / "work"
+    parts = wake.fixed_parts(root, "work", default_loom_part(root, "work"), owed)
+    rendered = wake.fit_fixed(
+        parts, total - excess, "", readme_title="threads/work/README.md", readme_named=size,
+    )["readme"][len("## threads/work/README.md\n"):]
     cut = idle._bytes_removed(text, rendered)
     note = re.search(r"Cut (\d+) of (\d+) README bytes", rendered)
     assert note and int(note.group(1)) == cut and int(note.group(2)) == size
     assert (key_line, line) == ("readme:work",
                                 f"unease: cut {cut} of {size} README bytes at wake. Whole on disk.")
+
+
+def test_squeezes_that_cover_the_excess_leave_the_unease_line_unsaid(ledger, monkeypatch):
+    home, seat = ledger
+    root = home.root / "self"
+    topics = root / "topics"
+    topics.mkdir(exist_ok=True)
+    for i in range(8):
+        (topics / f"t{i}.md").write_text(
+            f"# T\n\n### 2026-12-{i + 1:02d} · " + ("title " * 40) + "\n",
+            encoding="utf-8",
+        )
+    idle._FIXED.clear()
+    idle._AROUND.clear()
+    monkeypatch.setenv("LOOM_BUDGET_BYTES", "10000000")
+    wake = idle._seed_wake()
+    from brr.loom.runtime.selfrepo import default_loom_part
+    owed = root.parent / "loom" / "wake-owed" / "work"
+    owed.parent.mkdir(parents=True, exist_ok=True)
+    owed.write_text("[]", encoding="utf-8")
+    parts = wake.fixed_parts(root, "work", default_loom_part(root, "work"), owed)
+    total = sum(len(part.encode("utf-8")) for part in parts.values())
+    savings = wake.squeeze_savings(parts, "")
+    assert savings > 400
+    reserved = idle._around(home, root, "work", read_facts(home), ("probe",))
+    monkeypatch.setenv("LOOM_BUDGET_BYTES", str(total - 400 + reserved))
+    idle._FIXED.clear()
+    key, line = idle.unease(home, read_facts(home), "work", seat)
+    assert not str(key).startswith("readme:")
+    assert "README bytes" not in line
 
 
 def test_the_oldest_unanswered_ask_is_the_inbox_unease(ledger, monkeypatch):
