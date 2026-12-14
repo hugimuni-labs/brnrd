@@ -192,6 +192,14 @@ export type Step = { text: string; wishes: string[]; receipt: string | null };
 export type BoardState = 'seated' | 'your-call' | 'mine' | 'waiting' | 'quiet' | 'settled';
 
 export type Thread = {
+	work?: {
+		owner: string;
+		line: string;
+		plan: string;
+		title?: string;
+		kind?: string;
+		red?: boolean;
+	};
 	activity?: Activity[];
 	id: string;
 	title?: string;

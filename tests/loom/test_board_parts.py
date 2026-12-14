@@ -1936,3 +1936,36 @@ def test_missing_upload_refusal_matches_the_phone_recovery_contract(parts):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_unowned_work_and_live_parks_reach_the_thread_part(parts):
+    letter = inject_letter(parts.home.root, to="thread:inbox", body="show the truth")
+    append(parts.home, Fact(kind="wish", by="person:ada", id="w-truth", data={
+        "wish": "w-truth", "says": [[letter, 0, None]],
+        "from": "person", "line": "show the truth", "thread": "web"}))
+    assert parts.step()
+    row = parts.parts["thread/web"]["work"]
+    assert row["owner"] == "resident"  # no body ever ran: the resident holds the queued move
+    assert row["plan"] == "no steps recorded"
+    append(parts.home, Fact(kind="wish.left", by="strand:s-test-web001", id="left:truth", data={
+        "wish": "w-truth", "steps": ["test it", "report it"], "gen": 1}))
+    assert parts.step()
+    assert parts.parts["thread/web"]["work"]["plan"] == "steps 0/2"
+    append(parts.home, Fact(kind="wish.read", by="strand:s-test-web001", id="read:truth", data={
+        "wish": "w-truth", "by": "resident", "reading": "waiting: tomorrow's review",
+        "wait": {"on": "at:2099-12-14T07:00:00Z"}}))
+    assert parts.step()
+    row = parts.parts["thread/web"]["work"]
+    assert row["owner"] == "date"
+    from datetime import datetime
+    local = datetime.fromisoformat('2099-12-14T07:00:00+00:00').astimezone()
+    assert row["line"] == 'waits on ' + local.strftime('%H:%M %Z')
+
+    parts.person = "ada"
+    append(parts.home, Fact(kind="wish.read", by="strand:s-test-web001", id="read:person-truth", data={
+        "wish": "w-truth", "by": "resident", "reading": "waiting: ada to pick the grammar",
+        "wait": {"until": "2099-12-14T07:00:00Z"}}))
+    assert parts.step()
+    row = parts.parts["thread/web"]["work"]
+    assert row["owner"] == "person"
+    assert row["line"] == "waits on ada to pick the grammar"

@@ -7,6 +7,12 @@ import { open } from './harness.mjs';
 for (const width of [390, 1440]) {
 	test(`Work rows keep their progress and letter trail clear of the next title at ${width} px`, async () => {
 		const parts = fixture();
+		parts['thread/alpha'].work = {
+			owner: 'person',
+			line: 'waits on you: ' + 'a'.repeat(75),
+			title: 'waits on you: ' + 'a'.repeat(200),
+			plan: 'no steps recorded'
+		};
 		parts['thread/alpha'].wishes.find((w) => w.wish === 'w-alphaassumed').needs = {
 			met: 1,
 			checked: 1,
@@ -28,6 +34,31 @@ for (const width of [390, 1440]) {
 			await work.evaluate((list) => (list.scrollTop = 0));
 			const alpha = work.locator('[data-thread="alpha"]');
 			const next = alpha.locator('+ [data-thread]');
+			const state = alpha.locator('[title^="waits on you"]');
+			const size = await state.evaluate((el) => ({
+				w: el.clientWidth,
+				sw: el.scrollWidth,
+				h: el.clientHeight,
+				sh: el.scrollHeight
+			}));
+			ok(size.w > 0, 'the state has a box of its own');
+			ok(
+				size.sw <= size.w && size.sh <= size.h + 1,
+				`an 88-character state is clipped: ${JSON.stringify(size)}`
+			);
+			const stateBox = await state.boundingBox();
+			const rowBox = await alpha.boundingBox();
+			ok(
+				stateBox && rowBox && stateBox.width > rowBox.width * 0.9,
+				'the state has the full row width'
+			);
+			ok((await state.getAttribute('title')).length > 88);
+			const headBox = await alpha.locator('.row-head').boundingBox();
+			const stamp = await alpha.locator('.row-head time').boundingBox();
+			ok(
+				headBox && stamp && stamp.x + stamp.width <= headBox.x + headBox.width + 1,
+				'timestamp stays in the row'
+			);
 			const progress = await alpha.locator('.work-rows').boundingBox();
 			const trail = await alpha.locator('.beads').boundingBox();
 			const nextName = await next.locator('.row-head b').boundingBox();
