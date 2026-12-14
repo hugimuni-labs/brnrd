@@ -1,7 +1,9 @@
-"""An unconfirmed goal is a stop miss. One confirm holds for this body only."""
+"""The home thread's body gets one goal cue. One act clears that body only."""
 from pathlib import Path
 
 import json
+
+import pytest
 
 from brr.daemon2.facts import Fact
 from brr.loom.runtime import cues, jack
@@ -14,28 +16,41 @@ from test_wishes import command
 
 ROOT = Path(__file__).resolve().parents[2]
 assert Path(cues.__file__).resolve().is_relative_to(ROOT)
-COMMAND = "brnrd runtime goal growth --confirm"
+WHY = "the route waits on Alexandra"
 
 
-def _write_goal(home, now):
+def _goal(home, name, now, nxt):
     repo = home.root / "self"
-    path = repo / "goals" / "growth.md"
+    path = repo / "goals" / f"{name}.md"
     path.parent.mkdir(exist_ok=True)
     path.write_text(
         "---\nstatus: active\n"
-        'stands: "1 of 4 accounts pays"\nnext: 3 paying\n'
-        f"now: {now}\nstake: brnrd has no future without paying users\n"
-        "---\n# Growth\n", encoding="utf-8")
-    commit(repo, "goal growth")
+        f'stands: "stands"\nnext: {nxt}\n'
+        f"now: {now}\nstake: the stake\n"
+        f"---\n# {name}\n", encoding="utf-8")
+
+
+def _lease(home, thread, gen):
+    if not any(fact.kind == "router" for fact in read_facts(home)):
+        append(home, Fact(kind="router", by="loom:aaaa", data={"gen": 1}))
+    append(home, Fact(kind="lease", by="loom:aaaa", data={
+        "thread": thread, "strand": STRAND, "gen": gen,
+        "install": "aaaa", "router_gen": 1, "shell": "fake", "core": "fake", "repos": [],
+    }))
 
 
 def _stop(room):
     return json.loads(jack.execute("stop", room, "{}"))
 
 
+def _next_gen(room, home):
+    (room / "port" / "in" / "boundary.md").write_text(render_boundary(STRAND, 2, "work", [], set(), {}))
+    _lease(home, "inbox", 2)
+
+
 def test_a_cue_needs_a_trigger_a_text_and_a_demand():
-    assert cues.cue("a new body, an unresolved goal", "growth", COMMAND) == f"- growth: {COMMAND}"
-    for args in (("", "growth", COMMAND), ("fired", "", COMMAND), ("fired", "growth", "  ")):
+    assert cues.cue(cues.TRIGGER, "growth", cues.DEMAND) == f"- growth: {cues.DEMAND}"
+    for args in (("", "growth", cues.DEMAND), ("fired", "", cues.DEMAND), ("fired", "growth", "  ")):
         try:
             cues.cue(*args)
         except ValueError as exc:
@@ -44,37 +59,60 @@ def test_a_cue_needs_a_trigger_a_text_and_a_demand():
             raise AssertionError(args)
 
 
-def test_one_confirm_clears_a_goal_that_waits_on_a_person_and_only_for_this_body(worker):
+def test_a_worker_body_with_the_same_goals_is_not_held(worker):
     room, _now = worker
     home = home_of_room(room)
-    append(home, Fact(kind="router", by="loom:aaaa", data={"gen": 1}))
-    append(home, Fact(kind="lease", by="loom:aaaa", data={
-        "thread": "work", "strand": STRAND, "gen": 1,
-        "install": "aaaa", "router_gen": 1, "shell": "fake", "core": "fake", "repos": [],
-    }))
-    _write_goal(home, "waits on Alexandra")
-    body = f"{STRAND}:1"
-    line = cues.cue(cues.TRIGGER, "growth · next: 3 paying", COMMAND)
+    _lease(home, "work", 1)
+    _goal(home, "growth", "waits on Alexandra", "3 paying")
+    _goal(home, "earning", "no invoice yet", "one paid invoice")
+    commit(home.root / "self", "goals")
+    reason = _stop(room)["reason"]
+    assert "goals for" not in reason
+    assert cues.DEMAND not in reason
 
+
+@pytest.mark.parametrize("act", ["pick", "goal", "judged", "confirm"])
+def test_one_act_clears_the_home_body_and_not_the_next_gen(worker, act):
+    room, _now = worker
+    home = home_of_room(room)
+    _lease(home, "inbox", 1)
+    _goal(home, "growth", "waits on Alexandra", "3 paying")
+    _goal(home, "earning", "no invoice yet", "one paid invoice")
+    commit(home.root / "self", "goals")
+    body = f"{STRAND}:1"
     first = _stop(room)
     assert first["decision"] == "block"
-    assert f"goals to confirm for {body}" in first["reason"]
-    assert line in first["reason"]
+    assert f"goals for {body}, one act clears this body only:" in first["reason"]
+    assert "growth · next: 3 paying" in first["reason"]
+    assert "earning · next: one paid invoice" in first["reason"]
+    assert first["reason"].count(cues.DEMAND) == 1
     assert "waits on Alexandra" in (home.root / "self" / "goals" / "growth.md").read_text()
 
-    assert command(home, room, "goal", "growth", "--confirm") == "growth"
-    assert command(home, room, "goal", "growth", "--confirm") == "growth"
-    held = [fact for fact in read_facts(home) if fact.kind == "goal.confirm"]
-    assert len(held) == 1
-    assert held[0].by == f"strand:{STRAND}" and held[0].at
-    assert held[0].data == {"goal": "growth", "body": body}
-    assert COMMAND not in _stop(room)["reason"]
+    by = f"strand:{STRAND}"
+    if act == "pick":
+        append(home, Fact(kind="wish.pick", by=by, data={"wish": "w-aaaa", "why": WHY}))
+    elif act == "goal":
+        append(home, Fact(kind="wish.goal", by=by, data={"wish": "w-aaaa", "goal": "growth"}))
+    elif act == "judged":
+        append(home, Fact(kind="wish.judged", by=by, data={
+            "wish": "w-aaaa", "of": "w-aaaa", "verdict": "keep", "came": "the route",
+            "hit": False,
+        }))
+    else:
+        assert "--confirm --why" in command(home, room, "goal", "growth", "--confirm", ok=False)
+        assert command(home, room, "goal", "growth", "--confirm", "--why", WHY) == "growth"
+        assert command(home, room, "goal", "growth", "--confirm", "--why", WHY) == "growth"
+        assert command(home, room, "goal", "earning", "--confirm", "--why", "sell the setup") == "earning"
+        held = [fact for fact in read_facts(home) if fact.kind == "goal.confirm"]
+        assert len(held) == 2
+        growth = next(fact for fact in held if fact.data["goal"] == "growth")
+        assert growth.by == by and growth.at and growth.data["why"] == WHY
+        assert growth.data["body"] == body
+        assert "not an active goal" in command(
+            home, room, "goal", "missing", "--confirm", "--why", WHY, ok=False)
 
-    (room / "port" / "in" / "boundary.md").write_text(render_boundary(STRAND, 2, "work", [], set(), {}))
+    assert cues.DEMAND not in _stop(room)["reason"]
+    _next_gen(room, home)
     again = _stop(room)
-    assert f"goals to confirm for {STRAND}:2" in again["reason"]
-    assert line in again["reason"]
-    assert command(home, room, "goal", "growth", "--confirm") == "growth"
-    bodies = {fact.data["body"] for fact in read_facts(home) if fact.kind == "goal.confirm"}
-    assert bodies == {body, f"{STRAND}:2"}
-    assert "not an active goal" in command(home, room, "goal", "missing", "--confirm", ok=False)
+    assert f"goals for {STRAND}:2, one act clears this body only:" in again["reason"]
+    assert cues.DEMAND in again["reason"]

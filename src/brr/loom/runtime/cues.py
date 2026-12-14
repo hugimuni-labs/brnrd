@@ -7,6 +7,8 @@ A demand is refused at the stop until this body answers it.
 from __future__ import annotations
 
 TRIGGER = "a new body, an unresolved goal"
+DEMAND = ('brnrd runtime goal <id> --confirm --why '
+          '"<the move, or what it waits on and on whom>"')
 
 
 def cue(trigger: str, text: str, demand: str) -> str:
@@ -18,48 +20,68 @@ def cue(trigger: str, text: str, demand: str) -> str:
 
 
 def goal_cues(home, body: str) -> str:
-    """Each active goal this body has not confirmed, as one cue."""
+    """One cue for the home thread's body: every active goal, one demand."""
     from .idle import active_goals
-
     from .ledger import read_facts
 
-    if not body:
+    if not body or ":" not in body:
+        return ""
+    facts = read_facts(home)
+    if resolved(facts, body):
         return ""
     goals = active_goals(home)
     if not goals:
         return ""
-    facts = read_facts(home)
-    rows = []
-    for goal in goals:
-        if confirmed(facts, goal["id"], body):
+    text = "; ".join(f"{goal['id']} · next: {' '.join(goal['next'].split())}" for goal in goals)
+    return (f"goals for {body}, one act clears this body only:\n"
+            + cue(TRIGGER, text, DEMAND))
+
+
+def _started(facts, strand: str, gen: str) -> str:
+    """When this generation's lease began. An earlier act belongs to the previous body."""
+    found = [fact.at for fact in facts if fact.kind == "lease"
+             and str(fact.data.get("strand")) == strand and str(fact.data.get("gen")) == gen]
+    return max(found) if found else ""
+
+
+def resolved(facts, body: str) -> bool:
+    """This body already picked, linked an attempt, judged one, or confirmed with why."""
+    strand, _, gen = body.rpartition(":")
+    if not strand or not gen:
+        return False
+    if any(fact.kind == "goal.confirm" and fact.data.get("body") == body
+           and str(fact.data.get("why") or "").strip() for fact in facts):
+        return True
+    started = _started(facts, strand, gen)
+    if not started:
+        return False
+    by = f"strand:{strand}"
+    for fact in facts:
+        if fact.by != by or fact.at < started:
             continue
-        nxt = " ".join(goal["next"].split())
-        rows.append(cue(
-            TRIGGER,
-            f"{goal['id']} · next: {nxt}",
-            f"brnrd runtime goal {goal['id']} --confirm",
-        ))
-    if not rows:
-        return ""
-    return (f"goals to confirm for {body}, each with its command "
-            "(one confirm holds for this body only):\n" + "\n".join(rows))
+        if fact.kind == "wish.pick":
+            return True
+        goal = str(fact.data.get("goal") or "").strip()
+        if fact.kind == "wish.goal" and goal and goal != "none":
+            return True
+        if fact.kind == "wish.judged":
+            return True
+    return False
 
 
-def confirmed(facts, goal: str, body: str) -> bool:
-    return any(fact.kind == "goal.confirm" and fact.data.get("goal") == goal
-               and fact.data.get("body") == body for fact in facts)
+def confirm_goal(home, goal: str, by: str, body: str, why: str):
+    """Record that ``by`` confirmed ``goal`` for ``body``, with why.
 
-
-def confirm_goal(home, goal: str, by: str, body: str):
-    """Record that ``by`` confirmed ``goal`` at this moment, for ``body`` only.
-
-    Who is the fact's ``by``. When is the fact's ``at``. A second confirm of the
-    same goal by the same body keeps the first.
+    Who is the fact's ``by``. When is the fact's ``at``. Why is the move made,
+    or what the route waits on and on whom. A second confirm of the same goal
+    by the same body keeps the first. Another goal is its own fact.
     """
     from brr.daemon2.facts import Fact
 
     from .idle import active_goals
 
+    if not isinstance(why, str) or not why.strip():
+        raise ValueError("goal <id> --confirm --why \"<the move, or what it waits on and on whom>\"")
     names = [row["id"] for row in active_goals(home)]
     if goal not in names:
         shown = ", ".join(names) or "none"
@@ -70,9 +92,10 @@ def confirm_goal(home, goal: str, by: str, body: str):
 
     facts = read_facts(home)
     for fact in facts:
-        if fact.kind == "goal.confirm" and fact.data.get("goal") == goal and fact.data.get("body") == body:
+        if (fact.kind == "goal.confirm" and fact.data.get("goal") == goal
+                and fact.data.get("body") == body):
             return fact
     return append(home, Fact(
         kind="goal.confirm", by=by, id=f"goal.confirm:{goal}:{body}",
-        data={"goal": goal, "body": body},
+        data={"goal": goal, "body": body, "why": why.strip()},
     ))

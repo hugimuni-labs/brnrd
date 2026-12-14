@@ -1614,12 +1614,16 @@ def _over(room: Path, line: str) -> str:
 
 
 def _goal_miss(room: Path, parsed: Boundary) -> str:
-    """Each active goal this body has not confirmed, through the one cue seam."""
+    """The home thread's body, through the one cue seam. A worker is not held."""
     if not parsed.strand or not parsed.gen:
         return ""
     try:
         home = home_of_room(room)
     except ValueError:
+        return ""
+    from .ledger import read_facts
+    from .project import sender_threads
+    if sender_threads(read_facts(home)).get(parsed.strand) != home.main_thread():
         return ""
     from .cues import goal_cues
     return goal_cues(home, f"{parsed.strand}:{parsed.gen}")

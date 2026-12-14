@@ -1384,10 +1384,12 @@ def _body_key(room: Path) -> str:
 def _confirm_goal(args) -> None:
     if not args.confirm:
         raise ValueError("goal: --confirm records this body's confirm")
+    if not args.why or not str(args.why).strip():
+        raise ValueError('goal <id> --confirm --why "<the move, or what it waits on and on whom>"')
     from .cues import confirm_goal
     from .verbs_loom import _room
     home, by, _thread = _context(args)
-    confirm_goal(home, args.goal, by, _body_key(_room(args.room)))
+    confirm_goal(home, args.goal, by, _body_key(_room(args.room)), args.why)
     print(args.goal)
 
 
@@ -1396,7 +1398,9 @@ def _goal(argv: list[str]) -> int:
     _arguments(parser)
     parser.add_argument("goal", help="the active goal's file name under goals/")
     parser.add_argument("--confirm", action="store_true",
-                        help="record that this body confirms the goal's next move")
+                        help="record that this body confirms one goal, with --why")
+    parser.add_argument("--why", default=None,
+                        help="the move made, or what the route waits on and on whom")
     args = parser.parse_args(argv)
     try:
         _confirm_goal(args)
