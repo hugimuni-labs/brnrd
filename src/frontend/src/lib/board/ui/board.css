@@ -2307,7 +2307,9 @@ html.phone-board body {
 	}
 	.brd #compose textarea {
 		/* Leave room for the header, photo, draft shelf and controls when the keyboard opens. */
-		max-height: max(46px, calc(var(--visible-height, 100dvh) - 340px));
+		/* At most half the visible height; Composer.svelte also stops it where the board ends above the keyboard. The
+		   old fixed 340 px reserve left his phone the 46 px floor, one line, with the keyboard up (2026-12-14). */
+		max-height: max(46px, calc(var(--visible-height, 100dvh) / 2));
 		overscroll-behavior: contain;
 	}
 	.brd .draft-row button,
@@ -3155,6 +3157,21 @@ html.phone-board body {
 .brd .desk-lens .inspector-close {
 	border: 1px solid #aaa;
 	padding: 2px 8px;
+}
+/* On a phone the opened goal scrolls as one sheet and opens at its newest; its title and x stay on screen (his
+   2026-12-14 01:27Z: he had to scroll to the top to leave). */
+.brd #board > .desk-lens.as-sheet > header {
+	position: sticky;
+	top: -16px;
+	z-index: 1;
+	margin: -16px -16px 0;
+	padding: 16px;
+	background: #fff;
+	border-bottom: 1px solid #171717;
+}
+.brd #board > .desk-lens.as-sheet .inspector-close {
+	min-width: 44px;
+	min-height: 44px;
 }
 
 /* Three columns (board-lens PR 3, shape B): from 1200 px the places at 390, the lens at 400 (the picked thread, drawn
