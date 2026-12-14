@@ -6,7 +6,7 @@ import json
 import pytest
 
 from brr.daemon2.facts import Fact
-from brr.loom.runtime import cues, jack
+from brr.loom.runtime import cues, jack, refusals
 from brr.loom.runtime.home import home_of_room
 from brr.loom.runtime.ledger import append, read_facts
 from brr.loom.runtime.port import render_boundary
@@ -49,7 +49,8 @@ def _next_gen(room, home):
 
 
 def test_a_cue_needs_a_trigger_a_text_and_a_demand():
-    assert cues.cue(cues.TRIGGER, "growth", cues.DEMAND) == f"- growth: {cues.DEMAND}"
+    assert cues.cue(cues.TRIGGER, "make a move, or", cues.DEMAND) == f"make a move, or {cues.DEMAND}"
+    assert refusals.VERB["goal"] == cues.DEMAND
     for args in (("", "growth", cues.DEMAND), ("fired", "", cues.DEMAND), ("fired", "growth", "  ")):
         try:
             cues.cue(*args)
@@ -82,9 +83,14 @@ def test_one_act_clears_the_home_body_and_not_the_next_gen(worker, act):
     body = f"{STRAND}:1"
     first = _stop(room)
     assert first["decision"] == "block"
-    assert f"goals for {body}, one act clears this body only:" in first["reason"]
-    assert "growth · next: 3 paying" in first["reason"]
-    assert "earning · next: one paid invoice" in first["reason"]
+    lines = first["reason"].splitlines()
+    lead = next(line for line in lines if line.startswith(f"goals for {body}. "))
+    # The real acts lead; the confirm is the last of them, and the line ends on it.
+    assert lead.index('--pick "<why>"') < lead.index("--goal <goal> --because") < lead.index(
+        "a judgement of one due") < lead.index(cues.DEMAND)
+    assert lead.endswith(cues.DEMAND)
+    at = lines.index(lead)
+    assert sorted(lines[at + 1:at + 3]) == ["- earning · next: one paid invoice", "- growth · next: 3 paying"]
     assert first["reason"].count(cues.DEMAND) == 1
     assert "waits on Alexandra" in (home.root / "self" / "goals" / "growth.md").read_text()
 
@@ -114,5 +120,5 @@ def test_one_act_clears_the_home_body_and_not_the_next_gen(worker, act):
     assert cues.DEMAND not in _stop(room)["reason"]
     _next_gen(room, home)
     again = _stop(room)
-    assert f"goals for {STRAND}:2, one act clears this body only:" in again["reason"]
-    assert cues.DEMAND in again["reason"]
+    assert f"goals for {STRAND}:2. {cues.ACTS} {cues.DEMAND}" in again["reason"]
+    assert again["reason"].count(cues.DEMAND) == 1

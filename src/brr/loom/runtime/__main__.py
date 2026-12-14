@@ -69,7 +69,7 @@ SUMMARY = {
     "sense": "hand the loom a command to keep (once or --every); its end or lines are news",
     "expect": "park this thread's wish on a condition (sense:, pr:, ci:, then(…)…), then stop",
     "ask": "ask a person for a decision or an act, --for the wish it unblocks",
-    "goal": "confirm an active goal's next move for this body",
+    "goal": "confirm that an active goal's route only waits, and on whom, for this body",
     "grant": "keep a person's standing grant with their words (--re, --quote, --hand); --list",
     "recall": "the topic pages (with heads) and threads closest to some words",
     "settle": "close a thread whose work is done",

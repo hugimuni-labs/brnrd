@@ -1,26 +1,30 @@
 """One cue, handed to a body: a trigger, a text, and a demand.
 
 The goal check is the only caller. There is no cue file and no list.
-A demand is refused at the stop until this body answers it.
+The text leads with the acts that move a goal; the demand ends it, the exit
+for a route that only waits. The stop holds the body until it makes one.
 """
 
 from __future__ import annotations
 
 TRIGGER = "a new body, an unresolved goal"
-DEMAND = ('brnrd runtime goal <id> --confirm --why '
-          '"<the move, or what it waits on and on whom>"')
+ACTS = ("Which matters most now, and what is its next move? Make it and record it: "
+        'a pick (wish <w-id> --pick "<why>"), '
+        "an attempt (wish <w-id> --goal <goal> --because … --expect … --by … --cost …), "
+        "a judgement of one due, or, when the route only waits,")
+DEMAND = 'goal <id> --confirm --why "<what it waits on and on whom>"'
 
 
 def cue(trigger: str, text: str, demand: str) -> str:
-    """One cue. ``trigger`` is what fired, ``text`` is what the body resolves,
-    ``demand`` is the command the stop refuses until this body answers it."""
+    """One cue. ``trigger`` is what fired, ``text`` is the line the body reads,
+    ``demand`` ends that line: the last act, the one that only records a wait."""
     if not all(isinstance(part, str) and part.strip() for part in (trigger, text, demand)):
         raise ValueError("a cue needs a trigger, a text and a demand")
-    return f"- {text.strip()}: {demand.strip()}"
+    return f"{text.strip()} {demand.strip()}"
 
 
 def goal_cues(home, body: str) -> str:
-    """One cue for the home thread's body: every active goal, one demand."""
+    """One cue for the home thread's body, then every active goal and its next, one per line."""
     from .idle import active_goals
     from .ledger import read_facts
 
@@ -32,9 +36,8 @@ def goal_cues(home, body: str) -> str:
     goals = active_goals(home)
     if not goals:
         return ""
-    text = "; ".join(f"{goal['id']} · next: {' '.join(goal['next'].split())}" for goal in goals)
-    return (f"goals for {body}, one act clears this body only:\n"
-            + cue(TRIGGER, text, DEMAND))
+    rows = [f"- {goal['id']} · next: {' '.join(goal['next'].split())}" for goal in goals]
+    return "\n".join([cue(TRIGGER, f"goals for {body}. {ACTS}", DEMAND), *rows])
 
 
 def _started(facts, strand: str, gen: str) -> str:
@@ -72,16 +75,17 @@ def resolved(facts, body: str) -> bool:
 def confirm_goal(home, goal: str, by: str, body: str, why: str):
     """Record that ``by`` confirmed ``goal`` for ``body``, with why.
 
-    Who is the fact's ``by``. When is the fact's ``at``. Why is the move made,
-    or what the route waits on and on whom. A second confirm of the same goal
-    by the same body keeps the first. Another goal is its own fact.
+    Who is the fact's ``by``. When is the fact's ``at``. Why is what the
+    route waits on and on whom: a move is recorded by its own act. A second
+    confirm of the same goal by the same body keeps the first. Another goal is
+    its own fact.
     """
     from brr.daemon2.facts import Fact
 
     from .idle import active_goals
 
     if not isinstance(why, str) or not why.strip():
-        raise ValueError("goal <id> --confirm --why \"<the move, or what it waits on and on whom>\"")
+        raise ValueError(DEMAND)
     names = [row["id"] for row in active_goals(home)]
     if goal not in names:
         shown = ", ".join(names) or "none"
