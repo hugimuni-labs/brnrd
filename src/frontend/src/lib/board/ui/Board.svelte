@@ -249,6 +249,30 @@
 		b.selected = null;
 		b.selectedThread = null;
 	};
+	// An opened goal on a phone is a history step (his 2026-12-14 01:31Z): the edge swipe and a back button close it,
+	// and its x goes back, so no entry is left behind. A reload keeps the goal open; one back closes it.
+	$effect(() => {
+		const goal = narrow ? b.inspected?.goal : undefined;
+		untrack(() => {
+			if (goal && page.state.goal !== goal) pushState('', { ...page.state, goal });
+		});
+	});
+	$effect(() => {
+		const goal = page.state.goal;
+		untrack(() => {
+			if (!narrow || goal === b.inspected?.goal) return;
+			if (goal) {
+				b.opened = null;
+				b.inspected = { goal };
+				b.selected = 'goal:' + goal;
+			} else if (b.inspected?.goal) {
+				b.callTrace = null;
+				b.inspected = null;
+				b.selected = null;
+			}
+		});
+	});
+	const closeInspector = () => (narrow && page.state.goal ? history.back() : closeThread());
 	// The main conversation's lens (board-lens PR 3, shape B): from 1200 px its history with provenance stands where a
 	// thread would, between the list and the chat. The face in the chat's head opens it and closes it, Esc closes it,
 	// and a thread opened takes its place.
@@ -805,7 +829,7 @@
 									<button
 										type="button"
 										class="inspector-close"
-										onclick={closeThread}
+										onclick={closeInspector}
 										aria-label="Close inspector">×</button
 									>
 								{/if}

@@ -213,6 +213,12 @@
 		const pad = parseFloat(css.paddingTop) + parseFloat(css.paddingBottom);
 		const cap = parseFloat(css.lineHeight) * LINES + pad + border;
 		ta.style.height = Math.min(ta.scrollHeight + border, cap) + 'px';
+		// On a phone the board ends where the keyboard begins: the box takes only the room left above it (his
+		// 2026-12-14 01:27Z: a fixed reserve left him one line), so the buttons under it stay in reach.
+		const brd = b.phone ? area?.closest('.brd') : null;
+		const over =
+			brd && area ? area.getBoundingClientRect().bottom - brd.getBoundingClientRect().bottom : 0;
+		if (over > 0) ta.style.height = Math.max(46, ta.offsetHeight - over) + 'px';
 		if (!ta.value.trim()) multi = false;
 		else if (ta.scrollHeight + border > parseFloat(css.lineHeight) + pad + border + 4) multi = true;
 		const grew = ta.offsetHeight - before;
@@ -222,6 +228,14 @@
 		void text;
 		void ta;
 		fit();
+	});
+	// The keyboard opening or closing changes the room the box has.
+	$effect(() => {
+		const vv = window.visualViewport;
+		if (!b.phone || !vv) return;
+		const refit = () => requestAnimationFrame(fit);
+		vv.addEventListener('resize', refit);
+		return () => vv.removeEventListener('resize', refit);
 	});
 	$effect(() => {
 		// the row moved: the box has a new width, so its height is measured again

@@ -11,6 +11,8 @@ declare global {
 			overview?: string;
 			sheet?: boolean;
 			conversation?: boolean;
+			// an opened goal on a phone (his 2026-12-14 01:31Z): back closes it
+			goal?: string;
 		}
 		// interface Platform {}
 	}

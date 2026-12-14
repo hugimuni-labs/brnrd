@@ -86,7 +86,10 @@ test('back closes an opened goal, the button leaves no entry behind, a reload do
 			await page.evaluate(() => history.back());
 			await sheet.waitFor({ state: 'detached' });
 		}
-		ok(await page.locator('#overview').isVisible(), 'after a reload one back at most leaves the goal');
+		ok(
+			await page.locator('#overview').isVisible(),
+			'after a reload one back at most leaves the goal'
+		);
 		ok(!(await sheet.isVisible()), 'and the goal stays closed');
 	} finally {
 		await B.close();
@@ -135,7 +138,10 @@ test('the write box grows while the keyboard is up, and the page stays put', asy
 		ok(m.box >= 110, `the box grows past four lines with the keyboard up (${m.box}px)`);
 		ok(m.box <= 382 / 2 + 1, `the box stays within half the visible height (${m.box}px)`);
 		ok(m.inside, 'a longer text scrolls inside the box');
-		ok(m.formBottom <= 382, `the write box and its buttons stay above the keyboard (${m.formBottom})`);
+		ok(
+			m.formBottom <= 382,
+			`the write box and its buttons stay above the keyboard (${m.formBottom})`
+		);
 		equal(m.scroll, 0, 'the page behind does not scroll');
 		ok(await hits(page.locator('#compose .send')), 'send takes a tap');
 	} finally {
