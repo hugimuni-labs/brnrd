@@ -39,13 +39,10 @@ def test_ahead_of_pace_the_keepalive_carries_the_acts_and_never_says_stop(worker
     result = _stop(room, monkeypatch, AHEAD)
     assert result["decision"] == "block"
     reason = result["reason"]
-    # pace() rounds the week fraction at call time. AHEAD is built at import, so a
-    # long suite crosses the 79% into 78% edge. Compare against pace() now.
-    assert reason.partition(chr(10))[2].startswith(
-        f"cache keepalive, fuel ahead of pace ({idle.pace(AHEAD)})")
+    assert "cache keepalive" not in reason
+    assert "or end with one line saying why not" not in reason
     assert "fuel to burn" not in reason and ": stop" not in reason
     assert "  - w-aaaa is heard, never read" in reason
-    assert "or end with one line saying why not" in reason
 
 
 def test_behind_pace_the_keepalive_says_what_it_said(worker, monkeypatch):
@@ -355,9 +352,9 @@ def test_the_fuel_line_names_every_engine_ahead_of_pace(ledger, monkeypatch):
     assert text.startswith(idle.HEAD) and 'wish <id> --pick "<why>"' in text and "need most now" in text
     assert "\nfuel readings: codex week 65% left, 3.8d to reset; grok 71% left, 1.5d\n  - do the thing\n" in text
     out = idle.keepalive(text, AHEAD, "NEWS")
-    assert out.startswith("cache keepalive, fuel ahead of pace (week 92% left")
-    assert "fuel readings: codex" in out and "  - do the thing" in out and ": stop" not in out
-    assert "or end with one line saying why not" in out
+    assert "cache keepalive" not in out and "or end with one line saying why not" not in out
+    assert "fuel readings: codex" in out and "  - do the thing" in out and out.endswith("NEWS")
+    assert ": stop" not in out
     # The inbox block shows when another engine is ahead, even if this shell is behind.
     (home.room("s-aaaa-test") / "port/in").mkdir(parents=True, exist_ok=True)
     context = SimpleNamespace(thread="inbox", shell="claude")
@@ -652,10 +649,6 @@ def test_the_stop_shows_unease_behind_pace(worker, monkeypatch):
 
 _GOAL_LINE = ("goal growth: 1 of 4 accounts pays · next: 3 paying · now: find why 3 of 4 do not pay"
               " · stake: brnrd has no future without paying users")
-_GOAL_CLOSE = ("No letter owed. Which of these goals matters most now, and what is its next move? "
-               "Make that move, or record what it waits on.")
-
-
 def _write_goal(home, name, status="active", date=None):
     repo = home.root / "self"
     path = repo / "goals" / f"{name}.md"
@@ -691,7 +684,6 @@ def test_inbox_idle_shows_goals_and_stakes_without_a_pick_menu(ledger, monkeypat
         _GOAL_LINE.replace("growth:", "retention:", 1),
         "fuel readings: codex week 65% left, 3.8d to reset",
         "unease: check growth",
-        _GOAL_CLOSE,
     ]
 
 
@@ -734,7 +726,8 @@ def test_inbox_keepalive_shows_goals_before_unease_and_the_closing_line(worker, 
     idle.publish_unease(room, "goal:test", "unease: check growth")
     reason = json.loads(jack.execute("stop", room, "{}"))["reason"]
     assert "wakes at: the next letter\n" in reason
-    assert reason.endswith(f"{_GOAL_LINE}\n{fuel}\nunease: check growth\n{_GOAL_CLOSE}\n")
+    assert reason.endswith(f"{_GOAL_LINE}\n{fuel}\nunease: check growth\n")
+    assert "Which of these goals matters most now" not in reason
     assert "--pick" not in reason
 
 

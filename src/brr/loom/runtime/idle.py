@@ -43,16 +43,10 @@ EVERY = 300.0
 SHOWN_ACT = 5
 HEAD = "no letter owed, fuel ahead of pace"
 _NO_GOALS = "no active goal: write one under goals/"
-_GOAL_CLOSE = ("No letter owed. Which of these goals matters most now, and what is its next move? "
-               "Make that move, or record what it waits on.")
 _GOAL_FIELDS = ("stands", "next", "now", "stake")
 _ASK = (": first name in one line what the person and you need most now, and the route there. "
         'These are inputs, not a menu: take one only if it is on that route (`wish <id> --pick "<why>"`), '
         "or say in one line what the route waits on")
-_KEEP = ("cache keepalive, fuel ahead of pace ({pace}): first name in one line what the person and you"
-         " need most now, and the shortest route there. These rows are inputs, not a menu."
-         ' Make the move on that route, log it (`wish <id> --pick "<why>"`) and work it,'
-         " or end with one line saying why not, naming what the route waits on\n")
 # Words that put a wish's next step in a person's hands; their names are added from the ledger.
 WAITS_ON = r"his|her|hers|him|he|she|the person"
 _WAKE_NOTE = re.compile(r"\[(?:Folded|Cut|the wake (?:folded|cut)) [^\]\n]*\]\n")
@@ -499,11 +493,9 @@ def is_goal_block(block: str) -> bool:
 
 
 def close_block(block: str, unease: str) -> str:
-    """Put unease before the inbox closing instruction."""
+    """Put unease after the block. A goal is a stop miss, not a line to read."""
     if unease:
         block += unease + "\n"
-    if is_goal_block(block):
-        block += _GOAL_CLOSE + "\n"
     return block
 
 
@@ -557,10 +549,13 @@ def render(lines: list[str], fuel: str = "") -> str:
 
 def keepalive(lines: str, value, stop_news: str, *, pace_text: str | None = None,
                share: float = 100.0) -> str:
-    """The keepalive's reason when fuel is ahead of the shell's share and the thread has acts to move."""
+    """The pace fact, the derived act rows, and the stop's news.
+
+    The instruction that used to follow the pace is gone. A goal is a stop miss.
+    """
     said = pace(value, share=share) if pace_text is None else pace_text
     kept = [line for line in lines.splitlines() if line.startswith("  - ") or line.startswith("fuel readings:")]
-    return _KEEP.replace("{pace}", said) + "".join(line + "\n" for line in kept) + stop_news
+    return f"fuel ahead of pace ({said})\n" + "".join(line + "\n" for line in kept) + stop_news
 
 
 def _seed_wake():

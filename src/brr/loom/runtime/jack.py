@@ -1613,6 +1613,18 @@ def _over(room: Path, line: str) -> str:
     return line
 
 
+def _goal_miss(room: Path, parsed: Boundary) -> str:
+    """Each active goal this body has not confirmed, through the one cue seam."""
+    if not parsed.strand or not parsed.gen:
+        return ""
+    try:
+        home = home_of_room(room)
+    except ValueError:
+        return ""
+    from .cues import goal_cues
+    return goal_cues(home, f"{parsed.strand}:{parsed.gen}")
+
+
 def _letter_miss(room: Path, parsed: Boundary, done: set[str]) -> str:
     thread = os.environ.get("BRNRD_THREAD") or "<thread>"
     rows = []
@@ -1650,6 +1662,7 @@ def _stop_block(room: Path, text: str, plan: str) -> str:
     paused = describe(read_paused_record(room / "port")).rstrip("\n")
     sections = [
         _letter_miss(room, parsed, answered(room)),
+        _goal_miss(room, parsed),
         _left(room, True).rstrip("\n"),
         LEFT.format(named=" · ".join(f"{ident} ({why})" for ident, why in lefts)) if lefts else "",
         _end_miss(room, plan),
