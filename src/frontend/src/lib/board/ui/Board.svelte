@@ -225,6 +225,9 @@
 	});
 	const chatShown = $derived(!narrow && (b.wide || !shown || !!b.selectedThread));
 	const cloud = $derived($site?.deployment === 'cloud');
+	// Inside the iPhone app (apps/ios BoardWeb.swift) the account page opens in a Safari sheet, which cannot reach the
+	// app. There the top row's account opens the app's own settings (quiet hours, the account page, sign-out).
+	const app = (globalThis as unknown as { brnrdApp?: { settings: () => void } }).brnrdApp;
 	const loomLine = $derived(
 		`loom ${b.heard.slice(11, 19)}Z · ${b.letters.length} letters · as ${
 			personLabel('person:' + (b.model?.person || ''), b.model?.person_names) || '?'
@@ -746,8 +749,15 @@
 		<!-- brnrd.dev keeps the top bar to what the phone keeps: the loom line and `show internal` are on the
 		     account page (desk-flow §4, his 12371). A local loom has no account page, so they stay here. -->
 		<span id="me">
-			{#if cloud}
+			<!-- the app's door to its settings, Sign out included, does not wait on /v1/site: a failed answer is kept -->
+			{#if app}
+				<button type="button" id="account" class="topics-link" onclick={() => app.settings()}
+					>account</button
+				>
+			{:else if cloud}
 				<a id="account" class="topics-link" href={resolve('/account')}>account</a>
+			{/if}
+			{#if cloud}
 				<HomeAccess compact />
 			{:else}
 				<span class="dim" id="at">{loomLine}</span>

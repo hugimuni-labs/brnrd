@@ -1614,6 +1614,14 @@
 	color: inherit;
 	text-decoration: none;
 }
+/* the iPhone app's account is a button: it opens the app's settings, not a page. It keeps the link's box, not the
+   phone's 44px button height, so it sits level with topics. */
+.brd button.topics-link {
+	font: inherit;
+	background: none;
+	cursor: pointer;
+	min-height: 0;
+}
 
 .brd #filters {
 	display: flex;
