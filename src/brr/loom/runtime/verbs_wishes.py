@@ -691,7 +691,12 @@ def _goal_fact(home, args, facts, by):
                 f"--goal {goal}: work for a goal is an attempt; name {', '.join(missing)} "
                 f"(wish {args.id} --goal {goal} --because \"why it should work\" --expect \"what must come back\" "
                 "--by +14d --cost \"the most it may cost\")")
-    return Fact(kind="wish.goal", by=by, id="wish.goal:" + mint(12), data={"wish": args.id, "goal": goal, **parts})
+    fact = Fact(kind="wish.goal", by=by, id="wish.goal:" + mint(12), data={"wish": args.id, "goal": goal, **parts})
+    from .selfrepo import floor_refusal
+    message = floor_refusal(home, facts, extra=fact)
+    if message:
+        raise ValueError(message)
+    return fact
 
 
 def _judge_facts(home, args, facts, by) -> list:

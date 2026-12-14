@@ -349,18 +349,28 @@ def _read_goals(repo, tip: str) -> list[dict[str, str]]:
     return goals
 
 
-def goal_lines(home, now: float | None = None, *, told=None, waits=None) -> list[str]:
-    """Read landed goals. Age follows the last commit that touched each file."""
+def goal_lines(home, now: float | None = None, *, told=None, waits=None,
+               repo=None, tip: str | None = None) -> list[str]:
+    """Read landed goals. Age follows the last commit that touched each file.
+
+    ``repo`` and ``tip`` read a commit other than the home self's main. The landing
+    measures the tree about to leave, not the one already on main.
+    """
     from .lifecycle import main_tip
     from .selfrepo import git
 
-    repo = home.root / "self"
+    own = home.root / "self"
+    repo = Path(repo) if repo is not None else own
     if not is_git(repo):
         return []
     now = time.time() if now is None else now
-    tip = main_tip(repo)
+    if tip is None:
+        tip = main_tip(repo)
+    if is_git(own) and repo.resolve() == own.resolve() and tip == main_tip(own):
+        goals = active_goals(home, tip)
+    else:
+        goals = _read_goals(repo, tip)
     lines = []
-    goals = active_goals(home, tip)
     if told is not None:
         from .board import goal_progress
 
@@ -380,13 +390,26 @@ def goal_lines(home, now: float | None = None, *, told=None, waits=None) -> list
     return lines
 
 
+def _attempt_wait(goal: dict, attempt: dict) -> str:
+    """Who this attempt waits on, from the asks that block it and from its park. Empty when neither says."""
+    asks = [a for a in (goal.get("asks") or ()) if a.get("blocks") == attempt.get("wish")]
+    parts = [f"{a.get('waits', '')}: {a.get('wish', '')}"
+             for a in sorted(asks, key=lambda a: (a.get("at", ""), a.get("wish", "")))]
+    if attempt.get("park"):
+        parts.append(" ".join(str(attempt["park"]).split()))
+    if not parts:
+        return ""
+    return " · waits on " + " · ".join(parts)
+
+
 def goal_tree(goal: dict) -> list[str]:
     """A goal's branches at a decision moment (linking step 5): what waits on the person, what is mine,
     and what we are trying with what we expect (threads/attempts).
 
     ``yours``: its open asks, oldest first, at most three. ``mine``: the first runnable step, else the
-    goal's ``now``. ``overdue`` and ``trying``: every unjudged attempt with its expectation and date.
-    ``judged``: the last three verdicts and the score. A delivery is not listed: it is output, not progress.
+    goal's ``now``. ``overdue`` and ``trying``: every unjudged attempt with its expectation and date,
+    and who it waits on when an ask or a park says so. ``judged``: the last three verdicts and the
+    score. A delivery is not listed: it is output, not progress.
     """
     from .wishes import _short
     out = []
@@ -402,12 +425,13 @@ def goal_tree(goal: dict) -> list[str]:
     for t in goal.get("trying") or ():
         moved = f" · moved {t['moved']}× before judging" if t["moved"] else ""
         moved += f" · sent {t['sent'][5:10]}" if t.get("sent") else ""
+        wait = _attempt_wait(goal, t)
         if t["overdue"]:
             out.append(f"  overdue · {t['wish']}: {_short(t['line'], 50)} · expected {_short(t['expect'], 70)}"
-                       f" · by {t['by'][5:10]}{moved} · judge it: wish {t['wish']} --judge keep|change|stop")
+                       f" · by {t['by'][5:10]}{moved} · judge it: wish {t['wish']} --judge keep|change|stop{wait}")
         else:
             out.append(f"  trying · {t['wish']}: {_short(t['line'], 50)} · expects {_short(t['expect'], 70)}"
-                       f" · by {t['by'][5:10]} · cost {_short(t['cost'], 40)}{moved}")
+                       f" · by {t['by'][5:10]} · cost {_short(t['cost'], 40)}{moved}{wait}")
     for j in goal.get("judged") or ():
         came = "came true" if j["hit"] else "did not come true"
         sent = f"sent {j['sent'][5:10]}, " if j.get("sent") else ""
