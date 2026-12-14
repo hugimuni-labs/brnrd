@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { open } from './harness.mjs';
 
 const viewport = { width: 375, height: 812 };
+// The app runs on brnrd.dev: its settings open from the top row's account, which only a cloud board shows.
+const site = { deployment: 'cloud', tree: null, features: ['account', 'consent'] };
 const capture = async (page, name) => {
 	if (process.env.BRNRD_VIEWPORT_SHOTS)
 		await page.screenshot({ path: join(process.env.BRNRD_VIEWPORT_SHOTS, name + '.png') });
@@ -22,7 +24,7 @@ const measure = (page) =>
 			form: rect('#compose'),
 			send: rect('#compose .send'),
 			box: rect('#say'),
-			settings: rect('.app-settings'),
+			account: rect('#account'),
 			nav: rect('.phone-places'),
 			scroll: scrollY,
 			docHeight: document.documentElement.scrollHeight,
@@ -32,10 +34,10 @@ const measure = (page) =>
 		};
 	});
 test('phone composer, app tabs and keyboard keep the board inside the visible viewport', async () => {
-	const B = await open({ viewport, browserType: webkit });
+	const B = await open({ viewport, browserType: webkit, site });
 	try {
 		const page = B.page;
-		// Use the app's public bridge, including its Settings tab, on a fresh page.
+		// Use the app's public bridge, including its Settings behind account, on a fresh page.
 		await page.addInitScript(() => {
 			window.brnrdApp = {
 				settings: () => {
@@ -44,7 +46,7 @@ test('phone composer, app tabs and keyboard keep the board inside the visible vi
 			};
 		});
 		await page.reload();
-		await page.locator('.app-settings').waitFor();
+		await page.locator('button#account').waitFor();
 		B.loom.counts({ yours: 45, work: 5, made: 3 });
 		await page.locator('[data-phone-place="work"] .new').waitFor();
 		await page.locator('#say').fill('Kept for later');
@@ -53,7 +55,7 @@ test('phone composer, app tabs and keyboard keep the board inside the visible vi
 		await page.getByRole('button', { name: '1 draft', exact: true }).waitFor();
 		await capture(page, 'idle');
 		const idle = await measure(page);
-		await page.locator('.app-settings').click();
+		await page.locator('#account').click();
 		equal(await page.evaluate(() => window.settingsOpened), true, 'Settings remains usable');
 		await page.locator('#say').fill('A long phone message with a picture attached. '.repeat(15));
 		await page.locator('input[type=file]').setInputFiles({
@@ -86,7 +88,7 @@ test('phone composer, app tabs and keyboard keep the board inside the visible vi
 		ok(typing.send.x > 250, 'typing send stays at the right');
 		equal(typing.send.x, idle.send.x, 'send has one horizontal position');
 
-		ok(idle.settings.right <= 375, 'Settings fits entirely');
+		ok(idle.account.right <= 375, 'account, the door to Settings, fits entirely');
 		ok(idle.form.bottom >= idle.board.bottom - 1, 'no empty band below composer');
 		equal(keyboard.scroll, 0, 'document cannot scroll');
 		equal(keyboard.bodyHeight, 440, 'body ends at the visual viewport, not behind the keyboard');
