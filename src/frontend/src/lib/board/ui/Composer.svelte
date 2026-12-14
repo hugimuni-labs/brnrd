@@ -416,7 +416,7 @@
 			{#each b.outbox as q, i (q.id)}
 				<div class="outbox-message" role="status" data-outbox={q.id}>
 					<small>pressed {new Date(q.at).toLocaleTimeString()}</small>
-					<p>{q.held || 'not sent yet, kept on this phone'}: {q.body}</p>
+					<p>{q.held || 'not sent yet, kept on this device'}: {q.body}</p>
 					{#if q.held && i === 0 && b.outbox.length > 1}<p>the others wait for this one</p>{/if}
 					<button type="button" disabled={b.activeSend === q.id} onclick={() => b.dropQueued(q.id)}
 						>drop</button

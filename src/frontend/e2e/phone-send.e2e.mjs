@@ -398,7 +398,7 @@ test('T16 outbox rows say their state once', async () => {
 		await press(B, 'first words');
 		const rows = B.page.locator('[data-outbox]');
 		await rows.first().waitFor();
-		ok((await rows.first().innerText()).includes('not sent yet, kept on this phone: first words'));
+		ok((await rows.first().innerText()).includes('not sent yet, kept on this device: first words'));
 		await shot('outbox-waiting');
 		refuse = true;
 		await rows.filter({ hasText: 'test refusal' }).waitFor({ timeout: 20000 });
