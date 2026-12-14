@@ -107,3 +107,34 @@ test('in the app at 375px, account opens the app settings and the tab row holds 
 		await B.close();
 	}
 });
+
+// The app's door to Settings (and Sign out) does not wait on /v1/site: that fetch is memoized, so one failure on a bad
+// connection would leave the app with no door until a reload.
+test('in the app with /v1/site failing, account still opens the app settings', async () => {
+	const B = await open({ viewport, browserType: webkit, site });
+	try {
+		const page = B.page;
+		let asked = 0;
+		await page.route('**/v1/site', (route) => {
+			asked++;
+			return route.fulfill({ status: 500, body: 'down' });
+		});
+		await page.addInitScript(appScript);
+		await page.reload();
+		await page.locator('[data-phone-place="yours"]').waitFor();
+		ok(asked > 0, 'the board asked /v1/site and was refused');
+		await page.locator('button#account').click();
+		deepEqual(
+			await page.evaluate(() => ({ settings: window.settingsOpened, outside: window.outside })),
+			{ settings: 1, outside: [] },
+			'account opens the app settings once, not the Safari sheet'
+		);
+		const r = await page
+			.locator('button#account')
+			.evaluate((e) => e.getBoundingClientRect().toJSON());
+		ok(r.right <= 375 && r.width > 0 && r.height > 0, 'account is on the screen');
+		if (process.env.BRNRD_VIEWPORT_SHOTS) console.log(JSON.stringify({ account: r }));
+	} finally {
+		await B.close();
+	}
+});

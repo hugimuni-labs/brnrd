@@ -749,14 +749,15 @@
 		<!-- brnrd.dev keeps the top bar to what the phone keeps: the loom line and `show internal` are on the
 		     account page (desk-flow §4, his 12371). A local loom has no account page, so they stay here. -->
 		<span id="me">
+			<!-- the app's door to its settings, Sign out included, does not wait on /v1/site: a failed answer is kept -->
+			{#if app}
+				<button type="button" id="account" class="topics-link" onclick={() => app.settings()}
+					>account</button
+				>
+			{:else if cloud}
+				<a id="account" class="topics-link" href={resolve('/account')}>account</a>
+			{/if}
 			{#if cloud}
-				{#if app}
-					<button type="button" id="account" class="topics-link" onclick={() => app.settings()}
-						>account</button
-					>
-				{:else}
-					<a id="account" class="topics-link" href={resolve('/account')}>account</a>
-				{/if}
 				<HomeAccess compact />
 			{:else}
 				<span class="dim" id="at">{loomLine}</span>
