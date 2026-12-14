@@ -66,6 +66,38 @@ def test_an_attempt_row_names_who_it_waits_on_and_the_now_line_does_not():
     assert any(line.startswith("  trying ·") for line in floor)
 
 
+def test_a_floor_past_the_budget_names_the_cuts():
+    now = "N" * 400
+    goal = (
+        f"goal earning: one · next: two · stake: three\n  mine · now: {now}\n"
+        "  trying · w-try: the entry · expects a submission · by 01-08 · cost a day"
+        " · waits on operator: w-ask\n"
+        "  yours · w-ask: a key · since 2026-12-14\n"
+    )
+    pile = "pile: 12 open wishes · untouched >30d 4\n  w-loose 40d somewhere"
+    held = fit_held([goal, pile], ["ask w-1 · a key"], ["held w-q · work\n  1. [open] a row\n"], 80)
+    for line in (now, "goal earning:", "  mine · now:", "  trying · w-try:", "waits on operator: w-ask"):
+        assert line in held
+    assert "yours ·" not in held
+    assert "pile:" not in held
+    assert "w-loose" not in held
+    assert "[Cut 1 goal rows. Whole in goals/.]" in held
+    assert "[1 more open asks. Whole in brnrd runtime asks.]" in held
+    assert "wish --line or --parent" in held
+    assert "[Cut 1 queue rows. Whole in brnrd runtime wishes.]" in held
+    assert len(held.encode("utf-8")) > 80
+    wide = fit_held([goal], [], [], 8192)
+    assert "  yours · w-ask:" in wide
+    assert "waits on operator: w-ask" in wide
+    short = "goal earning: one · next: two · stake: three\n  mine · now: here\n  no open attempt: ask"
+    block = selfrepo._floor_block([short, pile])
+    held = fit_held([short, pile], ["ask w-1 · a key"], ["held w-q · work"], len(block.encode("utf-8")) + 1)
+    assert "goal earning:" in held and "mine · now: here" in held
+    assert "[Cut 1 goal rows. Whole in goals/.]" in held
+    assert "[1 more open asks. Whole in brnrd runtime asks.]" in held
+    assert "[Cut 1 queue rows. Whole in brnrd runtime wishes.]" in held
+
+
 def test_a_floor_larger_than_its_budget_is_returned_whole():
     now = "N" * 500
     goal = (f"goal earning: one · next: two · stake: three\n  yours · w-ask: a key · since 2026-12-14\n"

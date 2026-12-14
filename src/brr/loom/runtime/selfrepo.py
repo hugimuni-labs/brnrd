@@ -1085,15 +1085,45 @@ def _floor_block(goals: list[str]) -> str:
     return "## Held\n" + "\n".join(lines) + "\n"
 
 
-def _keep_floor(text: str, block: str) -> str:
-    """A fit that dropped a floor line is the floor, whole, even past the budget."""
+_GOAL_CUT = "[Cut {} goal rows. Whole in goals/.]"
+_QUEUE_CUT = "[Cut {} queue rows. Whole in brnrd runtime wishes.]"
+_ASK_NOTE = "[{} more open asks. Whole in brnrd runtime asks.]"
+_ASK_HELP = (
+    "Keep or amend the same ask with wish --line or --parent. For status, cite the ask ID "
+    "and attach the letter to the work wish. Attaching it to the ask records an answer.\n"
+)
+
+
+def _cut_receipts(goals: list[str], asks: list[str], queue: list[str]) -> str:
+    """Counts for what a floor-only Held does not show. A few lines, and never cut.
+
+    A goal row with no floor line (the pile) is a cut goal. Asks and queue rows
+    are all unshown, so the count carries the command a body uses to read them.
+    """
+    parts: list[str] = []
+    dropped = sum(1 for row in goals if not _floor_lines(row))
+    if dropped:
+        parts.append(_GOAL_CUT.format(dropped) + "\n")
+    if asks:
+        parts.append(_ASK_NOTE.format(len(asks)) + "\n")
+        parts.append(_ASK_HELP)
+    if queue:
+        parts.append(_QUEUE_CUT.format(len(queue)) + "\n")
+    return "".join(parts)
+
+
+def _keep_floor(text: str, block: str, extra: str = "") -> str:
+    """A fit that dropped a floor line is the floor, whole, even past the budget.
+
+    ``extra`` is the cut receipts. They ride with the floor and are not cut either.
+    """
     if not block:
         return text
     needed = [line for line in block.splitlines() if line != "## Held"]
     have = set(text.splitlines())
     if text and all(line in have for line in needed):
         return text
-    return block
+    return block + extra
 
 
 def _fit_goal_rows(goals: list[str], budget: int, receipt: str) -> str:
@@ -1172,22 +1202,20 @@ def fit_held(goals: list[str], asks: list[str], queue: list[str], budget: int, *
     goals left. When it does not, the line is the count of cut rows. A goal
     narrows to leave room for the count, and a note that overflows no longer
     drops the goals with it. Floor lines are never cut: a goal shrinks to them,
-    and a floor larger than the budget is returned whole.
+    and a floor larger than the budget is returned whole, with the cut receipts.
     """
     heading = "## Held\n"
     block = _floor_block(goals)
+    extra = _cut_receipts(goals, asks, queue)
     if block and len(block.encode("utf-8")) > budget:
-        return block
+        return block + extra
     if not (goals or asks or queue):
         empty = heading + "No goals or queue rows recorded.\n"
         return empty if len(empty.encode("utf-8")) <= budget else ""
-    goal_cut = "[Cut {} goal rows. Whole in goals/.]"
-    queue_cut = "[Cut {} queue rows. Whole in brnrd runtime wishes.]"
-    ask_note = "[{} more open asks. Whole in brnrd runtime asks.]"
-    ask_help = (
-        "Keep or amend the same ask with wish --line or --parent. For status, cite the ask ID "
-        "and attach the letter to the work wish. Attaching it to the ask records an answer.\n"
-    )
+    goal_cut = _GOAL_CUT
+    queue_cut = _QUEUE_CUT
+    ask_note = _ASK_NOTE
+    ask_help = _ASK_HELP
 
     def nbytes(text: str) -> int:
         return len(text.encode("utf-8"))
@@ -1222,18 +1250,18 @@ def fit_held(goals: list[str], asks: list[str], queue: list[str], budget: int, *
             queue, room - nbytes(worst), queue_cut, limit=queue_limit)
         named += _rows_cut_note([row for row in bearing if row not in named])
         if nbytes(named) <= budget and queue_accounted(named):
-            return _keep_floor(named, block)
+            return _keep_floor(named, block, extra)
     if not queue:
-        return _keep_floor(front if nbytes(front) <= budget else "", block)
+        return _keep_floor(front if nbytes(front) <= budget else "", block, extra)
     short = (queue_cut.format(len(queue)) + "\n") if queue else ""
     if short and room < nbytes(short):
         front = fit_front(nbytes(short))
         room = budget - nbytes(front)
     placed = front + _fit_held_rows(queue, max(0, room), queue_cut, limit=queue_limit)
     if nbytes(placed) <= budget and queue_accounted(placed):
-        return _keep_floor(placed, block)
+        return _keep_floor(placed, block, extra)
     forced = fit_front(nbytes(short)) + _fit_held_rows(queue, nbytes(short), queue_cut, limit=0)
-    return _keep_floor(forced if nbytes(forced) <= budget else "", block)
+    return _keep_floor(forced if nbytes(forced) <= budget else "", block, extra)
 
 
 def _rows_cut_note(rows: list[str]) -> str:
