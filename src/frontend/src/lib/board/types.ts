@@ -142,6 +142,7 @@ export type Letter = {
 	open?: boolean;
 	// a letter sent from this page that the ledger has not shown yet
 	pendingNote?: boolean;
+	pressed_at?: string;
 	// A pending letter sent while the machine was not connected: when it was last seen ('' for never).
 	away?: string;
 	// a live page this letter published: one link, opened in a new tab

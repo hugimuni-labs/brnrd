@@ -982,7 +982,7 @@ def letters_of(facts, typed: dict | None = None, told: dict | None = None, root:
                "delivery_id": d.get("delivery_id"), "verdict": d.get("verdict"),
                "sent": sent.get(ident), "wishes": answered.get(ident), "chatter": chattered.get(ident),
                "triage": filed.get(ident),
-               "typed_by": (typed or {}).get(ident), "blobs": files.get(ident)}
+               "typed_by": (typed or {}).get(ident), "blobs": files.get(ident), "pressed_at": d.get("pressed_at")}
         page = d.get("page")
         if (isinstance(page, dict) and isinstance(page.get("url"), str) and page.get("url")
                 and isinstance(page.get("name"), str) and page.get("name")):
@@ -2052,7 +2052,7 @@ class Parts:
              verdict: str | None = None, delivery_id: str | None = None,
              thread: str | None = None, from_draft: str | None = None, aside: bool = False, *,
              ask_action: str | None = None, ask_request: str | None = None, files: list[str] | None = None,
-             re_: str | None = None) -> dict:
+             re_: str | None = None, pressed_at: str | None = None) -> dict:
         """One letter as the person, dropped where the channel's own letters land.
 
         ``re_`` is the ledger id of the letter it answers, written as the envelope's ``re`` (the field a chat's
@@ -2069,6 +2069,9 @@ class Parts:
         them: an agree on a delivered wish is the intake's own acceptance (connector.ingest), a correct
         is the letter itself. A done on an ask goes as agree too; the intake stamps nothing on an ask.
         """
+        if pressed_at is not None:
+            from .send_trace import press_time
+            pressed_at = press_time(pressed_at)
         files = list(files or ())
         if not body.strip() and not files:
             raise ValueError("empty letter")
@@ -2107,7 +2110,7 @@ class Parts:
                 raise ValueError("an aside is a new letter, not a verdict")
             from .aside import engine
             engine(self.home)
-            return self._send(body, typed_by, None, None, None, None, from_draft, aside=True, files=files)
+            return self._send(body, typed_by, None, None, None, None, from_draft, aside=True, files=files, pressed_at=pressed_at)
         if wish and verdict and not from_draft:
             with self.changed:
                 again = self.said.get((wish, verdict, delivery_id))
@@ -2116,7 +2119,7 @@ class Parts:
                 sent = self._send(body, typed_by, wish, verdict, delivery_id, thread, files=files, re_=re_)
                 self.said[(wish, verdict, delivery_id)] = (time.monotonic(), sent)
                 return sent
-        return self._send(body, typed_by, wish, verdict, delivery_id, thread, from_draft, files=files, re_=re_)
+        return self._send(body, typed_by, wish, verdict, delivery_id, thread, from_draft, files=files, re_=re_, pressed_at=pressed_at)
 
     def draft(self, data: dict) -> dict:
         from .drafts import fields as draft_fields
@@ -2187,7 +2190,7 @@ class Parts:
               delivery_id: str | None = None, thread: str | None = None,
               from_draft: str | None = None, aside: bool = False, *,
               ask_action: str | None = None, native: str | None = None, files: list[str] | None = None,
-              re_: str | None = None) -> dict:
+              re_: str | None = None, pressed_at: str | None = None) -> dict:
         instance, user = person_channel(self.home, self.person)
         lands = thread or self.home.main_thread()
         # A retry of Send names the same letter, even before its ledger echo.
@@ -2199,6 +2202,7 @@ class Parts:
         drop.mkdir(parents=True, exist_ok=True)
         fields = {"kind": "letter", "id": ident, "to": user, "from": user, "thread": lands,
                   **({"from_draft": from_draft} if from_draft else {}),
+                  **({"pressed_at": pressed_at} if pressed_at else {}),
                   **({"aside": "yes"} if aside else {}),
                   **({"ask_action": ask_action} if ask_action else {}),
                   **({"delivery_id": delivery_id} if delivery_id else {}),
@@ -2697,6 +2701,8 @@ def handler(parts: Parts, port: int, spa=spa_root, door=None):
             path = url.path.removeprefix("/v1/loom/")
             with parts.changed:
                 held, hashes, deltas = parts.parts, parts.hashes, parts.bead_deltas
+            if url.path == "/v1/loom/send-owner":
+                return self._json({"owner": "loopback:" + digest(str(parts.home.root.resolve()))})
             if url.path == "/v1/loom/events":
                 return self._events()
             if path == "beads" and query.get("since"):
@@ -2813,6 +2819,19 @@ def handler(parts: Parts, port: int, spa=spa_root, door=None):
             if not origin_ok(self.headers) or (self.headers.get("Sec-Fetch-Site") or "").strip() != "same-origin":
                 self.send_error(HTTPStatus.FORBIDDEN, "origin")
                 return
+            expected = self.headers.get("X-Outbox-Account")
+            if expected is not None and expected != "loopback:" + digest(str(parts.home.root.resolve())):
+                self.send_error(HTTPStatus.CONFLICT, "account changed")
+                return
+            if self.path == "/v1/loom/trace":
+                from .send_trace import clean_trace, TRACE_CAP
+                raw = self.rfile.read(min(int(self.headers.get("Content-Length") or 0), TRACE_CAP + 1))
+                for record in clean_trace(raw):
+                    if parts.log:
+                        parts.log(parts.home, "board-send " + json.dumps(record, ensure_ascii=True))
+                self.send_response(204)
+                self.end_headers()
+                return
             if urlsplit(self.path).path == "/v1/loom/files":
                 self._upload()
                 return
@@ -2835,7 +2854,8 @@ def handler(parts: Parts, port: int, spa=spa_root, door=None):
                                   data.get("delivery_id") or None, data.get("thread") or None,
                                   data.get("from_draft") or None, data.get("aside") is True,
                                   ask_action=data.get("ask_action"), ask_request=data.get("ask_request"),
-                                  files=data.get("files") or None, re_=data.get("re") or None)
+                                  files=data.get("files") or None, re_=data.get("re") or None,
+                                  pressed_at=self.headers.get("X-Pressed-At") or data.get("pressed_at"))
             except (ValueError, KeyError, TypeError, AttributeError, LookupError) as exc:
                 raw = json.dumps({"error": str(exc)}).encode()
                 self.send_response(HTTPStatus.BAD_REQUEST)

@@ -1502,6 +1502,8 @@ def enqueue_loom_letter(request: Request, db: Session, account: Account, payload
         reply_to.update(draft)
     if payload.from_draft:
         reply_to["from_draft"] = payload.from_draft
+    if payload.pressed_at:
+        reply_to["pressed_at"] = payload.pressed_at
     if payload.aside:
         reply_to["aside"] = True
     return inbox_service.enqueue(db, repo_id=repo_id, body=payload.text,

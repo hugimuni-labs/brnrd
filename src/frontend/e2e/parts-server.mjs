@@ -21,6 +21,7 @@ export function cut(part, q, most = 200) {
 export function partsServer(dir, port = 0, consent = null, site = null, lag = null) {
 	const drafts = [],
 		sent = [],
+		uploads = [],
 		answers = [],
 		seen = [],
 		streams = new Set(),
@@ -98,7 +99,24 @@ export function partsServer(dir, port = 0, consent = null, site = null, lag = nu
 			return;
 		}
 		const path = url.pathname.replace(/^\/v1\/loom\//, '');
+		if (path === 'send-owner') {
+			res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+			res.end(JSON.stringify({ owner: 'fixture-account' }));
+			return;
+		}
+
 		if (path === 'index') await indexGate;
+		if (req.method === 'POST' && path === 'files') {
+			const chunks = [];
+			req.on('data', (chunk) => chunks.push(chunk));
+			req.on('end', () => {
+				uploads.push({ name: url.searchParams.get('name'), body: Buffer.concat(chunks) });
+				res.writeHead(200, { 'content-type': 'application/json' });
+				res.end(JSON.stringify({ file: 'fixture-file-' + uploads.length }));
+			});
+			return;
+		}
+
 		if (req.method === 'POST' && ['letters', 'drafts'].includes(path)) {
 			let body = '';
 			req.on('data', (c) => (body += c));
@@ -202,6 +220,7 @@ export function partsServer(dir, port = 0, consent = null, site = null, lag = nu
 			ok({
 				server,
 				sent,
+				uploads,
 				drafts,
 				answers,
 				seen,

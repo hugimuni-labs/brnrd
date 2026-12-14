@@ -434,13 +434,16 @@ def test_a_board_letter_lands_as_the_persons_own_and_foreign_pages_cannot_send(p
         assert post(port, {"body": "x"}, Origin="https://evil.test")[0] == 403
         assert post(port, {"body": "x"}, host="evil.test")[0] == 403
         own = page(port)
+        status, _, owner_body = get(port, "/v1/loom/send-owner")
+        assert status == 200 and json.loads(owner_body)["owner"].startswith("loopback:")
+        assert post(port, {"body": "wrong account"}, **{**own, "X-Outbox-Account": "other"})[0] == 409
         assert post(port, {"body": "x"}, **{"Content-Type": "text/plain", **own})[0] == 415
         assert post(port, {"body": "  "}, **own)[0] == 400
         assert post(port, {"body": "x", "wish": "nope"}, **own)[0] == 400
         assert post(port, {"body": "x", "thread": "missing"}, **own)[0] == 400
         assert not list(root.glob("loom/connectors/mine/state/in/*"))
 
-        status, body = post(port, {"body": "from the board", "typed_by": "s-ae66-abcdef", "thread": "docs"}, **own)
+        status, body = post(port, {"body": "from the board", "typed_by": "s-ae66-abcdef", "thread": "docs", "pressed_at": "2026-12-13T20:00:00.000Z"}, **own)
         assert status == 200, body
         sent = json.loads(body)
         assert sent["thread"] == "docs"
@@ -449,10 +452,13 @@ def test_a_board_letter_lands_as_the_persons_own_and_foreign_pages_cannot_send(p
         letter = next(f for f in read_facts(parts.home) if f.id == sent["id"])
         assert letter.data["body"] == "from the board" and letter.data["from"] == "person:ada"
         assert letter.data["to"] == "thread:docs"
+        assert letter.data["pressed_at"] == "2026-12-13T20:00:00.000Z"
         assert parts.step()
         typed = [r for p, part in parts.parts.items() if p.startswith("thread/") for r in part["letters"]
                  if r["id"] == sent["id"]]
         assert [r["typed_by"] for r in typed] == ["s-ae66-abcdef"]
+        assert [r["pressed_at"] for r in typed] == ["2026-12-13T20:00:00.000Z"]
+        assert all(r["at"] != r["pressed_at"] for r in typed)
     finally:
         parts.stop.set()
         server.shutdown()
