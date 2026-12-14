@@ -19,10 +19,14 @@ def test_a_home_that_cannot_build_its_wake_boots_on_the_minimal_wake(tmp_path, f
     clone = root / "self"
     recipe = clone / "core/loom/wake"
     if fault == "plan":
-        # A home owns its recipe, including the pre-clipping recipe from 4401.
+        # A home owns its recipe. The fold (`if excess`) and the end cut
+        # (`if over`) are two sites; disabling the fold alone still lets
+        # the end cut fit a fat plan, and this case never reaches minimal.
         text = recipe.read_text()
         assert "    if excess:\n" in text
-        recipe.write_text(text.replace("    if excess:\n", "    if False:\n", 1))
+        assert "    if over > 0:\n" in text
+        text = text.replace("    if excess:\n", "    if False:\n", 1)
+        recipe.write_text(text.replace("    if over > 0:\n", "    if False:\n", 1))
         path = clone / "threads/work/README.md"
         path.write_text(path.read_text() + "\n## Plan\n- [ ] " + "x" * 30000 + "\n")
     else:
