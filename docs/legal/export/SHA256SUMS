@@ -7,7 +7,7 @@ bbf16df63b52bdf49b8793223047a5fa6177fe7720bc092bcc56489892d32a99  SECURITY.md
 3a752022d307f241f07a3cc0ff8401b0f66d06124e1bc9d50e9d003db311760b  src/brnrd/legal/tos-2026-07-24-r3.txt
 c4d1b6fbd6f6537ff6b0df82ab6bb30a767e2ad8279ef1f0cc678e9a88cbb24c  src/frontend/src/routes/beta-hosted-execution/+page.svelte
 4c6b86ba299b9f37b5b1ec5eabe1632919f8a359fea7b6e83408bad70260d94e  src/brnrd/legal/hosted-execution-2026-07-08.txt
-f238041d794faef23d41e42da8fde85bda42a8f3f3faa1513b49286942204db1  src/frontend/src/routes/privacy/+page.svelte
+daa3781f0d6377b001086475959e9e4b9b5929f45a0a5d798780557f142cb00a  src/frontend/src/routes/privacy/+page.svelte
 d0f996654db687200b29d648510f1482bd8dfe05a667def38119999e4ba32c2b  src/frontend/src/routes/legal-notice/+page.svelte
 e2fc3b4c0c956e35f151c6bd52cc5f256b1f123e2b50574a6794280c0b1d6d20  src/frontend/src/lib/legalNotice.ts
 4e0f5df17271fcc32fb4ab677b4ff499a6493a0cab0a68a49fcdfd702230fb75  src/frontend/src/routes/sub-processors/+page.svelte

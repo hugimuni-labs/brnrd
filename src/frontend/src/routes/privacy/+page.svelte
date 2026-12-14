@@ -415,11 +415,10 @@
 						with, use the GitHub gate or a self-hosted daemon instead.
 					</li>
 					<li>
-						<strong class="text-stone-200">Apple</strong> — only if you use the iPhone app and allow
-						notifications. We send Apple's push service your device's push token and a short notice
-						saying what kind of thing is waiting, never the text of a message. The app keeps a sign-in
-						key in the phone's Keychain. Pictures you choose to attach or share are uploaded as part of
-						your message.
+						<strong class="text-stone-200">Apple</strong> — only if you use the iPhone app and allow notifications.
+						We send Apple's push service your device's push token and a short notice saying what kind
+						of thing is waiting, never the text of a message. The app keeps a sign-in key in the phone's
+						Keychain. Pictures you choose to attach or share are uploaded as part of your message.
 					</li>
 				</ul>
 				<p class="mt-2">
