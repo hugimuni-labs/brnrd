@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		B10000000000000000000001 /* BrnrdApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000001 /* BrnrdApp.swift */; };
 		B10000000000000000000002 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000002 /* AppModel.swift */; };
+		B10000000000000000000020 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000020 /* PrivacyInfo.xcprivacy */; };
 		B10000000000000000000003 /* API.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000003 /* API.swift */; };
 		B10000000000000000000004 /* BoardWeb.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000004 /* BoardWeb.swift */; };
 		B10000000000000000000005 /* Thing.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000005 /* Thing.swift */; };
@@ -52,6 +53,7 @@
 		A10000000000000000000006 /* Notifications.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Notifications.swift; sourceTree = "<group>"; };
 		A10000000000000000000007 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		A10000000000000000000008 /* Session.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Session.swift; sourceTree = "<group>"; };
+		A10000000000000000000020 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		A10000000000000000000009 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A1000000000000000000000A /* Brnrd.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Brnrd.entitlements; sourceTree = "<group>"; };
 		A20000000000000000000001 /* ShareViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
@@ -99,6 +101,7 @@
 				A10000000000000000000006 /* Notifications.swift */,
 				A10000000000000000000007 /* RootView.swift */,
 				A10000000000000000000008 /* Session.swift */,
+				A10000000000000000000020 /* PrivacyInfo.xcprivacy */,
 				A10000000000000000000009 /* Info.plist */,
 				A1000000000000000000000A /* Brnrd.entitlements */,
 			);
@@ -204,6 +207,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B10000000000000000000020 /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
