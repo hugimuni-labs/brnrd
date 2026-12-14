@@ -4,6 +4,7 @@ import { equal, deepEqual, ok } from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { chromium } from 'playwright';
 import { readFile } from 'node:fs/promises';
+import { peerPathnames } from '../../../scripts/serve_handoff.mjs';
 let server, browser, page, context;
 const origin = 'http://127.0.0.1:18765',
 	peer = 'http://127.0.0.1:18766',
@@ -101,15 +102,7 @@ test('question survives close/reopen, answer resumes, export matches read-back, 
 	const status = await fetch(`${origin}/api/demos/handoff/status`).then((r) => r.json());
 	equal(status.records.filter((r) => r.kind === 'inference').length, 8);
 	for (const url of contacts) {
-		ok(
-			[
-				'/demos/client-brief/agent-manifest.json',
-				'/demos/client-brief/client-brief.network.json',
-				'/demos/client-brief/links.json',
-				'/demos/client-brief/index.html'
-			].includes(new URL(url).pathname),
-			`Unexpected peer request: ${url}`
-		);
+		ok(peerPathnames.includes(new URL(url).pathname), `Unexpected peer request: ${url}`);
 	}
 	const missingPeer = await fetch(`${peer}/demos/client-brief/client_constraints`);
 	equal(missingPeer.status, 404);

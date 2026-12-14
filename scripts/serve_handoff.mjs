@@ -3,7 +3,7 @@
 import http from "node:http";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const mainRoot = path.join(root, "docs/public");
 const peerRoot = path.join(root, "src/frontend/static");
@@ -22,6 +22,14 @@ const mime = {
   ".json": "application/json",
   ".md": "text/plain",
 };
+// Same four files as brnrd.spa.HANDOFF_PEER_FILES, in that order.
+// tests/test_spa_serving.py reads this export and fails on a mismatch.
+export const peerPathnames = [
+  "/demos/client-brief/agent-manifest.json",
+  "/demos/client-brief/client-brief.network.json",
+  "/demos/client-brief/links.json",
+  "/demos/client-brief/index.html",
+];
 const fixtureQuestion = "Who can approve the final content before launch?";
 function complete(body) {
   const messages = body.messages;
@@ -126,15 +134,7 @@ function createServer(folder, isPeer, isRouter = false) {
     }
     // Match spa.py's closed peer namespace: links identify a network, not
     // another fetchable endpoint. Never let the double hide a fifth request.
-    if (
-      isPeer &&
-      ![
-        "/demos/client-brief/agent-manifest.json",
-        "/demos/client-brief/client-brief.network.json",
-        "/demos/client-brief/links.json",
-        "/demos/client-brief/index.html",
-      ].includes(url.pathname)
-    ) {
+    if (isPeer && !peerPathnames.includes(url.pathname)) {
       res.removeHeader("Access-Control-Allow-Origin");
       res.writeHead(404, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ detail: "Not Found" }));
@@ -276,21 +276,26 @@ function createServer(folder, isPeer, isRouter = false) {
     }
   });
 }
-const servers = [
-  createServer(mainRoot, false),
-  createServer(peerRoot, true),
-  createServer(mainRoot, false, true),
-];
-servers[2].listen(routerPort, "127.0.0.1", () =>
-  console.log(`Canary router stub http://127.0.0.1:${routerPort}/api/v1`),
-);
-servers[0].listen(mainPort, "127.0.0.1", () =>
-  console.log(`LOCAL TEST DOUBLE ONLY ${mainOrigin}/brnrd/demos/handoff/`),
-);
-servers[1].listen(peerPort, "127.0.0.1", () =>
-  console.log(`Read-only synthetic peer ${peerOrigin}/demos/client-brief/`),
-);
-for (const signal of ["SIGINT", "SIGTERM"])
-  process.on(signal, () => {
-    for (const server of servers) server.close();
-  });
+const invoked = process.argv[1]
+  ? pathToFileURL(path.resolve(process.argv[1])).href
+  : "";
+if (import.meta.url === invoked) {
+  const servers = [
+    createServer(mainRoot, false),
+    createServer(peerRoot, true),
+    createServer(mainRoot, false, true),
+  ];
+  servers[2].listen(routerPort, "127.0.0.1", () =>
+    console.log(`Canary router stub http://127.0.0.1:${routerPort}/api/v1`),
+  );
+  servers[0].listen(mainPort, "127.0.0.1", () =>
+    console.log(`LOCAL TEST DOUBLE ONLY ${mainOrigin}/brnrd/demos/handoff/`),
+  );
+  servers[1].listen(peerPort, "127.0.0.1", () =>
+    console.log(`Read-only synthetic peer ${peerOrigin}/demos/client-brief/`),
+  );
+  for (const signal of ["SIGINT", "SIGTERM"])
+    process.on(signal, () => {
+      for (const server of servers) server.close();
+    });
+}

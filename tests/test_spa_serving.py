@@ -27,7 +27,13 @@ from fastapi.testclient import TestClient
 
 from brnrd.app import create_app
 from brnrd.config import Settings
-from brnrd.spa import _safe_file, backend_namespaces, resolve_frontend_dir
+from brnrd.spa import (
+    HANDOFF_PEER_FILES,
+    HANDOFF_PEER_ORIGIN,
+    _safe_file,
+    backend_namespaces,
+    resolve_frontend_dir,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FRONTEND_ROUTES = REPO_ROOT / "src" / "frontend" / "src" / "routes"
@@ -500,12 +506,7 @@ def handoff_peer_client(tmp_path):
         yield client, peer
 
 
-@pytest.mark.parametrize("name,media", [
-    ("agent-manifest.json", "application/json"),
-    ("client-brief.network.json", "application/json"),
-    ("links.json", "application/json"),
-    ("index.html", "text/html"),
-])
+@pytest.mark.parametrize("name,media", list(HANDOFF_PEER_FILES.items()))
 @pytest.mark.parametrize("method", ["GET", "HEAD"])
 def test_handoff_peer_is_public_exact_file_cors_without_session_variation(handoff_peer_client, name, media, method):
     client, peer = handoff_peer_client
@@ -519,7 +520,7 @@ def test_handoff_peer_is_public_exact_file_cors_without_session_variation(handof
     for response in (anonymous, cookie, other):
         assert response.status_code == 200
         assert response.headers["content-type"].startswith(media)
-        assert response.headers["access-control-allow-origin"] == "https://hugimuni-labs.github.io"
+        assert response.headers["access-control-allow-origin"] == HANDOFF_PEER_ORIGIN
         assert "access-control-allow-credentials" not in response.headers
         assert "set-cookie" not in response.headers
         assert "location" not in response.headers
@@ -544,9 +545,40 @@ def test_handoff_peer_unknown_paths_never_serve_shell_or_extra_files(handoff_pee
 
 def test_handoff_peer_missing_allowed_file_is_not_shell(handoff_peer_client):
     client, peer = handoff_peer_client
-    (peer / "links.json").unlink()
-    (peer / "links.json.html").write_text("NOT THE GRAPH")
-    assert client.get("/demos/client-brief/links.json").status_code == 404
+    name = "links.json"
+    assert name in HANDOFF_PEER_FILES
+    (peer / name).unlink()
+    (peer / f"{name}.html").write_text("NOT THE GRAPH")
+    assert client.get(f"/demos/client-brief/{name}").status_code == 404
+
+
+def test_handoff_fixture_peer_paths_match_production_authority():
+    """The local double's path list is spa.py's list, read by running it."""
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    assert node, "node is required to read the handoff fixture's peer paths"
+    script = (
+        "import { peerPathnames } from './scripts/serve_handoff.mjs';"
+        "process.stdout.write(JSON.stringify(peerPathnames))"
+    )
+    result = subprocess.run(
+        [node, "--input-type=module", "-e", script],
+        cwd=REPO_ROOT,
+        text=True,
+        capture_output=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    import brnrd.spa as spa
+
+    assert Path(spa.__file__).resolve().is_relative_to(REPO_ROOT / "src")
+    assert json.loads(result.stdout) == [
+        f"/demos/client-brief/{name}" for name in HANDOFF_PEER_FILES
+    ]
+    assert HANDOFF_PEER_FILES, "the production peer allowlist is empty"
 
 
 @pytest.mark.parametrize("method", ["POST", "PUT", "DELETE", "OPTIONS"])

@@ -48,6 +48,19 @@ _SHELL_CACHE_CONTROL = "no-cache"
 # with a permanent redirect so bookmarks and links printed by older looms land.
 MOVED_TO_DASHBOARD = frozenset({"bridge", "daily", "repos", "runs", "warp", "goals", "bench", "thread"})
 
+# Production authority for the public client-brief peer. A request under
+# ``/demos/client-brief/`` is served only when its file name is a key here.
+# ``scripts/serve_handoff.mjs`` exports the same paths for the local double,
+# and the browser test judges peer requests against that export.
+# ``tests/test_spa_serving.py`` fails when the two lists diverge.
+HANDOFF_PEER_FILES: dict[str, str] = {
+    "agent-manifest.json": "application/json",
+    "client-brief.network.json": "application/json",
+    "links.json": "application/json",
+    "index.html": "text/html",
+}
+HANDOFF_PEER_ORIGIN = "https://hugimuni-labs.github.io"
+
 
 def resolve_frontend_dir(configured: str = "") -> Path | None:
     """The directory holding the built SPA, or ``None`` when there is none.
@@ -215,17 +228,12 @@ def mount_frontend(app: FastAPI, directory: Path, claimed: frozenset[str]) -> No
         # falls back to the signed-in shell and never consults a session.
         if spa_path == "demos/client-brief" or spa_path.startswith("demos/client-brief/"):
             name = spa_path.removeprefix("demos/client-brief/")
-            media_type = {
-                "agent-manifest.json": "application/json",
-                "client-brief.network.json": "application/json",
-                "links.json": "application/json",
-                "index.html": "text/html",
-            }.get(name)
+            media_type = HANDOFF_PEER_FILES.get(name)
             asset = _safe_file(root, spa_path) if media_type else None
             if asset is None or asset != (root / spa_path).resolve():
                 return JSONResponse({"detail": "Not Found"}, status_code=404)
             return FileResponse(asset, media_type=media_type, headers={
-                "Access-Control-Allow-Origin": "https://hugimuni-labs.github.io",
+                "Access-Control-Allow-Origin": HANDOFF_PEER_ORIGIN,
                 "Cache-Control": _SHELL_CACHE_CONTROL,
             })
         asset = _safe_file(root, spa_path)
