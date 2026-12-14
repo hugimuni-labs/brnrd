@@ -181,6 +181,30 @@ def _guarded(clone: Path) -> None:
     lines = violations(guards, room, repo="self", commit="HEAD")
     if lines:
         raise SendError("send-self: a path guard refuses this landing:\n" + "\n".join(lines))
+    _floor_guard(clone)
+
+
+def _floor_guard(clone: Path) -> None:
+    """Refuse a goal write whose floor, with the live ledger's attempts, is past the room.
+
+    Before the push. Three facts, no advice. An unchanged ``goals/`` is not measured again:
+    an attempt link is refused when it is written.
+    """
+    from .home import home_of_room
+    try:
+        home = home_of_room(clone.parent)
+    except ValueError:
+        return
+    head = _git(clone, "rev-parse", "HEAD").stdout.strip()
+    old = _git(clone, "rev-parse", "origin/main", check=False)
+    if old.returncode == 0:
+        diff = _git(clone, "diff", "--name-only", old.stdout.strip(), head, "--", "goals/", check=False)
+        if diff.returncode == 0 and not diff.stdout.strip():
+            return
+    from .selfrepo import floor_refusal
+    message = floor_refusal(home, repo=clone, tip=head)
+    if message:
+        raise SendError(message)
 
 
 def _fold_index(room: Path) -> None:

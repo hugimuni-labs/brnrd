@@ -398,10 +398,15 @@ def _build_wake(home, strand, gen, clone, thread, rows, part, owed_path, part_pa
     except Exception as exc:  # noqa: BLE001 - a recipe that hangs or the loom's own fault
         broken = f"{type(exc).__name__}: {exc}"
     # The body that boots on the minimal wake is who repairs the recipe.
-    from .selfrepo import minimal_wake
+    from .selfrepo import minimal_wake, wake_floor
     atomic_write(owed_path, json.dumps(rows))
     atomic_write(part_path, part)
-    core, occasion = minimal_wake(clone, thread, owed_path, part_path, repo_file, broken, home)
+    try:
+        floor = wake_floor(home, thread)
+    except Exception as exc:  # noqa: BLE001 - a floor that cannot be read still boots
+        _log(home, f"start {strand}: floor unreadable ({exc})")
+        floor = ""
+    core, occasion = minimal_wake(clone, thread, owed_path, part_path, repo_file, broken, home, floor)
     atomic_write(core_path, core)
     atomic_write(core_path.with_name("sizes.json"), json.dumps({
         "total": len((core + occasion).encode("utf-8")),

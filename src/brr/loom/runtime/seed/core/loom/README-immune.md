@@ -48,7 +48,7 @@ the Python transition, using the upgraded installation's interpreter:
 python3 -c 'import sys; from brr.loom.runtime.merge import install_pre_receive; print(install_pre_receive(sys.argv[1]))' /absolute/path/to/home/self
 ```
 
-In a room cloned from that self, copy `core/immune`, all seven seed checks
+In a room cloned from that self, copy `core/immune`, all eight seed checks
 and this page from the upgraded seed, keep the scripts executable, commit
 and push with an enrolled committer or a clean label. The incumbent shell
 gate runs its shell checks and the incoming Python checks. The next push
@@ -64,7 +64,7 @@ the incumbent checks as well as the incoming checks. The first push runs
 only the incoming set. An absent check directory adds no checks.
 
 Keep `10-readme`, `20-labels`, `30-index`, `40-guards`, `40-links`,
-`45-scars` and `50-core-notice` executable. Copying the
+`45-scars`, `50-core-notice` and `55-floor` executable. Copying the
 seed without their executable bits silently drops the checks. A failed
 check's stderr is prefixed with its name; a silent failure is still
 named. The gate and seed checks use Python 3 and only its standard library
@@ -119,6 +119,14 @@ are not judged, and content is never judged. `45-scars --file PATH` judges
 one working file.
 `50-core-notice` never refuses: changes under `core/` print
 `core changed: <paths>` for the person's notice.
+`55-floor` refuses a push whose Held floor is past 8192 bytes. The floor
+is the goal line, the now line and the no-open-attempt line of each active
+goal at the incoming tip, plus the `## Held` heading. An attempt is a ledger
+fact, not a git object, so this check counts open attempts as 0. The wish
+verb refuses a link, and send-self refuses a goal write, when the same floor
+with the live attempts is past the room. The message is three facts: the
+floor's size, the room, and the open-attempt count per goal.
+`55-floor --print <repo> <tip>` writes that floor.
 
 ## Labels and widening
 

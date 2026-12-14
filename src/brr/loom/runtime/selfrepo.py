@@ -45,6 +45,7 @@ _EXECUTABLES = (
     "core/immune.d/40-guards",
     "core/immune.d/40-links",
     "core/immune.d/45-scars",
+    "core/immune.d/55-floor",
 )
 
 AUTHOR_NAME = "brnrd-loom"
@@ -1057,6 +1058,142 @@ def _fit_held_rows(rows: list[str], budget: int, receipt: str, limit: int | None
     return ""
 
 
+#: The floor's room. A wake subtracts the floor before anything else is fitted, and never cuts it.
+FLOOR_ROOM = 8192
+
+#: Lines a goal row keeps when Held is cut. Yours, judged, the score and the unexpected count are not
+#: among them: who an attempt waits on is on the attempt row.
+_FLOOR_STARTS = (
+    "goal ",
+    "  mine · now:",
+    "  mine · ready ",
+    "  trying · ",
+    "  overdue · ",
+    "  no open attempt:",
+)
+
+
+def _floor_lines(row: str) -> list[str]:
+    return [line for line in row.splitlines() if line.startswith(_FLOOR_STARTS)]
+
+
+def _floor_block(goals: list[str]) -> str:
+    """``## Held`` plus every floor line. Empty when no goal rendered one."""
+    lines = [line for row in goals for line in _floor_lines(row)]
+    if not lines:
+        return ""
+    return "## Held\n" + "\n".join(lines) + "\n"
+
+
+_GOAL_CUT = "[Cut {} goal rows. Whole in goals/.]"
+_QUEUE_CUT = "[Cut {} queue rows. Whole in brnrd runtime wishes.]"
+_ASK_NOTE = "[{} more open asks. Whole in brnrd runtime asks.]"
+_ASK_HELP = (
+    "Keep or amend the same ask with wish --line or --parent. For status, cite the ask ID "
+    "and attach the letter to the work wish. Attaching it to the ask records an answer.\n"
+)
+
+
+def _cut_receipts(goals: list[str], asks: list[str], queue: list[str]) -> str:
+    """Counts for what a floor-only Held does not show. A few lines, and never cut.
+
+    A goal row with no floor line (the pile) is a cut goal. Asks and queue rows
+    are all unshown, so the count carries the command a body uses to read them.
+    """
+    parts: list[str] = []
+    dropped = sum(1 for row in goals if not _floor_lines(row))
+    if dropped:
+        parts.append(_GOAL_CUT.format(dropped) + "\n")
+    if asks:
+        parts.append(_ASK_NOTE.format(len(asks)) + "\n")
+        parts.append(_ASK_HELP)
+    if queue:
+        parts.append(_QUEUE_CUT.format(len(queue)) + "\n")
+    return "".join(parts)
+
+
+def _keep_floor(text: str, block: str, extra: str = "") -> str:
+    """A fit that dropped a floor line is the floor, whole, even past the budget.
+
+    ``extra`` is the cut receipts. They ride with the floor and are not cut either.
+    """
+    if not block:
+        return text
+    needed = [line for line in block.splitlines() if line != "## Held"]
+    have = set(text.splitlines())
+    if text and all(line in have for line in needed):
+        return text
+    return block + extra
+
+
+def _fit_goal_rows(goals: list[str], budget: int, receipt: str) -> str:
+    """Fit goal rows. A row with floor lines shrinks to them and stays; it is not a cut goal."""
+    if not any(_floor_lines(row) for row in goals):
+        return _fit_held_rows(goals, budget, receipt)
+    full = [f"{row}\n" for row in goals]
+    floors = ["\n".join(_floor_lines(row)) + "\n" if _floor_lines(row) else "" for row in goals]
+    state = ["full"] * len(goals)
+
+    def render() -> str:
+        parts = []
+        dropped = 0
+        for i, st in enumerate(state):
+            if st == "drop":
+                dropped += 1
+                continue
+            parts.append(floors[i] if st == "floor" else full[i])
+        note = (receipt.format(dropped) + "\n") if dropped else ""
+        return "".join(parts) + note
+
+    if len(render().encode("utf-8")) <= budget:
+        return render()
+    for i in range(len(goals) - 1, -1, -1):
+        if floors[i]:
+            if state[i] != "floor" and floors[i] != full[i]:
+                state[i] = "floor"
+                if len(render().encode("utf-8")) <= budget:
+                    return render()
+            state[i] = "floor"
+            continue
+        state[i] = "drop"
+        if len(render().encode("utf-8")) <= budget:
+            return render()
+    body = "".join(part for part in floors if part)
+    dropped = sum(1 for st in state if st == "drop")
+    note = (receipt.format(dropped) + "\n") if dropped else ""
+    text = body + note
+    if len(text.encode("utf-8")) <= budget:
+        return text
+    return body
+
+
+def attempt_counts(text: str) -> list[tuple[str, int]]:
+    """``(goal id, open attempts)`` for every goal line in a floor, including a zero."""
+    counts: list[tuple[str, int]] = []
+    name: str | None = None
+    found = 0
+    for line in text.splitlines():
+        if line.startswith("goal ") and ":" in line[5:]:
+            if name is not None:
+                counts.append((name, found))
+            name = line[5:].split(":", 1)[0].strip()
+            found = 0
+        elif name is not None and line.startswith(("  trying · ", "  overdue · ")):
+            found += 1
+    if name is not None:
+        counts.append((name, found))
+    return counts
+
+
+def floor_facts(text: str) -> str | None:
+    """Three facts when ``text`` is past the room, else nothing. No advice."""
+    size = len(text.encode("utf-8"))
+    if size <= FLOOR_ROOM:
+        return None
+    per = ", ".join(f"{name} {n}" for name, n in attempt_counts(text)) or "none"
+    return f"floor {size} bytes\nroom {FLOOR_ROOM} bytes\nopen attempts: {per}\n"
+
+
 def fit_held(goals: list[str], asks: list[str], queue: list[str], budget: int, *,
              queue_limit: int | None = None) -> str:
     """Goals get first claim on Held. Standing asks use at most 960 bytes of its usual 4 KB.
@@ -1064,19 +1201,21 @@ def fit_held(goals: list[str], asks: list[str], queue: list[str], budget: int, *
     A cut queue names the person's waiting rows when that note fits in what the
     goals left. When it does not, the line is the count of cut rows. A goal
     narrows to leave room for the count, and a note that overflows no longer
-    drops the goals with it.
+    drops the goals with it. Floor lines are never cut: a goal shrinks to them,
+    and a floor larger than the budget is returned whole, with the cut receipts.
     """
     heading = "## Held\n"
+    block = _floor_block(goals)
+    extra = _cut_receipts(goals, asks, queue)
+    if block and len(block.encode("utf-8")) > budget:
+        return block + extra
     if not (goals or asks or queue):
         empty = heading + "No goals or queue rows recorded.\n"
         return empty if len(empty.encode("utf-8")) <= budget else ""
-    goal_cut = "[Cut {} goal rows. Whole in goals/.]"
-    queue_cut = "[Cut {} queue rows. Whole in brnrd runtime wishes.]"
-    ask_note = "[{} more open asks. Whole in brnrd runtime asks.]"
-    ask_help = (
-        "Keep or amend the same ask with wish --line or --parent. For status, cite the ask ID "
-        "and attach the letter to the work wish. Attaching it to the ask records an answer.\n"
-    )
+    goal_cut = _GOAL_CUT
+    queue_cut = _QUEUE_CUT
+    ask_note = _ASK_NOTE
+    ask_help = _ASK_HELP
 
     def nbytes(text: str) -> int:
         return len(text.encode("utf-8"))
@@ -1085,7 +1224,7 @@ def fit_held(goals: list[str], asks: list[str], queue: list[str], budget: int, *
         room = budget - reserve
         if room < nbytes(heading):
             return ""
-        out = heading + _fit_held_rows(goals, room - nbytes(heading), goal_cut)
+        out = heading + _fit_goal_rows(goals, room - nbytes(heading), goal_cut)
         ask_budget = min(960, room - nbytes(out))
         if asks and ask_budget >= len(ask_help) + len(ask_note.format(len(asks))) + 1:
             out += _fit_held_rows(asks, ask_budget - len(ask_help), ask_note, limit=3) + ask_help
@@ -1111,18 +1250,18 @@ def fit_held(goals: list[str], asks: list[str], queue: list[str], budget: int, *
             queue, room - nbytes(worst), queue_cut, limit=queue_limit)
         named += _rows_cut_note([row for row in bearing if row not in named])
         if nbytes(named) <= budget and queue_accounted(named):
-            return named
+            return _keep_floor(named, block, extra)
     if not queue:
-        return front if nbytes(front) <= budget else ""
+        return _keep_floor(front if nbytes(front) <= budget else "", block, extra)
     short = (queue_cut.format(len(queue)) + "\n") if queue else ""
     if short and room < nbytes(short):
         front = fit_front(nbytes(short))
         room = budget - nbytes(front)
     placed = front + _fit_held_rows(queue, max(0, room), queue_cut, limit=queue_limit)
     if nbytes(placed) <= budget and queue_accounted(placed):
-        return placed
+        return _keep_floor(placed, block, extra)
     forced = fit_front(nbytes(short)) + _fit_held_rows(queue, nbytes(short), queue_cut, limit=0)
-    return forced if nbytes(forced) <= budget else ""
+    return _keep_floor(forced if nbytes(forced) <= budget else "", block, extra)
 
 
 def _rows_cut_note(rows: list[str]) -> str:
@@ -1241,12 +1380,14 @@ def core_room(clone: Path) -> int:
 
 
 def minimal_wake(clone: Path, thread: str, owed: Path, loom_part: Path, repos: Path | None,
-                 why: str, home=None) -> tuple[str, str]:
+                 why: str, home=None, floor: str = "") -> tuple[str, str]:
     """``(core, occasion)`` built by the loom alone, for a wake no recipe could build.
 
     A start is never refused for the home's sake (11737, 2026-11-23): the
     body that boots on this is who repairs the recipe. Core and letters whole,
     the loom part, and one line naming what was cut and why. No recipe runs.
+    With ``floor``, that line names the floor's size and the budget, and the
+    floor is kept whole. Held is not listed as cut.
     """
     def read(rel: str) -> str:
         try:
@@ -1280,11 +1421,74 @@ def minimal_wake(clone: Path, thread: str, owed: Path, loom_part: Path, repos: P
             text = Path(path).read_text(encoding="utf-8", errors="replace")
             loom += text if text.endswith("\n") or not text else text + "\n"
     reason = " ".join(why.split())[:400]
-    occasion = (f"[Minimal wake: the recipe could not build this one ({reason}). Cut: threads/{thread}/README.md, "
-                "held, wishes, topics, people and the tree, all whole on disk. Repair core/loom/wake "
+    if floor:
+        size = len(floor.encode("utf-8"))
+        head = (f"[Minimal wake: the recipe could not build this one ({reason}). "
+                f"Floor {size} bytes, budget {wake_budget()} bytes. "
+                f"Cut: threads/{thread}/README.md, wishes, topics, people and the tree, "
+                "all whole on disk. Repair core/loom/wake "
                 "or what it reads and land it with send-self before other work.]\n"
-                + f"## Loom\n{loom}" + "".join(chunks))
+                + (floor if floor.endswith("\n") else floor + "\n"))
+    else:
+        head = (f"[Minimal wake: the recipe could not build this one ({reason}). Cut: threads/{thread}/README.md, "
+                "held, wishes, topics, people and the tree, all whole on disk. Repair core/loom/wake "
+                "or what it reads and land it with send-self before other work.]\n")
+    occasion = head + f"## Loom\n{loom}" + "".join(chunks)
     return core, occasion
+
+
+def goal_rows_for(home, thread: str, told, waits) -> list[str]:
+    """Goal rows for Held, plus the home thread's pile. The pile is not part of the floor."""
+    from .idle import goal_lines, pile_lines
+    rows = goal_lines(home, told=told, waits=waits)
+    if thread == home.main_thread():
+        if pile := pile_lines(told):
+            rows.append("\n".join(pile))
+    return rows
+
+
+def wake_floor(home, thread: str) -> str:
+    """The floor a minimal wake keeps: goal line, now, open attempts, who each waits on."""
+    if home is None:
+        return ""
+    from .ledger import read_facts
+    from .lifecycle import main_snapshot
+    from .wishes import waits_on, wishes as fold_wishes
+    facts = read_facts(home)
+    told = fold_wishes(facts)
+    return _floor_block(goal_rows_for(home, thread, told, waits_on(told, main_snapshot(home))))
+
+
+def held_floor(home, facts=None, *, repo=None, tip: str | None = None, extra=None) -> str:
+    """The floor of ``repo`` at ``tip`` (the home self's main when omitted), with ``extra`` folded in.
+
+    A caller with no home has no self to measure, the same as a tree that is not git.
+    """
+    if home is None:
+        return ""
+    from .home import is_git
+    from .idle import goal_lines
+    from .ledger import read_facts
+    from .lifecycle import main_snapshot
+    from .wishes import waits_on, wishes as fold_wishes
+    repo = Path(repo) if repo is not None else home.root / "self"
+    if not is_git(repo):
+        return ""
+    if facts is None:
+        facts = read_facts(home)
+    if extra is not None:
+        facts = [*facts, extra]
+    told = fold_wishes(facts)
+    try:
+        main = main_snapshot(home)
+    except Exception:
+        main = {}
+    return _floor_block(goal_lines(home, told=told, waits=waits_on(told, main), repo=repo, tip=tip))
+
+
+def floor_refusal(home, facts=None, *, repo=None, tip: str | None = None, extra=None) -> str | None:
+    """Three facts when this landing's floor is past the room, else nothing."""
+    return floor_facts(held_floor(home, facts, repo=repo, tip=tip, extra=extra))
 
 
 def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
@@ -1354,17 +1558,11 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
             from .library import WISHES
             ids = sorted(w.id for w in told_wishes.values() if w.thread == thread and w.open)
             (Path(owed).parent / WISHES).write_text(json.dumps(ids) + "\n")
-        from .idle import goal_lines
         from .queues import held_rows_for, standing_ask_rows
         from .wishes import waits_on
 
         waits = waits_on(told_wishes, main)
-        goal_rows = goal_lines(home, told=told_wishes, waits=waits)
-        if thread == home.main_thread():
-            # The whole open list once, as a shape: the home thread is where the pile is cleared.
-            from .idle import pile_lines
-            if pile := pile_lines(told_wishes):
-                goal_rows.append("\n".join(pile))
+        goal_rows = goal_rows_for(home, thread, told_wishes, waits)
         ask_rows = standing_ask_rows(told_wishes, waits, thread, env_names)
         queue_rows = held_rows_for(told_wishes, waits, thread, home.main_thread())
     from .briefing import section as briefing_section

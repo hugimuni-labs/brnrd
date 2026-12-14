@@ -1494,6 +1494,12 @@ def goal_progress(goals: list[dict], told: dict, waits: dict[str, str], now: flo
             row["move"] = {"wish": w.id, "step": " ".join(left["steps"][0].split())[:240]}
             break
         row.update(_attempt_rows(goal["id"], told, linked, now))
+        for t in row["trying"]:
+            plan = plans.get(t["wish"])
+            parked = plan[2] if plan else None
+            on = (parked.get("wait") or {}).get("on") if isinstance(parked, dict) else None
+            if on:
+                t["park"] = on
         if delivered:
             at, w, r = max(delivered, key=lambda d: d[0])
             row["delivery"] = {"wish": w.id, "line": r.get("line") or w.line, "ref": r.get("ref"),
