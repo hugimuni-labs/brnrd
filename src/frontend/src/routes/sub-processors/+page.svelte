@@ -11,7 +11,7 @@
 	// again — this time because it is true, not because it was never checked.
 	// `docs/legal/dpa.md` §14 and Annex III carry the same fact; keep the two
 	// in step.
-	const LAST_UPDATED = '2026-07-31';
+	const LAST_UPDATED = '2026-12-14';
 </script>
 
 <svelte:head>
@@ -164,6 +164,32 @@
 										rel="noopener noreferrer">Telegram's privacy terms</a
 									>
 									before selecting this channel.
+								</td>
+							</tr>
+
+							<tr>
+								<td class="border-r border-stone-700 px-3 py-3">
+									<strong class="text-stone-200">Apple</strong>
+									<br />
+									<span class="text-xs text-ink-quiet">United States</span>
+								</td>
+								<td class="border-r border-stone-700 px-3 py-3">
+									Push notification delivery for the iPhone app (optional, user-elected)
+								</td>
+								<td class="border-r border-stone-700 px-3 py-3">
+									Device push token and a short notice saying what kind of thing is waiting, never
+									the text of a message
+								</td>
+								<td class="px-3 py-3">
+									Apple's push service is used only if you use the iPhone app and allow
+									notifications. Users should review
+									<a
+										href="https://www.apple.com/legal/privacy/"
+										class="text-sky-400 underline"
+										target="_blank"
+										rel="noopener noreferrer">Apple's privacy policy</a
+									>
+									before allowing them.
 								</td>
 							</tr>
 						</tbody>

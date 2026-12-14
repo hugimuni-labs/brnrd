@@ -10,7 +10,7 @@ c4d1b6fbd6f6537ff6b0df82ab6bb30a767e2ad8279ef1f0cc678e9a88cbb24c  src/frontend/s
 daa3781f0d6377b001086475959e9e4b9b5929f45a0a5d798780557f142cb00a  src/frontend/src/routes/privacy/+page.svelte
 d0f996654db687200b29d648510f1482bd8dfe05a667def38119999e4ba32c2b  src/frontend/src/routes/legal-notice/+page.svelte
 e2fc3b4c0c956e35f151c6bd52cc5f256b1f123e2b50574a6794280c0b1d6d20  src/frontend/src/lib/legalNotice.ts
-4e0f5df17271fcc32fb4ab677b4ff499a6493a0cab0a68a49fcdfd702230fb75  src/frontend/src/routes/sub-processors/+page.svelte
+e0d86107c31664738e589d3a628d7779df53e7bae993372c06ff244475f88392  src/frontend/src/routes/sub-processors/+page.svelte
 0c455fc5a9de4be4027a4741e397c6d5d677237a1124cf9480b8bb9852f5e075  src/brnrd/account_deletion.py
 58306d9c2a98484ff35edbf537ecc27f051706b8e9cec09b98b001e3c62f94ed  src/frontend/src/routes/pricing/+page.svelte
 4aaecd01cda0c64dcbca3b1311a2ce31bcca33c75ac128b2a1d3b2b0a70ee483  src/frontend/src/lib/billing.ts
