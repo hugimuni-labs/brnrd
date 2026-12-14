@@ -23,10 +23,10 @@ def test_a_home_that_cannot_build_its_wake_boots_on_the_minimal_wake(tmp_path, f
         # either site alone still fits a fat plan, and this case never
         # reaches minimal.
         text = recipe.read_text()
-        fold_line = "        body = fold(body, excess)\n"
+        fold_line = "    body = fold(body, excess)\n"
         clip_line = "        body = clip(body, over, limit, readme_named)\n"
         assert fold_line in text and clip_line in text
-        text = text.replace(fold_line, "        body = body\n", 1)
+        text = text.replace(fold_line, "    body = body\n", 1)
         recipe.write_text(text.replace(clip_line, "        body = body\n", 1))
         path = clone / "threads/work/README.md"
         path.write_text(path.read_text() + "\n## Plan\n- [ ] " + "x" * 30000 + "\n")

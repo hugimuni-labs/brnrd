@@ -58,7 +58,7 @@ WAITS_ON = r"his|her|hers|him|he|she|the person"
 _WAKE_NOTE = re.compile(r"\[(?:Folded|Cut|the wake (?:folded|cut)) [^\]\n]*\]\n")
 # Fixed parts of a wake, and the loom's own reservation around them, recomputed at this pace
 # while the README is unchanged. A README edit busts both at once.
-_FIXED: dict[tuple, tuple[float, int]] = {}
+_FIXED: dict[tuple, tuple[float, dict]] = {}
 _AROUND: dict[str, tuple[tuple, float, int]] = {}
 _WAKE = None
 
@@ -563,7 +563,12 @@ def _bytes_removed(original: str, rendered: str) -> int:
     return max(0, len(original.encode("utf-8")) - kept)
 
 
-def _fixed_total(wake, root: Path, thread: str, key: tuple) -> int | None:
+def _cached_fixed(wake, root: Path, thread: str, key: tuple) -> dict | None:
+    """The recipe's fixed parts, at most once per ``EVERY`` while ``key`` holds.
+
+    The total and the README unease share the slot. A second read inside the
+    interval does not render the tree, the topics or the pages again.
+    """
     slot = _FIXED.get(key)
     if slot and time.monotonic() - slot[0] < EVERY:
         return slot[1]
@@ -578,9 +583,15 @@ def _fixed_total(wake, root: Path, thread: str, key: tuple) -> int | None:
         parts = wake.fixed_parts(root, thread, default_loom_part(root, thread), owed)
     except SystemExit:
         return None
-    total = sum(len(part.encode("utf-8")) for part in parts.values())
-    _FIXED[key] = (time.monotonic(), total)
-    return total
+    _FIXED[key] = (time.monotonic(), parts)
+    return parts
+
+
+def _fixed_total(wake, root: Path, thread: str, key: tuple) -> int | None:
+    parts = _cached_fixed(wake, root, thread, key)
+    if parts is None:
+        return None
+    return sum(len(part.encode("utf-8")) for part in parts.values())
 
 
 def _around(home, root: Path, thread: str, facts, key: tuple) -> int:
@@ -638,13 +649,8 @@ def _readme_unease(home, facts, thread: str) -> tuple[str, str] | None:
         return None
     size = len(text.encode("utf-8"))
     title = f"threads/{thread}/README.md"
-    from .selfrepo import default_loom_part
-    owed = root.parent / "loom" / "wake-owed" / (thread.replace("/", "_") or "_")
-    owed.parent.mkdir(parents=True, exist_ok=True)
-    owed.write_text("[]", encoding="utf-8")
-    try:
-        parts = wake.fixed_parts(root, thread, default_loom_part(root, thread), owed)
-    except SystemExit:
+    parts = _cached_fixed(wake, root, thread, key)
+    if parts is None:
         return None
     fitted = wake.fit_fixed(parts, recipe_limit, "", readme_title=title, readme_named=size)
     if sum(len(part.encode("utf-8")) for part in fitted.values()) > recipe_limit:

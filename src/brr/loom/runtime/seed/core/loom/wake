@@ -560,8 +560,7 @@ def fit_fixed(parts: dict[str, str], limit: int, extra: str, *,
     prefix = f"## {readme_title}\n"
     raw = out["readme"][len(prefix):]
     body = raw
-    if excess:
-        body = fold(body, excess)
+    body = fold(body, excess)
     saved = len(raw.encode("utf-8")) - len(body.encode("utf-8"))
     over = excess - saved
     if over > 0:

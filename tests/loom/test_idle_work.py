@@ -454,6 +454,37 @@ def test_squeezes_that_cover_the_excess_leave_the_unease_line_unsaid(ledger, mon
     assert "README bytes" not in line
 
 
+def test_two_unease_calls_inside_the_interval_render_the_fixed_parts_once(ledger, monkeypatch):
+    home, seat = ledger
+    path = home.root / "self" / "threads" / "work" / "README.md"
+    path.write_text("line of the readme\n" * 4000, encoding="utf-8")
+    root = home.root / "self"
+    idle._FIXED.clear()
+    idle._AROUND.clear()
+    monkeypatch.setenv("LOOM_BUDGET_BYTES", "10000000")
+    wake = idle._seed_wake()
+    from brr.loom.runtime.selfrepo import default_loom_part
+    owed = root.parent / "loom" / "wake-owed" / "work"
+    owed.parent.mkdir(parents=True, exist_ok=True)
+    owed.write_text("[]", encoding="utf-8")
+    parts = wake.fixed_parts(root, "work", default_loom_part(root, "work"), owed)
+    total = sum(len(part.encode("utf-8")) for part in parts.values())
+    reserved = idle._around(home, root, "work", read_facts(home), ("probe",))
+    monkeypatch.setenv("LOOM_BUDGET_BYTES", str(total - 2500 + reserved))
+    idle._FIXED.clear()
+    calls = {"n": 0}
+    real = wake.fixed_parts
+
+    def counting(*args, **kwargs):
+        calls["n"] += 1
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(wake, "fixed_parts", counting)
+    idle.unease(home, read_facts(home), "work", seat)
+    idle.unease(home, read_facts(home), "work", seat)
+    assert calls["n"] == 1
+
+
 def test_the_oldest_unanswered_ask_is_the_inbox_unease(ledger, monkeypatch):
     home, seat = ledger
     monkeypatch.setenv("LOOM_BUDGET_BYTES", "10000000")
