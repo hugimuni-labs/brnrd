@@ -15,6 +15,7 @@
 	import { kindWord } from '../../marks.ts';
 	import TraceLines from './TraceLines.svelte';
 	import Linked from './Linked.svelte';
+	import AskLinked from './AskLinked.svelte';
 	import TimelineActions from './TimelineActions.svelte';
 	import ResultStrip from './ResultStrip.svelte';
 	import { gutterWidth, TimelineTrace } from './timelineTrace.svelte.ts';
@@ -59,9 +60,17 @@
 		if (phone && request?.thread === 'inbox') trace.selected = request.item;
 	});
 
+	// The letter an ask was asked in shows as the ask's own card; shown again as a plain letter it read twice (his
+	// screenshot, 2026-12-15). Only where the card is on this screen.
+	const askMails = $derived(
+		new Set(nodes.flatMap((n) => (n.call?.kind === 'ask' && n.call.letter ? [n.call.letter] : [])))
+	);
 	const items = $derived(
 		[
-			...letters.filter(dated).map((letter) => ({ id: letter.id, at: letter.at, letter })),
+			...letters
+				.filter(dated)
+				.filter((letter) => !askMails.has(letter.id))
+				.map((letter) => ({ id: letter.id, at: letter.at, letter })),
 			...nodes.filter((node) => !node.letter).map((node) => ({ id: node.id, at: node.at, node })),
 			...events.filter(dated).map((event, i) => ({ id: 'event-' + i, at: event.at, event }))
 		].sort(byAt)
@@ -119,6 +128,7 @@
 	// the first words of the letter a reply answers, on one line; null when it is not known
 	const quoted = (re: string) => {
 		const words = String(answered(re)?.body ?? '')
+			.replace(/^ask w-[a-z0-9]{12} from \S+?: /, '')
 			.replace(/\s+/g, ' ')
 			.trim();
 		return words || null;
@@ -207,7 +217,9 @@
 							>{:else}{timeLabel(letter.at, b.now)}{/if}</span
 					>
 					{#if letter.body}<span class="body" class:clamp={!open}
-							><Linked text={letter.body} /></span
+							>{#if letter.person}<AskLinked text={letter.body} />{:else}<Linked
+									text={letter.body}
+								/>{/if}</span
 						>{/if}
 					{#if long(letter.body)}<span class="more">{open ? 'Less' : 'More'}</span>{/if}
 				</div>

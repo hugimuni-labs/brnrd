@@ -18,6 +18,15 @@ test('askButtons: named replies then other; a plain reply has reply; a named pre
 		'answer:other'
 	]);
 	deepEqual(labels({ ask_type: 'action', steps: ['x'] }), ['answer:reply']);
+	// an action ask that names several choices on a reply draws each one (2026-12-15: it drew only the first)
+	deepEqual(
+		labels({ ask_type: 'action', answered_by: 'reply', choices: ['A', 'B', 'both'], steps: ['x'] }),
+		['choice:A', 'choice:B', 'choice:both', 'answer:other']
+	);
+	deepEqual(labels({ ask_type: 'action', choices: ['done it'] }), [
+		'press:done it',
+		'answer:other'
+	]);
 	deepEqual(labels({ answered_by: 'merge:o/r#1' }), ['answer:reply']);
 	ok((askButtons({ choices: ['a', 'b'] })[0] as { first: boolean }).first);
 });

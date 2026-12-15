@@ -11,9 +11,10 @@
 	const b = board();
 	const buttons = $derived(askButtons(call).filter((x) => x.kind === 'answer' || call.actionable));
 	const busy = $derived(b.sending.has(call.wish));
-	function send(label: string) {
-		// an action ask's press is the loom's own done, scoped to the steps it showed
-		if (call.ask_type === 'action') void b.actOnAsk(call.wish, thread, 'done', call.presentation);
+	function send(label: string, kind: string) {
+		// an action ask's press is the loom's own done, scoped to the steps it showed; a named choice is its words
+		if (call.ask_type === 'action' && kind === 'press')
+			void b.actOnAsk(call.wish, thread, 'done', call.presentation);
 		else void b.replyAsk(call.wish, label, thread);
 	}
 </script>
@@ -33,7 +34,7 @@
 				class:p={x.kind === 'press' || x.first}
 				data-act={x.kind}
 				disabled={busy}
-				onclick={() => send(x.label)}>{x.label}</button
+				onclick={() => send(x.label, x.kind)}>{x.label}</button
 			>
 		{/if}
 	{/each}

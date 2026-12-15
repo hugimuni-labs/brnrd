@@ -902,6 +902,11 @@ export class Board {
 	cancelReply() {
 		this.dropAbout();
 	}
+	// The letter an ask was asked in (its ledger id), from the calls the board holds; absent when none names it.
+	askLetter(wish: string): string | undefined {
+		return allCalls(this.model?.threads ?? []).find((c) => c.kind === 'ask' && c.wish === wish)
+			?.letter;
+	}
 	startAnswer(wish: string) {
 		this.#about(this.onScreen ?? undefined);
 		this.answering = wish;
@@ -1247,7 +1252,9 @@ export class Board {
 			armed = this.armed,
 			oldThread = this.draftThread;
 		const on = oldThread ?? screen,
-			re = this.replying?.id,
+			// An answer to an ask replies to the letter that asked it, so the loom binds it as a reply and the chat
+			// quotes the question; else the message of mine a swipe picked.
+			re = (answer && this.askLetter(answer)) || this.replying?.id,
 			delivery_id = this.armedDelivery;
 		const verdict = aside ? {} : answer ? { wish: answer, verdict: 'agree' } : armedVerdict(armed);
 		const thread =
@@ -1298,7 +1305,7 @@ export class Board {
 										...verdict,
 										thread,
 										delivery_id: !answer && verdict.wish ? delivery_id : undefined,
-										...(!answer && re ? { re } : {})
+										...(re ? { re } : {})
 									})
 						}
 					};

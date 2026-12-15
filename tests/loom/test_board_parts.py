@@ -1975,3 +1975,14 @@ def test_unowned_work_and_live_parks_reach_the_thread_part(parts):
     row = parts.parts["thread/web"]["work"]
     assert row["owner"] == "person"
     assert row["line"] == "waits on ada to pick the grammar"
+
+
+def test_a_reply_ask_with_several_choices_draws_each_even_when_it_has_steps():
+    """2026-12-15: an ask raised with ask_type=action, answered_by=reply and three choices showed only the first."""
+    from brr.loom.runtime.board import ask_actions
+
+    base = {"wish": "w-aaaaaaaaaaaa", "ask_type": "action", "answered_by": "reply", "steps": ["do it"]}
+    labels = lambda c: [a["label"] for a in ask_actions({**base, **c})]  # noqa: E731
+    assert labels({"choices": ["A", "B", "both"]}) == ["A", "B", "both", "other"]
+    assert labels({"choices": ["done it"]}) == ["done it"]  # one choice: the press it always was
+    assert labels({"answered_by": "press", "choices": ["restarted"]}) == ["restarted"]

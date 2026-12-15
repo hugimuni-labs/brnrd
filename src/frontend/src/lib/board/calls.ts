@@ -96,7 +96,9 @@ export type AskButton =
 	| { kind: 'answer'; label: 'other' | 'reply' };
 export function askButtons(c: Pick<Call, 'answered_by' | 'ask_type' | 'choices'>): AskButton[] {
 	const choices = c.choices ?? [];
-	if (c.answered_by === 'press' || c.ask_type === 'action') {
+	// An action ask names one button; a reply ask that names several choices shows each, whatever its steps (the
+	// 2026-12-15 ask with three choices drew only the first).
+	if (c.answered_by === 'press' || (c.ask_type === 'action' && choices.length < 2)) {
 		const press = choices[0];
 		return [
 			...(press ? [{ kind: 'press' as const, label: press }] : []),

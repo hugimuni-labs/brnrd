@@ -92,6 +92,22 @@ export function chips(text: string): Run[] {
 	return out;
 }
 
+// A person's letter cut at its `&w-<id>` tags: the press that answers an ask posts "B &w-…", and the chat shows the
+// tag as a link to the ask, never as raw text. A wish id is `w-` and twelve or more of a-z0-9; code spans are left alone.
+export type AskRun = { text: string } | { text: string; wish: string };
+export function askRuns(text: string): AskRun[] {
+	const s = String(text ?? ''),
+		out: AskRun[] = [];
+	let last = 0;
+	for (const m of s.matchAll(/(?<![^\s([])&(w-[a-z0-9]{12,})(?![\w-])/g)) {
+		if (m.index! > last) out.push({ text: s.slice(last, m.index!) });
+		out.push({ text: m[0], wish: m[1] });
+		last = m.index! + m[0].length;
+	}
+	if (last < s.length) out.push({ text: s.slice(last) });
+	return out;
+}
+
 // Addresses in a message, as runs (his draft-bae96b7f): http and https only, the text kept as written. A message is
 // a person's or a body's text, so the component renders the runs as nodes and nothing is ever set as HTML.
 // Punctuation that ends a sentence and a closing bracket the address did not open stay outside the link.
