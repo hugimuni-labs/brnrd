@@ -22,6 +22,61 @@ def render(name: str) -> str:
     if name.startswith("install/"):
         route = source.INSTALL_ROUTES[name.split("/", 1)[1]]
         return f"```bash\n{route['command']}\n```"
+    if name == "reach-line":
+        own = [
+            s["label"]
+            for g in source.REACH_GROUPS
+            if g["slug"] == "byo"
+            for s in g["surfaces"]
+            if s["loomConnector"]
+        ]
+        text = f"**Reach it from {source.join_or(source.reach_labels())}.**"
+        if own:
+            text += f" On this machine, use the local board or pair your own {source.join_or(own)}."
+        return text
+    if name == "docs-intro":
+        return (
+            f"Send a task from {source.join_or(source.self_hosted_labels())}. Watch the progress card\n"
+            "change while the agent works. Correct course at runner boundaries. Get a\n"
+            "branch, a pull request, or an answer back in the same thread."
+        )
+    if name in {"readme-diagram", "docs-diagram"}:
+        shells = " · ".join(row["slug"].capitalize() for row in source.shell_catalog())
+        if name == "readme-diagram":
+            lines = [
+                "you, from anywhere",
+                " · ".join(source.reach_labels(diagram=True)),
+                "│",
+                "▼",
+                "the loom · your machine",
+                "│",
+                "▼",
+                shells,
+                "│",
+                "▼",
+                "progress · replies · git",
+            ]
+        else:
+            lines = [
+                "you · " + " / ".join(source.self_hosted_labels(diagram=True)),
+                "│",
+                "▼",
+                "a small gate",
+                "│",
+                "▼",
+                "brnrd daemon · your machine · your repo",
+                "│",
+                shells,
+                "│",
+                "▼",
+                "progress · replies · git",
+            ]
+        width = max(map(len, lines))
+        return (
+            "```text\n"
+            + "\n".join(line.center(width).rstrip() for line in lines)
+            + "\n```"
+        )
     if name == "shells":
         return (
             "Bundled coding-agent shells: "
@@ -54,6 +109,7 @@ def render(name: str) -> str:
             f"**{group['label'].capitalize()}:** "
             + " ".join(
                 f"{surface['label']}: {surface['detail']}"
+                + (" Not yet a loom connector." if not surface["loomConnector"] else "")
                 for surface in group["surfaces"]
             )
             for group in source.REACH_GROUPS
@@ -190,6 +246,11 @@ def handwritten(text: str, *, shells=None, providers=None) -> list[tuple[int, st
                 prose,
                 re.I,
             )
+            diagram_roster = (
+                "│" in chunk
+                and max(len(shell_names), len(door_names)) >= 2
+                and "```" in chunk
+            )
             provider_heading = (
                 provider_pattern
                 and re.search(provider_pattern, chunk, re.I)
@@ -204,6 +265,7 @@ def handwritten(text: str, *, shells=None, providers=None) -> list[tuple[int, st
                 or any(cmd in chunk for cmd in exact_commands)
                 or (names and (predicate or direct_claim))
                 or enumeration
+                or diagram_roster
                 or provider_roster
                 or provider_heading
             ):

@@ -13,9 +13,11 @@ resident with continuity across runs.
 Needs a machine that's on: a laptop that doesn't sleep, a Mac mini, a home
 server, or [a $5 VPS](./guides/vps-install/) (about ten minutes to set up).
 
-Send a task through a configured door. Watch the progress card
+<!-- support:docs-intro -->
+Send a task from Telegram, Slack, GitHub, the web, WhatsApp or Signal. Watch the progress card
 change while the agent works. Correct course at runner boundaries. Get a
 branch, a pull request, or an answer back in the same thread.
+<!-- /support -->
 
 brnrd is **not another coding agent**. It runs the CLI agents you already
 chose, locally and under your rules, and gives each repo a resident with
@@ -42,20 +44,22 @@ Code shipped does not mean configured or healthy. Each self-hosted door needs it
 
 ## The loop
 
+<!-- support:docs-diagram -->
 ```text
-you · your configured door
-                         │
-                         ▼
-                    a small gate
-                         │
-                         ▼
-          brnrd daemon · your machine · your repo
-                         │
-                 coding-agent CLI
-                         │
-                         ▼
-                progress · replies · git
+you · Telegram / Slack / GitHub / dashboard / WhatsApp / Signal
+                               │
+                               ▼
+                          a small gate
+                               │
+                               ▼
+            brnrd daemon · your machine · your repo
+                               │
+                  Claude · Codex · Grok · Vibe
+                               │
+                               ▼
+                    progress · replies · git
 ```
+<!-- /support -->
 
 Your checkout, `.git`, and run execution stay on your machine; with
 `brnrd account connect`, dashboard publishing continuously mirrors derived

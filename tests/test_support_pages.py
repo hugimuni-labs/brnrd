@@ -177,3 +177,43 @@ def test_generic_service_suppliers_are_not_runtime_provider_support_claims():
     assert not support_pages.handwritten(
         "The service relies on providers: our host, our payment processor, GitHub for sign-in and forge access."
     )
+
+
+def test_hero_membership_uses_connector_metadata_not_detail_text(monkeypatch):
+    from copy import deepcopy
+
+    groups = deepcopy(support_matrix.REACH_GROUPS)
+    monkeypatch.setattr(support_matrix, "REACH_GROUPS", groups)
+    slack = next(s for g in groups for s in g["surfaces"] if s["id"] == "slack-app")
+    slack["detail"] = "This wording can change independently."
+    assert "Slack" not in support_pages.render("reach-line")
+    slack["loomConnector"] = True
+    assert "Slack" in support_pages.render("reach-line")
+    assert "Slack" in support_pages.render("readme-diagram")
+
+
+def test_concrete_reach_copy_and_whole_diagrams_are_generated():
+    hero = support_pages.render("reach-line")
+    assert hero.startswith("**Reach it from ")
+    assert "configured door" not in hero and "hosted identities" not in hero
+    labels = support_matrix.reach_labels()
+    assert all(label in hero for label in labels)
+    for group in support_matrix.REACH_GROUPS:
+        for surface in group["surfaces"]:
+            label = support_matrix.door(surface["platformSlug"]).label
+            if not surface["loomConnector"] and label not in labels:
+                assert label not in hero
+    for name in ("readme-diagram", "docs-diagram"):
+        text = support_pages.render(name)
+        assert text.startswith("```text\n") and text.endswith("\n```")
+        assert all(
+            row["slug"].capitalize() in text for row in support_matrix.shell_catalog()
+        )
+    intro = support_pages.render("docs-intro")
+    assert intro.startswith("Send a task from ")
+    assert all(label in intro for label in support_matrix.self_hosted_labels())
+
+
+def test_a_handwritten_copy_of_a_generated_diagram_is_rejected():
+    assert support_pages.handwritten(support_pages.render("readme-diagram"))
+    assert support_pages.handwritten(support_pages.render("docs-diagram"))

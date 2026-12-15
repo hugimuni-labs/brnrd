@@ -77,6 +77,10 @@ export interface ReachSurface {
 	/** Platform status to consult when brnrd.dev owns/mediates the identity. */
 	doorSlug?: string;
 	statusMode: ReachStatusMode;
+	loomConnector: boolean;
+	platformSlug: string;
+	heroLabel?: string;
+	diagramLabel?: string;
 }
 
 export interface ReachGroup {
@@ -95,13 +99,18 @@ export interface ReachGroup {
  */
 export const REACH_GROUPS = catalog.reachGroups as ReachGroup[];
 
+export const HOSTED_REACH_NAMES = catalog.copy.hostedReachNames;
+export function joinOr(names: readonly string[]): string {
+	return names.length > 1 ? `${names.slice(0, -1).join(', ')} or ${names.at(-1)}` : names.join('');
+}
+
 export const SHELL_SUMMARY = `Bundled coding-agent shells: ${catalog.shells.map((row) => row.label).join(', ')}. Sign in to at least one on the machine that runs brnrd.`;
 
 /** Describe only the routes for the named platform, from the shared topology. */
 export function reachSummary(slug: string): string {
 	return REACH_GROUPS.flatMap((group) => group.surfaces)
 		.filter((surface) => surface.doorSlug === slug || surface.id === `${slug}-byo`)
-		.map((surface) => surface.detail)
+		.map((surface) => surface.detail + (surface.loomConnector ? '' : ' Not yet a loom connector.'))
 		.join(' ');
 }
 

@@ -308,6 +308,7 @@ def public_catalog() -> dict[str, Any]:
             for d in DOORS
         ],
         "reachGroups": REACH_GROUPS,
+        "copy": {"hostedReachNames": reach_labels(hosted_only=True)},
         "installRoutes": INSTALL_ROUTES,
     }
 
@@ -327,6 +328,8 @@ REACH_GROUPS = [
                 "icon": "telegram",
                 "doorSlug": "telegram",
                 "statusMode": "hosted",
+                "loomConnector": True,
+                "platformSlug": "telegram",
             },
             {
                 "id": "whatsapp-hosted",
@@ -336,6 +339,8 @@ REACH_GROUPS = [
                 "icon": "whatsapp",
                 "doorSlug": "whatsapp",
                 "statusMode": "hosted",
+                "loomConnector": True,
+                "platformSlug": "whatsapp",
             },
         ],
     },
@@ -352,14 +357,18 @@ REACH_GROUPS = [
                 "icon": "github",
                 "doorSlug": "github",
                 "statusMode": "hosted",
+                "loomConnector": True,
+                "platformSlug": "github",
             },
             {
                 "id": "slack-app",
                 "label": "Slack App",
-                "detail": "Workspace-installed ingress. Not yet a loom connector.",
+                "detail": "Workspace-installed ingress.",
                 "icon": "slack-mono",
                 "doorSlug": "slack",
                 "statusMode": "hosted",
+                "loomConnector": False,
+                "platformSlug": "slack",
             },
         ],
     },
@@ -374,13 +383,17 @@ REACH_GROUPS = [
                 "detail": "Run your own bot token directly against the loom.",
                 "icon": "telegram",
                 "statusMode": "byo",
+                "loomConnector": True,
+                "platformSlug": "telegram",
             },
             {
                 "id": "signal-byo",
                 "label": "Signal",
-                "detail": "Your own Signal number or device. Not yet a loom connector.",
+                "detail": "Your own Signal number or device.",
                 "icon": "signal",
                 "statusMode": "byo",
+                "loomConnector": False,
+                "platformSlug": "signal",
             },
         ],
     },
@@ -396,6 +409,10 @@ REACH_GROUPS = [
                 "icon": "dashboard",
                 "doorSlug": "dashboard",
                 "statusMode": "hosted",
+                "loomConnector": True,
+                "platformSlug": "dashboard",
+                "heroLabel": "brnrd.dev",
+                "diagramLabel": "web chat",
             }
         ],
     },
@@ -437,4 +454,35 @@ def provider_catalog() -> list[dict[str, Any]]:
             "budgetUsd": provider.budget_usd,
         }
         for provider in providers.PROVIDERS.values()
+    ]
+
+
+def join_or(names: list[str]) -> str:
+    return (
+        ", ".join(names[:-1]) + " or " + names[-1] if len(names) > 1 else "".join(names)
+    )
+
+
+def reach_labels(*, hosted_only: bool = False, diagram: bool = False) -> list[str]:
+    """Working loom routes, deduplicated by platform, in the catalog's order."""
+    labels = {}
+    for group in REACH_GROUPS:
+        if hosted_only and group["slug"] not in {"hosted", "apps"}:
+            continue
+        for surface in group["surfaces"]:
+            if not surface["loomConnector"]:
+                continue
+            slug = surface["platformSlug"]
+            label = surface.get("diagramLabel") if diagram else None
+            labels.setdefault(
+                slug, label or surface.get("heroLabel") or door(slug).label
+            )
+    return list(labels.values())
+
+
+def self_hosted_labels(*, diagram: bool = False) -> list[str]:
+    return [
+        ("dashboard" if diagram else "the web") if d.is_brnrd_dev else d.label
+        for d in DOORS
+        if d.shipped()
     ]

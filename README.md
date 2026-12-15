@@ -36,14 +36,8 @@ the machine running and take the phone.
 brnrd is **not another coding agent.** It runs the one you chose, on your
 machine, under your accounts.
 
-<!-- support:reach -->
-**Hosted identities:** Telegram: Message the shared brnrd bot; brnrd.dev relays the letter to the loom on your machine. WhatsApp: Message the brnrd number; brnrd.dev relays the letter to the loom on your machine.
-
-**Installable apps:** GitHub App: Issues, review requests, replies, and a managed identity for the resident’s pushes. Slack App: Workspace-installed ingress. Not yet a loom connector.
-
-**Bring your own:** Telegram bot: Run your own bot token directly against the loom. Signal: Your own Signal number or device. Not yet a loom connector.
-
-**Control:** Web dashboard: Your resident’s threads and receipts on brnrd.dev.
+<!-- support:reach-line -->
+**Reach it from Telegram, WhatsApp, GitHub or brnrd.dev.** On this machine, use the local board or pair your own Telegram bot.
 <!-- /support -->
 
 For the local board on your phone, see [your board on your phone](https://hugimuni-labs.github.io/brnrd/guides/reach/). For hosted reach, see [pricing](https://brnrd.dev/pricing).
@@ -119,19 +113,21 @@ Codex:
 
 ## ✦ How it works
 
+<!-- support:readme-diagram -->
 ```text
-            you, from anywhere
-          your configured door
-                     │
-                     ▼
-           the loom · your machine
-                     │
-                     ▼
-            coding-agent CLI
-                     │
-                     ▼
-         progress · replies · git
+           you, from anywhere
+Telegram · WhatsApp · GitHub · web chat
+                   │
+                   ▼
+        the loom · your machine
+                   │
+                   ▼
+      Claude · Codex · Grok · Vibe
+                   │
+                   ▼
+        progress · replies · git
 ```
+<!-- /support -->
 
 Each active thread gets its own body. The loom tries your enabled CLIs in
 your chosen order and paces work against the quota windows it can read.
