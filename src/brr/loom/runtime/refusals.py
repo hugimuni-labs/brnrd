@@ -119,6 +119,7 @@ VERB: dict[str, str] = {
     "mark": 'mark "look · the Docs page · l-12"',
     "resume": "resume",
     "drop": "drop",
+    "compact": "compact <thread> --dry-run",
 }
 
 

@@ -126,7 +126,8 @@ def test_an_entry_that_pushes_the_plan_out_holds_the_stop_once_with_that_row(bod
     reason = _stop(room)
     assert f"next boot of {thread} if you rest now" in reason
     readme = next(line for line in reason.splitlines() if line.startswith(f"- threads/{thread}/README.md:"))
-    assert readme.split(":", 1)[1].strip().endswith("folded") and " whole → " in readme
+    assert " whole → " in readme and readme.split(" whole → ", 1)[1].split(",")[0].endswith("folded")
+    assert readme.endswith(" bytes on disk cut")
     assert "  ## Plan: whole → folded, 5 → 0 of 6 entries" in reason
     assert "## Now" not in reason
     assert "- total without letters" in reason
@@ -139,6 +140,58 @@ def test_an_entry_that_pushes_the_plan_out_holds_the_stop_once_with_that_row(bod
     # A trim shows its own effect: back to whole is not worse, so it passes silently.
     _land(root, room, thread, rows)
     assert "next boot" not in _stop(room)
+
+
+def test_the_stop_table_and_the_unease_line_count_the_same_cut(body, monkeypatch):
+    """The room is one fact with one derivation: the stop's table and the unease line (and
+    the compaction, which reads the unease's count) give the same cut for the same README,
+    through the same budget (nextboot.recipe_limit) and the same count (nextboot.cut_of)."""
+    from brr.loom.runtime import idle
+    from brr.loom.runtime.home import Home
+    root, room, thread, rows = body
+    _land(root, room, thread, rows + _row(6, 2000))
+    before, now, _budget, _kept, _tree = nextboot._measure(room, thread)
+    assert now.cut > 0 and now.disk == len((room / "self" / "threads" / thread / "README.md").read_bytes())
+    # Nothing patched: the loom's parts around the recipe are what this room received.
+    assert idle.readme_cut(Home(root), [], thread, room / "self", room / "port", room)[:2] == (now.cut, now.disk)
+    assert f", {now.cut} of {now.disk} bytes on disk cut" in _stop(room)
+
+
+def test_the_stop_table_and_the_unease_line_read_the_selfs_recipe_not_the_seed(body):
+    """The self's ``core/loom/wake`` is the source; the packaged seed only follows it. A
+    self whose recipe fits the README tighter than the seed's is counted by its own recipe
+    in both places, so the line and the compaction never name a cut the next boot will not have."""
+    from brr.loom.runtime import idle
+    from brr.loom.runtime.home import Home
+    root, room, thread, rows = body
+    _land(root, room, thread, rows + _row(6, 2000))
+    _, seed, *_ = nextboot._measure(room, thread)
+    recipe = room / "self" / "core" / "loom" / "wake"
+    text = recipe.read_text(encoding="utf-8")
+    guard = 'if __name__ == "__main__":'
+    assert text.count(guard) == 1
+    recipe.write_text(text.replace(guard, (
+        "_seed_fit = fit_fixed\n\n\n"
+        "def fit_fixed(parts, limit, extra, **named):\n"
+        "    return _seed_fit(parts, limit - 1500, extra, **named)\n\n\n" + guard)), encoding="utf-8")
+    getattr(idle, "_CUT", {}).clear()  # the cache is new; the old readme_cut must fail on the cut itself
+    _, now, *_ = nextboot._measure(room, thread)
+    assert now.cut > seed.cut
+    assert idle.readme_cut(Home(root), [], thread, room / "self", room / "port", room)[:2] == (now.cut, now.disk)
+
+
+def test_a_molt_preview_with_no_received_wake_names_the_sizes_it_reserved(body):
+    """A port from before the received wake still has port/sizes.json: the preview reserves
+    its loom parts, as idle.readme_cut does, and its last line says so instead of "not counted"."""
+    _root, room, thread, _rows = body
+    nextboot.received(room).unlink()
+    (room / "port" / "sizes.json").write_text(json.dumps(
+        {"parts": {"briefing": 3000, "generated": 1500, "held": 700}}), encoding="utf-8")
+    table = nextboot.full(room, thread, "next step").splitlines()
+    assert table[-1] == "- no received wake: the loom's own parts counted at 5200 bytes, from port/sizes.json"
+    (room / "port" / "sizes.json").unlink()
+    table = nextboot.full(room, thread, "next step").splitlines()
+    assert table[-1] == "- no received wake: the loom's own parts are not counted"
 
 
 def test_a_next_boot_the_recipe_refuses_holds(body, monkeypatch):

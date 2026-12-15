@@ -1,5 +1,6 @@
 """Each wish carries what is left: the stop asks for it, reincarnate refuses without it, the wake shows the tree."""
 import json
+import re
 from io import StringIO
 from types import SimpleNamespace
 
@@ -200,7 +201,9 @@ def test_molt_previews_wake_pressure(body, monkeypatch, oversized_readme, oversi
     readme = next(line for line in table if line.startswith("- threads/work/README.md: "))
     loom = int(next(line for line in table if line.startswith("- Loom: ")).split()[2])
     if oversized_readme:
-        assert readme.endswith(" folded")
+        # The fold shows section heads; the row names the bytes on disk the next boot does not show.
+        disk = (seat / "self/threads/work/README.md").stat().st_size
+        assert re.fullmatch(rf"- threads/work/README\.md: \d+ folded, [1-9]\d* of {disk} bytes on disk cut", readme)
         assert "  ## Second: folded" in table and "  ## Small: whole" in table
     else:
         assert readme.endswith(" whole")
