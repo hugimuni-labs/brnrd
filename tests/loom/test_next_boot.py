@@ -174,7 +174,7 @@ def test_the_stop_table_and_the_unease_line_read_the_selfs_recipe_not_the_seed(b
         "_seed_fit = fit_fixed\n\n\n"
         "def fit_fixed(parts, limit, extra, **named):\n"
         "    return _seed_fit(parts, limit - 1500, extra, **named)\n\n\n" + guard)), encoding="utf-8")
-    idle._CUT.clear()
+    getattr(idle, "_CUT", {}).clear()  # the cache is new; the old readme_cut must fail on the cut itself
     _, now, *_ = nextboot._measure(room, thread)
     assert now.cut > seed.cut
     assert idle.readme_cut(Home(root), [], thread, room / "self", room / "port", room)[:2] == (now.cut, now.disk)
