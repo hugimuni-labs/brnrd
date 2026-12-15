@@ -95,3 +95,13 @@ def test_setup_names_any_other_failure_by_its_first_line(mac, monkeypatch, capsy
     assert str(caught.value).startswith('brnrd did not start: the plist is unreadable')
     assert 'last start' in str(caught.value)
     assert 'pid:' not in str(caught.value)
+
+
+def test_status_hides_an_old_failure_while_the_loom_runs(mac, capsys):
+    """RunAtLoad can start the loom at the next login without going through `loom start`."""
+    assert loom(['start'], mac, launchctl(125)) == 1
+    capsys.readouterr()
+    assert loom(['status'], mac, launchctl(0, running=True)) == 0
+    out = capsys.readouterr().out
+    assert 'state: running' in out and 'last start' not in out
+    assert (mac[0] / 'loom' / 'last-start.json').is_file()  # status stays read-only

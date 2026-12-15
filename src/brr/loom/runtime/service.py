@@ -616,9 +616,13 @@ def _tracked_start(verb: str, rest: list[str], call, *, agents_home, system) -> 
     with redirect_stdout(_Tee(sys.stdout, seen)):
         code = call()
     try:
-        flag = rest[rest.index("--home") + 1] if "--home" in rest else None
-        home, _ = _service_home(flag, agents_home=agents_home, system=system)
-    except (SystemExit, IndexError, OSError):
+        if "--no-start" in rest:
+            return code
+        flag = argparse.ArgumentParser(add_help=False)
+        flag.add_argument("--home")
+        home, _ = _service_home(flag.parse_known_args(rest)[0].home,
+                                agents_home=agents_home, system=system)
+    except (SystemExit, OSError):
         return code
     _record_start(home, None if code == 0 else (first_error(seen.getvalue()) or _NOT_RUNNING))
     return code
@@ -630,7 +634,7 @@ def _print_status(*, state: str, pid: int | None, home: Path | None) -> None:
     print(f"home: {home if home else '-'}")
     print(_body_line(home))
     print(_board_line(home))
-    failed = _last_start_line(home)
+    failed = _last_start_line(home) if state != "running" else ""
     if failed:
         print(failed)
     from .memory import held
