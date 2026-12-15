@@ -11,7 +11,7 @@ from brr.loom.runtime import jack
 from brr.loom.runtime.ledger import append, inject_letter, read_facts
 from brr.loom.runtime.loom import _boundary, _ingest, tick_once
 from brr.loom.runtime.port import PortError, write_reincarnate
-from brr.loom.runtime.selfrepo import run_wake
+from brr.loom.runtime.selfrepo import core_bytes, run_wake
 from brr.loom.runtime.wishes import wishes
 from test_wishes import cli, command, heard, ledger  # noqa: F401  (fixture)
 
@@ -182,11 +182,11 @@ def test_molt_previews_wake_pressure(body, monkeypatch, oversized_readme, oversi
         sections = [
             "## Small\nx\n",
             "## Third\n" + "c" * 4000 + "\n",
-            "## Largest\n" + "é" * 4000 + "\n",
+            "## Largest\n" + "é" * 8000 + "\n",
             "## Second\n" + "b" * 6000 + "\n",
         ]
         readme.write_text(readme.read_text() + "\n\n" + "".join(sections), encoding="utf-8")
-        assert readme.stat().st_size < 24000
+        assert readme.stat().st_size < 24000 + core_bytes(seat / "self")
     carry = seat / "carry.md"
     carry.write_text("é" * 1201 if oversized_carry else "next step", encoding="utf-8")
     result = cli(["molt", "--room", str(seat), "--carry", str(carry)])
@@ -197,7 +197,7 @@ def test_molt_previews_wake_pressure(body, monkeypatch, oversized_readme, oversi
     head = "Wake preview: the next boot of work with this carry (bytes shown, state):"
     # Every part of the next boot, the carry as its loom part, the total against the budget.
     assert head in table and table[-1] == "- no received wake: the loom's own parts are not counted"
-    assert table[-2].startswith("- total without letters ") and table[-2].endswith(" bytes, budget 24000")
+    assert table[-2].startswith("- total without letters ") and table[-2].endswith(f" bytes, budget {24000 + core_bytes(seat / 'self')}")
     readme = next(line for line in table if line.startswith("- threads/work/README.md: "))
     loom = int(next(line for line in table if line.startswith("- Loom: ")).split()[2])
     if oversized_readme:

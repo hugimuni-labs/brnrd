@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from brr.loom.runtime import compact
+from brr.loom.runtime.selfrepo import core_bytes
 from _step import write_thread
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -165,7 +166,7 @@ def test_the_verb_measures_the_cut_through_the_home_and_a_small_budget_moves_ent
     monkeypatch.setenv("LOOM_BUDGET_BYTES", "1000000")
     assert compact.main(["work", "--home", str(root), "--dry-run"]) == 0
     assert "shows whole at wake" in capsys.readouterr().out
-    monkeypatch.setenv("LOOM_BUDGET_BYTES", "22000")
+    monkeypatch.setenv("LOOM_BUDGET_BYTES", str(22000 - core_bytes(root / "self")))
     assert compact.main(["work", "--home", str(root), "--dry-run"]) == 0
     out = capsys.readouterr().out
     assert out.startswith("would move oldest ") and "of 29 entries of ## Now" in out and "cut at wake " in out

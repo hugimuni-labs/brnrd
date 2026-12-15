@@ -11,7 +11,7 @@ from brr.loom.runtime.lifecycle import main_snapshot
 from brr.loom.runtime.loom import _prepare
 from brr.loom.runtime.owners import letter_owners
 from brr.loom.runtime.project import sender_threads
-from brr.loom.runtime.selfrepo import git, room
+from brr.loom.runtime.selfrepo import core_bytes, git, room
 
 from _step import home_with_install, Loom, kill_bodies, mail, wait_until, write_thread
 
@@ -105,7 +105,7 @@ def test_owed_letters_that_do_not_fit_the_wake_arrive_at_the_first_boundary(tmp_
     ids = [inject_letter(root, to="thread:inbox", body=f"{n} " + "x" * 3000) for n in range(3)]
     facts = read_facts(home)
     letters = mail(root, facts, "inbox")
-    monkeypatch.setenv("LOOM_BUDGET_BYTES", str(base + 4500))
+    monkeypatch.setenv("LOOM_BUDGET_BYTES", str(base + 4500 - core_bytes(empty / "self")))
 
     prepared = _prepare(home, "s-aaaa-full", "inbox", 2, letters, sender_threads(facts), facts, "hand")
 
