@@ -47,6 +47,9 @@ class Shape:
     readme: dict[str, tuple[str, int, int]] = field(default_factory=dict)
     total: int = 0
     refused: str = ""
+    # README bytes on disk this wake does not show (cut_of), and the file's size.
+    cut: int = 0
+    disk: int = 0
 
 
 def split(wake: str, thread: str, own: tuple[str, ...] = ()) -> dict[str, str]:
@@ -146,7 +149,37 @@ def shape(wake: str, thread: str, disk: str) -> Shape:
     readme = f"threads/{thread}/README.md"
     if readme in parts:
         out.readme = readme_rows(parts[readme], disk)
+    if disk:
+        out.disk = len(disk.encode("utf-8"))
+        out.cut = cut_of(disk, parts.get(readme, ""))
     return out
+
+
+def _cut(shape_: Shape) -> str:
+    return f", {shape_.cut} of {shape_.disk} bytes on disk cut" if shape_.cut else ""
+
+
+def recipe_limit(clone: Path, added: int) -> int:
+    """The recipe's budget as ``run_wake`` gives it: the wake budget, plus the core's room
+    when no budget is pinned, less ``added`` bytes of loom parts around the recipe.
+
+    One derivation for the stop's table (:func:`render`), the unease line and the
+    compaction (``idle.readme_cut``). ValueError when the pinned budget is not a number.
+    """
+    from .selfrepo import core_room, wake_budget
+    return max(0, wake_budget() + core_room(clone) - added)
+
+
+def cut_of(disk: str, shown: str) -> int:
+    """README bytes on disk that a wake's README part (its heading line first) does not show.
+
+    The wake's own fold and cut notes are not the file's bytes (``idle._bytes_removed``).
+    An empty part shows nothing: the whole file is cut.
+    """
+    from .idle import _bytes_removed
+    if not shown:
+        return len(disk.encode("utf-8"))
+    return _bytes_removed(disk, shown.partition("\n")[2])
 
 
 def render(room: Path, thread: str, added: int, part: str | None = None) -> tuple[str, str]:
@@ -160,8 +193,7 @@ def render(room: Path, thread: str, added: int, part: str | None = None) -> tupl
     import os
     import subprocess
 
-    from .selfrepo import (_LEGACY_WAKE_RECEIPTS, _env_without_pin, core_room, default_loom_part,
-                           resolve_clone, wake_budget)
+    from .selfrepo import _LEGACY_WAKE_RECEIPTS, _env_without_pin, default_loom_part, resolve_clone
 
     room = Path(room)
     clone = resolve_clone(room)
@@ -171,7 +203,7 @@ def render(room: Path, thread: str, added: int, part: str | None = None) -> tupl
     env = _env_without_pin()
     env.pop("LOOM_PREVIEW", None)
     env.pop("LOOM_SIZES", None)
-    env["LOOM_BUDGET_BYTES"] = str(max(0, wake_budget() + core_room(clone) - added))
+    env["LOOM_BUDGET_BYTES"] = str(recipe_limit(clone, added))
     repos = room / "port" / "repos"
     if repos.is_file():
         env["LOOM_REPOS"] = str(repos)
@@ -220,7 +252,7 @@ def compare(before: Shape, now: Shape, budget: int) -> tuple[list[str], bool]:
         if (b_size, b_state) == (n_size, n_state) and not sub:
             continue
         worse |= rank(n_state) > rank(b_state)
-        rows.append(f"- {name}: {b_size} {b_state} → {n_size} {n_state}")
+        rows.append(f"- {name}: {b_size} {b_state} → {n_size} {n_state}" + (_cut(now) if name == readme else ""))
         rows.extend(sub)
     if crossed(before, now, budget):
         worse = True
@@ -245,18 +277,30 @@ def received(room: Path) -> Path:
     return Path(room) / "port" / RECEIVED
 
 
-def added(room: Path, before: Shape | None) -> int:
-    """The bytes of loom parts the recipe's budget was cut by at this body's wake.
+def reserved(room: Path | None) -> int | None:
+    """The bytes of loom parts ``run_wake`` took off the recipe's budget at this room's last wake.
 
-    ``port/sizes.json`` names them (briefing, generated, held: what run_wake took off the
-    recipe's budget, the cost line included); a port without it counts them as received.
+    ``port/sizes.json`` names them (briefing, generated, held, the cost line included).
+    None without one. The stop's table, the unease line and the compaction read this one
+    figure (``idle.readme_cut``), so they agree on the room the README has.
     """
+    if room is None:
+        return None
     try:
         parts = json.loads((Path(room) / "port" / "sizes.json").read_text(encoding="utf-8"))["parts"]
         if "briefing" in parts:
             return sum(int(parts.get(name, 0)) for name in ("briefing", "generated", "held"))
     except (OSError, ValueError, KeyError, TypeError):
         pass
+    return None
+
+
+def added(room: Path, before: Shape | None) -> int:
+    """The bytes of loom parts the recipe's budget was cut by at this body's wake
+    (:func:`reserved`); a port without ``sizes.json`` counts them as received."""
+    found = reserved(room)
+    if found is not None:
+        return found
     return sum(before.parts[name][0] for name in ADDED if name in before.parts) if before else 0
 
 
@@ -329,7 +373,7 @@ def full(room: Path, thread: str, part: str) -> str:
     readme = f"threads/{thread}/README.md"
     lines = [f"Wake preview: the next boot of {thread} with this carry (bytes shown, state):"]
     for name, (size, state_) in now.parts.items():
-        lines.append(f"- {name}: {size} {state_}")
+        lines.append(f"- {name}: {size} {state_}" + (_cut(now) if name == readme else ""))
         if name == readme:
             for title, (section, seen, total) in now.readme.items():
                 lines.append(f"  ## {title}: {section}" + (f", {seen} of {total} entries" if total else ""))

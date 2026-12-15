@@ -126,7 +126,8 @@ def test_an_entry_that_pushes_the_plan_out_holds_the_stop_once_with_that_row(bod
     reason = _stop(room)
     assert f"next boot of {thread} if you rest now" in reason
     readme = next(line for line in reason.splitlines() if line.startswith(f"- threads/{thread}/README.md:"))
-    assert readme.split(":", 1)[1].strip().endswith("folded") and " whole → " in readme
+    assert " whole → " in readme and readme.split(" whole → ", 1)[1].split(",")[0].endswith("folded")
+    assert readme.endswith(" bytes on disk cut")
     assert "  ## Plan: whole → folded, 5 → 0 of 6 entries" in reason
     assert "## Now" not in reason
     assert "- total without letters" in reason
@@ -139,6 +140,21 @@ def test_an_entry_that_pushes_the_plan_out_holds_the_stop_once_with_that_row(bod
     # A trim shows its own effect: back to whole is not worse, so it passes silently.
     _land(root, room, thread, rows)
     assert "next boot" not in _stop(room)
+
+
+def test_the_stop_table_and_the_unease_line_count_the_same_cut(body, monkeypatch):
+    """The room is one fact with one derivation: the stop's table and the unease line (and
+    the compaction, which reads the unease's count) give the same cut for the same README,
+    through the same budget (nextboot.recipe_limit) and the same count (nextboot.cut_of)."""
+    from brr.loom.runtime import idle
+    from brr.loom.runtime.home import Home
+    root, room, thread, rows = body
+    _land(root, room, thread, rows + _row(6, 2000))
+    before, now, _budget, _kept, _tree = nextboot._measure(room, thread)
+    assert now.cut > 0 and now.disk == len((room / "self" / "threads" / thread / "README.md").read_bytes())
+    # Nothing patched: the loom's parts around the recipe are what this room received.
+    assert idle.readme_cut(Home(root), [], thread, room / "self", room / "port", room)[:2] == (now.cut, now.disk)
+    assert f", {now.cut} of {now.disk} bytes on disk cut" in _stop(room)
 
 
 def test_a_next_boot_the_recipe_refuses_holds(body, monkeypatch):
