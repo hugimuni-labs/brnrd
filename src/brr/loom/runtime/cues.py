@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import time
 
+from .refusals import MARK
+
 #: An attempt started or judged within this many seconds keeps its goal from being stuck.
 FRESH = 3 * 86400.0
 
@@ -58,7 +60,8 @@ def _stuck(row: dict, found: dict, now: float | None = None) -> str:
 
 
 def _unstuck_demand(goal: str) -> str:
-    return (f"wish <w-id> --goal {goal} --because … --expect … --by … --cost …")
+    """The act that clears a stuck goal: an attempt linked to it."""
+    return f"wish <w-id> --goal {goal} --because … --expect … --by … --cost …"
 
 
 def goal_cues(home, body: str) -> str:
@@ -69,12 +72,13 @@ def goal_cues(home, body: str) -> str:
 
     facts = read_facts(home)
     rows, found = _rows(home, facts)
-    open_rows = [row for row in rows if not resolved(facts, body, row["id"], found, _stuck(row, found))]
+    stuck_since = {row["id"]: _stuck(row, found) for row in rows}
+    open_rows = [row for row in rows if not resolved(facts, body, row["id"], found, stuck_since[row["id"]])]
     if not open_rows:
         return ""
     lines = []
     for row in open_rows:
-        since = _stuck(row, found)
+        since = stuck_since[row["id"]]
         stuck = ""
         if since:
             stuck = ("stuck: no open attempt ever, a confirm is refused" if since == "never"
@@ -152,7 +156,7 @@ def confirm_goal(home, goal: str, by: str, body: str, why: str, now: float | Non
         when = "ever" if since == "never" else f"since {since}"
         raise ValueError(
             f"goal {goal}: no open attempt {when}, and none started or judged in the last 3 days. "
-            f"A wait does not clear a stuck goal. Try one: {_unstuck_demand(goal)}")
+            f"A wait does not clear a stuck goal; an attempt does.{MARK}brnrd runtime {_unstuck_demand(goal)}")
     return append(home, Fact(
         kind="goal.confirm", by=by, id=f"goal.confirm:{goal}:{body}",
         data={"goal": goal, "body": body, "why": why.strip()},
