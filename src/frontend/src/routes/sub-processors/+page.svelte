@@ -11,7 +11,7 @@
 	// again — this time because it is true, not because it was never checked.
 	// `docs/legal/dpa.md` §14 and Annex III carry the same fact; keep the two
 	// in step.
-	const LAST_UPDATED = '2026-07-31';
+	const LAST_UPDATED = '2026-12-15';
 </script>
 
 <svelte:head>
@@ -164,6 +164,32 @@
 										rel="noopener noreferrer">Telegram's privacy terms</a
 									>
 									before selecting this channel.
+								</td>
+							</tr>
+
+							<tr>
+								<td class="border-r border-stone-700 px-3 py-3">
+									<strong class="text-stone-200">Apple</strong>
+									<br />
+									<span class="text-xs text-ink-quiet">Apple Inc., United States</span>
+								</td>
+								<td class="border-r border-stone-700 px-3 py-3">
+									Delivery of push notifications to the iPhone app, through the Apple Push
+									Notification service
+								</td>
+								<td class="border-r border-stone-700 px-3 py-3">
+									Device push token; the kind of notice with a generic sentence; letter and
+									reference identifiers. Never the text of a message.
+								</td>
+								<td class="px-3 py-3">
+									No transfer basis is in place yet. Push notifications stay off until one is
+									(pending legal review). Contract:
+									<a
+										href="https://developer.apple.com/support/terms/apple-developer-program-license-agreement/"
+										class="text-sky-400 underline"
+										target="_blank"
+										rel="noopener noreferrer">Apple Developer Program License Agreement</a
+									>.
 								</td>
 							</tr>
 						</tbody>
