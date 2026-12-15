@@ -16,6 +16,7 @@ from .home import atomic_write, home_of_room, mint
 from .pausing import describe
 from .waits import GRAMMAR
 from .port import CLOCK, Boundary, PortError, answered, clock, parse_boundary
+from .providers import harness
 
 _HEADER_LINE = re.compile(rf"<!-- port (\S+) gen (\d+)(?: · {CLOCK})? · owed([^>]*)-->")
 _ITEM_LINE = re.compile(r"^- (\S+) · from \S+ · reply \S+")
@@ -59,7 +60,7 @@ def _cache_access(stdin_text: str) -> str:
     Authentication alone cannot tell whether a subscription is using paid
     credits. Read the CLI's own cache-write buckets rather than guessing.
     """
-    if os.environ.get('BRNRD_BODY_SHELL') != 'claude':
+    if harness(os.environ.get('BRNRD_BODY_SHELL') or '') != 'claude':
         return ''
     try:
         path = Path(json.loads(stdin_text)['transcript_path'])

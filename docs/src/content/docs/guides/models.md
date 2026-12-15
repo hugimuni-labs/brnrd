@@ -143,6 +143,39 @@ Session resume, model attestation and monthly quota/spend collection remain
 unavailable. Unknown capacity does not imply unlimited usage; Mistral
 subscriptions include a monthly usage allowance.
 
+## Other providers on the Claude harness
+
+A loom body can run Claude Code against another key or endpoint. Each provider
+below is its own body with its own fuel gauge, so an empty Claude week does not
+hold it. It appears only after `loom/providers.toml` in the loom home names its
+key, as `env:`, `file:` or `command:`. The key is read at each use and not
+stored.
+
+```ini
+opencode-go.key = "env: OPENCODE_API_KEY"
+opencode-go.model = "deepseek-v4.1-flash"
+anthropic-api.key = "file: ~/.config/brnrd/anthropic-api-key"
+anthropic-api.budget_usd = 100
+```
+
+| Body | Runs on | Default model | Fuel reading |
+| --- | --- | --- | --- |
+| `anthropic-api` | Anthropic's API, for example the monthly credits of a Max plan | `claude-sonnet-5-5` | list price of this body's own requests this calendar month against `budget_usd` (100) |
+| `opencode-go` | [OpenCode Go](https://opencode.ai/docs/go/) | `deepseek-v4.1-flash` | 5-hour, week and month, from Go's usage endpoint |
+| `deepseek` | DeepSeek's Anthropic-compatible API | `deepseek-flash` | balance against `budget_usd`; `unmetered` without one |
+| `openrouter` | [OpenRouter](https://openrouter.ai/docs/guides/coding-agents/claude-code-integration) | `z-ai/glm-5.3:free` | the key's limit, or this month's use against `budget_usd` |
+
+Ask for one as `opencode-go` or `opencode-go/<model>`: in a thread's seat
+(`body:`), in `loom/preferences.toml`, or in a wake word. brnrd does not move
+work onto one by itself unless your quota or spend preferences name it. The
+optional `url` and `usage_url` fields point a provider at another address.
+
+Claude Code is tested by Anthropic against Anthropic's models. On another model,
+tool use and cache discounts can differ, so measure one short wake before giving
+it long work. Each provider's terms are yours to accept. The `anthropic-api`
+count covers only what this loom ran, and its month is the calendar month, not
+your billing cycle.
+
 ## Escalate and downshift
 
 A resident can hand a hard continuation to a stronger local Core after it has

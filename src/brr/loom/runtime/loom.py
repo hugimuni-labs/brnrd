@@ -2086,7 +2086,9 @@ def _park_notice(home, facts, thread, leased, park, letters, *, held=False):
 
 
 def _subscription_name(shell):
-    return {"claude": "Claude", "codex": "Codex", "grok": "Grok", "vibe": "Vibe"}.get(shell, shell)
+    return {"claude": "Claude", "codex": "Codex", "grok": "Grok", "vibe": "Vibe",
+            "anthropic-api": "Anthropic API", "opencode-go": "OpenCode Go",
+            "deepseek": "DeepSeek", "openrouter": "OpenRouter"}.get(shell, shell)
 
 
 def _continue_targets(home, facts, thread, leased):
