@@ -415,19 +415,20 @@
 						with, use the GitHub gate or a self-hosted daemon instead.
 					</li>
 					<li>
-						<strong class="text-stone-200">Apple</strong> — only if you use the iPhone app and allow notifications.
-						We send Apple's push service your device's push token and a short notice saying what kind
-						of thing is waiting, with letter and reference identifiers, never the text of a message. Apple
-						Inc. processes this in the United States; the transfer relies on standard contractual clauses
-						(GDPR Art. 46(2)(c)). The app keeps a sign-in key in the phone's Keychain. Pictures you choose
-						to attach or share are uploaded as part of your message.
+						<strong class="text-stone-200">Apple</strong> — push notifications for the iPhone app. No
+						basis for transferring this data to the United States is in place yet, so push notifications
+						stay off until one is (pending legal review). Once on, and only if you allow notifications,
+						we would send Apple Inc.'s push service your device's push token and a short notice saying
+						what kind of thing is waiting, with letter and reference identifiers, never the text of a
+						message. The app keeps a sign-in key in the phone's Keychain. Pictures you choose to attach
+						or share are uploaded as part of your message.
 					</li>
 				</ul>
 				<p class="mt-2">
 					Notably absent, and deliberately so: no analytics provider, no email delivery service, no
 					advertising network, no customer-data platform, and no AI model provider. The only
-					external hosts the backend contacts at all are GitHub's, Stripe's, Telegram's and Apple's
-					push service.
+					external hosts the backend contacts at all are GitHub's, Stripe's, Telegram's and, once
+					push notifications are on, Apple's push service.
 				</p>
 			</section>
 

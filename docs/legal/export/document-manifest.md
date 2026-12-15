@@ -13,7 +13,7 @@ Hash snapshot:
 
 - Date: 2026-12-15
 - Source revision (parent of this pin update):
-  `0424673263678b5ffce97e1be858cae52ac8968c`
+  `818a8d771900bafc004249e1b7fa2d04812a09a8`
 - Algorithm: SHA-256 over raw repository file bytes
 - Machine-readable list: [`SHA256SUMS`](SHA256SUMS)
 - Verification from the repository root:
@@ -41,12 +41,12 @@ hashes below remain authoritative for the snapshot if a deployed page changes.
 | Terms of Service — exact current acceptance pin | [`src/brnrd/legal/tos-2026-07-24-r3.txt`](../../../src/brnrd/legal/tos-2026-07-24-r3.txt) | `3a752022d307f241f07a3cc0ff8401b0f66d06124e1bc9d50e9d003db311760b` |
 | Hosted-Execution Beta Terms — rendered source | [`src/frontend/src/routes/beta-hosted-execution/+page.svelte`](../../../src/frontend/src/routes/beta-hosted-execution/+page.svelte) | `c4d1b6fbd6f6537ff6b0df82ab6bb30a767e2ad8279ef1f0cc678e9a88cbb24c` |
 | Hosted-Execution Beta Terms — exact current acceptance pin | [`src/brnrd/legal/hosted-execution-2026-07-08.txt`](../../../src/brnrd/legal/hosted-execution-2026-07-08.txt) | `4c6b86ba299b9f37b5b1ec5eabe1632919f8a359fea7b6e83408bad70260d94e` |
-| Privacy Notice | [`src/frontend/src/routes/privacy/+page.svelte`](../../../src/frontend/src/routes/privacy/+page.svelte) | `67044bed7fdf67557d35792a976f9cee02ebb5defd23175f28f8d73786ba05fa` |
+| Privacy Notice | [`src/frontend/src/routes/privacy/+page.svelte`](../../../src/frontend/src/routes/privacy/+page.svelte) | `038973669abf96a0be8dda2b6e43416458c84663ef488cd227521f7cd2983902` |
 | Legal Notice / *mentions légales* | [`src/frontend/src/routes/legal-notice/+page.svelte`](../../../src/frontend/src/routes/legal-notice/+page.svelte) | `d0f996654db687200b29d648510f1482bd8dfe05a667def38119999e4ba32c2b` |
 | K-bis-backed company and host facts rendered by the Legal Notice | [`src/frontend/src/lib/legalNotice.ts`](../../../src/frontend/src/lib/legalNotice.ts) | `e2fc3b4c0c956e35f151c6bd52cc5f256b1f123e2b50574a6794280c0b1d6d20` |
-| Sub-processor list | [`src/frontend/src/routes/sub-processors/+page.svelte`](../../../src/frontend/src/routes/sub-processors/+page.svelte) | `50b7317ff80a0bae259271d35904a2c9ae520ad685555b08e7aff54afd2e2f08` |
-| Data Processing Agreement | [`docs/legal/dpa.md`](../dpa.md) | `0af86572e78e7c747e0a85d548b85d2088e47026c282bd8b61780ff202471a80` |
-| Article 30 record of processing | [`docs/legal/art-30-record.md`](../art-30-record.md) | `a05a72ec5ad1050457907accc24e1ab36997cd46fb0fd7d18fc2c091f529375c` |
+| Sub-processor list | [`src/frontend/src/routes/sub-processors/+page.svelte`](../../../src/frontend/src/routes/sub-processors/+page.svelte) | `a80f5fd870a7620cc2ed76724cad173d8553f94c46c9a53c589c76f59ff4f0b2` |
+| Data Processing Agreement | [`docs/legal/dpa.md`](../dpa.md) | `f8b43ecfed592cd93361adb22a189413c2b04eb9bed94a33c3c4fea0b8d075be` |
+| Article 30 record of processing | [`docs/legal/art-30-record.md`](../art-30-record.md) | `54e43fa4a540150a6de12684b8627057d4364b5b09f2f7bab26f018f44aa7c43` |
 | Driven data-flow and trust inventory | [`SECURITY.md`](../../../SECURITY.md) | `bbf16df63b52bdf49b8793223047a5fa6177fe7720bc092bcc56489892d32a99` |
 | Pricing and offer page | [`src/frontend/src/routes/pricing/+page.svelte`](../../../src/frontend/src/routes/pricing/+page.svelte) | `58306d9c2a98484ff35edbf537ecc27f051706b8e9cec09b98b001e3c62f94ed` |
 | MIT license | [`LICENSE`](../../../LICENSE) | `3101d42b24f94e634de450ea11eca86b144900590896948376f67936acf02d92` |

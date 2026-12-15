@@ -182,19 +182,14 @@
 									reference identifiers. Never the text of a message.
 								</td>
 								<td class="px-3 py-3">
-									Standard Contractual Clauses (GDPR Art. 46(2)(c)), as stated in
-									<a
-										href="https://www.apple.com/legal/privacy/en-ww/"
-										class="text-sky-400 underline"
-										target="_blank"
-										rel="noopener noreferrer">Apple's Privacy Policy</a
-									>. Contract:
+									No transfer basis is in place yet. Push notifications stay off until one is
+									(pending legal review). Contract:
 									<a
 										href="https://developer.apple.com/support/terms/apple-developer-program-license-agreement/"
 										class="text-sky-400 underline"
 										target="_blank"
 										rel="noopener noreferrer">Apple Developer Program License Agreement</a
-									>. Used only if you use the iPhone app and allow notifications.
+									>.
 								</td>
 							</tr>
 						</tbody>
