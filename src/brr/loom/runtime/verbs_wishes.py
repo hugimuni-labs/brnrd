@@ -1367,6 +1367,49 @@ def add_wishes_parsers(subparsers):
     parser.set_defaults(func=cmd_wishes)
 
 
+def _body_key(room: Path) -> str:
+    from .port import PortError, parse_boundary
+    path = room / "port" / "in" / "boundary.md"
+    if not path.is_file():
+        raise ValueError("goal --confirm needs this body's boundary")
+    try:
+        parsed = parse_boundary(path.read_text())
+    except PortError as exc:
+        raise ValueError("goal --confirm needs this body's boundary") from exc
+    if not parsed.strand or not parsed.gen:
+        raise ValueError("goal --confirm needs this body's boundary")
+    return f"{parsed.strand}:{parsed.gen}"
+
+
+def _confirm_goal(args) -> None:
+    if not args.confirm:
+        raise ValueError("goal: --confirm records this body's confirm")
+    if not args.why or not str(args.why).strip():
+        from .cues import DEMAND
+        raise ValueError(DEMAND)
+    from .cues import confirm_goal
+    from .verbs_loom import _room
+    home, by, _thread = _context(args)
+    confirm_goal(home, args.goal, by, _body_key(_room(args.room)), args.why)
+    print(args.goal)
+
+
+def _goal(argv: list[str]) -> int:
+    parser = Parser(verb="goal", prog="brnrd runtime goal")
+    _arguments(parser)
+    parser.add_argument("goal", help="the active goal's file name under goals/")
+    parser.add_argument("--confirm", action="store_true",
+                        help="record that one goal's route only waits, for this body, with --why")
+    parser.add_argument("--why", default=None,
+                        help="what the route waits on and on whom")
+    args = parser.parse_args(argv)
+    try:
+        _confirm_goal(args)
+    except ValueError as exc:
+        return refuse("goal", exc)
+    return 0
+
+
 def _wish(argv):
     parser = Parser(verb="wish", prog="python -m brr.loom.runtime wish")
     _wish_arguments(parser)
