@@ -711,7 +711,11 @@ def _sleep_shell(path: Path, *, seconds: float = 1) -> None:
         f"time.sleep({seconds})\n"
         "d=Path(os.environ['BRR_OUTBOX_DIR'])\n"
         "e=os.environ['BRR_EVENT_ID']\n"
-        "(d/'reply.md').write_text('---\\nevent: '+e+'\\n---\\nafter sleep\\n')\n",
+        # Renamed into place: the daemon scans every tick, and refuses and deletes
+        # a reply it reads between the open and the write.
+        "t=d/'.reply.tmp'\n"
+        "t.write_text('---\\nevent: '+e+'\\n---\\nafter sleep\\n')\n"
+        "t.rename(d/'reply.md')\n",
         encoding="utf-8")
     path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
