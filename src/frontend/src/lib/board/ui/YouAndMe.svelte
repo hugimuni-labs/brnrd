@@ -128,7 +128,7 @@
 	// the first words of the letter a reply answers, on one line; null when it is not known
 	const quoted = (re: string) => {
 		const words = String(answered(re)?.body ?? '')
-			.replace(/^ask w-[a-z0-9]{12} from \S+?: /, '')
+			.replace(/^ask w-[a-z0-9]{12,} from \S+?: /, '')
 			.replace(/\s+/g, ' ')
 			.trim();
 		return words || null;
