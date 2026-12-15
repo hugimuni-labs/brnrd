@@ -81,7 +81,7 @@ def identity_note(self_dir: Path) -> str:
     every wake then reads ``core/identity.md`` whole, from that clone.
     """
     return (f"{self_dir / 'core' / 'identity.md'} says who brnrd is. Edit it or replace it, "
-            f"then commit the change in {self_dir}; brnrd reads it again each time it starts work.")
+            f"then save it: brnrd keeps the history of {self_dir}, and reads it again each time it starts work.")
 
 
 def _env_without_pin() -> dict[str, str]:

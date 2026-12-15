@@ -34,6 +34,8 @@ def no_harness_on_path(monkeypatch):
 def no_gh_login(monkeypatch):
     """Setup's GitHub offers see no gh login unless a test gives one; this Mac's gh would make it create repos."""
     monkeypatch.setattr(setup_channel, '_gh_login', lambda: (None, 'needs gh signed in'))
+    # The cloud door's own sign-in: on unless a test signs gh out.
+    monkeypatch.setattr(setup_channel, '_gh_signed_in', lambda: True)
 
 
 @pytest.fixture(autouse=True)
@@ -1192,6 +1194,21 @@ def test_cloud_app_offer_follows_pairing(tmp_path, monkeypatch, capsys, outcome)
     assert (setup_channel.LATER['app'] in lines) == (outcome != 'paired')
 
 
+@pytest.mark.parametrize('signed_in', [False, True])
+def test_the_cloud_door_and_the_app_start_off_when_gh_is_signed_out(tmp_path, monkeypatch, capsys, signed_in):
+    import io
+    paired = []
+    monkeypatch.setattr(setup_channel, '_gh_signed_in', lambda: signed_in)
+    monkeypatch.setattr(setup_channel, '_choose_body', lambda home: False)
+    monkeypatch.setattr(setup_channel, 'pair', lambda home, kind, *a, **kw: paired.append(kind) or f'{kind}:local')
+    monkeypatch.setattr('sys.stdin', io.StringIO('\n\n\n'))
+    assert setup_channel.main(['--home', str(tmp_path), '--person', 'ada', '--wait', '0']) == 0
+    out = capsys.readouterr().out
+    assert ('relay' in paired) == signed_in
+    assert 'web' in paired
+    assert ('need no account' in out) == (not signed_in)
+
+
 def test_an_own_bot_setup_offers_only_the_backup(tmp_path):
     from brr.loom.runtime.selfrepo import init_self
     home = home_at(tmp_path)
@@ -1620,9 +1637,9 @@ def test_failed_fuel_read_explains_sign_in_and_cannot_keep_the_default(
     monkeypatch.setattr(usage, '_refresh', refresh)
     monkeypatch.setattr('sys.stdin', io.StringIO('\n'))
     monkeypatch.setattr(setup_channel, '_choose_doors', lambda *_: [])
-    assert setup_channel.main(['channel', '--home', str(tmp_path)]) == 0
+    assert setup_channel.main(['channel', '--home', str(tmp_path), '--wait', '0']) == 0
     words = capsys.readouterr().out
-    reason = collector_error or "couldn't check its fuel"
+    reason = collector_error or "couldn't check that it is signed in and has use left"
     assert f"claude: {reason}; if it isn't signed in: run claude, then /login" in words
     assert 'installed, not signed in:' not in words
     assert ':  left' not in words
