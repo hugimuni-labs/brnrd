@@ -555,12 +555,84 @@ def _board_line(home: Path | None) -> str:
     return f"board: {url}"
 
 
+_START_FAILURE = "last-start.json"
+_RECEIPT_KEYS = ("interpreter", "brnrd", "home", "body", "forge", "service", "entry",
+                 "kept environment", "replaced", "current", "pid")
+
+
+def first_error(text: str) -> str:
+    """The first line of a start's output that is not one of the install receipt's rows."""
+    for line in text.splitlines():
+        line = line.strip()
+        if line and not line.startswith(tuple(f"{key}:" for key in _RECEIPT_KEYS)):
+            return line
+    return ""
+
+
+def _record_start(home: Path, reason: str | None) -> None:
+    """Keep why the last start failed, where `status` reads; a start that worked clears it."""
+    path = home / "loom" / _START_FAILURE
+    try:
+        if reason is None:
+            path.unlink(missing_ok=True)
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%MZ")
+        path.write_text(json.dumps({"at": stamp, "reason": reason}), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _last_start_line(home: Path | None) -> str:
+    if home is None:
+        return ""
+    try:
+        data = json.loads((home / "loom" / _START_FAILURE).read_text(encoding="utf-8"))
+        return f"last start: failed at {data['at']}: {data['reason']}"
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
+
+
+class _Tee:
+    def __init__(self, out, copy):
+        self.out, self.copy = out, copy
+
+    def write(self, text):
+        self.copy.write(text)
+        return self.out.write(text)
+
+    def flush(self):
+        self.out.flush()
+
+    def __getattr__(self, name):
+        return getattr(self.out, name)
+
+
+def _tracked_start(verb: str, rest: list[str], call, *, agents_home, system) -> int:
+    """Run an install/start/restart and record its first error, or clear the record on success."""
+    import io
+    from contextlib import redirect_stdout
+    seen = io.StringIO()
+    with redirect_stdout(_Tee(sys.stdout, seen)):
+        code = call()
+    try:
+        flag = rest[rest.index("--home") + 1] if "--home" in rest else None
+        home, _ = _service_home(flag, agents_home=agents_home, system=system)
+    except (SystemExit, IndexError, OSError):
+        return code
+    _record_start(home, None if code == 0 else (first_error(seen.getvalue()) or _NOT_RUNNING))
+    return code
+
+
 def _print_status(*, state: str, pid: int | None, home: Path | None) -> None:
     print(f"state: {state}")
     print(f"pid: {pid if pid else '-'}")
     print(f"home: {home if home else '-'}")
     print(_body_line(home))
     print(_board_line(home))
+    failed = _last_start_line(home)
+    if failed:
+        print(failed)
     from .memory import held
     hold = held(home)
     if hold:
@@ -995,12 +1067,16 @@ def main(
     if verb == "where":
         return cmd_where(rest)
     if verb == "install":
-        return _install(rest, **shared)
+        return _tracked_start(verb, rest, lambda: _install(rest, **shared),
+                              agents_home=agents_home, system=system)
     if verb == "start":
-        return _start(**shared)
+        return _tracked_start(verb, rest, lambda: _start(**shared),
+                              agents_home=agents_home, system=system)
     if verb == "restart":
-        code = _stop(run=run, agents_home=agents_home, system=system, sleep=sleep)
-        return code if code else _start(**shared)
+        def again():
+            code = _stop(run=run, agents_home=agents_home, system=system, sleep=sleep)
+            return code if code else _start(**shared)
+        return _tracked_start(verb, rest, again, agents_home=agents_home, system=system)
     if verb == "stop":
         return _stop(run=run, agents_home=agents_home, system=system, sleep=sleep)
     if verb == "status":

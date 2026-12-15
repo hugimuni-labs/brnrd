@@ -130,7 +130,7 @@ def test_setup_only_suggests_adding_doors_once(tmp_path, monkeypatch, capsys):
     assert capsys.readouterr().out.count('brnrd setup channel') == 1
 
 
-def test_setup_prints_service_receipt_only_on_failure(tmp_path, monkeypatch, capsys):
+def test_setup_keeps_the_service_receipt_off_the_screen(tmp_path, monkeypatch, capsys):
     from brr.loom.runtime import service
     home = home_at(tmp_path)
     before = setup_channel._loom_settings(home)
@@ -141,9 +141,9 @@ def test_setup_prints_service_receipt_only_on_failure(tmp_path, monkeypatch, cap
         return code
 
     monkeypatch.setattr(service, 'main', run)
-    with pytest.raises(ValueError, match='brnrd could not start'):
+    with pytest.raises(ValueError, match='brnrd did not start'):
         setup_channel._run_loom(home, before)
-    assert 'pid: test service receipt' in capsys.readouterr().out
+    assert 'pid: test service receipt' not in capsys.readouterr().out
     code = 0
     setup_channel._run_loom(home, before)
     out = capsys.readouterr().out
