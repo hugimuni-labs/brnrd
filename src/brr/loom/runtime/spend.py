@@ -19,6 +19,7 @@ import time
 from pathlib import Path
 
 from .ledger import kind_facts
+from .providers import harness
 
 WEIGHTS = {"input": 1.0, "output": 5.0, "cache_read": 0.1, "cache_creation": 1.25}
 
@@ -247,7 +248,7 @@ def thread_spent(home, facts, thread: str) -> int | None:
             strands[lease.data.get("strand")] = lease.data.get("shell")
     total, known = 0.0, False
     for strand, shell in strands.items():
-        reader = READERS.get(str(shell))
+        reader = READERS.get(harness(str(shell)))
         if reader and strand:
             known = True
             total += reader(home.room(strand))
@@ -315,6 +316,7 @@ def door(home, opener: str) -> str:
 def body_spent(room: Path, shell: str) -> tuple[int | None, int | None]:
     """``(this body, its boot)``: the newest session's weighted total, and its first
     message's (the wake read in, before the first act). None where unknown."""
+    shell = harness(shell)
     if shell == "codex":
         try:
             text = (Path(room) / "port" / "body.log").read_text(errors="replace")

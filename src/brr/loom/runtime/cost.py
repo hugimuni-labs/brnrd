@@ -32,6 +32,7 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .providers import harness
 from .spend import WEIGHTS, claude_projects, codex_home, format_tokens
 
 KINDS = ("input", "output", "cache_read", "cache_write")
@@ -275,7 +276,7 @@ def wish_cost(home, facts, ident: str, *, until: str | None = None, found: dict 
 
 def _count(home, strand, seat, window, rows, usage, unread, lost) -> None:
     """One body into the sums: read, or named as a shell with no reader or a record that is gone."""
-    reader = READERS.get(seat["shell"])
+    reader = READERS.get(harness(seat["shell"]))
     if reader is None:
         unread.add(seat["shell"] or "unknown")
         rows.append({"strand": strand, **seat, "usage": None, "why": "no reader"})
