@@ -55,6 +55,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -859,11 +860,11 @@ class Reaper:
                 continue
             try:
                 if key(room) in reaped:
-                    self._remove(room, "room", room.name, done=True)
+                    self._remove(room, "room", room.name, done=True, facts=facts)
                     continue
                 why = room_kept(home, facts, room.name, now, settled=settled, holding=holding, seen=seen)
                 if not why:
-                    self._remove(room, "room", room.name)
+                    self._remove(room, "room", room.name, facts=facts)
                     gone += 1
                     continue
             except Exception as exc:
@@ -970,7 +971,209 @@ class Reaper:
     def _key(self, path: Path) -> str:
         return str(path.resolve().relative_to(self.home.root.resolve()))
 
-    def _remove(self, path: Path, what: str, strand: str, done: bool = False, why: str = "") -> None:
+    def _live_ownership(self, facts) -> tuple[set[int], set[int]]:
+        """Groups and sessions that still belong to a live room or a live body.
+
+        A room whose body holds ``.body`` blames its pause record. A recorded
+        ``body.started`` pid that is still alive under the lstart written at
+        start (loom.py ``_hand_started``) names its real group and session.
+        This reaper's own group and session are always live.
+        """
+        from brr import pause
+        from .loom import _ps_field, body_alive
+        live_pgid: set[int] = set()
+        live_sid: set[int] = set()
+        try:
+            live_pgid.add(os.getpgid(0))
+            live_sid.add(os.getsid(0))
+        except OSError:
+            pass
+        rooms = self.home.root / "rooms"
+        if rooms.is_dir():
+            for room in sorted(rooms.iterdir()):
+                if not room.is_dir() or room.name.startswith("."):
+                    continue
+                records = pause.read_paused_record(room / "port")
+                if not body_alive(room):
+                    continue
+                groups, sessions = pause.recorded_ownership(records)
+                live_pgid |= groups
+                live_sid |= sessions
+        for fact in facts:
+            if fact.kind != "body.started":
+                continue
+            try:
+                pid = int(fact.data.get("pid"))
+            except (TypeError, ValueError):
+                continue
+            if pid <= 1 or pause.process_gone(pid):
+                continue
+            if _ps_field(pid, "lstart") != fact.data.get("lstart"):
+                continue
+            try:
+                live_pgid.add(os.getpgid(pid))
+                live_sid.add(os.getsid(pid))
+            except OSError:
+                live_pgid.add(pid)
+                live_sid.add(pid)
+        return live_pgid, live_sid
+
+    def _end_members(self, victims: list[int], groups: set[int], what: str) -> None:
+        """Continue, then terminate the given pids and groups, SIGKILL survivors."""
+        from brr import pause
+        for sig in (signal.SIGCONT, signal.SIGTERM):
+            for group in groups:
+                try:
+                    os.killpg(group, sig)
+                except OSError:
+                    pass
+            for pid in victims:
+                try:
+                    os.kill(pid, sig)
+                except OSError:
+                    pass
+        deadline = time.monotonic() + 0.4
+        while time.monotonic() < deadline:
+            if all(pause.process_gone(pid) for pid in victims):
+                break
+            time.sleep(0.05)
+        for group in groups:
+            try:
+                os.killpg(group, signal.SIGKILL)
+            except OSError:
+                pass
+        for pid in victims:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+        self.log(self.home, f"reap: ended {what}: " + ", ".join(str(pid) for pid in sorted(victims)))
+
+    def _end_room_processes(self, room: Path, facts) -> None:
+        """End the running and stopped members of a dead room's body groups and sessions.
+
+        Recorded ownership comes from the room's pause record (``owned_stopped``
+        refuses a reused leader pid) and from each ``body.started`` fact of the
+        strand, whose body is its own session and group. A group or session
+        whose leader is alive under another lstart than the one recorded at
+        start is skipped as a reused pid. Groups and sessions of a live room or
+        live body are subtracted from the live sets of the whole home, the same
+        exclusions ``_sweep_stopped`` keeps.
+        """
+        from brr import pause
+        from .loom import _ps_field
+        snapshot = pause.list_all_processes()
+        records = pause.read_paused_record(room / "port")
+        groups, sessions = pause.recorded_ownership(records)
+        dead_groups, dead_sessions = pause.owned_stopped(records, groups, sessions, snapshot)
+        for fact in facts:
+            if fact.kind != "body.started" or fact.data.get("strand") != room.name:
+                continue
+            try:
+                pid = int(fact.data.get("pid"))
+            except (TypeError, ValueError):
+                continue
+            if pid <= 1:
+                continue
+            started = _ps_field(pid, "lstart")
+            if started is not None and started != fact.data.get("lstart"):
+                continue  # the pid now belongs to another process
+            dead_groups.add(pid)
+            dead_sessions.add(pid)
+        live_pgid, live_sid = self._live_ownership(facts)
+        dead_groups -= live_pgid
+        dead_sessions -= live_sid
+        if not dead_groups and not dead_sessions:
+            return
+        victims: list[int] = []
+        for proc in snapshot:
+            if proc.pid <= 1 or proc.pid == os.getpid():
+                continue
+            try:
+                pgid, sid = os.getpgid(proc.pid), os.getsid(proc.pid)
+            except OSError:
+                continue
+            if pgid in live_pgid or sid in live_sid:
+                continue
+            if pgid in dead_groups or sid in dead_sessions:
+                victims.append(proc.pid)
+        if victims:
+            self._end_members(victims, dead_groups, f"room {room.name} bodies")
+
+    def _end_room_jobs(self, room: Path, facts) -> None:
+        """End job sessions started from this room that no open wait still names.
+
+        A job's wait is open while its wish's park is live and unresolved
+        (settled, cleared or expired parks are not in ``waits.live`` or have an
+        outcome). The leader's command must still name the job's exit path, so
+        a reused pid is never signalled.
+        """
+        from brr import pause
+        from . import waits
+        from .wishes import wishes
+        writer = f"strand:{room.name}"
+        jobs: list[tuple[int, str]] = []
+        for fact in facts:
+            if fact.kind != "wish.read" or fact.by != writer:
+                continue
+            wait = fact.data.get("wait") or {}
+            job = wait.get("job")
+            if not isinstance(job, dict) or job.get("install") != self.home.install_id():
+                continue
+            try:
+                pid = int(job.get("pid"))
+            except (TypeError, ValueError):
+                continue
+            if pid > 1:
+                jobs.append((pid, str(wait.get("on") or "").removeprefix("file:")))
+        if not jobs:
+            return
+        found = wishes(facts)
+        now = datetime.now(timezone.utc)
+        open_pids: set[int] = set()
+        for wish, read in waits.live(found):
+            job = (read.get("wait") or {}).get("job")
+            if not isinstance(job, dict) or job.get("install") != self.home.install_id():
+                continue
+            try:
+                pid = int(job.get("pid"))
+            except (TypeError, ValueError):
+                continue
+            if waits.outcome(wish, read, facts, found, {}, now, home=self.home) is None:
+                open_pids.add(pid)
+        snapshot = pause.list_all_processes()
+        by_pid = {proc.pid: proc for proc in snapshot}
+        for pid, exit_path in jobs:
+            if pid in open_pids:
+                continue
+            proc = by_pid.get(pid)
+            if proc is not None and exit_path not in proc.command:
+                continue  # the pid was reused by another process
+            members: list[int] = []
+            for other in snapshot:
+                if other.pid <= 1 or other.pid == os.getpid():
+                    continue
+                try:
+                    if os.getsid(other.pid) == pid:
+                        members.append(other.pid)
+                except OSError:
+                    continue
+            if proc is not None and proc.pid not in members:
+                try:
+                    if os.getpgid(proc.pid) == pid:
+                        members.append(proc.pid)
+                except OSError:
+                    pass
+            if members:
+                self._end_members(members, {pid}, f"job {pid} from room {room.name}")
+
+    def _remove(self, path: Path, what: str, strand: str, done: bool = False, why: str = "",
+                facts=None) -> None:
+        if what == "room":
+            from .ledger import read_facts
+            known = read_facts(self.home) if facts is None else facts
+            self._end_room_processes(path, known)
+            self._end_room_jobs(path, known)
         for repo in unlend(self.home, path):  # before the fact: a borrower that cannot be raises and keeps the path
             self.log(self.home, f"unlent {path}: {repo} now holds its own objects")
         if not done:

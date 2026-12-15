@@ -971,9 +971,14 @@ def _collect_exit(body: Body) -> int | None:
     if body.proc is None:
         return None
     try:
-        return body.proc.wait(timeout=0.1)
+        code = body.proc.wait(timeout=0.1)
     except subprocess.TimeoutExpired:
         pass
+    else:
+        # The body exited on its own; anything it left in its own process group
+        # is now an orphan, not a job (jobs run in their own sessions).
+        _end_group(body.proc.pid)
+        return code
     try:
         # Continue, then kill, so a stopped member of this group does not stay in state T.
         os.killpg(body.proc.pid, signal.SIGCONT)
@@ -1119,7 +1124,8 @@ def _end_group(pid: int) -> None:
     deadline = time.monotonic() + 0.4
     while time.monotonic() < deadline:
         try:
-            os.kill(pid, 0)
+            # The group outlives its leader while any member is still there.
+            os.killpg(pid, 0)
         except OSError:
             break
         time.sleep(0.05)
