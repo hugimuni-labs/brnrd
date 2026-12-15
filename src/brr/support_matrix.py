@@ -179,7 +179,7 @@ def door(slug: str) -> Door:
 
 
 def shipped_status(target: Door | str) -> str:
-    """"Can a self-hoster get this running today?" — ``"live"`` once the
+    """ "Can a self-hoster get this running today?" — ``"live"`` once the
     gate's code exists on ``main``, ``"soon"`` otherwise. This is what the
     docs page's shelf renders."""
     d = target if isinstance(target, Door) else door(target)
@@ -187,7 +187,7 @@ def shipped_status(target: Door | str) -> str:
 
 
 def hosted_status(target: Door | str, settings: _SettingsLike) -> str:
-    """"Is brnrd.dev's own backend wired up for this today?" — reads live
+    """ "Is brnrd.dev's own backend wired up for this today?" — reads live
     ``Settings`` for doors brnrd.dev's backend actually mediates. This is
     what the app landing's shelf renders.
 
@@ -215,13 +215,9 @@ def hosted_status(target: Door | str, settings: _SettingsLike) -> str:
 # Shells
 # ---------------------------------------------------------------------------
 
-# Shell availability is local (the CLI must be on PATH); the landing lists
-# bundled integrations, not a claim about a visitor's installed tools. Keep
-# this label map and the frontend shelf aligned with the Core registry.
-# Insertion order is popularity (claude, codex, grok, vibe), not quality
-# and not cost.
-# test_bundled_shells_are_all_labeled catches a newly bundled shell that
-# has not reached the support surface yet.
+# Human display labels only. Shell and core membership comes from both runner
+# registries below; an unknown shell falls back to its registry id.
+# Insertion order is display order, not a quality/cost ranking.
 SHELL_LABELS: dict[str, str] = {
     "claude": "Claude Code",
     "codex": "Codex",
@@ -231,10 +227,192 @@ SHELL_LABELS: dict[str, str] = {
 
 
 def bundled_shells() -> tuple[str, ...]:
-    """Distinct Shell ids from the bundled Core registry (``_BUNDLED_CORES``)
-    — reachable from the backend (which already imports ``brr`` elsewhere,
-    e.g. ``brnrd/app.py``), not from the frontend build (no Python there).
+    """Distinct bundled shells, including profiles without pinned cores."""
+    return tuple(sorted(row["slug"] for row in shell_catalog()))
+
+
+# Installation routes are product facts, shared by docs and the web bundle.
+# Retired Python package routes are intentionally absent: this is a checkout
+# installer, with npm acting as a launcher for that same installer.
+INSTALL_ROUTES = {
+    "main": {
+        "label": "Main checkout",
+        "command": "curl -fsSL https://brnrd.dev/install | sh",
+    },
+    "release": {
+        "label": "Release checkout",
+        "command": "curl -fsSL https://brnrd.dev/install | BRNRD_REF=vX.Y.Z sh",
+    },
+    "npm": {"label": "npm launcher", "command": "npm install -g brnrd"},
+    "npx": {"label": "One-off npm launcher", "command": "npx brnrd"},
+    "development": {
+        "label": "Development checkout",
+        "command": 'git clone https://github.com/hugimuni-labs/brnrd\ncd brnrd\npip install -e ".[dev]"',
+    },
+    "npx-account": {
+        "label": "npm launcher with account setup",
+        "command": "npx brnrd account connect",
+    },
+    "npm-update": {
+        "label": "Update the npm launcher",
+        "command": "npm update -g brnrd",
+    },
+}
+
+
+def shell_catalog() -> list[dict[str, Any]]:
+    """Bundled shells and cores, independent of this machine's login/probes.
+
+    Read both registries: an auth/provider profile can add a core without
+    changing runner_cores, and a core can ship without a runners.toml edit.
+    Unknown shells get their own name rather than silently disappearing.
     """
+    import shlex
     from . import runner_cores
 
-    return tuple(sorted({entry["shell"] for entry in runner_cores.all_cores().values()}))
+    profiles = _bundled_runner_profiles()
+    cores = runner_cores.all_cores()
+    rows: dict[str, dict[str, Any]] = {}
+    for name, entry in {**profiles, **cores}.items():
+        shell = (
+            entry.get("shell")
+            or entry.get("binary")
+            or shlex.split(entry.get("cmd", name))[0]
+        )
+        row = rows.setdefault(
+            shell, {"slug": shell, "label": SHELL_LABELS.get(shell, shell), "cores": []}
+        )
+        core = {
+            "id": name,
+            "model": entry.get("model") or "CLI default",
+            "provider": entry.get("provider", ""),
+        }
+        row["cores"].append(core)
+    order = list(SHELL_LABELS)
+    return sorted(
+        rows.values(),
+        key=lambda row: (
+            order.index(row["slug"]) if row["slug"] in order else len(order),
+            row["slug"],
+        ),
+    )
+
+
+def public_catalog() -> dict[str, Any]:
+    """Build-time facts only; hosted availability still comes from Settings."""
+    return {
+        "shells": shell_catalog(),
+        "doors": [
+            {"slug": d.slug, "label": d.label, **({"tag": d.tag} if d.tag else {})}
+            for d in DOORS
+        ],
+        "reachGroups": REACH_GROUPS,
+        "installRoutes": INSTALL_ROUTES,
+    }
+
+
+# Reach topology: a platform can have hosted and bring-your-own routes.
+REACH_GROUPS = [
+    {
+        "slug": "hosted",
+        "label": "hosted identities",
+        "description": "brnrd-operated identities — no bot token or phone number to provision.",
+        "surfaces": [
+            {
+                "id": "telegram-hosted",
+                "label": "Telegram",
+                "detail": "Message the shared brnrd bot; brnrd.dev relays the letter to the loom "
+                "on your machine.",
+                "icon": "telegram",
+                "doorSlug": "telegram",
+                "statusMode": "hosted",
+            },
+            {
+                "id": "whatsapp-hosted",
+                "label": "WhatsApp",
+                "detail": "Message the brnrd number; brnrd.dev relays the letter to the loom on "
+                "your machine.",
+                "icon": "whatsapp",
+                "doorSlug": "whatsapp",
+                "statusMode": "hosted",
+            },
+        ],
+    },
+    {
+        "slug": "apps",
+        "label": "installable apps",
+        "description": "brnrd gets an identity inside a workspace or repository you own.",
+        "surfaces": [
+            {
+                "id": "github-app",
+                "label": "GitHub App",
+                "detail": "Issues, review requests, replies, and a managed identity for the "
+                "resident’s pushes.",
+                "icon": "github",
+                "doorSlug": "github",
+                "statusMode": "hosted",
+            },
+            {
+                "id": "slack-app",
+                "label": "Slack App",
+                "detail": "Workspace-installed ingress. Not yet a loom connector.",
+                "icon": "slack-mono",
+                "doorSlug": "slack",
+                "statusMode": "hosted",
+            },
+        ],
+    },
+    {
+        "slug": "byo",
+        "label": "bring your own",
+        "description": "your credentials, your identity, wired straight to the loom on your machine.",
+        "surfaces": [
+            {
+                "id": "telegram-byo",
+                "label": "Telegram bot",
+                "detail": "Run your own bot token directly against the loom.",
+                "icon": "telegram",
+                "statusMode": "byo",
+            },
+            {
+                "id": "signal-byo",
+                "label": "Signal",
+                "detail": "Your own Signal number or device. Not yet a loom connector.",
+                "icon": "signal",
+                "statusMode": "byo",
+            },
+        ],
+    },
+    {
+        "slug": "control",
+        "label": "control",
+        "description": "a surface for seeing and steering the resident, not another messaging identity.",
+        "surfaces": [
+            {
+                "id": "web-dashboard",
+                "label": "Web dashboard",
+                "detail": "Your resident’s threads and receipts on brnrd.dev.",
+                "icon": "dashboard",
+                "doorSlug": "dashboard",
+                "statusMode": "hosted",
+            }
+        ],
+    },
+]
+
+
+SHELL_SETUP = {
+    "claude": "[Anthropic's setup guide](https://code.claude.com/docs/en/setup)",
+    "codex": "[OpenAI's CLI guide](https://developers.openai.com/codex/cli/)",
+    "grok": "[Grok's CLI guide](https://x.ai/cli)",
+    "vibe": "[Vibe's setup guide](https://docs.mistral.ai/mistral-vibe/)",
+}
+
+
+def _bundled_runner_profiles() -> dict[str, dict[str, Any]]:
+    import tomllib
+    from pathlib import Path
+
+    return tomllib.loads(Path(__file__).with_name("runners.toml").read_text())[
+        "profiles"
+    ]

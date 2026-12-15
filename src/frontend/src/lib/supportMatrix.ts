@@ -1,3 +1,5 @@
+import catalog from './supportCatalog.json' with { type: 'json' };
+
 // Product support data used by brnrd.dev's landing.
 //
 // There are two different facts here, and the landing must not collapse them:
@@ -36,23 +38,32 @@ export interface DoorMeta {
 
 // Popularity order: Claude, Codex, Grok, Mistral Vibe. Not a quality
 // ranking and not cost — class and cost_rank stay on the profiles.
-export const SHELLS: DoorMeta[] = [
-	{ slug: 'claude', label: 'Claude Code', icon: 'claude' },
-	{ slug: 'codex', label: 'Codex', icon: 'codex-mono' },
-	{ slug: 'grok', label: 'Grok Build', icon: 'grok-mono' },
-	{ slug: 'vibe', label: 'Mistral Vibe', icon: 'vibe-mono' }
-];
-
-// Slugs must match `brr.support_matrix.DOORS`. Status still comes from the
-// running backend rather than being hard-coded into the frontend bundle.
-export const DOORS: DoorMeta[] = [
-	{ slug: 'telegram', label: 'Telegram', icon: 'telegram' },
-	{ slug: 'slack', label: 'Slack', icon: 'slack-mono' },
-	{ slug: 'github', label: 'GitHub', tag: 'notifications', icon: 'github' },
-	{ slug: 'dashboard', label: 'Web dashboard', icon: 'dashboard' },
-	{ slug: 'whatsapp', label: 'WhatsApp', icon: 'whatsapp' },
-	{ slug: 'signal', label: 'Signal', icon: 'signal' }
-];
+// Display metadata decorates the generated catalog; unknown shells stay visible.
+export const SHELLS: DoorMeta[] = catalog.shells.map((row) => ({
+	slug: row.slug,
+	label: row.label,
+	icon:
+		(
+			{ claude: 'claude', codex: 'codex-mono', grok: 'grok-mono', vibe: 'vibe-mono' } as Record<
+				string,
+				DoorMeta['icon']
+			>
+		)[row.slug] ?? 'dashboard'
+}));
+export const DOORS: DoorMeta[] = catalog.doors.map((row) => ({
+	...row,
+	icon:
+		(
+			{
+				telegram: 'telegram',
+				slack: 'slack-mono',
+				github: 'github',
+				dashboard: 'dashboard',
+				whatsapp: 'whatsapp',
+				signal: 'signal'
+			} as Record<string, DoorMeta['icon']>
+		)[row.slug] ?? 'dashboard'
+}));
 
 export type ReachBadge = 'live' | 'coming' | 'byo' | 'checking';
 export type ReachStatusMode = 'hosted' | 'byo';
@@ -82,93 +93,9 @@ export interface ReachGroup {
  * deployment roster; this is the topology a visitor needs in order to choose
  * how to reach their resident.
  */
-export const REACH_GROUPS: ReachGroup[] = [
-	{
-		slug: 'hosted',
-		label: 'hosted identities',
-		description: 'brnrd-operated identities — no bot token or phone number to provision.',
-		surfaces: [
-			{
-				id: 'telegram-hosted',
-				label: 'Telegram',
-				detail:
-					'Message the shared brnrd bot; brnrd.dev relays the letter to the loom on your machine.',
-				icon: 'telegram',
-				doorSlug: 'telegram',
-				statusMode: 'hosted'
-			},
-			{
-				id: 'whatsapp-hosted',
-				label: 'WhatsApp',
-				detail:
-					'Message the brnrd number; brnrd.dev relays the letter to the loom on your machine.',
-				icon: 'whatsapp',
-				doorSlug: 'whatsapp',
-				statusMode: 'hosted'
-			}
-		]
-	},
-	{
-		slug: 'apps',
-		label: 'installable apps',
-		description: 'brnrd gets an identity inside a workspace or repository you own.',
-		surfaces: [
-			{
-				id: 'github-app',
-				label: 'GitHub App',
-				detail:
-					'Issues, review requests, replies, and a managed identity for the resident’s pushes.',
-				icon: 'github',
-				doorSlug: 'github',
-				statusMode: 'hosted'
-			},
-			{
-				id: 'slack-app',
-				label: 'Slack App',
-				detail: 'Workspace-installed ingress. Not yet a loom connector.',
-				icon: 'slack-mono',
-				doorSlug: 'slack',
-				statusMode: 'hosted'
-			}
-		]
-	},
-	{
-		slug: 'byo',
-		label: 'bring your own',
-		description: 'your credentials, your identity, wired straight to the loom on your machine.',
-		surfaces: [
-			{
-				id: 'telegram-byo',
-				label: 'Telegram bot',
-				detail: 'Run your own bot token directly against the loom.',
-				icon: 'telegram',
-				statusMode: 'byo'
-			},
-			{
-				id: 'signal-byo',
-				label: 'Signal',
-				detail: 'Your own Signal number or device. Not yet a loom connector.',
-				icon: 'signal',
-				statusMode: 'byo'
-			}
-		]
-	},
-	{
-		slug: 'control',
-		label: 'control',
-		description: 'a surface for seeing and steering the resident, not another messaging identity.',
-		surfaces: [
-			{
-				id: 'web-dashboard',
-				label: 'Web dashboard',
-				detail: 'Your resident’s threads and receipts on brnrd.dev.',
-				icon: 'dashboard',
-				doorSlug: 'dashboard',
-				statusMode: 'hosted'
-			}
-		]
-	}
-];
+export const REACH_GROUPS = catalog.reachGroups as ReachGroup[];
+
+export const SHELL_SUMMARY = `Bundled coding-agent shells: ${catalog.shells.map((row) => row.label).join(', ')}. Sign in to at least one on the machine that runs brnrd.`;
 
 interface SupportMatrixResponse {
 	doors: Array<{ slug: string; status: string }>;

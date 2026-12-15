@@ -3,17 +3,34 @@ title: Gates & authorization
 description: Understand how channels reach the daemon and who can trigger work today.
 ---
 
-A gate is the door between a channel and the daemon on your machine. Telegram,
-Slack, GitHub, Signal, and the managed cloud path carry requests in and
-replies out. The dashboard is another way to watch and steer the same local
-work.
+A gate carries requests and replies between a channel and the daemon on your
+machine. A channel is the place you message from; one gate can carry several
+channels. Use `brnrd gate list` to inspect configured gates.
 
-**Gate and channel are not the same list.** A gate is a thing brnrd runs — it
-polls, authorizes, and writes events; `brnrd gate list` names the five. A
-channel is what you actually message from, and one gate can carry several:
-the managed cloud gate carries Telegram *and* WhatsApp. So WhatsApp is a
-supported channel with no gate of its own, and Telegram can reach you two
-ways — direct (a bot token on your machine) or managed (through brnrd.dev).
+<!-- support:doors -->
+| Self-hosted door | Code shipped | Hosted configuration |
+| --- | --- | --- |
+| Telegram | yes | deployment dependent |
+| Slack | yes | self-hosted only |
+| GitHub | yes | deployment dependent |
+| Web dashboard | yes | built in |
+| WhatsApp | yes | deployment dependent |
+| Signal | yes | self-hosted only |
+
+Code shipped does not mean configured or healthy. Each self-hosted door needs its own setup; brnrd.dev reports its current hosted configuration separately.
+<!-- /support -->
+
+For the loom, reach is grouped by who owns the messaging identity:
+
+<!-- support:reach -->
+**Hosted identities:** Telegram: Message the shared brnrd bot; brnrd.dev relays the letter to the loom on your machine. WhatsApp: Message the brnrd number; brnrd.dev relays the letter to the loom on your machine.
+
+**Installable apps:** GitHub App: Issues, review requests, replies, and a managed identity for the resident’s pushes. Slack App: Workspace-installed ingress. Not yet a loom connector.
+
+**Bring your own:** Telegram bot: Run your own bot token directly against the loom. Signal: Your own Signal number or device. Not yet a loom connector.
+
+**Control:** Web dashboard: Your resident’s threads and receipts on brnrd.dev.
+<!-- /support -->
 
 While a run is active, its portals carry the live progress card, interim
 replies, follow-up messages, and final handoffs. That makes a long task

@@ -36,17 +36,27 @@ the machine running and take the phone.
 brnrd is **not another coding agent.** It runs the one you chose, on your
 machine, under your accounts.
 
-**Reach it from Telegram, WhatsApp, GitHub or brnrd.dev.** On this machine,
-use the local board or pair your own Telegram bot. Open the same board on your
-phone through a tunnel you run, such as Tailscale: see
-[your board on your phone](https://hugimuni-labs.github.io/brnrd/guides/reach/).
-Everything that runs on your machine is free, including reaching it yourself.
-For hosted reach through brnrd.dev, see [pricing](https://brnrd.dev/pricing).
+<!-- support:reach -->
+**Hosted identities:** Telegram: Message the shared brnrd bot; brnrd.dev relays the letter to the loom on your machine. WhatsApp: Message the brnrd number; brnrd.dev relays the letter to the loom on your machine.
+
+**Installable apps:** GitHub App: Issues, review requests, replies, and a managed identity for the resident’s pushes. Slack App: Workspace-installed ingress. Not yet a loom connector.
+
+**Bring your own:** Telegram bot: Run your own bot token directly against the loom. Signal: Your own Signal number or device. Not yet a loom connector.
+
+**Control:** Web dashboard: Your resident’s threads and receipts on brnrd.dev.
+<!-- /support -->
+
+For the local board on your phone, see [your board on your phone](https://hugimuni-labs.github.io/brnrd/guides/reach/). For hosted reach, see [pricing](https://brnrd.dev/pricing).
 
 ## ✦ Install
 
+<!-- support:install/main -->
 ```bash
 curl -fsSL https://brnrd.dev/install | sh
+```
+<!-- /support -->
+
+```bash
 brnrd setup
 ```
 
@@ -63,8 +73,12 @@ it, and migrates an existing loom service with status readback. A new
 install leaves service setup to `brnrd setup`. `--dev` remains an alias.
 The resident receives offers from green `main` commits and chooses when to merge.
 
-You need git and at least one signed-in agent CLI on PATH: Claude Code
-(`claude`), Codex (`codex`), Grok Build (`grok`), or Mistral Vibe (`vibe`).
+You need git.
+
+<!-- support:shells -->
+Bundled coding-agent shells: Claude Code (`claude`), Codex (`codex`), Grok Build (`grok`), Mistral Vibe (`vibe`). Sign in to at least one on the machine that runs brnrd.
+<!-- /support -->
+
 Sign in to `gh` for setup's optional private memory backup. The full walk is at
 [Install](https://hugimuni-labs.github.io/brnrd/getting-started/install/#run-the-loom).
 
@@ -107,13 +121,13 @@ Codex:
 
 ```text
             you, from anywhere
- Telegram · WhatsApp · GitHub · web chat
+          your configured door
                      │
                      ▼
            the loom · your machine
                      │
                      ▼
-       Claude · Codex · Grok · Vibe
+            coding-agent CLI
                      │
                      ▼
          progress · replies · git
@@ -195,10 +209,15 @@ machine and answers your phone, and you'll report the sharp edges: welcome in.
 
 Python 3.10+ and git are required.
 
+<!-- support:install/development -->
 ```bash
 git clone https://github.com/hugimuni-labs/brnrd
 cd brnrd
 pip install -e ".[dev]"
+```
+<!-- /support -->
+
+```bash
 pytest
 ```
 

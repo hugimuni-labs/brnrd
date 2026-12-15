@@ -4,23 +4,42 @@ brnrd runs Claude Code or Codex on your Mac or Linux machine using the coding su
 have. Hand it a job from a connected phone or chat, then return to the thread for its result. This npm
 package installs the brnrd launcher and pins the initial checkout to the package release.
 
+<!-- support:install/npm -->
 ```bash
 npm install -g brnrd
+```
+<!-- /support -->
+
+```bash
 brnrd setup
 ```
 
 This package is a launcher for brnrd's one install: a git checkout of brnrd at `~/.brnrd/src` that your
 resident can change, with a stable command at `~/.brnrd/bin/brnrd`. The first run executes the installer
-shipped inside this package (the same `install.sh` as `curl -fsSL https://brnrd.dev/install | sh`),
+shipped inside this package, the same installer served by brnrd.dev,
 pinned to this package's release: it clones the tag `v<version>` on a branch `stable` and sets
 `git config brnrd.update stable`. Every run after that hands the call to `~/.brnrd/bin/brnrd`.
 
-`npx brnrd <command>` makes the same install. npx puts no `brnrd` on your PATH; the installer prints the
+The one-off launcher makes the same install (append the command and its arguments):
+
+<!-- support:install/npx -->
+```bash
+npx brnrd
+```
+<!-- /support -->
+
+npx puts no `brnrd` on your PATH; the installer prints the
 line that adds `~/.brnrd/bin`.
 
 **Updating** is the loom's job, not npm's. With `update = stable` it offers each new release once its
 checks are green, and `brnrd runtime update take` (or the resident) merges it into the checkout, alongside any changes of your own.
-`npm update -g brnrd` changes only this launcher.
+This changes only the launcher:
+
+<!-- support:install/npm-update -->
+```bash
+npm update -g brnrd
+```
+<!-- /support -->
 
 Requirements: macOS or Linux (on Windows, inside WSL), git, and `uv`. When uv is missing, the installer
 downloads uv's official installer to a temporary file and runs it. Nothing is piped from the network into

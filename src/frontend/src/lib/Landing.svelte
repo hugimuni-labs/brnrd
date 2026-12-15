@@ -164,7 +164,7 @@
 					<div>
 						<h3>Hosted, if you want it</h3>
 						<p>
-							brnrd.dev carries letters from Telegram, WhatsApp or GitHub to your loom and shows its
+							brnrd.dev carries letters from configured hosted identities to your loom and shows its
 							board.
 						</p>
 					</div>

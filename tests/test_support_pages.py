@@ -1,0 +1,105 @@
+"""Public facts must be generated; exercise the guard used by CI on real pages."""
+
+from pathlib import Path
+import pytest
+from brr import support_matrix, support_pages
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_public_support_facts():
+    assert support_pages.check(ROOT) == []
+
+
+@pytest.mark.parametrize(
+    "fact",
+    [
+        "brnrd supports {name}.",
+        "Available shells: {name}.",
+        "brnrd works with {name}.",
+    ],
+)
+def test_new_registry_member_is_also_owned(monkeypatch, fact):
+    monkeypatch.setattr(
+        support_matrix,
+        "shell_catalog",
+        lambda: [{"slug": "future", "label": "Future Shell", "cores": []}],
+    )
+    assert support_pages.handwritten(fact.format(name="Future Shell"))
+
+
+def test_checked_blocks_cannot_bless_handwritten_text(tmp_path):
+    (tmp_path / "README.md").write_text(
+        "<!-- support:shells -->\nbrnrd supports an invented shell.\n<!-- /support -->"
+    )
+    assert any("stale generated" in e for e in support_pages.check(tmp_path))
+
+
+def test_new_page_is_scanned_and_install_commands_are_owned(tmp_path):
+    page = tmp_path / "docs/src/content/docs/new/page.mdx"
+    page.parent.mkdir(parents=True)
+    page.write_text("Try `npm install -g brnrd`.")
+    assert any(
+        "new/page.mdx" in e and "hand-written" in e
+        for e in support_pages.check(tmp_path)
+    )
+
+
+def test_contextual_mention_is_not_a_catalog():
+    assert not support_pages.handwritten(
+        "Reply in Telegram when the resident asks a question."
+    )
+
+
+def test_new_provider_and_new_shell_render_without_a_page_edit(monkeypatch):
+    from brr import runner_cores
+
+    monkeypatch.setattr(
+        support_matrix,
+        "_bundled_runner_profiles",
+        lambda: {
+            "claude-new-provider": {
+                "shell": "claude",
+                "model": "new-provider-core",
+                "provider": "new-provider",
+            }
+        },
+    )
+    monkeypatch.setattr(
+        runner_cores,
+        "all_cores",
+        lambda: {
+            "future-core": {
+                "shell": "future",
+                "model": "future-model",
+                "provider": "future-vendor",
+            }
+        },
+    )
+    catalog = support_matrix.public_catalog()
+    assert {row["slug"] for row in catalog["shells"]} == {"claude", "future"}
+    assert "new-provider-core" in support_pages.render("cores")
+    assert "new-provider" in support_pages.render("cores")
+    assert "future-model" in support_pages.render("cores")
+    assert "future" in support_pages.render("shells")
+
+
+def test_new_install_route_is_owned_without_a_guard_edit(monkeypatch):
+    monkeypatch.setitem(
+        support_matrix.INSTALL_ROUTES,
+        "future",
+        {"label": "Future package manager", "command": "brew install brnrd"},
+    )
+    assert support_pages.handwritten("Run `brew install brnrd`.")
+
+
+@pytest.mark.parametrize(
+    "suffix, text",
+    [
+        (".svelte", "<p>brnrd supports Claude Code.</p>"),
+        (".ts", "export const copy = 'brnrd supports Claude Code.';"),
+        (".svelte", '<script>const copy = "brnrd supports Claude Code.";</script>'),
+    ],
+)
+def test_guard_reaches_frontend_copy(suffix, text):
+    assert support_pages.page_facts(Path("new" + suffix), text)

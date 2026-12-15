@@ -8,9 +8,11 @@ checklist, then come back here.
 
 Install the resident's own checkout:
 
+<!-- support:install/main -->
 ```bash
 curl -fsSL https://brnrd.dev/install | sh
 ```
+<!-- /support -->
 
 The installer clones `main` to `~/.brnrd/src` (`BRNRD_DEV_DIR` moves it),
 prepares an editable install in a separate environment under `~/.brnrd/envs`,
@@ -26,7 +28,7 @@ current environment and the one before it; older installer environments are
 removed, and nothing outside `~/.brnrd/envs` is touched. Reinstallation preserves
 service environment variables and adds the new shell's tool directories to PATH.
 The installer ends by checking which `brnrd` a new login shell runs; if an older
-install (such as an old `uv tool install brnrd`) comes first, it names it
+install (such as a retired Python package install) comes first, it names it
 and the command that removes it, and leaves that to you.
 
 Reruns never move checkout HEAD, switch branches or discard edits. A foreign
@@ -42,7 +44,14 @@ routes are retired. Following releases instead of main is a setting of the
 same checkout, not another install.
 
 To install a release instead of main, name its tag:
-`curl -fsSL https://brnrd.dev/install | BRNRD_REF=vX.Y.Z sh`. The clone sits on a
+
+<!-- support:install/release -->
+```bash
+curl -fsSL https://brnrd.dev/install | BRNRD_REF=vX.Y.Z sh
+```
+<!-- /support -->
+
+The clone sits on a
 local branch `stable` and follows releases.
 
 Check it (in a new shell, `brnrd --version` does the same once the PATH line is in your profile):
@@ -52,10 +61,13 @@ Check it (in a new shell, `brnrd --version` does the same once the PATH line is 
 ~/.brnrd/bin/brnrd --help
 ```
 
-brnrd also needs **git**, and at least one coding-agent CLI on your `PATH` —
-Claude Code (`claude`), Codex (`codex`), Grok Build (`grok`), or Mistral Vibe
-(`vibe`) — authenticated with your own subscription or API key. brnrd drives
-that CLI; it never asks you for a model key of its own.
+brnrd also needs **git**.
+
+<!-- support:shells -->
+Bundled coding-agent shells: Claude Code (`claude`), Codex (`codex`), Grok Build (`grok`), Mistral Vibe (`vibe`). Sign in to at least one on the machine that runs brnrd.
+<!-- /support -->
+
+brnrd drives that CLI; it never asks you for a model key of its own.
 
 Self-hosted gates and local execution are free. No brnrd account is needed to
 use them.
@@ -202,7 +214,7 @@ that's already standing. In order:
 - pairs this machine with your brnrd account — a link you approve in your
   browser — then installs and starts the background service;
 - picks where resident memory lives;
-- offers a door (Telegram, Slack, or Signal) so brnrd can reach you without
+- offers a configured door so brnrd can reach you without
   a terminal open;
 - queues the first run: a conversation, not a form, that writes the
   repository's contract (`AGENTS.md`) with you.
@@ -240,8 +252,13 @@ chat gate, an identity that isn't you — or skip straight to
 
 ## Through npm
 
+<!-- support:install/npm -->
 ```bash
 npm install -g brnrd
+```
+<!-- /support -->
+
+```bash
 brnrd --version
 ```
 
@@ -250,10 +267,22 @@ there is no `~/.brnrd/bin/brnrd` yet, runs the `install.sh` it ships, pinned to
 its own release (`BRNRD_REF=v<version>`): the checkout is a clone of that
 release tag on a local branch `stable`, set to follow releases (see
 "Following releases instead of main" below). Every run after that hands over
-to `~/.brnrd/bin/brnrd`. `npx brnrd` does the same, so it installs too.
+to `~/.brnrd/bin/brnrd`. The one-off launcher does the same, so it installs too:
 
-`npm update -g brnrd` updates only the launcher; the loom follows releases by
-itself. On Windows, use WSL: the loom has never run on native Windows, and the
+<!-- support:install/npx -->
+```bash
+npx brnrd
+```
+<!-- /support -->
+
+This updates only the launcher; the loom follows releases by itself:
+
+<!-- support:install/npm-update -->
+```bash
+npm update -g brnrd
+```
+<!-- /support -->
+ On Windows, use WSL: the loom has never run on native Windows, and the
 launcher says so. A virtualenv an older launcher left under
 `~/.local/share/brnrd` is named once and left alone.
 
@@ -322,10 +351,15 @@ refreshing its Python environment.
 
 ## Development install
 
+<!-- support:install/development -->
 ```bash
 git clone https://github.com/hugimuni-labs/brnrd
 cd brnrd
 pip install -e ".[dev]"
+```
+<!-- /support -->
+
+```bash
 pytest
 ```
 

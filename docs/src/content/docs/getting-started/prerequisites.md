@@ -42,15 +42,24 @@ the Git operations brnrd performs.
 Choose one. brnrd runs the CLI on your machine using its own subscription login;
 you do not need a separate brnrd model key.
 
-- **Claude Code:** install it using [Anthropic's setup guide](https://docs.anthropic.com/en/docs/claude-code/getting-started), then sign in with a Claude Pro or Max subscription.
-- **Codex CLI:** install it using [OpenAI's CLI guide](https://developers.openai.com/codex/cli/), then sign in with ChatGPT. [ChatGPT Plus](https://chatgpt.com/pricing/)—the US $20/month plan—is enough to start; availability and limits vary by plan and region.
-- **Grok Build:** install it with `curl -fsSL https://x.ai/cli/install.sh | bash`, then sign in with Grok or set `XAI_API_KEY`.
+<!-- support:shell-setup -->
+- **Claude Code** (`claude`): follow [Anthropic's setup guide](https://code.claude.com/docs/en/setup) and sign in on this machine.
+- **Codex** (`codex`): follow [OpenAI's CLI guide](https://developers.openai.com/codex/cli/) and sign in on this machine.
+- **Grok Build** (`grok`): follow [Grok's CLI guide](https://x.ai/cli) and sign in on this machine.
+- **Mistral Vibe** (`vibe`): follow [Vibe's setup guide](https://docs.mistral.ai/mistral-vibe/) and sign in on this machine.
+<!-- /support -->
 
 ## 4. The install runtime
 
 Node and Python are optional. The installer on the next page fetches
 [uv](https://docs.astral.sh/uv/), which provides the Python brnrd runs on
-(3.10+). Live in Node already? `npm install -g brnrd` runs the same installer.
+(3.10+). The npm launcher runs the same installer:
+
+<!-- support:install/npm -->
+```bash
+npm install -g brnrd
+```
+<!-- /support -->
 
 ## 5. A machine that stays awake
 

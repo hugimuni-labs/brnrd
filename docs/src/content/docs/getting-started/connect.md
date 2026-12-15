@@ -19,8 +19,15 @@ From the repository you want the resident to know:
 brnrd account connect       # pair, install, and start
 ```
 
-Nothing installed yet? `npx brnrd account connect` does the whole cold start in
-one line: it runs the installer first, then the command. The command it leaves
+Nothing installed yet? The launcher can run account setup after installation:
+
+<!-- support:install/npx-account -->
+```bash
+npx brnrd account connect
+```
+<!-- /support -->
+
+It runs the installer first, then the command. The command it leaves
 is `~/.brnrd/bin/brnrd`; the installer's last lines say how to put it on your
 `PATH`.
 
@@ -82,8 +89,8 @@ brnrd gate setup telegram   # authenticate and bind this repo
 brnrd daemon install
 ```
 
-The CLI also recognizes `slack`, `github`, `signal`, and `cloud` gate names. Use
-`brnrd gate list` to inspect the gates configured for the current repo. Signal
+Use `brnrd gate list` to inspect the gates configured for the current repo.
+The [door catalog](../../concepts/gates/) lists the bundled integrations. Signal
 needs a locally running
 [signal-cli-rest-api](https://github.com/bbernhard/signal-cli-rest-api)
 container first — see [Gates & authorization](../../concepts/gates/#signal-self-hosted)

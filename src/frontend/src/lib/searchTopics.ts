@@ -1,3 +1,6 @@
+import { INSTALL_LINE } from './install.ts';
+import { SHELL_SUMMARY } from './supportMatrix.ts';
+
 export type SearchTopicSection = {
 	heading: string;
 	paragraphs: string[];
@@ -29,8 +32,9 @@ export const SEARCH_TOPICS: SearchTopic[] = [
 			{
 				heading: '1. Set up the machine',
 				paragraphs: [
-					'Install git and sign in to Claude Code (claude) or Codex (codex) on the machine that will do the work. Run the following in a terminal.',
-					'curl -fsSL https://brnrd.dev/install | sh',
+					SHELL_SUMMARY,
+					'Install git and sign in to a bundled coding-agent CLI on the machine that will do the work. Run the following in a terminal.',
+					INSTALL_LINE,
 					'Then run brnrd setup, choose your coding tool, and pair the place you want to send the job from, such as Telegram. If the shell cannot find brnrd after install, open a new terminal and try again.',
 					'From the project checkout, run brnrd add. For a GitHub pull request, use a checkout with a GitHub origin and sign in to gh on that machine with access to push a branch and open a pull request.',
 					'Plug the machine in and turn off automatic system sleep for the night. Leave a laptop lid open. The display can go dark, and you can close the terminal once setup is complete.'
@@ -196,6 +200,7 @@ export const SEARCH_TOPICS: SearchTopic[] = [
 			{
 				heading: 'The messenger should carry intent',
 				paragraphs: [
+					SHELL_SUMMARY,
 					'A good remote-agent flow lets you ask for a bounded outcome, receive progress, steer when necessary and get a receipt such as a commit, pull request, issue update or concise result. The repository operations still happen in the development environment.',
 					'This keeps the interaction lightweight without flattening the engineering work into chat history.'
 				]
@@ -222,6 +227,7 @@ export const SEARCH_TOPICS: SearchTopic[] = [
 			{
 				heading: 'Run independent tasks side by side',
 				paragraphs: [
+					SHELL_SUMMARY,
 					'Start from the same base branch and give each task a worktree with its own branch. For example, have one agent fix a dashboard bug and another update CLI help. Scope each task, run the relevant checks in its worktree, and review the diffs before merging. Worktrees keep edits apart while agents run.',
 					'Changes that touch the same code can still conflict at merge time. If one task needs an API change from another, merge the prerequisite first or agree on the interface before starting both.'
 				]

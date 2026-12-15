@@ -5,7 +5,7 @@ description: Pin, select, escalate, and downshift local Shell and Core profiles.
 
 brnrd separates the CLI process from the model it runs:
 
-- **Shell**: the CLI on `PATH` — `claude`, `codex`, `grok`, or `vibe`.
+- **Shell**: the coding-agent CLI on `PATH`.
 - **Core**: the model and its cost, capability, and quota metadata.
 
 Together they form the Runner for one wake. The resident remains the same when
@@ -17,6 +17,36 @@ Inspect the profiles available on this machine:
 brnrd runners list
 brnrd runners list --all
 ```
+
+<!-- support:shells -->
+Bundled coding-agent shells: Claude Code (`claude`), Codex (`codex`), Grok Build (`grok`), Mistral Vibe (`vibe`). Sign in to at least one on the machine that runs brnrd.
+<!-- /support -->
+
+<!-- support:cores -->
+| Shell | Profile | Bundled core | Provider |
+| --- | --- | --- | --- |
+| Claude Code | `claude` | `CLI default` | anthropic |
+| Claude Code | `claude-bare-api-only` | `CLI default` | anthropic |
+| Claude Code | `claude-haiku` | `haiku` | anthropic |
+| Claude Code | `claude-sonnet` | `sonnet` | anthropic |
+| Claude Code | `claude-opus` | `opus` | anthropic |
+| Claude Code | `claude-fable` | `fable` | anthropic |
+| Codex | `codex` | `CLI default` | openai |
+| Codex | `codex-gpt-5.6-luna` | `gpt-5.6-luna` | openai |
+| Codex | `codex-gpt-5.6-terra` | `gpt-5.6-terra` | openai |
+| Codex | `codex-gpt-5.6-sol` | `gpt-5.6-sol` | openai |
+| Grok Build | `grok` | `CLI default` | xai |
+| Grok Build | `grok-4.5` | `grok-4.5` | xai |
+| Grok Build | `grok-4.6` | `grok-4.6` | xai |
+| Grok Build | `grok-4.7` | `grok-4.7` | xai |
+| Grok Build | `grok-4.7-build-fast` | `grok-4.7-build-fast` | xai |
+| Mistral Vibe | `vibe` | `CLI default` | mistral |
+| Mistral Vibe | `vibe-mistral-medium-3.5` | `mistral-medium-3.5` | mistral |
+| Mistral Vibe | `vibe-glm-5-3` | `glm-5-3` | mistral |
+| Mistral Vibe | `vibe-local` | `local` | local |
+
+This is the bundled catalog, not a claim about your sign-in or available quota. Run `brnrd runners list --all` for this machine's profiles.
+<!-- /support -->
 
 ## Pin or let brnrd choose
 
