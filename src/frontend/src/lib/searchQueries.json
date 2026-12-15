@@ -265,5 +265,11 @@
 		"query": "self-hosted agent running on your own machine with Claude Code or Codex",
 		"page": "/learn/remote-coding-agents",
 		"answer": "Install brnrd on your Mac or Linux machine and have it run your signed-in Claude Code or Codex CLI beside your checkout."
+	},
+	{
+		"id": 46,
+		"query": "send coding tasks from Telegram to Claude Code on my own computer",
+		"page": "/learn/coding-agents-from-telegram",
+		"answer": "brnrd runs the coding tool you already pay for in your repository and answers in the same chat with a result you can check, often a pull request."
 	}
 ]
