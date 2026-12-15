@@ -444,18 +444,15 @@ def _cut_letters(home, strand, gen, rows, folder):
     return out
 
 
-def _record_sizes(home, room, strand, gen, thread, wake, *, deferred=False):
+def _record_sizes(home, room, strand, gen, thread, wake):
     """``wake.sizes``, the wake gauge's fact for this boot; a failure costs the fact, never the wake."""
     try:
         sizes = json.loads((room / "port" / "sizes.json").read_text())
         total = len(wake.encode("utf-8"))
         parts = dict(sizes["parts"])
-        if deferred:
-            name = ("carry" if total < sizes["total"] and
-                    total < parts.get("core", 0) + parts.get("briefing", 0) + parts.get("held", 0)
-                    else "recipe")
-            parts = {key: size for key, size in parts.items() if key in {"core", "held"}}
-            parts[name] = total - sum(parts.values())
+        # A carry the Loom part shows cut also opens the wake whole, on top of the recipe's count.
+        if extra := total - sum(parts.values()):
+            parts["carry"] = extra
         data = {"thread": thread, "strand": strand, "gen": gen,
                 "budget": int(os.environ.get("LOOM_BUDGET_BYTES") or 24000),
                 "total": total, "parts": parts}
@@ -884,11 +881,11 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
     first = ordered_letters[0] if ordered_letters else None
     person_letter = first.id if first is not None and is_person(first) else ""
     built = occasion
-    core, occasion, later = _wake_opening(core, occasion, gone, carry, cost,
-                                         owed=owed or amended, hand=jack == "hand",
-                                         person_letter=person_letter)
-    _record_sizes(home, room, strand, gen, thread, core + occasion, deferred=bool(later))
-    write_wake(room, core, built, occasion, later)
+    core, occasion = _wake_opening(core, occasion, gone, carry, cost,
+                                  owed=owed or amended, hand=jack == "hand",
+                                  person_letter=person_letter)
+    _record_sizes(home, room, strand, gen, thread, core + occasion)
+    write_wake(room, core, built, occasion)
     from .threads import thread_table
     state = fold(facts)
     shown = state.shown.get(strand, set())
@@ -914,21 +911,18 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
     return room
 
 
-def write_wake(room: Path, core: str, built: str, occasion: str, later: str) -> None:
-    """The port's wake files from ``_wake_opening``'s ``(core, occasion, later)``.
+def write_wake(room: Path, core: str, built: str, occasion: str) -> None:
+    """The port's wake files from ``_wake_opening``'s ``(core, occasion)``.
 
-    ``wake.md`` is what the body is started on and ``later.md`` what its first boundary
-    adds (``jack._take_later`` removes it there). ``received.md`` is the two together,
-    in the order the recipe and the loom built them (``built``, before the opening moved
-    the mail and the carry to the front and held parts back). A carry that opens the wake
-    whole while the Loom part shows it cut is in it once, as the Loom part shows it.
+    ``wake.md`` is what the body is started on, and all of it: nothing waits for the first
+    boundary, whose text a shell may cut (Claude Code keeps 2 KB of a hook's output over
+    about 10,000 characters). ``received.md`` is the same wake in the order the recipe and
+    the loom built it (``built``, before the opening moved the mail and the carry to the
+    front). A carry that opens the wake whole while the Loom part shows it cut is in
+    ``received.md`` once, as the Loom part shows it.
     """
     port = Path(room) / "port"
     atomic_write(port / "core.md", core)
-    if later:
-        atomic_write(port / "later.md", later)
-    else:
-        (port / "later.md").unlink(missing_ok=True)
     atomic_write(port / "occasion.md", occasion)
     atomic_write(port / "wake.md", core + occasion)
     from .port import RECEIVED
@@ -936,8 +930,8 @@ def write_wake(room: Path, core: str, built: str, occasion: str, later: str) -> 
 
 
 def _wake_opening(core, occasion, gone, carry, cost, *, owed, hand, person_letter=""):
-    from .selfrepo import hold_back
-
+    """``(core, occasion)`` with what comes first moved to the front: a person's letter, else
+    the carry after the goals. Every other part follows, in the recipe's order."""
     receipt = cost + "\n" if cost else ""
     occasion = occasion.removeprefix(receipt)
     mail = ""
@@ -959,13 +953,10 @@ def _wake_opening(core, occasion, gone, carry, cost, *, owed, hand, person_lette
             initial = receipt + held + opening
             if hand:
                 initial += '\nCall `"$BRNRD_JACK" --event start` to read the room.\n'
-            return core, initial, rest
+            return core, initial + rest
         if opening in occasion:
             occasion = opening + occasion.replace(opening, "", 1)
-    if owed or carry:
-        return core, mail + receipt + occasion, ""
-    kept, later = hold_back(occasion)
-    return core, receipt + kept, later
+    return core, mail + receipt + occasion
 
 
 def _port_files(room: Path) -> list[Path]:

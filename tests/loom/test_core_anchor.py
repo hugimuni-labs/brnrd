@@ -65,10 +65,10 @@ def test_core_is_split_out_and_the_wake_stays_whole(home):
     assert identity in core and stance in core
     assert identity not in occasion and stance not in occasion
     assert "## threads/brnrd/README.md" in occasion and "## Letters" in occasion
-    # The kit add route is the one loom line the wake keeps; the facts go to later.md.
+    # The loom's facts are in the wake itself: a shell may cut what a hook says.
     from brr.loom.runtime.kits import ADD_LINE
-    assert occasion.split("## Loom\n", 1)[1].split("\n## ", 1)[0].strip() == ADD_LINE.strip()
-    assert "## Loom" in (room / "port/later.md").read_text()
+    facts = occasion.split("## Loom\n", 1)[1].split("\n## ", 1)[0]
+    assert ADD_LINE.strip() in facts and "strand " in facts
     # A body that reads only BRNRD_WAKE still gets the core, at the head.
     assert (room / "port/wake.md").read_text() == core + occasion
 
