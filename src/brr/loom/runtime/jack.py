@@ -1681,7 +1681,8 @@ def _stop_block(room: Path, text: str, plan: str) -> str:
     sections = [section for section in sections if section]
     state = _state(room)
     if not sections:
-        sections = [section for section in [_readme_miss(room, state), _mark_miss(room, state)] if section]
+        sections = [section for section in [_readme_miss(room, state), _mark_miss(room, state),
+                                            _soft(room, _boot_miss, room, parsed, state, default="")] if section]
     count = int(state.get("stop_blocks") or 0)
     seen = "\n\n".join(sections)
     if (count >= 3) if _hand() else (count and seen == state.get("stop_said")):
@@ -1736,6 +1737,19 @@ def _readme_miss(room: Path, state: dict) -> str:
     _set_state(room, readme_acts=[])
     facts = _soft(room, _readme_facts, room, thread, state, default="")
     return README.format(did=", ".join(did), thread=thread, facts=f"\n  {facts}" if facts else "")
+
+
+def _boot_miss(room: Path, parsed: Boundary, state: dict) -> str:
+    """At a resting stop, once per change: the next boot against the one this body received,
+    when something in it got worse (nextboot.py). Facts only; the stop holds once."""
+    thread = os.environ.get("BRNRD_THREAD") or ""
+    if not thread or not parsed.strand or not parsed.gen:
+        return ""
+    from .nextboot import miss
+    text, key = miss(room, thread, f"{parsed.strand}:{parsed.gen}", state.get("boot_said"))
+    if text:
+        _set_state(room, boot_said=key)
+    return text
 
 
 MARK = """context {k}k, past the {mark}k mark, before resting: what would be lost in a molt now?
