@@ -11,7 +11,8 @@ The core takes a file and a section, never a thread: :func:`blocks` reads a
 section, :func:`plan` picks what moves, :func:`apply` writes both files. A block
 is a top-level paragraph or ``- `` item with its indented lines. An entry is a
 block that starts with a date (``- 2026-…``, ``2026-…``, ``- **2026-…``) and is
-dated by it. Undated blocks and the section's head never move; entries with the
+dated by it. Undated blocks and the section's head never move (an entry written as
+several paragraphs moves its first and leaves the later ones behind); entries with the
 same date keep their order. The oldest entries go first, never the newest. The
 line takes the place of the moved entry nearest the old end (the top of a
 section written oldest first, the bottom of one written newest first). The
@@ -218,7 +219,8 @@ def apply(text: str, title: str, path: Path, chosen: Plan, say: str = "") -> Res
         name, previous = _archive_name(folder, section.title)
     out_idx = sorted([*chosen.moved, *([at] if old is not None else [])])
     paragraph = not section.listed
-    moving = [section.blocks[i] for i in out_idx]
+    # The old line leaves the README but never enters the archive: the new line covers it.
+    moving = [section.blocks[i] for i in sorted(chosen.moved)]
     block_lines: list[str] = []
     for b in moving:
         block_lines += _para(b.lines) if paragraph else b.lines
@@ -366,6 +368,10 @@ def _where(args) -> tuple[Path, str, int | None]:
         home = Home(resolve_home(args.home)[0])
         if not args.thread:
             raise ValueError("outside a room, name the thread")
+        if not args.dry_run:
+            raise ValueError("outside a room the write would leave an uncommitted change in the home's self "
+                             "checkout, which blocks every strand's send-self; run it in the thread's room, "
+                             "or pass --dry-run")
         thread, root, scratch, port_room = args.thread, home.root / "self", None, None
     folder = root / "threads" / thread
     if not (folder / "README.md").is_file():

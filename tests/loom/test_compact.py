@@ -65,8 +65,12 @@ def test_a_second_compaction_covers_the_first_and_its_count_grows(tmp_path):
     assert len(lines) == 1 and lines[0].lines[0].startswith("Compacted: oldest 5 entries, ")
     assert second.archive_name == "now-archive.md"
     archive = (tmp_path / "now-archive.md").read_text()
-    # The newer block goes above the older one; the first line is a record too, kept between them.
-    assert archive.index(_para(5)) < archive.index("Compacted: oldest 2 entries") < archive.index(_para(2))
+    # The newer block goes above the older one; the first line is covered by the second and
+    # leaves the README without entering the archive, which holds only entries.
+    assert archive.index(_para(5)) < archive.index(_para(2))
+    assert "Compacted:" not in archive
+    assert [b.date[:10] for b in compact.read(archive.replace("# ", "## ", 1), archive.splitlines()[0][2:]).blocks
+            if b.date] == [f"2026-12-{d:02d}" for d in (5, 4, 3, 2, 1)]
 
 
 def test_oldest_first_rows_keep_their_head_and_undated_blocks_and_take_the_line_at_the_top(tmp_path):
@@ -166,4 +170,8 @@ def test_the_verb_measures_the_cut_through_the_home_and_a_small_budget_moves_ent
     out = capsys.readouterr().out
     assert out.startswith("would move oldest ") and "of 29 entries of ## Now" in out and "cut at wake " in out
     folder = root / "self" / "threads" / "work"
+    assert not list(folder.glob("*archive*")) and (folder / "README.md").read_text() == disk
+    # Outside a room the write would leave the home's self checkout dirty: refused, nothing written.
+    assert compact.main(["work", "--home", str(root)]) != 0
+    assert "uncommitted change in the home's self checkout" in capsys.readouterr().err
     assert not list(folder.glob("*archive*")) and (folder / "README.md").read_text() == disk
