@@ -163,7 +163,7 @@ def test_setup_channel_still_walks_the_doors(tmp_path, monkeypatch, quiet_harnes
         lambda *a, **k: seen.append('loom'),
     )
     monkeypatch.setattr('brr.loom.runtime.setup_channel.pair', _refuse('paired'))
-    code, out, err = _run(['setup', 'channel', '--home', str(tmp_path)])
+    code, out, err = _run(['setup', 'channel', '--home', str(tmp_path), '--wait', '0'])
     assert code == 0, err
     assert seen[:2] == ['body', 'doors']
     assert 'paired' not in seen
