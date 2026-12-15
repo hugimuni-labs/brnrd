@@ -157,6 +157,29 @@ def test_the_stop_table_and_the_unease_line_count_the_same_cut(body, monkeypatch
     assert f", {now.cut} of {now.disk} bytes on disk cut" in _stop(room)
 
 
+def test_the_stop_table_and_the_unease_line_read_the_selfs_recipe_not_the_seed(body):
+    """The self's ``core/loom/wake`` is the source; the packaged seed only follows it. A
+    self whose recipe fits the README tighter than the seed's is counted by its own recipe
+    in both places, so the line and the compaction never name a cut the next boot will not have."""
+    from brr.loom.runtime import idle
+    from brr.loom.runtime.home import Home
+    root, room, thread, rows = body
+    _land(root, room, thread, rows + _row(6, 2000))
+    _, seed, *_ = nextboot._measure(room, thread)
+    recipe = room / "self" / "core" / "loom" / "wake"
+    text = recipe.read_text(encoding="utf-8")
+    guard = 'if __name__ == "__main__":'
+    assert text.count(guard) == 1
+    recipe.write_text(text.replace(guard, (
+        "_seed_fit = fit_fixed\n\n\n"
+        "def fit_fixed(parts, limit, extra, **named):\n"
+        "    return _seed_fit(parts, limit - 1500, extra, **named)\n\n\n" + guard)), encoding="utf-8")
+    idle._CUT.clear()
+    _, now, *_ = nextboot._measure(room, thread)
+    assert now.cut > seed.cut
+    assert idle.readme_cut(Home(root), [], thread, room / "self", room / "port", room)[:2] == (now.cut, now.disk)
+
+
 def test_a_next_boot_the_recipe_refuses_holds(body, monkeypatch):
     root, room, thread, rows = body
     monkeypatch.setattr(nextboot, "render", lambda *args: ("", "exit 3: over budget"))

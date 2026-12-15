@@ -17,6 +17,7 @@ runs with the carry as the loom part and prints every part, not only what change
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import re
@@ -182,21 +183,26 @@ def cut_of(disk: str, shown: str) -> int:
     return _bytes_removed(disk, shown.partition("\n")[2])
 
 
-def render(room: Path, thread: str, added: int, part: str | None = None) -> tuple[str, str]:
+def render(room: Path | None, thread: str, added: int, part: str | None = None, *,
+           clone: Path | None = None, scratch: Path | None = None) -> tuple[str, str]:
     """``(wake, "")``: the recipe's part of a fresh wake of ``thread`` now, core in front,
     or ``("", why)`` when the recipe refuses it.
 
     The recipe gets the budget ``run_wake`` would give it with ``added`` bytes of loom
     parts around it, ``part`` (a fresh loom part by default) and no letters. No ledger read and nothing
     written to the port: the recipe alone, so a stop pays seconds, not a ledger fold.
+    The recipe is ``clone``'s, the room's clone by default: the self's own, never the
+    packaged seed, so the stop's table and ``idle.readme_cut`` count one recipe. Without
+    a room there are no repos. ``scratch`` is a directory for the part, the empty occasion
+    and the core: a named temp in the loom process opens the process temp directory, and
+    a boundary records that open (``idle.readme_cut``).
     """
     import os
     import subprocess
 
     from .selfrepo import _LEGACY_WAKE_RECEIPTS, _env_without_pin, default_loom_part, resolve_clone
 
-    room = Path(room)
-    clone = resolve_clone(room)
+    clone = Path(clone) if clone is not None else resolve_clone(Path(room))
     recipe = clone / "core" / "loom" / "wake"
     if not os.access(recipe, os.X_OK):
         return "", f"{recipe} is not executable"
@@ -204,13 +210,19 @@ def render(room: Path, thread: str, added: int, part: str | None = None) -> tupl
     env.pop("LOOM_PREVIEW", None)
     env.pop("LOOM_SIZES", None)
     env["LOOM_BUDGET_BYTES"] = str(recipe_limit(clone, added))
-    repos = room / "port" / "repos"
-    if repos.is_file():
+    repos = Path(room) / "port" / "repos" if room is not None else None
+    if repos is not None and repos.is_file():
         env["LOOM_REPOS"] = str(repos)
     else:
         env.pop("LOOM_REPOS", None)
-    with tempfile.TemporaryDirectory(prefix="loom-next-") as tmp:
-        path, owed, core = Path(tmp) / "part.md", Path(tmp) / "owed.json", Path(tmp) / "core.md"
+    with contextlib.ExitStack() as stack:
+        if scratch is None:
+            tmp = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="loom-next-")))
+        else:
+            tmp = Path(scratch)
+            tmp.mkdir(parents=True, exist_ok=True)
+            (tmp / "core.md").unlink(missing_ok=True)
+        path, owed, core = tmp / "part.md", tmp / "owed.json", tmp / "core.md"
         path.write_text(default_loom_part(clone, thread) if part is None else part, encoding="utf-8")
         owed.write_text("[]", encoding="utf-8")
         env["LOOM_PART"], env["LOOM_CORE"] = str(path), str(core)
@@ -308,7 +320,8 @@ def _measure(room: Path, thread: str, part: str | None = None):
     """``(before, now, budget, held names, tree)``: the received wake and the next boot,
     measured alike, and the next boot's tree as shown.
 
-    ``before`` is None without a received wake; the loom's parts then count for nothing.
+    ``before`` is None without a received wake. The loom's parts are then what
+    ``port/sizes.json`` names (:func:`reserved`), as ``idle.readme_cut`` counts them, or nothing.
     """
     from .selfrepo import core_room, resolve_clone, wake_budget
 
@@ -319,7 +332,7 @@ def _measure(room: Path, thread: str, part: str | None = None):
     whole = received(room)
     text = whole.read_text(encoding="utf-8") if whole.is_file() else ""
     before = shape(text, thread, disk) if text else None
-    size = added(room, before) if before else 0
+    size = added(room, before)
     if before is not None and _minimal(room):
         before.refused = "minimal wake"
     wake, refused = render(room, thread, size, part)

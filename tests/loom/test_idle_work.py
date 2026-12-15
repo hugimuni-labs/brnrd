@@ -390,118 +390,113 @@ def test_bytes_removed_counts_a_folded_section_and_not_the_note():
     assert idle._bytes_removed(original, rendered) == len(body.encode())
 
 
-def test_a_readme_cut_at_wake_names_the_recipes_own_numbers(ledger, monkeypatch):
+def _shift_recipe(root, by: int = 0, *, room: int = 0) -> None:
+    """The self's ``core/loom/wake`` fits its parts to ``by`` bytes more than the seed's would,
+    or takes ``room`` bytes more budget than it is given: the self's recipe is the source,
+    so readme_cut must follow it, not the packaged seed."""
+    recipe = root / "core" / "loom" / "wake"
+    text = recipe.read_text(encoding="utf-8")
+    guard = 'if __name__ == "__main__":'
+    assert text.count(guard) == 1
+    recipe.write_text(text.replace(guard, (
+        "_seed_fit = fit_fixed\n"
+        f"os.environ['LOOM_BUDGET_BYTES'] = str(int(os.environ['LOOM_BUDGET_BYTES']) + ({room}))\n\n\n"
+        "def fit_fixed(parts, limit, extra, **named):\n"
+        f"    return _seed_fit(parts, limit + ({by}), extra, **named)\n\n\n" + guard)), encoding="utf-8")
+
+
+def _budget_cutting(root, monkeypatch, tmp, excess: int) -> None:
+    """Pin the wake budget ``excess`` bytes under what the recipe prints whole, no loom parts around it."""
+    from brr.loom.runtime import nextboot
+    from brr.loom.runtime.selfrepo import core_room
+    monkeypatch.setattr(nextboot, "reserved", lambda room: 0)
+    monkeypatch.setenv("LOOM_BUDGET_BYTES", "10000000")
+    wake, why = nextboot.render(None, "work", 0, clone=root, scratch=tmp)
+    assert not why
+    out = len(wake.encode("utf-8")) - len((tmp / "core.md").read_bytes())
+    monkeypatch.setenv("LOOM_BUDGET_BYTES", str(out - excess - core_room(root)))
+
+
+def test_a_readme_cut_at_wake_names_the_selfs_recipes_own_numbers(ledger, monkeypatch, tmp_path):
+    from brr.loom.runtime import nextboot
     home, seat = ledger
-    path = home.root / "self" / "threads" / "work" / "README.md"
+    root = home.root / "self"
+    path = root / "threads" / "work" / "README.md"
     path.write_text("line of the readme\n" * 4000, encoding="utf-8")
-    text = path.read_text(encoding="utf-8")
-    root = home.root / "self"
-    stat = path.stat()
-    key = (str(root), "work", stat.st_mtime_ns, stat.st_size)
-    idle._FIXED.clear()
+    size = path.stat().st_size
+    _budget_cutting(root, monkeypatch, tmp_path / "probe", 2500)
+    _shift_recipe(root, -1500)
+    idle._CUT.clear()
     idle._AROUND.clear()
-    monkeypatch.setenv("LOOM_BUDGET_BYTES", "10000000")
-    wake = idle._seed_wake()
-    total = idle._fixed_total(wake, root, "work", key)
-    reserved = idle._around(home, root, "work", read_facts(home), key)
-    excess = 2500
-    monkeypatch.setenv("LOOM_BUDGET_BYTES", str(total - excess + reserved))
-    key_line, line = idle.unease(home, read_facts(home), "work", seat)
-    size = len(text.encode())
-    from brr.loom.runtime.selfrepo import default_loom_part
-    owed = root.parent / "loom" / "wake-owed" / "work"
-    parts = wake.fixed_parts(root, "work", default_loom_part(root, "work"), owed)
-    rendered = wake.fit_fixed(
-        parts, total - excess, "", readme_title="threads/work/README.md", readme_named=size,
-    )["readme"][len("## threads/work/README.md\n"):]
-    cut = idle._bytes_removed(text, rendered)
-    note = re.search(r"Cut (\d+) of (\d+) README bytes", rendered)
-    assert note and int(note.group(1)) == cut and int(note.group(2)) == size
-    assert (key_line, line) == ("readme:work",
-                                f"unease: cut {cut} of {size} README bytes at wake. Whole on disk.")
+    wake, why = nextboot.render(None, "work", 0, clone=root, scratch=tmp_path / "shown")
+    assert not why
+    note = re.search(r"Cut (\d+) of (\d+) README bytes", wake)
+    assert note and int(note.group(2)) == size
+    assert idle.unease(home, read_facts(home), "work", seat) == (
+        "readme:work", f"unease: cut {note.group(1)} of {size} README bytes at wake. Whole on disk.")
 
 
-def test_squeezes_that_cover_the_excess_leave_the_unease_line_unsaid(ledger, monkeypatch):
+def test_a_readme_the_selfs_recipe_fits_whole_leaves_the_unease_line_unsaid(ledger, monkeypatch, tmp_path):
     home, seat = ledger
     root = home.root / "self"
-    topics = root / "topics"
-    topics.mkdir(exist_ok=True)
-    for i in range(8):
-        (topics / f"t{i}.md").write_text(
-            f"# T\n\n### 2026-12-{i + 1:02d} · " + ("title " * 40) + "\n",
-            encoding="utf-8",
-        )
-    idle._FIXED.clear()
+    path = root / "threads" / "work" / "README.md"
+    path.write_text("line of the readme\n" * 1500, encoding="utf-8")
+    _budget_cutting(root, monkeypatch, tmp_path / "probe", 1000)
+    idle._CUT.clear()
     idle._AROUND.clear()
-    monkeypatch.setenv("LOOM_BUDGET_BYTES", "10000000")
-    wake = idle._seed_wake()
-    from brr.loom.runtime.selfrepo import default_loom_part
-    owed = root.parent / "loom" / "wake-owed" / "work"
-    owed.parent.mkdir(parents=True, exist_ok=True)
-    owed.write_text("[]", encoding="utf-8")
-    parts = wake.fixed_parts(root, "work", default_loom_part(root, "work"), owed)
-    total = sum(len(part.encode("utf-8")) for part in parts.values())
-    savings = wake.squeeze_savings(parts, "")
-    assert savings > 400
-    reserved = idle._around(home, root, "work", read_facts(home), ("probe",))
-    monkeypatch.setenv("LOOM_BUDGET_BYTES", str(total - 400 + reserved))
-    idle._FIXED.clear()
+    found = idle.readme_cut(home, read_facts(home), "work")
+    assert found and found[0] > 0
+    _shift_recipe(root, room=40000)
+    idle._CUT.clear()
+    assert idle.readme_cut(home, read_facts(home), "work")[0] == 0
     key, line = idle.unease(home, read_facts(home), "work", seat)
     assert not str(key).startswith("readme:")
     assert "README bytes" not in line
 
 
-def test_two_unease_calls_inside_the_interval_render_the_fixed_parts_once(ledger, monkeypatch):
+def test_two_unease_calls_inside_the_interval_render_the_recipe_once(ledger, monkeypatch, tmp_path):
+    from brr.loom.runtime import nextboot
     home, seat = ledger
-    path = home.root / "self" / "threads" / "work" / "README.md"
-    path.write_text("line of the readme\n" * 4000, encoding="utf-8")
     root = home.root / "self"
-    idle._FIXED.clear()
+    (root / "threads" / "work" / "README.md").write_text("line of the readme\n" * 4000, encoding="utf-8")
+    _budget_cutting(root, monkeypatch, tmp_path / "probe", 2500)
+    idle._CUT.clear()
     idle._AROUND.clear()
-    monkeypatch.setenv("LOOM_BUDGET_BYTES", "10000000")
-    wake = idle._seed_wake()
-    from brr.loom.runtime.selfrepo import default_loom_part
-    owed = root.parent / "loom" / "wake-owed" / "work"
-    owed.parent.mkdir(parents=True, exist_ok=True)
-    owed.write_text("[]", encoding="utf-8")
-    parts = wake.fixed_parts(root, "work", default_loom_part(root, "work"), owed)
-    total = sum(len(part.encode("utf-8")) for part in parts.values())
-    reserved = idle._around(home, root, "work", read_facts(home), ("probe",))
-    monkeypatch.setenv("LOOM_BUDGET_BYTES", str(total - 2500 + reserved))
-    idle._FIXED.clear()
-    calls = {"n": 0}
-    real = wake.fixed_parts
+    calls = []
+    real = nextboot.render
 
     def counting(*args, **kwargs):
-        calls["n"] += 1
+        calls.append(kwargs.get("clone"))
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(wake, "fixed_parts", counting)
-    idle.unease(home, read_facts(home), "work", seat)
-    idle.unease(home, read_facts(home), "work", seat)
-    assert calls["n"] == 1
+    monkeypatch.setattr(nextboot, "render", counting)
+    first = idle.unease(home, read_facts(home), "work", seat)
+    assert first[0] == "readme:work"
+    assert idle.unease(home, read_facts(home), "work", seat) == first
+    assert calls == [root]
 
 
-def test_two_keys_for_one_thread_leave_one_fixed_slot(tmp_path, monkeypatch):
-    idle._FIXED.clear()
-    root = tmp_path / "self"
-    root.mkdir()
-    monkeypatch.setattr("brr.loom.runtime.selfrepo.default_loom_part", lambda *args, **kwargs: "")
-    wake = SimpleNamespace(fixed_parts=lambda *args, **kwargs: {"readme": "x"})
-    first = (str(root), "work", 1, 10)
-    second = (str(root), "work", 2, 20)
-    other = (str(root), "inbox", 1, 10)
-    idle._cached_fixed(wake, root, "work", first)
-    idle._cached_fixed(wake, root, "inbox", other)
-    idle._cached_fixed(wake, root, "work", second)
-    assert set(idle._FIXED) == {second, other}
-    idle._FIXED.clear()
+def test_two_readmes_of_one_thread_leave_one_cut_slot(ledger, monkeypatch):
+    from brr.loom.runtime import nextboot
+    home, _ = ledger
+    root = home.root / "self"
+    monkeypatch.setattr(nextboot, "reserved", lambda room: 0)
+    monkeypatch.setattr(nextboot, "render", lambda *args, **kwargs: ("", "refused"))
+    idle._CUT.clear()
+    for thread in ("work", "inbox"):
+        (root / "threads" / thread).mkdir(parents=True, exist_ok=True)
+        (root / "threads" / thread / "README.md").write_text("a\n", encoding="utf-8")
+        assert idle.readme_cut(home, [], thread) is None
+    (root / "threads" / "work" / "README.md").write_text("a\nb\n", encoding="utf-8")
+    assert idle.readme_cut(home, [], "work") is None
+    assert sorted((key[1], key[3]) for key in idle._CUT) == [("inbox", 2), ("work", 4)]
+    idle._CUT.clear()
 
 
 def test_the_oldest_unanswered_ask_is_the_inbox_unease(ledger, monkeypatch):
     home, seat = ledger
     monkeypatch.setenv("LOOM_BUDGET_BYTES", "10000000")
-    idle._FIXED.clear()
+    idle._CUT.clear()
     idle._AROUND.clear()
     wish, _ = _seat(home, seat, monkeypatch, AHEAD)
     ask = command(home, seat, "ask", "Pick a colour", "--for", wish)

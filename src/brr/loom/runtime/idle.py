@@ -53,7 +53,7 @@ _WAKE_NOTE = re.compile(r"\[(?:Folded|Cut|the wake (?:folded|cut)) [^\]\n]*\]\n"
 # Fixed parts of a wake, and the loom's own reservation around them, recomputed at this pace
 # while the README is unchanged. A README edit busts both at once. One slot per root and
 # thread: the next key drops the previous parts, README included.
-_FIXED: dict[tuple, tuple[float, dict]] = {}
+_CUT: dict[tuple, tuple[float, int, int | None]] = {}
 _AROUND: dict[str, tuple[tuple, float, int]] = {}
 _WAKE = None
 
@@ -583,42 +583,6 @@ def _bytes_removed(original: str, rendered: str) -> int:
     return max(0, len(original.encode("utf-8")) - kept)
 
 
-def _cached_fixed(wake, root: Path, thread: str, key: tuple, loom: Path | None = None) -> dict | None:
-    """The recipe's fixed parts, at most once per ``EVERY`` while ``key`` holds.
-
-    The total and the README unease share the slot. A second read inside the
-    interval does not render the tree, the topics or the pages again. A new key
-    for the same root and thread drops the previous slot, so one thread keeps
-    one copy of the parts.
-    """
-    slot = _FIXED.get(key)
-    if slot and time.monotonic() - slot[0] < EVERY:
-        return slot[1]
-    from .selfrepo import default_loom_part
-    # A named temp opens the process temp directory, and a boundary records that
-    # open. The other strand's temp then re-renders this one. The empty occasion
-    # stays under this home's loom/, one file per thread: ``loom`` when the self is a
-    # room's clone, whose parent is the room and never holds a loom/.
-    owed = (loom or root.parent / "loom") / "wake-owed" / (thread.replace("/", "_") or "_")
-    owed.parent.mkdir(parents=True, exist_ok=True)
-    owed.write_text("[]", encoding="utf-8")
-    try:
-        parts = wake.fixed_parts(root, thread, default_loom_part(root, thread), owed)
-    except SystemExit:
-        return None
-    for old in [item for item in _FIXED if item[0] == key[0] and item[1] == key[1] and item != key]:
-        del _FIXED[old]
-    _FIXED[key] = (time.monotonic(), parts)
-    return parts
-
-
-def _fixed_total(wake, root: Path, thread: str, key: tuple, loom: Path | None = None) -> int | None:
-    parts = _cached_fixed(wake, root, thread, key, loom)
-    if parts is None:
-        return None
-    return sum(len(part.encode("utf-8")) for part in parts.values())
-
-
 def _around(home, root: Path, thread: str, facts, key: tuple) -> int:
     """Bytes ``run_wake`` reserves before the recipe fits the README: briefing, topic heads, wishes."""
     slot = _AROUND.get(thread)
@@ -648,19 +612,20 @@ def readme_cut(home, facts, thread: str, root: Path | None = None,
                scratch: Path | None = None, room: Path | None = None) -> tuple[int, int, str] | None:
     """``(cut, size, text)``: README bytes the next wake would not show, the file's size, its text.
 
-    The one count for the unease line and the compaction (compact.py); the stop's
-    table reads the same budget (``nextboot.recipe_limit``) and the same count
-    (``nextboot.cut_of``) off the wake it renders. The rendered README is the seed
-    recipe's ``fit_fixed``: the same fold, squeeze and end cut the wake prints. The
-    reservation is ``run_wake``'s, measured against an empty occasion: the next
-    letter's size is not known at a quiet stop. ``root`` is the self holding the
-    README, the home's by default; ``scratch`` holds the empty occasion, the home's
-    loom/ by default (a body cannot write there: its room's port/). The loom parts
-    around the recipe are what ``room`` received at its last wake (``nextboot.reserved``),
-    the stop table's figure; without one, rebuilt here (:func:`_around`). None when it cannot be measured, or when the wake
-    would still refuse after the cut (exit 3): trimming the README would not deliver it.
+    The one count for the unease line and the compaction (compact.py), and the stop's
+    table's own: the wake is ``nextboot.render`` of the self's recipe at ``root`` (the
+    home's by default), never the packaged seed, and the count is ``nextboot.shape``'s.
+    The reservation is ``run_wake``'s, measured against an empty occasion: the next
+    letter's size is not known at a quiet stop. The loom parts around the recipe are
+    what ``room`` received at its last wake (``nextboot.reserved``); without one, rebuilt
+    here (:func:`_around`). ``scratch`` holds the part, the occasion and the core, the
+    home's loom/ by default (a body cannot write there: its room's port/). One render
+    per README and recipe budget in ``EVERY``. None when it cannot be measured, or when the
+    recipe refuses the wake (exit 3): trimming the README would not deliver it.
     """
-    from .nextboot import cut_of, recipe_limit, reserved
+    import subprocess
+
+    from .nextboot import recipe_limit, render, reserved, shape
     root = Path(root) if root is not None else home.root / "self"
     path = root / "threads" / thread / "README.md"
     try:
@@ -669,27 +634,29 @@ def readme_cut(home, facts, thread: str, root: Path | None = None,
     except (OSError, UnicodeDecodeError):
         return None
     size = len(text.encode("utf-8"))
-    wake = _seed_wake()
     key = (str(root), thread, stat.st_mtime_ns, stat.st_size)
-    loom = Path(scratch) if scratch is not None else home.root / "loom"
-    total = _fixed_total(wake, root, thread, key, loom)
-    if total is None:
-        return None
+    around = reserved(room)
+    if around is None:
+        around = _around(home, root, thread, facts, key)
     try:
-        around = reserved(room)
-        limit = recipe_limit(root, _around(home, root, thread, facts, key) if around is None else around)
+        limit = recipe_limit(root, around)
     except ValueError:
         return None
-    if total - limit <= 0:
-        return 0, size, text
-    title = f"threads/{thread}/README.md"
-    parts = _cached_fixed(wake, root, thread, key, loom)
-    if parts is None:
-        return None
-    fitted = wake.fit_fixed(parts, limit, "", readme_title=title, readme_named=size)
-    if sum(len(part.encode("utf-8")) for part in fitted.values()) > limit:
-        return None
-    return cut_of(text, fitted["readme"]), size, text
+    slot = _CUT.get(key)
+    if slot and slot[1] == limit and time.monotonic() - slot[0] < EVERY:
+        cut = slot[2]
+    else:
+        loom = Path(scratch) if scratch is not None else home.root / "loom"
+        work = loom / "wake-next" / (thread.replace("/", "_") or "_")
+        try:
+            wake, refused = render(room, thread, around, clone=root, scratch=work)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return None
+        cut = None if refused else shape(wake, thread, text).cut
+        for old in [item for item in _CUT if item[:2] == key[:2] and item != key]:
+            del _CUT[old]
+        _CUT[key] = (time.monotonic(), limit, cut)
+    return None if cut is None else (cut, size, text)
 
 
 def _readme_unease(home, facts, thread: str, room=None) -> tuple[str, str] | None:
