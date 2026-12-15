@@ -105,3 +105,23 @@ def test_status_hides_an_old_failure_while_the_loom_runs(mac, capsys):
     out = capsys.readouterr().out
     assert 'state: running' in out and 'last start' not in out
     assert (mac[0] / 'loom' / 'last-start.json').is_file()  # status stays read-only
+
+
+@pytest.mark.parametrize('active,shown', [('active', False), ('failed', True)])
+def test_linux_status_hides_an_old_failure_while_the_unit_is_active(tmp_path, monkeypatch, capsys, active, shown):
+    from brr.daemon_install import linux
+    home = tmp_path / 'brnrd'
+    (home / 'loom').mkdir(parents=True)
+    unit = tmp_path / 'brnrd-loom.service'
+    unit.write_text(f'[Service]\nWorkingDirectory={home}\n', encoding='utf-8')
+    monkeypatch.setattr(linux, 'unit_path', lambda _unit: unit)
+    service._record_start(home, REFUSED)
+
+    def run(argv, **_kw):
+        out = f'ActiveState={active}\nMainPID=4242\n' if 'ActiveState' in argv else ''
+        return subprocess.CompletedProcess(argv, 0, out, '')
+
+    assert service.main(['status'], run=run, pid_alive=lambda _p: True, system='Linux') == 0
+    out = capsys.readouterr().out
+    assert f'state: {active}' in out
+    assert ('last start: failed' in out) is shown

@@ -634,7 +634,7 @@ def _print_status(*, state: str, pid: int | None, home: Path | None) -> None:
     print(f"home: {home if home else '-'}")
     print(_body_line(home))
     print(_board_line(home))
-    failed = _last_start_line(home) if state != "running" else ""
+    failed = _last_start_line(home) if state not in {"running", "active"} else ""
     if failed:
         print(failed)
     from .memory import held
