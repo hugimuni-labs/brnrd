@@ -342,10 +342,9 @@ def installed_shells(home) -> list[str]:
 
     A collector that fails still counts. A shell switched off in ``bodies.order`` does not.
     """
-    import shutil
-    from .providers import PROVIDERS, configured, harness
-    named = [name for name in PROVIDERS if name not in body_order(home) and configured(home, name)]
-    return [shell for shell in [*body_order(home), *named] if shutil.which(harness(shell))]
+    from .providers import PROVIDERS, installed
+    order = body_order(home)
+    return [shell for shell in [*order, *(p for p in PROVIDERS if p not in order)] if installed(home, shell)]
 
 
 def _spend_readings(home, installed, candidates, reserved, now):

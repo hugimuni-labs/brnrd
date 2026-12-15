@@ -90,6 +90,12 @@ def configured(home, name: str) -> bool:
         return False
 
 
+def installed(home, shell: str) -> bool:
+    """Can ``shell`` start here: its harness on PATH, and for a provider a key named."""
+    import shutil
+    return shutil.which(harness(shell)) is not None and (shell not in PROVIDERS or configured(home, shell))
+
+
 def body_env(provider: Provider, conf: dict[str, str], core: str) -> tuple[str, dict[str, str]]:
     """``(model, environment changes)``; an empty value means remove the variable."""
     from .config import resolve_secret

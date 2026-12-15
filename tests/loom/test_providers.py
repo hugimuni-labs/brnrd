@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from brr.loom.runtime import adapters, providers, usage
+from brr.loom.runtime import adapters, providers, router, usage
 from brr.loom.runtime.config import ConfigError
 from brr.loom.runtime.home import Home
 
@@ -60,6 +60,17 @@ def test_a_provider_is_a_shell_only_once_its_key_is_named(tmp_path, monkeypatch)
     assert set(providers.PROVIDERS) & set(usage.shells(home)) == {"opencode-go"}
     assert "opencode-go" in adapters.installed_shells(home)
     assert providers.harness("opencode-go") == "claude" and providers.harness("codex") == "codex"
+
+
+def test_a_ranked_provider_without_a_key_is_not_installed(tmp_path, monkeypatch):
+    home = Home(tmp_path)
+    adapters.set_order(home, ["claude", "deepseek"])
+    monkeypatch.setattr("shutil.which", lambda name: "/bin/claude" if name == "claude" else None)
+    assert adapters.installed_shells(home) == ["claude"]
+    assert not router._can_run(home, "deepseek")
+    keyed(tmp_path, 'deepseek.key = "env: K"')
+    assert adapters.installed_shells(home) == ["claude", "deepseek"]
+    assert router._can_run(home, "deepseek")
 
 
 def test_an_unknown_provider_key_is_refused(tmp_path):
