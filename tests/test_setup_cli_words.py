@@ -266,3 +266,34 @@ def test_the_old_install_still_runs_when_no_loom_home_is_present(tmp_path, monke
     assert called == [True]
     assert code == 0
     assert 'brnrd setup channel' not in out + err
+
+
+def _page_connected(monkeypatch, seen):
+    sc = 'brr.loom.runtime.setup_channel.'
+    monkeypatch.setattr(sc + 'door_states', lambda home: {'web': ('web', True, 'at http://127.0.0.1:8123/p')})
+    monkeypatch.setattr(sc + '_choose_doors', lambda home, kinds: [])
+    monkeypatch.setattr(sc + '_run_loom', lambda *a, **k: seen.append('loom'))
+    monkeypatch.setattr(sc + 'first_letter', lambda home, person, timeout=0, **k: seen.append(f'hello {timeout}'))
+
+
+def test_nothing_new_to_connect_still_says_where_to_talk_and_says_hello(tmp_path, monkeypatch, quiet_harness):
+    seen = []
+    _page_connected(monkeypatch, seen)
+    monkeypatch.setattr('brr.loom.runtime.setup_channel._choose_body', lambda home: True)
+    code, out, err = _run(['setup', 'channel', '--home', str(tmp_path), '--wait', '5'])
+    assert code == 0, err
+    assert 'nothing to connect' in out
+    assert 'http://127.0.0.1:8123/p' in out
+    assert 'Say hello' in out
+    assert seen == ['loom', 'hello 5.0']
+
+
+def test_no_ai_still_prints_the_page_address(tmp_path, monkeypatch, quiet_harness):
+    seen = []
+    _page_connected(monkeypatch, seen)
+    monkeypatch.setattr('brr.loom.runtime.setup_channel._choose_body', lambda home: False)
+    code, out, err = _run(['setup', 'channel', '--home', str(tmp_path)])
+    assert code == 0, err
+    assert 'http://127.0.0.1:8123/p' in out
+    assert 'answers once an AI is signed in' in out
+    assert seen == []

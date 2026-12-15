@@ -274,7 +274,7 @@ def test_old_uv_tool_brnrd_ahead_on_path_is_named_and_kept(room):
     assert 'candidate -I -m brr.loom.runtime.install_checkout' in (tmp / 'trace').read_text()
     *last, step = result.stdout.strip().splitlines()[-3:]
     assert str(old / 'brnrd') in last[0] and 'uv tool uninstall brnrd' in last[1]
-    assert step == f'Next: {home}/.brnrd/bin/brnrd setup'
+    assert step == f'Next: open a new Terminal window and type: brnrd setup (in this window: {home}/.brnrd/bin/brnrd setup)'
     assert (old / 'brnrd').exists()
     assert 'tool uninstall' not in (tmp / 'trace').read_text()
 
@@ -320,14 +320,14 @@ def test_the_last_line_is_the_next_step_and_nothing_reads_as_a_failure(room, she
     result = run(room, shell, dry=False)
     assert result.returncode == 0, result.stderr
     home = Path(env['HOME'])
-    assert result.stdout.splitlines()[-1] == f'Next: {home}/.brnrd/bin/brnrd setup'
+    assert result.stdout.splitlines()[-1] == f'Next: open a new Terminal window and type: brnrd setup (in this window: {home}/.brnrd/bin/brnrd setup)'
     assert 'Terminated' not in result.stdout + result.stderr
     assert 'Add to your shell profile' not in result.stdout
     env['UV_SHELL_FAILS'] = '1'
     result = run(room, shell, dry=False)
     assert result.returncode == 0, result.stderr
     assert f'Add to your shell profile: export PATH="{home}/.brnrd/bin:$PATH"' in result.stdout
-    assert result.stdout.splitlines()[-1] == f'Next: {home}/.brnrd/bin/brnrd setup'
+    assert result.stdout.splitlines()[-1] == f'Next: open a new Terminal window and type: brnrd setup (in this window: {home}/.brnrd/bin/brnrd setup)'
 
 
 def test_brnrd_update_skips_the_login_shell_probe(room):

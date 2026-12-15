@@ -535,6 +535,10 @@ def _choose_doors(home, kinds):
     start = {k for k in offered if k in states and states[k][0] is not True}
     if not states:
         start = {k for k in START if k in offered} or {offered[0]}
+        if 'relay' in start and not _gh_login()[0]:  # its approve page signs in with GitHub
+            start.discard('relay')
+            start = start or {offered[0]}
+            print(f"  {style.dim('The page on this computer and your own Telegram bot need no account; brnrd cloud signs in with GitHub.')}")
     _step('How should brnrd reach you? Pick one or more')
     while True:
         picked = checklist(rows, start=start)
@@ -599,10 +603,40 @@ def _walk_doors(home, doors, kinds, connect):
             return paired, missed
         raise ValueError('No door was connected, so brnrd cannot reach you yet; run brnrd setup again.')
     if done == {'web'} and missed:
-        print(f"  {style.dot()} brnrd reaches you on the page for now; add more: brnrd setup channel")
+        page = _page_url(home)
+        print(f"  {style.dot()} brnrd reaches you on the page for now{': ' + page if page else ''}; add more: brnrd setup channel")
     elif missed:
         print(f"  {style.dot()} brnrd setup channel connects the rest later.")
     return paired, missed
+
+
+def _say_hello(home, person, links, wait):
+    """After brnrd runs: where to talk to it, the hello step, and the wait for its first reply."""
+    if wait > 0:
+        _step('Say hello: send brnrd any message in ' + ('one of your chats' if len(links) > 1 else 'that chat'))
+    for where, link in links:
+        if wait > 0 or where == PLATFORMS['web']:
+            print(f"    {where}: {style.accent(link)}")
+    if wait > 0:
+        first_letter(home, person, timeout=wait)
+
+
+def _no_ai_yet(links):
+    """No AI to answer yet: still say where the page is, and what happens once one is signed in."""
+    for where, link in links:
+        if where == PLATFORMS['web']:
+            print(f"    {where}: {style.accent(link)}")
+    print('  It answers once an AI is signed in; brnrd setup channel afterwards says hello.')
+
+
+def _person(home, args):
+    people = sorted(p.name for p in (home.root / 'self/people').glob('*') if p.is_dir())
+    if args.person or len(people) == 1:
+        return args.person or people[0]
+    # An internal key, never asked: brnrd asks the name itself in its
+    # first conversation (core/onboarding.md, seeded as asks).
+    import getpass
+    return _person_id(getpass.getuser())
 
 
 def _channel_name(home, kind):
@@ -985,14 +1019,14 @@ def _read_fuel(root, shells, read, timeout=FUEL_TIMEOUT):
                 if not windows:
                     try:
                         payload = json.loads((root / 'loom/usage' / f'{shell}.json').read_text())
-                        reason = payload.get('error') or "couldn't check its fuel"
+                        reason = payload.get('error') or "couldn't check that it is signed in and has use left"
                     except (OSError, ValueError, TypeError):
-                        reason = "couldn't check its fuel"
+                        reason = "couldn't check that it is signed in and has use left"
                     found[shell] = reason
                 else:
                     found[shell] = windows
             except Exception as exc:
-                found[shell] = str(exc) or "couldn't check its fuel"
+                found[shell] = str(exc) or "couldn't check that it is signed in and has use left"
         thread = threading.Thread(target=one, daemon=True)
         thread.start()
         threads.append(thread)
@@ -1041,9 +1075,9 @@ def _choose_body(home) -> bool:
             continue
         windows = readings.get(shell)
         if windows is SLOW:
-            fuel, windows = style.dim("found, couldn't check its fuel"), None
+            fuel, windows = style.dim("found, couldn't check that it is signed in and has use left"), None
         elif not isinstance(windows, list):
-            reason = str(windows or "couldn't check its fuel")
+            reason = str(windows or "couldn't check that it is signed in and has use left")
             if shell == 'claude':
                 reason += "; if it isn't signed in: run claude, then /login"
             fuel, windows = style.dim(reason), None
@@ -1282,8 +1316,14 @@ def main(argv=None):
         doors = [args.kind] if args.kind else _choose_doors(home, kinds)
         if not doors:
             _ok('every door still reaches you; nothing to connect')
-            if has_harness and not _lock_held(home.root):
+            page = _page_url(home)
+            links = [(PLATFORMS['web'], page)] if page else []
+            if not has_harness:
+                _no_ai_yet(links)
+                return 0
+            if not _lock_held(home.root):
                 _run_loom(home, before)
+            _say_hello(home, _person(home, args), links, args.wait)
             return 0
         if not args.kind:
             for kind in doors:
@@ -1291,14 +1331,7 @@ def main(argv=None):
         login, why = _gh_login()
         # Before any seed: an earlier install's memory is restored, never seeded over.
         repo = backup_repo(home, login)
-        people = sorted(p.name for p in (home.root / 'self/people').glob('*') if p.is_dir())
-        if args.person or len(people) == 1:
-            person = args.person or people[0]
-        else:
-            # An internal key, never asked: brnrd asks the name itself in its
-            # first conversation (core/onboarding.md, seeded as asks).
-            import getpass
-            person = _person_id(getpass.getuser())
+        person = _person(home, args)
         # A letter lands only on a thread on the self's main: seed it before pairing.
         if init_self(home.root, person=person).startswith('initialized '):
             _ok(identity_note(home.root / 'self'))
@@ -1306,7 +1339,7 @@ def main(argv=None):
         picked = set()
         if rows:
             _step('brnrd will also')
-            picked = checklist(rows)
+            picked = checklist(rows, start={key for key, _, _ in rows if key != 'app' or login})
         left = _take_offers(home, picked, rows, login, repo)
         links = []
         relay_paired = False
@@ -1334,16 +1367,11 @@ def main(argv=None):
                 import webbrowser
                 webbrowser.open(APP_URL)
         if not has_harness:
+            _no_ai_yet(links)
             return 0
         if any(paired):
             _run_loom(home, before)
-            if args.wait > 0:
-                _step('Say hello: send brnrd any message in ' + ('one of your chats' if len(links) > 1 else 'that chat'))
-            for where, link in links:
-                if args.wait > 0 or where == PLATFORMS['web']:
-                    print(f"    {where}: {style.accent(link)}")
-            if args.wait > 0:
-                first_letter(home, person, timeout=args.wait)
+            _say_hello(home, person, links, args.wait)
     except (ValueError, OSError, TimeoutError, subprocess.SubprocessError, SelfError) as exc:
         raise SystemExit(str(exc)) from None
     except KeyboardInterrupt:

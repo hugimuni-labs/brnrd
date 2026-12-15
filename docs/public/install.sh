@@ -217,4 +217,4 @@ elif [ "${BRNRD_SHELL_CHECK:-}" != skip ]; then
 fi
 # The last line a person reads is the next step.
 # The npm launcher names the command it runs next; when that is setup, setup is already starting.
-[ "${BRNRD_INSTALL_THEN:-}" = setup ] || show "Next: ${ROOT}/bin/brnrd setup"
+[ "${BRNRD_INSTALL_THEN:-}" = setup ] || show "Next: open a new Terminal window and type: brnrd setup (in this window: ${ROOT}/bin/brnrd setup)"
