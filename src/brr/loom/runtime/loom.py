@@ -883,18 +883,12 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
     amended = any(line.startswith("After the molt, ") for line in context_note.splitlines())
     first = ordered_letters[0] if ordered_letters else None
     person_letter = first.id if first is not None and is_person(first) else ""
+    built = occasion
     core, occasion, later = _wake_opening(core, occasion, gone, carry, cost,
                                          owed=owed or amended, hand=jack == "hand",
                                          person_letter=person_letter)
     _record_sizes(home, room, strand, gen, thread, core + occasion, deferred=bool(later))
-    atomic_write(core_path, core)
-    later_path = room / "port" / "later.md"
-    if later:
-        atomic_write(later_path, later)
-    else:
-        later_path.unlink(missing_ok=True)
-    atomic_write(room / "port" / "occasion.md", occasion)
-    atomic_write(room / "port" / "wake.md", core + occasion)
+    write_wake(room, core, built, occasion, later)
     from .threads import thread_table
     state = fold(facts)
     shown = state.shown.get(strand, set())
@@ -918,6 +912,27 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
                         **_budget(home, thread, facts, strand)),
     )
     return room
+
+
+def write_wake(room: Path, core: str, built: str, occasion: str, later: str) -> None:
+    """The port's wake files from ``_wake_opening``'s ``(core, occasion, later)``.
+
+    ``wake.md`` is what the body is started on and ``later.md`` what its first boundary
+    adds (``jack._take_later`` removes it there). ``received.md`` is the two together,
+    in the order the recipe and the loom built them (``built``, before the opening moved
+    the mail and the carry to the front and held parts back). A carry that opens the wake
+    whole while the Loom part shows it cut is in it once, as the Loom part shows it.
+    """
+    port = Path(room) / "port"
+    atomic_write(port / "core.md", core)
+    if later:
+        atomic_write(port / "later.md", later)
+    else:
+        (port / "later.md").unlink(missing_ok=True)
+    atomic_write(port / "occasion.md", occasion)
+    atomic_write(port / "wake.md", core + occasion)
+    from .port import RECEIVED
+    atomic_write(port / RECEIVED, core + built)
 
 
 def _wake_opening(core, occasion, gone, carry, cost, *, owed, hand, person_letter=""):

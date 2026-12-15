@@ -13,6 +13,10 @@ from pathlib import Path
 from brr.daemon2.facts import Fact
 from .ledger import FRESH_MOLT, LEGACY_FRESH_MOLT, LedgerView, kind_facts
 from .project import cached_projection
+
+#: The whole wake a body received, in the order it was built (loom.write_wake): what a
+#: resting stop measures the next boot against (nextboot.py).
+RECEIVED = "received.md"
 from . import refs as refs_mod
 
 from .home import (

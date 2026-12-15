@@ -2,7 +2,8 @@
 
 At the stop where nothing else holds, the loom builds this thread's next wake as a
 fresh wake would be built now (this self's recipe, no letters, a fresh loom part) and
-compares it, part by part, with the wake the body received (``port/wake.md``). Only
+compares it, part by part, with the wake the body received (``port/received.md``: the
+opening and what the first boundary added, in the order they were built). Only
 what changed is shown, before → now, with the total against the budget. The stop
 holds once, and only when something got worse: a part went from whole to folded or
 from folded to cut, a README section lost an entry its successor would have seen, the
@@ -23,10 +24,11 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-#: The wake's parts by heading, as the recipe and the loom print them.
+#: The wake's parts by heading, in the order the recipe and the loom print them. The
+#: thread's README (``README``) and notes (``notes``) stand for their path headings.
 PARTS = ("core/identity.md", "memory/stance.md", "loom briefing", "Held", "Grants",
-         "Hands (last worked)", "Wishes", "Queues", "Topics close to this wake", "Tree",
-         "People", "Topics", "Loom", "Letters")
+         "Hands (last worked)", "README", "notes", "Wishes", "Queues", "Topics close to this wake",
+         "Tree", "People", "Topics", "Loom", "Letters")
 #: What the next letter brings, and the fill cut from the bottom by design.
 LEFT_OUT = ("Letters", "Tree")
 STATES = ("whole", "folded", "cut")
@@ -47,18 +49,42 @@ class Shape:
     refused: str = ""
 
 
-def split(wake: str, thread: str) -> dict[str, str]:
-    """The wake's text by part. A heading inside a part (a README's own ``## Plan``,
-    a carry's sections) stays in that part; each part's heading starts it once."""
+def split(wake: str, thread: str, own: tuple[str, ...] = ()) -> dict[str, str]:
+    """The wake's text by part. A part's heading starts it only after the parts before
+    it in ``PARTS``, so a heading inside a part (a README's own ``## Plan``, a carry's
+    ``## Topics``) stays in that part. ``own`` are the README's section titles on disk:
+    while the README is open, one of them is the README's even when it names a part
+    (``## People``). The loom's own parts are one block each and may be inserted into
+    the README (``insert_wishes`` puts the Wishes after its Plan): a heading after one
+    that names no part goes back to the part it interrupted. The letters start at a
+    ``## Letters`` followed by a letter's own heading, or by nothing."""
     readme = f"threads/{thread}/README.md"
     notes = f"threads/{thread}/notes/"
+
+    def rank(title: str) -> int:
+        key = "README" if title == readme else "notes" if title.startswith(notes) else title
+        return PARTS.index(key) if key in PARTS else -1
+
+    lines = wake.splitlines(keepends=True)
     parts: dict[str, str] = {}
-    name = ""
-    for line in wake.splitlines(keepends=True):
+    name, host, reached = "", "", -1
+    ahead = list(own)
+    for i, line in enumerate(lines):
         if line.startswith("## "):
             title = line[3:].rstrip("\n")
-            if title not in parts and (title in PARTS or title == readme or title.startswith(notes)):
-                name = title
+            at = rank(title)
+            if (readme in (name, host)) and title in ahead:
+                del ahead[:ahead.index(title) + 1]
+                name, host = readme, ""
+            elif name in ADDED and host and at < 0:
+                name, host = host, ""
+            elif title not in parts and (at > reached or (at == reached and title.startswith(notes))) and (
+                    title != "Letters" or i + 1 == len(lines) or lines[i + 1].startswith("### ")):
+                if title in ADDED:
+                    host = host or (name if name == readme or name.startswith(notes) else "")
+                else:
+                    host = ""
+                name, reached = title, at
         parts[name] = parts.get(name, "") + line
     return parts
 
@@ -87,6 +113,12 @@ def sections(text: str) -> dict[str, str]:
     return out
 
 
+#: What the loom adds around the recipe's output, derived from the ledger at each wake.
+#: A body's upkeep does not change them, so the next boot is measured with them as received.
+ADDED = ("loom briefing", "Held", "Grants", "Hands (last worked)", "Wishes", "Queues",
+         "Topics close to this wake")
+
+
 def readme_rows(shown: str, disk: str) -> dict[str, tuple[str, int, int]]:
     """Each section on disk: its state in the wake, entries shown, entries on disk.
 
@@ -105,7 +137,7 @@ def readme_rows(shown: str, disk: str) -> dict[str, tuple[str, int, int]]:
 
 
 def shape(wake: str, thread: str, disk: str) -> Shape:
-    parts = split(wake, thread)
+    parts = split(wake, thread, tuple(sections(disk)))
     out = Shape(total=len(wake.encode("utf-8")) - len(parts.get("Letters", "").encode("utf-8")))
     for name, text in parts.items():
         if not name or name in LEFT_OUT:
@@ -114,15 +146,7 @@ def shape(wake: str, thread: str, disk: str) -> Shape:
     readme = f"threads/{thread}/README.md"
     if readme in parts:
         out.readme = readme_rows(parts[readme], disk)
-    if "[Minimal wake:" in parts.get("", ""):
-        out.refused = "minimal wake"
     return out
-
-
-#: What the loom adds around the recipe's output, derived from the ledger at each wake.
-#: A body's upkeep does not change them, so the next boot is measured with them as received.
-ADDED = ("loom briefing", "Held", "Grants", "Hands (last worked)", "Wishes", "Queues",
-         "Topics close to this wake")
 
 
 def render(room: Path, thread: str, added: int, part: str | None = None) -> tuple[str, str]:
@@ -198,9 +222,13 @@ def compare(before: Shape, now: Shape, budget: int) -> tuple[list[str], bool]:
         worse |= rank(n_state) > rank(b_state)
         rows.append(f"- {name}: {b_size} {b_state} → {n_size} {n_state}")
         rows.extend(sub)
-    if before.total <= budget < now.total:
+    if crossed(before, now, budget):
         worse = True
     return rows, worse
+
+
+def crossed(before: Shape, now: Shape, budget: int) -> bool:
+    return before.total <= budget < now.total
 
 
 def held(before: Shape | None, kept: list[str]) -> list[str]:
@@ -209,6 +237,27 @@ def held(before: Shape | None, kept: list[str]) -> list[str]:
     if before is None:
         return ["- no received wake: the loom's own parts are not counted"]
     return ["- held at their received sizes, not measured: " + ", ".join(kept)] if kept else []
+
+
+def received(room: Path) -> Path:
+    """The whole wake this body received, as the loom wrote it at the start (loom.write_wake)."""
+    from .port import RECEIVED
+    return Path(room) / "port" / RECEIVED
+
+
+def added(room: Path, before: Shape | None) -> int:
+    """The bytes of loom parts the recipe's budget was cut by at this body's wake.
+
+    ``port/sizes.json`` names them (briefing, generated, held: what run_wake took off the
+    recipe's budget, the cost line included); a port without it counts them as received.
+    """
+    try:
+        parts = json.loads((Path(room) / "port" / "sizes.json").read_text(encoding="utf-8"))["parts"]
+        if "briefing" in parts:
+            return sum(int(parts.get(name, 0)) for name in ("briefing", "generated", "held"))
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return sum(before.parts[name][0] for name in ADDED if name in before.parts) if before else 0
 
 
 def _measure(room: Path, thread: str, part: str | None = None):
@@ -223,30 +272,43 @@ def _measure(room: Path, thread: str, part: str | None = None):
     clone = resolve_clone(room)
     path = clone / "threads" / thread / "README.md"
     disk = path.read_text(encoding="utf-8") if path.is_file() else ""
-    received = room / "port" / "wake.md"
-    text = received.read_text(encoding="utf-8") if received.is_file() else ""
+    whole = received(room)
+    text = whole.read_text(encoding="utf-8") if whole.is_file() else ""
     before = shape(text, thread, disk) if text else None
-    parts = split(text, thread) if text else {}
-    # The loom's own parts, and the cost line in front of the first part, as received.
-    size = sum(len(parts[name].encode("utf-8")) for name in (*ADDED, "") if name in parts)
+    size = added(room, before) if before else 0
+    if before is not None and _minimal(room):
+        before.refused = "minimal wake"
     wake, refused = render(room, thread, size, part)
     now = Shape(refused=refused) if refused else shape(wake, thread, disk)
     kept = [name for name in ADDED if before is not None and name in before.parts]
     if not refused:
         now.parts.update({name: before.parts[name] for name in kept})
         now.total += size
-    return before, now, wake_budget() + core_room(clone), kept, split(wake, thread).get("Tree", "")
+    return before, now, wake_budget() + core_room(clone), kept, split(wake, thread, tuple(sections(disk))).get("Tree", "")
+
+
+def _minimal(room: Path) -> bool:
+    """Whether this body booted on the loom's minimal wake (``sizes.json`` names it)."""
+    try:
+        return "minimal" in json.loads((Path(room) / "port" / "sizes.json").read_text(encoding="utf-8"))["parts"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
 
 
 def miss(room: Path, thread: str, body: str, said: str | None) -> tuple[str, str]:
     """``(text, key)`` for the stop: the table when something got worse and this body
     has not seen this boot yet, else ``("", key)``. ``key`` is per body and per the
-    measured parts, so a trim shows its own effect and the same table never repeats."""
-    if not thread or not (Path(room) / "port" / "wake.md").is_file():
+    next boot's states (each part's, each README section's with its entries shown, a
+    refusal, a crossing of the budget), never its sizes: a line that changes no state
+    does not show the same table again, and a trim shows its own effect."""
+    if not thread or not received(room).is_file():
         return "", ""
     before, now, budget, kept, _tree = _measure(room, thread)
     rows, worse = compare(before, now, budget)
-    digest = hashlib.sha1(json.dumps([now.parts, now.readme, now.refused], sort_keys=True).encode()).hexdigest()
+    states = [{name: state_ for name, (_size, state_) in now.parts.items()},
+              {title: [state_, seen] for title, (state_, seen, _total) in now.readme.items()},
+              now.refused, crossed(before, now, budget)]
+    digest = hashlib.sha1(json.dumps(states, sort_keys=True).encode()).hexdigest()
     key = f"{body}:{digest[:16]}"
     if not worse or key == said:
         return "", key
