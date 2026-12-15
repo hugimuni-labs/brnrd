@@ -855,16 +855,21 @@ class Reaper:
         seen: dict = {}
         gone, kept, settle = 0, {}, {}
         cloned, freed, held = 0, 0, {}
+        live = None  # computed once per pass, only when a room is removed
         for room in sorted(rooms.iterdir()):
             if room.name.startswith(".") or not room.is_dir():
                 continue
             try:
                 if key(room) in reaped:
-                    self._remove(room, "room", room.name, done=True, facts=facts)
+                    if live is None:
+                        live = self._live_ownership(facts)
+                    self._remove(room, "room", room.name, done=True, facts=facts, live=live)
                     continue
                 why = room_kept(home, facts, room.name, now, settled=settled, holding=holding, seen=seen)
                 if not why:
-                    self._remove(room, "room", room.name, facts=facts)
+                    if live is None:
+                        live = self._live_ownership(facts)
+                    self._remove(room, "room", room.name, facts=facts, live=live)
                     gone += 1
                     continue
             except Exception as exc:
@@ -975,9 +980,11 @@ class Reaper:
         """Groups and sessions that still belong to a live room or a live body.
 
         A room whose body holds ``.body`` blames its pause record. A recorded
-        ``body.started`` pid that is still alive under the lstart written at
-        start (loom.py ``_hand_started``) names its real group and session.
-        This reaper's own group and session are always live.
+        ``body.started`` pid that is alive (``pause.process_gone``, no ``ps``)
+        names its real group and session, unless a readable lstart proves it is
+        another process. A recorded lstart empty (ps failed at start) or an
+        unreadable one now counts as live: fail closed. This reaper's own group
+        and session are always live.
         """
         from brr import pause
         from .loom import _ps_field, body_alive
@@ -1008,8 +1015,11 @@ class Reaper:
                 continue
             if pid <= 1 or pause.process_gone(pid):
                 continue
-            if _ps_field(pid, "lstart") != fact.data.get("lstart"):
-                continue
+            recorded = str(fact.data.get("lstart") or "")
+            if recorded:
+                current = _ps_field(pid, "lstart")
+                if current is not None and current != recorded:
+                    continue  # the pid was reused by another process
             try:
                 live_pgid.add(os.getpgid(pid))
                 live_sid.add(os.getsid(pid))
@@ -1049,16 +1059,17 @@ class Reaper:
                 pass
         self.log(self.home, f"reap: ended {what}: " + ", ".join(str(pid) for pid in sorted(victims)))
 
-    def _end_room_processes(self, room: Path, facts) -> None:
+    def _end_room_processes(self, room: Path, facts, live=None) -> None:
         """End the running and stopped members of a dead room's body groups and sessions.
 
         Recorded ownership comes from the room's pause record (``owned_stopped``
         refuses a reused leader pid) and from each ``body.started`` fact of the
-        strand, whose body is its own session and group. A group or session
-        whose leader is alive under another lstart than the one recorded at
-        start is skipped as a reused pid. Groups and sessions of a live room or
-        live body are subtracted from the live sets of the whole home, the same
-        exclusions ``_sweep_stopped`` keeps.
+        strand, whose body is its own session and group. Whether a recorded pid
+        is still alive is decided by ``pause.process_gone`` (kill 0, no ps): an
+        alive pid with a recorded lstart empty, an unreadable one, or another
+        one is skipped, never treated as gone. Groups and sessions of a live
+        room or live body are subtracted from the live sets of the whole home,
+        the same exclusions ``_sweep_stopped`` keeps.
         """
         from brr import pause
         from .loom import _ps_field
@@ -1075,12 +1086,17 @@ class Reaper:
                 continue
             if pid <= 1:
                 continue
-            started = _ps_field(pid, "lstart")
-            if started is not None and started != fact.data.get("lstart"):
-                continue  # the pid now belongs to another process
+            if pause.process_gone(pid):
+                dead_groups.add(pid)
+                dead_sessions.add(pid)
+                continue
+            recorded = str(fact.data.get("lstart") or "")
+            current = _ps_field(pid, "lstart") if recorded else None
+            if not recorded or current is None or current != recorded:
+                continue  # alive and not provably this body's recorded process
             dead_groups.add(pid)
             dead_sessions.add(pid)
-        live_pgid, live_sid = self._live_ownership(facts)
+        live_pgid, live_sid = self._live_ownership(facts) if live is None else live
         dead_groups -= live_pgid
         dead_sessions -= live_sid
         if not dead_groups and not dead_sessions:
@@ -1144,7 +1160,7 @@ class Reaper:
         snapshot = pause.list_all_processes()
         by_pid = {proc.pid: proc for proc in snapshot}
         for pid, exit_path in jobs:
-            if pid in open_pids:
+            if not exit_path or pid in open_pids:
                 continue
             proc = by_pid.get(pid)
             if proc is not None and exit_path not in proc.command:
@@ -1168,11 +1184,11 @@ class Reaper:
                 self._end_members(members, {pid}, f"job {pid} from room {room.name}")
 
     def _remove(self, path: Path, what: str, strand: str, done: bool = False, why: str = "",
-                facts=None) -> None:
+                facts=None, live=None) -> None:
         if what == "room":
             from .ledger import read_facts
             known = read_facts(self.home) if facts is None else facts
-            self._end_room_processes(path, known)
+            self._end_room_processes(path, known, live)
             self._end_room_jobs(path, known)
         for repo in unlend(self.home, path):  # before the fact: a borrower that cannot be raises and keeps the path
             self.log(self.home, f"unlent {path}: {repo} now holds its own objects")
