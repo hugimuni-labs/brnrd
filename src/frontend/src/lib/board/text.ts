@@ -93,7 +93,7 @@ export function chips(text: string): Run[] {
 }
 
 // A person's letter cut at its `&w-<id>` tags: the press that answers an ask posts "B &w-…", and the chat shows the
-// tag as a link to the ask, never as raw text. A wish id is `w-` and twelve or more of a-z0-9; code spans are left alone.
+// tag as a link to the ask, never as raw text. A wish id is `w-` and twelve or more of a-z0-9.
 export type AskRun = { text: string } | { text: string; wish: string };
 export function askRuns(text: string): AskRun[] {
 	const s = String(text ?? ''),
