@@ -1,0 +1,249 @@
+"""Providers that run on the claude harness: another key, maybe another endpoint.
+
+A provider is its own body shell (``bodies/<name>``), not a claude core:
+fuel is read and gated per shell, so an empty Claude week must not hold a
+body that does not spend it. It appears only once ``loom/providers.toml``
+names its key::
+
+    opencode-go.key = "env: OPENCODE_API_KEY"
+    opencode-go.model = "deepseek-v4.1-flash"
+
+``key`` is a secret source (``env:``, ``file:`` or ``command:``), read at
+each use and never stored. Optional per provider: ``model``, ``url`` (the
+Anthropic-compatible base), ``usage_url`` and ``budget_usd`` (the dollars the
+person allows a month, where the provider reports spend and no limit).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+import time
+import urllib.request
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+
+@dataclass(frozen=True)
+class Provider:
+    name: str
+    model: str
+    url: str = ""  # empty: Anthropic's own endpoint
+    usage_url: str = ""
+    budget_usd: float = 0
+
+
+PROVIDERS = {p.name: p for p in (
+    # The monthly API credits a Max plan includes; no balance endpoint, so
+    # spend is counted from this provider's own transcripts.
+    Provider("anthropic-api", "claude-sonnet-5-5", budget_usd=100),
+    Provider("opencode-go", "deepseek-v4.1-flash", "https://opencode.ai/inference/go/anthropic",
+             "https://opencode.ai/inference/go/v1/usage"),
+    Provider("deepseek", "deepseek-flash", "https://api.deepseek.com/anthropic",
+             "https://api.deepseek.com/user/balance"),
+    Provider("openrouter", "z-ai/glm-5.3:free", "https://openrouter.ai/api",
+             "https://openrouter.ai/api/v1/key"),
+)}
+
+FIELDS = {"key", "model", "url", "usage_url", "budget_usd"}
+
+#: Anthropic list price, dollars per million tokens: input, 5 minute cache
+#: write, 1 hour cache write, cache read, output. platform.claude.com, 2026-12-15.
+PRICES = {
+    "claude-fable": (8, 10, 16, 0.2, 40),
+    "claude-opus": (4, 5, 8, 0.2, 20),
+    "claude-sonnet": (2, 2.5, 4, 0.1, 10),
+    "claude-haiku": (0.1, 0.125, 0.2, 0.01, 0.5),
+}
+#: Haiku's price for a request whose prompt is over 100,000 tokens.
+HAIKU_LONG = (0.5, 0.625, 1, 0.05, 2.5)
+
+
+def harness(shell: str) -> str:
+    """The harness a shell runs: claude for a provider, else the shell itself."""
+    return "claude" if shell in PROVIDERS else shell
+
+
+def settings(home, name: str) -> dict[str, str]:
+    """``<name>.*`` from ``loom/providers.toml``; an unknown field is refused."""
+    from .config import ConfigError, read_values
+    path = home.root / "loom" / "providers.toml"
+    found = {}
+    for key, value in read_values(path).items():
+        owner, _, field = key.rpartition(".")
+        if owner not in PROVIDERS or field not in FIELDS:
+            raise ConfigError(f"{path}: unknown key {key!r} (providers: {', '.join(PROVIDERS)}; "
+                              f"fields: {', '.join(sorted(FIELDS))})")
+        if owner == name:
+            found[field] = str(value).strip()
+    return found
+
+
+def configured(home, name: str) -> bool:
+    from .config import ConfigError
+    try:
+        return bool(settings(home, name).get("key"))
+    except (ConfigError, OSError):
+        return False
+
+
+def body_env(provider: Provider, conf: dict[str, str], core: str) -> tuple[str, dict[str, str]]:
+    """``(model, environment changes)``; an empty value means remove the variable."""
+    from .config import resolve_secret
+    key = resolve_secret(conf["key"])
+    model = core or conf.get("model") or provider.model
+    url = conf.get("url") or provider.url
+    # A subscription token must never reach another endpoint, nor win over a key.
+    env = {"CLAUDE_CODE_OAUTH_TOKEN": "", "ANTHROPIC_AUTH_TOKEN": "", "ANTHROPIC_BASE_URL": url}
+    if not url:
+        env["ANTHROPIC_API_KEY"] = key
+        return model, env
+    env["ANTHROPIC_AUTH_TOKEN"] = key
+    env["ANTHROPIC_API_KEY"] = ""
+    # Background calls and subagents ask by family; every family is this model.
+    for family in ("HAIKU", "SONNET", "OPUS", "FABLE"):
+        env[f"ANTHROPIC_DEFAULT_{family}_MODEL"] = model
+    env["CLAUDE_CODE_SUBAGENT_MODEL"] = model
+    return model, env
+
+
+def launch(name: str) -> None:
+    """``bodies/<name>/run <room> <core>``: set the environment, then the claude body."""
+    from .home import home_of_room
+    room, core = Path(sys.argv[1]), sys.argv[2]
+    home = home_of_room(room.parent if room.name == "self" else room)
+    provider = PROVIDERS[name]
+    model, changes = body_env(provider, settings(home, name), core)
+    for key, value in changes.items():
+        # ANTHROPIC_API_KEY beside a token must be present and empty, not absent.
+        if value or (key == "ANTHROPIC_API_KEY" and changes.get("ANTHROPIC_AUTH_TOKEN")):
+            os.environ[key] = value
+        else:
+            os.environ.pop(key, None)
+    if not provider.usage_url:
+        _note_room(home, name, room)
+    run = Path(__file__).parent / "bodies" / "claude" / "run"
+    os.execv(str(run), [str(run), sys.argv[1], model])
+
+
+def _rooms_file(home, name: str) -> Path:
+    return home.root / "loom" / "usage" / f"{name}.rooms"
+
+
+def _note_room(home, name: str, room: Path) -> None:
+    """Keep the transcript folder of each body, to count its spend later."""
+    from .spend import claude_projects
+    cwd = room if room.name == "self" else room / "self"
+    folder = claude_projects() / re.sub(r"[^A-Za-z0-9]", "-", str(cwd.resolve()))
+    path = _rooms_file(home, name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(f"{folder}\n")
+
+
+def price(model: str, usage: dict) -> float:
+    """Dollars for one request's ``usage``; an unknown model is priced as Opus."""
+    name = next((family for family in PRICES if model.startswith(family)), "claude-opus")
+    fresh = usage.get("input_tokens") or 0
+    read = usage.get("cache_read_input_tokens") or 0
+    write = usage.get("cache_creation_input_tokens") or 0
+    hour = (usage.get("cache_creation") or {}).get("ephemeral_1h_input_tokens") or 0
+    rate = PRICES[name]
+    if name == "claude-haiku" and fresh + read + write > 100_000:
+        rate = HAIKU_LONG
+    return (fresh * rate[0] + (write - hour) * rate[1] + hour * rate[2]
+            + read * rate[3] + (usage.get("output_tokens") or 0) * rate[4]) / 1e6
+
+
+def spent_usd(home, name: str, since: float) -> float:
+    """What this provider's transcripts cost since ``since``, one price per request."""
+    try:
+        folders = set(_rooms_file(home, name).read_text(encoding="utf-8").splitlines())
+    except OSError:
+        return 0.0
+    requests: dict[str, float] = {}
+    for folder in map(Path, folders):
+        for path in [*folder.glob("*.jsonl"), *folder.glob("*/subagents/*.jsonl")]:
+            try:
+                if path.stat().st_mtime < since:
+                    continue
+                lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+            except OSError:
+                continue
+            for line in lines:
+                if '"usage"' not in line:
+                    continue
+                try:
+                    row = json.loads(line)
+                    message = row["message"]
+                    at = datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00")).timestamp()
+                    if at >= since and row.get("type") == "assistant":
+                        # A streamed request repeats; the last line has its totals.
+                        requests[message["id"]] = price(str(message.get("model")), message["usage"])
+                except (ValueError, KeyError, TypeError, AttributeError):
+                    continue
+    return sum(requests.values())
+
+
+def _fetch(url: str, key: str) -> dict:
+    request = urllib.request.Request(url, headers={"Authorization": f"Bearer {key}",
+                                                   "User-Agent": "brnrd", "Accept": "application/json"})
+    with urllib.request.urlopen(request, timeout=10) as response:
+        return json.load(response)
+
+
+def _epoch(stamp) -> float | None:
+    try:
+        return datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+def _left(used: float, budget: float) -> float:
+    return max(0.0, min(100.0, 100.0 * (1 - used / budget)))
+
+
+def readings(home, name: str, now: float | None = None) -> list[tuple[str, float, float | None]]:
+    """``(window, left percent, reset epoch)``; no rows means the provider states no limit."""
+    from .config import resolve_secret
+    provider, conf = PROVIDERS[name], settings(home, name)
+    budget = float(conf.get("budget_usd") or provider.budget_usd)
+    if not provider.usage_url:
+        now = time.time() if now is None else now
+        today = datetime.fromtimestamp(now, timezone.utc)
+        start = datetime(today.year, today.month, 1, tzinfo=timezone.utc)
+        end = datetime(today.year + today.month // 12, today.month % 12 + 1, 1, tzinfo=timezone.utc)
+        return [("month", _left(spent_usd(home, name, start.timestamp()), budget), end.timestamp())]
+    found = _fetch(conf.get("usage_url") or provider.usage_url, resolve_secret(conf["key"]))
+    if name == "opencode-go":
+        meters = found["usage"]
+        return [(window, _left(meters[meter]["percent"], 100), _epoch(meters[meter].get("resetsAt")))
+                for meter, window in (("rolling", "session"), ("weekly", "week"), ("monthly", "month"))
+                if meter in meters]
+    if name == "openrouter":
+        data = found["data"]
+        if data.get("limit"):
+            return [("budget", _left(data["limit"] - data["limit_remaining"], data["limit"]), None)]
+        return [("month", _left(data["usage_monthly"], budget), None)] if budget else []
+    if not found["is_available"]:
+        return [("balance", 0.0, None)]
+    dollars = [float(b["total_balance"]) for b in found["balance_infos"] if b["currency"] == "USD"]
+    if not budget or not dollars:
+        return []
+    return [("balance", max(0.0, min(100.0, 100.0 * dollars[0] / budget)), None)]
+
+
+def usage(name: str) -> None:
+    """``bodies/<name>/usage``: the gauge, or ``unmetered`` where there is none to read."""
+    from .home import Home
+    from .usage import print_windows
+    home = Home(Path(os.environ["BRNRD_GAUGE_HOME"]))
+    try:
+        rows = readings(home, name)
+    except Exception as exc:  # noqa: BLE001 - an error is the reading, never a crash
+        print_windows([], error=str(exc) or type(exc).__name__)
+        return
+    print_windows(rows, state=None if rows else "unmetered")

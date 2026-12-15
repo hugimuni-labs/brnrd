@@ -26,6 +26,7 @@ from brr.daemon2.facts import Fact
 from .bodies import fact_for
 from .home import home_of_room
 from .ledger import LedgerConflict, append, kind_facts, read_facts
+from .providers import harness
 
 
 def count(n: int, singular: str) -> str:
@@ -333,8 +334,8 @@ def _observe(room: Path, facts=None, *, place=None, reads=None) -> None:
     first, end = reads["first_at"], reads["first_end"]
     at = datetime.fromtimestamp(end, timezone.utc).isoformat()
     parks, asks = set_again(facts, thread, old, strand, started.at, at)
-    if shell in {"codex", "claude"}:
-        spent = tokens_through(room, shell, boot, first, end)
+    if harness(shell) in {"codex", "claude"}:
+        spent = tokens_through(room, harness(shell), boot, first, end)
     else:
         spent, _ = body_spent(room, shell) if reads["before"] + 1 == reads["calls"] else (None, None)
     read = reads.get("before_bytes")

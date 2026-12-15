@@ -1003,5 +1003,6 @@ def _routable(home: Home, facts: list[Fact]) -> list[str]:
 def _can_run(home, shell: str) -> bool:
     """Is ``shell`` installed here, with fuel above the floor (or none read yet)?"""
     import shutil
+    from .providers import harness
     from .usage import dry_until
-    return shutil.which(shell) is not None and dry_until(home, shell) is None
+    return shutil.which(harness(shell)) is not None and dry_until(home, shell) is None
