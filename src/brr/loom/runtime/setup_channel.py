@@ -533,13 +533,16 @@ def _choose_doors(home, kinds):
         note = '' if kind not in states else style.dim(' · connected' if live else f' · {what or "not reaching you"}')
         rows.append((kind, CHOICES.get(kind, kind) + note, ''))
     start = {k for k in offered if k in states and states[k][0] is not True}
+    no_account = False
     if not states:
         start = {k for k in START if k in offered} or {offered[0]}
         if 'relay' in start and not _gh_login()[0]:  # its approve page signs in with GitHub
             start.discard('relay')
             start = start or {offered[0]}
-            print(f"  {style.dim('The page on this computer and your own Telegram bot need no account; brnrd cloud signs in with GitHub.')}")
+            no_account = True
     _step('How should brnrd reach you? Pick one or more')
+    if no_account:
+        print(f"  {style.dim('The page on this computer and your own Telegram bot need no account; brnrd cloud signs in with GitHub.')}")
     while True:
         picked = checklist(rows, start=start)
         if picked or any(live for live, _ in states.values()):
@@ -1323,7 +1326,11 @@ def main(argv=None):
                 return 0
             if not _lock_held(home.root):
                 _run_loom(home, before)
-            _say_hello(home, _person(home, args), links, args.wait)
+            person = _person(home, args)
+            # Only a person who never wrote is asked to: a returning one is not made to wait for a message.
+            from .ledger import read_facts
+            wrote = any(f.kind == 'letter' and f.data.get('from') == f'person:{person}' for f in read_facts(home))
+            _say_hello(home, person, links, 0 if wrote else args.wait)
             return 0
         if not args.kind:
             for kind in doors:

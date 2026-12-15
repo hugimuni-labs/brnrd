@@ -297,3 +297,17 @@ def test_no_ai_still_prints_the_page_address(tmp_path, monkeypatch, quiet_harnes
     assert 'http://127.0.0.1:8123/p' in out
     assert 'answers once an AI is signed in' in out
     assert seen == []
+
+
+def test_a_person_who_already_wrote_is_not_made_to_wait_for_hello(tmp_path, monkeypatch, quiet_harness):
+    seen = []
+    _page_connected(monkeypatch, seen)
+    monkeypatch.setattr('brr.loom.runtime.setup_channel._choose_body', lambda home: True)
+    from types import SimpleNamespace
+    monkeypatch.setattr('brr.loom.runtime.ledger.read_facts',
+                        lambda home: [SimpleNamespace(kind='letter', data={'from': 'person:ada'}, id='l1')])
+    code, out, err = _run(['setup', 'channel', '--home', str(tmp_path), '--person', 'ada'])
+    assert code == 0, err
+    assert 'http://127.0.0.1:8123/p' in out
+    assert 'Say hello' not in out
+    assert seen == ['loom']
