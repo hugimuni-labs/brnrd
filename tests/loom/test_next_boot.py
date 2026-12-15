@@ -180,6 +180,20 @@ def test_the_stop_table_and_the_unease_line_read_the_selfs_recipe_not_the_seed(b
     assert idle.readme_cut(Home(root), [], thread, room / "self", room / "port", room)[:2] == (now.cut, now.disk)
 
 
+def test_a_molt_preview_with_no_received_wake_names_the_sizes_it_reserved(body):
+    """A port from before the received wake still has port/sizes.json: the preview reserves
+    its loom parts, as idle.readme_cut does, and its last line says so instead of "not counted"."""
+    _root, room, thread, _rows = body
+    nextboot.received(room).unlink()
+    (room / "port" / "sizes.json").write_text(json.dumps(
+        {"parts": {"briefing": 3000, "generated": 1500, "held": 700}}), encoding="utf-8")
+    table = nextboot.full(room, thread, "next step").splitlines()
+    assert table[-1] == "- no received wake: the loom's own parts counted at 5200 bytes, from port/sizes.json"
+    (room / "port" / "sizes.json").unlink()
+    table = nextboot.full(room, thread, "next step").splitlines()
+    assert table[-1] == "- no received wake: the loom's own parts are not counted"
+
+
 def test_a_next_boot_the_recipe_refuses_holds(body, monkeypatch):
     root, room, thread, rows = body
     monkeypatch.setattr(nextboot, "render", lambda *args: ("", "exit 3: over budget"))

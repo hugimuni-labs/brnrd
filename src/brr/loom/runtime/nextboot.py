@@ -275,10 +275,13 @@ def crossed(before: Shape, now: Shape, budget: int) -> bool:
     return before.total <= budget < now.total
 
 
-def held(before: Shape | None, kept: list[str]) -> list[str]:
+def held(before: Shape | None, kept: list[str], reserved_: int | None = None) -> list[str]:
     """The line that says which parts were carried over at their received sizes, not
-    measured, so a body does not read them as fresh."""
+    measured, so a body does not read them as fresh. Without a received wake, the loom's
+    parts are the ``port/sizes.json`` figure :func:`_measure` reserved, or nothing."""
     if before is None:
+        if reserved_:
+            return [f"- no received wake: the loom's own parts counted at {reserved_} bytes, from port/sizes.json"]
         return ["- no received wake: the loom's own parts are not counted"]
     return ["- held at their received sizes, not measured: " + ", ".join(kept)] if kept else []
 
@@ -392,5 +395,5 @@ def full(room: Path, thread: str, part: str) -> str:
                 lines.append(f"  ## {title}: {section}" + (f", {seen} of {total} entries" if total else ""))
     if tree:
         lines.append(f"- Tree: {len(tree.encode('utf-8'))} {state(tree)} (fills what the rest leaves)")
-    lines += [f"- total without letters {now.total} bytes, budget {budget}", *held(before, kept)]
+    lines += [f"- total without letters {now.total} bytes, budget {budget}", *held(before, kept, reserved(room))]
     return "\n".join(lines) + "\n"
