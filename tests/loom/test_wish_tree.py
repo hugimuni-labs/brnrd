@@ -192,19 +192,23 @@ def test_molt_previews_wake_pressure(body, monkeypatch, oversized_readme, oversi
     assert result.returncode == 0, result.stderr
     assert result.stdout.startswith(STRAND + "/")
     assert jack._state(seat)["reincarnated"]
+    table = result.stderr.splitlines()
+    head = "Wake preview: the next boot of work with this carry (bytes shown, state):"
+    # Every part of the next boot, the carry as its loom part, the total against the budget.
+    assert head in table and table[-1] == "- no received wake: the loom's own parts are not counted"
+    assert table[-2].startswith("- total without letters ") and table[-2].endswith(" bytes, budget 24000")
+    readme = next(line for line in table if line.startswith("- threads/work/README.md: "))
+    loom = int(next(line for line in table if line.startswith("- Loom: ")).split()[2])
     if oversized_readme:
-        report, *ranked = result.stderr.splitlines()
-        assert report.startswith("Wake preview: threads/work/README.md would be trimmed")
-        assert "bytes over budget" in report
-        assert ranked == [
-            f"  ## {section.splitlines()[0][3:]} · {len(section.encode('utf-8'))} bytes"
-            for section in (sections[2], sections[3], sections[1])
-        ]
-    elif oversized_carry:
-        assert f"carry {carry} is 2 bytes over its 10% share (2402 of 2400 bytes)" in result.stderr
-        assert "README.md" not in result.stderr
+        assert readme.endswith(" folded")
+        assert "  ## Second: folded" in table and "  ## Small: whole" in table
     else:
-        assert result.stderr == ""
+        assert readme.endswith(" whole")
+    if oversized_carry:
+        assert table[0] == f"Wake preview: carry {carry} is 2 bytes over its 10% share (2402 of 2400 bytes)."
+        assert loom > 2402
+    else:
+        assert table[0] == head and loom < 2402
 
 
 def test_a_pr_opened_on_a_one_wish_thread_is_its_result(body):

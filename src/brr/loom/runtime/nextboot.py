@@ -10,7 +10,8 @@ total crossed the budget, or the recipe cannot build the next boot at all. Size 
 inside a part that stays whole passes silently. Facts only: no command, no advice.
 
 The letters are left out (the next letter is not known at a stop), and so is the
-tree, which the recipe cuts from the bottom by design.
+tree, which the recipe cuts from the bottom by design. At a molt the same measure
+runs with the carry as the loom part and prints every part, not only what changed.
 """
 
 from __future__ import annotations
@@ -124,12 +125,12 @@ ADDED = ("loom briefing", "Held", "Grants", "Hands (last worked)", "Wishes", "Qu
          "Topics close to this wake")
 
 
-def render(room: Path, thread: str, added: int) -> tuple[str, str]:
+def render(room: Path, thread: str, added: int, part: str | None = None) -> tuple[str, str]:
     """``(wake, "")``: the recipe's part of a fresh wake of ``thread`` now, core in front,
     or ``("", why)`` when the recipe refuses it.
 
     The recipe gets the budget ``run_wake`` would give it with ``added`` bytes of loom
-    parts around it, a fresh loom part and no letters. No ledger read and nothing
+    parts around it, ``part`` (a fresh loom part by default) and no letters. No ledger read and nothing
     written to the port: the recipe alone, so a stop pays seconds, not a ledger fold.
     """
     import os
@@ -153,10 +154,10 @@ def render(room: Path, thread: str, added: int) -> tuple[str, str]:
     else:
         env.pop("LOOM_REPOS", None)
     with tempfile.TemporaryDirectory(prefix="loom-next-") as tmp:
-        part, owed, core = Path(tmp) / "part.md", Path(tmp) / "owed.json", Path(tmp) / "core.md"
-        part.write_text(default_loom_part(clone, thread), encoding="utf-8")
+        path, owed, core = Path(tmp) / "part.md", Path(tmp) / "owed.json", Path(tmp) / "core.md"
+        path.write_text(default_loom_part(clone, thread) if part is None else part, encoding="utf-8")
         owed.write_text("[]", encoding="utf-8")
-        env["LOOM_PART"], env["LOOM_CORE"] = str(part), str(core)
+        env["LOOM_PART"], env["LOOM_CORE"] = str(path), str(core)
         proc = subprocess.run([str(recipe), thread, str(owed)], cwd=clone, env=env,
                               capture_output=True, timeout=60)
         kept = core.read_text(encoding="utf-8") if core.is_file() else ""
@@ -202,37 +203,75 @@ def compare(before: Shape, now: Shape, budget: int) -> tuple[list[str], bool]:
     return rows, worse
 
 
+def held(before: Shape | None, kept: list[str]) -> list[str]:
+    """The line that says which parts were carried over at their received sizes, not
+    measured, so a body does not read them as fresh."""
+    if before is None:
+        return ["- no received wake: the loom's own parts are not counted"]
+    return ["- held at their received sizes, not measured: " + ", ".join(kept)] if kept else []
+
+
+def _measure(room: Path, thread: str, part: str | None = None):
+    """``(before, now, budget, held names, tree)``: the received wake and the next boot,
+    measured alike, and the next boot's tree as shown.
+
+    ``before`` is None without a received wake; the loom's parts then count for nothing.
+    """
+    from .selfrepo import core_room, resolve_clone, wake_budget
+
+    room = Path(room)
+    clone = resolve_clone(room)
+    path = clone / "threads" / thread / "README.md"
+    disk = path.read_text(encoding="utf-8") if path.is_file() else ""
+    received = room / "port" / "wake.md"
+    text = received.read_text(encoding="utf-8") if received.is_file() else ""
+    before = shape(text, thread, disk) if text else None
+    parts = split(text, thread) if text else {}
+    # The loom's own parts, and the cost line in front of the first part, as received.
+    size = sum(len(parts[name].encode("utf-8")) for name in (*ADDED, "") if name in parts)
+    wake, refused = render(room, thread, size, part)
+    now = Shape(refused=refused) if refused else shape(wake, thread, disk)
+    kept = [name for name in ADDED if before is not None and name in before.parts]
+    if not refused:
+        now.parts.update({name: before.parts[name] for name in kept})
+        now.total += size
+    return before, now, wake_budget() + core_room(clone), kept, split(wake, thread).get("Tree", "")
+
+
 def miss(room: Path, thread: str, body: str, said: str | None) -> tuple[str, str]:
     """``(text, key)`` for the stop: the table when something got worse and this body
     has not seen this boot yet, else ``("", key)``. ``key`` is per body and per the
     measured parts, so a trim shows its own effect and the same table never repeats."""
-    from .selfrepo import core_room, resolve_clone, wake_budget
-
-    room = Path(room)
-    received = room / "port" / "wake.md"
-    if not thread or not received.is_file():
+    if not thread or not (Path(room) / "port" / "wake.md").is_file():
         return "", ""
-    clone = resolve_clone(room)
-    path = clone / "threads" / thread / "README.md"
-    disk = path.read_text(encoding="utf-8") if path.is_file() else ""
-    text = received.read_text(encoding="utf-8")
-    before = shape(text, thread, disk)
-    parts = split(text, thread)
-    # The loom's own parts, and the cost line in front of the first part, as received.
-    added = {name: parts[name] for name in (*ADDED, "") if name in parts}
-    size = sum(len(value.encode("utf-8")) for value in added.values())
-    wake, refused = render(room, thread, size)
-    now = Shape(refused=refused) if refused else shape(wake, thread, disk)
-    if not refused:
-        now.parts.update({name: before.parts[name] for name in ADDED if name in before.parts})
-        now.total += size
-    budget = wake_budget() + core_room(clone)
+    before, now, budget, kept, _tree = _measure(room, thread)
     rows, worse = compare(before, now, budget)
     digest = hashlib.sha1(json.dumps([now.parts, now.readme, now.refused], sort_keys=True).encode()).hexdigest()
     key = f"{body}:{digest[:16]}"
     if not worse or key == said:
         return "", key
     head = f"next boot of {thread} if you rest now, against the one this body received (bytes shown, before → now):"
-    tail = f"- total without letters {before.total} → {now.total} bytes, budget {budget}"
-    return "\n".join([head, *rows, *([] if now.refused else [tail])]), key
+    tail = [] if now.refused else [f"- total without letters {before.total} → {now.total} bytes, budget {budget}",
+                                   *held(before, kept)]
+    return "\n".join([head, *rows, *tail]), key
 
+
+def full(room: Path, thread: str, part: str) -> str:
+    """The molt's table: every part of the next boot with ``part`` as its loom part.
+
+    A molt is rare and its carry is new, so every part is shown, not only a change.
+    """
+    before, now, budget, kept, tree = _measure(room, thread, part)
+    if now.refused:
+        return f"Wake preview: the recipe cannot build the next boot ({now.refused}); it boots on the minimal wake.\n"
+    readme = f"threads/{thread}/README.md"
+    lines = [f"Wake preview: the next boot of {thread} with this carry (bytes shown, state):"]
+    for name, (size, state_) in now.parts.items():
+        lines.append(f"- {name}: {size} {state_}")
+        if name == readme:
+            for title, (section, seen, total) in now.readme.items():
+                lines.append(f"  ## {title}: {section}" + (f", {seen} of {total} entries" if total else ""))
+    if tree:
+        lines.append(f"- Tree: {len(tree.encode('utf-8'))} {state(tree)} (fills what the rest leaves)")
+    lines += [f"- total without letters {now.total} bytes, budget {budget}", *held(before, kept)]
+    return "\n".join(lines) + "\n"

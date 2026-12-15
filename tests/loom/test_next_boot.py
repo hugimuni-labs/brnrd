@@ -6,6 +6,7 @@ import pytest
 
 from brr.loom.runtime import jack, nextboot
 from brr.loom.runtime.port import render_boundary
+from brr.loom.runtime.reincarnate import molt_part
 from brr.loom.runtime.selfrepo import ensure_room, git
 from _step import write_thread
 from test_wake import commit
@@ -13,6 +14,8 @@ from test_wake import commit
 ROOT = Path(__file__).resolve().parents[2]
 assert Path(nextboot.__file__).resolve().is_relative_to(ROOT)
 STRAND = "s-ab12-aaaaaa"
+#: A loom part the next boot is measured with as received.
+HELD = "## Held\n- earning · next: the inbox merges on green\n"
 
 
 def _row(day: int, size: int = 120) -> str:
@@ -64,10 +67,10 @@ def body(request, tmp_path, monkeypatch):
     assert not why
     parts = nextboot.split(wide, thread)
     fixed = len(wide.encode()) - len(parts.get("Tree", "").encode())
-    monkeypatch.setenv("LOOM_BUDGET_BYTES", str(fixed + 60))
-    received, why = nextboot.render(room, thread, 0)
+    monkeypatch.setenv("LOOM_BUDGET_BYTES", str(fixed + 60 + len(HELD)))
+    received, why = nextboot.render(room, thread, len(HELD))
     assert not why and nextboot.state(nextboot.split(received, thread)[f"threads/{thread}/README.md"]) == "whole"
-    (room / "port" / "wake.md").write_text(received)
+    (room / "port" / "wake.md").write_text(HELD + received)
     return root, room, thread, rows
 
 
@@ -89,6 +92,7 @@ def test_an_entry_that_pushes_the_plan_out_holds_the_stop_once_with_that_row(bod
     assert "  ## Plan: whole → folded, 5 → 0 of 6 entries" in reason
     assert "## Now" not in reason
     assert "- total without letters" in reason
+    assert reason.splitlines()[-1] == "- held at their received sizes, not measured: Held"
     # The same body stopping again with nothing changed passes.
     assert "next boot" not in _stop(room)
     # A trim shows its own effect: back to whole is not worse, so it passes silently.
@@ -98,7 +102,7 @@ def test_an_entry_that_pushes_the_plan_out_holds_the_stop_once_with_that_row(bod
 
 def test_a_next_boot_the_recipe_refuses_holds(body, monkeypatch):
     root, room, thread, rows = body
-    monkeypatch.setattr(nextboot, "render", lambda room, thread, added: ("", "exit 3: over budget"))
+    monkeypatch.setattr(nextboot, "render", lambda *args: ("", "exit 3: over budget"))
     reason = _stop(room)
     assert "the recipe cannot build it (exit 3: over budget)" in reason
 
@@ -107,3 +111,24 @@ def test_a_body_with_no_received_wake_is_not_held(body):
     _root, room, _thread, _rows = body
     (room / "port" / "wake.md").unlink()
     assert "next boot" not in _stop(room)
+
+
+def test_a_molt_sees_every_part_of_the_next_boot_with_its_carry(body):
+    _root, room, thread, _rows = body
+    handover = "Molted at 01:00Z. Carried across:\n"
+    small = nextboot.full(room, thread, molt_part(room / "self", thread, None, handover + "next step\n"))
+    lines = small.splitlines()
+    assert lines[0] == f"Wake preview: the next boot of {thread} with this carry (bytes shown, state):"
+    assert any(line.startswith("- core/identity.md: ") for line in lines)
+    assert "  ## Plan: whole, 5 of 5 entries" in lines and "  ## Now: whole" in lines
+    assert next(line for line in lines if line.startswith("- Loom: ")).endswith(" whole")
+    assert lines[-2].startswith("- total without letters ") and lines[-1].endswith("not measured: Held")
+    # A carry that takes the README's room shows where it went, before the body molts on it.
+    big = nextboot.full(room, thread, molt_part(room / "self", thread, None, handover + "c" * 400 + "\n"))
+    assert "  ## Plan: folded, 0 of 5 entries" in big.splitlines() and "  ## Now: whole" in big.splitlines()
+    loom = [int(line.split()[2]) for text in (small, big) for line in text.splitlines() if line.startswith("- Loom: ")]
+    assert loom[1] - loom[0] == 400 - len("next step")
+    # One the recipe cannot fit at all says so: the next body would boot on the minimal wake.
+    huge = nextboot.full(room, thread, molt_part(room / "self", thread, None, handover + "c" * 1500 + "\n"))
+    assert huge.startswith("Wake preview: the recipe cannot build the next boot (exit 3: over budget")
+    assert huge.endswith("it boots on the minimal wake.\n")

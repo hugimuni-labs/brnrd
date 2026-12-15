@@ -1494,8 +1494,7 @@ def floor_refusal(home, facts=None, *, repo=None, tip: str | None = None, extra=
 def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
              loom_part: Path | None = None, repos: Path | None = None,
              core: Path | None = None, stdout=None, stderr=None,
-             recipe: Path | None = None, sizes: Path | None = None,
-             preview_handover: str | None = None) -> int:
+             recipe: Path | None = None, sizes: Path | None = None) -> int:
     """Run the self recipe and add the loom briefing and thread wishes within the wake budget.
 
     With ``core``, a recipe that knows ``LOOM_CORE`` writes the core there and
@@ -1503,13 +1502,9 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
     ``recipe`` runs another recipe (the packaged one) against the same clone.
     With ``sizes``, a wake that ran writes there its bytes per part and its
     ``total``, measured on what it delivered (``wake_sizes``).
-    ``preview_handover`` measures pressure on the README with the packaged recipe
-    and the proposed handover in place of the previous wake's handover.
     """
     _segment(thread, "thread")
     clone = resolve_clone(room_dir)
-    if preview_handover is not None:
-        recipe = seed_root() / "core" / "loom" / "wake"
     if recipe is not None:
         argv = [sys.executable, str(recipe)]
     else:
@@ -1527,8 +1522,6 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
     env_names = names(names_repo)
     env["LOOM_PERSON_NAMES"] = json.dumps(env_names)
     env.pop("LOOM_PREVIEW", None)
-    if preview_handover is not None:
-        env["LOOM_PREVIEW"] = "1"
     if loom_part is not None:
         env["LOOM_PART"] = str(loom_part)
     if repos is not None:
@@ -1616,27 +1609,13 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
             owed_arg = handle.name
         else:
             owed_arg = str(owed)
-        if preview_handover is not None or not env.get("LOOM_PART"):
+        if not env.get("LOOM_PART"):
             part = default_loom_part(clone, thread)
-            if preview_handover is not None:
-                if loom_part is not None:
-                    # The predecessor's handover is replaced at every wake.
-                    current = loom_part.read_text(encoding="utf-8")
-                    marker = f"strand {clone.parent.name} · thread {thread}"
-                    offset = ("\n" + current).find("\n" + marker)
-                    if offset >= 0:
-                        part = current[offset:]
-                part = preview_handover + part
             handle = tempfile.NamedTemporaryFile("w", prefix="loom-part-", delete=False)
             handle.write(part)
             handle.close()
             part_file = handle.name
             env["LOOM_PART"] = handle.name
-        if preview_handover is not None:
-            proc = subprocess.run([*argv, thread, owed_arg], cwd=clone, env=env,
-                                  stdout=subprocess.PIPE, stderr=stderr, timeout=5)
-            (stdout or sys.stdout).write(proc.stdout.decode("utf-8"))
-            return proc.returncode
         proc = subprocess.run([*argv, thread, owed_arg], cwd=clone, env=env,
                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
         if proc.returncode == 3:
