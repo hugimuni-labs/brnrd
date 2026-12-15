@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		B1000000000000000000000B /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000000B /* Assets.xcassets */; };
 		B10000000000000000000001 /* BrnrdApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000001 /* BrnrdApp.swift */; };
 		B10000000000000000000002 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000002 /* AppModel.swift */; };
 		B10000000000000000000003 /* API.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000003 /* API.swift */; };
@@ -44,6 +45,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		A1000000000000000000000B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A10000000000000000000001 /* BrnrdApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrnrdApp.swift; sourceTree = "<group>"; };
 		A10000000000000000000002 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		A10000000000000000000003 /* API.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = API.swift; sourceTree = "<group>"; };
@@ -101,6 +103,7 @@
 				A10000000000000000000008 /* Session.swift */,
 				A10000000000000000000009 /* Info.plist */,
 				A1000000000000000000000A /* Brnrd.entitlements */,
+				A1000000000000000000000B /* Assets.xcassets */,
 			);
 			path = Brnrd;
 			sourceTree = "<group>";
@@ -204,6 +207,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B1000000000000000000000B /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -297,6 +301,7 @@
 				DEVELOPMENT_TEAM = 4T53KHM395;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Brnrd/Info.plist;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -323,6 +328,7 @@
 				DEVELOPMENT_TEAM = 4T53KHM395;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Brnrd/Info.plist;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait;
 				LD_RUNPATH_SEARCH_PATHS = (
