@@ -1614,16 +1614,18 @@ def _over(room: Path, line: str) -> str:
 
 
 def _goal_miss(room: Path, parsed: Boundary) -> str:
-    """The home thread's body, through the one cue seam. A worker is not held."""
+    """The home thread's body, through the one cue seam. A worker is not held.
+
+    The thread is the body's own (``BRNRD_THREAD``), so a worker's stop never reads
+    the ledger here; only the home thread's body pays for that read.
+    """
     if not parsed.strand or not parsed.gen:
         return ""
     try:
         home = home_of_room(room)
     except ValueError:
         return ""
-    from .ledger import read_facts
-    from .project import sender_threads
-    if sender_threads(read_facts(home)).get(parsed.strand) != home.main_thread():
+    if (os.environ.get("BRNRD_THREAD") or "") != home.main_thread():
         return ""
     from .cues import goal_cues
     return goal_cues(home, f"{parsed.strand}:{parsed.gen}")
@@ -1666,7 +1668,8 @@ def _stop_block(room: Path, text: str, plan: str) -> str:
     paused = describe(read_paused_record(room / "port")).rstrip("\n")
     sections = [
         _letter_miss(room, parsed, answered(room)),
-        _goal_miss(room, parsed),
+        # A goal read that fails costs the goal line, never the stop's other sections.
+        _soft(room, _goal_miss, room, parsed, default=""),
         _left(room, True).rstrip("\n"),
         LEFT.format(named=" · ".join(f"{ident} ({why})" for ident, why in lefts)) if lefts else "",
         _end_miss(room, plan),

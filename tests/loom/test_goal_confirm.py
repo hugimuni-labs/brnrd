@@ -43,6 +43,17 @@ def _stop(room):
     return json.loads(jack.execute("stop", room, "{}"))
 
 
+def _unversioned(home):
+    """A row production cannot write (``ledger.append`` always stamps ``v``): any full read raises on it."""
+    path = home.root / "ledger" / "facts" / "ab12" / f"{STRAND}.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as out:
+        out.write(json.dumps({"kind": "note", "by": f"strand:{STRAND}", "id": f"{STRAND}/x",
+                              "at": "2026-12-14T23:00:00+00:00", "data": {"why": "ack"}}) + "\n")
+    with pytest.raises(ValueError, match="unsupported fact version"):
+        read_facts(home)
+
+
 def _next_gen(room, home):
     (room / "port" / "in" / "boundary.md").write_text(render_boundary(STRAND, 2, "work", [], set(), {}))
     _lease(home, "inbox", 2)
@@ -70,11 +81,35 @@ def test_a_worker_body_with_the_same_goals_is_not_held(worker):
     reason = _stop(room)["reason"]
     assert "goals for" not in reason
     assert cues.DEMAND not in reason
+    # A worker's stop decides from its own thread and never reads the ledger for goals.
+    _unversioned(home)
+    assert "goals for" not in _stop(room)["reason"]
+    log = room / "port" / "reincarnate-errors.log"
+    assert not log.exists() or "unsupported fact version" not in log.read_text()
+
+
+def test_a_goal_read_that_raises_never_takes_the_home_stop_down(worker, monkeypatch):
+    room, _now = worker
+    monkeypatch.setenv("BRNRD_THREAD", "inbox")
+    home = home_of_room(room)
+    _lease(home, "inbox", 1)
+    _goal(home, "growth", "waits on Alexandra", "3 paying")
+    commit(home.root / "self", "goals")
+    letter = Fact(kind="letter", by="person:test", id="p-test/first",
+                  data={"id": "p-test/first", "from": "p-test", "to": "thread:inbox", "body": "hello"})
+    (room / "port" / "in" / "boundary.md").write_text(render_boundary(STRAND, 1, "inbox", [letter], set(), {}))
+    _unversioned(home)
+    held = _stop(room)
+    assert held["decision"] == "block"
+    assert "owed letters" in held["reason"] and "p-test/first" in held["reason"]
+    assert "goals for" not in held["reason"]
+    assert "unsupported fact version" in (room / "port" / "reincarnate-errors.log").read_text()
 
 
 @pytest.mark.parametrize("act", ["pick", "goal", "judged", "confirm"])
-def test_one_act_clears_the_home_body_and_not_the_next_gen(worker, act):
+def test_one_act_clears_the_home_body_and_not_the_next_gen(worker, act, monkeypatch):
     room, _now = worker
+    monkeypatch.setenv("BRNRD_THREAD", "inbox")
     home = home_of_room(room)
     _lease(home, "inbox", 1)
     _goal(home, "growth", "waits on Alexandra", "3 paying")
