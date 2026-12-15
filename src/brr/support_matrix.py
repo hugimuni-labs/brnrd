@@ -302,6 +302,7 @@ def public_catalog() -> dict[str, Any]:
     """Build-time facts only; hosted availability still comes from Settings."""
     return {
         "shells": shell_catalog(),
+        "providers": provider_catalog(),
         "doors": [
             {"slug": d.slug, "label": d.label, **({"tag": d.tag} if d.tag else {})}
             for d in DOORS
@@ -415,4 +416,25 @@ def _bundled_runner_profiles() -> dict[str, dict[str, Any]]:
 
     return tomllib.loads(Path(__file__).with_name("runners.toml").read_text())[
         "profiles"
+    ]
+
+
+def provider_catalog() -> list[dict[str, Any]]:
+    """Registered loom bodies on a shared harness, not extra CLI installs.
+
+    Defaults come only from the runtime registry. No home configuration or
+    secret source is read to build public documentation.
+    """
+    from .loom.runtime import providers
+
+    return [
+        {
+            "body": provider.name,
+            "harness": providers.harness(provider.name),
+            "model": provider.model,
+            "url": provider.url,
+            "usageUrl": provider.usage_url,
+            "budgetUsd": provider.budget_usd,
+        }
+        for provider in providers.PROVIDERS.values()
     ]

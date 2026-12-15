@@ -158,12 +158,16 @@ anthropic-api.key = "file: ~/.config/brnrd/anthropic-api-key"
 anthropic-api.budget_usd = 100
 ```
 
-| Body | Runs on | Default model | Fuel reading |
-| --- | --- | --- | --- |
-| `anthropic-api` | Anthropic's API, for example the monthly credits of a Max plan | `claude-sonnet-5-5` | list price of this body's own requests this calendar month against `budget_usd` (100) |
-| `opencode-go` | [OpenCode Go](https://opencode.ai/docs/go/) | `deepseek-v4.1-flash` | 5-hour, week and month, from Go's usage endpoint |
-| `deepseek` | DeepSeek's Anthropic-compatible API | `deepseek-flash` | balance against `budget_usd`; `unmetered` without one |
-| `openrouter` | [OpenRouter](https://openrouter.ai/docs/guides/coding-agents/claude-code-integration) | `z-ai/glm-5.3:free` | the key's limit, or this month's use against `budget_usd` |
+<!-- support:providers -->
+| Body | Harness | Default model | API base | Usage source | Default budget (USD) |
+| --- | --- | --- | --- | --- | --- |
+| `anthropic-api` | `claude` | `claude-sonnet-5-5` | harness default | recorded requests | 100 |
+| `opencode-go` | `claude` | `deepseek-v4.1-flash` | https://opencode.ai/inference/go/anthropic | https://opencode.ai/inference/go/v1/usage | 0 |
+| `deepseek` | `claude` | `deepseek-flash` | https://api.deepseek.com/anthropic | https://api.deepseek.com/user/balance | 0 |
+| `openrouter` | `claude` | `z-ai/glm-5.3:free` | https://openrouter.ai/api | https://openrouter.ai/api/v1/key | 0 |
+
+These are registry defaults, not configured accounts or available fuel. Provider bodies share a harness; they are not additional CLI installations. Home settings can override the model, URLs and budget. Zero leaves the local budget unspecified; provider limits still apply.
+<!-- /support -->
 
 Ask for one as `opencode-go` or `opencode-go/<model>`: in a thread's seat
 (`body:`), in `loom/preferences.toml`, or in a wake word. brnrd does not move

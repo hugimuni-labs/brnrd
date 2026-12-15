@@ -135,3 +135,45 @@ def test_quotes_in_js_comments_and_regexes_do_not_hide_following_copy():
         const quote = /["']/;
         const copy = 'brnrd supports Claude Code.';
     """)
+
+
+def test_guard_owns_a_handwritten_provider_claim():
+    assert support_pages.handwritten("brnrd supports opencode-go.")
+
+
+def test_a_new_provider_and_changed_defaults_need_no_page_edit(monkeypatch):
+    from brr.loom.runtime import providers
+
+    entry = providers.Provider(
+        "future-api",
+        "future-model",
+        "https://example.test/api",
+        "https://example.test/usage",
+        17,
+    )
+    monkeypatch.setitem(providers.PROVIDERS, entry.name, entry)
+    row = next(
+        p
+        for p in support_matrix.public_catalog()["providers"]
+        if p["body"] == entry.name
+    )
+    assert row["harness"] == "claude"
+    assert row["model"] == entry.model
+    table = support_pages.render("providers")
+    assert all(
+        value in table
+        for value in (entry.name, entry.model, entry.url, entry.usage_url, "17")
+    )
+    assert support_pages.handwritten("brnrd supports future-api.")
+
+
+def test_a_handwritten_provider_table_is_owned():
+    assert support_pages.handwritten(
+        "| Body | Default model |\n| --- | --- |\n| `opencode-go` | `made-up` |"
+    )
+
+
+def test_generic_service_suppliers_are_not_runtime_provider_support_claims():
+    assert not support_pages.handwritten(
+        "The service relies on providers: our host, our payment processor, GitHub for sign-in and forge access."
+    )

@@ -120,6 +120,40 @@
       ]
     }
   ],
+  "providers": [
+    {
+      "body": "anthropic-api",
+      "harness": "claude",
+      "model": "claude-sonnet-5-5",
+      "url": "",
+      "usageUrl": "",
+      "budgetUsd": 100
+    },
+    {
+      "body": "opencode-go",
+      "harness": "claude",
+      "model": "deepseek-v4.1-flash",
+      "url": "https://opencode.ai/inference/go/anthropic",
+      "usageUrl": "https://opencode.ai/inference/go/v1/usage",
+      "budgetUsd": 0
+    },
+    {
+      "body": "deepseek",
+      "harness": "claude",
+      "model": "deepseek-flash",
+      "url": "https://api.deepseek.com/anthropic",
+      "usageUrl": "https://api.deepseek.com/user/balance",
+      "budgetUsd": 0
+    },
+    {
+      "body": "openrouter",
+      "harness": "claude",
+      "model": "z-ai/glm-5.3:free",
+      "url": "https://openrouter.ai/api",
+      "usageUrl": "https://openrouter.ai/api/v1/key",
+      "budgetUsd": 0
+    }
+  ],
   "doors": [
     {
       "slug": "telegram",

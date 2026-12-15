@@ -58,6 +58,21 @@ def render(name: str) -> str:
             )
             for group in source.REACH_GROUPS
         )
+    if name == "providers":
+        return "\n".join(
+            [
+                "| Body | Harness | Default model | API base | Usage source | Default budget (USD) |",
+                "| --- | --- | --- | --- | --- | --- |",
+                *[
+                    f"| `{p['body']}` | `{p['harness']}` | `{p['model']}` | "
+                    f"{p['url'] or 'harness default'} | "
+                    f"{p['usageUrl'] or 'recorded requests'} | {p['budgetUsd']:g} |"
+                    for p in source.provider_catalog()
+                ],
+                "",
+                "These are registry defaults, not configured accounts or available fuel. Provider bodies share a harness; they are not additional CLI installations. Home settings can override the model, URLs and budget. Zero leaves the local budget unspecified; provider limits still apply.",
+            ]
+        )
     if name == "cores":
         return "\n".join(
             [
@@ -100,7 +115,7 @@ def pages(root: Path) -> list[Path]:
     )
 
 
-def handwritten(text: str, *, shells=None) -> list[tuple[int, str]]:
+def handwritten(text: str, *, shells=None, providers=None) -> list[tuple[int, str]]:
     """Find owned assertions, using registry vocabulary, not today's strings.
 
     A catalog assertion either says support/availability explicitly or
@@ -111,12 +126,20 @@ def handwritten(text: str, *, shells=None) -> list[tuple[int, str]]:
     # Keep line coordinates stable after removing verified generated blocks.
     text = BLOCK.sub(lambda m: "\n" * m[0].count("\n"), text)
     shells = source.shell_catalog() if shells is None else shells
+    providers = source.provider_catalog() if providers is None else providers
     labels = [r["label"] for r in shells] + [d.label for d in source.DOORS]
+    labels += [p["body"] for p in providers]
     # Slugs in backticks are also catalog members; plain 'signal' is a word.
     tokens = labels + [f"`{r['slug']}`" for r in shells]
-    entity = re.compile(
-        "|".join(re.escape(t) for t in sorted(set(tokens), key=len, reverse=True)),
+    provider_pattern = "|".join(
+        re.escape(p["body"]).replace(r"\-", r"[-\s]+") for p in providers
     )
+    entity_pattern = "|".join(
+        re.escape(t) for t in sorted(set(tokens), key=len, reverse=True)
+    )
+    if provider_pattern:
+        entity_pattern += f"|(?i:{provider_pattern})"
+    entity = re.compile(entity_pattern)
     install = re.compile(
         r"(?:curl|wget)\b[^\n]*https?://brnrd\.dev/install\b|"
         r"\b(?:npm\s+(?:install|i|update)\s+(?:-[\w-]+\s+)*brnrd\b|npx\s+brnrd\b)|"
@@ -167,11 +190,22 @@ def handwritten(text: str, *, shells=None) -> list[tuple[int, str]]:
                 prose,
                 re.I,
             )
+            provider_heading = (
+                provider_pattern
+                and re.search(provider_pattern, chunk, re.I)
+                and re.search(r"\b(?:providers|bodies)\s*[:—]", prose, re.I)
+            )
+            provider_ids = {p["body"] for p in providers if f"`{p['body']}`" in chunk}
+            provider_roster = bool(provider_ids) and re.search(
+                r"^\|.*\b(?:body|provider|default model)\b", chunk, re.I | re.M
+            )
             if (
                 install.search(chunk)
                 or any(cmd in chunk for cmd in exact_commands)
                 or (names and (predicate or direct_claim))
                 or enumeration
+                or provider_roster
+                or provider_heading
             ):
                 findings.append((text[:offset].count("\n") + 1, chunk.strip()))
             offset += len(chunk)
@@ -252,11 +286,12 @@ def _js_strings(text: str):
 
 def code_facts(text: str) -> list[tuple[int, str]]:
     shells = source.shell_catalog()
+    providers = source.provider_catalog()
     strings = list(_js_strings(text))
     findings = [
         (text[:offset].count("\n") + 1, fact)
         for offset, value in strings
-        for _, fact in handwritten(value, shells=shells)
+        for _, fact in handwritten(value, shells=shells, providers=providers)
     ]
     # A hand-authored roster is still a copy even if each label occupies its
     # own string literal. Match the data shape and registry members, not a
@@ -265,6 +300,7 @@ def code_facts(text: str) -> list[tuple[int, str]]:
     roster_members = max(
         len({row["slug"] for row in shells if row["label"] in literal_values}),
         len({door.slug for door in source.DOORS if door.label in literal_values}),
+        len({p["body"] for p in providers if p["body"] in literal_values}),
     )
     if (
         roster_members >= 2
