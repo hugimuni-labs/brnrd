@@ -315,6 +315,8 @@ def test_the_short_name_is_offered_only_when_a_new_shell_runs_this_install(room)
     _, _, env = room
     checkout(room)
     home = Path(env['HOME'])
+    (home / '.brnrd/bin').mkdir(parents=True)
+    tool(home / '.brnrd/bin', 'brnrd', 'exit 0\n')
     shell_profile(room, home / '.brnrd/bin')
     result = run(room, dry=False)
     assert result.returncode == 0, result.stderr

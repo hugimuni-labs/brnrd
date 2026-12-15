@@ -536,7 +536,7 @@ def _choose_doors(home, kinds):
     no_account = False
     if not states:
         start = {k for k in START if k in offered} or {offered[0]}
-        if 'relay' in start and not _gh_login()[0]:  # its approve page signs in with GitHub
+        if 'relay' in start and not _gh_signed_in():  # its approve page signs in with GitHub
             start.discard('relay')
             start = start or {offered[0]}
             no_account = True
@@ -665,6 +665,11 @@ def _gh_login():
         return None, 'needs the GitHub CLI (gh): https://cli.github.com'
     login = home_link.detect_identity()
     return (login, '') if login else (None, 'needs gh signed in: run gh auth login, then brnrd setup channel')
+
+
+def _gh_signed_in():
+    """Whether the cloud door's GitHub sign-in can work from here."""
+    return bool(_gh_login()[0])
 
 
 def offers(home, kind, login=None, why='', repo=SELF_REPO):
@@ -1346,7 +1351,7 @@ def main(argv=None):
         picked = set()
         if rows:
             _step('brnrd will also')
-            picked = checklist(rows, start={key for key, _, _ in rows if key != 'app' or login})
+            picked = checklist(rows, start={key for key, _, _ in rows if key != 'app' or _gh_signed_in()})
         left = _take_offers(home, picked, rows, login, repo)
         links = []
         relay_paired = False
