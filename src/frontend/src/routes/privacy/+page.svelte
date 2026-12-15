@@ -417,14 +417,17 @@
 					<li>
 						<strong class="text-stone-200">Apple</strong> — only if you use the iPhone app and allow notifications.
 						We send Apple's push service your device's push token and a short notice saying what kind
-						of thing is waiting, never the text of a message. The app keeps a sign-in key in the phone's
-						Keychain. Pictures you choose to attach or share are uploaded as part of your message.
+						of thing is waiting, with letter and reference identifiers, never the text of a message. Apple
+						Inc. processes this in the United States; the transfer relies on standard contractual clauses
+						(GDPR Art. 46(2)(c)). The app keeps a sign-in key in the phone's Keychain. Pictures you choose
+						to attach or share are uploaded as part of your message.
 					</li>
 				</ul>
 				<p class="mt-2">
 					Notably absent, and deliberately so: no analytics provider, no email delivery service, no
 					advertising network, no customer-data platform, and no AI model provider. The only
-					external hosts the backend contacts at all are GitHub's, Stripe's and Telegram's.
+					external hosts the backend contacts at all are GitHub's, Stripe's, Telegram's and Apple's
+					push service.
 				</p>
 			</section>
 

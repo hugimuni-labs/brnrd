@@ -11,7 +11,7 @@
 	// again — this time because it is true, not because it was never checked.
 	// `docs/legal/dpa.md` §14 and Annex III carry the same fact; keep the two
 	// in step.
-	const LAST_UPDATED = '2026-12-14';
+	const LAST_UPDATED = '2026-12-15';
 </script>
 
 <svelte:head>
@@ -171,25 +171,30 @@
 								<td class="border-r border-stone-700 px-3 py-3">
 									<strong class="text-stone-200">Apple</strong>
 									<br />
-									<span class="text-xs text-ink-quiet">United States</span>
+									<span class="text-xs text-ink-quiet">Apple Inc., United States</span>
 								</td>
 								<td class="border-r border-stone-700 px-3 py-3">
-									Push notification delivery for the iPhone app (optional, user-elected)
+									Delivery of push notifications to the iPhone app, through the Apple Push
+									Notification service
 								</td>
 								<td class="border-r border-stone-700 px-3 py-3">
-									Device push token and a short notice saying what kind of thing is waiting, never
-									the text of a message
+									Device push token; the kind of notice with a generic sentence; letter and
+									reference identifiers. Never the text of a message.
 								</td>
 								<td class="px-3 py-3">
-									Apple's push service is used only if you use the iPhone app and allow
-									notifications. Users should review
+									Standard Contractual Clauses (GDPR Art. 46(2)(c)), as stated in
 									<a
-										href="https://www.apple.com/legal/privacy/"
+										href="https://www.apple.com/legal/privacy/en-ww/"
 										class="text-sky-400 underline"
 										target="_blank"
-										rel="noopener noreferrer">Apple's privacy policy</a
-									>
-									before allowing them.
+										rel="noopener noreferrer">Apple's Privacy Policy</a
+									>. Contract:
+									<a
+										href="https://developer.apple.com/support/terms/apple-developer-program-license-agreement/"
+										class="text-sky-400 underline"
+										target="_blank"
+										rel="noopener noreferrer">Apple Developer Program License Agreement</a
+									>. Used only if you use the iPhone app and allow notifications.
 								</td>
 							</tr>
 						</tbody>
