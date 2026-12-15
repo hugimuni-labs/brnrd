@@ -1214,6 +1214,19 @@ def _loom_settings(home):
     return config, state_dir(home.root, config)
 
 
+def _start_failure_words(home, reason):
+    """What a person reads when the loom would not start: the cause in plain words, never the receipt."""
+    if 'Bootstrap failed: 125' in reason or 'Domain does not support specified action' in reason:
+        return (
+            "brnrd did not start. It runs as a login service, and that needs someone signed in "
+            "at this Mac's screen; this shell has none (an ssh session, usually).\n"
+            f"  To run it from this shell now: brnrd runtime loom --home {home.root} (keep the window open).\n"
+            "  For good: sign in at the Mac, open Terminal and run `brnrd loom start`."
+        )
+    return (f"brnrd did not start: {reason or 'no reason given'}\n"
+            "  `brnrd loom status` shows it again as `last start`.")
+
+
 def _run_loom(home, before):
     """Pair first, then let the existing service verbs serve the new doors."""
     from . import service
@@ -1235,11 +1248,12 @@ def _run_loom(home, before):
     receipt = io.StringIO()
     try:
         with redirect_stdout(receipt):
-            if service.main(command):
-                raise ValueError('brnrd could not start; run `brnrd loom status` to see why')
+            failed = service.main(command)
     except (Exception, SystemExit):
         print(receipt.getvalue(), end='')
         raise
+    if failed:
+        raise ValueError(_start_failure_words(home, service.first_error(receipt.getvalue())))
     _ok('restarted brnrd so the page opens' if command == ['restart']
         else 'brnrd is running')
 
