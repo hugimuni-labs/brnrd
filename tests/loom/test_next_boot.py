@@ -7,7 +7,7 @@ import pytest
 from brr.loom.runtime import jack, loom, nextboot
 from brr.loom.runtime.port import render_boundary
 from brr.loom.runtime.reincarnate import molt_part
-from brr.loom.runtime.selfrepo import default_loom_part, ensure_room, git
+from brr.loom.runtime.selfrepo import core_bytes, default_loom_part, ensure_room, git
 from brr.loom.runtime.wishes import insert_wishes
 from _step import write_thread
 from test_wake import commit
@@ -105,7 +105,7 @@ def body(request, tmp_path, monkeypatch):
     wide = (room / "port" / "received.md").read_text()
     parts = nextboot.split(wide, thread)
     fixed = len(wide.encode()) - sum(len(parts.get(name, "").encode()) for name in ("Tree", "Letters"))
-    monkeypatch.setenv("LOOM_BUDGET_BYTES", str(fixed + 60 + len(LETTER["body"]) * 4))
+    monkeypatch.setenv("LOOM_BUDGET_BYTES", str(fixed - core_bytes(room / "self") + 60 + len(LETTER["body"]) * 4))
     _boot(room, thread, layout)
     received = nextboot.split((room / "port" / "received.md").read_text(), thread)
     assert nextboot.state(received[f"threads/{thread}/README.md"]) == "whole"

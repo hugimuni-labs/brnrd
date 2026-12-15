@@ -1325,15 +1325,16 @@ def core_bytes(clone: Path) -> int:
 
 
 def core_room(clone: Path) -> int:
-    """What the default budget leaves outside itself: the identity and the stance.
+    """What the wake budget leaves outside itself: the identity and the stance.
 
     Nothing can cut them, so counting them inside the 24,000 let a longer identity
     starve the wake: at 13.8 kB of core a 4.7 kB carry already left no room for the
     README, the wishes or the tree, and the body woke minimal (inbox gen 624,
-    2026-12-06). The default budget is for what a wake varies. An explicit
-    ``LOOM_BUDGET_BYTES`` stays a hard total.
+    2026-12-06). The budget is for what a wake varies, whoever set it: while an
+    explicit ``LOOM_BUDGET_BYTES`` still counted the core, 32,000 gave a smaller wake
+    than the 24,000 default and a README of no bytes (brnrd#3199).
     """
-    return 0 if os.environ.get("LOOM_BUDGET_BYTES") else core_bytes(clone)
+    return core_bytes(clone)
 
 
 def minimal_wake(clone: Path, thread: str, owed: Path, loom_part: Path, repos: Path | None,

@@ -259,7 +259,7 @@ def test_the_loom_briefing_wakes_after_the_stance_within_the_budget(tmp_path: Pa
     assert "stale" not in text and brief not in out.read_text(encoding="utf-8")
     # The briefing's bytes come out of the budget, not on top of it.
     tight = len(text.encode("utf-8")) + len(out.read_text(encoding="utf-8").encode("utf-8"))
-    env = {"LOOM_BUDGET_BYTES": str(tight - 1)}
+    env = {"LOOM_BUDGET_BYTES": str(tight - 1 - selfrepo.core_bytes(clone))}
     old = dict(os.environ)
     os.environ.update(env)
     try:
@@ -354,10 +354,17 @@ def test_the_default_budget_leaves_the_identity_and_the_stance_outside_itself(tm
     out = StringIO()
     assert selfrepo.run_wake(clone, "w-1", stdout=out) == 0
     assert "NOW-MARKER" in out.getvalue()
-    # An explicit budget stays a hard total: the same self no longer fits it.
+    # An explicit budget leaves the core outside too: the default's own number gives the
+    # default's own wake, and a larger number never a smaller one (brnrd#3199).
     monkeypatch.setenv("LOOM_BUDGET_BYTES", "24000")
-    assert selfrepo.core_room(clone) == 0
-    assert selfrepo.run_wake(clone, "w-1", stdout=StringIO(), stderr=StringIO()) == 3
+    same = StringIO()
+    assert selfrepo.run_wake(clone, "w-1", stdout=same) == 0
+    assert same.getvalue() == out.getvalue()
+    monkeypatch.setenv("LOOM_BUDGET_BYTES", "32000")
+    larger = StringIO()
+    assert selfrepo.run_wake(clone, "w-1", stdout=larger) == 0
+    assert "NOW-MARKER" in larger.getvalue()
+    assert len(larger.getvalue()) >= len(out.getvalue())
 
 
 def test_budget_cuts_the_tree_and_refuses_a_fat_identity(tmp_path: Path) -> None:
