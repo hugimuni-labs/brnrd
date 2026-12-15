@@ -361,7 +361,8 @@ def ask_actions(c: dict) -> list[dict]:
 
     choices = c.get("choices") or []
     shape = c.get("answered_by") or "reply"
-    if shape == "press" or c.get("ask_type") == "action":
+    # An action ask has one button; a reply ask that names several choices shows each, steps or not.
+    if shape == "press" or (c.get("ask_type") == "action" and len(choices) < 2):
         return [send(0, (choices or ["done"])[0], "primary")]
     if shape != "reply":
         return []
