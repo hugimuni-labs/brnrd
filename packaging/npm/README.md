@@ -1,8 +1,12 @@
 # brnrd
 
-brnrd runs Claude Code or Codex on your Mac or Linux machine using the coding subscription you already
+brnrd runs your chosen coding-agent CLI on your Mac or Linux machine using the coding subscription you already
 have. Hand it a job from a connected phone or chat, then return to the thread for its result. This npm
 package installs the brnrd launcher and pins the initial checkout to the package release.
+
+<!-- support:shells -->
+Bundled coding-agent shells: Claude Code (`claude`), Codex (`codex`), Grok Build (`grok`), Mistral Vibe (`vibe`). Sign in to at least one on the machine that runs brnrd.
+<!-- /support -->
 
 <!-- support:install/npm -->
 ```bash

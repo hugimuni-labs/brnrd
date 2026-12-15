@@ -108,8 +108,7 @@ using Grok's own setup (or set `XAI_API_KEY`). Select `grok` as a runner
 profile, or dispatch a strand with `shell: grok`. The adapter writes the wake
 to a temp file and passes `--prompt-file`, because Grok does not read a piped
 prompt. The resident protonucleus is appended with `--rules`, leaving Grok's
-own tool instructions in place. A pinned core (`grok-4.7`, `grok-4.6`,
-`grok-4.5`, `grok-4.7-build-fast`) sets `-m` for that invocation only. The
+own tool instructions in place. A pinned core from the bundled catalog above sets `-m` for that invocation only. The
 unpinned `grok` profile uses whatever model Grok itself would.
 
 Headless runs use `--permission-mode bypassPermissions` and `--trust`. Grok

@@ -1,5 +1,5 @@
 import { INSTALL_LINE } from './install.ts';
-import { SHELL_SUMMARY } from './supportMatrix.ts';
+import { SHELL_SUMMARY, reachSummary } from './supportMatrix.ts';
 
 export type SearchTopicSection = {
 	heading: string;
@@ -191,25 +191,77 @@ export const SEARCH_TOPICS: SearchTopic[] = [
 	},
 	{
 		slug: 'coding-agents-from-telegram',
-		title: 'Coding agents from Telegram: messaging as ingress, not the IDE',
+		title: 'Send coding tasks from Telegram to Claude Code on your own computer',
 		description:
-			'A messaging surface can be a useful ingress for coding work when tasks retain project identity, bounded execution and durable receipts instead of becoming an unstructured remote shell.',
+			'Send a coding task from Telegram and Claude Code or Codex does it on your own computer, in your own repository. Setup, what you get back, and the other ways to do it.',
 		kicker: 'workflow',
-		lede: 'Telegram is a surprisingly useful control surface for coding agents because it is already good at asynchronous threads, notifications and short steering messages. The mistake is treating the messenger itself as the development environment.',
+		lede: 'To send coding tasks from Telegram to Claude Code or Codex on your own computer, install brnrd on that computer and pair it with Telegram. You write the task from your phone. brnrd runs the coding tool you already pay for in your repository and answers in the same chat with a result you can check, often a pull request.',
+		relationship:
+			'Your repositories and your coding tool stay on your computer. Keep it awake and online while it works.',
 		sections: [
 			{
-				heading: 'The messenger should carry intent',
+				heading: '1. Set up the computer',
 				paragraphs: [
 					SHELL_SUMMARY,
-					'A good remote-agent flow lets you ask for a bounded outcome, receive progress, steer when necessary and get a receipt such as a commit, pull request, issue update or concise result. The repository operations still happen in the development environment.',
-					'This keeps the interaction lightweight without flattening the engineering work into chat history.'
+					'Install git and sign in to a bundled coding-agent CLI on the computer that will do the work. Then install brnrd in a terminal.',
+					INSTALL_LINE,
+					'Run brnrd setup and choose your coding tool, then follow the pairing instructions for your messaging route.',
+					reachSummary('telegram'),
+					'In each project you want it to work on, run brnrd add from the project folder. For pull requests, the checkout needs a GitHub origin, and gh must be signed in with access to push a branch and open a pull request.'
 				]
 			},
 			{
-				heading: 'Project identity is the hard part',
+				heading: '2. Send a task from your phone',
 				paragraphs: [
-					'The system must know which repository, branch policy, environment and durable context a message belongs to. Otherwise remote messaging becomes a dangerous generic shell with ambiguous state.',
-					'brnrd routes messaging ingress through a persistent resident that resolves project context before dispatching work to the local coding harness.'
+					'Write the task the way you would brief a colleague: the repository, the change, the checks to run and what you want back. For example:',
+					'“In the api repo, fix the 500 error on /export when the date range is empty. Add a test for it. Run the tests. If they pass, open a pull request and send me the link here.”',
+					'brnrd answers in the same chat. If it needs a decision, it asks there and waits for your reply. When the task is done you get the result: a pull request link, a test report or a short answer.'
+				]
+			},
+			{
+				heading: '3. When a session dies or the plan runs out',
+				paragraphs: [
+					'Each task gets its own thread. brnrd writes the decisions, the progress and the next steps of that thread to a record kept as plain markdown in git. When a session ends, crashes or hits a usage limit, the next session starts from that record, not from zero, and you do not have to explain the task again.',
+					'If Claude Code or Codex reaches its usage limit, the task waits until the limit resets. brnrd plan-check shows how much of the session and weekly quota is left, and when it resets.'
+				]
+			},
+			{
+				heading: 'Other ways to do it',
+				paragraphs: [
+					'If you only want to steer a Claude Code session that is already open in your terminal, the official options from Anthropic are enough and cost nothing extra. They stop when that session or the computer stops.',
+					'Open-source Telegram bots give you one bot per machine or per project, and you run and update them yourself. brnrd fits when you want to send a task, put the phone away, and still get a result back if sessions end on the way.'
+				],
+				comparison: [
+					{
+						tool: 'Claude Code Channels (Telegram)',
+						url: 'https://code.claude.com/docs/en/channels',
+						workflow:
+							'Anthropic plugin, in research preview, that lets a running Claude Code session read and answer a Telegram bot you create with BotFather. The bot answers only while that session runs.'
+					},
+					{
+						tool: 'Claude Code Remote Control',
+						url: 'https://code.claude.com/docs/en/remote-control',
+						workflow:
+							'Continue a Claude Code session started in your terminal from the Claude app or claude.ai/code. The code runs on your computer. Not Telegram.'
+					},
+					{
+						tool: 'Claude Telegram Bot Bridge',
+						url: 'https://github.com/terranc/claude-telegram-bot-bridge#readme',
+						workflow:
+							'Open-source Python bot that connects the Claude Code SDK to one project folder, with streaming replies, voice messages and a macOS auto-start. Claude Code only.'
+					},
+					{
+						tool: 'Clautel',
+						url: 'https://github.com/AnasNadeem/clautel#readme',
+						workflow:
+							'npm package that runs one Telegram bot per project on your machine over long polling, and can resume a session in the CLI. Claude Code only; sells a license.'
+					},
+					{
+						tool: 'brnrd',
+						url: 'https://github.com/hugimuni-labs/brnrd#readme',
+						workflow:
+							'Runs Claude Code or Codex on your computer, keeps a thread per task across sessions in git, and answers in Telegram with a result you can check, such as a pull request.'
+					}
 				]
 			}
 		]

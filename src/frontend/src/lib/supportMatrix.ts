@@ -97,6 +97,14 @@ export const REACH_GROUPS = catalog.reachGroups as ReachGroup[];
 
 export const SHELL_SUMMARY = `Bundled coding-agent shells: ${catalog.shells.map((row) => row.label).join(', ')}. Sign in to at least one on the machine that runs brnrd.`;
 
+/** Describe only the routes for the named platform, from the shared topology. */
+export function reachSummary(slug: string): string {
+	return REACH_GROUPS.flatMap((group) => group.surfaces)
+		.filter((surface) => surface.doorSlug === slug || surface.id === `${slug}-byo`)
+		.map((surface) => surface.detail)
+		.join(' ');
+}
+
 interface SupportMatrixResponse {
 	doors: Array<{ slug: string; status: string }>;
 }

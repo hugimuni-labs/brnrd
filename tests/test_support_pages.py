@@ -17,6 +17,9 @@ def test_public_support_facts():
         "brnrd supports {name}.",
         "Available shells: {name}.",
         "brnrd works with {name}.",
+        "{name} is supported.",
+        "Supported {name}.",
+        "brnrd runs {name}.",
     ],
 )
 def test_new_registry_member_is_also_owned(monkeypatch, fact):
@@ -98,8 +101,37 @@ def test_new_install_route_is_owned_without_a_guard_edit(monkeypatch):
     [
         (".svelte", "<p>brnrd supports Claude Code.</p>"),
         (".ts", "export const copy = 'brnrd supports Claude Code.';"),
+        (
+            ".ts",
+            "// header comment\nexport const copy = 'brnrd supports Claude Code.';",
+        ),
         (".svelte", '<script>const copy = "brnrd supports Claude Code.";</script>'),
     ],
 )
 def test_guard_reaches_frontend_copy(suffix, text):
     assert support_pages.page_facts(Path("new" + suffix), text)
+
+
+def test_a_literal_roster_is_a_copy_even_without_a_support_sentence(monkeypatch):
+    monkeypatch.setattr(
+        support_matrix,
+        "shell_catalog",
+        lambda: [
+            {"slug": "future", "label": "Future Shell", "cores": []},
+            {"slug": "other", "label": "Other Shell", "cores": []},
+        ],
+    )
+    assert support_pages.code_facts("""
+        const choices = [
+            {slug: 'future', label: 'Future Shell'},
+            {slug: 'other', label: 'Other Shell'},
+        ];
+    """)
+
+
+def test_quotes_in_js_comments_and_regexes_do_not_hide_following_copy():
+    assert support_pages.code_facts("""
+        // don't treat this apostrophe as a string
+        const quote = /["']/;
+        const copy = 'brnrd supports Claude Code.';
+    """)

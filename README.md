@@ -221,6 +221,12 @@ pip install -e ".[dev]"
 pytest
 ```
 
+Public support and install facts come from `src/brr/support_matrix.py`, which
+reads the bundled runner registries. After changing a registry or those facts,
+run `python scripts/support_pages.py --write` and commit the generated Markdown
+and frontend catalog. CI checks the snapshots and rejects copied catalog claims
+or install commands outside generated content.
+
 The installer-owned checkout works with `brnrd loom install`. For a separate
 development checkout, pass `brnrd loom install --dev` explicitly.
 

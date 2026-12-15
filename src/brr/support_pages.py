@@ -100,7 +100,7 @@ def pages(root: Path) -> list[Path]:
     )
 
 
-def handwritten(text: str) -> list[tuple[int, str]]:
+def handwritten(text: str, *, shells=None) -> list[tuple[int, str]]:
     """Find owned assertions, using registry vocabulary, not today's strings.
 
     A catalog assertion either says support/availability explicitly or
@@ -110,11 +110,10 @@ def handwritten(text: str) -> list[tuple[int, str]]:
     """
     # Keep line coordinates stable after removing verified generated blocks.
     text = BLOCK.sub(lambda m: "\n" * m[0].count("\n"), text)
-    labels = [r["label"] for r in source.shell_catalog()] + [
-        d.label for d in source.DOORS
-    ]
+    shells = source.shell_catalog() if shells is None else shells
+    labels = [r["label"] for r in shells] + [d.label for d in source.DOORS]
     # Slugs in backticks are also catalog members; plain 'signal' is a word.
-    tokens = labels + [f"`{r['slug']}`" for r in source.shell_catalog()]
+    tokens = labels + [f"`{r['slug']}`" for r in shells]
     entity = re.compile(
         "|".join(re.escape(t) for t in sorted(set(tokens), key=len, reverse=True)),
     )
@@ -131,8 +130,8 @@ def handwritten(text: str) -> list[tuple[int, str]]:
         if line != "cd brnrd"
     ]
     findings = []
-    # Paragraphs cover wrapped markdown. TS/Svelte are checked one line at a
-    # time: a whole object/component must not become one giant enumeration.
+    # Paragraphs cover wrapped Markdown; code_facts extracts individual JS
+    # string literals before reaching here.
     offset = 0
     for part in re.split(r"(\n\s*\n)", text):
         chunks = [part]
@@ -149,9 +148,16 @@ def handwritten(text: str) -> list[tuple[int, str]]:
                 prose,
                 re.I,
             )
+            direct_claim = re.search(
+                rf"(?:{entity.pattern})\s+(?:(?:CLI|shell|door)\s+)?(?:is|are)\s+(?:supported|available|live)\b|"
+                rf"\b(?:supported|available)\s+(?:{entity.pattern})|"
+                rf"\bbrnrd\s+(?:can\s+)?runs?\s+(?:{entity.pattern})",
+                prose,
+                re.I,
+            )
             shell_names = {
                 row["slug"]
-                for row in source.shell_catalog()
+                for row in shells
                 if row["label"] in chunk or f"`{row['slug']}`" in chunk
             }
             door_names = {d.slug for d in source.DOORS if d.label in chunk}
@@ -164,7 +170,7 @@ def handwritten(text: str) -> list[tuple[int, str]]:
             if (
                 install.search(chunk)
                 or any(cmd in chunk for cmd in exact_commands)
-                or (names and predicate)
+                or (names and (predicate or direct_claim))
                 or enumeration
             ):
                 findings.append((text[:offset].count("\n") + 1, chunk.strip()))
@@ -187,16 +193,91 @@ def page_facts(path: Path, text: str) -> list[tuple[int, str]]:
     return code_facts(text)
 
 
+def _js_strings(text: str):
+    """Linear scan of quoted JS copy, skipping line/block comments.
+
+    A regex with nested alternatives over a whole TypeScript file can spend
+    exponential time on escaped quotes. This scan always advances once.
+    Regex literals are skipped when they occur where an expression starts.
+    """
+    i = 0
+    previous = ""
+    while i < len(text):
+        c = text[i]
+        if text.startswith("//", i):
+            end = text.find("\n", i + 2)
+            i = len(text) if end < 0 else end
+            continue
+        if text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            i = len(text) if end < 0 else end + 2
+            continue
+        if c in {"'", '"', "`"}:
+            start, quote = i, c
+            i += 1
+            content_start = i
+            while i < len(text):
+                if text[i] == "\\":
+                    i += 2
+                elif text[i] == quote:
+                    yield start, text[content_start:i]
+                    i += 1
+                    break
+                else:
+                    i += 1
+            previous = quote
+            continue
+        if c == "/" and previous in "=(:,[!&|?{;":
+            # Ignore quotes in /["']/ and similar regex character classes.
+            i += 1
+            in_class = False
+            while i < len(text) and text[i] != "\n":
+                if text[i] == "\\":
+                    i += 2
+                    continue
+                if text[i] == "[":
+                    in_class = True
+                elif text[i] == "]":
+                    in_class = False
+                elif text[i] == "/" and not in_class:
+                    i += 1
+                    break
+                i += 1
+            previous = "/"
+            continue
+        if not c.isspace():
+            previous = c
+        i += 1
+
+
 def code_facts(text: str) -> list[tuple[int, str]]:
-    # Strip comments before extracting JS string literals. Backtick template
-    # strings are included, so adding a literal to a template cannot evade CI.
-    text = re.sub(r"/\*.*?\*/|(?m:^\s*//.*$)", "", text, flags=re.S)
-    strings = re.finditer(r"(['\"`])((?:\\.|(?!\1).)*?)\1", text, re.S)
-    return [
-        (text[: m.start()].count("\n") + 1, fact)
-        for m in strings
-        for _, fact in handwritten(m[2])
+    shells = source.shell_catalog()
+    strings = list(_js_strings(text))
+    findings = [
+        (text[:offset].count("\n") + 1, fact)
+        for offset, value in strings
+        for _, fact in handwritten(value, shells=shells)
     ]
+    # A hand-authored roster is still a copy even if each label occupies its
+    # own string literal. Match the data shape and registry members, not a
+    # particular variable name or this release's four shell labels.
+    literal_values = {value for _, value in strings}
+    roster_members = max(
+        len({row["slug"] for row in shells if row["label"] in literal_values}),
+        len({door.slug for door in source.DOORS if door.label in literal_values}),
+    )
+    if (
+        roster_members >= 2
+        and re.search(r"\bslug\s*:", text)
+        and re.search(r"\blabel\s*:", text)
+    ):
+        findings.append(
+            (
+                1,
+                "hand-written catalog roster (slug/label records); import the generated catalog",
+            )
+        )
+    return findings
 
 
 def check(root: Path) -> list[str]:
@@ -208,7 +289,7 @@ def check(root: Path) -> list[str]:
         try:
             if refresh(text) != text:
                 errors.append(
-                    f"{path.relative_to(root)}: stale generated support block"
+                    f"{path.relative_to(root)}: stale generated support block; run python scripts/support_pages.py --write"
                 )
         except (ValueError, KeyError) as exc:
             errors.append(f"{path.relative_to(root)}: {exc}")
