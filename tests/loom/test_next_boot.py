@@ -50,14 +50,12 @@ def _stop(room: Path) -> str:
 
 def _boot(room: Path, thread: str, layout: str) -> None:
     """The port as the loom writes it at a start (loom._prepare): the recipe and run_wake
-    build the wake, ``_wake_opening`` lays it out, ``write_wake`` writes it, and the jack's
-    start takes what it held back. Layouts:
+    build the wake, ``_wake_opening`` lays it out and ``write_wake`` writes it. Layouts:
 
     - ``mail``: a person's letter is owed. The whole wake is in wake.md, the letter first.
-    - ``carry``: a molted body with only its handover. wake.md is the core and the carry;
-      the README and the rest arrive in later.md at the first boundary.
-    - ``quiet``: nothing owed and no carry (a timed wake). The tree, the topics and the
-      loom's facts arrive in later.md.
+    - ``carry``: a molted body with only its handover. wake.md is the core, the
+      carry, then the README and the rest.
+    - ``quiet``: nothing owed and no carry (a timed wake).
     """
     port = room / "port"
     gone = GONE + CARRY if layout == "carry" else ""
@@ -73,9 +71,13 @@ def _boot(room: Path, thread: str, layout: str) -> None:
                                 owed=layout == "mail", hand=False,
                                 person_letter=LETTER["id"] if layout == "mail" else "")
     loom.write_wake(room, core, built, *opened[1:])
-    assert (port / "later.md").is_file() == (layout != "mail")
-    jack.execute("start", room, "{}")
-    assert not (port / "later.md").exists()
+    # The README is in the prompt in every layout, and the start hook does not say it: Claude
+    # Code replaces a hook's output over about 10,000 characters with a 2 KB preview.
+    readme = (room / "self" / "threads" / thread / "README.md").read_text()
+    title = next(line for line in readme.splitlines() if line.startswith("# "))
+    heading = f"## threads/{thread}/README.md"
+    assert heading in (port / "wake.md").read_text() and title in (port / "wake.md").read_text()
+    assert heading not in jack.execute("start", room, "{}")
     assert (port / "received.md").read_text() == core + built
 
 

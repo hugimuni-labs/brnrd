@@ -1319,19 +1319,6 @@ def _first_word(room: Path, stdin_text: str = "", *, refuse: bool = False) -> tu
     return text, True
 
 
-def _take_later(room: Path) -> str:
-    """The sections the wake held back, once. The first boundary returns them."""
-    path = room / "port" / "later.md"
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError:
-        return ""
-    path.unlink(missing_ok=True)
-    if text and not text.endswith("\n"):
-        text += "\n"
-    return text
-
-
 def execute(event: str, room: Path, stdin_text: str) -> str:
     """Return the hook's stdout. Raise on trouble; ``run`` turns that into fail-open."""
     room = Path(room)
@@ -1443,7 +1430,6 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
     plan = next((line.partition(" · plan ")[2] for line in text.splitlines()
                  if line.startswith("status:")), "")
     if event == "start":
-        later = _take_later(room)
         _soft(room, _people, room, parsed, "start")
         broken = _guards(room)[1]
         if broken:
@@ -1453,11 +1439,9 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
         first = _first_word(room)[0]
         if first:
             text = first + "\n" + text
-        if later:
-            text = later + text
         boundary = _boundary_reading(room, "wake")
         text = _with(text, _kits_in_letters(room, _boundary_text(room), wishes=True))
-        if not (_boundary_line(text, "kit ") or parsed.ids or opened or plan or broken or left or later or _boundary_line(text, "held next: ")):
+        if not (_boundary_line(text, "kit ") or parsed.ids or opened or plan or broken or left or _boundary_line(text, "held next: ")):
             return ""
         if parsed.ids:
             _shown(room, parsed, boundary, parsed.ids)
@@ -1485,7 +1469,6 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
         # Every line is news the first time it appears; only the status line waits on the plan.
         dropped = _undelivered(room, stdin_text)
         news, said, told = _news(text, state, plan_changed)
-        later = dropped + _take_later(room)
         _pending(room, stdin_text, _letter_lines(news) + _letter_lines(dropped))
         boundary = _boundary_reading(room, "post", said=said, told=told)
         if not news:
@@ -1494,11 +1477,11 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
             _set_state(room, plan=plan)
             if parsed.settled is not None:
                 _set_state(room, settled=parsed.settled)
-            if not paused and not over and not guarded and not left and not people and not later and not streamed:
+            if not paused and not over and not guarded and not left and not people and not dropped and not streamed:
                 return ""
             return _json({"hookSpecificOutput": {"hookEventName": hook, "additionalContext": "\n".join(
-                filter(None, (later, guarded, paused, over, left, people, streamed)))}})
-        text = later + news if later else news
+                filter(None, (dropped, guarded, paused, over, left, people, streamed)))}})
+        text = dropped + news
         if streamed:
             text = text.rstrip("\n") + "\n" + streamed + "\n"
         text = _with(text, _kits_in_letters(room, news))

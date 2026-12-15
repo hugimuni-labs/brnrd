@@ -2,8 +2,8 @@
 
 At the stop where nothing else holds, the loom builds this thread's next wake as a
 fresh wake would be built now (this self's recipe, no letters, a fresh loom part) and
-compares it, part by part, with the wake the body received (``port/received.md``: the
-opening and what the first boundary added, in the order they were built). Only
+compares it, part by part, with the wake the body received (``port/received.md``, in
+the order it was built). Only
 what changed is shown, before → now, with the total against the budget. The stop
 holds once, and only when something got worse: a part went from whole to folded or
 from folded to cut, a README section lost an entry its successor would have seen, the
