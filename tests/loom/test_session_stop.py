@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 from brr.loom.runtime.port import render_boundary
+from brr.pause import list_all_processes
 from test_wishes import heard, ledger  # noqa: F401  (fixture)
 
 from _step import wait_until
@@ -38,6 +39,7 @@ append(home, Fact(kind="body.started", by=f"loom:{home.install_id()}", data={
 env = {k: v for k, v in os.environ.items()
        if k not in ("BRNRD_BODY_JACK", "BRNRD_BODY_SHELL", "BRNRD_ROOM")}
 env["BRNRD_THREAD"] = "work"
+env["BRNRD_ROOM"] = str(room)
 
 
 def jack_stop():
@@ -50,6 +52,19 @@ def jack_stop():
 if mode in ("leave", "twice"):
     child = subprocess.Popen(["sleep", "600"])
     (out.parent / "sleep.pid").write_text(str(child.pid))
+elif mode == "orphan":
+    started = subprocess.run(
+        ["/bin/sh", "-c", "sleep 600 >/dev/null 2>&1 & echo $!"],
+        start_new_session=True, env=env, cwd=str(room), capture_output=True, text=True, timeout=20)
+    (out.parent / "sleep.pid").write_text(started.stdout.strip())
+elif mode == "sense":
+    runner = subprocess.Popen(["sleep", "600"], start_new_session=True, env=env, cwd=str(room))
+    (out.parent / "sleep.pid").write_text(str(runner.pid))
+    append(home, Fact(kind="sense", by="strand:" + room.name, id="sense:test-fake", data={
+        "sense": "work/fake", "thread": "work", "command": "sleep 600", "every": 0,
+        "for": 0, "lines": None, "pid": runner.pid, "install": home.install_id(),
+        "log": str(out.parent / "sense.log")}))
+    time.sleep(0.2)
 elif mode == "job":
     started = subprocess.run(
         [sys.executable, "-m", "brr.loom.runtime", "job", "--room", str(room),
@@ -130,6 +145,52 @@ def test_a_stop_is_refused_while_a_child_still_runs_in_the_bodys_session(ledger,
         if _alive(sleep_pid):
             try:
                 os.kill(sleep_pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+
+def test_a_stop_is_refused_for_an_orphan_left_by_a_tool_shell_of_its_own_session(ledger, tmp_path):  # noqa: F811
+    """The real Claude shape: an own-session tool shell starts `sleep 600 &` and exits."""
+    home, seat, wish = _setup(ledger)
+    text = _run(tmp_path, home, seat, "orphan", wish)
+    held = json.loads(text)
+    orphan = int((tmp_path / "sleep.pid").read_text())
+    try:
+        assert _alive(orphan), "the tool shell's background sleep did not outlive it"
+        row = next(p for p in list_all_processes() if p.pid == orphan)
+        assert row.ppid == 1, "the orphan is reparented to init"
+        sid = os.getsid(orphan)
+        assert sid != orphan and not _alive(sid), "its session leader is gone"
+        assert held["decision"] == "block", text
+        reason = held["reason"]
+        assert f"pid {orphan}" in reason and "sleep 600" in reason
+        end = re.search(r"end them all: `([^`]+)`", reason)
+        keep = re.search(r"keep one as a job[^:]*: `([^`]+)`", reason)
+        assert end and end.group(1) == f"kill {orphan}", reason
+        assert keep and keep.group(1) == f"kill {orphan} && brnrd runtime job --wish {wish} -- sleep 600", reason
+        ran = subprocess.run(f"kill {orphan}", shell=True, capture_output=True, text=True)
+        assert ran.returncode == 0, ran.stderr
+        wait_until(lambda: not _alive(orphan), 10, "the printed kill left the orphan running")
+    finally:
+        if _alive(orphan):
+            try:
+                os.kill(orphan, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+
+def test_a_recorded_sense_does_not_refuse_the_stop(ledger, tmp_path):  # noqa: F811
+    home, seat, wish = _setup(ledger)
+    runner = None
+    try:
+        text = _run(tmp_path, home, seat, "sense", wish)
+        runner = int((tmp_path / "sleep.pid").read_text())
+        assert os.getsid(runner) == runner
+        assert "still running in this body's session" not in text and "Rest held on" not in text, text
+    finally:
+        if runner is not None:
+            try:
+                os.killpg(runner, signal.SIGKILL)
             except ProcessLookupError:
                 pass
 

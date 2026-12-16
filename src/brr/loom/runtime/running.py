@@ -1,25 +1,38 @@
-"""Processes still running in the body's own session, listed at the stop gate.
+"""Processes still running for the body, listed at the stop gate.
 
-A body's stop is held while its session still runs processes it started. Each
-is listed with its pid, age and trimmed command, then one paste-ready command
-ends them all and one ends the first and starts the same command as a declared
-job (``brnrd runtime job --wish <w-id> -- <command>``; a job runs in its own
+A body's stop is held while processes it started still run. Each is listed
+with its pid, age and trimmed command, then one paste-ready command ends them
+all and one ends the first and starts the same command as a declared job
+(``brnrd runtime job --wish <w-id> -- <command>``; a job runs in its own
 session and parks the wish on its exit marker). Jobs and senses run in their
-own sessions, so they are not in the body's and are left out.
+own sessions, so they are left out by the pids and sessions the ledger records
+for them.
 
-The body's session is read from the ``body.started`` fact of this strand and
-generation, verified live by its recorded ``lstart`` and the room's ``.body``
-lock. A process is listed when its session is that body's session, or the
-session of a direct child of the body that leads its own (a tool shell still
-running). The hook's own process chain is skipped, and a failed check shows
-nothing: a broken check never holds every stop.
+A process is the body's when any of these holds:
+- its parent chain reaches the live body pid recorded at ``body.started`` for
+  this strand and generation (proven by its recorded ``lstart`` and the room's
+  ``.body`` lock);
+- its session is the body's session, or the session of a live direct child of
+  the body that leads its own (a tool shell still running);
+- it was orphaned to init (ppid 1) no earlier than the body started, and its
+  environment carries ``BRNRD_ROOM=<room>`` or its working directory is inside
+  the room. Claude runs every Bash call as ``zsh -c`` in its own session: when
+  the call returns, a ``nohup sleep &`` it started is orphaned with a dead
+  session leader, so only its environment or its cwd still names the body.
+
+The hook's own process chain is skipped, and a failed read shows nothing: a
+broken check never holds every stop.
 """
 
 from __future__ import annotations
 
 import os
 import shlex
+import subprocess
+import sys
 import time
+from datetime import datetime
+from pathlib import Path
 
 from brr import pause
 
@@ -46,20 +59,17 @@ def _command_text(command: str) -> str:
     return text if len(text) <= COMMAND else text[:COMMAND] + "…"
 
 
-def body_pid(room, strand: str, gen: int | None, facts=None) -> int | None:
-    """The live body's pid (its session id), or None when it is not proven."""
+def _body(facts, room, strand: str, gen: int | None) -> tuple[int, float | None] | None:
+    """The live body's pid (its session id) and start time, or None when not proven."""
     from .home import home_of_room
-    from .ledger import read_facts
     from .loom import _ps_field, body_alive
 
     if not strand or not body_alive(room):
         return None
     try:
-        home = home_of_room(room)
+        home_of_room(room)
     except ValueError:
         return None
-    if facts is None:
-        facts = read_facts(home)
     start = None
     for fact in reversed(facts):
         if fact.kind != "body.started" or fact.data.get("strand") != strand:
@@ -79,7 +89,26 @@ def body_pid(room, strand: str, gen: int | None, facts=None) -> int | None:
     recorded = str(start.data.get("lstart") or "")
     if recorded and _ps_field(pid, "lstart") != recorded:
         return None
-    return pid
+    when = None
+    try:
+        when = datetime.fromisoformat(str(start.at)).timestamp()
+    except (TypeError, ValueError):
+        pass
+    return pid, when
+
+
+def body_pid(room, strand: str, gen: int | None, facts=None) -> int | None:
+    """The live body's pid, or None when it is not proven."""
+    from .home import home_of_room
+    from .ledger import read_facts
+
+    if facts is None:
+        try:
+            facts = read_facts(home_of_room(room))
+        except ValueError:
+            return None
+    found = _body(facts, room, strand, gen)
+    return found[0] if found else None
 
 
 def _zombie(pid: int) -> bool:
@@ -89,23 +118,145 @@ def _zombie(pid: int) -> bool:
     return bool(state) and state.upper().startswith("Z")
 
 
-def members(body: int, procs) -> list:
-    """``procs`` still running in the body's session, its own hook chain left out."""
+def _under(path: str, room: Path) -> bool:
+    """True when ``path`` is the room or lies inside it (literal or resolved)."""
+    try:
+        got = Path(path)
+    except (TypeError, ValueError):
+        return False
+    for base in (room, room.resolve()):
+        try:
+            got.relative_to(base)
+            return True
+        except ValueError:
+            continue
+    return False
+
+
+def _room_tokens(room: Path) -> set[str]:
+    return {str(room), str(room.resolve())}
+
+
+def _env_pids(candidates: list[int], room: Path) -> set[int]:
+    """Candidate pids whose environment carries ``BRNRD_ROOM`` for this room."""
+    if not candidates:
+        return set()
+    wanted = {int(pid) for pid in candidates}
+    tokens = _room_tokens(room)
+    if not sys.platform.startswith("linux"):
+        # One read: on macOS ps -E exposes the environment of same-user processes
+        # that are not platform binaries (about 40-50 ms for 8 Claude bodies).
+        try:
+            out = subprocess.run(
+                ["ps", "-axE", "-o", "pid=,command="], capture_output=True, text=True,
+                timeout=5, check=False, env={**os.environ, "LC_ALL": "C"})
+        except (OSError, subprocess.TimeoutExpired):
+            return set()
+        if out.returncode != 0:
+            return set()
+        found = set()
+        for line in out.stdout.splitlines():
+            pid_text, _, rest = line.lstrip().partition(" ")
+            if not pid_text.isdigit():
+                continue
+            pid = int(pid_text)
+            if pid in wanted and any(f"BRNRD_ROOM={token}" in rest for token in tokens):
+                found.add(pid)
+        return found
+    found = set()
+    for pid in wanted:
+        try:
+            raw = Path(f"/proc/{pid}/environ").read_bytes()
+        except OSError:
+            continue
+        if any(f"BRNRD_ROOM={token}".encode() in raw.split(b"\0") for token in tokens):
+            found.add(pid)
+    return found
+
+
+def _cwd_pids(candidates: list[int], room: Path) -> set[int]:
+    """Candidate pids whose working directory lies inside the room."""
+    if not candidates:
+        return set()
+    wanted = [int(pid) for pid in candidates]
+    if sys.platform.startswith("linux"):
+        found = set()
+        for pid in wanted:
+            try:
+                path = os.readlink(f"/proc/{pid}/cwd")
+            except OSError:
+                continue
+            if _under(path, room):
+                found.add(pid)
+        return found
+    # One lsof over the candidates (about 50 ms for sixty pids).
+    try:
+        out = subprocess.run(
+            ["lsof", "-a", "-d", "cwd", "-p", ",".join(str(pid) for pid in wanted), "-Fn"],
+            capture_output=True, text=True, timeout=10, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return set()
+    found = set()
+    current = None
+    for line in out.stdout.splitlines():
+        if line.startswith("p"):
+            current = int(line[1:]) if line[1:].isdigit() else None
+        elif line.startswith("n") and current is not None and _under(line[1:], room):
+            found.add(current)
+    return found
+
+
+def _recorded_outsiders(home, strand: str, facts) -> set[int]:
+    """Pids of jobs and senses this room started: their own sessions are left out."""
+    pids: set[int] = set()
+    try:
+        install = home.install_id()
+    except Exception:
+        install = None
+    for fact in facts:
+        if fact.kind == "wish.read" and fact.by == f"strand:{strand}":
+            job = (fact.data.get("wait") or {}).get("job")
+            if isinstance(job, dict) and job.get("install") == install:
+                try:
+                    pid = int(job.get("pid"))
+                except (TypeError, ValueError):
+                    pid = 0
+                if pid > 1:
+                    pids.add(pid)
+        elif fact.kind == "sense":
+            data = fact.data
+            if data.get("install") not in (None, install):
+                continue
+            try:
+                pid = int(data.get("pid"))
+            except (TypeError, ValueError):
+                pid = 0
+            if pid > 1:
+                pids.add(pid)
+    return pids
+
+
+def _descends(proc, body: int, by_pid, skip: set[int]) -> bool:
+    """True when the parent chain reaches ``body`` without passing the hook's own chain."""
+    ancestor, depth = proc.ppid, 0
+    while ancestor and ancestor != 1 and depth < 64:
+        if ancestor == body:
+            return True
+        if ancestor in skip:
+            return False
+        parent = by_pid.get(ancestor)
+        ancestor = parent.ppid if parent else 0
+        depth += 1
+    return False
+
+
+def members(body: int, procs, *, room=None, excluded=(), body_start: float | None = None) -> list:
+    """``procs`` still running for the body, its own hook chain and jobs/senses left out."""
     by_pid = {p.pid: p for p in procs}
     try:
         own = os.getsid(body)
     except OSError:
         return []
-    sessions = {own}
-    for proc in procs:
-        if proc.ppid != body or proc.pid <= 1:
-            continue
-        try:
-            sid = os.getsid(proc.pid)
-        except OSError:
-            continue
-        if sid == proc.pid and sid != own:
-            sessions.add(sid)  # a shell the body spawned, still running in its own session
     # The hook's own chain: its ancestors up to the body, and its descendants below us.
     skip = {body}
     chain: set[int] = set()
@@ -122,18 +273,78 @@ def members(body: int, procs) -> list:
             if proc.pid not in skip and proc.ppid in skip and proc.ppid != body:
                 skip.add(proc.pid)
                 grew = True
-    found = []
+    outsiders = {int(pid) for pid in excluded if str(pid).isdigit() and int(pid) > 1}
+    blocked = skip | outsiders
+    sessions = {own}
     for proc in procs:
-        if proc.pid <= 1 or proc.pid in skip:
+        if proc.ppid != body or proc.pid <= 1:
             continue
         try:
             sid = os.getsid(proc.pid)
         except OSError:
             continue
-        if sid in sessions:
-            found.append(proc)
-    found.sort(key=lambda p: (p.started_at is None, p.started_at or 0.0, p.pid))
-    return found
+        if sid == proc.pid and sid != own:
+            sessions.add(sid)  # a shell the body spawned, still running in its own session
+    found: dict[int, object] = {}
+    for proc in procs:
+        if proc.pid <= 1 or proc.pid in blocked:
+            continue
+        try:
+            sid = os.getsid(proc.pid)
+            pgid = os.getpgid(proc.pid)
+        except OSError:
+            continue
+        if sid in outsiders or pgid in outsiders:
+            continue
+        if sid in sessions or _descends(proc, body, by_pid, skip):
+            found[proc.pid] = proc
+    if room is not None:
+        # Orphans: a tool shell ran a command in its own session and exited, leaving
+        # the command reparented to init. Its environment or its cwd still names the room.
+        candidates = []
+        for proc in procs:
+            if proc.pid <= 1 or proc.pid in found or proc.pid in blocked or proc.ppid != 1:
+                continue
+            if proc.started_at is None or (body_start is not None and proc.started_at < body_start - 1.0):
+                continue
+            try:
+                sid = os.getsid(proc.pid)
+                pgid = os.getpgid(proc.pid)
+            except OSError:
+                continue
+            if sid in outsiders or pgid in outsiders:
+                continue
+            candidates.append(proc)
+        if candidates:
+            pids = [p.pid for p in candidates]
+            owned = _env_pids(pids, Path(room))
+            rest = [pid for pid in pids if pid not in owned]
+            if rest:
+                owned |= _cwd_pids(rest, Path(room))
+            for proc in candidates:
+                if proc.pid in owned:
+                    found[proc.pid] = proc
+        # Children of anything found (for example of an orphan) are the body's too.
+        grew = True
+        while grew:
+            grew = False
+            for proc in procs:
+                if proc.pid <= 1 or proc.pid in found or proc.pid in blocked:
+                    continue
+                if proc.ppid not in found:
+                    continue
+                try:
+                    sid = os.getsid(proc.pid)
+                    pgid = os.getpgid(proc.pid)
+                except OSError:
+                    continue
+                if sid in outsiders or pgid in outsiders:
+                    continue
+                found[proc.pid] = proc
+                grew = True
+    out = list(found.values())
+    out.sort(key=lambda p: (p.started_at is None, p.started_at or 0.0, p.pid))
+    return out
 
 
 def _open_wish(room, facts, hint: str = "") -> str:
@@ -173,11 +384,13 @@ def section(room, strand: str, gen: int | None, *, now: float | None = None) -> 
         facts = read_facts(home)
     except ValueError:
         return ""
-    pid = body_pid(room, strand, gen, facts)
-    if pid is None:
+    info = _body(facts, room, strand, gen)
+    if info is None:
         return ""
+    pid, body_start = info
+    excluded = _recorded_outsiders(home, strand, facts)
     procs = pause.list_all_processes()
-    found = [p for p in members(pid, procs)
+    found = [p for p in members(pid, procs, room=room, excluded=excluded, body_start=body_start)
              if not pause.process_gone(p.pid) and not _zombie(p.pid)]
     if not found:
         return ""
