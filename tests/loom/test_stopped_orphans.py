@@ -15,6 +15,8 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+import pytest
+
 from brr import pause
 from brr.daemon2.facts import Fact
 from brr.loom.runtime import pausing, reap
@@ -435,6 +437,7 @@ def test_reaping_a_room_ends_a_running_tree_in_its_dead_body_session(tmp_path, m
         assert not _gone(child) and os.getsid(child) == leader
         os.kill(leader, signal.SIGKILL)
         proc.wait(timeout=5)
+        _exit(home, strand, at=time.time())
         reaper = reap.Reaper(home, lambda *_: None)
         reaper._pass()
         assert reaper.failing is None, reaper.failing
@@ -546,3 +549,194 @@ def test_reap_spares_a_live_body_with_empty_recorded_lstart_named_by_a_dead_room
         assert not _gone(leader) and not _gone(child)
     finally:
         _stop_tree(proc, child)
+
+
+def _exit(home: Home, strand: str, at: float, code: int = 0) -> None:
+    """The fact the loom writes when it collects a body (``body.exited``)."""
+    when = datetime.fromtimestamp(at, timezone.utc).isoformat()
+    append(home, Fact(
+        kind="body.exited", by="loom:0001", id=f"body.exited:{strand}:1", at=when,
+        data={"strand": strand, "gen": 1, "code": code}))
+
+
+def _dead_body_tree(tmp_path: Path):
+    """A setsid leader and its child; the leader is killed and the child keeps sid=pgid=leader."""
+    proc, leader, child = _live_tree(tmp_path)
+    lstart = _lstart(leader)
+    os.kill(leader, signal.SIGKILL)
+    proc.wait(timeout=5)
+    assert not _gone(child) and os.getsid(child) == leader and os.getpgid(child) == leader
+    return proc, leader, child, lstart
+
+
+def test_reap_spares_a_reused_group_whose_member_started_after_the_bodys_end(tmp_path, monkeypatch):
+    """(d) The gone body pid names a group whose member started after that body's exit fact."""
+    from brr.loom.runtime.selfrepo import init_self
+    monkeypatch.setattr(reap, "floor", lambda path: (1 << 62, 1))
+    home = Home(tmp_path / "home", install="0001")
+    init_self(home.root, person="test")
+    strand = "0001-reused"
+    room = _reapable_room(home, strand)
+    proc, leader, child, lstart = _dead_body_tree(tmp_path)
+    try:
+        _begin(home, strand, leader, lstart)
+        _exit(home, strand, at=_started(child) - 5)
+        reaper = reap.Reaper(home, lambda *_: None)
+        reaper._pass()
+        assert reaper.failing is None, reaper.failing
+        assert not room.exists(), room
+        assert not _gone(child), f"member {child} of a reused pid's session was ended"
+    finally:
+        _stop_tree(proc, child)
+
+
+def test_reap_ends_a_gone_bodys_member_that_started_before_its_end(tmp_path, monkeypatch):
+    """(e) The orphan that started before the body's recorded end is still ended, and written down."""
+    from brr.loom.runtime.selfrepo import init_self
+    monkeypatch.setattr(reap, "floor", lambda path: (1 << 62, 1))
+    home = Home(tmp_path / "home", install="0001")
+    init_self(home.root, person="test")
+    strand = "0001-orphan"
+    room = _reapable_room(home, strand)
+    proc, leader, child, lstart = _dead_body_tree(tmp_path)
+    try:
+        _begin(home, strand, leader, lstart)
+        end = time.time()
+        assert _started(child) <= end
+        _exit(home, strand, at=end)
+        reaper = reap.Reaper(home, lambda *_: None)
+        reaper._pass()
+        assert reaper.failing is None, reaper.failing
+        assert not room.exists(), room
+        assert _wait(lambda: _gone(child)), f"orphan {child} survived its body's reap"
+        [fact] = [f for f in read_facts(home)
+                  if f.kind == "process.ended" and f.data.get("pid") == child]
+        assert fact.by == "loom:0001"
+        assert fact.data["path"] == "reap" and fact.data["strand"] == strand
+        assert fact.data["stopped"] is False
+        assert "sleep" in fact.data["command"]
+        assert isinstance(fact.data["age"], int) and fact.data["age"] >= 0
+    finally:
+        _stop_tree(proc, child)
+
+
+@pytest.mark.parametrize("spare", [True, False])
+def test_reap_bounds_a_gone_bodys_group_by_the_rooms_port_mtime(tmp_path, monkeypatch, spare):
+    """Without a body.exited fact the room's port mtime is the recorded end."""
+    from brr.loom.runtime.selfrepo import init_self
+    monkeypatch.setattr(reap, "floor", lambda path: (1 << 62, 1))
+    home = Home(tmp_path / "home", install="0001")
+    init_self(home.root, person="test")
+    strand = "0001-port"
+    room = _reapable_room(home, strand)
+    (room / "port").mkdir()
+    proc, leader, child, lstart = _dead_body_tree(tmp_path)
+    try:
+        _begin(home, strand, leader, lstart)
+        started = _started(child)
+        stamp = started - 5 if spare else started + 5
+        os.utime(room / "port", (stamp, stamp))
+        reaper = reap.Reaper(home, lambda *_: None)
+        reaper._pass()
+        assert reaper.failing is None, reaper.failing
+        assert not room.exists(), room
+        if spare:
+            assert not _gone(child), f"member {child} started after the port mtime was ended"
+        else:
+            assert _wait(lambda: _gone(child)), f"member {child} started before the port mtime survived"
+    finally:
+        _stop_tree(proc, child)
+
+
+def test_collect_exit_records_each_process_it_ends(tmp_path):
+    """Every process the loom ends at a body's exit gets a process.ended fact."""
+    from brr.loom.runtime import loom
+    home = Home(tmp_path / "home", install="0001")
+    child_file = tmp_path / "child.pid"
+    script = (
+        "import subprocess, sys\n"
+        "child = subprocess.Popen(['/bin/sleep', '300'])\n"
+        "open(sys.argv[1], 'w').write(str(child.pid))\n"
+        "sys.exit(0)\n"
+    )
+    proc = subprocess.Popen([sys.executable, "-c", script, str(child_file)],
+                            start_new_session=True)
+    child = None
+    try:
+        assert proc.wait(timeout=10) == 0
+        child = _read_pid(child_file)
+        code = loom._collect_exit(loom.Body("0001-body", "work", 1, proc), home=home)
+        assert code == 0
+        assert _wait(lambda: _gone(child))
+        [fact] = [f for f in read_facts(home) if f.kind == "process.ended"]
+        assert fact.by == "loom:0001"
+        data = fact.data
+        assert data["pid"] == child and data["path"] == "exit"
+        assert data["strand"] == "0001-body" and data["stopped"] is False
+        assert "sleep" in data["command"]
+        assert isinstance(data["age"], int) and data["age"] >= 0
+    finally:
+        if child is not None:
+            _kill(child)
+
+
+def test_collect_exit_records_a_timed_out_body_and_its_group(tmp_path):
+    """The timeout branch kills a still-running body's group and writes each one down."""
+    from brr.loom.runtime import loom
+    home = Home(tmp_path / "home", install="0001")
+    child_file = tmp_path / "child.pid"
+    script = (
+        "import subprocess, sys, time\n"
+        "child = subprocess.Popen(['/bin/sleep', '300'])\n"
+        "open(sys.argv[1], 'w').write(str(child.pid))\n"
+        "time.sleep(300)\n"
+    )
+    proc = subprocess.Popen([sys.executable, "-c", script, str(child_file)],
+                            start_new_session=True)
+    child = None
+    try:
+        child = _read_pid(child_file)
+        code = loom._collect_exit(loom.Body("0001-body", "work", 1, proc), home=home)
+        assert code != 0
+        facts = {f.data["pid"]: f.data for f in read_facts(home) if f.kind == "process.ended"}
+        assert {proc.pid, child} <= set(facts)
+        assert all(d["path"] == "timeout" and d["strand"] == "0001-body" for d in facts.values())
+        assert _wait(lambda: _gone(child))
+    finally:
+        if child is not None:
+            _kill(child)
+        _kill(proc.pid)
+
+
+def test_end_group_records_each_process_it_ends(tmp_path):
+    """``_end_group`` is the body's exit path; every member it ends gets one fact."""
+    from brr.loom.runtime import loom
+    home = Home(tmp_path / "home", install="0001")
+    leader_file, child_file = tmp_path / "leader.pid", tmp_path / "child.pid"
+    proc = _spawn(_RUNNING_TREE, str(leader_file), str(child_file))
+    child = None
+    try:
+        leader = _read_pid(leader_file)
+        child = _read_pid(child_file)
+        os.kill(child, signal.SIGSTOP)
+        assert _wait(lambda: _stat(child) == "T")
+        loom._end_group(leader, home=home, strand="0001-sig", path="timeout")
+        assert _wait(lambda: _gone(leader) and _gone(child))
+        facts = {f.data["pid"]: f.data for f in read_facts(home) if f.kind == "process.ended"}
+        assert {leader, child} <= set(facts)
+        assert all(d["path"] == "timeout" and d["strand"] == "0001-sig" for d in facts.values())
+        assert facts[child]["stopped"] is True and facts[leader]["stopped"] is False
+        assert isinstance(facts[child]["age"], int) and facts[child]["age"] >= 0
+    finally:
+        _stop_tree(proc, child)
+
+
+def test_process_ended_facts_are_capped_at_fifty_a_pass(tmp_path):
+    from brr.loom.runtime import ended
+    home = Home(tmp_path / "home", install="0001")
+    rows = [{"pid": 100 + n, "command": "/bin/sleep 300", "age": 4,
+             "path": "reap", "strand": "0001-cap", "stopped": False} for n in range(60)]
+    assert ended.CAP == 50
+    assert ended.write(home, rows) == 50
+    assert len([f for f in read_facts(home) if f.kind == "process.ended"]) == 50
+    assert ended.write(home, rows, budget=0) == 0

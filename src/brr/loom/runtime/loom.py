@@ -967,7 +967,7 @@ def _port_files(room: Path) -> list[Path]:
             if path.is_file() and not path.name.startswith(".")]
 
 
-def _collect_exit(body: Body) -> int | None:
+def _collect_exit(body: Body, home: Home | None = None) -> int | None:
     if body.proc is None:
         return None
     try:
@@ -977,8 +977,15 @@ def _collect_exit(body: Body) -> int | None:
     else:
         # The body exited on its own; anything it left in its own process group
         # is now an orphan, not a job (jobs run in their own sessions).
-        _end_group(body.proc.pid)
+        _end_group(body.proc.pid, home=home, strand=body.strand, path="exit")
         return code
+    snapshot = members = stopped = now = None
+    if home is not None:
+        from brr import pause
+        snapshot = pause.list_all_processes()
+        members = _group_pids(body.proc.pid, snapshot)
+        stopped = {row.pid for row in (pause.stopped_processes() or [])}
+        now = time.time()
     try:
         # Continue, then kill, so a stopped member of this group does not stay in state T.
         os.killpg(body.proc.pid, signal.SIGCONT)
@@ -986,9 +993,14 @@ def _collect_exit(body: Body) -> int | None:
     except OSError:
         pass
     try:
-        return body.proc.wait(timeout=1)
+        code: int | None = body.proc.wait(timeout=1)
     except subprocess.TimeoutExpired:
-        return None
+        code = None
+    if home is not None:
+        from . import ended
+        ended.write(home, ended.rows(snapshot, members, path="timeout", strand=body.strand,
+                                     stopped=stopped, now=now))
+    return code
 
 
 def _strand_gen(facts: list[Fact], strand: str) -> int | None:
@@ -1112,13 +1124,35 @@ def _signal_group(pid: int, sig: int) -> None:
         return
 
 
-def _end_group(pid: int) -> None:
+def _group_pids(pid: int, snapshot) -> list[int]:
+    """Processes in the group ``pid``, from one ``pause.list_all_processes`` snapshot."""
+    found = []
+    for proc in snapshot:
+        if proc.pid <= 1 or proc.pid == os.getpid():
+            continue
+        try:
+            if os.getpgid(proc.pid) == pid:
+                found.append(proc.pid)
+        except OSError:
+            continue
+    return found
+
+
+def _end_group(pid: int, *, home: Home | None = None, strand: str = "", path: str = "exit") -> None:
     """Continue the group, then SIGTERM, then SIGKILL if it is still there.
 
     A stopped member of the body's own group ignores SIGTERM until it is
     continued. A setsid child is another group; release finishes that from
-    the pause record.
+    the pause record. With ``home``, every member taken is written as a
+    ``process.ended`` fact (at most 50).
     """
+    snapshot = members = stopped = now = None
+    if home is not None:
+        from brr import pause
+        snapshot = pause.list_all_processes()
+        members = _group_pids(pid, snapshot)
+        stopped = {row.pid for row in (pause.stopped_processes() or [])}
+        now = time.time()
     _signal_group(pid, signal.SIGCONT)
     _signal_group(pid, signal.SIGTERM)
     deadline = time.monotonic() + 0.4
@@ -1130,6 +1164,10 @@ def _end_group(pid: int) -> None:
             break
         time.sleep(0.05)
     _signal_group(pid, signal.SIGKILL)
+    if home is not None:
+        from . import ended
+        ended.write(home, ended.rows(snapshot, members, path=path, strand=strand,
+                                     stopped=stopped, now=now))
 
 
 def _spawn(room: Path, argv: list[str], shell: str, thread: str) -> tuple[subprocess.Popen, object]:
@@ -2945,7 +2983,7 @@ def _hand_started(x, command, step):
 
 
 def _hand_signal(x, command, step):
-    _end_group(x.c.pid)
+    _end_group(x.c.pid, home=getattr(x, "home", None), strand=x.o.strand, path="timeout")
     if not body_alive(x.room):
         return replace(x.o, alive=False)
 
@@ -2960,7 +2998,7 @@ def _hand_let_go(x, command, step):
 def _hand_collect(x, command, step):
     body = x.bodies.pop(x.o.strand, None)
     if body:
-        x.values["code"] = _collect_exit(body)
+        x.values["code"] = _collect_exit(body, home=getattr(x, "home", None))
         body.close_log()
     elif x.c.pid:
         # A re-exec keeps its children but not their Popen: wait on the pid,

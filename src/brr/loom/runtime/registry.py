@@ -53,7 +53,7 @@ def _kind(kind: str, resource: str, fields: str, writer: str, scope: str, once: 
     return Kind(kind, resource, tuple(fields.split()), tuple(writer.split()), scope, once)
 
 
-CLOSED = ("body", "wish", "pr", "loom", "board", "rest", "draft", "page", "block", "grant", "sense", "goal")
+CLOSED = ("body", "wish", "pr", "loom", "board", "rest", "draft", "page", "block", "grant", "sense", "goal", "process")
 ROLES = ("loom", "strand", "person")
 SCOPES = ("global", "machine")
 
@@ -134,6 +134,7 @@ REGISTRY = (
     _kind("loom.moved",        "loom",    "install from to merges started mode? own?",                   "loom",        "global"),
     _kind("loom.pruned",       "loom",    "install ran bytes",                                "loom",        "machine"),
     _kind("loom.stopped",      "loom",    "install pid age command",                          "loom",        "machine"),
+    _kind("process.ended",     "process", "pid command age? path strand stopped",             "loom",        "machine"),
     _kind("lease.fenced",      "loom",    "install gen why",                                  "loom",        "global"),
     _kind("lease.handed",      "loom",    "install gen prefer to",                            "loom",        "global",  once=True),
     _kind("machines.name",     "loom",    "install name",                                    "loom",        "global"),

@@ -125,6 +125,17 @@ def _seconds(at: str) -> float:
     return datetime.fromisoformat(str(at).replace("Z", "+00:00")).timestamp()
 
 
+_UNREAD = object()
+
+
+def _port_mtime(room: Path) -> float | None:
+    """The room's port mtime: a body's recorded end when the ledger has no body.exited fact."""
+    try:
+        return (room / "port").stat().st_mtime
+    except OSError:
+        return None
+
+
 def size(path: Path) -> int:
     total = 0
     for root, dirs, files in os.walk(path):
@@ -650,6 +661,7 @@ class Reaper:
         self.disk_due, self.floor_error = 0.0, None
         self.worker: threading.Thread | None = None
         self.failing: tuple[Exception, object] | None = None
+        self.ended_facts = 0  # this pass's process.ended facts, capped in ended.CAP
 
     def disk(self) -> None:
         # The free-space query (CoreFoundation, config, statvfs) at every 0.2 s tick was a share of the idle loom.
@@ -831,6 +843,7 @@ class Reaper:
         from .selfrepo import _pid_alive
         home = self.home
         now = time.time()
+        self.ended_facts = 0
         if time.monotonic() >= self.scar_due:
             scar_log.history(home.root / "loom" / scar_log.LOG, now)
             self.scar_due = time.monotonic() + scar_log.DAY
@@ -1028,9 +1041,20 @@ class Reaper:
                 live_sid.add(pid)
         return live_pgid, live_sid
 
-    def _end_members(self, victims: list[int], groups: set[int], what: str) -> None:
-        """Continue, then terminate the given pids and groups, SIGKILL survivors."""
+    def _end_members(self, victims: list[int], groups: set[int], what: str, *,
+                     snapshot=None, path: str = "reap", strand: str = "") -> None:
+        """Continue, then terminate the given pids and groups, SIGKILL survivors.
+
+        ``groups`` holds only groups safe to signal whole: a leader proven
+        alive, or a caller's owned pause group. A reused group's members come
+        in ``victims`` alone and are signalled one by one. Every process taken
+        is written as a ``process.ended`` fact, up to 50 a reap pass.
+        """
         from brr import pause
+        from . import ended
+        snapshot = pause.list_all_processes() if snapshot is None else snapshot
+        stopped = {row.pid for row in (pause.stopped_processes() or [])}
+        now = time.time()
         for sig in (signal.SIGCONT, signal.SIGTERM):
             for group in groups:
                 try:
@@ -1058,6 +1082,8 @@ class Reaper:
             except OSError:
                 pass
         self.log(self.home, f"reap: ended {what}: " + ", ".join(str(pid) for pid in sorted(victims)))
+        rows = ended.rows(snapshot, victims, path=path, strand=strand, stopped=stopped, now=now)
+        self.ended_facts += ended.write(self.home, rows, ended.CAP - self.ended_facts)
 
     def _end_room_processes(self, room: Path, facts, live=None) -> None:
         """End the running and stopped members of a dead room's body groups and sessions.
@@ -1067,9 +1093,13 @@ class Reaper:
         strand, whose body is its own session and group. Whether a recorded pid
         is still alive is decided by ``pause.process_gone`` (kill 0, no ps): an
         alive pid with a recorded lstart empty, an unreadable one, or another
-        one is skipped, never treated as gone. Groups and sessions of a live
-        room or live body are subtracted from the live sets of the whole home,
-        the same exclusions ``_sweep_stopped`` keeps.
+        one is skipped, never treated as gone. A gone pid's group may have been
+        reused: a member of it is taken only when it started no later than the
+        body's recorded end (its ``body.exited`` fact, else the room's port
+        mtime), never when its start is unreadable, and the group is not
+        signalled as a group. Groups and sessions of a live room or live body
+        are subtracted from the live sets of the whole home, the same
+        exclusions ``_sweep_stopped`` keeps.
         """
         from brr import pause
         from .loom import _ps_field
@@ -1077,6 +1107,16 @@ class Reaper:
         records = pause.read_paused_record(room / "port")
         groups, sessions = pause.recorded_ownership(records)
         dead_groups, dead_sessions = pause.owned_stopped(records, groups, sessions, snapshot)
+        ends: dict[tuple[str, int], float] = {}
+        for fact in facts:
+            if fact.kind != "body.exited":
+                continue
+            try:
+                ends[(str(fact.data.get("strand")), int(fact.data.get("gen")))] = _seconds(fact.at)
+            except (TypeError, ValueError):
+                continue
+        port_mtime: float | None | object = _UNREAD
+        gone: dict[int, float | None] = {}
         for fact in facts:
             if fact.kind != "body.started" or fact.data.get("strand") != room.name:
                 continue
@@ -1087,8 +1127,22 @@ class Reaper:
             if pid <= 1:
                 continue
             if pause.process_gone(pid):
-                dead_groups.add(pid)
-                dead_sessions.add(pid)
+                try:
+                    gen: int | None = int(fact.data.get("gen"))
+                except (TypeError, ValueError):
+                    gen = None
+                end = ends.get((room.name, gen)) if gen is not None else None
+                if end is None:
+                    if port_mtime is _UNREAD:
+                        port_mtime = _port_mtime(room)
+                    end = port_mtime
+                if pid in gone:
+                    # One number, two recorded bodies: the earlier end is the
+                    # only end both facts prove, and no end proves none.
+                    old = gone[pid]
+                    gone[pid] = None if old is None or end is None else min(old, end)
+                else:
+                    gone[pid] = end
                 continue
             recorded = str(fact.data.get("lstart") or "")
             current = _ps_field(pid, "lstart") if recorded else None
@@ -1099,7 +1153,12 @@ class Reaper:
         live_pgid, live_sid = self._live_ownership(facts) if live is None else live
         dead_groups -= live_pgid
         dead_sessions -= live_sid
-        if not dead_groups and not dead_sessions:
+        gone = {pid: end for pid, end in gone.items() if pid not in live_pgid and pid not in live_sid}
+        # A gone body pid's group or session is bounded by its recorded end,
+        # whichever other record (a pause file, say) also named that number.
+        dead_groups -= set(gone)
+        dead_sessions -= set(gone)
+        if not dead_groups and not dead_sessions and not gone:
             return
         victims: list[int] = []
         for proc in snapshot:
@@ -1113,8 +1172,13 @@ class Reaper:
                 continue
             if pgid in dead_groups or sid in dead_sessions:
                 victims.append(proc.pid)
+                continue
+            bound = gone[pgid] if pgid in gone else gone.get(sid)
+            if bound is not None and proc.started_at is not None and proc.started_at <= bound:
+                victims.append(proc.pid)
         if victims:
-            self._end_members(victims, dead_groups, f"room {room.name} bodies")
+            self._end_members(victims, dead_groups - set(gone), f"room {room.name} bodies",
+                              snapshot=snapshot, path="reap", strand=room.name)
 
     def _end_room_jobs(self, room: Path, facts) -> None:
         """End job sessions started from this room that no open wait still names.
@@ -1122,7 +1186,10 @@ class Reaper:
         A job's wait is open while its wish's park is live and unresolved
         (settled, cleared or expired parks are not in ``waits.live`` or have an
         outcome). The leader's command must still name the job's exit path, so
-        a reused pid is never signalled.
+        a reused pid is never signalled. When the leader is gone the session is
+        not signalled as a group: a member is taken only when it started no
+        later than the job's exit file mtime, and never when its start is
+        unreadable; with no readable exit file nothing is taken.
         """
         from brr import pause
         from . import waits
@@ -1142,6 +1209,7 @@ class Reaper:
                 continue
             if pid > 1:
                 jobs.append((pid, str(wait.get("on") or "").removeprefix("file:")))
+        jobs = list(dict.fromkeys(jobs))
         if not jobs:
             return
         found = wishes(facts)
@@ -1165,9 +1233,19 @@ class Reaper:
             proc = by_pid.get(pid)
             if proc is not None and exit_path not in proc.command:
                 continue  # the pid was reused by another process
+            bound: float | None = None
+            safe_groups = {pid}
+            if proc is None:
+                try:
+                    bound = Path(exit_path).stat().st_mtime
+                except OSError:
+                    continue  # leader gone and no recorded end: fail closed
+                safe_groups = set()
             members: list[int] = []
             for other in snapshot:
                 if other.pid <= 1 or other.pid == os.getpid():
+                    continue
+                if bound is not None and (other.started_at is None or other.started_at > bound):
                     continue
                 try:
                     if os.getsid(other.pid) == pid:
@@ -1181,7 +1259,8 @@ class Reaper:
                 except OSError:
                     pass
             if members:
-                self._end_members(members, {pid}, f"job {pid} from room {room.name}")
+                self._end_members(members, safe_groups, f"job {pid} from room {room.name}",
+                                  snapshot=snapshot, path="job", strand=room.name)
 
     def _remove(self, path: Path, what: str, strand: str, done: bool = False, why: str = "",
                 facts=None, live=None) -> None:
