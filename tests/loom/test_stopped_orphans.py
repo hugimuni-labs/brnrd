@@ -395,6 +395,57 @@ def test_collect_exit_ends_a_backgrounded_child_of_a_body_that_exited_on_its_own
             _kill(child)
 
 
+def test_collect_exit_spares_a_resumed_paused_call_but_not_an_orphan(tmp_path):
+    """A paused call resumed in the background survives the body's own exit.
+
+    The room's ``.resumed.json`` written by ``resume_pids`` names the call; the
+    rest of the body's group is still ended and written down.
+    """
+    from brr.loom.runtime import loom
+    home = Home(tmp_path / "home", install="0001")
+    strand = "0001-resumed"
+    port = home.root / "rooms" / strand / "port"
+    port.mkdir(parents=True)
+    orphan_file, resumed_file = tmp_path / "orphan.pid", tmp_path / "resumed.pid"
+    script = (
+        "import subprocess, sys\n"
+        "orphan = subprocess.Popen(['/bin/sleep', '300'])\n"
+        "resumed = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(300)'])\n"
+        "open(sys.argv[1], 'w').write(str(orphan.pid))\n"
+        "open(sys.argv[2], 'w').write(str(resumed.pid))\n"
+        "sys.exit(0)\n"
+    )
+    proc = subprocess.Popen([sys.executable, "-c", script, str(orphan_file), str(resumed_file)],
+                            start_new_session=True)
+    orphan = resumed = None
+    try:
+        assert proc.wait(timeout=10) == 0
+        orphan, resumed = _read_pid(orphan_file), _read_pid(resumed_file)
+        assert not _gone(orphan) and not _gone(resumed)
+        now = time.time()
+        pause.write_paused_record(port, [{
+            "pid": resumed, "argv": "python -c time.sleep(300)", "started_at": _started(resumed),
+            "stopped_at": now, "resumes_at": now + 600, "output": str(tmp_path / "resumed.out"),
+            "pgid": proc.pid, "sid": proc.pid, "groups": [proc.pid], "sessions": [proc.pid],
+        }])
+        resumed_records = pause.resume_pids(port)
+        assert [item["pid"] for item in resumed_records] == [resumed]
+        assert not pause.read_paused_record(port)
+        code = loom._collect_exit(loom.Body(strand, "work", 1, proc), home=home)
+        assert code == 0
+        assert _wait(lambda: _gone(orphan)), f"orphan {orphan} outlived its exited body"
+        time.sleep(0.2)
+        assert not _gone(resumed), f"resumed call {resumed} was ended with the body's group"
+        facts = [f for f in read_facts(home) if f.kind == "process.ended"]
+        assert [f.data["pid"] for f in facts] == [orphan]
+        assert facts[0].data["path"] == "exit" and facts[0].data["strand"] == strand
+        assert [item["pid"] for item in pause.read_resumed_record(port)] == [resumed]
+    finally:
+        for pid in (orphan, resumed):
+            if pid is not None:
+                _kill(pid)
+
+
 _RUNNING_TREE = """
 import os, sys, time
 os.setsid()

@@ -46,6 +46,15 @@ from typing import Any
 #: outbox dir — same drawer, same "read fresh, never cached" doctrine.
 PAUSED_CONTROL_NAME = ".paused.json"
 
+#: Paused calls this room resumed, kept so a body's exit can spare them. A
+#: resumed call is detached from `.paused.json` but still a member of the
+#: body's process group; the loom reads this before ending that group.
+RESUMED_CONTROL_NAME = ".resumed.json"
+
+#: Most resumed records kept per room; the oldest ones whose processes are
+#: gone are dropped first.
+RESUMED_KEEP = 32
+
 #: A process whose argv contains this token is never a pause candidate: a
 #: `brnrd hook …` child serves the very boundary a pause would block, and a
 #: `brnrd await` child already resolves on the message with no help from
@@ -421,6 +430,36 @@ def clear_paused_record(outbox_dir: Path) -> None:
         pass
 
 
+def read_resumed_record(outbox_dir: Path) -> list[dict[str, Any]]:
+    """The paused calls this room resumed, each with its ``resumed_at``."""
+    path = outbox_dir / RESUMED_CONTROL_NAME
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    return payload if isinstance(payload, list) else []
+
+
+def write_resumed_record(outbox_dir: Path, records: list[dict[str, Any]]) -> None:
+    path = outbox_dir / RESUMED_CONTROL_NAME
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(records), encoding="utf-8")
+    tmp.replace(path)
+
+
+def resumed_targets(outbox_dir: Path, snapshot: list[ProcInfo]) -> set[int]:
+    """Pids of resumed paused calls still alive, with what runs under them.
+
+    A record whose pid is gone, or now belongs to another process (start time
+    outside the record's window), spares nothing.
+    """
+    found: set[int] = set()
+    for record in read_resumed_record(outbox_dir):
+        if isinstance(record, dict):
+            found.update(_paused_targets(record, snapshot))
+    return found
+
+
 def _is_alive(pid: int) -> bool:
     try:
         os.kill(pid, 0)
@@ -519,6 +558,11 @@ def resume_pids(
     """SIGCONT every recorded pid (or just *only_pid*), its subtree, and any
     stopped member that is still that process. Clear what's resumed.
 
+    Each resumed record is written to `.resumed.json` before its SIGCONT, so
+    a body that exits the moment it hears the resume still finds its resumed
+    call spared by the end of its process group. Entries whose processes are
+    gone are dropped as newer resumes are written.
+
     Returns the records actually resumed. A pid no longer alive, with no
     member still matching, is dropped from the record without a signal —
     it exited or was reaped while stopped, which is not this call's problem
@@ -534,6 +578,7 @@ def resume_pids(
         return []
     resumed: list[dict[str, Any]] = []
     remaining: list[dict[str, Any]] = []
+    targets_by_record: list[tuple[dict[str, Any], list[int]]] = []
     snapshot = list_all_processes()
     for record in records:
         pid = int(record.get("pid", -1))
@@ -543,12 +588,20 @@ def resume_pids(
         targets = _paused_targets(record, snapshot)
         if not targets:
             continue
+        targets_by_record.append((record, targets))
+        resumed.append(record)
+    if resumed:
+        now = time.time()
+        kept = [item for item in read_resumed_record(outbox_dir)
+                if isinstance(item, dict) and _paused_targets(item, snapshot)]
+        added = [{**record, "resumed_at": now} for record, _targets in targets_by_record]
+        write_resumed_record(outbox_dir, (kept + added)[-RESUMED_KEEP:])
+    for _record, targets in targets_by_record:
         for target in targets:
             try:
                 os.kill(target, signal.SIGCONT)
             except (ProcessLookupError, PermissionError):
                 pass
-        resumed.append(record)
     if remaining:
         write_paused_record(outbox_dir, remaining)
     else:
