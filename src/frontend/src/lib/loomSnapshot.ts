@@ -342,7 +342,7 @@ export function refHref(result: LoomWishResult): string | null {
  * nothing about now and never make the shell low. */
 export function shellLow(shell: LoomShell): boolean {
 	if (shell.state === 'dry') return true;
-	if (shell.state === 'stale') return false;
+	if (shell.state === 'stale' || shell.state === 'credits') return false;
 	return (shell.gauges ?? []).some((g) => quotaLevel(g.left_pct) === 'spent');
 }
 

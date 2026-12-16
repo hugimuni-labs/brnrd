@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Handoff checks · brnrd</title>
+		<link rel="stylesheet" href="style.css" />
+	</head>
+	<body>
+		<main>
+			<header><a href="index.html">brnrd</a><a href="README.md">Scope and setup</a></header>
+			<h1>Show the work.</h1>
+			<aside>
+				<strong>LOCAL TEST DOUBLE ONLY</strong>
+				<p>
+					These are engineering checks, not proof of real inference, public hosting or full Profile
+					0.2 conformance.
+				</p>
+			</aside>
+			<p>
+				Running the checks clears the demo capsule. The successful run asks before contacting the
+				second origin and before saving local state.
+			</p>
+			<button id="run">Run the checks</button>
+			<p id="status" role="status"></p>
+			<pre id="results"></pre>
+			<details>
+				<summary>Reference trace</summary>
+				<pre id="trace"></pre>
+			</details>
+			<script type="module" src="checks.js"></script>
+		</main>
+	</body>
+</html>

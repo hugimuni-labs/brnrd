@@ -114,6 +114,20 @@ KEYS: tuple[Key, ...] = (
         choices=("on", "off")),
     Key("hold_floor_pct", "percent", 3.0,
         "A quota window with this percent or less left counts as exhausted: a held body stays held."),
+    Key("allow_credits", "choice", "on",
+        "on: let a body continue past a dry plan on its credits tanks (native credits, then a key). "
+        "off: keep the plan quota gate.",
+        choices=("on", "off")),
+    Key("credit_floor_usd", "dollars", 5.0,
+        "A paid tank stops when its remaining balance is at or below this many dollars "
+        "(where the provider reports a balance)."),
+    Key("credit_daily_cap_usd", "dollars", 10.0,
+        "A paid tank stops for the rest of the UTC day when its spend today reaches this many dollars. "
+        "Default 10: about 1.8 hours of Opus inbox work at list prices, a small day for a newcomer."),
+    Key("credit_key", "secret", None,
+        "How to get the API key a body's key tank boots with (never printed or recorded): "
+        "\"file: ~/.config/brnrd/anthropic-api-key-default\", \"env: NAME\" or \"command: ...\". "
+        "Unset: the file $XDG_CONFIG_HOME/brnrd/anthropic-api-key-default (~/.config/brnrd/...)."),
     Key("disk_floor_pct", "percent", 5.0,
         "The disk floor, as a percent of the home's volume (never under 5 GiB): below it the loom "
         "is degraded, reaps rooms at once and prunes package caches."),

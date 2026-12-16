@@ -1,0 +1,6 @@
+#!/usr/bin/env python3
+from brr.loom.runtime.providers import usage
+
+# The Go gauge, same bar as the stopgap body; the room's token totals are read
+# from its opencode.db session_v2 (brr.opencode_body.room_tokens).
+usage("opencode-go")

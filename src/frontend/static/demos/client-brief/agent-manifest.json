@@ -1,0 +1,13 @@
+{
+  "protocol": "nsdeploy",
+  "version": "1",
+  "brand": "Synthetic client constraints",
+  "networks": [
+    {
+      "name": "client_constraints",
+      "hocon": "client-brief.network.json",
+      "front_man": "constraints"
+    }
+  ],
+  "allowed_peers": []
+}

@@ -14,6 +14,12 @@ from brr import gitops
 
 
 @pytest.fixture(autouse=True)
+def _hermetic_config_dir(tmp_path_factory, monkeypatch):
+    """Keep XDG config lookups (the key tank's default key file) out of the developer's home."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path_factory.getbasetemp() / "xdg-config"))
+
+
+@pytest.fixture(autouse=True)
 def _hermetic_git_env(tmp_path_factory, monkeypatch):
     """Pin git's ambient environment — machine-independence *and* containment.
 

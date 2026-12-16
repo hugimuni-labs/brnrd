@@ -124,14 +124,11 @@ stored.
 ```ini
 opencode-go.key = "env: OPENCODE_API_KEY"
 opencode-go.model = "deepseek-v4.1-flash"
-anthropic-api.key = "file: ~/.config/brnrd/anthropic-api-key"
-anthropic-api.budget_usd = 100
 ```
 
 <!-- support:providers -->
 | Body | Runs on | Default model | Fuel reading |
 | --- | --- | --- | --- |
-| `anthropic-api` | Anthropic's API, for example the monthly credits of a Max plan | `claude-sonnet-5-5` | list price of this body's own requests this calendar month against `budget_usd` (100) |
 | `opencode-go` | [OpenCode Go](https://opencode.ai/docs/go/) | `deepseek-v4.1-flash` | 5-hour, week and month, from Go's usage endpoint |
 | `deepseek` | DeepSeek's Anthropic-compatible API | `deepseek-flash` | balance against `budget_usd`; `unmetered` without one |
 | `openrouter` | [OpenRouter](https://openrouter.ai/docs/guides/coding-agents/claude-code-integration) | `z-ai/glm-5.3:free` | the key's limit, or this month's use against `budget_usd` |
@@ -144,9 +141,12 @@ optional `url` and `usage_url` fields point a provider at another address.
 
 Claude Code is tested by Anthropic against Anthropic's models. On another model,
 tool use and cache discounts can differ, so measure one short wake before giving
-it long work. Each provider's terms are yours to accept. The `anthropic-api`
-count covers only what this loom ran, and its month is the calendar month, not
-your billing cycle.
+it long work. Each provider's terms are yours to accept.
+
+An Anthropic API key on the Claude body is a separate **key tank**, not a
+provider: when the plan runs out, the same body and model continue on the key
+(`credit_key`, default `~/.config/brnrd/anthropic-api-key-default`), with a
+floor and a daily cap (`credit_floor_usd`, `credit_daily_cap_usd`).
 
 ## Escalate and downshift
 

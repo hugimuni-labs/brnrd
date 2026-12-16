@@ -129,16 +129,6 @@
   ],
   "providers": [
     {
-      "body": "anthropic-api",
-      "harness": "claude",
-      "model": "claude-sonnet-5-5",
-      "url": "",
-      "usageUrl": "",
-      "budgetUsd": 100,
-      "runsOn": "Anthropic's API, for example the monthly credits of a Max plan",
-      "fuelReading": "list price of this body's own requests this calendar month against `budget_usd` (100)"
-    },
-    {
       "body": "opencode-go",
       "harness": "claude",
       "model": "deepseek-v4.1-flash",

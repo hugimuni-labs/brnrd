@@ -118,7 +118,8 @@ export function headerFuel(fuel: Fuel[] | undefined): string {
 				typeof f.initiative_share === 'number' && f.initiative_share !== 100
 					? ` share ${f.initiative_share}%`
 					: '';
-			return word ? `${f.shell} ${word}${share}` : '';
+			const credits = f.state === 'credits' ? ' (on credits)' : '';
+			return word ? `${f.shell} ${word}${share}${credits}` : '';
 		})
 		.filter((line) => line)
 		.join('   ');
@@ -210,6 +211,7 @@ export function bodyWords(choice: string): string {
 
 function fuelWords(row: Fuel | undefined): string {
 	if (!row) return 'fuel unknown';
+	if (row.state === 'credits') return 'on credits';
 	if (row.gauges?.length)
 		return row.gauges.map((g) => `${g.window} ${g.left_pct}% left`).join(', ');
 	if (row.state === 'unmetered' && !row.error) return 'unmetered';

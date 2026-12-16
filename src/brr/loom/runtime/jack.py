@@ -458,7 +458,7 @@ def _stop_footer(text: str, *, resting: bool) -> str:
 
 
 def _poll(room: Path, stdin_text: str = '') -> str:
-    from .usage import dry_until
+    from .usage import dry_until_for
     home = home_of_room(room)
     shell = os.environ.get("BRNRD_BODY_SHELL")
     begun = time.monotonic()
@@ -490,7 +490,7 @@ def _poll(room: Path, stdin_text: str = '') -> str:
         if parsed.settled is not None:
             return ""
         if shell and not _hand() and not released:
-            until = dry_until(home, shell)
+            until = dry_until_for(home, shell, on_key=os.environ.get("BRNRD_TANK") == "key")
             if until is not None or parked and _refilling(home, shell):
                 # Out of fuel: sleep in the hook, letters wait. A turn now
                 # would fail, and leaving loses the conversation. A refill
@@ -666,6 +666,14 @@ def _turn(room: Path, stdin_text: str) -> None:
     heads = reincarnate.heads(room)
     did = reincarnate.acts(room, float(state.get("turn_at") or 0))
     _, now = reincarnate.contexts(stdin_text, 0)
+    if not now and os.environ.get("BRNRD_BODY_SHELL") == "opencode":
+        # OpenCode has no JSONL transcript at transcript_path; its room DB
+        # session_message carries the last assistant message's input+cache-read.
+        try:
+            from brr.opencode_body import context_tokens
+            now = context_tokens(room)
+        except Exception:  # noqa: BLE001 - a missing DB leaves the context at 0
+            now = 0
     # Acts since the README last changed that change what it says (reincarnate.acts).
     readme = reincarnate.readme_hash(room, os.environ.get("BRNRD_THREAD") or "")
     if readme != state.get("readme_seen"):
@@ -1857,9 +1865,10 @@ def _end_miss(room: Path, plan: str) -> str:
 
 
 def _dry(room: Path) -> bool:
-    from .usage import dry_until
+    from .usage import dry_until_for
     shell = os.environ.get("BRNRD_BODY_SHELL")
-    return bool(shell) and dry_until(home_of_room(room), shell) is not None
+    return bool(shell) and dry_until_for(home_of_room(room), shell,
+                                         on_key=os.environ.get("BRNRD_TANK") == "key") is not None
 
 
 def log_error(room: Path) -> None:
