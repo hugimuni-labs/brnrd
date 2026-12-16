@@ -129,3 +129,67 @@ def test_killed_job_writes_an_exit_marker_and_wakes_its_thread(ledger, tmp_path)
         assert told(home) == []
     finally:
         stop_job(pid)
+
+
+def _release_room(home, seat):
+    from datetime import datetime, timedelta, timezone
+    from brr.daemon2.facts import Fact
+    from brr.loom.runtime.ledger import append
+    strand = seat.name
+    old = (datetime.now(timezone.utc) - timedelta(days=8)).isoformat()
+    append(home, Fact(kind="released", by="loom:aaaa", id=f"released:{strand}:1", at=old,
+                      data=dict(thread="work", strand=strand, gen=1, why="done", install="aaaa")))
+    append(home, Fact(kind="port.drained", by="loom:aaaa", id=f"port.drained:{strand}:1",
+                      data=dict(thread="work", strand=strand, gen=1)))
+
+
+def _running(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def test_reap_spares_a_job_whose_wait_is_open(ledger, tmp_path, monkeypatch):
+    from brr.loom.runtime import reap
+    monkeypatch.setattr(reap, "floor", lambda path: (1 << 62, 1))
+    home, seat = ledger
+    wish = heard(home, seat, "Render the film")
+    release = tmp_path / "release"
+    command(home, seat, "job", "--wish", wish, "--name", "render", "--",
+            sys.executable, "-c", WORK, str(release))
+    pid, marker, log = receipt(home, wish)
+    try:
+        wait_until(lambda: "job started" in log.read_text(), 10, "job did not start")
+        _release_room(home, seat)
+        reaper = reap.Reaper(home, lambda *_: None)
+        reaper._pass()
+        assert reaper.failing is None, reaper.failing
+        assert not seat.exists(), "the room was not reaped"
+        assert _running(pid), "a job with an open wait was ended by the reap"
+        assert not marker.exists()
+    finally:
+        stop_job(pid)
+
+
+def test_reap_ends_a_job_with_no_open_wait(ledger, tmp_path, monkeypatch):
+    from brr.loom.runtime import reap
+    monkeypatch.setattr(reap, "floor", lambda path: (1 << 62, 1))
+    home, seat = ledger
+    wish = heard(home, seat, "Render the film")
+    release = tmp_path / "release"
+    command(home, seat, "job", "--wish", wish, "--name", "render", "--",
+            sys.executable, "-c", WORK, str(release))
+    pid, marker, log = receipt(home, wish)
+    try:
+        wait_until(lambda: "job started" in log.read_text(), 10, "job did not start")
+        command(home, seat, "wish", wish, "--read", "no longer waiting on the job")
+        _release_room(home, seat)
+        reaper = reap.Reaper(home, lambda *_: None)
+        reaper._pass()
+        assert reaper.failing is None, reaper.failing
+        assert not seat.exists(), "the room was not reaped"
+        wait_until(lambda: not _running(pid), 10, "job survived the reap with no open wait")
+    finally:
+        stop_job(pid)

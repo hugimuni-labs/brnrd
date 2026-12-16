@@ -73,8 +73,10 @@ def args(**kw):
 
 def test_goal_verb_names_only_an_active_goal(monkeypatch):
     monkeypatch.setattr(idle, "active_goals", lambda home: [GOAL])
-    fact = verbs_wishes._goal_fact(None, args(), facts(), "strand:s-aaaa-work")
+    fact = verbs_wishes._goal_fact(None, args(), facts(), "person:arseni")
     assert fact.kind == "wish.goal" and fact.data == {"wish": "w-pilot", "goal": "growth"}
+    with pytest.raises(ValueError, match="work for a goal is an attempt"):
+        verbs_wishes._goal_fact(None, args(), facts(), "strand:s-aaaa-work")
     assert verbs_wishes._goal_fact(None, args(goal="none"), facts(), "strand:x").data["goal"] == ""
     with pytest.raises(ValueError, match="not an active goal"):
         verbs_wishes._goal_fact(None, args(goal="nope"), facts(), "strand:x")
@@ -96,19 +98,25 @@ def goal_command(tmp_path, monkeypatch):
     return lambda: read_facts(home)
 
 
+#: A body's link names its attempt (test_attempts); these tests are about the link itself.
+FOUR = ["--because", "b", "--expect", "e", "--by", "2030-01-01T00:00:00Z", "--cost", "c"]
+
+
 def test_goal_and_pick_write_both_facts_in_order(goal_command):
     before = len(goal_command())
-    assert verbs_wishes._wish(["w-pilot", "--goal", "growth", "--pick", "Screen  the extract"]) == 0
+    assert verbs_wishes._wish(["w-pilot", "--goal", "growth", *FOUR, "--pick", "Screen  the extract"]) == 0
     assert [(f.kind, f.data) for f in goal_command()[before:]] == [
-        ("wish.goal", {"wish": "w-pilot", "goal": "growth"}),
+        ("wish.goal", {"wish": "w-pilot", "goal": "growth", "because": "b", "expect": "e",
+                       "by": "2030-01-01T00:00:00Z", "cost": "c"}),
         ("wish.pick", {"wish": "w-pilot", "why": "Screen the extract"}),
     ]
 
 
 @pytest.mark.parametrize(("ident", "flags", "error"), [
     ("w-pilot", ["--goal", "nope", "--pick", "Screen the extract"], "not an active goal"),
-    ("w-pilot", ["--goal", "growth", "--pick", " "], "--pick needs its why"),
-    ("w-ask", ["--goal", "growth", "--pick", "Handle the ask"], "not an open wish"),
+    ("w-pilot", ["--goal", "growth", *FOUR, "--pick", " "], "--pick needs its why"),
+    ("w-ask", ["--goal", "growth", *FOUR, "--pick", "Handle the ask"], "not an open wish"),
+    ("w-pilot", ["--goal", "growth", "--pick", "Screen the extract"], "work for a goal is an attempt"),
     ("w-pilot", ["--goal", "growth", "--result", "file:report.md"], "--goal goes alone or with --pick"),
     ("w-pilot", ["--goal", "growth", "--pick", "Screen", "--line", "New line"], "--goal goes alone or with --pick"),
 ])

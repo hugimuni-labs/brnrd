@@ -311,6 +311,19 @@ def test_a_login_shell_that_waits_is_killed_at_its_bound(room):
     assert (tmp / 'login').read_text() == 'login\n'
 
 
+def test_the_short_name_is_offered_only_when_a_new_shell_runs_this_install(room):
+    _, _, env = room
+    checkout(room)
+    home = Path(env['HOME'])
+    (home / '.brnrd/bin').mkdir(parents=True)
+    tool(home / '.brnrd/bin', 'brnrd', 'exit 0\n')
+    shell_profile(room, home / '.brnrd/bin')
+    result = run(room, dry=False)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines()[-1] == (
+        f'Next: open a new Terminal window and type: brnrd setup (in this window: {home}/.brnrd/bin/brnrd setup)')
+
+
 @pytest.mark.parametrize('shell', SHELLS)
 def test_the_last_line_is_the_next_step_and_nothing_reads_as_a_failure(room, shell):
     """curl | sh is judged by its last lines: macOS sh (bash 3.2) reported the reaped

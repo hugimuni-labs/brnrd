@@ -69,6 +69,73 @@
 	const PHONE = '(max-width: 799px)';
 	let narrow = $state(typeof matchMedia === 'function' && matchMedia(PHONE).matches);
 	b.phone = untrack(() => narrow);
+	let boardElement: HTMLDivElement;
+	// iOS keeps the layout viewport tall while its keyboard shrinks and pans the visual viewport.
+	// Bound the whole board, including its fixed sheets, to the visible part, not just the writing dialog.
+	$effect(() => {
+		if (!narrow || !boardElement) return;
+		const el = boardElement;
+		const root = document.documentElement;
+		const vv = window.visualViewport;
+		root.classList.add('phone-board');
+		const follow = () => {
+			// Do not reflow the board during a pinch zoom.
+			if (vv && vv.scale !== 1) return;
+			root.style.setProperty('--phone-height', (vv?.height ?? innerHeight) + 'px');
+			el.style.setProperty('--visible-height', (vv?.height ?? innerHeight) + 'px');
+			el.style.setProperty('--visible-top', (vv?.offsetTop ?? 0) + 'px');
+			if (window.scrollX || window.scrollY) window.scrollTo(0, 0);
+			// The keyboard already covers the home indicator's safe area.
+			if (vv && innerHeight - vv.height > 100)
+				el.style.setProperty('--keyboard-safe-bottom', '0px');
+			else el.style.removeProperty('--keyboard-safe-bottom');
+		};
+		// iOS can hand a boundary swipe to its outer web-view scroll even with overflow locked.
+		// Consume only that hand-off; actual message/editor scrolling and pinch zoom keep working.
+		let touchY = 0;
+		let touchX = 0;
+		const start = (event: TouchEvent) => {
+			if (event.touches.length !== 1) return;
+			touchY = event.touches[0].clientY;
+			touchX = event.touches[0].clientX;
+		};
+		const move = (event: TouchEvent) => {
+			if (event.touches.length !== 1) return;
+			const y = event.touches[0].clientY;
+			const x = event.touches[0].clientX;
+			const sideways = Math.abs(x - touchX);
+			touchX = x;
+			const delta = touchY - y;
+			touchY = y;
+			if (!delta || sideways > Math.abs(delta)) return;
+			for (const node of event.composedPath()) {
+				if (!(node instanceof HTMLElement) || node === document.body || node === root) continue;
+				if (!/(auto|scroll)/.test(getComputedStyle(node).overflowY)) continue;
+				const end = node.scrollHeight - node.clientHeight;
+				if (end > 0 && (delta > 0 ? node.scrollTop < end - 1 : node.scrollTop > 0)) return;
+			}
+			if (event.cancelable) event.preventDefault();
+		};
+		root.addEventListener('touchstart', start, { passive: true });
+		root.addEventListener('touchmove', move, { passive: false });
+		window.addEventListener('scroll', follow);
+		follow();
+		vv?.addEventListener('resize', follow);
+		vv?.addEventListener('scroll', follow);
+		window.addEventListener('resize', follow);
+		return () => {
+			root.removeEventListener('touchstart', start);
+			root.removeEventListener('touchmove', move);
+			window.removeEventListener('scroll', follow);
+			root.classList.remove('phone-board');
+			root.style.removeProperty('--phone-height');
+			vv?.removeEventListener('resize', follow);
+			vv?.removeEventListener('scroll', follow);
+			window.removeEventListener('resize', follow);
+			for (const name of ['--visible-height', '--visible-top', '--keyboard-safe-bottom'])
+				el.style.removeProperty(name);
+		};
+	});
 	// A new ask bulges the asks position. The first whole model only seeds the set, so a cold load does not pop every ask.
 	let seenAsks: Set<string> | null = null;
 	$effect(() => {
@@ -158,6 +225,9 @@
 	});
 	const chatShown = $derived(!narrow && (b.wide || !shown || !!b.selectedThread));
 	const cloud = $derived($site?.deployment === 'cloud');
+	// Inside the iPhone app (apps/ios BoardWeb.swift) the account page opens in a Safari sheet, which cannot reach the
+	// app. There the top row's account opens the app's own settings (quiet hours, the account page, sign-out).
+	const app = (globalThis as unknown as { brnrdApp?: { settings: () => void } }).brnrdApp;
 	const loomLine = $derived(
 		`loom ${b.heard.slice(11, 19)}Z · ${b.letters.length} letters · as ${
 			personLabel('person:' + (b.model?.person || ''), b.model?.person_names) || '?'
@@ -182,6 +252,30 @@
 		b.selected = null;
 		b.selectedThread = null;
 	};
+	// An opened goal on a phone is a history step (his 2026-12-14 01:31Z): the edge swipe and a back button close it,
+	// and its x goes back, so no entry is left behind. A reload keeps the goal open; one back closes it.
+	$effect(() => {
+		const goal = narrow ? b.inspected?.goal : undefined;
+		untrack(() => {
+			if (goal && page.state.goal !== goal) pushState('', { ...page.state, goal });
+		});
+	});
+	$effect(() => {
+		const goal = page.state.goal;
+		untrack(() => {
+			if (!narrow || goal === b.inspected?.goal) return;
+			if (goal) {
+				b.opened = null;
+				b.inspected = { goal };
+				b.selected = 'goal:' + goal;
+			} else if (b.inspected?.goal) {
+				b.callTrace = null;
+				b.inspected = null;
+				b.selected = null;
+			}
+		});
+	});
+	const closeInspector = () => (narrow && page.state.goal ? history.back() : closeThread());
 	// The main conversation's lens (board-lens PR 3, shape B): from 1200 px its history with provenance stands where a
 	// thread would, between the list and the chat. The face in the chat's head opens it and closes it, Esc closes it,
 	// and a thread opened takes its place.
@@ -616,6 +710,7 @@
 
 <div
 	class="brd"
+	bind:this={boardElement}
 	class:sheet-open={(!!b.sheet || conversationOpen) && !workView}
 	data-partial={b.model?.partial ? '1' : undefined}
 >
@@ -654,8 +749,15 @@
 		<!-- brnrd.dev keeps the top bar to what the phone keeps: the loom line and `show internal` are on the
 		     account page (desk-flow §4, his 12371). A local loom has no account page, so they stay here. -->
 		<span id="me">
-			{#if cloud}
+			<!-- the app's door to its settings, Sign out included, does not wait on /v1/site: a failed answer is kept -->
+			{#if app}
+				<button type="button" id="account" class="topics-link" onclick={() => app.settings()}
+					>account</button
+				>
+			{:else if cloud}
 				<a id="account" class="topics-link" href={resolve('/account')}>account</a>
+			{/if}
+			{#if cloud}
 				<HomeAccess compact />
 			{:else}
 				<span class="dim" id="at">{loomLine}</span>
@@ -737,7 +839,7 @@
 									<button
 										type="button"
 										class="inspector-close"
-										onclick={closeThread}
+										onclick={closeInspector}
 										aria-label="Close inspector">×</button
 									>
 								{/if}

@@ -81,7 +81,8 @@ def test_a_thread_names_its_own_pages_and_their_bytes_come_out_of_the_budget(led
     assert "this thread's topic pages" in loose and "topics/site.md · Site: brnrd.dev (1 entry" in loose
     assert "Entries newest first" not in loose
     tight = len(loose.encode()) - 200
-    text = _wake(clone, "work", "Rename the pancake recipe", tmp_path, LOOM_BUDGET_BYTES=str(tight))
+    text = _wake(clone, "work", "Rename the pancake recipe", tmp_path,
+                 LOOM_BUDGET_BYTES=str(tight - selfrepo.core_bytes(clone)))
     assert "topics/site.md" in text
     # The tree gave way; only the recipe's own omission receipt sits outside the count.
     receipt = next(line for line in text.splitlines() if line.startswith("omitted "))

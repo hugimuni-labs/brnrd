@@ -1,4 +1,6 @@
 """A wish's requirements as rows (wish.need): written by a stamp, shown at the wake, answered at delivery."""
+import re
+
 from brr.loom.runtime.ledger import inject_letter, read_facts
 from brr.loom.runtime.wishes import wake_wishes, wishes
 from test_wake import cli
@@ -239,6 +241,48 @@ def test_a_held_cut_names_the_wishes_that_carry_his_rows(ledger):
     assert f"held {ident}" not in held
     assert f"[The person's waiting rows on cut wishes: {ident} 2. Read: brnrd runtime wish --needs]" in held
     assert len(held.encode("utf-8")) <= 1200
+
+
+def test_a_queue_note_that_overflows_keeps_the_goal_and_counts_the_cut():
+    # 2026-12-14 inbox gen 805: forty bearing rows made a note bigger than the
+    # remainder, and fit_held threw the goal rows away with it.
+    from brr.loom.runtime.selfrepo import fit_held
+    goal = "goal earning: " + ("x" * 260)
+    rows = [f"held w-{i:04} · work · \"row\"\n  waiting: on a letter that names nothing\n" for i in range(40)]
+    held = fit_held([goal], [], rows, 500)
+    assert held
+    assert goal in held
+    assert "The person's waiting rows on cut wishes" not in held
+    assert len(held.encode("utf-8")) <= 500
+    note = re.search(r"\[Cut (\d+) queue rows\. Whole in brnrd runtime wishes\.\]", held)
+    assert note
+    shown = sum(1 for row in rows if row in held)
+    assert int(note.group(1)) == len(rows) - shown
+
+
+def test_a_cut_count_narrows_the_goal_so_the_line_still_fits():
+    # The short count is smaller than the named note and still has to fit when the goal
+    # has already taken the budget. A goal that fits beside the count stays.
+    from brr.loom.runtime.selfrepo import fit_held
+    small = "SMALL-GOAL"
+    big = "BIG-GOAL " + ("y" * 300)
+    rows = [f"held w-{i} · work\n  1. [open] " + ("z" * 160) + f" {i}\n" for i in range(3)]
+    heading = len("## Held\n".encode("utf-8"))
+    small_line = len(f"{small}\n".encode("utf-8"))
+    big_line = len(f"{big}\n".encode("utf-8"))
+    short = len("[Cut 3 queue rows. Whole in brnrd runtime wishes.]\n".encode("utf-8"))
+    # Both goals fit, and one byte less than the count remains. The count stays by dropping the big goal.
+    budget = heading + small_line + big_line + short - 1
+    held = fit_held([small, big], [], rows, budget)
+    assert held
+    assert "SMALL-GOAL" in held
+    assert "BIG-GOAL" not in held
+    assert "The person's waiting rows on cut wishes" not in held
+    assert len(held.encode("utf-8")) <= budget
+    note = re.search(r"\[Cut (\d+) queue rows\. Whole in brnrd runtime wishes\.\]", held)
+    assert note
+    shown = sum(1 for row in rows if row in held)
+    assert int(note.group(1)) == len(rows) - shown
 
 
 def test_a_letter_after_delivery_is_work_again_never_nothing(ledger, tmp_path):

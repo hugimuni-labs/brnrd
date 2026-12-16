@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""Refuse a goal write whose Held floor is past 8192 bytes.
+
+The floor is what a wake renders for each active goal when the ledger has no
+attempts: the goal line, the now line, and the line that asks for an attempt.
+An attempt is a ledger fact, not a git object. This check counts every goal's
+open attempts as 0. send-self measures the same floor with the live attempts
+before the push, and the wish verb refuses the link that would cross the room.
+
+The message is three facts. No advice.
+
+Stdlib and git only. This file does not import brnrd.
+
+The line shapes are the ones in idle.goal_tree. A byte of drift here is a
+landing that disagrees with the wake.
+"""
+
+import os
+import subprocess
+import sys
+import time
+
+ROOM = 8192
+FIELDS = ("stands", "next", "now", "stake")
+_PINNED = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_PREFIX",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_NAMESPACE",
+)
+
+
+def git(*args, repo=None):
+    env = os.environ.copy()
+    cmd = ["git"]
+    if repo:
+        for key in _PINNED:
+            env.pop(key, None)
+        cmd += ["-C", repo]
+    cmd += list(args)
+    return subprocess.run(cmd, capture_output=True, env=env)
+
+
+def unquote(value):
+    if value.startswith('"') or value.endswith('"'):
+        if len(value) < 2 or value[0] != '"' or value[-1] != '"' or '"' in value[1:-1]:
+            raise ValueError(value)
+        return value[1:-1]
+    return value
+
+
+def frontmatter(text):
+    lines = text.splitlines()
+    if not lines or lines[0] != "---":
+        raise ValueError("frontmatter missing")
+    try:
+        end = lines.index("---", 1)
+    except ValueError:
+        raise ValueError("frontmatter unclosed") from None
+    data = {}
+    for line in lines[1:end]:
+        if line.strip() == "":
+            continue
+        if line[:1] in " \t" or ":" not in line:
+            raise ValueError(line)
+        key, _, raw = line.partition(":")
+        key = key.strip()
+        if not key or not key[0].isalpha() or any(ch != "-" and ch != "_" and not ch.isalnum() for ch in key):
+            raise ValueError(line)
+        if key in data:
+            raise ValueError(key)
+        value = raw.strip()
+        if value.startswith("["):
+            raise ValueError(value)
+        data[key] = unquote(value)
+    return data
+
+
+def goals_at(tip, repo=None):
+    listed = git("ls-tree", "-z", tip, "goals/", repo=repo)
+    if listed.returncode:
+        return []
+    found = []
+    for entry in listed.stdout.split(b"\0"):
+        if not entry:
+            continue
+        meta, _, path_b = entry.partition(b"\t")
+        path = path_b.decode("utf-8", "surrogateescape")
+        if not path.endswith(".md") or not meta.startswith((b"100644 blob ", b"100755 blob ")):
+            continue
+        shown = git("show", f"{tip}:{path}", repo=repo)
+        if shown.returncode:
+            continue
+        try:
+            data = frontmatter(shown.stdout.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            continue
+        if data.get("status") != "active":
+            continue
+        if not all(isinstance(data.get(field), str) and data[field] for field in FIELDS):
+            continue
+        name = path.rsplit("/", 1)[-1][:-3]
+        changed = git("log", "-1", "--format=%ct", tip, "--", f":(literal){path}", repo=repo)
+        stamp = changed.stdout.decode().strip()
+        days = int((time.time() - int(stamp)) // 86400) if stamp else 0
+        unmoved = f" · unmoved {days}d" if days >= 3 else ""
+        found.append(
+            f"goal {name}: {data['stands']} · next: {data['next']} · stake: {data['stake']}{unmoved}\n"
+            f"  mine · now: {data['now']}\n"
+            f"  no open attempt: what are we trying, and what do we expect? "
+            f"wish <w-id> --goal {name} --because … --expect … --by … --cost …"
+        )
+    if not found:
+        return ""
+    return "## Held\n" + "\n".join(found) + "\n"
+
+
+def facts(text):
+    size = len(text.encode("utf-8"))
+    if size <= ROOM:
+        return None
+    counts = []
+    name = None
+    found = 0
+    for line in text.splitlines():
+        if line.startswith("goal ") and ":" in line[5:]:
+            if name is not None:
+                counts.append(f"{name} {found}")
+            name = line[5:].split(":", 1)[0].strip()
+            found = 0
+        elif name is not None and (line.startswith("  trying · ") or line.startswith("  overdue · ")):
+            found += 1
+    if name is not None:
+        counts.append(f"{name} {found}")
+    per = ", ".join(counts) or "none"
+    return f"floor {size} bytes\nroom {ROOM} bytes\nopen attempts: {per}\n"
+
+
+def changed(old, new):
+    if old and all(char == "0" for char in old):
+        return True
+    diff = git("diff", "--name-only", old, new, "--", "goals/")
+    if diff.returncode:
+        return True
+    return bool(diff.stdout.strip())
+
+
+def main(args):
+    if args and args[0] == "--print":
+        if len(args) != 3:
+            print("55-floor: usage: 55-floor --print <repo> <tip>", file=sys.stderr)
+            return 2
+        sys.stdout.write(goals_at(args[2], repo=args[1]))
+        return 0
+    if len(args) < 2 or not args[0] or not args[1]:
+        print("55-floor: usage: 55-floor <old> <new>", file=sys.stderr)
+        return 2
+    old, new = args[:2]
+    if not changed(old, new):
+        return 0
+    message = facts(goals_at(new))
+    if message:
+        sys.stderr.write(message)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

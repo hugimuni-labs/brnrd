@@ -42,7 +42,7 @@ export async function open({
 	// WebKit's ephemeral contexts discard Cache API entries on navigation; restoration needs a profile.
 	const profile = persistent ? await mkdtemp(join(tmpdir(), 'board-e2e-')) : null;
 	const launch = profile
-		? browserType.launchPersistentContext(profile, { viewport })
+		? browserType.launchPersistentContext(profile, { viewport, hasTouch })
 		: browserType.launch();
 	const browser = await launch.catch(async (e) => {
 		await vite.close();

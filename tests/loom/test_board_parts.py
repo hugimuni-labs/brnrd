@@ -434,13 +434,16 @@ def test_a_board_letter_lands_as_the_persons_own_and_foreign_pages_cannot_send(p
         assert post(port, {"body": "x"}, Origin="https://evil.test")[0] == 403
         assert post(port, {"body": "x"}, host="evil.test")[0] == 403
         own = page(port)
+        status, _, owner_body = get(port, "/v1/loom/send-owner")
+        assert status == 200 and json.loads(owner_body)["owner"].startswith("loopback:")
+        assert post(port, {"body": "wrong account"}, **{**own, "X-Outbox-Account": "other"})[0] == 409
         assert post(port, {"body": "x"}, **{"Content-Type": "text/plain", **own})[0] == 415
         assert post(port, {"body": "  "}, **own)[0] == 400
         assert post(port, {"body": "x", "wish": "nope"}, **own)[0] == 400
         assert post(port, {"body": "x", "thread": "missing"}, **own)[0] == 400
         assert not list(root.glob("loom/connectors/mine/state/in/*"))
 
-        status, body = post(port, {"body": "from the board", "typed_by": "s-ae66-abcdef", "thread": "docs"}, **own)
+        status, body = post(port, {"body": "from the board", "typed_by": "s-ae66-abcdef", "thread": "docs", "pressed_at": "2026-12-13T20:00:00.000Z"}, **own)
         assert status == 200, body
         sent = json.loads(body)
         assert sent["thread"] == "docs"
@@ -449,10 +452,13 @@ def test_a_board_letter_lands_as_the_persons_own_and_foreign_pages_cannot_send(p
         letter = next(f for f in read_facts(parts.home) if f.id == sent["id"])
         assert letter.data["body"] == "from the board" and letter.data["from"] == "person:ada"
         assert letter.data["to"] == "thread:docs"
+        assert letter.data["pressed_at"] == "2026-12-13T20:00:00.000Z"
         assert parts.step()
         typed = [r for p, part in parts.parts.items() if p.startswith("thread/") for r in part["letters"]
                  if r["id"] == sent["id"]]
         assert [r["typed_by"] for r in typed] == ["s-ae66-abcdef"]
+        assert [r["pressed_at"] for r in typed] == ["2026-12-13T20:00:00.000Z"]
+        assert all(r["at"] != r["pressed_at"] for r in typed)
     finally:
         parts.stop.set()
         server.shutdown()
@@ -1922,3 +1928,61 @@ def test_resident_attachments_survive_board_reload_and_use_the_existing_file_rou
         parts.stop.set()
         server.shutdown()
         server.server_close()
+
+
+def test_missing_upload_refusal_matches_the_phone_recovery_contract(parts):
+    """The phone recognises this loopback 400 by its exact words; cloud uses 410."""
+    server = serve(parts, 0)
+    try:
+        port = server.server_address[1]
+        status, body = post(port, {"body": "keep this", "files": ["missing-token"],
+                                   "from_draft": "recover-missing"}, **page(port))
+        assert status == 400
+        assert json.loads(body) == {"error": "a file is gone from the board: attach it again"}
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_unowned_work_and_live_parks_reach_the_thread_part(parts):
+    letter = inject_letter(parts.home.root, to="thread:inbox", body="show the truth")
+    append(parts.home, Fact(kind="wish", by="person:ada", id="w-truth", data={
+        "wish": "w-truth", "says": [[letter, 0, None]],
+        "from": "person", "line": "show the truth", "thread": "web"}))
+    assert parts.step()
+    row = parts.parts["thread/web"]["work"]
+    assert row["owner"] == "resident"  # no body ever ran: the resident holds the queued move
+    assert row["plan"] == "no steps recorded"
+    append(parts.home, Fact(kind="wish.left", by="strand:s-test-web001", id="left:truth", data={
+        "wish": "w-truth", "steps": ["test it", "report it"], "gen": 1}))
+    assert parts.step()
+    assert parts.parts["thread/web"]["work"]["plan"] == "steps 0/2"
+    append(parts.home, Fact(kind="wish.read", by="strand:s-test-web001", id="read:truth", data={
+        "wish": "w-truth", "by": "resident", "reading": "waiting: tomorrow's review",
+        "wait": {"on": "at:2099-12-14T07:00:00Z"}}))
+    assert parts.step()
+    row = parts.parts["thread/web"]["work"]
+    assert row["owner"] == "date"
+    from datetime import datetime
+    local = datetime.fromisoformat('2099-12-14T07:00:00+00:00').astimezone()
+    assert row["line"] == 'waits on ' + local.strftime('%H:%M %Z')
+
+    parts.person = "ada"
+    append(parts.home, Fact(kind="wish.read", by="strand:s-test-web001", id="read:person-truth", data={
+        "wish": "w-truth", "by": "resident", "reading": "waiting: ada to pick the grammar",
+        "wait": {"until": "2099-12-14T07:00:00Z"}}))
+    assert parts.step()
+    row = parts.parts["thread/web"]["work"]
+    assert row["owner"] == "person"
+    assert row["line"] == "waits on ada to pick the grammar"
+
+
+def test_a_reply_ask_with_several_choices_draws_each_even_when_it_has_steps():
+    """2026-12-15: an ask raised with ask_type=action, answered_by=reply and three choices showed only the first."""
+    from brr.loom.runtime.board import ask_actions
+
+    base = {"wish": "w-aaaaaaaaaaaa", "ask_type": "action", "answered_by": "reply", "steps": ["do it"]}
+    labels = lambda c: [a["label"] for a in ask_actions({**base, **c})]  # noqa: E731
+    assert labels({"choices": ["A", "B", "both"]}) == ["A", "B", "both", "other"]
+    assert labels({"choices": ["done it"]}) == ["done it"]  # one choice: the press it always was
+    assert labels({"answered_by": "press", "choices": ["restarted"]}) == ["restarted"]

@@ -1614,6 +1614,14 @@
 	color: inherit;
 	text-decoration: none;
 }
+/* the iPhone app's account is a button: it opens the app's settings, not a page. It keeps the link's box, not the
+   phone's 44px button height, so it sits level with topics. */
+.brd button.topics-link {
+	font: inherit;
+	background: none;
+	cursor: pointer;
+	min-height: 0;
+}
 
 .brd #filters {
 	display: flex;
@@ -2079,10 +2087,13 @@
 	--mark-paper: var(--void);
 }
 @media (max-width: 799px) {
-	/* Work rows need their full content height when the list scrolls. */
-	.brd .overview .messages:not(.phone-work) {
+	.brd .overview .messages {
 		display: flex;
 		flex-direction: column;
+	}
+	/* Scrolling lists keep every row and heading at its content height. */
+	.brd .messages > * {
+		flex-shrink: 0;
 	}
 	.brd .ov-rows,
 	.brd .ov-resident {
@@ -2269,10 +2280,45 @@
 .brd #compose textarea {
 	min-width: 0;
 }
+/* Only a mounted phone board locks the document; account and other pages keep their scrolling. */
+html.phone-board,
+html.phone-board body {
+	/* Lock the scroll root too: overflow:hidden on a layout-height body still lets iOS pan it for the caret. */
+	position: fixed;
+	top: 0;
+	left: 0;
+	width: 100%;
+	height: var(--phone-height, 100dvh);
+	min-height: 0;
+	overflow: clip;
+	overscroll-behavior: none;
+}
 @media (max-width: 799px) {
+	.brd {
+		position: fixed;
+		top: var(--visible-top, 0px);
+		left: 0;
+		right: 0;
+		height: var(--visible-height, 100dvh);
+		overflow: hidden;
+		overscroll-behavior: none;
+	}
+	.brd > .write-area {
+		padding-bottom: var(--keyboard-safe-bottom, env(safe-area-inset-bottom));
+	}
 	.brd .draft-shelf {
 		--draft-row-height: 45px;
 		padding-inline: 8px;
+		max-height: min(220px, max(0px, calc((var(--visible-height, 100dvh) - 300px) / 2)));
+		overflow-y: auto;
+		overscroll-behavior: contain;
+	}
+	.brd #compose textarea {
+		/* Leave room for the header, photo, draft shelf and controls when the keyboard opens. */
+		/* At most half the visible height; Composer.svelte also stops it where the board ends above the keyboard. The
+		   old fixed 340 px reserve left his phone the 46 px floor, one line, with the keyboard up (2026-12-14). */
+		max-height: max(46px, calc(var(--visible-height, 100dvh) / 2));
+		overscroll-behavior: contain;
 	}
 	.brd .draft-row button,
 	.brd .draft-count {
@@ -2281,16 +2327,22 @@
 	.brd #compose button {
 		padding-inline: 8px;
 	}
-	/* From the second line (Composer's `multi`) the box is a row of its own and the buttons one row beneath it, in the
-	   same order: the face and + at the left, stash and send at the right. */
-	.brd #compose.multi {
+	/* A stable phone layout: the box above, face and + at the left, drafts/stash and send at the right.
+	   A kept-draft count must never push send alone onto a third row. */
+	.brd #compose {
 		flex-wrap: wrap;
 	}
-	.brd #compose.multi .say-wrap {
+	.brd #compose > .err,
+	.brd #compose > .note {
+		flex-basis: 100%;
+		order: 1;
+	}
+	.brd #compose .say-wrap {
+		min-width: 0;
 		order: -1;
 		flex-basis: 100%;
 	}
-	.brd #compose.multi .attach {
+	.brd #compose .attach {
 		margin-right: auto;
 	}
 }
@@ -2659,8 +2711,9 @@
 		z-index: 30;
 		left: 0;
 		right: 0;
-		bottom: 0;
-		top: 0;
+		bottom: auto;
+		top: var(--visible-top, 0px);
+		height: var(--visible-height, 100dvh);
 		overscroll-behavior: contain;
 		background: #fff;
 		overflow: hidden;
@@ -2681,7 +2734,7 @@
 	}
 	.brd .as-sheet > .write-area {
 		background: white;
-		padding-bottom: env(safe-area-inset-bottom);
+		padding-bottom: var(--keyboard-safe-bottom, env(safe-area-inset-bottom));
 	}
 	.brd .sheet-call {
 		margin-bottom: 12px;
@@ -2860,7 +2913,7 @@
 	padding: 0;
 }
 .brd .conversation-sheet > .write-area {
-	padding-bottom: env(safe-area-inset-bottom);
+	padding-bottom: var(--keyboard-safe-bottom, env(safe-area-inset-bottom));
 }
 .brd .chat-page {
 	display: block;
@@ -2891,7 +2944,9 @@
 	}
 	/* a full screen, the way a thread opens */
 	.brd .conversation-sheet {
-		top: 0;
+		top: var(--visible-top, 0px);
+		bottom: auto;
+		height: var(--visible-height, 100dvh);
 		border: 0;
 		box-shadow: none;
 	}
@@ -3110,6 +3165,21 @@
 .brd .desk-lens .inspector-close {
 	border: 1px solid #aaa;
 	padding: 2px 8px;
+}
+/* On a phone the opened goal scrolls as one sheet and opens at its newest; its title and x stay on screen (his
+   2026-12-14 01:27Z: he had to scroll to the top to leave). */
+.brd #board > .desk-lens.as-sheet > header {
+	position: sticky;
+	top: -16px;
+	z-index: 1;
+	margin: -16px -16px 0;
+	padding: 16px;
+	background: #fff;
+	border-bottom: 1px solid #171717;
+}
+.brd #board > .desk-lens.as-sheet .inspector-close {
+	min-width: 44px;
+	min-height: 44px;
 }
 
 /* Three columns (board-lens PR 3, shape B): from 1200 px the places at 390, the lens at 400 (the picked thread, drawn

@@ -13,6 +13,28 @@ before(async () => {
 	const charlie = parts['thread/charlie'];
 	charlie.board = { state: 'your-call', waits: true, strand: 'working' };
 	charlie.strands[0].state = 'working';
+	// Production always sends work. Exercise the same path as live rows, including ready/kind.
+	parts['thread/bravo'].work = {
+		owner: 'person',
+		line: 'waits for you: to settle',
+		title: 'waits for you: to settle',
+		plan: '',
+		kind: 'due'
+	};
+	parts['thread/alpha'].work = {
+		owner: 'resident',
+		line: 'claude/opus is working',
+		title: 'claude/opus is working',
+		plan: '',
+		kind: 'work'
+	};
+	charlie.work = {
+		owner: 'person',
+		line: 'waits for you',
+		title: 'waits for you',
+		plan: '',
+		kind: 'due'
+	};
 	B = await open({ viewport: { width: 375, height: 812 }, parts: reindex(parts) });
 });
 after(() => B?.close());
@@ -81,7 +103,7 @@ test('at 375px a thread at work names its body, with the bar in front and the st
 	assert.equal(await h.locator('.state .say').innerText(), 'claude/opus is working');
 	assert.equal(await h.locator('.state .pulse').count(), 1);
 	assert.equal(await h.locator('h2 .pulse').count(), 0);
-	assert.match(await h.locator('.state').getAttribute('title'), /^\S{6} claude\/opus working$/);
+	assert.equal(await h.locator('.state').getAttribute('title'), 'claude/opus is working');
 	assert.doesNotMatch(await h.locator('.state').innerText(), /s-test/);
 	assert.equal((await oneRow('alpha')).rows, 1);
 	if (process.env.HEAD_SHOTS) await shot(h, 'head-working');

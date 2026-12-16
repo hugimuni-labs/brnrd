@@ -43,3 +43,17 @@ test('only http and https; nothing else becomes a link', () => {
 	deepEqual(hrefs('xhttps://glued.example'), []);
 	deepEqual(hrefs('<b>https://brnrd.dev</b>'), ['https://brnrd.dev']);
 });
+
+test("askRuns: a press's &w- tag is a run of its own, so the chat can link it", async () => {
+	const { askRuns } = await import('./text.ts');
+	deepEqual(askRuns('B &w-eqs4xb4uqap3'), [
+		{ text: 'B ' },
+		{ text: '&w-eqs4xb4uqap3', wish: 'w-eqs4xb4uqap3' }
+	]);
+	deepEqual(askRuns('no tag here & w-eqs4xb4uqap3'), [{ text: 'no tag here & w-eqs4xb4uqap3' }]);
+	deepEqual(askRuns('(&w-eqs4xb4uqap3), then'), [
+		{ text: '(' },
+		{ text: '&w-eqs4xb4uqap3', wish: 'w-eqs4xb4uqap3' },
+		{ text: '), then' }
+	]);
+});

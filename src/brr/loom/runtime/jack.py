@@ -16,6 +16,7 @@ from .home import atomic_write, home_of_room, mint
 from .pausing import describe
 from .waits import GRAMMAR
 from .port import CLOCK, Boundary, PortError, answered, clock, parse_boundary
+from .providers import harness
 
 _HEADER_LINE = re.compile(rf"<!-- port (\S+) gen (\d+)(?: · {CLOCK})? · owed([^>]*)-->")
 _ITEM_LINE = re.compile(r"^- (\S+) · from \S+ · reply \S+")
@@ -59,7 +60,7 @@ def _cache_access(stdin_text: str) -> str:
     Authentication alone cannot tell whether a subscription is using paid
     credits. Read the CLI's own cache-write buckets rather than guessing.
     """
-    if os.environ.get('BRNRD_BODY_SHELL') != 'claude':
+    if harness(os.environ.get('BRNRD_BODY_SHELL') or '') != 'claude':
         return ''
     try:
         path = Path(json.loads(stdin_text)['transcript_path'])
@@ -1319,19 +1320,6 @@ def _first_word(room: Path, stdin_text: str = "", *, refuse: bool = False) -> tu
     return text, True
 
 
-def _take_later(room: Path) -> str:
-    """The sections the wake held back, once. The first boundary returns them."""
-    path = room / "port" / "later.md"
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError:
-        return ""
-    path.unlink(missing_ok=True)
-    if text and not text.endswith("\n"):
-        text += "\n"
-    return text
-
-
 def execute(event: str, room: Path, stdin_text: str) -> str:
     """Return the hook's stdout. Raise on trouble; ``run`` turns that into fail-open."""
     room = Path(room)
@@ -1443,7 +1431,6 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
     plan = next((line.partition(" · plan ")[2] for line in text.splitlines()
                  if line.startswith("status:")), "")
     if event == "start":
-        later = _take_later(room)
         _soft(room, _people, room, parsed, "start")
         broken = _guards(room)[1]
         if broken:
@@ -1453,11 +1440,9 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
         first = _first_word(room)[0]
         if first:
             text = first + "\n" + text
-        if later:
-            text = later + text
         boundary = _boundary_reading(room, "wake")
         text = _with(text, _kits_in_letters(room, _boundary_text(room), wishes=True))
-        if not (_boundary_line(text, "kit ") or parsed.ids or opened or plan or broken or left or later or _boundary_line(text, "held next: ")):
+        if not (_boundary_line(text, "kit ") or parsed.ids or opened or plan or broken or left or _boundary_line(text, "held next: ")):
             return ""
         if parsed.ids:
             _shown(room, parsed, boundary, parsed.ids)
@@ -1485,7 +1470,6 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
         # Every line is news the first time it appears; only the status line waits on the plan.
         dropped = _undelivered(room, stdin_text)
         news, said, told = _news(text, state, plan_changed)
-        later = dropped + _take_later(room)
         _pending(room, stdin_text, _letter_lines(news) + _letter_lines(dropped))
         boundary = _boundary_reading(room, "post", said=said, told=told)
         if not news:
@@ -1494,11 +1478,11 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
             _set_state(room, plan=plan)
             if parsed.settled is not None:
                 _set_state(room, settled=parsed.settled)
-            if not paused and not over and not guarded and not left and not people and not later and not streamed:
+            if not paused and not over and not guarded and not left and not people and not dropped and not streamed:
                 return ""
             return _json({"hookSpecificOutput": {"hookEventName": hook, "additionalContext": "\n".join(
-                filter(None, (later, guarded, paused, over, left, people, streamed)))}})
-        text = later + news if later else news
+                filter(None, (dropped, guarded, paused, over, left, people, streamed)))}})
+        text = dropped + news
         if streamed:
             text = text.rstrip("\n") + "\n" + streamed + "\n"
         text = _with(text, _kits_in_letters(room, news))
@@ -1613,6 +1597,24 @@ def _over(room: Path, line: str) -> str:
     return line
 
 
+def _goal_miss(room: Path, parsed: Boundary) -> str:
+    """The home thread's body, through the one cue seam. A worker is not held.
+
+    The thread is the body's own (``BRNRD_THREAD``), so a worker's stop never reads
+    the ledger here; only the home thread's body pays for that read.
+    """
+    if not parsed.strand or not parsed.gen:
+        return ""
+    try:
+        home = home_of_room(room)
+    except ValueError:
+        return ""
+    if (os.environ.get("BRNRD_THREAD") or "") != home.main_thread():
+        return ""
+    from .cues import goal_cues
+    return goal_cues(home, f"{parsed.strand}:{parsed.gen}")
+
+
 def _letter_miss(room: Path, parsed: Boundary, done: set[str]) -> str:
     thread = os.environ.get("BRNRD_THREAD") or "<thread>"
     rows = []
@@ -1650,6 +1652,8 @@ def _stop_block(room: Path, text: str, plan: str) -> str:
     paused = describe(read_paused_record(room / "port")).rstrip("\n")
     sections = [
         _letter_miss(room, parsed, answered(room)),
+        # A goal read that fails costs the goal line, never the stop's other sections.
+        _soft(room, _goal_miss, room, parsed, default=""),
         _left(room, True).rstrip("\n"),
         LEFT.format(named=" · ".join(f"{ident} ({why})" for ident, why in lefts)) if lefts else "",
         _end_miss(room, plan),
@@ -1661,7 +1665,8 @@ def _stop_block(room: Path, text: str, plan: str) -> str:
     sections = [section for section in sections if section]
     state = _state(room)
     if not sections:
-        sections = [section for section in [_readme_miss(room, state), _mark_miss(room, state)] if section]
+        sections = [section for section in [_readme_miss(room, state), _mark_miss(room, state),
+                                            _soft(room, _boot_miss, room, parsed, state, default="")] if section]
     count = int(state.get("stop_blocks") or 0)
     seen = "\n\n".join(sections)
     if (count >= 3) if _hand() else (count and seen == state.get("stop_said")):
@@ -1716,6 +1721,19 @@ def _readme_miss(room: Path, state: dict) -> str:
     _set_state(room, readme_acts=[])
     facts = _soft(room, _readme_facts, room, thread, state, default="")
     return README.format(did=", ".join(did), thread=thread, facts=f"\n  {facts}" if facts else "")
+
+
+def _boot_miss(room: Path, parsed: Boundary, state: dict) -> str:
+    """At a resting stop, once per change: the next boot against the one this body received,
+    when something in it got worse (nextboot.py). Facts only; the stop holds once."""
+    thread = os.environ.get("BRNRD_THREAD") or ""
+    if not thread or not parsed.strand or not parsed.gen:
+        return ""
+    from .nextboot import miss
+    text, key = miss(room, thread, f"{parsed.strand}:{parsed.gen}", state.get("boot_said"))
+    if text:
+        _set_state(room, boot_said=key)
+    return text
 
 
 MARK = """context {k}k, past the {mark}k mark, before resting: what would be lost in a molt now?

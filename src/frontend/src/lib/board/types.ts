@@ -142,6 +142,7 @@ export type Letter = {
 	open?: boolean;
 	// a letter sent from this page that the ledger has not shown yet
 	pendingNote?: boolean;
+	pressed_at?: string;
 	// A pending letter sent while the machine was not connected: when it was last seen ('' for never).
 	away?: string;
 	// a live page this letter published: one link, opened in a new tab
@@ -192,6 +193,14 @@ export type Step = { text: string; wishes: string[]; receipt: string | null };
 export type BoardState = 'seated' | 'your-call' | 'mine' | 'waiting' | 'quiet' | 'settled';
 
 export type Thread = {
+	work?: {
+		owner: string;
+		line: string;
+		plan: string;
+		title?: string;
+		kind?: string;
+		red?: boolean;
+	};
 	activity?: Activity[];
 	id: string;
 	title?: string;
@@ -304,6 +313,32 @@ type GoalDelivery = {
 	delivery_id?: string;
 	at: string;
 };
+// An attempt: work linked to a goal with what it expects before it starts (board.py _attempt_rows).
+// `sent` is when its work was delivered, empty until then; a delivery is shown, never counted.
+export type GoalAttempt = {
+	wish: string;
+	line: string;
+	expect: string;
+	by: string;
+	cost: string;
+	because: string;
+	overdue: boolean;
+	// how often its expectation was rewritten before a verdict
+	moved: number;
+	sent?: string;
+};
+// A verdict on an attempt, on its date: stop, keep or change, and whether what it expected came back.
+export type GoalVerdict = {
+	wish: string;
+	line: string;
+	expect: string;
+	by: string;
+	verdict: 'stop' | 'keep' | 'change' | string;
+	hit: boolean;
+	came: string;
+	at: string;
+	sent?: string;
+};
 // Prose from the goal file; the rest is read from the wishes linked to it (wish --goal).
 export type Goal = {
 	id: string;
@@ -318,6 +353,12 @@ export type Goal = {
 	delivery?: GoalDelivery;
 	moved?: string;
 	stalled?: boolean;
+	// the attempts (absent from a loom before them): every unjudged one, the last three verdicts, the count
+	trying?: GoalAttempt[];
+	judged?: GoalVerdict[];
+	score?: { judged: number; hit: number };
+	// open linked wishes with no expectation
+	unexpected?: number;
 };
 
 // A wish's mark on its thread's overview row (board.py wish_rows).

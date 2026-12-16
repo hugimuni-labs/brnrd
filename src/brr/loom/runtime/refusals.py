@@ -89,6 +89,7 @@ VERB: dict[str, str] = {
     "rest": 'rest --why "<why the runnable work can wait>"',
     "hold": 'hold --why "mid-way on <what>, by name"',
     "wish": 'wish <w-id> --left "next step"',
+    "goal": 'goal <id> --confirm --why "<what it waits on and on whom>"',
     "wishes": "wishes --all",
     "cost": "cost <w-id>",
     "job": "job --wish <w-id> -- python render.py",
@@ -118,6 +119,7 @@ VERB: dict[str, str] = {
     "mark": 'mark "look · the Docs page · l-12"',
     "resume": "resume",
     "drop": "drop",
+    "compact": "compact <thread> --dry-run",
 }
 
 
