@@ -68,7 +68,7 @@ export class LlmClient {
   // messages: [{role, content, tool_calls?, tool_call_id?, name?}]
   // tools: [{type:'function', function:{name, description, parameters}}]
   // onContentDelta: (text) => void  — streamed natural-language tokens
-  async chat({ model, messages, tools, origin, parentSpan, onContentDelta, signal }) {
+  async chat({ model, messages, tools, origin, parentSpan, onContentDelta, signal, toolChoice }) {
     model = normalizeModelName(model);
     // A real (non-mock) router with no API key: refuse rather than forward the
     // placeholder "demo" to a live provider (which returns a confusing 401). This
@@ -97,7 +97,7 @@ export class LlmClient {
     };
     if (tools && tools.length) {
       body.tools = tools;
-      body.tool_choice = "auto";
+      body.tool_choice = toolChoice || "auto";
     }
 
     try {

@@ -362,3 +362,39 @@ test('max_tokens default follows the model and keeps a manual value', async () =
 	await page.locator('#model').fill('alibaba/qwen3.8-flash');
 	equal(await page.locator('#max-tokens').inputValue(), '1500');
 });
+
+test('resume prose without a tool call reports not saved and leaves state unchanged', async () => {
+	await page.goto(`${origin}/brnrd/demos/handoff/?harness=1`);
+	await page.evaluate(() => localStorage.clear());
+	await page.reload();
+	await page.locator('#start').click();
+	await page.getByRole('button', { name: 'Allow this contact', exact: true }).click();
+	await save();
+	await page.waitForFunction(() =>
+		document.querySelector('#status').textContent.includes('Save receipt:')
+	);
+	const before = await page.evaluate(() => localStorage.getItem('brnrd-handoff-v1'));
+	await page.reload();
+	await page.waitForFunction(() => document.getElementById('status').textContent.includes('Ready'));
+	await page.route('**/api/demos/handoff/chat/completions', async (route) => {
+		const body = `data: ${JSON.stringify({
+			choices: [{ delta: { content: 'Handoff capsule saved.' }, finish_reason: 'stop' }]
+		})}\n\ndata: [DONE]\n\n`;
+		await route.fulfill({ status: 200, contentType: 'text/event-stream', body });
+	});
+	await page.locator('#answer').fill('Mira, the fictional studio lead.');
+	await page.getByRole('button', { name: 'Continue this handoff', exact: true }).click();
+	await page.waitForFunction(() =>
+		document.querySelector('#status').textContent.includes('Nothing was saved')
+	);
+	equal(await page.evaluate(() => localStorage.getItem('brnrd-handoff-v1')), before);
+	await page.unroute('**/api/demos/handoff/chat/completions');
+	await page.getByRole('button', { name: 'Continue this handoff', exact: true }).click();
+	await save();
+	await page.waitForFunction(() =>
+		document.querySelector('#status').textContent.includes('Save receipt:')
+	);
+	const after = await page.evaluate(() => JSON.parse(localStorage.getItem('brnrd-handoff-v1')));
+	equal(after.capsule.answer, 'Mira, the fictional studio lead.');
+	equal(after.capsule.question, '');
+});

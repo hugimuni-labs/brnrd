@@ -111,6 +111,8 @@ export class HandoffEngine extends Engine {
 		this.inference.onCount = (calls) => localStorage.setItem(BUDGET_KEY, String(calls));
 		this.approvedOrigins = new Set();
 		this.declined = false;
+		this.resumeMode = false;
+		this.resumeForcePending = false;
 	}
 	askVisitor(ask, composition = null) {
 		return super.askVisitor(async () => {
@@ -121,19 +123,37 @@ export class HandoffEngine extends Engine {
 	async runTurn(userText, options = {}) {
 		// A new turn may start after a declined run and Clear local run. Reset first.
 		this.declined = false;
-		// An answered question resumes the saved capsule. Offer only the save tool so the
-		// model cannot repeat evidence or re-ask consent, which would spend the call budget.
+		// An answered question resumes the saved capsule. Offer only the save tool and force
+		// it with tool_choice so the model cannot repeat tools or answer in prose claiming a save.
 		if (typeof userText !== 'string' || !userText.startsWith('RESUME:') || !this.top?.network)
 			return super.runTurn(userText, options);
+		let expected = null;
+		try {
+			expected = JSON.parse(userText.slice(7));
+		} catch {}
 		const network = this.top.network;
 		const original = network.getAgentSpec.bind(network);
 		network.getAgentSpec = (name) => {
 			const spec = original(name);
 			return name === 'front' && spec ? { ...spec, tools: ['website_save_handoff'] } : spec;
 		};
+		this.resumeMode = true;
+		this.resumeForcePending = true;
 		try {
-			return await super.runTurn(userText, options);
+			const result = await super.runTurn(userText, options);
+			const state = storedState();
+			const saved =
+				expected &&
+				state?.capsule?.question === '' &&
+				state?.capsule?.answer === expected.answer;
+			if (!saved)
+				throw new Error(
+					'Nothing was saved: website_save_handoff was not called. Press Continue this handoff to retry.'
+				);
+			return result;
 		} finally {
+			this.resumeMode = false;
+			this.resumeForcePending = false;
 			network.getAgentSpec = original;
 		}
 	}
@@ -182,7 +202,16 @@ export class HandoffEngine extends Engine {
 		client.chat = async (input) => {
 			if (this.declined) throw new Error('Contact was declined; the run stopped with no peer contact and no save.');
 			try {
-				return withoutKey(await chat(input), this.byokKey);
+				const force =
+					this.resumeMode &&
+					this.resumeForcePending &&
+					input.tools?.some((t) => t.function?.name === 'website_save_handoff');
+				const callInput = force
+					? { ...input, toolChoice: { type: 'function', function: { name: 'website_save_handoff' } } }
+					: input;
+				const reply = await withoutKey(await chat(callInput), this.byokKey);
+				if (force) this.resumeForcePending = false;
+				return reply;
 			} catch (error) {
 				/* eslint-disable preserve-caught-error -- Raw provider causes may contain credentials; retain a sanitized cause only. */
 				throw new Error(withoutKey(String(error.message), this.byokKey), {
