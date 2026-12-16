@@ -560,8 +560,9 @@ def resume_pids(
 
     Each resumed record is written to `.resumed.json` before its SIGCONT, so
     a body that exits the moment it hears the resume still finds its resumed
-    call spared by the end of its process group. Entries whose processes are
-    gone are dropped as newer resumes are written.
+    call spared by the end of its process group. A failed write does not stop
+    the SIGCONT: bookkeeping never sits between the request and the act.
+    Entries whose processes are gone are dropped as newer resumes are written.
 
     Returns the records actually resumed. A pid no longer alive, with no
     member still matching, is dropped from the record without a signal —
@@ -595,7 +596,14 @@ def resume_pids(
         kept = [item for item in read_resumed_record(outbox_dir)
                 if isinstance(item, dict) and _paused_targets(item, snapshot)]
         added = [{**record, "resumed_at": now} for record, _targets in targets_by_record]
-        write_resumed_record(outbox_dir, (kept + added)[-RESUMED_KEEP:])
+        try:
+            write_resumed_record(outbox_dir, (kept + added)[-RESUMED_KEEP:])
+        except OSError:
+            # Bookkeeping never sits between the request and the act: an
+            # unwritable port must still continue the paused call. Without
+            # the record the body's exit may end the call, as it did before
+            # this sparing existed.
+            pass
     for _record, targets in targets_by_record:
         for target in targets:
             try:
