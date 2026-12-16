@@ -13,8 +13,9 @@
     "mode": "static"
   },
   "llm_router": {
-    "base_url": "https://api.otari.ai/api/v1",
+    "base_url": "https://brnrd.dev/v1/demos/handoff/relay",
     "byok_router": "https://api.otari.ai/api/v1",
+    "publisher_funded": true,
     "mock": false
   },
   "allowed_peers": [

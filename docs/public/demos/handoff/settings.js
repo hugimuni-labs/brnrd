@@ -1,10 +1,24 @@
 // Small first-party panel. No cookies, profile mirroring, URL setup, or OAuth.
 export const SETUP_KEY = "brnrd-handoff-router-v1";
+export const TRY_FREE_KEY = "brnrd-handoff-try-free-v1";
 export const OTARI = "https://api.otari.ai/api/v1";
 export const EU_OTARI = "https://eu.api.otari.ai/api/v1";
 export const MODEL = "alibaba/qwen3.8-flash";
+// The "Try it free" relay: a server on brnrd.dev that forwards this one model
+// with the site's key. The browser sends no Authorization header to it.
+export const RELAY_URL = "https://brnrd.dev/v1/demos/handoff/relay";
 export function readSetup() {
   return JSON.parse(sessionStorage.getItem(SETUP_KEY) || "null");
+}
+export function readTryFree() {
+  return sessionStorage.getItem(TRY_FREE_KEY) === "1";
+}
+export function saveTryFree() {
+  forgetSetup();
+  sessionStorage.setItem(TRY_FREE_KEY, "1");
+}
+export function forgetTryFree() {
+  sessionStorage.removeItem(TRY_FREE_KEY);
 }
 export function saveSetup({ key, router, model, maxTokens }) {
   key = String(key || "").trim();
@@ -42,6 +56,7 @@ export function saveSetup({ key, router, model, maxTokens }) {
     model: model.trim(),
     maxTokens,
   };
+  forgetTryFree();
   sessionStorage.setItem(SETUP_KEY, JSON.stringify(setup));
   return setup;
 }

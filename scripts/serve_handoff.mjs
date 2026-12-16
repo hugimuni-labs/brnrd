@@ -30,6 +30,12 @@ export const peerPathnames = [
   "/demos/client-brief/links.json",
   "/demos/client-brief/index.html",
 ];
+// Local double of the "Try it free" relay: the browser talks only to this
+// endpoint, which forwards one fixed model to the canary upstream with a
+// server-side key. The key is a test canary; the browser never receives it.
+export const relayServerKey = "RELAY_SERVER_KEY_CANARY_9d2c";
+export const relayFixedModel = "alibaba/qwen3.8-flash";
+const relayPath = "/v1/demos/handoff/relay/chat/completions";
 const fixtureQuestion = "Who can approve the final content before launch?";
 function complete(body) {
   const messages = body.messages;
@@ -118,6 +124,125 @@ function createServer(folder, isPeer, isRouter = false) {
   return http.createServer(async (req, res) => {
     const origin = isPeer ? peerOrigin : mainOrigin;
     const url = new URL(req.url, origin);
+    if (!isPeer && !isRouter && url.pathname === relayPath) {
+      res.setHeader("Access-Control-Allow-Origin", mainOrigin);
+      res.setHeader(
+        "Access-Control-Allow-Headers",
+        "Content-Type, X-Handoff-Visitor, X-Handoff-Run",
+      );
+      res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+      if (req.method === "OPTIONS") {
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+      if (req.method !== "POST") {
+        res.writeHead(405);
+        res.end();
+        return;
+      }
+      if (req.headers.origin !== mainOrigin) {
+        res.writeHead(403, { "Content-Type": "text/plain" });
+        res.end("Origin not allowed.");
+        return;
+      }
+      let raw = "";
+      for await (const chunk of req) {
+        raw += chunk;
+        if (raw.length > 65536) {
+          res.writeHead(413, { "Content-Type": "text/plain" });
+          res.end("Request body too large.");
+          return;
+        }
+      }
+      let body;
+      try {
+        body = JSON.parse(raw);
+      } catch {
+        res.writeHead(400, { "Content-Type": "text/plain" });
+        res.end("Invalid JSON.");
+        return;
+      }
+      const visitor = req.headers["x-handoff-visitor"] || "";
+      const run = req.headers["x-handoff-run"] || "";
+      const idShape = /^[A-Za-z0-9_-]{8,64}$/;
+      const allowedFields = new Set([
+        "model",
+        "messages",
+        "stream",
+        "max_tokens",
+        "tools",
+        "tool_choice",
+      ]);
+      const unknown = Object.keys(body).find((k) => !allowedFields.has(k));
+      if (
+        !idShape.test(visitor) ||
+        !idShape.test(run) ||
+        unknown ||
+        body.model !== relayFixedModel ||
+        (body.stream != null && body.stream !== true) ||
+        !Array.isArray(body.messages) ||
+        body.messages.length < 1 ||
+        body.messages.length > 40 ||
+        (body.max_tokens != null &&
+          (!Number.isInteger(body.max_tokens) || body.max_tokens < 1)) ||
+        (body.tools != null &&
+          (!Array.isArray(body.tools) || body.tools.length > 12))
+      ) {
+        res.writeHead(400, { "Content-Type": "text/plain" });
+        res.end("Invalid relay request.");
+        return;
+      }
+      const maxTokens = Math.max(128, Math.min(2048, body.max_tokens ?? 2048));
+      const upstreamBody = {
+        model: relayFixedModel,
+        messages: body.messages,
+        stream: true,
+        max_tokens: maxTokens,
+      };
+      if (body.tools?.length) upstreamBody.tools = body.tools;
+      if (body.tool_choice != null) upstreamBody.tool_choice = body.tool_choice;
+      records.push({
+        kind: "relay",
+        path: url.pathname,
+        visitor,
+        run,
+        authorizationPresent: !!req.headers.authorization,
+        cookiePresent: !!req.headers.cookie,
+        body: upstreamBody,
+      });
+      const payload = JSON.stringify(upstreamBody);
+      const upstream = http.request(
+        {
+          host: "127.0.0.1",
+          port: routerPort,
+          path: "/api/v1/chat/completions",
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Content-Length": Buffer.byteLength(payload),
+            "X-Handoff-Relay": "1",
+            Origin: mainOrigin,
+            Authorization: `Bearer ${relayServerKey}`,
+          },
+        },
+        (upstreamRes) => {
+          res.writeHead(upstreamRes.statusCode || 502, {
+            "Content-Type":
+              upstreamRes.headers["content-type"] || "text/event-stream",
+            "Cache-Control": "no-store",
+          });
+          upstreamRes.pipe(res);
+        },
+      );
+      upstream.on("error", () => {
+        if (!res.headersSent)
+          res.writeHead(502, { "Content-Type": "text/plain" });
+        res.end("The free relay could not reach the model.");
+      });
+      upstream.end(payload);
+      return;
+    }
     if (isPeer || isRouter)
       res.setHeader("Access-Control-Allow-Origin", mainOrigin);
     if (isRouter) {
@@ -193,8 +318,9 @@ function createServer(folder, isPeer, isRouter = false) {
           )
         )
           throw new Error("Invalid bounded inference shape.");
+        const relayed = req.headers["x-handoff-relay"] === "1";
         records.push({
-          kind: "inference",
+          kind: relayed ? "relay-upstream" : "inference",
           path: url.pathname,
           body,
           authorizationPresent: !!req.headers.authorization,
@@ -202,8 +328,11 @@ function createServer(folder, isPeer, isRouter = false) {
         });
         const result = complete(body);
         if (isRouter) {
-          const canary =
-            req.headers.authorization?.replace(/^Bearer /, "") || "";
+          // A relayed call carries the relay's server key; the upstream never
+          // echoes credentials, so its output carries a fixed marker instead.
+          const canary = relayed
+            ? "RELAY_UPSTREAM_ECHO_OK"
+            : req.headers.authorization?.replace(/^Bearer /, "") || "";
           const delta = result.choices[0].delta;
           if (delta.content) delta.content += " Provider echo: " + canary;
           for (const call of delta.tool_calls || [])
@@ -257,6 +386,10 @@ function createServer(folder, isPeer, isRouter = false) {
             .toString()
             .replaceAll("http://127.0.0.1:8765", mainOrigin)
             .replaceAll("http://127.0.0.1:8766", peerOrigin)
+            .replaceAll(
+              "https://brnrd.dev/v1/demos/handoff/relay",
+              `${mainOrigin}/v1/demos/handoff/relay`,
+            )
             .replaceAll(
               "https://brnrd.dev/demos/client-brief",
               `${peerOrigin}/demos/client-brief`,
