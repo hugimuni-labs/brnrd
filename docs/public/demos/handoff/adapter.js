@@ -9,7 +9,7 @@ export const STATE_KEY = 'brnrd-handoff-v1';
 export const BUDGET_KEY = 'brnrd-handoff-calls-v1';
 export const CANARY = 'PRIVATE_CANARY_6a2539';
 export const TEST_CREDENTIAL = 'NOT_A_SECRET_TEST_CREDENTIAL_58e2';
-export const MAX_CALLS = 8;
+export const MAX_CALLS = 12;
 export const OUTCOME =
 	'Turn the fictional Fern Studio redesign brief into a decision-ready handoff; flag what you still need from me.';
 export const capsuleSchema = {

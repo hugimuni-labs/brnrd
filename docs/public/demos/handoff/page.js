@@ -51,7 +51,7 @@ function render() {
   }
   if (engine)
     $("call-count").textContent =
-      `Inference-shaped calls: ${engine.inference.calls}/8 across this local run. ${engine.mode === "real" ? "Visitor router; model output." : "Scripted output, not a model answer."}`;
+      `Inference-shaped calls: ${engine.inference.calls}/${engine.inference.limit || 12} across this local run. ${engine.mode === "real" ? "Visitor router; model output." : "Scripted output, not a model answer."}`;
 }
 export function consent(info) {
   return new Promise((resolve) => {

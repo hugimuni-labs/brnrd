@@ -169,7 +169,7 @@ test('loader rejects a duplicate graph before inference, and exhausted runtime b
 	await page.reload();
 	await page.waitForFunction(() => window.handoff?.engine.top?.llm);
 	await page.evaluate(() => {
-		window.handoff.engine.inference.calls = 8;
+		window.handoff.engine.inference.calls = window.handoff.engine.inference.limit;
 	});
 	await page.locator('#start').click();
 	await page.waitForFunction(() =>
