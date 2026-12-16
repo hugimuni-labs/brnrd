@@ -560,7 +560,7 @@ class Router:
                     if not explicit:
                         shell, core, source = "claude", auth["core"], "login recovery"
                 choice = (shell, core)
-                if source not in {"wake word", "continue command", "quota recovery", "API credits", "login recovery", "this thread's seat pin"}:
+                if source not in {"wake word", "continue command", "quota recovery", "API credits", "back on the plan", "login recovery", "this thread's seat pin"}:
                     fallen = fall_down(home, choice, lambda shell: _can_run(home, shell))
                     if fallen != choice:
                         source = f"body order after {source}"

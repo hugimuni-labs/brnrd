@@ -1949,6 +1949,11 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
             atomic_write(room / "port/in/hold", "release\n")
         force = force or not held
         woken = None
+    if not woken and not force and shell == "anthropic-api" and not (closed or fenced or away):
+        back = _plan_return_target(home, facts, strand, gen, core, state.name, alive, held, room)
+        if back:
+            _record_move_back(home, facts, thread, strand, gen, core, back)
+            woken = back
     if woken and alive and not held:
         closed = True
     # A parked body reads the gauge like any other: a refill is seen when it
@@ -1998,7 +2003,8 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
     if squeeze is not None and not _worker_live(home, facts, strand):
         squeeze = None
     context = SimpleNamespace(thread=thread, shell=shell, core=core, pid=pid, empty=empty, fuel=fuel,
-                              why=("person requested another body" if woken else closing_commit(home, thread)[1] or f"thread {thread} settled") if closed
+                              why=(("back on the plan" if _back_on_plan(facts, strand, gen, woken) else "person requested another body")
+                                    if woken else closing_commit(home, thread)[1] or f"thread {thread} settled") if closed
                               else _HANDED if handed else _FENCED if fenced else _AWAY.format(pin) if away else "",
                               failure="", repos=lease.get("repos"), pressure=str(squeeze or ""), target=target)
     o = Observation(strand, gen, alive, closed, "refreshing" if gauge is None else "empty" if empty
@@ -2066,14 +2072,64 @@ def _held_dry(room: Path) -> bool:
 
 
 def _quota_target(home, facts, thread, shell, core, limit, shell_empty, api_model=""):
-    from .adapters import api_credit_choice, quota_choice
+    from .adapters import api_credit_choice, plan_return_choice, quota_choice
     from .body_limits import next_core
     if shell == "claude" and shell_empty and api_model:
         api, pending = api_credit_choice(home, api_model)
         if api or pending:
             return api
+    if shell == "anthropic-api":
+        lease = next((f for f in reversed(kind_facts(facts, "lease")) if f.data.get("thread") == thread), None)
+        if lease and lease.data.get("body_source") == "API credits":
+            seen = fact_for(facts, "seat.model", lease.data.get("strand"), lease.data.get("gen"))
+            model = str(seen.data["model"]) if seen and seen.data.get("model") else core
+            back = plan_return_choice(home, model) if model else None
+            if back:
+                return back
     return ((next_core(facts, shell, core) if limit and not shell_empty else None)
             or quota_choice(home, thread, shell))
+
+
+def _plan_return_target(home, facts, thread, strand, gen, core, state, alive, held, room):
+    """(claude, model) for an API-credit seat whose plan has fuel again, at a rest boundary."""
+    if state not in {"wanted", "parked", "running"}:
+        return None
+    lease = fact_for(facts, "lease", strand, gen)
+    if not lease or lease.data.get("shell") != "anthropic-api" or lease.data.get("body_source") != "API credits":
+        return None
+    if not core:
+        return None
+    if alive and state == "running" and not held:
+        try:
+            jack = json.loads((room / "port/jack-state.json").read_text())
+        except (OSError, ValueError, AttributeError):
+            jack = None
+        if not isinstance(jack, dict) or jack.get("turn_open", True):
+            return None
+    seen = fact_for(facts, "seat.model", strand, gen)
+    model = str(seen.data["model"]) if seen and seen.data.get("model") else core
+    from .adapters import plan_return_choice
+    return plan_return_choice(home, model)
+
+
+def _back_on_plan(facts, strand, gen, woken) -> bool:
+    if not woken:
+        return False
+    move = fact_for(facts, "body.moved", strand, gen)
+    return bool(move and move.data.get("funding") == "plan"
+                and tuple(woken) == (move.data.get("to_shell"), move.data.get("to_core")))
+
+
+def _record_move_back(home, facts, thread, strand, gen, core, target):
+    ident = f"body.moved:{strand}:{gen}"
+    if any(f.id == ident for f in kind_facts(facts, "body.moved")):
+        return
+    facts.append(_record(home, "body.moved", {
+        "thread": thread, "strand": strand, "gen": gen,
+        "from_shell": "anthropic-api", "from_core": core,
+        "to_shell": target[0], "to_core": target[1],
+        "window": "plan", "left_pct": 0, "until": 0, "park": "", "funding": "plan",
+    }, ident))
 
 
 def _park_notice(home, facts, thread, leased, park, letters, *, held=False):
@@ -2409,7 +2465,9 @@ def _uncached_wake_choice(facts, thread):
                     return *body, "chosen by brnrd" + (f": {why}" if why else "")
                 break
             if f.kind == "body.moved" and move is None:
-                source = "API credits" if f.data.get("funding") == "api-credits" else "quota recovery"
+                funding = f.data.get("funding")
+                source = ("API credits" if funding == "api-credits"
+                          else "back on the plan" if funding == "plan" else "quota recovery")
                 move, moved_at = (f.data["to_shell"], f.data["to_core"], source), age
         if f.kind == "letter.disposed" and f.by.startswith("loom:"):
             for d in reversed(f.data.get("dispositions", ())):
@@ -2940,10 +2998,15 @@ def _quota_move_notice(home, facts, move):
     d = move.data
     lease = fact_for(facts, "lease", d["strand"], d["gen"])
     source = lease.data.get("body_source", "lease") if lease else "lease"
-    what = (f"Thread {d['thread']}: {body_label(d['from_shell'], d['from_core'])} "
-            f"(from {source}) exhausted {d['window']} fuel ({d['left_pct']:g}% left); "
-            f"continuing on {body_label(d['to_shell'], d['to_core'])}.")
-    can = f"To go back after reset: wake {body_label(d['from_shell'], d['from_core'])}."
+    if d.get("funding") == "plan":
+        what = (f"Thread {d['thread']}: {body_label(d['from_shell'], d['from_core'])} "
+                f"is back on the plan; continuing on {body_label(d['to_shell'], d['to_core'])}.")
+        can = f"To stay on credits: wake {body_label(d['from_shell'], d['from_core'])}."
+    else:
+        what = (f"Thread {d['thread']}: {body_label(d['from_shell'], d['from_core'])} "
+                f"(from {source}) exhausted {d['window']} fuel ({d['left_pct']:g}% left); "
+                f"continuing on {body_label(d['to_shell'], d['to_core'])}.")
+        can = f"To go back after reset: wake {body_label(d['from_shell'], d['from_core'])}."
     notice(home, facts, "quota-move", move.id, what, can, thread=d["thread"], passive=True)
 
 
@@ -2957,6 +3020,8 @@ def _hand_move(x, command, step):
                 until=x.o.until, park=park.id)
     if (data["from_shell"], data["to_shell"]) == ("claude", "anthropic-api"):
         data["funding"] = "api-credits"
+    if (data["from_shell"], data["to_shell"]) == ("anthropic-api", "claude"):
+        data["funding"] = "plan"
     move = _record(x.home, step.records, data, f"body.moved:{x.o.strand}:{x.o.gen}")
     x.facts.append(move)
     _quota_move_notice(x.home, x.facts, move)

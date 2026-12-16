@@ -134,8 +134,9 @@ def _fuel(home: Home, cores: dict[str, list[str]], floor: float) -> list[dict]:
         try:
             windows = gauge_windows(payload)
             credits = credit_reading(payload)
+            known = {"credits": credits} if credits.get("available") is not None or set(credits) - {"available"} else {}
             if not windows:
-                extra = {"credits": credits, **({"cores": cores[shell]} if cores.get(shell) else {})}
+                extra = {**known, **({"cores": cores[shell]} if cores.get(shell) else {})}
                 if windows is not None and collector_failed(payload):
                     found.append({"shell": shell, "state": "error", "error": FAILS, "gauges": [], **extra})
                 elif windows is not None and known_unmetered(payload):
@@ -151,7 +152,7 @@ def _fuel(home: Home, cores: dict[str, list[str]], floor: float) -> list[dict]:
                  else "dry" if any(g["left_pct"] <= floor for g in gauges)
                  else "stale" if _past_reset(payload, now) else "ok")
         share = initiative_share(home.root, shell)
-        found.append({"shell": shell, "state": state, "gauges": gauges, "credits": credits,
+        found.append({"shell": shell, "state": state, "gauges": gauges, **known,
                       **({"read_at": _iso(float(payload["at"]))} if payload.get("at") else {}),
                       **({"pace": pace} if pace else {}),
                       **({"initiative_share": share} if share != 100 else {}),

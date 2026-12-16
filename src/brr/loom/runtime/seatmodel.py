@@ -127,6 +127,8 @@ def chosen(source: str | None, core: str | None) -> str:
         return source
     if source == "API credits":
         return "on API credits"
+    if source == "back on the plan":
+        return "back on the plan"
     if source == "quota recovery":
         return "moved here when fuel ran low"
     if source == "this thread's seat pin":

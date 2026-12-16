@@ -302,6 +302,56 @@ def api_credit_choice(home, core: str) -> tuple[tuple[str, str] | None, bool]:
     return None, False
 
 
+def plan_return_choice(home, core: str) -> tuple[str, str] | None:
+    """Back to the Claude plan on the same model once its gauge is no longer binding."""
+    from .config import load_config
+    from .usage import binding_windows, collector_failed, reading
+
+    shell = "claude"
+    if not core or shell not in installed_shells(home):
+        return None
+    gauge = reading(home, shell)
+    if gauge is None or collector_failed(gauge) or not gauge.get("windows"):
+        return None
+    if binding_windows(gauge, load_config(home.root), shell):
+        return None
+    return (shell, core)
+
+
+def _api_credit_return(home, facts, thread: str):
+    """Seat a thread whose last seat was funded by API credits.
+
+    A refilled Claude plan takes the seat back on the same model; while it is
+    still binding and the API budget has room, the seat stays on the credits.
+    """
+    from .ledger import kind_facts
+
+    leases = [f for f in kind_facts(facts, "lease") if f.data.get("thread") == thread]
+    if not leases:
+        return None
+    lease = leases[-1]
+    if lease.data.get("shell") != "anthropic-api" or lease.data.get("body_source") != "API credits":
+        return None
+    model = str(lease.data.get("core") or "")
+    if not model:
+        for fact in reversed(kind_facts(facts, "seat.model")):
+            if (fact.data.get("strand") == lease.data.get("strand")
+                    and fact.data.get("gen") == lease.data.get("gen")):
+                model = str(fact.data.get("model") or "")
+                break
+    if not model:
+        return None
+    back = plan_return_choice(home, model)
+    if back:
+        return (*back, "back on the plan")
+    stay, pending = api_credit_choice(home, model)
+    if stay:
+        return (*stay, "API credits")
+    if pending:
+        return ("anthropic-api", model, "API credits")
+    return None
+
+
 def preferred_body(home, thread: str) -> str:
     """The person's body for ``thread`` from ``loom/preferences.toml``, or "".
 
@@ -468,6 +518,9 @@ def resolve_body(home, facts, thread: str, default=("fake", "haiku"), text=None)
     continued = _continuation_choice(facts, thread)
     if continued:
         return *continued, "continue command"
+    seat = _api_credit_return(home, facts, thread)
+    if seat:
+        return seat
     if text is None:
         text = seat_text(home, thread)
     pinned = next((value for key, value in reversed(list(_entries(text))) if key == "body"), None)
