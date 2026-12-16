@@ -6,6 +6,7 @@
 	import DraftComments from './DraftComments.svelte';
 	import Face from './Face.svelte';
 	import { tick, untrack } from 'svelte';
+	import { deskSwitch, switchLabel } from '../composerSwitch.ts';
 	// One write box on the screen at every width (board-lens, his rule 1): it always says "to brnrd" and never follows
 	// the screen. `thread` is set where the box stands under a thread (a phone's sheet, or a narrow desktop's thread
 	// column): there the thread's dot is lit until he drops it. What a message is about is a dot (rule 2): a stub and
@@ -31,6 +32,24 @@
 	// where the letter goes: the dot's thread, else the thread this box stands under, else the conversation
 	const target = $derived(b.draftThread ?? thread ?? 'inbox');
 	const threadTarget = $derived(target !== 'inbox' ? target : null);
+	// With a thread open on the desk (beside the chat), a second switch offers it beside "to brnrd"; the box never
+	// switches to it by itself.
+	const openThread = $derived(b.onScreen && b.onScreen !== 'inbox' ? b.onScreen : null);
+	const openThreadInfo = $derived(
+		openThread ? b.model?.threads.find((t) => t.id === openThread) : undefined
+	);
+	const toSwitch = $derived(
+		deskSwitch({
+			openThread,
+			boxThread: thread,
+			replying: !!b.replying,
+			answering: b.answering,
+			armed: b.armed,
+			pressedThread: b.draftThread,
+			seat: openThreadInfo?.seat,
+			strands: openThreadInfo?.strands
+		})
+	);
 	const callLine = (wish: string | null) =>
 		wish ? b.lists.asks.find(({ call }) => call.wish === wish)?.call.line : undefined;
 	// What the dot is on, in words for a screen reader and the x's title only: never a row on the screen.
@@ -453,7 +472,35 @@
 		{#if about}<span id="about-what" hidden>About: {about}</span>{/if}
 		<!-- the face at the left of the box on every screen: a tap opens the brnrd chat -->
 		<Face onclick={() => b.go('inbox')} />
-		<label for="say">to brnrd</label>
+		<span class="to-row">
+			<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+			<label
+				for="say"
+				class:aim={!!toSwitch}
+				title={toSwitch ? 'Write to brnrd only' : undefined}
+				onclick={toSwitch
+					? () => {
+							if (b.draftThread && b.draftThread !== 'inbox') b.dropAbout();
+							ta?.focus();
+						}
+					: undefined}>to brnrd</label
+			>
+			{#if toSwitch}<button
+					type="button"
+					class="to-thread"
+					aria-pressed={toSwitch.pressed}
+					style:--t={threadColour(toSwitch.thread)}
+					title={toSwitch.pressed
+						? 'Press again to write to brnrd'
+						: 'Write to ' + toSwitch.thread + ' only'}
+					disabled={b.enqueuing}
+					onclick={() => {
+						if (toSwitch.pressed) b.dropAbout();
+						else b.talkAbout(toSwitch.thread);
+						ta?.focus();
+					}}>{switchLabel(toSwitch)}</button
+				>{/if}
+		</span>
 		<input
 			type="file"
 			multiple

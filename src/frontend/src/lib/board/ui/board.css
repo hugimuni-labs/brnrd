@@ -542,11 +542,39 @@
 	align-items: stretch;
 	background: #fff;
 }
+.brd #compose .to-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	align-self: center;
+	white-space: nowrap;
+}
 .brd #compose label {
 	color: var(--h);
 	font-weight: bold;
 	align-self: center;
 	white-space: nowrap;
+}
+.brd #compose label.aim {
+	cursor: pointer;
+}
+.brd #compose .to-thread {
+	flex: 0 0 auto;
+	min-height: 28px;
+	padding: 2px 10px;
+	border: 1px solid var(--t);
+	border-radius: 14px;
+	background: #fff;
+	color: var(--t);
+	font: inherit;
+	font-size: 12px;
+	font-weight: 600;
+	white-space: nowrap;
+	cursor: pointer;
+}
+.brd #compose .to-thread[aria-pressed='true'] {
+	background: var(--t);
+	color: #fff;
 }
 .brd #compose textarea {
 	flex: 1;
@@ -828,6 +856,9 @@
 		gap: 6px;
 	}
 	.brd #compose label {
+		display: none;
+	}
+	.brd #compose .to-row {
 		display: none;
 	}
 	.brd #compose textarea {
@@ -3307,8 +3338,8 @@ html.phone-board body {
 		order: 0;
 		flex: 1 0 100%;
 	}
-	.brd #board > .desk-chat #compose > label,
-	.brd #board > .slot.opened #compose > label {
+	.brd #board > .desk-chat #compose > .to-row,
+	.brd #board > .slot.opened #compose > .to-row {
 		order: 1;
 		margin-right: auto;
 	}

@@ -1294,7 +1294,7 @@ def digest(part) -> str:
 
 
 # What a column header, the rail and the column order read off the index. The index is fetched whole on every letter.
-_INDEX_THREAD = ("id", "title", "status", "last_at", "opened_at", "blocked_on")
+_INDEX_THREAD = ("id", "title", "status", "last_at", "opened_at", "blocked_on", "seat")
 # Every board key the column order sorts by (order.ts sortThreads, rank).
 _INDEX_BOARD = ("state", "since", "stall")
 

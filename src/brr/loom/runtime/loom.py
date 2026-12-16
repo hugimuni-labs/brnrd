@@ -618,8 +618,13 @@ def route_header(home: Home, facts, letter: Fact, rule: str, *, who: str | None 
         routes = [ident]
         speaker = who or str(letter.data.get("from") or "")
         shown_place = place if place else "-"
+        asked = ""
+        if rule == "thread" and speaker.startswith(("person:", "p-")):
+            words = " ".join(str(letter.data.get("body") or "").split())
+            if words:
+                asked = f' · "{words[:80]}{"…" if len(words) > 80 else ""}"'
         what = (f"routed {ident} from {speaker} · place {shown_place} · thread {thread} · {rule}"
-                f"{cause_bit} · open: brnrd runtime letter {ident}")
+                f"{cause_bit}{asked} · open: brnrd runtime letter {ident}")
         subject = ident
         covers = False
     return bool(notice(
@@ -1426,8 +1431,16 @@ def _reply_context(facts, thread: str, letters, room: Path | None = None) -> dic
         reads = reads_line(self_dir, person) if person and self_dir is not None else ""
         asks = unsettled(found, indexed, ident, ()) if person and letter.data.get("re") else []
         obligations = ["unsettled asks carried by the letter this person replied to:", *ask_lines(asks)] if asks else []
+        direct = ""
+        main = home.main_thread() if home is not None else "inbox"
+        if (is_person(letter) and thread != main
+                and str(letter.data.get("to") or "") == f"thread:{thread}"):
+            direct = (
+                "direct: the person wrote this to the thread itself, not to the inbox; if it changes "
+                f"scope, budget or a deadline, tell thread:{main} in one letter — the inbox holds the promises."
+            )
         joined = "\n".join(part for part in (
-            reads, context.get(ident, ""), provenance(letter, owner),
+            reads, context.get(ident, ""), direct, provenance(letter, owner),
             *obligations, *recent.get("person:" + person, ()),
         ) if part)
         if joined:

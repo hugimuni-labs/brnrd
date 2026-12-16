@@ -4,6 +4,7 @@
 	import { SvelteSet } from 'svelte/reactivity';
 	import { board } from './board.svelte.ts';
 	import { CLAMP_LINES, dayLabel, timeLabel } from '../youandme.ts';
+	import { firstWords, routedLine, routedPairs } from '../routed.ts';
 	import { byAt, dated, threadColour } from '../text.ts';
 	import Thumbs from './Thumbs.svelte';
 	import Fold from './Fold.svelte';
@@ -65,12 +66,14 @@
 	const askMails = $derived(
 		new Set(nodes.flatMap((n) => (n.call?.kind === 'ask' && n.call.letter ? [n.call.letter] : [])))
 	);
+	const routed = $derived(routedPairs(letters));
 	const items = $derived(
 		[
 			...letters
 				.filter(dated)
-				.filter((letter) => !askMails.has(letter.id))
+				.filter((letter) => !askMails.has(letter.id) && !routed.shown.has(letter.id))
 				.map((letter) => ({ id: letter.id, at: letter.at, letter })),
+			...routed.pairs.map((pair) => ({ id: pair.letter.id, at: pair.letter.at, routed: pair })),
 			...nodes.filter((node) => !node.letter).map((node) => ({ id: node.id, at: node.at, node })),
 			...events.filter(dated).map((event, i) => ({ id: 'event-' + i, at: event.at, event }))
 		].sort(byAt)
@@ -168,7 +171,24 @@
 		{#if i === 0 || day(rows[i - 1].at) !== day(item.at)}
 			<div class="day">{dayLabel(item.at, b.now)}</div>
 		{/if}
-		{#if 'letter' in item && item.letter}
+		{#if 'routed' in item && item.routed}
+			{@const pair = item.routed}
+			<div class="routed" data-routed={pair.thread}>
+				<span class="at">{timeLabel(pair.letter.at, b.now)}</span>
+				<button
+					type="button"
+					class="routed-line"
+					data-letter={pair.letter.id}
+					onclick={() => void b.go(pair.thread)}>{routedLine(pair.thread, pair.letter)}</button
+				>
+				{#if pair.answer}<button
+						type="button"
+						class="routed-answer"
+						title={'Open ' + pair.thread}
+						onclick={() => void b.go(pair.thread)}>{firstWords(pair.answer.body)}</button
+					>{/if}
+			</div>
+		{:else if 'letter' in item && item.letter}
 			{@const letter = item.letter}
 			{@const open = opened.has(letter.id)}
 			<article
@@ -597,5 +617,39 @@
 	.none {
 		color: #60584d;
 		font-size: 13px;
+	}
+	/* his letter written straight to a thread, and the thread's answer under it: one line each, click opens the thread */
+	.routed {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 2px;
+	}
+	.routed .at {
+		margin: 0;
+	}
+	.routed-line,
+	.routed-answer {
+		padding: 0;
+		border: 0;
+		background: transparent;
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
+	}
+	.routed-line {
+		min-height: 32px;
+		color: #25211d;
+	}
+	.routed-answer {
+		color: #60584d;
+		font-size: 13px;
+	}
+	.routed-answer::before {
+		content: '↳ ';
+	}
+	.routed-line:hover,
+	.routed-answer:hover {
+		text-decoration: underline;
 	}
 </style>

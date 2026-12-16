@@ -88,6 +88,27 @@ def _readmes(home: Home) -> dict[str, str]:
     return found
 
 
+def _seats(home: Home) -> dict[str, str]:
+    """The body each thread's seat pins (its ``body:`` line) on main; a blob is read once for its life."""
+    from .adapters import seat_body
+    from .lifecycle import main_tree
+    from .selfrepo import git
+    repo = home.root / "self"
+    if not (repo / ".git").exists():
+        return {p.parent.name: seat_body(p.read_text()) for p in (repo / "threads").glob("*/seat")}
+    _tip, blobs = main_tree(repo)
+    found = {}
+    for path, blob in blobs.items():
+        parts = path.split("/")
+        if len(parts) == 3 and parts[2] == "seat":
+            if blob not in _TEXTS:
+                _TEXTS[blob] = git(repo, "cat-file", "blob", blob, check=False).stdout
+            body = seat_body(_TEXTS[blob])
+            if body:
+                found[parts[1]] = body
+    return found
+
+
 def _done(text: str) -> list[dict]:
     """``## Done`` lines; a line naming a PR is that PR's receipt."""
     rows, inside = [], False
@@ -252,6 +273,7 @@ class View:
         self.state = fold(facts)
         self.writers = sender_threads(facts)
         self.texts = _readmes(home)
+        self.seats = _seats(home)
         self.forge = forge_threads(home.root / "self")
         self.held = {strand: thread for thread, (strand, _gen) in self.state.holder.items()}
         self.ends = {f.data["strand"]: f.data["cause"]
@@ -322,6 +344,7 @@ def thread(v: View, row: dict) -> dict:
     told = v.told
     entry = {"id": thread, "title": _SENTENCE.split(data.get("headline", ""), 1)[0],
              "status": data.get("status"), "turn": turn, "rest": row.get("rest"),
+             "seat": v.seats.get(thread),
              "blocked_on": blocked_on,
              "opened_by": data.get("opened-by"),
              "waits_on": v.waits.get(thread),
