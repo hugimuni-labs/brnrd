@@ -121,8 +121,9 @@ KEYS: tuple[Key, ...] = (
     Key("credit_floor_usd", "dollars", 5.0,
         "A paid tank stops when its remaining balance is at or below this many dollars "
         "(where the provider reports a balance)."),
-    Key("credit_daily_cap_usd", "dollars", 25.0,
-        "A paid tank stops for the rest of the UTC day when its spend today reaches this many dollars."),
+    Key("credit_daily_cap_usd", "dollars", 10.0,
+        "A paid tank stops for the rest of the UTC day when its spend today reaches this many dollars. "
+        "Default 10: about 1.8 hours of Opus inbox work at list prices, a small day for a newcomer."),
     Key("credit_key", "secret", None,
         "How to get the API key a body's key tank boots with (never printed or recorded): "
         "\"file: ~/.config/brnrd/anthropic-api-key-default\", \"env: NAME\" or \"command: ...\". "
