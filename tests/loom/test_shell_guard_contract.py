@@ -1,6 +1,7 @@
 """Native shell calls must reach Bash-keyed loom guards in both tool phases."""
 
 import json
+import runpy
 from pathlib import Path
 
 import pytest
@@ -37,11 +38,23 @@ SHELLS = {
 }
 
 
+def shell_payload(body, event):
+    if body != "agy":
+        return SHELLS[body]
+    # The agy body translates its native envelope before entering the shared jack.
+    fixture = Path(__file__).with_name("fixtures") / "agy_hooks_captured.json"
+    native = json.loads(fixture.read_text())[f"shell_{event}"]
+    translate = runpy.run_path(str(BODIES / "agy" / "hook"))["jack_payload"]
+    payload = translate(native["hookEventName"], native)
+    assert payload["tool_input"]["command"] == native["toolCall"]["args"]["CommandLine"]
+    return payload
+
+
 @pytest.mark.parametrize("body", ORDER)
 @pytest.mark.parametrize("event", ["pre", "post"])
 def test_native_shell_reaches_bash_guard(tmp_path, monkeypatch, body, event):
     """Use the loom dispatch, observing the real Bash-keyed guard's input."""
-    payload = SHELLS[body]  # A new offered body must supply its own sourced fixture.
+    payload = shell_payload(body, event)  # Every offered body needs a sourced fixture.
     room = tmp_path / "rooms/s-ab12-aaaaaa"
     (room / "port/in").mkdir(parents=True)
     (room / "port/out").mkdir()
@@ -81,10 +94,12 @@ def test_generic_hook_dispatch_uses_same_shell_vocabulary(tmp_path, monkeypatch,
     monkeypatch.setattr(hooks, "_await_lease_input", observe)
     monkeypatch.setattr(hooks, "record_boundary", lambda *a: None)
     monkeypatch.setattr(hooks, "compute_neutral", lambda phase, ctx, payload: observe(ctx, payload) or {})
-    hooks.run_hook(phase, json.dumps(SHELLS[body]), {"BRR_RUNNER": body})
+    event = "pre" if phase == hooks.PHASE_PRE_TOOL else "post"
+    payload = shell_payload(body, event)
+    hooks.run_hook(phase, json.dumps(payload), {"BRR_RUNNER": body})
     assert len(seen) == 1
     assert seen[0]["tool_name"] == "Bash"
-    assert seen[0]["tool_input"] == SHELLS[body]["tool_input"]
+    assert seen[0]["tool_input"] == payload["tool_input"]
 
 
 @pytest.mark.parametrize("name", ["file_system.bash", "bash"])
