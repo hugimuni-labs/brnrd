@@ -10,16 +10,16 @@ export const firstWords = (body: string | undefined, max = 80): string => {
 	return text.length > max ? text.slice(0, max - 1).trimEnd() + '…' : text;
 };
 
-// The thread a person's letter was written to directly (not the conversation), if any.
+// The thread a person's letter was written to directly (not the conversation), if any. A letter that also sits in
+// the conversation (threads holding inbox as well) is the ordinary chat rendering, not a routed line.
 export function routedThread(letter: Letter): string | undefined {
 	if (!letter.person) return undefined;
 	const threads = letter.threads ?? [];
-	if (letter.to) {
-		if (!letter.to.startsWith('thread:')) return undefined;
-		const thread = letter.to.slice('thread:'.length);
-		return thread && thread !== 'inbox' && threads.includes(thread) ? thread : undefined;
-	}
-	return threads.length === 1 && threads[0] !== 'inbox' ? threads[0] : undefined;
+	if (threads.length !== 1) return undefined;
+	const thread = threads[0];
+	if (!thread || thread === 'inbox') return undefined;
+	if (letter.to && letter.to !== 'thread:' + thread) return undefined;
+	return thread;
 }
 
 const names = (re: string | undefined, id: string): boolean =>

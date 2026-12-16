@@ -21,7 +21,12 @@ test('a person letter addressed straight to a thread, and not the conversation, 
 		routedThread(L('e', '1', { to: 'thread:bravo', threads: ['inbox', 'bravo'], person: false })),
 		undefined
 	);
-	equal(routedThread(L('f', '1', { to: 'thread:bravo', threads: ['bravo', 'charlie'] })), 'bravo');
+	// A person letter that also sits in the conversation's inbox is drawn as a normal chat message, not a routed line.
+	equal(routedThread(L('f', '1', { to: 'thread:bravo', threads: ['inbox', 'bravo'] })), undefined);
+	equal(
+		routedThread(L('g', '1', { to: 'thread:bravo', threads: ['bravo', 'charlie'] })),
+		undefined
+	);
 });
 
 test('the line is "you to <thread>: <first words>", with the words on one line and cut short', () => {
