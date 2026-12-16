@@ -74,7 +74,7 @@ def test_runtime_touch_requests_same_argv_exec_without_stopping_bodies(tmp_path,
     monkeypatch.setattr(usage, 'shells', lambda home: ())
     calls = []
     monkeypatch.setattr(loom.os, 'execv', lambda *args: calls.append(args))
-    monkeypatch.setattr(loom, '_end_group', lambda *args: (_ for _ in ()).throw(AssertionError('body stopped')))
+    monkeypatch.setattr(loom, '_end_group', lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError('body stopped')))
     body = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'],
                             start_new_session=True)
     def step(home, bodies, *args):
