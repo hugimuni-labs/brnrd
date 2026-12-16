@@ -259,7 +259,7 @@ def test_the_loom_briefing_wakes_after_the_stance_within_the_budget(tmp_path: Pa
     assert "stale" not in text and brief not in out.read_text(encoding="utf-8")
     # The briefing's bytes come out of the budget, not on top of it.
     tight = len(text.encode("utf-8")) + len(out.read_text(encoding="utf-8").encode("utf-8"))
-    env = {"LOOM_BUDGET_BYTES": str(tight - 1)}
+    env = {"LOOM_BUDGET_BYTES": str(tight - 1 - selfrepo.core_bytes(clone))}
     old = dict(os.environ)
     os.environ.update(env)
     try:
@@ -354,10 +354,17 @@ def test_the_default_budget_leaves_the_identity_and_the_stance_outside_itself(tm
     out = StringIO()
     assert selfrepo.run_wake(clone, "w-1", stdout=out) == 0
     assert "NOW-MARKER" in out.getvalue()
-    # An explicit budget stays a hard total: the same self no longer fits it.
+    # An explicit budget leaves the core outside too: the default's own number gives the
+    # default's own wake, and a larger number never a smaller one (brnrd#3199).
     monkeypatch.setenv("LOOM_BUDGET_BYTES", "24000")
-    assert selfrepo.core_room(clone) == 0
-    assert selfrepo.run_wake(clone, "w-1", stdout=StringIO(), stderr=StringIO()) == 3
+    same = StringIO()
+    assert selfrepo.run_wake(clone, "w-1", stdout=same) == 0
+    assert same.getvalue() == out.getvalue()
+    monkeypatch.setenv("LOOM_BUDGET_BYTES", "32000")
+    larger = StringIO()
+    assert selfrepo.run_wake(clone, "w-1", stdout=larger) == 0
+    assert "NOW-MARKER" in larger.getvalue()
+    assert len(larger.getvalue()) >= len(out.getvalue())
 
 
 def test_budget_cuts_the_tree_and_refuses_a_fat_identity(tmp_path: Path) -> None:
@@ -415,6 +422,84 @@ def test_budget_cuts_the_tree_and_refuses_a_fat_identity(tmp_path: Path) -> None
     # a set-but-empty value is not a file.
     assert broken.returncode == 1
     assert "LOOM_PART" in broken.stderr
+
+
+def _wake_module(clone: Path):
+    import importlib.util
+    from importlib.machinery import SourceFileLoader
+    path = clone / "core" / "loom" / "wake"
+    loader = SourceFileLoader("wake_geometry", str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def _prepared(tmp_path: Path, readme: str, topics: int):
+    home = tmp_path / "home"
+    assert cli(["init", "--home", str(home)]).returncode == 0
+    self_dir = home / "self"
+    write_thread(self_dir, "w-1", "Headline")
+    (self_dir / "threads" / "w-1" / "README.md").write_text(readme, encoding="utf-8")
+    folder = self_dir / "topics"
+    folder.mkdir()
+    for i in range(topics):
+        (folder / f"t{i}.md").write_text(
+            f"# T\n\n### 2026-12-{i + 1:02d} · KEEP-TOPIC " + ("title " * 30) + "\n",
+            encoding="utf-8",
+        )
+    commit(self_dir, "readme and topics")
+    clone = selfrepo.room(home, "s1")
+    owed = tmp_path / "owed.json"
+    owed.write_text("[]", encoding="utf-8")
+    return clone, owed
+
+
+def test_squeezes_that_cover_the_excess_keep_the_readme_whole(tmp_path: Path) -> None:
+    readme = "---\nid: w-1\n---\n# Headline\n\nSPEC-MARKER\nEND-MARKER\n"
+    clone, owed = _prepared(tmp_path, readme, topics=10)
+    module = _wake_module(clone)
+    part = clone / ".loom-part"
+    part.write_text("loom part goes here verbatim\n", encoding="utf-8")
+    raw = module.fixed_parts(clone, "w-1", part.read_text(encoding="utf-8"), owed)
+    total = sum(len(text.encode("utf-8")) for text in raw.values())
+    savings = module.squeeze_savings(raw, "")
+    assert savings > 400
+    limit = total - 400
+    cut = wake(clone, "w-1", owed, LOOM_BUDGET_BYTES=str(limit))
+    assert cut.returncode == 0, cut.stderr
+    assert "SPEC-MARKER" in cut.stdout and "END-MARKER" in cut.stdout
+    assert "topics/ is whole on disk" in cut.stdout
+    assert "Cut " not in cut.stdout
+
+
+def test_a_readme_past_the_squeezes_is_cut_first_and_names_the_file(tmp_path: Path) -> None:
+    body = "SPEC-MARKER\n" + "".join("x" * 60 + "\n" for _ in range(80)) + "END-MARKER\n"
+    readme = "---\nid: w-1\n---\n# Headline\n\n" + body
+    clone, owed = _prepared(tmp_path, readme, topics=4)
+    module = _wake_module(clone)
+    part = clone / ".loom-part"
+    part.write_text("loom part goes here verbatim\n", encoding="utf-8")
+    raw = module.fixed_parts(clone, "w-1", part.read_text(encoding="utf-8"), owed)
+    total = sum(len(text.encode("utf-8")) for text in raw.values())
+    real = len(readme.encode("utf-8"))
+    savings = module.squeeze_savings(raw, "")
+    excess = savings + 500
+    assert excess < real
+    limit = total - excess
+    cut = wake(clone, "w-1", owed, LOOM_BUDGET_BYTES=str(limit))
+    assert cut.returncode == 0, cut.stderr
+    assert "KEEP-TOPIC" in cut.stdout
+    assert "topics/ is whole on disk" not in cut.stdout
+    assert "END-MARKER" not in cut.stdout
+    match = re.search(
+        r"\[Cut (\d+) of (\d+) README bytes \((\d+)-byte budget\)\. Whole on disk\.\]",
+        cut.stdout,
+    )
+    assert match
+    assert int(match.group(2)) == real
+    assert int(match.group(3)) == limit
 
 
 def test_a_fat_thread_readme_is_cut_and_the_letter_still_wakes(tmp_path: Path) -> None:
@@ -909,7 +994,8 @@ def test_crowded_inbox_wake_keeps_goals_and_only_the_newest_asks(tmp_path, monke
     rows = held.splitlines()
     assert rows[0].startswith("goal launch: First draft")
     assert rows[1] == "  mine · now: Send to the team", "the goal's branch, under it (linking step 5)"
-    rows = rows[1:]
+    assert rows[2].startswith("  no open attempt: what are we trying"), "a goal with no attempt asks for one"
+    rows = rows[2:]
     assert [row.split()[3] for row in rows[1:4]] == ["w-ask-15", "w-ask-14", "w-ask-13"]
     assert all(len(row.split(" · ")[2]) == 120 for row in rows[1:4])
     assert rows[4] == "[13 more open asks. Whole in brnrd runtime asks.]"

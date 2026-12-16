@@ -101,7 +101,7 @@ CAMPAIGN_RESERVED_SEGMENTS = frozenset({
     "config-approve", "connect", "dashboard", "docs", "faq", "garage", "healthz",
     "install", "landing", "landing-playground", "learn", "legal-notice", "llms.txt", "log", "login", "logo-bench", "logout",
     "metrics", "new", "pricing", "privacy", "r", "redoc", "static",
-    "sub-processors", "terms", "topics", "v1", "websummit",
+    "sub-processors", "support", "terms", "topics", "v1", "websummit",
 })
 _CAMPAIGN_PATH = re.compile(r"^/[a-z0-9][a-z0-9-]{0,15}$")
 

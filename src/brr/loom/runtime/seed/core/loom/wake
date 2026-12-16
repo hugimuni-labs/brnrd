@@ -12,15 +12,17 @@ When LOOM_CORE names a file, the core (identity and stance) is written there
 and left out of stdout: a body that has a system slot carries it there, where
 automated turns and compaction do not wear it down. The budget still counts it.
 The tree is cut from the bottom, and a narrowed wake says how many entries
-were left out. Then the thread's README folds whole `## ` sections but `## Now` to their
-titles, last first, and only then is cut from its end; each cut says so: it
-is the one part the waking body can fix, so it never costs a letter. The
-identity, the stance, the notes, the people in hand and the occasion are never
+were left out. The identity, the stance, the notes and the occasion are never
 cut; a person's page renders capped at PAGE_CAP, and the recent topics at
-TOPICS_CAP, each with a receipt. A wake still over folds the topics, then the
-loom's `waiting:` lines, then its repos and kits, then the pages in hand, each to a
-receipt. When LOOM_SIZES names a file, the bytes of
-each part the recipe printed are written there as JSON, for the wake gauge.
+TOPICS_CAP, each with a receipt. A wake still over squeezes the topics, the
+loom's `waiting:` lines, its repos and kits and the pages in hand, each to a
+receipt, only when those squeezes cover the whole excess: the README then stays
+the file. When they cannot, the README is folded (`## ` sections but `## Now`,
+last first) and cut from the end first, and the other parts squeeze only if a
+README cut whole is still over. Either cut's receipt names the file's size on
+disk. The README is the one part the waking body can fix, so a cut spends that
+before a topic, a park, a repo or a page. When LOOM_SIZES names a file, the
+bytes of each part the recipe printed are written there as JSON, for the wake gauge.
 """
 
 from __future__ import annotations
@@ -245,10 +247,15 @@ def fold(readme: str, excess: int) -> str:
     return "".join(out)
 
 
-def clip(readme: str, excess: int, limit: int) -> str:
-    """The README less ``excess`` bytes from its end, cut at a line, with a receipt."""
+def clip(readme: str, excess: int, limit: int, named: int | None = None) -> str:
+    """The README less ``excess`` bytes from its end, cut at a line, with a receipt.
+
+    ``named`` is the file's size on disk. Folding has already shortened ``readme``,
+    and the receipt names the file, not that shortened text.
+    """
     data = readme.encode("utf-8")
-    note = f"[Cut {{}} of {len(data)} README bytes ({limit}-byte budget). Whole on disk.]\n"
+    size = len(data) if named is None else named
+    note = f"[Cut {{}} of {size} README bytes ({limit}-byte budget). Whole on disk.]\n"
     keep = len(data) - excess - len(note.format(len(data)).encode("utf-8"))
     kept = data[:max(0, keep)].decode("utf-8", "ignore")
     kept = kept[: kept.rfind("\n") + 1] if "\n" in kept else ""
@@ -399,15 +406,16 @@ def split(parts: dict[str, str]) -> tuple[str, str]:
 
 
 def fixed_parts(root: Path, thread: str, loom: str, owed: Path, excess: int = 0, limit: int = 0) -> dict[str, str]:
-    """The fixed parts by name, in wake order; ``LOOM_SIZES`` reports them."""
+    """The fixed parts by name, in wake order; ``LOOM_SIZES`` reports them.
+
+    ``excess`` folds whole sections. The end cut is ``main``'s, after the squeezes,
+    so a folded page is not paid for with the README. ``limit`` is that budget.
+    """
+    del limit
     readme_path = root / "threads" / thread / "README.md"
     readme = read_exact(readme_path, f"threads/{thread}/README.md")
     if excess:
-        size = len(readme.encode("utf-8"))
         readme = fold(readme, excess)
-        rest = excess - (size - len(readme.encode("utf-8")))
-        if rest > 0:
-            readme = clip(readme, rest, limit) or readme
     return {
         "core": core_text(root),
         "readme": section(f"threads/{thread}/README.md", readme),
@@ -504,6 +512,65 @@ SQUEEZE = (
 )
 
 
+def _nbytes(parts: dict[str, str]) -> int:
+    return sum(len(text.encode("utf-8")) for text in parts.values())
+
+
+def apply_squeezes(parts: dict[str, str], limit: int, extra: str) -> None:
+    """Fold topics, waits, repos and pages to receipts until ``parts`` fits ``limit``.
+
+    ``limit`` 0 runs every squeeze that saves bytes. That floor is how the wake
+    decides whether the squeezes can cover an excess on their own.
+    """
+    for name, receipt in SQUEEZE:
+        if _nbytes(parts) <= limit:
+            return
+        if name == "loom":
+            parts[name] = fold_waits(parts[name])
+        elif name == "repos":
+            parts["loom"] = fold_repos(parts["loom"], extra)
+        elif parts[name]:
+            parts[name] = receipt
+
+
+def squeeze_savings(parts: dict[str, str], extra: str) -> int:
+    """Bytes ``apply_squeezes`` can remove when it runs to the floor."""
+    work = dict(parts)
+    before = _nbytes(work)
+    apply_squeezes(work, 0, extra)
+    return before - _nbytes(work)
+
+
+def fit_fixed(parts: dict[str, str], limit: int, extra: str, *,
+              readme_title: str, readme_named: int) -> dict[str, str]:
+    """The fixed parts as the wake prints them. ``readme`` is the README a body sees.
+
+    Squeezes run first only when they cover the whole excess, and the README stays
+    the file. Otherwise the README is folded and cut from the end first. The receipt
+    names ``readme_named``, the size on disk. The other parts squeeze only when that
+    cut whole is still over budget.
+    """
+    out = dict(parts)
+    excess = _nbytes(out) - limit
+    if excess <= 0:
+        return out
+    if squeeze_savings(out, extra) >= excess:
+        apply_squeezes(out, limit, extra)
+        return out
+    prefix = f"## {readme_title}\n"
+    raw = out["readme"][len(prefix):]
+    body = raw
+    body = fold(body, excess)
+    saved = len(raw.encode("utf-8")) - len(body.encode("utf-8"))
+    over = excess - saved
+    if over > 0:
+        body = clip(body, over, limit, readme_named)
+    out["readme"] = section(readme_title, body)
+    if _nbytes(out) > limit:
+        apply_squeezes(out, limit, extra)
+    return out
+
+
 def main() -> None:
     if len(sys.argv) != 3:
         die("usage: wake <thread-id> <owed.json>")
@@ -546,19 +613,9 @@ def main() -> None:
             for heading, size in sorted(sizes, key=lambda item: -item[1])[:3]:
                 print(f"  ## {heading} · {size} bytes")
         return
-    if total > limit:
-        parts = fixed_parts(root, thread, loom, owed, total - limit, limit)
-    # Past the README, the topics, the parks, the repos and then the person pages fold to a
-    # receipt: each is one read away, and a wake that refuses costs the whole README.
-    for name, receipt in SQUEEZE:
-        if sum(len(text.encode("utf-8")) for text in parts.values()) <= limit:
-            break
-        if name == "loom":
-            parts[name] = fold_waits(parts[name])
-        elif name == "repos":
-            parts["loom"] = fold_repos(parts["loom"], extra)
-        elif parts[name]:
-            parts[name] = receipt
+    path = f"threads/{thread}/README.md"
+    named = len(read_exact(root / path, path).encode("utf-8"))
+    parts = fit_fixed(parts, limit, extra, readme_title=path, readme_named=named)
     head, tail = split(parts)
     fixed = head + tail
     total = len(fixed.encode("utf-8"))

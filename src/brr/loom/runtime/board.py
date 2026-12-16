@@ -361,7 +361,8 @@ def ask_actions(c: dict) -> list[dict]:
 
     choices = c.get("choices") or []
     shape = c.get("answered_by") or "reply"
-    if shape == "press" or c.get("ask_type") == "action":
+    # An action ask has one button; a reply ask that names several choices shows each, steps or not.
+    if shape == "press" or (c.get("ask_type") == "action" and len(choices) < 2):
         return [send(0, (choices or ["done"])[0], "primary")]
     if shape != "reply":
         return []
@@ -982,7 +983,7 @@ def letters_of(facts, typed: dict | None = None, told: dict | None = None, root:
                "delivery_id": d.get("delivery_id"), "verdict": d.get("verdict"),
                "sent": sent.get(ident), "wishes": answered.get(ident), "chatter": chattered.get(ident),
                "triage": filed.get(ident),
-               "typed_by": (typed or {}).get(ident), "blobs": files.get(ident)}
+               "typed_by": (typed or {}).get(ident), "blobs": files.get(ident), "pressed_at": d.get("pressed_at")}
         page = d.get("page")
         if (isinstance(page, dict) and isinstance(page.get("url"), str) and page.get("url")
                 and isinstance(page.get("name"), str) and page.get("name")):
@@ -1064,6 +1065,33 @@ def _person_owed(facts, home: Home) -> dict[str, bool]:
             if any(_person_side(str(letter.data.get("from") or "")) for letter in letters)}
 
 
+def _reply_holder(facts):
+    """``(thread, id) → who holds the reply`` a ``letter:<id>`` park waits for, from that thread's side.
+
+    The id may name a letter or the note that held one (followed by its ``re``). The holder is the letter's
+    sender; when the thread wrote it itself, its addressee."""
+    from .dispositions import letter_index, resolve
+    index, writers = letter_index(facts), sender_threads(facts)
+    notes = {f.id: f for f in kind_facts(facts, "note")}
+
+    def holder(thread: str, raw: str) -> str | None:
+        ident = resolve(index, raw)
+        if ident is None and raw in notes:
+            ident = resolve(index, str(notes[raw].data.get("re") or ""))
+        if ident is None:
+            return None
+        data = index[ident].data
+        sender = str(data.get("from") or index[ident].by).removeprefix("strand:")
+        sender = writers.get(sender, sender.removeprefix("thread:"))
+        if sender == thread:
+            sender = str(data.get("to") or "").removeprefix("thread:")
+        if sender.startswith("channel:"):
+            return "you"
+        return "the loom" if sender.startswith("loom:") else sender or None
+
+    return holder
+
+
 def board_threads(home: Home, facts, config, person: str | None = None, typed: dict | None = None) -> tuple[dict, dict, list, dict]:
     """``(snapshot, told, letters, wish rows)``: snapshot v1 with each thread's board state, steps and opening."""
     lap = laps("bt")
@@ -1104,10 +1132,22 @@ def board_threads(home: Home, facts, config, person: str | None = None, typed: d
         left[w.thread] = left.get(w.thread, 0) + 1
     from .waits import parker, unresolved
     now = time.time()
+    # An outgoing report assigns follow-up to its recipient/resident; it is not unowned work.
+    strand_threads = {t['strands'][-1]['id']: t['id'] for t in snap.get('threads', []) if t.get('strands')}
+    reported = set()
+    for letter in letters:
+        sender = str(letter.get('from') or '').removeprefix('strand:')
+        thread = strand_threads.get(sender)
+        if thread and letter.get('to') and letter['to'] not in {thread, 'thread:' + thread} and not letter.get('notice'):
+            reported.add(thread)
+    reply_from = _reply_holder(facts)
+    row_parks = {}
+    row_asks = waits_on(raw, main_snapshot(home))
     for wish, read in unresolved(raw, facts):
         if read.get("by") == "person" or wish.deferred(now):
             continue
         thread = parker(home, facts, wish, read)
+        row_parks.setdefault(thread, []).append((wish, read))
         at = _iso(read["at"])
         if at > parked.get(thread, ("",))[0]:
             parked[thread] = (at, read["reading"], wish.id)
@@ -1124,6 +1164,11 @@ def board_threads(home: Home, facts, config, person: str | None = None, typed: d
                                  from_person=bool(person_owed.get(t["id"])), now=now)
         if t["board"]["state"] != "settled":
             t["board"].update(marks.get(t["id"], {}))
+        from .threadrow import work_row
+        t["work"] = work_row(t, raw, row_parks.get(t["id"], ()), now=now, person=person, ask_waits=row_asks, reported=t["id"] in reported,
+                             letter_threads={on[7:]: reply_from(t["id"], on[7:])
+                                             for _, read in row_parks.get(t["id"], ())
+                                             if (on := (read.get("wait") or {}).get("on") or "").startswith("letter:")})
         if t["id"] in opened:
             t["opened_at"] = _iso(opened[t["id"]])
     lap("state")
@@ -1414,6 +1459,11 @@ def goal_progress(goals: list[dict], told: dict, waits: dict[str, str], now: flo
     the wish it blocks; ``delivery``: the latest delivered result; ``moved``: the last fact on any of
     them, and ``stalled`` once that is older than a day. ``blocked`` holds only when every open
     linked wish waits on a person’s ask. The first runnable recorded step appears as ``move``.
+
+    Attempts (a link with an expectation): ``trying``, every unjudged one, with ``overdue`` past its
+    date and ``moved`` when it was rewritten before judging; ``judged``, the last three verdicts,
+    newest first; ``score``, judged N and came true M; ``unexpected``, open linked wishes with no
+    expectation. A delivery is not progress: only a verdict says whether the goal moved.
     """
     now = time.time() if now is None else now
     from .wishes import wish_plans
@@ -1444,13 +1494,13 @@ def goal_progress(goals: list[dict], told: dict, waits: dict[str, str], now: flo
                 continue
             row["move"] = {"wish": w.id, "step": " ".join(left["steps"][0].split())[:240]}
             break
-        # The goal tree's done branch (linking step 5): each wish once, at its newest delivery, newest first.
-        newest: dict[str, tuple] = {}
-        for at, w, r in delivered:
-            if at > newest.get(w.id, ("",))[0]:
-                newest[w.id] = (at, w, r)
-        row["done"] = [{"wish": w.id, "line": r.get("line") or w.line, "at": _iso(at)}
-                       for at, w, r in sorted(newest.values(), key=lambda d: d[0], reverse=True)[:5]]
+        row.update(_attempt_rows(goal["id"], told, linked, now))
+        for t in row["trying"]:
+            plan = plans.get(t["wish"])
+            parked = plan[2] if plan else None
+            on = (parked.get("wait") or {}).get("on") if isinstance(parked, dict) else None
+            if on:
+                t["park"] = on
         if delivered:
             at, w, r = max(delivered, key=lambda d: d[0])
             row["delivery"] = {"wish": w.id, "line": r.get("line") or w.line, "ref": r.get("ref"),
@@ -1461,6 +1511,43 @@ def goal_progress(goals: list[dict], told: dict, waits: dict[str, str], now: flo
             row["stalled"] = bool(live) and now - datetime.fromisoformat(moved).timestamp() > GOAL_STALL
         out.append(row)
     return out
+
+
+def _attempt_rows(goal: str, told: dict, linked: list, now: float) -> dict:
+    """The attempts under one goal (threads/attempts): open ones, the last verdicts, the score."""
+    trying, judged = [], []
+    for w in told.values():
+        for i, a in enumerate(w.attempts):
+            if a["goal"] != goal:
+                continue
+            if a.get("judged"):
+                judged.append({"wish": w.id, "line": w.line, "expect": a["expect"], "by": a["by"],
+                               "verdict": a["judged"].get("verdict", ""), "hit": bool(a["judged"].get("hit")),
+                               "came": a["judged"].get("came", ""), "at": _iso(a["judged"]["at"]),
+                               "sent": _sent(w, a)})
+            elif i == len(w.attempts) - 1:
+                try:
+                    due = datetime.fromisoformat(a["by"].replace("Z", "+00:00")).timestamp()
+                except ValueError:
+                    due = now
+                trying.append({"wish": w.id, "line": w.line, "expect": a["expect"], "by": a["by"],
+                               "cost": a["cost"], "because": a["because"], "overdue": now >= due,
+                               "moved": sum(1 for b in w.attempts[:i] if not b.get("judged")),
+                               "sent": _sent(w, a)})
+    judged.sort(key=lambda j: j["at"], reverse=True)
+    trying.sort(key=lambda t: (not t["overdue"], t["by"]))
+    expected = {t["wish"] for t in trying}
+    return {"trying": trying, "judged": judged[:3],
+            "score": {"judged": len(judged), "hit": sum(1 for j in judged if j["hit"])},
+            "unexpected": sum(1 for w in linked if w.open and w.id not in expected and not w.attempt_open)}
+
+
+def _sent(w, a: dict) -> str:
+    """When the attempt's work was delivered: its wish's newest delivery after the attempt began and
+    before its verdict; empty while nothing is. Shown under the attempt, never counted as progress."""
+    end = (a.get("judged") or {}).get("at") or "￿"
+    ats = [r["at"] for r in w.results if r.get("delivered") and a["at"] <= r["at"] <= end]
+    return _iso(max(ats)) if ats else ""
 
 
 def goal_blocker(goals: list[dict], told: dict, waits: dict[str, str], thread: str, home_thread: str) -> str:
@@ -1972,7 +2059,7 @@ class Parts:
              verdict: str | None = None, delivery_id: str | None = None,
              thread: str | None = None, from_draft: str | None = None, aside: bool = False, *,
              ask_action: str | None = None, ask_request: str | None = None, files: list[str] | None = None,
-             re_: str | None = None) -> dict:
+             re_: str | None = None, pressed_at: str | None = None) -> dict:
         """One letter as the person, dropped where the channel's own letters land.
 
         ``re_`` is the ledger id of the letter it answers, written as the envelope's ``re`` (the field a chat's
@@ -1989,6 +2076,9 @@ class Parts:
         them: an agree on a delivered wish is the intake's own acceptance (connector.ingest), a correct
         is the letter itself. A done on an ask goes as agree too; the intake stamps nothing on an ask.
         """
+        if pressed_at is not None:
+            from .send_trace import press_time
+            pressed_at = press_time(pressed_at)
         files = list(files or ())
         if not body.strip() and not files:
             raise ValueError("empty letter")
@@ -2027,7 +2117,7 @@ class Parts:
                 raise ValueError("an aside is a new letter, not a verdict")
             from .aside import engine
             engine(self.home)
-            return self._send(body, typed_by, None, None, None, None, from_draft, aside=True, files=files)
+            return self._send(body, typed_by, None, None, None, None, from_draft, aside=True, files=files, pressed_at=pressed_at)
         if wish and verdict and not from_draft:
             with self.changed:
                 again = self.said.get((wish, verdict, delivery_id))
@@ -2036,7 +2126,7 @@ class Parts:
                 sent = self._send(body, typed_by, wish, verdict, delivery_id, thread, files=files, re_=re_)
                 self.said[(wish, verdict, delivery_id)] = (time.monotonic(), sent)
                 return sent
-        return self._send(body, typed_by, wish, verdict, delivery_id, thread, from_draft, files=files, re_=re_)
+        return self._send(body, typed_by, wish, verdict, delivery_id, thread, from_draft, files=files, re_=re_, pressed_at=pressed_at)
 
     def draft(self, data: dict) -> dict:
         from .drafts import fields as draft_fields
@@ -2107,7 +2197,7 @@ class Parts:
               delivery_id: str | None = None, thread: str | None = None,
               from_draft: str | None = None, aside: bool = False, *,
               ask_action: str | None = None, native: str | None = None, files: list[str] | None = None,
-              re_: str | None = None) -> dict:
+              re_: str | None = None, pressed_at: str | None = None) -> dict:
         instance, user = person_channel(self.home, self.person)
         lands = thread or self.home.main_thread()
         # A retry of Send names the same letter, even before its ledger echo.
@@ -2119,6 +2209,7 @@ class Parts:
         drop.mkdir(parents=True, exist_ok=True)
         fields = {"kind": "letter", "id": ident, "to": user, "from": user, "thread": lands,
                   **({"from_draft": from_draft} if from_draft else {}),
+                  **({"pressed_at": pressed_at} if pressed_at else {}),
                   **({"aside": "yes"} if aside else {}),
                   **({"ask_action": ask_action} if ask_action else {}),
                   **({"delivery_id": delivery_id} if delivery_id else {}),
@@ -2617,6 +2708,8 @@ def handler(parts: Parts, port: int, spa=spa_root, door=None):
             path = url.path.removeprefix("/v1/loom/")
             with parts.changed:
                 held, hashes, deltas = parts.parts, parts.hashes, parts.bead_deltas
+            if url.path == "/v1/loom/send-owner":
+                return self._json({"owner": "loopback:" + digest(str(parts.home.root.resolve()))})
             if url.path == "/v1/loom/events":
                 return self._events()
             if path == "beads" and query.get("since"):
@@ -2733,6 +2826,19 @@ def handler(parts: Parts, port: int, spa=spa_root, door=None):
             if not origin_ok(self.headers) or (self.headers.get("Sec-Fetch-Site") or "").strip() != "same-origin":
                 self.send_error(HTTPStatus.FORBIDDEN, "origin")
                 return
+            expected = self.headers.get("X-Outbox-Account")
+            if expected is not None and expected != "loopback:" + digest(str(parts.home.root.resolve())):
+                self.send_error(HTTPStatus.CONFLICT, "account changed")
+                return
+            if self.path == "/v1/loom/trace":
+                from .send_trace import clean_trace, TRACE_CAP
+                raw = self.rfile.read(min(int(self.headers.get("Content-Length") or 0), TRACE_CAP + 1))
+                for record in clean_trace(raw):
+                    if parts.log:
+                        parts.log(parts.home, "board-send " + json.dumps(record, ensure_ascii=True))
+                self.send_response(204)
+                self.end_headers()
+                return
             if urlsplit(self.path).path == "/v1/loom/files":
                 self._upload()
                 return
@@ -2755,7 +2861,8 @@ def handler(parts: Parts, port: int, spa=spa_root, door=None):
                                   data.get("delivery_id") or None, data.get("thread") or None,
                                   data.get("from_draft") or None, data.get("aside") is True,
                                   ask_action=data.get("ask_action"), ask_request=data.get("ask_request"),
-                                  files=data.get("files") or None, re_=data.get("re") or None)
+                                  files=data.get("files") or None, re_=data.get("re") or None,
+                                  pressed_at=self.headers.get("X-Pressed-At") or data.get("pressed_at"))
             except (ValueError, KeyError, TypeError, AttributeError, LookupError) as exc:
                 raw = json.dumps({"error": str(exc)}).encode()
                 self.send_response(HTTPStatus.BAD_REQUEST)

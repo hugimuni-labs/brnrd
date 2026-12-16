@@ -32,6 +32,8 @@ struct RootView: View {
             Color.void.ignoresSafeArea()
             if model.token == nil {
                 pair
+            } else if !model.agreed {
+                consent
             } else {
                 shell
             }
@@ -66,6 +68,24 @@ struct RootView: View {
             } else {
                 Button("Cancel") { model.cancelPair() }
             }
+            Spacer()
+        }
+        .padding(24)
+    }
+
+    /// Shown once, before the board and its write box exist.
+    private var consent: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Where your messages go").font(.title2.weight(.semibold))
+            Text("What you write or share here goes to brnrd.dev, then to your own computer.")
+            Text("The agent on that computer sends it to the AI provider you set up there, such as Anthropic or OpenAI, under your own account with them.")
+            Text("brnrd.dev itself calls no AI model. You can withdraw this later in Settings.")
+                .foregroundStyle(Color.quiet)
+            Link("Privacy policy", destination: API.host.appendingPathComponent("privacy"))
+            Button("I agree") { model.agree() }
+                .buttonStyle(.borderedProminent)
+                .foregroundStyle(Color.void)
+            Button("Not now, sign out") { Task { await model.signOut() } }
             Spacer()
         }
         .padding(24)
@@ -132,6 +152,19 @@ struct RootView: View {
                     }
                 } footer: {
                     Text("Opens in Safari, where you are signed in.")
+                }
+                Section {
+                    Button("Privacy policy") {
+                        model.settings = false
+                        model.openOutside(API.host.appendingPathComponent("privacy"))
+                    }
+                    Button("Withdraw AI consent") { model.withdraw() }
+                    Button("Delete account", role: .destructive) {
+                        model.settings = false
+                        if let url = URL(string: "/account#delete-account", relativeTo: API.host) {
+                            model.openOutside(url.absoluteURL)
+                        }
+                    }
                 }
                 Section {
                     Button("Sign out", role: .destructive) {

@@ -3,6 +3,7 @@
 	import { replaceState } from '$app/navigation';
 	import { onMount, untrack } from 'svelte';
 	import { allCalls, answered } from '../calls.ts';
+	import { attemptLines } from '../overview.ts';
 	import type { Call, Goal, GoalAsk } from '../types.ts';
 	import { board } from './board.svelte.ts';
 	import { wishWord } from '../item.ts';
@@ -166,11 +167,15 @@
 						{#if goal.blocked}<em> · waits for you</em>{:else if goal.stalled}<em>
 								· stalled</em
 							>{/if}
+						{#if goal.trying?.some((t) => t.overdue)}<em> · attempt overdue</em>{/if}
 					</summary>
 					<p>
 						{tally(goal)}{#if goal.moved}
 							· last moved {goal.moved.slice(0, 16).replace('T', ' ')}Z{/if}
 					</p>
+					{#each attemptLines(goal) as line, i (i)}
+						<p class="attempt" data-attempt={line.kind}>{line.text}</p>
+					{/each}
 					{#if goal.move}
 						<p>My move · {goal.move.step}</p>
 					{/if}
@@ -268,6 +273,9 @@
 {/if}
 
 <style>
+	.attempt[data-attempt='overdue'] {
+		font-weight: 600;
+	}
 	nav {
 		display: flex;
 		gap: 0.5rem;

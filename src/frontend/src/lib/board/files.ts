@@ -4,7 +4,7 @@
 export const FILE_MAX = 10 * 1024 * 1024;
 export const FILES_MAX = 10;
 
-export type Attached = { id: string; file: File; url: string };
+export type Attached = { id: string; file: File; url: string; token?: string };
 export type Thumb = { url: string; name: string; image: boolean; size?: number };
 
 export function tooBig(file: { name: string; size: number }): string {
@@ -20,19 +20,55 @@ export function pastedName(file: File, now = new Date()): string {
 	return `screenshot-${now.toISOString().slice(0, 19).replace(/[T:]/g, '-')}.${ext}`;
 }
 
-/** Put one file; its token, or an Error whose message is the server's own words. */
-export async function putFile(base: string, file: File, fetchImpl: typeof fetch = fetch) {
-	const r = await fetchImpl(`${base}/files?name=${encodeURIComponent(file.name)}`, {
-		method: 'POST',
-		headers: { 'Content-Type': file.type || 'application/octet-stream' },
-		body: file
-	});
-	const j = await r.json().catch(() => ({}));
-	if (!r.ok || typeof j.file !== 'string')
-		throw new Error(
-			`not sent: ${file.name}: ` + (j.error || j.detail || `the server said ${r.status}`)
-		);
-	return j.file as string;
+type UploadRetry = (attempt: number) => Promise<void>;
+const GATEWAY = new Set([502, 503, 504]);
+
+/** Put one file; transient failures use the caller's send status and backoff. */
+export async function putFile(
+	base: string,
+	file: File,
+	fetchImpl: typeof fetch = fetch,
+	retry?: UploadRetry
+) {
+	for (let attempt = 0; ; attempt++) {
+		let r: Response;
+		try {
+			r = await fetchImpl(`${base}/files?name=${encodeURIComponent(file.name)}`, {
+				method: 'POST',
+				headers: { 'Content-Type': file.type || 'application/octet-stream' },
+				body: file
+			});
+		} catch (error) {
+			if (!retry || (error as Error).name === 'AbortError') throw error;
+			await retry(attempt);
+			continue;
+		}
+		if (retry && GATEWAY.has(r.status)) {
+			await retry(attempt);
+			continue;
+		}
+		const j = await r.json().catch(() => ({}));
+		if (!r.ok || typeof j.file !== 'string')
+			throw new Error(
+				`not sent: ${file.name}: ` + (j.error || j.detail || `the server said ${r.status}`)
+			);
+		return j.file as string;
+	}
+}
+
+/** Tokens stay on the selected files, including across a later press after a refusal. */
+export async function putFiles(
+	base: string,
+	files: Attached[],
+	retry: UploadRetry,
+	fetchImpl: typeof fetch = fetch
+) {
+	const tokens: string[] = [];
+	for (const attached of files) {
+		attached.token ??= await putFile(base, attached.file, fetchImpl, retry);
+		tokens.push(attached.token);
+	}
+	return tokens;
 }
 
 /** The pictures a letter sent from this page carried. The cloud's answer is the tail of the ledger id. */

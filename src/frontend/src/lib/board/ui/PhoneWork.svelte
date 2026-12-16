@@ -70,9 +70,12 @@
 
 {#snippet row(t: Thread)}
 	{@const marks = beads(t)}
+	{@const work = t.id === 'inbox' ? undefined : t.work}
 	{@const rows = threadRows(wishes, t.id)}
 	{@const headline =
-		t.blocked_on || marks[0]?.line || t.activity?.[0]?.line || t.title || t.board?.why}
+		work?.owner === 'nobody'
+			? 'no park recorded'
+			: t.blocked_on || marks[0]?.line || t.activity?.[0]?.line || t.title || t.board?.why}
 	{@const at = [t.last_at, t.letter_at, t.board?.since, t.opened_at, t.activity?.[0]?.at]
 		.filter(Boolean)
 		.sort()
@@ -93,8 +96,15 @@
 	>
 		<span class="row-head">
 			<b>{t.id === 'inbox' ? 'Main conversation' : t.id}</b>
-			<span>{stateWord(t)}</span>
 			{#if at}<time datetime={at}>{hm(at)}</time>{/if}
+		</span>
+		<span class="row-state" title={work?.title}>
+			<span
+				style:color={work?.red || work?.owner === 'nobody' ? '#e34b43' : undefined}
+				style:font-weight={work?.owner === 'nobody' ? 'bold' : undefined}
+				>{work?.line || stateWord(t)}</span
+			>{#if work?.plan}
+				<small data-work-plan>{work.plan}</small>{/if}
 		</span>
 		<span class="row-detail">
 			<span class="headline">{headline}</span>
@@ -216,6 +226,18 @@
 		color: #555;
 		font-size: 11px;
 	}
+	.row-state {
+		min-width: 0;
+		overflow-wrap: anywhere;
+		color: #222;
+		font-size: 12px;
+	}
+	.row-state small {
+		margin-left: 8px;
+		color: #777;
+		font-size: 10px;
+		white-space: nowrap;
+	}
 	.row-head b,
 	.headline {
 		overflow: hidden;
@@ -225,8 +247,10 @@
 	.row-head b {
 		color: var(--thread-colour);
 		font-size: 14px;
+		min-width: 0;
 	}
 	time {
+		flex-shrink: 0;
 		margin-left: auto;
 		white-space: nowrap;
 	}

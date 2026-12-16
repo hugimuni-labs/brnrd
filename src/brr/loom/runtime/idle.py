@@ -43,22 +43,17 @@ EVERY = 300.0
 SHOWN_ACT = 5
 HEAD = "no letter owed, fuel ahead of pace"
 _NO_GOALS = "no active goal: write one under goals/"
-_GOAL_CLOSE = ("No letter owed. Which of these goals matters most now, and what is its next move? "
-               "Make that move, or record what it waits on.")
 _GOAL_FIELDS = ("stands", "next", "now", "stake")
 _ASK = (": first name in one line what the person and you need most now, and the route there. "
         'These are inputs, not a menu: take one only if it is on that route (`wish <id> --pick "<why>"`), '
         "or say in one line what the route waits on")
-_KEEP = ("cache keepalive, fuel ahead of pace ({pace}): first name in one line what the person and you"
-         " need most now, and the shortest route there. These rows are inputs, not a menu."
-         ' Make the move on that route, log it (`wish <id> --pick "<why>"`) and work it,'
-         " or end with one line saying why not, naming what the route waits on\n")
 # Words that put a wish's next step in a person's hands; their names are added from the ledger.
 WAITS_ON = r"his|her|hers|him|he|she|the person"
 _WAKE_NOTE = re.compile(r"\[(?:Folded|Cut|the wake (?:folded|cut)) [^\]\n]*\]\n")
 # Fixed parts of a wake, and the loom's own reservation around them, recomputed at this pace
-# while the README is unchanged. A README edit busts both at once.
-_FIXED: dict[tuple, tuple[float, int]] = {}
+# while the README is unchanged. A README edit busts both at once. One slot per root and
+# thread: the next key drops the previous parts, README included.
+_CUT: dict[tuple, tuple[float, int, int | None]] = {}
 _AROUND: dict[str, tuple[tuple, float, int]] = {}
 _WAKE = None
 
@@ -348,18 +343,28 @@ def _read_goals(repo, tip: str) -> list[dict[str, str]]:
     return goals
 
 
-def goal_lines(home, now: float | None = None, *, told=None, waits=None) -> list[str]:
-    """Read landed goals. Age follows the last commit that touched each file."""
+def goal_lines(home, now: float | None = None, *, told=None, waits=None,
+               repo=None, tip: str | None = None) -> list[str]:
+    """Read landed goals. Age follows the last commit that touched each file.
+
+    ``repo`` and ``tip`` read a commit other than the home self's main. The landing
+    measures the tree about to leave, not the one already on main.
+    """
     from .lifecycle import main_tip
     from .selfrepo import git
 
-    repo = home.root / "self"
+    own = home.root / "self"
+    repo = Path(repo) if repo is not None else own
     if not is_git(repo):
         return []
     now = time.time() if now is None else now
-    tip = main_tip(repo)
+    if tip is None:
+        tip = main_tip(repo)
+    if is_git(own) and repo.resolve() == own.resolve() and tip == main_tip(own):
+        goals = active_goals(home, tip)
+    else:
+        goals = _read_goals(repo, tip)
     lines = []
-    goals = active_goals(home, tip)
     if told is not None:
         from .board import goal_progress
 
@@ -379,11 +384,26 @@ def goal_lines(home, now: float | None = None, *, told=None, waits=None) -> list
     return lines
 
 
+def _attempt_wait(goal: dict, attempt: dict) -> str:
+    """Who this attempt waits on, from the asks that block it and from its park. Empty when neither says."""
+    asks = [a for a in (goal.get("asks") or ()) if a.get("blocks") == attempt.get("wish")]
+    parts = [f"{a.get('waits', '')}: {a.get('wish', '')}"
+             for a in sorted(asks, key=lambda a: (a.get("at", ""), a.get("wish", "")))]
+    if attempt.get("park"):
+        parts.append(" ".join(str(attempt["park"]).split()))
+    if not parts:
+        return ""
+    return " · waits on " + " · ".join(parts)
+
+
 def goal_tree(goal: dict) -> list[str]:
-    """A goal's branches at a decision moment (linking step 5): what waits on the person, what is mine, what is done.
+    """A goal's branches at a decision moment (linking step 5): what waits on the person, what is mine,
+    and what we are trying with what we expect (threads/attempts).
 
     ``yours``: its open asks, oldest first, at most three. ``mine``: the first runnable step, else the
-    goal's ``now``. ``done``: its newest deliveries, at most five, newest first.
+    goal's ``now``. ``overdue`` and ``trying``: every unjudged attempt with its expectation and date,
+    and who it waits on when an ask or a park says so. ``judged``: the last three verdicts and the
+    score. A delivery is not listed: it is output, not progress.
     """
     from .wishes import _short
     out = []
@@ -396,8 +416,29 @@ def goal_tree(goal: dict) -> list[str]:
         out.append(f"  mine · ready {move['wish']}: {move['step']}")
     else:
         out.append(f"  mine · now: {goal['now']}")
-    if done := goal.get("done"):
-        out.append("  done · " + " · ".join(f"{_short(d['line'], 36)} ({d['at'][5:10]})" for d in done))
+    for t in goal.get("trying") or ():
+        moved = f" · moved {t['moved']}× before judging" if t["moved"] else ""
+        moved += f" · sent {t['sent'][5:10]}" if t.get("sent") else ""
+        wait = _attempt_wait(goal, t)
+        if t["overdue"]:
+            out.append(f"  overdue · {t['wish']}: {_short(t['line'], 50)} · expected {_short(t['expect'], 70)}"
+                       f" · by {t['by'][5:10]}{moved} · judge it: wish {t['wish']} --judge keep|change|stop{wait}")
+        else:
+            out.append(f"  trying · {t['wish']}: {_short(t['line'], 50)} · expects {_short(t['expect'], 70)}"
+                       f" · by {t['by'][5:10]} · cost {_short(t['cost'], 40)}{moved}{wait}")
+    for j in goal.get("judged") or ():
+        came = "came true" if j["hit"] else "did not come true"
+        sent = f"sent {j['sent'][5:10]}, " if j.get("sent") else ""
+        out.append(f"  {j['verdict']} · {_short(j['line'], 40)} ({sent}judged {j['at'][5:10]}): {came}; "
+                   f"{_short(j['came'], 60)}")
+    score = goal.get("score") or {}
+    if score.get("judged"):
+        out.append(f"  judged {score['judged']} · came true {score['hit']}")
+    if "trying" in goal and not goal["trying"]:
+        out.append(f"  no open attempt: what are we trying, and what do we expect? "
+                   f"wish <w-id> --goal {goal['id']} --because … --expect … --by … --cost …")
+    if goal.get("unexpected"):
+        out.append(f"  {goal['unexpected']} linked with no expectation: give each its four parts, or --goal none")
     return out
 
 
@@ -452,11 +493,9 @@ def is_goal_block(block: str) -> bool:
 
 
 def close_block(block: str, unease: str) -> str:
-    """Put unease before the inbox closing instruction."""
+    """Put unease after the block. A goal is a stop miss, not a line to read."""
     if unease:
         block += unease + "\n"
-    if is_goal_block(block):
-        block += _GOAL_CLOSE + "\n"
     return block
 
 
@@ -510,10 +549,13 @@ def render(lines: list[str], fuel: str = "") -> str:
 
 def keepalive(lines: str, value, stop_news: str, *, pace_text: str | None = None,
                share: float = 100.0) -> str:
-    """The keepalive's reason when fuel is ahead of the shell's share and the thread has acts to move."""
+    """The pace fact, the derived act rows, and the stop's news.
+
+    The instruction that used to follow the pace is gone. A goal is a stop miss.
+    """
     said = pace(value, share=share) if pace_text is None else pace_text
     kept = [line for line in lines.splitlines() if line.startswith("  - ") or line.startswith("fuel readings:")]
-    return _KEEP.replace("{pace}", said) + "".join(line + "\n" for line in kept) + stop_news
+    return f"fuel ahead of pace ({said})\n" + "".join(line + "\n" for line in kept) + stop_news
 
 
 def _seed_wake():
@@ -541,26 +583,6 @@ def _bytes_removed(original: str, rendered: str) -> int:
     return max(0, len(original.encode("utf-8")) - kept)
 
 
-def _fixed_total(wake, root: Path, thread: str, key: tuple) -> int | None:
-    slot = _FIXED.get(key)
-    if slot and time.monotonic() - slot[0] < EVERY:
-        return slot[1]
-    from .selfrepo import default_loom_part
-    # A named temp opens the process temp directory, and a boundary records that
-    # open. The other strand's temp then re-renders this one. The empty occasion
-    # stays under this home's loom/, one file per thread.
-    owed = root.parent / "loom" / "wake-owed" / (thread.replace("/", "_") or "_")
-    owed.parent.mkdir(parents=True, exist_ok=True)
-    owed.write_text("[]", encoding="utf-8")
-    try:
-        parts = wake.fixed_parts(root, thread, default_loom_part(root, thread), owed)
-    except SystemExit:
-        return None
-    total = sum(len(part.encode("utf-8")) for part in parts.values())
-    _FIXED[key] = (time.monotonic(), total)
-    return total
-
-
 def _around(home, root: Path, thread: str, facts, key: tuple) -> int:
     """Bytes ``run_wake`` reserves before the recipe fits the README: briefing, topic heads, wishes."""
     slot = _AROUND.get(thread)
@@ -586,46 +608,72 @@ def _around(home, root: Path, thread: str, facts, key: tuple) -> int:
     return base + len(extra.encode("utf-8"))
 
 
-def _readme_unease(home, facts, thread: str) -> tuple[str, str] | None:
-    """The README is cut at wake when the recipe folds or clips it and the wake still fits.
+def readme_cut(home, facts, thread: str, root: Path | None = None,
+               scratch: Path | None = None, room: Path | None = None) -> tuple[int, int, str] | None:
+    """``(cut, size, text)``: README bytes the next wake would not show, the file's size, its text.
 
-    The budget, the fold and the clip are the seed recipe's. The reservation is
-    ``run_wake``'s, measured against an empty occasion: the next letter's size
-    is not known at a quiet stop. A wake that would still refuse after the cut
-    (exit 3) is not this line; trimming the README would not deliver it.
+    The one count for the unease line and the compaction (compact.py), and the stop's
+    table's own: the wake is ``nextboot.render`` of the self's recipe at ``root`` (the
+    home's by default), never the packaged seed, and the count is ``nextboot.shape``'s.
+    The reservation is ``run_wake``'s, measured against an empty occasion: the next
+    letter's size is not known at a quiet stop. The loom parts around the recipe are
+    what ``room`` received at its last wake (``nextboot.reserved``); without one, rebuilt
+    here (:func:`_around`). ``scratch`` holds the part, the occasion and the core, the
+    home's loom/ by default (a body cannot write there: its room's port/). One render
+    per README and recipe budget in ``EVERY``. None when it cannot be measured, or when the
+    recipe refuses the wake (exit 3): trimming the README would not deliver it.
     """
-    root = home.root / "self"
+    import subprocess
+
+    from .nextboot import recipe_limit, render, reserved, shape
+    root = Path(root) if root is not None else home.root / "self"
     path = root / "threads" / thread / "README.md"
     try:
         text = path.read_text(encoding="utf-8")
         stat = path.stat()
     except (OSError, UnicodeDecodeError):
         return None
-    wake = _seed_wake()
-    try:
-        limit = wake.budget()
-    except SystemExit:
-        return None
-    key = (str(root), thread, stat.st_mtime_ns, stat.st_size)
-    total = _fixed_total(wake, root, thread, key)
-    if total is None:
-        return None
-    recipe_limit = max(0, limit - _around(home, root, thread, facts, key))
-    excess = total - recipe_limit
-    if excess <= 0:
-        return None
     size = len(text.encode("utf-8"))
-    folded = wake.fold(text, excess)
-    saved = size - len(folded.encode("utf-8"))
-    rest = excess - saved
-    rendered = wake.clip(folded, rest, recipe_limit) if rest > 0 else folded
-    if total - size + len(rendered.encode("utf-8")) > recipe_limit:
+    key = (str(root), thread, stat.st_mtime_ns, stat.st_size)
+    around = reserved(room)
+    if around is None:
+        around = _around(home, root, thread, facts, key)
+    try:
+        limit = recipe_limit(root, around)
+    except ValueError:
         return None
-    cut = _bytes_removed(text, rendered)
-    if cut <= 0:
+    slot = _CUT.get(key)
+    if slot and slot[1] == limit and time.monotonic() - slot[0] < EVERY:
+        cut = slot[2]
+    else:
+        loom = Path(scratch) if scratch is not None else home.root / "loom"
+        work = loom / "wake-next" / (thread.replace("/", "_") or "_")
+        try:
+            wake, refused = render(room, thread, around, clone=root, scratch=work)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return None
+        cut = None if refused else shape(wake, thread, text).cut
+        for old in [item for item in _CUT if item[:2] == key[:2] and item != key]:
+            del _CUT[old]
+        _CUT[key] = (time.monotonic(), limit, cut)
+    return None if cut is None else (cut, size, text)
+
+
+def _readme_unease(home, facts, thread: str, room=None) -> tuple[str, str] | None:
+    """The README is cut at wake when the recipe folds or clips it and the wake still fits.
+
+    The line names what a compaction of its biggest dated section would free and
+    the command (compact.hint), and stays at every stop until the cut is gone.
+    """
+    found = readme_cut(home, facts, thread, room=Path(room) if room else None)
+    if not found or found[0] <= 0:
         return None
+    cut, size, text = found
+    from .compact import hint
+    more = hint(text, cut, thread)
+    more = f" {more[0].upper()}{more[1:]}" if more else ""
     return (f"readme:{thread}",
-            f"unease: cut {cut} of {size} README bytes at wake. Whole on disk.")
+            f"unease: cut {cut} of {size} README bytes at wake. Whole on disk.{more}")
 
 
 def _who(home, head: str) -> str:
@@ -689,7 +737,7 @@ def unease(home, facts, thread: str, room, now: float | None = None) -> tuple[st
     """
     from .home import HOME_THREAD
     now = time.time() if now is None else now
-    found = _readme_unease(home, facts, thread)
+    found = _readme_unease(home, facts, thread, room)
     if found:
         return found
     if thread == HOME_THREAD:

@@ -16,6 +16,7 @@ from brr.grok_usage import LOCAL_KEY_EXPIRED
 
 from .adapters import resolve
 from .home import atomic_write
+from .providers import PROVIDERS, configured
 from .selfrepo import _env_without_pin
 from .tick_inputs import input_stat, once, read_json
 
@@ -39,6 +40,9 @@ def shells(home):
         if root.is_dir():
             names.update(p.name for p in root.iterdir() if p.is_dir())
     for name in sorted(names):
+        # A provider is a shell only once its key is named.
+        if name in PROVIDERS and not configured(home, name):
+            continue
         try:
             folder = resolve(home, name)
         except ValueError:
@@ -94,6 +98,7 @@ def _refresh(path, script, after=0) -> None:
         claim.flush()
         attempted = True
         env = _env_without_pin()
+        env["BRNRD_GAUGE_HOME"] = str(path.parents[2])
         env["PYTHONPATH"] = str(Path(__file__).resolve().parents[3]) + os.pathsep + env.get("PYTHONPATH", "")
         proc = subprocess.Popen([str(script)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                 env=env, start_new_session=True)

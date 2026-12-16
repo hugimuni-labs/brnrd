@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { AccountActionError, deleteAccount } from './account';
 
 	// Art 17 erasure, tucked at the foot of §4 "account" rather than beside
@@ -14,6 +15,13 @@
 	let busy = $state(false);
 	let error = $state<string | null>(null);
 	let done = $state(false);
+
+	// The iPhone app links to `/account#delete-account`. This block renders after the account
+	// has loaded, too late for the browser's own jump to the anchor.
+	let box: HTMLDivElement;
+	onMount(() => {
+		if (window.location.hash === '#delete-account') box.scrollIntoView();
+	});
 
 	let matches = $derived(githubLogin !== null && typed === githubLogin);
 
@@ -35,7 +43,7 @@
 	}
 </script>
 
-<div class="mt-6 border border-stone-800 p-4">
+<div bind:this={box} id="delete-account" class="mt-6 border border-stone-800 p-4">
 	<p class="font-mono text-[11px] tracking-wide text-ink-quiet uppercase">danger zone</p>
 	{#if !open}
 		<button

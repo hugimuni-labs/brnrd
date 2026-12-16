@@ -170,7 +170,7 @@ def test_reading_the_owed_letter_is_never_refused(tmp_path, monkeypatch, tool, a
 def test_a_body_woken_by_a_person_hears_them_first(tmp_path, monkeypatch):
     """The boot says plainly that a person is talking over a chat, before the queue."""
     room, _ = setup_boundary(tmp_path, monkeypatch, 5, body='are you there?')
-    for name in ('_left', '_people', '_take_later'):
+    for name in ('_left', '_people'):
         monkeypatch.setattr(jack, name, lambda *a: '')
     wake = jack.execute('start', room, '{}')
     lines = wake.splitlines()

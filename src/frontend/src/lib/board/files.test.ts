@@ -1,6 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FILE_MAX, blobThumbs, label, pastedName, putFile, thumbsFor, tooBig } from './files.ts';
+import {
+	FILE_MAX,
+	blobThumbs,
+	label,
+	pastedName,
+	putFile,
+	putFiles,
+	thumbsFor,
+	tooBig
+} from './files.ts';
 
 test('tooBig: up to 10 MB passes; past it, a line that names the file and the cap', () => {
 	assert.equal(tooBig({ name: 'a.png', size: FILE_MAX }), '');
@@ -64,4 +73,80 @@ test('blobThumbs: a reloaded letter draws its pictures from the server, by sha o
 	);
 	assert.deepEqual(blobThumbs(undefined, '/v1/loom'), []);
 	assert.equal(label('video/mp4', 0), 'video');
+});
+
+test('putFiles retries an unanswered file, keeps earlier tokens across sends', async () => {
+	const files = ['first.png', 'second.png'].map((name) => ({
+		id: name,
+		file: new File(['x'], name),
+		url: ''
+	}));
+	const seen: string[] = [];
+	const attempts: number[] = [];
+	const fetcher = (async (url: string) => {
+		seen.push(url);
+		if (seen.length === 2) throw new TypeError('Load failed');
+		return new Response(
+			JSON.stringify({
+				file: url.endsWith('first.png') ? 'first-token' : 'second-token'
+			})
+		);
+	}) as unknown as typeof fetch;
+	const retry = async (attempt: number) => {
+		attempts.push(attempt);
+	};
+	assert.deepEqual(await putFiles('/v1/loom', files, retry, fetcher), [
+		'first-token',
+		'second-token'
+	]);
+	assert.deepEqual(attempts, [0]);
+	assert.equal(seen.filter((url) => url.endsWith('first.png')).length, 1);
+	assert.equal(seen.filter((url) => url.endsWith('second.png')).length, 2);
+	assert.deepEqual(await putFiles('/v1/loom', files, retry, fetcher), [
+		'first-token',
+		'second-token'
+	]);
+	assert.equal(seen.length, 3, 'a later send reuses both successful tokens');
+});
+
+for (const status of [502, 503, 504])
+	test(`putFile retries HTTP ${status} once the gateway recovers`, async () => {
+		let calls = 0;
+		const attempts: number[] = [];
+		const fetcher = (async () =>
+			++calls === 1
+				? new Response('', { status })
+				: new Response('{"file":"token"}')) as typeof fetch;
+		assert.equal(
+			await putFile('/v1/loom', new File(['x'], 'shot.png'), fetcher, async (n) => {
+				attempts.push(n);
+			}),
+			'token'
+		);
+		assert.equal(calls, 2);
+		assert.deepEqual(attempts, [0]);
+	});
+
+test('putFiles preserves earlier success when another file gets a 4xx refusal', async () => {
+	const files = ['first.png', 'second.png'].map((name) => ({
+		id: name,
+		file: new File(['x'], name),
+		url: ''
+	}));
+	let calls = 0;
+	let retries = 0;
+	const fetcher = (async () =>
+		++calls === 2
+			? new Response('{"detail":"file refused"}', { status: 413 })
+			: new Response('{"file":"token"}')) as typeof fetch;
+	const retry = async () => {
+		retries++;
+	};
+	await assert.rejects(
+		putFiles('/v1/loom', files, retry, fetcher),
+		/not sent: second.png: file refused/
+	);
+	assert.equal(retries, 0);
+	assert.deepEqual(await putFiles('/v1/loom', files, retry, fetcher), ['token', 'token']);
+	assert.equal(calls, 3, 'first file is not put again after second file was refused');
 });

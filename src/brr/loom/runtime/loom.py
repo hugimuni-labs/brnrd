@@ -398,10 +398,15 @@ def _build_wake(home, strand, gen, clone, thread, rows, part, owed_path, part_pa
     except Exception as exc:  # noqa: BLE001 - a recipe that hangs or the loom's own fault
         broken = f"{type(exc).__name__}: {exc}"
     # The body that boots on the minimal wake is who repairs the recipe.
-    from .selfrepo import minimal_wake
+    from .selfrepo import minimal_wake, wake_floor
     atomic_write(owed_path, json.dumps(rows))
     atomic_write(part_path, part)
-    core, occasion = minimal_wake(clone, thread, owed_path, part_path, repo_file, broken, home)
+    try:
+        floor = wake_floor(home, thread)
+    except Exception as exc:  # noqa: BLE001 - a floor that cannot be read still boots
+        _log(home, f"start {strand}: floor unreadable ({exc})")
+        floor = ""
+    core, occasion = minimal_wake(clone, thread, owed_path, part_path, repo_file, broken, home, floor)
     atomic_write(core_path, core)
     atomic_write(core_path.with_name("sizes.json"), json.dumps({
         "total": len((core + occasion).encode("utf-8")),
@@ -439,18 +444,15 @@ def _cut_letters(home, strand, gen, rows, folder):
     return out
 
 
-def _record_sizes(home, room, strand, gen, thread, wake, *, deferred=False):
+def _record_sizes(home, room, strand, gen, thread, wake):
     """``wake.sizes``, the wake gauge's fact for this boot; a failure costs the fact, never the wake."""
     try:
         sizes = json.loads((room / "port" / "sizes.json").read_text())
         total = len(wake.encode("utf-8"))
         parts = dict(sizes["parts"])
-        if deferred:
-            name = ("carry" if total < sizes["total"] and
-                    total < parts.get("core", 0) + parts.get("briefing", 0) + parts.get("held", 0)
-                    else "recipe")
-            parts = {key: size for key, size in parts.items() if key in {"core", "held"}}
-            parts[name] = total - sum(parts.values())
+        # A carry the Loom part shows cut also opens the wake whole, on top of the recipe's count.
+        if extra := total - sum(parts.values()):
+            parts["carry"] = extra
         data = {"thread": thread, "strand": strand, "gen": gen,
                 "budget": int(os.environ.get("LOOM_BUDGET_BYTES") or 24000),
                 "total": total, "parts": parts}
@@ -878,18 +880,12 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
     amended = any(line.startswith("After the molt, ") for line in context_note.splitlines())
     first = ordered_letters[0] if ordered_letters else None
     person_letter = first.id if first is not None and is_person(first) else ""
-    core, occasion, later = _wake_opening(core, occasion, gone, carry, cost,
-                                         owed=owed or amended, hand=jack == "hand",
-                                         person_letter=person_letter)
-    _record_sizes(home, room, strand, gen, thread, core + occasion, deferred=bool(later))
-    atomic_write(core_path, core)
-    later_path = room / "port" / "later.md"
-    if later:
-        atomic_write(later_path, later)
-    else:
-        later_path.unlink(missing_ok=True)
-    atomic_write(room / "port" / "occasion.md", occasion)
-    atomic_write(room / "port" / "wake.md", core + occasion)
+    built = occasion
+    core, occasion = _wake_opening(core, occasion, gone, carry, cost,
+                                  owed=owed or amended, hand=jack == "hand",
+                                  person_letter=person_letter)
+    _record_sizes(home, room, strand, gen, thread, core + occasion)
+    write_wake(room, core, built, occasion)
     from .threads import thread_table
     state = fold(facts)
     shown = state.shown.get(strand, set())
@@ -915,9 +911,27 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
     return room
 
 
-def _wake_opening(core, occasion, gone, carry, cost, *, owed, hand, person_letter=""):
-    from .selfrepo import hold_back
+def write_wake(room: Path, core: str, built: str, occasion: str) -> None:
+    """The port's wake files from ``_wake_opening``'s ``(core, occasion)``.
 
+    ``wake.md`` is what the body is started on, and all of it: nothing waits for the first
+    boundary, whose text a shell may cut (Claude Code keeps 2 KB of a hook's output over
+    about 10,000 characters). ``received.md`` is the same wake in the order the recipe and
+    the loom built it (``built``, before the opening moved the mail and the carry to the
+    front). A carry that opens the wake whole while the Loom part shows it cut is in
+    ``received.md`` once, as the Loom part shows it.
+    """
+    port = Path(room) / "port"
+    atomic_write(port / "core.md", core)
+    atomic_write(port / "occasion.md", occasion)
+    atomic_write(port / "wake.md", core + occasion)
+    from .port import RECEIVED
+    atomic_write(port / RECEIVED, core + built)
+
+
+def _wake_opening(core, occasion, gone, carry, cost, *, owed, hand, person_letter=""):
+    """``(core, occasion)`` with what comes first moved to the front: a person's letter, else
+    the carry after the goals. Every other part follows, in the recipe's order."""
     receipt = cost + "\n" if cost else ""
     occasion = occasion.removeprefix(receipt)
     mail = ""
@@ -939,13 +953,10 @@ def _wake_opening(core, occasion, gone, carry, cost, *, owed, hand, person_lette
             initial = receipt + held + opening
             if hand:
                 initial += '\nCall `"$BRNRD_JACK" --event start` to read the room.\n'
-            return core, initial, rest
+            return core, initial + rest
         if opening in occasion:
             occasion = opening + occasion.replace(opening, "", 1)
-    if owed or carry:
-        return core, mail + receipt + occasion, ""
-    kept, later = hold_back(occasion)
-    return core, receipt + kept, later
+    return core, mail + receipt + occasion
 
 
 def _port_files(room: Path) -> list[Path]:
@@ -960,9 +971,14 @@ def _collect_exit(body: Body) -> int | None:
     if body.proc is None:
         return None
     try:
-        return body.proc.wait(timeout=0.1)
+        code = body.proc.wait(timeout=0.1)
     except subprocess.TimeoutExpired:
         pass
+    else:
+        # The body exited on its own; anything it left in its own process group
+        # is now an orphan, not a job (jobs run in their own sessions).
+        _end_group(body.proc.pid)
+        return code
     try:
         # Continue, then kill, so a stopped member of this group does not stay in state T.
         os.killpg(body.proc.pid, signal.SIGCONT)
@@ -1108,7 +1124,8 @@ def _end_group(pid: int) -> None:
     deadline = time.monotonic() + 0.4
     while time.monotonic() < deadline:
         try:
-            os.kill(pid, 0)
+            # The group outlives its leader while any member is still there.
+            os.killpg(pid, 0)
         except OSError:
             break
         time.sleep(0.05)
@@ -2075,7 +2092,9 @@ def _park_notice(home, facts, thread, leased, park, letters, *, held=False):
 
 
 def _subscription_name(shell):
-    return {"claude": "Claude", "codex": "Codex", "grok": "Grok", "vibe": "Vibe"}.get(shell, shell)
+    return {"claude": "Claude", "codex": "Codex", "grok": "Grok", "vibe": "Vibe",
+            "anthropic-api": "Anthropic API", "opencode-go": "OpenCode Go",
+            "deepseek": "DeepSeek", "openrouter": "OpenRouter"}.get(shell, shell)
 
 
 def _continue_targets(home, facts, thread, leased):

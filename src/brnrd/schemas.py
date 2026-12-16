@@ -619,6 +619,7 @@ class LoomLetterPost(BaseModel):
     verdict: Literal["agree", "correct"] | None = None
     delivery_id: str | None = Field(default=None, pattern=r"^wish\.result:[A-Za-z0-9_.:-]{1,128}$")
     from_draft: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    pressed_at: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$", max_length=24)
     # Held send, aside: the loom opens a small thread of its own for it, never the inbox (brr aside.py).
     aside: bool = False
     # The ledger id of the letter this one answers: the loom binds it as a chat's reply (connector.reply_for_letter).

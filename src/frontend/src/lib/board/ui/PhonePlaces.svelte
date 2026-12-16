@@ -2,6 +2,7 @@
 	import Mark from '../../Mark.svelte';
 	import { placeWord, type PlaceMark } from '../../marks.ts';
 	import { placesOrder } from '../focus.ts';
+	import { attemptSummary } from '../overview.ts';
 	import YoursCard from './YoursCard.svelte';
 	import Made from './Made.svelte';
 	import { isSent, madeFromView, madeRows, type MadeRow } from '../made.ts';
@@ -10,9 +11,6 @@
 	let { place = $bindable(), picked = $bindable() }: { place: PlaceMark; picked: string | null } =
 		$props();
 	const b = board();
-	// Inside the iPhone app (apps/ios BoardWeb.swift) the board is the whole app: the app's own settings (alerts,
-	// sign-out) open from the first screen. A browser has no `brnrdApp` and shows no such button.
-	const app = (globalThis as unknown as { brnrdApp?: { settings: () => void } }).brnrdApp;
 	let oldestFirst = $state(false);
 	let copyStatus = $state('');
 	async function copyStep(step: string) {
@@ -93,9 +91,6 @@
 			{#if tab !== place && b.counts[tab]}<em class="new">{b.counts[tab]} new</em>{/if}
 		</button>
 	{/each}
-	{#if app}<button type="button" class="app-settings" onclick={() => app.settings()}
-			>Settings</button
-		>{/if}
 </nav>
 {#if place === 'yours'}
 	<div class="messages phone-feed" aria-label="Yours">
@@ -122,6 +117,7 @@
 				<b><Mark m={{ kind: 'goal', state: 'one' }} /> {goal.id}</b>
 				<span class="goal-stands">{goal.stands || goal.now}</span>
 				<small>{goal.moved ? age(goal.moved) + ' · ' : ''}you {count(goal.id)}</small>
+				{#if attemptSummary(goal)}<span class="goal-attempts">{attemptSummary(goal)}</span>{/if}
 			</button>
 		{/each}
 		{#each visibleGroups as { goal, rows }, index (goal)}
@@ -202,10 +198,13 @@
 		border-color: #222;
 		font-weight: 700;
 	}
-	.phone-places .app-settings {
-		flex: 0 0 auto;
-		border-color: transparent;
-		color: #666;
+	/* The row holds the places only, at equal width; the iPhone app's Settings is behind the top row's account. */
+	@media (max-width: 799px) {
+		.phone-places {
+			flex-wrap: wrap;
+			gap: 4px;
+			padding: 6px;
+		}
 	}
 	.phone-places .new {
 		font-style: normal;
@@ -257,6 +256,12 @@
 		align-self: center;
 	}
 	.phone-goal small {
+		color: #555;
+	}
+	.goal-attempts {
+		grid-row: 3;
+		grid-column: 1 / -1;
+		font-size: 12px;
 		color: #555;
 	}
 	.phone-feed .clear {

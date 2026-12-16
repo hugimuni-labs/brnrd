@@ -16,7 +16,6 @@ import re
 import subprocess
 import time
 from datetime import datetime, timezone
-from io import StringIO
 from pathlib import Path
 
 from .home import home_of_room
@@ -39,13 +38,30 @@ ANSWER = ('Answer with `brnrd runtime molt --carry <file>` '
           'or `brnrd runtime hold --why "<what would die, by name>"`.')
 
 
+def molt_part(clone: Path, thread: str, received: Path | None, handover: str) -> str:
+    """The loom part the next body boots with: ``handover`` in place of the previous one,
+    in front of the received part from its strand line on (else the default part)."""
+    from .selfrepo import default_loom_part
+
+    part = default_loom_part(clone, thread)
+    if received is not None and received.is_file():
+        # The predecessor's handover is replaced at every wake.
+        current = received.read_text(encoding="utf-8")
+        offset = ("\n" + current).find(f"\nstrand {clone.parent.name} · thread {thread}")
+        if offset >= 0:
+            part = current[offset:]
+    return handover + part
+
+
 def wake_preview(room: Path, why: str, carry: str | None, carry_path: Path | None) -> str:
-    """Read the current wake inputs with the new handover and an empty occasion."""
+    """The next boot with this carry in place of the loom part: every part, its bytes and
+    state, the README's sections, the total against the budget (``nextboot.full``)."""
     from .jack import _state
     from .ledger import read_facts
     from .home import strand_of_room
+    from .nextboot import full
     from .project import sender_threads
-    from .selfrepo import run_wake, wake_budget
+    from .selfrepo import resolve_clone, wake_budget
 
     lines = []
     try:
@@ -59,18 +75,13 @@ def wake_preview(room: Path, why: str, carry: str | None, carry_path: Path | Non
                          f"{CARRY_BUDGET_SHARE:.0%} share ({size} of {cap} bytes).")
     try:
         thread = sender_threads(read_facts(home_of_room(room)))[strand_of_room(room)]
-        port = room / "port"
-        part, repos = port / "loom.md", port / "repos"
         now = datetime.now(timezone.utc)
         context = int(_state(room).get("context") or 0)
         count = f", at {context // 1000}k" if context else ""
         handover = f"Molted at {now:%H:%M}Z{count}. Carried across:\n"
         handover += (carry if carry is not None else why).removesuffix("\n") + "\n"
-        output = StringIO()
-        if run_wake(room, thread, loom_part=part if part.is_file() else None,
-                    repos=repos if repos.is_file() else None, stdout=output,
-                    stderr=subprocess.DEVNULL, preview_handover=handover) == 0:
-            lines.extend(output.getvalue().splitlines())
+        part = molt_part(resolve_clone(room), thread, room / "port" / "loom.md", handover)
+        lines.extend(full(room, thread, part).splitlines())
     except Exception:  # noqa: BLE001 - a reading never prevents a molt
         pass
     return "".join(line + "\n" for line in lines)
