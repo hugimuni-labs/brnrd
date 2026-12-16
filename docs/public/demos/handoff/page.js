@@ -3,6 +3,7 @@ import {
   saveSetup,
   forgetSetup,
   withoutKey,
+  defaultMaxTokens,
   EU_OTARI,
   OTARI,
 } from "./settings.js";
@@ -181,6 +182,13 @@ $("settings-form").onsubmit = (event) => {
     );
   }
 };
+let lastModelDefault = defaultMaxTokens($("model").value);
+$("model").addEventListener("input", () => {
+  const nextDefault = defaultMaxTokens($("model").value);
+  if ($("max-tokens").value === String(lastModelDefault))
+    $("max-tokens").value = String(nextDefault);
+  lastModelDefault = nextDefault;
+});
 $("api-key").addEventListener("input", () => {
   if ($("api-key").value.startsWith("otk_"))
     $("router").value = $("api-key").value.startsWith("otk_v1_eu_")
@@ -246,6 +254,7 @@ try {
     $("router").value = setup.router;
     $("model").value = setup.model;
     $("max-tokens").value = setup.maxTokens;
+    lastModelDefault = defaultMaxTokens(setup.model);
   }
   $("start").disabled = false;
   $("status").textContent = prefix() + "Ready.";

@@ -315,3 +315,50 @@ test('scripted replay works off loopback with zero provider or peer requests and
 	deepEqual(contacts, []);
 	await publicPage.close();
 });
+
+test('after a decline, clearing the local run and starting again reaches the model', async () => {
+	await page.goto(`${origin}/brnrd/demos/handoff/?harness=1`);
+	await page.evaluate(() => localStorage.clear());
+	await page.reload();
+	await page.locator('#start').click();
+	await page.getByRole('button', { name: 'Decline contact', exact: true }).click();
+	await page.waitForFunction(() =>
+		document.querySelector('#status').textContent.startsWith('Stopped:')
+	);
+	ok((await page.evaluate(() => window.handoff.engine.inference.calls)) > 0);
+	// A second start in the same page resets declined and reaches the model again.
+	await page.locator('#start').click();
+	await page.getByRole('button', { name: 'Allow this contact', exact: true }).waitFor();
+	await page.getByRole('button', { name: 'Decline contact', exact: true }).click();
+	await page.waitForFunction(() =>
+		document.querySelector('#status').textContent.startsWith('Stopped:')
+	);
+	// Clear local run reloads the document; a fresh run reaches the model again.
+	const loaded = page.waitForEvent('load');
+	await page.locator('#clear').click();
+	await loaded;
+	await page.waitForFunction(
+		() => window.handoff?.engine && !document.getElementById('start').disabled
+	);
+	await page.locator('#start').click();
+	await page.getByRole('button', { name: 'Allow this contact', exact: true }).waitFor();
+	await page.getByRole('button', { name: 'Decline contact', exact: true }).click();
+	await page.waitForFunction(() =>
+		document.querySelector('#status').textContent.startsWith('Stopped:')
+	);
+	deepEqual(errors, []);
+});
+
+test('max_tokens default follows the model and keeps a manual value', async () => {
+	await page.goto(`${origin}/brnrd/demos/handoff/`);
+	await page.locator('#settings-form').evaluate((form) => (form.closest('details').open = true));
+	equal(await page.locator('#max-tokens').inputValue(), '2048');
+	await page.locator('#model').fill('alibaba/qwen3-14b');
+	equal(await page.locator('#max-tokens').inputValue(), '1024');
+	await page.locator('#model').fill('alibaba/qwen3.8-flash');
+	equal(await page.locator('#max-tokens').inputValue(), '2048');
+	await page.locator('#model').fill('alibaba/qwen3-14b');
+	await page.locator('#max-tokens').fill('1500');
+	await page.locator('#model').fill('alibaba/qwen3.8-flash');
+	equal(await page.locator('#max-tokens').inputValue(), '1500');
+});

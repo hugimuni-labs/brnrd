@@ -1,4 +1,4 @@
-import { withoutKey } from './settings.js';
+import { withoutKey, defaultMaxTokens } from './settings.js';
 // Handoff adapter. Reference interpreter remains unchanged; policies are ours.
 import { Engine } from './runtime/engine.js';
 import { AgentNetwork, validateNetwork } from './runtime/kernel.js';
@@ -102,7 +102,7 @@ export class HandoffEngine extends Engine {
 			modelOverride: options.setup?.model
 		});
 		this.mode = options.mode || 'real';
-		this.maxTokens = options.setup?.maxTokens || 1024;
+		this.maxTokens = options.setup?.maxTokens || defaultMaxTokens(options.setup?.model);
 		const secret = options.setup?.key;
 		const emit = this.trace._emit.bind(this.trace);
 		this.trace._emit = (event) => emit(withoutKey(event, secret));
@@ -119,6 +119,8 @@ export class HandoffEngine extends Engine {
 		}, composition);
 	}
 	async runTurn(userText, options = {}) {
+		// A new turn may start after a declined run and Clear local run. Reset first.
+		this.declined = false;
 		// An answered question resumes the saved capsule. Offer only the save tool so the
 		// model cannot repeat evidence or re-ask consent, which would spend the call budget.
 		if (typeof userText !== 'string' || !userText.startsWith('RESUME:') || !this.top?.network)

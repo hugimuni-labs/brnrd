@@ -76,3 +76,8 @@ export function redactedStream(key, emit) {
     if (ready) emit(ready);
   };
 }
+// Default output budget per model: the flash model needs 2048 to finish its
+// save_handoff tool call; the smaller models stay at the 1024 default.
+export function defaultMaxTokens(model) {
+  return String(model || "").trim() === "alibaba/qwen3.8-flash" ? 2048 : 1024;
+}
