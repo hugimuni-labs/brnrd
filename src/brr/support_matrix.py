@@ -129,23 +129,27 @@ class Door:
     # dashboard) — the one legitimate case where "no cloud_settings" means
     # "trivially always live" rather than "no confirmed identity yet".
     is_brnrd_dev: bool = False
+    carrier: str = ""
 
 
 DOORS: tuple[Door, ...] = (
     Door(
         "telegram",
         "Telegram",
+        carrier="direct Telegram gate or managed cloud gate",
         shipped=lambda: _module_shipped("brr.gates.telegram"),
         cloud_settings=("telegram_bot_token", "telegram_bot_username"),
     ),
     Door(
         "slack",
         "Slack",
+        carrier="self-hosted Slack gate",
         shipped=lambda: _module_shipped("brr.gates.slack"),
     ),
     Door(
         "github",
         "GitHub",
+        carrier="GitHub gate or managed GitHub App",
         tag="notifications",
         shipped=lambda: _module_shipped("brr.gates.github"),
         cloud_settings=("github_app_id", "github_app_private_key_b64"),
@@ -153,11 +157,13 @@ DOORS: tuple[Door, ...] = (
     Door(
         "dashboard",
         "Web dashboard",
+        carrier="built-in web control surface",
         is_brnrd_dev=True,
     ),
     Door(
         "whatsapp",
         "WhatsApp",
+        carrier="managed cloud gate; no standalone WhatsApp gate",
         shipped=_whatsapp_shipped,
         cloud_settings=(
             "whatsapp_access_token",
@@ -167,6 +173,7 @@ DOORS: tuple[Door, ...] = (
     Door(
         "signal",
         "Signal",
+        carrier="self-hosted Signal gate",
         shipped=lambda: _module_shipped("brr.gates.signal"),
     ),
 )
@@ -302,6 +309,8 @@ def public_catalog() -> dict[str, Any]:
     """Build-time facts only; hosted availability still comes from Settings."""
     return {
         "shells": shell_catalog(),
+        "gates": gate_names(),
+        "gates": gate_names(),
         "providers": provider_catalog(),
         "doors": [
             {"slug": d.slug, "label": d.label, **({"tag": d.tag} if d.tag else {})}
@@ -452,6 +461,15 @@ def provider_catalog() -> list[dict[str, Any]]:
             "url": provider.url,
             "usageUrl": provider.usage_url,
             "budgetUsd": provider.budget_usd,
+            "runsOn": provider.runs_on or provider.name,
+            "fuelReading": (
+                provider.fuel_reading
+                or (
+                    "provider usage endpoint"
+                    if provider.usage_url
+                    else "recorded requests this calendar month against `budget_usd` ({budget:g})"
+                )
+            ).format(budget=provider.budget_usd),
         }
         for provider in providers.PROVIDERS.values()
     ]
@@ -486,3 +504,20 @@ def self_hosted_labels(*, diagram: bool = False) -> list[str]:
         for d in DOORS
         if d.shipped()
     ]
+
+
+INSTALL_ROUTES["legacy-uv"] = {
+    "label": "Retired uv install",
+    "command": "uv tool install brnrd",
+    "retired": True,
+}
+INSTALL_ROUTES["npx-command"] = {
+    "label": "One-off launcher command",
+    "command": "npx brnrd <command>",
+}
+
+
+def gate_names() -> list[str]:
+    from .gates import BUILTIN_GATES
+
+    return list(BUILTIN_GATES)

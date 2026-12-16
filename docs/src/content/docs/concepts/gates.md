@@ -3,24 +3,34 @@ title: Gates & authorization
 description: Understand how channels reach the daemon and who can trigger work today.
 ---
 
-A gate carries requests and replies between a channel and the daemon on your
-machine. A channel is the place you message from; one gate can carry several
-channels. Use `brnrd gate list` to inspect configured gates.
+A gate is the door between a channel and the daemon on your machine. Telegram,
+Slack, GitHub, Signal, and the managed cloud path carry requests in and
+replies out. The dashboard is another way to watch and steer the same local
+work.
+
+**Gate and channel are not the same list.** A gate is a thing brnrd runs — it
+polls, authorizes, and writes events; `brnrd gate list` names the five. A
+channel is what you actually message from, and one gate can carry several:
+the managed cloud gate carries Telegram *and* WhatsApp. So WhatsApp is a
+supported channel with no gate of its own, and Telegram can reach you two
+ways — direct (a bot token on your machine) or managed (through brnrd.dev).
+
+While a run is active, its portals carry the live progress card, interim
+replies, follow-up messages, and final handoffs. That makes a long task
+observable and correctable instead of silent.
 
 <!-- support:doors -->
-| Self-hosted door | Code shipped | Hosted configuration |
-| --- | --- | --- |
-| Telegram | yes | deployment dependent |
-| Slack | yes | self-hosted only |
-| GitHub | yes | deployment dependent |
-| Web dashboard | yes | built in |
-| WhatsApp | yes | deployment dependent |
-| Signal | yes | self-hosted only |
+| Door | Carried by | Code shipped | Hosted configuration |
+| --- | --- | --- | --- |
+| Telegram | direct Telegram gate or managed cloud gate | yes | deployment dependent |
+| Slack | self-hosted Slack gate | yes | self-hosted only |
+| GitHub | GitHub gate or managed GitHub App | yes | deployment dependent |
+| Web dashboard | built-in web control surface | yes | built in |
+| WhatsApp | managed cloud gate; no standalone WhatsApp gate | yes | deployment dependent |
+| Signal | self-hosted Signal gate | yes | self-hosted only |
 
 Code shipped does not mean configured or healthy. Each self-hosted door needs its own setup; brnrd.dev reports its current hosted configuration separately.
 <!-- /support -->
-
-For the loom, reach is grouped by who owns the messaging identity:
 
 <!-- support:reach -->
 **Hosted identities:** Telegram: Message the shared brnrd bot; brnrd.dev relays the letter to the loom on your machine. WhatsApp: Message the brnrd number; brnrd.dev relays the letter to the loom on your machine.
@@ -31,10 +41,6 @@ For the loom, reach is grouped by who owns the messaging identity:
 
 **Control:** Web dashboard: Your resident’s threads and receipts on brnrd.dev.
 <!-- /support -->
-
-While a run is active, its portals carry the live progress card, interim
-replies, follow-up messages, and final handoffs. That makes a long task
-observable and correctable instead of silent.
 
 ## Authorization today
 

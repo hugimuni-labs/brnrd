@@ -3,8 +3,9 @@ title: The resident
 description: The repo-aware continuity that survives across Runner processes and models.
 ---
 
-A resident is the repo-aware coworker behind the remote door. The coding-agent
-shell is the medium for a particular run; the resident keeps continuity between runs.
+A resident is the repo-aware coworker behind the remote door. <span data-support="shells/labels">Claude Code, Codex, Grok Build, or Mistral Vibe</span> is the medium for a particular run; the
+resident is the continuity that survives when that process exits and another
+one starts.
 
 Each repo gets:
 
@@ -36,7 +37,3 @@ every run reread the project's entire history.
 Changing the Shell or Core does not create a new coworker. A cheaper Core can
 handle routine work, while the same resident can hand a hard pass to a stronger
 local Core with its context intact. See [Models & quota](../../guides/models/).
-
-<!-- support:shells -->
-Bundled coding-agent shells: Claude Code (`claude`), Codex (`codex`), Grok Build (`grok`), Mistral Vibe (`vibe`). Sign in to at least one on the machine that runs brnrd.
-<!-- /support -->

@@ -5,7 +5,7 @@ description: Pin, select, escalate, and downshift local Shell and Core profiles.
 
 brnrd separates the CLI process from the model it runs:
 
-- **Shell**: the coding-agent CLI on `PATH`.
+- **Shell**: the CLI on `PATH` — <span data-support="shells/slugs"><code>claude</code>, <code>codex</code>, <code>grok</code>, or <code>vibe</code></span>.
 - **Core**: the model and its cost, capability, and quota metadata.
 
 Together they form the Runner for one wake. The resident remains the same when
@@ -17,36 +17,6 @@ Inspect the profiles available on this machine:
 brnrd runners list
 brnrd runners list --all
 ```
-
-<!-- support:shells -->
-Bundled coding-agent shells: Claude Code (`claude`), Codex (`codex`), Grok Build (`grok`), Mistral Vibe (`vibe`). Sign in to at least one on the machine that runs brnrd.
-<!-- /support -->
-
-<!-- support:cores -->
-| Shell | Profile | Bundled core | Provider |
-| --- | --- | --- | --- |
-| Claude Code | `claude` | `CLI default` | anthropic |
-| Claude Code | `claude-bare-api-only` | `CLI default` | anthropic |
-| Claude Code | `claude-haiku` | `haiku` | anthropic |
-| Claude Code | `claude-sonnet` | `sonnet` | anthropic |
-| Claude Code | `claude-opus` | `opus` | anthropic |
-| Claude Code | `claude-fable` | `fable` | anthropic |
-| Codex | `codex` | `CLI default` | openai |
-| Codex | `codex-gpt-5.6-luna` | `gpt-5.6-luna` | openai |
-| Codex | `codex-gpt-5.6-terra` | `gpt-5.6-terra` | openai |
-| Codex | `codex-gpt-5.6-sol` | `gpt-5.6-sol` | openai |
-| Grok Build | `grok` | `CLI default` | xai |
-| Grok Build | `grok-4.5` | `grok-4.5` | xai |
-| Grok Build | `grok-4.6` | `grok-4.6` | xai |
-| Grok Build | `grok-4.7` | `grok-4.7` | xai |
-| Grok Build | `grok-4.7-build-fast` | `grok-4.7-build-fast` | xai |
-| Mistral Vibe | `vibe` | `CLI default` | mistral |
-| Mistral Vibe | `vibe-mistral-medium-3.5` | `mistral-medium-3.5` | mistral |
-| Mistral Vibe | `vibe-glm-5-3` | `glm-5-3` | mistral |
-| Mistral Vibe | `vibe-local` | `local` | local |
-
-This is the bundled catalog, not a claim about your sign-in or available quota. Run `brnrd runners list --all` for this machine's profiles.
-<!-- /support -->
 
 ## Pin or let brnrd choose
 
@@ -84,7 +54,7 @@ Each `[profiles.<name>]` table may contain:
 - `cmd`: the headless command. The assembled prompt is piped on stdin unless
   `{prompt}` appears as its own argument.
 - `binary`: the executable to probe when the profile name is an alias.
-- `hooks`: the runner-specific Tier 2 hook adapter (`claude`, `codex`, `grok`, or `vibe`).
+- `hooks`: the runner-specific Tier 2 hook adapter (<span data-support="shells/slugs"><code>claude</code>, <code>codex</code>, <code>grok</code>, or <code>vibe</code></span>).
 - `provider`, `owner`, `class`, `cost_rank`, and `quota_source`: selection and
   quota metadata.
 - `model`: an optional pinned Core. The bundled Core registry also materializes
@@ -108,7 +78,7 @@ using Grok's own setup (or set `XAI_API_KEY`). Select `grok` as a runner
 profile, or dispatch a strand with `shell: grok`. The adapter writes the wake
 to a temp file and passes `--prompt-file`, because Grok does not read a piped
 prompt. The resident protonucleus is appended with `--rules`, leaving Grok's
-own tool instructions in place. A pinned core from the bundled catalog above sets `-m` for that invocation only. The
+own tool instructions in place. A pinned core (<span data-support="cores/grok"><code>grok-4.5</code>, <code>grok-4.6</code>, <code>grok-4.7</code>, <code>grok-4.7-build-fast</code></span>) sets `-m` for that invocation only. The
 unpinned `grok` profile uses whatever model Grok itself would.
 
 Headless runs use `--permission-mode bypassPermissions` and `--trust`. Grok
@@ -159,14 +129,12 @@ anthropic-api.budget_usd = 100
 ```
 
 <!-- support:providers -->
-| Body | Harness | Default model | API base | Usage source | Default budget (USD) |
-| --- | --- | --- | --- | --- | --- |
-| `anthropic-api` | `claude` | `claude-sonnet-5-5` | harness default | recorded requests | 100 |
-| `opencode-go` | `claude` | `deepseek-v4.1-flash` | https://opencode.ai/inference/go/anthropic | https://opencode.ai/inference/go/v1/usage | 0 |
-| `deepseek` | `claude` | `deepseek-flash` | https://api.deepseek.com/anthropic | https://api.deepseek.com/user/balance | 0 |
-| `openrouter` | `claude` | `z-ai/glm-5.3:free` | https://openrouter.ai/api | https://openrouter.ai/api/v1/key | 0 |
-
-These are registry defaults, not configured accounts or available fuel. Provider bodies share a harness; they are not additional CLI installations. Home settings can override the model, URLs and budget. Zero leaves the local budget unspecified; provider limits still apply.
+| Body | Runs on | Default model | Fuel reading |
+| --- | --- | --- | --- |
+| `anthropic-api` | Anthropic's API, for example the monthly credits of a Max plan | `claude-sonnet-5-5` | list price of this body's own requests this calendar month against `budget_usd` (100) |
+| `opencode-go` | [OpenCode Go](https://opencode.ai/docs/go/) | `deepseek-v4.1-flash` | 5-hour, week and month, from Go's usage endpoint |
+| `deepseek` | DeepSeek's Anthropic-compatible API | `deepseek-flash` | balance against `budget_usd`; `unmetered` without one |
+| `openrouter` | [OpenRouter](https://openrouter.ai/docs/guides/coding-agents/claude-code-integration) | `z-ai/glm-5.3:free` | the key's limit, or this month's use against `budget_usd` |
 <!-- /support -->
 
 Ask for one as `opencode-go` or `opencode-go/<model>`: in a thread's seat

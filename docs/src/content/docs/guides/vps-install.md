@@ -29,9 +29,8 @@ ssh you@your-vps-ip
 
 ## 2. Install a coding-agent CLI, and authenticate it
 
-<!-- support:shells -->
-Bundled coding-agent shells: Claude Code (`claude`), Codex (`codex`), Grok Build (`grok`), Mistral Vibe (`vibe`). Sign in to at least one on the machine that runs brnrd.
-<!-- /support -->
+brnrd drives <span data-support="shells/labels">Claude Code, Codex, Grok Build, or Mistral Vibe</span> — it doesn't replace them, so one has to
+be on the box first, authenticated with your own subscription or API key.
 
 :::caution[Headless auth is CLI-specific — not fully verified here]
 Each CLI's normal login flow opens a browser on the same machine. A VPS has
@@ -45,21 +44,13 @@ doesn't reproduce them because they weren't re-verified for this page.
 
 ## 3. Install brnrd
 
-<!-- support:install/main -->
+<!-- support:fence/5 -->
 ```bash
 curl -fsSL https://brnrd.dev/install | sh
-```
-<!-- /support -->
-
-<!-- support:install/npm -->
-```bash
-npm install -g brnrd
-```
-<!-- /support -->
-
-```bash
+# or: npm install -g brnrd     # if you have Node: the same installer, pinned to its release
 brnrd --version
 ```
+<!-- /support -->
 
 ## 4. Run the loom
 

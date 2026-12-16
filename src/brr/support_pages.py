@@ -18,6 +18,89 @@ from . import support_matrix as source
 BLOCK = re.compile(r"<!-- support:([\w/-]+) -->\n(.*?)\n<!-- /support -->", re.S)
 
 
+INLINE = re.compile(r'<span data-support="([\w/-]+)">(.*?)</span>', re.S)
+FENCES = {
+    "fence/1": "```bash\n{{main}}\nbrnrd setup\n```",
+    "fence/2": "```bash\n{{development}}\npytest\n```",
+    "fence/3": "```bash\n{{main}}\n```",
+    "fence/4": "```bash\n{{npm}}\nbrnrd --version\n```",
+    "fence/5": "```bash\n"
+    "{{main}}\n"
+    "# or: {{npm}}     # if you have Node: the same installer, pinned "
+    "to its release\n"
+    "brnrd --version\n"
+    "```",
+    "fence/6": "```bash\n{{npm}}\nbrnrd setup\n```",
+    "fence/7": "```bash\n{{main}}     # or: {{npm}}\nbrnrd --version\n```",
+}
+
+
+def inline_render(name: str) -> str:
+    from html import escape
+
+    def code(value):
+        return "<code>" + escape(value) + "</code>"
+
+    def joined(items, conjunction="or"):
+        return (
+            (
+                ", ".join(items[:-1])
+                + (", " if len(items) > 2 else " ")
+                + conjunction
+                + " "
+                + items[-1]
+            )
+            if len(items) > 1
+            else "".join(items)
+        )
+
+    if name == "self-hosted-live-list":
+        names = [r["label"] for r in source.shell_catalog()]
+        names += [
+            ("the web dashboard" if d.is_brnrd_dev else d.label)
+            + (
+                " (self-hosted gate)"
+                if not d.cloud_settings and not d.is_brnrd_dev
+                else ""
+            )
+            for d in source.DOORS
+            if d.shipped()
+        ]
+        return joined(names, "and")
+    if name.startswith("command/"):
+        return code(source.INSTALL_ROUTES[name.split("/", 1)[1]]["command"])
+    if name.startswith("label/"):
+        return escape(source.SHELL_LABELS[name.split("/", 1)[1]])
+    if name.startswith("shells/"):
+        style = name.split("/", 1)[1]
+        return joined(
+            [
+                code(r["slug"])
+                if style == "slugs"
+                else escape(r["label"])
+                + (" (" + code(r["slug"]) + ")" if style == "code" else "")
+                for r in source.shell_catalog()
+            ]
+        )
+    if name.startswith("gates/"):
+        names = source.gate_names()
+        if name.endswith("/other"):
+            names = [n for n in names if n != "telegram"]
+        return joined(
+            [code(n) for n in names], "and" if name.endswith("/other") else "or"
+        )
+    if name == "cores/grok":
+        row = next(r for r in source.shell_catalog() if r["slug"] == "grok")
+        return ", ".join(
+            code(c["model"]) for c in row["cores"] if c["model"] != "CLI default"
+        )
+    raise ValueError(f"unknown inline support fragment: {name}")
+
+
+def inline(name: str) -> str:
+    return f'<span data-support="{name}">{inline_render(name)}</span>'
+
+
 def render(name: str) -> str:
     if name.startswith("install/"):
         route = source.INSTALL_ROUTES[name.split("/", 1)[1]]
@@ -77,21 +160,20 @@ def render(name: str) -> str:
             + "\n".join(line.center(width).rstrip() for line in lines)
             + "\n```"
         )
+    if name in FENCES:
+        text = FENCES[name]
+        for route, fields in source.INSTALL_ROUTES.items():
+            text = text.replace("{{" + route + "}}", fields["command"])
+        return text
     if name == "shells":
-        return (
-            "Bundled coding-agent shells: "
-            + ", ".join(
-                f"{row['label']} (`{row['slug']}`)" for row in source.shell_catalog()
-            )
-            + ". Sign in to at least one on the machine that runs brnrd."
-        )
+        return inline_render("shells/code")
     if name == "doors":
         return "\n".join(
             [
-                "| Self-hosted door | Code shipped | Hosted configuration |",
-                "| --- | --- | --- |",
+                "| Door | Carried by | Code shipped | Hosted configuration |",
+                "| --- | --- | --- | --- |",
                 *[
-                    f"| {d.label} | {'yes' if d.shipped() else 'no'} | "
+                    f"| {d.label} | {d.carrier} | {'yes' if d.shipped() else 'no'} | "
                     f"{'built in' if d.is_brnrd_dev else 'deployment dependent' if d.cloud_settings else 'self-hosted only'} |"
                     for d in source.DOORS
                 ],
@@ -117,16 +199,12 @@ def render(name: str) -> str:
     if name == "providers":
         return "\n".join(
             [
-                "| Body | Harness | Default model | API base | Usage source | Default budget (USD) |",
-                "| --- | --- | --- | --- | --- | --- |",
+                "| Body | Runs on | Default model | Fuel reading |",
+                "| --- | --- | --- | --- |",
                 *[
-                    f"| `{p['body']}` | `{p['harness']}` | `{p['model']}` | "
-                    f"{p['url'] or 'harness default'} | "
-                    f"{p['usageUrl'] or 'recorded requests'} | {p['budgetUsd']:g} |"
+                    f"| `{p['body']}` | {p['runsOn']} | `{p['model']}` | {p['fuelReading']} |"
                     for p in source.provider_catalog()
                 ],
-                "",
-                "These are registry defaults, not configured accounts or available fuel. Provider bodies share a harness; they are not additional CLI installations. Home settings can override the model, URLs and budget. Zero leaves the local budget unspecified; provider limits still apply.",
             ]
         )
     if name == "cores":
@@ -151,7 +229,7 @@ def block(name: str) -> str:
 
 
 def refresh(text: str) -> str:
-    return BLOCK.sub(lambda m: block(m[1]), text)
+    return BLOCK.sub(lambda m: block(m[1]), INLINE.sub(lambda m: inline(m[1]), text))
 
 
 def pages(root: Path) -> list[Path]:
@@ -181,6 +259,7 @@ def handwritten(text: str, *, shells=None, providers=None) -> list[tuple[int, st
     """
     # Keep line coordinates stable after removing verified generated blocks.
     text = BLOCK.sub(lambda m: "\n" * m[0].count("\n"), text)
+    text = INLINE.sub(lambda m: "\n" * m[0].count("\n"), text)
     shells = source.shell_catalog() if shells is None else shells
     providers = source.provider_catalog() if providers is None else providers
     labels = [r["label"] for r in shells] + [d.label for d in source.DOORS]
@@ -213,7 +292,7 @@ def handwritten(text: str, *, shells=None, providers=None) -> list[tuple[int, st
     # string literals before reaching here.
     offset = 0
     for part in re.split(r"(\n\s*\n)", text):
-        chunks = [part]
+        chunks = [part] if "```" in part else re.split(r"(?<=[.!?;])\s+", part)
         for chunk in chunks:
             # Links, URLs, image alt text, dated output, and diagrams aren't
             # support predicates. Only count distinct members of prose lists.
@@ -222,7 +301,7 @@ def handwritten(text: str, *, shells=None, providers=None) -> list[tuple[int, st
             names = {m[0].lower() for m in entity.finditer(chunk)}
             predicate = re.search(
                 r"\bbrnrd\s+(?:supports?|drives|works? with)\b|"
-                r"(?:^|[\n.!?]\s*)(?:supported|available|bundled|live today)[^.!?]*[:—]|"
+                r"(?:^|[\n.!?]\s*)(?:available|bundled|live today)[^.!?]*[:—]|"
                 r"(?:shells|coding.agent CLI|doors)\s*(?:on[^:—]*)?[:—]",
                 prose,
                 re.I,
@@ -240,11 +319,18 @@ def handwritten(text: str, *, shells=None, providers=None) -> list[tuple[int, st
                 if row["label"] in chunk or f"`{row['slug']}`" in chunk
             }
             door_names = {d.slug for d in source.DOORS if d.label in chunk}
-            enumeration = max(len(shell_names), len(door_names)) >= 3 and re.search(
-                r"(?:reach|send a task|letters)\b[^.!?]*\bfrom\b|"
-                r"\b(?:CLI|shells|medium|coding.agent)[^.!?]*(?:[:—]|is the medium)",
-                prose,
-                re.I,
+            enumeration = (
+                len(shell_names) >= 3
+                and re.search(
+                    r"\b(?:CLI|shells|medium|coding.agent)[^.!?]*(?:[:—]|is the medium)",
+                    prose,
+                    re.I,
+                )
+            ) or (
+                len(door_names) >= 3
+                and re.search(
+                    r"(?:reach|send a task|letters)\b[^.!?]*\bfrom\b", prose, re.I
+                )
             )
             diagram_roster = (
                 "│" in chunk

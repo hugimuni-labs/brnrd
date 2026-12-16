@@ -26,21 +26,36 @@ continuity across runs.
 ## Shells and doors
 
 <!-- support:shells -->
-Bundled coding-agent shells: Claude Code (`claude`), Codex (`codex`), Grok Build (`grok`), Mistral Vibe (`vibe`). Sign in to at least one on the machine that runs brnrd.
+Claude Code (<code>claude</code>), Codex (<code>codex</code>), Grok Build (<code>grok</code>), or Mistral Vibe (<code>vibe</code>)
 <!-- /support -->
 
 <!-- support:doors -->
-| Self-hosted door | Code shipped | Hosted configuration |
-| --- | --- | --- |
-| Telegram | yes | deployment dependent |
-| Slack | yes | self-hosted only |
-| GitHub | yes | deployment dependent |
-| Web dashboard | yes | built in |
-| WhatsApp | yes | deployment dependent |
-| Signal | yes | self-hosted only |
+| Door | Carried by | Code shipped | Hosted configuration |
+| --- | --- | --- | --- |
+| Telegram | direct Telegram gate or managed cloud gate | yes | deployment dependent |
+| Slack | self-hosted Slack gate | yes | self-hosted only |
+| GitHub | GitHub gate or managed GitHub App | yes | deployment dependent |
+| Web dashboard | built-in web control surface | yes | built in |
+| WhatsApp | managed cloud gate; no standalone WhatsApp gate | yes | deployment dependent |
+| Signal | self-hosted Signal gate | yes | self-hosted only |
 
 Code shipped does not mean configured or healthy. Each self-hosted door needs its own setup; brnrd.dev reports its current hosted configuration separately.
 <!-- /support -->
+
+Live today: <span data-support="self-hosted-live-list">Claude Code, Codex, Grok Build, Mistral Vibe, Telegram, Slack (self-hosted gate), GitHub, the web dashboard, WhatsApp, and Signal (self-hosted gate)</span>. GitHub here is a notification and
+task channel — issues and PRs in, progress and replies out — not a chat surface. This
+list answers "can I self-host this" — every entry ships on `main` (checked by
+`tests/test_support_matrix.py`, which fails the day this page and the gate code
+disagree, after the tags above went stale for a full day the first time). brnrd.dev's
+own hosted convenience layer answers a narrower question — has *this* deployment been
+configured for a given door yet — and can legitimately show fewer doors live than this
+page while a gate is finalizing setup on the hosted side. Every self-hosted door still
+needs your own credentials regardless of this list (a bot token, a linked device, an
+app registration) — that per-operator cost isn't what "live" answers here. The
+landing's own shelf goes one step further for brnrd.dev's *own* deployment: a door can
+ship and still read `ready` there — code done, no confirmed identity behind it yet (no
+Signal number, no WhatsApp Business number, no Slack app) — which is the maintainer's
+setup to finish, not yours to chase for self-hosting.
 
 ## The loop
 
@@ -75,21 +90,12 @@ two doors.
 
 ## Start here
 
-<!-- support:install/main -->
+<!-- support:fence/7 -->
 ```bash
-curl -fsSL https://brnrd.dev/install | sh
-```
-<!-- /support -->
-
-<!-- support:install/npm -->
-```bash
-npm install -g brnrd
-```
-<!-- /support -->
-
-```bash
+curl -fsSL https://brnrd.dev/install | sh     # or: npm install -g brnrd
 brnrd --version
 ```
+<!-- /support -->
 
 1. [Check the prerequisites](./getting-started/prerequisites/) — terminal, GitHub,
    and one coding-agent CLI.

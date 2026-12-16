@@ -22,7 +22,7 @@ This page reflects the public command tree printed by the installed CLI on
 | Command | Purpose |
 |---|---|
 | `brnrd gate setup <gate>` | Authenticate and bind a gate in one flow. |
-| `brnrd gate auth <gate>` | Authenticate a gate; `brnrd gate list` shows the configured gates. |
+| `brnrd gate auth <gate>` | Authenticate <span data-support="gates/all"><code>telegram</code>, <code>slack</code>, <code>github</code>, <code>cloud</code>, or <code>signal</code></span>. |
 | `brnrd gate bind <repo> <gate>` | Bind a repo-local gate. |
 | `brnrd gate list [--json]` | Show gates configured here. |
 | `brnrd account connect [url]` | Pair with brnrd, prepare account home + external knowledge, create/adopt their private GitHub remotes, then install and start the native user service; `--local-memory` explicitly skips remote linking. Also accepts `--daemon-name`, `--no-service`, `--defaults`, and Linux linger controls. |

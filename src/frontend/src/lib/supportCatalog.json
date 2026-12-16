@@ -120,6 +120,13 @@
       ]
     }
   ],
+  "gates": [
+    "telegram",
+    "slack",
+    "github",
+    "cloud",
+    "signal"
+  ],
   "providers": [
     {
       "body": "anthropic-api",
@@ -127,7 +134,9 @@
       "model": "claude-sonnet-5-5",
       "url": "",
       "usageUrl": "",
-      "budgetUsd": 100
+      "budgetUsd": 100,
+      "runsOn": "Anthropic's API, for example the monthly credits of a Max plan",
+      "fuelReading": "list price of this body's own requests this calendar month against `budget_usd` (100)"
     },
     {
       "body": "opencode-go",
@@ -135,7 +144,9 @@
       "model": "deepseek-v4.1-flash",
       "url": "https://opencode.ai/inference/go/anthropic",
       "usageUrl": "https://opencode.ai/inference/go/v1/usage",
-      "budgetUsd": 0
+      "budgetUsd": 0,
+      "runsOn": "[OpenCode Go](https://opencode.ai/docs/go/)",
+      "fuelReading": "5-hour, week and month, from Go's usage endpoint"
     },
     {
       "body": "deepseek",
@@ -143,7 +154,9 @@
       "model": "deepseek-flash",
       "url": "https://api.deepseek.com/anthropic",
       "usageUrl": "https://api.deepseek.com/user/balance",
-      "budgetUsd": 0
+      "budgetUsd": 0,
+      "runsOn": "DeepSeek's Anthropic-compatible API",
+      "fuelReading": "balance against `budget_usd`; `unmetered` without one"
     },
     {
       "body": "openrouter",
@@ -151,7 +164,9 @@
       "model": "z-ai/glm-5.3:free",
       "url": "https://openrouter.ai/api",
       "usageUrl": "https://openrouter.ai/api/v1/key",
-      "budgetUsd": 0
+      "budgetUsd": 0,
+      "runsOn": "[OpenRouter](https://openrouter.ai/docs/guides/coding-agents/claude-code-integration)",
+      "fuelReading": "the key's limit, or this month's use against `budget_usd`"
     }
   ],
   "doors": [
@@ -316,6 +331,15 @@
     "npm-update": {
       "label": "Update the npm launcher",
       "command": "npm update -g brnrd"
+    },
+    "legacy-uv": {
+      "label": "Retired uv install",
+      "command": "uv tool install brnrd",
+      "retired": true
+    },
+    "npx-command": {
+      "label": "One-off launcher command",
+      "command": "npx brnrd <command>"
     }
   }
 }

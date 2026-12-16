@@ -160,10 +160,9 @@ def test_a_new_provider_and_changed_defaults_need_no_page_edit(monkeypatch):
     assert row["harness"] == "claude"
     assert row["model"] == entry.model
     table = support_pages.render("providers")
-    assert all(
-        value in table
-        for value in (entry.name, entry.model, entry.url, entry.usage_url, "17")
-    )
+    assert all(value in table for value in (entry.name, entry.model))
+    assert row["budgetUsd"] == 17
+    assert row["usageUrl"] == entry.usage_url
     assert support_pages.handwritten("brnrd supports future-api.")
 
 
@@ -217,3 +216,26 @@ def test_concrete_reach_copy_and_whole_diagrams_are_generated():
 def test_a_handwritten_copy_of_a_generated_diagram_is_rejected():
     assert support_pages.handwritten(support_pages.render("readme-diagram"))
     assert support_pages.handwritten(support_pages.render("docs-diagram"))
+
+
+def test_inline_fragment_is_checked_and_does_not_hide_changed_text(tmp_path):
+    text = "Use " + support_pages.inline("command/main") + " then continue."
+    assert support_pages.refresh(text) == text
+    assert not support_pages.handwritten(text)
+    changed = text.replace("curl -fsSL", "curl --wrong")
+    assert support_pages.refresh(changed) != changed
+
+
+def test_whole_install_fence_keeps_the_next_step():
+    text = support_pages.render("fence/1")
+    assert (
+        text
+        == "```bash\n"
+        + support_matrix.INSTALL_ROUTES["main"]["command"]
+        + "\nbrnrd setup\n```"
+    )
+
+
+def test_every_door_explains_its_carriage():
+    assert all(d.carrier for d in support_matrix.DOORS)
+    assert "managed cloud gate" in support_matrix.door("whatsapp").carrier

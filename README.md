@@ -40,19 +40,20 @@ machine, under your accounts.
 **Reach it from Telegram, WhatsApp, GitHub or brnrd.dev.** On this machine, use the local board or pair your own Telegram bot.
 <!-- /support -->
 
-For the local board on your phone, see [your board on your phone](https://hugimuni-labs.github.io/brnrd/guides/reach/). For hosted reach, see [pricing](https://brnrd.dev/pricing).
+Open the same board on your
+phone through a tunnel you run, such as Tailscale: see
+[your board on your phone](https://hugimuni-labs.github.io/brnrd/guides/reach/).
+Everything that runs on your machine is free, including reaching it yourself.
+For hosted reach through brnrd.dev, see [pricing](https://brnrd.dev/pricing).
 
 ## ✦ Install
 
-<!-- support:install/main -->
+<!-- support:fence/1 -->
 ```bash
 curl -fsSL https://brnrd.dev/install | sh
-```
-<!-- /support -->
-
-```bash
 brnrd setup
 ```
+<!-- /support -->
 
 The first line clones `main` to `~/.brnrd/src`, installs it editable in a
 separate Python environment, and puts the launcher on PATH. It fetches the
@@ -67,12 +68,7 @@ it, and migrates an existing loom service with status readback. A new
 install leaves service setup to `brnrd setup`. `--dev` remains an alias.
 The resident receives offers from green `main` commits and chooses when to merge.
 
-You need git.
-
-<!-- support:shells -->
-Bundled coding-agent shells: Claude Code (`claude`), Codex (`codex`), Grok Build (`grok`), Mistral Vibe (`vibe`). Sign in to at least one on the machine that runs brnrd.
-<!-- /support -->
-
+You need git and at least one signed-in agent CLI on PATH: <span data-support="shells/code">Claude Code (<code>claude</code>), Codex (<code>codex</code>), Grok Build (<code>grok</code>), or Mistral Vibe (<code>vibe</code>)</span>.
 Sign in to `gh` for setup's optional private memory backup. The full walk is at
 [Install](https://hugimuni-labs.github.io/brnrd/getting-started/install/#run-the-loom).
 
@@ -205,23 +201,14 @@ machine and answers your phone, and you'll report the sharp edges: welcome in.
 
 Python 3.10+ and git are required.
 
-<!-- support:install/development -->
+<!-- support:fence/2 -->
 ```bash
 git clone https://github.com/hugimuni-labs/brnrd
 cd brnrd
 pip install -e ".[dev]"
-```
-<!-- /support -->
-
-```bash
 pytest
 ```
-
-Public support and install facts come from `src/brr/support_matrix.py`, which
-reads the bundled runner registries. After changing a registry or those facts,
-run `python scripts/support_pages.py --write` and commit the generated Markdown
-and frontend catalog. CI checks the snapshots and rejects copied catalog claims
-or install commands outside generated content.
+<!-- /support -->
 
 The installer-owned checkout works with `brnrd loom install`. For a separate
 development checkout, pass `brnrd loom install --dev` explicitly.
