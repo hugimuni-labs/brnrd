@@ -344,6 +344,70 @@ def fall_down(home, choice: tuple[str, str], usable) -> tuple[str, str]:
     return choice
 
 
+#: Sources that name a body chosen for this seat: its own pin in the thread's
+#: seat file, or a person's wake word / continue command. A dry plan on such a
+#: seat keeps its model on the body's key tank before any other body's plan;
+#: a default or a preference falls to another body's plan first.
+PINNED_SOURCES = frozenset({"this thread's seat pin", "wake word", "continue command"})
+
+
+def pinned_body(source: str | None) -> bool:
+    """True when ``source`` names a body chosen for this seat, not a default."""
+    return str(source or "") in PINNED_SOURCES
+
+
+def body_pinned(home, thread: str, shell: str, core: str, source: str | None = None) -> bool:
+    """Is this seat pinned to ``shell``/``core``: a pinned source, or the thread's seat pin."""
+    if pinned_body(source):
+        return True
+    pinned = next((value for key, value in reversed(list(_entries(seat_text(home, thread))))
+                   if key == "body"), None)
+    if not pinned:
+        return False
+    try:
+        pinned_shell, pinned_core = parse_body(pinned)
+    except ValueError:
+        return False
+    return pinned_shell == shell and (not pinned_core or not core or pinned_core == core)
+
+
+def key_pays_for_plan(home, shell: str, window=None) -> bool:
+    """True when this body's key tank may pay for its dry plan window now.
+
+    Only a plan window (session or week) puts a seat on its key tank; another
+    window at the floor is never covered by the key. With no window given the
+    gauge is read: the key pays when the plan windows are dry, nothing else is,
+    native credits are not usable, and the key tank itself is usable.
+    """
+    from . import tanks
+    from .config import load_config
+    from .usage import reading
+    config = load_config(home.root)
+    if window is None:
+        return tanks.key_needed(home, shell, reading(home, shell, cached_only=True), config)
+    return tanks.is_plan_window(window) and tanks.key_usable(home, shell, config)
+
+
+def next_for_dry_plan(home, shell: str, core: str, *, pinned: bool, other, window=None):
+    """The next seat when ``shell``'s plan is dry: the one order the router and the quota target use.
+
+    ``other()`` returns ``(shell, core)`` for the first plan-funded alternative
+    that can run, or None. A pinned seat tries its own key tank first and the
+    alternative after it; an unpinned seat tries the alternative first and
+    takes the key tank only when no plan alternative can run. Returns
+    ``(shell, core, funding)`` with funding "api-credits" for the key tank or
+    "" for another body's plan; None when none can run.
+    """
+    def key():
+        return (shell, core, "api-credits") if key_pays_for_plan(home, shell, window) else None
+
+    def plan():
+        found = other()
+        return (found[0], found[1], "") if found else None
+
+    return (key() or plan()) if pinned else (plan() or key())
+
+
 def quota_choice(home, thread: str, source: str) -> tuple[str, str] | None:
     """An explicitly permitted, installed target with a fresh healthy gauge.
 
@@ -374,6 +438,75 @@ def quota_choice(home, thread: str, source: str) -> tuple[str, str] | None:
                 and all(w["left_pct"] > floor for w in gauge["windows"])):
             return shell, core
     return None
+
+
+def plan_return_choice(home, shell: str, core: str) -> tuple[str, str] | None:
+    """Back on the plan, same body and model, once its gauge is no longer binding."""
+    from . import tanks
+    from .config import load_config
+    from .usage import collector_failed, reading
+
+    if not core or shell not in installed_shells(home):
+        return None
+    gauge = reading(home, shell, cached_only=True)
+    if gauge is None or collector_failed(gauge) or not gauge.get("windows"):
+        return None
+    if not tanks.plan_ok(gauge, load_config(home.root)):
+        return None
+    return (shell, core)
+
+
+def _api_credit_return(home, facts, thread: str):
+    """Seat a thread whose last seat was funded by a key tank.
+
+    A refilled plan takes the seat back on the same body and model; while the
+    plan is still binding and the key tank has room, the seat stays on the key.
+    A manual pin to another body or model wins.
+    """
+    from . import tanks
+    from .config import load_config
+    from .ledger import kind_facts
+
+    leases = [f for f in kind_facts(facts, "lease") if f.data.get("thread") == thread]
+    if not leases:
+        return None
+    lease = leases[-1]
+    if lease.data.get("body_source") != "API credits":
+        return None
+    shell = str(lease.data.get("shell") or "")
+    if not shell:
+        return None
+    model = str(lease.data.get("core") or "")
+    if not model:
+        for fact in reversed(kind_facts(facts, "seat.model")):
+            if (fact.data.get("strand") == lease.data.get("strand")
+                    and fact.data.get("gen") == lease.data.get("gen")):
+                model = str(fact.data.get("model") or "")
+                break
+    pinned = next((value for key, value in reversed(list(_entries(seat_text(home, thread))))
+                   if key == "body"), None)
+    if pinned:
+        pinned_shell, pinned_core = parse_body(pinned)
+        if pinned_shell != shell or (pinned_core and model and pinned_core != model):
+            return None
+    if not model:
+        return None
+    back = plan_return_choice(home, shell, model)
+    if back:
+        return (*back, "back on the plan")
+    if tanks.key_usable(home, shell, load_config(home.root)):
+        return (shell, model, "API credits")
+    return None
+
+
+def _tank_boot(home, shell: str, core: str, source: str):
+    """Boot a pinned, dry-plan seat straight onto its key tank: same body, same model."""
+    if source in {"API credits", "back on the plan"}:
+        return shell, core, source
+    found = next_for_dry_plan(home, shell, core, pinned=True, other=lambda: None)
+    if found and found[2] == "api-credits":
+        return shell, core, "API credits"
+    return shell, core, source
 
 
 def preferred_body(home, thread: str) -> str:
@@ -542,18 +675,26 @@ def resolve_body(home, facts, thread: str, default=("fake", "haiku"), text=None)
     continued = _continuation_choice(facts, thread)
     if continued:
         return *continued, "continue command"
+    seat = _api_credit_return(home, facts, thread)
+    if seat:
+        return seat
     if text is None:
         text = seat_text(home, thread)
     pinned = next((value for key, value in reversed(list(_entries(text))) if key == "body"), None)
     if pinned:
-        return *parse_body(pinned), "this thread's seat pin"
+        shell, core = parse_body(pinned)
+        return _tank_boot(home, shell, core, "this thread's seat pin")
     found = _preferences(home)[1]
     roles = [thread, "inbox"] if thread == home.main_thread() else [thread]
     for role in [*roles, "default"]:
         if found.get(f"model.{role}"):
-            return *parse_body(found[f"model.{role}"]), f"preferences model.{role}"
+            shell, core = parse_body(found[f"model.{role}"])
+            # A preference is not a pin: the router falls to another body's plan first.
+            return shell, core, f"preferences model.{role}"
     configured = load_config(home.root).body
-    return (*parse_body(configured), "config body") if configured else (*default, "runtime default")
+    shell, core, source = ((*parse_body(configured), "config body") if configured
+                           else (*default, "runtime default"))
+    return shell, core, source
 
 
 def at_birth(home, thread: str, default: tuple[str, str],

@@ -37,7 +37,12 @@ A source that has refilled retries its original shell.
 Continuation starts a fresh body from the landed thread README and owed letters.
 It does not convert a live model session or change the thread's model preference.
 A subsequent ordinary birth follows its usual preference again. Paid relay
-credits are not a continuation target.
+credits are not a continuation target. A body's own credits tanks come first
+and keep the same body, model and thread: native credits reported by the
+provider, then a key tank on the same harness (Claude: `ANTHROPIC_API_KEY` from
+`~/.config/brnrd/anthropic-api-key-default`), each bounded by a floor and a
+daily cap. Only when every tank of the body is spent does another body follow
+in `bodies.order`.
 
 The ledger records one `body.moved` fact per source generation, naming the
 thread, source strand/generation, `from_shell`/`from_core`, `to_shell`/`to_core`,

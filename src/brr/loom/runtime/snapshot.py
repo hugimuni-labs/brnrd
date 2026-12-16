@@ -138,10 +138,12 @@ def _fuel(home: Home, cores: dict[str, list[str]], floor: float) -> list[dict]:
     with no window is ``fails``, the same word the line uses, and the error
     text stays in the file. ``unmetered`` is that word with no error key.
     """
-    from .config import initiative_share
+    from .config import initiative_share, load_config
     from .tick_inputs import read_json
     from .usage import (FAILS, UNMETERED, _SHELL_NAME, _past_reset, collector_failed,
-                        gauge_windows, known_unmetered, session_pace, session_pace_line, usage_files)
+                        credit_reading, gauge_windows, known_unmetered, on_credits,
+                        session_pace, session_pace_line, usage_files)
+    config, now = load_config(home.root), time.time()
     found = []
     for path in usage_files(home):
         shell = path.name.removesuffix(".json")
@@ -152,8 +154,10 @@ def _fuel(home: Home, cores: dict[str, list[str]], floor: float) -> list[dict]:
             continue
         try:
             windows = gauge_windows(payload)
+            credits = credit_reading(payload)
+            known = {"credits": credits} if credits.get("available") is not None or set(credits) - {"available"} else {}
             if not windows:
-                extra = {"cores": cores[shell]} if cores.get(shell) else {}
+                extra = {**known, **({"cores": cores[shell]} if cores.get(shell) else {})}
                 if windows is not None and collector_failed(payload):
                     found.append({"shell": shell, "state": "error", "error": FAILS, "gauges": [], **extra})
                 elif windows is not None and known_unmetered(payload):
@@ -165,10 +169,11 @@ def _fuel(home: Home, cores: dict[str, list[str]], floor: float) -> list[dict]:
             pace = session_pace_line(session_pace(payload))
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             continue
-        state = ("dry" if any(g["left_pct"] <= floor for g in gauges)
-                 else "stale" if _past_reset(payload, time.time()) else "ok")
+        state = ("credits" if on_credits(home, shell, payload, config, now)
+                 else "dry" if any(g["left_pct"] <= floor for g in gauges)
+                 else "stale" if _past_reset(payload, now) else "ok")
         share = initiative_share(home.root, shell)
-        found.append({"shell": shell, "state": state, "gauges": gauges,
+        found.append({"shell": shell, "state": state, "gauges": gauges, **known,
                       **({"read_at": _iso(float(payload["at"]))} if payload.get("at") else {}),
                       **({"pace": pace} if pace else {}),
                       **({"initiative_share": share} if share != 100 else {}),

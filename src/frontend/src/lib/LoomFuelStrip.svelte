@@ -42,7 +42,9 @@
 			>
 				<span class="flex items-baseline justify-between gap-2">
 					<span class="truncate text-[11px] tracking-wide text-stone-200">{shell.shell}</span>
-					{#if shell.state === 'dry'}
+					{#if shell.state === 'credits'}
+						<span class="text-[10px] tracking-wider text-ink-mute">on credits</span>
+					{:else if shell.state === 'dry'}
 						<span class="text-[10px] tracking-wider uppercase" style:color={STATUS_BURNING}
 							>dry</span
 						>
