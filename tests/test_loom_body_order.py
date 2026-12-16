@@ -30,7 +30,7 @@ def home_at(tmp_path):
 
 def test_setup_lists_found_harnesses_best_first_and_a_typed_order_is_kept(tmp_path, monkeypatch, capsys):
     home = home_at(tmp_path)
-    monkeypatch.setattr(setup_channel.shutil, "which", lambda name: None if name == "grok" else f"/bin/{name}")
+    monkeypatch.setattr(setup_channel.shutil, "which", _which({"claude", "codex", "vibe"}))
     monkeypatch.setattr("brr.loom.runtime.service._windows", lambda home, shell: [{"name": "session", "left_pct": 90}])
     # vibe first, then claude; codex left out is off.
     monkeypatch.setattr("sys.stdin", io.StringIO("3 1\n"))
@@ -38,14 +38,14 @@ def test_setup_lists_found_harnesses_best_first_and_a_typed_order_is_kept(tmp_pa
     out = capsys.readouterr().out
     assert "1. claude" in out and "2. codex" in out and "3. vibe" in out and "grok: " in out
     assert adapters.default_body(home) == "vibe"
-    assert adapters.body_order(home) == ["vibe", "claude", "grok"]  # grok not here yet: ranked after, not off
+    assert adapters.body_order(home) == ["vibe", "claude", "grok", "agy"]  # uninstalled harnesses stay ranked
     assert "then claude when vibe is out of fuel or missing" in out
     # Run again: the person's order is the list, codex shown off; Enter keeps all of it.
     monkeypatch.setattr("sys.stdin", io.StringIO("\n"))
     setup_channel._choose_body(home)
     out = capsys.readouterr().out
     assert out.index("1. vibe") < out.index("2. claude") < out.index("3. codex") and "(off)" in out
-    assert adapters.body_order(home) == ["vibe", "claude", "grok"] and adapters.default_body(home) == "vibe"
+    assert adapters.body_order(home) == ["vibe", "claude", "grok", "agy"] and adapters.default_body(home) == "vibe"
 
 
 def test_a_preferred_body_that_cannot_run_falls_to_the_next_on_the_list(tmp_path):

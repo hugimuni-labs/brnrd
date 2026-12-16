@@ -1,0 +1,5 @@
+#!/usr/bin/env python3
+from brr.loom.runtime.usage import print_windows
+
+# Headless reports per-run tokens, without a remaining allowance or reset.
+print_windows([], state="unmetered", reason="Antigravity headless has no quota gauge")

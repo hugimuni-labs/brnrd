@@ -34,6 +34,90 @@ def body_label(shell: str, core: str) -> str:
     return f"{shell}/{core}" if core else shell
 
 
+def lease_cores(facts) -> dict[str, list[str]]:
+    """The cores on record per shell, from the ledger's leases."""
+    from .ledger import kind_facts
+    cores: dict[str, set] = {}
+    for fact in kind_facts(facts, "lease"):
+        if fact.data.get("shell") and fact.data.get("core"):
+            cores.setdefault(fact.data["shell"], set()).add(fact.data["core"])
+    return {shell: sorted(values) for shell, values in cores.items()}
+
+
+def body_menu(home, cores: dict[str, list[str]] | None = None, default: str = "") -> list[dict]:
+    """Every body the loom can seat now, as records in menu order.
+
+    Harness bodies come from the cores on record and the home's default. A
+    provider shell is listed only when ``loom/providers.toml`` names its key,
+    with its model and the harness it runs on; its key is never read.
+    ``choice`` is what a seat, ``molt --body`` or ``send --body`` names, and
+    ``words`` is the one wording every menu surface shows.
+    """
+    from .providers import configured_providers
+    entries: dict[str, dict] = {}
+    for shell, values in (cores or {}).items():
+        for core in values:
+            choice = body_label(shell, core)
+            entries[choice] = {"choice": choice, "words": choice, "shell": shell, "core": core}
+    for name, said in configured_providers(home):
+        entries.setdefault(name, {"choice": name, "words": said, "shell": name, "core": ""})
+    if default:
+        try:
+            shell, core = parse_body(default)
+        except ValueError:
+            shell, core = default, ""
+        entries.setdefault(default, {"choice": default, "words": default, "shell": shell, "core": core})
+    return sorted(entries.values(), key=lambda entry: (entry["choice"] != default, entry["choice"]))
+
+
+def format_menu(found: dict) -> str:
+    """``can run: claude/opus (default), ..., opencode-go (model, Claude Code on OpenCode Go)``."""
+    choices = found.get("choices") or []
+    if not choices:
+        return ""
+    words = found.get("words") or {}
+    default = found.get("default")
+    return "can run: " + ", ".join(
+        words.get(choice, choice) + (" (default)" if choice == default else "")
+        for choice in choices)
+
+
+def home_body_menu(home, cores: dict[str, list[str]] | None = None, fallback: str = "") -> dict:
+    """The ``bodies`` document: default, choices, and words where they differ.
+
+    One source for ``runtime body``, the board snapshot, help and errors.
+    """
+    try:
+        default = default_body(home)
+    except ValueError:
+        default = fallback
+    kept = []
+    for entry in body_menu(home, cores, default):
+        try:
+            if resolve(home, entry["shell"]):
+                kept.append(entry)
+        except ValueError:
+            continue
+    found = {"default": default, "choices": [entry["choice"] for entry in kept]}
+    words = {entry["choice"]: entry["words"] for entry in kept if entry["words"] != entry["choice"]}
+    if words:
+        found["words"] = words
+    return {key: value for key, value in found.items() if value}
+
+
+def menu_line(home, *, cores: dict[str, list[str]] | None = None, facts=None) -> str:
+    """The one ``can run:`` line, from the same menu every surface lists."""
+    if cores is None:
+        if facts is None:
+            try:
+                from .ledger import read_facts
+                facts = read_facts(home)
+            except Exception:  # help and refusals never fail on a missing ledger
+                facts = []
+        cores = lease_cores(facts)
+    return format_menu(home_body_menu(home, cores))
+
+
 def codex_model() -> str | None:
     """The person's own codex default: top-level ``model`` in codex's config."""
     path = Path(os.environ.get("CODEX_HOME") or "~/.codex").expanduser() / "config.toml"

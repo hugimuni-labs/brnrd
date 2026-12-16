@@ -7461,14 +7461,15 @@ def subagent_neutral(
 # this predicate unblocked, same as any tool this list doesn't name.
 _ROOTED_WRITE_TOOLS = frozenset({"Edit", "Write"})
 
-#: Vibe 2.25.5's file-writing tools, by the exact names its pre_tool payload
-#: carries -> the claude names the pre-tool predicates key on. Captured live
+#: Vibe 2.25.5's tools, by the exact names its hook payload
+#: carries -> the claude names the tool predicates key on. Captured live
 #: 2026-09-29: ``tool_name: "file_system.write_file"`` with
 #: ``tool_input.path`` (not the ``WriteFileArgs.file_path`` the args class
-#: suggests). Bare names are kept for the non-namespaced surface. ``bash`` is
-#: deliberately absent: the await lease rewrites claude's millisecond
-#: ``timeout``, and Vibe's ``BashArgs.timeout`` is a different contract.
+#: suggests). Bare names are kept for the non-namespaced surface. Shell
+#: timeouts stay native: the await lease rewrite is Claude-only.
 _VIBE_TOOL_ALIASES = {
+    "file_system.bash": "Bash",
+    "bash": "Bash",
     "file_system.write_file": "Write",
     "file_system.edit": "Edit",
     "file_system.search_replace": "Edit",
@@ -7494,7 +7495,7 @@ _GROK_TOOL_ALIASES = {
 
 
 def _grok_as_claude_tool(payload: dict[str, Any]) -> dict[str, Any]:
-    """A Grok ``PreToolUse`` payload renamed onto the predicates' vocabulary."""
+    """A Grok tool payload renamed onto the predicates' vocabulary."""
     out = dict(payload)
     if "tool_name" not in out and isinstance(out.get("toolName"), str):
         out["tool_name"] = out["toolName"]
@@ -7516,7 +7517,7 @@ def _grok_as_claude_tool(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _vibe_as_claude_tool(payload: dict[str, Any]) -> dict[str, Any]:
-    """A Vibe ``pre_tool`` payload renamed onto the predicates' vocabulary."""
+    """A Vibe tool payload renamed onto the predicates' vocabulary."""
     name = payload.get("tool_name")
     alias = _VIBE_TOOL_ALIASES.get(name) if isinstance(name, str) else None
     if alias is None:
@@ -7526,6 +7527,20 @@ def _vibe_as_claude_tool(payload: dict[str, Any]) -> dict[str, Any]:
     if isinstance(tool_input, dict) and "file_path" not in tool_input and "path" in tool_input:
         out["tool_input"] = dict(tool_input, file_path=tool_input["path"])
     return out
+
+
+def as_claude_tool(flavour: str | None, payload: dict[str, Any]) -> dict[str, Any]:
+    """The shared tool vocabulary at both the generic hook and loom dispatch.
+
+    Claude and Codex already send Bash. Keep unknown tools and native input
+    fields intact; callers may need to return that input to the engine.
+    """
+    if flavour == "vibe":
+        return _vibe_as_claude_tool(payload)
+    if flavour == "grok":
+        return _grok_as_claude_tool(payload)
+    return payload
+
 
 #: Tools that wait by *returning* — the Shell ends the model's turn to sit on
 #: the condition. Fine at a keyboard; in a daemon-hosted ``-p`` run a turn
@@ -7823,10 +7838,8 @@ def run_hook(
         return {}, 0
     ctx = HookContext(env)
     payload = _safe_json(stdin_text)
-    if phase == PHASE_PRE_TOOL and ctx.flavour == "vibe":
-        payload = _vibe_as_claude_tool(payload)
-    elif phase == PHASE_PRE_TOOL and ctx.flavour == "grok":
-        payload = _grok_as_claude_tool(payload)
+    if phase in (PHASE_PRE_TOOL, PHASE_POST_TOOL):
+        payload = as_claude_tool(ctx.flavour, payload)
     if phase == PHASE_PRE_TOOL:
         # #1184: a filesystem-safety predicate, not a correspondence one —
         # unlike every other phase it never touches the portal or hook state,
