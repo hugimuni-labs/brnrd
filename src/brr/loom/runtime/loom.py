@@ -1431,16 +1431,8 @@ def _reply_context(facts, thread: str, letters, room: Path | None = None) -> dic
         reads = reads_line(self_dir, person) if person and self_dir is not None else ""
         asks = unsettled(found, indexed, ident, ()) if person and letter.data.get("re") else []
         obligations = ["unsettled asks carried by the letter this person replied to:", *ask_lines(asks)] if asks else []
-        direct = ""
-        main = home.main_thread() if home is not None else "inbox"
-        if (is_person(letter) and thread != main
-                and str(letter.data.get("to") or "") == f"thread:{thread}"):
-            direct = (
-                "direct: the person wrote this to the thread itself, not to the inbox; if it changes "
-                f"scope, budget or a deadline, tell thread:{main} in one letter — the inbox holds the promises."
-            )
         joined = "\n".join(part for part in (
-            reads, context.get(ident, ""), direct, provenance(letter, owner),
+            reads, context.get(ident, ""), provenance(letter, owner),
             *obligations, *recent.get("person:" + person, ()),
         ) if part)
         if joined:
