@@ -12,6 +12,7 @@ import tempfile
 import time
 from contextlib import redirect_stdout
 from pathlib import Path
+from typing import NamedTuple
 
 from brr import style
 
@@ -406,10 +407,22 @@ def first_letter(home, person, *, timeout=600, out=print, running=None, sleep=ti
                 # The exit and its evidence are separate writes; wait for both.
                 if attempt is not None:
                     tail = attempt.data.get('evidence', {}).get('tail', '')
+                    started = next((f for f in facts if f.kind == 'body.started'
+                                    and f.data.get('strand') == fact.data['strand']
+                                    and f.data.get('gen') == fact.data.get('gen')), None)
+                    gauge = ''
+                    if started is not None and started.data.get('shell'):
+                        try:
+                            from .usage import fuels as fuel_line
+                            gauge = fuel_line(home, started.data['shell'])
+                        except Exception:  # noqa: BLE001 - a missing gauge never hides the failure
+                            gauge = ''
                     raise TimeoutError(f"brnrd could not answer: body {fact.data['strand']} exited "
                                        f"{fact.data['code']}. {tail}\n"
                                        "Check `brnrd loom status`; if it says not logged in, "
-                                       "run claude, then /login. Run brnrd setup and write again.")
+                                       "run brnrd setup ai and pick the fuel you use."
+                                       + (f"\n{gauge}" if gauge else "")
+                                       + "\nRun brnrd setup and write again.")
         if not landed and not told and not running():
             out(f"  {style.dot()} brnrd isn't running here yet: start it with `brnrd loom install`, "
                 "and your message will go through.")
@@ -629,7 +642,7 @@ def _no_ai_yet(links):
     for where, link in links:
         if where == PLATFORMS['web']:
             print(f"    {where}: {style.accent(link)}")
-    print('  It answers once an AI is signed in; brnrd setup channel afterwards says hello.')
+    print('  It answers once an AI is signed in: brnrd setup ai (the free option needs no account).')
 
 
 def _person(home, args):
@@ -1012,10 +1025,12 @@ def _person_id(name):
 
 SLOW = object()
 FUEL_TIMEOUT = 3.0
+#: A known reading with no quota to show (free OpenCode models): fuel, never an error.
+UNMETERED = 'unmetered'
 
 
 def _read_fuel(root, shells, read, timeout=FUEL_TIMEOUT):
-    """Every shell's fuel read at once, ``{shell: windows | reason | SLOW}``:
+    """Every shell's fuel read at once, ``{shell: windows | UNMETERED | reason | SLOW}``:
     the menu waits for the slowest up to ``timeout``, never their sum. A
     reader still out is SLOW; its daemon thread never holds setup's exit."""
     import threading
@@ -1027,6 +1042,9 @@ def _read_fuel(root, shells, read, timeout=FUEL_TIMEOUT):
                 if not windows:
                     try:
                         payload = json.loads((root / 'loom/usage' / f'{shell}.json').read_text())
+                        if payload.get('state') == 'unmetered' and not payload.get('error'):
+                            found[shell] = UNMETERED
+                            return
                         reason = payload.get('error') or "couldn't check that it is signed in and has use left"
                     except (OSError, ValueError, TypeError):
                         reason = "couldn't check that it is signed in and has use left"
@@ -1044,18 +1062,54 @@ def _read_fuel(root, shells, read, timeout=FUEL_TIMEOUT):
     return {shell: found.get(shell, SLOW) for shell in shells}
 
 
+def _has_binary(shell):
+    """Whether the harness's CLI is here: opencode by its install path, the rest on PATH."""
+    if shell == 'opencode':
+        from brr.opencode_body import find_binary
+        return bool(find_binary())
+    return bool(shutil.which(shell))
+
+
+def _readings_ok(reading):
+    """A fuel reading setup can act on: quota windows, or a known unmetered state."""
+    return isinstance(reading, list) or reading == UNMETERED
+
+
+def _fuel_text(windows):
+    """``session 91% · week 76% left``: the one wording every setup line uses for windows."""
+    return ' · '.join(f"{w['name']} {w['left_pct']:g}%" for w in windows) + ' left'
+
+
+def _interactive():
+    """Whether a prompt can be read from a person: stdin is a terminal."""
+    try:
+        return bool(sys.stdin.isatty())
+    except (AttributeError, ValueError):
+        return False
+
+
+def _on_credits(home, shell):
+    """Whether a dry plan on ``shell`` is being covered by its credits tanks (the board's "on credits")."""
+    from . import usage
+    try:
+        payload = json.loads((home.root / 'loom/usage' / f'{shell}.json').read_text())
+        return usage.on_credits(home, shell, payload, load_config(home.root))
+    except Exception:  # noqa: BLE001 - a fuel line is never worth a failed screen
+        return False
+
+
 def _choose_body(home) -> bool:
     """The harnesses brnrd thinks with, best first: every one setup knows, found or not, with its fuel.
 
     Found ones are numbered in the person's order (``bodies.order``), else
     ``bodies/order``'s. Enter keeps it; typed numbers are the new order, and
     one left out is switched off. The first is ``model.default``; the loom
-    falls down the list when it is missing or out of fuel. Return whether
-    setup found a harness on PATH.
+    falls down the list when it is missing or out of fuel. When nothing is
+    installed, Screen A offers the free OpenCode start instead of a list of
+    not-installed harnesses. Return whether setup found a harness here.
     """
     from .adapters import _preferences, body_label, body_order, default_order, parse_body, set_order
     from .service import _body_choice, _defaults, _windows, _write_body
-    _step('Which AI should brnrd think with? Best first')
     seed_config(home.root)
     current = _body_choice(home.root)
     floor = load_config(home.root).hold_floor_pct
@@ -1069,40 +1123,47 @@ def _choose_body(home) -> bool:
     if current and parse_body(current)[0] in known and parse_body(current)[0] not in off:
         known.remove(parse_body(current)[0])
         known.insert(0, parse_body(current)[0])
-    installed = [shell for shell in known if shutil.which(shell)]
-    if installed:
-        print(f"    {style.dim('· checking ' + ', '.join(installed) + ' …')}", flush=True)
+    installed = [shell for shell in known if _has_binary(shell)]
+    if not installed:
+        # Nothing to list: Screen A (free OpenCode) replaces the all-not-installed list.
+        if not known:
+            return False
+        return _free_start(home)
+    _step('Which AI should brnrd think with? Best first')
+    print(f"    {style.dim('· checking ' + ', '.join(installed) + ' …')}", flush=True)
     readings = _read_fuel(home.root, installed, _windows)
     # A failed read cannot keep the default ahead of a harness that answered.
-    installed.sort(key=lambda shell: not isinstance(readings[shell], list))
+    installed.sort(key=lambda shell: not _readings_ok(readings[shell]))
     known = [*installed, *(shell for shell in known if shell not in installed)]
     found, fueled = [], []
     for shell in known:
-        if not shutil.which(shell):
+        if not _has_binary(shell):
             print(f"    {style.dim('·')} {shell}: {style.dim('not installed')}")
             continue
-        windows = readings.get(shell)
-        if windows is SLOW:
-            fuel, windows = style.dim("found, couldn't check that it is signed in and has use left"), None
-        elif not isinstance(windows, list):
-            reason = str(windows or "couldn't check that it is signed in and has use left")
+        reading = readings.get(shell)
+        if reading is SLOW:
+            fuel = style.dim("found, couldn't check that it is signed in and has use left")
+        elif reading == UNMETERED:
+            fuel = style.dim('unmetered (free models: no account, a daily request limit)')
+        elif not isinstance(reading, list):
+            reason = str(reading or "couldn't check that it is signed in and has use left")
             if shell == 'claude':
                 reason += "; if it isn't signed in: run claude, then /login"
-            fuel, windows = style.dim(reason), None
+            fuel = style.dim(reason)
         else:
-            fuel = ' · '.join(f"{w['name']} {w['left_pct']:g}%" for w in windows) + ' left'
-            if any(w['left_pct'] <= floor for w in windows):
+            fuel = _fuel_text(reading)
+            if _on_credits(home, shell):
+                fuel += ' (on credits)'
+            if any(w['left_pct'] <= floor for w in reading):
                 fuel += style.dim(' (low: it waits until this refills)')
         found.append(shell)
-        fueled.append(windows is not None and not any(w['left_pct'] <= floor for w in windows))
+        fueled.append(reading == UNMETERED
+                      or (isinstance(reading, list) and not any(w['left_pct'] <= floor for w in reading)))
         print(f"    {len(found)}. {shell}: {fuel}" + (style.dim(' (off)') if shell in off else ''))
-    if not found:
-        # Like the daemon-era runner rung: say it, keep going; pairing does not need it.
-        return False
     # Enter keeps the order, the one already set first, else the first with fuel; the ones off stay off.
     keep = [i for i, shell in enumerate(found) if shell not in off]
     if (not current or parse_body(current)[0] not in found
-            or not isinstance(readings.get(parse_body(current)[0]), list)):
+            or not _readings_ok(readings.get(parse_body(current)[0]))):
         first = next((i for i in keep if fueled[i]), keep[0] if keep else 0)
         keep = [first, *(i for i in keep if i != first)]
     picked = keep or [0]
@@ -1131,6 +1192,250 @@ def _choose_body(home) -> bool:
     return True
 
 
+#: The OpenCode install line (opencode.ai/docs, read 2026-12-16 20:21Z).
+OPENCODE_INSTALL = 'curl -fsSL https://opencode.ai/v2/install | bash'
+#: Body choice written on the free start: shell opencode, core opencode/deepseek-v4.1-flash-free.
+OPENCODE_FREE_CHOICE = 'opencode/opencode/deepseek-v4.1-flash-free'
+#: The day every price below was read from the providers' own pages; printed beside them.
+FUEL_READ_DATE = '2026-12-16'
+
+
+class FuelRow(NamedTuple):
+    """One paid fuel row: the same fields Screen B and the docs page show."""
+    key: str
+    name: str
+    note: str
+    price_line: str
+    url: str
+    read_date: str
+    connect: str
+    tank: str
+    shell: str
+    kind: str   # sign-in or paste
+    core: str = ''
+
+
+FUEL_ROWS: tuple[FuelRow, ...] = (
+    FuelRow('1', 'Claude (Pro · Max · Ultra)', 'Claude Code',
+            'Pro $20/mo ($17/mo yearly, $200 up front) · Max $100/mo · Ultra $200/mo',
+            'claude.com/pricing', FUEL_READ_DATE,
+            'sign in: run `claude`, then /login; come back and press Enter.',
+            'plan', 'claude', 'sign-in'),
+    FuelRow('2', 'ChatGPT / Codex', 'Codex CLI',
+            'Plus €23/mo · Pro from €103/mo · Go €8/mo · Free €0   (shown in EUR)',
+            'chatgpt.com/pricing', FUEL_READ_DATE,
+            'sign in: run `codex login`; come back and press Enter.',
+            'plan', 'codex', 'sign-in'),
+    FuelRow('3', 'OpenCode Go', 'the OpenCode body',
+            'Go $10/mo · Go Plus $40/mo (+ VAT/tax) · 12 months of Go $108',
+            'opencode.ai/pricing', FUEL_READ_DATE,
+            'paste a key from the OpenCode Console: saved to ~/.config/brnrd/opencode-go-key',
+            'plan', 'opencode', 'paste', 'opencode-go/deepseek-v4.1-flash'),
+    FuelRow('4', 'An Anthropic API key', 'pay as you go',
+            'Sonnet 5.5 $2 in / $10 out per MTok · Opus 5.5 $4 / $20 · Haiku 5.5 $0.10 / $0.50',
+            'claude.com/pricing', FUEL_READ_DATE,
+            'paste a key from the Claude Console: saved to ~/.config/brnrd/anthropic-api-key-default',
+            'key', 'claude', 'paste'),
+)
+
+
+def _run_installer(command=OPENCODE_INSTALL, timeout=300):
+    """Run the OpenCode install line; a test stubs this, the person never sees it hang."""
+    return subprocess.run(['sh', '-c', command], capture_output=True, text=True, timeout=timeout)
+
+
+def _install_opencode():
+    """Install OpenCode and read its version back; return ``(exe, version)`` or raise ValueError."""
+    from brr import opencode_body
+    try:
+        done = _run_installer()
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ValueError(str(exc) or type(exc).__name__) from None
+    if done.returncode != 0:
+        lines = (done.stderr or done.stdout or '').strip().splitlines() or ['the installer failed']
+        raise ValueError(lines[-1])
+    exe = opencode_body.find_binary()
+    if not exe:
+        raise ValueError('the installer finished but opencode was not found')
+    reported = opencode_body.probe_version(exe)
+    match = re.search(r'(\d+)\.(\d+)(?:\.(\d+))?', reported)
+    if not match or (match.group(1), match.group(2)) != opencode_body.PINNED_SERIES:
+        raise ValueError(
+            f'OpenCode 2.5.x is needed (verified on {opencode_body.PINNED}); '
+            f'found {reported or "no version"}')
+    return exe, match.group(0)
+
+
+def _free_start(home) -> bool:
+    """Screen A: no AI is installed yet. Offer the free OpenCode start, the paid list, or skip."""
+    if not _interactive():
+        return False
+    from .adapters import default_order, set_order
+    from .service import _windows, _write_body
+    _step('Which AI should brnrd think with?')
+    print("  No AI is installed on this Mac yet. brnrd can start on OpenCode's free models:")
+    print('  no account, no card. Free models have a daily request limit; you can add a')
+    print('  paid plan any time.')
+    print()
+    print('  1. Install OpenCode and start free (about a minute)        (default)')
+    print('  2. I have Claude, ChatGPT or another AI to connect')
+    print('  3. Skip AI for now')
+    answer = _ask('Choose', '1')
+    if answer == '2':
+        for shell in default_order():
+            print(f"    {style.dim('·')} {shell}: {style.dim('not installed')}")
+        _fuel_step(home)
+        ready = [shell for shell in default_order() if _has_binary(shell)]
+        readings = _read_fuel(home.root, ready, _windows)
+        return any(_readings_ok(readings.get(shell)) for shell in ready)
+    if answer != '1':
+        return False
+    print(f"    {style.dim('· running ' + OPENCODE_INSTALL)}", flush=True)
+    try:
+        _exe, version = _install_opencode()
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        print(f"  {style.cross()} OpenCode could not be installed ({exc}). It needs the network once: "
+              "run the command above by hand, or pick 2 to use an AI you have.")
+        return False
+    _ok(f"OpenCode {version} installed")
+    _ok("brnrd will think with OpenCode's free models (no account, no card)")
+    _write_body(home.root, OPENCODE_FREE_CHOICE)
+    set_order(home, ['opencode', *(s for s in default_order() if s != 'opencode')])
+    return True
+
+
+def _now_fuel(home) -> str:
+    """The ``Now:`` line on Screen B: what is feeding brnrd here at this moment."""
+    from .adapters import default_body, parse_body
+    try:
+        shell = parse_body(default_body(home) or 'opencode')[0]
+    except ValueError:
+        shell = 'opencode'
+    if shell == 'opencode':
+        from brr.opencode_body import go_key
+        if go_key(home):
+            return 'OpenCode Go — the OpenCode body'
+        return 'OpenCode free models — $0, no account, no card, a daily request limit.'
+    row = next((row for row in FUEL_ROWS if row.shell == shell and row.kind == 'sign-in'), None)
+    return f"{row.name} — {row.note}" if row else shell
+
+
+def _paste_key(prompt) -> str:
+    """Read a secret from the terminal without echoing it; empty when nothing was typed."""
+    import getpass
+    try:
+        return getpass.getpass(f"  {style.qmark()} {style.bold(prompt)}: ").strip()
+    except (EOFError, OSError):
+        return ''
+
+
+def _write_secret(path: Path, value: str) -> None:
+    """Write a secret file readable by its owner alone (0600); the value is never echoed."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_CREAT | os.O_TRUNC | os.O_WRONLY, 0o600)
+    with os.fdopen(fd, 'w', encoding='utf-8') as handle:
+        handle.write(value.strip() + '\n')
+    os.chmod(path, 0o600)
+
+
+def _set_provider_key(home, name: str, spec: str) -> None:
+    """Set ``<name>.key`` in ``loom/providers.toml``, keeping every other line as written."""
+    from .config import _render_value
+    from .home import atomic_write
+    path = home.root / 'loom' / 'providers.toml'
+    lines = path.read_text(encoding='utf-8').splitlines() if path.is_file() else []
+    setting = f"{name}.key = {_render_value(spec)}"
+    live = [i for i, line in enumerate(lines) if line.partition('=')[0].strip() == f'{name}.key']
+    if live:
+        lines[live[-1]] = setting
+        for index in live[:-1]:
+            lines[index] = '# ' + lines[index]
+    else:
+        lines.append(setting)
+    atomic_write(path, '\n'.join(lines) + '\n')
+
+
+def _prefer_head(home, shell: str, core: str = '') -> None:
+    """Put ``shell`` first in bodies.order and as model.default; the free OpenCode stays on the list."""
+    from .adapters import body_label, default_order, set_order
+    from .service import _write_body
+    _write_body(home.root, body_label(shell, core))
+    set_order(home, [shell, *(s for s in default_order() if s != shell)])
+
+
+def _check_fuel(home, shell: str, *, label: str, core: str = '', prefer: bool = False) -> bool:
+    """Re-read one shell's fuel and say it in plain words; move it to the head when told to."""
+    from .service import _windows
+    reading = _read_fuel(home.root, [shell], _windows).get(shell)
+    if reading == UNMETERED:
+        _ok(f"{label}: unmetered (no quota; free models have a daily request limit)")
+    elif isinstance(reading, list):
+        text = _fuel_text(reading)
+        if _on_credits(home, shell):
+            text += ' (on credits)'
+        _ok(f"{label}: {text}")
+    else:
+        print(f"  {style.cross()} {label}: {reading}")
+        return False
+    if prefer:
+        _prefer_head(home, shell, core)
+    return True
+
+
+def _paste_opencode_go(home, row: FuelRow) -> bool:
+    """Row 3: save an OpenCode Go key (0600), name it in providers.toml, then re-read the gauge."""
+    key = _paste_key('Paste your OpenCode Console API key (not shown)')
+    if not key:
+        print(f"  {style.dot()} No key pasted; nothing changed.")
+        return False
+    path = Path.home() / '.config' / 'brnrd' / 'opencode-go-key'
+    _write_secret(path, key)
+    _set_provider_key(home, 'opencode-go', 'file: ~/.config/brnrd/opencode-go-key')
+    return _check_fuel(home, 'opencode', label=row.name, core=row.core, prefer=True)
+
+
+def _paste_anthropic_key(home, row: FuelRow) -> bool:
+    """Row 4: save an Anthropic API key (0600) where #3221's credit_key reads it; the body is Claude."""
+    from . import tanks
+    key = _paste_key('Paste your Anthropic API key (not shown)')
+    if not key:
+        print(f"  {style.dot()} No key pasted; nothing changed.")
+        return False
+    _write_secret(tanks._default_key_path(), key)
+    _ok("Anthropic API key saved (no balance endpoint; brnrd prices its own requests, floor $5, cap $10/day)")
+    if _has_binary('claude'):
+        _prefer_head(home, 'claude')
+    return True
+
+
+def _fuel_step(home) -> None:
+    """Screen B: the paid fuel list, the same rows as the docs page. Enter keeps what is set."""
+    if not _interactive():
+        return
+    _step('Fuel: what keeps brnrd thinking')
+    print(f"  Now: {_now_fuel(home)}")
+    print('  Paid fuel is optional and can be added any time.')
+    print()
+    for row in FUEL_ROWS:
+        print(f"  {row.key}  {row.name:<31} {row.note:<19} prices: {row.url}")
+        print(f"     {row.price_line}")
+        print(f"     {row.connect}")
+    print(f"  Prices read {FUEL_ROWS[0].read_date} from the providers' own pages; they change.")
+    print()
+    answer = _ask('Pick a number to add fuel, or Enter to stay as we are', '')
+    row = next((row for row in FUEL_ROWS if row.key == answer), None)
+    if row is None:
+        return
+    if row.kind == 'sign-in':
+        print(f"     {row.connect}")
+        _ask('Press Enter when done', '')
+        _check_fuel(home, row.shell, label=row.name, core=row.core, prefer=True)
+    elif row.shell == 'opencode':
+        _paste_opencode_go(home, row)
+    else:
+        _paste_anthropic_key(home, row)
+
+
 def _sign_in_command(shell, reason):
     """The login command when ``reason`` is a sign-in failure, else None.
 
@@ -1149,6 +1454,7 @@ def _sign_in_command(shell, reason):
         'claude': 'run claude, then /login',
         'codex': 'run codex login',
         'grok': 'run grok login',
+        'opencode': 'run brnrd setup ai',
     }.get(shell, f'sign in to {shell}')
 
 
@@ -1158,7 +1464,7 @@ def _say_harnesses(home):
     from .service import _windows
     chosen = _preferences(home)[1].get('bodies.order')
     order = list(chosen) if isinstance(chosen, list) else None
-    installed = [shell for shell in default_order() if shutil.which(shell)]
+    installed = [shell for shell in default_order() if _has_binary(shell)]
     if not installed:
         return
     readings = _read_fuel(home.root, installed, _windows)
@@ -1166,7 +1472,7 @@ def _say_harnesses(home):
         if order is not None and shell not in order:
             print(f"  {style.dot()} {shell} is installed and not in the order: brnrd setup ai")
         reading = readings.get(shell, SLOW)
-        if reading is SLOW or isinstance(reading, list):
+        if reading is SLOW or _readings_ok(reading):
             continue
         command = _sign_in_command(shell, str(reading or ''))
         if command:
@@ -1318,8 +1624,9 @@ def main(argv=None):
     if args.step == 'ai':
         try:
             if not _choose_body(home):
-                print('  Install Claude Code (https://claude.com/claude-code) or Codex '
-                      '(https://developers.openai.com/codex/cli/), then run brnrd setup ai.')
+                print('  It answers once an AI is signed in: brnrd setup ai (the free option needs no account).')
+            else:
+                _fuel_step(home)
         except (ValueError, OSError, subprocess.SubprocessError) as exc:
             raise SystemExit(str(exc)) from None
         except KeyboardInterrupt:
@@ -1332,9 +1639,6 @@ def main(argv=None):
         _offer_remove_old_daemon()
         before = _loom_settings(home)
         has_harness = _choose_body(home)
-        if not has_harness:
-            print('  Install Claude Code (https://claude.com/claude-code) or Codex '
-                  '(https://developers.openai.com/codex/cli/), then run brnrd setup channel to start brnrd.')
         doors = [args.kind] if args.kind else _choose_doors(home, kinds)
         if not doors:
             _ok('every door still reaches you; nothing to connect')
@@ -1398,6 +1702,8 @@ def main(argv=None):
         if any(paired):
             _run_loom(home, before)
             _say_hello(home, person, links, args.wait)
+            if args.wait > 0:
+                _fuel_step(home)
     except (ValueError, OSError, TimeoutError, subprocess.SubprocessError, SelfError) as exc:
         raise SystemExit(str(exc)) from None
     except KeyboardInterrupt:

@@ -53,6 +53,7 @@ def quiet_harness(monkeypatch):
         'brr.loom.runtime.setup_channel.shutil.which',
         lambda name: found.get(name),
     )
+    monkeypatch.setattr('brr.opencode_body.find_binary', lambda: None)
     monkeypatch.setattr(
         'brr.loom.runtime.service._windows',
         lambda home, shell: [
@@ -136,6 +137,7 @@ def _refuse(name):
 
 def test_setup_ai_chooses_a_body_and_does_not_walk_a_door(tmp_path, monkeypatch, quiet_harness):
     seen = []
+    quiet_harness['codex'] = '/bin/codex'
     monkeypatch.setattr(
         'brr.loom.runtime.setup_channel._choose_doors',
         lambda *a, **k: seen.append('doors'),
@@ -146,6 +148,18 @@ def test_setup_ai_chooses_a_body_and_does_not_walk_a_door(tmp_path, monkeypatch,
     assert seen == []
     assert 'brnrd setup ai' in out
     assert 'How should brnrd reach you' not in out
+
+
+def test_setup_ai_with_no_harness_names_setup_ai_and_never_installs_when_piped(
+        tmp_path, quiet_harness, monkeypatch):
+    """A piped `brnrd setup ai` with no harness changes nothing and names the next step."""
+    installed = []
+    monkeypatch.setattr('brr.loom.runtime.setup_channel._run_installer',
+                        lambda *a, **k: installed.append(a))
+    code, out, err = _run(['setup', 'ai', '--home', str(tmp_path)])
+    assert code == 0, err
+    assert installed == []
+    assert 'It answers once an AI is signed in: brnrd setup ai (the free option needs no account).' in out
 
 
 def test_setup_channel_still_walks_the_doors(tmp_path, monkeypatch, quiet_harness):
