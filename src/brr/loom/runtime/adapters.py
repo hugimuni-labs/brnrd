@@ -182,6 +182,14 @@ def _entries(text: str):
         yield key, value.strip().strip('"')
 
 
+def seat_body(text: str) -> str:
+    """The body a seat pins (its ``body:`` line), or ``""`` when it pins none."""
+    try:
+        return next((value for key, value in reversed(list(_entries(text))) if key == "body"), "")
+    except ValueError:
+        return ""
+
+
 def repo_dirname(source: str) -> str:
     """Last path segment of a repo source, without a trailing ``.git``."""
     text = source.strip().rstrip("/")

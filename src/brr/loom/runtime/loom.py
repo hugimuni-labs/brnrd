@@ -618,8 +618,13 @@ def route_header(home: Home, facts, letter: Fact, rule: str, *, who: str | None 
         routes = [ident]
         speaker = who or str(letter.data.get("from") or "")
         shown_place = place if place else "-"
+        asked = ""
+        if rule == "thread" and speaker.startswith(("person:", "p-")):
+            words = " ".join(str(letter.data.get("body") or "").split())
+            if words:
+                asked = f' · "{words[:80]}{"…" if len(words) > 80 else ""}"'
         what = (f"routed {ident} from {speaker} · place {shown_place} · thread {thread} · {rule}"
-                f"{cause_bit} · open: brnrd runtime letter {ident}")
+                f"{cause_bit}{asked} · open: brnrd runtime letter {ident}")
         subject = ident
         covers = False
     return bool(notice(
