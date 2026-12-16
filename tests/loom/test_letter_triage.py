@@ -111,5 +111,5 @@ def test_the_briefing_tells_a_thread_to_tell_the_inbox_of_scope_budget_or_deadli
     from brr.loom.runtime.briefing import BRIEFING
     assert "If their letter comes straight to a thread" in BRIEFING
     assert "scope, budget or a deadline" in BRIEFING
-    assert "tell thread:inbox in one letter" in BRIEFING
+    assert "tell `thread:inbox` in one letter" in BRIEFING
     assert "the inbox holds the promises" in BRIEFING
