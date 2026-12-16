@@ -288,10 +288,12 @@ def on_credits(payload, config, now=None) -> bool:
     return bool(credit_windows(payload, config, now))
 
 
-def binding_windows(payload, config) -> list:
+def binding_windows(payload, config, shell="") -> list:
     can_use = _can_use_credits(payload, config, time.time())
     return [window for window in (payload or {}).get("windows", ())
-            if window["left_pct"] <= config.hold_floor_pct and not (can_use and _plan_window(window))]
+            if window["left_pct"] <= (0 if shell == "anthropic-api" and window["name"] == "month"
+                                      else config.hold_floor_pct)
+            and not (can_use and _plan_window(window))]
 
 
 def dry_until(home, shell: str):
@@ -299,7 +301,7 @@ def dry_until(home, shell: str):
     or unknown: a caller that is already parked keeps waiting on None."""
     from .config import load_config
     value = reading(home, shell)
-    dry = binding_windows(value, load_config(home.root))
+    dry = binding_windows(value, load_config(home.root), shell)
     if not dry:
         return None
     now = time.time()
@@ -601,4 +603,4 @@ def below_floor(home, shell: str, after: float = 0) -> bool:
     """Unknown fuel has no opinion; any exhausted window ends a hold."""
     from .config import load_config
     value = reading(home, shell, after)
-    return bool(binding_windows(value, load_config(home.root)))
+    return bool(binding_windows(value, load_config(home.root), shell))

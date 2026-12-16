@@ -284,6 +284,24 @@ def quota_choice(home, thread: str, source: str) -> tuple[str, str] | None:
     return None
 
 
+def api_credit_choice(home, core: str) -> tuple[tuple[str, str] | None, bool]:
+    """The API target and whether its first budget reading is still pending."""
+    from .config import load_config
+    from .usage import binding_windows, collector_failed, reading
+
+    shell = "anthropic-api"
+    config = load_config(home.root)
+    if not core or config.allow_credits != "on" or shell not in installed_shells(home):
+        return None, False
+    gauge = reading(home, shell)
+    if gauge is None:
+        return None, True
+    if (not collector_failed(gauge) and any(w["name"] == "month" for w in gauge["windows"])
+            and not binding_windows(gauge, config, shell)):
+        return (shell, core), False
+    return None, False
+
+
 def preferred_body(home, thread: str) -> str:
     """The person's body for ``thread`` from ``loom/preferences.toml``, or "".
 

@@ -1954,12 +1954,16 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
     # A parked body reads the gauge like any other: a refill is seen when it
     # happens, and the park's `until` only guards a gauge that reads nothing.
     gauge = {"windows": []} if force else reading(home, shell, 0 if alive else after)
-    empty = next(iter(binding_windows(gauge, config)), None)
+    empty = next(iter(binding_windows(gauge, config, shell)), None)
     until = 0
     if empty:
         from .usage import dry_until
         until = dry_until(home, shell) or now + 900
     shell_empty = empty is not None
+    api_model = ""
+    if shell == "claude" and shell_empty and empty["name"] in {"session", "week"}:
+        seen = fact_for(facts, "seat.model", strand, gen)
+        api_model = str(seen.data["model"]) if seen else core
     from .body_limits import dry_core
     limit = dry_core(facts, shell, core)
     if limit and not force:
@@ -1973,7 +1977,7 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
     target = None
     if state.name == "parked" and not (woken or force or closed or fenced or away):
         if empty:
-            target = _quota_target(home, facts, thread, shell, core, limit, shell_empty)
+            target = _quota_target(home, facts, thread, shell, core, limit, shell_empty, api_model)
     move = fact_for(facts, "body.moved", strand, gen)
     if move and woken == (move.data["to_shell"], move.data["to_core"]):
         _quota_move_notice(home, facts, move)
@@ -2004,7 +2008,7 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
                     handed=handed, pressed=squeeze is not None, target=body_label(*target) if target else "")
     row = TABLE[row_for(facts, o)]
     if row.next == "parked" and not (fenced or target) and (
-            state.name == "parked" or not _quota_target(home, facts, thread, shell, core, limit, shell_empty)):
+            state.name == "parked" or not _quota_target(home, facts, thread, shell, core, limit, shell_empty, api_model)):
         park = fact_for(facts, "body.parked", strand, gen)
         _park_notice(home, facts, thread, (shell, core),
                      (empty["name"], empty["left_pct"], until) if empty else
@@ -2061,9 +2065,13 @@ def _held_dry(room: Path) -> bool:
         return False
 
 
-def _quota_target(home, facts, thread, shell, core, limit, shell_empty):
-    from .adapters import quota_choice
+def _quota_target(home, facts, thread, shell, core, limit, shell_empty, api_model=""):
+    from .adapters import api_credit_choice, quota_choice
     from .body_limits import next_core
+    if shell == "claude" and shell_empty and api_model:
+        api, pending = api_credit_choice(home, api_model)
+        if api or pending:
+            return api
     return ((next_core(facts, shell, core) if limit and not shell_empty else None)
             or quota_choice(home, thread, shell))
 
@@ -2401,7 +2409,8 @@ def _uncached_wake_choice(facts, thread):
                     return *body, "chosen by brnrd" + (f": {why}" if why else "")
                 break
             if f.kind == "body.moved" and move is None:
-                move, moved_at = (f.data["to_shell"], f.data["to_core"], "quota recovery"), age
+                source = "API credits" if f.data.get("funding") == "api-credits" else "quota recovery"
+                move, moved_at = (f.data["to_shell"], f.data["to_core"], source), age
         if f.kind == "letter.disposed" and f.by.startswith("loom:"):
             for d in reversed(f.data.get("dispositions", ())):
                 if d.get("thread") == thread and d.get("body"):
@@ -2946,6 +2955,8 @@ def _hand_move(x, command, step):
                 to_shell=x.c.target[0], to_core=x.c.target[1],
                 window=x.c.empty["name"], left_pct=x.c.empty["left_pct"],
                 until=x.o.until, park=park.id)
+    if (data["from_shell"], data["to_shell"]) == ("claude", "anthropic-api"):
+        data["funding"] = "api-credits"
     move = _record(x.home, step.records, data, f"body.moved:{x.o.strand}:{x.o.gen}")
     x.facts.append(move)
     _quota_move_notice(x.home, x.facts, move)
@@ -3026,7 +3037,7 @@ def _hand_end(x, command, step):
         gauge = reading(x.home, c.shell, datetime.fromisoformat(exited.at).timestamp(), fresh=True)
         if gauge is None:
             return False
-        if binding_windows(gauge, load_config(x.home.root)):
+        if binding_windows(gauge, load_config(x.home.root), c.shell):
             o = replace(o, gauge="empty", until=dry_until(x.home, c.shell) or 0)
     shown = fold(x.facts).shown.get(o.strand, set())
     letters = [f for f in letters_for(x.facts, main_snapshot(x.home), c.thread) if step.arg == "failed" or f.id in shown]

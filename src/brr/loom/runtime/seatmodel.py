@@ -125,6 +125,8 @@ def chosen(source: str | None, core: str | None) -> str:
         return "asked for in a letter"
     if source.startswith("chosen by brnrd"):
         return source
+    if source == "API credits":
+        return "on API credits"
     if source == "quota recovery":
         return "moved here when fuel ran low"
     if source == "this thread's seat pin":

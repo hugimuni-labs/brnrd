@@ -192,3 +192,40 @@ def test_credit_availability_at_the_stop_gate(tmp_path, monkeypatch, available, 
     assert (usage.dry_until(home, "claude") is not None) is blocked
     reading["windows"][0]["name"] = "budget"
     assert usage.below_floor(home, "claude")
+
+
+@pytest.mark.parametrize("budget, expected", [
+    (100, ("anthropic-api", "claude-opus-5-5")),
+    (1, ("anthropic-api", "claude-opus-5-5")),
+    (0, ("codex", "")),
+    ("pending", None),
+    (None, ("codex", "")),
+])
+def test_claude_plan_exhaustion_uses_api_credits_before_quota_preferences(tmp_path, monkeypatch, budget, expected):
+    from brr.loom.runtime.loom import _quota_target
+
+    home = Home(tmp_path)
+    (tmp_path / "loom").mkdir()
+    (tmp_path / "loom/preferences.toml").write_text('quota.inbox = ["codex"]\n')
+    monkeypatch.setattr(Home, "main_thread", lambda self: "inbox")
+    installed = ["claude", "codex"] if budget is None else ["claude", "codex", "anthropic-api"]
+    monkeypatch.setattr(adapters, "installed_shells", lambda home: installed)
+    gauges = {
+        "codex": {"windows": [{"name": "week", "left_pct": 70}]},
+        "anthropic-api": None if budget == "pending" else {"windows": [{"name": "month", "left_pct": budget}]},
+    }
+    monkeypatch.setattr(usage, "reading", lambda home, shell, **kwargs: gauges[shell])
+    assert _quota_target(home, [], "inbox", "claude", "opus", None, True, "claude-opus-5-5") == expected
+
+
+def test_api_credit_move_replays_with_its_source_model_and_board_label():
+    from brr.loom.runtime.loom import _wake_selection
+    from brr.loom.runtime.seatmodel import chosen
+
+    move = Fact(kind="body.moved", by="loom:test", data={
+        "thread": "inbox", "to_shell": "anthropic-api",
+        "to_core": "claude-opus-5-5", "funding": "api-credits",
+    })
+    selection = _wake_selection([move], "inbox")
+    assert selection[:2] == ("anthropic-api", "claude-opus-5-5")
+    assert chosen(selection[2], selection[1]) == "on API credits"
