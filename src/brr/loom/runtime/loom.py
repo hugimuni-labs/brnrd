@@ -1900,7 +1900,7 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
     from .config import load_config
     from .lifecycle import CLOSED, closing_commit, read_thread
     from .memory import pressed
-    from .usage import fuels, reading
+    from .usage import binding_windows, fuels, on_credits, reading
     from types import SimpleNamespace
     now, config, room = time.time(), load_config(home.root), home.room(strand)
     if alive is None:
@@ -1954,7 +1954,7 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
     # A parked body reads the gauge like any other: a refill is seen when it
     # happens, and the park's `until` only guards a gauge that reads nothing.
     gauge = {"windows": []} if force else reading(home, shell, 0 if alive else after)
-    empty = next((w for w in gauge["windows"] if w["left_pct"] <= config.hold_floor_pct), None) if gauge else None
+    empty = next(iter(binding_windows(gauge, config)), None)
     until = 0
     if empty:
         from .usage import dry_until
@@ -1966,6 +1966,10 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
         empty = {"name": core or shell, "left_pct": 0}
         until = limit["until"]
         gauge = {"windows": [empty]}
+    if not (limit or woken or closed or fenced or away) and on_credits(gauge, config, now):
+        for window in gauge["windows"]:
+            if window["left_pct"] <= 0:
+                _record_credits(home, facts, strand, gen, thread, shell, core, window)
     # Only an existing, still-empty park may choose an automatic target.
     target = None
     if state.name == "parked" and not (woken or force or closed or fenced or away):
@@ -2913,6 +2917,17 @@ def _hand_record(x, command, step):
     x.facts.append(_record(x.home, kind.kind, data, ident))
 
 
+def _record_credits(home, facts, strand, gen, thread, shell, core, window):
+    reset = window.get("resets_at") or "unknown"
+    name = window["name"]
+    ident = f"body.credits:{strand}:{gen}:{name}:{reset}"
+    if any(f.id == ident for f in kind_facts(facts, "body.credits")):
+        return
+    facts.append(_record(home, "body.credits", dict(
+        thread=thread, strand=strand, gen=gen, shell=shell, core=core,
+        window=name, left_pct=window["left_pct"]), ident))
+
+
 def _quota_move_notice(home, facts, move):
     d = move.data
     lease = fact_for(facts, "lease", d["strand"], d["gen"])
@@ -3007,12 +3022,12 @@ def _hand_end(x, command, step):
     if exited and exited.data.get("code") not in (None, 0) and fact_for(x.facts, "body.started", o.strand, o.gen):
         # The cache that admitted this body cannot explain its failure. Wait
         # for a post-exit observation before retiring any of its letters.
-        from .usage import reading, dry_until
+        from .usage import binding_windows, reading, dry_until
         from .config import load_config
         gauge = reading(x.home, c.shell, datetime.fromisoformat(exited.at).timestamp(), fresh=True)
         if gauge is None:
             return False
-        if any(w["left_pct"] <= load_config(x.home.root).hold_floor_pct for w in gauge["windows"]):
+        if binding_windows(gauge, load_config(x.home.root)):
             o = replace(o, gauge="empty", until=dry_until(x.home, c.shell) or 0)
     shown = fold(x.facts).shown.get(o.strand, set())
     letters = [f for f in letters_for(x.facts, main_snapshot(x.home), c.thread) if step.arg == "failed" or f.id in shown]

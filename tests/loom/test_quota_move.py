@@ -166,3 +166,27 @@ def test_continue_only_offers_installed_healthy_targets(tmp_path, monkeypatch, i
 def test_conversational_continue_punctuation(text):
     from brr.loom.runtime.loom import CONTINUE
     assert CONTINUE.fullmatch(text.strip())[1].lower() == "codex"
+
+
+@pytest.mark.parametrize("available, disabled, stale, blocked", [
+    (True, False, False, False),
+    (False, False, False, True),
+    (None, False, False, True),
+    (True, True, False, True),
+    (True, False, True, True),
+])
+def test_credit_availability_at_the_stop_gate(tmp_path, monkeypatch, available, disabled, stale, blocked):
+    import time
+    from brr.loom.runtime.config import config_path
+
+    home = Home(tmp_path)
+    if disabled:
+        path = config_path(home.root)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('allow_credits = "off"\n')
+    reading = {"at": time.time() - (usage.CACHE_TTL if stale else 0),
+               "credits": {"available": available},
+               "windows": [{"name": "week", "left_pct": 0}]}
+    monkeypatch.setattr(usage, "reading", lambda *args, **kwargs: reading)
+    assert usage.below_floor(home, "claude") is blocked
+    assert (usage.dry_until(home, "claude") is not None) is blocked

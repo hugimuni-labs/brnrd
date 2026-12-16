@@ -726,6 +726,9 @@
 				{@const bar = barGauge(shell.gauges)}
 				<span class="shell" data-shell={shell.shell} data-bar={bar?.window ?? ''}>
 					<span class="name">{shell.shell}</span>
+					{#if shell.state === 'credits'}
+						<span class="dim">on credits</span>
+					{/if}
 					{#if shell.gauges?.length}
 						<FuelMarks gauges={shell.gauges} now={fuelNow} share={shell.initiative_share} />
 					{:else if shell.state === 'unmetered' && !shell.error}

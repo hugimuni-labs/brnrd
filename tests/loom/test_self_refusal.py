@@ -185,6 +185,20 @@ def test_quota_failure_refreshes_gauge_keeps_ask_and_parks(tmp_path, monkeypatch
             assert TABLE[row_for(facts, observation)].next == 'parked'
             value = json.loads(cache.read_text())
             value['at'] = time.time()
+            value['credits'] = {'available': True, 'balance': 5}
+            cache.write_text(json.dumps(value))
+            observation, context = runtime._observe_body(
+                loom.home, facts, parked.data['strand'], 'work', parked.data['gen'], {})
+            assert observation.gauge == 'ok'
+            assert not observation.target
+            assert (context.shell, context.core) == ('quota', 'proof')
+            assert TABLE[row_for(facts, observation)].next == 'running'
+            assert usage.dry_until(loom.home, 'quota') is None
+            assert 'on credits' in usage.fuels(loom.home, 'quota')
+            runtime._observe_body(loom.home, facts, parked.data['strand'], 'work', parked.data['gen'], {})
+            assert len([fact for fact in loom.facts() if fact.kind == 'body.credits']) == 1
+
+            value['credits'] = {'available': None}
             value['windows'][0]['left_pct'] = 75
             cache.write_text(json.dumps(value))
             observation, context = runtime._observe_body(
