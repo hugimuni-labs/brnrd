@@ -39,6 +39,15 @@ SHELLS = {
 
 
 def shell_payload(body, event):
+    if body == "opencode":
+        # The bridge (bodies/opencode/bridge.js, TOOL_MAP) renames the captured native
+        # shell call before the jack sees it; the bridge itself runs under node in
+        # tests/loom/test_opencode_body.py::test_shell_guard_contract_from_3220.
+        fixture = Path(__file__).with_name("fixtures") / "opencode_hooks_captured.json"
+        native = json.loads(fixture.read_text())["tools"]["shell"][event]
+        assert native["tool"] == "shell"
+        assert 'shell: "Bash"' in (BODIES / "opencode" / "bridge.js").read_text()
+        return {"tool_name": "Bash", "tool_use_id": native["id"], "tool_input": native["input"]}
     if body != "agy":
         return SHELLS[body]
     # The agy body translates its native envelope before entering the shared jack.

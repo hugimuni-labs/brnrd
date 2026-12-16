@@ -666,6 +666,14 @@ def _turn(room: Path, stdin_text: str) -> None:
     heads = reincarnate.heads(room)
     did = reincarnate.acts(room, float(state.get("turn_at") or 0))
     _, now = reincarnate.contexts(stdin_text, 0)
+    if not now and os.environ.get("BRNRD_BODY_SHELL") == "opencode":
+        # OpenCode has no JSONL transcript at transcript_path; its room DB
+        # session_message carries the last assistant message's input+cache-read.
+        try:
+            from brr.opencode_body import context_tokens
+            now = context_tokens(room)
+        except Exception:  # noqa: BLE001 - a missing DB leaves the context at 0
+            now = 0
     # Acts since the README last changed that change what it says (reincarnate.acts).
     readme = reincarnate.readme_hash(room, os.environ.get("BRNRD_THREAD") or "")
     if readme != state.get("readme_seen"):
