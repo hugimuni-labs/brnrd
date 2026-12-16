@@ -1900,7 +1900,7 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
     from .config import load_config
     from .lifecycle import CLOSED, closing_commit, read_thread
     from .memory import pressed
-    from .usage import binding_windows, fuels, on_credits, reading
+    from .usage import binding_windows, credit_windows, fuels, reading
     from types import SimpleNamespace
     now, config, room = time.time(), load_config(home.root), home.room(strand)
     if alive is None:
@@ -1966,10 +1966,9 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
         empty = {"name": core or shell, "left_pct": 0}
         until = limit["until"]
         gauge = {"windows": [empty]}
-    if not (limit or woken or closed or fenced or away) and on_credits(gauge, config, now):
-        for window in gauge["windows"]:
-            if window["left_pct"] <= 0:
-                _record_credits(home, facts, strand, gen, thread, shell, core, window)
+    if not (empty or woken or closed or fenced or away):
+        for window in credit_windows(gauge, config, now):
+            _record_credits(home, facts, strand, gen, thread, shell, core, window)
     # Only an existing, still-empty park may choose an automatic target.
     target = None
     if state.name == "parked" and not (woken or force or closed or fenced or away):

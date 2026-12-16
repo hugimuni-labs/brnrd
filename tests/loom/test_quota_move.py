@@ -190,3 +190,5 @@ def test_credit_availability_at_the_stop_gate(tmp_path, monkeypatch, available, 
     monkeypatch.setattr(usage, "reading", lambda *args, **kwargs: reading)
     assert usage.below_floor(home, "claude") is blocked
     assert (usage.dry_until(home, "claude") is not None) is blocked
+    reading["windows"][0]["name"] = "budget"
+    assert usage.below_floor(home, "claude")

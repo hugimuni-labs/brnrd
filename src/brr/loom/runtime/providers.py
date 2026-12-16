@@ -214,6 +214,11 @@ def _left(used: float, budget: float) -> float:
 
 def readings(home, name: str, now: float | None = None) -> list[tuple[str, float, float | None]]:
     """``(window, left percent, reset epoch)``; no rows means the provider states no limit."""
+    rows, _ = _fuel_reading(home, name, now)
+    return rows
+
+
+def _fuel_reading(home, name, now=None):
     from .config import resolve_secret
     provider, conf = PROVIDERS[name], settings(home, name)
     budget = float(conf.get("budget_usd") or provider.budget_usd)
@@ -222,24 +227,27 @@ def readings(home, name: str, now: float | None = None) -> list[tuple[str, float
         today = datetime.fromtimestamp(now, timezone.utc)
         start = datetime(today.year, today.month, 1, tzinfo=timezone.utc)
         end = datetime(today.year + today.month // 12, today.month % 12 + 1, 1, tzinfo=timezone.utc)
-        return [("month", _left(spent_usd(home, name, start.timestamp()), budget), end.timestamp())]
+        return [("month", _left(spent_usd(home, name, start.timestamp()), budget), end.timestamp())], None
     found = _fetch(conf.get("usage_url") or provider.usage_url, resolve_secret(conf["key"]))
     if name == "opencode-go":
         meters = found["usage"]
         return [(window, _left(meters[meter]["percent"], 100), _epoch(meters[meter].get("resetsAt")))
                 for meter, window in (("rolling", "session"), ("weekly", "week"), ("monthly", "month"))
-                if meter in meters]
+                if meter in meters], None
     if name == "openrouter":
         data = found["data"]
         if data.get("limit"):
-            return [("budget", _left(data["limit"] - data["limit_remaining"], data["limit"]), None)]
-        return [("month", _left(data["usage_monthly"], budget), None)] if budget else []
-    if not found["is_available"]:
-        return [("balance", 0.0, None)]
-    dollars = [float(b["total_balance"]) for b in found["balance_infos"] if b["currency"] == "USD"]
-    if not budget or not dollars:
-        return []
-    return [("balance", max(0.0, min(100.0, 100.0 * dollars[0] / budget)), None)]
+            return [("budget", _left(data["limit"] - data["limit_remaining"], data["limit"]), None)], None
+        return ([("month", _left(data["usage_monthly"], budget), None)] if budget else []), None
+    available = found["is_available"]
+    balances = found["balance_infos"] if available else found.get("balance_infos", [])
+    dollars = next((float(b["total_balance"]) for b in balances if b["currency"] == "USD"), None)
+    credits = {"available": available, "balance": dollars, "currency": "USD" if dollars is not None else None}
+    if not available:
+        return [("balance", 0.0, None)], credits
+    if not budget or dollars is None:
+        return [], credits
+    return [("balance", max(0.0, min(100.0, 100.0 * dollars / budget)), None)], credits
 
 
 def usage(name: str) -> None:
@@ -248,8 +256,8 @@ def usage(name: str) -> None:
     from .usage import print_windows
     home = Home(Path(os.environ["BRNRD_GAUGE_HOME"]))
     try:
-        rows = readings(home, name)
+        rows, credits = _fuel_reading(home, name)
     except Exception as exc:  # noqa: BLE001 - an error is the reading, never a crash
         print_windows([], error=str(exc) or type(exc).__name__)
         return
-    print_windows(rows, state=None if rows else "unmetered")
+    print_windows(rows, state=None if rows else "unmetered", credits=credits)

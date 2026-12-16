@@ -269,18 +269,29 @@ def _can_use_credits(payload, config, now) -> bool:
     return not reset or reset > now
 
 
-def on_credits(payload, config, now=None) -> bool:
+def credit_windows(payload, config, now=None) -> list:
+    """Spent plan windows the provider can fund."""
     now = time.time() if now is None else now
-    return _can_use_credits(payload, config, now) and any(
-        window["left_pct"] <= 0 for window in payload["windows"]
-    )
+    if not _can_use_credits(payload, config, now):
+        return []
+    return [window for window in gauge_windows(payload) or ()
+            if _plan_window(window) and window["left_pct"] <= 0]
+
+
+def _plan_window(window) -> bool:
+    # Provider credits fund plan spillover. A local spend cap or a
+    # pay-as-you-go balance is a different constraint.
+    return window.get("name") in {"session", "week"}
+
+
+def on_credits(payload, config, now=None) -> bool:
+    return bool(credit_windows(payload, config, now))
 
 
 def binding_windows(payload, config) -> list:
-    if _can_use_credits(payload, config, time.time()):
-        return []
+    can_use = _can_use_credits(payload, config, time.time())
     return [window for window in (payload or {}).get("windows", ())
-            if window["left_pct"] <= config.hold_floor_pct]
+            if window["left_pct"] <= config.hold_floor_pct and not (can_use and _plan_window(window))]
 
 
 def dry_until(home, shell: str):
