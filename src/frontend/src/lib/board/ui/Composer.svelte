@@ -6,7 +6,7 @@
 	import DraftComments from './DraftComments.svelte';
 	import Face from './Face.svelte';
 	import { tick, untrack } from 'svelte';
-	import { deskSwitch, switchLabel } from '../composerSwitch.ts';
+	import { composerPlaceholder, deskSwitch, switchLabel } from '../composerSwitch.ts';
 	// One write box on the screen at every width (board-lens, his rule 1): it always says "to brnrd" and never follows
 	// the screen. `thread` is set where the box stands under a thread (a phone's sheet, or a narrow desktop's thread
 	// column): there the thread's dot is lit until he drops it. What a message is about is a dot (rule 2): a stub and
@@ -477,6 +477,7 @@
 			<label
 				for="say"
 				class:aim={!!toSwitch}
+				class:to-thread-on={!!toSwitch?.pressed}
 				title={toSwitch ? 'Write to brnrd only' : undefined}
 				onclick={toSwitch
 					? () => {
@@ -552,7 +553,7 @@
 					// an answer starts with the kept-drafts shelf shut, so the ask stays in view above the box
 					if (!answering) expanded = true;
 				}}
-				placeholder="write to brnrd…"
+				placeholder={composerPlaceholder(toSwitch)}
 				oninput={(e) => typed(e.currentTarget.value)}
 				onpaste={paste}
 				onkeydown={(e) => {

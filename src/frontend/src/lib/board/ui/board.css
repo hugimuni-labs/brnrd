@@ -558,6 +558,10 @@
 .brd #compose label.aim {
 	cursor: pointer;
 }
+.brd #compose label.aim.to-thread-on {
+	color: #60584d;
+	font-weight: normal;
+}
 .brd #compose .to-thread {
 	flex: 0 0 auto;
 	min-height: 28px;

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import { deepEqual, equal } from 'node:assert/strict';
-import { deskSwitch, engineWord, switchLabel } from './composerSwitch.ts';
+import { composerPlaceholder, deskSwitch, engineWord, switchLabel } from './composerSwitch.ts';
 
 test('the engine is the short word of the seat body, or the shell alone', () => {
 	equal(engineWord('claude/opus'), 'opus');
@@ -47,4 +47,12 @@ test('it shows pressed only after the person pressed it, and the engine comes fr
 	const bare = deskSwitch({ openThread: 'aws-credits' });
 	deepEqual(bare, { thread: 'aws-credits', engine: '', pressed: false });
 	equal(switchLabel(bare!), 'to aws-credits');
+});
+
+test('the placeholder names the thread only while the switch is pressed', () => {
+	const off = deskSwitch({ openThread: 'charlie', seat: 'claude/opus' });
+	const on = deskSwitch({ openThread: 'charlie', seat: 'claude/opus', pressedThread: 'charlie' });
+	equal(composerPlaceholder(off), 'write to brnrd…');
+	equal(composerPlaceholder(on), 'write to charlie…');
+	equal(composerPlaceholder(null), 'write to brnrd…');
 });

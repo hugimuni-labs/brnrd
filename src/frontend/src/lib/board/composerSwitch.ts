@@ -39,3 +39,8 @@ export function deskSwitch({
 export function switchLabel(s: DeskSwitch): string {
 	return s.engine ? `to ${s.thread} · ${s.engine}` : `to ${s.thread}`;
 }
+
+// The text nearest the cursor names the place a typed letter goes: the open thread only while the switch is pressed.
+export function composerPlaceholder(s: DeskSwitch | null): string {
+	return s?.pressed ? `write to ${s.thread}…` : 'write to brnrd…';
+}
