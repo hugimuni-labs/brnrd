@@ -1,0 +1,42 @@
+{
+  "SessionStart": {
+    "hookEventName": "SessionStart",
+    "conversationId": "doc-example",
+    "cwd": "/workspace/project",
+    "transcriptPath": "/workspace/logs/transcript.jsonl"
+  },
+  "PreToolUse": {
+    "hookEventName": "PreToolUse",
+    "conversationId": "doc-example",
+    "cwd": "/workspace/project",
+    "transcriptPath": "/workspace/logs/transcript.jsonl",
+    "toolCall": {
+      "id": "toolu_01",
+      "name": "run_command",
+      "args": {"CommandLine": "npm test", "WaitMsBeforeAsync": 5000}
+    }
+  },
+  "PostToolUse": {
+    "hookEventName": "PostToolUse",
+    "conversationId": "doc-example",
+    "cwd": "/workspace/project",
+    "transcriptPath": "/workspace/logs/transcript.jsonl",
+    "toolCall": {
+      "id": "toolu_01",
+      "name": "run_command",
+      "args": {"CommandLine": "npm test", "WaitMsBeforeAsync": 5000}
+    },
+    "result": "Tests passed.\n",
+    "error": ""
+  },
+  "Stop": {
+    "hookEventName": "Stop",
+    "conversationId": "doc-example",
+    "cwd": "/workspace/project",
+    "transcriptPath": "/workspace/logs/transcript.jsonl",
+    "executionNum": 0,
+    "fullyIdle": true,
+    "terminationReason": "NO_TOOL_CALL",
+    "continuationActive": false
+  }
+}
