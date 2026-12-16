@@ -246,6 +246,33 @@ def test_resume_revives_child_and_grandchild(chain, tmp_path):
     assert pause.read_paused_record(tmp_path) == []
 
 
+def test_resume_still_continues_when_the_resumed_record_cannot_be_written(
+    chain, tmp_path, monkeypatch,
+):
+    """An unwritable port must not leave the paused call stopped.
+
+    `.resumed.json` is bookkeeping for the body's exit; it sits behind the
+    SIGCONT, never in front of it.
+    """
+    child, grandchild = _child_and_grandchild(chain.pid)
+    since = time.time() - 60
+    pause.pause_run_children(
+        runner_pid=chain.pid, since_ts=since, outbox_dir=tmp_path, cap_seconds=600,
+    )
+    assert _wait_until(lambda: _ps_state(child.pid) == "T")
+    assert _wait_until(lambda: _ps_state(grandchild.pid) == "T")
+
+    def no_room(_outbox_dir, _records):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(pause, "write_resumed_record", no_room)
+    resumed = pause.resume_pids(tmp_path)
+    assert resumed
+    assert _wait_until(lambda: _ps_state(child.pid) in ("S", "R"))
+    assert _wait_until(lambda: _ps_state(grandchild.pid) in ("S", "R"))
+    assert pause.read_paused_record(tmp_path) == []
+
+
 def test_resume_only_pid_leaves_others_paused_and_recorded(chain, tmp_path):
     child, grandchild = _child_and_grandchild(chain.pid)
     since = time.time() - 60

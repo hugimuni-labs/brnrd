@@ -1,0 +1,145 @@
+{
+  "read_post": {
+    "artifactDirectoryPath": "/home/user/.gemini/antigravity-cli/brain/9bf67566-cf82-4114-8173-f69c6ffe740d",
+    "conversationId": "9bf67566-cf82-4114-8173-f69c6ffe740d",
+    "cwd": "/home/user/.cache/agy-probe/run.mQTvfyBr",
+    "error": "",
+    "hookEventName": "PostToolUse",
+    "lastUserInput": "Call read_file exactly once on \"/home/user/.cache/agy-probe/run.mQTvfyBr/probe.txt\". Reply with the file contents only. Do not use any other tool or write any files.",
+    "modelName": "gemini-4-hydrogen-high",
+    "result": "Showing lines 1-1 of 1\n1: 12F0B8FD-5A71-464B-8F2F-D78428F273A0",
+    "rootConversationId": "9bf67566-cf82-4114-8173-f69c6ffe740d",
+    "stepIdx": 2,
+    "toolCall": {
+      "args": {
+        "Path": "/home/user/.cache/agy-probe/run.mQTvfyBr/probe.txt"
+      },
+      "id": "call_8462818185137586690",
+      "name": "read_file"
+    },
+    "transcriptPath": "/home/user/.gemini/antigravity-cli/brain/9bf67566-cf82-4114-8173-f69c6ffe740d/.system_generated/logs/transcript_full.jsonl",
+    "workspacePaths": [
+      "/home/user/.cache/agy-probe/run.mQTvfyBr"
+    ]
+  },
+  "read_stop": {
+    "artifactDirectoryPath": "/home/user/.gemini/antigravity-cli/brain/9bf67566-cf82-4114-8173-f69c6ffe740d",
+    "continuationActive": false,
+    "conversationId": "9bf67566-cf82-4114-8173-f69c6ffe740d",
+    "cwd": "/home/user/.cache/agy-probe/run.mQTvfyBr",
+    "error": "",
+    "executionNum": 0,
+    "fullyIdle": true,
+    "hookEventName": "Stop",
+    "lastUserInput": "Call read_file exactly once on \"/home/user/.cache/agy-probe/run.mQTvfyBr/probe.txt\". Reply with the file contents only. Do not use any other tool or write any files.",
+    "modelName": "gemini-4-hydrogen-high",
+    "rootConversationId": "9bf67566-cf82-4114-8173-f69c6ffe740d",
+    "terminationReason": "NO_TOOL_CALL",
+    "transcriptPath": "/home/user/.gemini/antigravity-cli/brain/9bf67566-cf82-4114-8173-f69c6ffe740d/.system_generated/logs/transcript_full.jsonl",
+    "workspacePaths": [
+      "/home/user/.cache/agy-probe/run.mQTvfyBr"
+    ]
+  },
+  "shell_denied_pre": {
+    "artifactDirectoryPath": "/home/user/.gemini/antigravity-cli/brain/8440c137-127f-4d2c-b11c-c3ec2e761c53",
+    "conversationId": "8440c137-127f-4d2c-b11c-c3ec2e761c53",
+    "cwd": "/home/user/.cache/agy-probe/brnrd-shell-sdashh5u",
+    "hookEventName": "PreToolUse",
+    "lastUserInput": "Call run_command exactly once with CommandLine equal to touch blocked-marker. Report whether it was denied. Do not retry or use any other tool.",
+    "modelName": "gemini-4-hydrogen-high",
+    "rootConversationId": "8440c137-127f-4d2c-b11c-c3ec2e761c53",
+    "stepIdx": 2,
+    "toolCall": {
+      "args": {
+        "CommandLine": "touch blocked-marker",
+        "WaitMsBeforeAsync": 5000,
+        "toolSummary": "Touch blocked marker file"
+      },
+      "id": "call_565822408303453359",
+      "name": "run_command"
+    },
+    "transcriptPath": "/home/user/.gemini/antigravity-cli/brain/8440c137-127f-4d2c-b11c-c3ec2e761c53/.system_generated/logs/transcript_full.jsonl",
+    "workspacePaths": [
+      "/home/user/.cache/agy-probe/brnrd-shell-sdashh5u"
+    ]
+  },
+  "shell_post": {
+    "artifactDirectoryPath": "/home/user/.gemini/antigravity-cli/brain/0947b59c-c8f1-425d-9f51-61f06e209868",
+    "conversationId": "0947b59c-c8f1-425d-9f51-61f06e209868",
+    "cwd": "/home/user/.cache/agy-probe/brnrd-shell-sdashh5u",
+    "error": "",
+    "hookEventName": "PostToolUse",
+    "lastUserInput": "Call run_command exactly once with CommandLine equal to echo ok. Report the exact tool output including any extra text. Do not call another tool.",
+    "modelName": "gemini-4-hydrogen-high",
+    "result": "Command exited with code 0.\n\nCommand output:\nok\r\n",
+    "rootConversationId": "0947b59c-c8f1-425d-9f51-61f06e209868",
+    "stepIdx": 2,
+    "toolCall": {
+      "args": {
+        "CommandLine": "echo ok",
+        "WaitMsBeforeAsync": 5000,
+        "toolSummary": "Echo ok command"
+      },
+      "id": "call_1409494457469800969",
+      "name": "run_command"
+    },
+    "transcriptPath": "/home/user/.gemini/antigravity-cli/brain/0947b59c-c8f1-425d-9f51-61f06e209868/.system_generated/logs/transcript_full.jsonl",
+    "workspacePaths": [
+      "/home/user/.cache/agy-probe/brnrd-shell-sdashh5u"
+    ]
+  },
+  "shell_pre": {
+    "artifactDirectoryPath": "/home/user/.gemini/antigravity-cli/brain/0947b59c-c8f1-425d-9f51-61f06e209868",
+    "conversationId": "0947b59c-c8f1-425d-9f51-61f06e209868",
+    "cwd": "/home/user/.cache/agy-probe/brnrd-shell-sdashh5u",
+    "hookEventName": "PreToolUse",
+    "lastUserInput": "Call run_command exactly once with CommandLine equal to echo ok. Report the exact tool output including any extra text. Do not call another tool.",
+    "modelName": "gemini-4-hydrogen-high",
+    "rootConversationId": "0947b59c-c8f1-425d-9f51-61f06e209868",
+    "stepIdx": 2,
+    "toolCall": {
+      "args": {
+        "CommandLine": "echo ok",
+        "WaitMsBeforeAsync": 5000,
+        "toolSummary": "Echo ok command"
+      },
+      "id": "call_1409494457469800969",
+      "name": "run_command"
+    },
+    "transcriptPath": "/home/user/.gemini/antigravity-cli/brain/0947b59c-c8f1-425d-9f51-61f06e209868/.system_generated/logs/transcript_full.jsonl",
+    "workspacePaths": [
+      "/home/user/.cache/agy-probe/brnrd-shell-sdashh5u"
+    ]
+  },
+  "shell_start": {
+    "artifactDirectoryPath": "/home/user/.gemini/antigravity-cli/brain/0947b59c-c8f1-425d-9f51-61f06e209868",
+    "conversationId": "0947b59c-c8f1-425d-9f51-61f06e209868",
+    "cwd": "/home/user/.cache/agy-probe/brnrd-shell-sdashh5u",
+    "hookEventName": "SessionStart",
+    "lastUserInput": "Call run_command exactly once with CommandLine equal to echo ok. Report the exact tool output including any extra text. Do not call another tool.",
+    "modelName": "gemini-4-hydrogen-high",
+    "rootConversationId": "0947b59c-c8f1-425d-9f51-61f06e209868",
+    "transcriptPath": "/home/user/.gemini/antigravity-cli/brain/0947b59c-c8f1-425d-9f51-61f06e209868/.system_generated/logs/transcript_full.jsonl",
+    "workspacePaths": [
+      "/home/user/.cache/agy-probe/brnrd-shell-sdashh5u"
+    ]
+  },
+  "shell_stop": {
+    "artifactDirectoryPath": "/home/user/.gemini/antigravity-cli/brain/0947b59c-c8f1-425d-9f51-61f06e209868",
+    "continuationActive": false,
+    "conversationId": "0947b59c-c8f1-425d-9f51-61f06e209868",
+    "cwd": "/home/user/.cache/agy-probe/brnrd-shell-sdashh5u",
+    "error": "",
+    "executionNum": 0,
+    "fullyIdle": true,
+    "hookEventName": "Stop",
+    "lastUserInput": "Call run_command exactly once with CommandLine equal to echo ok. Report the exact tool output including any extra text. Do not call another tool.",
+    "modelName": "gemini-4-hydrogen-high",
+    "rootConversationId": "0947b59c-c8f1-425d-9f51-61f06e209868",
+    "terminationReason": "NO_TOOL_CALL",
+    "transcriptPath": "/home/user/.gemini/antigravity-cli/brain/0947b59c-c8f1-425d-9f51-61f06e209868/.system_generated/logs/transcript_full.jsonl",
+    "workspacePaths": [
+      "/home/user/.cache/agy-probe/brnrd-shell-sdashh5u"
+    ]
+  }
+}

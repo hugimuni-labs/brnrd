@@ -349,7 +349,7 @@ def test_reclosed_body_probes_once_per_deadline_and_stopping_holds(tmp_path, mon
     monkeypatch.setattr(usage, "reading", lambda *args: {"windows": []})
     monkeypatch.setattr(runtime, "body_alive", lambda room: True)
     monkeypatch.setattr(runtime, "_boundary", lambda *args: boundaries.append(clock[0]))
-    monkeypatch.setattr(runtime, "_end_group", lambda pid: signals.append(pid))
+    monkeypatch.setattr(runtime, "_end_group", lambda pid, *args, **kwargs: signals.append(pid))
     def proof(*args, **kwargs):
         proofs.append(clock[0])
         return second_proven if len(proofs) == 2 else False
