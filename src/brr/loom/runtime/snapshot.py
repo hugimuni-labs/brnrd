@@ -531,21 +531,9 @@ def fuel(v: View) -> list[dict]:
 
 
 def bodies(v: View) -> dict:
-    from .adapters import default_body, resolve
-    try:
-        default = default_body(v.home)
-    except ValueError:  # a broken preferences file: the config's body still runs
-        default = v.config.body
-    choices = {body_label(s, c) for s, cs in v.cores.items() for c in cs} | ({default} if default else set())
-
-    def usable(choice):
-        try:
-            return bool(resolve(v.home, choice.partition("/")[0]))
-        except ValueError:
-            return False
-    found = {"default": default,
-             "choices": sorted(filter(usable, choices), key=lambda c: (c != default, c))}
-    return {k: val for k, val in found.items() if val}
+    from .adapters import home_body_menu
+    # A broken preferences file still falls back to the config's body.
+    return home_body_menu(v.home, v.cores, fallback=v.config.body)
 
 
 def log(v: View) -> list[dict]:

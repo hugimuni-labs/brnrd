@@ -1325,6 +1325,20 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
     room = Path(room)
     if event not in {"start", "pre", "post", "stop", "subagent-stop"}:
         raise ValueError(f"unknown jack event {event!r}")
+    shell = os.environ.get("BRNRD_BODY_SHELL")
+    if event in {"pre", "post"} and shell in {"grok", "vibe"}:
+        # Grok calls the jack directly; Vibe's adapter also translates, so
+        # this shared normalization must be idempotent. Every reader below
+        # (guards, marks, notes and traces) sees the same tool vocabulary.
+        from brr.hooks import as_claude_tool
+        try:
+            payload = json.loads(stdin_text)
+        except (ValueError, TypeError):
+            payload = None
+        if isinstance(payload, dict):
+            translated = as_claude_tool(shell, payload)
+            if translated != payload:
+                stdin_text = json.dumps(translated)
     if event == "subagent-stop":
         _delegates(room, stdin_text, False)
         _delegate(room, stdin_text)

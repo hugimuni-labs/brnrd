@@ -33,15 +33,16 @@ class Provider:
     url: str = ""  # empty: Anthropic's own endpoint
     usage_url: str = ""
     budget_usd: float = 0
+    label: str = ""  # the service a menu names after "Claude Code on"
 
 
 PROVIDERS = {p.name: p for p in (
     Provider("opencode-go", "deepseek-v4.1-flash", "https://opencode.ai/inference/go/anthropic",
-             "https://opencode.ai/inference/go/v1/usage"),
+             "https://opencode.ai/inference/go/v1/usage", label="OpenCode Go"),
     Provider("deepseek", "deepseek-flash", "https://api.deepseek.com/anthropic",
-             "https://api.deepseek.com/user/balance"),
+             "https://api.deepseek.com/user/balance", label="DeepSeek"),
     Provider("openrouter", "z-ai/glm-5.3:free", "https://openrouter.ai/api",
-             "https://openrouter.ai/api/v1/key"),
+             "https://openrouter.ai/api/v1/key", label="OpenRouter"),
 )}
 
 FIELDS = {"key", "model", "url", "usage_url", "budget_usd"}
@@ -84,6 +85,39 @@ def configured(home, name: str) -> bool:
         return bool(settings(home, name).get("key"))
     except (ConfigError, OSError):
         return False
+
+
+def service(name: str) -> str:
+    """A provider's service name, or the shell name itself."""
+    provider = PROVIDERS.get(name)
+    return (provider.label or name) if provider else name
+
+
+def words(home, name: str) -> str:
+    """How every body menu names this shell: ``opencode-go (model, Claude Code on OpenCode Go)``.
+
+    A provider carries its configured model (never its key) and the harness it
+    runs on; any other shell is its own name.
+    """
+    from .config import ConfigError
+    provider = PROVIDERS.get(name)
+    if provider is None:
+        return name
+    try:
+        conf = settings(home, name)
+    except (ConfigError, OSError):
+        conf = {}
+    model = conf.get("model") or provider.model
+    return f"{name} ({model}, Claude Code on {provider.label or name})"
+
+
+def configured_providers(home) -> list[tuple[str, str]]:
+    """``(name, words)`` for each provider whose key is configured, in registry order.
+
+    Only whether ``loom/providers.toml`` names a key is read; the key and its
+    source never enter the record or any output.
+    """
+    return [(name, words(home, name)) for name in PROVIDERS if configured(home, name)]
 
 
 def installed(home, shell: str) -> bool:

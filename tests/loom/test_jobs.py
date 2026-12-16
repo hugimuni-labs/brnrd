@@ -193,3 +193,85 @@ def test_reap_ends_a_job_with_no_open_wait(ledger, tmp_path, monkeypatch):
         wait_until(lambda: not _running(pid), 10, "job survived the reap with no open wait")
     finally:
         stop_job(pid)
+
+
+LEAVE = """
+import subprocess, sys, time
+from pathlib import Path
+child = subprocess.Popen(["/bin/sleep", "300"])
+Path(sys.argv[1]).write_text(str(child.pid))
+time.sleep(0.2)
+"""
+
+
+def _kill_pid(pid):
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+
+
+def _job_with_child(home, seat, tmp_path, *, child_after_exit: bool):
+    """A job whose leader has exited, leaving a sleep in its session; the exit file's mtime
+    is put before or after the sleep's start."""
+    from brr import pause
+    wish = heard(home, seat, "Render the film")
+    child_file = tmp_path / "child.pid"
+    command(home, seat, "job", "--wish", wish, "--name", "render", "--",
+            sys.executable, "-c", LEAVE, str(child_file))
+    pid, marker, log = receipt(home, wish)
+    wait_until(lambda: marker.exists() and child_file.is_file() and child_file.stat().st_size > 0,
+               15, lambda: log.read_text() if log.exists() else "")
+    child = int(child_file.read_text())
+    assert os.getsid(child) == pid
+    wait_until(lambda: pause.process_gone(pid), 10, "job leader still alive")
+    started = next((proc.started_at for proc in pause.list_all_processes() if proc.pid == child), None)
+    assert started is not None, child
+    stamp = started - 5 if child_after_exit else started + 5
+    os.utime(marker, (stamp, stamp))
+    command(home, seat, "wish", wish, "--read", "no longer waiting on the job")
+    _release_room(home, seat)
+    return pid, marker, child
+
+
+def test_reap_spares_a_reused_job_session_whose_member_started_after_the_jobs_exit(
+        ledger, tmp_path, monkeypatch):
+    """(f) The job leader is gone; its pid's session now holds a process started after its exit file."""
+    from brr.loom.runtime import reap
+    monkeypatch.setattr(reap, "floor", lambda path: (1 << 62, 1))
+    home, seat = ledger
+    pid, _marker, child = _job_with_child(home, seat, tmp_path, child_after_exit=True)
+    try:
+        reaper = reap.Reaper(home, lambda *_: None)
+        reaper._pass()
+        assert reaper.failing is None, reaper.failing
+        assert not seat.exists(), "the room was not reaped"
+        assert _running(child), f"member {child} of a reused job session was ended"
+    finally:
+        stop_job(pid)
+        _kill_pid(child)
+
+
+def test_reap_ends_a_gone_jobs_member_that_started_before_the_exit_file(
+        ledger, tmp_path, monkeypatch):
+    """A job's orphan started before its exit file mtime is still ended, and written down."""
+    from brr.loom.runtime import reap
+    from brr.loom.runtime.ledger import read_facts
+    monkeypatch.setattr(reap, "floor", lambda path: (1 << 62, 1))
+    home, seat = ledger
+    pid, _marker, child = _job_with_child(home, seat, tmp_path, child_after_exit=False)
+    try:
+        reaper = reap.Reaper(home, lambda *_: None)
+        reaper._pass()
+        assert reaper.failing is None, reaper.failing
+        assert not seat.exists(), "the room was not reaped"
+        wait_until(lambda: not _running(child), 10, "job session member survived the reap")
+        [fact] = [f for f in read_facts(home)
+                  if f.kind == "process.ended" and f.data.get("pid") == child]
+        assert fact.by == "loom:aaaa"
+        assert fact.data["path"] == "job" and fact.data["strand"] == seat.name
+        assert "sleep" in fact.data["command"]
+        assert isinstance(fact.data["age"], int) and fact.data["age"] >= 0
+    finally:
+        stop_job(pid)
+        _kill_pid(child)

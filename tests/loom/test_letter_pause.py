@@ -105,6 +105,85 @@ ctx.handoff({str(go)!r}, resumed.stdout)
     assert len(open(kept).read().splitlines()) > len(before.splitlines())
 
 
+def test_a_resumed_call_outlives_the_body_that_resumed_it(tmp_path, monkeypatch):
+    """Resume lets a paused call finish in the background: the body's own exit
+    must not take it down with the body's process group.
+
+    The body exits on its own before ``finish`` exists, and the test waits for
+    the recorded ``body.exited`` (the group end has run by then) before writing
+    it, so the race the old test kept losing is decided the same way each time.
+    """
+    monkeypatch.setattr(pausing, "MIN_AGE", 0.5)
+    root = tmp_path / "home"
+    write_thread(root, "work", "Worker", "work", wait="30")
+    seen, started, go, finish = (root / name for name in ("seen.json", "started", "go", "finish"))
+    work = root / "work.py"
+    work.write_text(f'''import time
+from pathlib import Path
+n = 0
+while not Path({str(finish)!r}).exists():
+    print("tick", n, flush=True)
+    n += 1
+    time.sleep(0.05)
+print("finished", flush=True)
+''')
+    bodies(root, f'''import json, subprocess, sys, time
+from pathlib import Path
+from brr.loom.runtime.fakebody import Ctx
+ctx = Ctx(Path(sys.argv[1]))
+own = ctx.thread
+for letter in ctx.owed():
+    ctx.send(f"thread:{{own}}", note="on it", re=letter.id)
+while ctx.jack("post").letters:
+    time.sleep(0.03)
+time.sleep(0.2)  # lstart's second would read this call as begun before the boundary
+out = ctx.room / "task.output"
+with out.open("w") as handle:
+    call = subprocess.Popen(["/bin/sh", "-c", f": fake-tool-wrapper; {{sys.executable}} {str(work)!r}; echo done"],
+                            stdout=handle, stderr=handle)
+ctx.handoff({str(started)!r}, "1")
+code = call.wait()
+out.unlink()
+view = ctx.jack("post", {{"hook_event_name": "PostToolUseFailure", "tool_name": "Bash", "error": "Exit code 1"}})
+for letter in view.letters:
+    ctx.send(f"thread:{{own}}", note="read", re=letter.id)
+paused = json.loads((ctx.room / "port/.paused.json").read_text())
+ctx.handoff({str(seen)!r}, json.dumps({{"code": code, "raw": view.raw, "paused": paused,
+    "letters": [letter.body for letter in view.letters]}}))
+while not Path({str(go)!r}).exists():
+    time.sleep(0.05)
+resumed = subprocess.run([sys.executable, "-m", "brr.loom.runtime", "resume"], capture_output=True, text=True)
+ctx.handoff({str(go)!r}, resumed.stdout)
+''')
+    (root / "loom/bodies/fake/jack").write_text("hooks\n")
+    (root / "loom/bodies/fake/pause").write_text("fake-tool-wrapper\n")
+    inject_letter(root, to="thread:work", body="run the long check")
+    loom = Loom(root)
+    loom.start()
+    try:
+        wait_until(started.exists, 15, loom.dump)
+        time.sleep(0.3)
+        inject_letter(root, to="thread:work", body="stop: wrong branch")
+        wait_until(seen.exists, 15, loom.dump)
+        got = json.loads(seen.read_text())
+        [record] = got["paused"]
+        pid, kept = record["pid"], record["output"]
+        assert "work.py" in record["argv"] and kept.endswith(f"/port/paused/{pid}.out")
+        assert _stat(pid).startswith("T")
+        go.write_text("")
+        wait_until(lambda: go.read_text(), 10, loom.dump)
+        assert go.read_text().startswith("resume: ")
+        wait_until(lambda: any(f.kind == "body.exited" for f in loom.facts()), 10, loom.dump)
+        assert not any(f.kind == "body.exited" and f.data.get("code") != 0 for f in loom.facts())
+        finish.write_text("")
+        wait_until(lambda: open(kept).read().endswith("finished\n"), 10, loom.dump)
+    finally:
+        finish.write_text("")
+        loom.halt()
+    assert not loom.errors
+    assert len(open(kept).read().splitlines()) > 2
+
+
 def test_a_paused_sleep_loop_is_told_to_re_park_as_a_typed_wait(tmp_path, monkeypatch):
     """A body polling CI in a shell loop learns the loom's rest from the pause itself."""
     from brr.loom.runtime.waits import GRAMMAR

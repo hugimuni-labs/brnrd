@@ -64,11 +64,14 @@ def _account_ctx(tmp_path: Path, account_dir: str = "acc_test") -> account.HomeC
     return ctx
 
 
-def _write_aged(path: Path, text: str, age_days: float) -> Path:
+def _write_aged(path: Path, text: str, age_days: float, *, age_parent: bool = False) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
     stamp = NOW - age_days * DAY
     os.utime(path, (stamp, stamp))
+    if age_parent:
+        # Tree retention compares the root directory mtime as well as file mtimes.
+        os.utime(path.parent, (stamp, stamp))
     return path
 
 
@@ -119,7 +122,7 @@ def test_conversations_prunes_old_logs_and_empty_dirs(tmp_path):
 def test_run_history_goes_but_bundle_body_stays(tmp_path):
     repo = _repo(tmp_path)
     run_dir = gitops.shared_brr_dir(repo) / "runs" / "run-old"
-    _write_aged(run_dir / "history" / "000-thread.md", "old copy", age_days=60)
+    _write_aged(run_dir / "history" / "000-thread.md", "old copy", age_days=60, age_parent=True)
     body = _write_aged(run_dir / "body.md", "the card body", age_days=60)
 
     _plan, reports = retention.gc(
@@ -150,7 +153,7 @@ def test_stale_worktree_removed_live_and_fresh_kept(tmp_path):
     repo = _repo(tmp_path)
     brr_dir = gitops.shared_brr_dir(repo)
     stale = brr_dir / "worktrees" / "run-stale"
-    _write_aged(stale / "somefile.txt", "x" * 100, age_days=45)
+    _write_aged(stale / "somefile.txt", "x" * 100, age_days=45, age_parent=True)
     fresh = brr_dir / "worktrees" / "run-fresh"
     _write_aged(fresh / "somefile.txt", "y", age_days=1)
     live = brr_dir / "worktrees" / "run-live"
@@ -467,7 +470,7 @@ def test_dry_run_deletes_nothing_and_reports_what_real_run_deletes(tmp_path):
     conv = _write_aged(
         brr_dir / "conversations" / "c" / "e.jsonl", '{"a":1}\n', 120)
     hist = _write_aged(
-        brr_dir / "runs" / "run-x" / "history" / "h.md", "copy", 60)
+        brr_dir / "runs" / "run-x" / "history" / "h.md", "copy", 60, age_parent=True)
     msg = _write_aged(
         ctx.runs_dir / "r" / "run-x" / "messages" / "m.md",
         _message("delivered"), 120)

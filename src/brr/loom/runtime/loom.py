@@ -967,7 +967,7 @@ def _port_files(room: Path) -> list[Path]:
             if path.is_file() and not path.name.startswith(".")]
 
 
-def _collect_exit(body: Body) -> int | None:
+def _collect_exit(body: Body, home: Home | None = None) -> int | None:
     if body.proc is None:
         return None
     try:
@@ -977,18 +977,39 @@ def _collect_exit(body: Body) -> int | None:
     else:
         # The body exited on its own; anything it left in its own process group
         # is now an orphan, not a job (jobs run in their own sessions).
-        _end_group(body.proc.pid)
+        _end_group(body.proc.pid, home=home, strand=body.strand, path="exit")
         return code
+    snapshot = members = stopped = now = None
+    spared: set[int] = set()
+    if home is not None:
+        from brr import pause
+        snapshot = pause.list_all_processes()
+        members = _group_pids(body.proc.pid, snapshot)
+        stopped = {row.pid for row in (pause.stopped_processes() or [])}
+        spared = _resumed_spares(home, body.strand, snapshot)
+        now = time.time()
+    taken = members
+    if spared:
+        taken = [member for member in members if member not in spared]
+        for member in taken:
+            _signal_pid(member, signal.SIGCONT)
+            _signal_pid(member, signal.SIGKILL)
+    else:
+        try:
+            # Continue, then kill, so a stopped member of this group does not stay in state T.
+            os.killpg(body.proc.pid, signal.SIGCONT)
+            os.killpg(body.proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
     try:
-        # Continue, then kill, so a stopped member of this group does not stay in state T.
-        os.killpg(body.proc.pid, signal.SIGCONT)
-        os.killpg(body.proc.pid, signal.SIGKILL)
-    except OSError:
-        pass
-    try:
-        return body.proc.wait(timeout=1)
+        code: int | None = body.proc.wait(timeout=1)
     except subprocess.TimeoutExpired:
-        return None
+        code = None
+    if home is not None:
+        from . import ended
+        ended.write(home, ended.rows(snapshot, taken, path="timeout", strand=body.strand,
+                                     stopped=stopped, now=now))
+    return code
 
 
 def _strand_gen(facts: list[Fact], strand: str) -> int | None:
@@ -1112,13 +1133,87 @@ def _signal_group(pid: int, sig: int) -> None:
         return
 
 
-def _end_group(pid: int) -> None:
+def _signal_pid(pid: int, sig: int) -> None:
+    try:
+        os.kill(pid, sig)
+    except OSError:
+        return
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def _group_pids(pid: int, snapshot) -> list[int]:
+    """Processes in the group ``pid``, from one ``pause.list_all_processes`` snapshot."""
+    found = []
+    for proc in snapshot:
+        if proc.pid <= 1 or proc.pid == os.getpid():
+            continue
+        try:
+            if os.getpgid(proc.pid) == pid:
+                found.append(proc.pid)
+        except OSError:
+            continue
+    return found
+
+
+def _resumed_spares(home: Home | None, strand: str, snapshot) -> set[int]:
+    """Live processes of paused calls this room resumed: a body's end spares them."""
+    if home is None or not strand or snapshot is None:
+        return set()
+    from brr import pause
+    return pause.resumed_targets(home.root / "rooms" / strand / "port", snapshot)
+
+
+def _end_group(pid: int, *, home: Home | None = None, strand: str = "", path: str = "exit") -> None:
     """Continue the group, then SIGTERM, then SIGKILL if it is still there.
 
     A stopped member of the body's own group ignores SIGTERM until it is
     continued. A setsid child is another group; release finishes that from
-    the pause record.
+    the pause record. A paused call this room resumed (``port/.resumed.json``)
+    is finishing in the background, so its live members and what runs under
+    them are spared: only the rest of the group is signalled, one pid at a
+    time. With ``home``, every member taken is written as a
+    ``process.ended`` fact (at most 50). A group already empty returns before
+    either ps of the snapshot.
     """
+    try:
+        os.killpg(pid, 0)
+    except ProcessLookupError:
+        return
+    except OSError:
+        pass
+    snapshot = members = stopped = now = None
+    spared: set[int] = set()
+    if home is not None:
+        from brr import pause
+        snapshot = pause.list_all_processes()
+        members = _group_pids(pid, snapshot)
+        stopped = {row.pid for row in (pause.stopped_processes() or [])}
+        spared = _resumed_spares(home, strand, snapshot)
+        now = time.time()
+    if spared:
+        targets = [member for member in members if member not in spared]
+        for member in targets:
+            _signal_pid(member, signal.SIGCONT)
+        for member in targets:
+            _signal_pid(member, signal.SIGTERM)
+        deadline = time.monotonic() + 0.4
+        while time.monotonic() < deadline and any(_pid_alive(member) for member in targets):
+            time.sleep(0.05)
+        for member in targets:
+            if _pid_alive(member):
+                _signal_pid(member, signal.SIGKILL)
+        if home is not None:
+            from . import ended
+            ended.write(home, ended.rows(snapshot, targets, path=path, strand=strand,
+                                         stopped=stopped, now=now))
+        return
     _signal_group(pid, signal.SIGCONT)
     _signal_group(pid, signal.SIGTERM)
     deadline = time.monotonic() + 0.4
@@ -1130,6 +1225,10 @@ def _end_group(pid: int) -> None:
             break
         time.sleep(0.05)
     _signal_group(pid, signal.SIGKILL)
+    if home is not None:
+        from . import ended
+        ended.write(home, ended.rows(snapshot, members, path=path, strand=strand,
+                                     stopped=stopped, now=now))
 
 
 def _spawn(room: Path, argv: list[str], shell: str, thread: str,
@@ -2194,9 +2293,10 @@ def _park_notice(home, facts, thread, leased, park, letters, *, held=False):
 
 
 def _subscription_name(shell):
-    return {"claude": "Claude", "codex": "Codex", "grok": "Grok", "vibe": "Vibe",
-            "opencode-go": "OpenCode Go",
-            "deepseek": "DeepSeek", "openrouter": "OpenRouter"}.get(shell, shell)
+    from .providers import PROVIDERS, service
+    if shell in PROVIDERS:
+        return service(shell)
+    return {"claude": "Claude", "codex": "Codex", "grok": "Grok", "vibe": "Vibe"}.get(shell, shell)
 
 
 def _continue_targets(home, facts, thread, leased):
@@ -2380,8 +2480,13 @@ def _shell_cores(home, facts, thread, shell, leased):
 
 def _wake_catalog(home, facts, thread, leased):
     """Every body a wake may name, each with its cores, as one sentence."""
+    from .providers import PROVIDERS, words
     parts = []
     for shell in _wake_shells(home, leased[0]):
+        if shell in PROVIDERS:
+            # The same wording every body menu uses, from the one provider source.
+            parts.append(words(home, shell))
+            continue
         cores = sorted(_shell_cores(home, facts, thread, shell, leased))
         parts.append(f"{shell} ({', '.join(cores)})" if cores else f"{shell} (any core it takes)")
     return "Bodies and cores: " + "; ".join(parts) + "."
@@ -2446,11 +2551,16 @@ def _wake_lines(home, facts, thread, leased, park, *, held=False):
                  f"resets {person_time(when, '%a %H:%M')})"]
     else:
         lines = [retry]
+    from .providers import PROVIDERS, words
     for shell in _wake_shells(home, leased[0]):
         if shell == leased[0]:
             continue
-        word = f"wake {shell}"
-        lines.append(f"{word}: {shell + ' ' + found[shell] if shell in found else 'fuel unknown'}")
+        name = words(home, shell) if shell in PROVIDERS else shell
+        if shell in PROVIDERS:
+            detail = f"{name} {found.get(shell, 'fuel unknown')}"
+        else:
+            detail = f"{shell} {found[shell]}" if shell in found else "fuel unknown"
+        lines.append(f"wake {shell}: {detail}")
     return lines
 
 
@@ -3077,7 +3187,7 @@ def _hand_started(x, command, step):
 
 
 def _hand_signal(x, command, step):
-    _end_group(x.c.pid)
+    _end_group(x.c.pid, home=getattr(x, "home", None), strand=x.o.strand, path="timeout")
     if not body_alive(x.room):
         return replace(x.o, alive=False)
 
@@ -3092,7 +3202,7 @@ def _hand_let_go(x, command, step):
 def _hand_collect(x, command, step):
     body = x.bodies.pop(x.o.strand, None)
     if body:
-        x.values["code"] = _collect_exit(body)
+        x.values["code"] = _collect_exit(body, home=getattr(x, "home", None))
         body.close_log()
     elif x.c.pid:
         # A re-exec keeps its children but not their Popen: wait on the pid,
