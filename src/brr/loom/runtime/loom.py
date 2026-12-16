@@ -1144,8 +1144,15 @@ def _end_group(pid: int, *, home: Home | None = None, strand: str = "", path: st
     A stopped member of the body's own group ignores SIGTERM until it is
     continued. A setsid child is another group; release finishes that from
     the pause record. With ``home``, every member taken is written as a
-    ``process.ended`` fact (at most 50).
+    ``process.ended`` fact (at most 50). A group already empty returns before
+    either ps of the snapshot.
     """
+    try:
+        os.killpg(pid, 0)
+    except ProcessLookupError:
+        return
+    except OSError:
+        pass
     snapshot = members = stopped = now = None
     if home is not None:
         from brr import pause

@@ -1088,35 +1088,76 @@ class Reaper:
     def _end_room_processes(self, room: Path, facts, live=None) -> None:
         """End the running and stopped members of a dead room's body groups and sessions.
 
-        Recorded ownership comes from the room's pause record (``owned_stopped``
-        refuses a reused leader pid) and from each ``body.started`` fact of the
-        strand, whose body is its own session and group. Whether a recorded pid
-        is still alive is decided by ``pause.process_gone`` (kill 0, no ps): an
-        alive pid with a recorded lstart empty, an unreadable one, or another
-        one is skipped, never treated as gone. A gone pid's group may have been
-        reused: a member of it is taken only when it started no later than the
-        body's recorded end (its ``body.exited`` fact, else the room's port
-        mtime), never when its start is unreadable, and the group is not
-        signalled as a group. Groups and sessions of a live room or live body
-        are subtracted from the live sets of the whole home, the same
-        exclusions ``_sweep_stopped`` keeps.
+        Recorded ownership comes from the room's pause record and from each
+        ``body.started`` fact of the strand, whose body is its own session and
+        group. Whether a recorded pid is still alive is decided by
+        ``pause.process_gone`` (kill 0, no ps): an alive pid with a recorded
+        lstart empty, an unreadable one, or another one is skipped, never
+        treated as gone. A gone pid's group may have been reused: a member of
+        it is taken only when it started no later than the body's recorded end
+        (its ``body.exited`` fact, else the room's port mtime), never when its
+        start is unreadable, and the group is not signalled as a group. The
+        same holds for a pause-record group or session whose leader is gone:
+        it is bounded by the room's latest recorded body end (the latest
+        ``body.exited`` fact of the strand, else the port mtime, else nothing
+        is taken). A pause record whose leader is alive and still the recorded
+        process keeps the whole-group signal. Groups and sessions of a live
+        room or live body are subtracted from the live sets of the whole home,
+        the same exclusions ``_sweep_stopped`` keeps.
         """
         from brr import pause
         from .loom import _ps_field
         snapshot = pause.list_all_processes()
         records = pause.read_paused_record(room / "port")
         groups, sessions = pause.recorded_ownership(records)
-        dead_groups, dead_sessions = pause.owned_stopped(records, groups, sessions, snapshot)
+        owned_groups, owned_sessions = pause.owned_stopped(records, groups, sessions, snapshot)
         ends: dict[tuple[str, int], float] = {}
+        room_end: float | None = None
         for fact in facts:
             if fact.kind != "body.exited":
                 continue
             try:
-                ends[(str(fact.data.get("strand")), int(fact.data.get("gen")))] = _seconds(fact.at)
+                when = _seconds(fact.at)
             except (TypeError, ValueError):
                 continue
+            if fact.data.get("strand") == room.name and (room_end is None or when > room_end):
+                room_end = when
+            try:
+                gen = int(fact.data.get("gen"))
+            except (TypeError, ValueError):
+                continue
+            ends[(str(fact.data.get("strand")), gen)] = when
         port_mtime: float | None | object = _UNREAD
+        pause_end: float | None | object = _UNREAD
         gone: dict[int, float | None] = {}
+
+        def add_gone(pid: int, end: float | None) -> None:
+            if pid in gone:
+                # One number, two recorded owners: the earlier end is the only
+                # end both facts prove, and no end proves none.
+                old = gone[pid]
+                gone[pid] = None if old is None or end is None else min(old, end)
+            else:
+                gone[pid] = end
+
+        def gone_leader_end() -> float | None:
+            nonlocal pause_end
+            if pause_end is _UNREAD:
+                pause_end = room_end if room_end is not None else _port_mtime(room)
+            return pause_end
+
+        dead_groups: set[int] = set()
+        dead_sessions: set[int] = set()
+        for group in owned_groups:
+            if pause.process_gone(group):
+                add_gone(group, gone_leader_end())
+            else:
+                dead_groups.add(group)  # the recorded process still leads it
+        for session in owned_sessions:
+            if pause.process_gone(session):
+                add_gone(session, gone_leader_end())
+            else:
+                dead_sessions.add(session)
         for fact in facts:
             if fact.kind != "body.started" or fact.data.get("strand") != room.name:
                 continue
@@ -1136,13 +1177,7 @@ class Reaper:
                     if port_mtime is _UNREAD:
                         port_mtime = _port_mtime(room)
                     end = port_mtime
-                if pid in gone:
-                    # One number, two recorded bodies: the earlier end is the
-                    # only end both facts prove, and no end proves none.
-                    old = gone[pid]
-                    gone[pid] = None if old is None or end is None else min(old, end)
-                else:
-                    gone[pid] = end
+                add_gone(pid, end)
                 continue
             recorded = str(fact.data.get("lstart") or "")
             current = _ps_field(pid, "lstart") if recorded else None

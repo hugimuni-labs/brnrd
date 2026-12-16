@@ -648,6 +648,109 @@ def test_reap_bounds_a_gone_bodys_group_by_the_rooms_port_mtime(tmp_path, monkey
         _stop_tree(proc, child)
 
 
+def _paused_gone_leader(tmp_path: Path, home: Home, strand: str):
+    """A room whose pause record names a gone leader of a live member tree."""
+    room = _reapable_room(home, strand)
+    (room / "port").mkdir(exist_ok=True)
+    proc, leader, child = _live_tree(tmp_path)
+    os.kill(leader, signal.SIGKILL)
+    proc.wait(timeout=5)
+    assert not _gone(child) and os.getsid(child) == leader and os.getpgid(child) == leader
+    _record(room / "port", leader, time.time())
+    return room, proc, leader, child
+
+
+def test_reap_spares_a_pause_records_gone_leader_group_after_the_rooms_end(tmp_path, monkeypatch):
+    """A pause-record group whose leader is gone is bounded by the room's last body.exited.
+
+    The member started after that end: the gone leader's number was reused.
+    """
+    from brr.loom.runtime.selfrepo import init_self
+    monkeypatch.setattr(reap, "floor", lambda path: (1 << 62, 1))
+    home = Home(tmp_path / "home", install="0001")
+    init_self(home.root, person="test")
+    strand = "0001-paused-reused"
+    room, proc, leader, child = _paused_gone_leader(tmp_path, home, strand)
+    try:
+        _exit(home, strand, at=_started(child) - 5)
+        reaper = reap.Reaper(home, lambda *_: None)
+        reaper._remove(room, "room", strand, facts=read_facts(home))
+        assert not room.exists(), room
+        assert not _gone(child), f"member {child} of a pause record's gone leader was ended"
+    finally:
+        _stop_tree(proc, child)
+
+
+def test_reap_ends_a_pause_records_gone_leader_member_started_before_the_rooms_end(
+        tmp_path, monkeypatch):
+    """The same pause record with a member that started before the room's last body.exited."""
+    from brr.loom.runtime.selfrepo import init_self
+    monkeypatch.setattr(reap, "floor", lambda path: (1 << 62, 1))
+    home = Home(tmp_path / "home", install="0001")
+    init_self(home.root, person="test")
+    strand = "0001-paused-orphan"
+    room, proc, leader, child = _paused_gone_leader(tmp_path, home, strand)
+    try:
+        end = time.time()
+        assert _started(child) <= end
+        _exit(home, strand, at=end)
+        reaper = reap.Reaper(home, lambda *_: None)
+        reaper._remove(room, "room", strand, facts=read_facts(home))
+        assert not room.exists(), room
+        assert _wait(lambda: _gone(child)), f"member {child} of a pause record's gone leader survived"
+        [fact] = [f for f in read_facts(home)
+                  if f.kind == "process.ended" and f.data.get("pid") == child]
+        assert fact.by == "loom:0001"
+        assert fact.data["path"] == "reap" and fact.data["strand"] == strand
+        assert fact.data["stopped"] is False
+        assert "sleep" in fact.data["command"]
+    finally:
+        _stop_tree(proc, child)
+
+
+@pytest.mark.parametrize("spare", [True, False])
+def test_reap_bounds_a_pause_records_gone_leader_by_the_rooms_port_mtime(
+        tmp_path, monkeypatch, spare):
+    """Without a body.exited fact the room's port mtime bounds a pause record's gone leader."""
+    from brr.loom.runtime.selfrepo import init_self
+    monkeypatch.setattr(reap, "floor", lambda path: (1 << 62, 1))
+    home = Home(tmp_path / "home", install="0001")
+    init_self(home.root, person="test")
+    strand = "0001-paused-port"
+    room, proc, leader, child = _paused_gone_leader(tmp_path, home, strand)
+    try:
+        started = _started(child)
+        stamp = started - 5 if spare else started + 5
+        os.utime(room / "port", (stamp, stamp))
+        reaper = reap.Reaper(home, lambda *_: None)
+        reaper._remove(room, "room", strand, facts=read_facts(home))
+        assert not room.exists(), room
+        if spare:
+            assert not _gone(child), f"member {child} started after the port mtime was ended"
+        else:
+            assert _wait(lambda: _gone(child)), f"member {child} started before the port mtime survived"
+    finally:
+        _stop_tree(proc, child)
+
+
+def test_reap_spares_a_pause_records_gone_leader_member_with_no_recorded_end(tmp_path, monkeypatch):
+    """With no body.exited fact and no readable port mtime nothing is taken."""
+    from brr.loom.runtime.selfrepo import init_self
+    monkeypatch.setattr(reap, "floor", lambda path: (1 << 62, 1))
+    monkeypatch.setattr(reap, "_port_mtime", lambda room: None)
+    home = Home(tmp_path / "home", install="0001")
+    init_self(home.root, person="test")
+    strand = "0001-paused-nobound"
+    room, proc, leader, child = _paused_gone_leader(tmp_path, home, strand)
+    try:
+        reaper = reap.Reaper(home, lambda *_: None)
+        reaper._remove(room, "room", strand, facts=read_facts(home))
+        assert not room.exists(), room
+        assert not _gone(child), f"member {child} was ended with no recorded end"
+    finally:
+        _stop_tree(proc, child)
+
+
 def test_collect_exit_records_each_process_it_ends(tmp_path):
     """Every process the loom ends at a body's exit gets a process.ended fact."""
     from brr.loom.runtime import loom
@@ -729,6 +832,20 @@ def test_end_group_records_each_process_it_ends(tmp_path):
         assert isinstance(facts[child]["age"], int) and facts[child]["age"] >= 0
     finally:
         _stop_tree(proc, child)
+
+
+def test_end_group_an_empty_group_calls_no_ps(tmp_path, monkeypatch):
+    """A clean exit whose group is already empty costs neither ps."""
+    from brr.loom.runtime import loom
+    home = Home(tmp_path / "home", install="0001")
+    done = subprocess.Popen([sys.executable, "-c", "pass"], start_new_session=True)
+    assert done.wait(timeout=10) == 0
+    calls: list[str] = []
+    monkeypatch.setattr(pause, "list_all_processes", lambda: calls.append("list_all_processes") or [])
+    monkeypatch.setattr(pause, "stopped_processes", lambda: calls.append("stopped_processes") or [])
+    loom._end_group(done.pid, home=home, strand="0001-sig", path="exit")
+    assert calls == []
+    assert [f for f in read_facts(home) if f.kind == "process.ended"] == []
 
 
 def test_process_ended_facts_are_capped_at_fifty_a_pass(tmp_path):
