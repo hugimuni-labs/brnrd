@@ -320,6 +320,22 @@ def test_plan_return_waits_for_a_turn_boundary_before_switching_a_live_seat(tmp_
                                "running", True, False, room) == ("claude", "claude-opus-5-5")
 
 
+def test_re_pinned_seat_off_the_plan_is_not_held_on_api_credits(tmp_path, monkeypatch):
+    home = Home(tmp_path)
+    monkeypatch.setattr(Home, "main_thread", lambda self: "inbox")
+    monkeypatch.setattr(adapters, "installed_shells", lambda home: ["claude", "codex", "anthropic-api", "opencode-go"])
+    seat = home.thread_dir("work") / "seat"
+    seat.parent.mkdir(parents=True)
+    seat.write_text("body: opencode-go/deepseek-v4.1-flash\n")
+    gauges = {
+        "claude": {"windows": [{"name": "session", "left_pct": 0, "resets_at": 9_000_000_000}]},
+        "anthropic-api": {"windows": [{"name": "month", "left_pct": 100}]},
+    }
+    monkeypatch.setattr(usage, "reading", lambda home, shell, *a, **k: gauges.get(shell))
+    assert adapters.resolve_body(home, _credit_facts(), "work") == (
+        "opencode-go", "deepseek-v4.1-flash", "this thread's seat pin")
+
+
 def test_manual_anthropic_api_seat_is_not_moved_back(tmp_path, monkeypatch):
     from dataclasses import replace
     from brr.loom.runtime.loom import _plan_return_target

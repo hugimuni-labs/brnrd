@@ -332,6 +332,10 @@ def _api_credit_return(home, facts, thread: str):
     lease = leases[-1]
     if lease.data.get("shell") != "anthropic-api" or lease.data.get("body_source") != "API credits":
         return None
+    pinned = next((value for key, value in reversed(list(_entries(seat_text(home, thread))))
+                   if key == "body"), None)
+    if pinned and parse_body(pinned)[0] not in {"claude", "anthropic-api"}:
+        return None
     model = str(lease.data.get("core") or "")
     if not model:
         for fact in reversed(kind_facts(facts, "seat.model")):
