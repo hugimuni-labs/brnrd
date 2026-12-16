@@ -21,11 +21,14 @@ A process is the body's when any of these holds:
   session leader, so only its environment or its cwd still names the body.
 
 The hook's own process chain is skipped, and a failed read shows nothing: a
-broken check never holds every stop.
+broken check never holds every stop. A body folder's ``helpers`` file names
+its harness's own long-lived helpers (basenames or globs, e.g. codex's
+``codex-code-mode-host``); those and their descendants are left out.
 """
 
 from __future__ import annotations
 
+import fnmatch
 import os
 import shlex
 import subprocess
@@ -59,8 +62,8 @@ def _command_text(command: str) -> str:
     return text if len(text) <= COMMAND else text[:COMMAND] + "…"
 
 
-def _body(facts, room, strand: str, gen: int | None) -> tuple[int, float | None] | None:
-    """The live body's pid (its session id) and start time, or None when not proven."""
+def _body(facts, room, strand: str, gen: int | None) -> tuple[int, float | None, str] | None:
+    """The live body's pid, start time and shell, or None when not proven."""
     from .home import home_of_room
     from .loom import _ps_field, body_alive
 
@@ -94,7 +97,7 @@ def _body(facts, room, strand: str, gen: int | None) -> tuple[int, float | None]
         when = datetime.fromisoformat(str(start.at)).timestamp()
     except (TypeError, ValueError):
         pass
-    return pid, when
+    return pid, when, str(start.data.get("shell") or "")
 
 
 def body_pid(room, strand: str, gen: int | None, facts=None) -> int | None:
@@ -236,6 +239,31 @@ def _recorded_outsiders(home, strand: str, facts) -> set[int]:
     return pids
 
 
+def _basename(command: str) -> str:
+    text = command.strip()
+    if not text:
+        return ""
+    return os.path.basename(text.split(None, 1)[0].strip("\"'"))
+
+
+def _helper_tree(procs, patterns) -> set[int]:
+    """Pids of declared harness helpers and everything descended from them."""
+    if not patterns:
+        return set()
+    found = {p.pid for p in procs if p.pid > 1
+             and any(fnmatch.fnmatchcase(_basename(p.command), pat) for pat in patterns)}
+    if not found:
+        return set()
+    grew = True
+    while grew:
+        grew = False
+        for proc in procs:
+            if proc.pid > 1 and proc.pid not in found and proc.ppid in found:
+                found.add(proc.pid)
+                grew = True
+    return found
+
+
 def _descends(proc, body: int, by_pid, skip: set[int]) -> bool:
     """True when the parent chain reaches ``body`` without passing the hook's own chain."""
     ancestor, depth = proc.ppid, 0
@@ -250,7 +278,8 @@ def _descends(proc, body: int, by_pid, skip: set[int]) -> bool:
     return False
 
 
-def members(body: int, procs, *, room=None, excluded=(), body_start: float | None = None) -> list:
+def members(body: int, procs, *, room=None, excluded=(), body_start: float | None = None,
+            helper_patterns=()) -> list:
     """``procs`` still running for the body, its own hook chain and jobs/senses left out."""
     by_pid = {p.pid: p for p in procs}
     try:
@@ -274,6 +303,7 @@ def members(body: int, procs, *, room=None, excluded=(), body_start: float | Non
                 skip.add(proc.pid)
                 grew = True
     outsiders = {int(pid) for pid in excluded if str(pid).isdigit() and int(pid) > 1}
+    outsiders |= _helper_tree(procs, helper_patterns or ())
     blocked = skip | outsiders
     sessions = {own}
     for proc in procs:
@@ -387,10 +417,13 @@ def section(room, strand: str, gen: int | None, *, now: float | None = None) -> 
     info = _body(facts, room, strand, gen)
     if info is None:
         return ""
-    pid, body_start = info
+    pid, body_start, shell = info
     excluded = _recorded_outsiders(home, strand, facts)
+    from .adapters import helpers
+    patterns = helpers(home, shell) if shell else ()
     procs = pause.list_all_processes()
-    found = [p for p in members(pid, procs, room=room, excluded=excluded, body_start=body_start)
+    found = [p for p in members(pid, procs, room=room, excluded=excluded, body_start=body_start,
+                                helper_patterns=patterns)
              if not pause.process_gone(p.pid) and not _zombie(p.pid)]
     if not found:
         return ""

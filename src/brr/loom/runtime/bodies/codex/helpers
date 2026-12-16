@@ -1,0 +1,3 @@
+# Command basenames or globs, one per line, of the harness's own long-lived
+# helpers. The stop gate leaves these and their descendants out of its list.
+codex-code-mode-host

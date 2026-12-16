@@ -28,13 +28,13 @@ from brr.loom.runtime.home import Home
 from brr.loom.runtime.ledger import append
 from brr.loom.runtime.loom import _ps_field
 
-mode, root, room, wish, out = sys.argv[1:6]
+mode, root, room, wish, out, shell = sys.argv[1:7]
 room, out = Path(room), Path(out)
 lock = (room / ".body").open("a")
 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
 home = Home(Path(root))
 append(home, Fact(kind="body.started", by=f"loom:{home.install_id()}", data={
-    "strand": room.name, "gen": 1, "shell": "fake", "core": "fake", "readme": "",
+    "strand": room.name, "gen": 1, "shell": shell, "core": "fake", "readme": "",
     "pid": os.getpid(), "lstart": _ps_field(os.getpid(), "lstart") or ""}))
 env = {k: v for k, v in os.environ.items()
        if k not in ("BRNRD_BODY_JACK", "BRNRD_BODY_SHELL", "BRNRD_ROOM")}
@@ -65,6 +65,11 @@ elif mode == "sense":
         "for": 0, "lines": None, "pid": runner.pid, "install": home.install_id(),
         "log": str(out.parent / "sense.log")}))
     time.sleep(0.2)
+elif mode == "helper":
+    helper = subprocess.Popen([sys.argv[7], "600"], env=env, cwd=room)
+    (out.parent / "helper.pid").write_text(str(helper.pid))
+    sleeper = subprocess.Popen(["sleep", "600"], env=env, cwd=room)
+    (out.parent / "sleep.pid").write_text(str(sleeper.pid))
 elif mode == "job":
     started = subprocess.run(
         [sys.executable, "-m", "brr.loom.runtime", "job", "--room", str(room),
@@ -106,7 +111,7 @@ def _setup(ledger):  # noqa: F811
     return home, seat, wish
 
 
-def _run(tmp_path, home, seat, mode, wish=""):
+def _run(tmp_path, home, seat, mode, wish="", shell="fake", extra=()):
     script = tmp_path / "body.py"
     script.write_text(BODY)
     out, done, err = tmp_path / "out.txt", tmp_path / "done", tmp_path / "err.log"
@@ -115,7 +120,7 @@ def _run(tmp_path, home, seat, mode, wish=""):
     env["BRNRD_THREAD"] = "work"
     with err.open("wb") as log:
         proc = subprocess.Popen(
-            [sys.executable, str(script), mode, str(home.root), str(seat), wish, str(out)],
+            [sys.executable, str(script), mode, str(home.root), str(seat), wish, str(out), shell, *extra],
             env=env, cwd=seat, start_new_session=True, stderr=log)
     try:
         wait_until(done.exists, 45, lambda: err.read_text() if err.exists() else "body produced nothing")
@@ -193,6 +198,32 @@ def test_a_recorded_sense_does_not_refuse_the_stop(ledger, tmp_path):  # noqa: F
                 os.killpg(runner, signal.SIGKILL)
             except ProcessLookupError:
                 pass
+
+
+def test_a_declared_harness_helper_is_not_listed_while_an_undeclared_sleep_is(ledger, tmp_path):  # noqa: F811
+    home, seat, wish = _setup(ledger)
+    helper_bin = tmp_path / "codex-code-mode-host"
+    os.symlink("/bin/sleep", helper_bin)
+    helper = sleeper = None
+    try:
+        text = _run(tmp_path, home, seat, "helper", wish, shell="codex", extra=(str(helper_bin),))
+        helper = int((tmp_path / "helper.pid").read_text())
+        sleeper = int((tmp_path / "sleep.pid").read_text())
+        assert _alive(helper) and _alive(sleeper), "both children outlive the body"
+        held = json.loads(text)
+        assert held["decision"] == "block", text
+        reason = held["reason"]
+        assert f"pid {sleeper}" in reason and "sleep 600" in reason
+        assert f"pid {helper}" not in reason and "codex-code-mode-host" not in reason, reason
+        end = re.search(r"end them all: `([^`]+)`", reason)
+        assert end and end.group(1) == f"kill {sleeper}", reason
+    finally:
+        for pid in (helper, sleeper):
+            if pid and _alive(pid):
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
 
 
 def test_a_second_stop_with_no_call_between_is_not_a_new_miss_when_the_age_moves(ledger, tmp_path):  # noqa: F811

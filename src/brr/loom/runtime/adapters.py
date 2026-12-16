@@ -17,6 +17,29 @@ def resolve(home, shell: str, group: str = "bodies") -> Path:
     return path.resolve()
 
 
+def helpers(home, shell: str) -> tuple[str, ...]:
+    """Command basenames or globs a body folder declares as its harness's own helpers.
+
+    ``bodies/<shell>/helpers``: one basename or glob per line, ``#`` starts a
+    comment. Read beside ``run``, ``usage`` and ``tanks``; a missing file is
+    no helpers.
+    """
+    try:
+        folder = resolve(home, shell)
+    except ValueError:
+        return ()
+    try:
+        raw = (folder / "helpers").read_text().splitlines()
+    except OSError:
+        return ()
+    found = []
+    for line in raw:
+        text = line.split("#", 1)[0].strip()
+        if text:
+            found.append(text)
+    return tuple(found)
+
+
 def parse_body(choice) -> tuple[str, str]:
     """``(shell, core)`` from ``shell/core`` or a bare ``shell``.
 
