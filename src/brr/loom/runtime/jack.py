@@ -344,6 +344,20 @@ def _left(room: Path, fresh: bool) -> str:
                     *(f"- {line}\n" for line in lines)]) if lines else ""
 
 
+def _session_miss(room: Path, parsed: Boundary) -> str:
+    """Processes still running in this body's session, or nothing when it is clean.
+
+    The body is the live pid recorded at ``body.started`` for this boundary's
+    strand and gen (``running.body_pid`` proves it by ``lstart`` and the room's
+    ``.body`` lock). Jobs and senses run in their own sessions, so they are not
+    listed. A failed check returns nothing: a broken check never holds every stop.
+    """
+    if not (parsed.strand and parsed.gen):
+        return ""
+    from .running import section
+    return section(room, parsed.strand, parsed.gen)
+
+
 def _streamed(room: Path, state: dict) -> str:
     """The stream lines this body has not seen (``stream.unread``), marked as seen."""
     from .stream import unread
@@ -1648,9 +1662,10 @@ def _stop_block(room: Path, text: str, plan: str) -> str:
     """Everything the stop holds on, in one block (stop-list).
 
     Each miss is a section with its exact command: owed letters, a left in
-    room, wishes whose left moved, an end not yet said, a broken guard, a
-    kept folder's writes, an irreversible act with no receipt, a known
-    folder touched, a paused call still undecided. The block comes back whole at
+    room, processes still running in the body's session, wishes whose left
+    moved, an end not yet said, a broken guard, a kept folder's writes, an
+    irreversible act with no receipt, a known folder touched, a paused call
+    still undecided. The block comes back whole at
     every stop after a call until it is empty. A stop again with no call and
     the same misses passes: a body that has read the list and cannot clear it
     is never trapped; the wishes asked about become ``left.asked`` facts then,
@@ -1669,6 +1684,7 @@ def _stop_block(room: Path, text: str, plan: str) -> str:
         # A goal read that fails costs the goal line, never the stop's other sections.
         _soft(room, _goal_miss, room, parsed, default=""),
         _left(room, True).rstrip("\n"),
+        _soft(room, _session_miss, room, parsed, default=""),
         LEFT.format(named=" · ".join(f"{ident} ({why})" for ident, why in lefts)) if lefts else "",
         _end_miss(room, plan),
         _guard_miss(room),
@@ -1682,7 +1698,8 @@ def _stop_block(room: Path, text: str, plan: str) -> str:
         sections = [section for section in [_readme_miss(room, state), _mark_miss(room, state),
                                             _soft(room, _boot_miss, room, parsed, state, default="")] if section]
     count = int(state.get("stop_blocks") or 0)
-    seen = "\n\n".join(sections)
+    # Ages move between two stops with no call between them; they are not a new miss.
+    seen = _ageless("\n\n".join(sections))
     if (count >= 3) if _hand() else (count and seen == state.get("stop_said")):
         # Stopped again with nothing done since the same list: let it through.
         _asked(room, parsed, [ident for ident, _ in lefts])
