@@ -85,7 +85,10 @@ if mode == "twice":
     time.sleep(1.2)
     out.write_text(json.dumps({"first": first, "second": jack_stop()}))
 else:
-    out.write_text(jack_stop())
+    text = jack_stop()
+    if mode == "helper":
+        (out.parent / "alive.txt").write_text(json.dumps([helper.poll(), sleeper.poll()]))
+    out.write_text(text)
 (out.parent / "done").write_text("1")
 '''
 
@@ -209,7 +212,8 @@ def test_a_declared_harness_helper_is_not_listed_while_an_undeclared_sleep_is(le
         text = _run(tmp_path, home, seat, "helper", wish, shell="codex", extra=(str(helper_bin),))
         helper = int((tmp_path / "helper.pid").read_text())
         sleeper = int((tmp_path / "sleep.pid").read_text())
-        assert _alive(helper) and _alive(sleeper), "both children outlive the body"
+        assert json.loads((tmp_path / "alive.txt").read_text()) == [None, None], \
+            "both children were running when the stop was asked"
         held = json.loads(text)
         assert held["decision"] == "block", text
         reason = held["reason"]
