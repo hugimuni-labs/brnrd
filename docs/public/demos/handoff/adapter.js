@@ -16,11 +16,11 @@ export const capsuleSchema = {
 	type: 'object',
 	additionalProperties: false,
 	properties: {
-		outcome: { type: 'string', minLength: 1, maxLength: 1000 },
-		summary: { type: 'string', minLength: 1, maxLength: 4000 },
-		question: { type: 'string', maxLength: 500 },
+		outcome: { type: 'string', minLength: 1, maxLength: 500 },
+		summary: { type: 'string', minLength: 1, maxLength: 2000 },
+		question: { type: 'string', maxLength: 300 },
 		answer: { type: 'string', maxLength: 500 },
-		sources: { type: 'array', minItems: 1, maxItems: 8, items: { type: 'string', maxLength: 300 } }
+		sources: { type: 'array', minItems: 1, maxItems: 4, items: { type: 'string', maxLength: 300 } }
 	},
 	required: ['outcome', 'summary', 'question', 'answer', 'sources']
 };
@@ -84,7 +84,7 @@ export class InferenceBudget {
 				...input,
 				signal: AbortSignal.any([
 					...(input.signal ? [input.signal] : []),
-					AbortSignal.timeout(15000)
+					AbortSignal.timeout(45000)
 				])
 			});
 		} finally {
@@ -110,6 +110,30 @@ export class HandoffEngine extends Engine {
 		this.inference.calls = Number(localStorage.getItem(BUDGET_KEY) || 0);
 		this.inference.onCount = (calls) => localStorage.setItem(BUDGET_KEY, String(calls));
 		this.approvedOrigins = new Set();
+		this.declined = false;
+	}
+	askVisitor(ask, composition = null) {
+		return super.askVisitor(async () => {
+			if (this.declined) throw new Error('Contact was declined; the run stopped with no peer contact and no save.');
+			return ask();
+		}, composition);
+	}
+	async runTurn(userText, options = {}) {
+		// An answered question resumes the saved capsule. Offer only the save tool so the
+		// model cannot repeat evidence or re-ask consent, which would spend the call budget.
+		if (typeof userText !== 'string' || !userText.startsWith('RESUME:') || !this.top?.network)
+			return super.runTurn(userText, options);
+		const network = this.top.network;
+		const original = network.getAgentSpec.bind(network);
+		network.getAgentSpec = (name) => {
+			const spec = original(name);
+			return name === 'front' && spec ? { ...spec, tools: ['website_save_handoff'] } : spec;
+		};
+		try {
+			return await super.runTurn(userText, options);
+		} finally {
+			network.getAgentSpec = original;
+		}
 	}
 	async _compile(base, manifest, entry, options = {}) {
 		if (!Array.isArray(manifest.networks) || manifest.networks.length !== 1)
@@ -154,6 +178,7 @@ export class HandoffEngine extends Engine {
 		client.secret = this.byokKey;
 		const chat = client.chat.bind(client);
 		client.chat = async (input) => {
+			if (this.declined) throw new Error('Contact was declined; the run stopped with no peer contact and no save.');
 			try {
 				return withoutKey(await chat(input), this.byokKey);
 			} catch (error) {
@@ -184,6 +209,7 @@ export class HandoffEngine extends Engine {
 		if (!peer) throw new Error('Denied origin.');
 		const decision = await super.requestConsent(info, composition);
 		if (decision === 'allow') this.approvedOrigins.add(new URL(peer).origin);
+		else this.declined = true;
 		return decision;
 	}
 }

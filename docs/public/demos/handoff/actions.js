@@ -26,6 +26,10 @@ export function registerActions(actions) {
 		effect: 'irreversible',
 		timeoutMs: 10000,
 		execute(capsule, { requestId }) {
+			if (window.handoff?.engine?.declined)
+				throw new Error('Contact was declined; nothing was saved.');
+			if (capsule.question && capsule.answer)
+				throw new Error('An unresolved question must have an empty answer; clear the question when answering.');
 			const state = {
 				version: 1,
 				capsule,
