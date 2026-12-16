@@ -284,57 +284,41 @@ def quota_choice(home, thread: str, source: str) -> tuple[str, str] | None:
     return None
 
 
-def api_credit_choice(home, core: str) -> tuple[tuple[str, str] | None, bool]:
-    """The API target and whether its first budget reading is still pending."""
+def plan_return_choice(home, shell: str, core: str) -> tuple[str, str] | None:
+    """Back on the plan, same body and model, once its gauge is no longer binding."""
+    from . import tanks
     from .config import load_config
-    from .usage import binding_windows, collector_failed, reading
+    from .usage import collector_failed, reading
 
-    shell = "anthropic-api"
-    config = load_config(home.root)
-    if not core or config.allow_credits != "on" or shell not in installed_shells(home):
-        return None, False
-    gauge = reading(home, shell)
-    if gauge is None:
-        return None, True
-    if (not collector_failed(gauge) and any(w["name"] == "month" for w in gauge["windows"])
-            and not binding_windows(gauge, config, shell)):
-        return (shell, core), False
-    return None, False
-
-
-def plan_return_choice(home, core: str) -> tuple[str, str] | None:
-    """Back to the Claude plan on the same model once its gauge is no longer binding."""
-    from .config import load_config
-    from .usage import binding_windows, collector_failed, reading
-
-    shell = "claude"
     if not core or shell not in installed_shells(home):
         return None
-    gauge = reading(home, shell)
+    gauge = reading(home, shell, cached_only=True)
     if gauge is None or collector_failed(gauge) or not gauge.get("windows"):
         return None
-    if binding_windows(gauge, load_config(home.root), shell):
+    if not tanks.plan_ok(gauge, load_config(home.root)):
         return None
     return (shell, core)
 
 
 def _api_credit_return(home, facts, thread: str):
-    """Seat a thread whose last seat was funded by API credits.
+    """Seat a thread whose last seat was funded by a key tank.
 
-    A refilled Claude plan takes the seat back on the same model; while it is
-    still binding and the API budget has room, the seat stays on the credits.
+    A refilled plan takes the seat back on the same body and model; while the
+    plan is still binding and the key tank has room, the seat stays on the key.
+    A manual pin to another body or model wins.
     """
+    from . import tanks
+    from .config import load_config
     from .ledger import kind_facts
 
     leases = [f for f in kind_facts(facts, "lease") if f.data.get("thread") == thread]
     if not leases:
         return None
     lease = leases[-1]
-    if lease.data.get("shell") != "anthropic-api" or lease.data.get("body_source") != "API credits":
+    if lease.data.get("body_source") != "API credits":
         return None
-    pinned = next((value for key, value in reversed(list(_entries(seat_text(home, thread))))
-                   if key == "body"), None)
-    if pinned and parse_body(pinned)[0] not in {"claude", "anthropic-api"}:
+    shell = str(lease.data.get("shell") or "")
+    if not shell:
         return None
     model = str(lease.data.get("core") or "")
     if not model:
@@ -343,17 +327,35 @@ def _api_credit_return(home, facts, thread: str):
                     and fact.data.get("gen") == lease.data.get("gen")):
                 model = str(fact.data.get("model") or "")
                 break
+    pinned = next((value for key, value in reversed(list(_entries(seat_text(home, thread))))
+                   if key == "body"), None)
+    if pinned:
+        pinned_shell, pinned_core = parse_body(pinned)
+        if pinned_shell != shell or (pinned_core and model and pinned_core != model):
+            return None
     if not model:
         return None
-    back = plan_return_choice(home, model)
+    back = plan_return_choice(home, shell, model)
     if back:
         return (*back, "back on the plan")
-    stay, pending = api_credit_choice(home, model)
-    if stay:
-        return (*stay, "API credits")
-    if pending:
-        return ("anthropic-api", model, "API credits")
+    if tanks.key_usable(home, shell, load_config(home.root)):
+        return (shell, model, "API credits")
     return None
+
+
+def _tank_boot(home, shell: str, core: str, source: str):
+    """Boot a dry-plan seat straight onto its key tank: same body, same model, key auth."""
+    from . import tanks
+    from .config import load_config
+    from .usage import reading
+
+    if source in {"API credits", "back on the plan"}:
+        return shell, core, source
+    config = load_config(home.root)
+    gauge = reading(home, shell, cached_only=True)
+    if tanks.key_needed(home, shell, gauge, config):
+        return shell, core, "API credits"
+    return shell, core, source
 
 
 def preferred_body(home, thread: str) -> str:
@@ -529,14 +531,18 @@ def resolve_body(home, facts, thread: str, default=("fake", "haiku"), text=None)
         text = seat_text(home, thread)
     pinned = next((value for key, value in reversed(list(_entries(text))) if key == "body"), None)
     if pinned:
-        return *parse_body(pinned), "this thread's seat pin"
+        shell, core = parse_body(pinned)
+        return _tank_boot(home, shell, core, "this thread's seat pin")
     found = _preferences(home)[1]
     roles = [thread, "inbox"] if thread == home.main_thread() else [thread]
     for role in [*roles, "default"]:
         if found.get(f"model.{role}"):
-            return *parse_body(found[f"model.{role}"]), f"preferences model.{role}"
+            shell, core = parse_body(found[f"model.{role}"])
+            return _tank_boot(home, shell, core, f"preferences model.{role}")
     configured = load_config(home.root).body
-    return (*parse_body(configured), "config body") if configured else (*default, "runtime default")
+    shell, core, source = ((*parse_body(configured), "config body") if configured
+                           else (*default, "runtime default"))
+    return _tank_boot(home, shell, core, source)
 
 
 def at_birth(home, thread: str, default: tuple[str, str],

@@ -490,7 +490,7 @@ def _poll(room: Path, stdin_text: str = '') -> str:
         if parsed.settled is not None:
             return ""
         if shell and not _hand() and not released:
-            until = dry_until(home, shell)
+            until = dry_until(home, shell, on_key=os.environ.get("BRNRD_TANK") == "key")
             if until is not None or parked and _refilling(home, shell):
                 # Out of fuel: sleep in the hook, letters wait. A turn now
                 # would fail, and leaving loses the conversation. A refill
@@ -1845,7 +1845,8 @@ def _end_miss(room: Path, plan: str) -> str:
 def _dry(room: Path) -> bool:
     from .usage import dry_until
     shell = os.environ.get("BRNRD_BODY_SHELL")
-    return bool(shell) and dry_until(home_of_room(room), shell) is not None
+    return bool(shell) and dry_until(home_of_room(room), shell,
+                                     on_key=os.environ.get("BRNRD_TANK") == "key") is not None
 
 
 def log_error(room: Path) -> None:

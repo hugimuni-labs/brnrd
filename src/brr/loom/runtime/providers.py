@@ -20,10 +20,9 @@ import json
 import os
 import re
 import sys
-import time
 import urllib.request
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 
 
@@ -37,9 +36,6 @@ class Provider:
 
 
 PROVIDERS = {p.name: p for p in (
-    # The monthly API credits a Max plan includes; no balance endpoint, so
-    # spend is counted from this provider's own transcripts.
-    Provider("anthropic-api", "claude-sonnet-5-5", budget_usd=100),
     Provider("opencode-go", "deepseek-v4.1-flash", "https://opencode.ai/inference/go/anthropic",
              "https://opencode.ai/inference/go/v1/usage"),
     Provider("deepseek", "deepseek-flash", "https://api.deepseek.com/anthropic",
@@ -129,8 +125,6 @@ def launch(name: str) -> None:
             os.environ[key] = value
         else:
             os.environ.pop(key, None)
-    if not provider.usage_url:
-        _note_room(home, name, room)
     run = Path(__file__).parent / "bodies" / "claude" / "run"
     os.execv(str(run), [str(run), sys.argv[1], model])
 
@@ -222,12 +216,6 @@ def _fuel_reading(home, name, now=None):
     from .config import resolve_secret
     provider, conf = PROVIDERS[name], settings(home, name)
     budget = float(conf.get("budget_usd") or provider.budget_usd)
-    if not provider.usage_url:
-        now = time.time() if now is None else now
-        today = datetime.fromtimestamp(now, timezone.utc)
-        start = datetime(today.year, today.month, 1, tzinfo=timezone.utc)
-        end = datetime(today.year + today.month // 12, today.month % 12 + 1, 1, tzinfo=timezone.utc)
-        return [("month", _left(spent_usd(home, name, start.timestamp()), budget), end.timestamp())], None
     found = _fetch(conf.get("usage_url") or provider.usage_url, resolve_secret(conf["key"]))
     if name == "opencode-go":
         meters = found["usage"]

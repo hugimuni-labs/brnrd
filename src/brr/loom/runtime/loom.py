@@ -1132,7 +1132,8 @@ def _end_group(pid: int) -> None:
     _signal_group(pid, signal.SIGKILL)
 
 
-def _spawn(room: Path, argv: list[str], shell: str, thread: str) -> tuple[subprocess.Popen, object]:
+def _spawn(room: Path, argv: list[str], shell: str, thread: str,
+           tank: str = "plan") -> tuple[subprocess.Popen, object]:
     log = open(room / "port" / "body.log", "ab")
     # Acquire before publishing a start: the first tick must see the lock.
     # pass_fds carries it through exec; only the child retains it afterwards.
@@ -1142,6 +1143,7 @@ def _spawn(room: Path, argv: list[str], shell: str, thread: str) -> tuple[subpro
         env = _env(room)
         env["BRNRD_THREAD"] = thread
         env["BRNRD_BODY_SHELL"] = shell
+        env["BRNRD_TANK"] = tank
         env["BRNRD_BODY_JACK"] = (Path(argv[0]).parent / "jack").read_text().strip()
         proc = subprocess.Popen(
             argv, cwd=room / "self", env=env, stdin=subprocess.DEVNULL,
@@ -1900,7 +1902,8 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
     from .config import load_config
     from .lifecycle import CLOSED, closing_commit, read_thread
     from .memory import pressed
-    from .usage import binding_windows, credit_windows, fuels, reading
+    from .usage import fuels, reading
+    from . import tanks
     from types import SimpleNamespace
     now, config, room = time.time(), load_config(home.root), home.room(strand)
     if alive is None:
@@ -1949,8 +1952,9 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
             atomic_write(room / "port/in/hold", "release\n")
         force = force or not held
         woken = None
-    if not woken and not force and shell == "anthropic-api" and not (closed or fenced or away):
-        back = _plan_return_target(home, facts, strand, gen, core, state.name, alive, held, room)
+    on_key = lease.get("body_source") == "API credits"
+    if not woken and not force and on_key and not (closed or fenced or away):
+        back = _plan_return_target(home, facts, thread, strand, gen, core, state.name, alive, held, room)
         if back:
             _record_move_back(home, facts, thread, strand, gen, core, back)
             woken = back
@@ -1959,16 +1963,18 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
     # A parked body reads the gauge like any other: a refill is seen when it
     # happens, and the park's `until` only guards a gauge that reads nothing.
     gauge = {"windows": []} if force else reading(home, shell, 0 if alive else after)
-    empty = next(iter(binding_windows(gauge, config, shell)), None)
+    if gauge:
+        tanks.note_usage(home, shell, gauge, now)
+    empty = tanks.binding_window(home, shell, gauge, config, on_key=on_key, now=now)
+    if held and not on_key and empty and not force and tanks.key_needed(home, shell, gauge, config, now):
+        # The plan is dry and the same body's key tank can pay: let the held body
+        # stop at this turn boundary so the next boot runs on its key.
+        atomic_write(room / "port/in/hold", "end\n")
     until = 0
     if empty:
         from .usage import dry_until
-        until = dry_until(home, shell) or now + 900
+        until = dry_until(home, shell, on_key=on_key) or now + 900
     shell_empty = empty is not None
-    api_model = ""
-    if shell == "claude" and shell_empty and empty["name"] in {"session", "week"}:
-        seen = fact_for(facts, "seat.model", strand, gen)
-        api_model = str(seen.data["model"]) if seen else core
     from .body_limits import dry_core
     limit = dry_core(facts, shell, core)
     if limit and not force:
@@ -1976,13 +1982,14 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
         until = limit["until"]
         gauge = {"windows": [empty]}
     if not (empty or woken or closed or fenced or away):
-        for window in credit_windows(gauge, config, now):
-            _record_credits(home, facts, strand, gen, thread, shell, core, window)
+        for window in tanks.dry_plan_windows(gauge, config):
+            if tanks.native_usable(home, shell, gauge, config, now):
+                _record_credits(home, facts, strand, gen, thread, shell, core, window)
     # Only an existing, still-empty park may choose an automatic target.
     target = None
     if state.name == "parked" and not (woken or force or closed or fenced or away):
         if empty:
-            target = _quota_target(home, facts, thread, shell, core, limit, shell_empty, api_model)
+            target = _quota_target(home, facts, thread, shell, core, limit, shell_empty)
     move = fact_for(facts, "body.moved", strand, gen)
     if move and woken == (move.data["to_shell"], move.data["to_core"]):
         _quota_move_notice(home, facts, move)
@@ -2014,7 +2021,7 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
                     handed=handed, pressed=squeeze is not None, target=body_label(*target) if target else "")
     row = TABLE[row_for(facts, o)]
     if row.next == "parked" and not (fenced or target) and (
-            state.name == "parked" or not _quota_target(home, facts, thread, shell, core, limit, shell_empty, api_model)):
+            state.name == "parked" or not _quota_target(home, facts, thread, shell, core, limit, shell_empty)):
         park = fact_for(facts, "body.parked", strand, gen)
         _park_notice(home, facts, thread, (shell, core),
                      (empty["name"], empty["left_pct"], until) if empty else
@@ -2071,33 +2078,39 @@ def _held_dry(room: Path) -> bool:
         return False
 
 
-def _quota_target(home, facts, thread, shell, core, limit, shell_empty, api_model=""):
-    from .adapters import api_credit_choice, plan_return_choice, quota_choice
+def _quota_target(home, facts, thread, shell, core, limit, shell_empty):
+    """The next seat when a body runs out of fuel: its own key tank first, then another."""
+    from . import tanks
+    from .adapters import quota_choice
     from .body_limits import next_core
-    if shell == "claude" and shell_empty and api_model:
-        api, pending = api_credit_choice(home, api_model)
-        if api or pending:
-            return api
-    if shell == "anthropic-api":
-        lease = next((f for f in reversed(kind_facts(facts, "lease")) if f.data.get("thread") == thread), None)
-        if lease and lease.data.get("body_source") == "API credits":
-            seen = fact_for(facts, "seat.model", lease.data.get("strand"), lease.data.get("gen"))
-            model = str(seen.data["model"]) if seen and seen.data.get("model") else core
-            back = plan_return_choice(home, model) if model else None
-            if back:
-                return back
+    from .config import load_config
+    lease = next((f for f in reversed(kind_facts(facts, "lease")) if f.data.get("thread") == thread), None)
+    on_key = bool(lease and lease.data.get("body_source") == "API credits")
+    if shell_empty and not on_key:
+        # A dry plan switches the same body to its key tank before any other core or body.
+        if tanks.key_usable(home, shell, load_config(home.root)):
+            model = str(lease.data.get("core") or "") if lease else ""
+            if not model and lease:
+                seen = fact_for(facts, "seat.model", lease.data.get("strand"), lease.data.get("gen"))
+                model = str(seen.data["model"]) if seen and seen.data.get("model") else ""
+            return (shell, model or core)
     return ((next_core(facts, shell, core) if limit and not shell_empty else None)
             or quota_choice(home, thread, shell))
 
 
 def _plan_return_target(home, facts, thread, strand, gen, core, state, alive, held, room):
-    """(claude, model) for an API-credit seat whose plan has fuel again, at a rest boundary."""
+    """(shell, model) for a key-tank seat whose plan has fuel again, at a rest boundary."""
     if state not in {"wanted", "parked", "running"}:
         return None
     lease = fact_for(facts, "lease", strand, gen)
-    if not lease or lease.data.get("shell") != "anthropic-api" or lease.data.get("body_source") != "API credits":
+    if not lease or lease.data.get("body_source") != "API credits":
         return None
-    if not core:
+    shell = str(lease.data.get("shell") or "")
+    if not shell:
+        return None
+    seen = fact_for(facts, "seat.model", strand, gen)
+    model = str(seen.data["model"]) if seen and seen.data.get("model") else core
+    if not model:
         return None
     if alive and state == "running" and not held:
         try:
@@ -2106,10 +2119,8 @@ def _plan_return_target(home, facts, thread, strand, gen, core, state, alive, he
             jack = None
         if not isinstance(jack, dict) or jack.get("turn_open", True):
             return None
-    seen = fact_for(facts, "seat.model", strand, gen)
-    model = str(seen.data["model"]) if seen and seen.data.get("model") else core
     from .adapters import plan_return_choice
-    return plan_return_choice(home, model)
+    return plan_return_choice(home, shell, model)
 
 
 def _back_on_plan(facts, strand, gen, woken) -> bool:
@@ -2124,9 +2135,11 @@ def _record_move_back(home, facts, thread, strand, gen, core, target):
     ident = f"body.moved:{strand}:{gen}"
     if any(f.id == ident for f in kind_facts(facts, "body.moved")):
         return
+    lease = fact_for(facts, "lease", strand, gen)
+    shell = str(lease.data.get("shell") or target[0]) if lease else target[0]
     facts.append(_record(home, "body.moved", {
         "thread": thread, "strand": strand, "gen": gen,
-        "from_shell": "anthropic-api", "from_core": core,
+        "from_shell": shell, "from_core": core,
         "to_shell": target[0], "to_core": target[1],
         "window": "plan", "left_pct": 0, "until": 0, "park": "", "funding": "plan",
     }, ident))
@@ -2160,7 +2173,7 @@ def _park_notice(home, facts, thread, leased, park, letters, *, held=False):
 
 def _subscription_name(shell):
     return {"claude": "Claude", "codex": "Codex", "grok": "Grok", "vibe": "Vibe",
-            "anthropic-api": "Anthropic API", "opencode-go": "OpenCode Go",
+            "opencode-go": "OpenCode Go",
             "deepseek": "DeepSeek", "openrouter": "OpenRouter"}.get(shell, shell)
 
 
@@ -2964,8 +2977,11 @@ def _hand_show(x, command, step):
 def _hand_spawn(x, command, step):
     c = x.c
     x.values["readme"] = _readme(x.room, c.thread)
+    lease = fact_for(x.facts, "lease", x.o.strand, x.o.gen)
+    tank = "key" if lease and lease.data.get("body_source") == "API credits" else "plan"
     try:
-        x.proc, log = _spawn(x.room, [str(x.folder / "run"), str(x.room), c.core], c.shell, c.thread)
+        x.proc, log = _spawn(x.room, [str(x.folder / "run"), str(x.room), c.core], c.shell, c.thread,
+                             tank=tank)
     except Exception as exc:
         return _failed(x, exc)
     x.bodies[x.o.strand] = Body(x.o.strand, c.thread, x.o.gen, x.proc, log)
@@ -3000,8 +3016,12 @@ def _quota_move_notice(home, facts, move):
     source = lease.data.get("body_source", "lease") if lease else "lease"
     if d.get("funding") == "plan":
         what = (f"Thread {d['thread']}: {body_label(d['from_shell'], d['from_core'])} "
-                f"is back on the plan; continuing on {body_label(d['to_shell'], d['to_core'])}.")
+                f"is back on the plan.")
         can = f"To stay on credits: wake {body_label(d['from_shell'], d['from_core'])}."
+    elif d.get("funding") == "api-credits":
+        what = (f"Thread {d['thread']}: {body_label(d['from_shell'], d['from_core'])} "
+                f"exhausted {d['window']} fuel ({d['left_pct']:g}% left); continuing on API credits.")
+        can = f"To go back after reset: wake {body_label(d['from_shell'], d['from_core'])}."
     else:
         what = (f"Thread {d['thread']}: {body_label(d['from_shell'], d['from_core'])} "
                 f"(from {source}) exhausted {d['window']} fuel ({d['left_pct']:g}% left); "
@@ -3018,10 +3038,11 @@ def _hand_move(x, command, step):
                 to_shell=x.c.target[0], to_core=x.c.target[1],
                 window=x.c.empty["name"], left_pct=x.c.empty["left_pct"],
                 until=x.o.until, park=park.id)
-    if (data["from_shell"], data["to_shell"]) == ("claude", "anthropic-api"):
-        data["funding"] = "api-credits"
-    if (data["from_shell"], data["to_shell"]) == ("anthropic-api", "claude"):
-        data["funding"] = "plan"
+    if data["to_shell"] == data["from_shell"]:
+        from . import tanks
+        from .config import load_config
+        if tanks.key_usable(x.home, x.c.shell, load_config(x.home.root)):
+            data["funding"] = "api-credits"
     move = _record(x.home, step.records, data, f"body.moved:{x.o.strand}:{x.o.gen}")
     x.facts.append(move)
     _quota_move_notice(x.home, x.facts, move)
@@ -3097,12 +3118,15 @@ def _hand_end(x, command, step):
     if exited and exited.data.get("code") not in (None, 0) and fact_for(x.facts, "body.started", o.strand, o.gen):
         # The cache that admitted this body cannot explain its failure. Wait
         # for a post-exit observation before retiring any of its letters.
-        from .usage import binding_windows, reading, dry_until
+        from .usage import reading, dry_until
+        from . import tanks
         from .config import load_config
         gauge = reading(x.home, c.shell, datetime.fromisoformat(exited.at).timestamp(), fresh=True)
         if gauge is None:
             return False
-        if binding_windows(gauge, load_config(x.home.root), c.shell):
+        lease = fact_for(x.facts, "lease", o.strand, o.gen)
+        if tanks.dry_windows(x.home, c.shell, gauge, load_config(x.home.root),
+                             on_key=bool(lease and lease.data.get("body_source") == "API credits")):
             o = replace(o, gauge="empty", until=dry_until(x.home, c.shell) or 0)
     shown = fold(x.facts).shown.get(o.strand, set())
     letters = [f for f in letters_for(x.facts, main_snapshot(x.home), c.thread) if step.arg == "failed" or f.id in shown]

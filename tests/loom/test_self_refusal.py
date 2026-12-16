@@ -185,7 +185,7 @@ def test_quota_failure_refreshes_gauge_keeps_ask_and_parks(tmp_path, monkeypatch
             assert TABLE[row_for(facts, observation)].next == 'parked'
             value = json.loads(cache.read_text())
             value['at'] = time.time()
-            value['credits'] = {'available': True, 'balance': 5}
+            value['credits'] = {'available': True, 'balance': 50}
             cache.write_text(json.dumps(value))
             observation, context = runtime._observe_body(
                 loom.home, facts, parked.data['strand'], 'work', parked.data['gen'], {})

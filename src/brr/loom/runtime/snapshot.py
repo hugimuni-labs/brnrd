@@ -148,7 +148,7 @@ def _fuel(home: Home, cores: dict[str, list[str]], floor: float) -> list[dict]:
             pace = session_pace_line(session_pace(payload))
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             continue
-        state = ("credits" if on_credits(payload, config, now)
+        state = ("credits" if on_credits(home, shell, payload, config, now)
                  else "dry" if any(g["left_pct"] <= floor for g in gauges)
                  else "stale" if _past_reset(payload, now) else "ok")
         share = initiative_share(home.root, shell)

@@ -194,157 +194,54 @@ def test_credit_availability_at_the_stop_gate(tmp_path, monkeypatch, available, 
     assert usage.below_floor(home, "claude")
 
 
-@pytest.mark.parametrize("budget, expected", [
-    (100, ("anthropic-api", "claude-opus-5-5")),
-    (1, ("anthropic-api", "claude-opus-5-5")),
-    (0, ("codex", "")),
-    ("pending", None),
-    (None, ("codex", "")),
+@pytest.mark.parametrize("key_ready, cap, expected", [
+    (True, 25.0, ("claude", "claude-opus-5-5")),
+    (False, 25.0, ("codex", "")),
+    (True, 0.0, ("codex", "")),
 ])
-def test_claude_plan_exhaustion_uses_api_credits_before_quota_preferences(tmp_path, monkeypatch, budget, expected):
+def test_claude_plan_exhaustion_uses_its_key_tank_before_quota_preferences(
+        tmp_path, monkeypatch, key_ready, cap, expected):
+    import time
     from brr.loom.runtime.loom import _quota_target
 
     home = Home(tmp_path)
     (tmp_path / "loom").mkdir()
     (tmp_path / "loom/preferences.toml").write_text('quota.inbox = ["codex"]\n')
+    if key_ready:
+        (tmp_path / "loom/config.toml").write_text(
+            f'credit_key = "env: TANK_KEY"\ncredit_daily_cap_usd = {cap}\n')
+        monkeypatch.setenv("TANK_KEY", "sk-tank")
     monkeypatch.setattr(Home, "main_thread", lambda self: "inbox")
-    installed = ["claude", "codex"] if budget is None else ["claude", "codex", "anthropic-api"]
-    monkeypatch.setattr(adapters, "installed_shells", lambda home: installed)
+    monkeypatch.setattr(adapters, "installed_shells", lambda home: ["claude", "codex"])
+    reset = 9_000_000_000
     gauges = {
-        "codex": {"windows": [{"name": "week", "left_pct": 70}]},
-        "anthropic-api": None if budget == "pending" else {"windows": [{"name": "month", "left_pct": budget}]},
+        "claude": {"at": time.time(), "windows": [{"name": "session", "left_pct": 0, "resets_at": reset}]},
+        "codex": {"at": time.time(), "windows": [{"name": "week", "left_pct": 70, "resets_at": reset}]},
     }
-    monkeypatch.setattr(usage, "reading", lambda home, shell, **kwargs: gauges[shell])
-    assert _quota_target(home, [], "inbox", "claude", "opus", None, True, "claude-opus-5-5") == expected
-
-
-def test_api_credit_move_replays_with_its_source_model_and_board_label():
-    from brr.loom.runtime.loom import _wake_selection
-    from brr.loom.runtime.seatmodel import chosen
-
-    move = Fact(kind="body.moved", by="loom:test", data={
-        "thread": "inbox", "to_shell": "anthropic-api",
-        "to_core": "claude-opus-5-5", "funding": "api-credits",
-    })
-    selection = _wake_selection([move], "inbox")
-    assert selection[:2] == ("anthropic-api", "claude-opus-5-5")
-    assert chosen(selection[2], selection[1]) == "on API credits"
+    monkeypatch.setattr(usage, "reading", lambda home, shell, *a, **k: gauges.get(shell))
+    assert _quota_target(home, [], "inbox", "claude", "claude-opus-5-5", None, True) == expected
 
 
 def _credit_facts(model="claude-opus-5-5"):
     return [
         Fact(kind="lease", by="loom:a", id="lease:work:1", data={
-            "thread": "work", "strand": "s-x", "gen": 1, "shell": "anthropic-api",
+            "thread": "work", "strand": "s-x", "gen": 1, "shell": "claude",
             "core": model, "body_source": "API credits"}),
         Fact(kind="seat.model", by="loom:a", id="seat.model:s-x:1", data={
-            "thread": "work", "strand": "s-x", "gen": 1, "shell": "anthropic-api", "model": model}),
+            "thread": "work", "strand": "s-x", "gen": 1, "shell": "claude", "model": model}),
     ]
 
 
-def test_dry_session_moves_to_api_credits_and_refill_moves_back(tmp_path, monkeypatch):
-    from brr.loom.runtime.loom import _quota_target
-    home = Home(tmp_path)
-    monkeypatch.setattr(Home, "main_thread", lambda self: "inbox")
-    monkeypatch.setattr(adapters, "installed_shells", lambda home: ["claude", "codex", "anthropic-api"])
-    gauges = {
-        "claude": {"windows": [{"name": "session", "left_pct": 0, "resets_at": 9_000_000_000}]},
-        "anthropic-api": {"windows": [{"name": "month", "left_pct": 100}]},
-    }
-    monkeypatch.setattr(usage, "reading", lambda home, shell, *a, **k: gauges.get(shell))
-    # Session dry: the Claude seat moves to the API on the observed model.
-    assert _quota_target(home, _credit_facts(), "work", "claude", "opus", None, True,
-                         "claude-opus-5-5") == ("anthropic-api", "claude-opus-5-5")
-    # The API-credit seat stays on credits while the plan still binds.
-    seat = _credit_facts()
-    assert adapters.resolve_body(home, seat, "work") == (
-        "anthropic-api", "claude-opus-5-5", "API credits")
-    # The 5h window refills: the seat returns to (claude, the same model).
-    gauges["claude"] = {"windows": [{"name": "session", "left_pct": 90}]}
-    assert _quota_target(home, seat, "work", "anthropic-api", "claude-opus-5-5", None, False) == (
-        "claude", "claude-opus-5-5")
-    assert adapters.resolve_body(home, seat, "work") == (
-        "claude", "claude-opus-5-5", "back on the plan")
-
-
-def test_week_dry_then_refill_at_reset_returns_to_plan(tmp_path, monkeypatch):
-    home = Home(tmp_path)
-    monkeypatch.setattr(Home, "main_thread", lambda self: "inbox")
-    monkeypatch.setattr(adapters, "installed_shells", lambda home: ["claude", "codex", "anthropic-api"])
-    reset = 9_000_000_100
-    gauges = {
-        "claude": {"windows": [
-            {"name": "session", "left_pct": 80, "resets_at": reset},
-            {"name": "week", "left_pct": 0, "resets_at": reset}]},
-        "anthropic-api": {"windows": [{"name": "month", "left_pct": 100}]},
-    }
-    monkeypatch.setattr(usage, "reading", lambda home, shell, *a, **k: gauges.get(shell))
-    seat = _credit_facts()
-    assert adapters.resolve_body(home, seat, "work") == (
-        "anthropic-api", "claude-opus-5-5", "API credits")
-    # At the weekly reset a fresh reading shows the new week.
-    gauges["claude"] = {"windows": [
-        {"name": "session", "left_pct": 85, "resets_at": reset + 18000},
-        {"name": "week", "left_pct": 100, "resets_at": reset + 604800}]}
-    assert adapters.resolve_body(home, seat, "work") == (
-        "claude", "claude-opus-5-5", "back on the plan")
-
-
-def test_move_back_records_plan_funding_and_wake_says_back_on_the_plan(tmp_path, monkeypatch):
-    from brr.loom.runtime.loom import _record_move_back, _wake_selection
-    from brr.loom.runtime.seatmodel import chosen
-    home = Home(tmp_path)
-    facts = _credit_facts()
-    _record_move_back(home, facts, "work", "s-x", 1, "claude-opus-5-5", ("claude", "claude-opus-5-5"))
-    move = next(f for f in facts if f.kind == "body.moved")
-    assert move.data["funding"] == "plan" and move.data["to_shell"] == "claude"
-    assert move.data["to_core"] == "claude-opus-5-5"
-    selection = _wake_selection(facts, "work")
-    assert selection == ("claude", "claude-opus-5-5", "back on the plan")
-    assert chosen(selection[2], selection[1]) == "back on the plan"
-
-
-def test_plan_return_waits_for_a_turn_boundary_before_switching_a_live_seat(tmp_path, monkeypatch):
-    from brr.loom.runtime.loom import _plan_return_target
-    home = Home(tmp_path)
-    monkeypatch.setattr(adapters, "installed_shells", lambda home: ["claude"])
-    gauge = {"windows": [{"name": "session", "left_pct": 90}]}
-    monkeypatch.setattr(usage, "reading", lambda home, shell, *a, **k: gauge if shell == "claude" else None)
-    facts = _credit_facts()
-    room = tmp_path / "room"
-    (room / "port").mkdir(parents=True)
-    (room / "port/jack-state.json").write_text('{"turn_open": true}')
-    assert _plan_return_target(home, facts, "work", "s-x", 1, "claude-opus-5-5",
-                               "running", True, False, room) is None
-    (room / "port/jack-state.json").write_text('{"turn_open": false}')
-    assert _plan_return_target(home, facts, "work", "s-x", 1, "claude-opus-5-5",
-                               "running", True, False, room) == ("claude", "claude-opus-5-5")
-
-
 def test_re_pinned_seat_off_the_plan_is_not_held_on_api_credits(tmp_path, monkeypatch):
+    import time
     home = Home(tmp_path)
     monkeypatch.setattr(Home, "main_thread", lambda self: "inbox")
-    monkeypatch.setattr(adapters, "installed_shells", lambda home: ["claude", "codex", "anthropic-api", "opencode-go"])
+    monkeypatch.setattr(adapters, "installed_shells", lambda home: ["claude", "codex", "opencode-go"])
     seat = home.thread_dir("work") / "seat"
     seat.parent.mkdir(parents=True)
     seat.write_text("body: opencode-go/deepseek-v4.1-flash\n")
-    gauges = {
-        "claude": {"windows": [{"name": "session", "left_pct": 0, "resets_at": 9_000_000_000}]},
-        "anthropic-api": {"windows": [{"name": "month", "left_pct": 100}]},
-    }
-    monkeypatch.setattr(usage, "reading", lambda home, shell, *a, **k: gauges.get(shell))
+    gauge = {"at": time.time(), "windows": [{"name": "session", "left_pct": 0, "resets_at": 9_000_000_000}]}
+    monkeypatch.setattr(usage, "reading",
+                        lambda home, shell, *a, **k: gauge if shell == "claude" else None)
     assert adapters.resolve_body(home, _credit_facts(), "work") == (
         "opencode-go", "deepseek-v4.1-flash", "this thread's seat pin")
-
-
-def test_manual_anthropic_api_seat_is_not_moved_back(tmp_path, monkeypatch):
-    from dataclasses import replace
-    from brr.loom.runtime.loom import _plan_return_target
-    home = Home(tmp_path)
-    monkeypatch.setattr(adapters, "installed_shells", lambda home: ["claude"])
-    monkeypatch.setattr(usage, "reading", lambda *a, **k: {"windows": [{"name": "session", "left_pct": 90}]})
-    facts = _credit_facts()
-    facts[0] = replace(facts[0], data={**facts[0].data, "body_source": "wake word"})
-    room = tmp_path / "room"
-    (room / "port").mkdir(parents=True)
-    assert _plan_return_target(home, facts, "work", "s-x", 1, "claude-opus-5-5",
-                               "parked", False, False, room) is None

@@ -256,52 +256,31 @@ def credit_reading(payload) -> dict:
     return result
 
 
-def _can_use_credits(payload, config, now) -> bool:
-    """Only a current, affirmative reading can override the plan floor."""
-    if config.allow_credits != "on" or credit_reading(payload)["available"] is not True:
-        return False
-    try:
-        if not 0 <= now - float(payload["at"]) < CACHE_TTL or _past_reset(payload, now):
-            return False
-    except (ValueError, KeyError, TypeError):
-        return False
-    reset = _reset(credit_reading(payload))
-    return not reset or reset > now
+def on_credits(home, shell: str, payload, config, now=None) -> bool:
+    """A dry plan window this body's credits tanks cover: native credits, or its key."""
+    from . import tanks
 
-
-def credit_windows(payload, config, now=None) -> list:
-    """Spent plan windows the provider can fund."""
     now = time.time() if now is None else now
-    if not _can_use_credits(payload, config, now):
-        return []
-    return [window for window in gauge_windows(payload) or ()
-            if _plan_window(window) and window["left_pct"] <= 0]
+    dry = [window for window in gauge_windows(payload) or ()
+           if isinstance(window.get("left_pct"), (int, float))
+           and window["left_pct"] <= config.hold_floor_pct]
+    if not dry or any(not tanks.is_plan_window(window) for window in dry):
+        return False
+    return (tanks.native_usable(home, shell, payload, config, now)
+            or tanks.key_usable(home, shell, config, now))
 
 
-def _plan_window(window) -> bool:
-    # Provider credits fund plan spillover. A local spend cap or a
-    # pay-as-you-go balance is a different constraint.
-    return window.get("name") in {"session", "week"}
-
-
-def on_credits(payload, config, now=None) -> bool:
-    return bool(credit_windows(payload, config, now))
-
-
-def binding_windows(payload, config, shell="") -> list:
-    can_use = _can_use_credits(payload, config, time.time())
-    return [window for window in (payload or {}).get("windows", ())
-            if window["left_pct"] <= (0 if shell == "anthropic-api" and window["name"] == "month"
-                                      else config.hold_floor_pct)
-            and not (can_use and _plan_window(window))]
-
-
-def dry_until(home, shell: str):
+def dry_until(home, shell: str, *, on_key: bool = False):
     """When an exhausted window refills, or None. None also while refreshing
-    or unknown: a caller that is already parked keeps waiting on None."""
+    or unknown: a caller that is already parked keeps waiting on None.
+
+    ``on_key`` says this body is booted on its key tank, so a dry plan window
+    it covers does not hold it."""
     from .config import load_config
+    from . import tanks
+
     value = reading(home, shell)
-    dry = binding_windows(value, load_config(home.root), shell)
+    dry = tanks.dry_windows(home, shell, value, load_config(home.root), on_key=on_key)
     if not dry:
         return None
     now = time.time()
@@ -581,7 +560,7 @@ def shell_fuels(home) -> dict[str, str]:
         parts = [window_text(window) for window in windows]
         if parts:
             found[name] = " ".join(parts) + ("?" if _past_reset(payload, now) else "")
-            if on_credits(payload, config, now):
+            if on_credits(home, name, payload, config, now):
                 found[name] += " (on credits)"
         elif gauge_windows(payload) is not None and known_unmetered(payload):
             found[name] = UNMETERED
@@ -602,5 +581,6 @@ def fuels(home, shell: str) -> str:
 def below_floor(home, shell: str, after: float = 0) -> bool:
     """Unknown fuel has no opinion; any exhausted window ends a hold."""
     from .config import load_config
+    from . import tanks
     value = reading(home, shell, after)
-    return bool(binding_windows(value, load_config(home.root), shell))
+    return bool(tanks.dry_windows(home, shell, value, load_config(home.root)))

@@ -8,6 +8,18 @@ from brr.loom.runtime.port import wake_parts
 
 room, core = sys.argv[1:]
 room = Path(room)
+# The key tank changes only the auth at boot: the key is read from the tank's
+# secret into the process environment, never printed or put on argv.
+if os.environ.get("BRNRD_TANK") == "key":
+    from brr.loom.runtime import tanks
+    from brr.loom.runtime.home import home_of_room
+    home = home_of_room(room.resolve())
+    for name, value in tanks.boot_env(home, "claude").items():
+        if value:
+            os.environ[name] = value
+        else:
+            os.environ.pop(name, None)
+    tanks.note_key_room(home, "claude", room)
 def hook(event, timeout):
     return {"type": "command", "command": shlex.quote(os.environ["BRNRD_JACK"]) + " --event " + event,
             "timeout": timeout}

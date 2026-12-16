@@ -1001,7 +1001,16 @@ def _routable(home: Home, facts: list[Fact]) -> list[str]:
 
 
 def _can_run(home, shell: str) -> bool:
-    """Is ``shell`` installed here, with fuel above the floor (or none read yet)?"""
+    """Is ``shell`` installed here, with fuel above the floor (or none read yet)?
+
+    A dry plan whose body has a usable key tank can still run: the seat boots
+    straight onto that tank."""
+    from . import tanks
+    from .config import load_config
     from .providers import installed
     from .usage import dry_until
-    return installed(home, shell) and dry_until(home, shell) is None
+    if not installed(home, shell):
+        return False
+    if dry_until(home, shell) is None:
+        return True
+    return tanks.key_usable(home, shell, load_config(home.root))
