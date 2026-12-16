@@ -243,3 +243,22 @@ def test_send_and_molt_help_list_the_same_body_menu(tmp_path, capsys):
     with pytest.raises(port.PortError, match="shell or shell/core") as refused:
         port.write_reincarnate(room, "x", body="bad/")
     assert WORD in str(refused.value)
+
+
+def test_send_without_help_does_not_read_the_body_menu(tmp_path, monkeypatch):
+    from brr.loom.runtime import adapters, verbs_loom
+
+    home = _menu_home(tmp_path, 'opencode-go.key = "env: GO_SOURCE"')
+    room = home.root / "rooms/s-ae66-test"
+    room.mkdir(parents=True)
+
+    def boom(*args, **kwargs):
+        raise AssertionError("menu_line ran while building a parser that did not ask for help")
+
+    monkeypatch.setenv("BRNRD_ROOM", str(room))
+    monkeypatch.setattr(adapters, "menu_line", boom)
+    # Both build the whole parser first; a send then stops on the missing --to.
+    assert verbs_loom._send(["--room", str(room), "--body", "claude/opus"]) == 1
+    with pytest.raises(SystemExit) as stopped:
+        verbs_loom._molt(["--room", str(room), "--body", "claude/opus"])
+    assert stopped.value.code == 2

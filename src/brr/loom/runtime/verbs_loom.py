@@ -48,6 +48,9 @@ def _menu_hint(argv: list[str]) -> str:
 
 
 def _body_help(argv: list[str], what: str) -> str:
+    """The --body help line; the menu line is read only when --help asks for it."""
+    if "-h" not in argv and "--help" not in argv:
+        return f"{what} (see: brnrd runtime body)"
     line = _menu_hint(argv)
     return f"{what} ({line})" if line else f"{what} (see: brnrd runtime body)"
 
