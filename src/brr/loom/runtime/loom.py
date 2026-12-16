@@ -2092,9 +2092,10 @@ def _park_notice(home, facts, thread, leased, park, letters, *, held=False):
 
 
 def _subscription_name(shell):
-    return {"claude": "Claude", "codex": "Codex", "grok": "Grok", "vibe": "Vibe",
-            "anthropic-api": "Anthropic API", "opencode-go": "OpenCode Go",
-            "deepseek": "DeepSeek", "openrouter": "OpenRouter"}.get(shell, shell)
+    from .providers import PROVIDERS, service
+    if shell in PROVIDERS:
+        return service(shell)
+    return {"claude": "Claude", "codex": "Codex", "grok": "Grok", "vibe": "Vibe"}.get(shell, shell)
 
 
 def _continue_targets(home, facts, thread, leased):
@@ -2278,8 +2279,13 @@ def _shell_cores(home, facts, thread, shell, leased):
 
 def _wake_catalog(home, facts, thread, leased):
     """Every body a wake may name, each with its cores, as one sentence."""
+    from .providers import PROVIDERS, words
     parts = []
     for shell in _wake_shells(home, leased[0]):
+        if shell in PROVIDERS:
+            # The same wording every body menu uses, from the one provider source.
+            parts.append(words(home, shell))
+            continue
         cores = sorted(_shell_cores(home, facts, thread, shell, leased))
         parts.append(f"{shell} ({', '.join(cores)})" if cores else f"{shell} (any core it takes)")
     return "Bodies and cores: " + "; ".join(parts) + "."
@@ -2344,11 +2350,16 @@ def _wake_lines(home, facts, thread, leased, park, *, held=False):
                  f"resets {person_time(when, '%a %H:%M')})"]
     else:
         lines = [retry]
+    from .providers import PROVIDERS, words
     for shell in _wake_shells(home, leased[0]):
         if shell == leased[0]:
             continue
-        word = f"wake {shell}"
-        lines.append(f"{word}: {shell + ' ' + found[shell] if shell in found else 'fuel unknown'}")
+        name = words(home, shell) if shell in PROVIDERS else shell
+        if shell in PROVIDERS:
+            detail = f"{name} {found.get(shell, 'fuel unknown')}"
+        else:
+            detail = f"{shell} {found[shell]}" if shell in found else "fuel unknown"
+        lines.append(f"wake {shell}: {detail}")
     return lines
 
 

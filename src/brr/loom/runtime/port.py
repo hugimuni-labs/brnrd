@@ -1435,10 +1435,20 @@ def write_reincarnate(room: Path, why: str, *, fresh: bool = False,
         try:
             body = body_label(*parse_body(body))
         except ValueError as exc:
-            raise PortError(f"molt: {exc}") from exc
+            try:
+                from .adapters import menu_line
+                hint = menu_line(home_of_room(Path(room)))
+            except Exception:
+                hint = ""
+            raise PortError(f"molt: {exc}" + (f"; {hint}" if hint else "")) from exc
         reason = " ".join(str(reason or "").split())
         if not reason:
-            raise PortError('molt: --body needs --reason "<why this body>"')
+            try:
+                from .adapters import menu_line
+                hint = menu_line(home_of_room(Path(room)))
+            except Exception:
+                hint = ""
+            raise PortError('molt: --body needs --reason "<why this body>"' + (f"; {hint}" if hint else ""))
     elif reason:
         raise PortError("molt: --reason explains a --body")
     from .ledger import read_facts
