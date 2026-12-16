@@ -58,11 +58,7 @@ def inline_render(name: str) -> str:
         names = [r["label"] for r in source.shell_catalog()]
         names += [
             ("the web dashboard" if d.is_brnrd_dev else d.label)
-            + (
-                " (self-hosted gate)"
-                if not d.cloud_settings and not d.is_brnrd_dev
-                else ""
-            )
+            + (f" ({d.live_note})" if d.live_note else "")
             for d in source.DOORS
             if d.shipped()
         ]
@@ -166,7 +162,7 @@ def render(name: str) -> str:
             text = text.replace("{{" + route + "}}", fields["command"])
         return text
     if name == "shells":
-        return inline_render("shells/code")
+        return "brnrd runs " + inline_render("shells/code") + " on your machine."
     if name == "doors":
         return "\n".join(
             [

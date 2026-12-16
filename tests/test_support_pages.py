@@ -239,3 +239,25 @@ def test_whole_install_fence_keeps_the_next_step():
 def test_every_door_explains_its_carriage():
     assert all(d.carrier for d in support_matrix.DOORS)
     assert "managed cloud gate" in support_matrix.door("whatsapp").carrier
+
+
+def test_docs_landing_roster_is_a_sentence_and_uses_carrier_metadata(monkeypatch):
+    from dataclasses import replace
+
+    assert support_pages.render("shells").startswith("brnrd runs ")
+    assert support_pages.render("shells").endswith(" on your machine.")
+    assert (
+        "WhatsApp (through brnrd.dev's managed cloud gate)"
+        in support_pages.inline_render("self-hosted-live-list")
+    )
+    monkeypatch.setattr(
+        support_matrix,
+        "DOORS",
+        tuple(
+            replace(d, live_note="future carrier") if d.slug == "whatsapp" else d
+            for d in support_matrix.DOORS
+        ),
+    )
+    assert "WhatsApp (future carrier)" in support_pages.inline_render(
+        "self-hosted-live-list"
+    )

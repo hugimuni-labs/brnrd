@@ -26,7 +26,7 @@ continuity across runs.
 ## Shells and doors
 
 <!-- support:shells -->
-Claude Code (<code>claude</code>), Codex (<code>codex</code>), Grok Build (<code>grok</code>), or Mistral Vibe (<code>vibe</code>)
+brnrd runs Claude Code (<code>claude</code>), Codex (<code>codex</code>), Grok Build (<code>grok</code>), or Mistral Vibe (<code>vibe</code>) on your machine.
 <!-- /support -->
 
 <!-- support:doors -->
@@ -42,11 +42,11 @@ Claude Code (<code>claude</code>), Codex (<code>codex</code>), Grok Build (<code
 Code shipped does not mean configured or healthy. Each self-hosted door needs its own setup; brnrd.dev reports its current hosted configuration separately.
 <!-- /support -->
 
-Live today: <span data-support="self-hosted-live-list">Claude Code, Codex, Grok Build, Mistral Vibe, Telegram, Slack (self-hosted gate), GitHub, the web dashboard, WhatsApp, and Signal (self-hosted gate)</span>. GitHub here is a notification and
+Live today: <span data-support="self-hosted-live-list">Claude Code, Codex, Grok Build, Mistral Vibe, Telegram, Slack (self-hosted gate), GitHub, the web dashboard, WhatsApp (through brnrd.dev's managed cloud gate), and Signal (self-hosted gate)</span>. GitHub here is a notification and
 task channel — issues and PRs in, progress and replies out — not a chat surface. This
 list answers "can I self-host this" — every entry ships on `main` (checked by
 `tests/test_support_matrix.py`, which fails the day this page and the gate code
-disagree, after the tags above went stale for a full day the first time). brnrd.dev's
+disagree, after this list went stale for a full day the first time). brnrd.dev's
 own hosted convenience layer answers a narrower question — has *this* deployment been
 configured for a given door yet — and can legitimately show fewer doors live than this
 page while a gate is finalizing setup on the hosted side. Every self-hosted door still

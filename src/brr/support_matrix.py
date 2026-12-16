@@ -130,6 +130,7 @@ class Door:
     # "trivially always live" rather than "no confirmed identity yet".
     is_brnrd_dev: bool = False
     carrier: str = ""
+    live_note: str = ""
 
 
 DOORS: tuple[Door, ...] = (
@@ -144,6 +145,7 @@ DOORS: tuple[Door, ...] = (
         "slack",
         "Slack",
         carrier="self-hosted Slack gate",
+        live_note="self-hosted gate",
         shipped=lambda: _module_shipped("brr.gates.slack"),
     ),
     Door(
@@ -164,6 +166,7 @@ DOORS: tuple[Door, ...] = (
         "whatsapp",
         "WhatsApp",
         carrier="managed cloud gate; no standalone WhatsApp gate",
+        live_note="through brnrd.dev's managed cloud gate",
         shipped=_whatsapp_shipped,
         cloud_settings=(
             "whatsapp_access_token",
@@ -174,6 +177,7 @@ DOORS: tuple[Door, ...] = (
         "signal",
         "Signal",
         carrier="self-hosted Signal gate",
+        live_note="self-hosted gate",
         shipped=lambda: _module_shipped("brr.gates.signal"),
     ),
 )
