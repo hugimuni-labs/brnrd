@@ -270,12 +270,21 @@ def on_credits(home, shell: str, payload, config, now=None) -> bool:
             or tanks.key_usable(home, shell, config, now))
 
 
-def dry_until(home, shell: str, *, on_key: bool = False):
+def dry_until(home, shell: str):
     """When an exhausted window refills, or None. None also while refreshing
-    or unknown: a caller that is already parked keeps waiting on None.
+    or unknown: a caller that is already parked keeps waiting on None."""
+    return _dry_until(home, shell, on_key=False)
 
-    ``on_key`` says this body is booted on its key tank, so a dry plan window
-    it covers does not hold it."""
+
+def dry_until_for(home, shell: str, *, on_key: bool = False):
+    """``dry_until`` for a seated body; ``on_key`` says it is booted on its key tank,
+    so a dry plan window that tank covers does not hold it."""
+    if not on_key:
+        return dry_until(home, shell)
+    return _dry_until(home, shell, on_key=True)
+
+
+def _dry_until(home, shell: str, *, on_key: bool = False):
     from .config import load_config
     from . import tanks
 

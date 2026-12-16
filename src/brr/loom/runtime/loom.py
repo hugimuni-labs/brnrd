@@ -1972,8 +1972,8 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
         atomic_write(room / "port/in/hold", "end\n")
     until = 0
     if empty:
-        from .usage import dry_until
-        until = dry_until(home, shell, on_key=on_key) or now + 900
+        from .usage import dry_until_for
+        until = dry_until_for(home, shell, on_key=on_key) or now + 900
     shell_empty = empty is not None
     from .body_limits import dry_core
     limit = dry_core(facts, shell, core)

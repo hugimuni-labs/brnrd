@@ -308,7 +308,7 @@ def test_a_key_funded_seat_runs_through_a_dry_plan_and_stops_when_the_key_tank_s
     assert usage.on_credits(home, "claude", gauge, config) is True
     # A seat already booted on the key tank is not gated by the dry plan.
     assert tanks.binding_window(home, "claude", gauge, config, on_key=True) is None
-    assert usage.dry_until(home, "claude", on_key=True) is None
+    assert usage.dry_until_for(home, "claude", on_key=True) is None
     # Until the key tank stops at its daily cap: then the dry plan gates again.
     path = home.root / "loom" / "config.toml"
     path.write_text(path.read_text() + "credit_daily_cap_usd = 0\n")
