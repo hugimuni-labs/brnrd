@@ -72,15 +72,18 @@ def render(name, native, reply):
             result = "\n\n".join(filter(None, (result if isinstance(result, str) else "", error)))
         if isinstance(result, str):
             return {"overwriteResult": f"{result}\n\n{context}" if result else context}
-    if name == "SessionStart":
-        core_file = os.environ.get("BRNRD_CORE")
-        core = Path(core_file).read_text() if core_file and Path(core_file).is_file() else ""
-        message = "\n\n".join(filter(None, (core, context)))
-        if message:
-            return {"injectSteps": [{"systemMessage": {"systemMessage": message}}]}
     if name == "Stop":
         if reply.get("decision") == "block":
             return {"decision": "continue", "reason": reply.get("reason", "")}
+    return {}
+
+
+def render_start(boundary):
+    core_file = os.environ.get("BRNRD_CORE")
+    core = Path(core_file).read_text() if core_file and Path(core_file).is_file() else ""
+    message = "\n\n".join(filter(None, (core, boundary)))
+    if message:
+        return {"injectSteps": [{"systemMessage": {"systemMessage": message}}]}
     return {}
 
 
@@ -94,8 +97,13 @@ def main():
             input=json.dumps(payload, allow_nan=False),
             capture_output=True, text=True, check=True, timeout=float(sys.argv[2]),
         )
-        reply = json.loads(result.stdout) if result.stdout.strip() else {}
-        output = json.dumps(render(name, native, reply), allow_nan=False)
+        if name == "SessionStart":
+            # The jack writes the rendered wake directly to stdout.
+            translated = render_start(result.stdout)
+        else:
+            reply = json.loads(result.stdout) if result.stdout.strip() else {}
+            translated = render(name, native, reply)
+        output = json.dumps(translated, allow_nan=False)
     except Exception as exc:
         # Workspace hooks fail open on process errors. Emit a real denial on pre.
         fallback = {}

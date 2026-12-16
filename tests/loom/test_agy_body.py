@@ -30,7 +30,7 @@ import sys
 from pathlib import Path
 
 Path(os.environ["JACK_CALL"]).write_text(json.dumps([sys.argv[1:], json.load(sys.stdin)]))
-print(os.environ.get("JACK_REPLY", ""))
+sys.stdout.write(os.environ.get("JACK_REPLY", ""))
 """)
     jack.chmod(0o755)
     call = tmp_path / "jack call.json"
@@ -48,14 +48,16 @@ def hook(name, raw):
     return json.loads(result.stdout)
 
 
-def test_start_injects_core_and_boundary(jack, captured, tmp_path, monkeypatch):
+@pytest.mark.parametrize("boundary", ["now: 2026-12-16 15:06Z\n## Letters\nNew letter\n", ""])
+def test_start_injects_core_and_boundary(jack, captured, tmp_path, monkeypatch, boundary):
     core = tmp_path / "core"
     core.write_text("Resident identity")
     monkeypatch.setenv("BRNRD_CORE", str(core))
-    monkeypatch.setenv("JACK_REPLY", json.dumps({"hookSpecificOutput": {"additionalContext": "New letter"}}))
+    monkeypatch.setenv("JACK_REPLY", boundary)
     native = captured["shell_start"]
+    message = "Resident identity" + ("\n\n" + boundary if boundary else "")
     assert hook("SessionStart", json.dumps(native)) == {
-        "injectSteps": [{"systemMessage": {"systemMessage": "Resident identity\n\nNew letter"}}],
+        "injectSteps": [{"systemMessage": {"systemMessage": message}}],
     }
     assert json.loads(jack.read_text()) == [["--event", "start"], {
         "hook_event_name": "SessionStart", "session_id": native["conversationId"],
