@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Translate the documented Antigravity hooks into the loom jack protocol."""
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+FILE_TOOLS = {"read_file": "Read", "write_file": "Write", "edit_file": "Edit"}
+GUARDED_TOOLS = {"run_command", "write_file", "edit_file"}
+
+EVENTS = {"SessionStart": "start", "PreToolUse": "pre", "PostToolUse": "post", "Stop": "stop"}
+
+
+def jack_payload(name, native):
+    if native["hookEventName"] != name:
+        raise ValueError("unexpected hook event")
+    payload = {
+        "hook_event_name": name,
+        "transcript_path": native.get("transcriptPath", ""),
+        "session_id": native.get("conversationId", ""),
+        "cwd": native.get("cwd", ""),
+    }
+    if name in {"PreToolUse", "PostToolUse"}:
+        tool = native["toolCall"]
+        tool_name = tool["name"]
+        args = dict(tool["args"])
+        if tool_name == "run_command":
+            tool_name = "Bash"
+            args["command"] = args.pop("CommandLine")
+            if not isinstance(args["command"], str):
+                raise ValueError("invalid CommandLine")
+        elif tool_name in FILE_TOOLS:
+            tool_name = FILE_TOOLS[tool_name]
+            args["file_path"] = args.pop("Path")
+            if not isinstance(args["file_path"], str) or not args["file_path"]:
+                raise ValueError("invalid Path")
+        payload.update(tool_name=tool_name, tool_use_id=tool["id"], tool_input=args)
+        if name == "PostToolUse":
+            payload["tool_response"] = native.get("result")
+            if native.get("error"):
+                payload.update(hook_event_name="PostToolUseFailure", error=native["error"])
+    if name == "Stop":
+        payload["stop_hook_active"] = native.get("continuationActive", False)
+    return payload
+
+
+def render(name, native, reply):
+    specific = reply.get("hookSpecificOutput", {})
+    context = specific.get("additionalContext")
+    if name == "PreToolUse":
+        if specific.get("permissionDecision") == "deny":
+            return {"decision": "deny", "reason": specific.get("permissionDecisionReason") or "Denied by brnrd"}
+        tool = native["toolCall"]
+        # Approve only calls checked by the jack and preserve explicit CLI rules.
+        decision = {"decision": "auto_approve"} if tool["name"] in GUARDED_TOOLS else {}
+        if "updatedInput" in specific:
+            updated = dict(specific["updatedInput"])
+            if tool["name"] == "run_command":
+                updated["CommandLine"] = updated.pop("command")
+            elif tool["name"] in FILE_TOOLS:
+                updated["Path"] = updated.pop("file_path")
+            if updated.keys() != tool["args"].keys():
+                raise ValueError("jack rewrite changes the tool schema")
+            decision["overwrite"] = updated
+        return decision
+    if name == "PostToolUse" and context:
+        result = native.get("result")
+        error = native.get("error")
+        if isinstance(error, str) and error:
+            result = "\n\n".join(filter(None, (result if isinstance(result, str) else "", error)))
+        if isinstance(result, str):
+            return {"overwriteResult": f"{result}\n\n{context}" if result else context}
+    if name == "Stop":
+        if reply.get("decision") == "block":
+            return {"decision": "continue", "reason": reply.get("reason", "")}
+    return {}
+
+
+def render_start(boundary):
+    core_file = os.environ.get("BRNRD_CORE")
+    core = Path(core_file).read_text() if core_file and Path(core_file).is_file() else ""
+    message = "\n\n".join(filter(None, (core, boundary)))
+    if message:
+        return {"injectSteps": [{"systemMessage": {"systemMessage": message}}]}
+    return {}
+
+
+def main():
+    name = sys.argv[1]
+    try:
+        native = json.load(sys.stdin)
+        payload = jack_payload(name, native)
+        result = subprocess.run(
+            [os.environ["BRNRD_JACK"], "--event", EVENTS[name]],
+            input=json.dumps(payload, allow_nan=False),
+            capture_output=True, text=True, check=True, timeout=float(sys.argv[2]),
+        )
+        if name == "SessionStart":
+            # The jack writes the rendered wake directly to stdout.
+            translated = render_start(result.stdout)
+        else:
+            reply = json.loads(result.stdout) if result.stdout.strip() else {}
+            translated = render(name, native, reply)
+        output = json.dumps(translated, allow_nan=False)
+    except Exception as exc:
+        # Workspace hooks fail open on process errors. Emit a real denial on pre.
+        fallback = {}
+        if name == "PreToolUse":
+            fallback = {"decision": "deny", "reason": "brnrd could not check this tool call"}
+        output = json.dumps(fallback)
+        print(f"brnrd agy {name} hook: {type(exc).__name__}", file=sys.stderr)
+    print(output)
+
+
+if __name__ == "__main__":
+    main()

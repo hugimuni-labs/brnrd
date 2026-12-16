@@ -28,6 +28,33 @@ def _room(arg: str | None) -> Path:
     return Path(raw)
 
 
+def _menu_hint(argv: list[str]) -> str:
+    """The one body menu for a parser's --help, when the room names a home."""
+    room = None
+    for index, arg in enumerate(argv):
+        if arg == "--room" and index + 1 < len(argv):
+            room = Path(argv[index + 1])
+        elif arg.startswith("--room="):
+            room = Path(arg.partition("=")[2])
+    if room is None and os.environ.get("BRNRD_ROOM"):
+        room = Path(os.environ["BRNRD_ROOM"])
+    if room is None:
+        return ""
+    try:
+        from .adapters import menu_line
+        return menu_line(home_of_room(room))
+    except Exception:  # help must print without a home
+        return ""
+
+
+def _body_help(argv: list[str], what: str) -> str:
+    """The --body help line; the menu line is read only when --help asks for it."""
+    if "-h" not in argv and "--help" not in argv:
+        return f"{what} (see: brnrd runtime body)"
+    line = _menu_hint(argv)
+    return f"{what} ({line})" if line else f"{what} (see: brnrd runtime body)"
+
+
 def _loom(argv: list[str]) -> int:
     parser = Parser(verb="loom", prog="python -m brr.loom.runtime loom")
     parser.add_argument("--home")
@@ -176,7 +203,8 @@ def _send(argv: list[str]) -> int:
     parser.add_argument("--chatter-of", dest="chatter_of", default=None, help=argparse.SUPPRESS)
     parser.add_argument("--reopen", metavar="TEXT")
     parser.add_argument("--at", help="YYYY-MM-DDTHH:MM:SSZ, +<n>m, +<n>h, or +<n>d")
-    parser.add_argument("--body", dest="body_choice", metavar="SHELL[/CORE]")
+    parser.add_argument("--body", dest="body_choice", metavar="SHELL[/CORE]",
+                        help=_body_help(argv, "the new thread's body"))
     parser.add_argument("--spend", action="store_true",
                         help="when there is a choice, open on the first eligible engine in spend order")
     parser.add_argument("--may-deliver", action="store_true",
@@ -385,7 +413,8 @@ def _molt(argv: list[str]) -> int:
     handover.add_argument("--why", help="leave a text note instead of a carry file")
     parser.add_argument("--fresh", action="store_true", help="start from main (requires --why)")
     parser.add_argument("--cites", metavar="LETTER_ID", help="the letter on this thread it answers: its receipt")
-    parser.add_argument("--body", metavar="SHELL[/CORE]", help="the body the next context runs on (see: runtime body)")
+    parser.add_argument("--body", metavar="SHELL[/CORE]",
+                        help=_body_help(argv, "the body the next context runs on"))
     parser.add_argument("--reason", metavar="WHY", help="why that body (with --body); the board shows it")
     from .friction import SINKS
     parser.add_argument("--friction", metavar="LINE", help="what cost this gen most, recorded as brnrd runtime friction")
@@ -424,22 +453,13 @@ def _molt(argv: list[str]) -> int:
 
 def body_lines(home, facts, strand: str | None) -> list[str]:
     """This seat's body and how it was chosen, every body it can run, and their fuel."""
-    from types import SimpleNamespace
-    from .adapters import body_label
-    from .config import load_config
+    from .adapters import body_label, menu_line
     from .ledger import kind_facts
     from .seatmodel import seat
-    from .snapshot import bodies
     from .usage import fuels
     leases = [f for f in kind_facts(facts, "lease") if f.data.get("shell")]
     mine = next((f for f in reversed(leases) if strand and f.data.get("strand") == strand), None)
     models = {(f.data.get("strand"), f.data.get("gen")): f for f in kind_facts(facts, "seat.model")}
-    cores: dict[str, set] = {}
-    for f in leases:
-        if f.data.get("core"):
-            cores.setdefault(f.data["shell"], set()).add(f.data["core"])
-    view = SimpleNamespace(home=home, config=load_config(home.root),
-                           cores={shell: sorted(c) for shell, c in cores.items()})
     lines = []
     shell = ""
     if mine is not None:
@@ -450,10 +470,9 @@ def body_lines(home, facts, strand: str | None) -> list[str]:
         if said.get("model_was"):
             words.append(f"was {said['model_was']}")
         lines.append("now: " + " · ".join(words))
-    found = bodies(view)
-    if found.get("choices"):
-        lines.append("can run: " + ", ".join(
-            c + (" (default)" if c == found.get("default") else "") for c in found["choices"]))
+    can_run = menu_line(home, facts=facts)
+    if can_run:
+        lines.append(can_run)
     fuel = fuels(home, shell)
     if fuel:
         lines.append(fuel)
