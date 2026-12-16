@@ -252,6 +252,70 @@ def fall_down(home, choice: tuple[str, str], usable) -> tuple[str, str]:
     return choice
 
 
+#: Sources that name a body chosen for this seat: its own pin in the thread's
+#: seat file, or a person's wake word / continue command. A dry plan on such a
+#: seat keeps its model on the body's key tank before any other body's plan;
+#: a default or a preference falls to another body's plan first.
+PINNED_SOURCES = frozenset({"this thread's seat pin", "wake word", "continue command"})
+
+
+def pinned_body(source: str | None) -> bool:
+    """True when ``source`` names a body chosen for this seat, not a default."""
+    return str(source or "") in PINNED_SOURCES
+
+
+def body_pinned(home, thread: str, shell: str, core: str, source: str | None = None) -> bool:
+    """Is this seat pinned to ``shell``/``core``: a pinned source, or the thread's seat pin."""
+    if pinned_body(source):
+        return True
+    pinned = next((value for key, value in reversed(list(_entries(seat_text(home, thread))))
+                   if key == "body"), None)
+    if not pinned:
+        return False
+    try:
+        pinned_shell, pinned_core = parse_body(pinned)
+    except ValueError:
+        return False
+    return pinned_shell == shell and (not pinned_core or not core or pinned_core == core)
+
+
+def key_pays_for_plan(home, shell: str, window=None) -> bool:
+    """True when this body's key tank may pay for its dry plan window now.
+
+    Only a plan window (session or week) puts a seat on its key tank; another
+    window at the floor is never covered by the key. With no window given the
+    gauge is read: the key pays when the plan windows are dry, nothing else is,
+    native credits are not usable, and the key tank itself is usable.
+    """
+    from . import tanks
+    from .config import load_config
+    from .usage import reading
+    config = load_config(home.root)
+    if window is None:
+        return tanks.key_needed(home, shell, reading(home, shell, cached_only=True), config)
+    return tanks.is_plan_window(window) and tanks.key_usable(home, shell, config)
+
+
+def next_for_dry_plan(home, shell: str, core: str, *, pinned: bool, other, window=None):
+    """The next seat when ``shell``'s plan is dry: the one order the router and the quota target use.
+
+    ``other()`` returns ``(shell, core)`` for the first plan-funded alternative
+    that can run, or None. A pinned seat tries its own key tank first and the
+    alternative after it; an unpinned seat tries the alternative first and
+    takes the key tank only when no plan alternative can run. Returns
+    ``(shell, core, funding)`` with funding "api-credits" for the key tank or
+    "" for another body's plan; None when none can run.
+    """
+    def key():
+        return (shell, core, "api-credits") if key_pays_for_plan(home, shell, window) else None
+
+    def plan():
+        found = other()
+        return (found[0], found[1], "") if found else None
+
+    return (key() or plan()) if pinned else (plan() or key())
+
+
 def quota_choice(home, thread: str, source: str) -> tuple[str, str] | None:
     """An explicitly permitted, installed target with a fresh healthy gauge.
 
@@ -344,16 +408,11 @@ def _api_credit_return(home, facts, thread: str):
 
 
 def _tank_boot(home, shell: str, core: str, source: str):
-    """Boot a dry-plan seat straight onto its key tank: same body, same model, key auth."""
-    from . import tanks
-    from .config import load_config
-    from .usage import reading
-
+    """Boot a pinned, dry-plan seat straight onto its key tank: same body, same model."""
     if source in {"API credits", "back on the plan"}:
         return shell, core, source
-    config = load_config(home.root)
-    gauge = reading(home, shell, cached_only=True)
-    if tanks.key_needed(home, shell, gauge, config):
+    found = next_for_dry_plan(home, shell, core, pinned=True, other=lambda: None)
+    if found and found[2] == "api-credits":
         return shell, core, "API credits"
     return shell, core, source
 
@@ -538,11 +597,12 @@ def resolve_body(home, facts, thread: str, default=("fake", "haiku"), text=None)
     for role in [*roles, "default"]:
         if found.get(f"model.{role}"):
             shell, core = parse_body(found[f"model.{role}"])
-            return _tank_boot(home, shell, core, f"preferences model.{role}")
+            # A preference is not a pin: the router falls to another body's plan first.
+            return shell, core, f"preferences model.{role}"
     configured = load_config(home.root).body
     shell, core, source = ((*parse_body(configured), "config body") if configured
                            else (*default, "runtime default"))
-    return _tank_boot(home, shell, core, source)
+    return shell, core, source
 
 
 def at_birth(home, thread: str, default: tuple[str, str],

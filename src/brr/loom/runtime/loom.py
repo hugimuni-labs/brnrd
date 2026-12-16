@@ -1987,9 +1987,12 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
                 _record_credits(home, facts, strand, gen, thread, shell, core, window)
     # Only an existing, still-empty park may choose an automatic target.
     target = None
+    target_funding = ""
     if state.name == "parked" and not (woken or force or closed or fenced or away):
         if empty:
-            target = _quota_target(home, facts, thread, shell, core, limit, shell_empty)
+            found = _quota_target_choice(home, facts, thread, shell, core, limit, shell_empty, empty)
+            if found:
+                target, target_funding = (found[0], found[1]), found[2]
     move = fact_for(facts, "body.moved", strand, gen)
     if move and woken == (move.data["to_shell"], move.data["to_core"]):
         _quota_move_notice(home, facts, move)
@@ -2013,7 +2016,8 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
                               why=(("back on the plan" if _back_on_plan(facts, strand, gen, woken) else "person requested another body")
                                     if woken else closing_commit(home, thread)[1] or f"thread {thread} settled") if closed
                               else _HANDED if handed else _FENCED if fenced else _AWAY.format(pin) if away else "",
-                              failure="", repos=lease.get("repos"), pressure=str(squeeze or ""), target=target)
+                              failure="", repos=lease.get("repos"), pressure=str(squeeze or ""), target=target,
+                              target_funding=target_funding)
     o = Observation(strand, gen, alive, closed, "refreshing" if gauge is None else "empty" if empty
                     else "ok" if gauge["windows"] else "unknown",
                     now, proven, until=until, force=force, stop_grace=config.stop_grace,
@@ -2021,7 +2025,7 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
                     handed=handed, pressed=squeeze is not None, target=body_label(*target) if target else "")
     row = TABLE[row_for(facts, o)]
     if row.next == "parked" and not (fenced or target) and (
-            state.name == "parked" or not _quota_target(home, facts, thread, shell, core, limit, shell_empty)):
+            state.name == "parked" or not _quota_target_choice(home, facts, thread, shell, core, limit, shell_empty, empty)):
         park = fact_for(facts, "body.parked", strand, gen)
         _park_notice(home, facts, thread, (shell, core),
                      (empty["name"], empty["left_pct"], until) if empty else
@@ -2078,24 +2082,42 @@ def _held_dry(room: Path) -> bool:
         return False
 
 
-def _quota_target(home, facts, thread, shell, core, limit, shell_empty):
-    """The next seat when a body runs out of fuel: its own key tank first, then another."""
-    from . import tanks
-    from .adapters import quota_choice
+def _quota_target_choice(home, facts, thread, shell, core, limit, shell_empty, window=None):
+    """The next seat when a body runs out of fuel, and what funds it.
+
+    Returns ``(shell, core, funding)``: "api-credits" is this body's key tank
+    taking the seat for a dry plan window on the same body and model; "" is
+    another body or core on the plan. The order is ``adapters.next_for_dry_plan``,
+    the same rule the router uses: a pinned seat tries its key tank first; an
+    unpinned seat takes a permitted plan body first and the key only when none
+    can run.
+    """
+    from .adapters import body_pinned, next_for_dry_plan, quota_choice
     from .body_limits import next_core
-    from .config import load_config
     lease = next((f for f in reversed(kind_facts(facts, "lease")) if f.data.get("thread") == thread), None)
-    on_key = bool(lease and lease.data.get("body_source") == "API credits")
+    source = str(lease.data.get("body_source") or "") if lease else ""
+    on_key = source == "API credits"
     if shell_empty and not on_key:
-        # A dry plan switches the same body to its key tank before any other core or body.
-        if tanks.key_usable(home, shell, load_config(home.root)):
-            model = str(lease.data.get("core") or "") if lease else ""
-            if not model and lease:
-                seen = fact_for(facts, "seat.model", lease.data.get("strand"), lease.data.get("gen"))
-                model = str(seen.data["model"]) if seen and seen.data.get("model") else ""
-            return (shell, model or core)
-    return ((next_core(facts, shell, core) if limit and not shell_empty else None)
-            or quota_choice(home, thread, shell))
+        model = str(lease.data.get("core") or "") if lease else ""
+        if not model and lease:
+            seen = fact_for(facts, "seat.model", lease.data.get("strand"), lease.data.get("gen"))
+            model = str(seen.data["model"]) if seen and seen.data.get("model") else ""
+        found = next_for_dry_plan(
+            home, shell, model or core,
+            pinned=body_pinned(home, thread, shell, model or core, source or None),
+            other=lambda: quota_choice(home, thread, shell),
+            window=window)
+        if found:
+            return found
+    alt = ((next_core(facts, shell, core) if limit and not shell_empty else None)
+           or quota_choice(home, thread, shell))
+    return (*alt, "") if alt else None
+
+
+def _quota_target(home, facts, thread, shell, core, limit, shell_empty, window=None):
+    """The next seat when a body runs out of fuel: its key tank or another body."""
+    found = _quota_target_choice(home, facts, thread, shell, core, limit, shell_empty, window)
+    return (found[0], found[1]) if found else None
 
 
 def _plan_return_target(home, facts, thread, strand, gen, core, state, alive, held, room):
@@ -3038,11 +3060,10 @@ def _hand_move(x, command, step):
                 to_shell=x.c.target[0], to_core=x.c.target[1],
                 window=x.c.empty["name"], left_pct=x.c.empty["left_pct"],
                 until=x.o.until, park=park.id)
-    if data["to_shell"] == data["from_shell"]:
-        from . import tanks
-        from .config import load_config
-        if tanks.key_usable(x.home, x.c.shell, load_config(x.home.root)):
-            data["funding"] = "api-credits"
+    # Only the key switch _quota_target chose for a dry plan window, keeping the
+    # same body and model, is funded by the key; a move to another core stays plan-funded.
+    if data["to_shell"] == data["from_shell"] and getattr(x.c, "target_funding", "") == "api-credits":
+        data["funding"] = "api-credits"
     move = _record(x.home, step.records, data, f"body.moved:{x.o.strand}:{x.o.gen}")
     x.facts.append(move)
     _quota_move_notice(x.home, x.facts, move)

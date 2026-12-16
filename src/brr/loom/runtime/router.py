@@ -561,10 +561,18 @@ class Router:
                         shell, core, source = "claude", auth["core"], "login recovery"
                 choice = (shell, core)
                 if source not in {"wake word", "continue command", "quota recovery", "API credits", "back on the plan", "login recovery", "this thread's seat pin"}:
-                    fallen = fall_down(home, choice, lambda shell: _can_run(home, shell))
-                    if fallen != choice:
-                        source = f"body order after {source}"
-                    choice = fallen
+                    # An unpinned body: another body's plan first, its own key tank
+                    # only when no plan in the person's order can run.
+                    from .adapters import next_for_dry_plan
+                    if not _can_run(home, choice[0]):
+                        def other_plan(choice=choice):
+                            fallen = fall_down(home, choice, lambda name: _can_run(home, name))
+                            return fallen if fallen != choice else None
+                        found = next_for_dry_plan(home, choice[0], choice[1], pinned=False, other=other_plan)
+                        if found:
+                            choice = (found[0], found[1])
+                            source = ("API credits" if found[2] == "api-credits"
+                                      else f"body order after {source}")
                 declared = seat_repos(text, home)
                 require_body_author(home)
             except (ValueError, OSError) as exc:
@@ -1003,14 +1011,8 @@ def _routable(home: Home, facts: list[Fact]) -> list[str]:
 def _can_run(home, shell: str) -> bool:
     """Is ``shell`` installed here, with fuel above the floor (or none read yet)?
 
-    A dry plan whose body has a usable key tank can still run: the seat boots
-    straight onto that tank."""
-    from . import tanks
-    from .config import load_config
+    Plan fuel only: a dry body whose key tank could pay is chosen by
+    ``adapters.next_for_dry_plan`` after every body's plan in the order is tried."""
     from .providers import installed
     from .usage import dry_until
-    if not installed(home, shell):
-        return False
-    if dry_until(home, shell) is None:
-        return True
-    return tanks.key_usable(home, shell, load_config(home.root))
+    return installed(home, shell) and dry_until(home, shell) is None

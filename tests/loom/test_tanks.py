@@ -86,11 +86,14 @@ def test_an_unsupported_key_tank_is_never_spent(tmp_path, monkeypatch):
         tanks.boot_env(home, "codex")
 
 
-def test_dry_plan_moves_to_the_key_tank_on_the_same_body(tmp_path, monkeypatch):
+def test_dry_plan_moves_a_pinned_seat_to_the_key_tank_on_the_same_body(tmp_path, monkeypatch):
     from brr.loom.runtime.loom import _quota_target
     home = Home(tmp_path)
     _key(home, monkeypatch)
     (tmp_path / "loom" / "preferences.toml").write_text('quota.work = ["codex"]\n')
+    seat = home.thread_dir("work") / "seat"
+    seat.parent.mkdir(parents=True)
+    seat.write_text("body: claude/claude-opus-5-5\n")
     monkeypatch.setattr(adapters, "installed_shells", lambda home: ["claude", "codex"])
     gauges = {"claude": _dry_plan(),
               "codex": {"at": time.time(), "windows": [{"name": "week", "left_pct": 80, "resets_at": FUTURE}]}}
@@ -99,14 +102,88 @@ def test_dry_plan_moves_to_the_key_tank_on_the_same_body(tmp_path, monkeypatch):
         "claude", "claude-opus-5-5")
 
 
-def test_a_dry_plan_boots_a_new_seat_on_the_key_tank(tmp_path, monkeypatch):
+def test_an_unpinned_dry_seat_takes_a_permitted_plan_body_before_the_key(tmp_path, monkeypatch):
+    from brr.loom.runtime.loom import _quota_target
     home = Home(tmp_path)
     _key(home, monkeypatch)
-    monkeypatch.setattr(adapters, "installed_shells", lambda home: ["claude"])
-    monkeypatch.setattr(usage, "reading",
-                        lambda home, shell, *a, **k: _dry_plan() if shell == "claude" else None)
-    assert adapters.resolve_body(home, [], "work", default=("claude", "claude-opus-5-5")) == (
-        "claude", "claude-opus-5-5", "API credits")
+    (tmp_path / "loom" / "preferences.toml").write_text('quota.work = ["codex"]\n')
+    monkeypatch.setattr(adapters, "installed_shells", lambda home: ["claude", "codex"])
+    gauges = {"claude": _dry_plan(),
+              "codex": {"at": time.time(), "windows": [{"name": "week", "left_pct": 80, "resets_at": FUTURE}]}}
+    monkeypatch.setattr(usage, "reading", lambda home, shell, *a, **k: gauges.get(shell))
+    assert _quota_target(home, [], "work", "claude", "claude-opus-5-5", None, True) == ("codex", "")
+
+
+def _route_once(monkeypatch, home, thread="work"):
+    """Route one unpinned thread through Router.route; the slow edges are cut out."""
+    from brr.loom.runtime import lifecycle, loom, repos, router as routing
+    from _step import write_thread
+
+    write_thread(home.root, thread, "Route proof", "answer-fast", wait="0")
+    monkeypatch.setattr(routing, "_routable", lambda home, facts: [thread])
+    monkeypatch.setattr(routing, "main_snapshot", lambda home: {})
+    monkeypatch.setattr(routing, "mail_by_thread", lambda facts, snap: {thread: [
+        Fact(kind="letter", by="person:operator", id=f"letter:{thread}", data={"to": f"thread:{thread}"})]})
+    monkeypatch.setattr(routing, "readme_for", lambda home, thread: None)
+    monkeypatch.setattr(routing, "heir_of", lambda *a: None)
+    monkeypatch.setattr(routing.Router, "_unrouted", lambda self, facts, known: facts)
+    monkeypatch.setattr(lifecycle, "read_thread", lambda *a: {"status": "open"})
+    monkeypatch.setattr(loom, "_closures", lambda home, facts, threads: facts)
+    monkeypatch.setattr(loom, "_person_dms", lambda *a: [])
+    monkeypatch.setattr(loom, "_wake_choice", lambda *a: None)
+    monkeypatch.setattr(adapters, "repos", lambda text, home=None: [])
+    monkeypatch.setattr(repos, "require_body_author", lambda home: None)
+    monkeypatch.setattr(loom, "_policy", lambda home, thread: {})
+    monkeypatch.setattr(loom, "_start", lambda home, strand, thread, gen, bodies, facts, choice, **kw: facts)
+    router = routing.Router(home)
+    facts = router.begin_tick([])
+    facts = router.route(facts, {}, ("fake", "haiku"))
+    return next(f.data for f in facts if f.kind == "lease" and f.data.get("thread") == thread)
+
+
+def _routing_home(tmp_path, monkeypatch, order):
+    home = Home(tmp_path)
+    path = home.root / "loom" / "config.toml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('body = "claude/opus"\ncredit_key = "env: TANK_KEY"\n')
+    monkeypatch.setenv("TANK_KEY", "sk-tank")
+    (tmp_path / "loom" / "preferences.toml").write_text(
+        "bodies.order = [" + ", ".join(f'"{name}"' for name in order) + "]\n")
+    return home
+
+
+def test_an_unpinned_dry_default_thread_takes_a_plan_body_before_the_key(tmp_path, monkeypatch):
+    home = _routing_home(tmp_path, monkeypatch, ["claude", "opencode-go"])
+    gauges = {"claude": _dry_plan(),
+              "opencode-go": {"at": time.time(), "windows": [
+                  {"name": "week", "left_pct": 80, "resets_at": FUTURE}]}}
+    monkeypatch.setattr(usage, "reading", lambda home, shell, *a, **k: gauges.get(shell))
+    monkeypatch.setattr(providers, "installed", lambda home, shell: shell in {"claude", "opencode-go"})
+    lease = _route_once(monkeypatch, home)
+    assert (lease["shell"], lease["core"], lease["body_source"]) == (
+        "opencode-go", "", "body order after config body")
+
+
+def test_an_unpinned_dry_default_thread_uses_the_key_when_no_plan_body_can_run(tmp_path, monkeypatch):
+    home = _routing_home(tmp_path, monkeypatch, ["claude"])
+    monkeypatch.setattr(usage, "reading", lambda home, shell, *a, **k: _dry_plan() if shell == "claude" else None)
+    monkeypatch.setattr(providers, "installed", lambda home, shell: shell == "claude")
+    lease = _route_once(monkeypatch, home)
+    assert (lease["shell"], lease["core"], lease["body_source"]) == ("claude", "opus", "API credits")
+
+
+def test_a_pinned_dry_seat_keeps_its_key_path_over_a_plan_body(tmp_path, monkeypatch):
+    home = _routing_home(tmp_path, monkeypatch, ["claude", "opencode-go"])
+    seat = home.thread_dir("work") / "seat"
+    seat.parent.mkdir(parents=True)
+    seat.write_text("body: claude/opus\n")
+    gauges = {"claude": _dry_plan(),
+              "opencode-go": {"at": time.time(), "windows": [
+                  {"name": "week", "left_pct": 80, "resets_at": FUTURE}]}}
+    monkeypatch.setattr(usage, "reading", lambda home, shell, *a, **k: gauges.get(shell))
+    monkeypatch.setattr(providers, "installed", lambda home, shell: shell in {"claude", "opencode-go"})
+    lease = _route_once(monkeypatch, home)
+    assert (lease["shell"], lease["core"], lease["body_source"]) == ("claude", "opus", "API credits")
 
 
 def test_refill_moves_back_to_the_plan_on_the_same_body(tmp_path, monkeypatch):
@@ -361,7 +438,83 @@ def test_a_parked_plan_seat_with_a_dry_plan_targets_its_key_tank_on_the_same_bod
     home.room(strand).mkdir(parents=True)
     observation, context = runtime._observe_body(home, facts, strand, "work", 1, {})
     assert context.target == ("claude", "claude-opus-5-5")
+    assert context.target_funding == "api-credits"
     assert observation.target == "claude/claude-opus-5-5"
+
+
+def _moved_and_tank(monkeypatch, runtime, home, facts, strand, observation, context):
+    """Run the chosen move and spawn the next lease; returns (body.moved data, wake source, tanks)."""
+    from types import SimpleNamespace
+    after = runtime._execute_body(home, {}, facts, observation, context)
+    moved = next(f for f in after if f.kind == "body.moved")
+    selection = runtime._wake_selection(after, "work")
+    next_facts = list(after) + [Fact(kind="lease", by="loom:t", id="lease:work:2", data={
+        "thread": "work", "strand": strand, "gen": 2, "shell": selection[0],
+        "core": selection[1], "body_source": selection[2]})]
+    seen = []
+
+    def spawn(room, argv, shell, thread, tank="plan"):
+        seen.append(tank)
+        return SimpleNamespace(pid=1), None
+
+    monkeypatch.setattr(runtime, "_spawn", spawn)
+    room = home.room(strand)
+    (room / "port").mkdir(parents=True, exist_ok=True)
+    run = SimpleNamespace(home=home, facts=next_facts,
+                          o=SimpleNamespace(strand=strand, gen=2, until=FUTURE),
+                          c=SimpleNamespace(thread="work", shell=selection[0], core=selection[1]),
+                          room=room, folder=adapters.resolve(home, selection[0]), values={}, bodies={})
+    runtime._hand_spawn(run, None, None)
+    return moved.data, selection, seen
+
+
+def test_a_model_limit_move_on_a_pinned_seat_is_plan_funded_and_boots_on_the_plan(tmp_path, monkeypatch):
+    from brr.loom.runtime import loom as runtime
+    home = _observe_home(tmp_path, monkeypatch)
+    gauge = {"at": time.time(), "windows": [{"name": "week", "left_pct": 80, "resets_at": FUTURE}]}
+    monkeypatch.setattr(usage, "reading", lambda *a, **k: gauge)
+    strand = "s-test-limit"
+    facts = _lease_facts(strand, core="fable", source="this thread's seat pin") + [
+        Fact(kind="body.parked", by="loom:t", id=f"body.parked:{strand}:1:aaaaaa", data={
+            "strand": strand, "gen": 1, "shell": "claude", "core": "fable",
+            "window": "week", "left_pct": 80, "until": FUTURE}),
+        Fact(kind="lease", by="loom:t", id="lease:inbox:prev", data={
+            "thread": "inbox", "strand": "s-prev", "gen": 1, "shell": "claude",
+            "core": "fable", "body_source": "this thread's seat pin"}),
+        Fact(kind="attempt.ended", by="loom:t", id="attempt.ended:s-prev:1", data={
+            "strand": "s-prev", "gen": 1, "evidence": {"core_limit": {
+                "shell": "claude", "core": "fable", "until": FUTURE}}}),
+    ]
+    home.room(strand).mkdir(parents=True)
+    observation, context = runtime._observe_body(home, facts, strand, "work", 1, {})
+    assert context.target == ("claude", "opus")
+    assert context.target_funding == ""
+    moved, selection, tanks = _moved_and_tank(monkeypatch, runtime, home, facts, strand, observation, context)
+    assert (moved["to_shell"], moved["to_core"]) == ("claude", "opus")
+    assert "funding" not in moved
+    assert selection == ("claude", "opus", "quota recovery")
+    assert tanks == ["plan"]
+
+
+def test_a_dry_week_on_a_pinned_seat_switches_to_the_key_on_the_same_core(tmp_path, monkeypatch):
+    from brr.loom.runtime import loom as runtime
+    home = _observe_home(tmp_path, monkeypatch)
+    gauge = {"at": time.time(), "windows": [{"name": "week", "left_pct": 0, "resets_at": FUTURE}]}
+    monkeypatch.setattr(usage, "reading", lambda *a, **k: gauge)
+    strand = "s-test-week"
+    facts = _lease_facts(strand, core="fable", source="this thread's seat pin") + [
+        Fact(kind="body.parked", by="loom:t", id=f"body.parked:{strand}:1:aaaaaa", data={
+            "strand": strand, "gen": 1, "shell": "claude", "core": "fable",
+            "window": "week", "left_pct": 0, "until": FUTURE}),
+    ]
+    home.room(strand).mkdir(parents=True)
+    observation, context = runtime._observe_body(home, facts, strand, "work", 1, {})
+    assert context.target == ("claude", "fable")
+    assert context.target_funding == "api-credits"
+    moved, selection, tanks = _moved_and_tank(monkeypatch, runtime, home, facts, strand, observation, context)
+    assert (moved["to_shell"], moved["to_core"], moved["funding"]) == ("claude", "fable", "api-credits")
+    assert selection == ("claude", "fable", "API credits")
+    assert tanks == ["key"]
 
 
 def test_a_held_dry_plan_seat_lets_go_so_the_next_boot_uses_the_key_tank(tmp_path, monkeypatch):

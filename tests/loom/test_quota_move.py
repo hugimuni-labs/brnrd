@@ -199,11 +199,8 @@ def test_credit_availability_at_the_stop_gate(tmp_path, monkeypatch, available, 
     (False, 25.0, ("codex", "")),
     (True, 0.0, ("codex", "")),
 ])
-def test_claude_plan_exhaustion_uses_its_key_tank_before_quota_preferences(
-        tmp_path, monkeypatch, key_ready, cap, expected):
+def _quota_inputs(tmp_path, monkeypatch, key_ready, cap):
     import time
-    from brr.loom.runtime.loom import _quota_target
-
     home = Home(tmp_path)
     (tmp_path / "loom").mkdir()
     (tmp_path / "loom/preferences.toml").write_text('quota.inbox = ["codex"]\n')
@@ -219,7 +216,32 @@ def test_claude_plan_exhaustion_uses_its_key_tank_before_quota_preferences(
         "codex": {"at": time.time(), "windows": [{"name": "week", "left_pct": 70, "resets_at": reset}]},
     }
     monkeypatch.setattr(usage, "reading", lambda home, shell, *a, **k: gauges.get(shell))
+    return home
+
+
+@pytest.mark.parametrize("key_ready, cap, expected", [
+    (True, 25.0, ("claude", "claude-opus-5-5")),
+    (False, 25.0, ("codex", "")),
+    (True, 0.0, ("codex", "")),
+])
+def test_a_seat_pinned_to_this_body_uses_its_key_tank_before_quota_preferences(
+        tmp_path, monkeypatch, key_ready, cap, expected):
+    from brr.loom.runtime.loom import _quota_target
+
+    home = _quota_inputs(tmp_path, monkeypatch, key_ready, cap)
+    seat = home.thread_dir("inbox") / "seat"
+    seat.parent.mkdir(parents=True)
+    seat.write_text("body: claude/claude-opus-5-5\n")
     assert _quota_target(home, [], "inbox", "claude", "claude-opus-5-5", None, True) == expected
+
+
+@pytest.mark.parametrize("key_ready", [True, False])
+def test_an_unpinned_seat_takes_a_permitted_plan_body_before_the_key(
+        tmp_path, monkeypatch, key_ready):
+    from brr.loom.runtime.loom import _quota_target
+
+    home = _quota_inputs(tmp_path, monkeypatch, key_ready, 25.0)
+    assert _quota_target(home, [], "inbox", "claude", "claude-opus-5-5", None, True) == ("codex", "")
 
 
 def _credit_facts(model="claude-opus-5-5"):
