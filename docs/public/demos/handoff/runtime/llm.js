@@ -63,6 +63,8 @@ export class LlmClient {
     // never receives the visitor's.
     this.publisherFunded = !!publisherFunded;
     this.apiKey = this.publisherFunded ? "" : apiKey || "";
+    // Host-set request headers (try-free relay visitor/run ids); never a credential.
+    this.extraHeaders = {};
   }
 
   // messages: [{role, content, tool_calls?, tool_call_id?, name?}]
@@ -122,6 +124,7 @@ export class LlmClient {
       }
       const headers = {
         "Content-Type": "application/json",
+        ...(this.extraHeaders || {}),
         ...(this.apiKey ? { Authorization: `Bearer ${this.apiKey}` } : {}),
       };
       if (hostOf(this.baseUrl) === "api.anthropic.com") {

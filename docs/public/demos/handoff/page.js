@@ -2,10 +2,15 @@ import {
   readSetup,
   saveSetup,
   forgetSetup,
+  readTryFree,
+  saveTryFree,
+  forgetTryFree,
   withoutKey,
   defaultMaxTokens,
   EU_OTARI,
   OTARI,
+  MODEL,
+  RELAY_URL,
 } from "./settings.js";
 import { ActionRegistry } from "./runtime/actions.js";
 import { registerActions } from "./actions.js";
@@ -21,12 +26,29 @@ import { reviewActions } from "./runtime/action-transport.js";
 const $ = (id) => document.getElementById(id);
 let engine;
 let setup = readSetup();
+const tryFree = readTryFree() && !setup;
+const VISITOR_KEY = "brnrd-handoff-visitor-v1";
+const RUN_KEY = "brnrd-handoff-run-v1";
+function opaqueId(storage, name) {
+  let id = storage.getItem(name);
+  if (!id || !/^[A-Za-z0-9_-]{8,64}$/.test(id)) {
+    id = crypto.randomUUID();
+    storage.setItem(name, id);
+  }
+  return id;
+}
 const harness =
   new URLSearchParams(location.search).get("harness") === "1" &&
   ["127.0.0.1", "localhost"].includes(location.hostname);
-const isReplay = () => !setup && !harness;
+const isReplay = () => !setup && !harness && !tryFree;
 const prefix = () =>
-  isReplay() ? "SCRIPTED REPLAY · " : harness ? "LOCAL TEST DOUBLE · " : "";
+  isReplay()
+    ? "SCRIPTED REPLAY · "
+    : harness
+      ? "LOCAL TEST DOUBLE · "
+      : tryFree
+        ? "TRY IT FREE · shared relay · "
+        : "";
 function render() {
   const state = storedState();
   $("continuity").hidden = !state;
@@ -51,7 +73,7 @@ function render() {
   }
   if (engine)
     $("call-count").textContent =
-      `Inference-shaped calls: ${engine.inference.calls}/${engine.inference.limit || 12} across this local run. ${engine.mode === "real" ? "Visitor router; model output." : "Scripted output, not a model answer."}`;
+      `Inference-shaped calls: ${engine.inference.calls}/${engine.inference.limit || 12} across this local run. ${engine.mode === "real" ? "Visitor router; model output." : engine.mode === "funded" ? "Shared free relay; model output." : "Scripted output, not a model answer."}`;
 }
 export function consent(info) {
   return new Promise((resolve) => {
@@ -124,6 +146,7 @@ $("export").onclick = () => {
 $("clear").onclick = () => {
   localStorage.removeItem(STATE_KEY);
   localStorage.removeItem(BUDGET_KEY);
+  localStorage.removeItem(RUN_KEY);
   location.reload();
 };
 window.addEventListener("handoff-saved", render);
@@ -197,8 +220,17 @@ $("api-key").addEventListener("input", () => {
 });
 $("replay-mode").onclick = () => {
   forgetSetup();
+  forgetTryFree();
   localStorage.removeItem(STATE_KEY);
   localStorage.removeItem(BUDGET_KEY);
+  localStorage.removeItem(RUN_KEY);
+  location.href = location.pathname;
+};
+$("try-free").onclick = () => {
+  saveTryFree();
+  localStorage.removeItem(STATE_KEY);
+  localStorage.removeItem(BUDGET_KEY);
+  localStorage.removeItem(RUN_KEY);
   location.href = location.pathname;
 };
 try {
@@ -226,8 +258,12 @@ try {
     }
     engine = new HandoffEngine({
       originUrl: new URL("./", import.meta.url).href.replace(/\/$/, ""),
-      mode: harness ? "harness" : "real",
-      setup: harness ? undefined : setup,
+      mode: harness ? "harness" : tryFree ? "funded" : "real",
+      setup: harness || tryFree ? undefined : setup,
+      relayUrl: RELAY_URL,
+      model: MODEL,
+      visitorId: opaqueId(localStorage, VISITOR_KEY),
+      runId: opaqueId(localStorage, RUN_KEY),
     });
     engine.onAnswerDelta = (text) => {
       $("status").textContent += withoutKey(text, setup?.key);
@@ -242,13 +278,21 @@ try {
   }
   window.handoff = { engine };
   if (engine.loadTop) await engine.loadTop();
-  $("mode-label").textContent =
-    prefix() || "VISITOR ROUTER · real inference mode";
+  $("mode-label").textContent = isReplay()
+    ? "SCRIPTED REPLAY · not a model answer"
+    : harness
+      ? "LOCAL TEST DOUBLE · not a model answer"
+      : tryFree
+        ? "TRY IT FREE · shared relay · model output"
+        : "VISITOR ROUTER · real inference mode";
   $("mode-detail").textContent = isReplay()
     ? "Scripted fixture, no model or peer contact."
     : harness
       ? "Local integration stub, not a model answer."
-      : `Your browser calls ${setup.router}; peer graphs cannot replace it. A real-provider run is not yet verified by us.`;
+      : tryFree
+        ? "No key needed: this page calls the shared free relay at brnrd.dev (12 calls per run, a few runs per visitor per day, a daily server-side budget). Peer graphs cannot replace it."
+        : `Your browser calls ${setup.router}; peer graphs cannot replace it. A real-provider run is not yet verified by us.`;
+  $("try-free").hidden = harness || tryFree;
   if (setup) {
     $("api-key").value = setup.key;
     $("router").value = setup.router;

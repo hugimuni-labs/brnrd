@@ -98,11 +98,15 @@ export class HandoffEngine extends Engine {
 		super({
 			...options,
 			byokKey: options.setup?.key,
-			routerOverride: options.setup?.router,
+			routerOverride: options.mode === 'funded' ? options.relayUrl : options.setup?.router,
 			modelOverride: options.setup?.model
 		});
 		this.mode = options.mode || 'real';
-		this.maxTokens = options.setup?.maxTokens || defaultMaxTokens(options.setup?.model);
+		this.maxTokens =
+			options.setup?.maxTokens ||
+			defaultMaxTokens(options.setup?.model || (options.mode === 'funded' ? options.model : ''));
+		this.visitorId = options.visitorId;
+		this.runId = options.runId;
 		const secret = options.setup?.key;
 		const emit = this.trace._emit.bind(this.trace);
 		this.trace._emit = (event) => emit(withoutKey(event, secret));
@@ -165,7 +169,14 @@ export class HandoffEngine extends Engine {
 			manifest.llm_router =
 				this.mode === 'harness'
 					? { base_url: `${location.origin}/api/demos/handoff`, mock: true }
-					: { base_url: this.routerOverride, byok_router: this.routerOverride, mock: false };
+					: this.mode === 'funded'
+						? {
+								base_url: this.routerOverride,
+								byok_router: this.routerOverride,
+								publisher_funded: true,
+								mock: false
+							}
+						: { base_url: this.routerOverride, byok_router: this.routerOverride, mock: false };
 			this.top.manifest = manifest;
 		}
 		if (entry.name !== (isTop ? 'handoff' : 'client_constraints'))
@@ -194,10 +205,16 @@ export class HandoffEngine extends Engine {
 		// validator on exactly this immutable config, not a second network fetch.
 		const compiled = await this.compileValidated(base, manifest, entry, text, options);
 		const client = compiled.llm;
-		if (this.mode === 'real' && client.baseUrl !== this.routerOverride)
+		if (this.mode !== 'harness' && client.baseUrl !== this.routerOverride)
 			throw new Error('Peer attempted to change the caller router.');
 		client.maxTokens = this.maxTokens;
 		client.secret = this.byokKey;
+		// Try-free mode sends only opaque visitor/run ids; never a credential.
+		if (this.mode === 'funded')
+			client.extraHeaders = {
+				'X-Handoff-Visitor': this.visitorId,
+				'X-Handoff-Run': this.runId
+			};
 		const chat = client.chat.bind(client);
 		client.chat = async (input) => {
 			if (this.declined) throw new Error('Contact was declined; the run stopped with no peer contact and no save.');

@@ -202,6 +202,21 @@ class Settings:
     # GitHub Pages also publishes; the image copies that file and names it here.
     installer_path: str = os.environ.get("BRNRD_INSTALLER", "")
 
+    # "Try it free" relay for the browser client-brief handoff (handoff_relay.py).
+    # Off unless BRNRD_HANDOFF_RELAY is truthy AND BRNRD_HANDOFF_RELAY_KEY is
+    # set; 0 is the kill switch and own-key mode never touches this route.
+    handoff_relay_enabled: bool = _env_bool("BRNRD_HANDOFF_RELAY", False)
+    handoff_relay_key: str = os.environ.get("BRNRD_HANDOFF_RELAY_KEY", "")
+    # Empty means the Pages origin the runtime is served from
+    # (spa.HANDOFF_PEER_ORIGIN); set only for a local pass.
+    handoff_relay_origin: str = os.environ.get("BRNRD_HANDOFF_RELAY_ORIGIN", "")
+    handoff_relay_daily_usd: float = _env_float(
+        "BRNRD_HANDOFF_RELAY_DAILY_USD", 0.30
+    )
+    handoff_relay_upstream_base: str = os.environ.get(
+        "BRNRD_HANDOFF_RELAY_UPSTREAM", "https://eu.api.otari.ai/api/v1"
+    )
+
     # `Strict-Transport-Security: max-age=<n>` on HTTPS responses; `0` disables
     # the header for an operator whose own edge already sets it. Default one
     # year. See `security_headers.py` for why the app owns this rather than the

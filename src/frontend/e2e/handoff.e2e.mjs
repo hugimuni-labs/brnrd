@@ -4,7 +4,7 @@ import { equal, deepEqual, ok } from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { chromium } from 'playwright';
 import { readFile } from 'node:fs/promises';
-import { peerPathnames } from '../../../scripts/serve_handoff.mjs';
+import { peerPathnames, relayServerKey, relayFixedModel } from '../../../scripts/serve_handoff.mjs';
 let server, browser, page, context;
 const origin = 'http://127.0.0.1:18765',
 	peer = 'http://127.0.0.1:18766',
@@ -302,7 +302,8 @@ test('scripted replay works off loopback with zero provider or peer requests and
 		r.json()
 	);
 	equal(published.llm_router.mock, false);
-	equal(published.llm_router.base_url, 'https://api.otari.ai/api/v1');
+	equal(published.llm_router.publisher_funded, true);
+	equal(published.llm_router.base_url, `${origin}/v1/demos/handoff/relay`);
 	equal(published.llm_router.byok_router, 'https://api.otari.ai/api/v1');
 	await publicPage.goto('https://handoff.example/brnrd/demos/handoff/');
 	await publicPage.locator('#start').click();
@@ -397,4 +398,98 @@ test('resume prose without a tool call reports not saved and leaves state unchan
 	const after = await page.evaluate(() => JSON.parse(localStorage.getItem('brnrd-handoff-v1')));
 	equal(after.capsule.answer, 'Mira, the fictional studio lead.');
 	equal(after.capsule.question, '');
+});
+
+test('try it free runs through the local relay with no key and survives reload', async () => {
+	await page.goto(`${origin}/brnrd/demos/handoff/`);
+	await page.evaluate(() => {
+		localStorage.clear();
+		sessionStorage.clear();
+	});
+	await page.reload();
+	await page.locator('#try-free').click();
+	await page.waitForFunction(
+		() => window.handoff?.engine?.mode === 'funded' && window.handoff.engine.top?.llm
+	);
+	equal(
+		await page.evaluate(() => window.handoff.engine.top.manifest.llm_router.publisher_funded),
+		true
+	);
+	equal(
+		await page.evaluate(() => window.handoff.engine.top.llm.baseUrl),
+		`${origin}/v1/demos/handoff/relay`
+	);
+	ok((await page.locator('#mode-label').textContent()).startsWith('TRY IT FREE'));
+	const requests = [];
+	const watch = (request) => {
+		if (request.url() === `${origin}/v1/demos/handoff/relay/chat/completions`)
+			requests.push({ headers: request.headers(), body: request.postData() });
+	};
+	page.on('request', watch);
+	await page.locator('#start').click();
+	await page.getByRole('button', { name: 'Allow this contact', exact: true }).click();
+	await save();
+	await page.waitForFunction(() =>
+		document.querySelector('#status').textContent.includes('Save receipt:')
+	);
+	const first = await page.evaluate(() => JSON.parse(localStorage.getItem('brnrd-handoff-v1')));
+	ok(first.capsule.question);
+	await page.reload();
+	await page.waitForFunction(
+		() => window.handoff?.engine?.mode === 'funded' && window.handoff.engine.top?.llm
+	);
+	ok((await page.locator('#mode-label').textContent()).startsWith('TRY IT FREE'));
+	await page.locator('#answer').fill('Mira, the fictional studio lead.');
+	await page.getByRole('button', { name: 'Continue this handoff', exact: true }).click();
+	await save();
+	await page.waitForFunction(() =>
+		document.querySelector('#status').textContent.includes('Save receipt:')
+	);
+	const final = await page.evaluate(() => ({
+		state: localStorage.getItem('brnrd-handoff-v1'),
+		trace: JSON.stringify(window.handoff.engine.trace.export()),
+		calls: window.handoff.engine.inference.calls,
+		visitor: localStorage.getItem('brnrd-handoff-visitor-v1'),
+		run: localStorage.getItem('brnrd-handoff-run-v1')
+	}));
+	equal(final.calls, 8);
+	equal(final.state.includes(relayServerKey), false);
+	equal(final.trace.includes(relayServerKey), false);
+	ok(final.state.includes('RELAY_UPSTREAM_ECHO_OK'));
+	const pending = page.waitForEvent('download');
+	await page.locator('#export').click();
+	const download = await pending;
+	const exported = await readFile(await download.path(), 'utf8');
+	ok(exported.includes(JSON.parse(final.state).requestId));
+	equal(exported.includes(relayServerKey), false);
+	equal(requests.length, 8);
+	for (const r of requests) {
+		equal(r.headers.authorization, undefined);
+		equal(r.headers['x-handoff-visitor'], final.visitor);
+		equal(r.headers['x-handoff-run'], final.run);
+		equal(r.headers.cookie, undefined);
+		const body = JSON.parse(r.body);
+		equal(body.model, relayFixedModel);
+		equal(body.max_tokens, 2048);
+		equal(r.body.includes(relayServerKey), false);
+	}
+	const status = await fetch(`${origin}/api/demos/handoff/status`).then((r) => r.json());
+	const relayRecords = status.records.filter(
+		(r) => r.kind === 'relay' && r.visitor === final.visitor
+	);
+	equal(relayRecords.length, 8);
+	equal(
+		relayRecords.every((r) => r.authorizationPresent === false),
+		true
+	);
+	const upstream = status.records.filter(
+		(r) => r.kind === 'relay-upstream' && r.body.model === relayFixedModel
+	);
+	ok(upstream.length >= 8);
+	equal(
+		upstream.slice(-8).every((r) => r.authorizationPresent === true && r.cookiePresent === false),
+		true
+	);
+	page.off('request', watch);
+	deepEqual(errors, []);
 });
