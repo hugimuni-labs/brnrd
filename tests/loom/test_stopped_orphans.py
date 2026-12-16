@@ -366,3 +366,183 @@ def test_the_reap_pass_spares_a_stopped_process_behind_an_expired_fact(tmp_path,
     state, facts = _run_started(tmp_path, "0001-expired", at=at, wait_older=False)
     assert state == "T", state
     assert facts == []
+
+
+def test_collect_exit_ends_a_backgrounded_child_of_a_body_that_exited_on_its_own(tmp_path):
+    """The body exited cleanly and left a child running in its own group."""
+    from brr.loom.runtime import loom
+    child_file = tmp_path / "child.pid"
+    script = (
+        "import subprocess, sys\n"
+        "child = subprocess.Popen(['/bin/sleep', '300'])\n"
+        "open(sys.argv[1], 'w').write(str(child.pid))\n"
+        "sys.exit(0)\n"
+    )
+    proc = subprocess.Popen([sys.executable, "-c", script, str(child_file)],
+                            start_new_session=True)
+    child = None
+    try:
+        assert proc.wait(timeout=10) == 0
+        child = _read_pid(child_file)
+        assert not _gone(child), f"child {child} did not survive its parent"
+        code = loom._collect_exit(loom.Body("0001-body", "work", 1, proc))
+        assert code == 0
+        assert _wait(lambda: _gone(child)), f"backgrounded child {child} outlived its exited body"
+    finally:
+        if child is not None:
+            _kill(child)
+
+
+_RUNNING_TREE = """
+import os, sys, time
+os.setsid()
+leader_file, child_file = sys.argv[1], sys.argv[2]
+open(leader_file, 'w').write(str(os.getpid()))
+child = os.fork()
+if child == 0:
+    open(child_file, 'w').write(str(os.getpid()))
+    os.execv("/bin/sleep", ["sleep", "300"])
+time.sleep(300)
+"""
+
+
+def test_reaping_a_room_ends_a_running_tree_in_its_dead_body_session(tmp_path, monkeypatch):
+    """A body exited without ending its group; its room is still reaped."""
+    from brr.loom.runtime.selfrepo import init_self, room as clone_room
+    from datetime import timedelta
+    monkeypatch.setattr(reap, "floor", lambda path: (1 << 62, 1))
+    home = Home(tmp_path / "home", install="0001")
+    init_self(home.root, person="test")
+    strand = "0001-tree"
+    write_thread(home.root, "work",
+                 "---\nid: work\nstatus: open\ntense: plan\n---\n# work", "quit-now", wait="0")
+    append(home, Fact(kind="lease", by="router:0001", id=f"lease:{strand}",
+                      data=dict(thread="work", strand=strand, gen=1)))
+    room = clone_room(home.root, strand).parent
+    old = (datetime.now(timezone.utc) - timedelta(days=8)).isoformat()
+    append(home, Fact(kind="released", by="loom:0001", id=f"released:{strand}:1", at=old,
+                      data=dict(thread="work", strand=strand, gen=1, why="done", install="0001")))
+    append(home, Fact(kind="port.drained", by="loom:0001", id=f"port.drained:{strand}:1",
+                      data=dict(thread="work", strand=strand, gen=1)))
+    leader_file, child_file = tmp_path / "leader.pid", tmp_path / "child.pid"
+    proc = _spawn(_RUNNING_TREE, str(leader_file), str(child_file))
+    child = None
+    try:
+        leader = _read_pid(leader_file)
+        lstart = _lstart(leader)
+        child = _read_pid(child_file)
+        _begin(home, strand, leader, lstart)
+        assert not _gone(child) and os.getsid(child) == leader
+        os.kill(leader, signal.SIGKILL)
+        proc.wait(timeout=5)
+        reaper = reap.Reaper(home, lambda *_: None)
+        reaper._pass()
+        assert reaper.failing is None, reaper.failing
+        assert not room.exists(), room
+        assert _wait(lambda: _gone(child)), f"running child {child} outlived its reaped room's session"
+    finally:
+        _kill(proc.pid)
+        if child is not None:
+            _kill(child)
+
+
+def _reapable_room(home: Home, strand: str, thread: str = "work") -> Path:
+    from datetime import timedelta
+    from brr.loom.runtime.selfrepo import room as clone_room
+    write_thread(home.root, thread,
+                 f"---\nid: {thread}\nstatus: open\ntense: plan\n---\n# {thread}", "quit-now", wait="0")
+    append(home, Fact(kind="lease", by="router:0001", id=f"lease:{strand}",
+                      data=dict(thread=thread, strand=strand, gen=1)))
+    room = clone_room(home.root, strand).parent
+    old = (datetime.now(timezone.utc) - timedelta(days=8)).isoformat()
+    append(home, Fact(kind="released", by="loom:0001", id=f"released:{strand}:1", at=old,
+                      data=dict(thread=thread, strand=strand, gen=1, why="done", install="0001")))
+    append(home, Fact(kind="port.drained", by="loom:0001", id=f"port.drained:{strand}:1",
+                      data=dict(thread=thread, strand=strand, gen=1)))
+    return room
+
+
+def _live_tree(tmp_path: Path):
+    leader_file, child_file = tmp_path / "leader.pid", tmp_path / "child.pid"
+    proc = _spawn(_RUNNING_TREE, str(leader_file), str(child_file))
+    leader = _read_pid(leader_file)
+    child = _read_pid(child_file)
+    return proc, leader, child
+
+
+def _stop_tree(proc: subprocess.Popen, child: int | None) -> None:
+    _kill(proc.pid)
+    if child is not None:
+        _kill(child)
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def test_reap_spares_a_live_setsid_process_named_by_a_dead_room_with_another_lstart(
+        tmp_path, monkeypatch):
+    """A dead room's old pid is now a live process with a different lstart."""
+    from brr.loom.runtime.selfrepo import init_self
+    monkeypatch.setattr(reap, "floor", lambda path: (1 << 62, 1))
+    home = Home(tmp_path / "home", install="0001")
+    init_self(home.root, person="test")
+    strand = "0001-dead"
+    room = _reapable_room(home, strand)
+    proc, leader, child = _live_tree(tmp_path)
+    try:
+        _begin(home, strand, leader, "Mon Jan  1 00:00:00 2001")
+        reaper = reap.Reaper(home, lambda *_: None)
+        reaper._pass()
+        assert reaper.failing is None, reaper.failing
+        assert not room.exists(), room
+        assert not _gone(leader) and not _gone(child)
+    finally:
+        _stop_tree(proc, child)
+
+
+def test_reap_spares_a_live_setsid_process_when_ps_fails(tmp_path, monkeypatch):
+    """ps times out: an unreadable lstart must not read as the pid being gone."""
+    from brr.loom.runtime import loom
+    from brr.loom.runtime.selfrepo import init_self
+    monkeypatch.setattr(reap, "floor", lambda path: (1 << 62, 1))
+    home = Home(tmp_path / "home", install="0001")
+    init_self(home.root, person="test")
+    strand = "0001-dead"
+    room = _reapable_room(home, strand)
+    proc, leader, child = _live_tree(tmp_path)
+    try:
+        _begin(home, strand, leader, "Mon Jan  1 00:00:00 2001")
+        monkeypatch.setattr(loom, "_ps_field", lambda *args, **kwargs: None)
+        reaper = reap.Reaper(home, lambda *_: None)
+        reaper._pass()
+        assert reaper.failing is None, reaper.failing
+        assert not room.exists(), room
+        assert not _gone(leader) and not _gone(child)
+    finally:
+        _stop_tree(proc, child)
+
+
+def test_reap_spares_a_live_body_with_empty_recorded_lstart_named_by_a_dead_room(
+        tmp_path, monkeypatch):
+    """The live body's own lstart was unreadable at start (""); ps fails again now."""
+    from brr.loom.runtime import loom
+    from brr.loom.runtime.selfrepo import init_self
+    monkeypatch.setattr(reap, "floor", lambda path: (1 << 62, 1))
+    home = Home(tmp_path / "home", install="0001")
+    init_self(home.root, person="test")
+    room = _reapable_room(home, "0001-dead")
+    proc, leader, child = _live_tree(tmp_path)
+    try:
+        append(home, Fact(kind="body.started", by="loom:0001", id="body.started:0001-live:1",
+                          data={"strand": "0001-live", "gen": 1, "pid": leader, "shell": "fake",
+                                "core": "test", "readme": "x", "lstart": ""}))
+        _begin(home, "0001-dead", leader, "Mon Jan  1 00:00:00 2001")
+        monkeypatch.setattr(loom, "_ps_field", lambda *args, **kwargs: None)
+        reaper = reap.Reaper(home, lambda *_: None)
+        reaper._pass()
+        assert reaper.failing is None, reaper.failing
+        assert not room.exists(), room
+        assert not _gone(leader) and not _gone(child)
+    finally:
+        _stop_tree(proc, child)
