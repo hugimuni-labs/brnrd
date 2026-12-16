@@ -25,7 +25,11 @@ test('a person letter addressed straight to a thread, and not the conversation, 
 });
 
 test('the line is "you to <thread>: <first words>", with the words on one line and cut short', () => {
-	const routed = L('a', '1', { to: 'thread:bravo', threads: ['bravo'], body: '  Keep the old\n  grammar.  ' });
+	const routed = L('a', '1', {
+		to: 'thread:bravo',
+		threads: ['bravo'],
+		body: '  Keep the old\n  grammar.  '
+	});
 	equal(routedLine('bravo', routed), 'you to bravo: Keep the old grammar.');
 	equal(firstWords('x'.repeat(100), 20), 'x'.repeat(19) + '…');
 });

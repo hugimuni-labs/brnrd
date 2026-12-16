@@ -456,7 +456,11 @@ test('at 1440 his direct thread letter is one line in the chat with its answer, 
 	equal(await line.innerText(), 'you to bravo: Bravo should keep the old grammar.');
 	const answer = scope.locator('.routed[data-routed="bravo"] .routed-answer');
 	equal(await answer.innerText(), 'On it: keeping the old grammar.');
-	equal(await scope.locator('article[data-letter="s-test-brav/a1"]').count(), 0, 'the answer is one line');
+	equal(
+		await scope.locator('article[data-letter="s-test-brav/a1"]').count(),
+		0,
+		'the answer is one line'
+	);
 	await scope.locator('article[data-letter="in-plain"]').waitFor();
 	await answer.click();
 	await D.page.locator('#board > .slot.opened [data-column="bravo"]').waitFor();

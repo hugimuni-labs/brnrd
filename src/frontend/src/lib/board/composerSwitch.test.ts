@@ -19,7 +19,10 @@ test('a thread open on the desk offers the second switch, beside to brnrd, unswi
 test('the second switch is absent without a thread open, or where the box already stands under it', () => {
 	equal(deskSwitch({ openThread: null, seat: 'claude/opus' }), null);
 	equal(deskSwitch({ openThread: 'inbox', seat: 'claude/opus' }), null);
-	equal(deskSwitch({ openThread: 'aws-credits', boxThread: 'aws-credits', seat: 'claude/opus' }), null);
+	equal(
+		deskSwitch({ openThread: 'aws-credits', boxThread: 'aws-credits', seat: 'claude/opus' }),
+		null
+	);
 });
 
 test('a reply, an answer or an armed correction keeps the box on its dot, with no second switch', () => {
@@ -29,7 +32,11 @@ test('a reply, an answer or an armed correction keeps the box on its dot, with n
 });
 
 test('it shows pressed only after the person pressed it, and the engine comes from the seat pin first', () => {
-	const pressed = deskSwitch({ openThread: 'aws-credits', pressedThread: 'aws-credits', seat: 'opencode-go' });
+	const pressed = deskSwitch({
+		openThread: 'aws-credits',
+		pressedThread: 'aws-credits',
+		seat: 'opencode-go'
+	});
 	deepEqual(pressed, { thread: 'aws-credits', engine: 'opencode-go', pressed: true });
 	equal(switchLabel(pressed!), 'to aws-credits · opencode-go');
 	const fallback = deskSwitch({
