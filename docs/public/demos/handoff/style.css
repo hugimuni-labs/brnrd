@@ -1,0 +1,135 @@
+:root {
+	color-scheme: light;
+	--ink: #163329;
+	--paper: #f5f2e9;
+	--line: #c8ccbd;
+}
+* {
+	box-sizing: border-box;
+}
+body {
+	margin: 0;
+	background: var(--paper);
+	color: var(--ink);
+	font:
+		17px/1.6 system-ui,
+		sans-serif;
+}
+main {
+	max-width: 860px;
+	margin: auto;
+	padding: 36px 28px 80px;
+}
+header {
+	display: flex;
+	justify-content: space-between;
+	margin-bottom: 80px;
+}
+a {
+	color: inherit;
+	text-underline-offset: 4px;
+}
+header > a:first-child {
+	font-size: 28px;
+	font-weight: 800;
+	text-decoration: none;
+}
+.eyebrow {
+	text-transform: uppercase;
+	letter-spacing: 0.13em;
+	font-size: 12px;
+	font-weight: 700;
+}
+h1 {
+	font:
+		500 clamp(54px, 9vw, 92px)/1.02 Georgia,
+		serif;
+	letter-spacing: -0.05em;
+	margin: 20px 0;
+}
+h2 {
+	font:
+		500 32px/1.2 Georgia,
+		serif;
+}
+.lede {
+	font-size: 21px;
+	max-width: 490px;
+}
+aside {
+	background: #e8e4d7;
+	border-left: 3px solid #857c4e;
+	padding: 18px 22px;
+	margin: 38px 0;
+	font-size: 14px;
+}
+aside p {
+	margin-bottom: 0;
+}
+section {
+	border-top: 1px solid var(--line);
+	padding: 24px 0;
+}
+button {
+	background: var(--ink);
+	color: var(--paper);
+	border: 1px solid var(--ink);
+	border-radius: 4px;
+	font: inherit;
+	font-size: 15px;
+	padding: 12px 18px;
+	cursor: pointer;
+	margin: 8px 8px 8px 0;
+}
+button:disabled {
+	opacity: 0.5;
+	cursor: wait;
+}
+.quiet {
+	background: transparent;
+	color: var(--ink);
+}
+input {
+	display: block;
+	width: 100%;
+	font: inherit;
+	padding: 12px;
+	background: #fffdf7;
+	border: 1px solid var(--line);
+	border-radius: 4px;
+	margin-top: 8px;
+}
+pre {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	font-size: 12px;
+	max-height: 380px;
+	overflow: auto;
+}
+footer {
+	margin-top: 60px;
+	border-top: 1px solid var(--line);
+	padding-top: 20px;
+	font-size: 13px;
+	color: #536256;
+}
+dialog {
+	max-width: 620px;
+	width: 90%;
+	border: 1px solid var(--line);
+	background: var(--paper);
+	color: var(--ink);
+	padding: 28px;
+}
+dialog::backdrop {
+	background: #16332988;
+}
+#status {
+	font-weight: 600;
+}
+li {
+	overflow-wrap: anywhere;
+}
+label {
+	display: block;
+}

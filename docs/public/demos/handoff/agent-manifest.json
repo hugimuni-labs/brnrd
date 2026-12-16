@@ -1,0 +1,31 @@
+{
+  "protocol": "nsdeploy",
+  "version": "1",
+  "brand": "brnrd handoff adapter",
+  "networks": [
+    {
+      "name": "handoff",
+      "hocon": "handoff.network.json",
+      "front_man": "front"
+    }
+  ],
+  "deployment": {
+    "mode": "static"
+  },
+  "llm_router": {
+    "base_url": "https://api.otari.ai/api/v1",
+    "byok_router": "https://api.otari.ai/api/v1",
+    "mock": false
+  },
+  "allowed_peers": [
+    "https://brnrd.dev"
+  ],
+  "actions": {
+    "version": 1,
+    "module": "actions.js",
+    "agentTools": [
+      "read_brief",
+      "save_handoff"
+    ]
+  }
+}
