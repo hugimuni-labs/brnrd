@@ -252,8 +252,11 @@ def test_send_without_help_does_not_read_the_body_menu(tmp_path, monkeypatch):
     room = home.root / "rooms/s-ae66-test"
     room.mkdir(parents=True)
 
+    calls = []
+
     def boom(*args, **kwargs):
-        raise AssertionError("menu_line ran while building a parser that did not ask for help")
+        # _menu_hint swallows exceptions, so record the call instead of raising.
+        calls.append(args)
 
     monkeypatch.setenv("BRNRD_ROOM", str(room))
     monkeypatch.setattr(adapters, "menu_line", boom)
@@ -262,3 +265,4 @@ def test_send_without_help_does_not_read_the_body_menu(tmp_path, monkeypatch):
     with pytest.raises(SystemExit) as stopped:
         verbs_loom._molt(["--room", str(room), "--body", "claude/opus"])
     assert stopped.value.code == 2
+    assert calls == []
