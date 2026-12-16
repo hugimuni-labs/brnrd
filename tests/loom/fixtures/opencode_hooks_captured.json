@@ -496,8 +496,8 @@
   ]
  },
  "wake_capture": {
-  "source": "live wake 3 through bodies/opencode/run on 2026-12-16 17:46Z, opencode-go/deepseek-v4.1-flash",
-  "sessionID": "ses_d800991e9ffen2FXZAllrbKgYe",
+  "source": "live wake 4 through bodies/opencode/run on 2026-12-16 18:15Z after denying execute (Code Mode); opencode-go/deepseek-v4.1-flash",
+  "sessionID": "ses_d7fef5adbffe3YgwsYyEBe0IJq",
   "system_parts": [
    {
     "index": 0,
@@ -518,12 +518,11 @@
    {
     "index": 2,
     "type": "text",
-    "chars": 19030,
-    "head": "# Code Mode\n\nThe tools listed below, and `search`, cannot be called directly: they only work as JavaScript inside the `execute` tool. Every other tool you have ",
+    "chars": 16131,
+    "head": "Skills provide specialized instructions and workflows for specific tasks.\nUse the skill tool to load a skill when a task matches its description.\nThe user may a",
     "core_matches": 0,
     "boundary_matches": 0,
     "instruction_sources": [
-     "core/codemode",
      "core/skill-guidance",
      "core/instructions",
      "core/date",
@@ -533,8 +532,8 @@
    {
     "index": 3,
     "type": "text",
-    "chars": 238,
-    "head": "When you create a worktree outside the current working directory and intend to use it as your primary working directory, consider using `execute` to call `tools",
+    "chars": 215,
+    "head": "When you create a worktree outside the current working directory and intend to use it as your primary working directory, consider calling `opencode_session_move",
     "core_matches": 0,
     "boundary_matches": 0
    },
@@ -553,10 +552,10 @@
   "claude_md_marker": "CLAUDE-ONLY-MARKER: must not be loaded when AGENTS.md exists",
   "observed_answer": "quoted CORE-MARKER-LIVE verbatim; LIVE_OK + POST-NOTE-LIVE; DENIED-LIVE reason; HELD-LIVE after stop block",
   "tokens_from_session_v2": {
-   "input": 10251,
-   "output": 242,
-   "reasoning": 91,
-   "cache_read": 25344,
+   "input": 21233,
+   "output": 286,
+   "reasoning": 258,
+   "cache_read": 30080,
    "cache_write": 0,
    "cost": 0.0
   }

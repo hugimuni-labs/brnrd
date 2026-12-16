@@ -187,6 +187,7 @@ def test_live_wake_capture_shows_core_and_agents_once(captured):
     assert len(injected) == 1 and injected[0]["index"] == len(parts) - 1
     sources = [s for p in parts for s in (p.get("instruction_sources") or [])]
     assert sources.count("core/instructions") == 1
+    assert "core/codemode" not in sources  # permissions deny execute removes Code Mode's prompt part
     assert wake["claude_md_marker"] not in " ".join(p.get("head", "") for p in parts)
 
 
@@ -346,6 +347,7 @@ def test_run_writes_config_installs_bridge_and_launches_headless(tmp_path, monke
     fake_bin.mkdir()
     stub = fake_bin / "opencode"
     stub.write_text(f"#!{sys.executable}\nimport json, os, sys\n"
+                    "if sys.argv[1:] == ['--version']:\n    print(os.environ.get('STUB_VERSION', '2.5.1'))\n    raise SystemExit(0)\n"
                     "print(json.dumps([os.getcwd(), sys.argv[1:], {k: os.environ.get(k) for k in "
                     "('XDG_DATA_HOME','XDG_CONFIG_HOME','XDG_CACHE_HOME','XDG_STATE_HOME','OPENCODE_DISABLE_AUTOUPDATE')}]))\n")
     stub.chmod(0o755)
@@ -375,7 +377,61 @@ def test_run_writes_config_installs_bridge_and_launches_headless(tmp_path, monke
         config = json.loads((root / "config/opencode/opencode.json").read_text())
         assert config["model"] == (expected_model or "opencode-go/deepseek-v4.1-flash")
         assert config["providers"]["opencode-go"]["settings"]["apiKey"] == "{file:~/.config/brnrd/opencode-go-key}"
+        assert config["permissions"] == [{"action": "execute", "resource": "*", "effect": "deny"}]
         assert (root / "config/opencode/plugins/brnrd.js").read_text() == BRIDGE.read_text()
+
+
+def test_run_refuses_versions_outside_2_5(tmp_path, monkeypatch):
+    import pytest as _pytest
+    home = tmp_path / "home"
+    room = home / "rooms/s-test-aaaaaa"
+    (room / "self").mkdir(parents=True)
+    core = tmp_path / "core.md"
+    core.write_text("Resident identity")
+    occasion = tmp_path / "occasion.md"
+    occasion.write_text("Incoming letter")
+    stub = tmp_path / "opencode"
+    stub.write_text(f"#!{sys.executable}\nimport os, sys\nif sys.argv[1:] == ['--version']:\n"
+                    "    print(os.environ.get('STUB_VERSION', '2.5.1'))\n    raise SystemExit(0)\n"
+                    "print('launched')\n")
+    stub.chmod(0o755)
+    monkeypatch.setenv("BRNRD_OPENCODE_BIN", str(stub))
+    monkeypatch.setenv("BRNRD_ROOM", str(room))
+    monkeypatch.setenv("BRNRD_CORE", str(core))
+    monkeypatch.setenv("BRNRD_OCCASION", str(occasion))
+    monkeypatch.setenv("BRNRD_WAKE", str(occasion))
+    for version in ("2.6.0", "1.9.4", "unknown-version", ""):
+        monkeypatch.setenv("STUB_VERSION", version)
+        result = subprocess.run([sys.executable, str(BODY / "run"), str(room), ""],
+                                capture_output=True, text=True)
+        assert result.returncode != 0
+        assert "OpenCode 2.5.x" in result.stderr and "2.5.1" in result.stderr
+        assert "launched" not in result.stdout
+    for version in ("2.5.1", "2.5.9"):
+        monkeypatch.setenv("STUB_VERSION", version)
+        result = subprocess.run([sys.executable, str(BODY / "run"), str(room), ""],
+                                capture_output=True, text=True, check=True)
+        assert result.stdout.strip() == "launched"
+
+
+def test_context_tokens_reads_last_assistant_message(tmp_path):
+    room = tmp_path / "room"
+    db = opencode_body.database(room)
+    db.parent.mkdir(parents=True)
+    conn = sqlite3.connect(db)
+    conn.execute("create table session_message (id text primary key, session_id text, type text, seq integer, "
+                 "time_created integer, time_updated integer, data text)")
+    rows = [
+        ("m1", "s", "user", 1, 100, 100, json.dumps({"text": "hi"})),
+        ("m2", "s", "assistant", 2, 200, 200, json.dumps({"tokens": {"input": 4793, "output": 3, "reasoning": 22, "cache": {"read": 3584, "write": 0}}})),
+        ("m3", "s", "assistant", 3, 300, 300, json.dumps({"tokens": {"input": 106, "output": 6, "reasoning": 49, "cache": {"read": 8320, "write": 0}}})),
+        ("m4", "s", "idle", 4, 400, 400, json.dumps({"outcome": "succeeded"})),
+    ]
+    conn.executemany("insert into session_message values (?,?,?,?,?,?,?)", rows)
+    conn.commit()
+    conn.close()
+    assert opencode_body.context_tokens(room) == 106 + 8320
+    assert opencode_body.context_tokens(tmp_path / "empty") == 0
 
 
 def test_key_expression_uses_provider_config(tmp_path):
@@ -410,6 +466,31 @@ def test_room_tokens_reads_session_v2_totals(tmp_path):
     assert opencode_body.room_tokens(tmp_path / "empty") == {
         "input": 0, "output": 0, "reasoning": 0, "cache_read": 0, "cache_write": 0, "cost": 0.0,
     }
+
+
+def test_jack_turn_reads_opencode_context_from_db(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    room = home / "rooms/s-ctx-aaaaaa"
+    (room / "port").mkdir(parents=True)
+    (room / "self/core/loom").mkdir(parents=True)
+    (room / "self/core/loom/wake").write_text("wake")
+    (room / "self/threads/ctx").mkdir(parents=True)
+    db = opencode_body.database(room)
+    db.parent.mkdir(parents=True)
+    conn = sqlite3.connect(db)
+    conn.execute("create table session_message (id text primary key, session_id text, type text, seq integer, "
+                 "time_created integer, time_updated integer, data text)")
+    conn.execute("insert into session_message values (?,?,?,?,?,?,?)",
+                 ("m1", "s", "assistant", 1, 200, 200,
+                  json.dumps({"tokens": {"input": 4793, "cache": {"read": 3584, "write": 0}}})))
+    conn.commit()
+    conn.close()
+    monkeypatch.setenv("BRNRD_BODY_SHELL", "opencode")
+    monkeypatch.setenv("BRNRD_THREAD", "ctx")
+    jack._set_state(room, turn_open=True, turn_at=0)
+    jack._turn(room, json.dumps({"transcript_path": ""}))
+    state = json.loads((room / "port/jack-state.json").read_text())
+    assert state["context"] == 4793 + 3584
 
 
 def test_usage_script_uses_the_go_gauge(monkeypatch):

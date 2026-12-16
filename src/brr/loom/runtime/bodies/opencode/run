@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
 """Start OpenCode v2 as a brnrd body: its own XDG tree under the room, the bridge plugin, the wake."""
 import os
+import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
 from brr.loom.runtime.home import home_of_room
 from brr.loom.runtime.port import wake_parts
 from brr.opencode_body import model_ref, write_config, xdg_env
+
+PINNED = "2.5.1"
+PINNED_SERIES = ("2", "5")
 
 
 def binary() -> str:
@@ -23,12 +28,28 @@ def binary() -> str:
     raise SystemExit("opencode binary not found (~/.opencode/bin/opencode)")
 
 
+def check_version(exe: str, env: dict) -> None:
+    """The guards rely on hook semantics verified on v2.5.1; refuse any other series."""
+    try:
+        probe = subprocess.run([exe, "--version"], capture_output=True, text=True, env=env, timeout=15)
+        reported = (probe.stdout or probe.stderr or "").strip()
+    except (OSError, subprocess.SubprocessError) as exc:
+        reported = str(exc) or "unreadable version"
+    match = re.search(r"(\d+)\.(\d+)(?:\.(\d+))?", reported)
+    if not match or (match.group(1), match.group(2)) != PINNED_SERIES:
+        raise SystemExit(
+            f"bodies/opencode requires OpenCode 2.5.x (verified on {PINNED}); found {reported or 'no version'}"
+        )
+
+
 room, core = sys.argv[1:]
 room = Path(room)
 home = home_of_room(room.parent if room.name == "self" else room)
-core_text, occasion = wake_parts(os.environ)
+_, occasion = wake_parts(os.environ)
 write_config(room, home, core)
 env = dict(os.environ, **xdg_env(room))
+exe = binary()
+check_version(exe, env)
 cwd = room / "self"
 if cwd.is_dir():
     os.chdir(cwd)
@@ -37,5 +58,4 @@ ref = model_ref(core)
 if ref:
     args.extend(["--model", ref])
 args.append(occasion)
-exe = binary()
 os.execvpe(exe, [exe, *args], env)

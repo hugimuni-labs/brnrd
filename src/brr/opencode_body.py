@@ -70,6 +70,11 @@ def write_config(room: Path | str, home, core: str = "") -> Path:
         "providers": {
             "opencode-go": {"settings": {"apiKey": key_expression(home)}},
         },
+        # Deny Code Mode's `execute` action: v2.5.1 then drops the Code Mode
+        # instructions and offers its tools directly (docs/permissions: a deny
+        # on execute removes Code Mode and lists its tools directly). The bridge
+        # refuses every tool outside TOOL_MAP, so only the mapped ones can run.
+        "permissions": [{"action": "execute", "resource": "*", "effect": "deny"}],
     }
     atomic_write(root / "config/opencode/opencode.json", json.dumps(config, indent=2) + "\n")
     text = bridge_source().read_text(encoding="utf-8")
@@ -123,3 +128,34 @@ def read_tokens(db: Path | str) -> dict:
 def room_tokens(room: Path | str) -> dict:
     """Tokens spent in a room's OpenCode sessions, from its ``session_v2`` totals."""
     return read_tokens(database(room))
+
+
+def context_tokens(room: Path | str) -> int:
+    """Context size at the last assistant message: its input plus cache-read tokens.
+
+    The jack's ``contexts`` reads Claude's JSONL transcript; OpenCode keeps its
+    messages in ``session_message`` (JSON ``data.tokens``). The latest assistant
+    message across the room's sessions is what the molt mark measures.
+    """
+    db = database(room)
+    if not db.is_file():
+        return 0
+    uri = "file:" + quote(str(db.resolve())) + "?mode=ro"
+    try:
+        with closing(sqlite3.connect(uri, uri=True)) as conn:
+            rows = conn.execute(
+                "select data from session_message where type = 'assistant' "
+                "order by time_created desc, seq desc"
+            ).fetchall()
+    except sqlite3.Error:
+        return 0
+    for (raw,) in rows:
+        try:
+            tokens = (json.loads(raw) or {}).get("tokens") or {}
+            cache = tokens.get("cache") or {}
+            total = int(tokens.get("input") or 0) + int(cache.get("read") or 0)
+        except (ValueError, TypeError, AttributeError):
+            continue
+        if total > 0:
+            return total
+    return 0
