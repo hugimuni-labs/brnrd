@@ -69,6 +69,10 @@ def _write_aged(path: Path, text: str, age_days: float) -> Path:
     path.write_text(text, encoding="utf-8")
     stamp = NOW - age_days * DAY
     os.utime(path, (stamp, stamp))
+    # A tree's root directory mtime is part of _tree_stats; writing the file
+    # above set it to the real clock, which passes NOW's cutoff once the date
+    # catches up with the fixed NOW (after 2026-12-16 08:00Z for the 30d window).
+    os.utime(path.parent, (stamp, stamp))
     return path
 
 
