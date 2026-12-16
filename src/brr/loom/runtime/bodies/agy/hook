@@ -7,6 +7,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+FILE_TOOLS = {"read_file": "Read", "write_file": "Write", "edit_file": "Edit"}
+GUARDED_TOOLS = {"run_command", "write_file", "edit_file"}
+
 EVENTS = {"SessionStart": "start", "PreToolUse": "pre", "PostToolUse": "post", "Stop": "stop"}
 
 
@@ -24,12 +27,15 @@ def jack_payload(name, native):
         tool_name = tool["name"]
         args = dict(tool["args"])
         if tool_name == "run_command":
-            tool_name = "shell"
+            tool_name = "Bash"
             args["command"] = args.pop("CommandLine")
             if not isinstance(args["command"], str):
                 raise ValueError("invalid CommandLine")
-        elif tool_name == "read_file":
-            tool_name = "Read"
+        elif tool_name in FILE_TOOLS:
+            tool_name = FILE_TOOLS[tool_name]
+            args["file_path"] = args.pop("Path")
+            if not isinstance(args["file_path"], str) or not args["file_path"]:
+                raise ValueError("invalid Path")
         payload.update(tool_name=tool_name, tool_use_id=tool["id"], tool_input=args)
         if name == "PostToolUse":
             payload["tool_response"] = native.get("result")
@@ -46,17 +52,24 @@ def render(name, native, reply):
     if name == "PreToolUse":
         if specific.get("permissionDecision") == "deny":
             return {"decision": "deny", "reason": specific.get("permissionDecisionReason") or "Denied by brnrd"}
+        tool = native["toolCall"]
+        # Approve only calls checked by the jack and preserve explicit CLI rules.
+        decision = {"decision": "auto_approve"} if tool["name"] in GUARDED_TOOLS else {}
         if "updatedInput" in specific:
             updated = dict(specific["updatedInput"])
-            tool = native["toolCall"]
             if tool["name"] == "run_command":
                 updated["CommandLine"] = updated.pop("command")
+            elif tool["name"] in FILE_TOOLS:
+                updated["Path"] = updated.pop("file_path")
             if updated.keys() != tool["args"].keys():
                 raise ValueError("jack rewrite changes the tool schema")
-            return {"overwrite": updated}
+            decision["overwrite"] = updated
+        return decision
     if name == "PostToolUse" and context:
-        # Older CLI versions omit result. Keep the actual output intact.
         result = native.get("result")
+        error = native.get("error")
+        if isinstance(error, str) and error:
+            result = "\n\n".join(filter(None, (result if isinstance(result, str) else "", error)))
         if isinstance(result, str):
             return {"overwriteResult": f"{result}\n\n{context}" if result else context}
     if name == "SessionStart":
@@ -68,7 +81,6 @@ def render(name, native, reply):
     if name == "Stop":
         if reply.get("decision") == "block":
             return {"decision": "continue", "reason": reply.get("reason", "")}
-        return {"decision": "allow"}
     return {}
 
 
@@ -89,8 +101,6 @@ def main():
         fallback = {}
         if name == "PreToolUse":
             fallback = {"decision": "deny", "reason": "brnrd could not check this tool call"}
-        elif name == "Stop":
-            fallback = {"decision": "allow"}
         output = json.dumps(fallback)
         print(f"brnrd agy {name} hook: {type(exc).__name__}", file=sys.stderr)
     print(output)

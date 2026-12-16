@@ -19,9 +19,11 @@ for name, timeout in (
     ("SessionStart", 60), ("PreToolUse", 60), ("PostToolUse", 60), ("Stop", stop_timeout),
 ):
     command = shlex.join([sys.executable, str(translator), name, str(timeout - 5)])
-    events[name] = [{"matcher": "*", "hooks": [
-        {"type": "command", "command": command, "timeout": timeout},
-    ]}]
+    handler = {"type": "command", "command": command, "timeout": timeout}
+    if name in {"PreToolUse", "PostToolUse"}:
+        events[name] = [{"matcher": "*", "hooks": [handler]}]
+    else:
+        events[name] = [handler]
 atomic_write(room / ".agents" / "hooks.json", json.dumps({"brnrd": events}) + "\n")
 
 args = ["agy", "-p", occasion, "--output-format", "stream-json"]

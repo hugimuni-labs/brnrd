@@ -64,35 +64,47 @@ def test_start_injects_core_and_boundary(jack, doc_derived, tmp_path, monkeypatc
 
 
 @pytest.mark.parametrize(("reply", "expected"), [
-    ({}, {}),
+    ({}, {"decision": "auto_approve"}),
     ({"permissionDecision": "deny", "permissionDecisionReason": "Guard refused"},
      {"decision": "deny", "reason": "Guard refused"}),
     ({"permissionDecision": "allow", "updatedInput": {"command": "gated npm test", "WaitMsBeforeAsync": 5000}},
-     {"overwrite": {"CommandLine": "gated npm test", "WaitMsBeforeAsync": 5000}}),
+     {"decision": "auto_approve", "overwrite": {"CommandLine": "gated npm test", "WaitMsBeforeAsync": 5000}}),
 ])
 def test_pre_passes_command_to_jack(jack, doc_derived, monkeypatch, reply, expected):
     monkeypatch.setenv("JACK_REPLY", json.dumps({"hookSpecificOutput": reply}))
     assert hook("PreToolUse", json.dumps(doc_derived["PreToolUse"])) == expected
     argv, payload = json.loads(jack.read_text())
     assert argv == ["--event", "pre"]
-    assert payload["tool_name"] == "shell"
+    assert payload["tool_name"] == "Bash"
     assert payload["tool_use_id"] == "toolu_01"
     assert payload["tool_input"] == {"command": "npm test", "WaitMsBeforeAsync": 5000}
 
 
-@pytest.mark.parametrize("with_result", [True, False])
-def test_post_appends_note_only_when_original_result_is_available(jack, doc_derived, monkeypatch, with_result):
+@pytest.mark.parametrize(("tool", "guard_name"), [("write_file", "Write"), ("edit_file", "Edit")])
+def test_pre_passes_file_mutations_to_jack(jack, doc_derived, monkeypatch, tool, guard_name):
+    native = doc_derived["PreToolUse"]
+    native["toolCall"].update(name=tool, args={"Path": "/workspace/project/INDEX.md"})
+    monkeypatch.setenv("JACK_REPLY", json.dumps({"hookSpecificOutput": {"permissionDecision": "deny"}}))
+    assert hook("PreToolUse", json.dumps(native))["decision"] == "deny"
+    _, payload = json.loads(jack.read_text())
+    assert payload["tool_name"] == guard_name
+    assert payload["tool_input"] == {"file_path": "/workspace/project/INDEX.md"}
+
+
+@pytest.mark.parametrize(("with_result", "error"), [(True, ""), (False, "Command failed"), (False, "")])
+def test_post_appends_note_to_available_output(jack, doc_derived, monkeypatch, with_result, error):
     monkeypatch.setenv("JACK_REPLY", json.dumps({"hookSpecificOutput": {"additionalContext": "Loom note"}}))
     native = doc_derived["PostToolUse"]
-    expected = {"overwriteResult": native["result"] + "\n\nLoom note"} if with_result else {}
     if not with_result:
         del native["result"]
-        native["error"] = "Command failed"
+    native["error"] = error
+    output = native.get("result") or error
+    expected = {"overwriteResult": output + "\n\nLoom note"} if output else {}
     assert hook("PostToolUse", json.dumps(native)) == expected
     argv, payload = json.loads(jack.read_text())
     assert argv == ["--event", "post"]
     assert payload["tool_use_id"] == doc_derived["PreToolUse"]["toolCall"]["id"]
-    assert payload["hook_event_name"] == ("PostToolUse" if with_result else "PostToolUseFailure")
+    assert payload["hook_event_name"] == ("PostToolUseFailure" if error else "PostToolUse")
     assert payload["tool_response"] == native.get("result")
 
 
@@ -102,7 +114,7 @@ def test_stop_passes_continuation_and_translates_jack_decision(jack, doc_derived
     if not repeated:
         monkeypatch.setenv("JACK_REPLY", json.dumps({"decision": "block", "reason": "New letter"}))
     assert hook("Stop", json.dumps(native)) == (
-        {"decision": "allow"} if repeated else {"decision": "continue", "reason": "New letter"}
+        {} if repeated else {"decision": "continue", "reason": "New letter"}
     )
     argv, payload = json.loads(jack.read_text())
     assert argv == ["--event", "stop"]
@@ -114,8 +126,6 @@ def test_garbage_input_still_outputs_valid_json(event):
     result = hook(event, "garbage")
     if event == "PreToolUse":
         assert result["decision"] == "deny"
-    elif event == "Stop":
-        assert result == {"decision": "allow"}
     else:
         assert result == {}
 
@@ -161,7 +171,14 @@ print(json.dumps([os.getcwd(), sys.argv[1:]]))
     hooks = json.loads((room / ".agents/hooks.json").read_text())["brnrd"]
     assert hooks.keys() == doc_derived.keys()
     for name in hooks:
-        handler = hooks[name][0]["hooks"][0]
+        (entry,) = hooks[name]
+        if name in {"SessionStart", "Stop"}:
+            handler = entry
+        else:
+            assert entry["matcher"] == "*"
+            (handler,) = entry["hooks"]
+        assert handler.keys() == {"type", "command", "timeout"}
+        assert handler["type"] == "command"
         timeout = 370 if name == "Stop" else 60
         assert handler["timeout"] == timeout
         assert shlex.split(handler["command"]) == [sys.executable, str(BODY / "hook"), name, str(timeout - 5)]
