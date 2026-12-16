@@ -174,3 +174,95 @@ def test_price_uses_the_long_prompt_haiku_rate_and_the_hour_cache_rate():
     hour = providers.price("claude-opus-5-5", {"cache_creation_input_tokens": 1_000_000,
                                                "cache_creation": {"ephemeral_1h_input_tokens": 1_000_000}})
     assert hour == pytest.approx(8)
+
+
+WORD = "opencode-go (deepseek-v4.1-flash, Claude Code on OpenCode Go)"
+
+
+def _menu_home(tmp_path, *lines):
+    """A home with a default body, its preferences written, and the given providers.toml lines."""
+    from brr.loom.runtime.adapters import prefer
+    (tmp_path / "loom").mkdir(parents=True, exist_ok=True)
+    home = Home(tmp_path)
+    prefer(home, "default", "claude/opus")
+    if lines:
+        (tmp_path / "loom/providers.toml").write_text("".join(line + "\n" for line in lines))
+    return home
+
+
+def test_a_keyed_provider_is_in_every_body_menu_without_its_key(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from brr.loom.runtime import verbs_loom
+    from brr.loom.runtime.loom import _wake_catalog, _wake_lines
+    from brr.loom.runtime.snapshot import bodies
+
+    monkeypatch.setenv("GO_SOURCE", "sk-secret-never-printed")
+    home = _menu_home(tmp_path, 'opencode-go.key = "env: GO_SOURCE"')
+    cores = {"claude": ["opus", "sonnet"]}
+    found = adapters.home_body_menu(home, cores)
+    assert found["choices"] == ["claude/opus", "claude/sonnet", "opencode-go"]
+    assert found["words"]["opencode-go"] == WORD
+    # The snapshot the board and ``runtime body`` read carries the same choice.
+    doc = bodies(SimpleNamespace(home=home, cores=cores, config=SimpleNamespace(body="")))
+    assert doc["choices"] == found["choices"] and doc["words"]["opencode-go"] == WORD
+    line = adapters.menu_line(home, cores=cores)
+    assert line == f"can run: claude/opus (default), claude/sonnet, {WORD}"
+    assert f"can run: claude/opus (default), {WORD}" in verbs_loom.body_lines(home, [], None)
+    assert WORD in _wake_catalog(home, [], "work", ("claude", ""))
+    assert any(f"wake opencode-go: {WORD}" in text
+               for text in _wake_lines(home, [], "work", ("claude", ""), None))
+    for written in (line, *verbs_loom.body_lines(home, [], None)):
+        assert "GO_SOURCE" not in written and "sk-secret-never-printed" not in written
+        assert "env:" not in written
+
+
+def test_a_provider_without_a_key_is_not_in_any_body_menu(tmp_path):
+    from brr.loom.runtime.loom import _wake_catalog, _wake_lines
+
+    # A model alone does not make a provider runnable: its key must be named.
+    home = _menu_home(tmp_path, 'opencode-go.model = "deepseek-v4.1-flash"')
+    found = adapters.home_body_menu(home, {"claude": ["opus"]})
+    assert "opencode-go" not in found["choices"] and "words" not in found
+    assert "opencode-go" not in adapters.menu_line(home, cores={"claude": ["opus"]})
+    assert "opencode-go" not in _wake_catalog(home, [], "work", ("claude", ""))
+    assert not any("opencode-go" in text for text in _wake_lines(home, [], "work", ("claude", ""), None))
+
+
+def test_send_and_molt_help_list_the_same_body_menu(tmp_path, capsys):
+    from brr.loom.runtime import port, verbs_loom
+
+    home = _menu_home(tmp_path, 'opencode-go.key = "env: GO_SOURCE"')
+    room = home.root / "rooms/s-ae66-test"
+    room.mkdir(parents=True)
+    for verb in (verbs_loom._send, verbs_loom._molt):
+        with pytest.raises(SystemExit) as stopped:
+            verb(["--room", str(room), "--help"])
+        assert stopped.value.code == 0
+        assert WORD in " ".join(capsys.readouterr().out.split())
+    with pytest.raises(port.PortError, match="shell or shell/core") as refused:
+        port.write_reincarnate(room, "x", body="bad/")
+    assert WORD in str(refused.value)
+
+
+def test_send_without_help_does_not_read_the_body_menu(tmp_path, monkeypatch):
+    from brr.loom.runtime import adapters, verbs_loom
+
+    home = _menu_home(tmp_path, 'opencode-go.key = "env: GO_SOURCE"')
+    room = home.root / "rooms/s-ae66-test"
+    room.mkdir(parents=True)
+
+    calls = []
+
+    def boom(*args, **kwargs):
+        # _menu_hint swallows exceptions, so record the call instead of raising.
+        calls.append(args)
+
+    monkeypatch.setenv("BRNRD_ROOM", str(room))
+    monkeypatch.setattr(adapters, "menu_line", boom)
+    # Both build the whole parser first; a send then stops on the missing --to.
+    assert verbs_loom._send(["--room", str(room), "--body", "claude/opus"]) == 1
+    with pytest.raises(SystemExit) as stopped:
+        verbs_loom._molt(["--room", str(room), "--body", "claude/opus"])
+    assert stopped.value.code == 2
+    assert calls == []
