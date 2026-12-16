@@ -1,5 +1,5 @@
 ---
-title: Fuel: what keeps brnrd thinking
+title: "Fuel: what keeps brnrd thinking"
 description: Start free on OpenCode's free models, then add a paid fuel when you want one — the same list brnrd setup ai shows, with prices as read on 2026-12-16.
 ---
 
