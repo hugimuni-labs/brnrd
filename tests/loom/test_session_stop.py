@@ -66,7 +66,10 @@ elif mode == "sense":
         "log": str(out.parent / "sense.log")}))
     time.sleep(0.2)
 elif mode == "helper":
-    helper = subprocess.Popen([sys.argv[7], "600"], env=env, cwd=room)
+    # argv[0] names the helper; /bin/sh stays alive running sleep (the `: ` keeps
+    # the shell from exec'ing the final command and taking another name).
+    helper = subprocess.Popen([sys.argv[7], "-c", "sleep 600; :"], executable="/bin/sh",
+                              env=env, cwd=room)
     (out.parent / "helper.pid").write_text(str(helper.pid))
     sleeper = subprocess.Popen(["sleep", "600"], env=env, cwd=room)
     (out.parent / "sleep.pid").write_text(str(sleeper.pid))
@@ -206,7 +209,6 @@ def test_a_recorded_sense_does_not_refuse_the_stop(ledger, tmp_path):  # noqa: F
 def test_a_declared_harness_helper_is_not_listed_while_an_undeclared_sleep_is(ledger, tmp_path):  # noqa: F811
     home, seat, wish = _setup(ledger)
     helper_bin = tmp_path / "codex-code-mode-host"
-    os.symlink("/bin/sleep", helper_bin)
     helper = sleeper = None
     try:
         text = _run(tmp_path, home, seat, "helper", wish, shell="codex", extra=(str(helper_bin),))
