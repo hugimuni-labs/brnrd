@@ -29,10 +29,11 @@ SHELLS = {
              "tool_input": {"command": "work a events x", "description": "suite"}},
     # Captured name: s-ae66-d4stei/port/tools.jsonl:3. Captured command input:
     # same room's port/body.log, effect-1115710b-b1f7-5b6b-b332-8be00f309f52,
-    # detail.input.command. Envelope: Vibe's core/hooks/models.py,
+    # detail.input.command (local path replaced with /room/brnrd).
+    # Envelope: Vibe's core/hooks/models.py,
     # PreToolInvocation/PostToolInvocation (installed mistral-vibe 2.25.8).
     "vibe": {"tool_name": "file_system.bash",
-             "tool_input": {"command": "cd /Users/gurio/.local/state/brnrd/accounts/acc_bdda426da378d4f0c3cad2eb/loom-home/rooms/s-ae66-d4stei/brnrd && git diff --stat"}},
+             "tool_input": {"command": "cd /room/brnrd && git diff --stat"}},
 }
 
 
