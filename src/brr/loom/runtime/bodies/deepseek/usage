@@ -1,0 +1,4 @@
+#!/usr/bin/env python3
+from brr.loom.runtime.providers import usage
+
+usage("deepseek")

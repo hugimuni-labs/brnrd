@@ -337,12 +337,14 @@ def named_shells(home) -> set[str]:
 
 
 def installed_shells(home) -> list[str]:
-    """Harnesses this machine has: ``body_order()`` shells whose binary is on PATH.
+    """Harnesses this machine has: ``body_order()`` shells whose binary is on PATH,
+    and each provider whose key is named.
 
     A collector that fails still counts. A shell switched off in ``bodies.order`` does not.
     """
-    import shutil
-    return [shell for shell in body_order(home) if shutil.which(shell)]
+    from .providers import PROVIDERS, installed
+    order = body_order(home)
+    return [shell for shell in [*order, *(p for p in PROVIDERS if p not in order)] if installed(home, shell)]
 
 
 def _spend_readings(home, installed, candidates, reserved, now):

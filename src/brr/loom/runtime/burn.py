@@ -32,6 +32,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .ledger import kind_facts
+from .providers import PROVIDERS
 from .spend import WEIGHTS, claude_projects, codex_home
 from .usage import _reset, gauge_windows
 
@@ -195,13 +196,18 @@ def _recent(path: Path, since: float) -> bool:
 
 def claude_requests(home, facts, since: float) -> list[tuple[float, float, str]]:
     """``(at, weighted, thread)`` for every Claude request on this machine since ``since``."""
-    rooms = {}
+    rooms, elsewhere = {}, set()
     for strand, (thread, shell) in _leases(facts).items():
-        if shell == "claude":
+        if shell == "claude" or shell in PROVIDERS:
             try:
-                rooms[_munged(home.room(strand))] = thread
+                folder = _munged(home.room(strand))
             except ValueError:
                 continue
+            if shell == "claude":
+                rooms[folder] = thread
+            else:
+                # Another provider's requests do not draw on the Claude gauge.
+                elsewhere.add(folder)
     root = claude_projects()
     out = []
     try:
@@ -209,6 +215,8 @@ def claude_requests(home, facts, since: float) -> list[tuple[float, float, str]]
     except OSError:
         return []
     for folder in folders:
+        if folder.name in elsewhere - set(rooms):
+            continue
         thread = rooms.get(folder.name, "other")
         for path in [*folder.glob("*.jsonl"), *folder.glob("*/subagents/*.jsonl")]:
             if _recent(path, since):

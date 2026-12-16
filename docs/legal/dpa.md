@@ -369,6 +369,9 @@ transfer at all):
   reaches HugiMuni. HugiMuni flags this to Customer's counsel as the
   least tidy transfer in this list, worth an explicit sentence rather
   than folding it into the general clause above.
+- **Apple** (United States) — push notifications for the iPhone app. No
+  transfer basis is in place yet; push notifications stay off until one is
+  (pending legal review).
 - **HugiMuni's own infrastructure** — hosted on Scaleway SAS, region
   `fr-par` (France) as of 2026-07-30/31, superseding the Upsun/Platform.sh
   `ch-1`, Switzerland reading from 2026-07-28. France is within the EEA, so
@@ -526,5 +529,6 @@ actually touches, so the boundary in §0 stays intact through this table too
 | **GitHub** | (a) OAuth sign-in identity; (b) delivery of relayed replies to Customer's own issues/PRs, and the webhook source of inbound Customer Content | United States | EU-US Data Privacy Framework / Standard Contractual Clauses | (a) is controller-role account data, out of this Agreement's scope; (b) is Customer Content, in scope |
 | **Telegram** | Message transport for Customers who elect a Telegram gate — both inbound and outbound | Outside the EEA / outside an adequacy decision | None stated; transport inherent to Customer's choice of gate (see §14) | Customer Content — applicable only if Customer connects a Telegram gate |
 | **Stripe** | Payments, as merchant of record | United States | EU-US Data Privacy Framework / Standard Contractual Clauses | Controller-role billing data only (Customer's email address and brnrd account id); Stripe does not receive Customer Content under this Agreement |
+| **Apple** (Apple Inc.) | Delivery of push notifications to the iPhone app (Apple Push Notification service), under the [Apple Developer Program License Agreement](https://developer.apple.com/support/terms/apple-developer-program-license-agreement/) | United States | None in place yet; push notifications stay off until one is (pending legal review) | Device push token, notice kind with a generic sentence, letter and reference identifiers. Never message text; Apple does not receive Customer Content under this Agreement |
 
 Sub-processor changes are notified per §9.

@@ -26,6 +26,9 @@ final class AppModel {
     /// The board's first open found no network and nothing held.
     var boardFailed = false
     var outside: Outside?
+    /// The person agreed that what they write goes on to an AI provider. Until then there is no board, so no write box.
+    var agreed = UserDefaults.standard.bool(forKey: AppModel.agreedKey)
+    static let agreedKey = "aiConsent"
 
     private(set) var board: BoardHost?
     private var poll: Task<Void, Never>?
@@ -38,6 +41,7 @@ final class AppModel {
     }
 
     func start() {
+        guard agreed else { return }
         if let token, board == nil { board = BoardHost(token: token, model: self) }
         askForNotifications()
     }
@@ -140,6 +144,10 @@ final class AppModel {
     func reply(_ text: String, to letter: String?) async {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let token, !body.isEmpty else { return }
+        guard agreed else {
+            pushNote = "The reply was not sent. Open brnrd and agree to where messages go first."
+            return
+        }
         do {
             _ = try await API(token: token).sendLetter(text: body, re: letter)
         } catch let failure as API.Failure where failure.unauthorized {
@@ -187,6 +195,22 @@ final class AppModel {
         board.hand(taken)
     }
 
+    func agree() {
+        agreed = true
+        UserDefaults.standard.set(true, forKey: Self.agreedKey)
+        start()
+    }
+
+    /// The board closes with the consent: nothing more is sent from this phone until it is given again.
+    func withdraw() {
+        agreed = false
+        UserDefaults.standard.removeObject(forKey: Self.agreedKey)
+        board = nil
+        offBoard = false
+        boardFailed = false
+        settings = false
+    }
+
     func saveQuiet() {
         Quiet.on = quietOn
         Quiet.start = quietStart
@@ -220,6 +244,8 @@ final class AppModel {
     private func signedOut() {
         poll?.cancel()
         Session.clear()
+        agreed = false
+        UserDefaults.standard.removeObject(forKey: Self.agreedKey)
         token = nil
         pairing = nil
         board = nil

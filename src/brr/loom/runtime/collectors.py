@@ -32,6 +32,7 @@ from brr.daemon2.facts import Fact
 
 from .home import mint
 from .ledger import append
+from .providers import PROVIDERS, configured
 
 FUEL_WISH = "every fuel collector reads"
 #: What fixes a collector's error, by shell; others get the generic line.
@@ -39,6 +40,7 @@ FIXES = {
     "grok": "log in to grok again (`grok login`) or set a new key",
     "claude": "log in to claude again (`claude`, then /login)",
     "codex": "log in to codex again (`codex login`), or check the account it runs on",
+    **{name: f"check {name}.key in loom/providers.toml" for name in PROVIDERS},
 }
 # Keep ambiguous billing and transport failures on the fuel display. A stored
 # access key past its expiry is not one: the grok CLI renews it on its next run,
@@ -169,7 +171,7 @@ def _known(home, facts) -> set[str]:
     from .adapters import named_shells
     from .ledger import kind_facts
     ran = {str(f.data.get("shell")) for f in kind_facts(facts, "lease")}
-    return ran | named_shells(home)
+    return ran | named_shells(home) | {name for name in PROVIDERS if configured(home, name)}
 
 
 def _mail(home, facts, ident: str, what: str, thread: str) -> None:
