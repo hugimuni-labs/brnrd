@@ -14112,6 +14112,9 @@ NOT_PRESERVED: dict[str, str] = {
     pause.PAUSED_CONTROL_NAME: (
         "live process identity and signal state, invalid after the run"
     ),
+    pause.RESUMED_CONTROL_NAME: (
+        "live process identity for a resumed call's group end, invalid after the run"
+    ),
     hooks_mod.ROOM_NAME: (
         "live conversation-tempo note, already spent once the run ends"
     ),

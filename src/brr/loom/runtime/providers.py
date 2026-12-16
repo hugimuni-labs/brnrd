@@ -36,6 +36,7 @@ class Provider:
     budget_usd: float = 0
     runs_on: str = ""
     fuel_reading: str = ""
+    label: str = ""  # the service a menu names after "Claude Code on"
 
 
 PROVIDERS = {
@@ -49,6 +50,7 @@ PROVIDERS = {
             budget_usd=100,
             runs_on="Anthropic's API, for example the monthly credits of a Max plan",
             fuel_reading="list price of this body's own requests this calendar month against `budget_usd` ({budget:g})",
+            label="Anthropic API",
         ),
         Provider(
             "opencode-go",
@@ -57,6 +59,7 @@ PROVIDERS = {
             "https://opencode.ai/inference/go/v1/usage",
             runs_on="[OpenCode Go](https://opencode.ai/docs/go/)",
             fuel_reading="5-hour, week and month, from Go's usage endpoint",
+            label="OpenCode Go",
         ),
         Provider(
             "deepseek",
@@ -65,6 +68,7 @@ PROVIDERS = {
             "https://api.deepseek.com/user/balance",
             runs_on="DeepSeek's Anthropic-compatible API",
             fuel_reading="balance against `budget_usd`; `unmetered` without one",
+            label="DeepSeek",
         ),
         Provider(
             "openrouter",
@@ -73,6 +77,7 @@ PROVIDERS = {
             "https://openrouter.ai/api/v1/key",
             runs_on="[OpenRouter](https://openrouter.ai/docs/guides/coding-agents/claude-code-integration)",
             fuel_reading="the key's limit, or this month's use against `budget_usd`",
+            label="OpenRouter",
         ),
     )
 }
@@ -121,6 +126,39 @@ def configured(home, name: str) -> bool:
         return bool(settings(home, name).get("key"))
     except (ConfigError, OSError):
         return False
+
+
+def service(name: str) -> str:
+    """A provider's service name, or the shell name itself."""
+    provider = PROVIDERS.get(name)
+    return (provider.label or name) if provider else name
+
+
+def words(home, name: str) -> str:
+    """How every body menu names this shell: ``opencode-go (model, Claude Code on OpenCode Go)``.
+
+    A provider carries its configured model (never its key) and the harness it
+    runs on; any other shell is its own name.
+    """
+    from .config import ConfigError
+    provider = PROVIDERS.get(name)
+    if provider is None:
+        return name
+    try:
+        conf = settings(home, name)
+    except (ConfigError, OSError):
+        conf = {}
+    model = conf.get("model") or provider.model
+    return f"{name} ({model}, Claude Code on {provider.label or name})"
+
+
+def configured_providers(home) -> list[tuple[str, str]]:
+    """``(name, words)`` for each provider whose key is configured, in registry order.
+
+    Only whether ``loom/providers.toml`` names a key is read; the key and its
+    source never enter the record or any output.
+    """
+    return [(name, words(home, name)) for name in PROVIDERS if configured(home, name)]
 
 
 def installed(home, shell: str) -> bool:
