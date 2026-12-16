@@ -270,7 +270,7 @@ def _parked_home(tmp_path, monkeypatch, *, run="raise SystemExit('must park befo
                          "    out.write('spare\\n')\ntime.sleep(30)",
                   "usage": "import json; print(json.dumps({'windows': [{'name': 'session', 'left_pct': 70}]}))"},
         "codex": {"run": "raise SystemExit(1)"}, "grok": {"run": "raise SystemExit(1)"},
-        "vibe": {"run": "raise SystemExit(1)"},
+        "vibe": {"run": "raise SystemExit(1)"}, "opencode": {"run": "raise SystemExit(1)"},
     }.items():
         folder = root / "loom/bodies" / shell
         folder.mkdir(parents=True)
