@@ -333,6 +333,11 @@ print(json.dumps(dict(args=args, body=body)))
         assert proc.stderr == ""
         return json.loads(proc.stdout)
 
+    def raw(args, *, stdin=None):
+        return subprocess.run(["gh", *args], env=env, input=stdin, capture_output=True,
+                              text=True, timeout=30)
+
+    call.raw = raw
     return call, cite_person
 
 
@@ -408,3 +413,50 @@ def test_the_gh_shim_names_the_absence_of_a_person_and_preserves_nonwrites(recor
                  ["api", "repos/org/repo/dispatches", "--raw-field", "body=other request"],
                  ["pr", "create", "--fill"]):
         assert gh(args)["args"] == args
+
+
+def test_a_pr_body_over_1500_characters_is_refused(recording_gh):
+    gh, _ = recording_gh
+    proc = gh.raw(["pr", "create", "--title", "A patch", "--body", "x" * 1501])
+    assert proc.returncode != 0
+    assert proc.stdout == ""
+    assert "1,501 characters" in proc.stderr
+    assert "limit is 1,500" in proc.stderr
+    assert "What, Files, Proof" in proc.stderr
+    assert "stay in the thread" in proc.stderr
+
+
+def test_a_pr_body_of_1500_characters_passes(recording_gh):
+    gh, cite_person = recording_gh
+    cite_person()
+    proc = gh.raw(["pr", "create", "--title", "A patch", "--body", "x" * 1500])
+    assert proc.returncode == 0, proc.stderr
+    assert json.loads(proc.stdout)["body"] == f"{'x' * 1500}\n\n{_ORIGIN}\n\n<!-- brnrd:aaaa -->"
+
+
+def test_a_long_issue_comment_is_not_limited(recording_gh):
+    gh, cite_person = recording_gh
+    cite_person()
+    got = gh(["issue", "comment", "7", "--body", "y" * 5000])
+    assert got["body"] == f"{'y' * 5000}\n\n{_ORIGIN}\n\n<!-- brnrd:aaaa -->"
+
+
+@pytest.mark.parametrize("args", [
+    ["pr", "edit", "7", "--body"],
+    ["api", "repos/org/repo/pulls", "-X", "POST", "-f", "body="],
+    ["api", "repos/org/repo/pulls/7", "-X", "PATCH", "--raw-field", "body="],
+])
+def test_every_pr_body_write_path_refuses_over_the_limit(recording_gh, args):
+    gh, _ = recording_gh
+    long_body = "z" * 1501
+    call = [*args[:-1], args[-1] + long_body] if args[-1].endswith("=") else [*args, long_body]
+    proc = gh.raw(call)
+    assert proc.returncode != 0
+    assert proc.stdout == ""
+    assert "1,501 characters" in proc.stderr
+
+
+def test_a_long_pr_comment_via_the_api_is_not_limited(recording_gh):
+    gh, _ = recording_gh
+    got = gh(["api", "repos/org/repo/pulls/7/comments", "-X", "POST", "-f", "body=" + "w" * 5000])
+    assert "w" * 5000 in got["body"]
