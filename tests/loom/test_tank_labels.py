@@ -264,9 +264,27 @@ def test_cap_reached_moves_the_key_seat_to_the_plan_with_its_reason(tmp_path, mo
     assert "daily cap" in notice.data["body"]
 
 
+def test_a_named_key_seat_stays_on_the_key_while_the_plan_has_fuel(tmp_path, monkeypatch):
+    from brr.loom.runtime import loom as runtime
+    home = _observe_home(tmp_path, monkeypatch, cap=10, gauge=_plan_ok())
+    strand = "s-test-keylive"
+    facts = _key_lease_facts(strand, source="chosen by brnrd: burns the key")
+    home.room(strand).mkdir(parents=True)
+    observation, context = runtime._observe_body(home, facts, strand, "work", 1, {})
+    assert context.target is None and context.target_funding == ""
+    assert observation.gauge == "ok" and observation.target == ""
+    row = runtime.TABLE[runtime.row_for(facts, observation)]
+    assert row.next == "running" and "move" not in row.commands
+    assert not any(f.kind == "body.moved" for f in facts)
+    assert _booted_tank(monkeypatch, home, dict(facts[0].data)) == [("claude", "work", "key")]
+
+
 def test_plan_dry_too_parks_the_key_seat_until_the_next_utc_day(tmp_path, monkeypatch):
     from brr.loom.runtime import loom as runtime
-    home = _observe_home(tmp_path, monkeypatch, cap=0, gauge=_plan_dry())
+    fixed = datetime(2026, 12, 16, 12, 0, 0, tzinfo=timezone.utc).timestamp()
+    gauge = {"at": fixed, "windows": [{"name": "week", "left_pct": 0, "resets_at": FUTURE}]}
+    home = _observe_home(tmp_path, monkeypatch, cap=0, gauge=gauge)
+    monkeypatch.setattr(runtime.time, "time", lambda: fixed)
     strand = "s-test-keypark"
     facts = _key_lease_facts(strand)
     home.room(strand).mkdir(parents=True)
@@ -276,9 +294,8 @@ def test_plan_dry_too_parks_the_key_seat_until_the_next_utc_day(tmp_path, monkey
     after = runtime._execute_body(home, {}, facts, observation, context)
     parked = next(f for f in after if f.kind == "body.parked")
     assert parked.data["window"] == "key"
-    now = datetime.now(timezone.utc)
-    midnight = datetime(now.year, now.month, now.day, tzinfo=timezone.utc).timestamp() + 86400
-    assert parked.data["until"] == pytest.approx(midnight, abs=5)
+    midnight = datetime(2026, 12, 17, 0, 0, 0, tzinfo=timezone.utc).timestamp()
+    assert parked.data["until"] == midnight
 
 
 def test_a_running_key_seat_lets_go_when_the_key_stops_paying(tmp_path, monkeypatch):
