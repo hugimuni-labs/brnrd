@@ -148,9 +148,19 @@ def _fuel_availability(row: dict) -> float | None:
 
 
 def _fuel_order(row: dict):
-    """Available tanks first (most fuel first), then drained, then missing or empty readings last."""
-    left = _fuel_availability(row)
-    return (1, 0.0, row["shell"]) if left is None else (0, -left, row["shell"])
+    """Live readings first (most fuel first), the key row after the plan shells, then stale rows,
+    then unmetered, error and no-reading rows.
+
+    A stale row's old left_pct ranks nothing; the key row is paid money, so it
+    follows the plan shells even when uncapped.
+    """
+    state = row.get("state")
+    if state == "stale":
+        return (2, 0.0, row["shell"])
+    if state not in ("error", "unmetered") and row.get("tank") == "key":
+        return (1, 0.0, row["shell"])
+    left = _fuel_availability(row) if state not in ("error", "unmetered") else None
+    return (3, 0.0, row["shell"]) if left is None else (0, -left, row["shell"])
 
 
 def _fuel(home: Home, cores: dict[str, list[str]], floor: float) -> list[dict]:

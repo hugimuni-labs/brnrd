@@ -390,12 +390,58 @@ def key_menu_words(home, shell: str, config, now: float | None = None) -> str | 
     return f"{label} · {spent:.2f} of {cap:g} USD today"
 
 
+def key_present(config) -> bool:
+    """Whether a key tank has a key source to use, without running a command source.
+
+    The board reads the strip on every usage change, so it must not resolve the
+    secret: a ``command:`` source can pop a password prompt or hang. A
+    configured command counts as present; only boot resolves its value.
+    """
+    spec = _key_spec(config)
+    if not spec:
+        return _default_key_path().is_file()
+    source, colon, arg = str(spec).partition(":")
+    source, arg = source.strip(), arg.strip()
+    if not colon or not arg:
+        return False
+    if source == "file":
+        return Path(arg).expanduser().is_file()
+    if source == "env":
+        return bool(os.environ.get(arg, "").strip())
+    return source == "command"
+
+
+def key_transcript_stamp(home, shell: str = "claude") -> tuple:
+    """``(name, mtime_ns, size)`` of each file in the key tank's transcript folders.
+
+    A key request writes no usage file; the board splices the key row only on a
+    usage stamp change, so these files must move the stamp or a capped key gone
+    dry would keep reading ok.
+    """
+    from .providers import _rooms_file
+    try:
+        folders = _rooms_file(home, f"{shell}-key").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return ()
+    found = []
+    for line in dict.fromkeys(folders):
+        folder = Path(line)
+        for path in [*folder.glob("*.jsonl"), *folder.glob("*/subagents/*.jsonl")]:
+            try:
+                st = path.stat()
+            except OSError:
+                continue
+            found.append((f"key:{path}", st.st_mtime_ns, st.st_size))
+    found.sort()
+    return tuple(found)
+
+
 def key_spend_row(home, shell: str, config, now: float | None = None) -> dict | None:
     """The strip's key-tank reading: spent today, the cap when one is set, and its reset."""
     tank = _tank(home, shell, "key")
     if tank is None or not tank.supported or not tank.env:
         return None
-    if key_secret(home, config) is None:
+    if not key_present(config):
         return None
     now = time.time() if now is None else now
     cap = daily_cap(config)

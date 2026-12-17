@@ -28,6 +28,7 @@ from __future__ import annotations
 import json
 import re
 import statistics
+from bisect import bisect_right
 from datetime import datetime
 from pathlib import Path
 
@@ -235,6 +236,7 @@ def claude_requests(home, facts, since: float) -> list[tuple[float, float, str]]
             (0.0 if started is None else started, thread, shell, on_key))
     for entries in folded.values():
         entries.sort(key=lambda row: row[0])
+    starts = {folder: [row[0] for row in entries] for folder, entries in folded.items()}
     root = claude_projects()
     out = []
     try:
@@ -250,19 +252,14 @@ def claude_requests(home, facts, since: float) -> list[tuple[float, float, str]]
                 continue
             for at, weight in _rows(path, since, lambda: _claude_row):
                 if entries:
-                    active = None
-                    for start, thread, shell, on_key in entries:
-                        if start <= at:
-                            active = (thread, shell, on_key)
-                        else:
-                            break
-                    if active is None:
+                    slot = bisect_right(starts[folder.name], at) - 1
+                    if slot < 0:
                         # Rows before the folder's first lease start are earlier plan rows.
                         thread, shell = entries[0][1], entries[0][2]
                         if shell != "claude":
                             continue
                     else:
-                        thread, shell, on_key = active
+                        _, thread, shell, on_key = entries[slot]
                         if shell != "claude" or on_key:
                             continue
                 else:

@@ -119,3 +119,50 @@ def test_fuel_rows_sort_by_availability_with_missing_last(tmp_path, monkeypatch)
     write("vibe", [], state="unmetered", reason="no gauge")
     rows = snapshot._fuel(home, {}, 10)
     assert [r["shell"] for r in rows] == ["codex", "grok", "claude", "drained", "vibe"]
+
+
+def test_the_strip_never_runs_a_command_key_source(tmp_path, monkeypatch):
+    now = time.time()
+    home = Home(tmp_path / "home")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    marker = tmp_path / "command-ran"
+    (home.root / "loom").mkdir(parents=True, exist_ok=True)
+    (home.root / "loom/config.toml").write_text(
+        f'credit_key = "command: touch {marker}"\ncredit_daily_cap_usd = 10\n')
+    _key_run(home, now)
+    folder = home.root / "loom" / "usage"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "codex.json").write_text(json.dumps({
+        "at": now, "windows": [{"name": "session", "left_pct": 80}]}))
+    rows = snapshot._fuel(home, {}, 10)
+    key = next(r for r in rows if r["shell"] == "key")
+    assert key["tank"] == "key" and key["state"] == "ok"
+    assert key["spent_usd"] == pytest.approx(2.0) and key["cap_usd"] == 10.0
+    assert not marker.exists()
+
+
+def test_sort_ranks_live_plan_shells_before_the_key_before_stale_and_last(tmp_path, monkeypatch):
+    now = time.time()
+    home = Home(tmp_path / "home")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    monkeypatch.setenv("TANK_KEY", "sk-tank")
+    (home.root / "loom").mkdir(parents=True, exist_ok=True)
+    (home.root / "loom/config.toml").write_text('credit_key = "env: TANK_KEY"\n')
+    _key_run(home, now)
+    folder = home.root / "loom" / "usage"
+    folder.mkdir(parents=True, exist_ok=True)
+
+    def write(shell: str, payload: dict) -> None:
+        (folder / f"{shell}.json").write_text(json.dumps(payload))
+
+    write("claude", {"at": now, "windows": [{"name": "week", "left_pct": 90}], "error": "probe exited 1"})
+    write("codex", {"at": now, "windows": [{"name": "session", "left_pct": 60}]})
+    write("fox", {"at": now, "windows": [{"name": "session", "left_pct": 0,
+                                          "resets_at": "2099-01-01T00:00:00Z"}],
+                  "credits": {"available": True, "balance": 500, "used": 10}})
+    write("vibe", {"at": now, "windows": [], "state": "unmetered", "reason": "no gauge"})
+    rows = snapshot._fuel(home, {}, 10)
+    assert [(r["shell"], r["state"]) for r in rows] == [
+        ("codex", "ok"), ("fox", "credits"), ("key", "ok"), ("claude", "stale"), ("vibe", "unmetered")]
