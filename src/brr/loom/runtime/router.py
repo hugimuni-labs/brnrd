@@ -560,7 +560,9 @@ class Router:
                     if not explicit:
                         shell, core, source, tank = "claude", auth["core"], "login recovery", ""
                 choice = (shell, core)
-                if tank not in {"key", "native"} and source not in {"wake word", "continue command", "quota recovery", "API credits", "back on the plan", "login recovery", "this thread's seat pin"}:
+                if (tank not in {"key", "native"}
+                        and source not in {"wake word", "continue command", "quota recovery", "API credits", "login recovery", "this thread's seat pin"}
+                        and not source.startswith("back on the plan")):
                     # An unpinned body: another body's plan first, its own key tank
                     # only when no plan in the person's order can run.
                     from .adapters import next_for_dry_plan
