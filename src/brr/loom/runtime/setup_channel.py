@@ -1103,8 +1103,10 @@ def _readings_ok(reading):
 
 
 def _fuel_usable(reading, floor):
-    """A harness setup can take as the AI: unmetered, or windows with use left above the floor."""
-    return reading == UNMETERED or (
+    """A harness setup can take as the AI: unmetered, windows with use left above the floor, or a read
+    still running (SLOW) — claude's probe can outlast FUEL_TIMEOUT and setup's sign-in pass gives SLOW the
+    benefit of the doubt. Only a definite answer (a reason string, None, or windows at the floor) is unusable."""
+    return reading is SLOW or reading == UNMETERED or (
         isinstance(reading, list) and not any(w['left_pct'] <= floor for w in reading))
 
 

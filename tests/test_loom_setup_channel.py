@@ -2184,6 +2184,27 @@ def test_one_found_but_unusable_harness_gives_screen_a_not_the_doors(
     assert not (home.root / 'loom' / 'preferences.toml').exists()
 
 
+def test_a_slow_fuel_read_keeps_claude_listed_and_ticked(
+        tmp_path, monkeypatch, capsys, no_harness_on_path):
+    """Claude's usage probe can outlast FUEL_TIMEOUT on first setup: SLOW is the benefit of the doubt, not
+    'not signed in', so claude is listed and ticked and Screen A is not shown."""
+    from brr.loom.runtime.adapters import default_body, parse_body
+    home = home_at(tmp_path)
+    monkeypatch.setattr('brr.loom.runtime.service._defaults', no_harness_on_path)
+    monkeypatch.setattr(setup_channel.shutil, 'which', lambda name: '/bin/claude' if name == 'claude' else None)
+    monkeypatch.setattr(setup_channel, '_read_fuel',
+                        lambda root, shells, read, timeout=setup_channel.FUEL_TIMEOUT:
+                        {shell: setup_channel.SLOW for shell in shells})
+    monkeypatch.setattr('sys.stdin', _tty('\n'))
+    assert setup_channel._choose_body(home)
+    out = capsys.readouterr().out
+    assert "1. claude: found, couldn't check that it is signed in and has use left" in out
+    assert 'No AI here is signed in with use left yet' not in out
+    assert '1. Install Antigravity and sign in with Google to start free   (default)' not in out
+    assert '✓ claude' in out
+    assert parse_body(default_body(home))[0] == 'claude'
+
+
 def test_screen_a_comes_back_when_no_harness_is_usable(
         tmp_path, monkeypatch, capsys, no_harness_on_path):
     """Every found harness unusable: Screen A replaces the order menu, no tick is printed."""
