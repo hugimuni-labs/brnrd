@@ -1,0 +1,41 @@
+#!/usr/bin/env python3
+import json
+import os
+import shlex
+import sys
+from pathlib import Path
+
+from brr.copilot_body import binary
+from brr.loom.runtime.home import atomic_write
+from brr.loom.runtime.port import wake_parts
+
+
+room, model = sys.argv[1:]
+room = Path(room)
+_, occasion = wake_parts(os.environ)
+stop_timeout = int(float(os.environ.get("BRNRD_STOP_TIMEOUT") or float(os.environ["BRNRD_WAIT"]) + 60))
+translator = Path(__file__).resolve().with_name("hook")
+events = {}
+for name, timeout in (
+    ("SessionStart", 60), ("PreToolUse", 60), ("PostToolUse", 60),
+    ("PostToolUseFailure", 60), ("Stop", stop_timeout),
+):
+    command = shlex.join([sys.executable, str(translator), name, str(timeout - 5)])
+    handler = {"type": "command", "command": command, "timeoutSec": timeout}
+    if name in {"PreToolUse", "PostToolUse", "PostToolUseFailure"}:
+        handler["matcher"] = ".*"
+    events[name] = [handler]
+atomic_write(room / ".github" / "hooks" / "brnrd.json",
+             json.dumps({"version": 1, "hooks": events}) + "\n")
+
+exe = binary()
+args = ["-p", occasion, "--output-format", "json", "--trust-folder", "--no-auto-update"]
+if model:
+    args.extend(["--model", model])
+# brnrd's shell carries the forge bot token; Copilot policy refuses it and it
+# would shadow the person's stored copilot login. Keep COPILOT_GITHUB_TOKEN.
+env = dict(os.environ)
+env.pop("GH_TOKEN", None)
+env.pop("GITHUB_TOKEN", None)
+os.chdir(room)
+os.execvpe(exe, [exe, *args], env)

@@ -242,6 +242,9 @@ def _windows(home: Path, shell: str) -> list[dict] | None:
     elif shell == "agy":
         from brr.agy_body import find_binary
         found = find_binary()
+    elif shell == "copilot":
+        from brr.copilot_body import find_binary
+        found = find_binary()
     else:
         found = shutil.which(shell)
     if found is None:

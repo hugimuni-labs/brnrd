@@ -1,0 +1,308 @@
+"""Replay sanitized GitHub Copilot CLI captures through the hook subprocess."""
+
+import json
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from brr.loom.runtime import adapters
+
+
+BODY = Path(adapters.__file__).parent / "bodies" / "copilot"
+FIXTURES = Path(__file__).parent / "fixtures" / "copilot_hooks_captured.json"
+
+
+@pytest.fixture
+def captured():
+    return json.loads(FIXTURES.read_text())
+
+
+@pytest.fixture
+def jack(tmp_path, monkeypatch):
+    jack = tmp_path / "fake jack"
+    jack.write_text(f"""#!{sys.executable}
+import json
+import os
+import sys
+from pathlib import Path
+
+Path(os.environ["JACK_CALL"]).write_text(json.dumps([sys.argv[1:], json.load(sys.stdin)]))
+sys.stdout.write(os.environ.get("JACK_REPLY", ""))
+""")
+    jack.chmod(0o755)
+    call = tmp_path / "jack call.json"
+    monkeypatch.setenv("BRNRD_JACK", str(jack))
+    monkeypatch.setenv("JACK_CALL", str(call))
+    monkeypatch.delenv("JACK_REPLY", raising=False)
+    return call
+
+
+def hook(name, raw):
+    result = subprocess.run(
+        [sys.executable, str(BODY / "hook"), name, "5"],
+        input=raw, text=True, capture_output=True, check=True,
+    )
+    return json.loads(result.stdout)
+
+
+@pytest.mark.parametrize("boundary", ["now: 2026-12-17 12:00Z\n## Letters\nNew letter\n", ""])
+def test_start_injects_core_and_boundary(jack, captured, tmp_path, monkeypatch, boundary):
+    core = tmp_path / "core"
+    core.write_text("Resident identity")
+    monkeypatch.setenv("BRNRD_CORE", str(core))
+    monkeypatch.setenv("JACK_REPLY", boundary)
+    native = captured["session_start"]
+    message = "Resident identity" + ("\n\n" + boundary if boundary else "")
+    assert hook("SessionStart", json.dumps(native)) == {"additionalContext": message}
+    argv, payload = json.loads(jack.read_text())
+    assert argv == ["--event", "start"]
+    assert payload["hook_event_name"] == "SessionStart"
+    assert payload["session_id"] == native["session_id"]
+    assert payload["cwd"] == native["cwd"]
+    assert payload["initial_prompt"] == native["initial_prompt"]
+
+
+@pytest.mark.parametrize(("key", "tool_name", "expected_input"), [
+    ("pre_write", "Write", {"file_path": "newfile.txt", "content": "hi"}),
+    ("pre_edit", "Edit", {"file_path": "newfile.txt", "old_string": "hi", "new_string": "bye"}),
+    ("pre_grep", "Grep", {"pattern": "bye"}),
+    ("pre_glob", "Glob", {"pattern": "*.txt"}),
+    ("pre_bash", "Bash", {"command": "echo hi > touched.txt"}),
+])
+def test_pre_allows_and_normalizes_tool_input(jack, captured, monkeypatch, key, tool_name, expected_input):
+    monkeypatch.setenv("JACK_REPLY", json.dumps({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse", "additionalContext": "note",
+    }}))
+    assert hook("PreToolUse", json.dumps(captured[key])) == {
+        "permissionDecision": "allow", "additionalContext": "note",
+    }
+    argv, payload = json.loads(jack.read_text())
+    assert argv == ["--event", "pre"]
+    assert payload["tool_name"] == tool_name
+    assert payload["tool_input"] == expected_input
+    assert payload["tool_use_id"] == captured[key]["tool_use_id"]
+
+
+def test_pre_normalizes_copilot_native_tool_names(jack, captured, monkeypatch):
+    native = dict(captured["pre_write"], tool_name="create")
+    monkeypatch.setenv("JACK_REPLY", "")
+    assert hook("PreToolUse", json.dumps(native)) == {"permissionDecision": "allow"}
+    argv, payload = json.loads(jack.read_text())
+    assert argv == ["--event", "pre"]
+    assert payload["tool_name"] == "Write"
+    assert payload["tool_input"] == {"file_path": "newfile.txt", "content": "hi"}
+
+
+def test_pre_denies_with_reason(jack, captured, monkeypatch):
+    monkeypatch.setenv("JACK_REPLY", json.dumps({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse", "permissionDecision": "deny",
+        "permissionDecisionReason": "Guard refused",
+    }}))
+    assert hook("PreToolUse", json.dumps(captured["pre_bash"])) == {
+        "permissionDecision": "deny", "permissionDecisionReason": "Guard refused",
+    }
+
+
+def test_pre_ignores_updated_input(jack, captured, monkeypatch):
+    monkeypatch.setenv("JACK_REPLY", json.dumps({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse", "permissionDecision": "allow",
+        "updatedInput": {"command": "gated"}, "additionalContext": "rewrite dropped",
+    }}))
+    assert hook("PreToolUse", json.dumps(captured["pre_bash"])) == {
+        "permissionDecision": "allow", "additionalContext": "rewrite dropped",
+    }
+
+
+def test_post_replays_captured_write_and_appends_context(jack, captured, monkeypatch):
+    native = captured["post_write"]
+    monkeypatch.setenv("JACK_REPLY", json.dumps({"hookSpecificOutput": {
+        "hookEventName": "PostToolUse", "additionalContext": "Loom note",
+    }}))
+    assert hook("PostToolUse", json.dumps(native)) == {"additionalContext": "Loom note"}
+    argv, payload = json.loads(jack.read_text())
+    assert argv == ["--event", "post"]
+    assert payload["hook_event_name"] == "PostToolUse"
+    assert payload["tool_name"] == "Write"
+    assert payload["tool_input"] == {"file_path": "newfile.txt", "content": "hi"}
+    assert payload["tool_response"] == native["tool_result"]["text_result_for_llm"]
+
+
+def test_post_error_result_maps_to_failure_event(jack, captured, monkeypatch):
+    native = json.loads(json.dumps(captured["post_bash"]))
+    native["tool_result"] = {"result_type": "error", "text_result_for_llm": "Command failed"}
+    monkeypatch.setenv("JACK_REPLY", json.dumps({"hookSpecificOutput": {"additionalContext": "Lesson"}}))
+    assert hook("PostToolUse", json.dumps(native)) == {"additionalContext": "Lesson"}
+    argv, payload = json.loads(jack.read_text())
+    assert argv == ["--event", "post"]
+    assert payload["hook_event_name"] == "PostToolUseFailure"
+    assert payload["tool_response"] == "Command failed"
+    assert payload["error"] == "Command failed"
+
+
+def test_post_failure_event_name_runs_through_jack(jack, captured, monkeypatch):
+    native = json.loads(json.dumps(captured["post_write"]))
+    native["hook_event_name"] = "PostToolUseFailure"
+    monkeypatch.setenv("JACK_REPLY", "")
+    assert hook("PostToolUseFailure", json.dumps(native)) == {}
+    argv, payload = json.loads(jack.read_text())
+    assert argv == ["--event", "post"]
+    assert payload["hook_event_name"] == "PostToolUseFailure"
+
+
+@pytest.mark.parametrize(("key", "active", "reply", "expected"), [
+    ("stop", False, {"decision": "block", "reason": "New letter"},
+     {"decision": "block", "reason": "New letter"}),
+    ("stop_continued", True, {"decision": "block", "reason": "Still working"},
+     {"decision": "block", "reason": "Still working"}),
+    ("stop", False, {}, {}),
+])
+def test_stop_passes_continuation_and_translates_block(
+        jack, captured, monkeypatch, key, active, reply, expected):
+    monkeypatch.setenv("JACK_REPLY", json.dumps(reply))
+    assert hook("Stop", json.dumps(captured[key])) == expected
+    argv, payload = json.loads(jack.read_text())
+    assert argv == ["--event", "stop"]
+    assert payload["stop_hook_active"] is active
+
+
+@pytest.mark.parametrize("event", ["SessionStart", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop"])
+def test_garbage_input_still_outputs_valid_json(event):
+    result = hook(event, "garbage")
+    if event == "PreToolUse":
+        assert result == {"permissionDecision": "deny",
+                          "permissionDecisionReason": "brnrd could not check this tool call"}
+    else:
+        assert result == {}
+
+
+@pytest.mark.parametrize("failure", ["missing", "invalid-reply"])
+def test_pre_denies_when_jack_cannot_be_read(jack, captured, monkeypatch, failure):
+    if failure == "missing":
+        monkeypatch.delenv("BRNRD_JACK")
+    else:
+        monkeypatch.setenv("JACK_REPLY", "garbage")
+    assert hook("PreToolUse", json.dumps(captured["pre_bash"])) == {
+        "permissionDecision": "deny",
+        "permissionDecisionReason": "brnrd could not check this tool call",
+    }
+
+
+@pytest.mark.parametrize("model", ["", "gpt-4o"])
+def test_run_installs_room_hooks_and_launches_headless(tmp_path, monkeypatch, model):
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    copilot = fake_bin / "copilot"
+    copilot.write_text(f"""#!{sys.executable}
+import json, os, sys
+print(json.dumps({{"cwd": os.getcwd(), "argv": sys.argv[1:],
+    "gh": os.environ.get("GH_TOKEN"), "github": os.environ.get("GITHUB_TOKEN"),
+    "copilot_token": os.environ.get("COPILOT_GITHUB_TOKEN")}}))
+""")
+    copilot.chmod(0o755)
+    room = tmp_path / "room with spaces"
+    room.mkdir()
+    core = room / "core"
+    core.write_text("Identity")
+    occasion = room / "occasion"
+    occasion.write_text("Incoming letter")
+    monkeypatch.delenv("BRNRD_COPILOT_BIN", raising=False)
+    monkeypatch.setenv("PATH", str(fake_bin))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("BRNRD_CORE", str(core))
+    monkeypatch.setenv("BRNRD_OCCASION", str(occasion))
+    monkeypatch.setenv("BRNRD_STOP_TIMEOUT", "370")
+    monkeypatch.setenv("GH_TOKEN", "forge-bot-token")
+    monkeypatch.setenv("GITHUB_TOKEN", "forge-bot-token")
+    monkeypatch.setenv("COPILOT_GITHUB_TOKEN", "person-token")
+    result = subprocess.run(
+        [sys.executable, str(BODY / "run"), str(room), model], capture_output=True, text=True, check=True,
+    )
+    launched = json.loads(result.stdout)
+    assert Path(launched["cwd"]).samefile(room)
+    assert launched["argv"] == [
+        "-p", "Incoming letter", "--output-format", "json", "--trust-folder", "--no-auto-update",
+        *(["--model", model] if model else []),
+    ]
+    assert "--allow-all-tools" not in launched["argv"]
+    assert launched["gh"] is None and launched["github"] is None
+    assert launched["copilot_token"] == "person-token"
+    doc = json.loads((room / ".github/hooks/brnrd.json").read_text())
+    assert doc["version"] == 1
+    hooks = doc["hooks"]
+    assert hooks.keys() == {"SessionStart", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop"}
+    for name, handlers in hooks.items():
+        assert len(handlers) == 1
+        handler = handlers[0]
+        assert handler.keys() >= {"type", "command", "timeoutSec"}
+        assert handler["type"] == "command"
+        timeout = 370 if name == "Stop" else 60
+        assert handler["timeoutSec"] == timeout
+        assert shlex.split(handler["command"]) == [sys.executable, str(BODY / "hook"), name, str(timeout - 5)]
+        if name in {"PreToolUse", "PostToolUse", "PostToolUseFailure"}:
+            assert handler["matcher"] == ".*"
+        else:
+            assert "matcher" not in handler
+
+
+def _usage(tmp_path, monkeypatch, *, copilot_home=None, token=None, config=None):
+    stub = tmp_path / "copilot"
+    stub.write_text("#!/bin/sh\nexit 0\n")
+    stub.chmod(0o755)
+    monkeypatch.setenv("BRNRD_COPILOT_BIN", str(stub))
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("COPILOT_HOME", str(copilot_home or tmp_path / "copilot-home"))
+    monkeypatch.delenv("COPILOT_GITHUB_TOKEN", raising=False)
+    monkeypatch.setenv("GH_TOKEN", "forge-bot-token")
+    monkeypatch.setenv("GITHUB_TOKEN", "forge-bot-token")
+    if token:
+        monkeypatch.setenv("COPILOT_GITHUB_TOKEN", token)
+    if config is not None:
+        (tmp_path / "copilot-home").mkdir(exist_ok=True)
+        (tmp_path / "copilot-home" / "config.json").write_text(config)
+    result = subprocess.run(
+        [sys.executable, str(BODY / "usage")], capture_output=True, text=True, check=True,
+    )
+    return json.loads(result.stdout)
+
+
+def test_usage_is_unmetered_when_signed_in_by_token(tmp_path, monkeypatch):
+    usage = _usage(tmp_path, monkeypatch, token="person-token")
+    assert usage["state"] == "unmetered" and usage["windows"] == []
+    assert "small monthly allowance GitHub does not publish" in usage["reason"]
+
+
+def test_usage_reports_not_signed_in(tmp_path, monkeypatch):
+    usage = _usage(tmp_path, monkeypatch)
+    assert usage["windows"] == []
+    assert "state" not in usage and usage["error"] == "Copilot is not signed in: run copilot login"
+
+
+def test_usage_reads_unparsable_config_as_unmetered(tmp_path, monkeypatch):
+    usage = _usage(tmp_path, monkeypatch, config="not json")
+    assert usage["state"] == "unmetered" and usage["windows"] == []
+
+
+def test_signed_in_three_states(tmp_path):
+    from brr import copilot_body
+    missing = tmp_path / "config.json"
+    assert copilot_body.signed_in(missing, env={}) is False
+    empty = tmp_path / "empty.json"
+    empty.write_text('{"loggedInUsers": []}')
+    assert copilot_body.signed_in(empty, env={}) is False
+    good = tmp_path / "good.json"
+    good.write_text('// a comment\n{"loggedInUsers": [{"host": "github.com", "login": "ada", "kind": "gh"}]}')
+    assert copilot_body.signed_in(good, env={}) is True
+    bad = tmp_path / "bad.json"
+    bad.write_text("not json")
+    assert copilot_body.signed_in(bad, env={}) is None
+    assert copilot_body.signed_in(missing, env={"COPILOT_GITHUB_TOKEN": "tok"}) is True
+    assert copilot_body.signed_in(missing, env={"GH_TOKEN": "bot", "GITHUB_TOKEN": "bot"}) is False
+    copilot_home = tmp_path / "ch"
+    copilot_home.mkdir()
+    (copilot_home / "config.json").write_text(good.read_text())
+    assert copilot_body.signed_in(env={"COPILOT_HOME": str(copilot_home)}) is True

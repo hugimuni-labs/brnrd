@@ -1071,6 +1071,9 @@ def _has_binary(shell):
     if shell == 'agy':
         from brr.agy_body import find_binary
         return bool(find_binary())
+    if shell == 'copilot':
+        from brr.copilot_body import find_binary
+        return bool(find_binary())
     return bool(shutil.which(shell))
 
 
@@ -1086,6 +1089,7 @@ def _say_install(shell: str, doing: bool = False) -> None:
 UNMETERED_NOTES = {
     'opencode': 'free models: no account, a daily request limit',
     'agy': 'free with a Google account: a weekly limit',
+    'copilot': 'Copilot Free has a small monthly allowance GitHub does not publish',
 }
 
 
@@ -1233,6 +1237,8 @@ OPENCODE_FREE_CHOICE = 'opencode/opencode/deepseek-v4.1-flash-free'
 AGY_INSTALL = 'curl -fsSL https://antigravity.google/cli/install.sh | bash'
 #: Body choice written on the free Antigravity start: the agy body, its own model pick.
 AGY_CHOICE = 'agy'
+#: The GitHub Copilot CLI install line (github.com/github/copilot-cli README, read 2026-12-17 11:46Z).
+COPILOT_INSTALL = 'curl -fsSL https://gh.io/copilot-install | PREFIX="$HOME/.local" bash'
 #: The day every price below was read from the providers' own pages; printed beside them.
 FUEL_READ_DATE = '2026-12-16'
 #: The day the install lines below were read from each provider's own page; printed beside them.
@@ -1244,6 +1250,7 @@ INSTALL_LINES: dict[str, tuple[str, str, str]] = {
     'codex': ('curl -fsSL https://chatgpt.com/codex/install.sh | sh',
               'developers.openai.com/codex/cli', FUEL_INSTALL_READ_DATE),
     'agy': (AGY_INSTALL, 'antigravity.google/docs/getting-started', FUEL_INSTALL_READ_DATE),
+    'copilot': (COPILOT_INSTALL, 'github.com/github/copilot-cli', FUEL_INSTALL_READ_DATE),
     'opencode': (OPENCODE_INSTALL, 'opencode.ai/docs', FUEL_INSTALL_READ_DATE),
 }
 
@@ -1343,6 +1350,71 @@ def _run_agy_login(exe: str, *, no_browser: bool = False) -> None:
         pass
 
 
+def _install_copilot():
+    """Install GitHub Copilot CLI and read its version back; return ``(exe, version)`` or raise ValueError."""
+    from brr import copilot_body
+    try:
+        done = _run_installer(COPILOT_INSTALL)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ValueError(str(exc) or type(exc).__name__) from None
+    if done.returncode != 0:
+        lines = (done.stderr or done.stdout or '').strip().splitlines() or ['the installer failed']
+        raise ValueError(lines[-1])
+    exe = copilot_body.find_binary()
+    if not exe:
+        raise ValueError('the installer finished but copilot was not found')
+    reported = copilot_body.probe_version(exe)
+    version = copilot_body.version_of(reported)
+    if not version:
+        raise ValueError(f'copilot did not report a version ({reported or "no version"})')
+    return exe, version
+
+
+def _run_copilot_login(exe: str) -> None:
+    """Run ``copilot login`` with this terminal attached: browser/loopback, or a device code when headless."""
+    try:
+        subprocess.run([exe, 'login'], timeout=300)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def _copilot_start(home) -> BodyChoice:
+    """Screen A choice 3: install Copilot CLI, run its GitHub sign-in, check it again, put it first."""
+    from brr import copilot_body
+    if not _has_binary('copilot'):
+        _say_install('copilot', doing=True)
+        try:
+            exe, version = _install_copilot()
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            print(f"  {style.cross()} GitHub Copilot could not be installed ({exc}). It needs the network once: "
+                  "run the command above by hand, or pick 2 to start on OpenCode instead.")
+            return BodyChoice(False)
+        _ok(f"GitHub Copilot {version} installed")
+    else:
+        exe = copilot_body.find_binary()
+    state = copilot_body.signed_in()
+    if state is not True:
+        print('     Sign in with your GitHub account: a browser tab or device code opens; finish there and come back.')
+        _run_copilot_login(exe)
+        state = copilot_body.signed_in()
+    if state is None:
+        print(f"  {style.cross()} Could not check whether GitHub Copilot is signed in (its config file could not "
+              "be read). Pick 2 to start on OpenCode's free models instead, or run `copilot login` and then "
+              "`brnrd setup ai`.")
+        return BodyChoice(False)
+    if state is False:
+        print(f"  {style.cross()} GitHub Copilot is not signed in yet. Pick 2 to start on OpenCode's free models "
+              "instead, or run `copilot login` and then `brnrd setup ai`.")
+        return BodyChoice(False)
+    _ok('GitHub Copilot is signed in')
+    if not _check_fuel(home, 'copilot', label='GitHub Copilot', prefer=True):
+        print(f"  {style.cross()} GitHub Copilot is signed in, but its fuel check failed: "
+              "pick 2 to start on OpenCode's free models instead.")
+        return BodyChoice(False)
+    _ok('brnrd will think with GitHub Copilot')
+    return BodyChoice(True)
+
+
 def _agy_start(home) -> BodyChoice:
     """Screen A choice 1: install Antigravity, run its Google sign-in, check it again, put it first."""
     from brr import agy_body
@@ -1394,7 +1466,7 @@ def _opencode_start(home) -> BodyChoice:
         _exe, version = _install_opencode()
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
         print(f"  {style.cross()} OpenCode could not be installed ({exc}). It needs the network once: "
-              "run the command above by hand, or pick 3 to use an AI you have.")
+              "run the command above by hand, or pick 4 to use an AI you have.")
         return BodyChoice(False)
     _ok(f"OpenCode {version} installed")
     _ok("brnrd will think with OpenCode's free models (no account, no card)")
@@ -1405,7 +1477,7 @@ def _opencode_start(home) -> BodyChoice:
 
 def _free_start(home) -> BodyChoice:
     """Screen A: no AI is installed yet. Offer Antigravity (Google sign-in) first, OpenCode free second,
-    the paid list, or skip."""
+    GitHub Copilot third, the paid list, or skip."""
     if not _interactive():
         return BodyChoice(False)
     from .adapters import default_order
@@ -1418,28 +1490,37 @@ def _free_start(home) -> BodyChoice:
     while True:
         print('  1. Install Antigravity and sign in with Google to start free   (default)')
         print('  2. Install OpenCode and start free (no account, no card)')
-        print('  3. I have Claude, ChatGPT or another AI to connect')
-        print('  4. Skip AI for now')
+        print('  3. I have GitHub Copilot: install its CLI and sign in with GitHub')
+        print('     Copilot works on any plan; Copilot Free has a small monthly allowance GitHub does not publish.')
+        print('  4. I have Claude, ChatGPT or another AI to connect')
+        print('  5. Skip AI for now')
         answer = _ask('Choose', '1')
         if answer == '1':
             choice = _agy_start(home)
             if choice:
                 return choice
-            print(f"  {style.dot()} Pick 2 to start on OpenCode's free models instead, or 4 to skip.")
+            print(f"  {style.dot()} Pick 2 to start on OpenCode's free models instead, or 5 to skip.")
             print()
             continue
         if answer == '2':
             return _opencode_start(home)
         if answer == '3':
+            choice = _copilot_start(home)
+            if choice:
+                return choice
+            print(f"  {style.dot()} Pick 2 to start on OpenCode's free models instead, or 5 to skip.")
+            print()
+            continue
+        if answer == '4':
             for shell in default_order():
                 print(f"    {style.dim('·')} {shell}: {style.dim('not installed')}")
             _fuel_step(home)
             ready = [shell for shell in default_order() if _has_binary(shell)]
             readings = _read_fuel(home.root, ready, _windows)
             return BodyChoice(any(_readings_ok(readings.get(shell)) for shell in ready), fuel_shown=True)
-        if answer == '4':
+        if answer == '5':
             return BodyChoice(False)
-        print(f"  {style.dot()} Type 1, 2, 3 or 4.")
+        print(f"  {style.dot()} Type 1, 2, 3, 4 or 5.")
 
 
 def _now_fuel(home) -> str:
@@ -1456,6 +1537,9 @@ def _now_fuel(home) -> str:
         return 'OpenCode free models — $0, no account, no card, a daily request limit.'
     if shell == 'agy':
         return 'Antigravity — free with your Google account, a weekly limit on the free plan.'
+    if shell == 'copilot':
+        return ('GitHub Copilot — any plan includes the CLI; Copilot Free has a small monthly allowance '
+                'GitHub does not publish.')
     row = next((row for row in FUEL_ROWS if row.shell == shell and row.kind == 'sign-in'), None)
     return f"{row.name} — {row.note}" if row else shell
 
@@ -1618,6 +1702,7 @@ def _sign_in_command(shell, reason):
         'codex': 'run codex login',
         'grok': 'run grok login',
         'agy': 'run agy login',
+        'copilot': 'run copilot login',
         'opencode': 'run brnrd setup ai',
     }.get(shell, f'sign in to {shell}')
 
