@@ -55,10 +55,15 @@ def version_of(reported: str) -> str:
     return match.group(0) if match else ""
 
 
-def signed_in(exe: str) -> bool:
-    """``agy login --status`` exits 0 when this machine is signed in to a Google account."""
+#: Seconds to wait for ``agy login --status`` before the sign-in state is unknown.
+LOGIN_STATUS_TIMEOUT = 8
+
+
+def signed_in(exe: str, timeout: float | None = None) -> bool | None:
+    """``agy login --status`` exits 0 when signed in; None when the check itself could not finish."""
     try:
-        done = subprocess.run([exe, "login", "--status"], capture_output=True, text=True, timeout=8)
+        done = subprocess.run([exe, "login", "--status"], capture_output=True, text=True,
+                              timeout=LOGIN_STATUS_TIMEOUT if timeout is None else timeout)
     except (OSError, subprocess.SubprocessError):
-        return False
+        return None
     return done.returncode == 0

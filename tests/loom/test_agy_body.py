@@ -239,3 +239,12 @@ def test_usage_reports_not_signed_in(tmp_path, monkeypatch):
     usage = json.loads(result.stdout)
     assert usage["windows"] == []
     assert "state" not in usage and usage["error"] == "Antigravity is not signed in: run agy login"
+
+
+def test_signed_in_is_none_when_the_status_check_times_out(tmp_path, monkeypatch):
+    from brr import agy_body
+    stub = tmp_path / "agy"
+    stub.write_text("#!/bin/sh\nsleep 5\nexit 0\n")
+    stub.chmod(0o755)
+    monkeypatch.setattr(agy_body, "LOGIN_STATUS_TIMEOUT", 0.3)
+    assert agy_body.signed_in(str(stub)) is None

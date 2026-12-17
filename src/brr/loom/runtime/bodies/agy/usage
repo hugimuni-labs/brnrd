@@ -4,8 +4,9 @@ from brr.loom.runtime.usage import print_windows
 
 # Headless reports per-run tokens, without a remaining allowance or reset.
 # The free plan runs on a Google sign-in: without one there is no fuel to read.
+# A check that could not finish (None) reads as unmetered: an unread state is not a sign-out.
 exe = find_binary()
-if exe and not signed_in(exe):
+if exe and signed_in(exe) is False:
     print_windows([], error="Antigravity is not signed in: run agy login")
 else:
     print_windows([], state="unmetered",

@@ -1357,14 +1357,22 @@ def _agy_start(home) -> BodyChoice:
         _ok(f"Antigravity {version} installed")
     else:
         exe = agy_body.find_binary()
-    if not agy_body.signed_in(exe):
+    state = agy_body.signed_in(exe)
+    if state is not True:
         print('     Sign in with your Google account: a browser tab opens; finish there and come back.')
         _run_agy_login(exe)
-    if not agy_body.signed_in(exe):
+        state = agy_body.signed_in(exe)
+    if state is not True:
         print('     If no browser opened, sign in with a link instead: one is printed here, open it')
         print('     and paste the code back.')
         _run_agy_login(exe, no_browser=True)
-    if not agy_body.signed_in(exe):
+        state = agy_body.signed_in(exe)
+    if state is None:
+        print(f"  {style.cross()} Could not check whether Antigravity is signed in (agy login --status did not "
+              "answer). Pick 2 to start on OpenCode's free models instead, or run `agy login` and then "
+              "`brnrd setup ai`.")
+        return BodyChoice(False)
+    if state is False:
         print(f"  {style.cross()} Antigravity is not signed in yet. Pick 2 to start on OpenCode's free models "
               "instead, or run `agy login` and then `brnrd setup ai`.")
         return BodyChoice(False)

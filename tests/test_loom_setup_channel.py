@@ -1933,6 +1933,38 @@ def test_screen_a_agy_sign_in_failure_offers_and_takes_the_opencode_fallback(
     assert default_body(home) == 'opencode/opencode/deepseek-v4.1-flash-free'
 
 
+def test_screen_a_agy_unreadable_sign_in_state_says_could_not_check_and_falls_back(
+        tmp_path, monkeypatch, capsys, no_harness_on_path):
+    """When agy login --status cannot be read (None), Screen A says it could not check and offers OpenCode free."""
+    from brr.loom.runtime.adapters import default_body
+    home = home_at(tmp_path)
+    _no_harness(monkeypatch)
+    monkeypatch.setattr('brr.loom.runtime.service._defaults', no_harness_on_path)
+    exe = _agy_stub(tmp_path)
+    stub = _opencode_stub(tmp_path)
+    logins = []
+
+    def login(exe, *, no_browser=False):
+        logins.append(no_browser)
+
+    def installer(command=setup_channel.OPENCODE_INSTALL, timeout=300):
+        if command == setup_channel.AGY_INSTALL:
+            monkeypatch.setattr('brr.agy_body.find_binary', lambda: str(exe))
+            return subprocess.CompletedProcess(command, 0, '', '')
+        monkeypatch.setattr('brr.opencode_body.find_binary', lambda: str(stub))
+        return subprocess.CompletedProcess(command, 0, '', '')
+
+    monkeypatch.setattr('brr.agy_body.signed_in', lambda exe: None)
+    monkeypatch.setattr(setup_channel, '_run_agy_login', login)
+    monkeypatch.setattr(setup_channel, '_run_installer', installer)
+    monkeypatch.setattr('sys.stdin', _tty('1\n2\n'))
+    assert setup_channel._choose_body(home)
+    out = capsys.readouterr().out
+    assert logins == [False, True]
+    assert '✗ Could not check whether Antigravity is signed in' in out
+    assert default_body(home) == 'opencode/opencode/deepseek-v4.1-flash-free'
+
+
 def test_screen_a_refuses_an_opencode_series_other_than_2_5(tmp_path, monkeypatch, capsys, no_harness_on_path):
     home = home_at(tmp_path)
     _no_harness(monkeypatch)
