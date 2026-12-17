@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -114,6 +115,20 @@ def test_failed_probe_row_shows_stale_with_age_on_the_strip(tmp_path):
     assert row["error"] == "fails"
     assert row["gauges"][0] == {"window": "session", "left_pct": 84}
     assert row["read_at"] == snapshot._iso(read_at)
+
+
+def test_lapsing_fuel_marks_a_failed_probes_kept_windows_stale(tmp_path):
+    home = Home(tmp_path)
+    now = time.time()
+    _reading(tmp_path, "claude", {
+        "at": now - 900,
+        "windows": [{"name": "session", "left_pct": 84,
+                     "resets_at": datetime.fromtimestamp(now + 3600, timezone.utc).isoformat()}],
+        "error": "probe timed out after 25s",
+    })
+    line = usage.lapsing_fuel(home)
+    assert "claude stale, read 15m ago" in line
+    assert "session 84%" not in line
 
 
 def test_unmetered_reads_no_usage_readout_with_reason_for_hover(tmp_path):

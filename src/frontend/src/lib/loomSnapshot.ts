@@ -44,11 +44,34 @@ export interface LoomShell {
 	// The collector's safe failure word, and why a shell has no usage readout.
 	error?: string;
 	reason?: string;
+	// A paid tank row (the key): spent today, its daily cap when one is set, and the cap reset.
+	tank?: string;
+	spent_usd?: number;
+	cap_usd?: number;
+	resets_at?: string;
 	// When the usage file was read, and the short-window pace sentence when the file has a session window.
 	read_at?: string;
 	pace?: string;
 	// Present only when this engine's initiative share is not 100.
 	initiative_share?: number;
+}
+
+/** "3.20 of 10 USD", or "3.20 USD · no cap" when no daily cap is set. */
+export function keyFuelWords(spentUsd: number | undefined, capUsd: number | undefined): string {
+	const spent = (spentUsd ?? 0).toFixed(2);
+	if (typeof capUsd !== 'number') return `${spent} USD · no cap`;
+	const cap = Number.isInteger(capUsd) ? String(capUsd) : String(Number(capUsd.toFixed(2)));
+	return `${spent} of ${cap} USD`;
+}
+
+/** Percent of the daily cap spent, clamped to 0..100; null when no cap is set. */
+export function keyFuelFill(
+	spentUsd: number | undefined,
+	capUsd: number | undefined
+): number | null {
+	if (typeof capUsd !== 'number') return null;
+	if (capUsd <= 0) return 100;
+	return Math.max(0, Math.min(100, ((spentUsd ?? 0) / capUsd) * 100));
 }
 
 export interface LoomBodies {

@@ -19,6 +19,7 @@ import type {
 import { byAt, dated, time } from './text.ts';
 import type { Held } from './cache.ts';
 import type { View } from '../views.gen.ts';
+import { keyFuelWords } from '../loomSnapshot.ts';
 
 export const BASE = '/v1/loom';
 
@@ -113,7 +114,11 @@ export function headerFuel(fuel: Fuel[] | undefined): string {
 		.map((f) => {
 			const gauges = (f.gauges ?? []).map((g) => `${g.window} ${g.left_pct}%`).join(' ');
 			const word =
-				gauges || (f.state === 'unmetered' && !f.error ? 'no usage readout' : '') || f.error || '';
+				(f.tank === 'key' ? keyFuelWords(f.spent_usd, f.cap_usd) : '') ||
+				gauges ||
+				(f.state === 'unmetered' && !f.error ? 'no usage readout' : '') ||
+				f.error ||
+				'';
 			const share =
 				typeof f.initiative_share === 'number' && f.initiative_share !== 100
 					? ` share ${f.initiative_share}%`
@@ -216,6 +221,7 @@ export function bodyWords(choice: string): string {
 
 function fuelWords(row: Fuel | undefined): string {
 	if (!row) return 'fuel unknown';
+	if (row.tank === 'key') return keyFuelWords(row.spent_usd, row.cap_usd);
 	if (row.state === 'credits') return 'on credits';
 	if (row.gauges?.length)
 		return row.gauges.map((g) => `${g.window} ${g.left_pct}% left`).join(', ');

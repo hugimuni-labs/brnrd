@@ -1993,7 +1993,11 @@ class Parts:
         return self.looked[1]
 
     def _usage_stamp(self) -> tuple:
-        """``(name, mtime_ns, size)`` for each ``loom/usage/*.json``. The status line reads these files at each wake."""
+        """``(name, mtime_ns, size)`` for each ``loom/usage/*.json`` and each key-tank transcript file.
+
+        The status line reads the usage files at each wake; the key row also moves
+        when a key request appends to its room's transcript.
+        """
         directory = self.home.root / "loom" / "usage"
         if not directory.is_dir():
             return ()
@@ -2004,7 +2008,8 @@ class Parts:
             except OSError:
                 continue
             found.append((path.name, st.st_mtime_ns, st.st_size))
-        return tuple(found)
+        from . import tanks
+        return (*found, *tanks.key_transcript_stamp(self.home))
 
     def _fuel_rows(self, index: dict) -> list:
         from .snapshot import _fuel
