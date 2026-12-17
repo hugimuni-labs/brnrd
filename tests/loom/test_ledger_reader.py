@@ -222,3 +222,32 @@ def test_cold_scan_splits_no_line_list_and_keeps_partial_tail_unparsed(tmp_path)
     with path.open('ab') as handle:
         handle.write(second[12:])
     assert [f.id for f in LedgerReader().read(home)] == ['one', 'two']
+
+
+def test_writer_index_cold_refresh_decodes_only_the_newest_compact_renewal(tmp_path, monkeypatch):
+    from brr.loom.runtime import ledger
+    from brr.loom.runtime.ledger import WriterIndex
+
+    def renewed(ident, gen, millis):
+        return (json.dumps(Fact(kind='router.renewed', by='loom:ae66', id=ident,
+                                data={'install': 'ae66', 'gen': gen, 'until': millis},
+                                hlc=(millis, 0, 'ae66')).row(),
+                           sort_keys=True, separators=(',', ':')) + '\n').encode()
+
+    home = Home(tmp_path)
+    home.facts_dir().joinpath('loom.jsonl').write_bytes(
+        renewed('r1a', 1, 1000) + renewed('r1b', 1, 2000)
+        + renewed('r2a', 2, 3000) + renewed('r2b', 2, 4000) + row('note'))
+    real = ledger.json.loads
+    decoded = []
+
+    def counted(raw):
+        decoded.append(raw)
+        return real(raw)
+
+    monkeypatch.setattr(ledger.json, 'loads', counted)
+    index = WriterIndex()
+    index.refresh(home.facts_dir())
+    assert sorted(index.existing) == ['note', 'r1b', 'r2b']
+    assert sorted(real(raw)['id'] for raw in decoded) == ['note', 'r1b', 'r2b']
+    assert index.clocks['ae66'] == (4000, 0)

@@ -632,6 +632,8 @@ class WriterIndex:
         stamps, additions = {}, []
         paths = sorted(directory.glob('*.jsonl'))
         repair = bool(set(self.stamps) - set(paths))
+        cold = not self.stamps
+        renewals = {}
         for path in paths:
             with path.open('rb') as handle:
                 stat = os.fstat(handle.fileno())
@@ -640,14 +642,41 @@ class WriterIndex:
                 if prior and prior[0] == stamp:
                     stamps[path] = prior
                     continue
+                if cold:
+                    # First append in a fresh process: stream complete lines
+                    # and decode only the newest router.renewed per
+                    # (install, gen). Its HLC still feeds the clock, and an
+                    # append never reuses a superseded renewal's id.
+                    offset = 0
+                    while True:
+                        line = handle.readline()
+                        if not line.endswith(b'\n'):
+                            break
+                        offset += len(line)
+                        body = line[:-1]
+                        if not body.strip():
+                            continue
+                        renewal = _renewal_winner(body)
+                        if renewal is not None:
+                            key, order = renewal
+                            old = renewals.get(key)
+                            if old is None or order > old[0]:
+                                renewals[key] = (order, body)
+                            continue
+                        additions.append(Fact.from_row(renamed(json.loads(body))))
+                    stamps[path] = (stamp, offset)
+                    continue
                 grows = prior and prior[0][:2] == stamp[:2] and stamp[2] > prior[0][2]
                 repair |= bool(prior and not grows)
                 offset = prior[1] if grows else 0
                 handle.seek(offset)
                 raw = handle.read()
-                complete = raw[:raw.rfind(b'\n') + 1]
-                additions.extend(Fact.from_row(renamed(json.loads(line))) for line in complete.splitlines() if line.strip())
+                complete = raw if raw.endswith(b'\n') else raw[:raw.rfind(b'\n') + 1]
+                additions.extend(_parse_lines(complete))
                 stamps[path] = (stamp, offset + len(complete))
+        if cold:
+            for _key, (_order, body) in renewals.items():
+                additions.append(Fact.from_row(renamed(json.loads(body))))
         if repair:
             additions = [f for path in paths for f in read_file(path)]
             existing, clocks = {}, {}
