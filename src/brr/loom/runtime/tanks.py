@@ -145,7 +145,7 @@ def note_usage(home, shell: str, gauge, now: float | None = None) -> None:
     atomic_write(path, json.dumps(state, sort_keys=True) + "\n")
 
 
-def spent_today(home, shell: str, tank: str, gauge=None, now: float | None = None) -> float:
+def spent_today(home, shell: str, tank: str, gauge=None, now: float | None = None, facts=None) -> float:
     """What this paid tank spent so far today (UTC), in dollars."""
     now = time.time() if now is None else now
     if tank == "key":
@@ -153,7 +153,7 @@ def spent_today(home, shell: str, tank: str, gauge=None, now: float | None = Non
         _day, start = _utc_day(now)
         # A folder that ran on the plan before a key lease must not bill those
         # earlier plan rows as key spend.
-        return spent_usd(home, f"{shell}-key", start, windows=key_lease_windows(home, shell))
+        return spent_usd(home, f"{shell}-key", start, windows=key_lease_windows(home, shell, facts=facts))
     day, _start = _utc_day(now)
     state = _read_state(home)
     entry = state.get(shell) if isinstance(state.get(shell), dict) else {}
@@ -226,17 +226,31 @@ def _fact_time(stamp) -> float | None:
         return None
 
 
+#: shell -> [cache key, facts view held alive, windows]; one view per shell avoids a full ledger read per strip.
+_KEY_WINDOWS: dict[str, list] = {}
+
+
 def key_lease_windows(home, shell: str, facts=None) -> dict[str, list[tuple[float, float | None]]]:
     """Per transcript folder, the ``[start, end)`` spans of its key-tank leases.
 
     A room can run on its plan and later on the key in the same folder after a
     molt; rows before the key lease's start are plan rows and do not count as
     key spend. A span ends where the next lease for that folder starts.
+    Callers that hold a ledger view pass it in; without one the ledger is read.
+    Windows are cached by ``(id(facts), lease rows)``, and each strand's folder
+    is resolved once.
     """
     from .ledger import kind_facts, read_facts
-    facts = read_facts(home) if facts is None else facts
+    if facts is None:
+        facts = read_facts(home)
+    rows = kind_facts(facts, "lease")
+    key = (id(facts), len(rows), str(home.root), shell)
+    cached = _KEY_WINDOWS.get(shell)
+    if cached is not None and cached[0] == key:
+        return cached[2]
+    folders: dict[str, str] = {}
     leases: dict[str, list[tuple[float, bool]]] = {}
-    for fact in kind_facts(facts, "lease"):
+    for fact in rows:
         data = fact.data
         if data.get("shell") != shell:
             continue
@@ -246,23 +260,28 @@ def key_lease_windows(home, shell: str, facts=None) -> dict[str, list[tuple[floa
         at = _fact_time(fact.at)
         if at is None:
             continue
-        try:
-            folder = _key_room_folder(home.room(strand))
-        except ValueError:
+        if strand not in folders:
+            try:
+                folders[strand] = _key_room_folder(home.room(strand))
+            except ValueError:
+                folders[strand] = ""
+        folder = folders[strand]
+        if not folder:
             continue
         leases.setdefault(folder, []).append((at, _lease_on_key(data)))
     windows: dict[str, list[tuple[float, float | None]]] = {}
-    for folder, rows in leases.items():
-        rows.sort(key=lambda row: row[0])
+    for folder, entries in leases.items():
+        entries.sort(key=lambda row: row[0])
         spans = []
-        for index, (start, on_key) in enumerate(rows):
+        for index, (start, on_key) in enumerate(entries):
             if not on_key:
                 continue
-            end = rows[index + 1][0] if index + 1 < len(rows) else None
+            end = entries[index + 1][0] if index + 1 < len(entries) else None
             if end is None or end > start:
                 spans.append((start, end))
         if spans:
             windows[folder] = spans
+    _KEY_WINDOWS[shell] = [key, facts, windows]
     return windows
 
 
@@ -305,7 +324,7 @@ def daily_cap(config) -> float | None:
     return None if cap is None else float(cap)
 
 
-def key_problem(home, shell: str, config, now: float | None = None) -> str | None:
+def key_problem(home, shell: str, config, now: float | None = None, facts=None) -> str | None:
     """Why the key tank cannot pay now, in words with the fix; None when it can."""
     if getattr(config, "allow_credits", "on") != "on":
         return ("credits are off in the loom config (allow_credits = off): "
@@ -320,16 +339,16 @@ def key_problem(home, shell: str, config, now: float | None = None) -> str | Non
     now = time.time() if now is None else now
     cap = daily_cap(config)
     if cap is not None:
-        spent = spent_today(home, shell, "key", None, now)
+        spent = spent_today(home, shell, "key", None, now, facts=facts)
         if spent >= cap:
             return (f"the key tank spent {spent:.2f} of {cap:g} USD today (daily cap reached): "
                     "brnrd runtime config set credit_daily_cap_usd N (or off to clear it)")
     return None
 
 
-def key_usable(home, shell: str, config, now: float | None = None) -> bool:
+def key_usable(home, shell: str, config, now: float | None = None, facts=None) -> bool:
     """The body's key tank can pay now: declared and supported, a key set, under its cap."""
-    return key_problem(home, shell, config, now) is None
+    return key_problem(home, shell, config, now, facts=facts) is None
 
 
 def native_problem(home, shell: str, gauge, config, now: float | None = None) -> str | None:
@@ -374,7 +393,7 @@ def tank_problem(home, shell: str, tank: str, gauge, config, now: float | None =
 KEY_LABELS = {"claude": "Anthropic API key"}
 
 
-def key_menu_words(home, shell: str, config, now: float | None = None) -> str | None:
+def key_menu_words(home, shell: str, config, now: float | None = None, facts=None) -> str | None:
     """``Anthropic API key · 3.10 of 10 USD today`` (or ``· 3.10 USD today · no daily cap``)."""
     tank = _tank(home, shell, "key")
     if tank is None or not tank.supported or not tank.env:
@@ -383,7 +402,7 @@ def key_menu_words(home, shell: str, config, now: float | None = None) -> str | 
         return None
     now = time.time() if now is None else now
     cap = daily_cap(config)
-    spent = spent_today(home, shell, "key", None, now)
+    spent = spent_today(home, shell, "key", None, now, facts=facts)
     label = KEY_LABELS.get(shell, f"{shell} API key")
     if cap is None:
         return f"{label} · {spent:.2f} USD today · no daily cap"
@@ -436,7 +455,7 @@ def key_transcript_stamp(home, shell: str = "claude") -> tuple:
     return tuple(found)
 
 
-def key_spend_row(home, shell: str, config, now: float | None = None) -> dict | None:
+def key_spend_row(home, shell: str, config, now: float | None = None, facts=None) -> dict | None:
     """The strip's key-tank reading: spent today, the cap when one is set, and its reset."""
     tank = _tank(home, shell, "key")
     if tank is None or not tank.supported or not tank.env:
@@ -445,7 +464,7 @@ def key_spend_row(home, shell: str, config, now: float | None = None) -> dict | 
         return None
     now = time.time() if now is None else now
     cap = daily_cap(config)
-    spent = round(spent_today(home, shell, "key", None, now), 4)
+    spent = round(spent_today(home, shell, "key", None, now, facts=facts), 4)
     row = {"spent_usd": spent}
     if cap is not None:
         row["cap_usd"] = cap

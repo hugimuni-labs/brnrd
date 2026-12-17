@@ -163,7 +163,7 @@ def _fuel_order(row: dict):
     return (3, 0.0, row["shell"]) if left is None else (0, -left, row["shell"])
 
 
-def _fuel(home: Home, cores: dict[str, list[str]], floor: float) -> list[dict]:
+def _fuel(home: Home, cores: dict[str, list[str]], floor: float, facts=None) -> list[dict]:
     """One row per shell the status line names, in name order.
 
     The status line pulls the seated shell forward; the board has no seat, so
@@ -212,7 +212,7 @@ def _fuel(home: Home, cores: dict[str, list[str]], floor: float) -> list[dict]:
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             continue
         state = ("stale" if failed or _past_reset(payload, now)
-                 else "credits" if on_credits(home, shell, payload, config, now)
+                 else "credits" if on_credits(home, shell, payload, config, now, facts=facts)
                  else "dry" if any(g["left_pct"] <= floor for g in gauges) else "ok")
         share = initiative_share(home.root, shell)
         found.append({"shell": shell, "state": state, "gauges": gauges, **known,
@@ -223,7 +223,7 @@ def _fuel(home: Home, cores: dict[str, list[str]], floor: float) -> list[dict]:
                       **({"cores": cores[shell]} if cores.get(shell) else {})})
     from . import tanks
     try:
-        key = tanks.key_spend_row(home, "claude", config, now)
+        key = tanks.key_spend_row(home, "claude", config, now, facts=facts)
     except (OSError, ValueError, KeyError, TypeError):
         key = None
     if key is not None:
@@ -609,13 +609,13 @@ def presence(v: View) -> dict | None:
 
 
 def fuel(v: View) -> list[dict]:
-    return _fuel(v.home, v.cores, v.config.hold_floor_pct)
+    return _fuel(v.home, v.cores, v.config.hold_floor_pct, facts=v.facts)
 
 
 def bodies(v: View) -> dict:
     from .adapters import home_body_menu
     # A broken preferences file still falls back to the config's body.
-    return home_body_menu(v.home, v.cores, fallback=v.config.body)
+    return home_body_menu(v.home, v.cores, fallback=v.config.body, facts=v.facts)
 
 
 def log(v: View) -> list[dict]:
