@@ -276,20 +276,21 @@ def dry_until(home, shell: str):
     return _dry_until(home, shell, on_key=False)
 
 
-def dry_until_for(home, shell: str, *, on_key: bool = False):
+def dry_until_for(home, shell: str, *, on_key: bool = False, tank: str = ""):
     """``dry_until`` for a seated body; ``on_key`` says it is booted on its key tank,
-    so a dry plan window that tank covers does not hold it."""
-    if not on_key:
+    so a dry plan window that tank covers does not hold it; ``tank`` is a tank named
+    in the body label (``key``, ``native``, ``plan``)."""
+    if not on_key and not tank:
         return dry_until(home, shell)
-    return _dry_until(home, shell, on_key=True)
+    return _dry_until(home, shell, on_key=on_key, tank=tank)
 
 
-def _dry_until(home, shell: str, *, on_key: bool = False):
+def _dry_until(home, shell: str, *, on_key: bool = False, tank: str = ""):
     from .config import load_config
     from . import tanks
 
     value = reading(home, shell)
-    dry = tanks.dry_windows(home, shell, value, load_config(home.root), on_key=on_key)
+    dry = tanks.dry_windows(home, shell, value, load_config(home.root), on_key=on_key, tank=tank)
     if not dry:
         return None
     now = time.time()

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { awake, residentClosed, residentText, seatHover, seatParts } from './parts.ts';
+import { awake, bodyWords, residentClosed, residentText, seatHover, seatParts } from './parts.ts';
 import type { Fuel, Presence } from './types.ts';
 
 const fuel: Fuel[] = [
@@ -282,4 +282,11 @@ it('the seat hover lists the bodies with their fuel and says how to change it (3
 		seatHover({ state: 'empty' }, undefined, undefined),
 		'Seat resting\n\nAsk brnrd to change it.'
 	);
+});
+
+describe('body words', () => {
+	it('names a tank-labelled body with its tank in plain words', () => {
+		assert.equal(bodyWords('claude/opus@key'), 'Claude Opus on API credits');
+		assert.equal(bodyWords('claude/opus'), 'Claude Opus');
+	});
 });

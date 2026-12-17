@@ -6,6 +6,8 @@ test('the engine is the short word of the seat body, or the shell alone', () => 
 	equal(engineWord('claude/opus'), 'opus');
 	equal(engineWord('opencode-go'), 'opencode-go');
 	equal(engineWord('codex/gpt-5'), 'gpt-5');
+	equal(engineWord('claude/opus@key'), 'opus');
+	equal(engineWord('claude@key'), 'claude');
 	equal(engineWord(''), '');
 	equal(engineWord(undefined), '');
 });

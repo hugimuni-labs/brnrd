@@ -201,12 +201,17 @@ export function seatParts(p: Presence | undefined): {
 	};
 }
 
-// A body choice (`claude/haiku`, `codex`) as a person says it.
+// A body choice (`claude/haiku`, `claude/opus@key`, `codex`) as a person says it.
 export function bodyWords(choice: string): string {
-	const cut = choice.indexOf('/');
-	const shell = cut < 0 ? choice : choice.slice(0, cut);
+	const at = choice.lastIndexOf('@');
+	const tank = at > 0 ? choice.slice(at + 1) : '';
+	const label = tank ? choice.slice(0, at) : choice;
+	const cut = label.indexOf('/');
+	const shell = cut < 0 ? label : label.slice(0, cut);
 	const engine = ENGINES[shell.toLowerCase()] ?? capital(shell);
-	return cut < 0 ? engine : `${engine} ${modelWord(shell, choice.slice(cut + 1))}`;
+	const base = cut < 0 ? engine : `${engine} ${modelWord(shell, label.slice(cut + 1))}`;
+	if (tank === 'key') return `${base} on API credits`;
+	return tank ? `${base} on ${tank}` : base;
 }
 
 function fuelWords(row: Fuel | undefined): string {
