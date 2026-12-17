@@ -642,7 +642,8 @@ def _no_ai_yet(links):
     for where, link in links:
         if where == PLATFORMS['web']:
             print(f"    {where}: {style.accent(link)}")
-    print('  It answers once an AI is signed in: brnrd setup ai (the free option needs no account).')
+    print('  It answers once an AI is signed in: brnrd setup ai '
+          '(free: Antigravity with a Google account, or OpenCode with none).')
 
 
 def _person(home, args):
@@ -1063,18 +1064,33 @@ def _read_fuel(root, shells, read, timeout=FUEL_TIMEOUT):
 
 
 def _has_binary(shell):
-    """Whether the harness's CLI is here: opencode by its install path, the rest on PATH."""
+    """Whether the harness's CLI is here: opencode and agy by their install paths, the rest on PATH."""
     if shell == 'opencode':
         from brr.opencode_body import find_binary
+        return bool(find_binary())
+    if shell == 'agy':
+        from brr.agy_body import find_binary
         return bool(find_binary())
     return bool(shutil.which(shell))
 
 
-def _say_install(shell: str) -> None:
+def _say_install(shell: str, doing: bool = False) -> None:
     """The harness's own install line (read from its page), printed before setup sends anyone to it."""
     line, page, date = INSTALL_LINES[shell]
-    print(f"     {shell} is not installed yet. Install it first ({page}, read {date}):")
+    lead = 'Installing it now' if doing else 'Install it first'
+    print(f"     {shell} is not installed yet. {lead} ({page}, read {date}):")
     print(f"       {line}")
+
+
+#: What a harness with no quota gauge costs and limits, in plain words: shell -> the note beside "unmetered".
+UNMETERED_NOTES = {
+    'opencode': 'free models: no account, a daily request limit',
+    'agy': 'free with a Google account: a weekly limit',
+}
+
+
+def _unmetered_note(shell: str) -> str:
+    return UNMETERED_NOTES.get(shell, 'no quota to show')
 
 
 def _readings_ok(reading):
@@ -1161,7 +1177,7 @@ def _choose_body(home) -> BodyChoice:
         if reading is SLOW:
             fuel = style.dim("found, couldn't check that it is signed in and has use left")
         elif reading == UNMETERED:
-            fuel = style.dim('unmetered (free models: no account, a daily request limit)')
+            fuel = style.dim(f'unmetered ({_unmetered_note(shell)})')
         elif not isinstance(reading, list):
             reason = str(reading or "couldn't check that it is signed in and has use left")
             if shell == 'claude':
@@ -1211,8 +1227,12 @@ def _choose_body(home) -> BodyChoice:
 
 #: The OpenCode install line (opencode.ai/docs, read 2026-12-16 20:21Z).
 OPENCODE_INSTALL = 'curl -fsSL https://opencode.ai/v2/install | bash'
-#: Body choice written on the free start: shell opencode, core opencode/deepseek-v4.1-flash-free.
+#: Body choice written on the free OpenCode start: shell opencode, core opencode/deepseek-v4.1-flash-free.
 OPENCODE_FREE_CHOICE = 'opencode/opencode/deepseek-v4.1-flash-free'
+#: The Antigravity install line (antigravity.google/docs/getting-started, read 2026-12-17 10:34Z).
+AGY_INSTALL = 'curl -fsSL https://antigravity.google/cli/install.sh | bash'
+#: Body choice written on the free Antigravity start: the agy body, its own model pick.
+AGY_CHOICE = 'agy'
 #: The day every price below was read from the providers' own pages; printed beside them.
 FUEL_READ_DATE = '2026-12-16'
 #: The day the install lines below were read from each provider's own page; printed beside them.
@@ -1223,6 +1243,7 @@ INSTALL_LINES: dict[str, tuple[str, str, str]] = {
                'code.claude.com/docs/en/setup', FUEL_INSTALL_READ_DATE),
     'codex': ('curl -fsSL https://chatgpt.com/codex/install.sh | sh',
               'developers.openai.com/codex/cli', FUEL_INSTALL_READ_DATE),
+    'agy': (AGY_INSTALL, 'antigravity.google/docs/getting-started', FUEL_INSTALL_READ_DATE),
     'opencode': (OPENCODE_INSTALL, 'opencode.ai/docs', FUEL_INSTALL_READ_DATE),
 }
 
@@ -1293,42 +1314,132 @@ def _install_opencode():
     return exe, match.group(0)
 
 
-def _free_start(home) -> BodyChoice:
-    """Screen A: no AI is installed yet. Offer the free OpenCode start, the paid list, or skip."""
-    if not _interactive():
+def _install_agy():
+    """Install Antigravity (agy) and read its version back; return ``(exe, version)`` or raise ValueError."""
+    from brr import agy_body
+    try:
+        done = _run_installer(AGY_INSTALL)
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ValueError(str(exc) or type(exc).__name__) from None
+    if done.returncode != 0:
+        lines = (done.stderr or done.stdout or '').strip().splitlines() or ['the installer failed']
+        raise ValueError(lines[-1])
+    exe = agy_body.find_binary()
+    if not exe:
+        raise ValueError('the installer finished but agy was not found')
+    reported = agy_body.probe_version(exe)
+    version = agy_body.version_of(reported)
+    if not version:
+        raise ValueError(f'agy did not report a version ({reported or "no version"})')
+    return exe, version
+
+
+def _run_agy_login(exe: str, *, no_browser: bool = False) -> None:
+    """Run ``agy login`` with this terminal attached: it opens a browser, or prints a URL and reads the pasted code."""
+    args = [exe, 'login'] + (['--no-browser'] if no_browser else [])
+    try:
+        subprocess.run(args, timeout=300)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def _agy_start(home) -> BodyChoice:
+    """Screen A choice 1: install Antigravity, run its Google sign-in, check it again, put it first."""
+    from brr import agy_body
+    if not _has_binary('agy'):
+        _say_install('agy', doing=True)
+        try:
+            exe, version = _install_agy()
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            print(f"  {style.cross()} Antigravity could not be installed ({exc}). It needs the network once: "
+                  "run the command above by hand, or pick 2 to start on OpenCode instead.")
+            return BodyChoice(False)
+        _ok(f"Antigravity {version} installed")
+    else:
+        exe = agy_body.find_binary()
+    state = agy_body.signed_in(exe)
+    if state is not True:
+        print('     Sign in with your Google account: a browser tab opens; finish there and come back.')
+        _run_agy_login(exe)
+        state = agy_body.signed_in(exe)
+    if state is not True:
+        print('     If no browser opened, sign in with a link instead: one is printed here, open it')
+        print('     and paste the code back.')
+        _run_agy_login(exe, no_browser=True)
+        state = agy_body.signed_in(exe)
+    if state is None:
+        print(f"  {style.cross()} Could not check whether Antigravity is signed in (agy login --status did not "
+              "answer). Pick 2 to start on OpenCode's free models instead, or run `agy login` and then "
+              "`brnrd setup ai`.")
         return BodyChoice(False)
+    if state is False:
+        print(f"  {style.cross()} Antigravity is not signed in yet. Pick 2 to start on OpenCode's free models "
+              "instead, or run `agy login` and then `brnrd setup ai`.")
+        return BodyChoice(False)
+    _ok('Antigravity is signed in with Google')
+    if not _check_fuel(home, 'agy', label='Antigravity', prefer=True):
+        print(f"  {style.cross()} Antigravity is signed in, but its fuel check failed: "
+              "pick 2 to start on OpenCode's free models instead.")
+        return BodyChoice(False)
+    _ok('brnrd will think with Antigravity')
+    return BodyChoice(True)
+
+
+def _opencode_start(home) -> BodyChoice:
+    """Screen A choice 2: install OpenCode and start on its free models (no account, no card)."""
     from .adapters import default_order, set_order
-    from .service import _windows, _write_body
-    _step('Which AI should brnrd think with?')
-    print("  No AI is installed on this Mac yet. brnrd can start on OpenCode's free models:")
-    print('  no account, no card. Free models have a daily request limit; you can add a')
-    print('  paid plan any time.')
-    print()
-    print('  1. Install OpenCode and start free (about a minute)        (default)')
-    print('  2. I have Claude, ChatGPT or another AI to connect')
-    print('  3. Skip AI for now')
-    answer = _ask('Choose', '1')
-    if answer == '2':
-        for shell in default_order():
-            print(f"    {style.dim('·')} {shell}: {style.dim('not installed')}")
-        _fuel_step(home)
-        ready = [shell for shell in default_order() if _has_binary(shell)]
-        readings = _read_fuel(home.root, ready, _windows)
-        return BodyChoice(any(_readings_ok(readings.get(shell)) for shell in ready), fuel_shown=True)
-    if answer != '1':
-        return BodyChoice(False)
-    print(f"    {style.dim('· running ' + OPENCODE_INSTALL)}", flush=True)
+    from .service import _write_body
+    _say_install('opencode', doing=True)
     try:
         _exe, version = _install_opencode()
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
         print(f"  {style.cross()} OpenCode could not be installed ({exc}). It needs the network once: "
-              "run the command above by hand, or pick 2 to use an AI you have.")
+              "run the command above by hand, or pick 3 to use an AI you have.")
         return BodyChoice(False)
     _ok(f"OpenCode {version} installed")
     _ok("brnrd will think with OpenCode's free models (no account, no card)")
     _write_body(home.root, OPENCODE_FREE_CHOICE)
     set_order(home, ['opencode', *(s for s in default_order() if s != 'opencode')])
     return BodyChoice(True)
+
+
+def _free_start(home) -> BodyChoice:
+    """Screen A: no AI is installed yet. Offer Antigravity (Google sign-in) first, OpenCode free second,
+    the paid list, or skip."""
+    if not _interactive():
+        return BodyChoice(False)
+    from .adapters import default_order
+    from .service import _windows
+    _step('Which AI should brnrd think with?')
+    print('  No AI is installed on this computer yet. brnrd can start free on Google Antigravity:')
+    print('  your Google account signs in, no card, a weekly limit on the free plan. Or on')
+    print("  OpenCode's free models, which need no account at all (a daily request limit).")
+    print()
+    while True:
+        print('  1. Install Antigravity and sign in with Google to start free   (default)')
+        print('  2. Install OpenCode and start free (no account, no card)')
+        print('  3. I have Claude, ChatGPT or another AI to connect')
+        print('  4. Skip AI for now')
+        answer = _ask('Choose', '1')
+        if answer == '1':
+            choice = _agy_start(home)
+            if choice:
+                return choice
+            print(f"  {style.dot()} Pick 2 to start on OpenCode's free models instead, or 4 to skip.")
+            print()
+            continue
+        if answer == '2':
+            return _opencode_start(home)
+        if answer == '3':
+            for shell in default_order():
+                print(f"    {style.dim('·')} {shell}: {style.dim('not installed')}")
+            _fuel_step(home)
+            ready = [shell for shell in default_order() if _has_binary(shell)]
+            readings = _read_fuel(home.root, ready, _windows)
+            return BodyChoice(any(_readings_ok(readings.get(shell)) for shell in ready), fuel_shown=True)
+        if answer == '4':
+            return BodyChoice(False)
+        print(f"  {style.dot()} Type 1, 2, 3 or 4.")
 
 
 def _now_fuel(home) -> str:
@@ -1343,6 +1454,8 @@ def _now_fuel(home) -> str:
         if go_key(home):
             return 'OpenCode Go — the OpenCode body'
         return 'OpenCode free models — $0, no account, no card, a daily request limit.'
+    if shell == 'agy':
+        return 'Antigravity — free with your Google account, a weekly limit on the free plan.'
     row = next((row for row in FUEL_ROWS if row.shell == shell and row.kind == 'sign-in'), None)
     return f"{row.name} — {row.note}" if row else shell
 
@@ -1395,7 +1508,7 @@ def _check_fuel(home, shell: str, *, label: str, core: str = '', prefer: bool = 
     from .service import _windows
     reading = _read_fuel(home.root, [shell], _windows).get(shell)
     if reading == UNMETERED:
-        _ok(f"{label}: unmetered (no quota; free models have a daily request limit)")
+        _ok(f"{label}: unmetered ({_unmetered_note(shell)})")
     elif isinstance(reading, list):
         text = _fuel_text(reading)
         if _on_credits(home, shell):
@@ -1504,6 +1617,7 @@ def _sign_in_command(shell, reason):
         'claude': 'run claude, then /login',
         'codex': 'run codex login',
         'grok': 'run grok login',
+        'agy': 'run agy login',
         'opencode': 'run brnrd setup ai',
     }.get(shell, f'sign in to {shell}')
 
@@ -1675,7 +1789,8 @@ def main(argv=None):
         try:
             choice = _choose_body(home)
             if not choice:
-                print('  It answers once an AI is signed in: brnrd setup ai (the free option needs no account).')
+                print('  It answers once an AI is signed in: brnrd setup ai '
+                      '(free: Antigravity with a Google account, or OpenCode with none).')
             elif not getattr(choice, 'fuel_shown', False):
                 _fuel_step(home)
         except (ValueError, OSError, subprocess.SubprocessError) as exc:

@@ -239,6 +239,9 @@ def _windows(home: Path, shell: str) -> list[dict] | None:
     if shell == "opencode":
         from brr.opencode_body import find_binary
         found = find_binary()
+    elif shell == "agy":
+        from brr.agy_body import find_binary
+        found = find_binary()
     else:
         found = shutil.which(shell)
     if found is None:
