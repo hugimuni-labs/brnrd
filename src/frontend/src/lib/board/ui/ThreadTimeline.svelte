@@ -51,6 +51,15 @@
 		new Map((b.model?.wishes ?? []).filter((w) => w.needs?.total).map((w) => [w.wish, w]))
 	);
 	const wishOf = $derived(new Map((b.model?.wishes ?? []).map((w) => [w.wish, w])));
+	// a handoff: a sub-wish handed to a thread, named by its thread and linked up to the parent wish it hangs from
+	const handoffLabel = (h: { thread?: string }) => (h.thread ? `handoff → ${h.thread}` : 'handoff');
+	const parentLine = (id: string) => {
+		const line = wishOf
+			.get(id)
+			?.line.replace(/\s+/g, ' ')
+			.trim();
+		return line ? (line.length > 60 ? line.slice(0, 59).trimEnd() + '…' : line) : id;
+	};
 	// what each letter changed on a wish: its rows, the rows it rewrote, a new headline (12798)
 	const changes = $derived(letterChanges(b.model?.wishes ?? []));
 	// the thread's own wishes on top, always open as their rows (12809); never on the conversation
@@ -303,11 +312,13 @@
 				<div class="node">
 					<div class="meta">
 						<span
-							>{n.mark.kind === 'ask' && n.mark.state === 'done'
-								? 'ask answered'
-								: n.mark.kind === 'verdict'
-									? label(n.mark)
-									: kindWord(n.mark.kind)}</span
+							>{n.handoff
+								? handoffLabel(n.handoff)
+								: n.mark.kind === 'ask' && n.mark.state === 'done'
+									? 'ask answered'
+									: n.mark.kind === 'verdict'
+										? label(n.mark)
+										: kindWord(n.mark.kind)}</span
 						>
 						{#if n.mark.kind === 'wish' && n.wish && needsOf.get(n.wish)}
 							{@const w = needsOf.get(n.wish)!}
@@ -337,6 +348,16 @@
 					{:else}<p>
 							{#if n.line}<Linked text={n.line} />{:else if n.letter}Attachment{/if}
 						</p>{/if}
+					{#if n.handoff}<button
+							type="button"
+							class="handoff-parent"
+							data-handoff-parent={n.handoff.parent}
+							title={'Parent wish ' + n.handoff.parent}
+							onclick={(e) => {
+								e.stopPropagation();
+								void b.openThing(n.handoff!.parent);
+							}}>↳ {parentLine(n.handoff.parent)}</button
+						>{/if}
 					{#if n.letter && changes.get(n.letter.id)}
 						{#each changes.get(n.letter.id)! as c (c.wish)}
 							<button
@@ -461,6 +482,24 @@
 	.news {
 		border-bottom: 1px solid #ddd;
 		padding: 2px 0;
+	}
+	.handoff-parent {
+		display: block;
+		max-width: 100%;
+		margin: 2px 0 0;
+		padding: 0;
+		border: 0;
+		background: none;
+		color: #6b6358;
+		font: inherit;
+		font-size: 11px;
+		text-align: left;
+		text-decoration: underline;
+		text-underline-offset: 2px;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		cursor: pointer;
 	}
 	time {
 		margin-left: auto;

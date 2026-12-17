@@ -26,13 +26,25 @@ export function verdictWord(as: string | undefined): string {
 	return v.kind === 'verdict' ? mark(v.kind, v.state).word : mark('delivery', 'open').word;
 }
 
-// One mark per wish, by what it is: an ask (a wish with a parent), a resident's own step toward a goal (a move), any
-// other a wish. An open ask on a wish is its own mark, never the wish's.
+// An ask is a wish the resident asked a person: the ask verb's fact is from:resident (the loom's own rule,
+// wishes.py: "an ask is sender == resident"). A sub-wish (from person or self, under a parent) is never an ask.
+export const isAsk = (w: Pick<Wish, 'sender'>): boolean => w.sender === 'resident';
+
+// One mark per wish, by what it is: an ask, a resident's own step toward a goal (a move), any other a wish. An open
+// ask on a wish is its own mark, never the wish's. A sub-wish with a parent keeps the mark it would have without it.
 export function wishMark(w: Wish): MarkRef {
 	const s = wishState(w);
-	if (w.parent) return { kind: 'ask', state: s === 'done' ? 'done' : 'open' };
+	if (isAsk(w)) return { kind: 'ask', state: s === 'done' ? 'done' : 'open' };
 	if (w.goal && !w.yours) return { kind: 'move', state: s };
 	return { kind: 'wish', state: s };
+}
+
+// A sub-wish filed under a parent wish that is not an ask: the resident handed it to a thread. The chat names it
+// "handoff → <thread>" and links it up to its parent wish.
+export function wishHandoff(
+	w: Pick<Wish, 'sender' | 'parent' | 'thread'>
+): { thread: string; parent: string } | null {
+	return w.parent && !isAsk(w) ? { thread: w.thread ?? '', parent: w.parent } : null;
 }
 
 // A wish's deliveries, newest first: each is one version he judges (11969), with the verdict on it and what he said.

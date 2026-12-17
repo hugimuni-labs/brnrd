@@ -2,7 +2,7 @@
 	import type { Letter, Thread } from '../types.ts';
 	import { ledger, threadWishes, type LedgerRow } from '../ledger.ts';
 	import { leftFor, wishRowsTitle } from '../needs.ts';
-	import { answeredInLetter, deliveries, wishState, verdictMark } from '../item.ts';
+	import { answeredInLetter, deliveries, isAsk, wishState, verdictMark } from '../item.ts';
 	import { allCalls, answered, callsForThread } from '../calls.ts';
 	import { timelineWishes, withWishAncestors } from '../timeline.ts';
 	import { stageOf } from '../stages.ts';
@@ -37,6 +37,7 @@
 	const closedAsks = $derived(
 		(b.model?.wishes ?? []).filter(
 			(w) =>
+				isAsk(w) &&
 				w.parent &&
 				(w.verdict || ['accepted', 'answered'].includes(w.state)) &&
 				!calls.some((c) => c.kind === 'ask' && c.wish === w.wish)
