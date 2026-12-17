@@ -1,18 +1,34 @@
 ---
 title: "Fuel: what keeps brnrd thinking"
-description: Start free on OpenCode's free models, then add a paid fuel when you want one — the same list brnrd setup ai shows, with prices as read on 2026-12-16.
+description: Start free on Google Antigravity (a Google sign-in) or on OpenCode's free models (no account), then add a paid fuel when you want one — the same list brnrd setup ai shows, with prices as read on 2026-12-16.
 ---
 
-brnrd answers with no account and no card on OpenCode's free models. Paid fuel
-is optional and can be added any time: the same four rows `brnrd setup ai`
+brnrd can start free: Google Antigravity with your Google account, a weekly
+limit on its $0 plan, or OpenCode's free models with no account at all. Paid
+fuel is optional and can be added any time: the same four rows `brnrd setup ai`
 offers are below, with the price each provider's own page showed on
 **2026-12-16** and a link to the page. Prices change; the date travels with
 every copy of the list.
 
 ## Start free
 
-A new `brnrd setup` with no AI installed offers **1. Install OpenCode and start
-free** as its default. It runs
+A new `brnrd setup` with no AI installed offers **1. Install Antigravity and
+sign in with Google to start free** as its default (antigravity.google/pricing,
+read 2026-12-17 10:33Z: Individual plan $0/month, Gemini 4 Hydrogen, a baseline
+agent quota refreshed weekly, a weekly rate limit, no card mentioned). It runs
+
+```bash
+curl -fsSL https://antigravity.google/cli/install.sh | bash
+```
+
+(antigravity.google/docs/getting-started, read 2026-12-17 10:34Z) and reads
+`agy --version` back. Then it runs `agy login` for the Google sign-in (a
+browser tab opens; with no browser it prints a link and takes the code back),
+checks `agy login --status`, and writes the body choice `agy` to
+`loom/preferences.toml`.
+
+**2. Install OpenCode and start free** stays as the choice for someone with no
+Google account, or when Antigravity will not install or sign in. It runs
 
 ```bash
 curl -fsSL https://opencode.ai/v2/install | bash
@@ -24,8 +40,9 @@ the body choice `opencode/opencode/deepseek-v4.1-flash-free` to
 Nothing is asked for: no account, no card. OpenCode's free models have a daily
 request limit (opencode.ai/pricing, read 2026-12-16 23:29Z).
 
-The install path is found on its own (`~/.opencode/bin/opencode`), so you do
-not edit `PATH`. `brnrd setup ai` sets or changes this later.
+The install paths are found on their own (`~/.local/bin/agy`,
+`~/.opencode/bin/opencode`), so you do not edit `PATH`. `brnrd setup ai` sets or
+changes this later.
 
 ## The list
 
@@ -113,3 +130,6 @@ Every price and term above was read from the provider's own page on
 | [opencode.ai/pricing](https://opencode.ai/pricing) | 2026-12-16 23:29Z |
 | [opencode.ai/docs/console/go](https://opencode.ai/docs/console/go/) | 2026-12-16 23:29Z (plan terms) |
 | [opencode.ai/docs](https://opencode.ai/docs/) | 2026-12-16 20:21Z (install line, free models) |
+| [antigravity.google/pricing](https://antigravity.google/pricing) and [docs/plans](https://antigravity.google/docs/plans) | 2026-12-17 10:33Z (free plan $0/month, Gemini 4 Hydrogen, weekly quota) |
+| [antigravity.google/docs/getting-started](https://antigravity.google/docs/getting-started) | 2026-12-17 10:34Z (CLI install line for macOS and Linux) |
+| [antigravity.google/docs/cli/install](https://antigravity.google/docs/cli/install) and [docs/cli/headless](https://antigravity.google/docs/cli/headless) | 2026-12-17 10:35Z (`agy login`, `--no-browser`, `--status`; headless uses cached credentials) |

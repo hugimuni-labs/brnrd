@@ -188,6 +188,7 @@ print(json.dumps([os.getcwd(), sys.argv[1:]]))
     occasion = room / "occasion"
     occasion.write_text("Incoming letter")
     monkeypatch.setenv("PATH", str(fake_bin))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))  # ~/.local/bin/agy of this machine is not this test's
     monkeypatch.setenv("BRNRD_CORE", str(core))
     monkeypatch.setenv("BRNRD_OCCASION", str(occasion))
     monkeypatch.setenv("BRNRD_STOP_TIMEOUT", "370")
@@ -215,9 +216,26 @@ print(json.dumps([os.getcwd(), sys.argv[1:]]))
         assert shlex.split(handler["command"]) == [sys.executable, str(BODY / "hook"), name, str(timeout - 5)]
 
 
-def test_usage_is_unmetered():
+def test_usage_is_unmetered(tmp_path, monkeypatch):
+    stub = tmp_path / "agy"
+    stub.write_text("#!/bin/sh\nexit 0\n")  # login --status: signed in
+    stub.chmod(0o755)
+    monkeypatch.setenv("BRNRD_AGY_BIN", str(stub))
     result = subprocess.run(
         [sys.executable, str(BODY / "usage")], capture_output=True, text=True, check=True,
     )
     usage = json.loads(result.stdout)
     assert usage["state"] == "unmetered" and usage["windows"] == []
+
+
+def test_usage_reports_not_signed_in(tmp_path, monkeypatch):
+    stub = tmp_path / "agy"
+    stub.write_text("#!/bin/sh\nexit 1\n")  # login --status: not signed in
+    stub.chmod(0o755)
+    monkeypatch.setenv("BRNRD_AGY_BIN", str(stub))
+    result = subprocess.run(
+        [sys.executable, str(BODY / "usage")], capture_output=True, text=True, check=True,
+    )
+    usage = json.loads(result.stdout)
+    assert usage["windows"] == []
+    assert "state" not in usage and usage["error"] == "Antigravity is not signed in: run agy login"

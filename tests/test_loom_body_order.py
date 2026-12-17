@@ -31,6 +31,7 @@ def home_at(tmp_path):
 def test_setup_lists_found_harnesses_best_first_and_a_typed_order_is_kept(tmp_path, monkeypatch, capsys):
     home = home_at(tmp_path)
     monkeypatch.setattr(setup_channel.shutil, "which", _which({"claude", "codex", "vibe"}))
+    monkeypatch.setattr("brr.agy_body.find_binary", lambda: None)
     monkeypatch.setattr("brr.loom.runtime.service._windows", lambda home, shell: [{"name": "session", "left_pct": 90}])
     # vibe first, then claude; codex left out is off.
     monkeypatch.setattr("sys.stdin", io.StringIO("3 1\n"))
