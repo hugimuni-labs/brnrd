@@ -236,7 +236,18 @@ def _defaults() -> list[tuple[str, str]]:
 
 def _windows(home: Path, shell: str) -> list[dict] | None:
     """The shell's quota windows, ``[{name, left_pct}]``; None when its CLI does not answer."""
-    if shutil.which(shell) is None:
+    if shell == "opencode":
+        from brr.opencode_body import find_binary
+        found = find_binary()
+    elif shell == "agy":
+        from brr.agy_body import find_binary
+        found = find_binary()
+    elif shell == "copilot":
+        from brr.copilot_body import find_binary
+        found = find_binary()
+    else:
+        found = shutil.which(shell)
+    if found is None:
         return None
     from . import usage
     from .adapters import resolve
@@ -251,10 +262,22 @@ def _windows(home: Path, shell: str) -> list[dict] | None:
 
 
 def _fuel(home: Path, shell: str) -> str | None:
-    """``session 91% week 76%`` when the shell's CLI answers with fuel above the floor."""
+    """``session 91% week 76%`` when the shell's CLI answers with fuel above the floor.
+
+    A reading whose collector named ``unmetered`` (the free OpenCode models, say)
+    is a reading, not a failure: it returns ``unmetered``.
+    """
     windows = _windows(home, shell)
     floor = load_config(home).hold_floor_pct
-    if not windows or any(w["left_pct"] <= floor for w in windows):
+    if not windows:
+        try:
+            payload = json.loads((home / "loom" / "usage" / f"{shell}.json").read_text())
+        except (OSError, ValueError, TypeError):
+            return None
+        if payload.get("state") == "unmetered" and not payload.get("error"):
+            return "unmetered"
+        return None
+    if any(w["left_pct"] <= floor for w in windows):
         return None
     return " ".join(f"{w['name']} {w['left_pct']:g}%" for w in windows)
 

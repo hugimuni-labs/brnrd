@@ -113,17 +113,25 @@ def record(room: Path, model: str) -> None:
         pass
 
 
-def chosen(source: str | None, core: str | None) -> str:
+def chosen(source: str | None, core: str | None, tank: str | None = None) -> str:
     """How the body was chosen, as a person would say it.
 
-    ``default``: nobody named a model, the engine picked its own.
+    ``default``: nobody named a model, the engine picked its own. A seat that
+    named ``@key`` or was funded by API credits says ``on API credits``; a seat
+    returned to the plan keeps the reason in its words.
     """
     source = str(source or "").strip()
+    if tank == "key":
+        return "on API credits"
     if source.startswith("body order after"):
         return "fallback, first choice unavailable"
     if source in {"wake word", "continue command"}:
         return "asked for in a letter"
     if source.startswith("chosen by brnrd"):
+        return source
+    if source == "API credits":
+        return "on API credits"
+    if source == "back on the plan" or source.startswith("back on the plan:"):
         return source
     if source == "quota recovery":
         return "moved here when fuel ran low"
@@ -147,7 +155,7 @@ def seat(facts_by_body: dict, leases: list, strand: str | None, lease) -> dict:
         return {}
     data = lease.data
     shell, core = data.get("shell") or "", data.get("core") or ""
-    out = {"chosen": chosen(data.get("body_source"), core)}
+    out = {"chosen": chosen(data.get("body_source"), core, data.get("tank"))}
     seen = facts_by_body.get((strand, data.get("gen")))
     if seen is None:
         return out

@@ -1,0 +1,4 @@
+# Tanks this body spends, in order: the plan, native credits, a key on the same harness.
+plan
+native
+key env=ANTHROPIC_API_KEY

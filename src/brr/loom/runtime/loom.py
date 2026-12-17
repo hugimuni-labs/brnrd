@@ -618,8 +618,13 @@ def route_header(home: Home, facts, letter: Fact, rule: str, *, who: str | None 
         routes = [ident]
         speaker = who or str(letter.data.get("from") or "")
         shown_place = place if place else "-"
+        asked = ""
+        if rule == "thread" and speaker.startswith(("person:", "p-")):
+            words = " ".join(str(letter.data.get("body") or "").split())
+            if words:
+                asked = f' · "{words[:80]}{"…" if len(words) > 80 else ""}"'
         what = (f"routed {ident} from {speaker} · place {shown_place} · thread {thread} · {rule}"
-                f"{cause_bit} · open: brnrd runtime letter {ident}")
+                f"{cause_bit}{asked} · open: brnrd runtime letter {ident}")
         subject = ident
         covers = False
     return bool(notice(
@@ -967,7 +972,7 @@ def _port_files(room: Path) -> list[Path]:
             if path.is_file() and not path.name.startswith(".")]
 
 
-def _collect_exit(body: Body) -> int | None:
+def _collect_exit(body: Body, home: Home | None = None) -> int | None:
     if body.proc is None:
         return None
     try:
@@ -977,18 +982,39 @@ def _collect_exit(body: Body) -> int | None:
     else:
         # The body exited on its own; anything it left in its own process group
         # is now an orphan, not a job (jobs run in their own sessions).
-        _end_group(body.proc.pid)
+        _end_group(body.proc.pid, home=home, strand=body.strand, path="exit")
         return code
+    snapshot = members = stopped = now = None
+    spared: set[int] = set()
+    if home is not None:
+        from brr import pause
+        snapshot = pause.list_all_processes()
+        members = _group_pids(body.proc.pid, snapshot)
+        stopped = {row.pid for row in (pause.stopped_processes() or [])}
+        spared = _resumed_spares(home, body.strand, snapshot)
+        now = time.time()
+    taken = members
+    if spared:
+        taken = [member for member in members if member not in spared]
+        for member in taken:
+            _signal_pid(member, signal.SIGCONT)
+            _signal_pid(member, signal.SIGKILL)
+    else:
+        try:
+            # Continue, then kill, so a stopped member of this group does not stay in state T.
+            os.killpg(body.proc.pid, signal.SIGCONT)
+            os.killpg(body.proc.pid, signal.SIGKILL)
+        except OSError:
+            pass
     try:
-        # Continue, then kill, so a stopped member of this group does not stay in state T.
-        os.killpg(body.proc.pid, signal.SIGCONT)
-        os.killpg(body.proc.pid, signal.SIGKILL)
-    except OSError:
-        pass
-    try:
-        return body.proc.wait(timeout=1)
+        code: int | None = body.proc.wait(timeout=1)
     except subprocess.TimeoutExpired:
-        return None
+        code = None
+    if home is not None:
+        from . import ended
+        ended.write(home, ended.rows(snapshot, taken, path="timeout", strand=body.strand,
+                                     stopped=stopped, now=now))
+    return code
 
 
 def _strand_gen(facts: list[Fact], strand: str) -> int | None:
@@ -1112,13 +1138,87 @@ def _signal_group(pid: int, sig: int) -> None:
         return
 
 
-def _end_group(pid: int) -> None:
+def _signal_pid(pid: int, sig: int) -> None:
+    try:
+        os.kill(pid, sig)
+    except OSError:
+        return
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def _group_pids(pid: int, snapshot) -> list[int]:
+    """Processes in the group ``pid``, from one ``pause.list_all_processes`` snapshot."""
+    found = []
+    for proc in snapshot:
+        if proc.pid <= 1 or proc.pid == os.getpid():
+            continue
+        try:
+            if os.getpgid(proc.pid) == pid:
+                found.append(proc.pid)
+        except OSError:
+            continue
+    return found
+
+
+def _resumed_spares(home: Home | None, strand: str, snapshot) -> set[int]:
+    """Live processes of paused calls this room resumed: a body's end spares them."""
+    if home is None or not strand or snapshot is None:
+        return set()
+    from brr import pause
+    return pause.resumed_targets(home.root / "rooms" / strand / "port", snapshot)
+
+
+def _end_group(pid: int, *, home: Home | None = None, strand: str = "", path: str = "exit") -> None:
     """Continue the group, then SIGTERM, then SIGKILL if it is still there.
 
     A stopped member of the body's own group ignores SIGTERM until it is
     continued. A setsid child is another group; release finishes that from
-    the pause record.
+    the pause record. A paused call this room resumed (``port/.resumed.json``)
+    is finishing in the background, so its live members and what runs under
+    them are spared: only the rest of the group is signalled, one pid at a
+    time. With ``home``, every member taken is written as a
+    ``process.ended`` fact (at most 50). A group already empty returns before
+    either ps of the snapshot.
     """
+    try:
+        os.killpg(pid, 0)
+    except ProcessLookupError:
+        return
+    except OSError:
+        pass
+    snapshot = members = stopped = now = None
+    spared: set[int] = set()
+    if home is not None:
+        from brr import pause
+        snapshot = pause.list_all_processes()
+        members = _group_pids(pid, snapshot)
+        stopped = {row.pid for row in (pause.stopped_processes() or [])}
+        spared = _resumed_spares(home, strand, snapshot)
+        now = time.time()
+    if spared:
+        targets = [member for member in members if member not in spared]
+        for member in targets:
+            _signal_pid(member, signal.SIGCONT)
+        for member in targets:
+            _signal_pid(member, signal.SIGTERM)
+        deadline = time.monotonic() + 0.4
+        while time.monotonic() < deadline and any(_pid_alive(member) for member in targets):
+            time.sleep(0.05)
+        for member in targets:
+            if _pid_alive(member):
+                _signal_pid(member, signal.SIGKILL)
+        if home is not None:
+            from . import ended
+            ended.write(home, ended.rows(snapshot, targets, path=path, strand=strand,
+                                         stopped=stopped, now=now))
+        return
     _signal_group(pid, signal.SIGCONT)
     _signal_group(pid, signal.SIGTERM)
     deadline = time.monotonic() + 0.4
@@ -1130,9 +1230,14 @@ def _end_group(pid: int) -> None:
             break
         time.sleep(0.05)
     _signal_group(pid, signal.SIGKILL)
+    if home is not None:
+        from . import ended
+        ended.write(home, ended.rows(snapshot, members, path=path, strand=strand,
+                                     stopped=stopped, now=now))
 
 
-def _spawn(room: Path, argv: list[str], shell: str, thread: str) -> tuple[subprocess.Popen, object]:
+def _spawn(room: Path, argv: list[str], shell: str, thread: str,
+           tank: str = "plan") -> tuple[subprocess.Popen, object]:
     log = open(room / "port" / "body.log", "ab")
     # Acquire before publishing a start: the first tick must see the lock.
     # pass_fds carries it through exec; only the child retains it afterwards.
@@ -1142,6 +1247,7 @@ def _spawn(room: Path, argv: list[str], shell: str, thread: str) -> tuple[subpro
         env = _env(room)
         env["BRNRD_THREAD"] = thread
         env["BRNRD_BODY_SHELL"] = shell
+        env["BRNRD_TANK"] = tank
         env["BRNRD_BODY_JACK"] = (Path(argv[0]).parent / "jack").read_text().strip()
         proc = subprocess.Popen(
             argv, cwd=room / "self", env=env, stdin=subprocess.DEVNULL,
@@ -1901,6 +2007,7 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
     from .lifecycle import CLOSED, closing_commit, read_thread
     from .memory import pressed
     from .usage import fuels, reading
+    from . import tanks
     from types import SimpleNamespace
     now, config, room = time.time(), load_config(home.root), home.room(strand)
     if alive is None:
@@ -1949,16 +2056,41 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
             atomic_write(room / "port/in/hold", "release\n")
         force = force or not held
         woken = None
+    requested = str(lease.get("tank") or "")
+    on_key = lease.get("body_source") == "API credits" or requested == "key"
+    if not woken and not force and on_key and not (closed or fenced or away):
+        back = _plan_return_target(home, facts, thread, strand, gen, core, state.name, alive, held, room)
+        if back:
+            _record_move_back(home, facts, thread, strand, gen, core, back)
+            woken = back
     if woken and alive and not held:
         closed = True
     # A parked body reads the gauge like any other: a refill is seen when it
     # happens, and the park's `until` only guards a gauge that reads nothing.
     gauge = {"windows": []} if force else reading(home, shell, 0 if alive else after)
-    empty = next((w for w in gauge["windows"] if w["left_pct"] <= config.hold_floor_pct), None) if gauge else None
+    if gauge:
+        tanks.note_usage(home, shell, gauge, now)
+    named = requested if requested in {"key", "native"} else ""
+    tank_problem = (tanks.tank_problem(home, shell, named, gauge, config, now)
+                    if named and not force else None)
+    empty = tanks.binding_window(home, shell, gauge, config, on_key=on_key, tank=named, now=now)
+    if tank_problem and empty is None:
+        empty = {"name": named, "left_pct": 0}
+    if held and not on_key and empty and not force and tanks.key_needed(home, shell, gauge, config, now):
+        # The plan is dry and the same body's key tank can pay: let the held body
+        # stop at this turn boundary so the next boot runs on its key.
+        atomic_write(room / "port/in/hold", "end\n")
+    if held and empty and not force and tank_problem:
+        # The named tank stopped paying while the body ran: let it stop at this
+        # turn boundary so the next boot falls to the plan or parks.
+        atomic_write(room / "port/in/hold", "end\n")
     until = 0
     if empty:
-        from .usage import dry_until
-        until = dry_until(home, shell) or now + 900
+        from .usage import dry_until_for
+        if named == "key" and tank_problem:
+            until = tanks.next_day_start(now)
+        else:
+            until = dry_until_for(home, shell, on_key=on_key, tank=named) or now + 900
     shell_empty = empty is not None
     from .body_limits import dry_core
     limit = dry_core(facts, shell, core)
@@ -1966,11 +2098,26 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
         empty = {"name": core or shell, "left_pct": 0}
         until = limit["until"]
         gauge = {"windows": [empty]}
-    # Only an existing, still-empty park may choose an automatic target.
+    if not (empty or woken or closed or fenced or away):
+        for window in tanks.dry_plan_windows(gauge, config):
+            if tanks.native_usable(home, shell, gauge, config, now):
+                _record_credits(home, facts, strand, gen, thread, shell, core, window)
+    # A named tank that cannot pay falls to the same body's plan when the plan has
+    # fuel (a move with funding=plan and the reason), else parks; any other parked
+    # seat may choose an automatic target.
     target = None
-    if state.name == "parked" and not (woken or force or closed or fenced or away):
-        if empty:
-            target = _quota_target(home, facts, thread, shell, core, limit, shell_empty)
+    target_funding = ""
+    target_reason = ""
+    target_tank = ""
+    if state.name in {"wanted", "parked"} and not (woken or force or closed or fenced or away):
+        if tank_problem:
+            if tanks.plan_ok(gauge, config):
+                target, target_funding, target_reason, target_tank = (shell, core), "plan", tank_problem, "plan"
+        elif state.name == "parked" and empty:
+            found = _quota_target_choice(home, facts, thread, shell, core, limit, shell_empty, empty)
+            if found:
+                target, target_funding = (found[0], found[1]), found[2]
+                target_tank = found[3] if len(found) > 3 else ""
     move = fact_for(facts, "body.moved", strand, gen)
     if move and woken == (move.data["to_shell"], move.data["to_core"]):
         _quota_move_notice(home, facts, move)
@@ -1991,9 +2138,12 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
     if squeeze is not None and not _worker_live(home, facts, strand):
         squeeze = None
     context = SimpleNamespace(thread=thread, shell=shell, core=core, pid=pid, empty=empty, fuel=fuel,
-                              why=("person requested another body" if woken else closing_commit(home, thread)[1] or f"thread {thread} settled") if closed
+                              why=(("back on the plan" if _back_on_plan(facts, strand, gen, woken) else "person requested another body")
+                                    if woken else closing_commit(home, thread)[1] or f"thread {thread} settled") if closed
                               else _HANDED if handed else _FENCED if fenced else _AWAY.format(pin) if away else "",
-                              failure="", repos=lease.get("repos"), pressure=str(squeeze or ""), target=target)
+                              failure="", repos=lease.get("repos"), pressure=str(squeeze or ""), target=target,
+                              target_funding=target_funding, target_reason=target_reason,
+                              target_tank=target_tank)
     o = Observation(strand, gen, alive, closed, "refreshing" if gauge is None else "empty" if empty
                     else "ok" if gauge["windows"] else "unknown",
                     now, proven, until=until, force=force, stop_grace=config.stop_grace,
@@ -2001,7 +2151,7 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
                     handed=handed, pressed=squeeze is not None, target=body_label(*target) if target else "")
     row = TABLE[row_for(facts, o)]
     if row.next == "parked" and not (fenced or target) and (
-            state.name == "parked" or not _quota_target(home, facts, thread, shell, core, limit, shell_empty)):
+            state.name == "parked" or not _quota_target_choice(home, facts, thread, shell, core, limit, shell_empty, empty)):
         park = fact_for(facts, "body.parked", strand, gen)
         _park_notice(home, facts, thread, (shell, core),
                      (empty["name"], empty["left_pct"], until) if empty else
@@ -2058,11 +2208,98 @@ def _held_dry(room: Path) -> bool:
         return False
 
 
-def _quota_target(home, facts, thread, shell, core, limit, shell_empty):
-    from .adapters import quota_choice
+def _quota_target_choice(home, facts, thread, shell, core, limit, shell_empty, window=None):
+    """The next seat when a body runs out of fuel, and what funds it.
+
+    Returns ``(shell, core, funding)``: "api-credits" is this body's key tank
+    taking the seat for a dry plan window on the same body and model; "" is
+    another body or core on the plan. The order is ``adapters.next_for_dry_plan``,
+    the same rule the router uses: a pinned seat tries its key tank first; an
+    unpinned seat takes a permitted plan body first and the key only when none
+    can run.
+    """
+    from .adapters import body_pinned, next_for_dry_plan, quota_target
     from .body_limits import next_core
-    return ((next_core(facts, shell, core) if limit and not shell_empty else None)
-            or quota_choice(home, thread, shell))
+    lease = next((f for f in reversed(kind_facts(facts, "lease")) if f.data.get("thread") == thread), None)
+    source = str(lease.data.get("body_source") or "") if lease else ""
+    on_key = source == "API credits"
+    if shell_empty and not on_key:
+        model = str(lease.data.get("core") or "") if lease else ""
+        if not model and lease:
+            seen = fact_for(facts, "seat.model", lease.data.get("strand"), lease.data.get("gen"))
+            model = str(seen.data["model"]) if seen and seen.data.get("model") else ""
+        def other_target():
+            target = quota_target(home, thread, shell)
+            return target[:2] if target else None
+
+        found = next_for_dry_plan(
+            home, shell, model or core,
+            pinned=body_pinned(home, thread, shell, model or core, source or None),
+            other=other_target,
+            window=window)
+        if found:
+            return found[0], found[1], found[2], ""
+    alt = ((next_core(facts, shell, core) if limit and not shell_empty else None)
+           or quota_target(home, thread, shell))
+    if not alt:
+        return None
+    if len(alt) == 2:
+        return alt[0], alt[1], "", ""
+    shell2, core2, tank2 = alt
+    return shell2, core2, ("api-credits" if tank2 == "key" else ""), tank2
+
+
+def _quota_target(home, facts, thread, shell, core, limit, shell_empty, window=None):
+    """The next seat when a body runs out of fuel: its key tank or another body."""
+    found = _quota_target_choice(home, facts, thread, shell, core, limit, shell_empty, window)
+    return (found[0], found[1]) if found else None
+
+
+def _plan_return_target(home, facts, thread, strand, gen, core, state, alive, held, room):
+    """(shell, model) for a key-tank seat whose plan has fuel again, at a rest boundary."""
+    if state not in {"wanted", "parked", "running"}:
+        return None
+    lease = fact_for(facts, "lease", strand, gen)
+    if not lease or lease.data.get("body_source") != "API credits":
+        return None
+    shell = str(lease.data.get("shell") or "")
+    if not shell:
+        return None
+    seen = fact_for(facts, "seat.model", strand, gen)
+    model = str(seen.data["model"]) if seen and seen.data.get("model") else core
+    if not model:
+        return None
+    if alive and state == "running" and not held:
+        try:
+            jack = json.loads((room / "port/jack-state.json").read_text())
+        except (OSError, ValueError, AttributeError):
+            jack = None
+        if not isinstance(jack, dict) or jack.get("turn_open", True):
+            return None
+    from .adapters import plan_return_choice
+    return plan_return_choice(home, shell, model)
+
+
+def _back_on_plan(facts, strand, gen, woken) -> bool:
+    if not woken:
+        return False
+    move = fact_for(facts, "body.moved", strand, gen)
+    return bool(move and move.data.get("funding") == "plan"
+                and tuple(woken) == (move.data.get("to_shell"), move.data.get("to_core")))
+
+
+def _record_move_back(home, facts, thread, strand, gen, core, target):
+    ident = f"body.moved:{strand}:{gen}"
+    if any(f.id == ident for f in kind_facts(facts, "body.moved")):
+        return
+    lease = fact_for(facts, "lease", strand, gen)
+    shell = str(lease.data.get("shell") or target[0]) if lease else target[0]
+    facts.append(_record(home, "body.moved", {
+        "thread": thread, "strand": strand, "gen": gen,
+        "from_shell": shell, "from_core": core,
+        "to_shell": target[0], "to_core": target[1],
+        "window": "plan", "left_pct": 0, "until": 0, "park": "", "funding": "plan",
+    }, ident))
 
 
 def _park_notice(home, facts, thread, leased, park, letters, *, held=False):
@@ -2092,9 +2329,10 @@ def _park_notice(home, facts, thread, leased, park, letters, *, held=False):
 
 
 def _subscription_name(shell):
-    return {"claude": "Claude", "codex": "Codex", "grok": "Grok", "vibe": "Vibe",
-            "anthropic-api": "Anthropic API", "opencode-go": "OpenCode Go",
-            "deepseek": "DeepSeek", "openrouter": "OpenRouter"}.get(shell, shell)
+    from .providers import PROVIDERS, service
+    if shell in PROVIDERS:
+        return service(shell)
+    return {"claude": "Claude", "codex": "Codex", "grok": "Grok", "vibe": "Vibe"}.get(shell, shell)
 
 
 def _continue_targets(home, facts, thread, leased):
@@ -2278,8 +2516,13 @@ def _shell_cores(home, facts, thread, shell, leased):
 
 def _wake_catalog(home, facts, thread, leased):
     """Every body a wake may name, each with its cores, as one sentence."""
+    from .providers import PROVIDERS, words
     parts = []
     for shell in _wake_shells(home, leased[0]):
+        if shell in PROVIDERS:
+            # The same wording every body menu uses, from the one provider source.
+            parts.append(words(home, shell))
+            continue
         cores = sorted(_shell_cores(home, facts, thread, shell, leased))
         parts.append(f"{shell} ({', '.join(cores)})" if cores else f"{shell} (any core it takes)")
     return "Bodies and cores: " + "; ".join(parts) + "."
@@ -2344,11 +2587,16 @@ def _wake_lines(home, facts, thread, leased, park, *, held=False):
                  f"resets {person_time(when, '%a %H:%M')})"]
     else:
         lines = [retry]
+    from .providers import PROVIDERS, words
     for shell in _wake_shells(home, leased[0]):
         if shell == leased[0]:
             continue
-        word = f"wake {shell}"
-        lines.append(f"{word}: {shell + ' ' + found[shell] if shell in found else 'fuel unknown'}")
+        name = words(home, shell) if shell in PROVIDERS else shell
+        if shell in PROVIDERS:
+            detail = f"{name} {found.get(shell, 'fuel unknown')}"
+        else:
+            detail = f"{shell} {found[shell]}" if shell in found else "fuel unknown"
+        lines.append(f"wake {shell}: {detail}")
     return lines
 
 
@@ -2357,8 +2605,8 @@ def _wake_choice(facts, thread):
     return selection[:2] if selection else None
 
 
-def _wake_selection(facts, thread):
-    """The body and source selected for ``thread`` since its last lease, or None.
+def _wake_selection_full(facts, thread):
+    """``(shell, core, source, tank)`` selected for ``thread`` since its last lease, or None.
 
     Read from the ledger, so a crash between the wake and the next lease
     still converges: the parked gen ends, and the router leases this body.
@@ -2369,14 +2617,21 @@ def _wake_selection(facts, thread):
         prior = facts.cache.get(key)
         if prior is not None and prior[0] == revision:
             return prior[1]
-        result = _uncached_wake_choice(facts, thread)
+        result = _uncached_wake_choice_full(facts, thread)
         facts.cache[key] = (revision, result)
         return result
-    return _uncached_wake_choice(facts, thread)
+    return _uncached_wake_choice_full(facts, thread)
 
 
-def _uncached_wake_choice(facts, thread):
-    from .adapters import parse_body
+def _wake_selection(facts, thread):
+    """The body and source selected for ``thread`` since its last lease, or None (no tank)."""
+    found = _wake_selection_full(facts, thread)
+    return found[:3] if found else None
+
+
+def _uncached_wake_choice_full(facts, thread):
+    """``(shell, core, source, tank)`` chosen for ``thread`` since its last lease, or None."""
+    from .adapters import parse_choice
 
     move = None
     moved_at = None
@@ -2391,37 +2646,54 @@ def _uncached_wake_choice(facts, thread):
                 if age_molt is not None and (moved_at is None or age_molt[0] < moved_at):
                     molt = age_molt[1]
                     try:
-                        body = parse_body(molt.data["body"])
+                        shell, core, tank = parse_choice(molt.data["body"])
                     except ValueError:
                         break
                     why = str(molt.data.get("body_reason") or "").strip()
-                    return *body, "chosen by brnrd" + (f": {why}" if why else "")
+                    return shell, core, "chosen by brnrd" + (f": {why}" if why else ""), tank
                 break
             if f.kind == "body.moved" and move is None:
-                move, moved_at = (f.data["to_shell"], f.data["to_core"], "quota recovery"), age
+                funding = f.data.get("funding")
+                reason = str(f.data.get("reason") or "").strip()
+                source = ("API credits" if funding == "api-credits"
+                          else "back on the plan" if funding == "plan" else "quota recovery")
+                if funding == "plan" and reason:
+                    source = f"back on the plan: {reason}"
+                tank = str(f.data.get("tank") or "")
+                move, moved_at = (f.data["to_shell"], f.data["to_core"], source, tank), age
         if f.kind == "letter.disposed" and f.by.startswith("loom:"):
             for d in reversed(f.data.get("dispositions", ())):
                 if d.get("thread") == thread and d.get("body"):
                     try:
-                        body = parse_body(d["body"])
+                        shell, core, tank = parse_choice(d["body"])
                     except ValueError:
                         continue
                     # A person's manual wake always wins over an automatic decision.
-                    return *body, "continue command" if d.get("continuation") else "wake word"
+                    return (shell, core, "continue command" if d.get("continuation") else "wake word", tank)
     return move
 
 
-def _continuation_choice(facts, thread):
-    """Read the standing preference without treating it as work to wake for."""
-    from .adapters import parse_body
+def _uncached_wake_choice(facts, thread):
+    found = _uncached_wake_choice_full(facts, thread)
+    return found[:3] if found else None
+
+
+def _continuation_choice_full(facts, thread):
+    """Read the standing preference without treating it as work to wake for: ``(shell, core, tank)``."""
+    from .adapters import parse_choice
 
     for f in reversed(kind_facts(facts, "letter.disposed")):
         if not f.by.startswith("loom:"):
             continue
         for d in reversed(f.data.get("dispositions", ())):
             if d.get("thread") == thread and "continuation" in d:
-                return parse_body(d["continuation"]) if d["continuation"] else None
+                return parse_choice(d["continuation"]) if d["continuation"] else None
     return None
+
+
+def _continuation_choice(facts, thread):
+    found = _continuation_choice_full(facts, thread)
+    return found[:2] if found else None
 
 
 def _person_dms(home, facts, thread, *, include=None):
@@ -2891,11 +3163,26 @@ def _hand_show(x, command, step):
     x.facts.append(append(x.home, fact))
 
 
+def _lease_tank(lease) -> str:
+    """The tank a lease boots on: key when it named @key or was funded by API credits."""
+    if not lease:
+        return "plan"
+    data = lease.data
+    if data.get("body_source") == "API credits" or data.get("tank") == "key":
+        return "key"
+    if data.get("tank") == "native":
+        return "native"
+    return "plan"
+
+
 def _hand_spawn(x, command, step):
     c = x.c
     x.values["readme"] = _readme(x.room, c.thread)
+    lease = fact_for(x.facts, "lease", x.o.strand, x.o.gen)
+    tank = _lease_tank(lease)
     try:
-        x.proc, log = _spawn(x.room, [str(x.folder / "run"), str(x.room), c.core], c.shell, c.thread)
+        x.proc, log = _spawn(x.room, [str(x.folder / "run"), str(x.room), c.core], c.shell, c.thread,
+                             tank=tank)
     except Exception as exc:
         return _failed(x, exc)
     x.bodies[x.o.strand] = Body(x.o.strand, c.thread, x.o.gen, x.proc, log)
@@ -2913,25 +3200,63 @@ def _hand_record(x, command, step):
     x.facts.append(_record(x.home, kind.kind, data, ident))
 
 
+def _record_credits(home, facts, strand, gen, thread, shell, core, window):
+    reset = window.get("resets_at") or "unknown"
+    name = window["name"]
+    ident = f"body.credits:{strand}:{gen}:{name}:{reset}"
+    if any(f.id == ident for f in kind_facts(facts, "body.credits")):
+        return
+    facts.append(_record(home, "body.credits", dict(
+        thread=thread, strand=strand, gen=gen, shell=shell, core=core,
+        window=name, left_pct=window["left_pct"]), ident))
+
+
 def _quota_move_notice(home, facts, move):
     d = move.data
     lease = fact_for(facts, "lease", d["strand"], d["gen"])
     source = lease.data.get("body_source", "lease") if lease else "lease"
-    what = (f"Thread {d['thread']}: {body_label(d['from_shell'], d['from_core'])} "
-            f"(from {source}) exhausted {d['window']} fuel ({d['left_pct']:g}% left); "
-            f"continuing on {body_label(d['to_shell'], d['to_core'])}.")
-    can = f"To go back after reset: wake {body_label(d['from_shell'], d['from_core'])}."
+    if d.get("funding") == "plan":
+        reason = str(d.get("reason") or "").strip()
+        why = f": {reason}" if reason else ""
+        what = (f"Thread {d['thread']}: {body_label(d['from_shell'], d['from_core'])} "
+                f"is back on the plan{why}.")
+        can = f"To stay on credits: wake {body_label(d['from_shell'], d['from_core'])}."
+    elif d.get("funding") == "api-credits":
+        what = (f"Thread {d['thread']}: {body_label(d['from_shell'], d['from_core'])} "
+                f"exhausted {d['window']} fuel ({d['left_pct']:g}% left); continuing on API credits.")
+        can = f"To go back after reset: wake {body_label(d['from_shell'], d['from_core'])}."
+    else:
+        what = (f"Thread {d['thread']}: {body_label(d['from_shell'], d['from_core'])} "
+                f"(from {source}) exhausted {d['window']} fuel ({d['left_pct']:g}% left); "
+                f"continuing on {body_label(d['to_shell'], d['to_core'])}.")
+        can = f"To go back after reset: wake {body_label(d['from_shell'], d['from_core'])}."
     notice(home, facts, "quota-move", move.id, what, can, thread=d["thread"], passive=True)
 
 
 
 def _hand_move(x, command, step):
     park = fact_for(x.facts, "body.parked", x.o.strand, x.o.gen)
+    empty = x.c.empty or {}
     data = dict(thread=x.c.thread, strand=x.o.strand, gen=x.o.gen,
                 from_shell=x.c.shell, from_core=x.c.core,
                 to_shell=x.c.target[0], to_core=x.c.target[1],
-                window=x.c.empty["name"], left_pct=x.c.empty["left_pct"],
-                until=x.o.until, park=park.id)
+                window=empty.get("name") or "",
+                left_pct=empty.get("left_pct") if empty else 0,
+                until=x.o.until or 0, park=park.id if park else "")
+    funding = getattr(x.c, "target_funding", "")
+    # Only the key switch _quota_target chose for a dry plan window, keeping the
+    # same body and model, is funded by the key; a move to another core stays plan-funded.
+    if funding == "api-credits" and (data["to_shell"] == data["from_shell"]
+                                  or getattr(x.c, "target_tank", "") == "key"):
+        data["funding"] = "api-credits"
+    elif funding == "plan":
+        data["funding"] = "plan"
+        reason = str(getattr(x.c, "target_reason", "") or "").strip()
+        if reason:
+            data["reason"] = reason
+    tank = str(getattr(x.c, "target_tank", "") or "")
+    if tank:
+        data["tank"] = tank
     move = _record(x.home, step.records, data, f"body.moved:{x.o.strand}:{x.o.gen}")
     x.facts.append(move)
     _quota_move_notice(x.home, x.facts, move)
@@ -2945,7 +3270,7 @@ def _hand_started(x, command, step):
 
 
 def _hand_signal(x, command, step):
-    _end_group(x.c.pid)
+    _end_group(x.c.pid, home=getattr(x, "home", None), strand=x.o.strand, path="timeout")
     if not body_alive(x.room):
         return replace(x.o, alive=False)
 
@@ -2960,7 +3285,7 @@ def _hand_let_go(x, command, step):
 def _hand_collect(x, command, step):
     body = x.bodies.pop(x.o.strand, None)
     if body:
-        x.values["code"] = _collect_exit(body)
+        x.values["code"] = _collect_exit(body, home=getattr(x, "home", None))
         body.close_log()
     elif x.c.pid:
         # A re-exec keeps its children but not their Popen: wait on the pid,
@@ -3008,11 +3333,16 @@ def _hand_end(x, command, step):
         # The cache that admitted this body cannot explain its failure. Wait
         # for a post-exit observation before retiring any of its letters.
         from .usage import reading, dry_until
+        from . import tanks
         from .config import load_config
         gauge = reading(x.home, c.shell, datetime.fromisoformat(exited.at).timestamp(), fresh=True)
         if gauge is None:
             return False
-        if any(w["left_pct"] <= load_config(x.home.root).hold_floor_pct for w in gauge["windows"]):
+        lease = fact_for(x.facts, "lease", o.strand, o.gen)
+        if tanks.dry_windows(x.home, c.shell, gauge, load_config(x.home.root),
+                             on_key=bool(lease and (lease.data.get("body_source") == "API credits"
+                                                    or lease.data.get("tank") == "key")),
+                             tank=str(lease.data.get("tank") or "") if lease else ""):
             o = replace(o, gauge="empty", until=dry_until(x.home, c.shell) or 0)
     shown = fold(x.facts).shown.get(o.strand, set())
     letters = [f for f in letters_for(x.facts, main_snapshot(x.home), c.thread) if step.arg == "failed" or f.id in shown]

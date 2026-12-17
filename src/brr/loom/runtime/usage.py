@@ -26,6 +26,13 @@ PROBE_INTERVAL = 60
 # A refresh still running past this reads as unknown fuel, so a wanted body
 # starts: on 10-31 one blocked refresh held every wake pending for ten hours.
 STUCK_AFTER = 120
+#: Seconds a collector gets before its probe is killed.
+PROBE_TIMEOUT = 15
+#: Shells whose probe needs longer under load: claude's TUI scrape boots a
+#: terminal, codex's app-server takes a backend round trip.
+PROBE_TIMEOUTS = {"claude": 25, "codex": 20}
+#: A reading older than this shows its age on the strip and the status line.
+STALE_AFTER = 600
 _REFRESHING = set()
 _STARTED: dict[Path, float] = {}
 
@@ -52,7 +59,7 @@ def shells(home):
 
 
 def print_windows(rows, *, error: str | None = None, state: str | None = None,
-                  reason: str | None = None) -> None:
+                  reason: str | None = None, credits: dict | None = None) -> None:
     windows = [{"name": name, "left_pct": left,
                 "resets_at": datetime.fromtimestamp(reset, timezone.utc).isoformat() if reset else None}
                for name, left, reset in rows if left is not None]
@@ -60,7 +67,7 @@ def print_windows(rows, *, error: str | None = None, state: str | None = None,
     known = state == "unmetered" and not error
     if not windows and not error and not known:
         raise SystemExit(1)
-    payload = {"windows": windows}
+    payload = {"windows": windows, "credits": credit_reading({"credits": credits})}
     if error:
         payload["error"] = error
     elif known:
@@ -70,14 +77,44 @@ def print_windows(rows, *, error: str | None = None, state: str | None = None,
     print(json.dumps(payload))
 
 
+def _windows(rows) -> list[dict]:
+    """Validated window rows from a reading's ``windows`` list."""
+    found = []
+    for window in rows if isinstance(rows, list) else []:
+        if not isinstance(window, dict):
+            continue
+        left = window.get("left_pct")
+        if (isinstance(left, (int, float)) and not isinstance(left, bool)
+                and math.isfinite(left) and left <= 100
+                and isinstance(window.get("name"), str) and window["name"]):
+            found.append(window)
+    return found
+
+
+def _last_good(previous) -> tuple[float, list[dict]] | None:
+    """The previous reading's windows and their own ``at``, when it had a good reading."""
+    if not isinstance(previous, dict):
+        return None
+    try:
+        at = float(previous["at"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not math.isfinite(at):
+        return None
+    windows = _windows(previous.get("windows"))
+    return (at, windows) if windows else None
+
+
 def _refresh(path, script, after=0) -> None:
     at, windows = time.time(), []
     error = None
     state = None
     reason = None
+    credits = {"available": None}
     proc = None
     claim = None
     attempted = False
+    previous = None
     try:
         # The persistent file records attempts, including collectors that fail
         # or whose jack process exits. flock releases on process death, so no
@@ -89,37 +126,50 @@ def _refresh(path, script, after=0) -> None:
         except BlockingIOError:
             return
         claim.seek(0)
-        previous = claim.read().strip()
-        if previous and float(previous) >= after and 0 <= at - float(previous) < PROBE_INTERVAL:
+        previous_claim = claim.read().strip()
+        if previous_claim and float(previous_claim) >= after and 0 <= at - float(previous_claim) < PROBE_INTERVAL:
             return
         claim.seek(0)
         claim.truncate()
         claim.write(str(at))
         claim.flush()
         attempted = True
+        valid, old = read_json(path)
+        if valid and isinstance(old, dict):
+            previous = old
         env = _env_without_pin()
         env["BRNRD_GAUGE_HOME"] = str(path.parents[2])
         env["PYTHONPATH"] = str(Path(__file__).resolve().parents[3]) + os.pathsep + env.get("PYTHONPATH", "")
         proc = subprocess.Popen([str(script)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                 env=env, start_new_session=True)
-        out, _ = proc.communicate(timeout=15)
-        if proc.returncode == 0:
-            payload = json.loads(out)
-            if isinstance(payload.get("error"), str) and payload["error"].strip():
-                error = payload["error"]
-            elif payload.get("state") == "unmetered":
-                state = "unmetered"
-                if isinstance(payload.get("reason"), str) and payload["reason"].strip():
-                    reason = payload["reason"]
-            for window in payload["windows"]:
-                left = window["left_pct"]
-                if (isinstance(left, (int, float)) and math.isfinite(left) and left <= 100
-                        and isinstance(window.get("name"), str)):
-                    windows.append(window)
-    except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
-        windows = []
-        state = None
-        reason = None
+        timeout = PROBE_TIMEOUTS.get(path.stem, PROBE_TIMEOUT)
+        try:
+            out, _ = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            out = b""
+            error = f"probe timed out after {timeout}s"
+        if error is None and proc.returncode != 0:
+            error = f"probe exited {proc.returncode}"
+        if error is None:
+            try:
+                payload = json.loads(out)
+                if not isinstance(payload, dict) or not isinstance(payload.get("windows"), list):
+                    raise ValueError("no windows list")
+            except (ValueError, TypeError):
+                error = "probe wrote no reading"
+            else:
+                if isinstance(payload.get("error"), str) and payload["error"].strip():
+                    error = payload["error"]
+                elif payload.get("state") == "unmetered":
+                    state = "unmetered"
+                    if isinstance(payload.get("reason"), str) and payload["reason"].strip():
+                        reason = payload["reason"]
+                windows = _windows(payload["windows"])
+                credits = credit_reading(payload)
+    except (OSError, ValueError, KeyError, TypeError):
+        if attempted and error is None:
+            error = "probe failed"
+        windows, state, reason = [], None, None
     finally:
         try:
             if proc is not None and proc.poll() is None:
@@ -135,7 +185,14 @@ def _refresh(path, script, after=0) -> None:
                     windows = _exhausted_week(path, at)
                     if windows:
                         error = None
-                body = {"at": at, "windows": windows}
+                elif error and not windows:
+                    # A failed probe keeps the last good windows with their own
+                    # `at`, so the row shows as stale with its age instead of
+                    # vanishing.
+                    kept = _last_good(previous)
+                    if kept is not None:
+                        at, windows = kept
+                body = {"at": at, "windows": windows, "credits": credits}
                 if error:
                     body["error"] = error
                 elif state == "unmetered":
@@ -237,13 +294,58 @@ def _exhausted_week(path: Path, at: float) -> list[dict]:
             and window.get("left_pct") == 0 and _reset(window) > at]
 
 
+def credit_reading(payload) -> dict:
+    """Normalize optional collector evidence, including older gauges."""
+    credits = (payload or {}).get("credits")
+    if (payload or {}).get("error") or not isinstance(credits, dict):
+        return {"available": None}
+    available = credits.get("available")
+    result = {"available": available if isinstance(available, bool) else None}
+    for key in ("balance", "limit", "used"):
+        amount = credits.get(key)
+        if type(amount) in (float, int) and math.isfinite(amount):
+            result[key] = amount
+    for key in ("currency", "resets_at"):
+        if isinstance(credits.get(key), str):
+            result[key] = credits[key]
+    return result
+
+
+def on_credits(home, shell: str, payload, config, now=None) -> bool:
+    """A dry plan window this body's credits tanks cover: native credits, or its key."""
+    from . import tanks
+
+    now = time.time() if now is None else now
+    dry = [window for window in gauge_windows(payload) or ()
+           if isinstance(window.get("left_pct"), (int, float))
+           and window["left_pct"] <= config.hold_floor_pct]
+    if not dry or any(not tanks.is_plan_window(window) for window in dry):
+        return False
+    return (tanks.native_usable(home, shell, payload, config, now)
+            or tanks.key_usable(home, shell, config, now))
+
+
 def dry_until(home, shell: str):
     """When an exhausted window refills, or None. None also while refreshing
     or unknown: a caller that is already parked keeps waiting on None."""
+    return _dry_until(home, shell, on_key=False)
+
+
+def dry_until_for(home, shell: str, *, on_key: bool = False, tank: str = ""):
+    """``dry_until`` for a seated body; ``on_key`` says it is booted on its key tank,
+    so a dry plan window that tank covers does not hold it; ``tank`` is a tank named
+    in the body label (``key``, ``native``, ``plan``)."""
+    if not on_key and not tank:
+        return dry_until(home, shell)
+    return _dry_until(home, shell, on_key=on_key, tank=tank)
+
+
+def _dry_until(home, shell: str, *, on_key: bool = False, tank: str = ""):
     from .config import load_config
+    from . import tanks
+
     value = reading(home, shell)
-    floor = load_config(home.root).hold_floor_pct
-    dry = [w for w in (value or {"windows": []})["windows"] if w["left_pct"] <= floor]
+    dry = tanks.dry_windows(home, shell, value, load_config(home.root), on_key=on_key, tank=tank)
     if not dry:
         return None
     now = time.time()
@@ -262,6 +364,52 @@ FAILS = "fails"
 QUOTA_UNAVAILABLE = "quota unavailable"
 #: A known steady state: the plan exposes no quota, so the line does not say ``fails``.
 UNMETERED = "unmetered"
+#: What a person reads for a shell whose collector knows there is no gauge: never "free".
+NO_USAGE_READOUT = "no usage readout"
+#: One wording for a stored grok key past its expiry, on the strip and the status line.
+KEY_EXPIRED_WORDS = "key expired, run grok once"
+
+
+def error_words(payload) -> str | None:
+    """A plain, safe wording for a known collector error; None means use the surface's own word."""
+    if isinstance(payload, dict) and payload.get("error") == LOCAL_KEY_EXPIRED:
+        return KEY_EXPIRED_WORDS
+    return None
+
+
+def reading_age(payload, now: float | None = None) -> float | None:
+    """Seconds since the reading's own ``at``, or None when it has no usable stamp."""
+    if not isinstance(payload, dict):
+        return None
+    try:
+        at = float(payload["at"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not math.isfinite(at):
+        return None
+    now = time.time() if now is None else now
+    return max(0.0, now - at)
+
+
+def age_words(seconds: float) -> str:
+    """A short age: ``<1m``, ``15m``, ``2h``, ``3d``."""
+    if seconds < 60:
+        return "<1m"
+    minutes = int(seconds // 60)
+    if minutes < 60:
+        return f"{minutes}m"
+    hours = minutes // 60
+    return f"{hours}h" if hours < 24 else f"{hours // 24}d"
+
+
+def _stale_words(payload, now: float) -> str:
+    """The stale/age suffix for a status-line row, or '' when the reading is fresh."""
+    failed = collector_failed(payload)
+    age = reading_age(payload, now)
+    if not failed and (age is None or age < STALE_AFTER):
+        return ""
+    when = f"{age_words(age)} ago" if age is not None else "age unknown"
+    return f" (stale, read {when})" if failed else f" (read {when})"
 
 
 def gauge_windows(payload) -> list[dict] | None:
@@ -475,7 +623,12 @@ def _past_reset(payload, now: float) -> bool:
 def usage_files(home):
     folder = home.root / "loom" / "usage"
     input_stat(folder)
-    return once("usage-files", folder, lambda: sorted(folder.glob("*.json")))
+    files = once("usage-files", folder, lambda: sorted(folder.glob("*.json")))
+    names = {path.name for path in files}
+    if "opencode-go.json" in names and configured(home, "opencode-go"):
+        # opencode reads the same OpenCode Go plan through opencode-go when its key is named.
+        files = [path for path in files if path.name != "opencode.json"]
+    return files
 
 
 def _shell_readings(home):
@@ -499,7 +652,7 @@ def lapsing_fuel(home) -> str:
         if live:
             readings.append(f"{name} " + ", ".join(live))
         elif known_unmetered(payload):
-            readings.append(f"{name} unmetered")
+            readings.append(f"{name} {NO_USAGE_READOUT}")
         else:
             readings.append(f"{name} lapse unknown")
     return "fuel lapsing if unspent: " + (" · ".join(readings) or "no readings")
@@ -509,22 +662,30 @@ def shell_fuels(home) -> dict[str, str]:
     """Window text per shell with a reading in ``loom/usage``.
 
     A shell with no file, or a file that yields no windows and no error, is
-    omitted. A collector error with no window is shown as quota unavailable.
-    A reading whose
-    state is ``unmetered``, with no window and no error, is that word: a known
-    gap, not a failure. A reading older than its newest reset that has already
-    passed is kept and marked with ``?``
-    (``grok week 45%?``): dropping it is how a full tank was read as dry.
+    omitted. A collector error with no window is shown as quota unavailable,
+    or the known fault's own words (grok's expired key). A reading whose
+    state is ``unmetered``, with no window and no error, is "no usage readout": a
+    known gap, not a failure and never "free". A reading older than its newest
+    reset that has already passed is kept and marked with ``?``
+    (``grok week 45%?``): dropping it is how a full tank was read as dry. A
+    failed probe that kept its last good windows, or a reading over ten minutes
+    old, shows as stale with its age.
     """
+    from .config import load_config
+    config = load_config(home.root)
     now, found = time.time(), {}
     for name, payload, windows in _shell_readings(home):
         parts = [window_text(window) for window in windows]
         if parts:
-            found[name] = " ".join(parts) + ("?" if _past_reset(payload, now) else "")
+            text = " ".join(parts) + ("?" if _past_reset(payload, now) else "")
+            failed = collector_failed(payload)
+            if not failed and on_credits(home, name, payload, config, now):
+                text += " (on credits)"
+            found[name] = text + _stale_words(payload, now)
         elif gauge_windows(payload) is not None and known_unmetered(payload):
-            found[name] = UNMETERED
+            found[name] = NO_USAGE_READOUT
         elif gauge_windows(payload) is not None and collector_failed(payload):
-            found[name] = QUOTA_UNAVAILABLE
+            found[name] = error_words(payload) or QUOTA_UNAVAILABLE
     return found
 
 
@@ -540,6 +701,6 @@ def fuels(home, shell: str) -> str:
 def below_floor(home, shell: str, after: float = 0) -> bool:
     """Unknown fuel has no opinion; any exhausted window ends a hold."""
     from .config import load_config
+    from . import tanks
     value = reading(home, shell, after)
-    floor = load_config(home.root).hold_floor_pct
-    return bool(value and any(w["left_pct"] <= floor for w in value["windows"]))
+    return bool(tanks.dry_windows(home, shell, value, load_config(home.root)))

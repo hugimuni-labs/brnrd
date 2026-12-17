@@ -41,6 +41,9 @@ export interface LoomShell {
 	state?: string;
 	gauges?: LoomGauge[];
 	cores?: string[];
+	// The collector's safe failure word, and why a shell has no usage readout.
+	error?: string;
+	reason?: string;
 	// When the usage file was read, and the short-window pace sentence when the file has a session window.
 	read_at?: string;
 	pace?: string;
@@ -342,7 +345,7 @@ export function refHref(result: LoomWishResult): string | null {
  * nothing about now and never make the shell low. */
 export function shellLow(shell: LoomShell): boolean {
 	if (shell.state === 'dry') return true;
-	if (shell.state === 'stale') return false;
+	if (shell.state === 'stale' || shell.state === 'credits') return false;
 	return (shell.gauges ?? []).some((g) => quotaLevel(g.left_pct) === 'spent');
 }
 
@@ -458,6 +461,18 @@ export function ago(iso: string | undefined, now: number): string | null {
 	if (!Number.isFinite(t)) return null;
 	const seconds = (now - t) / 1000;
 	return seconds < 30 ? 'now' : `${span(seconds)} ago`;
+}
+
+/** A reading over ten minutes old shows its age on the strip; a stale row always does. */
+export const FUEL_AGE_MS = 10 * 60 * 1000;
+
+export function fuelAge(read_at: string | undefined, now: number, stale = false): string | null {
+	if (!read_at) return null;
+	const t = Date.parse(read_at);
+	if (!Number.isFinite(t)) return null;
+	const ms = now - t;
+	if (!stale && ms <= FUEL_AGE_MS) return null;
+	return ms < 30_000 ? 'now' : `${span(ms / 1000)} ago`;
 }
 
 /** "in 2h 14m" — a reset ahead of `now`; a reset already passed reads 'now'. */

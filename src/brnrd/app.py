@@ -14,6 +14,7 @@ from .config import Settings, get_settings, record_telegram_derived_bot_username
 from .db import Base, make_engine, make_session_factory
 from .inbox import Forwarder, make_default_forwarder
 from .migrations import run_startup_migrations
+from . import handoff_relay
 from .pack_relay import PackRelayStore
 from .web_files import WebFileStore
 from .file_proxy import FileProxy
@@ -164,6 +165,10 @@ def create_app(
     app.state.web_files = WebFileStore()
     # A chat picture on brnrd.dev comes live from the person's loom, through RAM only (file_proxy).
     app.state.file_proxy = FileProxy()
+    # In-process daily call, run and budget counters for the free handoff relay.
+    app.state.handoff_relay = handoff_relay.HandoffRelayStore(
+        settings.handoff_relay_daily_usd
+    )
 
     # One list, in registration order — and the same object the SPA fallback
     # reads its namespace set from below (#847). Anything appended here is
@@ -182,6 +187,7 @@ def create_app(
         stats.router,
         admin.router,
         admin.pages,
+        handoff_relay.router,
     ]
     if settings.enable_dev_endpoints:
         routers.append(dev.router)

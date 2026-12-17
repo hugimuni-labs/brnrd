@@ -343,13 +343,13 @@ def test_reclosed_body_probes_once_per_deadline_and_stopping_holds(tmp_path, mon
     clock, closed, proofs, signals, boundaries = [1], [True], [], [], []
     home = SimpleNamespace(root=tmp_path, room=lambda strand: tmp_path / strand, install_id=lambda: "aaaa")
     monkeypatch.setattr(runtime.time, "time", lambda: clock[0])
-    monkeypatch.setattr(config, "load_config", lambda root: SimpleNamespace(hold_floor_pct=10, stop_grace=2))
+    monkeypatch.setattr(config, "load_config", lambda root: SimpleNamespace(hold_floor_pct=10, stop_grace=2, allow_credits="on", credit_floor_usd=5.0, credit_daily_cap_usd=25.0, credit_key=None))
     monkeypatch.setattr(lifecycle, "read_thread", lambda home, thread: {"status": "settled" if closed[0] else "open"})
     monkeypatch.setattr(lifecycle, "closing_commit", lambda home, thread: ("sha", "done", "writer"))
     monkeypatch.setattr(usage, "reading", lambda *args: {"windows": []})
     monkeypatch.setattr(runtime, "body_alive", lambda room: True)
     monkeypatch.setattr(runtime, "_boundary", lambda *args: boundaries.append(clock[0]))
-    monkeypatch.setattr(runtime, "_end_group", lambda pid: signals.append(pid))
+    monkeypatch.setattr(runtime, "_end_group", lambda pid, *args, **kwargs: signals.append(pid))
     def proof(*args, **kwargs):
         proofs.append(clock[0])
         return second_proven if len(proofs) == 2 else False

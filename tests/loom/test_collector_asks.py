@@ -206,8 +206,8 @@ def test_vibe_unmetered_shows_on_the_fuel_line_and_files_no_ask(home):
     script = Path(usage.__file__).resolve().parent / "bodies/vibe/usage"
     assert 'state="unmetered"' in script.read_text()
     usage._refresh(home.root / "loom/usage/vibe.json", script)
-    assert usage.shell_fuels(home)["vibe"] == "unmetered"
-    assert "vibe unmetered" in usage.fuels(home, "vibe")
+    assert usage.shell_fuels(home)["vibe"] == "no usage readout"
+    assert "vibe no usage readout" in usage.fuels(home, "vibe")
     result = usage.reading(home, "vibe")
     assert result["windows"] == [] and result["state"] == "unmetered"
     assert "quota API" in result["reason"] and "browser session" in result["reason"]
@@ -220,6 +220,7 @@ def test_vibe_unmetered_shows_on_the_fuel_line_and_files_no_ask(home):
     assert found[0].verdict["ref"] == collectors.MOOT + "is unmetered"
     row = next(r for r in _fuel(home, {}, 10) if r["shell"] == "vibe")
     assert row["state"] == "unmetered" and row["gauges"] == [] and "error" not in row
+    assert row["reason"] == result["reason"]
     # The same fault after the known state is new: the clean marker was written.
     for _ in range(2):
         reads(home, "vibe", old)

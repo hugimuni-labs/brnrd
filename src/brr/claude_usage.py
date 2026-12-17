@@ -41,7 +41,7 @@ COLLECTED_SLOTS: frozenset[str] = frozenset({"quota"})
 
 DEFAULT_MODEL = "haiku"
 DEFAULT_BOOT_SECONDS = 2.5
-DEFAULT_TIMEOUT_SECONDS = 8.0
+DEFAULT_TIMEOUT_SECONDS = 20.0
 # The optimized probe costs ~3.5s. Refresh runs on the daemon's 30s
 # heartbeat, so any TTL below the beat interval means "probe every beat" —
 # 10s buys the freshest data the heartbeat can deliver, at one PTY spawn
@@ -178,7 +178,7 @@ def _reset_epoch(reset_text: str | None, *, now: datetime | None = None) -> floa
     """
     if not reset_text:
         return None
-    text = reset_text.strip()
+    text = reset_text.split(" · ", 1)[0].strip()
     now = now if now is not None else datetime.now(timezone.utc)
 
     zone_match = _RESET_ZONE_RE.search(text)
@@ -374,6 +374,26 @@ def _scan_usage_credits(lines: list[str], start: int) -> dict[str, Any] | None:
         "resets_at": _reset_epoch(reset),
         "summary": _usage_credits_summary(used, spent, limit, currency, reset),
     }
+
+
+def credit_fuel(levels: dict[str, Any]) -> dict[str, Any]:
+    """The provider's extra usage cap, separate from the plan windows."""
+    block = levels.get("usage_credits") or {}
+    used, limit = block.get("spent_amount"), block.get("limit_amount")
+    remaining = block.get("remaining_percentage")
+    balance = max(0, limit - used) if limit is not None and used is not None else None
+    available = None
+    if block.get("enabled") is False:
+        available = False
+    elif block.get("enabled") is True:
+        if balance is not None:
+            available = balance > 0
+        elif remaining is not None:
+            available = remaining > 0
+    return {"available": available, "balance": balance, "used": used, "limit": limit,
+            "currency": block.get("currency"),
+            "resets_at": datetime.fromtimestamp(block["resets_at"], timezone.utc).isoformat()
+            if block.get("resets_at") else None}
 
 
 def _scan_bucket(lines: list[str], start: int) -> tuple[float, str | None] | None:

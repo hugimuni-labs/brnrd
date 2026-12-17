@@ -1,0 +1,33 @@
+{
+  "repository": "https://github.com/cognizant-ai-labs/agentic-web",
+  "commit": "c664b0f2a7b8bb9a7d2a82468dfe474c4725001a",
+  "baseline": "e4a8727d5c6807233b8976f28494bbdac7bc1c6e",
+  "files": {
+    "LICENSE.txt": "a6cba85bc92e0cff7a450b1d873c0eaa2e9fc96bf472df0247a26bec77bf3ff9",
+    "README.md": "ef65cb89522218b20b59e9c655ad0dcee51db931787bfe474c97fbefcaf6d2db",
+    "action-transport.js": "9a9246a63fa667537bdf2b6271388614393349faf36ae292e59bec08cf5bda65",
+    "actions.js": "d4e681fdca4700f8924f395ead757ea581c91eca56683e852bea719286a2422a",
+    "cruse.js": "ee53db4db813441f67041870348ecbcfa6e82b1e9c095cc05fd7fbac711a0510",
+    "discovered-actions.js": "b6003453bdb00fd51e2920ca505966aec031ea81a5f5c24f7c72845e1c5f0d65",
+    "engine.js": "25a200d942ebd4710a30f79d61d7b62ef208a49d6eba69cea46be2f5e36ed412",
+    "execution-stream.js": "ffe6bdd5e627535708f2c19ce6eec5bb5a7c0fac0fab9141fba569fc4341ad66",
+    "form-actions.js": "220dddb5bc109fd6a53d988cf0d242aea37a07e5a491284207c85eb888c296e6",
+    "generated/graph.gen.mjs": "d3344326b105069bfd7cd2de2bfa42a5e8963f88859a0fc33e678c5113b624af",
+    "generated/validation.gen.mjs": "fc56d29878e18fa94f988311fe60f5f2e7823a45498f43139f87619015a59b3a",
+    "hocon.js": "1a7e327aeb624db029f75b0426030138fb9ce3cd9573af73aef98d0a820e7da2",
+    "kernel.js": "23b11e3f03872a7bee1ae7685c7ca534e0cb1db0e2cfa9bc73ae2cb28a874083",
+    "llm.js": "ac335272a4de8bdcb70c9b72827e6e46b18d40cf56588aa182274a852c4033a0",
+    "mcp.js": "eb2b5a46fd24affbd6e009e6941c9929e5a11cd1e88e70b90c609a045fcfd128",
+    "model.js": "c59cfcf895e3b7957459b0d79741754f02f73c45eabf513bfb17a7c0a8194345",
+    "provider-error.js": "80fb6d491009e5867ea54e13419dbeb2f795ca5df4609e5f8d4340464acf80a1",
+    "provider-http-error.js": "579ac252636cf54783694211a7f291d20dcdc4755fe407d14a00271b506200c5",
+    "remote.js": "bd431f1dd15d0034799e2842ae7139faf9c61217b128528ffd277febaf57efe9",
+    "runner.js": "04b0e80ecb75c78d4d79a0291b220350c99294f4e513ba4fe4eb9bf90f56141a",
+    "sandbox-worker.js": "21a94a5ccd3b3605f0fcd4f6e34d19355e1ac341cb585f5e65cb2fcc0ee4d527",
+    "sandbox.js": "8c95eb35b871fc44db614d80d5bb7472df9fb0dc8b877b388d6c7c33298d0cea",
+    "trace.js": "b2186480f683649795f76ce371241da1c53c24cfcb140f0c57487caf5c7e0f43",
+    "trusted-types.js": "a9396b43a7d4e5440cb646844f2f31f59a2802589aafd5abd1c8e5d9289a8b65",
+    "turn-control.js": "f291b4733b3b08860b3516f6feffca433b9d7b3939993aa626e9996ebe6eabca",
+    "web-crypto.js": "7af171a63243d1dc9257f40c234c4a67760898505f37ffcae18474cec3d64361"
+  }
+}

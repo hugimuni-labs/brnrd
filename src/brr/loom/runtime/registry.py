@@ -53,7 +53,7 @@ def _kind(kind: str, resource: str, fields: str, writer: str, scope: str, once: 
     return Kind(kind, resource, tuple(fields.split()), tuple(writer.split()), scope, once)
 
 
-CLOSED = ("body", "wish", "pr", "loom", "board", "rest", "draft", "page", "block", "grant", "sense", "goal")
+CLOSED = ("body", "wish", "pr", "loom", "board", "rest", "draft", "page", "block", "grant", "sense", "goal", "process")
 ROLES = ("loom", "strand", "person")
 SCOPES = ("global", "machine")
 
@@ -71,7 +71,8 @@ REGISTRY = (
     _kind("body.started",      "body",    "strand gen pid shell core readme lstart",          "loom",        "machine", once=True),
     _kind("body.leaving",      "body",    "strand gen deadline",                              "loom",        "machine"),
     _kind("body.stayed",       "body",    "strand gen",                                       "loom",        "machine"),
-    _kind("body.moved",        "body",    "thread strand gen from_shell from_core to_shell to_core window left_pct until park", "loom", "global", once=True),
+    _kind("body.credits",      "usage",   "thread strand gen shell core window left_pct", "loom", "global"),
+    _kind("body.moved",        "body",    "thread strand gen from_shell from_core to_shell to_core window left_pct until park funding? reason? tank?", "loom", "global", once=True),
     _kind("body.stopped",      "body",    "strand gen pid why",                               "loom",        "machine", once=True),
     _kind("body.unidentified", "body",    "strand gen pid why",                               "loom",        "machine"),
     _kind("body.exited",       "body",    "strand gen code why? failure_origin? failure_letters?",                             "loom",        "global",  once=True),
@@ -101,7 +102,7 @@ REGISTRY = (
     _kind("pr.opened",         "pr",      "thread repo number url head",                       "strand",        "global"),
     _kind("pr.merged",         "pr",      "thread repo number head merge_commit",              "strand",        "global"),
     # Read by the body's table, owned elsewhere, not enforced here.
-    _kind("lease",             "thread",  "thread strand gen install router_gen shell core repos parent? pin? body_source?", "loom", "global", once=True),
+    _kind("lease",             "thread",  "thread strand gen install router_gen shell core repos parent? pin? body_source? tank?", "loom", "global", once=True),
     _kind("released",          "thread",  "thread strand gen why install router_gen?",        "loom",        "global",  once=True),
     _kind("shown",             "letter",  "strand gen ids wait? read?",                             "loom strand", "global"),
     _kind("reincarnate",              "letter",  "strand gen why fresh? cites? carry? friction? body? body_reason?", "strand",      "global"),
@@ -134,6 +135,7 @@ REGISTRY = (
     _kind("loom.moved",        "loom",    "install from to merges started mode? own?",                   "loom",        "global"),
     _kind("loom.pruned",       "loom",    "install ran bytes",                                "loom",        "machine"),
     _kind("loom.stopped",      "loom",    "install pid age command",                          "loom",        "machine"),
+    _kind("process.ended",     "process", "pid command age? path strand stopped",             "loom",        "machine"),
     _kind("lease.fenced",      "loom",    "install gen why",                                  "loom",        "global"),
     _kind("lease.handed",      "loom",    "install gen prefer to",                            "loom",        "global",  once=True),
     _kind("machines.name",     "loom",    "install name",                                    "loom",        "global"),

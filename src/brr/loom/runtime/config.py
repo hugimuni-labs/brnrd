@@ -48,7 +48,8 @@ class ConfigError(ValueError):
 class Key:
     """One knob. ``kind`` is ``text``, ``path`` (``~`` expanded), ``secret``
     (how to get a value: ``command:``, ``file:`` or ``env:``), ``seconds``
-    (a number >= 0), ``positive`` (a number > 0), ``percent`` (0 or more, and
+    (a number >= 0), ``dollars`` (a number >= 0; unset and ``off`` when the default is None),
+    ``positive`` (a number > 0), ``percent`` (0 or more, and
     at most ``ceiling`` when the key sets one), ``hour`` (an integer 0 to 23,
     or ``off``), ``count`` (a whole number >= 0), ``words`` (an array of
     commands) or ``choice``."""
@@ -114,6 +115,21 @@ KEYS: tuple[Key, ...] = (
         choices=("on", "off")),
     Key("hold_floor_pct", "percent", 3.0,
         "A quota window with this percent or less left counts as exhausted: a held body stays held."),
+    Key("allow_credits", "choice", "on",
+        "on: let a body continue past a dry plan on its credits tanks (native credits, then a key). "
+        "off: keep the plan quota gate.",
+        choices=("on", "off")),
+    Key("credit_floor_usd", "dollars", 5.0,
+        "A paid tank stops when its remaining balance is at or below this many dollars "
+        "(where the provider reports a balance)."),
+    Key("credit_daily_cap_usd", "dollars", None,
+        "A paid tank stops for the rest of the UTC day when its spend today reaches this many dollars. "
+        "Unset: no daily cap (a key with a limit is bounded at its provider). Set one with "
+        "`brnrd runtime config set credit_daily_cap_usd 30`, or clear it with `off`."),
+    Key("credit_key", "secret", None,
+        "How to get the API key a body's key tank boots with (never printed or recorded): "
+        "\"file: ~/.config/brnrd/anthropic-api-key-default\", \"env: NAME\" or \"command: ...\". "
+        "Unset: the file $XDG_CONFIG_HOME/brnrd/anthropic-api-key-default (~/.config/brnrd/...)."),
     Key("disk_floor_pct", "percent", 5.0,
         "The disk floor, as a percent of the home's volume (never under 5 GiB): below it the loom "
         "is degraded, reaps rooms at once and prunes package caches."),
@@ -307,6 +323,15 @@ def _coerce(key: Key, value: object, path: Path) -> object:
     if value == "" and key.default is None:
         # A number with no default renders as "" in the seeded file: unset.
         return None
+    if key.kind == "dollars":
+        if isinstance(value, str) and value.strip().lower() == "off" and key.default is None:
+            return None
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise refuse('a number of dollars' + (', or "off"' if key.default is None else ""))
+        number = float(value)
+        if number < 0:
+            raise refuse("0 or more")
+        return number
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise refuse("a number")
     number = float(value)

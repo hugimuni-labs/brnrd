@@ -6,7 +6,7 @@
     "dev": "astro dev",
     "build": "astro build",
     "preview": "astro preview",
-    "check": "astro check && astro build && node scripts/check-links.mjs"
+    "check": "astro check && astro build && node scripts/check-links.mjs && node scripts/check-handoff.mjs"
   },
   "dependencies": {
     "@astrojs/starlight": "^0.41.3",

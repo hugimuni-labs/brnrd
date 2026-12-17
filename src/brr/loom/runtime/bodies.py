@@ -41,7 +41,7 @@ TABLE = (
     Row(STARTABLE, "pinned away", "ended", ("end_moved",) + CLEANUP),
     Row(("wanted",), "fenced", "wanted", ()),
     Row(("parked",), "fenced", "parked", ()),
-    Row(("parked",), "quota move", "ended", ("move", "end_molted") + CLEANUP),
+    Row(("wanted", "parked"), "quota move", "ended", ("move", "end_molted") + CLEANUP),
     Row(STARTABLE, "woken on another body", "ended", ("end_molted",) + CLEANUP),
     Row(("wanted",), "memory pressed", "wanted", ("pending",)),
     Row(("parked",), "memory pressed", "parked", ()),

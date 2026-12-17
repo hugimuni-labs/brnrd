@@ -149,3 +149,20 @@ def test_a_fifth_letter_extends_the_fold_and_does_not_open_a_second_line(ledger)
         "routed 5 · thread work · " + " ".join(pending[0].data["routes"]))
     state = fold(read_facts(home))
     assert folded[0].id in state.handled
+
+
+def test_a_persons_thread_letter_shows_his_first_words_and_the_thread_to_the_inbox(ledger):
+    home, _seat = ledger
+    person = home.root / "self" / "people" / "ada"
+    person.mkdir(parents=True)
+    (person / "channels.toml").write_text('channels = ["fake:7"]\n')
+    _enable(home)
+    connector.ingest(home, "fake", {
+        "id": "m1", "kind": "letter", "to": "channel:fake/dm", "thread": "work",
+        "body": "Scope changed: also fix the parser\nand the docs", "from": "fake:7",
+    }, [])
+    header, = _headers(home, "work")
+    line = header.data["body"].splitlines()[0]
+    assert "thread work" in line
+    assert "Scope changed: also fix the parser" in line
+    assert header.data["to"] == "thread:inbox"

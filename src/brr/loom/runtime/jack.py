@@ -344,6 +344,20 @@ def _left(room: Path, fresh: bool) -> str:
                     *(f"- {line}\n" for line in lines)]) if lines else ""
 
 
+def _session_miss(room: Path, parsed: Boundary) -> str:
+    """Processes still running in this body's session, or nothing when it is clean.
+
+    The body is the live pid recorded at ``body.started`` for this boundary's
+    strand and gen (``running.body_pid`` proves it by ``lstart`` and the room's
+    ``.body`` lock). Jobs and senses run in their own sessions, so they are not
+    listed. A failed check returns nothing: a broken check never holds every stop.
+    """
+    if not (parsed.strand and parsed.gen):
+        return ""
+    from .running import section
+    return section(room, parsed.strand, parsed.gen)
+
+
 def _streamed(room: Path, state: dict) -> str:
     """The stream lines this body has not seen (``stream.unread``), marked as seen."""
     from .stream import unread
@@ -458,7 +472,7 @@ def _stop_footer(text: str, *, resting: bool) -> str:
 
 
 def _poll(room: Path, stdin_text: str = '') -> str:
-    from .usage import dry_until
+    from .usage import dry_until_for
     home = home_of_room(room)
     shell = os.environ.get("BRNRD_BODY_SHELL")
     begun = time.monotonic()
@@ -490,7 +504,7 @@ def _poll(room: Path, stdin_text: str = '') -> str:
         if parsed.settled is not None:
             return ""
         if shell and not _hand() and not released:
-            until = dry_until(home, shell)
+            until = dry_until_for(home, shell, on_key=os.environ.get("BRNRD_TANK") == "key")
             if until is not None or parked and _refilling(home, shell):
                 # Out of fuel: sleep in the hook, letters wait. A turn now
                 # would fail, and leaving loses the conversation. A refill
@@ -666,6 +680,14 @@ def _turn(room: Path, stdin_text: str) -> None:
     heads = reincarnate.heads(room)
     did = reincarnate.acts(room, float(state.get("turn_at") or 0))
     _, now = reincarnate.contexts(stdin_text, 0)
+    if not now and os.environ.get("BRNRD_BODY_SHELL") == "opencode":
+        # OpenCode has no JSONL transcript at transcript_path; its room DB
+        # session_message carries the last assistant message's input+cache-read.
+        try:
+            from brr.opencode_body import context_tokens
+            now = context_tokens(room)
+        except Exception:  # noqa: BLE001 - a missing DB leaves the context at 0
+            now = 0
     # Acts since the README last changed that change what it says (reincarnate.acts).
     readme = reincarnate.readme_hash(room, os.environ.get("BRNRD_THREAD") or "")
     if readme != state.get("readme_seen"):
@@ -1325,6 +1347,20 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
     room = Path(room)
     if event not in {"start", "pre", "post", "stop", "subagent-stop"}:
         raise ValueError(f"unknown jack event {event!r}")
+    shell = os.environ.get("BRNRD_BODY_SHELL")
+    if event in {"pre", "post"} and shell in {"grok", "vibe"}:
+        # Grok calls the jack directly; Vibe's adapter also translates, so
+        # this shared normalization must be idempotent. Every reader below
+        # (guards, marks, notes and traces) sees the same tool vocabulary.
+        from brr.hooks import as_claude_tool
+        try:
+            payload = json.loads(stdin_text)
+        except (ValueError, TypeError):
+            payload = None
+        if isinstance(payload, dict):
+            translated = as_claude_tool(shell, payload)
+            if translated != payload:
+                stdin_text = json.dumps(translated)
     if event == "subagent-stop":
         _delegates(room, stdin_text, False)
         _delegate(room, stdin_text)
@@ -1634,9 +1670,10 @@ def _stop_block(room: Path, text: str, plan: str) -> str:
     """Everything the stop holds on, in one block (stop-list).
 
     Each miss is a section with its exact command: owed letters, a left in
-    room, wishes whose left moved, an end not yet said, a broken guard, a
-    kept folder's writes, an irreversible act with no receipt, a known
-    folder touched, a paused call still undecided. The block comes back whole at
+    room, processes still running in the body's session, wishes whose left
+    moved, an end not yet said, a broken guard, a kept folder's writes, an
+    irreversible act with no receipt, a known folder touched, a paused call
+    still undecided. The block comes back whole at
     every stop after a call until it is empty. A stop again with no call and
     the same misses passes: a body that has read the list and cannot clear it
     is never trapped; the wishes asked about become ``left.asked`` facts then,
@@ -1655,6 +1692,7 @@ def _stop_block(room: Path, text: str, plan: str) -> str:
         # A goal read that fails costs the goal line, never the stop's other sections.
         _soft(room, _goal_miss, room, parsed, default=""),
         _left(room, True).rstrip("\n"),
+        _soft(room, _session_miss, room, parsed, default=""),
         LEFT.format(named=" · ".join(f"{ident} ({why})" for ident, why in lefts)) if lefts else "",
         _end_miss(room, plan),
         _guard_miss(room),
@@ -1668,7 +1706,8 @@ def _stop_block(room: Path, text: str, plan: str) -> str:
         sections = [section for section in [_readme_miss(room, state), _mark_miss(room, state),
                                             _soft(room, _boot_miss, room, parsed, state, default="")] if section]
     count = int(state.get("stop_blocks") or 0)
-    seen = "\n\n".join(sections)
+    # Ages move between two stops with no call between them; they are not a new miss.
+    seen = _ageless("\n\n".join(sections))
     if (count >= 3) if _hand() else (count and seen == state.get("stop_said")):
         # Stopped again with nothing done since the same list: let it through.
         _asked(room, parsed, [ident for ident, _ in lefts])
@@ -1843,9 +1882,10 @@ def _end_miss(room: Path, plan: str) -> str:
 
 
 def _dry(room: Path) -> bool:
-    from .usage import dry_until
+    from .usage import dry_until_for
     shell = os.environ.get("BRNRD_BODY_SHELL")
-    return bool(shell) and dry_until(home_of_room(room), shell) is not None
+    return bool(shell) and dry_until_for(home_of_room(room), shell,
+                                         on_key=os.environ.get("BRNRD_TANK") == "key") is not None
 
 
 def log_error(room: Path) -> None:

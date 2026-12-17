@@ -38,7 +38,8 @@ def test_the_briefing_offers_only_the_hands_this_installation_has():
 #: row-cap wake had under 60 to spare): a new sentence pays for itself here, by name.
 #: +32 (wish rows, brnrd#3045): a later letter onto a wish says --need or --no-need.
 #: +119 (attempts): work for a goal is an attempt, with its expectation before and --judge on its date.
-BRIEFING_CEILING = 5188
+#: +168 (composer-switch): a direct thread letter changing scope, budget or a deadline tells thread:inbox.
+BRIEFING_CEILING = 5356
 
 
 def test_the_briefing_costs_no_more_than_it_did():
