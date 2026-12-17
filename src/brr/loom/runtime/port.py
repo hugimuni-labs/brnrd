@@ -952,12 +952,19 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         if branch == "held" and (note is not None or not body.strip()):
             raise PortError("send --hold is the check through a second path: a letter with words, never a --note")
     if asked or chatter is not None or re:
-        from .dispositions import letter_index, result_of, say_of
-        from .ledger import read_facts
-        facts = read_facts(home)
+        from .dispositions import is_person, letter_index, result_of, say_of
+        from .ledger import read_facts, read_kinds
+        narrow = note is not None and not asked and chatter is None and not refs_mod.tokens(note)
+        facts = read_kinds(home, ("letter",)) if narrow else read_facts(home)
         letters = letter_index(facts)
         if re and re not in letters:
             re = _letter_re(letters, re)
+        if narrow and re in letters and is_person(letters[re]):
+            # A person's letter also settles through notes, replies and wishes.
+            facts = read_facts(home)
+            letters = letter_index(facts)
+            if re and re not in letters:
+                re = _letter_re(letters, re)
     if chatter is not None:
         from .dispositions import resolve_or_refuse
         named = []
