@@ -55,6 +55,7 @@ def quiet_harness(monkeypatch):
     )
     monkeypatch.setattr('brr.opencode_body.find_binary', lambda: None)
     monkeypatch.setattr('brr.agy_body.find_binary', lambda: None)
+    monkeypatch.setattr('brr.copilot_body.find_binary', lambda: None)
     monkeypatch.setattr(
         'brr.loom.runtime.service._windows',
         lambda home, shell: [
