@@ -1,6 +1,6 @@
 import type { MarkRef } from '../marks.ts';
 import { answered } from './calls.ts';
-import { CLOSED, deliveries, verdictMark, verdictOf, wishMark } from './item.ts';
+import { CLOSED, deliveries, verdictMark, verdictOf, wishHandoff, wishMark } from './item.ts';
 import { byAt } from './text.ts';
 import type { Call, Letter, Result, Thread, Wish } from './types.ts';
 
@@ -8,6 +8,8 @@ type Entry = { id: string; at: string; line: string };
 export type TimelineNode = Entry & {
 	mark: MarkRef;
 	wish?: string;
+	// a sub-wish handed to a thread: the thread it went to and the parent wish it hangs from
+	handoff?: { thread: string; parent: string };
 	item?: string;
 	letter?: Letter;
 	result?: Result;
@@ -82,7 +84,14 @@ export function timeline(
 		const m = wishMark(w);
 		const at = w.stamps.find((s) => s.stamp === 'heard')?.at ?? w.at ?? '';
 		if (m.kind !== 'ask') {
-			nodes.push({ id: w.wish, at, line: w.line, wish: w.wish, mark: m });
+			nodes.push({
+				id: w.wish,
+				at,
+				line: w.line,
+				wish: w.wish,
+				mark: m,
+				handoff: wishHandoff(w) ?? undefined
+			});
 		} else if (!asks.has(w.wish)) {
 			asks.set(w.wish, { kind: 'ask', wish: w.wish, at, line: w.line });
 		}

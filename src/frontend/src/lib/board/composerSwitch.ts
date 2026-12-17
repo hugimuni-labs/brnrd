@@ -5,7 +5,10 @@
 export type DeskSwitch = { thread: string; engine: string; pressed: boolean };
 
 export function engineWord(body: string | undefined): string {
-	const label = String(body ?? '').trim();
+	// A body label may name its tank (`claude/opus@key`): the engine word is the model alone.
+	const label = String(body ?? '')
+		.trim()
+		.replace(/@[^/@]+$/u, '');
 	if (!label) return '';
 	const cut = label.lastIndexOf('/');
 	return (cut >= 0 ? label.slice(cut + 1) : label).trim();

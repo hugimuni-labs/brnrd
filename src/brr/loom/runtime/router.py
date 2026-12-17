@@ -551,16 +551,18 @@ class Router:
             from .repos import AuthorError, require_body_author
             try:
                 text = seat_text(home, thread)
-                from .adapters import resolve_body
-                shell, core, source = resolve_body(home, facts, thread, default, text)
+                from .adapters import resolve_seat
+                shell, core, source, tank = resolve_seat(home, facts, thread, default, text)
                 explicit = source in {"wake word", "continue command"} or source.startswith("chosen by brnrd")
                 if auth and (shell == "claude" or (auth["command"] and not explicit)):
                     if source != "wake word" and time.time() < auth["retry_at"]:
                         continue
                     if not explicit:
-                        shell, core, source = "claude", auth["core"], "login recovery"
+                        shell, core, source, tank = "claude", auth["core"], "login recovery", ""
                 choice = (shell, core)
-                if source not in {"wake word", "continue command", "quota recovery", "API credits", "back on the plan", "login recovery", "this thread's seat pin"}:
+                if (tank not in {"key", "native"}
+                        and source not in {"wake word", "continue command", "quota recovery", "API credits", "login recovery", "this thread's seat pin"}
+                        and not source.startswith("back on the plan")):
                     # An unpinned body: another body's plan first, its own key tank
                     # only when no plan in the person's order can run.
                     from .adapters import next_for_dry_plan
@@ -589,7 +591,7 @@ class Router:
                 elif isinstance(exc, AuthorError):
                     hint = "set author in loom/config.toml to Name <email>"
                 else:
-                    hint = "correct its body: shell or shell/core choice"
+                    hint = "correct its body: shell or shell/core choice, optionally @plan, @native or @key"
                 notice(home, facts, "body", thread, f"thread {thread}: {exc}",
                        hint, thread=told)
                 continue
@@ -607,6 +609,7 @@ class Router:
                 "thread": thread, "strand": strand, "gen": gen,
                 "install": install, "router_gen": self.lease.gen if holding else _newest_router(facts),
                 "shell": choice[0], "core": choice[1], "repos": declared, "body_source": source,
+                **({"tank": tank} if tank else {}),
             }
             if source in {"wake word", "continue command"}:
                 for fact in reversed(kind_facts(facts, "lease", "letter.disposed")):

@@ -341,9 +341,14 @@ def thread(v: View, row: dict) -> dict:
                 reset = datetime.fromtimestamp(park.data["until"]).astimezone()
                 blocked_on = f"{name}'s {park.data['window']} limit is reached until about {reset:%H:%M}."
     strands = []
+    from .seatmodel import chosen as chosen_words
     for strand, lease in v.leases.get(thread, {}).items():
         word = now if v.held.get(strand) == thread else _state(v.ends.get(strand, ""))
-        strands.append({"id": strand, "body": body_label(lease.data["shell"], lease.data.get("core") or ""),
+        body = body_label(lease.data["shell"], lease.data.get("core") or "")
+        if chosen_words(lease.data.get("body_source"), lease.data.get("core") or "",
+                        lease.data.get("tank")) == "on API credits":
+            body += " on API credits"
+        strands.append({"id": strand, "body": body,
                         **({"state": word} if word else {}), "since": _iso(lease.at)})
     last = v.activity.get(thread)
     told = v.told

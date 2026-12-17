@@ -304,10 +304,11 @@ def test_native_credits_tank_stops_at_its_daily_cap(tmp_path, monkeypatch):
     _no_key(home, monkeypatch)
     path = home.root / "loom" / "config.toml"
     path.write_text(path.read_text() + "credit_daily_cap_usd = 15\n")
-    now = time.time()
-    first = _dry_plan(credits={"available": True, "balance": 500, "used": 10})
+    # Fixed noon UTC so now and now+60 never straddle UTC midnight.
+    now = datetime(2026, 12, 16, 12, 0, 0, tzinfo=timezone.utc).timestamp()
+    first = _dry_plan(credits={"available": True, "balance": 500, "used": 10}, at=now)
     tanks.note_usage(home, "claude", first, now)
-    later = _dry_plan(credits={"available": True, "balance": 480, "used": 30})
+    later = _dry_plan(credits={"available": True, "balance": 480, "used": 30}, at=now)
     tanks.note_usage(home, "claude", later, now + 60)
     config = load_config(home.root)
     assert tanks.spent_today(home, "claude", "native", later, now + 60) == pytest.approx(20)

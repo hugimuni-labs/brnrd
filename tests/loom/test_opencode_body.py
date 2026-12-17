@@ -375,10 +375,51 @@ def test_run_writes_config_installs_bridge_and_launches_headless(tmp_path, monke
         assert env["XDG_STATE_HOME"] == str(root / "state")
         assert env["OPENCODE_DISABLE_AUTOUPDATE"] == "1"
         config = json.loads((root / "config/opencode/opencode.json").read_text())
-        assert config["model"] == (expected_model or "opencode-go/deepseek-v4.1-flash")
-        assert config["providers"]["opencode-go"]["settings"]["apiKey"] == "{file:~/.config/brnrd/opencode-go-key}"
+        # No providers.toml names an OpenCode Go key here: the home is keyless and starts free.
+        assert config["model"] == (expected_model or opencode_body.FREE_MODEL)
+        assert "providers" not in config
         assert config["permissions"] == [{"action": "execute", "resource": "*", "effect": "deny"}]
         assert (root / "config/opencode/plugins/brnrd.js").read_text() == BRIDGE.read_text()
+
+
+@pytest.mark.parametrize("go_key, core, expected, keyed", [
+    (None, "", opencode_body.FREE_MODEL, False),
+    (None, "opencode/deepseek-v4.1-flash-free", "opencode/deepseek-v4.1-flash-free", False),
+    (None, "opencode/big-pickle", "opencode/big-pickle", False),
+    ('opencode-go.key = "file: ~/.config/brnrd/opencode-go-key"\n', "", opencode_body.DEFAULT_MODEL, True),
+    ('opencode-go.key = "env: GO_KEY"\n', "opencode-go/deepseek-v4.1-flash",
+     "opencode-go/deepseek-v4.1-flash", True),
+])
+def test_write_config_writes_providers_only_when_a_go_key_is_named(tmp_path, go_key, core, expected, keyed):
+    from brr.loom.runtime.home import Home
+    home = Home(tmp_path / "home")
+    (home.root / "loom").mkdir(parents=True)
+    if go_key:
+        (home.root / "loom/providers.toml").write_text(go_key)
+    room = home.root / "rooms/s-test-aaaaaa"
+    (room / "self").mkdir(parents=True)
+    opencode_body.write_config(room, home, core)
+    config = json.loads((room / "port/opencode/config/opencode/opencode.json").read_text())
+    assert config["model"] == expected
+    assert config["permissions"] == [{"action": "execute", "resource": "*", "effect": "deny"}]
+    if keyed:
+        assert config["providers"]["opencode-go"]["settings"]["apiKey"]
+    else:
+        assert "providers" not in config
+
+
+def test_find_binary_prefers_env_then_install_path_then_path(tmp_path, monkeypatch):
+    monkeypatch.delenv("BRNRD_OPENCODE_BIN", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setattr("shutil.which", lambda name: None)
+    assert opencode_body.find_binary() is None
+    exe = tmp_path / "home/.opencode/bin/opencode"
+    exe.parent.mkdir(parents=True)
+    exe.write_text("#!/bin/sh\n")
+    exe.chmod(0o755)
+    assert opencode_body.find_binary() == str(exe)
+    monkeypatch.setenv("BRNRD_OPENCODE_BIN", "/custom/opencode")
+    assert opencode_body.find_binary() == "/custom/opencode"
 
 
 def test_run_refuses_versions_outside_2_5(tmp_path, monkeypatch):
@@ -493,10 +534,17 @@ def test_jack_turn_reads_opencode_context_from_db(tmp_path, monkeypatch):
     assert state["context"] == 4793 + 3584
 
 
-def test_usage_script_uses_the_go_gauge(monkeypatch):
+def test_usage_script_reads_unmetered_until_a_go_key_is_named(tmp_path, monkeypatch, capsys):
     from brr.loom.runtime import providers
+    home = tmp_path / "home"
+    (home / "loom").mkdir(parents=True)
+    monkeypatch.setenv("BRNRD_GAUGE_HOME", str(home))
     calls = []
     monkeypatch.setattr(providers, "usage", lambda name: calls.append(name))
+    runpy.run_path(str(BODY / "usage"), run_name="__main__")
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["state"] == "unmetered" and payload["windows"] == [] and calls == []
+    (home / "loom/providers.toml").write_text('opencode-go.key = "file: ~/.config/brnrd/opencode-go-key"\n')
     runpy.run_path(str(BODY / "usage"), run_name="__main__")
     assert calls == ["opencode-go"]
 

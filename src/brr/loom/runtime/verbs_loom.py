@@ -203,7 +203,7 @@ def _send(argv: list[str]) -> int:
     parser.add_argument("--chatter-of", dest="chatter_of", default=None, help=argparse.SUPPRESS)
     parser.add_argument("--reopen", metavar="TEXT")
     parser.add_argument("--at", help="YYYY-MM-DDTHH:MM:SSZ, +<n>m, +<n>h, or +<n>d")
-    parser.add_argument("--body", dest="body_choice", metavar="SHELL[/CORE]",
+    parser.add_argument("--body", dest="body_choice", metavar="SHELL[/CORE][@TANK]",
                         help=_body_help(argv, "the new thread's body"))
     parser.add_argument("--spend", action="store_true",
                         help="when there is a choice, open on the first eligible engine in spend order")
@@ -413,7 +413,7 @@ def _molt(argv: list[str]) -> int:
     handover.add_argument("--why", help="leave a text note instead of a carry file")
     parser.add_argument("--fresh", action="store_true", help="start from main (requires --why)")
     parser.add_argument("--cites", metavar="LETTER_ID", help="the letter on this thread it answers: its receipt")
-    parser.add_argument("--body", metavar="SHELL[/CORE]",
+    parser.add_argument("--body", metavar="SHELL[/CORE][@TANK]",
                         help=_body_help(argv, "the body the next context runs on"))
     parser.add_argument("--reason", metavar="WHY", help="why that body (with --body); the board shows it")
     from .friction import SINKS
@@ -476,7 +476,7 @@ def body_lines(home, facts, strand: str | None) -> list[str]:
     fuel = fuels(home, shell)
     if fuel:
         lines.append(fuel)
-    lines.append('to switch: brnrd runtime molt --carry <file> --body <shell[/core]> --reason "<why>"')
+    lines.append('to switch: brnrd runtime molt --carry <file> --body <shell[/core][@tank]> --reason "<why>"')
     return lines
 
 

@@ -1,6 +1,16 @@
 #!/usr/bin/env python3
-from brr.loom.runtime.providers import usage
+import os
+from pathlib import Path
 
-# The Go gauge, same bar as the stopgap body; the room's token totals are read
-# from its opencode.db session_v2 (brr.opencode_body.room_tokens).
-usage("opencode-go")
+from brr.loom.runtime.home import Home
+from brr.loom.runtime.providers import configured, usage
+from brr.loom.runtime.usage import print_windows
+
+# OpenCode Go is the gauge when loom/providers.toml names its key; on the free
+# models there is no account and no quota API, only a daily request limit.
+home = Home(Path(os.environ["BRNRD_GAUGE_HOME"]))
+if configured(home, "opencode-go"):
+    usage("opencode-go")
+else:
+    print_windows([], state="unmetered",
+                  reason="OpenCode free models: no account, no quota gauge; a daily request limit")

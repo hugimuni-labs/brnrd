@@ -183,10 +183,17 @@ def open_thread(room: Path, thread: str, sender: str, text: str,
     if _current_label(resolve_clone(room), sender).taint:
         raise PortError("send: a tainted strand cannot open a thread on main; "
                         f"send a clean letter to {home_of_room(room).main_thread()} instead")
-    if body_choice is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*(/[^\s]+)?", body_choice):
-        from .adapters import menu_line
-        hint = menu_line(home)
-        raise PortError("send: --body must be shell or shell/core" + (f"; {hint}" if hint else ""))
+    if body_choice is not None:
+        from .adapters import body_label, menu_line, parse_choice, tank_refusal
+        try:
+            shell, core, tank = parse_choice(body_choice)
+        except ValueError as exc:
+            hint = menu_line(home)
+            raise PortError(f"send: --body {exc}" + (f"; {hint}" if hint else ""))
+        reason = tank_refusal(home, shell, tank)
+        if reason:
+            raise PortError(f"send: --body {body_choice!r}: {reason}")
+        body_choice = body_label(shell, core, tank)
     from .adapters import RepoSeatError, repos
     if any("\n" in source or "\r" in source for source in repo_sources):
         raise PortError("send: --repo must be one seat line")
