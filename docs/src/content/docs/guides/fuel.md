@@ -32,7 +32,7 @@ checks `agy login --status`, and writes the body choice `agy` to
 Google account, or when Antigravity will not install or sign in. It runs
 
 ```bash
-curl -fsSL https://opencode.ai/v2/install | bash
+curl -fsSL https://opencode.ai/v2/install | bash -s -- --version 2.5.1
 ```
 
 then reads `opencode --version` back, refuses any series but 2.5.x, and writes

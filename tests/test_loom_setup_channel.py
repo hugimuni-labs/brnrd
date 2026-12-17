@@ -180,7 +180,7 @@ def test_setup_pairs_without_a_harness_and_skips_first_letter(
 
     monkeypatch.setattr(service, '_defaults', lambda: [('codex', '')])
     monkeypatch.setattr(shutil, 'which', lambda shell: '/bin/codex' if shell == 'codex' else None)
-    monkeypatch.setattr(service, '_windows', lambda *_: [])
+    monkeypatch.setattr(service, '_windows', lambda *_: [{'name': 'session', 'left_pct': 80}])
     monkeypatch.setattr(setup_channel, 'checklist', lambda *a, **kw: set())
 
     assert setup_channel.main(['channel', '--home', str(tmp_path), '--person', 'ada']) == 0
@@ -866,7 +866,8 @@ def test_guided_setup_asks_in_plain_words_and_derives_the_channel_name(tmp_path,
     monkeypatch.setattr(setup_channel, 'pair', lambda *a, **kw: calls.append(a))
     monkeypatch.setattr('getpass.getuser', lambda: 'Sasha.Petrova')
     monkeypatch.setattr(setup_channel.shutil, 'which', lambda name: f'/bin/{name}')
-    monkeypatch.setattr('brr.loom.runtime.service._windows', lambda home, shell: None)
+    monkeypatch.setattr('brr.loom.runtime.service._windows',
+                        lambda home, shell: [{'name': 'session', 'left_pct': 80}])
     monkeypatch.setattr('brr.loom.runtime.service._defaults', lambda: [('claude', ''), ('codex', '')])
     # Piped answers: codex, then switch brnrd cloud off and the own bot on (the page stays on); nothing asks a name.
     monkeypatch.setattr('sys.stdin', io.StringIO('2\n1 2\n'))
@@ -1882,6 +1883,7 @@ def test_screen_a_option_two_installs_opencode_free_and_goes_on(
     assert setup_channel._choose_body(home)
     out = capsys.readouterr().out
     assert ran == [setup_channel.OPENCODE_INSTALL]
+    assert '--version 2.5.1' in ran[0]
     assert 'opencode is not installed yet. Installing it now (opencode.ai/docs, read 2026-12-17):' in out
     assert setup_channel.OPENCODE_INSTALL in out
     assert '✓ OpenCode 2.5.1 installed' in out
@@ -1947,6 +1949,7 @@ def test_screen_a_agy_sign_in_failure_offers_and_takes_the_opencode_fallback(
     assert logins == [False, True]
     assert 'If no browser opened, sign in with a link instead: one is printed here, open it' in out
     assert "✗ Antigravity is not signed in yet. Pick 2 to start on OpenCode's free models instead" in out
+    assert "Pick 2 to start on OpenCode's free models instead, or 5 to skip." in out
     assert '✓ OpenCode 2.5.1 installed' in out
     assert default_body(home) == 'opencode/opencode/deepseek-v4.1-flash-free'
 
@@ -2130,6 +2133,119 @@ def test_screen_a_refuses_an_opencode_series_other_than_2_5(tmp_path, monkeypatc
     assert 'OpenCode could not be installed' in out
     assert 'OpenCode 2.5.x is needed (verified on 2.5.1); found 2.6.0' in out
     assert 'run the command above by hand, or pick 4 to use an AI you have.' in out
+
+
+def test_opencode_install_line_pins_the_verified_version():
+    """The install line pins the verified 2.5.1: upstream's plain line now installs 2.6.x, which setup refuses."""
+    from brr import opencode_body
+    assert opencode_body.PINNED in setup_channel.OPENCODE_INSTALL
+    assert setup_channel.OPENCODE_INSTALL.endswith(f'bash -s -- --version {opencode_body.PINNED}')
+    assert setup_channel.OPENCODE_INSTALL.startswith('curl -fsSL https://opencode.ai/v2/install | ')
+
+
+def test_screen_a_refuses_opencode_2_6_1(tmp_path, monkeypatch, capsys, no_harness_on_path):
+    """An installer that still lands 2.6.1 is refused with the version it found."""
+    home = home_at(tmp_path)
+    _no_harness(monkeypatch)
+    monkeypatch.setattr('brr.loom.runtime.service._defaults', no_harness_on_path)
+    stub = _opencode_stub(tmp_path, '2.6.1')
+    seen = []
+
+    def installer(command=setup_channel.OPENCODE_INSTALL, timeout=300):
+        seen.append(command)
+        monkeypatch.setattr('brr.opencode_body.find_binary', lambda: str(stub))
+        return subprocess.CompletedProcess(command, 0, '', '')
+
+    monkeypatch.setattr(setup_channel, '_run_installer', installer)
+    monkeypatch.setattr('sys.stdin', _tty('2\n'))
+    assert not setup_channel._choose_body(home)
+    out = capsys.readouterr().out
+    assert seen == [setup_channel.OPENCODE_INSTALL]
+    assert 'OpenCode 2.5.x is needed (verified on 2.5.1); found 2.6.1' in out
+
+
+def test_one_found_but_unusable_harness_gives_screen_a_not_the_doors(
+        tmp_path, monkeypatch, capsys, no_harness_on_path):
+    """An installed agy that is not signed in is never ticked as the AI; Screen A comes back."""
+    home = home_at(tmp_path)
+    _no_harness(monkeypatch)
+    monkeypatch.setattr('brr.loom.runtime.service._defaults', no_harness_on_path)
+    exe = _agy_stub(tmp_path)  # installed, never signed in, no usage file
+    monkeypatch.setattr('brr.agy_body.find_binary', lambda: str(exe))
+    monkeypatch.setattr('sys.stdin', _tty('5\n'))
+    assert not setup_channel._choose_body(home)
+    out = capsys.readouterr().out
+    assert "1. agy: couldn't check that it is signed in and has use left" in out
+    assert '✓' not in out
+    assert 'No AI here is signed in with use left yet. brnrd can start free on Google Antigravity:' in out
+    assert '2. Install OpenCode and start free (no account, no card)' in out
+    assert '4. I have Claude, ChatGPT or another AI to connect' in out
+    assert '5. Skip AI for now' in out
+    assert not (home.root / 'loom' / 'preferences.toml').exists()
+
+
+def test_screen_a_comes_back_when_no_harness_is_usable(
+        tmp_path, monkeypatch, capsys, no_harness_on_path):
+    """Every found harness unusable: Screen A replaces the order menu, no tick is printed."""
+    home = home_at(tmp_path)
+    _no_harness(monkeypatch)
+    monkeypatch.setattr('brr.loom.runtime.service._defaults', no_harness_on_path)
+    monkeypatch.setattr('brr.agy_body.find_binary', lambda: str(_agy_stub(tmp_path)))
+    monkeypatch.setattr('brr.copilot_body.find_binary', lambda: str(_copilot_stub(tmp_path)))
+    monkeypatch.setattr('sys.stdin', _tty('5\n'))
+    assert not setup_channel._choose_body(home)
+    out = capsys.readouterr().out
+    assert "1. agy: couldn't check that it is signed in and has use left" in out
+    assert "2. copilot: couldn't check that it is signed in and has use left" in out
+    assert '✓' not in out
+    assert '5. Skip AI for now' in out
+    assert not (home.root / 'loom' / 'preferences.toml').exists()
+
+
+def test_ctrl_c_at_agy_sign_in_prints_pick_2_hint_and_returns_to_screen_a(
+        tmp_path, monkeypatch, capsys, no_harness_on_path):
+    """Ctrl-C during the Google sign-in is a failed start: Screen A loops, the hint prints, nothing is written."""
+    home = home_at(tmp_path)
+    _no_harness(monkeypatch)
+    monkeypatch.setattr('brr.loom.runtime.service._defaults', no_harness_on_path)
+    exe = _agy_stub(tmp_path)
+
+    def installer(command=setup_channel.AGY_INSTALL, timeout=300):
+        monkeypatch.setattr('brr.agy_body.find_binary', lambda: str(exe))
+        return subprocess.CompletedProcess(command, 0, '', '')
+
+    def login(exe, *, no_browser=False):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(setup_channel, '_run_installer', installer)
+    monkeypatch.setattr(setup_channel, '_run_agy_login', login)
+    monkeypatch.setattr('sys.stdin', _tty('1\n5\n'))
+    assert not setup_channel._choose_body(home)
+    out = capsys.readouterr().out
+    assert '✓ Antigravity 1.5.32 installed' in out
+    assert '✗ Antigravity sign-in was cancelled.' in out
+    assert "Pick 2 to start on OpenCode's free models instead, or 5 to skip." in out
+    assert out.count('1. Install Antigravity and sign in with Google to start free   (default)') == 2
+    assert 'Traceback' not in out
+    assert not (home.root / 'loom' / 'preferences.toml').exists()
+
+
+def test_ctrl_c_during_opencode_install_returns_without_traceback(
+        tmp_path, monkeypatch, capsys, no_harness_on_path):
+    home = home_at(tmp_path)
+    _no_harness(monkeypatch)
+    monkeypatch.setattr('brr.loom.runtime.service._defaults', no_harness_on_path)
+
+    def installer(command=setup_channel.OPENCODE_INSTALL, timeout=300):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(setup_channel, '_run_installer', installer)
+    monkeypatch.setattr('sys.stdin', _tty('2\n'))
+    assert not setup_channel._choose_body(home)
+    out = capsys.readouterr().out
+    assert '✗ OpenCode install was cancelled.' in out
+    assert 'Traceback' not in out
+    assert not (home.root / 'loom' / 'preferences.toml').exists()
 
 
 def test_screen_a_skip_changes_nothing(tmp_path, monkeypatch, capsys, no_harness_on_path):
