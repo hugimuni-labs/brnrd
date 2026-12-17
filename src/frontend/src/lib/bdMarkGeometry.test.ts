@@ -207,6 +207,23 @@ test('effects are off by default and each produces the expected SVG layer', () =
 	assert.equal((jitter.match(/<clipPath/g) ?? []).length, 8);
 });
 
+test('a stage aspect widens the fit canvas so effects cover the whole frame', () => {
+	const stage = toSvg(DEFAULTS, { id: 'stage', height: 440, aspect: 1.65 });
+	const m = /viewBox="0 0 (\d+) (\d+)"/.exec(stage)!;
+	assert.ok(Math.abs(+m[1] / +m[2] - 1.65) < 0.01);
+	const fx = toSvg(DEFAULTS, {
+		id: 'stagefx',
+		height: 440,
+		aspect: 1.65,
+		fx: { ...NO_FX, grain: 0.4, scan: 0.4 }
+	});
+	const w = /viewBox="0 0 (\d+) (\d+)"/.exec(fx)!;
+	assert.ok(
+		fx.includes(`width="${w[1]}" height="${w[2]}">`),
+		'grain and scanline textures cover the full stage width'
+	);
+});
+
 test('frames and shapes: fit, square, wide banner and circle avatar all render', () => {
 	for (const opts of [
 		{ frame: 'fit' as const },

@@ -424,6 +424,8 @@ export interface Render {
 	fg?: string;
 	bg?: string;
 	frame?: 'fit' | 'square' | 'wide';
+	/** For 'fit': widen the canvas to at least this width/height ratio (a stage frame). */
+	aspect?: number;
 	shape?: 'rect' | 'circle';
 	height?: number;
 	id?: string;
@@ -556,6 +558,7 @@ export function toSvg(params: Params, r: Render = {}): string {
 		const pad = 0.16 * m.H;
 		vw = m.markW + 2 * pad;
 		vh = m.H + 2 * pad;
+		if (r.aspect && r.aspect > 0) vw = Math.max(vw, vh * r.aspect);
 	} else if (frame === 'square') {
 		const side =
 			shape === 'circle'

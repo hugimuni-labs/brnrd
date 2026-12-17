@@ -46,9 +46,13 @@
 	}
 
 	onMount(() => {
+		document.body.classList.add('bd-bench');
 		s = fromQuery(new URLSearchParams(location.search), BASE);
 		ready = true;
-		return () => stop();
+		return () => {
+			document.body.classList.remove('bd-bench');
+			stop();
+		};
 	});
 
 	// keep the URL a shareable link of the current settings
@@ -156,10 +160,11 @@
 
 	<div class="grid gap-4 lg:grid-cols-[1fr_360px]">
 		<div class="flex flex-col gap-4">
-			<div class="panel relative overflow-hidden p-2" style="background:{s.bg}">
-				<div class="flex justify-center">
-					{@html preview('main', 440, { frame: 'fit', guides: true })}
-				</div>
+			<div
+				class="bd-stage relative overflow-hidden border border-stone-800"
+				style="background:{s.bg}"
+			>
+				{@html preview('main', 440, { frame: 'fit', aspect: 1.65, guides: true })}
 				<div
 					class="pointer-events-none absolute bottom-3 left-4 right-4 flex justify-between text-[10px] tracking-wide"
 					style="color:{s.fg};opacity:0.65"
@@ -178,14 +183,20 @@
 
 			<div class="grid grid-cols-2 gap-4">
 				<div class="flex flex-col items-center gap-1">
-					<div class="panel flex w-full items-center justify-center p-3" style="background:#f2eee3">
-						{@html preview('light', 180, { bg: '#f2eee3', frame: 'fit' })}
+					<div
+						class="bd-preview w-full overflow-hidden border border-stone-800"
+						style="background:#f2eee3"
+					>
+						{@html preview('light', 180, { bg: '#f2eee3', frame: 'fit', aspect: 2 })}
 					</div>
 					<span class="text-[10px] text-ink-mute">on light</span>
 				</div>
 				<div class="flex flex-col items-center gap-1">
-					<div class="panel flex w-full items-center justify-center p-3" style="background:#141514">
-						{@html preview('dark', 180, { bg: '#141514', frame: 'fit' })}
+					<div
+						class="bd-preview w-full overflow-hidden border border-stone-800"
+						style="background:#141514"
+					>
+						{@html preview('dark', 180, { bg: '#141514', frame: 'fit', aspect: 2 })}
 					</div>
 					<span class="text-[10px] text-ink-mute">on dark</span>
 				</div>
@@ -426,3 +437,14 @@
 		</div>
 	</div>
 </div>
+
+<style>
+	:global(body.bd-bench)::before {
+		display: none !important;
+	}
+	.bd-stage :global(svg),
+	.bd-preview :global(svg) {
+		width: 100% !important;
+		height: auto !important;
+	}
+</style>
