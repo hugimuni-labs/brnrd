@@ -145,7 +145,8 @@ it long work. Each provider's terms are yours to accept.
 An Anthropic API key on the Claude body is a separate **key tank**, not a
 provider: when the plan runs out, the same body and model continue on the key
 (`credit_key`, default `~/.config/brnrd/anthropic-api-key-default`), with a
-floor and a daily cap (`credit_floor_usd`, `credit_daily_cap_usd`).
+floor (`credit_floor_usd`) and no daily cap unless you set one
+(`brnrd runtime config set credit_daily_cap_usd 30`; `off` clears it).
 
 ## Escalate and downshift
 

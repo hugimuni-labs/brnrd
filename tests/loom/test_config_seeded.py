@@ -243,3 +243,15 @@ def test_loom_start_folds_a_key_set_twice_and_runs_the_body_in_effect(tmp_path, 
     assert verbs_loom._loom(["--home", str(home)]) == 0
     assert (ran["adapter"], ran["core"]) == ("codex", "gpt-6")
     assert load_config(home).body == "codex/gpt-6"
+
+
+def test_credit_daily_cap_is_unset_by_default_and_set_in_one_command(tmp_path, capsys):
+    from brr.loom.runtime.__main__ import main as runtime
+    home = _home(tmp_path)
+    assert load_config(home).credit_daily_cap_usd is None
+    assert runtime(["config", "--home", str(home), "set", "credit_daily_cap_usd", "30"]) == 0
+    assert load_config(home).credit_daily_cap_usd == 30.0
+    assert runtime(["config", "--home", str(home), "set", "credit_daily_cap_usd", "off"]) == 0
+    assert load_config(home).credit_daily_cap_usd is None
+    assert runtime(["config", "--home", str(home), "set", "credit_daily_cap_usd", "-1"]) == 1
+    assert "0 or more" in capsys.readouterr().err

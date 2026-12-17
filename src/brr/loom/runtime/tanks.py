@@ -11,8 +11,9 @@ per line in the order the loom spends them::
 never spent, and never silently missing. A body folder with no tanks file spends
 its plan and whatever native credits its provider reports.
 
-A tank that costs money has a floor (remaining balance) and a daily cap (spend
-today, UTC); both live in ``loom/config.toml``. The key itself is a secret
+A tank that costs money has a floor (remaining balance) and, when
+``credit_daily_cap_usd`` is set, a daily cap (spend today, UTC); both live in
+``loom/config.toml``. The key itself is a secret
 source, read at boot into the process environment only: never printed, never on
 argv, never in a fact.
 """
@@ -237,6 +238,12 @@ def _key_missing(config) -> str:
             f"(brnrd runtime config set credit_key \"file: {where}\" changes it)")
 
 
+def daily_cap(config) -> float | None:
+    """The daily spend cap in USD (``credit_daily_cap_usd``); None when unset: no cap."""
+    cap = getattr(config, "credit_daily_cap_usd", None)
+    return None if cap is None else float(cap)
+
+
 def key_problem(home, shell: str, config, now: float | None = None) -> str | None:
     """Why the key tank cannot pay now, in words with the fix; None when it can."""
     if getattr(config, "allow_credits", "on") != "on":
@@ -250,11 +257,12 @@ def key_problem(home, shell: str, config, now: float | None = None) -> str | Non
     if key_secret(home, config) is None:
         return _key_missing(config)
     now = time.time() if now is None else now
-    cap = float(getattr(config, "credit_daily_cap_usd", 25.0))
-    spent = spent_today(home, shell, "key", None, now)
-    if spent >= cap:
-        return (f"the key tank spent {spent:.2f} of {cap:g} USD today (daily cap reached): "
-                "brnrd runtime config set credit_daily_cap_usd N")
+    cap = daily_cap(config)
+    if cap is not None:
+        spent = spent_today(home, shell, "key", None, now)
+        if spent >= cap:
+            return (f"the key tank spent {spent:.2f} of {cap:g} USD today (daily cap reached): "
+                    "brnrd runtime config set credit_daily_cap_usd N (or off to clear it)")
     return None
 
 
@@ -283,11 +291,12 @@ def native_problem(home, shell: str, gauge, config, now: float | None = None) ->
     if type(balance) in (int, float) and balance <= float(getattr(config, "credit_floor_usd", 5.0)):
         return (f"the credits balance is {balance:.2f} USD, at or below the floor of "
                 f"{float(getattr(config, 'credit_floor_usd', 5.0)):g} USD")
-    cap = float(getattr(config, "credit_daily_cap_usd", 25.0))
-    spent = spent_today(home, shell, "native", gauge, now)
-    if spent >= cap:
-        return (f"native credits spent {spent:.2f} of {cap:g} USD today (daily cap reached): "
-                "brnrd runtime config set credit_daily_cap_usd N")
+    cap = daily_cap(config)
+    if cap is not None:
+        spent = spent_today(home, shell, "native", gauge, now)
+        if spent >= cap:
+            return (f"native credits spent {spent:.2f} of {cap:g} USD today (daily cap reached): "
+                    "brnrd runtime config set credit_daily_cap_usd N (or off to clear it)")
     return None
 
 
@@ -305,16 +314,18 @@ KEY_LABELS = {"claude": "Anthropic API key"}
 
 
 def key_menu_words(home, shell: str, config, now: float | None = None) -> str | None:
-    """``Anthropic API key · 3.10 of 10 USD today`` when the key tank is declared, supported and keyed."""
+    """``Anthropic API key · 3.10 of 10 USD today`` (or ``· 3.10 USD today · no daily cap``)."""
     tank = _tank(home, shell, "key")
     if tank is None or not tank.supported or not tank.env:
         return None
     if key_secret(home, config) is None:
         return None
     now = time.time() if now is None else now
-    cap = float(getattr(config, "credit_daily_cap_usd", 25.0))
+    cap = daily_cap(config)
     spent = spent_today(home, shell, "key", None, now)
     label = KEY_LABELS.get(shell, f"{shell} API key")
+    if cap is None:
+        return f"{label} · {spent:.2f} USD today · no daily cap"
     return f"{label} · {spent:.2f} of {cap:g} USD today"
 
 
