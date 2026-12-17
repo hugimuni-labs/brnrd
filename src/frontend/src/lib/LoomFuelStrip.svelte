@@ -4,7 +4,14 @@
 	// the moment a shell is low or dry. Promotion does not change the height: the
 	// booth crop of a header must not jump. Tapping a shell opens its cores, and
 	// picking a core sets the body the composer sends with.
-	import { barGauge, fuelPromoted, resetsIn, shellLow, type LoomShell } from './loomSnapshot.ts';
+	import {
+		barGauge,
+		fuelAge,
+		fuelPromoted,
+		resetsIn,
+		shellLow,
+		type LoomShell
+	} from './loomSnapshot.ts';
 	import { STATUS_BURNING, STATUS_SPENT } from './statusPalette.ts';
 	import FuelMarks from './FuelMarks.svelte';
 
@@ -29,12 +36,14 @@
 		{#each fuel as shell (shell.shell)}
 			{@const low = shellLow(shell)}
 			{@const binding = barGauge(shell.gauges)}
+			{@const age = fuelAge(shell.read_at, now, shell.state === 'stale')}
 			<button
 				type="button"
 				class="min-w-max flex-1 basis-auto border border-stone-800 bg-stone-900/30 px-2.5 py-1.5 text-left font-mono"
 				style:border-color={open === shell.shell ? STATUS_BURNING : low ? STATUS_SPENT : undefined}
 				aria-expanded={open === shell.shell}
 				aria-label={`${shell.shell} ${binding?.window ?? 'fuel'}`}
+				title={shell.reason ?? (shell.state === 'error' ? shell.error : undefined)}
 				data-shell={shell.shell}
 				data-low={low ? 'true' : 'false'}
 				data-bar={binding?.window ?? ''}
@@ -42,6 +51,9 @@
 			>
 				<span class="flex items-baseline justify-between gap-2">
 					<span class="truncate text-[11px] tracking-wide text-stone-200">{shell.shell}</span>
+					{#if age}
+						<span class="text-[10px] tracking-wider text-ink-mute" title="reading age">{age}</span>
+					{/if}
 					{#if shell.state === 'credits'}
 						<span class="text-[10px] tracking-wider text-ink-mute">on credits</span>
 					{:else if shell.state === 'dry'}
@@ -51,13 +63,13 @@
 					{:else if shell.state === 'stale'}
 						<span
 							class="text-[10px] tracking-wider text-ink-mute uppercase"
-							title="read before its last reset">stale</span
+							title="read before its last reset or a failed probe">stale</span
 						>
 					{:else if shell.state === 'unmetered'}
-						<span class="text-[10px] tracking-wider text-ink-mute uppercase">unmetered</span>
+						<span class="text-[10px] tracking-wider text-ink-mute">no usage readout</span>
 					{:else if shell.state === 'error'}
 						<span class="text-[10px] tracking-wider uppercase" style:color={STATUS_SPENT}
-							>quota unavailable</span
+							>{shell.error && shell.error !== 'fails' ? shell.error : 'quota unavailable'}</span
 						>
 					{:else if low}
 						<span class="text-[10px] tracking-wider uppercase" style:color={STATUS_BURNING}
