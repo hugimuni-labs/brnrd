@@ -172,8 +172,8 @@ def _munged(room: Path) -> str:
 _LEASES: list = [None, None]
 
 
-def _leases(facts) -> dict[str, tuple[str, str]]:
-    """``strand -> (thread, shell)`` from every lease, read again only when a lease is added."""
+def _leases(facts) -> dict[str, tuple[str, str, float | None, bool]]:
+    """``strand -> (thread, shell, started_at, key)`` from every lease, read again only when one is added."""
     rows = kind_facts(facts, "lease")
     key = (id(facts), len(rows))
     if _LEASES[0] == key:
@@ -181,8 +181,11 @@ def _leases(facts) -> dict[str, tuple[str, str]]:
     found = {}
     for lease in rows:
         if lease.kind == "lease" and lease.data.get("strand"):
-            found[str(lease.data["strand"])] = (str(lease.data.get("thread") or ""),
-                                                str(lease.data.get("shell") or ""))
+            data = lease.data
+            on_key = data.get("tank") == "key" or data.get("body_source") == "API credits"
+            found[str(data["strand"])] = (str(data.get("thread") or ""),
+                                          str(data.get("shell") or ""),
+                                          _stamp(lease.at), on_key)
     _LEASES[:] = [key, found]
     return found
 
@@ -195,9 +198,14 @@ def _recent(path: Path, since: float) -> bool:
 
 
 def claude_requests(home, facts, since: float) -> list[tuple[float, float, str]]:
-    """``(at, weighted, thread)`` for every Claude request on this machine since ``since``."""
-    rooms, elsewhere = {}, set()
-    for strand, (thread, shell) in _leases(facts).items():
+    """``(at, weighted, thread)`` for every Claude request on this machine since ``since``.
+
+    A lease on the key tank does not draw on the Claude plan: rows from that
+    lease's start on are left out, while earlier plan rows in the same folder
+    still count.
+    """
+    rooms, elsewhere, key_from = {}, set(), {}
+    for strand, (thread, shell, started, on_key) in _leases(facts).items():
         if shell == "claude" or shell in PROVIDERS:
             try:
                 folder = _munged(home.room(strand))
@@ -205,6 +213,8 @@ def claude_requests(home, facts, since: float) -> list[tuple[float, float, str]]
                 continue
             if shell == "claude":
                 rooms[folder] = thread
+                if on_key:
+                    key_from.setdefault(folder, []).append(0.0 if started is None else started)
             else:
                 # Another provider's requests do not draw on the Claude gauge.
                 elsewhere.add(folder)
@@ -218,9 +228,11 @@ def claude_requests(home, facts, since: float) -> list[tuple[float, float, str]]
         if folder.name in elsewhere - set(rooms):
             continue
         thread = rooms.get(folder.name, "other")
+        cut = key_from.get(folder.name, ())
         for path in [*folder.glob("*.jsonl"), *folder.glob("*/subagents/*.jsonl")]:
             if _recent(path, since):
-                out.extend((at, weight, thread) for at, weight in _rows(path, since, lambda: _claude_row))
+                out.extend((at, weight, thread) for at, weight in _rows(path, since, lambda: _claude_row)
+                           if not any(at >= start for start in cut))
     return out
 
 
@@ -233,7 +245,7 @@ def _codex_rollouts(since: float, now: float):
 
 def codex_requests(home, facts, since: float, now: float) -> list[tuple[float, float, str]]:
     idents = {}
-    for strand, (thread, shell) in _leases(facts).items():
+    for strand, (thread, shell, _started, _on_key) in _leases(facts).items():
         if shell != "codex":
             continue
         try:

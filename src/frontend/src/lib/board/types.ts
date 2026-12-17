@@ -293,6 +293,8 @@ export type Fuel = {
 	gauges: Gauge[];
 	state?: string;
 	error?: string;
+	// Why the shell has no usage readout (the collector's reason, shown on hover).
+	reason?: string;
 	read_at?: string;
 	pace?: string;
 	initiative_share?: number;
