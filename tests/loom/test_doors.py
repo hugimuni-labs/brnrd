@@ -422,8 +422,30 @@ def test_a_pr_body_over_1500_characters_is_refused(recording_gh):
     assert proc.stdout == ""
     assert "1,501 characters" in proc.stderr
     assert "limit is 1,500" in proc.stderr
+    assert "Why:" in proc.stderr
     assert "What, Files, Proof" in proc.stderr
-    assert "stay in the thread" in proc.stderr
+    assert "belong in the thread" in proc.stderr
+    assert "Fix:" in proc.stderr
+    assert "Override:" in proc.stderr and "--pr-body-override" in proc.stderr
+
+
+@pytest.mark.parametrize("args, body_arg", [
+    (["pr", "create", "--title", "A patch", "--body"], None),
+    (["pr", "edit", "7", "--body"], None),
+    (["api", "repos/org/repo/pulls", "-X", "POST", "--raw-field", "body="], "prefix"),
+])
+def test_the_pr_body_override_is_stripped_and_allows_the_long_body(recording_gh, args, body_arg):
+    gh, _ = recording_gh
+    long_body = "z" * 1501
+    if body_arg is None:
+        call = [*args, long_body, "--pr-body-override"]
+    else:
+        call = [*args[:-1], args[-1] + long_body, "--pr-body-override"]
+    proc = gh.raw(call)
+    assert proc.returncode == 0, proc.stderr
+    got = json.loads(proc.stdout)
+    assert long_body in got["body"]
+    assert "--pr-body-override" not in got["args"]
 
 
 def test_a_pr_body_of_1500_characters_passes(recording_gh):
