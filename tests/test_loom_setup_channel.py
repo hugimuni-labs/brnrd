@@ -2269,6 +2269,102 @@ def test_ctrl_c_during_opencode_install_returns_without_traceback(
     assert not (home.root / 'loom' / 'preferences.toml').exists()
 
 
+def test_an_ai_out_of_quota_is_usable_ticked_with_refill_time_and_free_start_beside(
+        tmp_path, monkeypatch, capsys, no_harness_on_path):
+    """Signed in at 0% is usable, not unusable: ticked, body choice written, refill time shown when
+    known, and the free start offered beside it; Enter keeps the ticked AI (not Skip)."""
+    from datetime import datetime, timezone
+    from brr.loom.runtime.adapters import default_body, parse_body
+    from brr.loom.runtime.clock import person_time
+    home = home_at(tmp_path)
+    _no_harness(monkeypatch)
+    monkeypatch.setattr(setup_channel.shutil, 'which', lambda name: '/bin/claude' if name == 'claude' else None)
+    monkeypatch.setattr('brr.loom.runtime.service._defaults', lambda: [('claude', '')])
+    reset = datetime(2026, 12, 18, 1, 32, tzinfo=timezone.utc)
+    monkeypatch.setattr('brr.loom.runtime.service._windows', lambda home, shell: [
+        {'name': 'session', 'left_pct': 0, 'resets_at': reset.isoformat()},
+        {'name': 'week', 'left_pct': 50, 'resets_at': None}])
+    monkeypatch.setattr('sys.stdin', _tty('\n'))
+    choice = setup_channel._choose_body(home)
+    assert choice
+    out = capsys.readouterr().out
+    when = person_time(reset, '%a %H:%M')
+    assert f'1. claude: session 0% · week 50% left (low: it waits until this refills, {when})' in out
+    assert '✓ claude' in out
+    assert parse_body(default_body(home))[0] == 'claude'
+    assert f'claude is out of quota right now (it waits until {when}).' in out
+    assert '5. Keep claude and wait for it to refill   (default)' in out
+    assert '2. Install OpenCode and start free (no account, no card)' in out
+    assert 'No AI here is signed in with use left yet' not in out
+
+
+def test_an_ai_with_use_left_goes_first_over_one_at_the_floor(tmp_path, monkeypatch, capsys):
+    """claude at 0% and codex at 80%: codex goes first as the default, claude stays on the list."""
+    from brr.loom.runtime.adapters import body_order, default_body, parse_body
+    home = home_at(tmp_path)
+    _no_harness(monkeypatch)
+    monkeypatch.setattr(setup_channel.shutil, 'which', lambda name: f'/bin/{name}' if name in ('claude', 'codex') else None)
+    monkeypatch.setattr('brr.loom.runtime.service._defaults', lambda: [('claude', ''), ('codex', '')])
+    monkeypatch.setattr('brr.loom.runtime.service._windows', lambda home, shell: (
+        [{'name': 'session', 'left_pct': 0}] if shell == 'claude' else [{'name': 'session', 'left_pct': 80}]))
+    monkeypatch.setattr('sys.stdin', _tty('\n'))
+    assert setup_channel._choose_body(home)
+    out = capsys.readouterr().out
+    assert '1. codex: session 80% left' in out
+    assert '2. claude: session 0% left (low: it waits until this refills)' in out
+    assert parse_body(default_body(home))[0] == 'codex'
+    assert body_order(home)[0] == 'codex'
+
+
+def test_beside_free_start_can_choose_opencode_free_over_the_ticked_ai(
+        tmp_path, monkeypatch, capsys, no_harness_on_path):
+    """From the Screen A offer beside an out-of-quota AI, choosing 2 installs and picks OpenCode free."""
+    from brr.loom.runtime.adapters import default_body, parse_body
+    home = home_at(tmp_path)
+    _no_harness(monkeypatch)
+    monkeypatch.setattr(setup_channel.shutil, 'which', lambda name: '/bin/claude' if name == 'claude' else None)
+    monkeypatch.setattr('brr.loom.runtime.service._defaults', lambda: [('claude', '')])
+    monkeypatch.setattr('brr.loom.runtime.service._windows', lambda home, shell: [{'name': 'session', 'left_pct': 0}])
+    stub = _opencode_stub(tmp_path)
+    ran = []
+
+    def installer(command=setup_channel.OPENCODE_INSTALL, timeout=300):
+        ran.append(command)
+        monkeypatch.setattr('brr.opencode_body.find_binary', lambda: str(stub))
+        return subprocess.CompletedProcess(command, 0, '', '')
+
+    monkeypatch.setattr(setup_channel, '_run_installer', installer)
+    monkeypatch.setattr('sys.stdin', _tty('2\n'))
+    assert setup_channel._choose_body(home)
+    out = capsys.readouterr().out
+    assert ran == [setup_channel.OPENCODE_INSTALL]
+    assert '✓ OpenCode 2.5.1 installed' in out
+    assert parse_body(default_body(home))[0] == 'opencode'
+
+
+def test_main_ticks_an_ai_at_zero_percent_and_starts_the_loom(
+        tmp_path, monkeypatch, capsys, fake_service, no_harness_on_path):
+    """The only AI is signed in at 0%: setup ticks it, writes the body choice, offers the free
+    start beside it (Enter keeps it), and starts the loom so a refill is seen."""
+    from brr.loom.runtime import service
+    home_at(tmp_path)
+    hello = []
+    monkeypatch.setattr(setup_channel, 'first_letter', lambda *a, **kw: hello.append(kw['timeout']))
+    monkeypatch.setattr(service, '_defaults', lambda: [('claude', '')])
+    monkeypatch.setattr(setup_channel.shutil, 'which', lambda name: '/bin/claude' if name == 'claude' else None)
+    monkeypatch.setattr(service, '_windows', lambda home, shell: [
+        {'name': 'session', 'left_pct': 0, 'resets_at': '2026-12-18T01:32:00+00:00'}])
+    monkeypatch.setattr('sys.stdin', _tty('\n'))
+    assert setup_channel.main(['--home', str(tmp_path), '--kind', 'web', '--person', 'ada', '--wait', '0']) == 0
+    out = capsys.readouterr().out
+    assert '1. claude: session 0% left (low: it waits until this refills,' in out
+    assert '✓ claude' in out
+    assert 'Keep claude and wait for it to refill' in out
+    assert service._body_choice(tmp_path) == 'claude'
+    assert fake_service == [['install', '--home', str(tmp_path)]]
+    assert 'It answers once an AI is signed in' not in out
+
+
 def test_screen_a_skip_changes_nothing(tmp_path, monkeypatch, capsys, no_harness_on_path):
     home = home_at(tmp_path)
     _no_harness(monkeypatch)
