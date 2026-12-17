@@ -34,5 +34,17 @@
   "media/brand/bd/bd-social-preview.png": {
     "max_bytes": 65536,
     "reason": "The 1280x640 GitHub social preview image for the bd mark, committed in the brand folder for Arseni to upload by hand in Settings"
+  },
+  "media/brand/bd/shots/bd-comparison.png": {
+    "max_bytes": 160000,
+    "reason": "Comparison sheet for the bd mark PR body: 16/32/64 px final cuts plus the blur side-by-side at 32 and 64 px"
+  },
+  "media/brand/bd/shots/readme-light.png": {
+    "max_bytes": 30000,
+    "reason": "README header render in the GitHub light theme, shown in the bd mark PR body"
+  },
+  "media/brand/bd/shots/readme-dark.png": {
+    "max_bytes": 30000,
+    "reason": "README header render in the GitHub dark theme, shown in the bd mark PR body"
   }
 }
