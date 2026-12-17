@@ -2,7 +2,6 @@
 	import { tick, untrack } from 'svelte';
 	import type { Letter } from '../types.ts';
 	import { board } from './board.svelte.ts';
-	import ReplyTimes from './ReplyTimes.svelte';
 	import YouAndMe from './YouAndMe.svelte';
 
 	let { onTimelineLetters }: { onTimelineLetters?: (letters: Letter[]) => void } = $props();
@@ -98,10 +97,6 @@
 		first = earliest - 1;
 	}
 </script>
-
-{#if b.model?.reply_times?.length}
-	<ReplyTimes days={b.model.reply_times} />
-{/if}
 
 <div
 	class="conversation-messages messages"

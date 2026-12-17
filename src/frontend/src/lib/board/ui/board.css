@@ -2847,25 +2847,38 @@ html.phone-board body {
 .brd .conversation-sheet .chat-head {
 	display: flex;
 	align-items: center;
+	flex-wrap: nowrap;
 	gap: 4px;
-	padding: 0 12px 0 10px;
+	min-height: 36px;
+	padding: 0 8px 0 4px;
 	border-bottom: 1px solid #e6e1d6;
+	white-space: nowrap;
 }
 .brd .conversation-sheet h2 {
 	flex: 1;
 	margin: 0;
 	font-family: system-ui, sans-serif;
-	font-size: 18px;
+	font-size: 17px;
 	font-weight: 500;
+	line-height: 1.1;
+	white-space: nowrap;
 }
 .brd .conversation-sheet .chat-head .home {
-	min-width: 44px;
-	min-height: 44px;
+	min-width: 34px;
+	min-height: 34px;
+	padding: 0;
 	border: 0;
 	background: none;
 	color: inherit;
-	font-size: 22px;
+	font-size: 21px;
+	line-height: 1;
 	cursor: pointer;
+}
+.brd .conversation-sheet .chat-head .face {
+	min-width: 36px;
+	min-height: 34px;
+	padding: 0 2px;
+	line-height: 1;
 }
 /* who is in the seat, after the name in the conversation bar (12400): small and grey, on one line. Where the bar is
    short, the state goes first, then the model; the engine stays. */
@@ -2924,22 +2937,24 @@ html.phone-board body {
 .brd .conversation-sheet .grip {
 	display: flex;
 	align-items: center;
-	gap: 8px;
+	gap: 6px;
 	flex: 0 0 auto;
-	padding: 8px 22px 6px;
+	min-height: 0;
+	padding: 3px 22px 2px;
 	border: 0;
 	background: transparent;
 	color: #60584d;
 	font: inherit;
-	font-size: 11px;
+	font-size: 10px;
+	line-height: 1.2;
 	cursor: grab;
 	touch-action: none;
 }
 .brd .conversation-sheet .grip i,
 .brd .write-grip i {
 	display: block;
-	width: 36px;
-	height: 4px;
+	width: 32px;
+	height: 3px;
 	border-radius: 2px;
 	background: #a59c8e;
 }

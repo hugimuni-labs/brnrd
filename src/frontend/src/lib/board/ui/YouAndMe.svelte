@@ -149,6 +149,15 @@
 	// his letter written with a thread's dot on the box (board-lens): it stands here, carrying that thread's dot
 	const about = (l: Letter) => (l.person ? l.threads?.find((t) => t !== 'inbox') : undefined);
 	const mine = (l: Letter) => !l.person && !l.notice && l.from !== 'loom';
+	// a handoff: a sub-wish handed to a thread, named by its thread and linked up to the parent wish it hangs from
+	const handoffLabel = (h: { thread?: string }) => (h.thread ? `handoff → ${h.thread}` : 'handoff');
+	const parentLine = (id: string) => {
+		const line = b.model?.wishes
+			.find((w) => w.wish === id)
+			?.line.replace(/\s+/g, ' ')
+			.trim();
+		return line ? (line.length > 60 ? line.slice(0, 59).trimEnd() + '…' : line) : id;
+	};
 	// the wish's glitter (wish-glow): a still dither on its edge, two glint bands that fade in and out on it
 	const EDGE = tile(N, ...LINE);
 	const HAZE = tile(N, ...TEXTURE);
@@ -318,9 +327,24 @@
 					aria-pressed={trace.selected === node.id}
 					onclick={() => openItem(node)}
 				>
-					<span class="at">{kindWord(node.mark.kind)} · {timeLabel(node.at, b.now)}</span>
+					<span class="at"
+						>{node.handoff ? handoffLabel(node.handoff) : kindWord(node.mark.kind)} · {timeLabel(
+							node.at,
+							b.now
+						)}</span
+					>
 					{node.line}
 				</button>
+				{#if node.handoff}<button
+						type="button"
+						class="handoff-parent"
+						data-handoff-parent={node.handoff.parent}
+						title={'Parent wish ' + node.handoff.parent}
+						onclick={(e) => {
+							e.stopPropagation();
+							void b.openThing(node.handoff!.parent);
+						}}>↳ {parentLine(node.handoff.parent)}</button
+					>{/if}
 				{#if result}<ResultStrip strip={result} />{/if}
 				{#if node.call}<TimelineActions call={node.call} thread="inbox" />{/if}
 			</article>
@@ -369,6 +393,24 @@
 	.trace-item {
 		border-inline-start: 2px solid #83917e;
 		padding-inline-start: 8px;
+	}
+	.handoff-parent {
+		display: block;
+		max-width: 100%;
+		margin-top: 2px;
+		padding: 0;
+		border: 0;
+		background: none;
+		color: #6b6358;
+		font: inherit;
+		font-size: 0.78rem;
+		text-align: left;
+		text-decoration: underline;
+		text-underline-offset: 2px;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		cursor: pointer;
 	}
 	/* the wish (wish-glow): no rule but a 3 px edge of amber checkerboard, and a haze of a sparser band of the same
 	   matrix fading into the block. The glints are two more bands on layers of their own; only their opacity moves,
