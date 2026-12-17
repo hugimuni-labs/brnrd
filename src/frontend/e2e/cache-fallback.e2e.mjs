@@ -67,23 +67,25 @@ for (const method of ['put', 'match', 'open']) {
 	});
 }
 
-test('the board serves one current favicon and the matching touch icon', async () => {
+test('the board serves the bd favicons and the matching touch icon', async () => {
 	const B = await open({ site: cloud, browserType: webkit });
 	try {
 		assert.deepEqual(
 			await B.page
 				.locator('link[rel="icon"]')
 				.evaluateAll((els) => els.map((el) => new URL(el.href).pathname)),
-			['/brr-avatar.png']
+			['/bd-favicon-32.png', '/bd-favicon-16.png']
 		);
 		assert.equal(
 			new URL(await B.page.locator('link[rel="apple-touch-icon"]').getAttribute('href'), B.base)
 				.pathname,
-			'/brr-avatar.png'
+			'/bd-apple-touch-180.png'
 		);
-		const response = await B.page.request.get(new URL('/brr-avatar.png', B.base).href);
-		assert.equal(response.status(), 200);
-		assert.match(response.headers()['content-type'], /image\/png/);
+		for (const path of ['/bd-favicon-32.png', '/bd-favicon-16.png', '/bd-apple-touch-180.png']) {
+			const response = await B.page.request.get(new URL(path, B.base).href);
+			assert.equal(response.status(), 200);
+			assert.match(response.headers()['content-type'], /image\/png/);
+		}
 		assert.deepEqual(B.errors, []);
 	} finally {
 		await B.close();

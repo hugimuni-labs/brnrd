@@ -9,7 +9,7 @@ export default defineConfig({
     starlight({
       title: 'brnrd',
       description: 'Local coding agents, reachable from anywhere, with continuity across runs.',
-      favicon: '/brr-avatar.png',
+      favicon: '/bd-favicon-32.png',
       editLink: {
         baseUrl: 'https://github.com/hugimuni-labs/brnrd/edit/main/docs/src/content/docs/',
       },

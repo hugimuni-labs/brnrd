@@ -6,5 +6,33 @@
   "src/frontend/static/landing-poster.jpg": {
     "max_bytes": 16384,
     "reason": "The landing's first paint: a still of the scene under the canvas until WebGL draws, and the whole background where it cannot"
+  },
+  "src/frontend/static/bd-app-icon-1024.png": {
+    "max_bytes": 300000,
+    "reason": "The settled bd mark's 1024 px app icon, generated from bdMarkGeometry.ts for the site app icon and the iOS icon that ios-signing wires after #3211"
+  },
+  "src/frontend/static/bd-apple-touch-180.png": {
+    "max_bytes": 16384,
+    "reason": "The bd mark's 180 px apple-touch-icon, linked from app.html where the old avatar touch icon lived"
+  },
+  "src/frontend/static/bd-favicon-32.png": {
+    "max_bytes": 4096,
+    "reason": "The bd mark's 32 px favicon, linked from app.html and copied to docs/public for the docs favicon"
+  },
+  "src/frontend/static/bd-favicon-16.png": {
+    "max_bytes": 2048,
+    "reason": "The bd mark's 16 px favicon with blur off, linked from app.html"
+  },
+  "src/frontend/static/bd-mark-header.png": {
+    "max_bytes": 8192,
+    "reason": "The bd mark's 59x64 header-size render, drawn from the same bench code and kept beside the site icons for header use"
+  },
+  "docs/public/bd-favicon-32.png": {
+    "max_bytes": 4096,
+    "reason": "The same bd mark 32 px favicon served by the docs site, whose Starlight favicon path now points at it"
+  },
+  "media/brand/bd/bd-social-preview.png": {
+    "max_bytes": 65536,
+    "reason": "The 1280x640 GitHub social preview image for the bd mark, committed in the brand folder for Arseni to upload by hand in Settings"
   }
 }
