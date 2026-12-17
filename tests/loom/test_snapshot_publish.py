@@ -179,7 +179,8 @@ def test_document_matches_the_contract(board):
         "https://board.test", "PUT", "/v1/daemons/loom", "tok", False)
     doc = call["doc"]
     assert doc["v"] == 1 and doc["at"].endswith("Z")
-    assert doc["bodies"] == {"default": "fake/haiku", "choices": ["fake/haiku"]}
+    assert doc["bodies"] == {"default": "fake/haiku",
+                             "choices": ["fake/haiku", "agy", "claude", "codex", "grok", "opencode", "vibe"]}
     row = doc["fuel"][0]
     # One reading has no burn yet. The clock is the file's own `at`, not a pinned instant.
     assert row["pace"] == "session pace: one reading, burn not known yet"

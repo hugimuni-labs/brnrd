@@ -4,6 +4,7 @@
 	import { SvelteSet } from 'svelte/reactivity';
 	import { board } from './board.svelte.ts';
 	import { CLAMP_LINES, dayLabel, timeLabel } from '../youandme.ts';
+	import { firstWords, routedLine, routedPairs } from '../routed.ts';
 	import { byAt, dated, threadColour } from '../text.ts';
 	import Thumbs from './Thumbs.svelte';
 	import Fold from './Fold.svelte';
@@ -65,12 +66,14 @@
 	const askMails = $derived(
 		new Set(nodes.flatMap((n) => (n.call?.kind === 'ask' && n.call.letter ? [n.call.letter] : [])))
 	);
+	const routed = $derived(routedPairs(letters));
 	const items = $derived(
 		[
 			...letters
 				.filter(dated)
-				.filter((letter) => !askMails.has(letter.id))
+				.filter((letter) => !askMails.has(letter.id) && !routed.shown.has(letter.id))
 				.map((letter) => ({ id: letter.id, at: letter.at, letter })),
+			...routed.pairs.map((pair) => ({ id: pair.letter.id, at: pair.letter.at, routed: pair })),
 			...nodes.filter((node) => !node.letter).map((node) => ({ id: node.id, at: node.at, node })),
 			...events.filter(dated).map((event, i) => ({ id: 'event-' + i, at: event.at, event }))
 		].sort(byAt)
@@ -146,6 +149,15 @@
 	// his letter written with a thread's dot on the box (board-lens): it stands here, carrying that thread's dot
 	const about = (l: Letter) => (l.person ? l.threads?.find((t) => t !== 'inbox') : undefined);
 	const mine = (l: Letter) => !l.person && !l.notice && l.from !== 'loom';
+	// a handoff: a sub-wish handed to a thread, named by its thread and linked up to the parent wish it hangs from
+	const handoffLabel = (h: { thread?: string }) => (h.thread ? `handoff → ${h.thread}` : 'handoff');
+	const parentLine = (id: string) => {
+		const line = b.model?.wishes
+			.find((w) => w.wish === id)
+			?.line.replace(/\s+/g, ' ')
+			.trim();
+		return line ? (line.length > 60 ? line.slice(0, 59).trimEnd() + '…' : line) : id;
+	};
 	// the wish's glitter (wish-glow): a still dither on its edge, two glint bands that fade in and out on it
 	const EDGE = tile(N, ...LINE);
 	const HAZE = tile(N, ...TEXTURE);
@@ -168,7 +180,24 @@
 		{#if i === 0 || day(rows[i - 1].at) !== day(item.at)}
 			<div class="day">{dayLabel(item.at, b.now)}</div>
 		{/if}
-		{#if 'letter' in item && item.letter}
+		{#if 'routed' in item && item.routed}
+			{@const pair = item.routed}
+			<div class="routed" data-routed={pair.thread}>
+				<span class="at">{timeLabel(pair.letter.at, b.now)}</span>
+				<button
+					type="button"
+					class="routed-line"
+					data-letter={pair.letter.id}
+					onclick={() => void b.go(pair.thread)}>{routedLine(pair.thread, pair.letter)}</button
+				>
+				{#if pair.answer}<button
+						type="button"
+						class="routed-answer"
+						title={'Open ' + pair.thread}
+						onclick={() => void b.go(pair.thread)}>{firstWords(pair.answer.body)}</button
+					>{/if}
+			</div>
+		{:else if 'letter' in item && item.letter}
 			{@const letter = item.letter}
 			{@const open = opened.has(letter.id)}
 			<article
@@ -298,9 +327,24 @@
 					aria-pressed={trace.selected === node.id}
 					onclick={() => openItem(node)}
 				>
-					<span class="at">{kindWord(node.mark.kind)} · {timeLabel(node.at, b.now)}</span>
+					<span class="at"
+						>{node.handoff ? handoffLabel(node.handoff) : kindWord(node.mark.kind)} · {timeLabel(
+							node.at,
+							b.now
+						)}</span
+					>
 					{node.line}
 				</button>
+				{#if node.handoff}<button
+						type="button"
+						class="handoff-parent"
+						data-handoff-parent={node.handoff.parent}
+						title={'Parent wish ' + node.handoff.parent}
+						onclick={(e) => {
+							e.stopPropagation();
+							void b.openThing(node.handoff!.parent);
+						}}>↳ {parentLine(node.handoff.parent)}</button
+					>{/if}
 				{#if result}<ResultStrip strip={result} />{/if}
 				{#if node.call}<TimelineActions call={node.call} thread="inbox" />{/if}
 			</article>
@@ -349,6 +393,24 @@
 	.trace-item {
 		border-inline-start: 2px solid #83917e;
 		padding-inline-start: 8px;
+	}
+	.handoff-parent {
+		display: block;
+		max-width: 100%;
+		margin-top: 2px;
+		padding: 0;
+		border: 0;
+		background: none;
+		color: #6b6358;
+		font: inherit;
+		font-size: 0.78rem;
+		text-align: left;
+		text-decoration: underline;
+		text-underline-offset: 2px;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		cursor: pointer;
 	}
 	/* the wish (wish-glow): no rule but a 3 px edge of amber checkerboard, and a haze of a sparser band of the same
 	   matrix fading into the block. The glints are two more bands on layers of their own; only their opacity moves,
@@ -597,5 +659,39 @@
 	.none {
 		color: #60584d;
 		font-size: 13px;
+	}
+	/* his letter written straight to a thread, and the thread's answer under it: one line each, click opens the thread */
+	.routed {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 2px;
+	}
+	.routed .at {
+		margin: 0;
+	}
+	.routed-line,
+	.routed-answer {
+		padding: 0;
+		border: 0;
+		background: transparent;
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
+	}
+	.routed-line {
+		min-height: 32px;
+		color: #25211d;
+	}
+	.routed-answer {
+		color: #60584d;
+		font-size: 13px;
+	}
+	.routed-answer::before {
+		content: '↳ ';
+	}
+	.routed-line:hover,
+	.routed-answer:hover {
+		text-decoration: underline;
 	}
 </style>

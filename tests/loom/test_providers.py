@@ -3,9 +3,7 @@
 import json
 import os
 import threading
-from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 
 import pytest
 
@@ -114,7 +112,8 @@ def test_a_subscription_token_never_reaches_another_endpoint(monkeypatch):
     assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "" and env["ANTHROPIC_API_KEY"] == ""
     assert env["ANTHROPIC_AUTH_TOKEN"] == "sk-stub"
     assert env["ANTHROPIC_DEFAULT_HAIKU_MODEL"] == model
-    model, env = providers.body_env(providers.PROVIDERS["anthropic-api"], {"key": "env: K"}, "claude-haiku-5-5")
+    direct = providers.Provider("direct", "claude-haiku-5-5")
+    model, env = providers.body_env(direct, {"key": "env: K"}, "claude-haiku-5-5")
     assert (model, env["ANTHROPIC_API_KEY"], env["ANTHROPIC_BASE_URL"]) == ("claude-haiku-5-5", "sk-stub", "")
 
 
@@ -140,31 +139,6 @@ def test_launch_runs_the_claude_body_with_the_provider_environment(tmp_path, mon
     assert path.endswith("bodies/claude/run") and argv[1:] == [str(room), "z-ai/glm-5.3:free"]
     assert env["ANTHROPIC_BASE_URL"] == "https://openrouter.ai/api"
     assert env["ANTHROPIC_API_KEY"] == "" and "CLAUDE_CODE_OAUTH_TOKEN" not in env
-
-
-def test_api_credits_are_counted_from_this_providers_own_transcripts(tmp_path, monkeypatch):
-    home = keyed(tmp_path, 'anthropic-api.key = "env: K"', "anthropic-api.budget_usd = 10")
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
-    room = tmp_path / "rooms/s-ae66-test"
-    (room / "self").mkdir(parents=True)
-    providers._note_room(home, "anthropic-api", room)
-    folder = Path(providers._rooms_file(home, "anthropic-api").read_text().strip())
-    folder.mkdir(parents=True)
-    now = datetime(2027, 1, 15, tzinfo=timezone.utc)
-
-    def row(ident, at, out):
-        return json.dumps({"type": "assistant", "timestamp": at, "message": {
-            "id": ident, "model": "claude-sonnet-5-5", "usage": {"input_tokens": 0, "output_tokens": out}}})
-
-    (folder / "a.jsonl").write_text("\n".join([
-        row("m1", "2027-01-02T00:00:00Z", 1),
-        row("m1", "2027-01-02T00:00:01Z", 200_000),  # the same request, finished
-        row("old", "2026-12-30T00:00:00Z", 900_000),  # last month's credits
-    ]) + "\n")
-    os.utime(folder / "a.jsonl", (now.timestamp(), now.timestamp()))
-    [(window, left, reset)] = providers.readings(home, "anthropic-api", now=now.timestamp())
-    assert (window, round(left)) == ("month", 80)
-    assert datetime.fromtimestamp(reset, timezone.utc) == datetime(2027, 2, 1, tzinfo=timezone.utc)
 
 
 def test_price_uses_the_long_prompt_haiku_rate_and_the_hour_cache_rate():
@@ -201,14 +175,17 @@ def test_a_keyed_provider_is_in_every_body_menu_without_its_key(tmp_path, monkey
     home = _menu_home(tmp_path, 'opencode-go.key = "env: GO_SOURCE"')
     cores = {"claude": ["opus", "sonnet"]}
     found = adapters.home_body_menu(home, cores)
-    assert found["choices"] == ["claude/opus", "claude/sonnet", "opencode-go"]
+    # Every installed bundled body in bodies/order is listed, with its default core.
+    assert found["choices"] == ["claude/opus", "agy", "claude/sonnet", "codex", "grok",
+                                "opencode", "opencode-go", "vibe"]
     assert found["words"]["opencode-go"] == WORD
     # The snapshot the board and ``runtime body`` read carries the same choice.
     doc = bodies(SimpleNamespace(home=home, cores=cores, config=SimpleNamespace(body="")))
     assert doc["choices"] == found["choices"] and doc["words"]["opencode-go"] == WORD
     line = adapters.menu_line(home, cores=cores)
-    assert line == f"can run: claude/opus (default), claude/sonnet, {WORD}"
-    assert f"can run: claude/opus (default), {WORD}" in verbs_loom.body_lines(home, [], None)
+    assert line == f"can run: claude/opus (default), agy, claude/sonnet, codex, grok, opencode, {WORD}, vibe"
+    assert f"can run: claude/opus (default), agy, codex, grok, opencode, {WORD}, vibe" in \
+        verbs_loom.body_lines(home, [], None)
     assert WORD in _wake_catalog(home, [], "work", ("claude", ""))
     assert any(f"wake opencode-go: {WORD}" in text
                for text in _wake_lines(home, [], "work", ("claude", ""), None))

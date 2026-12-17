@@ -551,20 +551,30 @@ class Router:
             from .repos import AuthorError, require_body_author
             try:
                 text = seat_text(home, thread)
-                from .adapters import resolve_body
-                shell, core, source = resolve_body(home, facts, thread, default, text)
+                from .adapters import resolve_seat
+                shell, core, source, tank = resolve_seat(home, facts, thread, default, text)
                 explicit = source in {"wake word", "continue command"} or source.startswith("chosen by brnrd")
                 if auth and (shell == "claude" or (auth["command"] and not explicit)):
                     if source != "wake word" and time.time() < auth["retry_at"]:
                         continue
                     if not explicit:
-                        shell, core, source = "claude", auth["core"], "login recovery"
+                        shell, core, source, tank = "claude", auth["core"], "login recovery", ""
                 choice = (shell, core)
-                if source not in {"wake word", "continue command", "quota recovery", "login recovery", "this thread's seat pin"}:
-                    fallen = fall_down(home, choice, lambda shell: _can_run(home, shell))
-                    if fallen != choice:
-                        source = f"body order after {source}"
-                    choice = fallen
+                if (tank not in {"key", "native"}
+                        and source not in {"wake word", "continue command", "quota recovery", "API credits", "login recovery", "this thread's seat pin"}
+                        and not source.startswith("back on the plan")):
+                    # An unpinned body: another body's plan first, its own key tank
+                    # only when no plan in the person's order can run.
+                    from .adapters import next_for_dry_plan
+                    if not _can_run(home, choice[0]):
+                        def other_plan(choice=choice):
+                            fallen = fall_down(home, choice, lambda name: _can_run(home, name))
+                            return fallen if fallen != choice else None
+                        found = next_for_dry_plan(home, choice[0], choice[1], pinned=False, other=other_plan)
+                        if found:
+                            choice = (found[0], found[1])
+                            source = ("API credits" if found[2] == "api-credits"
+                                      else f"body order after {source}")
                 declared = seat_repos(text, home)
                 require_body_author(home)
             except (ValueError, OSError) as exc:
@@ -581,7 +591,7 @@ class Router:
                 elif isinstance(exc, AuthorError):
                     hint = "set author in loom/config.toml to Name <email>"
                 else:
-                    hint = "correct its body: shell or shell/core choice"
+                    hint = "correct its body: shell or shell/core choice, optionally @plan, @native or @key"
                 notice(home, facts, "body", thread, f"thread {thread}: {exc}",
                        hint, thread=told)
                 continue
@@ -599,6 +609,7 @@ class Router:
                 "thread": thread, "strand": strand, "gen": gen,
                 "install": install, "router_gen": self.lease.gen if holding else _newest_router(facts),
                 "shell": choice[0], "core": choice[1], "repos": declared, "body_source": source,
+                **({"tank": tank} if tank else {}),
             }
             if source in {"wake word", "continue command"}:
                 for fact in reversed(kind_facts(facts, "lease", "letter.disposed")):
@@ -1001,7 +1012,10 @@ def _routable(home: Home, facts: list[Fact]) -> list[str]:
 
 
 def _can_run(home, shell: str) -> bool:
-    """Is ``shell`` installed here, with fuel above the floor (or none read yet)?"""
+    """Is ``shell`` installed here, with fuel above the floor (or none read yet)?
+
+    Plan fuel only: a dry body whose key tank could pay is chosen by
+    ``adapters.next_for_dry_plan`` after every body's plan in the order is tried."""
     from .providers import installed
     from .usage import dry_until
     return installed(home, shell) and dry_until(home, shell) is None

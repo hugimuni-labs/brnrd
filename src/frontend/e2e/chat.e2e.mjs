@@ -201,14 +201,12 @@ test('the face is awake while a body works, and plays its frames', async () => {
 	}
 });
 
-test('response times show the daily percentiles and the individual message on a phone', async () => {
+test('response times stay hidden in the chat, while each message keeps its received-to-read line', async () => {
 	await boxFace(B).click();
 	const c = chat(B);
 	await c.getByText('Received to read 10s', { exact: false }).waitFor();
 	await c.getByText('Read to reply 1m 54s', { exact: false }).waitFor();
-	await c.getByText('Response times', { exact: true }).click();
-	equal(await c.getByRole('row').count(), 8);
-	await c.getByRole('row', { name: /12-12.*22s \/ 82s.*17 of 23/ }).waitFor();
+	equal(await c.getByText('Response times', { exact: true }).count(), 0);
 	await c.locator('.messages').evaluate((p) => (p.scrollTop = p.scrollHeight));
 	await atNewest(B);
 	await shot(B, 'response-times');

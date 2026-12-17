@@ -166,3 +166,104 @@ def test_continue_only_offers_installed_healthy_targets(tmp_path, monkeypatch, i
 def test_conversational_continue_punctuation(text):
     from brr.loom.runtime.loom import CONTINUE
     assert CONTINUE.fullmatch(text.strip())[1].lower() == "codex"
+
+
+@pytest.mark.parametrize("available, disabled, stale, blocked", [
+    (True, False, False, False),
+    (False, False, False, True),
+    (None, False, False, True),
+    (True, True, False, True),
+    (True, False, True, True),
+])
+def test_credit_availability_at_the_stop_gate(tmp_path, monkeypatch, available, disabled, stale, blocked):
+    import time
+    from brr.loom.runtime.config import config_path
+
+    home = Home(tmp_path)
+    if disabled:
+        path = config_path(home.root)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('allow_credits = "off"\n')
+    reading = {"at": time.time() - (usage.CACHE_TTL if stale else 0),
+               "credits": {"available": available},
+               "windows": [{"name": "week", "left_pct": 0}]}
+    monkeypatch.setattr(usage, "reading", lambda *args, **kwargs: reading)
+    assert usage.below_floor(home, "claude") is blocked
+    assert (usage.dry_until(home, "claude") is not None) is blocked
+    reading["windows"][0]["name"] = "budget"
+    assert usage.below_floor(home, "claude")
+
+
+@pytest.mark.parametrize("key_ready, cap, expected", [
+    (True, 25.0, ("claude", "claude-opus-5-5")),
+    (False, 25.0, ("codex", "")),
+    (True, 0.0, ("codex", "")),
+])
+def _quota_inputs(tmp_path, monkeypatch, key_ready, cap):
+    import time
+    home = Home(tmp_path)
+    (tmp_path / "loom").mkdir()
+    (tmp_path / "loom/preferences.toml").write_text('quota.inbox = ["codex"]\n')
+    if key_ready:
+        (tmp_path / "loom/config.toml").write_text(
+            f'credit_key = "env: TANK_KEY"\ncredit_daily_cap_usd = {cap}\n')
+        monkeypatch.setenv("TANK_KEY", "sk-tank")
+    monkeypatch.setattr(Home, "main_thread", lambda self: "inbox")
+    monkeypatch.setattr(adapters, "installed_shells", lambda home: ["claude", "codex"])
+    reset = 9_000_000_000
+    gauges = {
+        "claude": {"at": time.time(), "windows": [{"name": "session", "left_pct": 0, "resets_at": reset}]},
+        "codex": {"at": time.time(), "windows": [{"name": "week", "left_pct": 70, "resets_at": reset}]},
+    }
+    monkeypatch.setattr(usage, "reading", lambda home, shell, *a, **k: gauges.get(shell))
+    return home
+
+
+@pytest.mark.parametrize("key_ready, cap, expected", [
+    (True, 25.0, ("claude", "claude-opus-5-5")),
+    (False, 25.0, ("codex", "")),
+    (True, 0.0, ("codex", "")),
+])
+def test_a_seat_pinned_to_this_body_uses_its_key_tank_before_quota_preferences(
+        tmp_path, monkeypatch, key_ready, cap, expected):
+    from brr.loom.runtime.loom import _quota_target
+
+    home = _quota_inputs(tmp_path, monkeypatch, key_ready, cap)
+    seat = home.thread_dir("inbox") / "seat"
+    seat.parent.mkdir(parents=True)
+    seat.write_text("body: claude/claude-opus-5-5\n")
+    assert _quota_target(home, [], "inbox", "claude", "claude-opus-5-5", None, True) == expected
+
+
+@pytest.mark.parametrize("key_ready", [True, False])
+def test_an_unpinned_seat_takes_a_permitted_plan_body_before_the_key(
+        tmp_path, monkeypatch, key_ready):
+    from brr.loom.runtime.loom import _quota_target
+
+    home = _quota_inputs(tmp_path, monkeypatch, key_ready, 25.0)
+    assert _quota_target(home, [], "inbox", "claude", "claude-opus-5-5", None, True) == ("codex", "")
+
+
+def _credit_facts(model="claude-opus-5-5"):
+    return [
+        Fact(kind="lease", by="loom:a", id="lease:work:1", data={
+            "thread": "work", "strand": "s-x", "gen": 1, "shell": "claude",
+            "core": model, "body_source": "API credits"}),
+        Fact(kind="seat.model", by="loom:a", id="seat.model:s-x:1", data={
+            "thread": "work", "strand": "s-x", "gen": 1, "shell": "claude", "model": model}),
+    ]
+
+
+def test_re_pinned_seat_off_the_plan_is_not_held_on_api_credits(tmp_path, monkeypatch):
+    import time
+    home = Home(tmp_path)
+    monkeypatch.setattr(Home, "main_thread", lambda self: "inbox")
+    monkeypatch.setattr(adapters, "installed_shells", lambda home: ["claude", "codex", "opencode-go"])
+    seat = home.thread_dir("work") / "seat"
+    seat.parent.mkdir(parents=True)
+    seat.write_text("body: opencode-go/deepseek-v4.1-flash\n")
+    gauge = {"at": time.time(), "windows": [{"name": "session", "left_pct": 0, "resets_at": 9_000_000_000}]}
+    monkeypatch.setattr(usage, "reading",
+                        lambda home, shell, *a, **k: gauge if shell == "claude" else None)
+    assert adapters.resolve_body(home, _credit_facts(), "work") == (
+        "opencode-go", "deepseek-v4.1-flash", "this thread's seat pin")

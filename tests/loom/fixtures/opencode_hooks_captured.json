@@ -1,0 +1,563 @@
+{
+ "captured": "2026-12-16T17:00Z-17:31Z live probes against OpenCode 2.5.1, opencode-go/deepseek-v4.1-flash",
+ "opencode_version": "2.5.1",
+ "source_commit": "d98c6c183c72d0f9aa66108721b2a27c04936df2",
+ "model": "opencode-go/deepseek-v4.1-flash",
+ "tool_list": [
+  "edit",
+  "glob",
+  "grep",
+  "question",
+  "read",
+  "shell",
+  "skill",
+  "subagent",
+  "webfetch",
+  "websearch",
+  "write",
+  "execute"
+ ],
+ "tools": {
+  "shell": {
+   "pre": {
+    "tool": "shell",
+    "input": {
+     "command": "echo TOOL_OUT_OK"
+    },
+    "id": "call_945658a9aa9849ee8a09ee5a",
+    "sessionID": "ses_d8034a90effea45TRY3lafmFV2",
+    "agent": "build",
+    "messageID": "msg_27fcb5a090018w0tknQTXaVTxf",
+    "codemode": false
+   },
+   "post": {
+    "tool": "shell",
+    "status": "completed",
+    "input": {
+     "command": "echo TOOL_OUT_OK"
+    },
+    "result": {
+     "output": {
+      "exitCode": 0,
+      "wallTimeSeconds": 0.005,
+      "output": "TOOL_OUT_OK\n"
+     },
+     "content": [
+      {
+       "type": "text",
+       "text": "TOOL_OUT_OK\n"
+      }
+     ],
+     "metadata": {
+      "status": "completed",
+      "truncated": false,
+      "exit": 0
+     }
+    },
+    "id": "call_945658a9aa9849ee8a09ee5a",
+    "sessionID": "ses_d8034a90effea45TRY3lafmFV2",
+    "agent": "build",
+    "messageID": "msg_27fcb5a090018w0tknQTXaVTxf",
+    "codemode": false
+   },
+   "denied_pre": {
+    "tool": "shell",
+    "input": {
+     "command": "echo BRNRD_DENY_ME"
+    },
+    "id": "call_322ee38fb4914033a11830b8",
+    "sessionID": "ses_d8034a90effea45TRY3lafmFV2",
+    "agent": "build",
+    "messageID": "msg_27fcb669100105lO4AP4sm25A5",
+    "codemode": false
+   },
+   "error_post": {
+    "tool": "shell",
+    "status": "error",
+    "input": {
+     "command": "echo BRNRD_DENY_ME"
+    },
+    "id": "call_322ee38fb4914033a11830b8",
+    "sessionID": "ses_d8034a90effea45TRY3lafmFV2",
+    "agent": "build",
+    "messageID": "msg_27fcb669100105lO4AP4sm25A5",
+    "error": {
+     "message": "DENIED-BY-PROBE: the command named BRNRD_DENY_ME is refused"
+    }
+   }
+  },
+  "write": {
+   "pre": {
+    "tool": "write",
+    "input": {
+     "path": "note.txt",
+     "content": "alpha"
+    },
+    "id": "call_e2f27a8e5c59446b98318187",
+    "sessionID": "ses_d801a2264ffedD0h6heWN1auxp",
+    "agent": "build",
+    "messageID": "msg_27fe5e05d001TBReEZbiwNYw36",
+    "codemode": false
+   },
+   "post": {
+    "tool": "write",
+    "status": "completed",
+    "input": {
+     "path": "note.txt",
+     "content": "alpha"
+    },
+    "result": {
+     "output": "Created file successfully: note.txt",
+     "content": [
+      {
+       "type": "text",
+       "text": "Created file successfully: note.txt"
+      }
+     ]
+    },
+    "id": "call_e2f27a8e5c59446b98318187",
+    "sessionID": "ses_d801a2264ffedD0h6heWN1auxp",
+    "agent": "build",
+    "messageID": "msg_27fe5e05d001TBReEZbiwNYw36",
+    "codemode": false
+   }
+  },
+  "read": {
+   "pre": {
+    "tool": "read",
+    "input": {
+     "path": "note.txt"
+    },
+    "id": "call_61c6d609967e48b5987553cb",
+    "sessionID": "ses_d801a2264ffedD0h6heWN1auxp",
+    "agent": "build",
+    "messageID": "msg_27fe5e895001sh68Kdo2N4vOMs",
+    "codemode": false
+   },
+   "post": {
+    "tool": "read",
+    "status": "completed",
+    "input": {
+     "path": "note.txt"
+    },
+    "result": {
+     "output": {
+      "type": "text",
+      "offset": 1,
+      "content": "alpha"
+     },
+     "content": [
+      {
+       "type": "text",
+       "text": "Read file note.txt, lines 1-1\n1: alpha"
+      }
+     ],
+     "metadata": {
+      "truncated": false
+     }
+    },
+    "id": "call_61c6d609967e48b5987553cb",
+    "sessionID": "ses_d801a2264ffedD0h6heWN1auxp",
+    "agent": "build",
+    "messageID": "msg_27fe5e895001sh68Kdo2N4vOMs",
+    "codemode": false
+   }
+  },
+  "edit": {
+   "pre": {
+    "tool": "edit",
+    "input": {
+     "path": "note.txt",
+     "oldString": "alpha",
+     "newString": "beta"
+    },
+    "id": "call_a50b62068f324f8797c3b72c",
+    "sessionID": "ses_d801a2264ffedD0h6heWN1auxp",
+    "agent": "build",
+    "messageID": "msg_27fe60b3d001Nex2bac78TsGQY",
+    "codemode": false
+   },
+   "post": {
+    "tool": "edit",
+    "status": "completed",
+    "input": {
+     "path": "note.txt",
+     "oldString": "alpha",
+     "newString": "beta"
+    },
+    "result": {
+     "output": "Edited note.txt (1 replacement)",
+     "content": [
+      {
+       "type": "text",
+       "text": "Edited note.txt (1 replacement)"
+      }
+     ],
+     "metadata": {
+      "files": [
+       {
+        "file": "note.txt",
+        "patch": "Index: note.txt\n===================================================================\n--- note.txt\n+++ note.txt\n@@ -1,1 +1,1 @@\n-alpha\n\\ No newline at end of file\n+beta\n\\ No newline at end of file\n",
+        "status": "modified",
+        "additions": 1,
+        "deletions": 1
+       }
+      ]
+     }
+    },
+    "id": "call_a50b62068f324f8797c3b72c",
+    "sessionID": "ses_d801a2264ffedD0h6heWN1auxp",
+    "agent": "build",
+    "messageID": "msg_27fe60b3d001Nex2bac78TsGQY",
+    "codemode": false
+   }
+  },
+  "grep": {
+   "pre": {
+    "tool": "grep",
+    "input": {
+     "pattern": "beta",
+     "path": "note.txt"
+    },
+    "id": "call_fce5d785ada543f3bc2a47f3",
+    "sessionID": "ses_d801a2264ffedD0h6heWN1auxp",
+    "agent": "build",
+    "messageID": "msg_27fe64661001VB95aWYkGCHLT4",
+    "codemode": false
+   },
+   "post": {
+    "tool": "grep",
+    "status": "completed",
+    "input": {
+     "pattern": "beta",
+     "path": "note.txt"
+    },
+    "result": {
+     "output": [
+      {
+       "entry": {
+        "path": "note.txt",
+        "type": "file"
+       },
+       "line": 1,
+       "offset": 0,
+       "text": "beta",
+       "submatches": [
+        {
+         "text": "beta",
+         "start": 0,
+         "end": 4
+        }
+       ]
+      }
+     ],
+     "content": [
+      {
+       "type": "text",
+       "text": "Found 1 matches\n/Users/gurio/.local/state/brnrd/accounts/acc_bdda426da378d4f0c3cad2eb/loom-home/rooms/s-ae66-sf2ua4/tmp/live/proj/note.txt:\n  Line 1: beta"
+      }
+     ],
+     "metadata": {
+      "matches": 1,
+      "truncated": false
+     }
+    },
+    "id": "call_fce5d785ada543f3bc2a47f3",
+    "sessionID": "ses_d801a2264ffedD0h6heWN1auxp",
+    "agent": "build",
+    "messageID": "msg_27fe64661001VB95aWYkGCHLT4",
+    "codemode": false
+   }
+  },
+  "glob": {
+   "pre": {
+    "tool": "glob",
+    "input": {
+     "pattern": "*.txt"
+    },
+    "id": "call_c8c21ee3e7b645079f092217",
+    "sessionID": "ses_d801a2264ffedD0h6heWN1auxp",
+    "agent": "build",
+    "messageID": "msg_27fe64661001VB95aWYkGCHLT4",
+    "codemode": false
+   },
+   "post": {
+    "tool": "glob",
+    "status": "completed",
+    "input": {
+     "pattern": "*.txt"
+    },
+    "result": {
+     "output": [
+      {
+       "path": "note.txt",
+       "type": "file"
+      }
+     ],
+     "content": [
+      {
+       "type": "text",
+       "text": "/Users/gurio/.local/state/brnrd/accounts/acc_bdda426da378d4f0c3cad2eb/loom-home/rooms/s-ae66-sf2ua4/tmp/live/proj/note.txt"
+      }
+     ],
+     "metadata": {
+      "count": 1,
+      "truncated": false
+     }
+    },
+    "id": "call_c8c21ee3e7b645079f092217",
+    "sessionID": "ses_d801a2264ffedD0h6heWN1auxp",
+    "agent": "build",
+    "messageID": "msg_27fe64661001VB95aWYkGCHLT4",
+    "codemode": false
+   }
+  },
+  "patch": {
+   "pre": {
+    "tool": "patch",
+    "input": {
+     "patchText": "*** Begin Patch\n*** Update File: note.txt\n@@\n-gamma\n+delta\n*** End Patch"
+    },
+    "id": "call_patch_000000000000000000000000",
+    "sessionID": "ses_d801a2264ffedD0h6heWN1auxp",
+    "agent": "build",
+    "messageID": "msg_patch0000000",
+    "codemode": false
+   },
+   "note": "synthetic from packages/core/src/tool/plugin/patch.ts Input {patchText}; not offered by the v2.5.1 build agent (see tool_list)"
+  }
+ },
+ "idle": {
+  "sessionID": "ses_d8033321efferTStlFc00U7fMb",
+  "background": []
+ },
+ "idle_prompted": {
+  "sessionID": "ses_d8033321efferTStlFc00U7fMb",
+  "r": {
+   "id": "msg_27fcce2de001tDB2c1EQMQlS1Z",
+   "sessionID": "ses_d8033321efferTStlFc00U7fMb",
+   "time": {
+    "created": 1797440463583
+   },
+   "type": "user",
+   "payload": {
+    "text": "BRNRD_STOP_HOLD_LETTER: reply with exactly HELD-ACK and nothing else."
+   },
+   "delivery": "steer"
+  }
+ },
+ "session_export": {
+  "info": {
+   "id": "ses_d8033321efferTStlFc00U7fMb",
+   "projectID": "70401bd9a9b422c647486755ab6da730f782ed79",
+   "model": {
+    "id": "deepseek-v4.1-flash",
+    "providerID": "opencode-go",
+    "variant": "default"
+   },
+   "cost": 0,
+   "tokens": {
+    "input": 5339,
+    "output": 17,
+    "reasoning": 71,
+    "cache": {
+     "read": 11904,
+     "write": 0
+    }
+   },
+   "outcome": "succeeded",
+   "time": {
+    "created": 1797440458214,
+    "updated": 1797440467614,
+    "busy": 1797440458714,
+    "idle": 1797440467643
+   },
+   "title": "Single-word response instruction",
+   "location": {
+    "directory": "/Users/gurio/.local/state/brnrd/accounts/acc_bdda426da378d4f0c3cad2eb/loom-home/rooms/s-ae66-sf2ua4/tmp/live/proj"
+   }
+  },
+  "messages": [
+   {
+    "id": "msg_27fcccdef001hJiV6tMLhuTF30",
+    "time": {
+     "created": 1797440458729
+    },
+    "text": "Reply with exactly ONE",
+    "files": [],
+    "type": "user"
+   },
+   {
+    "id": "msg_27fcccffb001tObBkltxm5EbEY",
+    "time": {
+     "created": 1797440458751,
+     "firstToken": 1797440463495,
+     "streamed": 1797440463575,
+     "completed": 1797440463577
+    },
+    "type": "assistant",
+    "agent": "build",
+    "model": {
+     "id": "deepseek-v4.1-flash",
+     "providerID": "opencode-go",
+     "variant": "default"
+    },
+    "content": [
+     {
+      "type": "reasoning",
+      "text": "The user says \"Reply with exactly ONE\". So I should reply with exactly \"ONE\" and nothing else.",
+      "native": {
+       "reasoningField": "reasoning_content"
+      },
+      "time": {
+       "created": 1797440463498,
+       "completed": 1797440463560
+      }
+     },
+     {
+      "type": "text",
+      "text": "ONE"
+     }
+    ],
+    "finish": "stop",
+    "rawFinish": "stop",
+    "cost": 0,
+    "tokens": {
+     "input": 4793,
+     "output": 3,
+     "reasoning": 22,
+     "cache": {
+      "read": 3584,
+      "write": 0
+     }
+    }
+   },
+   {
+    "id": "msg_27fcce2de001tDB2c1EQMQlS1Z",
+    "time": {
+     "created": 1797440463592
+    },
+    "text": "BRNRD_STOP_HOLD_LETTER: reply with exactly HELD-ACK and nothing else.",
+    "type": "user"
+   },
+   {
+    "id": "msg_27fcce2ee001zQRbh4SVtx1iyR",
+    "time": {
+     "created": 1797440463602,
+     "firstToken": 1797440467090,
+     "streamed": 1797440467611,
+     "completed": 1797440467614
+    },
+    "type": "assistant",
+    "agent": "build",
+    "model": {
+     "id": "deepseek-v4.1-flash",
+     "providerID": "opencode-go",
+     "variant": "default"
+    },
+    "content": [
+     {
+      "type": "reasoning",
+      "text": "The user's message is a BRNRD_STOP_HOLD_LETTER instructing me to reply with exactly HELD-ACK and nothing else. This is a new user message overriding the previous instruction. Reply exactly \"HELD-ACK\".",
+      "native": {
+       "reasoningField": "reasoning_content"
+      },
+      "time": {
+       "created": 1797440467093,
+       "completed": 1797440467606
+      }
+     },
+     {
+      "type": "text",
+      "text": "HELD-ACK"
+     }
+    ],
+    "finish": "stop",
+    "rawFinish": "stop",
+    "cost": 0,
+    "tokens": {
+     "input": 106,
+     "output": 6,
+     "reasoning": 49,
+     "cache": {
+      "read": 8320,
+      "write": 0
+     }
+    }
+   },
+   {
+    "id": "msg_27fccf2bb001XFhdi8smONoh72",
+    "time": {
+     "created": 1797440467643
+    },
+    "type": "idle",
+    "outcome": "succeeded"
+   }
+  ]
+ },
+ "wake_capture": {
+  "source": "live wake 4 through bodies/opencode/run on 2026-12-16 18:15Z after denying execute (Code Mode); opencode-go/deepseek-v4.1-flash",
+  "sessionID": "ses_d7fef5adbffe3YgwsYyEBe0IJq",
+  "system_parts": [
+   {
+    "index": 0,
+    "type": "text",
+    "chars": 1808,
+    "head": "You are an AI agent running in OpenCode, a coding agent harness. Help the user accomplish their goals using the tools you have available.\n\n# Harness\n- Responses",
+    "core_matches": 0,
+    "boundary_matches": 0
+   },
+   {
+    "index": 1,
+    "type": "text",
+    "chars": 104,
+    "head": "# Your Model\n- Name: DeepSeek V4.1 Flash 1214\n- Provider ID: opencode-go\n- Model ID: deepseek-v4.1-flash",
+    "core_matches": 0,
+    "boundary_matches": 0
+   },
+   {
+    "index": 2,
+    "type": "text",
+    "chars": 16131,
+    "head": "Skills provide specialized instructions and workflows for specific tasks.\nUse the skill tool to load a skill when a task matches its description.\nThe user may a",
+    "core_matches": 0,
+    "boundary_matches": 0,
+    "instruction_sources": [
+     "core/skill-guidance",
+     "core/instructions",
+     "core/date",
+     "core/environment"
+    ]
+   },
+   {
+    "index": 3,
+    "type": "text",
+    "chars": 215,
+    "head": "When you create a worktree outside the current working directory and intend to use it as your primary working directory, consider calling `opencode_session_move",
+    "core_matches": 0,
+    "boundary_matches": 0
+   },
+   {
+    "index": 4,
+    "type": "text",
+    "chars": 127,
+    "head": "CORE-MARKER-LIVE: the core text reached the system slot.\n\n\nnow: 2026-12-16 17:45Z\n## Letters\nWAKE-BOUNDARY-MARKER: letter line\n",
+    "core_matches": 1,
+    "boundary_matches": 1
+   }
+  ],
+  "core_text": "CORE-MARKER-LIVE: the core text reached the system slot.\n",
+  "boundary_text": "now: 2026-12-16 17:45Z\n## Letters\nWAKE-BOUNDARY-MARKER: letter line\n",
+  "room_agents_marker": "ROOM-AGENTS-MARKER: loaded from AGENTS.md once",
+  "claude_md_marker": "CLAUDE-ONLY-MARKER: must not be loaded when AGENTS.md exists",
+  "observed_answer": "quoted CORE-MARKER-LIVE verbatim; LIVE_OK + POST-NOTE-LIVE; DENIED-LIVE reason; HELD-LIVE after stop block",
+  "tokens_from_session_v2": {
+   "input": 21233,
+   "output": 286,
+   "reasoning": 258,
+   "cache_read": 30080,
+   "cache_write": 0,
+   "cost": 0.0
+  }
+ }
+}

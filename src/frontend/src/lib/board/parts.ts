@@ -118,7 +118,8 @@ export function headerFuel(fuel: Fuel[] | undefined): string {
 				typeof f.initiative_share === 'number' && f.initiative_share !== 100
 					? ` share ${f.initiative_share}%`
 					: '';
-			return word ? `${f.shell} ${word}${share}` : '';
+			const credits = f.state === 'credits' ? ' (on credits)' : '';
+			return word ? `${f.shell} ${word}${share}${credits}` : '';
 		})
 		.filter((line) => line)
 		.join('   ');
@@ -200,16 +201,22 @@ export function seatParts(p: Presence | undefined): {
 	};
 }
 
-// A body choice (`claude/haiku`, `codex`) as a person says it.
+// A body choice (`claude/haiku`, `claude/opus@key`, `codex`) as a person says it.
 export function bodyWords(choice: string): string {
-	const cut = choice.indexOf('/');
-	const shell = cut < 0 ? choice : choice.slice(0, cut);
+	const at = choice.lastIndexOf('@');
+	const tank = at > 0 ? choice.slice(at + 1) : '';
+	const label = tank ? choice.slice(0, at) : choice;
+	const cut = label.indexOf('/');
+	const shell = cut < 0 ? label : label.slice(0, cut);
 	const engine = ENGINES[shell.toLowerCase()] ?? capital(shell);
-	return cut < 0 ? engine : `${engine} ${modelWord(shell, choice.slice(cut + 1))}`;
+	const base = cut < 0 ? engine : `${engine} ${modelWord(shell, label.slice(cut + 1))}`;
+	if (tank === 'key') return `${base} on API credits`;
+	return tank ? `${base} on ${tank}` : base;
 }
 
 function fuelWords(row: Fuel | undefined): string {
 	if (!row) return 'fuel unknown';
+	if (row.state === 'credits') return 'on credits';
 	if (row.gauges?.length)
 		return row.gauges.map((g) => `${g.window} ${g.left_pct}% left`).join(', ');
 	if (row.state === 'unmetered' && !row.error) return 'unmetered';

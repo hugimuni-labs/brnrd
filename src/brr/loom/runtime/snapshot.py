@@ -88,6 +88,27 @@ def _readmes(home: Home) -> dict[str, str]:
     return found
 
 
+def _seats(home: Home) -> dict[str, str]:
+    """The body each thread's seat pins (its ``body:`` line) on main; a blob is read once for its life."""
+    from .adapters import seat_body
+    from .lifecycle import main_tree
+    from .selfrepo import git
+    repo = home.root / "self"
+    if not (repo / ".git").exists():
+        return {p.parent.name: seat_body(p.read_text()) for p in (repo / "threads").glob("*/seat")}
+    _tip, blobs = main_tree(repo)
+    found = {}
+    for path, blob in blobs.items():
+        parts = path.split("/")
+        if len(parts) == 3 and parts[2] == "seat":
+            if blob not in _TEXTS:
+                _TEXTS[blob] = git(repo, "cat-file", "blob", blob, check=False).stdout
+            body = seat_body(_TEXTS[blob])
+            if body:
+                found[parts[1]] = body
+    return found
+
+
 def _done(text: str) -> list[dict]:
     """``## Done`` lines; a line naming a PR is that PR's receipt."""
     rows, inside = [], False
@@ -117,10 +138,12 @@ def _fuel(home: Home, cores: dict[str, list[str]], floor: float) -> list[dict]:
     with no window is ``fails``, the same word the line uses, and the error
     text stays in the file. ``unmetered`` is that word with no error key.
     """
-    from .config import initiative_share
+    from .config import initiative_share, load_config
     from .tick_inputs import read_json
     from .usage import (FAILS, UNMETERED, _SHELL_NAME, _past_reset, collector_failed,
-                        gauge_windows, known_unmetered, session_pace, session_pace_line, usage_files)
+                        credit_reading, gauge_windows, known_unmetered, on_credits,
+                        session_pace, session_pace_line, usage_files)
+    config, now = load_config(home.root), time.time()
     found = []
     for path in usage_files(home):
         shell = path.name.removesuffix(".json")
@@ -131,8 +154,10 @@ def _fuel(home: Home, cores: dict[str, list[str]], floor: float) -> list[dict]:
             continue
         try:
             windows = gauge_windows(payload)
+            credits = credit_reading(payload)
+            known = {"credits": credits} if credits.get("available") is not None or set(credits) - {"available"} else {}
             if not windows:
-                extra = {"cores": cores[shell]} if cores.get(shell) else {}
+                extra = {**known, **({"cores": cores[shell]} if cores.get(shell) else {})}
                 if windows is not None and collector_failed(payload):
                     found.append({"shell": shell, "state": "error", "error": FAILS, "gauges": [], **extra})
                 elif windows is not None and known_unmetered(payload):
@@ -144,10 +169,11 @@ def _fuel(home: Home, cores: dict[str, list[str]], floor: float) -> list[dict]:
             pace = session_pace_line(session_pace(payload))
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             continue
-        state = ("dry" if any(g["left_pct"] <= floor for g in gauges)
-                 else "stale" if _past_reset(payload, time.time()) else "ok")
+        state = ("credits" if on_credits(home, shell, payload, config, now)
+                 else "dry" if any(g["left_pct"] <= floor for g in gauges)
+                 else "stale" if _past_reset(payload, now) else "ok")
         share = initiative_share(home.root, shell)
-        found.append({"shell": shell, "state": state, "gauges": gauges,
+        found.append({"shell": shell, "state": state, "gauges": gauges, **known,
                       **({"read_at": _iso(float(payload["at"]))} if payload.get("at") else {}),
                       **({"pace": pace} if pace else {}),
                       **({"initiative_share": share} if share != 100 else {}),
@@ -252,6 +278,7 @@ class View:
         self.state = fold(facts)
         self.writers = sender_threads(facts)
         self.texts = _readmes(home)
+        self.seats = _seats(home)
         self.forge = forge_threads(home.root / "self")
         self.held = {strand: thread for thread, (strand, _gen) in self.state.holder.items()}
         self.ends = {f.data["strand"]: f.data["cause"]
@@ -314,14 +341,20 @@ def thread(v: View, row: dict) -> dict:
                 reset = datetime.fromtimestamp(park.data["until"]).astimezone()
                 blocked_on = f"{name}'s {park.data['window']} limit is reached until about {reset:%H:%M}."
     strands = []
+    from .seatmodel import chosen as chosen_words
     for strand, lease in v.leases.get(thread, {}).items():
         word = now if v.held.get(strand) == thread else _state(v.ends.get(strand, ""))
-        strands.append({"id": strand, "body": body_label(lease.data["shell"], lease.data.get("core") or ""),
+        body = body_label(lease.data["shell"], lease.data.get("core") or "")
+        if chosen_words(lease.data.get("body_source"), lease.data.get("core") or "",
+                        lease.data.get("tank")) == "on API credits":
+            body += " on API credits"
+        strands.append({"id": strand, "body": body,
                         **({"state": word} if word else {}), "since": _iso(lease.at)})
     last = v.activity.get(thread)
     told = v.told
     entry = {"id": thread, "title": _SENTENCE.split(data.get("headline", ""), 1)[0],
              "status": data.get("status"), "turn": turn, "rest": row.get("rest"),
+             "seat": v.seats.get(thread),
              "blocked_on": blocked_on,
              "opened_by": data.get("opened-by"),
              "waits_on": v.waits.get(thread),

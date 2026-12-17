@@ -205,6 +205,8 @@ export type Thread = {
 	id: string;
 	title?: string;
 	status?: string;
+	// the body a thread's seat pins (`body:` in threads/<id>/seat, as the seat body reads: shell/core or shell)
+	seat?: string;
 	blocked_on?: string;
 	url?: string;
 	opened_at?: string;

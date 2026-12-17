@@ -20,10 +20,9 @@ import json
 import os
 import re
 import sys
-import time
 import urllib.request
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 
 
@@ -38,9 +37,6 @@ class Provider:
 
 
 PROVIDERS = {p.name: p for p in (
-    # The monthly API credits a Max plan includes; no balance endpoint, so
-    # spend is counted from this provider's own transcripts.
-    Provider("anthropic-api", "claude-sonnet-5-5", budget_usd=100, label="Anthropic API"),
     Provider("opencode-go", "deepseek-v4.1-flash", "https://opencode.ai/inference/go/anthropic",
              "https://opencode.ai/inference/go/v1/usage", label="OpenCode Go"),
     Provider("deepseek", "deepseek-flash", "https://api.deepseek.com/anthropic",
@@ -125,9 +121,18 @@ def configured_providers(home) -> list[tuple[str, str]]:
 
 
 def installed(home, shell: str) -> bool:
-    """Can ``shell`` start here: its harness on PATH, and for a provider a key named."""
+    """Can ``shell`` start here: its harness on PATH, and for a provider a key named.
+
+    OpenCode is found by its install path too (``~/.opencode/bin/opencode``), so a
+    person who installed it through setup needs no PATH edit.
+    """
     import shutil
-    return shutil.which(harness(shell)) is not None and (shell not in PROVIDERS or configured(home, shell))
+    if shell == "opencode":
+        from brr.opencode_body import find_binary
+        found = find_binary() is not None
+    else:
+        found = shutil.which(harness(shell)) is not None
+    return found and (shell not in PROVIDERS or configured(home, shell))
 
 
 def body_env(provider: Provider, conf: dict[str, str], core: str) -> tuple[str, dict[str, str]]:
@@ -163,8 +168,6 @@ def launch(name: str) -> None:
             os.environ[key] = value
         else:
             os.environ.pop(key, None)
-    if not provider.usage_url:
-        _note_room(home, name, room)
     run = Path(__file__).parent / "bodies" / "claude" / "run"
     os.execv(str(run), [str(run), sys.argv[1], model])
 
@@ -248,32 +251,34 @@ def _left(used: float, budget: float) -> float:
 
 def readings(home, name: str, now: float | None = None) -> list[tuple[str, float, float | None]]:
     """``(window, left percent, reset epoch)``; no rows means the provider states no limit."""
+    rows, _ = _fuel_reading(home, name, now)
+    return rows
+
+
+def _fuel_reading(home, name, now=None):
     from .config import resolve_secret
     provider, conf = PROVIDERS[name], settings(home, name)
     budget = float(conf.get("budget_usd") or provider.budget_usd)
-    if not provider.usage_url:
-        now = time.time() if now is None else now
-        today = datetime.fromtimestamp(now, timezone.utc)
-        start = datetime(today.year, today.month, 1, tzinfo=timezone.utc)
-        end = datetime(today.year + today.month // 12, today.month % 12 + 1, 1, tzinfo=timezone.utc)
-        return [("month", _left(spent_usd(home, name, start.timestamp()), budget), end.timestamp())]
     found = _fetch(conf.get("usage_url") or provider.usage_url, resolve_secret(conf["key"]))
     if name == "opencode-go":
         meters = found["usage"]
         return [(window, _left(meters[meter]["percent"], 100), _epoch(meters[meter].get("resetsAt")))
                 for meter, window in (("rolling", "session"), ("weekly", "week"), ("monthly", "month"))
-                if meter in meters]
+                if meter in meters], None
     if name == "openrouter":
         data = found["data"]
         if data.get("limit"):
-            return [("budget", _left(data["limit"] - data["limit_remaining"], data["limit"]), None)]
-        return [("month", _left(data["usage_monthly"], budget), None)] if budget else []
-    if not found["is_available"]:
-        return [("balance", 0.0, None)]
-    dollars = [float(b["total_balance"]) for b in found["balance_infos"] if b["currency"] == "USD"]
-    if not budget or not dollars:
-        return []
-    return [("balance", max(0.0, min(100.0, 100.0 * dollars[0] / budget)), None)]
+            return [("budget", _left(data["limit"] - data["limit_remaining"], data["limit"]), None)], None
+        return ([("month", _left(data["usage_monthly"], budget), None)] if budget else []), None
+    available = found["is_available"]
+    balances = found["balance_infos"] if available else found.get("balance_infos", [])
+    dollars = next((float(b["total_balance"]) for b in balances if b["currency"] == "USD"), None)
+    credits = {"available": available, "balance": dollars, "currency": "USD" if dollars is not None else None}
+    if not available:
+        return [("balance", 0.0, None)], credits
+    if not budget or dollars is None:
+        return [], credits
+    return [("balance", max(0.0, min(100.0, 100.0 * dollars / budget)), None)], credits
 
 
 def usage(name: str) -> None:
@@ -282,8 +287,8 @@ def usage(name: str) -> None:
     from .usage import print_windows
     home = Home(Path(os.environ["BRNRD_GAUGE_HOME"]))
     try:
-        rows = readings(home, name)
+        rows, credits = _fuel_reading(home, name)
     except Exception as exc:  # noqa: BLE001 - an error is the reading, never a crash
         print_windows([], error=str(exc) or type(exc).__name__)
         return
-    print_windows(rows, state=None if rows else "unmetered")
+    print_windows(rows, state=None if rows else "unmetered", credits=credits)

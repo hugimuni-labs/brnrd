@@ -52,7 +52,7 @@ def shells(home):
 
 
 def print_windows(rows, *, error: str | None = None, state: str | None = None,
-                  reason: str | None = None) -> None:
+                  reason: str | None = None, credits: dict | None = None) -> None:
     windows = [{"name": name, "left_pct": left,
                 "resets_at": datetime.fromtimestamp(reset, timezone.utc).isoformat() if reset else None}
                for name, left, reset in rows if left is not None]
@@ -60,7 +60,7 @@ def print_windows(rows, *, error: str | None = None, state: str | None = None,
     known = state == "unmetered" and not error
     if not windows and not error and not known:
         raise SystemExit(1)
-    payload = {"windows": windows}
+    payload = {"windows": windows, "credits": credit_reading({"credits": credits})}
     if error:
         payload["error"] = error
     elif known:
@@ -75,6 +75,7 @@ def _refresh(path, script, after=0) -> None:
     error = None
     state = None
     reason = None
+    credits = {"available": None}
     proc = None
     claim = None
     attempted = False
@@ -116,6 +117,7 @@ def _refresh(path, script, after=0) -> None:
                 if (isinstance(left, (int, float)) and math.isfinite(left) and left <= 100
                         and isinstance(window.get("name"), str)):
                     windows.append(window)
+            credits = credit_reading(payload)
     except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired):
         windows = []
         state = None
@@ -135,7 +137,7 @@ def _refresh(path, script, after=0) -> None:
                     windows = _exhausted_week(path, at)
                     if windows:
                         error = None
-                body = {"at": at, "windows": windows}
+                body = {"at": at, "windows": windows, "credits": credits}
                 if error:
                     body["error"] = error
                 elif state == "unmetered":
@@ -237,13 +239,58 @@ def _exhausted_week(path: Path, at: float) -> list[dict]:
             and window.get("left_pct") == 0 and _reset(window) > at]
 
 
+def credit_reading(payload) -> dict:
+    """Normalize optional collector evidence, including older gauges."""
+    credits = (payload or {}).get("credits")
+    if (payload or {}).get("error") or not isinstance(credits, dict):
+        return {"available": None}
+    available = credits.get("available")
+    result = {"available": available if isinstance(available, bool) else None}
+    for key in ("balance", "limit", "used"):
+        amount = credits.get(key)
+        if type(amount) in (float, int) and math.isfinite(amount):
+            result[key] = amount
+    for key in ("currency", "resets_at"):
+        if isinstance(credits.get(key), str):
+            result[key] = credits[key]
+    return result
+
+
+def on_credits(home, shell: str, payload, config, now=None) -> bool:
+    """A dry plan window this body's credits tanks cover: native credits, or its key."""
+    from . import tanks
+
+    now = time.time() if now is None else now
+    dry = [window for window in gauge_windows(payload) or ()
+           if isinstance(window.get("left_pct"), (int, float))
+           and window["left_pct"] <= config.hold_floor_pct]
+    if not dry or any(not tanks.is_plan_window(window) for window in dry):
+        return False
+    return (tanks.native_usable(home, shell, payload, config, now)
+            or tanks.key_usable(home, shell, config, now))
+
+
 def dry_until(home, shell: str):
     """When an exhausted window refills, or None. None also while refreshing
     or unknown: a caller that is already parked keeps waiting on None."""
+    return _dry_until(home, shell, on_key=False)
+
+
+def dry_until_for(home, shell: str, *, on_key: bool = False, tank: str = ""):
+    """``dry_until`` for a seated body; ``on_key`` says it is booted on its key tank,
+    so a dry plan window that tank covers does not hold it; ``tank`` is a tank named
+    in the body label (``key``, ``native``, ``plan``)."""
+    if not on_key and not tank:
+        return dry_until(home, shell)
+    return _dry_until(home, shell, on_key=on_key, tank=tank)
+
+
+def _dry_until(home, shell: str, *, on_key: bool = False, tank: str = ""):
     from .config import load_config
+    from . import tanks
+
     value = reading(home, shell)
-    floor = load_config(home.root).hold_floor_pct
-    dry = [w for w in (value or {"windows": []})["windows"] if w["left_pct"] <= floor]
+    dry = tanks.dry_windows(home, shell, value, load_config(home.root), on_key=on_key, tank=tank)
     if not dry:
         return None
     now = time.time()
@@ -516,11 +563,15 @@ def shell_fuels(home) -> dict[str, str]:
     passed is kept and marked with ``?``
     (``grok week 45%?``): dropping it is how a full tank was read as dry.
     """
+    from .config import load_config
+    config = load_config(home.root)
     now, found = time.time(), {}
     for name, payload, windows in _shell_readings(home):
         parts = [window_text(window) for window in windows]
         if parts:
             found[name] = " ".join(parts) + ("?" if _past_reset(payload, now) else "")
+            if on_credits(home, name, payload, config, now):
+                found[name] += " (on credits)"
         elif gauge_windows(payload) is not None and known_unmetered(payload):
             found[name] = UNMETERED
         elif gauge_windows(payload) is not None and collector_failed(payload):
@@ -540,6 +591,6 @@ def fuels(home, shell: str) -> str:
 def below_floor(home, shell: str, after: float = 0) -> bool:
     """Unknown fuel has no opinion; any exhausted window ends a hold."""
     from .config import load_config
+    from . import tanks
     value = reading(home, shell, after)
-    floor = load_config(home.root).hold_floor_pct
-    return bool(value and any(w["left_pct"] <= floor for w in value["windows"]))
+    return bool(tanks.dry_windows(home, shell, value, load_config(home.root)))

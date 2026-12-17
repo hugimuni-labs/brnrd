@@ -149,6 +149,8 @@ def parse_rate_limits(result: dict[str, Any]) -> dict[str, Any]:
             balance = _num(credits.get("balance"))
             if balance is not None:
                 quota["credit_balance"] = balance
+            if isinstance(credits.get("hasCredits"), bool):
+                quota["has_credits"] = credits["hasCredits"]
             if isinstance(credits.get("unlimited"), bool):
                 quota["credits_unlimited"] = credits["unlimited"]
         resets = result.get("rateLimitResetCredits")
@@ -157,6 +159,17 @@ def parse_rate_limits(result: dict[str, Any]) -> dict[str, Any]:
             if available is not None:
                 quota["reset_credits_available"] = int(available)
     return levels
+
+
+def credit_fuel(quota: dict[str, Any]) -> dict[str, Any]:
+    """Paid credits from app-server, excluding plan reset grants."""
+    balance = quota.get("credit_balance")
+    available = quota.get("has_credits")
+    if quota.get("credits_unlimited") is True:
+        available = True
+    elif balance is not None and available is not False:
+        available = balance > 0
+    return {"available": available, "balance": balance}
 
 
 def _probe_env(env: dict[str, str] | None = None) -> dict[str, str]:

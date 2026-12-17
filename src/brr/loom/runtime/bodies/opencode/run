@@ -1,0 +1,28 @@
+#!/usr/bin/env python3
+"""Start OpenCode v2 as a brnrd body: its own XDG tree under the room, the bridge plugin, the wake."""
+import os
+import sys
+from pathlib import Path
+
+from brr.loom.runtime.home import home_of_room
+from brr.loom.runtime.port import wake_parts
+from brr.opencode_body import binary, check_version, model_ref, write_config, xdg_env
+
+
+room, core = sys.argv[1:]
+room = Path(room)
+home = home_of_room(room.parent if room.name == "self" else room)
+_, occasion = wake_parts(os.environ)
+write_config(room, home, core)
+env = dict(os.environ, **xdg_env(room))
+exe = binary()
+check_version(exe, env)
+cwd = room / "self"
+if cwd.is_dir():
+    os.chdir(cwd)
+args = ["run", "--standalone", "--auto", "--format", "json"]
+ref = model_ref(core)
+if ref:
+    args.extend(["--model", ref])
+args.append(occasion)
+os.execvpe(exe, [exe, *args], env)

@@ -17,6 +17,11 @@ def resolve(home, shell: str, group: str = "bodies") -> Path:
     return path.resolve()
 
 
+#: Tanks a body label may name after ``@``; a body declares its own in bodies/<shell>/tanks.
+TANK_NAMES = ("plan", "native", "key")
+_TANK_SUFFIX = re.compile(r"^(?P<body>.+)@(?P<tank>[A-Za-z0-9][A-Za-z0-9._-]*)$")
+
+
 def helpers(home, shell: str) -> tuple[str, ...]:
     """Command basenames or globs a body folder declares as its harness's own helpers.
 
@@ -40,21 +45,72 @@ def helpers(home, shell: str) -> tuple[str, ...]:
     return tuple(found)
 
 
-def parse_body(choice) -> tuple[str, str]:
-    """``(shell, core)`` from ``shell/core`` or a bare ``shell``.
+def parse_choice(choice) -> tuple[str, str, str]:
+    """``(shell, core, tank)`` from ``shell[/core][@tank]``.
 
-    A bare shell has the empty core: the harness's own model choice.
+    A bare shell has the empty core: the harness's own model choice. The tank
+    is empty unless the label names one (``@plan``, ``@native``, ``@key``);
+    whether the shell declares and supports it is ``check_tank``'s question.
     """
-    shell, slash, core = str(choice).strip().partition("/")
+    text = str(choice).strip()
+    tank = ""
+    match = _TANK_SUFFIX.fullmatch(text)
+    if match:
+        text, tank = match.group("body").strip(), match.group("tank")
+        if tank not in TANK_NAMES:
+            raise ValueError(f"body must be shell or shell/core (optionally @plan, @native, @key): "
+                             f"unknown tank {tank!r} in {choice!r}")
+    shell, slash, core = text.partition("/")
     shell, core = shell.strip(), core.strip()
     if not shell or (slash and not core):
         raise ValueError(f"body must be shell or shell/core: {choice!r}")
+    return shell, core, tank
+
+
+def parse_body(choice) -> tuple[str, str]:
+    """``(shell, core)`` from ``shell/core[@tank]`` or a bare ``shell[@tank]``."""
+    shell, core, _tank = parse_choice(choice)
     return shell, core
 
 
-def body_label(shell: str, core: str) -> str:
-    """``shell/core``, or the bare shell when the harness picks the model."""
-    return f"{shell}/{core}" if core else shell
+def body_label(shell: str, core: str, tank: str = "") -> str:
+    """``shell/core``, or the bare shell when the harness picks the model; ``@tank`` when named."""
+    label = f"{shell}/{core}" if core else shell
+    return f"{label}@{tank}" if tank else label
+
+
+def check_tank(home, shell: str, tank: str) -> str:
+    """Why ``shell`` cannot run on the named ``tank``, in words; "" when it can."""
+    if not tank:
+        return ""
+    from . import tanks
+    try:
+        declared = tanks.declared(home, shell)
+    except ValueError as exc:
+        return str(exc)
+    found = next((entry for entry in declared if entry.name == tank), None)
+    if found is None:
+        have = ", ".join(entry.name for entry in declared)
+        return f"body {shell!r} has no {tank} tank (tanks: {have})"
+    if not found.supported:
+        return f"body {shell!r} does not support the {tank} tank"
+    return ""
+
+
+def tank_refusal(home, shell: str, tank: str) -> str:
+    """Why a send or molt cannot seat ``shell`` on ``tank`` now, in words; "" when it can."""
+    if not tank:
+        return ""
+    reason = check_tank(home, shell, tank)
+    if reason:
+        return reason
+    if tank == "key":
+        from . import tanks
+        from .config import load_config
+        problem = tanks.key_problem(home, shell, load_config(home.root))
+        if problem:
+            return problem
+    return ""
 
 
 def lease_cores(facts) -> dict[str, list[str]]:
@@ -70,13 +126,19 @@ def lease_cores(facts) -> dict[str, list[str]]:
 def body_menu(home, cores: dict[str, list[str]] | None = None, default: str = "") -> list[dict]:
     """Every body the loom can seat now, as records in menu order.
 
-    Harness bodies come from the cores on record and the home's default. A
+    Harness bodies come from the cores on record and the home's default. Every
+    installed bundled body in ``bodies/order`` is listed with its default core
+    (empty: the harness picks its own model) even before its first lease. A
     provider shell is listed only when ``loom/providers.toml`` names its key,
-    with its model and the harness it runs on; its key is never read.
-    ``choice`` is what a seat, ``molt --body`` or ``send --body`` names, and
-    ``words`` is the one wording every menu surface shows.
+    with its model and the harness it runs on; its key is never read. A body
+    whose tanks include a supported, keyed key tank gets a ``@key`` choice with
+    today's spend against the cap in words. ``choice`` is what a seat,
+    ``molt --body`` or ``send --body`` names, and ``words`` is the one wording
+    every menu surface shows.
     """
-    from .providers import configured_providers
+    from . import tanks
+    from .config import load_config
+    from .providers import PROVIDERS, configured_providers
     entries: dict[str, dict] = {}
     for shell, values in (cores or {}).items():
         for core in values:
@@ -86,10 +148,28 @@ def body_menu(home, cores: dict[str, list[str]] | None = None, default: str = ""
         entries.setdefault(name, {"choice": name, "words": said, "shell": name, "core": ""})
     if default:
         try:
-            shell, core = parse_body(default)
+            shell, core, _tank = parse_choice(default)
         except ValueError:
             shell, core = default, ""
         entries.setdefault(default, {"choice": default, "words": default, "shell": shell, "core": core})
+    for shell in body_order(home):
+        if shell in PROVIDERS or any(entry["shell"] == shell for entry in entries.values()):
+            continue
+        try:
+            resolve(home, shell)
+        except ValueError:
+            continue
+        entries[shell] = {"choice": shell, "words": shell, "shell": shell, "core": ""}
+    config = load_config(home.root)
+    for entry in list(entries.values()):
+        shell = entry["shell"]
+        if "@" in entry["choice"]:
+            continue
+        said = tanks.key_menu_words(home, shell, config)
+        if said:
+            choice = body_label(shell, entry["core"], "key")
+            entries[choice] = {"choice": choice, "words": f"{choice} · {said}",
+                               "shell": shell, "core": entry["core"]}
     return sorted(entries.values(), key=lambda entry: (entry["choice"] != default, entry["choice"]))
 
 
@@ -205,6 +285,14 @@ def _entries(text: str):
         yield key, value.strip().strip('"')
 
 
+def seat_body(text: str) -> str:
+    """The body a seat pins (its ``body:`` line), or ``""`` when it pins none."""
+    try:
+        return next((value for key, value in reversed(list(_entries(text))) if key == "body"), "")
+    except ValueError:
+        return ""
+
+
 def repo_dirname(source: str) -> str:
     """Last path segment of a repo source, without a trailing ``.git``."""
     text = source.strip().rstrip("/")
@@ -293,7 +381,11 @@ def _checked_preferences(path: Path, stamp):
                 raise ConfigError(f"{path}: {key} is a list of bodies, e.g. [\"codex\"]")
             try:
                 for body in value:
-                    parse_body(body)
+                    shell, _core, tank = parse_choice(body)
+                    if tank:
+                        reason = check_tank(type("H", (), {"root": path.parent.parent})(), shell, tank)
+                        if reason:
+                            raise ValueError(reason)
             except ValueError as exc:
                 raise ConfigError(f"{path}: {key}: {exc}") from exc
             continue
@@ -359,8 +451,72 @@ def fall_down(home, choice: tuple[str, str], usable) -> tuple[str, str]:
     return choice
 
 
-def quota_choice(home, thread: str, source: str) -> tuple[str, str] | None:
-    """An explicitly permitted, installed target with a fresh healthy gauge.
+#: Sources that name a body chosen for this seat: its own pin in the thread's
+#: seat file, or a person's wake word / continue command. A dry plan on such a
+#: seat keeps its model on the body's key tank before any other body's plan;
+#: a default or a preference falls to another body's plan first.
+PINNED_SOURCES = frozenset({"this thread's seat pin", "wake word", "continue command"})
+
+
+def pinned_body(source: str | None) -> bool:
+    """True when ``source`` names a body chosen for this seat, not a default."""
+    return str(source or "") in PINNED_SOURCES
+
+
+def body_pinned(home, thread: str, shell: str, core: str, source: str | None = None) -> bool:
+    """Is this seat pinned to ``shell``/``core``: a pinned source, or the thread's seat pin."""
+    if pinned_body(source):
+        return True
+    pinned = next((value for key, value in reversed(list(_entries(seat_text(home, thread))))
+                   if key == "body"), None)
+    if not pinned:
+        return False
+    try:
+        pinned_shell, pinned_core = parse_body(pinned)
+    except ValueError:
+        return False
+    return pinned_shell == shell and (not pinned_core or not core or pinned_core == core)
+
+
+def key_pays_for_plan(home, shell: str, window=None) -> bool:
+    """True when this body's key tank may pay for its dry plan window now.
+
+    Only a plan window (session or week) puts a seat on its key tank; another
+    window at the floor is never covered by the key. With no window given the
+    gauge is read: the key pays when the plan windows are dry, nothing else is,
+    native credits are not usable, and the key tank itself is usable.
+    """
+    from . import tanks
+    from .config import load_config
+    from .usage import reading
+    config = load_config(home.root)
+    if window is None:
+        return tanks.key_needed(home, shell, reading(home, shell, cached_only=True), config)
+    return tanks.is_plan_window(window) and tanks.key_usable(home, shell, config)
+
+
+def next_for_dry_plan(home, shell: str, core: str, *, pinned: bool, other, window=None):
+    """The next seat when ``shell``'s plan is dry: the one order the router and the quota target use.
+
+    ``other()`` returns ``(shell, core)`` for the first plan-funded alternative
+    that can run, or None. A pinned seat tries its own key tank first and the
+    alternative after it; an unpinned seat tries the alternative first and
+    takes the key tank only when no plan alternative can run. Returns
+    ``(shell, core, funding)`` with funding "api-credits" for the key tank or
+    "" for another body's plan; None when none can run.
+    """
+    def key():
+        return (shell, core, "api-credits") if key_pays_for_plan(home, shell, window) else None
+
+    def plan():
+        found = other()
+        return (found[0], found[1], "") if found else None
+
+    return (key() or plan()) if pinned else (plan() or key())
+
+
+def quota_target(home, thread: str, source: str) -> tuple[str, str, str] | None:
+    """An explicitly permitted, installed target with a fresh healthy gauge: ``(shell, core, tank)``.
 
     Inbox and body-pinned seats never inherit the default permission.
     Empty role lists disable moves. Birth and spend preferences grant
@@ -381,14 +537,97 @@ def quota_choice(home, thread: str, source: str) -> tuple[str, str] | None:
     installed = set(installed_shells(home))
     floor = load_config(home.root).hold_floor_pct
     for target in targets:
-        shell, core = parse_body(target)
+        shell, core, tank = parse_choice(target)
         if shell == source or shell not in installed:
+            continue
+        if check_tank(home, shell, tank):
             continue
         gauge = reading(home, shell, cached_only=True)
         if (gauge and not collector_failed(gauge) and gauge.get("windows")
                 and all(w["left_pct"] > floor for w in gauge["windows"])):
-            return shell, core
+            return shell, core, tank
     return None
+
+
+def quota_choice(home, thread: str, source: str) -> tuple[str, str] | None:
+    """``(shell, core)`` of ``quota_target``; the tank stays with ``quota_target``."""
+    found = quota_target(home, thread, source)
+    return found[:2] if found else None
+
+
+def plan_return_choice(home, shell: str, core: str) -> tuple[str, str] | None:
+    """Back on the plan, same body and model, once its gauge is no longer binding."""
+    from . import tanks
+    from .config import load_config
+    from .usage import collector_failed, reading
+
+    if not core or shell not in installed_shells(home):
+        return None
+    gauge = reading(home, shell, cached_only=True)
+    if gauge is None or collector_failed(gauge) or not gauge.get("windows"):
+        return None
+    if not tanks.plan_ok(gauge, load_config(home.root)):
+        return None
+    return (shell, core)
+
+
+def _api_credit_return(home, facts, thread: str):
+    """Seat a thread whose last seat was funded by a key tank.
+
+    A refilled plan takes the seat back on the same body and model; while the
+    plan is still binding and the key tank has room, the seat stays on the key.
+    A manual pin to another body or model wins. A seat that named ``@key`` is
+    not an automatic key seat: its own label keeps it on the key.
+    """
+    from . import tanks
+    from .config import load_config
+    from .ledger import kind_facts
+
+    leases = [f for f in kind_facts(facts, "lease") if f.data.get("thread") == thread]
+    if not leases:
+        return None
+    lease = leases[-1]
+    if lease.data.get("body_source") != "API credits":
+        return None
+    shell = str(lease.data.get("shell") or "")
+    if not shell:
+        return None
+    model = str(lease.data.get("core") or "")
+    if not model:
+        for fact in reversed(kind_facts(facts, "seat.model")):
+            if (fact.data.get("strand") == lease.data.get("strand")
+                    and fact.data.get("gen") == lease.data.get("gen")):
+                model = str(fact.data.get("model") or "")
+                break
+    pinned = next((value for key, value in reversed(list(_entries(seat_text(home, thread))))
+                   if key == "body"), None)
+    if pinned:
+        pinned_shell, pinned_core = parse_body(pinned)
+        if pinned_shell != shell or (pinned_core and model and pinned_core != model):
+            return None
+    if not model:
+        return None
+    back = plan_return_choice(home, shell, model)
+    if back:
+        return (*back, "back on the plan")
+    if tanks.key_usable(home, shell, load_config(home.root)):
+        return (shell, model, "API credits")
+    return None
+
+
+def _tank_boot(home, shell: str, core: str, source: str, tank: str = ""):
+    """``(shell, core, source, tank)`` for a seat; a pinned dry-plan seat boots on its key tank.
+
+    A label that named a tank keeps it: ``@key`` boots on the key whatever the plan reads.
+    """
+    if source in {"API credits", "back on the plan"}:
+        return shell, core, source, tank
+    if tank:
+        return shell, core, source, tank
+    found = next_for_dry_plan(home, shell, core, pinned=True, other=lambda: None)
+    if found and found[2] == "api-credits":
+        return shell, core, "API credits", ""
+    return shell, core, source, ""
 
 
 def preferred_body(home, thread: str) -> str:
@@ -532,7 +771,11 @@ def prefer(home, role: str, body: str | None) -> None:
     if not _ROLE.fullmatch(role):
         raise ValueError(f"preference role must be default, inbox or a thread id: {role!r}")
     if body:
-        body = body_label(*parse_body(body))
+        shell, core, tank = parse_choice(body)
+        reason = check_tank(home, shell, tank)
+        if reason:
+            raise ValueError(f"prefer: {reason}")
+        body = body_label(shell, core, tank)
     path, _found = _preferences(home)
     key = f"model.{role}"
     lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
@@ -547,28 +790,51 @@ def prefer(home, role: str, body: str | None) -> None:
     atomic_write(path, "\n".join(lines) + "\n" if lines else "")
 
 
-def resolve_body(home, facts, thread: str, default=("fake", "haiku"), text=None):
-    """One precedence rule, with a readable receipt of the winning setting."""
+def resolve_seat(home, facts, thread: str, default=("fake", "haiku"), text=None):
+    """``(shell, core, source, tank)``: one precedence rule, with a readable receipt of the winning setting."""
     from .config import load_config
-    from .loom import _continuation_choice, _wake_selection
-    woken = _wake_selection(facts, thread)
+    from .loom import _continuation_choice_full, _wake_selection_full
+    woken = _wake_selection_full(facts, thread)
     if woken:
         return woken
-    continued = _continuation_choice(facts, thread)
+    continued = _continuation_choice_full(facts, thread)
     if continued:
-        return *continued, "continue command"
+        return continued[0], continued[1], "continue command", continued[2]
+    seat = _api_credit_return(home, facts, thread)
+    if seat:
+        return seat[0], seat[1], seat[2], ""
     if text is None:
         text = seat_text(home, thread)
     pinned = next((value for key, value in reversed(list(_entries(text))) if key == "body"), None)
     if pinned:
-        return *parse_body(pinned), "this thread's seat pin"
+        shell, core, tank = parse_choice(pinned)
+        reason = check_tank(home, shell, tank)
+        if reason:
+            raise ValueError(f"seat body {pinned!r}: {reason}")
+        return _tank_boot(home, shell, core, "this thread's seat pin", tank)
     found = _preferences(home)[1]
     roles = [thread, "inbox"] if thread == home.main_thread() else [thread]
     for role in [*roles, "default"]:
         if found.get(f"model.{role}"):
-            return *parse_body(found[f"model.{role}"]), f"preferences model.{role}"
+            shell, core, tank = parse_choice(found[f"model.{role}"])
+            reason = check_tank(home, shell, tank)
+            if reason:
+                raise ValueError(f"preferences model.{role}: {reason}")
+            # A preference is not a pin: the router falls to another body's plan first.
+            return shell, core, f"preferences model.{role}", tank
     configured = load_config(home.root).body
-    return (*parse_body(configured), "config body") if configured else (*default, "runtime default")
+    if configured:
+        shell, core, tank = parse_choice(configured)
+        reason = check_tank(home, shell, tank)
+        if reason:
+            raise ValueError(f"config body {configured!r}: {reason}")
+        return shell, core, "config body", tank
+    return default[0], default[1], "runtime default", ""
+
+
+def resolve_body(home, facts, thread: str, default=("fake", "haiku"), text=None):
+    """``(shell, core, source)``: the winning body, its receipt, no tank."""
+    return resolve_seat(home, facts, thread, default, text)[:3]
 
 
 def at_birth(home, thread: str, default: tuple[str, str],

@@ -1986,3 +1986,18 @@ def test_a_reply_ask_with_several_choices_draws_each_even_when_it_has_steps():
     assert labels({"choices": ["A", "B", "both"]}) == ["A", "B", "both", "other"]
     assert labels({"choices": ["done it"]}) == ["done it"]  # one choice: the press it always was
     assert labels({"answered_by": "press", "choices": ["restarted"]}) == ["restarted"]
+
+
+def test_a_threads_seat_body_rides_on_the_board_and_the_index(parts):
+    from test_people import _git
+    root = parts.home.root
+    seat = root / "self" / "threads" / "docs" / "seat"
+    seat.write_text("body: opencode-go\n")
+    _git(root / "self", "add", "-A")
+    _git(root / "self", "commit", "-qm", "seat docs")
+    assert parts.step()
+    assert parts.parts["thread/docs"]["seat"] == "opencode-go"
+    row = next(t for t in parts.parts["index"]["threads"] if t["id"] == "docs")
+    assert row["seat"] == "opencode-go"
+    # A thread without a seat pin carries none.
+    assert "seat" not in parts.parts["thread/web"]

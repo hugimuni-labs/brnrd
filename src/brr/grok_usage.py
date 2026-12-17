@@ -197,6 +197,22 @@ def capture_usage_raw(
         return response.read(1024 * 1024)
 
 
+def _credit_fuel(config: dict[str, Any]) -> dict[str, Any]:
+    def amount(key):
+        field = config.get(key)
+        value = field.get("val") if isinstance(field, dict) else None
+        return value if type(value) in (float, int) and math.isfinite(value) else None
+
+    balance, limit, used = (amount(key) for key in ("prepaidBalance", "onDemandCap", "onDemandUsed"))
+    headroom = limit - used if limit is not None and used is not None else None
+    available = None
+    if (balance is not None and balance > 0) or (headroom is not None and headroom > 0):
+        available = True
+    elif balance is not None and (limit == 0 or headroom is not None):
+        available = False
+    return {"available": available, "balance": balance, "limit": limit, "used": used}
+
+
 def parse_billing(raw: bytes | str) -> dict[str, Any]:
     """Only a weekly bucket actually declared by the billing service is fuel.
 
@@ -231,7 +247,7 @@ def parse_billing(raw: bytes | str) -> dict[str, Any]:
     display = reset.astimezone(timezone.utc).strftime("%b %d, %I:%M%p (UTC)").replace("AM", "am").replace("PM", "pm")
     return {"source": "grok billing HTTP", "updated_at": _updated_at(),
             "week_used_percentage": used, "week_reset": period["end"],
-            "week_resets_at": epoch,
+            "week_resets_at": epoch, "credits": _credit_fuel(config),
             "quota": {"summary": f"week {100 - used:g}% left (resets {display})",
                       "buckets": {"week": {"remaining_percentage": 100 - used}},
                       "week_resets_at": epoch, "reset_timezone": "UTC"}}
