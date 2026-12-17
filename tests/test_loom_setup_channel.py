@@ -1789,7 +1789,7 @@ def test_screen_a_enter_installs_opencode_free_and_goes_on(tmp_path, monkeypatch
 
     monkeypatch.setattr(setup_channel, '_run_installer', installer)
     monkeypatch.setattr('sys.stdin', _tty('\n'))
-    assert setup_channel._choose_body(home) is True
+    assert setup_channel._choose_body(home)
     out = capsys.readouterr().out
     assert "No AI is installed on this Mac yet. brnrd can start on OpenCode's free models:" in out
     assert '1. Install OpenCode and start free (about a minute)        (default)' in out
@@ -1816,7 +1816,7 @@ def test_screen_a_refuses_an_opencode_series_other_than_2_5(tmp_path, monkeypatc
 
     monkeypatch.setattr(setup_channel, '_run_installer', installer)
     monkeypatch.setattr('sys.stdin', _tty('1\n'))
-    assert setup_channel._choose_body(home) is False
+    assert not setup_channel._choose_body(home)
     out = capsys.readouterr().out
     assert 'OpenCode could not be installed' in out
     assert 'OpenCode 2.5.x is needed (verified on 2.5.1); found 2.6.0' in out
@@ -1830,7 +1830,7 @@ def test_screen_a_skip_changes_nothing(tmp_path, monkeypatch, capsys, no_harness
     ran = []
     monkeypatch.setattr(setup_channel, '_run_installer', lambda *a, **k: ran.append(a))
     monkeypatch.setattr('sys.stdin', _tty('3\n'))
-    assert setup_channel._choose_body(home) is False
+    assert not setup_channel._choose_body(home)
     assert ran == []
     assert not (home.root / 'loom' / 'preferences.toml').exists()
 
@@ -1857,7 +1857,7 @@ def test_screen_a_choice_two_opens_the_fuel_list_and_returns_without_a_harness(
     _no_harness(monkeypatch)
     monkeypatch.setattr('brr.loom.runtime.service._defaults', no_harness_on_path)
     monkeypatch.setattr('sys.stdin', _tty('2\n\n'))
-    assert setup_channel._choose_body(home) is False
+    assert not setup_channel._choose_body(home)
     out = capsys.readouterr().out
     assert 'claude: not installed' in out
     assert '→ Fuel: what keeps brnrd thinking' in out
@@ -1885,6 +1885,7 @@ def test_screen_b_opencode_go_paste_writes_a_private_key_and_providers_toml(tmp_
     from brr.loom.runtime.providers import configured
     home = home_at(tmp_path)
     monkeypatch.setenv('HOME', str(tmp_path / 'person'))
+    monkeypatch.setattr('brr.opencode_body.find_binary', lambda: '/bin/opencode')
     monkeypatch.setattr('brr.loom.runtime.service._windows', lambda home, shell: [
         {'name': 'session', 'left_pct': 95}, {'name': 'week', 'left_pct': 90}, {'name': 'month', 'left_pct': 95}])
     monkeypatch.setattr(setup_channel, '_paste_key', lambda prompt: 'sk-go-secret')
@@ -1907,7 +1908,7 @@ def test_screen_b_opencode_go_paste_writes_a_private_key_and_providers_toml(tmp_
 def test_screen_b_anthropic_key_paste_saves_the_default_key_file(tmp_path, monkeypatch, capsys):
     home = home_at(tmp_path)
     monkeypatch.setenv('XDG_CONFIG_HOME', str(tmp_path / 'xdg'))
-    monkeypatch.setattr(setup_channel.shutil, 'which', lambda name: None)
+    monkeypatch.setattr(setup_channel.shutil, 'which', lambda name: '/bin/claude' if name == 'claude' else None)
     monkeypatch.setattr(setup_channel, '_paste_key', lambda prompt: 'sk-ant-secret')
     monkeypatch.setattr('sys.stdin', _tty('4\n'))
     setup_channel._fuel_step(home)
@@ -1929,7 +1930,7 @@ def test_opencode_free_shows_unmetered_not_an_error(tmp_path, monkeypatch, capsy
     (tmp_path / 'loom/usage').mkdir(parents=True, exist_ok=True)
     (tmp_path / 'loom/usage/opencode.json').write_text(json.dumps(
         {'at': time.time(), 'windows': [], 'state': 'unmetered', 'credits': {'available': None}}))
-    assert setup_channel._choose_body(home) is True
+    assert setup_channel._choose_body(home)
     out = capsys.readouterr().out
     assert '1. opencode: unmetered (free models: no account, a daily request limit)' in out
     assert default_body(home) == 'opencode'
@@ -1949,3 +1950,43 @@ def test_setup_says_on_credits_when_a_dry_plan_is_covered(tmp_path, monkeypatch,
                         lambda home, shell: [{'name': 'session', 'left_pct': 1}])
     assert setup_channel._check_fuel(home, 'claude', label='Claude', prefer=False) is True
     assert '✓ Claude: session 1% left (on credits)' in capsys.readouterr().out
+
+
+def test_screen_b_row_one_without_claude_prints_the_install_line_before_the_sign_in_line(
+        tmp_path, monkeypatch, capsys, no_harness_on_path):
+    """A Mac with no claude CLI gets Claude Code's install line before the sign-in step."""
+    home_at(tmp_path)
+    _no_harness(monkeypatch)
+    monkeypatch.setattr('brr.loom.runtime.service._defaults', no_harness_on_path)
+    monkeypatch.setattr('sys.stdin', _tty('2\n1\n\n'))
+    assert setup_channel.main(['ai', '--home', str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    install = 'curl -fsSL https://claude.ai/install.sh | bash'
+    sign_in = 'sign in: run `claude`, then /login; come back and press Enter.'
+    assert install in out and sign_in in out
+    assert out.index(install) < out.index(sign_in)
+    assert 'read 2026-12-17' in out
+
+
+def test_main_shows_screen_b_once_after_option_two_checks_a_harness(
+        tmp_path, monkeypatch, capsys, no_harness_on_path):
+    """Screen A option 2 shows the fuel list once; main does not show it a second time."""
+    home_at(tmp_path)
+    _no_harness(monkeypatch)
+    monkeypatch.setattr('brr.loom.runtime.service._defaults', no_harness_on_path)
+    state = {'installed': False}
+    monkeypatch.setattr(setup_channel.shutil, 'which',
+                        lambda name: '/bin/claude' if state['installed'] and name == 'claude' else None)
+
+    def windows(root, shell):
+        if shell == 'claude':
+            state['installed'] = True
+            return [{'name': 'session', 'left_pct': 95}, {'name': 'week', 'left_pct': 90}]
+        return None
+
+    monkeypatch.setattr('brr.loom.runtime.service._windows', windows)
+    monkeypatch.setattr('sys.stdin', _tty('2\n1\n\n'))
+    assert setup_channel.main(['ai', '--home', str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert out.count('→ Fuel: what keeps brnrd thinking') == 1
+    assert '✓ Claude (Pro · Max · Ultra): session 95% · week 90% left' in out
