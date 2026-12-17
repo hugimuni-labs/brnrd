@@ -646,11 +646,17 @@ def lapsing_fuel(home) -> str:
     now = time.time()
     readings = []
     for name, payload, windows in _shell_readings(home):
-        live = [f"{w['name']} {max(0, w['left_pct']):g}% at "
-                f"{datetime.fromtimestamp(_reset(w), timezone.utc):%Y-%m-%d %H:%MZ}"
-                for w in windows if _reset(w) > now]
+        failed = collector_failed(payload)
+        live = [] if failed else [
+            f"{w['name']} {max(0, w['left_pct']):g}% at "
+            f"{datetime.fromtimestamp(_reset(w), timezone.utc):%Y-%m-%d %H:%MZ}"
+            for w in windows if _reset(w) > now]
         if live:
             readings.append(f"{name} " + ", ".join(live))
+        elif failed and windows:
+            age = reading_age(payload, now)
+            when = f"read {age_words(age)} ago" if age is not None else "age unknown"
+            readings.append(f"{name} stale, {when}")
         elif known_unmetered(payload):
             readings.append(f"{name} {NO_USAGE_READOUT}")
         else:

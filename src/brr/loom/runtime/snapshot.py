@@ -130,6 +130,29 @@ def _state(now: str) -> str | None:
     return word if word in STATES else None
 
 
+def _fuel_availability(row: dict) -> float | None:
+    """How much fuel a row has left: its lowest gauge, or the key cap left; None when missing."""
+    gauges = row.get("gauges") or []
+    if gauges:
+        lefts = [float(g["left_pct"]) for g in gauges
+                 if isinstance(g.get("left_pct"), (int, float))]
+        return min(lefts) if lefts else None
+    if row.get("tank") == "key" and isinstance(row.get("spent_usd"), (int, float)):
+        cap = row.get("cap_usd")
+        if cap is None:
+            return 100.0
+        if cap <= 0:
+            return 0.0
+        return max(0.0, min(100.0, 100.0 * (1 - row["spent_usd"] / cap)))
+    return None
+
+
+def _fuel_order(row: dict):
+    """Available tanks first (most fuel first), then drained, then missing or empty readings last."""
+    left = _fuel_availability(row)
+    return (1, 0.0, row["shell"]) if left is None else (0, -left, row["shell"])
+
+
 def _fuel(home: Home, cores: dict[str, list[str]], floor: float) -> list[dict]:
     """One row per shell the status line names, in name order.
 
@@ -188,6 +211,17 @@ def _fuel(home: Home, cores: dict[str, list[str]], floor: float) -> list[dict]:
                       **({"pace": pace} if pace else {}),
                       **({"initiative_share": share} if share != 100 else {}),
                       **({"cores": cores[shell]} if cores.get(shell) else {})})
+    from . import tanks
+    try:
+        key = tanks.key_spend_row(home, "claude", config, now)
+    except (OSError, ValueError, KeyError, TypeError):
+        key = None
+    if key is not None:
+        cap = key.get("cap_usd")
+        found.append({"shell": "key", "tank": "key",
+                      "state": "dry" if cap is not None and key["spent_usd"] >= cap else "ok",
+                      **key})
+    found.sort(key=_fuel_order)
     return found
 
 

@@ -32,7 +32,7 @@
 		seatHover,
 		seatParts
 	} from '../parts.ts';
-	import { barGauge, fuelAge } from '../../loomSnapshot.ts';
+	import { barGauge, fuelAge, keyFuelWords } from '../../loomSnapshot.ts';
 	import FuelMarks from '../../FuelMarks.svelte';
 	import { INBOX } from '../sides.ts';
 	import Column from './Column.svelte';
@@ -735,7 +735,9 @@
 					{#if shell.state === 'credits'}
 						<span class="dim">on credits</span>
 					{/if}
-					{#if shell.gauges?.length}
+					{#if shell.tank === 'key'}
+						<span class="dim">{keyFuelWords(shell.spent_usd, shell.cap_usd)}</span>
+					{:else if shell.gauges?.length}
 						<FuelMarks gauges={shell.gauges} now={fuelNow} share={shell.initiative_share} />
 						{#if shell.state === 'stale'}
 							<span class="dim">stale</span>

@@ -295,6 +295,11 @@ export type Fuel = {
 	error?: string;
 	// Why the shell has no usage readout (the collector's reason, shown on hover).
 	reason?: string;
+	// A paid tank row (the key): spent today, its daily cap when one is set, and the cap reset.
+	tank?: string;
+	spent_usd?: number;
+	cap_usd?: number;
+	resets_at?: string;
 	read_at?: string;
 	pace?: string;
 	initiative_share?: number;

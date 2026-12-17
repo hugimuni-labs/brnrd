@@ -886,18 +886,18 @@ def test_usage_moves_the_header_fuel_without_a_recompute(parts, monkeypatch):
     assert parts.step()
     assert computed == []
     fuel = parts.parts["index"]["fuel"]
-    assert [row["shell"] for row in fuel] == ["claude", "grok", "vibe"]
+    assert [row["shell"] for row in fuel] == ["grok", "claude", "vibe"]
     assert "initiative_share" not in fuel[0]
-    assert fuel[0]["gauges"] == [
+    assert fuel[0]["gauges"] == [{"window": "week", "left_pct": 58}]
+    assert fuel[1]["gauges"] == [
         {"window": "session", "left_pct": 15}, {"window": "week", "left_pct": 48}]
-    assert fuel[1]["gauges"] == [{"window": "week", "left_pct": 58}]
     assert fuel[2]["state"] == "error" and fuel[2]["error"] == "fails" and fuel[2]["gauges"] == []
     assert "secret-looking" not in json.dumps(fuel)
     words = shell_fuels(parts.home)
     assert words["claude"] == "session 15% week 48%"
     assert words["grok"] == "week 58%"
     assert words["vibe"] == "quota unavailable"
-    assert [row["shell"] for row in fuel] == sorted(words)
+    assert sorted(row["shell"] for row in fuel) == sorted(words)
     held = parts.hashes["thread/web"]
     assert not parts.step()
     _reading(usage, "grok", [])
