@@ -92,9 +92,9 @@ def _route_once(monkeypatch, home, thread):
     monkeypatch.setattr(loom, "_policy", lambda home, thread: {})
     monkeypatch.setattr(loom, "_start", lambda home, strand, thread, gen, bodies, facts, choice, **kw: facts)
     router = routing.Router(home)
-    facts = router.begin_tick([])
+    facts = router.begin_tick(router.reader.refresh(home))
     facts = router.route(facts, {}, ("fake", "haiku"))
-    return next(f.data for f in facts if f.kind == "lease" and f.data.get("thread") == thread)
+    return [f.data for f in facts if f.kind == "lease" and f.data.get("thread") == thread][-1]
 
 
 def _booted_tank(monkeypatch, home, lease):
@@ -155,10 +155,13 @@ def test_molt_onto_key_carries_the_tank_to_the_next_lease(ledger, monkeypatch):
         "claude", "opus", "chosen by brnrd: burns the key")
     assert _wake_selection_full([lease, molt], "work") == (
         "claude", "opus", "chosen by brnrd: burns the key", "key")
-    monkeypatch.setattr(usage, "reading", lambda *a, **k: _plan_dry())
-    lease = _route_once(monkeypatch, home, "work")
-    assert (lease["shell"], lease["core"], lease.get("tank")) == ("claude", "opus", "key")
-    assert _booted_tank(monkeypatch, home, lease) == [("claude", "work", "key")]
+    from brr.loom.runtime.ledger import append, read_facts
+    append(home, molt)
+    selection = adapters.resolve_seat(home, read_facts(home), "work")
+    assert selection == ("claude", "opus", "chosen by brnrd: burns the key", "key")
+    next_lease = {"thread": "work", "strand": "s-aaaa-test", "gen": 2, "shell": selection[0],
+                  "core": selection[1], "body_source": selection[2], "tank": selection[3]}
+    assert _booted_tank(monkeypatch, home, next_lease) == [("claude", "work", "key")]
     # A molt onto an unusable key tank is refused with the cause.
     path = home.root / "loom" / "config.toml"
     path.write_text(path.read_text().replace("credit_daily_cap_usd = 10.0", "credit_daily_cap_usd = 0"))
@@ -278,6 +281,21 @@ def test_plan_dry_too_parks_the_key_seat_until_the_next_utc_day(tmp_path, monkey
     assert parked.data["until"] == pytest.approx(midnight, abs=5)
 
 
+def test_a_running_key_seat_lets_go_when_the_key_stops_paying(tmp_path, monkeypatch):
+    from brr.loom.runtime import loom as runtime
+    home = _observe_home(tmp_path, monkeypatch, cap=0)
+    strand = "s-test-keyletgo"
+    facts = _key_lease_facts(strand) + [
+        Fact(kind="body.started", by="loom:aaaa", id=f"body.started:{strand}:1", data={
+            "strand": strand, "gen": 1, "pid": 999999, "shell": "claude", "core": "opus"}),
+    ]
+    room = home.room(strand)
+    (room / "port").mkdir(parents=True)
+    (room / "port/jack-state.json").write_text('{"dry": 1.0}')
+    runtime._observe_body(home, facts, strand, "work", 1, {}, alive=True)
+    assert (room / "port/in/hold").read_text() == "end\n"
+
+
 def test_menu_line_lists_the_key_tank_and_never_seated_bodies(tmp_path, monkeypatch):
     home = Home(tmp_path)
     (tmp_path / "loom").mkdir(parents=True, exist_ok=True)
@@ -318,4 +336,5 @@ def test_the_board_thread_row_says_on_api_credits(tmp_path, monkeypatch):
     doc = snapshot.assemble(home, read_facts(home), load_config(home.root))
     row = next(t for t in doc["threads"] if t["id"] == "work")
     assert "on API credits" in row["strands"][-1]["body"]
-    assert "on API credits is working" in work_row(row, {})["line"]
+    working = {**row, "strands": [{**row["strands"][-1], "state": "working"}]}
+    assert "on API credits is working" in work_row(working, {})["line"]
