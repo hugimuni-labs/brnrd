@@ -54,10 +54,7 @@
 	// a handoff: a sub-wish handed to a thread, named by its thread and linked up to the parent wish it hangs from
 	const handoffLabel = (h: { thread?: string }) => (h.thread ? `handoff → ${h.thread}` : 'handoff');
 	const parentLine = (id: string) => {
-		const line = wishOf
-			.get(id)
-			?.line.replace(/\s+/g, ' ')
-			.trim();
+		const line = wishOf.get(id)?.line.replace(/\s+/g, ' ').trim();
 		return line ? (line.length > 60 ? line.slice(0, 59).trimEnd() + '…' : line) : id;
 	};
 	// what each letter changed on a wish: its rows, the rows it rewrote, a new headline (12798)
