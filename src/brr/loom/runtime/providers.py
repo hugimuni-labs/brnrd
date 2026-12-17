@@ -121,9 +121,18 @@ def configured_providers(home) -> list[tuple[str, str]]:
 
 
 def installed(home, shell: str) -> bool:
-    """Can ``shell`` start here: its harness on PATH, and for a provider a key named."""
+    """Can ``shell`` start here: its harness on PATH, and for a provider a key named.
+
+    OpenCode is found by its install path too (``~/.opencode/bin/opencode``), so a
+    person who installed it through setup needs no PATH edit.
+    """
     import shutil
-    return shutil.which(harness(shell)) is not None and (shell not in PROVIDERS or configured(home, shell))
+    if shell == "opencode":
+        from brr.opencode_body import find_binary
+        found = find_binary() is not None
+    else:
+        found = shutil.which(harness(shell)) is not None
+    return found and (shell not in PROVIDERS or configured(home, shell))
 
 
 def body_env(provider: Provider, conf: dict[str, str], core: str) -> tuple[str, dict[str, str]]:

@@ -55,6 +55,7 @@ export default defineConfig({
           label: 'Guides',
           items: [
             { label: 'Models & quota', slug: 'guides/models' },
+            { label: 'Fuel: what keeps brnrd thinking', slug: 'guides/fuel' },
             { label: 'No always-on machine? Use a VPS', slug: 'guides/vps-install' },
             { label: 'A second machine', slug: 'guides/second-machine' },
             { label: 'Your board on your phone', slug: 'guides/reach' },
