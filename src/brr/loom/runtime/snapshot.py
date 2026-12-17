@@ -609,13 +609,13 @@ def presence(v: View) -> dict | None:
 
 
 def fuel(v: View) -> list[dict]:
-    return _fuel(v.home, v.cores, v.config.hold_floor_pct, facts=v.facts)
+    return _fuel(v.home, v.cores, v.config.hold_floor_pct, getattr(v, "facts", None))
 
 
 def bodies(v: View) -> dict:
     from .adapters import home_body_menu
     # A broken preferences file still falls back to the config's body.
-    return home_body_menu(v.home, v.cores, fallback=v.config.body, facts=v.facts)
+    return home_body_menu(v.home, v.cores, fallback=v.config.body, facts=getattr(v, "facts", None))
 
 
 def log(v: View) -> list[dict]:
