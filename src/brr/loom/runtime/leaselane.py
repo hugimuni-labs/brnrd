@@ -2,7 +2,7 @@
 
 There is no renewal timer on this thread. One request may be outstanding;
 results and yield acknowledgements cross queues. A blocked git call cannot
-extend the deadline already published to the loop.
+grant authority; completed answers carry the gate's existing outage grace.
 """
 
 from __future__ import annotations
@@ -19,6 +19,8 @@ class Result:
     lease: Lease | None
     authorized: bool
     caught_up: bool
+    graced: bool = False
+    contested: bool = False
     error: Exception | None = None
 
 
@@ -79,9 +81,13 @@ class LeaseLane:
                 self.shuttle.sync(holding=lease is not None)
                 prior = self.gate.prior.get("inbox", ("", ""))
                 caught = self.shuttle.caught_up(*prior) if lease is not None else False
-                result = Result(lease, lease is not None and self.gate.authorize(lease), caught)
+                result = Result(
+                    lease, lease is not None and self.gate.authorize(lease), caught,
+                    graced=lease is not None and lease.what in self.gate.graced,
+                    contested=lease is not None and self.gate.contested(lease.holder),
+                )
             except Exception as exc:
-                result = Result(None, False, False, exc)
+                result = Result(None, False, False, error=exc)
             self.events.put(("done", result))
             self._poke()
 

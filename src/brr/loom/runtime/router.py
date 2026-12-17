@@ -181,6 +181,8 @@ class Router:
         self.gate_ttl = max(float(self.config.router_ttl), GATE_MIN_TTL)
         self.lease_lane = None
         self._lane_authorized = False
+        self._lane_graced = False
+        self._lane_contested = False
         self._lane_caught_up = False
         self._lane_release = None
         self._lane_sync_at = None
@@ -198,7 +200,14 @@ class Router:
             self._lane_authorized = (self.gate_lease is not None and
                                      self.gate.authorize(self.gate_lease))
             self._lane_caught_up = self.caught_up
+            self._lane_graced = (self.gate_lease is not None and
+                                 self.gate_lease.what in self.gate.graced)
+            self._lane_contested = (self.gate_lease is not None and
+                                    self.gate.contested(self.gate_lease.holder))
             self.lease_lane = LeaseLane(self.home, self.gate, self.shuttle)
+
+    def _lane_has_grace(self) -> bool:
+        return not self.gate.strict and self._lane_graced and not self._lane_contested
 
     def _gate_authorized(self) -> bool:
         if self.gate_lease is None:
@@ -206,24 +215,33 @@ class Router:
         if self.lease_lane is None:
             return self.gate.authorize(self.gate_lease)
         return (self._lane_authorized and
-                self.gate.clock() < self.gate_lease.until - self.gate.margin)
+                (self.gate.clock() < self.gate_lease.until - self.gate.margin or
+                 self._lane_has_grace()))
 
     def _lane_tick(self, facts: list[Fact]) -> list[Fact]:
         lane = self.lease_lane
-        if self.gate_lease is not None and not self._gate_authorized():
-            self._lane_discard = lane.inflight
-            facts = self._fence(facts, "expired")
+        expired = self.gate_lease is not None and not self._gate_authorized()
         for kind, result in lane.take():
             if kind == "yield":
                 self._lane_authorized = False
                 self._fence_local()
                 result.set()
                 continue
+            # A completed outage-grace answer preserves authorize()'s old
+            # meaning even past the remote deadline. A late successful push
+            # does not: with no grace answer, expiry still fences the loop.
+            if expired and not (result.authorized and result.graced and
+                                not result.contested and not self.gate.strict):
+                facts = self._fence(facts, "expired")
+                self._lane_discard = True
+                expired = False
             if self._lane_discard or self._lane_release is not None:
                 self._lane_discard = False
                 continue
             old = self.gate_lease
             self._lane_authorized = result.authorized
+            self._lane_graced = result.graced
+            self._lane_contested = result.contested
             self._lane_caught_up = result.caught_up
             self.gate_lease = result.lease
             if old is not None and not self._gate_authorized():
@@ -234,6 +252,7 @@ class Router:
                 from .loom import _log
                 _log(self.home, f"lease lane: {type(result.error).__name__}: {result.error}")
         if self.gate_lease is not None and not self._gate_authorized():
+            self._lane_discard = lane.inflight
             facts = self._fence(facts, "expired")
         # A handover fences on the loop, then queues the release. It must
         # never be replaced by an acquisition while another job is in flight.
@@ -528,7 +547,8 @@ class Router:
 
     def _local_ttl(self) -> float:
         ttl = float(self.config.router_ttl)
-        if (self.gate is not None and (self.gate.strict or self.lease_lane is not None)
+        if (self.gate is not None and (self.gate.strict or
+                (self.lease_lane is not None and not self._lane_has_grace()))
                 and self.gate_lease is not None):
             ttl = min(ttl, self.gate_lease.until - self.gate.margin - self.gate.clock())
         return ttl

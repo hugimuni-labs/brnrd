@@ -263,3 +263,65 @@ def test_prefer_queued_during_sync_fences_before_release(router):
     assert not r.armed()
     assert len([f for f in facts if f.kind == "lease.handed"]) == 1
     assert not [f for f in facts if f.kind == "lease.fenced"]
+
+
+@pytest.mark.parametrize("strict,contested", [(False, False), (True, False), (False, True)])
+def test_outage_grace_matches_git_authority_across_renewals(router, strict, contested):
+    from brr.loom.runtime.gitlease import LEDGERS, _Seen
+
+    r = router
+    r.gate.strict = strict
+    original = r.gate.git
+    polls = []
+
+    def offline(args):
+        if args[0] == "ls-remote":
+            assert threading.current_thread().name == "lease"
+            polls.append(r.gate.clock())
+            return subprocess.CompletedProcess(args, 128, "", "remote offline")
+        return original(args)
+
+    r.gate.git = offline
+    local_clock = Clock()
+    local_clock.now = r.clock()
+    r.clock = r.authority.clock = local_clock
+    local_start = local_clock.now
+    r.start_lease_lane()
+    for now in (160, 220):
+        if contested and now == 220:
+            # Grace already exists. A newly observed peer must prevent that
+            # old grace from surviving past the deadline on the loop.
+            r.gate.seen[LEDGERS + "bbbb"] = _Seen("peer", 160)
+            r.gate.polled = 160
+        r.gate.clock.now = now
+        local_clock.now = local_start + now - 100
+        r.keep()
+        completion(r)
+        r.begin_tick(read_facts(r.home))
+        assert r.armed()
+
+    if strict or contested:
+        if contested:
+            assert r._lane_graced and r._lane_contested
+        # Literal deadline: initial until 280, margin 10. No later loop
+        # progress or completed worker answer may extend outward authority.
+        r.gate.clock.now = 270
+        local_clock.now = local_start + 170
+        stale = r.lease
+        r.keep()
+        assert not r.armed() and r.lease is None
+        assert not r.authority.authorize(stale)
+    else:
+        # Three completed renewals after the original remote TTL, all with
+        # ls-remote failing, preserve the pre-lane uncontested outage grace.
+        for now in (281, 341, 401):
+            r.gate.clock.now = now
+            local_clock.now = local_start + now - 100
+            r.keep()
+            completion(r)
+            r.begin_tick(read_facts(r.home))
+            assert r.armed() and r._lane_graced and not r._lane_contested
+            assert r.gate_lease.until == 280
+            assert r._local_ttl() == 30
+            assert r.authority.authorize(r.lease)
+        assert len(polls) >= 5
