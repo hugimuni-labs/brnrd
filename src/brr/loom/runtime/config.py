@@ -146,6 +146,11 @@ KEYS: tuple[Key, ...] = (
         "Most live bodies this install keeps warm, the home thread's not counted. Past it, the "
         "body held longest with nothing to do leaves at its stop hook; a working body is never "
         "cut, and the next letter to its thread starts a fresh one. Unset: every body holds."),
+    Key("warm_body_seconds", "seconds", 1800.0,
+        "Seconds a parked body may stay warm with nothing to do. Past it the loom asks it to leave "
+        "at its stop hook: its wait stays in the ledger and the next letter starts a fresh body. "
+        "A body in a live chat turn or still working is never cut, nor the home thread's. "
+        "0: a parked body stays warm until it exits on its own."),
     Key("thread_budget", "positive", 2_000_000,
         "Weighted tokens a thread opened by another thread may spend before its strand is told, at "
         "every boundary, to write to its parent for more. `send --budget` overrides it."),
