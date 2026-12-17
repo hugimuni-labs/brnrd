@@ -379,11 +379,11 @@ def _job_command(proc, wish_id: str) -> str:
 def section(room, strand: str, gen: int | None, *, now: float | None = None) -> str:
     """The stop gate's section for the body's session, or empty when it is clean."""
     from .home import home_of_room
-    from .ledger import read_facts
+    from .ledger import read_kinds
 
     try:
         home = home_of_room(room)
-        facts = read_facts(home)
+        facts = read_kinds(home, ("body.started", "wish.read", "sense"))
     except ValueError:
         return ""
     info = _body(facts, room, strand, gen)
@@ -405,7 +405,8 @@ def section(room, strand: str, gen: int | None, *, now: float | None = None) -> 
         lines.append(f"- pid {proc.pid} · {_age(proc.started_at, stamp)} · {_command_text(proc.command)}")
     lines.append("end them all: `kill " + " ".join(str(p.pid) for p in found) + "`")
     first = found[0]
-    wish = _open_wish(room, facts, os.environ.get("BRNRD_THREAD") or "")
+    from .wishes import WISH_KINDS
+    wish = _open_wish(room, read_kinds(home, WISH_KINDS), os.environ.get("BRNRD_THREAD") or "")
     if wish:
         lines.append(f"keep one as a job (ends pid {first.pid} and starts its command in its own session):"
                      f" `kill {first.pid} && {_job_command(first, wish)}`")

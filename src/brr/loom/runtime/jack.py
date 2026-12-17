@@ -420,8 +420,8 @@ def _rest_recorded(room: Path, parsed: Boundary) -> bool:
     said = _state(room).get("rest_reason") or {}
     if said.get("gen") == parsed.gen and said.get("why"):
         return True
-    from .ledger import kind_facts, read_facts
-    for fact in kind_facts(read_facts(home_of_room(room)), "rest.why"):
+    from .ledger import read_kinds
+    for fact in read_kinds(home_of_room(room), ("rest.why",)):
         data = fact.data or {}
         if data.get("strand") == parsed.strand and data.get("gen") == parsed.gen:
             return True
@@ -491,6 +491,9 @@ def _poll(room: Path, stdin_text: str = '') -> str:
         room, parse_boundary(_boundary_text(room)))
     # A post the engine dropped carried letters the body never read: a stop shows them, once.
     dropped = _undelivered(room, stdin_text)
+    # A parked hook must not keep the ledger view in memory while it sleeps.
+    from .ledger import release_reader
+    release_reader(home_of_room(room))
     while True:
         order = _order(room)
         if _state(room).get("reincarnated") or order == "end":
@@ -1570,11 +1573,11 @@ def _rest_hold(room: Path, parsed: Boundary) -> str:
     from brr.daemon2.facts import Fact
 
     from .adapters import burn_fuel
-    from .ledger import append, kind_facts, read_facts
+    from .ledger import append, kind_facts, read_kinds
     from .lifecycle import main_snapshot
     from .queues import movable, queues
     from .waits import unresolved
-    from .wishes import told, waits_on
+    from .wishes import WISH_KINDS, told, waits_on
 
     thread = os.environ.get("BRNRD_THREAD")
     if not (thread and parsed.strand and parsed.gen) or _dry(room):
@@ -1589,11 +1592,21 @@ def _rest_hold(room: Path, parsed: Boundary) -> str:
     fuel = burn_fuel(home)
     if not (fuel or pending or held_wishes):
         return ""
-    facts = read_facts(home)
-    found = told(facts)
-    queue = queues(found, waits_on(found, main_snapshot(home)))
-    parked = {wish.id for wish, _ in unresolved(found, facts)}
-    free = [wish.id for wish in movable(queue, thread, parked)]
+    held_line = next((line for line in _boundary_text(room).splitlines()
+                      if line.startswith("held next: ")), "")
+    if held_line.endswith(" · 0 movable rows"):
+        # The loom's own boundary render already counted the movable rows for
+        # this thread: none. Only a pending rest reason needs writing; jumping
+        # the wish fold keeps a parked hook small.
+        if not pending:
+            return ""
+        facts, free = read_kinds(home, ("rest.why",)), []
+    else:
+        facts = read_kinds(home, (*WISH_KINDS, "rest.why", "thread.closed", "thread.reopened"))
+        found = told(facts)
+        queue = queues(found, waits_on(found, main_snapshot(home)))
+        parked = {wish.id for wish, _ in unresolved(found, facts)}
+        free = [wish.id for wish in movable(queue, thread, parked)]
     if not pending and free and free[0] in held_wishes:
         pending = {"id": f"rest.why:{parsed.strand}:{parsed.gen}:{free[0]}", "why": "no reason given"}
     if pending:

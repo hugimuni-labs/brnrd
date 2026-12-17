@@ -493,7 +493,7 @@ def test_judging_clones_folds_the_pass_ledger_once(tmp_path, monkeypatch):
     dirty = home.room("0001-dirty") / "widget"
     (dirty / "draft.md").write_text("only here")
     folds, reads = [], []
-    real_fold, real_read = project._fold, leftovers_mod.read_facts
+    real_fold, real_read = project._fold, leftovers_mod.read_kinds
 
     def counted_fold(facts):
         folds.append(1)
@@ -504,7 +504,7 @@ def test_judging_clones_folds_the_pass_ledger_once(tmp_path, monkeypatch):
         return real_read(asked, *args, **kwargs)
 
     monkeypatch.setattr(project, "_fold", counted_fold)
-    monkeypatch.setattr(leftovers_mod, "read_facts", counted_read)
+    monkeypatch.setattr(leftovers_mod, "read_kinds", counted_read)
     reap.Reaper(home, lambda *_: None).reap()
     assert len(folds) == 2
     assert reads == []
