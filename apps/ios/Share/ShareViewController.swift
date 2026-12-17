@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 /// Drops a shared picture or file where the app can attach it. The app group is signed only with the developer account.
 final class ShareViewController: UIViewController {
-    private let group = "group.dev.brnrd.ios"
+    private let group = "group.fr.hugimuni.brnrd"
 
     override func viewDidLoad() {
         super.viewDidLoad()

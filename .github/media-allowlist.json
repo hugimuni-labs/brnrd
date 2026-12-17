@@ -6,5 +6,9 @@
   "src/frontend/static/landing-poster.jpg": {
     "max_bytes": 16384,
     "reason": "The landing's first paint: a still of the scene under the canvas until WebGL draws, and the whole background where it cannot"
+  },
+  "apps/ios/Brnrd/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png": {
+    "max_bytes": 165036,
+    "reason": "Required bundled iOS AppIcon asset compiled by Xcode; App Store Connect requires the opaque 1024px icon inside the app asset catalog."
   }
 }

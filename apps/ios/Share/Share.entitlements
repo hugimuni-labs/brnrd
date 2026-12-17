@@ -4,7 +4,7 @@
 <dict>
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>group.dev.brnrd.ios</string>
+		<string>group.fr.hugimuni.brnrd</string>
 	</array>
 </dict>
 </plist>
