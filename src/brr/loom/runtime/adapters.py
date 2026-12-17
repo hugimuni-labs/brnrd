@@ -22,6 +22,29 @@ TANK_NAMES = ("plan", "native", "key")
 _TANK_SUFFIX = re.compile(r"^(?P<body>.+)@(?P<tank>[A-Za-z0-9][A-Za-z0-9._-]*)$")
 
 
+def helpers(home, shell: str) -> tuple[str, ...]:
+    """Command basenames or globs a body folder declares as its harness's own helpers.
+
+    ``bodies/<shell>/helpers``: one basename or glob per line, ``#`` starts a
+    comment. Read beside ``run``, ``usage`` and ``tanks``; a missing file is
+    no helpers.
+    """
+    try:
+        folder = resolve(home, shell)
+    except ValueError:
+        return ()
+    try:
+        raw = (folder / "helpers").read_text().splitlines()
+    except OSError:
+        return ()
+    found = []
+    for line in raw:
+        text = line.split("#", 1)[0].strip()
+        if text:
+            found.append(text)
+    return tuple(found)
+
+
 def parse_choice(choice) -> tuple[str, str, str]:
     """``(shell, core, tank)`` from ``shell[/core][@tank]``.
 
