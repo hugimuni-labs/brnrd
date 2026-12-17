@@ -96,6 +96,36 @@ def test_pre_normalizes_copilot_native_tool_names(jack, captured, monkeypatch):
     assert payload["tool_input"] == {"file_path": "newfile.txt", "content": "hi"}
 
 
+@pytest.mark.parametrize("tool_name", [
+    "github-mcp-server-get_file_contents",
+    "github-mcp-server-search_users",
+    "githubiq-something",
+    "mcp__srv__tool",
+    "srv__tool",
+    "srv/tool",
+    "srv:tool",
+    "srv(tool)",
+])
+def test_pre_denies_mcp_tools_without_calling_jack(jack, captured, tool_name):
+    native = json.loads(json.dumps(captured["pre_bash"]))
+    native["tool_name"] = tool_name
+    reply = hook("PreToolUse", json.dumps(native))
+    assert reply["permissionDecision"] == "deny"
+    assert "MCP" in reply["permissionDecisionReason"]
+    assert not jack.exists()
+
+
+def test_pre_bash_still_reaches_jack_after_mcp_denial(jack, captured):
+    denied = json.loads(json.dumps(captured["pre_bash"]))
+    denied["tool_name"] = "github-mcp-server-get_file_contents"
+    assert hook("PreToolUse", json.dumps(denied))["permissionDecision"] == "deny"
+    assert not jack.exists()
+    assert hook("PreToolUse", json.dumps(captured["pre_bash"])) == {"permissionDecision": "allow"}
+    argv, payload = json.loads(jack.read_text())
+    assert argv == ["--event", "pre"]
+    assert payload["tool_name"] == "Bash"
+
+
 def test_pre_denies_with_reason(jack, captured, monkeypatch):
     monkeypatch.setenv("JACK_REPLY", json.dumps({"hookSpecificOutput": {
         "hookEventName": "PreToolUse", "permissionDecision": "deny",
@@ -224,6 +254,7 @@ print(json.dumps({{"cwd": os.getcwd(), "argv": sys.argv[1:],
     assert Path(launched["cwd"]).samefile(room)
     assert launched["argv"] == [
         "-p", "Incoming letter", "--output-format", "json", "--trust-folder", "--no-auto-update",
+        "--disable-builtin-mcps",
         *(["--model", model] if model else []),
     ]
     assert "--allow-all-tools" not in launched["argv"]

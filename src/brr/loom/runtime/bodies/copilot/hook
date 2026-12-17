@@ -6,6 +6,9 @@ Copilot's own keys (path, file_text, old_str, new_str), and its replies are
 top-level keys rather than Claude's hookSpecificOutput. updatedInput cannot be
 honored by Copilot hooks, so the jack's rewrites are ignored and only the
 allow/deny decision and additionalContext cross back.
+
+MCP tools are denied before the jack runs: Copilot's GitHub tools would act on
+the person's stored login, outside the jack's shell guard.
 """
 
 import json
@@ -27,6 +30,29 @@ EVENTS = {
     "PostToolUseFailure": "post",
     "Stop": "stop",
 }
+
+
+def is_mcp_tool(tool_name):
+    """True when the tool belongs to an MCP server rather than Copilot's own set.
+
+    Copilot names an MCP server's tools '<server>-<tool>': in a real CLI
+    1.0.127 session the built-in server's tools are github-mcp-server-* (and
+    the other built-in server is githubiq, per --disable-builtin-mcps); its
+    permission syntax writes a server and tool as '<server>(<tool>)'. Any name
+    carrying an MCP marker or a server/tool separator (mcp__, server__tool,
+    server/tool, server:tool, server(tool)) is denied; Copilot's own tools are
+    plain names like bash, view, edit, grep, glob, web_fetch, task, skill.
+    """
+    if not isinstance(tool_name, str):
+        return False
+    name = tool_name.strip().lower()
+    if not name:
+        return False
+    if name.startswith(("github-mcp-server", "githubiq")):
+        return True
+    if "mcp" in name:
+        return True
+    return any(sep in name for sep in ("__", "/", "\\", ":", "("))
 
 
 def normalize_input(tool_input):
@@ -119,17 +145,26 @@ def main():
     try:
         native = json.load(sys.stdin)
         payload = jack_payload(name, native)
-        result = subprocess.run(
-            [os.environ["BRNRD_JACK"], "--event", EVENTS[name]],
-            input=json.dumps(payload, allow_nan=False),
-            capture_output=True, text=True, check=True, timeout=float(sys.argv[2]),
-        )
-        if name == "SessionStart":
-            # The jack writes the rendered wake directly to stdout.
-            translated = render_start(result.stdout)
+        if name == "PreToolUse" and is_mcp_tool(payload.get("tool_name")):
+            translated = {
+                "permissionDecision": "deny",
+                "permissionDecisionReason": (
+                    f"brnrd denies MCP tool {payload.get('tool_name')}: "
+                    "MCP servers are off for this body"
+                ),
+            }
         else:
-            reply = json.loads(result.stdout) if result.stdout.strip() else {}
-            translated = render(name, reply)
+            result = subprocess.run(
+                [os.environ["BRNRD_JACK"], "--event", EVENTS[name]],
+                input=json.dumps(payload, allow_nan=False),
+                capture_output=True, text=True, check=True, timeout=float(sys.argv[2]),
+            )
+            if name == "SessionStart":
+                # The jack writes the rendered wake directly to stdout.
+                translated = render_start(result.stdout)
+            else:
+                reply = json.loads(result.stdout) if result.stdout.strip() else {}
+                translated = render(name, reply)
         output = json.dumps(translated, allow_nan=False)
     except Exception as exc:
         # Workspace hooks fail open on process errors. Emit a real denial on pre.

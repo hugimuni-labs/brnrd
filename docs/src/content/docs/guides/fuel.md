@@ -60,8 +60,9 @@ a device code) unless a GitHub sign-in is already stored or
 `COPILOT_GITHUB_TOKEN` is set. It then writes the body choice `copilot` to
 `loom/preferences.toml` and puts `copilot` first in `bodies.order`. The
 `copilot` body runs `copilot -p <wake> --output-format json --trust-folder
---no-auto-update`, with hooks in `.github/hooks/brnrd.json` routed through the
-loom jack; its own model pick is used unless a core is named.
+--no-auto-update --disable-builtin-mcps`, with hooks in
+`.github/hooks/brnrd.json` routed through the loom jack, which also denies MCP
+tools; its own model pick is used unless a core is named.
 
 ## The list
 

@@ -29,7 +29,11 @@ atomic_write(room / ".github" / "hooks" / "brnrd.json",
              json.dumps({"version": 1, "hooks": events}) + "\n")
 
 exe = binary()
-args = ["-p", occasion, "--output-format", "json", "--trust-folder", "--no-auto-update"]
+# Copilot CLI 1.0.127 `copilot --help`: "--disable-builtin-mcps  Disable all
+# built-in MCP servers (currently: github-mcp-server, githubiq)". Without it,
+# Copilot's own GitHub tools run on the person's stored login outside the jack.
+args = ["-p", occasion, "--output-format", "json", "--trust-folder", "--no-auto-update",
+        "--disable-builtin-mcps"]
 if model:
     args.extend(["--model", model])
 # brnrd's shell carries the forge bot token; Copilot policy refuses it and it
