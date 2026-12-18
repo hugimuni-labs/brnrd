@@ -144,7 +144,7 @@ def test_a_change_needs_no_letter(tmp_path, monkeypatch):
 
 
 OVER = ("budget: thread ta is over its allocation by 81k (881k of 800k, +10%); this body 300k, its boot 120k. "
-        "thread:inbox has the notice and decides a raise; you go on.\n")
+        "thread:inbox has the notice and sets the new total; you go on.\n")
 
 
 @pytest.mark.parametrize("command", ["uv run pytest", "git push", "python -c 1"])
