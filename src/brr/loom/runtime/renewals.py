@@ -1,0 +1,113 @@
+"""Router heartbeats are replaceable state; authority transitions remain facts.
+
+The state rides the existing ledger shuttle, but is deliberately outside the
+JSONL history scanned by legacy folds. It never grants authority: local and
+remote lease gates still decide that. The board may use it as last-seen data.
+"""
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import os
+
+from brr.daemon2.facts import Fact
+from .home import atomic_write
+
+NAME = "router-renewal.json"
+
+
+def read(path):
+    try:
+        fact = Fact.from_row(json.loads(path.read_text()))
+    except FileNotFoundError:
+        return None
+    if fact.kind != "router.renewed":
+        raise ValueError(f"not a router renewal: {path}")
+    return fact
+
+
+def snapshots(home):
+    root = home.root / "ledger" / "facts"
+    return [fact for path in sorted(root.glob("*/" + NAME))
+            if (fact := read(path)) is not None]
+
+
+def newer(fact, prior):
+    return prior is None or (int(fact.data["gen"]), float(fact.data["until"])) >= (
+        int(prior.data["gen"]), float(prior.data["until"]))
+
+
+def compact(home):
+    """Archive renewal rows, preserving all other bytes and transition history.
+
+    Called by the sole writer under its ownership lock. Parsing and archival
+    fsync happen outside facts/.lock; metadata validation, the small renewal
+    state and prepared-file publication take that lock. A legacy appender
+    racing preparation causes a retry. The
+    durable archive precedes removal; interruption can leave an extra archive,
+    never missing history. Settled threads stay hot until checkpoint readers
+    can resolve their links, guards and ownership dependencies.
+    """
+    import fcntl
+    from .ledger import mark_changed
+    directory = home.facts_dir()
+    for path in sorted(directory.glob("*.jsonl")):
+        while True:
+            with path.open("rb") as stream:
+                before = os.fstat(stream.fileno())
+                raw = stream.read()
+            # Never rewrite away a torn append. The ordinary writer heals it.
+            if raw and not raw.endswith(b"\n"):
+                break
+            kept, removed, latest = io.BytesIO(), io.BytesIO(), None
+            for line in io.BytesIO(raw):
+                if not line.strip():
+                    kept.write(line)
+                    continue
+                row = json.loads(line)
+                if row.get("kind") == "router.renewed":
+                    fact = Fact.from_row(row)
+                    if newer(fact, latest):
+                        latest = fact
+                    removed.write(line)
+                else:
+                    kept.write(line)
+            history = removed.getvalue()
+            if not history:
+                break
+            digest = hashlib.sha256(history).hexdigest()
+            archive = home.root / "ledger" / "archive" / home.install_id() / (digest + ".jsonl")
+            atomic_write(archive, history, sync_directory=True)
+            # Prepare the replacement durably before taking the fact lock.
+            replacement = path.with_suffix(".compact")
+            atomic_write(replacement, kept.getvalue(), sync_directory=True)
+            state = directory / NAME
+            try:
+                prior_stamp = state.stat()
+            except FileNotFoundError:
+                prior_stamp = None
+            prior = read(state)
+            with (directory / ".lock").open("a+") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                try:
+                    state_stamp = state.stat()
+                except FileNotFoundError:
+                    state_stamp = None
+                if state_stamp != prior_stamp:
+                    continue
+                now = path.stat()
+                if (before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (
+                        now.st_ino, now.st_size, now.st_mtime_ns, now.st_ctime_ns):
+                    replacement.unlink(missing_ok=True)
+                    continue
+                if newer(latest, prior):
+                    atomic_write(directory / NAME, json.dumps(latest.row()) + "\n", sync_directory=True)
+                os.replace(replacement, path)
+                fd = os.open(directory, os.O_RDONLY)
+                try:
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+            mark_changed(directory.parent)
+            break

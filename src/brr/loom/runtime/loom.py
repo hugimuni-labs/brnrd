@@ -3914,7 +3914,9 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         from . import ledger
         ledger.ON_CONTENDED = _free_ledger
         from .ledger_spool import Writer
-        ledger_writer = Writer(home).start()
+        from .config import load_config
+        if load_config(home.root).ledger_spool != "off":
+            ledger_writer = Writer(home).start(wait=True)
         # A pause outlives a re-exec on disk; the loop must still free its lock.
         _PAUSED.update((port.parent, home) for port in (home.root / "rooms").glob("*/port/.paused.json"))
         _migrate_gates(home)

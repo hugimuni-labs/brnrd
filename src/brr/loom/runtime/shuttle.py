@@ -25,6 +25,7 @@ from .gitlease import LEDGERS, GitLeaseAuthority
 from .home import Home, check_install
 from .installs import TRAILER, here
 from .ledger import mark_changed
+from .renewals import NAME as RENEWAL_STATE
 
 SEGMENT = 1 << 20
 HEARTBEAT = 60.0
@@ -60,6 +61,7 @@ class Shuttle:
         self.blobs: dict[str, tuple[tuple, str]] = {}  # name -> (stamp | bytes len, blob)
         self.sealed: list[str] = []  # blob shas of sealed loom segments, in order
         self.sealed_bytes = 0
+        self.loom_inode = None
         self._beat: float | None = None
         self._seeded = False
 
@@ -94,7 +96,8 @@ class Shuttle:
 
     def _entries(self) -> list[tuple[str, str]]:
         entries = []
-        for path in sorted(self.home.facts_dir().glob("*.jsonl")):
+        for path in sorted([*self.home.facts_dir().glob("*.jsonl"),
+                            *self.home.facts_dir().glob(RENEWAL_STATE)]):
             stat = path.stat()
             stamp = (stat.st_ino, stat.st_size, stat.st_mtime_ns)
             if path.name == "loom.jsonl":
@@ -108,9 +111,11 @@ class Shuttle:
         return entries
 
     def _loom(self, path: Path, stat) -> list[tuple[str, str]]:
-        if stat.st_size < self.sealed_bytes:  # rewritten, not grown
-            self.sealed, self.sealed_bytes = [], 0
         with path.open("rb") as handle:
+            stat = os.fstat(handle.fileno())
+            if self.loom_inode != stat.st_ino or stat.st_size < self.sealed_bytes:
+                self.sealed, self.sealed_bytes = [], 0
+            self.loom_inode = stat.st_ino
             handle.seek(self.sealed_bytes)
             tail = _complete(handle.read())
         pieces = segments(tail, self.size)
@@ -209,11 +214,13 @@ class Shuttle:
     def _write(self, peer: str, sha: str) -> None:
         folder = self.home.root / "ledger" / "facts" / peer
         folder.mkdir(parents=True, exist_ok=True)
+        names = set()
         for line in self._git("ls-tree", sha).splitlines():
             meta, _, name = line.partition("\t")
             blob = meta.split()[2]
-            if "/" in name or not name.endswith(".jsonl"):
+            if "/" in name or not (name.endswith(".jsonl") or name == RENEWAL_STATE):
                 continue
+            names.add(name)
             raw = subprocess.run(["git", "-C", str(self.gate.repo), "cat-file", "blob", blob],
                                  capture_output=True, check=True).stdout
             path = folder / name
@@ -231,6 +238,12 @@ class Shuttle:
                 tmp.write_bytes(raw)
                 os.replace(tmp, path)
             mark_changed(folder.parent)
+        # Compaction can remove sealed segments. Keeping a prior tree's files
+        # would resurrect its archived renewals at every peer cold start.
+        for path in folder.glob("*.jsonl"):
+            if path.name not in names:
+                path.unlink()
+                mark_changed(folder.parent)
 
     def caught_up(self, holder: str, sha: str) -> bool:
         """The previous holder's ledger at ``sha`` is in our folder for it."""
