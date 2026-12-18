@@ -73,7 +73,9 @@
 
 <div class="story">
 	<header class="nav" class:grounded={scrollY > 8}>
-		<a href={resolve('/')} class="mark" aria-label="brnrd home">brnrd</a>
+		<a href={resolve('/')} class="mark" aria-label="brnrd home"
+			><img src="/bd-mark-header-dark.png" alt="" width="26" height="28" />brnrd</a
+		>
 		<nav aria-label="site">
 			<a href={DOCS_URL} rel="external">docs</a>
 			<a href={github} rel="external">github</a>
@@ -247,9 +249,17 @@
 		}
 	}
 	.mark {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.5rem;
 		font-size: 1.25rem;
 		font-weight: 600;
 		letter-spacing: -0.01em;
+	}
+	.mark img {
+		display: block;
+		width: auto;
+		height: 1.75rem;
 	}
 	nav {
 		display: flex;
