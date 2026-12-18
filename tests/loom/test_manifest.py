@@ -37,7 +37,7 @@ def _field_index(lines: list[str], field: str) -> int:
     raise AssertionError(f"{field!r} is not in the manifest text")
 
 
-def _home_with(tmp_path, text: str, *, cache: str | None = None) -> Home:
+def _home_with(tmp_path, text: str, *, cache: str | None = None, tanks: str | None = None) -> Home:
     folder = tmp_path / "loom" / "bodies" / "odd"
     folder.mkdir(parents=True)
     run = folder / "run"
@@ -46,6 +46,8 @@ def _home_with(tmp_path, text: str, *, cache: str | None = None) -> Home:
     (folder / "usage").write_text("#!/bin/sh\n")
     if cache is not None:
         (folder / "cache").write_text(cache)
+    if tanks is not None:
+        (folder / "tanks").write_text(tanks)
     (folder / "manifest").write_text(text)
     return Home(tmp_path)
 
@@ -183,3 +185,63 @@ def test_resolve_refuses_a_malformed_manifest(tmp_path):
     home = _home_with(tmp_path, _text().replace("stop.block\n", ""))
     with pytest.raises(ValueError, match="missing required field 'stop.block'"):
         adapters.resolve(home, "odd")
+
+
+def test_resolve_requires_a_manifest_for_bundled_production_bodies(tmp_path, monkeypatch):
+    scratch = tmp_path / "bundled"
+    for name in ("claude", "fake"):
+        folder = scratch / "bodies" / name
+        folder.mkdir(parents=True)
+        (folder / "run").write_text("#!/bin/sh\n")
+        (folder / "usage").write_text("#!/bin/sh\n")
+    monkeypatch.setattr(adapters, "BUNDLED", scratch)
+    home = Home(tmp_path / "home")
+    with pytest.raises(ValueError, match="no manifest"):
+        adapters.resolve(home, "claude")
+    (scratch / "bodies" / "claude" / "manifest").write_text(_text())
+    (scratch / "bodies" / "claude" / "cache").write_text("3600")
+    assert adapters.resolve(home, "claude") == (scratch / "bodies" / "claude").resolve()
+    assert adapters.resolve(home, "fake") == (scratch / "bodies" / "fake").resolve()
+
+
+def test_resolve_keeps_working_for_a_local_override_without_a_manifest(tmp_path):
+    folder = tmp_path / "loom" / "bodies" / "local"
+    folder.mkdir(parents=True)
+    (folder / "run").write_text("#!/bin/sh\n")
+    assert adapters.resolve(Home(tmp_path), "local") == folder.resolve()
+    with pytest.raises(ValueError, match="no manifest"):
+        manifest.declared(Home(tmp_path), "local")
+
+
+@pytest.mark.parametrize("tanks", [
+    "plan\nnative\nkey unsupported\n",
+    "plan\nkey env=ANTHROPIC_API_KEY\n",
+])
+def test_a_credits_tank_requires_credits_in_usage(tmp_path, tanks):
+    lines = _lines(_text())
+    lines[_field_index(lines, "usage")] = "usage windows"
+    home = _home_with(tmp_path, "\n".join(lines) + "\n", cache="3600", tanks=tanks)
+    with pytest.raises(ValueError, match="must declare 'credits'"):
+        manifest.declared(home, "odd")
+    with pytest.raises(ValueError, match="must declare 'credits'"):
+        adapters.resolve(home, "odd")
+
+
+def test_usage_without_a_credits_tank_may_declare_windows_only(tmp_path):
+    lines = _lines(_text())
+    lines[_field_index(lines, "usage")] = "usage windows"
+    home = _home_with(tmp_path, "\n".join(lines) + "\n", cache="3600", tanks="plan\n")
+    assert manifest.declared(home, "odd")["usage"] == "windows"
+
+
+def test_declared_parses_the_manifest_once(tmp_path, monkeypatch):
+    calls = []
+    original = manifest.parse
+
+    def counting(folder):
+        calls.append(Path(folder))
+        return original(folder)
+
+    monkeypatch.setattr(manifest, "parse", counting)
+    assert manifest.declared(Home(tmp_path), "claude")["run"] == "headless"
+    assert len(calls) == 1

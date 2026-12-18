@@ -25,8 +25,13 @@ translates into it in its own folder.
 Required fields (``REQUIRED``) must be given, and cannot be ``unsupported``.
 Declared fields (``DECLARED``) must also appear in every manifest; a harness
 that cannot give one writes ``<field> unsupported``, so an absent ability is
-stated, never skipped silently. A body folder with no manifest at all is
-refused when its template is asked for.
+stated, never skipped silently.
+
+Every bundled production body must carry a manifest, and ``resolve`` refuses
+one that is missing or malformed on every call; the test body ``fake`` and a
+home-local override without a manifest keep working. A body whose ``tanks``
+file declares a supported ``native`` or ``key`` tank must declare ``credits``
+in ``usage``.
 
 ``tanks`` stays its own file (``tanks.declared``); this is the rest of the
 template. ``cache`` must agree with the folder's ``cache`` file: the number of
@@ -156,18 +161,46 @@ def _check_folder(folder: Path, path: Path, template: Template) -> None:
         if cache_path.exists():
             raise ValueError(
                 f"{path}: field 'cache' says 'unsupported' but the folder has a cache file ({cache_path})")
-        return
-    if not cache_path.is_file():
+    elif not cache_path.is_file():
         raise ValueError(
             f"{path}: field 'cache' is {declared} seconds but the folder has no cache file ({cache_path})")
-    actual = cache_path.read_text(encoding="utf-8").strip()
-    if actual != declared:
+    elif cache_path.read_text(encoding="utf-8").strip() != declared:
         raise ValueError(
-            f"{path}: field 'cache' is {declared} seconds but the folder's cache file says {actual!r}")
+            f"{path}: field 'cache' is {declared} seconds but the folder's cache file says "
+            f"{cache_path.read_text(encoding='utf-8').strip()!r}")
+    from .tanks import read as read_tanks
+
+    credit = [tank.name for tank in read_tanks(folder) if tank.supported and tank.name in ("native", "key")]
+    usage = template["usage"]
+    if credit and "credits" not in usage.split():
+        raise ValueError(
+            f"{path}: field 'usage' is {usage!r} but the body's tanks include {', '.join(credit)}: "
+            "a harness with a credits tank must declare 'credits' in usage")
+
+
+def check_body(folder, *, bundled: bool) -> Template | None:
+    """Check a body folder's manifest when it has one; that check runs on every resolve.
+
+    Every bundled production body must have a valid manifest; ``fake`` is the
+    test harness, and a home-local override from before manifests may still
+    run without one. A manifest that is present is always parsed and refused
+    when malformed.
+    """
+    folder = Path(folder)
+    if not (folder / "manifest").is_file():
+        if bundled and folder.name != "fake":
+            raise ValueError(
+                f"{folder}: no manifest (every bundled body declares its harness template in manifest)")
+        return None
+    return parse(folder)
 
 
 def declared(home, shell: str) -> Template:
-    """The template ``shell`` declares, read from its body folder."""
-    from .adapters import resolve
+    """The template ``shell`` declares, read from its body folder, parsed once."""
+    from .adapters import _locate
 
-    return parse(resolve(home, shell))
+    folder, override = _locate(home, shell)
+    template = check_body(folder, bundled=not override)
+    if template is None:
+        raise ValueError(f"{folder}: no manifest (every body folder declares its harness template in manifest)")
+    return template
