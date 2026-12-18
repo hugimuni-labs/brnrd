@@ -3573,6 +3573,46 @@ def _displace(home: Home, facts: list[Fact]) -> None:
                    f" {len(live)} live bodies over max_held {limit:g}")
 
 
+def _release_warm(home: Home, facts: list[Fact]) -> None:
+    """A parked body warm past ``warm_body_seconds`` is asked to leave.
+
+    The same marker as ``_displace``: the jack exits at its stop hook, the wait
+    stays in the ledger, and the next letter cold-starts a fresh body. A body in
+    a live chat turn (``turn_open``) or still working (no ``held_at``) is never
+    cut, nor the home thread's. ``warm_body_seconds = 0`` turns it off.
+    """
+    from .config import load_config
+    from .jack import DISPLACED
+    from .router import install_of
+    limit = load_config(home.root).warm_body_seconds
+    if not limit:
+        return
+    main = home.main_thread()
+    now = time.time()
+    for thread, (strand, _gen) in fold(facts).holder.items():
+        if thread == main or install_of(strand) != home.install_id():
+            continue
+        room = home.room(strand)
+        if not body_alive(room) or (room / "port" / DISPLACED).exists():
+            continue
+        try:
+            state = json.loads((room / "port" / "jack-state.json").read_text())
+        except (OSError, ValueError):
+            continue
+        if not isinstance(state, dict) or state.get("turn_open") is True:
+            continue
+        try:
+            held_at = float(state.get("held_at") or 0)
+        except (TypeError, ValueError):
+            continue
+        if not held_at or now - held_at < limit:
+            continue
+        atomic_write(room / "port" / DISPLACED,
+                     f"warm {(now - held_at) / 60:.0f} min over warm_body_seconds {limit:g}\n")
+        _log(home, f"release {strand} thread {thread}: parked {(now - held_at) / 60:.0f} min,"
+                   f" past warm_body_seconds {limit:g}")
+
+
 @counted("tick")
 def tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
               router=None) -> None:
@@ -3617,6 +3657,7 @@ def tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
         if presence is not None:
             presence.update(facts, armed=router.armed())
         _displace(home, facts)
+        _release_warm(home, facts)
         # Time enters the owner table once, using only the facts already held.
         facts = observe_due(home, facts, router.armed())
         # A park's condition is checked the same way; the forge is read off the loop.

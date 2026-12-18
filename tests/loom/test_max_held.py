@@ -1,5 +1,6 @@
 """max_held: past the limit, the body held longest leaves at its stop hook; work is never cut."""
 import json
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -116,3 +117,47 @@ def test_working_bodies_are_never_displaced(held):
     hold("s-ab12-body02", 10)  # the only parked body
     loom._displace(home, [])
     assert _displaced(home) == ["s-ab12-body02"]
+
+
+def test_a_parked_body_warm_past_the_limit_leaves_and_live_ones_stay(held):
+    home, hold, _limit = held
+    now = time.time()
+    (home.root / "loom/config.toml").write_text("warm_body_seconds = 1800\n")
+    hold("s-ab12-inbox0", now - 7200)  # the home thread is never released
+    hold("s-ab12-body01", now - 3600)  # parked past the limit: leaves
+    hold("s-ab12-body02", now - 60)  # parked just now: stays
+    # In a live chat turn, even a warm body stays.
+    (home.room("s-ab12-body03") / "port/jack-state.json").write_text(
+        json.dumps({"held_at": now - 3600, "turn_open": True}))
+    loom._release_warm(home, [])
+    assert _displaced(home) == ["s-ab12-body01"]
+    loom._release_warm(home, [])
+    assert _displaced(home) == ["s-ab12-body01"]
+
+
+def test_a_working_body_is_never_released_though_it_has_no_held_at(held):
+    home, hold, _limit = held
+    now = time.time()
+    (home.root / "loom/config.toml").write_text("warm_body_seconds = 1800\n")
+    hold("s-ab12-body01", now - 3600)
+    (home.room("s-ab12-body02") / "port/jack-state.json").write_text(
+        json.dumps({"held_at": None, "turn_open": True}))
+    loom._release_warm(home, [])
+    assert _displaced(home) == ["s-ab12-body01"]
+
+
+def test_warm_body_seconds_zero_releases_nothing(held):
+    home, hold, _limit = held
+    (home.root / "loom/config.toml").write_text("warm_body_seconds = 0\n")
+    hold("s-ab12-body01", 1)
+    loom._release_warm(home, [])
+    assert _displaced(home) == []
+
+
+def test_the_default_warm_limit_is_thirty_minutes(held):
+    home, hold, _limit = held
+    now = time.time()
+    hold("s-ab12-body01", now - 3600)
+    hold("s-ab12-body02", now - 60)
+    loom._release_warm(home, [])
+    assert _displaced(home) == ["s-ab12-body01"]
