@@ -57,3 +57,67 @@ export async function readQueued(owner: string) {
 		(a, b) => a.at.localeCompare(b.at)
 	);
 }
+
+export type Delivered = { id?: string; thread?: string };
+
+export type DirectOptions = {
+	base: string;
+	fetch: typeof fetch;
+	upload: (file: File, owner: string) => Promise<string>;
+	post: (q: Queued, tokens: string[]) => Promise<Delivered>;
+	offline?: () => boolean;
+};
+
+// The steps #drainOutbox takes for one letter — verify the account, upload its files, post the letter — without
+// the device queue. A phone that refuses to store an offline copy still sends.
+export async function directSend(q: Queued, o: DirectOptions): Promise<Delivered> {
+	const stay = 'message and files stay here';
+	const reason = (e: unknown) => {
+		const m = (e instanceof Error ? e.message : String(e)).replace(/^not sent:\s*/, '');
+		return m || 'no answer from brnrd';
+	};
+	const fail = (why: string) =>
+		new Error(why === 'offline' ? `offline: not sent; ${stay}` : `not sent: ${why}; ${stay}`);
+	let identity: Response;
+	try {
+		identity = await o.fetch(`${o.base}/send-owner`, {
+			cache: 'no-store',
+			signal: AbortSignal.timeout(15000)
+		});
+	} catch {
+		throw fail(o.offline?.() ? 'offline' : 'no answer from brnrd');
+	}
+	if (identity.status === 401 || identity.status === 403) throw fail('account not verified');
+	if (!identity.ok) throw fail(o.offline?.() ? 'offline' : 'no answer from brnrd');
+	const { owner } = await identity.json().catch(() => ({ owner: '' }));
+	if (owner !== q.owner) throw fail('account changed');
+	for (const f of q.files)
+		if (!f.token) {
+			try {
+				const file = new File([f.bytes], f.name, { type: f.type });
+				f.token = await o.upload(file, q.owner);
+			} catch (e) {
+				throw fail(reason(e));
+			}
+		}
+	const tokens = q.files.map((f) => f.token!);
+	try {
+		return await o.post(q, tokens);
+	} catch (e) {
+		throw fail(reason(e));
+	}
+}
+
+// Keep the letter in the device queue; a storage refusal falls back to sending it directly, once.
+export async function keepOrSend(
+	q: Queued,
+	keep: (q: Queued) => Promise<unknown>,
+	send: (q: Queued) => Promise<Delivered>
+): Promise<{ queued: true } | { queued: false; sent: Delivered }> {
+	try {
+		await keep(q);
+		return { queued: true };
+	} catch {
+		return { queued: false, sent: await send(q) };
+	}
+}

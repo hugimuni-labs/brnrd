@@ -134,7 +134,7 @@ test('T6 failed send trace flushes online without message contents', async () =>
 	}
 });
 
-test('T7 refused storage keeps editor and files and never looks queued', async () => {
+test('T7 refused storage sends directly, and keeps the editor if that fails too', async () => {
 	const B = await phone();
 	try {
 		await B.page.evaluate(() => {
@@ -142,11 +142,24 @@ test('T7 refused storage keeps editor and files and never looks queued', async (
 				throw new DOMException('refused', 'QuotaExceededError');
 			};
 		});
+		await B.page.route('**/v1/loom/letters', (r) =>
+			r.fulfill({
+				status: 403,
+				body: '{"error":"test refusal"}',
+				contentType: 'application/json'
+			})
+		);
 		await press(B, 'keep me in editor');
-		await B.form.locator('.err').filter({ hasText: 'not queued' }).waitFor();
+		await B.form.locator('.err').filter({ hasText: 'test refusal' }).waitFor();
 		ok((await B.form.locator('textarea').inputValue()) === 'keep me in editor', 'editor preserved');
 		ok((await B.page.locator('[data-outbox]').count()) === 0, 'no queued appearance');
-		ok(B.loom.sent.length === 0, 'nothing sent after failed storage');
+		ok(B.loom.sent.length === 0, 'nothing sent while the server refuses');
+		await B.page.unroute('**/v1/loom/letters');
+		await B.form.locator('.send').tap();
+		await eventually(() => B.loom.sent.length === 1, 'letter goes out without local storage');
+		ok(B.loom.sent[0].body === 'keep me in editor');
+		await B.form.locator('.note').filter({ hasText: 'sent without an offline copy' }).waitFor();
+		ok((await B.form.locator('textarea').inputValue()) === '', 'editor cleared once sent');
 	} finally {
 		await B.close();
 	}
@@ -214,7 +227,7 @@ test('T9 another account never sees or sends original account outbox', async () 
 	}
 });
 
-test('T10 transaction abort after put succeeds keeps text and attachment in editor', async () => {
+test('T10 transaction abort after put succeeds sends directly and never looks queued', async () => {
 	const B = await phone(true);
 	try {
 		await B.page
@@ -232,15 +245,17 @@ test('T10 transaction abort after put succeeds keeps text and attachment in edit
 			};
 		});
 		await press(B, 'cannot commit');
-		await B.form.locator('.err').filter({ hasText: 'not queued' }).waitFor();
-		ok((await B.form.locator('textarea').inputValue()) === 'cannot commit');
-		ok((await B.page.locator('.attached-file').count()) === 1, 'attachment remains selected');
+		await eventually(() => B.loom.sent.length === 1, 'letter sent directly after the abort');
+		ok(B.loom.sent[0].body === 'cannot commit');
+		ok(B.loom.sent[0].files?.length === 1, 'file travels with the direct send');
+		ok(B.loom.uploads.length === 1, 'file bytes uploaded once');
 		ok((await B.page.locator('[data-outbox]').count()) === 0, 'request success is not a commit');
-		ok(B.loom.sent.length === 0);
+		ok((await B.page.locator('.attached-file').count()) === 0, 'attachment cleared once sent');
 		ok(
 			await B.page.evaluate(() => window.__putSucceeded === true),
 			'put succeeded before the transaction aborted'
 		);
+		await B.form.locator('.note').filter({ hasText: 'sent without an offline copy' }).waitFor();
 	} finally {
 		await B.close();
 	}

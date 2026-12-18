@@ -1,4 +1,12 @@
-import { keepQueued, readQueued, removeQueued, type Queued } from '../outbox.ts';
+import {
+	directSend,
+	keepOrSend,
+	keepQueued,
+	readQueued,
+	removeQueued,
+	type Delivered,
+	type Queued
+} from '../outbox.ts';
 import { traceSend, flushTrace } from '../sendTrace.ts';
 import { answeredInLetter, residentClose } from '../item.ts';
 // The board's live state: the parts Store, what the person has opened, the outline and the composer. One instance
@@ -13,7 +21,7 @@ import { allCalls, armedVerdict, callKey, verdictLetter } from '../calls.ts';
 import { focusLists, yoursLists } from '../focus.ts';
 import { byAt, dated, refTokens, threadColour } from '../text.ts';
 import { threadWishes, unechoed } from '../ledger.ts';
-import { forget, rememberIndex, remembering, type Held } from '../cache.ts';
+import { evictOldest, forget, rememberIndex, remembering, type Held } from '../cache.ts';
 import { DEFAULT_STATES, readFilters } from '../order.ts';
 import { EMPTY, PLACE, paneScroll, readPlace, type Place } from '../place.ts';
 import { CHAT } from '../replyBox.ts';
@@ -1238,6 +1246,84 @@ export class Board {
 			}
 		}
 	}
+	// Keep the letter in the device queue. A quota refusal is often the held board filling the browser store: drop
+	// its oldest records, then retry the queue write once.
+	async #keep(q: Queued) {
+		try {
+			await keepQueued(q);
+		} catch (e) {
+			if ((e as Error)?.name !== 'QuotaExceededError') throw e;
+			await evictOldest().catch(() => 0);
+			await keepQueued(q);
+		}
+	}
+	// The steps #drainOutbox takes for one letter — verify the account, upload its files, post it — with no queue
+	// and no stored copy, for a phone whose storage refuses the letter.
+	#direct(q: Queued) {
+		return directSend(q, {
+			base: BASE,
+			fetch: (...args) => fetch(...args),
+			upload: (file, owner) => this.#upload(file, owner),
+			post: (item, tokens) =>
+				this.post(
+					item.body,
+					{
+						...item.extra,
+						pressed_at: item.at,
+						...(tokens.length ? { files: tokens } : {})
+					},
+					item.owner,
+					item.typedBy ?? ''
+				),
+			offline
+		});
+	}
+	#upload(file: File, owner: string) {
+		return putFile(
+			BASE,
+			file,
+			(url, init) =>
+				fetch(url, { ...init, headers: { ...init?.headers, 'X-Outbox-Account': owner } }),
+			async () => {
+				throw new Error(offline() ? 'offline' : 'no answer from brnrd');
+			}
+		);
+	}
+	// A letter sent directly, the device holding no copy: what #drainLocked and #finishQueued do for a queued one,
+	// then a quiet note that there is no offline copy of it.
+	#settleDirect(q: Queued, sent: Delivered) {
+		const mirrored = this.#mirror(q);
+		if (sent.id && q.files.length)
+			this.sentFiles.set(
+				sent.id,
+				q.files.map((f) => ({
+					url: URL.createObjectURL(new Blob([f.bytes], { type: f.type })),
+					name: f.name,
+					image: f.type.startsWith('image/')
+				}))
+			);
+		this.pending = this.pending.map((l) => (l.id === sent.id ? { ...l, pressed_at: q.at } : l));
+		this.closeDraft(q.id);
+		this.force = false;
+		this.draftItems = this.draftItems.filter((d) => d.id !== q.id);
+		if (mirrored) {
+			this.clearDraft();
+			this.sendError = '';
+			this.attached = this.attached.filter((a) => !q.files.some((f) => f.id === a.id));
+			this.draftNote = q.extra.aside ? ASIDE_SENT : 'sent without an offline copy';
+		} else {
+			if (this.draftId === q.id) {
+				this.draftId = undefined;
+				this.#releaseContext(q);
+				this.attached = this.attached.filter((a) => !q.files.some((f) => f.id === a.id));
+			}
+			if (q.extra.aside && !this.draft) this.draftNote = ASIDE_SENT;
+		}
+		this.#sendingState();
+		this.keep();
+		if (!q.extra.aside) void this.#showSent(sent.thread ?? q.extra.thread ?? 'inbox', sent.id);
+		return true;
+	}
 	async send(screen?: string, o?: { aside?: boolean }) {
 		const body = this.draft,
 			files = this.attached;
@@ -1309,13 +1395,13 @@ export class Board {
 									})
 						}
 					};
-			try {
-				await keepQueued(q);
-			} catch {
-				throw new Error(
-					'not queued: device storage is full or unavailable; message and files stay here'
-				);
-			}
+			// A phone that refuses to keep an offline copy still sends: the letter goes out directly, once.
+			const kept = await keepOrSend(
+				q,
+				(item) => this.#keep(item),
+				(item) => this.#direct(item)
+			);
+			if (!kept.queued) return this.#settleDirect(q, kept.sent);
 			this.outbox = [...this.outbox.filter((x) => x.id !== q.id), q];
 			this.force = false;
 			this.draftItems = this.draftItems.filter((d) => d.id !== id);
