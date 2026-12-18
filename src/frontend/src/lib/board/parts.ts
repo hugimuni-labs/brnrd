@@ -186,6 +186,8 @@ export function seatParts(p: Presence | undefined): {
 	state: string;
 } {
 	if (!p) return { engine: '', model: '', how: '', state: '' };
+	if (p.state === 'starting')
+		return { engine: '', model: '', how: '', state: p.starting || 'starting' };
 	if (!awake(p))
 		return {
 			engine: '',
@@ -274,6 +276,8 @@ export function residentText(p: Presence | undefined, fuel: Fuel[] | undefined):
 		lines.push(
 			`${who} in the seat${since ? ` since ${since}` : ''}${p.wait ? `, ${p.wait}` : ''}.`
 		);
+	} else if (p.state === 'starting') {
+		lines.push(`${p.starting || 'starting a body'}.`);
 	} else {
 		const last = (p.last_body || p.body || 'unknown').split('/')[0];
 		const wait = p.wait ? p.wait.charAt(0).toUpperCase() + p.wait.slice(1) : '';
@@ -335,7 +339,9 @@ export function residentClosed(
 	const who =
 		p.state === 'working' || p.state === 'holding'
 			? `${p.body || 'a body'} in the seat${since ? ` since ${since}` : ''}`
-			: `Seat empty${since ? ` since ${since}` : ''}. Last engine ${(p.last_body || p.body || 'unknown').split('/')[0]}`;
+			: p.state === 'starting'
+				? p.starting || 'starting a body'
+				: `Seat empty${since ? ` since ${since}` : ''}. Last engine ${(p.last_body || p.body || 'unknown').split('/')[0]}`;
 	const raw = (p.now ?? '').replace(/\s+/g, ' ').trim();
 	const plan = raw.length > PLAN_CUT ? raw.slice(0, PLAN_CUT - 1).trimEnd() + '…' : raw;
 	const shell = p.shell || (p.body || p.last_body || '').split('/')[0];

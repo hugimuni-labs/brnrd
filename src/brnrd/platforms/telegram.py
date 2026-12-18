@@ -294,6 +294,34 @@ def set_webhook(
         raise
 
 
+def set_commands(
+    token: str,
+    commands: list[dict],
+    *,
+    timeout: float = 10.0,
+) -> None:
+    """Put the wake switch in the bot's command menu (setMyCommands)."""
+    try:
+        resp = httpx.post(
+            _API.format(token=token, method="setMyCommands"),
+            json={"commands": commands},
+            timeout=timeout,
+        )
+        resp.raise_for_status()
+    except httpx.HTTPError as exc:
+        _redact_http_error(exc)
+        raise
+
+
+#: The switch commands every brnrd bot offers: /wake and /molt with a body word.
+WAKE_COMMANDS = [
+    {"command": "wake", "description":
+     "Switch the body brnrd runs now: /wake <shell>[/<core>][@key], e.g. /wake claude/opus@key"},
+    {"command": "molt", "description":
+     "Restart or switch brnrd now: /molt <shell>[/<core>][@key], e.g. /molt codex/gpt-6.1-sol"},
+]
+
+
 class CardGone(RuntimeError):
     """A progress card cannot be edited (deleted or expired)."""
 

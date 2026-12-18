@@ -113,13 +113,45 @@ def tank_refusal(home, shell: str, tank: str) -> str:
     return ""
 
 
-def lease_cores(facts) -> dict[str, list[str]]:
-    """The cores on record per shell, from the ledger's leases."""
+def unproven_cores(facts) -> set[tuple[str, str]]:
+    """``(shell, core)`` pairs whose every lease failed before the body did any work.
+
+    A lease whose attempt ended as ``failed`` without reading its boundary or
+    writing a first word names a core the account refused (``codex/core`` on a
+    ChatGPT account, for one). It stays on record as a lease, but no menu may
+    offer it again as a choice that runs: a core with any lease still open or
+    any lease that worked is proven."""
     from .ledger import kind_facts
+    ended = {}
+    for fact in kind_facts(facts, "attempt.ended"):
+        data = fact.data
+        key = (data.get("strand"), data.get("gen"))
+        evidence = data.get("evidence") if isinstance(data.get("evidence"), dict) else {}
+        ended[key] = bool(data.get("cause") == "failed"
+                          and not evidence.get("reads") and not evidence.get("first_word_s"))
+    seen: dict[tuple[str, str], bool] = {}
+    for fact in kind_facts(facts, "lease"):
+        data = fact.data
+        shell, core = data.get("shell"), data.get("core")
+        if not shell or not core:
+            continue
+        failed = ended.get((data.get("strand"), data.get("gen")), False)
+        seen[(shell, core)] = seen.get((shell, core), False) or not failed
+    return {pair for pair, proven in seen.items() if not proven}
+
+
+def lease_cores(facts, *, proven_only: bool = True) -> dict[str, list[str]]:
+    """The cores on record per shell, from the ledger's leases.
+
+    With ``proven_only`` a core every lease of which failed before any work is
+    left out: the menu lists only what has run or may still run."""
+    from .ledger import kind_facts
+    bad = {pair for pair in unproven_cores(facts)} if proven_only else set()
     cores: dict[str, set] = {}
     for fact in kind_facts(facts, "lease"):
-        if fact.data.get("shell") and fact.data.get("core"):
-            cores.setdefault(fact.data["shell"], set()).add(fact.data["core"])
+        shell, core = fact.data.get("shell"), fact.data.get("core")
+        if shell and core and (shell, core) not in bad:
+            cores.setdefault(shell, set()).add(core)
     return {shell: sorted(values) for shell, values in cores.items()}
 
 

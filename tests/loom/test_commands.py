@@ -462,3 +462,43 @@ def test_a_fuel_refusal_names_its_override_and_the_override_starts_the_body(tmp_
         loom.halt()
         kill_bodies(loom)
     assert not loom.errors
+
+
+def test_wake_word_names_a_tank_and_the_key_starts_the_body(tmp_path, monkeypatch):
+    """``/molt claude/opus@key`` picks the key tank on the same shell and core."""
+    home = _home(tmp_path, monkeypatch)
+    tanks = home.root / "loom/bodies/claude/tanks"
+    tanks.write_text("plan\nnative\nkey env=ANTHROPIC_API_KEY\n")
+    with (home.root / "loom/config.toml").open("a") as stream:
+        stream.write('\ncredit_key = "env: TANK_KEY"\n')
+    monkeypatch.setenv("TANK_KEY", "sk-test-key")
+    loom = Loom(home.root)
+    ident = _Composer(loom.home).says("tank", "second", "/molt claude/opus@key")
+    loom.start()
+    try:
+        wait_until(lambda: _leases(loom, "second"), 10, loom.dump)
+        lease = next(f for f in loom.facts() if f.kind == "lease" and f.data["thread"] == "second")
+        assert (lease.data["shell"], lease.data["core"], lease.data.get("tank")) == ("claude", "opus", "key")
+        assert ident not in {f.id for f in mail(home.root, loom.facts(), "second")}
+        disposed = next(f for f in loom.facts() if f.id == f"letter.disposed:{ident}")
+        assert disposed.data["dispositions"][0]["body"] == "claude/opus@key"
+    finally:
+        loom.halt()
+        kill_bodies(loom)
+    assert not loom.errors
+
+
+def test_wake_word_refuses_a_tank_it_cannot_run(tmp_path, monkeypatch):
+    home = _home(tmp_path, monkeypatch)
+    loom = Loom(home.root)
+    ident = _Composer(loom.home).says("tank", "second", "wake claude/opus@key")
+    loom.start()
+    try:
+        wait_until(lambda: any(f.id == f"letter.disposed:{ident}" for f in loom.facts()), 10, loom.dump)
+        refused = next(f for f in loom.facts() if f.kind == "letter" and f.id.startswith("loom/wake-refused-"))
+        assert "cannot run" in refused.data["body"] and "key tank" in refused.data["body"]
+        assert _leases(loom, "second") == []
+    finally:
+        loom.halt()
+        kill_bodies(loom)
+    assert not loom.errors

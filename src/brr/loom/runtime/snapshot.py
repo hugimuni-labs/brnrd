@@ -349,6 +349,12 @@ class View:
                 if f.data.get("core"):
                     cores.setdefault(f.data["shell"], set()).add(f.data["core"])
         self.cores = {shell: sorted(c) for shell, c in cores.items()}
+        from .adapters import unproven_cores
+        bad = unproven_cores(self.state.accepted)
+        if bad:
+            self.cores = {shell: [core for core in values if (shell, core) not in bad]
+                          for shell, values in self.cores.items()}
+            self.cores = {shell: values for shell, values in self.cores.items() if values}
         # The ledger view's own wish projection, the one every boundary reads: a
         # second derivation here was a full replay at every assemble, without
         # leases or loom.started, so its answers and deliveries could differ.
@@ -555,6 +561,22 @@ def _moved_line(v: View, thread: str, strand: str, since) -> str | None:
     return line
 
 
+def _starting_words(v: View, shell: str, core: str, tank: str) -> str:
+    """``starting claude/opus on the key, the plan is at 3%``: who starts, on which tank, why."""
+    label = body_label(shell, core)
+    row = next((r for r in _fuel(v.home, v.cores, v.config.hold_floor_pct) if r["shell"] == shell), None)
+    gauges = [g for g in (row or {}).get("gauges") or [] if isinstance(g.get("left_pct"), (int, float))]
+    if tank == "key":
+        low = min((g["left_pct"] for g in gauges), default=None)
+        detail = f"the plan is at {low:g}%" if low is not None else ((row or {}).get("error") or "fuel unknown")
+        return f"starting {label} on the key, {detail}"
+    if tank == "native":
+        return f"starting {label} on native credits"
+    detail = (", ".join(f"{g.get('window') or 'fuel'} {g['left_pct']:g}% left" for g in gauges)
+              or (row or {}).get("error") or "fuel unknown")
+    return f"starting {label} on the plan, {detail}"
+
+
 def presence(v: View) -> dict | None:
     """The inbox seat, working or empty.
 
@@ -605,6 +627,16 @@ def presence(v: View) -> dict | None:
         "letters": letters, "letters_more": more or None,
         "wait": _wake_line(v, thread, row, seated, strand, word),
     }
+    if not seated:
+        # A wake word recorded since the last lease, with the new body not leased
+        # yet: the seat is starting it, not resting. Who, on which tank and why.
+        from .loom import _wake_selection_full
+        woken = _wake_selection_full(v.facts, thread)
+        if woken:
+            w_shell, w_core, w_source, w_tank = woken
+            w_tank = w_tank or ("key" if w_source == "API credits" else "")
+            entry.update(state="starting", body=body_label(w_shell, w_core, w_tank), shell=w_shell,
+                         last_body=None, starting=_starting_words(v, w_shell, w_core, w_tank))
     return {k: val for k, val in entry.items() if val not in (None, "", [], {})}
 
 

@@ -873,6 +873,19 @@ export class Board {
 		this.#focusBox();
 	}
 	// The dot on a thread's title: what he writes next is about that thread and goes there.
+	// One press on a body choice: send the loom's own wake word to that thread. The loom acts on it
+	// whether a body is live, parked or none is awake, so a stuck body moves without needing to speak.
+	async switchBody(thread: string, choice: string) {
+		this.sendError = '';
+		this.enqueuing = true;
+		try {
+			await this.post(`/wake ${choice}`, { thread });
+		} catch (e) {
+			this.sendError = e instanceof Error ? e.message : 'not switched';
+		} finally {
+			this.enqueuing = false;
+		}
+	}
 	talkAbout(thread: string) {
 		if (this.enqueuing) return;
 		this.#about(thread);

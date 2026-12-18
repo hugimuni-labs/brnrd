@@ -285,6 +285,8 @@ export type Presence = {
 	letters?: PresenceLetter[];
 	letters_more?: number;
 	wait?: string;
+	// When the seat is starting a chosen body (a wake word, before its lease): who, on which tank, why.
+	starting?: string;
 };
 // The bodies this install can run (snapshot.bodies): `shell` or `shell/core`, the default first.
 export type Bodies = { default?: string; choices?: string[] };
