@@ -149,7 +149,7 @@ def test_past_its_allocation_the_strand_is_warned_at_the_crossing_and_every_5pct
     # Said at the crossing, then not again at every call (his 10095).
     said = json.loads(execute("post", home.room(CHILD), "{}"))["hookSpecificOutput"]["additionalContext"]
     assert ("budget: thread work is over its allocation by 500k (3.5M of 3M, +16%); this body 3.5M, its boot 2.5M. "
-            "thread:parent has the notice and decides a raise; you go on.") in said.splitlines()
+            "thread:parent has the notice and sets the new total; you go on.") in said.splitlines()
     assert "budget:" not in execute("post", home.room(CHILD), "{}")
     # Within the same +5% step: quiet; the next step says it again, once.
     over = next(line for line in text.splitlines() if line.startswith("budget: "))
@@ -179,7 +179,8 @@ def test_past_its_allocation_the_strand_is_warned_at_the_crossing_and_every_5pct
     notices = [f for f in read_facts(home) if f.kind == "letter" and f.data.get("from") == "loom"]
     assert [(f.data["to"], f.id) for f in notices] == [("thread:parent", notices[0].id)]
     assert notices[0].data["body"].startswith(
-        "thread work is over its allocation by 500k (3.5M of 3M). A boot there costs about 2.5M. Read")
+        "thread work is over its allocation by 500k (3.5M of 3M). A boot there costs about 2.5M: "
+        "the current total 3M is about 1 boot. Read")
 
 
 def test_an_opener_that_never_runs_here_hands_the_breach_and_the_raise_to_the_inbox(home, tmp_path):
@@ -204,7 +205,7 @@ def test_an_opener_that_never_runs_here_hands_the_breach_and_the_raise_to_the_in
             "thread:inbox has the notice") in text
     notices = [f for f in read_facts(home) if f.kind == "letter" and f.data.get("from") == "loom"]
     assert [f.data["to"] for f in notices] == ["thread:inbox"]
-    assert "A boot there costs about 200k: 1M more is about 5 boots." in notices[0].data["body"]
+    assert "A boot there costs about 200k: the current total 1M is about 5 boots." in notices[0].data["body"]
     # The parent cannot raise it (it never runs here); the inbox can, and the fold counts it.
     assert "only thread:inbox may" in cli(["send", "--room", str(home.room(PARENT)), "--to", "thread:work",
                                             "--budget", "1m", "more"]).stderr
@@ -227,11 +228,17 @@ def test_an_opening_without_budget_takes_the_homes_default_and_a_parentless_thre
         spend.parse_tokens("lots")
 
 
-def test_a_later_budget_sets_the_allocation_lower_or_higher(home):
-    """A letter from the opener sets the thread's allocation again, not only adds to it."""
-    _letter(home, PARENT, "thread:work", "Build it.", budget=3_000_000)
+def test_a_later_budget_sets_the_allocation_only_when_marked(home):
+    """Old budget letters were raises and still add; a marked later letter sets the total (w-k7f8ipp7t3ga)."""
+    _letter(home, PARENT, "thread:work", "Build it.", budget=2_000_000)
     writers = {PARENT: "parent"}
-    assert spend.allocation(read_facts(home), "work", "thread:parent", writers, 2_000_000) == 3_000_000
-    for budget in (1_500_000, 5_000_000, 2_000_000):
-        _letter(home, PARENT, "thread:work", "Set again.", budget=budget)
-        assert spend.allocation(read_facts(home), "work", "thread:parent", writers, 2_000_000) == budget
+    _letter(home, PARENT, "thread:work", "More.", budget=4_000_000)
+    assert spend.allocation(read_facts(home), "work", "thread:parent", writers, 2_000_000) == 6_000_000
+    for sent, expected in (("3m", 3_000_000), ("5m", 5_000_000)):
+        proc = cli(["send", "--room", str(home.room(PARENT)), "--to", "thread:work", "--budget", sent, "Set."])
+        assert proc.returncode == 0, proc.stderr
+        out = home.room(PARENT) / "port" / "out" / (proc.stdout.strip().split("/")[1] + ".md")
+        fact = fact_from_port(parse_frontmatter(out.read_text()), PARENT, 1, home.room(PARENT))
+        assert fact.data["budget"] == expected and fact.data.get("budget_sets") is True
+        append(home, fact)
+        assert spend.allocation(read_facts(home), "work", "thread:parent", writers, 2_000_000) == expected

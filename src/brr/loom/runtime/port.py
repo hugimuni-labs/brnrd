@@ -683,7 +683,7 @@ def _check_grant(home, to: str, sender: str, opening: str | None, note, reincarn
     mine = sender_threads(read_facts(home)).get(sender)
     if not mine or mine != hears:
         raise PortError(
-            f"send: --budget raises thread {thread}'s allocation, and only "
+            f"send: --budget sets thread {thread}'s allocation, and only "
             f"{f'thread:{hears}' if hears else 'its opener (none)'} may: ask it by letter")
 
 
@@ -1223,6 +1223,10 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         fields["at"] = at
     if budget is not None:
         fields["budget"] = str(budget)
+        if opening is None:
+            # A later letter sets the thread's allocation; unmarked letters
+            # from before this mark was written were raises and still add.
+            fields["budget_sets"] = "yes"
     if re:
         fields["re"] = re
     if chatter:
@@ -1704,6 +1708,8 @@ def fact_from_port(fm: dict[str, str], strand: str, gen: int | None,
                 data["budget"] = int(fm["budget"])
             except ValueError as exc:
                 raise PortError(f"letter {fact_id}: budget {fm['budget']!r} is not a count") from exc
+            if fm.get("budget_sets") == "yes":
+                data["budget_sets"] = True
         if fm.get("clean"):
             refs = (fm.get("refs") or "").split()
             sender = _current_label(room, strand)

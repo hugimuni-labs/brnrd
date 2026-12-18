@@ -211,8 +211,8 @@ def _send(argv: list[str]) -> int:
                         help="allow a new thread to deliver its opening wishes to the person")
     parser.add_argument("--repo", action="append", default=[])
     parser.add_argument("--budget", metavar="TOKENS",
-                        help="weighted tokens, e.g. 2m: a new thread's allocation, or a later letter "
-                             "from the opener setting it again (lower or higher)")
+                        help="weighted tokens, e.g. 2m: a new thread's allocation, or the opener's "
+                             "new total for the thread (sets it, lower or higher)")
     parser.add_argument("--clean", action="store_true")
     parser.add_argument("--kind", default=None)
     parser.add_argument("--ref", action=_Wish, default=None, help="after --wish: kind:ref; before: a clean ref")
