@@ -194,13 +194,13 @@ class ThreadViews:
         return total
 
     @locked
-    def checkpoint(self, home, frontier):
+    def checkpoint(self, home, frontier=None):
         # One batch shares a frontier; repeating thousands of file cursors in
         # every thread row would make the checkpoints larger than the inputs.
         return Fact(kind='view.checkpoint', by=f'loom:{home.install_id()}',
                     data={'view': 'thread-reads', 'version': VERSION,
                           'count': self.count, 'digest': self.digest.hexdigest(),
-                          'frontier': frontier, 'threads':
+                          'threads':
                           {thread: deepcopy(self.states[thread]) for thread in sorted(self.dirty)}})
 
 
@@ -265,10 +265,7 @@ class Checkpointer:
             self.next_check = saved[-1] if saved else time.time() + 86400
         if not state.dirty or not (force or state.count - self.last >= 200):
             return
-        frontier = {str(path.relative_to(self.home.root / 'ledger/facts')):
-                    {'offset': stream[1], 'clock_upper_bound': list(facts.maximum[0]) if facts.maximum else None}
-                    for path, stream in self.reader.streams.items()}
-        checkpoint = state.checkpoint(self.home, frontier)
+        checkpoint = state.checkpoint(self.home)
         checkpoint.data['next_check'] = self.next_check
         _append_batch(self.home, [checkpoint])
         with state.lock:

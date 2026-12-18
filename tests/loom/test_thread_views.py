@@ -119,7 +119,7 @@ def test_writer_publishes_shared_frontier_and_only_tail_is_applied(tmp_path):
     assert_oracle(view)
     checkpoints = view.by_kind['view.checkpoint']
     assert len(checkpoints) == 1
-    assert checkpoints[0].data['frontier']
+    assert 'frontier' not in checkpoints[0].data
     assert set(checkpoints[0].data['threads']) == {'work', 'other'}
     old_count = state.count
     view.append(event(500, 'letter', to='thread:work', **{'from': 's-other'}, budget=12))
@@ -178,3 +178,20 @@ def test_nightly_due_survives_restart_and_audit_publishes_next_due(tmp_path, mon
     again = Checkpointer(home)
     again.step()
     assert again.next_check == restarted.next_check
+
+
+def test_checkpoint_with_3000_streams_and_five_dirty_threads_is_under_8kb(tmp_path):
+    import json
+    from types import SimpleNamespace
+    home = Home(tmp_path, install='aaaa')
+    rows = [event(n + 1, 'lease', thread=f'work-{n}', strand=f's-{n}', gen=1) for n in range(5)]
+    view = LedgerView(rows)
+    publisher = Checkpointer(home)
+    publisher.reader = SimpleNamespace(refresh=lambda _: view,
+        streams={tmp_path / f'{n}.jsonl': (None, n, '', b'') for n in range(3000)})
+    publisher.step(force=True)
+    raw = (home.facts_dir() / 'views.jsonl').read_bytes()
+    assert len(raw) < 8192
+    checkpoint = json.loads(raw)
+    assert len(checkpoint['data']['threads']) == 5
+    assert 'frontier' not in checkpoint['data']

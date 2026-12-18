@@ -58,7 +58,7 @@ ROLES = ("loom", "strand", "person")
 SCOPES = ("global", "machine")
 
 REGISTRY = (
-    _kind("view.checkpoint", "view", "view version count digest frontier threads next_check?", "loom", "global"),
+    _kind("view.checkpoint", "view", "view version count digest frontier? threads next_check?", "loom", "global"),
     _kind("draft",         "draft", "id rev body thread from", "person", "global"),
     _kind("draft.sent",    "draft", "id letter",              "person", "global"),
     _kind("draft.dropped", "draft", "id",                     "person", "global"),
