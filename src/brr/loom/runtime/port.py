@@ -663,10 +663,11 @@ def _refuse_other_loom(home, thread: str) -> None:
 
 
 def _check_grant(home, to: str, sender: str, opening: str | None, note, reincarnate) -> None:
-    """``--budget`` rides a letter to a thread: the one opening it, or the opener's answer.
+    """``--budget`` rides a letter to a thread: the one opening it, or a later letter from the opener.
 
-    The fold counts a grant only from the parent's strands as well; this is
-    the refusal its writer reads now.
+    A later letter sets the thread's allocation again, lower or higher. The
+    fold counts a grant only from the parent's strands as well; this is the
+    refusal its writer reads now.
     """
     if is_channel(to) or note is not None or reincarnate is not None:
         raise PortError("send: --budget is for a letter to a thread, without --note")

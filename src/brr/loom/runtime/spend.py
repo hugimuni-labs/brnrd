@@ -259,11 +259,12 @@ def thread_spent(home, facts, thread: str) -> int | None:
 
 def allocation(facts, thread: str, opener: str, writers: dict[str, str], default: int,
                door: str | None = None) -> int | None:
-    """The opening letter's ``budget`` (or ``default``), plus each later grant.
+    """The thread's allocation: the opening letter's ``budget`` (or ``default``),
+    and a later letter from the opener sets it again, lower or higher.
 
     Only a thread opened by another thread has one: it is the parent a
     strand returns to. A grant counts only from a strand of that parent or
-    of its ``door``, so a body cannot raise its own by writing a port file.
+    of its ``door``, so a body cannot set its own by writing a port file.
     """
     if not opener.startswith("thread:"):
         return None
@@ -288,7 +289,7 @@ def _allocation(facts, thread, parents, writers, default) -> int:
             first = False
             total = int(grant) if from_parent and isinstance(grant, int) and grant > 0 else default
         elif from_parent and isinstance(grant, int) and grant > 0:
-            total += grant
+            total = int(grant)
     return default if total is None else total
 
 

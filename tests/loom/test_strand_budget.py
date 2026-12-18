@@ -164,11 +164,11 @@ def test_past_its_allocation_the_strand_is_warned_at_the_crossing_and_every_5pct
     assert refused.returncode == 1 and "only its opener (none)" in refused.stderr
     _letter(home, CHILD, "thread:work", "forged", budget=10_000_000)
 
-    sent = cli(["send", "--room", str(home.room(PARENT)), "--to", "thread:work", "--budget", "2m", "Go on."])
+    sent = cli(["send", "--room", str(home.room(PARENT)), "--to", "thread:work", "--budget", "5m", "Go on."])
     assert sent.returncode == 0, sent.stderr
     out = home.room(PARENT) / "port" / "out" / (sent.stdout.strip().split("/")[1] + ".md")
     fact = fact_from_port(parse_frontmatter(out.read_text()), PARENT, 1, home.room(PARENT))
-    assert fact.data["budget"] == 2_000_000
+    assert fact.data["budget"] == 5_000_000
     append(home, fact)
     loom._boundary(home, read_facts(home), CHILD, 1, context)
     text = boundary.read_text()
@@ -208,7 +208,7 @@ def test_an_opener_that_never_runs_here_hands_the_breach_and_the_raise_to_the_in
     # The parent cannot raise it (it never runs here); the inbox can, and the fold counts it.
     assert "only thread:inbox may" in cli(["send", "--room", str(home.room(PARENT)), "--to", "thread:work",
                                             "--budget", "1m", "more"]).stderr
-    sent = cli(["send", "--room", str(home.room(inbox)), "--to", "thread:work", "--budget", "2m", "Go on."])
+    sent = cli(["send", "--room", str(home.room(inbox)), "--to", "thread:work", "--budget", "3m", "Go on."])
     assert sent.returncode == 0, sent.stderr
     out = home.room(inbox) / "port" / "out" / (sent.stdout.strip().split("/")[1] + ".md")
     append(home, fact_from_port(parse_frontmatter(out.read_text()), inbox, 1, home.room(inbox)))
@@ -225,3 +225,13 @@ def test_an_opening_without_budget_takes_the_homes_default_and_a_parentless_thre
     assert spend.parse_tokens("1.5m") == 1_500_000
     with pytest.raises(ValueError):
         spend.parse_tokens("lots")
+
+
+def test_a_later_budget_sets_the_allocation_lower_or_higher(home):
+    """A letter from the opener sets the thread's allocation again, not only adds to it."""
+    _letter(home, PARENT, "thread:work", "Build it.", budget=3_000_000)
+    writers = {PARENT: "parent"}
+    assert spend.allocation(read_facts(home), "work", "thread:parent", writers, 2_000_000) == 3_000_000
+    for budget in (1_500_000, 5_000_000, 2_000_000):
+        _letter(home, PARENT, "thread:work", "Set again.", budget=budget)
+        assert spend.allocation(read_facts(home), "work", "thread:parent", writers, 2_000_000) == budget
