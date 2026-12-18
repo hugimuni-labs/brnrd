@@ -240,6 +240,10 @@ def test_go_transcripts_weigh_cache_reads_at_go_prices_and_claude_keeps_its_own(
     assert spend.body_spent(home.room(CHILD), "opencode-go") == (30_000, 30_000)
     assert spend.body_spent(home.room(CHILD), "claude") == (110_000, 110_000)
     assert loom._budget(home, "work", facts, CHILD)["budget"] == "spent 30k/2M"
+    spend._SESSIONS.clear()
+    spend.claude_spent(home.room(CHILD), "claude")
+    spend.claude_spent(home.room(CHILD))
+    assert len(spend._SESSIONS) == 1
 
 
 def test_a_later_budget_sets_the_allocation_only_when_marked(home):

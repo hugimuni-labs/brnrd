@@ -34,7 +34,7 @@ from pathlib import Path
 
 from .ledger import kind_facts
 from .providers import PROVIDERS
-from .spend import claude_projects, codex_home, weights
+from .spend import _table, claude_projects, codex_home, weights
 from .usage import _reset, gauge_windows
 
 WINDOW = 5 * 3600
@@ -159,7 +159,7 @@ _FILES: dict[tuple[Path, str], _Rows] = {}
 
 
 def _rows(path: Path, since: float, make, engine: str = "") -> list[tuple[float, float]]:
-    key = (path, engine)
+    key = (path, _table(engine))
     reader = _FILES.get(key)
     if reader is None:
         reader = _FILES[key] = _Rows(make)

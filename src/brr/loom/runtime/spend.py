@@ -32,6 +32,12 @@ def weights(engine: str = "") -> dict[str, float]:
     """The weight table for one engine; an empty or unknown engine gets ``WEIGHTS``."""
     return ENGINE_WEIGHTS.get(str(engine or ""), WEIGHTS)
 
+
+def _table(engine: str = "") -> str:
+    """The weight table's key: the engine when it has its own table, else '' for ``WEIGHTS``."""
+    engine = str(engine or "")
+    return engine if engine in ENGINE_WEIGHTS else ""
+
 _TOKENS = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([km]?)\s*$", re.IGNORECASE)
 
 
@@ -66,7 +72,7 @@ _FILES: dict[tuple[Path, str], _Reader] = {}
 
 
 def _claude_rows(path: Path, engine: str = "") -> float:
-    reader = _FILES.setdefault((path, engine), _Reader())
+    reader = _FILES.setdefault((path, _table(engine)), _Reader())
     try:
         size = path.stat().st_size
         if size < reader.offset:
@@ -164,7 +170,7 @@ def claude_spent(room: Path, engine: str = "") -> float:
     if not folder.is_dir():
         return 0.0
     now = time.monotonic()
-    key = (folder, engine)
+    key = (folder, _table(engine))
     state = _SESSIONS.get(key)
     # (full_at, marks, live, subagents, total, historical)
     if state is not None and now - state[0] < HOLD:
@@ -351,7 +357,7 @@ def body_spent(room: Path, shell: str) -> tuple[int | None, int | None]:
     except (ValueError, OSError):
         return None, None
     total = _claude_rows(session, engine) + sum(_claude_rows(path, engine) for path in folder.glob(f"{session.stem}/subagents/*.jsonl"))
-    first = _FILES[(session, engine)].first
+    first = _FILES[(session, _table(engine))].first
     return int(total), None if first is None else int(first)
 
 
