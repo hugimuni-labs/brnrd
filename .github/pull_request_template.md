@@ -2,13 +2,12 @@
 
 <!-- What does this change, in a sentence or two? -->
 
-## Why
+## Files
 
-<!-- Why is this needed? Link the issue it closes, if any. -->
+<!-- Which files changed, one line each. -->
 
-## Testing
+## Proof
 
-<!-- How did you verify this? Commands run, tests added. -->
+<!-- Commands run, tests added, what was read back. -->
 
-- [ ] `pytest` passes
-- [ ] `npm test` passes (if `src/frontend/` touched)
+<!-- Keep the body to What, Files, Proof, at most 1,500 characters. Review history, pasted logs, probe tables and timing tables stay in the thread. -->

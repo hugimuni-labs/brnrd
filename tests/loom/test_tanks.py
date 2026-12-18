@@ -304,10 +304,11 @@ def test_native_credits_tank_stops_at_its_daily_cap(tmp_path, monkeypatch):
     _no_key(home, monkeypatch)
     path = home.root / "loom" / "config.toml"
     path.write_text(path.read_text() + "credit_daily_cap_usd = 15\n")
-    now = time.time()
-    first = _dry_plan(credits={"available": True, "balance": 500, "used": 10})
+    # Fixed noon UTC so now and now+60 never straddle UTC midnight.
+    now = datetime(2026, 12, 16, 12, 0, 0, tzinfo=timezone.utc).timestamp()
+    first = _dry_plan(credits={"available": True, "balance": 500, "used": 10}, at=now)
     tanks.note_usage(home, "claude", first, now)
-    later = _dry_plan(credits={"available": True, "balance": 480, "used": 30})
+    later = _dry_plan(credits={"available": True, "balance": 480, "used": 30}, at=now)
     tanks.note_usage(home, "claude", later, now + 60)
     config = load_config(home.root)
     assert tanks.spent_today(home, "claude", "native", later, now + 60) == pytest.approx(20)
@@ -336,6 +337,42 @@ def test_key_tank_stops_at_its_daily_cap(tmp_path, monkeypatch):
     assert tanks.key_usable(home, "claude", load_config(home.root), now) is False
     path.write_text(path.read_text().replace("credit_daily_cap_usd = 1", "credit_daily_cap_usd = 10"))
     assert tanks.key_usable(home, "claude", load_config(home.root), now) is True
+
+
+def test_key_tank_has_no_daily_cap_by_default_and_the_menu_says_so(tmp_path, monkeypatch):
+    home = Home(tmp_path)
+    _key(home, monkeypatch)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    room = tmp_path / "rooms" / "s-test"
+    (room / "self").mkdir(parents=True)
+    tanks.note_key_room(home, "claude", room)
+    folder = Path(providers._rooms_file(home, "claude-key").read_text().strip())
+    folder.mkdir(parents=True)
+    now = time.time()
+    stamp = datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    row = json.dumps({"type": "assistant", "timestamp": stamp, "message": {
+        "id": "m1", "model": "claude-opus-5-5",
+        "usage": {"input_tokens": 0, "output_tokens": 100_000}}})
+    (folder / "a.jsonl").write_text(row + "\n")
+    config = load_config(home.root)
+    assert config.credit_daily_cap_usd is None
+    assert tanks.key_usable(home, "claude", config, now) is True
+    words = tanks.key_menu_words(home, "claude", config, now)
+    assert words.endswith(" USD today · no daily cap") and " of " not in words
+
+
+def test_native_credits_tank_has_no_daily_cap_by_default(tmp_path, monkeypatch):
+    home = Home(tmp_path)
+    _no_key(home, monkeypatch)
+    now = datetime(2026, 12, 16, 12, 0, 0, tzinfo=timezone.utc).timestamp()
+    first = _dry_plan(credits={"available": True, "balance": 500, "used": 10}, at=now)
+    tanks.note_usage(home, "claude", first, now)
+    later = _dry_plan(credits={"available": True, "balance": 480, "used": 300}, at=now)
+    tanks.note_usage(home, "claude", later, now + 60)
+    config = load_config(home.root)
+    assert config.credit_daily_cap_usd is None
+    assert tanks.spent_today(home, "claude", "native", later, now + 60) == pytest.approx(290)
+    assert tanks.native_usable(home, "claude", later, config, now + 60) is True
 
 
 def test_key_tank_boots_claude_code_with_the_key_from_the_tank(tmp_path, monkeypatch):

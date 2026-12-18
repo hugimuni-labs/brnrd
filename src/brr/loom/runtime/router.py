@@ -179,6 +179,101 @@ class Router:
         # A git renew is a network round trip that may stall for tens of
         # seconds; the local 30 s default would fence on one slow push.
         self.gate_ttl = max(float(self.config.router_ttl), GATE_MIN_TTL)
+        self.lease_lane = None
+        self._lane_authorized = False
+        self._lane_graced = False
+        self._lane_contested = False
+        self._lane_caught_up = False
+        self._lane_release = None
+        self._lane_sync_at = None
+        self._lane_discard = False
+        self._tick_facts = []
+
+    def start_lease_lane(self) -> None:
+        """The running loom hands the gate and shuttle to their sole I/O owner.
+
+        Standalone routers retain the synchronous driver (CLI and local
+        lease probes); run() installs the lane before its first pass.
+        """
+        if self.gate is not None and self.lease_lane is None:
+            from .leaselane import LeaseLane
+            self._lane_authorized = (self.gate_lease is not None and
+                                     self.gate.authorize(self.gate_lease))
+            self._lane_caught_up = self.caught_up
+            self._lane_graced = (self.gate_lease is not None and
+                                 self.gate_lease.what in self.gate.graced)
+            self._lane_contested = (self.gate_lease is not None and
+                                    self.gate.contested(self.gate_lease.holder))
+            self.lease_lane = LeaseLane(self.home, self.gate, self.shuttle)
+
+    def _lane_has_grace(self) -> bool:
+        return not self.gate.strict and self._lane_graced and not self._lane_contested
+
+    def _gate_authorized(self) -> bool:
+        if self.gate_lease is None:
+            return False
+        if self.lease_lane is None:
+            return self.gate.authorize(self.gate_lease)
+        return (self._lane_authorized and
+                (self.gate.clock() < self.gate_lease.until - self.gate.margin or
+                 self._lane_has_grace()))
+
+    def _lane_tick(self, facts: list[Fact]) -> list[Fact]:
+        lane = self.lease_lane
+        expired = self.gate_lease is not None and not self._gate_authorized()
+        for kind, result in lane.take():
+            if kind == "yield":
+                self._lane_authorized = False
+                self._fence_local()
+                result.set()
+                continue
+            # A completed outage-grace answer preserves authorize()'s old
+            # meaning even past the remote deadline. A late successful push
+            # does not: with no grace answer, expiry still fences the loop.
+            if expired and not (result.authorized and result.graced and
+                                not result.contested and not self.gate.strict):
+                facts = self._fence(facts, "expired")
+                self._lane_discard = True
+                expired = False
+            if self._lane_discard or self._lane_release is not None:
+                self._lane_discard = False
+                continue
+            old = self.gate_lease
+            self._lane_authorized = result.authorized
+            self._lane_graced = result.graced
+            self._lane_contested = result.contested
+            self._lane_caught_up = result.caught_up
+            self.gate_lease = result.lease
+            if old is not None and not self._gate_authorized():
+                facts = self._fence(facts, "lost" if result.lease is None else "expired")
+            elif self._gate_authorized():
+                facts = self._recovered(facts)
+            if result.error is not None:
+                from .loom import _log
+                _log(self.home, f"lease lane: {type(result.error).__name__}: {result.error}")
+        if self.gate_lease is not None and not self._gate_authorized():
+            self._lane_discard = lane.inflight
+            facts = self._fence(facts, "expired")
+        # A handover fences on the loop, then queues the release. It must
+        # never be replaced by an acquisition while another job is in flight.
+        if self._lane_release is not None:
+            lease, to = self._lane_release
+            if lane.submit(lease, self.gate_ttl, 1, release_to=to):
+                self._lane_release = None
+            return facts
+        now = self.gate.clock()
+        interval = self.gate_ttl / 3 if self.gate_lease is not None else GATE_POLL
+        due = self._gate_at is None or now - self._gate_at >= interval
+        sync_due = self._lane_sync_at is None or now - self._lane_sync_at >= GATE_POLL
+        if not lane.inflight and (due or sync_due):
+            # Reading the local generation is not git; gate.acquire's floor
+            # still preserves generations established before leases were enabled.
+            row = self.authority._read(self.authority._paths("router")[0])
+            if lane.submit(self.gate_lease, self.gate_ttl, int(row["gen"]) + 1, operate=due):
+                self._lane_sync_at = now
+                if due:
+                    self._gate_at = now
+        return facts
 
     def _window(self) -> bool:
         if self.lease is None:
@@ -192,8 +287,7 @@ class Router:
         """Authorize, then refuse the skew window. A false steps down now."""
         if self.lease is None or not self.granting or not self.caught_up:
             return False
-        if self.gate is not None and (
-                self.gate_lease is None or not self.gate.authorize(self.gate_lease)):
+        if self.gate is not None and not self._gate_authorized():
             self.granting = False
             return False
         if not self.authority.authorize(self.lease):
@@ -235,6 +329,8 @@ class Router:
         ago."""
         if self.gate is None:
             return self._prior_visible(facts, gen)
+        if self.lease_lane is not None:
+            return self._lane_caught_up
         holder, sha = self.gate.prior.get("inbox", ("", ""))
         if self.shuttle.caught_up(holder, sha):
             return True
@@ -268,6 +364,9 @@ class Router:
         next send, and records ``lease.fenced`` and a ``loom.degraded``
         streak at step ``lease`` that taking it back closes.
         """
+        if self.lease_lane is not None:
+            facts = self._lane_tick(facts)
+            return self._handover(facts) if self._gate_authorized() else facts
         ttl = self.gate_ttl
         now = self.gate.clock()
         interval = ttl / 3 if self.gate_lease is not None else GATE_POLL
@@ -325,12 +424,16 @@ class Router:
         facts = self._keep(facts, "lease.handed", {
             "install": install, "gen": lease.gen, "prefer": prefer.id, "to": to,
         }, handed)
-        self.gate.release(lease, preferred=to, ttl=self.gate_ttl)
+        if self.lease_lane is not None:
+            self._lane_release = (lease, to)
+        else:
+            self.gate.release(lease, preferred=to, ttl=self.gate_ttl)
         return facts
 
     def _step_down(self) -> None:
         self.gate_lease = None
         self._gate_at = None
+        self._lane_authorized = False
         self._fence_local()
 
     def _fence_local(self) -> None:
@@ -358,6 +461,7 @@ class Router:
         return facts
 
     def begin_tick(self, facts: list[Fact]) -> list[Fact]:
+        self._tick_facts = facts
         from .installs import display_name
         name = display_name(self.config)
         names = [f for f in kind_facts(facts, "machines.name")
@@ -368,7 +472,8 @@ class Router:
             }, "machines.name:" + mint(12))
         if self.gate is not None:
             facts = self._gate_tick(facts)
-            self.shuttle.sync(holding=self.gate_lease is not None)
+            if self.lease_lane is None:
+                self.shuttle.sync(holding=self.gate_lease is not None)
             if self.gate_lease is None:
                 return facts
             if self.lease is None or self.lease.gen != self.gate_lease.gen:
@@ -401,15 +506,26 @@ class Router:
         nine minutes (2026-12-07): the lease lapsed under a live loom and every
         send to a person was refused. Called between stages, bodies, threads and
         loop steps, never from a timer, so a loom that hangs inside one of them
-        stops renewing and expires as a dead one does. Takes nothing and records
-        nothing: a loss closes local authority and the next ``begin_tick`` fences.
+        stops renewing and expires as a dead one does. With the lease lane,
+        this drains completed I/O and records its outcome against the current
+        pass's facts; it never waits for the worker. Without the lane a loss
+        closes local authority and the next ``begin_tick`` records the fence.
         """
+        if self.lease_lane is not None:
+            self._gate_tick(self._tick_facts)
         if self.lease is None:
             return
         if self.gate is None:
             if self.lease.until - self.clock() > float(self.config.router_ttl) * 2 / 3:
                 return
         else:
+            if self.lease_lane is not None:
+                if self.lease.until - self.clock() > float(self.config.router_ttl) * 2 / 3:
+                    return
+                ttl = self._local_ttl()
+                if ttl > 0 and self._gate_authorized():
+                    self.lease = self.authority.renew(self.lease, ttl) or self.lease
+                return
             if (self.gate_lease is None or self._gate_at is None
                     or self.gate.clock() - self._gate_at < self.gate_ttl / 3):
                 return
@@ -431,7 +547,9 @@ class Router:
 
     def _local_ttl(self) -> float:
         ttl = float(self.config.router_ttl)
-        if self.gate is not None and self.gate.strict and self.gate_lease is not None:
+        if (self.gate is not None and (self.gate.strict or
+                (self.lease_lane is not None and not self._lane_has_grace()))
+                and self.gate_lease is not None):
             ttl = min(ttl, self.gate_lease.until - self.gate.margin - self.gate.clock())
         return ttl
 
@@ -551,16 +669,18 @@ class Router:
             from .repos import AuthorError, require_body_author
             try:
                 text = seat_text(home, thread)
-                from .adapters import resolve_body
-                shell, core, source = resolve_body(home, facts, thread, default, text)
+                from .adapters import resolve_seat
+                shell, core, source, tank = resolve_seat(home, facts, thread, default, text)
                 explicit = source in {"wake word", "continue command"} or source.startswith("chosen by brnrd")
                 if auth and (shell == "claude" or (auth["command"] and not explicit)):
                     if source != "wake word" and time.time() < auth["retry_at"]:
                         continue
                     if not explicit:
-                        shell, core, source = "claude", auth["core"], "login recovery"
+                        shell, core, source, tank = "claude", auth["core"], "login recovery", ""
                 choice = (shell, core)
-                if source not in {"wake word", "continue command", "quota recovery", "API credits", "back on the plan", "login recovery", "this thread's seat pin"}:
+                if (tank not in {"key", "native"}
+                        and source not in {"wake word", "continue command", "quota recovery", "API credits", "login recovery", "this thread's seat pin"}
+                        and not source.startswith("back on the plan")):
                     # An unpinned body: another body's plan first, its own key tank
                     # only when no plan in the person's order can run.
                     from .adapters import next_for_dry_plan
@@ -589,7 +709,7 @@ class Router:
                 elif isinstance(exc, AuthorError):
                     hint = "set author in loom/config.toml to Name <email>"
                 else:
-                    hint = "correct its body: shell or shell/core choice"
+                    hint = "correct its body: shell or shell/core choice, optionally @plan, @native or @key"
                 notice(home, facts, "body", thread, f"thread {thread}: {exc}",
                        hint, thread=told)
                 continue
@@ -607,6 +727,7 @@ class Router:
                 "thread": thread, "strand": strand, "gen": gen,
                 "install": install, "router_gen": self.lease.gen if holding else _newest_router(facts),
                 "shell": choice[0], "core": choice[1], "repos": declared, "body_source": source,
+                **({"tank": tank} if tank else {}),
             }
             if source in {"wake word", "continue command"}:
                 for fact in reversed(kind_facts(facts, "lease", "letter.disposed")):
@@ -889,7 +1010,7 @@ class Router:
         pass does: the speech hand reads the router from its own thread and writes nothing."""
         if self.lease is None or self.lease.gen != lease.gen or not self.granting or not self.caught_up:
             return False
-        if self.gate is not None and (self.gate_lease is None or not self.gate.authorize(self.gate_lease)):
+        if self.gate is not None and not self._gate_authorized():
             return False
         return self.authority.authorize(lease) and self._window()
 

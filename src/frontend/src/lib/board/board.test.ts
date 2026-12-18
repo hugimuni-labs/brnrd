@@ -22,6 +22,7 @@ import {
 	type Beads
 } from './parts.ts';
 import { stamps } from './stamps.ts';
+import { FUEL_AGE_MS, fuelAge, keyFuelFill, keyFuelWords } from '../loomSnapshot.ts';
 
 const L = (id: string, at: string, o: Partial<Letter> = {}): Letter => ({
 	id,
@@ -61,7 +62,11 @@ test('the header names every provider, and a collector error is the word it was 
 		]),
 		'claude session 15% week 48%   codex session 95% week 99%   grok week 58%   vibe fails'
 	);
-	equal(headerFuel([{ shell: 'vibe', gauges: [], state: 'unmetered' }]), 'vibe unmetered');
+	equal(headerFuel([{ shell: 'vibe', gauges: [], state: 'unmetered' }]), 'vibe no usage readout');
+	equal(
+		headerFuel([{ shell: 'grok', gauges: [], error: 'key expired, run grok once' }]),
+		'grok key expired, run grok once'
+	);
 	equal(
 		headerFuel([
 			{ shell: 'codex', gauges: [{ window: 'week', left_pct: 40 }], initiative_share: 50 },
@@ -70,6 +75,34 @@ test('the header names every provider, and a collector error is the word it was 
 		'codex week 40% share 50%   grok week 90%'
 	);
 	equal(headerFuel(undefined), '');
+});
+
+test('the key tank row reads spent of cap, or no cap when none is set', () => {
+	equal(keyFuelWords(3.2, 10), '3.20 of 10 USD');
+	equal(keyFuelWords(3.2, 12.5), '3.20 of 12.5 USD');
+	equal(keyFuelWords(3.2, undefined), '3.20 USD · no cap');
+	equal(keyFuelFill(3.2, 10), 32);
+	equal(keyFuelFill(12, 10), 100);
+	equal(keyFuelFill(3.2, undefined), null);
+	equal(
+		headerFuel([{ shell: 'key', tank: 'key', gauges: [], spent_usd: 3.2, cap_usd: 10 }]),
+		'key 3.20 of 10 USD'
+	);
+	equal(
+		headerFuel([{ shell: 'key', tank: 'key', gauges: [], spent_usd: 3.2 }]),
+		'key 3.20 USD · no cap'
+	);
+});
+
+test('a fuel reading shows its age only past ten minutes, and always when stale', () => {
+	const now = Date.parse('2026-12-17T16:00:00Z');
+	const at = (ms: number) => new Date(now - ms).toISOString();
+	equal(FUEL_AGE_MS, 10 * 60_000);
+	equal(fuelAge(at(9 * 60_000), now), null);
+	equal(fuelAge(at(15 * 60_000), now), '15m ago');
+	equal(fuelAge(at(2 * 3600_000), now), '2h ago');
+	equal(fuelAge(at(60_000), now, true), '1m ago');
+	equal(fuelAge(undefined, now), null);
 });
 
 test('a Telegram quote and a reply-to both split off as the quote', () => {

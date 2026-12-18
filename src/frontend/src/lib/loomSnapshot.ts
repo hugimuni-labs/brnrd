@@ -41,11 +41,37 @@ export interface LoomShell {
 	state?: string;
 	gauges?: LoomGauge[];
 	cores?: string[];
+	// The collector's safe failure word, and why a shell has no usage readout.
+	error?: string;
+	reason?: string;
+	// A paid tank row (the key): spent today, its daily cap when one is set, and the cap reset.
+	tank?: string;
+	spent_usd?: number;
+	cap_usd?: number;
+	resets_at?: string;
 	// When the usage file was read, and the short-window pace sentence when the file has a session window.
 	read_at?: string;
 	pace?: string;
 	// Present only when this engine's initiative share is not 100.
 	initiative_share?: number;
+}
+
+/** "3.20 of 10 USD", or "3.20 USD · no cap" when no daily cap is set. */
+export function keyFuelWords(spentUsd: number | undefined, capUsd: number | undefined): string {
+	const spent = (spentUsd ?? 0).toFixed(2);
+	if (typeof capUsd !== 'number') return `${spent} USD · no cap`;
+	const cap = Number.isInteger(capUsd) ? String(capUsd) : String(Number(capUsd.toFixed(2)));
+	return `${spent} of ${cap} USD`;
+}
+
+/** Percent of the daily cap spent, clamped to 0..100; null when no cap is set. */
+export function keyFuelFill(
+	spentUsd: number | undefined,
+	capUsd: number | undefined
+): number | null {
+	if (typeof capUsd !== 'number') return null;
+	if (capUsd <= 0) return 100;
+	return Math.max(0, Math.min(100, ((spentUsd ?? 0) / capUsd) * 100));
 }
 
 export interface LoomBodies {
@@ -458,6 +484,18 @@ export function ago(iso: string | undefined, now: number): string | null {
 	if (!Number.isFinite(t)) return null;
 	const seconds = (now - t) / 1000;
 	return seconds < 30 ? 'now' : `${span(seconds)} ago`;
+}
+
+/** A reading over ten minutes old shows its age on the strip; a stale row always does. */
+export const FUEL_AGE_MS = 10 * 60 * 1000;
+
+export function fuelAge(read_at: string | undefined, now: number, stale = false): string | null {
+	if (!read_at) return null;
+	const t = Date.parse(read_at);
+	if (!Number.isFinite(t)) return null;
+	const ms = now - t;
+	if (!stale && ms <= FUEL_AGE_MS) return null;
+	return ms < 30_000 ? 'now' : `${span(ms / 1000)} ago`;
 }
 
 /** "in 2h 14m" — a reset ahead of `now`; a reset already passed reads 'now'. */

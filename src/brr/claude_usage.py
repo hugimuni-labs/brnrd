@@ -41,7 +41,7 @@ COLLECTED_SLOTS: frozenset[str] = frozenset({"quota"})
 
 DEFAULT_MODEL = "haiku"
 DEFAULT_BOOT_SECONDS = 2.5
-DEFAULT_TIMEOUT_SECONDS = 8.0
+DEFAULT_TIMEOUT_SECONDS = 20.0
 # The optimized probe costs ~3.5s. Refresh runs on the daemon's 30s
 # heartbeat, so any TTL below the beat interval means "probe every beat" —
 # 10s buys the freshest data the heartbeat can deliver, at one PTY spawn

@@ -153,6 +153,76 @@ def test_a_rollout_read_from_its_tail_counts_only_what_follows_the_first_total(t
     assert [weight for _, weight in reader.read(rollout, 0.0)] == [500, 500, 1000]
 
 
+@pytest.mark.parametrize("lease_extra", [{"tank": "key"}, {"body_source": "API credits"}])
+def test_a_key_tank_lease_does_not_count_against_the_claude_plan(tmp_path, fresh, lease_extra):
+    root = tmp_path / "home"
+    write_thread(root, "a", "# a\n", "quit-now", wait="0")
+    home = Home(root)
+    install = home.install_id()
+    strand = f"s-{install}-a"
+    now = time.time()
+    started = now - 600
+    facts = ledger.LedgerView([Fact(
+        kind="lease", by=f"loom:{install}", at=_iso(started),
+        data={"strand": strand, "thread": "a", "shell": "claude", "gen": 1, **lease_extra},
+    )])
+    room = fresh / burn._munged(home.room(strand)) / "one.jsonl"
+    _request(room, started - 120, 1000, "plan-row")
+    _request(room, started, 2000, "key-at-start")
+    _request(room, started + 120, 3000, "key-row")
+    rows = burn.claude_requests(home, facts, now - 3600)
+    assert len(rows) == 1
+    at, weight, thread = rows[0]
+    assert (weight, thread) == (burn.claude_weight({"input_tokens": 1000}), "a")
+    assert at == pytest.approx(started - 120, abs=1e-3)
+
+
+def test_a_strand_moved_from_key_back_to_plan_folds_each_lease(tmp_path, fresh):
+    root = tmp_path / "home"
+    write_thread(root, "a", "# a\n", "quit-now", wait="0")
+    home = Home(root)
+    install = home.install_id()
+    strand = f"s-{install}-a"
+    now = time.time()
+    key_start, plan_start = now - 1200, now - 600
+    facts = ledger.LedgerView([
+        Fact(kind="lease", by=f"loom:{install}", at=_iso(key_start),
+             data={"strand": strand, "thread": "a", "gen": 1, "shell": "claude", "tank": "key"}),
+        Fact(kind="lease", by=f"loom:{install}", at=_iso(plan_start),
+             data={"strand": strand, "thread": "a", "gen": 2, "shell": "claude"}),
+    ])
+    room = fresh / burn._munged(home.room(strand)) / "one.jsonl"
+    _request(room, key_start + 60, 2000, "key-row")
+    _request(room, plan_start + 60, 1000, "plan-row")
+    rows = burn.claude_requests(home, facts, now - 3600)
+    assert len(rows) == 1
+    at, weight, thread = rows[0]
+    assert (weight, thread) == (burn.claude_weight({"input_tokens": 1000}), "a")
+    assert at == pytest.approx(plan_start + 60, abs=1e-3)
+
+
+def test_a_plan_lease_keeps_counting_its_plan_rows(tmp_path, fresh):
+    root = tmp_path / "home"
+    write_thread(root, "a", "# a\n", "quit-now", wait="0")
+    home = Home(root)
+    install = home.install_id()
+    strand = f"s-{install}-a"
+    now = time.time()
+    started = now - 600
+    facts = ledger.LedgerView([Fact(
+        kind="lease", by=f"loom:{install}", at=_iso(started),
+        data={"strand": strand, "thread": "a", "shell": "claude", "gen": 1},
+    )])
+    room = fresh / burn._munged(home.room(strand)) / "one.jsonl"
+    _request(room, started - 120, 1000, "before")
+    _request(room, started + 120, 3000, "after")
+    rows = burn.claude_requests(home, facts, now - 3600)
+    assert [(weight, thread) for _, weight, thread in rows] == [
+        (burn.claude_weight({"input_tokens": 1000}), "a"),
+        (burn.claude_weight({"input_tokens": 3000}), "a"),
+    ]
+
+
 def test_a_moved_number_is_the_same_line_said_anew_and_not_gone():
     first = "5h claude: 84% left · reset in 211m · burn 32%/h (board-focus 19, inbox 10)"
     second = "5h claude: 80% left · reset in 206m · burn 30%/h (board-focus 18, inbox 9)"

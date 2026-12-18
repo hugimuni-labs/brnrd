@@ -130,19 +130,55 @@ def _state(now: str) -> str | None:
     return word if word in STATES else None
 
 
-def _fuel(home: Home, cores: dict[str, list[str]], floor: float) -> list[dict]:
+def _fuel_availability(row: dict) -> float | None:
+    """How much fuel a row has left: its lowest gauge, or the key cap left; None when missing."""
+    gauges = row.get("gauges") or []
+    if gauges:
+        lefts = [float(g["left_pct"]) for g in gauges
+                 if isinstance(g.get("left_pct"), (int, float))]
+        return min(lefts) if lefts else None
+    if row.get("tank") == "key" and isinstance(row.get("spent_usd"), (int, float)):
+        cap = row.get("cap_usd")
+        if cap is None:
+            return 100.0
+        if cap <= 0:
+            return 0.0
+        return max(0.0, min(100.0, 100.0 * (1 - row["spent_usd"] / cap)))
+    return None
+
+
+def _fuel_order(row: dict):
+    """Live readings first (most fuel first), the key row after the plan shells, then stale rows,
+    then unmetered, error and no-reading rows.
+
+    A stale row's old left_pct ranks nothing; the key row is paid money, so it
+    follows the plan shells even when uncapped.
+    """
+    state = row.get("state")
+    if state == "stale":
+        return (2, 0.0, row["shell"])
+    if state not in ("error", "unmetered") and row.get("tank") == "key":
+        return (1, 0.0, row["shell"])
+    left = _fuel_availability(row) if state not in ("error", "unmetered") else None
+    return (3, 0.0, row["shell"]) if left is None else (0, -left, row["shell"])
+
+
+def _fuel(home: Home, cores: dict[str, list[str]], floor: float, facts=None) -> list[dict]:
     """One row per shell the status line names, in name order.
 
     The status line pulls the seated shell forward; the board has no seat, so
     the order is the status line's with that pull left out. A collector error
-    with no window is ``fails``, the same word the line uses, and the error
-    text stays in the file. ``unmetered`` is that word with no error key.
+    with no window is ``fails`` (or the known fault's own safe wording, such as
+    grok's expired key), the same word the line uses, and the error text stays
+    in the file. ``unmetered`` is that word with no error key, carrying the
+    collector's reason for hover. A failed probe that kept its last good
+    windows shows them as stale with their own read_at.
     """
     from .config import initiative_share, load_config
     from .tick_inputs import read_json
     from .usage import (FAILS, UNMETERED, _SHELL_NAME, _past_reset, collector_failed,
-                        credit_reading, gauge_windows, known_unmetered, on_credits,
-                        session_pace, session_pace_line, usage_files)
+                        credit_reading, error_words, gauge_windows, known_unmetered,
+                        on_credits, session_pace, session_pace_line, usage_files)
     config, now = load_config(home.root), time.time()
     found = []
     for path in usage_files(home):
@@ -156,12 +192,18 @@ def _fuel(home: Home, cores: dict[str, list[str]], floor: float) -> list[dict]:
             windows = gauge_windows(payload)
             credits = credit_reading(payload)
             known = {"credits": credits} if credits.get("available") is not None or set(credits) - {"available"} else {}
+            failed = collector_failed(payload)
             if not windows:
                 extra = {**known, **({"cores": cores[shell]} if cores.get(shell) else {})}
-                if windows is not None and collector_failed(payload):
-                    found.append({"shell": shell, "state": "error", "error": FAILS, "gauges": [], **extra})
+                if windows is not None and failed:
+                    found.append({"shell": shell, "state": "error",
+                                  "error": error_words(payload) or FAILS, "gauges": [], **extra})
                 elif windows is not None and known_unmetered(payload):
-                    found.append({"shell": shell, "state": UNMETERED, "gauges": [], **extra})
+                    row = {"shell": shell, "state": UNMETERED, "gauges": [], **extra}
+                    reason = payload.get("reason")
+                    if isinstance(reason, str) and reason.strip():
+                        row["reason"] = reason
+                    found.append(row)
                 continue
             gauges = [{"window": w["name"], "left_pct": w["left_pct"],
                        **({"resets_at": _iso(w["resets_at"])} if w.get("resets_at") else {})}
@@ -169,15 +211,27 @@ def _fuel(home: Home, cores: dict[str, list[str]], floor: float) -> list[dict]:
             pace = session_pace_line(session_pace(payload))
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             continue
-        state = ("credits" if on_credits(home, shell, payload, config, now)
-                 else "dry" if any(g["left_pct"] <= floor for g in gauges)
-                 else "stale" if _past_reset(payload, now) else "ok")
+        state = ("stale" if failed or _past_reset(payload, now)
+                 else "credits" if on_credits(home, shell, payload, config, now, facts=facts)
+                 else "dry" if any(g["left_pct"] <= floor for g in gauges) else "ok")
         share = initiative_share(home.root, shell)
         found.append({"shell": shell, "state": state, "gauges": gauges, **known,
+                      **({"error": error_words(payload) or FAILS} if failed else {}),
                       **({"read_at": _iso(float(payload["at"]))} if payload.get("at") else {}),
                       **({"pace": pace} if pace else {}),
                       **({"initiative_share": share} if share != 100 else {}),
                       **({"cores": cores[shell]} if cores.get(shell) else {})})
+    from . import tanks
+    try:
+        key = tanks.key_spend_row(home, "claude", config, now, facts=facts)
+    except (OSError, ValueError, KeyError, TypeError):
+        key = None
+    if key is not None:
+        cap = key.get("cap_usd")
+        found.append({"shell": "key", "tank": "key",
+                      "state": "dry" if cap is not None and key["spent_usd"] >= cap else "ok",
+                      **key})
+    found.sort(key=_fuel_order)
     return found
 
 
@@ -341,9 +395,14 @@ def thread(v: View, row: dict) -> dict:
                 reset = datetime.fromtimestamp(park.data["until"]).astimezone()
                 blocked_on = f"{name}'s {park.data['window']} limit is reached until about {reset:%H:%M}."
     strands = []
+    from .seatmodel import chosen as chosen_words
     for strand, lease in v.leases.get(thread, {}).items():
         word = now if v.held.get(strand) == thread else _state(v.ends.get(strand, ""))
-        strands.append({"id": strand, "body": body_label(lease.data["shell"], lease.data.get("core") or ""),
+        body = body_label(lease.data["shell"], lease.data.get("core") or "")
+        if chosen_words(lease.data.get("body_source"), lease.data.get("core") or "",
+                        lease.data.get("tank")) == "on API credits":
+            body += " on API credits"
+        strands.append({"id": strand, "body": body,
                         **({"state": word} if word else {}), "since": _iso(lease.at)})
     last = v.activity.get(thread)
     told = v.told
@@ -550,13 +609,13 @@ def presence(v: View) -> dict | None:
 
 
 def fuel(v: View) -> list[dict]:
-    return _fuel(v.home, v.cores, v.config.hold_floor_pct)
+    return _fuel(v.home, v.cores, v.config.hold_floor_pct, getattr(v, "facts", None))
 
 
 def bodies(v: View) -> dict:
     from .adapters import home_body_menu
     # A broken preferences file still falls back to the config's body.
-    return home_body_menu(v.home, v.cores, fallback=v.config.body)
+    return home_body_menu(v.home, v.cores, fallback=v.config.body, facts=getattr(v, "facts", None))
 
 
 def log(v: View) -> list[dict]:

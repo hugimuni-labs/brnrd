@@ -19,6 +19,7 @@ import type {
 import { byAt, dated, time } from './text.ts';
 import type { Held } from './cache.ts';
 import type { View } from '../views.gen.ts';
+import { keyFuelWords } from '../loomSnapshot.ts';
 
 export const BASE = '/v1/loom';
 
@@ -106,14 +107,18 @@ const PART_ONLY = new Set([
 ]);
 
 // The header line. One shell per provider, in the index's order (name order, the status line's without a seat
-// pulled forward). A collector error with no window is the word the index carries (`fails`); the error text stays off.
-// `unmetered` is that word when the collector named the state and wrote no error.
+// pulled forward). A collector error with no window is the word the index carries (`fails` or a known fault's
+// wording); the error text stays off. `unmetered` is "no usage readout" when the collector named the state.
 export function headerFuel(fuel: Fuel[] | undefined): string {
 	return (fuel ?? [])
 		.map((f) => {
 			const gauges = (f.gauges ?? []).map((g) => `${g.window} ${g.left_pct}%`).join(' ');
 			const word =
-				gauges || (f.state === 'unmetered' && !f.error ? 'unmetered' : '') || f.error || '';
+				(f.tank === 'key' ? keyFuelWords(f.spent_usd, f.cap_usd) : '') ||
+				gauges ||
+				(f.state === 'unmetered' && !f.error ? 'no usage readout' : '') ||
+				f.error ||
+				'';
 			const share =
 				typeof f.initiative_share === 'number' && f.initiative_share !== 100
 					? ` share ${f.initiative_share}%`
@@ -201,20 +206,26 @@ export function seatParts(p: Presence | undefined): {
 	};
 }
 
-// A body choice (`claude/haiku`, `codex`) as a person says it.
+// A body choice (`claude/haiku`, `claude/opus@key`, `codex`) as a person says it.
 export function bodyWords(choice: string): string {
-	const cut = choice.indexOf('/');
-	const shell = cut < 0 ? choice : choice.slice(0, cut);
+	const at = choice.lastIndexOf('@');
+	const tank = at > 0 ? choice.slice(at + 1) : '';
+	const label = tank ? choice.slice(0, at) : choice;
+	const cut = label.indexOf('/');
+	const shell = cut < 0 ? label : label.slice(0, cut);
 	const engine = ENGINES[shell.toLowerCase()] ?? capital(shell);
-	return cut < 0 ? engine : `${engine} ${modelWord(shell, choice.slice(cut + 1))}`;
+	const base = cut < 0 ? engine : `${engine} ${modelWord(shell, label.slice(cut + 1))}`;
+	if (tank === 'key') return `${base} on API credits`;
+	return tank ? `${base} on ${tank}` : base;
 }
 
 function fuelWords(row: Fuel | undefined): string {
 	if (!row) return 'fuel unknown';
+	if (row.tank === 'key') return keyFuelWords(row.spent_usd, row.cap_usd);
 	if (row.state === 'credits') return 'on credits';
 	if (row.gauges?.length)
 		return row.gauges.map((g) => `${g.window} ${g.left_pct}% left`).join(', ');
-	if (row.state === 'unmetered' && !row.error) return 'unmetered';
+	if (row.state === 'unmetered' && !row.error) return 'no usage readout';
 	return 'fuel unknown';
 }
 

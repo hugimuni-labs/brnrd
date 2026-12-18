@@ -4,4 +4,5 @@ from brr.loom.runtime.usage import print_windows
 
 levels = capture_levels(model="haiku", wait_for_credits=True)
 print_windows(((name, 100 - levels[name + "_used_percentage"], levels.get(name + "_resets_at"))
-              for name in ("session", "week") if name + "_used_percentage" in levels), credits=credit_fuel(levels))
+              for name in ("session", "week") if name + "_used_percentage" in levels),
+              error=levels.get("error"), credits=credit_fuel(levels))

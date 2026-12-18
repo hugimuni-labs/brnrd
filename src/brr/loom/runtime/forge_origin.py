@@ -35,6 +35,58 @@ _PATCH = re.compile(r"(?:(?:issues|pulls)/\d+|(?:issues|pulls)/comments/\d+|pull
 _HANDLE = re.compile(r"^\s*handle\.*:\s*([^\r\n]+)", re.M)
 _NAME = re.compile(r"^[ \t]*name:[ \t]*([^\r\n]+)", re.M)
 
+#: Most a pull request body may be, counted as written before the attribution.
+PR_BODY_LIMIT = 1500
+#: The deliberate flag a caller adds to write a PR body over the limit; stripped before gh runs.
+PR_BODY_OVERRIDE = "--pr-body-override"
+
+
+class _Refused(Exception):
+    def __init__(self, length: int):
+        self.length = length
+
+
+def _refusal(length: int) -> str:
+    return (
+        f"gh: refused: PR body is {length:,} characters; the limit is {PR_BODY_LIMIT:,}.\n"
+        "\n"
+        "Why: the PR body is the reviewer's summary, so it stays short and scannable — "
+        "What changed, Files touched, Proof it works. Review history, pasted logs, "
+        "probe tables and timing tables belong in the thread.\n"
+        "\n"
+        "Fix: trim the body to What, Files, Proof; the limit counts it as written, "
+        "before the attribution footer is added.\n"
+        "\n"
+        f"Override: add {PR_BODY_OVERRIDE} to this command if you judge the longer "
+        "body is truly needed; the stand-in strips it before gh runs."
+    )
+
+
+def _check_pr_body(length: int) -> None:
+    if length > PR_BODY_LIMIT:
+        raise _Refused(length)
+
+
+def _check_pr_bytes(payload: bytes) -> None:
+    try:
+        text = payload.decode()
+    except UnicodeError:
+        return
+    _check_pr_body(len(text))
+
+
+def _take_override(args: list[str]) -> bool:
+    """Remove this stand-in's override flag from a PR body command; True when given."""
+    if not args or not (args[0] == "api" or (len(args) > 1 and args[0] == "pr"
+                                             and args[1] in {"create", "edit"})):
+        return False
+    valued = _API_FLAGS if args[0] == "api" else _VALUE_FLAGS
+    options = list(_options(args, 1 if args[0] == "api" else 2, valued))
+    drop = [index for index, flag, _, _ in options if flag == PR_BODY_OVERRIDE]
+    for index in reversed(drop):
+        del args[index]
+    return bool(drop)
+
 
 def _line(room: Path) -> tuple[str, str]:
     from .ledger import read_facts
@@ -90,7 +142,7 @@ def _file(path: str) -> bytes:
     return sys.stdin.buffer.read() if path == "-" else Path(path).read_bytes()
 
 
-def _body(args: list[str], stamp: Callable[[str], str]) -> tuple[bytes, int | None] | None:
+def _body(args: list[str], stamp: Callable[[str], str], *, override: bool = False) -> tuple[bytes, int | None] | None:
     valued = _VALUE_FLAGS
     if args[1] == "review":
         valued = valued - {"--comment", "-c", "-a", "-r"}
@@ -98,6 +150,7 @@ def _body(args: list[str], stamp: Callable[[str], str]) -> tuple[bytes, int | No
     if any(flag in {"--help", "-h", "--web", "-w", "--dry-run", "--delete-last"} for _, flag, _, _ in options):
         return None
     close = args[1] in {"close", "reopen"}
+    pr_body = args[0] == "pr" and args[1] in {"create", "edit"} and not override
     inline = {"--comment", "-c"} if close else {"--body", "-b"}
     files = set() if close else {"--body-file", "-F"}
     bodies = [option for option in options if option[1] in inline | files]
@@ -106,13 +159,17 @@ def _body(args: list[str], stamp: Callable[[str], str]) -> tuple[bytes, int | No
     index, flag, value, width = bodies[0]
     if flag in files:
         payload = _file(value)
+        if pr_body:
+            _check_pr_bytes(payload)
         args[index:index + width] = ["--body-file", "-"]
         return _stamp_bytes(payload, stamp), index + 1 if value != "-" else None
+    if pr_body:
+        _check_pr_body(len(value))
     args[index:index + width] = [flag, stamp(value)]
     return None
 
 
-def _api(args: list[str], stamp: Callable[[str], str]) -> tuple[bytes, int | None] | None:
+def _api(args: list[str], stamp: Callable[[str], str], *, override: bool = False) -> tuple[bytes, int | None] | None:
     options = list(_options(args, 1, _API_FLAGS))
     if any(flag in {"--help", "-h", "--paginate", "--slurp"} for _, flag, _, _ in options):
         return None
@@ -130,6 +187,8 @@ def _api(args: list[str], stamp: Callable[[str], str]) -> tuple[bytes, int | Non
     route = {"POST": _POST, "PATCH": _PATCH}.get(method)
     if route is None or not route.fullmatch(resource):
         return None
+    pr_body = (not override and ((method == "POST" and resource == "pulls")
+                                 or (method == "PATCH" and re.fullmatch(r"pulls/\d+", resource) is not None)))
     inputs = [option for option in options if option[1] == "--input"]
     if inputs:
         if len(inputs) != 1 or inputs[0][2] is None:
@@ -146,6 +205,8 @@ def _api(args: list[str], stamp: Callable[[str], str]) -> tuple[bytes, int | Non
             return payload, target
         if not isinstance(data, dict):
             return payload, target
+        if pr_body and isinstance(data.get("body"), str):
+            _check_pr_body(len(data["body"]))
         rows = [data]
         if re.fullmatch(r"pulls/\d+/reviews", resource) and isinstance(data.get("comments"), list):
             rows.extend(comment for comment in data["comments"] if isinstance(comment, dict))
@@ -171,8 +232,12 @@ def _api(args: list[str], stamp: Callable[[str], str]) -> tuple[bytes, int | Non
         if path == "-" and any((other or "").endswith("=@-") for pos, _, other, _ in fields if pos != index):
             return None
         payload = _file(path)
+        if pr_body:
+            _check_pr_bytes(payload)
         args[index:index + width] = ["--field", "body=@-"]
         return _stamp_bytes(payload, stamp), index + 1 if path != "-" else None
+    if pr_body:
+        _check_pr_body(len(body))
     args[index:index + width] = ["--raw-field", "body=" + stamp(body)]
     return None
 
@@ -201,8 +266,13 @@ def main(argv: list[str]) -> int:
             print(f"gh: could not read resident attribution ({type(exc).__name__})", file=sys.stderr)
             return body
 
+    override = _take_override(args)
     try:
-        payload = _api(args, stamp) if args[0] == "api" else _body(args, stamp)
+        payload = (_api(args, stamp, override=override) if args[0] == "api"
+                   else _body(args, stamp, override=override))
+    except _Refused as exc:
+        print(_refusal(exc.length), file=sys.stderr)
+        return 1
     except (OSError, UnicodeError):
         payload = None  # Let gh report an unreadable body file in its usual way.
     if payload is None:

@@ -32,7 +32,7 @@
 		seatHover,
 		seatParts
 	} from '../parts.ts';
-	import { barGauge } from '../../loomSnapshot.ts';
+	import { barGauge, fuelAge, keyFuelWords } from '../../loomSnapshot.ts';
 	import FuelMarks from '../../FuelMarks.svelte';
 	import { INBOX } from '../sides.ts';
 	import Column from './Column.svelte';
@@ -724,17 +724,31 @@
 		<span id="fuel" title={headerFuel(b.model?.fuel)}>
 			{#each b.model?.fuel ?? [] as shell (shell.shell)}
 				{@const bar = barGauge(shell.gauges)}
-				<span class="shell" data-shell={shell.shell} data-bar={bar?.window ?? ''}>
+				{@const age = fuelAge(shell.read_at, fuelNow, shell.state === 'stale')}
+				<span
+					class="shell"
+					data-shell={shell.shell}
+					data-bar={bar?.window ?? ''}
+					title={shell.reason ?? (shell.state === 'error' ? shell.error : undefined)}
+				>
 					<span class="name">{shell.shell}</span>
 					{#if shell.state === 'credits'}
 						<span class="dim">on credits</span>
 					{/if}
-					{#if shell.gauges?.length}
+					{#if shell.tank === 'key'}
+						<span class="dim">{keyFuelWords(shell.spent_usd, shell.cap_usd)}</span>
+					{:else if shell.gauges?.length}
 						<FuelMarks gauges={shell.gauges} now={fuelNow} share={shell.initiative_share} />
+						{#if shell.state === 'stale'}
+							<span class="dim">stale</span>
+						{/if}
 					{:else if shell.state === 'unmetered' && !shell.error}
-						<span class="dim">unmetered</span>
+						<span class="dim">no usage readout</span>
 					{:else if shell.error}
 						<span class="fail">{shell.error}</span>
+					{/if}
+					{#if age}
+						<span class="dim">{age}</span>
 					{/if}
 				</span>
 			{/each}

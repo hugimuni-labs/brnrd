@@ -10,7 +10,11 @@ installed plugin), cache and state. It persists for the room's life, never tmp/.
 from __future__ import annotations
 
 import json
+import os
+import re
+import shutil
 import sqlite3
+import subprocess
 from contextlib import closing
 from pathlib import Path
 from urllib.parse import quote
@@ -18,8 +22,52 @@ from urllib.parse import quote
 from .loom.runtime.home import atomic_write
 
 DEFAULT_MODEL = "opencode-go/deepseek-v4.1-flash"
+#: The free models OpenCode answers on with no account and no card (probed 2026-12-16).
+FREE_MODEL = "opencode/deepseek-v4.1-flash-free"
+FREE_ALT_MODEL = "opencode/big-pickle"
 DEFAULT_KEY = "file: ~/.config/brnrd/opencode-go-key"
 BRIDGE_NAME = "brnrd.js"
+PINNED = "2.5.1"
+PINNED_SERIES = ("2", "5")
+
+
+def find_binary() -> str | None:
+    """The OpenCode CLI: ``BRNRD_OPENCODE_BIN``, then ``~/.opencode/bin/opencode``, then PATH."""
+    chosen = os.environ.get("BRNRD_OPENCODE_BIN")
+    if chosen:
+        return chosen
+    installed = Path.home() / ".opencode" / "bin" / "opencode"
+    if installed.is_file():
+        return str(installed)
+    return shutil.which("opencode")
+
+
+def binary() -> str:
+    """The OpenCode CLI, or SystemExit when it is not installed."""
+    found = find_binary()
+    if not found:
+        raise SystemExit("opencode binary not found (~/.opencode/bin/opencode)")
+    return found
+
+
+def probe_version(exe: str, env: dict | None = None) -> str:
+    """What ``<exe> --version`` says, or the reason it could not be read."""
+    try:
+        probe = subprocess.run([exe, "--version"], capture_output=True, text=True, env=env, timeout=15)
+        return (probe.stdout or probe.stderr or "").strip()
+    except (OSError, subprocess.SubprocessError) as exc:
+        return str(exc) or "unreadable version"
+
+
+def check_version(exe: str, env: dict | None = None) -> str:
+    """The guards rely on hook semantics verified on v2.5.1; refuse any other series."""
+    reported = probe_version(exe, env)
+    match = re.search(r"(\d+)\.(\d+)(?:\.(\d+))?", reported)
+    if not match or (match.group(1), match.group(2)) != PINNED_SERIES:
+        raise SystemExit(
+            f"bodies/opencode requires OpenCode 2.5.x (verified on {PINNED}); found {reported or 'no version'}"
+        )
+    return reported
 
 
 def xdg_root(room: Path | str) -> Path:
@@ -33,6 +81,20 @@ def model_ref(core: str) -> str | None:
     if not core:
         return None
     return core if "/" in core else f"opencode-go/{core}"
+
+
+def go_key(home) -> str:
+    """The OpenCode Go key source named in ``loom/providers.toml``, or ``""`` when none is configured."""
+    from .loom.runtime import providers
+    try:
+        return str(providers.settings(home, "opencode-go").get("key") or "").strip()
+    except Exception:  # noqa: BLE001 - a broken providers.toml is read as no key named
+        return ""
+
+
+def default_model(home) -> str:
+    """The free model on a home with no OpenCode Go key; the Go default when one is named."""
+    return DEFAULT_MODEL if go_key(home) else FREE_MODEL
 
 
 def key_expression(home) -> str:
@@ -60,22 +122,28 @@ def bridge_source() -> Path:
 
 
 def write_config(room: Path | str, home, core: str = "") -> Path:
-    """Write the room's opencode.json and install the bridge plugin; return the XDG root."""
+    """Write the room's opencode.json and install the bridge plugin; return the XDG root.
+
+    The ``providers`` block is written only when ``loom/providers.toml`` names an
+    OpenCode Go key: on a free-only home there is no key file to point at, and
+    OpenCode runs its free models with no account and no card.
+    """
     root = xdg_root(room)
     for sub in ("data", "config/opencode/plugins", "cache", "state"):
         (root / sub).mkdir(parents=True, exist_ok=True)
     config = {
         "$schema": "https://opencode.ai/config.json",
-        "model": model_ref(core) or DEFAULT_MODEL,
-        "providers": {
-            "opencode-go": {"settings": {"apiKey": key_expression(home)}},
-        },
+        "model": model_ref(core) or default_model(home),
         # Deny Code Mode's `execute` action: v2.5.1 then drops the Code Mode
         # instructions and offers its tools directly (docs/permissions: a deny
         # on execute removes Code Mode and lists its tools directly). The bridge
         # refuses every tool outside TOOL_MAP, so only the mapped ones can run.
         "permissions": [{"action": "execute", "resource": "*", "effect": "deny"}],
     }
+    if go_key(home):
+        config["providers"] = {
+            "opencode-go": {"settings": {"apiKey": key_expression(home)}},
+        }
     atomic_write(root / "config/opencode/opencode.json", json.dumps(config, indent=2) + "\n")
     text = bridge_source().read_text(encoding="utf-8")
     target = root / "config/opencode/plugins" / BRIDGE_NAME

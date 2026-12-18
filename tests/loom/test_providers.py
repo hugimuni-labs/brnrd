@@ -175,14 +175,17 @@ def test_a_keyed_provider_is_in_every_body_menu_without_its_key(tmp_path, monkey
     home = _menu_home(tmp_path, 'opencode-go.key = "env: GO_SOURCE"')
     cores = {"claude": ["opus", "sonnet"]}
     found = adapters.home_body_menu(home, cores)
-    assert found["choices"] == ["claude/opus", "claude/sonnet", "opencode-go"]
+    # Every installed bundled body in bodies/order is listed, with its default core.
+    assert found["choices"] == ["claude/opus", "agy", "claude/sonnet", "codex", "copilot", "grok",
+                                "opencode", "opencode-go", "vibe"]
     assert found["words"]["opencode-go"] == WORD
     # The snapshot the board and ``runtime body`` read carries the same choice.
     doc = bodies(SimpleNamespace(home=home, cores=cores, config=SimpleNamespace(body="")))
     assert doc["choices"] == found["choices"] and doc["words"]["opencode-go"] == WORD
     line = adapters.menu_line(home, cores=cores)
-    assert line == f"can run: claude/opus (default), claude/sonnet, {WORD}"
-    assert f"can run: claude/opus (default), {WORD}" in verbs_loom.body_lines(home, [], None)
+    assert line == f"can run: claude/opus (default), agy, claude/sonnet, codex, copilot, grok, opencode, {WORD}, vibe"
+    assert f"can run: claude/opus (default), agy, codex, copilot, grok, opencode, {WORD}, vibe" in \
+        verbs_loom.body_lines(home, [], None)
     assert WORD in _wake_catalog(home, [], "work", ("claude", ""))
     assert any(f"wake opencode-go: {WORD}" in text
                for text in _wake_lines(home, [], "work", ("claude", ""), None))

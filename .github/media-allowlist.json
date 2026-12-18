@@ -46,5 +46,9 @@
   "media/brand/bd/shots/readme-dark.png": {
     "max_bytes": 30000,
     "reason": "README header render in the GitHub dark theme, shown in the bd mark PR body"
+  },
+  "apps/ios/Brnrd/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png": {
+    "max_bytes": 165036,
+    "reason": "Required bundled iOS AppIcon asset compiled by Xcode; App Store Connect requires the opaque 1024px icon inside the app asset catalog."
   }
 }

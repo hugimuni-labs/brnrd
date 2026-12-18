@@ -121,9 +121,18 @@ def configured_providers(home) -> list[tuple[str, str]]:
 
 
 def installed(home, shell: str) -> bool:
-    """Can ``shell`` start here: its harness on PATH, and for a provider a key named."""
+    """Can ``shell`` start here: its harness on PATH, and for a provider a key named.
+
+    OpenCode is found by its install path too (``~/.opencode/bin/opencode``), so a
+    person who installed it through setup needs no PATH edit.
+    """
     import shutil
-    return shutil.which(harness(shell)) is not None and (shell not in PROVIDERS or configured(home, shell))
+    if shell == "opencode":
+        from brr.opencode_body import find_binary
+        found = find_binary() is not None
+    else:
+        found = shutil.which(harness(shell)) is not None
+    return found and (shell not in PROVIDERS or configured(home, shell))
 
 
 def body_env(provider: Provider, conf: dict[str, str], core: str) -> tuple[str, dict[str, str]]:
@@ -192,17 +201,34 @@ def price(model: str, usage: dict) -> float:
             + read * rate[3] + (usage.get("output_tokens") or 0) * rate[4]) / 1e6
 
 
-def spent_usd(home, name: str, since: float) -> float:
-    """What this provider's transcripts cost since ``since``, one price per request."""
+def spent_usd(home, name: str, since: float, *, windows=None) -> float:
+    """What this provider's transcripts cost since ``since``, one price per request.
+
+    ``windows`` optionally maps a transcript folder to the ``(start, end)``
+    spans that count (a key lease's span), so rows from an earlier plan run
+    in the same folder are left out.
+    """
     try:
         folders = set(_rooms_file(home, name).read_text(encoding="utf-8").splitlines())
     except OSError:
         return 0.0
     requests: dict[str, float] = {}
     for folder in map(Path, folders):
+        spans = (windows or {}).get(str(folder))
+        if spans:
+            cutoff = min(max(since, start) for start, _end in spans)
+
+            def counts(at, spans=spans):
+                return any(max(since, start) <= at and (end is None or at < end)
+                           for start, end in spans)
+        else:
+            cutoff = since
+
+            def counts(at, cutoff=cutoff):
+                return at >= cutoff
         for path in [*folder.glob("*.jsonl"), *folder.glob("*/subagents/*.jsonl")]:
             try:
-                if path.stat().st_mtime < since:
+                if path.stat().st_mtime < cutoff:
                     continue
                 lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
             except OSError:
@@ -214,7 +240,7 @@ def spent_usd(home, name: str, since: float) -> float:
                     row = json.loads(line)
                     message = row["message"]
                     at = datetime.fromisoformat(row["timestamp"].replace("Z", "+00:00")).timestamp()
-                    if at >= since and row.get("type") == "assistant":
+                    if counts(at) and row.get("type") == "assistant":
                         # A streamed request repeats; the last line has its totals.
                         requests[message["id"]] = price(str(message.get("model")), message["usage"])
                 except (ValueError, KeyError, TypeError, AttributeError):

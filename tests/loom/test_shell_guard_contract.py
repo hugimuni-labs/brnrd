@@ -48,6 +48,14 @@ def shell_payload(body, event):
         assert native["tool"] == "shell"
         assert 'shell: "Bash"' in (BODIES / "opencode" / "bridge.js").read_text()
         return {"tool_name": "Bash", "tool_use_id": native["id"], "tool_input": native["input"]}
+    if body == "copilot":
+        # The copilot body translates its native envelope before entering the shared jack.
+        fixture = Path(__file__).with_name("fixtures") / "copilot_hooks_captured.json"
+        native = json.loads(fixture.read_text())[f"{event}_bash"]
+        translate = runpy.run_path(str(BODIES / "copilot" / "hook"))["jack_payload"]
+        payload = translate(native["hook_event_name"], native)
+        assert payload["tool_input"]["command"] == native["tool_input"]["command"]
+        return payload
     if body != "agy":
         return SHELLS[body]
     # The agy body translates its native envelope before entering the shared jack.
