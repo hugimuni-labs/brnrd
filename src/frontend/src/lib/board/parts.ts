@@ -564,11 +564,24 @@ export class Store {
 		}
 	}
 
+	// Parts the index names that this store does not hold: evicted under the cache cap, or left out by a partial
+	// restore. A byte-equal index still syncs while any is missing (a frozen cloud snapshot never moves it). Beads
+	// stay out: they load lazily on the first press (loadBeads) and follow the index by patch, as on a cold board.
+	private missing(index: Index): boolean {
+		if (moved(index, this.held).fetch.length) return true;
+		for (const name of ['topics', 'unthreaded'])
+			if (index.parts[name] && this.held.get(name) !== index.parts[name]) return true;
+		return ['view/yours', 'view/work', 'view/made'].some(
+			(path) => !!index.parts[path] && this.held.get(path) !== index.parts[path]
+		);
+	}
+
 	// Bring every part to the index's hashes; true when anything changed. Thread parts load PARTS_AT_ONCE at a time;
 	// on a cold sync (nothing held yet) each arriving part is kept at once and `arrived` is told, so the board paints early.
 	async sync(arrived?: () => void): Promise<boolean> {
 		const index = (await this.get(`${BASE}/index`)) as Index;
-		if (this.index && JSON.stringify(this.index) === JSON.stringify(index)) return false;
+		if (this.index && JSON.stringify(this.index) === JSON.stringify(index) && !this.missing(index))
+			return false;
 		const { fetch, drop } = moved(index, this.held);
 		if (!this.index) this.cold = index;
 		const got = await inTurns(fetch, PARTS_AT_ONCE, async (n) => {
