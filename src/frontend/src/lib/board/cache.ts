@@ -14,8 +14,11 @@ const NAME = 'brnrd-board';
 const FLAG = 'board.cached';
 // When the held index was stored: a board painted from the cache with no network says how old it is (ios-app split).
 const AT = 'board.cachedAt';
-// Byte cap for the held parts; the oldest records are dropped first to stay under it.
-export const CACHE_MAX_BYTES = 8 * 1024 * 1024;
+// Byte cap for the held parts. Measured on this home's loopback board at 2026-12-18 02:12Z: index 214,068 B, 428
+// thread parts 18,739,227 B, topics 11,366 B, unthreaded 283,015 B, beads 3,564,730 B, 3 views (view/yours, work,
+// made) 332,738 B — 23,142,036 B (22.07 MiB) cached in all, with only those three view keys written. The cap leaves
+// today's board room to grow; the oldest records are dropped first once it is reached.
+export const CACHE_MAX_BYTES = 32 * 1024 * 1024;
 // At least this much is freed when a quota refusal forces a write to make room for itself.
 export const EVICT_MIN_BYTES = 1024 * 1024;
 const STAMP = 'x-brnrd-at';
@@ -62,21 +65,38 @@ const store = async () => {
 export const cached = () =>
 	typeof localStorage !== 'undefined' && localStorage.getItem(FLAG) === '1';
 
-// What the cache holds, with each record's size and write time, read from its headers or measured from the body.
-async function records(c: Cache): Promise<CacheRecord[]> {
+// What the cache holds, with each record's size and write time. A record written before the headers existed is
+// measured from its body once, and with `stampLegacy` rewritten with its age (0, the oldest) and size, so later
+// scans read headers only.
+async function records(c: Cache, stampLegacy = false): Promise<CacheRecord[]> {
 	const out: CacheRecord[] = [];
 	for (const req of await c.keys()) {
 		const res = await c.match(req);
 		if (!res) continue;
 		const stamp = Number(res.headers.get(STAMP));
+		const at = Number.isFinite(stamp) && stamp > 0 ? stamp : 0;
 		let bytes = Number(res.headers.get(SIZE));
-		if (!Number.isFinite(bytes) || bytes <= 0)
-			bytes = new TextEncoder().encode(await res.clone().text()).length;
-		out.push({
-			key: req.url,
-			bytes,
-			at: Number.isFinite(stamp) && stamp > 0 ? stamp : 0
-		});
+		if (!Number.isFinite(bytes) || bytes <= 0) {
+			const text = await res.clone().text();
+			bytes = new TextEncoder().encode(text).length;
+			if (stampLegacy) {
+				try {
+					await c.put(
+						req,
+						new Response(text, {
+							headers: {
+								'content-type': res.headers.get('content-type') || 'application/json',
+								[STAMP]: String(at),
+								[SIZE]: String(bytes)
+							}
+						})
+					);
+				} catch {
+					/* a full cache stays as it is */
+				}
+			}
+		}
+		out.push({ key: req.url, bytes, at });
 	}
 	return out;
 }
@@ -87,14 +107,21 @@ async function drop(c: Cache, keys: Set<string>): Promise<void> {
 }
 
 async function trim(c: Cache): Promise<void> {
-	const drop_ = evictions(await records(c), CACHE_MAX_BYTES);
-	await drop(c, new Set(drop_));
+	const dropped = evictions(await records(c, true), CACHE_MAX_BYTES);
+	await drop(c, new Set(dropped));
+}
+
+// Once per sync, after the index it names is written: trimming after every part would rescan the whole cache each
+// time, and every record from before the headers existed would be read body-first on every part.
+async function trimOnce(): Promise<void> {
+	const c = await store();
+	if (c) await trim(c);
 }
 
 // Free at least `needBytes` from the oldest records; a quota refusal retries its write after this.
-async function evict(c: Cache, needBytes: number): Promise<number> {
+async function evict(c: Cache, needBytes: number, stampLegacy = false): Promise<number> {
 	if (needBytes <= 0) return 0;
-	const oldest = oldestFirst(await records(c));
+	const oldest = oldestFirst(await records(c, stampLegacy));
 	let freed = 0;
 	const keys = new Set<string>();
 	for (const r of oldest) {
@@ -109,7 +136,7 @@ async function evict(c: Cache, needBytes: number): Promise<number> {
 // Make room for a write the browser refused: drop the oldest cached records (at least a megabyte) for the outbox.
 export async function evictOldest(needBytes = EVICT_MIN_BYTES): Promise<number> {
 	const c = await store();
-	return c ? evict(c, needBytes) : 0;
+	return c ? evict(c, needBytes, true) : 0;
 }
 
 // A path is a whole part when it has no query: a window (`?before=`) or a delta (`?since=`) is not.
@@ -132,7 +159,7 @@ async function remember(path: string, json: unknown): Promise<void> {
 	} catch {
 		// A quota refusal or a full store: evict the oldest records, then retry the write once.
 		try {
-			await evict(c, Math.max(bytes, EVICT_MIN_BYTES));
+			await evict(c, Math.max(bytes, EVICT_MIN_BYTES), true);
 		} catch {
 			/* nothing could be freed */
 		}
@@ -141,11 +168,6 @@ async function remember(path: string, json: unknown): Promise<void> {
 		} catch {
 			return; /* a full or refused cache is no cache */
 		}
-	}
-	try {
-		await trim(c);
-	} catch {
-		/* untrimmed, the cache still holds what it holds */
 	}
 	if (path === `${BASE}/index`) {
 		try {
@@ -173,6 +195,11 @@ export async function rememberIndex(index: Index): Promise<void> {
 	puts = [];
 	await Promise.all(parts);
 	await remember(`${BASE}/index`, index);
+	try {
+		await trimOnce();
+	} catch {
+		/* untrimmed, the cache still holds what it holds */
+	}
 }
 
 // The board's last loom line (`loom 14:49Z · 17 letters · as ada`), for the account page (desk-flow §4): brnrd.dev's

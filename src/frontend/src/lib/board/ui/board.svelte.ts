@@ -1258,25 +1258,30 @@ export class Board {
 		}
 	}
 	// The steps #drainOutbox takes for one letter — verify the account, upload its files, post it — with no queue
-	// and no stored copy, for a phone whose storage refuses the letter.
+	// and no stored copy, for a phone whose storage refuses the letter. The server folds a repeat by from_draft and
+	// body; the queue entry is dropped first anyway when one was committed before the queue write threw.
 	#direct(q: Queued) {
-		return directSend(q, {
-			base: BASE,
-			fetch: (...args) => fetch(...args),
-			upload: (file, owner) => this.#upload(file, owner),
-			post: (item, tokens) =>
-				this.post(
-					item.body,
-					{
-						...item.extra,
-						pressed_at: item.at,
-						...(tokens.length ? { files: tokens } : {})
-					},
-					item.owner,
-					item.typedBy ?? ''
-				),
-			offline
-		});
+		return removeQueued(q.owner, q.id)
+			.catch(() => undefined)
+			.then(() =>
+				directSend(q, {
+					base: BASE,
+					fetch: (...args) => fetch(...args),
+					upload: (file, owner) => this.#upload(file, owner),
+					post: (item, tokens) =>
+						this.post(
+							item.body,
+							{
+								...item.extra,
+								pressed_at: item.at,
+								...(tokens.length ? { files: tokens } : {})
+							},
+							item.owner,
+							item.typedBy ?? ''
+						),
+					offline
+				})
+			);
 	}
 	#upload(file: File, owner: string) {
 		return putFile(
