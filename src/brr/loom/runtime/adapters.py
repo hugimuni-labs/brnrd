@@ -842,9 +842,9 @@ def resolve_seat(home, facts, thread: str, default=("fake", "haiku"), text=None)
     pinned = next((value for key, value in reversed(list(_entries(text))) if key == "body"), None)
     if pinned:
         shell, core, tank = parse_choice(pinned)
-        reason = check_tank(home, shell, tank)
+        reason = core_refusal(shell, core) or check_tank(home, shell, tank)
         if reason:
-            raise ValueError(f"seat body {pinned!r}: {reason}")
+            raise ValueError(f"seat body {pinned!r}: {reason}; fix threads/{thread}/seat on self main")
         return _tank_boot(home, shell, core, "this thread's seat pin", tank)
     found = _preferences(home)[1]
     roles = [thread, "inbox"] if thread == home.main_thread() else [thread]

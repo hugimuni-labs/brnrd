@@ -2,6 +2,8 @@
 
 import json
 
+import pytest
+
 from test_wake import cli
 
 
@@ -68,3 +70,27 @@ def test_send_refuses_codex_core_on_a_chatgpt_login_and_opens_another_codex_choi
                  "--repo", "none", "--body", "codex/gpt-6.1-sol", "Other work"], env=env)
     assert other.returncode == 0, other.stderr
     assert (root / "self/threads/other-work/seat").read_text() == "body: codex/gpt-6.1-sol\nrepo: none\n"
+
+
+def test_a_seat_already_on_codex_core_is_refused_at_seat_read_on_a_chatgpt_login(tmp_path, monkeypatch):
+    from brr.loom.runtime import adapters
+    from brr.loom.runtime.home import Home
+    _codex_home(tmp_path, monkeypatch, "chatgpt")
+    home = Home(tmp_path / "home")
+    seat = "body: codex/core\nrepo: none\n"
+    with pytest.raises(ValueError, match=r"seat body 'codex/core'.*threads/work/seat"):
+        adapters.resolve_seat(home, [], "work", default=("fake", "haiku"), text=seat)
+
+
+def test_a_seat_on_another_codex_core_resolves_and_an_api_key_login_keeps_codex_core(tmp_path, monkeypatch):
+    from brr.loom.runtime import adapters
+    from brr.loom.runtime.home import Home
+    _codex_home(tmp_path, monkeypatch, "chatgpt")
+    home = Home(tmp_path / "home")
+    got = adapters.resolve_seat(home, [], "work", default=("fake", "haiku"),
+                                text="body: codex/gpt-6.1-sol\nrepo: none\n")
+    assert got[:2] == ("codex", "gpt-6.1-sol")
+    _codex_home(tmp_path, monkeypatch, "apikey")
+    got = adapters.resolve_seat(home, [], "work", default=("fake", "haiku"),
+                                text="body: codex/core\nrepo: none\n")
+    assert got[:2] == ("codex", "core")
