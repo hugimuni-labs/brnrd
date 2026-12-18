@@ -1436,7 +1436,7 @@ def write_reincarnate(room: Path, why: str, *, fresh: bool = False,
     if not why:
         raise PortError("molt: --why is empty")
     if body is not None:
-        from .adapters import body_label, menu_line, parse_choice, tank_refusal
+        from .adapters import body_label, core_refusal, menu_line, parse_choice, tank_refusal
         try:
             shell, core, tank = parse_choice(body)
         except ValueError as exc:
@@ -1446,7 +1446,7 @@ def write_reincarnate(room: Path, why: str, *, fresh: bool = False,
                 hint = ""
             raise PortError(f"molt: {exc}" + (f"; {hint}" if hint else "")) from exc
         try:
-            refusal = tank_refusal(home_of_room(Path(room)), shell, tank)
+            refusal = core_refusal(shell, core) or tank_refusal(home_of_room(Path(room)), shell, tank)
         except Exception:
             refusal = ""
         if refusal:

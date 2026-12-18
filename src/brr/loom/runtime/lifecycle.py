@@ -208,13 +208,13 @@ def open_thread(room: Path, thread: str, sender: str, text: str,
         raise PortError("send: a tainted strand cannot open a thread on main; "
                         f"send a clean letter to {home_of_room(room).main_thread()} instead")
     if body_choice is not None:
-        from .adapters import body_label, menu_line, parse_choice, tank_refusal
+        from .adapters import body_label, core_refusal, menu_line, parse_choice, tank_refusal
         try:
             shell, core, tank = parse_choice(body_choice)
         except ValueError as exc:
             hint = menu_line(home)
             raise PortError(f"send: --body {exc}" + (f"; {hint}" if hint else ""))
-        reason = tank_refusal(home, shell, tank)
+        reason = core_refusal(shell, core) or tank_refusal(home, shell, tank)
         if reason:
             raise PortError(f"send: --body {body_choice!r}: {reason}")
         body_choice = body_label(shell, core, tank)
