@@ -188,7 +188,9 @@ def test_no_mark_no_crossing(walled):
     # Asking to leave the wall without a mark is refused, and the refusal says how to mark.
     out = _out(jack.execute("pre", place, _bash("curl https://x.example", dangerouslyDisableSandbox=True)))
     assert out["permissionDecision"] == "deny"
-    assert "BRNRD_SAY=\"reach · what · for · back\"" in out["permissionDecisionReason"]
+    reason = out["permissionDecisionReason"]
+    assert "Fix:" in reason and "reach · what · for · back" not in reason
+    assert "  e.g. BRNRD_SAY=" in reason and reason.count("e.g.") == 1
     # A sentence that is no mark is refused too: the old door sentence names no reach.
     out = _out(jack.execute("pre", place, _bash('BRNRD_SAY="pushing it, he asked" gh pr merge 3')))
     assert out["permissionDecision"] == "deny" and "opens with its reach" in out["permissionDecisionReason"]

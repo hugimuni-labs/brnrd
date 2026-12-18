@@ -48,10 +48,14 @@ FILE_WRITES = {"Edit", "MultiEdit", "Write", "NotebookEdit"}
 LOOKS = {"WebFetch": "url", "WebSearch": "query"}
 ONE_SHOT = "mark.json"
 
-FORM = ('mark it: prefix the command with BRNRD_SAY="reach · what · for · back": '
-        'reach is look, change or final; a look needs only the word (BRNRD_SAY=look); '
-        'a change names the thing and how it is put back; a final act names the thing '
-        'and the letter it serves')
+LOOK_EXAMPLE = 'BRNRD_SAY="look · git fetch origin" git fetch origin'
+CHANGE_EXAMPLE = 'BRNRD_SAY="change · the file · l-3 · restore it" <command>'
+FINAL_EXAMPLE = 'BRNRD_SAY="final · the letter · l-12" <command>'
+
+
+def _fix(why: str, fix: str, example: str) -> str:
+    """One problem, one fix, one example line."""
+    return f"{why}. Fix: {fix}\n  e.g. {example}"
 
 
 @dataclass(frozen=True)
@@ -73,30 +77,37 @@ class Mark:
 def parse(text: str | None, *, what: str = "", owed: tuple[str, ...] = ()) -> tuple[Mark | None, str]:
     """``(mark, "")``, or ``(None, why)`` for a sentence that is no mark. Never raises."""
     if text is None or not text.strip():
-        return None, "no mark"
+        return None, _fix("no mark", "put a mark before the command", LOOK_EXAMPLE)
     fields = _SEP.split(text.strip(), maxsplit=3)
     head = fields[0].strip()
     word = head.split()[0].lower() if head.split() else ""
     reach = word if word in REACHES else "final" if _FINAL.search(head) else ""
     if not reach:
-        return None, f"a mark opens with its reach (look, change or final), not {head[:40]!r}"
+        return None, _fix(f"a mark opens with its reach (look, change or final), not {head[:40]!r}",
+                          "start the mark with look, change or final", LOOK_EXAMPLE)
     fields += [""] * (4 - len(fields))
     _, given_what, given_for, back = (f.strip() for f in fields)
     inferred = []
     if not given_what:
         if reach != "look":
-            return None, f"a {reach} mark names the thing it touches"
+            return None, _fix(f"a {reach} mark names the thing it touches",
+                              f"name the thing after {reach}",
+                              CHANGE_EXAMPLE if reach == "change" else FINAL_EXAMPLE)
         given_what, inferred = what, inferred + ["what"]
     if not given_for:
         if reach == "final":
-            return None, "a final mark names the letter or standing sentence it serves"
+            return None, _fix("a final mark names the letter or standing sentence it serves",
+                              "cite the owner's letter id after the thing", FINAL_EXAMPLE)
         given_for, inferred = " ".join(owed), inferred + ["for"]
     if reach == "change" and back.lower() in _NONE:
-        return None, "a change says how it is put back; if it cannot be, it is final"
+        return None, _fix("a change says how it is put back; if it cannot be, it is final",
+                          "add how it is put back as the last field", CHANGE_EXAMPLE)
     if reach == "final" and re.search(r"\bdraft:", given_for):
-        return None, "a draft cannot authorize a final act"
+        return None, _fix("a draft cannot authorize a final act",
+                          "cite the person's letter itself", FINAL_EXAMPLE)
     if reach == "final" and back.lower() not in _NONE:
-        return None, f"a final act has no way back; if {back!r} puts it back, it is a change"
+        return None, _fix(f"a final act has no way back; if {back!r} puts it back, it is a change",
+                          "mark it change and say how it is put back", CHANGE_EXAMPLE)
     if reach != "change":
         back = ""
     return Mark(reach, given_what, given_for, back, tuple(inferred)), ""
@@ -350,12 +361,14 @@ def judge(payload: dict, room: Path, owed: tuple[str, ...] = (), walled: bool | 
             found = _ASSIGN.search(command.split("<<", 1)[0])
             mark, why = parse(said, what=program(command[found.end():] if found else command), owed=owed)
             if mark is None:
-                return Decision("refuse" if walled else "pass", None, f"{why}. {FORM}")
+                return Decision("refuse" if walled else "pass", None, why)
             return Decision("lift" if walled else "pass", mark)
         if loom_verbs_only(command):
             return Decision("lift" if walled else "pass")
         if walled and args.get("dangerouslyDisableSandbox"):
-            return Decision("refuse", None, "this call asks to leave the wall without a mark. " + FORM)
+            return Decision("refuse", None, _fix(
+                "this call asks to leave the wall without a mark",
+                "drop dangerouslyDisableSandbox or mark the call", LOOK_EXAMPLE))
         # The sandbox block cannot shut the board's port and leave the audit socket: allowLocalBinding
         # is the whole of localhost, and both are ports on 127.0.0.1. A call that names the board is
         # outside, read from the command, and a mark is what lets it run.
@@ -368,8 +381,10 @@ def judge(payload: dict, room: Path, owed: tuple[str, ...] = (), walled: bool | 
         path = str(args.get("file_path") or args.get("notebook_path") or "")
         if _inside(path, room):
             return Decision("pass")
-        return Decision("refuse", None, f"{tool} writes outside the room ({path}). "
-                        "Do it through a shell call with a mark: " + FORM)
+        return Decision("refuse", None, _fix(
+            f"{tool} writes outside the room ({path})",
+            "write it through a marked shell command",
+            f'BRNRD_SAY="change · {path} · l-3 · restore it" <command>'))
     if tool in LOOKS:
         # The host for a fetch, nothing for a search: the query is the call's argument.
         what = host(str(args.get("url") or "")) if tool == "WebFetch" else ""
@@ -378,8 +393,11 @@ def judge(payload: dict, room: Path, owed: tuple[str, ...] = (), walled: bool | 
         said = _one_shot(room)
         mark, why = parse(said, what=tool, owed=owed)
         if mark is None:
-            return Decision("refuse", None, f"{tool} reaches a service and has no place for a mark ({why}). "
-                            'Give it one first: `brnrd runtime mark "reach · what · for · back"`, then call it again.')
+            problem = "no mark" if said is None else why.splitlines()[0].partition(". Fix:")[0]
+            return Decision("refuse", None, _fix(
+                f"{tool} reaches a service and has no place for a mark ({problem})",
+                "store one for this call with brnrd runtime mark",
+                'brnrd runtime mark "look · the Docs page"'))
         return Decision("pass", mark)
     return Decision("pass")
 
@@ -420,9 +438,8 @@ def wall_hit(payload: dict) -> bool:
     return bool(_WALL_WORDS.search(text) or "<sandbox_violations>" in out)
 
 
-HIT = ("the wall held this call: it reaches outside the room (the network, or a write elsewhere). "
-       "If it should, run it again with a mark: BRNRD_SAY=\"reach · what · for · back\" <command>; "
-       "a look needs only BRNRD_SAY=look.")
+HIT = _fix("the wall held this call: it reaches outside the room",
+           "run it again prefixed with BRNRD_SAY", LOOK_EXAMPLE)
 
 
 def door_refusal(room: Path | str | None = None, look: bool = False) -> str | None:
@@ -433,27 +450,27 @@ def door_refusal(room: Path | str | None = None, look: bool = False) -> str | No
         return None
     mark, why = parse(os.environ.get(SAY))
     if mark is not None and mark.reach == "look" and not look:
-        return ("refused at the door: this act is never a look (a letter sent, a branch pushed, "
-                "a forge act done): mark it change or final, naming the thing and the letter it serves")
+        return _fix("refused at the door: this act is never a look",
+                    "mark it change or final", FINAL_EXAMPLE)
     if mark is not None:
         if mark.reach != "final":
             return None
         room = room or os.environ.get("BRNRD_ROOM")
         if not room:
-            return "refused at the door: a final act needs its room to find the person's letter (BRNRD_ROOM is unset)"
+            return _fix("refused at the door: a final act needs its room to find the person's letter (BRNRD_ROOM is unset)",
+                        "run it from the room", FINAL_EXAMPLE)
         from .grants import final
         granted, line = final(Path(room), mark.what, mark.for_)
-        return None if granted else "refused at the door: " + line
-    return (f"refused at the door: {why}. This act leaves the room: "
-            'prefix it with BRNRD_SAY="reach · what · for · back" (e.g. '
-            'BRNRD_SAY="final · letter to Ada · l-12"), then run it again.')
+        return None if granted else "refused at the door: " + line.removeprefix("refused: ")
+    problem = "no mark" if why.startswith("no mark") else why.splitlines()[0].partition(". Fix:")[0]
+    return _fix(f"refused at the door: {problem}", "prefix the command with a mark", FINAL_EXAMPLE)
 
 
 def give(room: Path, text: str) -> str:
     """``brnrd runtime mark "…"``: a one-shot mark for the next MCP call. Returns what was kept."""
     mark, why = parse(text)
     if mark is None:
-        raise ValueError(f"{why}. {FORM}")
+        raise ValueError(why)
     path = room / "port" / ONE_SHOT
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"mark": text}) + "\n")

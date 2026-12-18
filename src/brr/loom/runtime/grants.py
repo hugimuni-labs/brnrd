@@ -210,18 +210,6 @@ def _named_ids(facts: list, words: set[str]) -> set[str]:
     return named
 
 
-def owner_candidates(facts: list, owner: set[str], cited: str) -> str:
-    """The three owner letters closest to ``cited``, one per line with their first words."""
-    from .ids import candidate_lines, closest, letter_pool
-    pool = letter_pool({str(f.data.get("id", f.id)): f for f in facts
-                        if f.kind == "letter" and str(f.data.get("from") or "") in owner})
-    if not pool:
-        return ""
-    words = [w for w in re.split(r"[\s,]+", cited or "") if w]
-    near = closest(words[-1] if words else "", pool)
-    return "\nclosest letters of the owner's:\n" + candidate_lines(near, pool)
-
-
 def record(home, strand: str, gen: int | None, thread: str, cls: str, target: str, grant: Grant) -> Fact:
     from .ledger import append
     from .home import mint
@@ -265,20 +253,20 @@ def judge(room: Path, what: str, cited: str) -> Judged:
     who = " or ".join(sorted(o.partition(":")[2] for o in owner)) or "the owner"
     if unknown:
         return Judged(False, (f"refused: {what} cannot be undone, and " + ", ".join(f"grant:{i}" for i in unknown)
-                              + " names no standing grant (one written with `grant --re <letter> --quote` "
-                              "from a person's letter, not dropped). `brnrd runtime grant --list` shows them."), what)
+                              + " names no standing grant. Fix: cite a standing grant from `brnrd runtime grant --list`\n"
+                              "  e.g. brnrd runtime grant --list"), what)
     grant = letter_for(facts, cited, owner,
                        standing=standing_words(home.root / "self", cited, owner) | by_grant)
     if grant is None:
-        return Judged(False, (f"refused: {what} cannot be undone, and {cited or 'its mark'} names no letter of {who}'s "
-                              f"(a bare number names only a letter of the last {RECENT_DAYS} days; an older one, "
-                              f"its full id, or `agreement#<section>` when the owner's agreement cites it). Ask: `brnrd runtime ask \"{what}?\" --for <w-id> --rec \"yes\"`; "
-                              f"the person's answer is the letter the mark then cites.")
-                       + owner_candidates(facts, owner, cited), what)
+        return Judged(False, (f"refused: {what} cannot be undone, and {cited or 'its mark'} names no letter of {who}'s. "
+                              f"Fix: ask the person with `brnrd runtime ask \"{what}?\" --for <w-id> --rec \"yes\"`, "
+                              f"or cite their letter id (or `agreement#<section>`)\n"
+                              f"  e.g. brnrd runtime ask \"{what}?\" --for <w-id> --rec \"yes\""), what)
     scopes = mcp_scopes(what)
     if scopes and not set(scopes).intersection(line.strip() for line in grant.words.splitlines()):
-        return Judged(False, f"refused: {grant.letter} does not cover this MCP act. Ask for one scope line:\n"
-                      + "\n".join(scopes), what)
+        return Judged(False, (f"refused: {grant.letter} does not cover this MCP act. "
+                              f"Fix: ask the person for a letter with the scope line `{scopes[0]}`\n"
+                              f"  e.g. {scopes[0]}"), what)
     return Judged(True, f"granted: {what} (final) by {grant.said()}", what, grant)
 
 

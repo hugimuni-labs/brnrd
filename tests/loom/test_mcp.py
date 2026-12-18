@@ -70,7 +70,9 @@ def test_mcp_cli(tmp_path, monkeypatch, capsys, reviewed_source):
     assert "names a key" in run("tools", "growth/keyed", expected=1).err
     args_file.write_text('{"text":"private echo"}')
     refusal = run("call", pin, "echo", "--input", str(args_file), expected=1).err
-    assert refusal.splitlines()[1:3] == [f"mcp use {pin}", f"mcp call {pin} echo"]
+    # One fix with one example line: the broader scope is the one asked for.
+    assert refusal.count("mcp use") == 1 and f"`mcp use {pin}`" in refusal
+    assert "Ask for one scope line" not in refusal and refusal.count("e.g.") == 1
 
     owner_letter(home, "p-test/other", f"mcp use growth/echo@{'0' * 40}")
     owner_letter(home, "p-test/echo", f"mcp call {pin} echo")
