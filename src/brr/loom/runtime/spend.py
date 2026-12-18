@@ -295,6 +295,10 @@ def allocation(facts, thread: str, opener: str, writers: dict[str, str], default
     # table), not once per body boundary: a one-slot cache keyed on the ledger's
     # length missed at every renewal and at every other body's thread.
     parents = {opener.removeprefix("thread:"), door}
+    from .ledger import LedgerView
+    if isinstance(facts, LedgerView):
+        from .threadviews import read
+        return read(facts).allocation(thread, parents, writers, default)
     return cached_projection(facts, "allocation", (thread, opener, default, door),
                              lambda letters: _allocation(letters, thread, parents, writers, default),
                              kinds=("letter", "lease"))

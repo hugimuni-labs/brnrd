@@ -14,6 +14,9 @@ One line a minute, prefix ``gauge:``::
 ``tick``, ``board`` (a whole board step), ``recompute`` (the board's compute inside it), ``scan`` (every
 ``LedgerReader._scan``, any thread) and ``append`` (ledger writes by this process) are ``count/ms`` over the
 window, the ms being the CPU of the thread that ran each (:mod:`.tally`). A zero is printed as a zero.
+``tick_wall_max`` separately measures the maximum completed tick wall time
+since the previous gauge read, including time blocked or descheduled. It is
+not the CPU total. An unfinished tick cannot report until it returns.
 A second line, ``gauge: steps ...``, names the rest in the same form, biggest first, those at 1ms or more:
 ``step.<name>`` is one guarded step of the loop, ``tick.<stage>`` a stage of ``tick_once`` (stage ms add to
 ``tick``), ``rc.<stage>`` a stage of the board's ``compute`` (they add to ``recompute``).
@@ -141,10 +144,12 @@ class Gauge:
     """One ``gauge:`` line a minute; call :meth:`step` from the loop, cheap between lines."""
 
     def __init__(self, log, bodies, clock=time.monotonic, usage=used, threads=thread_cpu, every: float = EVERY,
-                 cost=time.thread_time, tallies=snapshot):
+                 cost=time.thread_time, tallies=snapshot, wall_max=None):
         self.log, self.bodies, self.clock, self.usage, self.threads = log, bodies, clock, usage, threads
         self.every, self.cost, self.tallies = every, cost, tallies
-        self.last: tuple[float, float, dict | None, dict] | None = None
+        from .tally import take_wall_max
+        self.wall_max = wall_max or take_wall_max
+        self.last: tuple[float, float, dict | None, dict, float] | None = None
 
     def step(self) -> None:
         now = self.clock()
@@ -152,7 +157,7 @@ class Gauge:
             return
         try:
             started = self.cost()
-            reading = (now, self.usage(), self.threads(), self.tallies())
+            reading = (now, self.usage(), self.threads(), self.tallies(), self.wall_max())
             spent = self.cost() - started
             if self.last is not None:
                 self._say(self.last, reading, spent)
@@ -179,7 +184,10 @@ class Gauge:
         except Exception:  # noqa: BLE001
             pass
         line += "; " + " ".join(self._work(before[3], after[3]))
-        self.log(f"{line}; read {spent * 1000:.1f}ms")
+        line += f"; read {spent * 1000:.1f}ms"
+        if len(after) > 4:
+            line += f"; tick_wall_max {after[4] * 1000:.1f}ms"
+        self.log(line)
         if steps := self._steps(before[3], after[3]):
             self.log(f"gauge: steps {steps}")
 

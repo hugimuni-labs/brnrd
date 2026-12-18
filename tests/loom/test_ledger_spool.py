@@ -418,3 +418,19 @@ def test_direct_rollback_threads_share_one_index_and_distinct_clocks(tmp_path, m
     assert len(ledger._writer_indexes) == 1
     assert len({f.hlc for f in facts}) == 16
     assert {f.id for f in ledger.read_facts(home)} == {f.id for f in facts}
+
+
+def test_checkpoint_failure_does_not_stop_fact_commit(tmp_path, monkeypatch):
+    from brr.loom.runtime.threadviews import Checkpointer
+    def fail(*args, **kwargs):
+        raise ValueError('bad view hint')
+    monkeypatch.setattr(Checkpointer, 'step', fail)
+    home = Home(tmp_path, install='aaaa')
+    writer = Writer(home).start()
+    try:
+        stored = append(home, Fact(kind='note', by='loom:aaaa', id='still-committed'))
+        assert stored in read_facts(home)
+        assert writer.error is None
+        assert 'view-checkpoint: failed: ValueError: bad view hint' in (home.root / 'loom/loom.log').read_text()
+    finally:
+        writer.close()

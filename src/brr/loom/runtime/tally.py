@@ -15,6 +15,7 @@ import time
 
 _lock = threading.Lock()
 _rows: dict[str, list[float]] = {}
+_wall_max: dict[str, float] = {}
 
 
 def add(name: str, cpu: float) -> None:
@@ -58,8 +59,15 @@ def counted(name: str):
     def wrap(fn):
         @functools.wraps(fn)
         def run(*args, **kwargs):
-            with probe(name):
-                return fn(*args, **kwargs)
+            started = time.monotonic() if name == "tick" else None
+            try:
+                with probe(name):
+                    return fn(*args, **kwargs)
+            finally:
+                if started is not None:
+                    elapsed = time.monotonic() - started
+                    with _lock:
+                        _wall_max[name] = max(_wall_max.get(name, 0.0), elapsed)
         return run
     return wrap
 
@@ -67,3 +75,9 @@ def counted(name: str):
 def snapshot() -> dict[str, tuple[int, float]]:
     with _lock:
         return {name: (int(row[0]), row[1]) for name, row in _rows.items()}
+
+
+def take_wall_max(name="tick") -> float:
+    """Maximum completed call wall time since the gauge's previous read."""
+    with _lock:
+        return _wall_max.pop(name, 0.0)

@@ -1,0 +1,177 @@
+"""Checkpoint and incremental hot views must equal independent replay."""
+import random
+
+from brr.daemon2.facts import Fact, union
+from brr.loom.runtime.home import Home
+from brr.loom.runtime.ledger import LedgerView, LedgerReader
+from brr.loom.runtime.loom import _uncached_wake_choice_full, _wake_selection_full
+from brr.loom.runtime.project import sender_threads
+from brr.loom.runtime.spend import _allocation, allocation
+from brr.loom.runtime.threadviews import read, Checkpointer
+
+
+def event(n, kind, **data):
+    return Fact(kind=kind, by='loom:aaaa', id=f'event:{n}',
+                hlc=(n, 0, 'aaaa'), at='2026-01-01T00:00:00+00:00', data=data)
+
+
+def assert_oracle(view):
+    rows = list(view)
+    writers = sender_threads(view)
+    for thread in ('work', 'other'):
+        assert _wake_selection_full(view, thread) == _uncached_wake_choice_full(rows, thread)
+        for parent in ('parent', 'other', 'absent'):
+            for default in (0, 1000):
+                assert allocation(view, thread, f'thread:{parent}', writers, default) == _allocation(
+                    rows, thread, {parent, None}, writers, default)
+
+
+def stream():
+    rng = random.Random(3251)
+    for n in range(1, 150):
+        thread = rng.choice(['work', 'other'])
+        kind = rng.choice(['lease', 'letter', 'body.moved', 'reincarnate', 'letter.disposed'])
+        if kind == 'lease':
+            yield event(n, kind, thread=thread, strand='s-' + thread, gen=rng.randrange(3))
+        elif kind == 'letter':
+            yield event(n, kind, to='thread:' + thread, **{'from': 's-other'},
+                        budget=rng.choice([None, 0, 100, 2000]), budget_sets=rng.choice([True, False]))
+        elif kind == 'body.moved':
+            yield event(n, kind, thread=thread, to_shell='codex', to_core='', funding='plan')
+        elif kind == 'reincarnate':
+            yield event(n, kind, strand='s-' + thread, gen=rng.randrange(3),
+                        body=rng.choice(['claude/sonnet', 'invalid/body/x', '']))
+        else:
+            yield event(n, kind, dispositions=[{'thread': thread, 'body': 'claude/opus',
+                                              'continuation': rng.choice([True, False])}])
+
+
+def test_every_tail_matches_both_replay_oracles():
+    view = LedgerView()
+    for fact in stream():
+        view.append(fact)
+        assert_oracle(view)
+
+
+def test_checkpoint_roundtrip_tail_and_late_import(tmp_path):
+    home = Home(tmp_path, install='aaaa')
+    rows = list(stream())
+    first = LedgerView(rows[:90])
+    state = read(first)
+    checkpoint = state.checkpoint(home, {'aaaa/log.jsonl': {'offset': 123, 'clock_upper_bound': [90, 0, 'aaaa']}})
+    restored = LedgerView(union(rows[:90], [checkpoint]))
+    assert read(restored).restored == 2
+    assert_oracle(restored)
+    for fact in rows[90:]:
+        restored.append(fact)
+        assert_oracle(restored)
+    # Imported peer fact sorts before the checkpoint's prefix: restore is refused.
+    older = event(0, 'letter', to='thread:work', **{'from': 's-other'}, budget=500)
+    restored.append(older)
+    assert read(restored).restored == 0
+    assert_oracle(restored)
+
+
+def test_checkpoint_invalidated_by_resolved_cause_and_duplicate_winner(tmp_path):
+    home = Home(tmp_path, install='aaaa')
+    first = event(10, 'lease', thread='work', strand='s-work', gen=1)
+    later = event(20, 'body.moved', thread='work', to_shell='codex', to_core='')
+    later = Fact(**{**later.__dict__, 'after': ('missing',)})
+    view = LedgerView(union([first, later]))
+    checkpoint = read(view).checkpoint(home, {})
+    cause = Fact(kind='letter', by='loom:aaaa', id='missing', hlc=(30, 0, 'peer'),
+                 data={'to': 'thread:work', 'from': 's-other', 'budget': 50})
+    repaired = LedgerView(union([first, later, checkpoint, cause]))
+    assert read(repaired).restored == 0
+    assert_oracle(repaired)
+    winner = Fact(**{**first.__dict__, 'hlc': (5, 0, 'peer')})
+    repaired = LedgerView(union([first, later, checkpoint, winner]))
+    assert read(repaired).restored == 0
+    assert_oracle(repaired)
+
+
+def test_marked_budget_sets_unmarked_adds_after_checkpoint(tmp_path):
+    home = Home(tmp_path, install='aaaa')
+    rows = [event(1, 'lease', thread='parent', strand='s-other', gen=1),
+            event(2, 'letter', to='thread:work', **{'from': 's-other'}, budget=1000)]
+    view = LedgerView(rows)
+    checkpoint = read(view).checkpoint(home, {})
+    rows += [checkpoint, event(3, 'letter', to='thread:work', **{'from': 's-other'}, budget=2000),
+             event(4, 'letter', to='thread:work', **{'from': 's-other'}, budget=500, budget_sets=True),
+             event(5, 'letter', to='thread:work', **{'from': 's-other'}, budget=100)]
+    view = LedgerView(union(rows))
+    assert allocation(view, 'work', 'thread:parent', sender_threads(view), 1) == 600
+    assert_oracle(view)
+
+
+def test_writer_publishes_shared_frontier_and_only_tail_is_applied(tmp_path):
+    home = Home(tmp_path, install='aaaa')
+    # Historical fixtures include the legacy minimal shape; read compatibility
+    # is intentionally wider than today's new-fact admission schema.
+    import json
+    (home.facts_dir() / 'historical.jsonl').write_text(''.join(
+        json.dumps(f.row()) + '\n' for f in list(stream())[:50]))
+    publisher = Checkpointer(home)
+    publisher.step(force=True)
+    view = LedgerReader().refresh(home)
+    state = read(view)
+    assert state.restored == 2
+    assert_oracle(view)
+    checkpoints = view.by_kind['view.checkpoint']
+    assert len(checkpoints) == 1
+    assert checkpoints[0].data['frontier']
+    assert set(checkpoints[0].data['threads']) == {'work', 'other'}
+    old_count = state.count
+    view.append(event(500, 'letter', to='thread:work', **{'from': 's-other'}, budget=12))
+    assert read(view).count == old_count + 1
+    assert_oracle(view)
+
+
+def test_checker_detects_and_repairs_valid_shape_wrong_state(tmp_path):
+    import json
+    from brr.loom.runtime.threadviews import check
+    home = Home(tmp_path, install='aaaa')
+    rows = list(stream())[:50]
+    (home.facts_dir() / 'historical.jsonl').write_text(''.join(json.dumps(f.row()) + '\n' for f in rows))
+    view = LedgerView(union(rows))
+    checkpoint = read(view).checkpoint(home, {})
+    checkpoint.data['threads']['work']['manual'] = [999, ['codex', '', ''], 'wake word']
+    from brr.loom.runtime.ledger import append
+    append(home, checkpoint)
+    result = check(home)
+    assert result['repaired'] and result['mismatched_threads'] == ['work']
+    assert check(home)['mismatched_threads'] == []
+
+
+def test_malformed_checkpoint_is_ignored_and_shared_read_is_thread_safe(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    home = Home(tmp_path, install='aaaa')
+    view = LedgerView(list(stream()))
+    checkpoint = read(view).checkpoint(home, {})
+    checkpoint.data['threads']['work']['move'] = [1]
+    restored = LedgerView(union(list(view), [checkpoint]))
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        answers = list(pool.map(lambda _: read(restored).wake('work'), range(20)))
+    assert all(a == _uncached_wake_choice_full(list(view), 'work') for a in answers)
+    assert read(restored).restored == 1  # the uncorrupted other thread may restore
+
+
+def test_nightly_due_survives_restart_and_audit_publishes_next_due(tmp_path, monkeypatch):
+    import json
+    from brr.loom.runtime import threadviews
+    home = Home(tmp_path, install='aaaa')
+    (home.facts_dir() / 'historical.jsonl').write_text(''.join(
+        json.dumps(f.row()) + '\n' for f in list(stream())[:50]))
+    publisher = Checkpointer(home)
+    publisher.step(force=True)
+    due = publisher.next_check
+    restarted = Checkpointer(home)
+    restarted.step()
+    assert restarted.next_check == due
+    monkeypatch.setattr(threadviews.time, 'time', lambda: due + 1)
+    restarted.audit()
+    assert restarted.next_check == due + 1 + 86400
+    assert 'ledger-check:' in (home.root / 'loom/loom.log').read_text()
+    again = Checkpointer(home)
+    again.step()
+    assert again.next_check == restarted.next_check

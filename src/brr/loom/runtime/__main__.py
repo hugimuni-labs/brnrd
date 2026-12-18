@@ -6,6 +6,7 @@ import importlib
 import sys
 
 VERBS = {
+    "ledger": ("threadviews", "main"),
     "audit": ("audit", "main"),
     "scars": ("scars", "main"),
     "where": ("service", "cmd_where"),
