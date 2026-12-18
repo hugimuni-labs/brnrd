@@ -18,6 +18,42 @@ from brr.loom.runtime.wake import poke_drop
 FETCH_MAX = 20 * 2**20
 
 
+def wake_commands(home=None):
+    """Telegram's command menu: the switch commands, with this home's bodies listed."""
+    import os
+    from brr.loom.runtime.adapters import default_body, home_body_menu
+    from brr.loom.runtime.home import Home
+    if home is None:
+        root = os.environ.get('BRNRD_HOME')
+        if not root:
+            return []
+        home = Home(root)
+    try:
+        fallback = default_body(home)
+    except Exception:
+        fallback = ""
+    found = home_body_menu(home, {}, fallback=fallback)
+    choices = ", ".join(found.get("choices") or [])
+    said = ("Switch the body brnrd runs now: /wake <body>"
+            + (f". Choices: {choices}" if choices else ""))
+    return [
+        {"command": "wake", "description": said if len(said) <= 256 else said[:253].rstrip() + "..."},
+        {"command": "molt", "description":
+         "Restart or switch brnrd's body now: /molt <shell>/<core>[@key], for example /molt claude/opus@key"},
+    ]
+
+
+def publish_commands():
+    """Put the wake commands in the bot's menu; a failed call never stops the poll."""
+    menu = wake_commands()
+    if not menu:
+        return
+    try:
+        call('setMyCommands', dict(commands=menu), timeout=15)
+    except Exception as exc:
+        print(f'telegram: command menu not set: {exc}', file=sys.stderr)
+
+
 def receive(drop, update, more=()):
     """One letter from an update, with the files of ``more``: the rest of its album."""
     parsed = parse_update(update)
@@ -109,4 +145,5 @@ if __name__ == '__main__':
     signal.signal(signal.SIGINT, lambda *_: stop.set())
     drop = Path(sys.argv[1])
     drop.mkdir(parents=True, exist_ok=True)
+    publish_commands()
     poll(drop, stop)

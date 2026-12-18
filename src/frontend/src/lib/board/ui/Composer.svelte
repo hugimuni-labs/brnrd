@@ -6,7 +6,13 @@
 	import DraftComments from './DraftComments.svelte';
 	import Face from './Face.svelte';
 	import { tick, untrack } from 'svelte';
-	import { composerPlaceholder, deskSwitch, switchLabel } from '../composerSwitch.ts';
+	import {
+		awakeWords,
+		composerPlaceholder,
+		deskSwitch,
+		switchChoices,
+		switchLabel
+	} from '../composerSwitch.ts';
 	// One write box on the screen at every width (board-lens, his rule 1): it always says "to brnrd" and never follows
 	// the screen. `thread` is set where the box stands under a thread (a phone's sheet, or a narrow desktop's thread
 	// column): there the thread's dot is lit until he drops it. What a message is about is a dot (rule 2): a stub and
@@ -50,6 +56,18 @@
 			strands: openThreadInfo?.strands
 		})
 	);
+	// The switch on the pill: who is awake on the open thread, on which fuel, how much is left, and one press on a
+	// choice sends /wake <body> to that thread (the loom answers it, awake or not).
+	let switchOpen = $state(false);
+	const choices = $derived(switchChoices(b.model?.bodies?.choices, b.model?.fuel));
+	const awake = $derived(
+		awakeWords({
+			seat: openThreadInfo?.seat,
+			strands: openThreadInfo?.strands,
+			fuel: b.model?.fuel
+		})
+	);
+	const switchLine = $derived(awake.words || 'body');
 	const callLine = (wish: string | null) =>
 		wish ? b.lists.asks.find(({ call }) => call.wish === wish)?.call.line : undefined;
 	// What the dot is on, in words for a screen reader and the x's title only: never a row on the screen.
@@ -486,21 +504,57 @@
 						}
 					: undefined}>to brnrd</label
 			>
-			{#if toSwitch}<button
-					type="button"
-					class="to-thread"
-					aria-pressed={toSwitch.pressed}
-					style:--t={threadColour(toSwitch.thread)}
-					title={toSwitch.pressed
-						? 'Press again to write to brnrd'
-						: 'Write to ' + toSwitch.thread + ' only'}
-					disabled={b.enqueuing}
-					onclick={() => {
-						if (toSwitch.pressed) b.dropAbout();
-						else b.talkAbout(toSwitch.thread);
-						ta?.focus();
-					}}>{switchLabel(toSwitch)}</button
-				>{/if}
+			{#if toSwitch}<span class="to-switch">
+					<button
+						type="button"
+						class="to-thread"
+						aria-pressed={toSwitch.pressed}
+						style:--t={threadColour(toSwitch.thread)}
+						title={toSwitch.pressed
+							? 'Press again to write to brnrd'
+							: 'Write to ' + toSwitch.thread + ' only'}
+						disabled={b.enqueuing}
+						onclick={() => {
+							if (toSwitch.pressed) b.dropAbout();
+							else b.talkAbout(toSwitch.thread);
+							ta?.focus();
+						}}>{switchLabel(toSwitch)}</button
+					><button
+						type="button"
+						class="to-body"
+						aria-haspopup="menu"
+						aria-expanded={switchOpen}
+						title={awake.words
+							? `Awake here: ${awake.words}. Change the body`
+							: 'Change the body on this thread'}
+						disabled={b.enqueuing}
+						onclick={() => (switchOpen = !switchOpen)}>{switchLine}</button
+					>
+					{#if switchOpen}
+						<div class="body-menu" role="menu" aria-label={`Switch the body on ${toSwitch.thread}`}>
+							{#each choices as c (c.choice)}
+								<button
+									type="button"
+									role="menuitem"
+									class="body-choice"
+									data-choice={c.choice}
+									data-runnable={c.runnable ? 'true' : 'false'}
+									disabled={!c.runnable || b.enqueuing}
+									title={c.runnable
+										? `Switch ${toSwitch.thread} to ${c.choice}`
+										: `cannot run: ${c.why ?? 'unproven'}`}
+									onclick={() => {
+										switchOpen = false;
+										void b.switchBody(toSwitch.thread, c.choice);
+									}}
+									><span>{c.choice}</span><span class="body-fuel"
+										>{c.runnable ? c.fuel : `cannot run: ${c.why ?? 'unproven'}`}</span
+									></button
+								>
+							{/each}
+						</div>
+					{/if}
+				</span>{/if}
 		</span>
 		<input
 			type="file"

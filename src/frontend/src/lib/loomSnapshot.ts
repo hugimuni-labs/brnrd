@@ -28,6 +28,7 @@ export interface LoomPresence {
 	letters?: { id: string; filed: string; wish?: string; state?: string }[];
 	letters_more?: number;
 	wait?: string;
+	starting?: string;
 }
 
 export interface LoomGauge {

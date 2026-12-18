@@ -596,6 +596,64 @@
 	background: var(--t);
 	color: #fff;
 }
+.brd #compose .to-switch {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+}
+.brd #compose .to-body {
+	flex: 0 0 auto;
+	min-height: 28px;
+	padding: 2px 9px;
+	border: 1px solid #bbb;
+	border-radius: 14px;
+	background: #fff;
+	color: #444;
+	font: inherit;
+	font-size: 11px;
+	white-space: nowrap;
+	cursor: pointer;
+}
+.brd #compose .body-menu {
+	position: absolute;
+	bottom: calc(100% + 6px);
+	left: 0;
+	z-index: 60;
+	display: flex;
+	flex-direction: column;
+	min-width: 230px;
+	max-height: 280px;
+	overflow-y: auto;
+	border: 1px solid #bbb;
+	background: #fff;
+	box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
+}
+.brd #compose .body-choice {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 6px 10px;
+	border: 0;
+	background: transparent;
+	color: #222;
+	font: inherit;
+	font-size: 12px;
+	text-align: left;
+	cursor: pointer;
+}
+.brd #compose .body-choice:hover:not(:disabled) {
+	background: #f3efe8;
+}
+.brd #compose .body-choice:disabled {
+	color: #999;
+	cursor: default;
+}
+.brd #compose .body-fuel {
+	color: #777;
+	font-size: 10px;
+}
 .brd #compose textarea {
 	flex: 1;
 	box-sizing: border-box;

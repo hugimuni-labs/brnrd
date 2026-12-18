@@ -92,6 +92,10 @@ def _maybe_register_telegram_webhook(settings: Settings) -> None:
         )
     except Exception as e:
         print(f"[brnrd] telegram webhook registration failed: {e}")
+    try:
+        telegram.set_commands(settings.telegram_bot_token, telegram.WAKE_COMMANDS, timeout=10.0)
+    except Exception as e:
+        print(f"[brnrd] telegram command menu registration failed: {e}")
 
 
 def _derive_messenger_identities(settings: Settings):
