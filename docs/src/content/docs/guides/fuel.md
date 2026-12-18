@@ -61,7 +61,11 @@ a device code) unless a GitHub sign-in is already stored or
 `loom/preferences.toml` and puts `copilot` first in `bodies.order`. The
 `copilot` body runs `copilot -p <wake> --output-format json --trust-folder
 --no-auto-update`, with hooks in `.github/hooks/brnrd.json` routed through the
-loom jack; its own model pick is used unless a core is named.
+loom jack. MCP tools — servers you configured and Copilot's built-in GitHub
+servers alike — pass through the jack under the same rule as Claude: with a
+one-shot mark (`brnrd runtime mark "reach · what · for · back"`) just before
+the call, the call runs; without one it is refused. Its own model pick is used
+unless a core is named.
 
 ## The list
 
