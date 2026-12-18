@@ -663,7 +663,7 @@ def release_reader(home: Home) -> None:
 
 
 class WriterIndex:
-    """Local ID/content and HLC indexes, refreshed under the ledger flock."""
+    """Process-shared ID/content and HLC cache, prepared outside the fact lock."""
     def __init__(self):
         self.stamps = {}
         self.existing = {}
@@ -715,16 +715,20 @@ class WriterIndex:
 
 
 _writer_indexes = OrderedDict()
+# Serialize cache refresh through commit, including direct rollback callers.
+# Reentrant because startup also uses _writer_index independently.
+_writer_lock = threading.RLock()
 
 
 def _writer_index(directory):
-    key = directory.resolve()
-    index = _writer_indexes.pop(key, None) or WriterIndex()
-    _writer_indexes[key] = index
-    while len(_writer_indexes) > 32:
-        _writer_indexes.popitem(last=False)
-    index.refresh(directory)
-    return index
+    with _writer_lock:
+        key = directory.resolve()
+        index = _writer_indexes.pop(key, None) or WriterIndex()
+        _writer_indexes[key] = index
+        while len(_writer_indexes) > 32:
+            _writer_indexes.popitem(last=False)
+        index.refresh(directory)
+        return index
 
 
 def _heal_tail(path: Path) -> None:
@@ -766,43 +770,145 @@ def append(home: Home, fact: Fact) -> Fact:
     """Append ``fact``. Same id + same content is a no-op; different content raises.
 
     The one write path: a fact of a closed resource the registry does not
-    declare is refused here, before anything touches the folder.
+    declare is refused here, before anything touches the folder. Router
+    renewals are replaceable state: an obsolete renewal returns the current
+    persisted heartbeat rather than inventing a historical commit.
     """
     admit(fact)
+    from .ledger_spool import commit
+    return commit(home, fact)
+
+
+def _append_direct(home: Home, fact: Fact) -> Fact:
+    """Offline and single-writer commit; never decode while holding facts/.lock."""
+    result = _append_batch(home, [fact])[0]
+    if isinstance(result, LedgerConflict):
+        raise result
+    return result
+
+
+def _index_current(index, directory):
+    """Metadata-only validation against a legacy writer that bypasses the spool."""
+    paths = set(directory.glob("*.jsonl"))
+    if paths != set(index.stamps):
+        return False
+    for path in paths:
+        stat = path.stat()
+        if index.stamps[path][0] != (stat.st_dev, stat.st_ino, stat.st_size,
+                                      stat.st_mtime_ns, stat.st_ctime_ns):
+            return False
+    return True
+
+
+def _append_batch(home: Home, facts: list[Fact]) -> list[Fact | LedgerConflict]:
+    """Commit a bounded batch, syncing each touched fact file once.
+
+    Refresh before locking, then validate file metadata under the lock. A
+    legacy append racing that refresh causes a retry outside the lock. No
+    receipt may be published until every file has reached durable storage.
+    After an I/O failure the index is discarded; replay deduplicates any
+    complete rows that reached disk before the failure.
+    """
+    with _writer_lock:
+        return _append_batch_locked(home, facts)
+
+
+def _append_batch_locked(home, facts):
+    for fact in facts:
+        admit(fact)
     directory = home.facts_dir()
-    lock_path = directory / ".lock"
-    with open(lock_path, "a+") as lock:
+    while True:
+        index = _writer_index(directory)
+        from . import renewals
+        renewal_path = directory / renewals.NAME
         try:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            if ON_CONTENDED is not None:
-                ON_CONTENDED(lock_path)
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-        try:
-            index = _writer_index(directory)
-            old = index.existing.get(fact.id)
-            data = _freeze(fact.data)
-            if old is not None:
-                probe = Fact(kind=fact.kind, by=fact.by, data=data, id=fact.id)
-                if _content(old) == _content(probe):
-                    return old
-                raise LedgerConflict(f"conflicting fact id: {fact.id}")
-            hlc = fact.hlc or index.next_hlc(home.install_id())
-            stored = Fact(
-                kind=fact.kind, by=fact.by, data=data, at=fact.at, id=fact.id,
-                v=fact.v, hlc=hlc, after=fact.after,
-            )
-            line = json.dumps(stored.row(), sort_keys=True, separators=(",", ":"))
-            path = directory / fact_filename(stored)
-            _heal_tail(path)
-            with open(path, "a") as handle:
-                handle.write(line + "\n")
-                handle.flush()
-                os.fsync(handle.fileno())
-            mark_changed(directory.parent)
-            return stored
-        finally:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+            renewal_stamp = renewal_path.stat()
+        except FileNotFoundError:
+            renewal_stamp = None
+        renewal = renewals.read(renewal_path)
+        with open(directory / ".lock", "a+") as lock:
+            try:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                if ON_CONTENDED is not None:
+                    ON_CONTENDED(directory / ".lock")
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            try:
+                try:
+                    current_renewal_stamp = renewal_path.stat()
+                except FileNotFoundError:
+                    current_renewal_stamp = None
+                if (not _index_current(index, directory) or
+                        current_renewal_stamp != renewal_stamp):
+                    continue
+                results, rows, staged = [], defaultdict(list), {}
+                if renewal is not None:
+                    staged[renewal.id] = renewal
+                clocks = dict(index.clocks)
+                if renewal is not None and renewal.hlc:
+                    clocks[renewal.hlc[2]] = max(clocks.get(renewal.hlc[2], (-1, -1)),
+                                                  renewal.hlc[:2])
+                next_renewal = renewal
+                sync_renewal = False
+                for fact in facts:
+                    old = staged.get(fact.id, index.existing.get(fact.id))
+                    if old is not None:
+                        same = _content(old) == _content(fact)
+                        results.append(old if same else LedgerConflict(f"conflicting fact id: {fact.id}"))
+                        if same and renewal is not None and old.id == renewal.id:
+                            sync_renewal = True
+                        if same and old.id not in staged:
+                            # Recovery after a failed fsync must reaffirm the
+                            # complete row's durability before acknowledging it.
+                            rows[directory / fact_filename(old)]
+                        continue
+                    install = home.install_id()
+                    ms = int(time.time() * 1000)
+                    best_ms, counter = clocks.get(install, (-1, -1))
+                    hlc = fact.hlc or ((ms, 0, install) if ms > best_ms else
+                                       (best_ms, counter + 1, install))
+                    stored = Fact(kind=fact.kind, by=fact.by, data=_freeze(fact.data),
+                                  at=fact.at, id=fact.id, v=fact.v, hlc=hlc, after=fact.after)
+                    if renewals.replaceable(stored):
+                        if renewals.newer(stored, next_renewal):
+                            next_renewal = stored
+                        else:
+                            results.append(next_renewal)
+                            continue
+                    else:
+                        path = directory / fact_filename(stored)
+                        rows[path].append(json.dumps(stored.row(), sort_keys=True,
+                                                     separators=(",", ":")) + "\n")
+                    clocks[hlc[2]] = max(clocks.get(hlc[2], (-1, -1)), hlc[:2])
+                    staged[stored.id] = stored
+                    results.append(stored)
+                try:
+                    if next_renewal != renewal or sync_renewal:
+                        from .home import atomic_write
+                        atomic_write(renewal_path, json.dumps(next_renewal.row()) + "\n",
+                                     sync_directory=True)
+                        if not rows:
+                            mark_changed(directory.parent)
+                    for path, lines in rows.items():
+                        _heal_tail(path)
+                        with path.open("a") as handle:
+                            handle.writelines(lines)
+                            handle.flush()
+                            os.fsync(handle.fileno())
+                    if rows:
+                        # A first append must also persist its directory entry.
+                        fd = os.open(directory, os.O_RDONLY)
+                        try:
+                            os.fsync(fd)
+                        finally:
+                            os.close(fd)
+                        mark_changed(directory.parent)
+                except BaseException:
+                    _writer_indexes.pop(directory.resolve(), None)
+                    raise
+                return results
+            finally:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
 
 def inject_letter(root: Path | str, *, to: str, body: str,

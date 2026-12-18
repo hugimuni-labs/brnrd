@@ -73,6 +73,22 @@ elif mode == "helper":
     (out.parent / "helper.pid").write_text(str(helper.pid))
     sleeper = subprocess.Popen(["sleep", "600"], env=env, cwd=room)
     (out.parent / "sleep.pid").write_text(str(sleeper.pid))
+elif mode == "caffeinate":
+    # argv[0] is "caffeinate" while /bin/sh runs the sleep, so ps shows the same
+    # command text a real caffeinate does.
+    host_timer = subprocess.Popen(["caffeinate", "-c", "sleep 600; :", "-i", "-t", "600"],
+                                  executable="/bin/sh", env=env, cwd=room)
+    (out.parent / "host-caffeinate.pid").write_text(str(host_timer.pid))
+    launcher = ("import subprocess; p = subprocess.Popen("
+                "['caffeinate', '-c', 'sleep 600; :', '-i', '-t', '300'], executable='/bin/sh',"
+                " stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL);"
+                " print(p.pid)")
+    started = subprocess.run([sys.executable, "-c", launcher], env=env, cwd=room,
+                             capture_output=True, text=True, timeout=20)
+    (out.parent / "short-caffeinate.pid").write_text(started.stdout.strip())
+    sleeper = subprocess.Popen(["sleep", "600"], env=env, cwd=room)
+    (out.parent / "sleep.pid").write_text(str(sleeper.pid))
+    time.sleep(0.3)
 elif mode == "job":
     started = subprocess.run(
         [sys.executable, "-m", "brr.loom.runtime", "job", "--room", str(room),
@@ -225,6 +241,31 @@ def test_a_declared_harness_helper_is_not_listed_while_an_undeclared_sleep_is(le
         assert end and end.group(1) == f"kill {sleeper}", reason
     finally:
         for pid in (helper, sleeper):
+            if pid and _alive(pid):
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
+
+def test_the_hosts_caffeinate_timers_are_not_listed_while_a_body_command_is(ledger, tmp_path):  # noqa: F811
+    home, seat, wish = _setup(ledger)
+    host = short = sleeper = None
+    try:
+        text = _run(tmp_path, home, seat, "caffeinate", wish)
+        host = int((tmp_path / "host-caffeinate.pid").read_text())
+        short = int((tmp_path / "short-caffeinate.pid").read_text())
+        sleeper = int((tmp_path / "sleep.pid").read_text())
+        held = json.loads(text)
+        assert held["decision"] == "block", text
+        reason = held["reason"]
+        assert f"pid {sleeper}" in reason and "sleep 600" in reason
+        assert f"pid {host}" not in reason and f"pid {short}" not in reason, reason
+        assert "caffeinate" not in reason, reason
+        end = re.search(r"end them all: `([^`]+)`", reason)
+        assert end and end.group(1) == f"kill {sleeper}", reason
+    finally:
+        for pid in (host, short, sleeper):
             if pid and _alive(pid):
                 try:
                     os.kill(pid, signal.SIGKILL)

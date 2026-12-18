@@ -135,6 +135,13 @@ def test_a_body_whose_room_was_reaped_is_named_not_read_as_zero(ledger, tmp_path
         " · 2 bodies · not counted: codex bodies with no record left, work's reading and review")
 
 
+def test_cost_weighs_each_engine_on_its_own_table():
+    from brr.loom.runtime import cost
+    usage = {"input": 10_000, "output": 0, "cache_read": 1_000_000, "cache_write": 0}
+    assert cost.weighted(usage) == 110_000
+    assert cost.weighted(usage, "opencode-go") == 30_000
+
+
 def test_the_window_ends_at_the_newest_delivery_not_the_first_receipt():
     from brr.loom.runtime.cost import _delivered
     from brr.loom.runtime.wishes import Wish

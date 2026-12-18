@@ -132,3 +132,37 @@ def test_a_wiped_gate_repo_still_renews(tmp_path):
     a.gate.clock.now += GATE_MIN_TTL / 3 + 1
     a.begin_tick(read_facts(home))
     assert a.armed() and a.gate_lease is not None
+
+
+def test_renewal_state_and_compacted_segments_replace_the_peers_old_tree(tmp_path):
+    import json
+    from brr.loom.runtime.renewals import NAME, compact, snapshots
+    remote = _remote(tmp_path)
+    a_home, b_home = _home(tmp_path, "aaaa", remote), _home(tmp_path, "bbbb", remote)
+    a, b = _router(a_home, 100), _router(b_home, 100)
+    # A legacy ledger with enough renewals to have several sealed segments.
+    legacy = [Fact(kind="router.renewed", by="loom:aaaa", id=f"legacy:{n}",
+                   data={"install": "aaaa", "gen": 1, "until": 100 + n}) for n in range(50)]
+    path = a_home.facts_dir() / "loom.jsonl"
+    path.write_text("".join(json.dumps(f.row()) + "\n" for f in legacy))
+    _note(a_home, 1)
+    a.shuttle.size = 1024
+    before = a.shuttle.pack()
+    b.shuttle.gate.repo.mkdir(parents=True, exist_ok=True)
+    # Materialize through real git transport so all peer bytes belong to that tree.
+    a.shuttle.gate.git(["push", "--quiet", str(remote), f"{before}:{a.shuttle.ref}"])
+    b.shuttle.gate.git(["fetch", "--quiet", str(remote), f"{a.shuttle.ref}:{a.shuttle.ref}"])
+    b.shuttle._write("aaaa", before)
+    folder = b_home.root / "ledger/facts/aaaa"
+    assert len(list(folder.glob("loom.*.jsonl"))) > 1
+    compact(a_home)
+    after = a.shuttle.pack()
+    assert after != before
+    a.shuttle.gate.git(["push", "--quiet", str(remote), f"{after}:{a.shuttle.ref}"])
+    b.shuttle.gate.git(["fetch", "--quiet", str(remote), f"{a.shuttle.ref}:{a.shuttle.ref}"])
+    b.shuttle._write("aaaa", after)
+    assert len(list(folder.glob("loom.*.jsonl"))) == 1
+    assert (folder / NAME).exists()
+    assert snapshots(b_home) == [legacy[-1]]
+    assert not any(f.kind == "router.renewed" for f in read_facts(b_home))
+    assert "note:aaaa:1" in {f.id for f in read_facts(b_home)}

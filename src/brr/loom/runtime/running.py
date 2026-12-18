@@ -23,7 +23,9 @@ A process is the body's when any of these holds:
 The hook's own process chain is skipped, and a failed read shows nothing: a
 broken check never holds every stop. A body folder's ``helpers`` file names
 its harness's own long-lived helpers (basenames or globs, e.g. codex's
-``codex-code-mode-host``); those and their descendants are left out.
+``codex-code-mode-host``); those and their descendants are left out. So are
+Claude Code's own per-call keep-awake timers: a ``caffeinate`` started by the
+engine host process, or any ``caffeinate`` with ``-t`` of 300 seconds or less.
 """
 
 from __future__ import annotations
@@ -232,6 +234,38 @@ def _basename(command: str) -> str:
     return os.path.basename(text.split(None, 1)[0].strip("\"'"))
 
 
+def _short_timer(command: str) -> bool:
+    """True for a caffeinate call whose own ``-t`` timeout is 300 seconds or less."""
+    try:
+        argv = shlex.split(command)
+    except ValueError:
+        argv = command.split()
+    for index, word in enumerate(argv[1:], 1):
+        value = None
+        if word == "-t" and index + 1 < len(argv):
+            value = argv[index + 1]
+        elif word.startswith("-t") and len(word) > 2:
+            value = word[2:]
+        if value is not None:
+            try:
+                return int(value) <= 300
+            except ValueError:
+                return False
+    return False
+
+
+def _host_timers(procs, body: int) -> set[int]:
+    """Claude Code's own keep-awake timers: a caffeinate its host starts per tool call
+    (parent is the engine host process, the body pid), or any caffeinate with ``-t`` <= 300 s."""
+    found = set()
+    for proc in procs:
+        if proc.pid <= 1 or _basename(proc.command) != "caffeinate":
+            continue
+        if proc.ppid == body or _short_timer(proc.command):
+            found.add(proc.pid)
+    return found
+
+
 def _descendants(procs, roots: set[int], allow=None) -> set[int]:
     """Pids of ``procs`` descended from ``roots``, ``roots`` included."""
     found = set(roots)
@@ -301,10 +335,11 @@ def members(body: int, procs, *, room=None, excluded=(), body_start: float | Non
     skip = {body} | _descendants(procs, chain)
     outsiders = {int(pid) for pid in excluded if str(pid).isdigit() and int(pid) > 1}
     outsiders |= _helper_tree(procs, helper_patterns or ())
-    blocked = skip | outsiders
+    timers = _host_timers(procs, body)
+    blocked = skip | outsiders | timers | _descendants(procs, timers)
     sessions = {own}
     for proc in procs:
-        if proc.ppid != body or proc.pid <= 1:
+        if proc.ppid != body or proc.pid <= 1 or proc.pid in blocked:
             continue
         try:
             sid = os.getsid(proc.pid)

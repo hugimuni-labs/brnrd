@@ -67,6 +67,11 @@ KEYS: tuple[Key, ...] = (
         "Write what the pull request's wish has cost so far (tokens, time, bodies) above its footer at "
         "publish --pr. Off by default: a public pull request shows it to everyone.",
         choices=("off", "on")),
+    Key("ledger_spool", "choice", "all",
+        "Durable ledger writer: all routes every append through the loom's writer; senses stages "
+        "only sense registration and runner output; off keeps direct writes. Read at each write; "
+        "restart the loom after changing it. Offline writes retain their committed return.",
+        choices=("off", "senses", "all")),
     Key("audit", "choice", "off",
         "Record tool-hook digests in the local durable journal. Record-only, fail-open; read at loom start.",
         choices=("off", "on")),

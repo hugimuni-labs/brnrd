@@ -29,6 +29,38 @@ _SENTENCE = re.compile(r"(?<=[.!?])\s")
 LOG = 200
 HEAD = 280
 WISHES = 100
+# What a home accumulates without bound; the cloud refuses a snapshot over 1 MB
+# (daemons._MAX_LOOM_BYTES). Each limit keeps the newest entries the board shows; the
+# parts push carries the full history (assemble(..., full=True)).
+STRANDS = 5       # newest strands per thread, plus any still working, holding or parked
+RECEIPTS = 3      # newest PR receipts per thread
+OPENED_FOR = 5    # newest opened-for rows per thread
+DONE = 20         # newest Done lines per thread (latestReceipt reads the last)
+SAYS = 5          # says per wish: the first (where it was heard) and the newest SAYS - 1
+RESULTS = 5       # newest results per wish
+NEEDS = 8         # requirement rows per wish, waiting ones first
+STEPS = 5         # steps of a wish's last left
+SETTLED = 100     # settled/retired threads in the snapshot, newest by last_at; open ones all stay
+_LIVE_STRAND = {"working", "holding", "parked"}
+
+
+def _newest(rows: list, n: int) -> list:
+    """The newest ``n`` rows of a chronological list; a shorter one unchanged."""
+    return rows if len(rows) <= n else rows[-n:]
+
+
+def _says(rows: list) -> list:
+    """A wish's says: the first (where it was heard) and the newest ``SAYS - 1``."""
+    return rows if len(rows) <= SAYS else rows[:1] + rows[-(SAYS - 1):]
+
+
+def _needs(wish) -> dict | None:
+    from .needs import board_rows
+    if not wish.needs:
+        return None
+    board = board_rows(wish)
+    rows = board["rows"]
+    return {**board, "rows": rows[:NEEDS]} if len(rows) > NEEDS else board
 
 # Cadence, in seconds of ``clock``: tests replace both.
 ASSEMBLE_EVERY = 3
@@ -278,7 +310,6 @@ def _wish_rows(told, facts) -> list[dict]:
 
     def last(wish):
         return max((_when(r["at"]) for r in wish.results), default=_when(wish.at))
-    from .needs import board_rows
     plans = wish_plans(told, facts)
     rows = []
     for w in sorted(told.values(), key=lambda w: (not w.open, -last(w).timestamp(), w.id))[:WISHES]:
@@ -290,6 +321,7 @@ def _wish_rows(told, facts) -> list[dict]:
             text = say.text(str(letter.data.get("body") or ""))
             says.append(_bare({"id": say.letter, "from": letter.data.get("from"),
                                "at": _iso(letter.at), "head": text[:HEAD]}))
+        says = _says(says)
         answer = answers.get(w.id)
         left, since, parked = plans[w.id]
         rows.append(_bare({
@@ -298,15 +330,15 @@ def _wish_rows(told, facts) -> list[dict]:
             # What the loom watches for this park, while it stands.
             "wait": _bare({"on": parked["wait"].get("on"), "since": _iso(parked["at"]),
                            "until": parked["wait"].get("until")}) if parked is not None else None,
-            "results": [_bare({"kind": r.get("kind"), "ref": r.get("ref"), "line": r.get("line"),
-                               "delivered": bool(r.get("delivered")), "at": _iso(r["at"]),
-                               "not_yet": r.get("not_yet")})
-                        for r in w.results],
-            "left": _bare({"steps": left["steps"], "gen": left["gen"], "by": left["by"],
+            "results": _newest([_bare({"kind": r.get("kind"), "ref": r.get("ref"), "line": r.get("line"),
+                                       "delivered": bool(r.get("delivered")), "at": _iso(r["at"]),
+                                       "not_yet": r.get("not_yet")})
+                                for r in w.results], RESULTS),
+            "left": _bare({"steps": left["steps"][:STEPS], "gen": left["gen"], "by": left["by"],
                            "at": _iso(left["at"])}) if left else None,
             "steered": [i for letters in since for i in letters],
             # The person's requirements: total, met, open and proposed counts for the x/y bar, then the rows.
-            "needs": board_rows(w) if w.needs else None,
+            "needs": _needs(w),
             "verdict": _bare({"as": w.verdict["as"], "evidence": w.verdict.get("evidence"),
                               "at": _iso(w.verdict["at"])}) if w.verdict else None,
             "answer": {"verdict": answer.data["verdict"], "at": _iso(answer.at),
@@ -318,13 +350,13 @@ def _wish_rows(told, facts) -> list[dict]:
 class View:
     """The projections every section reads, each read once per assemble."""
 
-    def __init__(self, home: Home, facts: list, config, told: dict | None = None):
+    def __init__(self, home: Home, facts: list, config, told: dict | None = None, full: bool = False):
         from .lifecycle import main_snapshot
         from .receipts import receipts
         from .selfrepo import forge_threads
         from .threads import _table_inputs, thread_table
         from .wishes import told as told_wishes, waits_on
-        self.home, self.facts, self.config = home, facts, config
+        self.home, self.facts, self.config, self.full = home, facts, config, full
         self.table = [row for row in thread_table(home, facts) if row["thread"] != "operator"]
         self.main = main_snapshot(home)
         self.activity = cached_projection(facts, "thread-table", repr(self.main),
@@ -404,23 +436,33 @@ def thread(v: View, row: dict) -> dict:
             body += " on API credits"
         strands.append({"id": strand, "body": body,
                         **({"state": word} if word else {}), "since": _iso(lease.at)})
+    if not v.full and len(strands) > STRANDS:
+        keep = set(range(len(strands) - STRANDS, len(strands)))
+        keep.update(i for i, s in enumerate(strands) if s.get("state") in _LIVE_STRAND)
+        strands = [s for i, s in enumerate(strands) if i in keep]
     last = v.activity.get(thread)
     told = v.told
+    opened_for_rows = [{"wish": ident, **({"line": told[ident].line, "state": told[ident].state}
+                                          if ident in told else {})}
+                       for ident in opened_for(data)]
+    receipts_rows = [{k: val for k, val in {
+        "repo": r.repo, "number": r.number, "url": r.url, "head": r.head,
+        "state": r.state(), "merge_commit": r.merge_commit, "load": r.load()}.items()
+        if val not in (None, "")} for r in v.shipped.get(thread, ())]
+    done_rows = _done(v.texts.get(thread, ""))
+    if not v.full:
+        opened_for_rows, receipts_rows, done_rows = (
+            _newest(opened_for_rows, OPENED_FOR), _newest(receipts_rows, RECEIPTS), _newest(done_rows, DONE))
     entry = {"id": thread, "title": _SENTENCE.split(data.get("headline", ""), 1)[0],
              "status": data.get("status"), "turn": turn, "rest": row.get("rest"),
              "seat": v.seats.get(thread),
              "blocked_on": blocked_on,
              "opened_by": data.get("opened-by"),
              "waits_on": v.waits.get(thread),
-             "opened_for": [{"wish": ident, **({"line": told[ident].line, "state": told[ident].state}
-                                               if ident in told else {})}
-                            for ident in opened_for(data)],
+             "opened_for": opened_for_rows,
              "plan": progress(told, thread), "strands": strands,
-             "receipts": [{k: val for k, val in {
-                 "repo": r.repo, "number": r.number, "url": r.url, "head": r.head,
-                 "state": r.state(), "merge_commit": r.merge_commit, "load": r.load()}.items()
-                 if val not in (None, "")} for r in v.shipped.get(thread, ())],
-             "done": _done(v.texts.get(thread, "")), "owed": row["owed"],
+             "receipts": receipts_rows,
+             "done": done_rows, "owed": row["owed"],
              "last_at": _iso(last) if last else None,
              "url": f"{v.forge}/{thread}" if v.forge else None}
     return {k: val for k, val in entry.items() if val not in (None, "", [])}
@@ -628,16 +670,30 @@ def _raise(step, fn, *args):
     fn(*args)
 
 
+def _thread_rows(v: View) -> list[dict]:
+    """Every thread, but only the newest ``SETTLED`` settled ones unless ``full`` (parts keep all)."""
+    from .lifecycle import CLOSED
+    rows = [thread(v, row) for row in v.table]
+    if v.full:
+        return rows
+    closed = sorted((row for row in rows if row.get("status") in CLOSED),
+                    key=lambda row: row.get("last_at") or "", reverse=True)[:SETTLED]
+    kept = {row["id"] for row in closed}
+    return [row for row in rows if row.get("status") not in CLOSED or row["id"] in kept]
+
+
 def assemble(home: Home, facts: list, config, guard=_raise, told: dict | None = None,
-             skip: tuple[str, ...] = ()) -> dict:
+             skip: tuple[str, ...] = (), full: bool = False) -> dict:
     """The snapshot document, ``at`` included; pure reads of what is held.
 
     ``skip`` names sections a caller would drop: they are not built. Each section runs through ``guard`` as ``publisher.<section>``: the loop's
     guard leaves a section that raises out of this document and keeps its streak.
+    ``full`` keeps every thread and history for the board's parts push, whose gzip bodies take up
+    to 4 MB decoded; the snapshot itself stays bounded under the cloud's 1 MB cap.
     """
-    v = View(home, facts, config, told)
+    v = View(home, facts, config, told, full)
     sections = {"presence": presence, "fuel": fuel, "bodies": bodies,
-                "threads": lambda v: [thread(v, row) for row in v.table],
+                "threads": _thread_rows,
                 "log": log, "wishes": lambda v: _wish_rows(v.told, v.facts)}
     doc = {"v": 1, "at": _iso(time.time())}
     for name, section in sections.items():

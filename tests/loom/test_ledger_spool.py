@@ -1,0 +1,420 @@
+"""The spool acknowledges committed facts and survives uncertain completion."""
+import json
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+from brr.daemon2.facts import Fact
+from brr.loom.runtime.home import Home
+from brr.loom.runtime.ledger import append, read_facts, LedgerConflict
+from brr.loom.runtime.ledger_spool import Writer, _root, active
+
+
+def test_spool_commit_conflict_and_read_your_write(tmp_path):
+    home = Home(tmp_path, install="aaaa")
+    writer = Writer(home).start()
+    try:
+        fact = Fact(kind="note", by="loom:aaaa", id="one", data={"body": "one"})
+        stored = append(home, fact)
+        assert stored.hlc is not None
+        assert stored in read_facts(home)
+        assert append(home, Fact(kind="note", by="loom:aaaa", id="one", data=fact.data)) == stored
+        with pytest.raises(LedgerConflict):
+            append(home, Fact(kind="note", by="loom:aaaa", id="one", data={"body": "two"}))
+        assert read_facts(home) == [stored]
+    finally:
+        writer.close()
+    assert not active(home)
+
+
+def test_concurrent_clients_get_distinct_monotonic_clocks(tmp_path):
+    home = Home(tmp_path, install="aaaa")
+    writer = Writer(home).start()
+    try:
+        with ThreadPoolExecutor(max_workers=8) as clients:
+            stored = list(clients.map(lambda n: append(home, Fact(
+                kind="note", by="loom:aaaa", id=str(n))), range(32)))
+        assert len({f.hlc for f in stored}) == 32
+        assert {f.id for f in read_facts(home)} == {f.id for f in stored}
+    finally:
+        writer.close()
+
+
+def test_recovery_replays_committed_request_without_receipt(tmp_path):
+    home = Home(tmp_path, install="aaaa")
+    fact = Fact(kind="note", by="loom:aaaa", id="uncertain")
+    stored = append(home, fact)
+    pending = _root(home) / "pending" / "replay.json"
+    pending.parent.mkdir(parents=True)
+    pending.write_text(json.dumps(fact.row()))
+    writer = Writer(home).start()
+    try:
+        append(home, Fact(kind="note", by="loom:aaaa", id="barrier"))
+    finally:
+        writer.close()
+    assert sum(f.id == stored.id for f in read_facts(home)) == 1
+    receipt = _root(home) / "receipts" / "replay.json"
+    assert Fact.from_row(json.loads(receipt.read_text())["fact"]) == stored
+
+
+def test_clients_commit_only_on_writer_thread(tmp_path, monkeypatch):
+    import threading
+    from brr.loom.runtime import ledger
+    home = Home(tmp_path, install="aaaa")
+    seen = []
+    direct = ledger._append_batch
+
+    def checked(home, facts):
+        seen.append(threading.current_thread())
+        return direct(home, facts)
+
+    monkeypatch.setattr(ledger, "_append_batch", checked)
+    writer = Writer(home).start()
+    try:
+        append(home, Fact(kind="note", by="loom:aaaa", id="client"))
+        assert seen == [writer.thread]
+    finally:
+        writer.close()
+
+
+def test_second_writer_cannot_start(tmp_path):
+    home = Home(tmp_path, install="aaaa")
+    writer = Writer(home).start()
+    try:
+        with pytest.raises(BlockingIOError):
+            Writer(home).start()
+    finally:
+        writer.close()
+
+
+def test_fresh_process_uses_service_without_loading_writer_index(tmp_path):
+    import os
+    import subprocess
+    import sys
+    home = Home(tmp_path, install="aaaa")
+    home.install_id()
+    writer = Writer(home).start()
+    try:
+        code = '''
+import json, sys
+from brr.daemon2.facts import Fact
+from brr.loom.runtime.home import Home
+from brr.loom.runtime import ledger
+
+def forbidden(*args):
+    raise AssertionError("client loaded the writer index")
+ledger._writer_index = forbidden
+fact = ledger.append(Home(sys.argv[1], install="aaaa"), Fact(kind="note", by="loom:aaaa", id="process"))
+print(json.dumps(fact.row()))
+'''
+        result = subprocess.run([sys.executable, "-c", code, str(home.root)],
+                                env=os.environ.copy(), capture_output=True, text=True, timeout=15)
+        assert result.returncode == 0, result.stderr
+        stored = Fact.from_row(json.loads(result.stdout))
+        assert stored in read_facts(home)
+    finally:
+        writer.close()
+
+
+def test_killed_writer_after_fact_fsync_replays_the_same_committed_fact(tmp_path):
+    import os
+    import select
+    import subprocess
+    import sys
+    home = Home(tmp_path, install="aaaa")
+    home.install_id()
+    code = '''
+import sys, threading
+from brr.daemon2.facts import Fact
+from brr.loom.runtime.home import Home
+from brr.loom.runtime import ledger_spool
+from brr.loom.runtime.ledger import append
+real = ledger_spool.atomic_write
+
+def pause_before_receipt(path, *args, **kwargs):
+    if path.parent.name == "receipts":
+        print("fact-synced", flush=True)
+        threading.Event().wait()
+    return real(path, *args, **kwargs)
+ledger_spool.atomic_write = pause_before_receipt
+home = Home(sys.argv[1], install="aaaa")
+writer = ledger_spool.Writer(home).start()
+append(home, Fact(kind="note", by="loom:aaaa", id="killed"))
+'''
+    proc = subprocess.Popen([sys.executable, "-c", code, str(home.root)],
+                            env=os.environ.copy(), stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True)
+    try:
+        ready, _, _ = select.select([proc.stdout], [], [], 15)
+        assert ready, "writer never reached the durable fact/receipt boundary"
+        assert proc.stdout.readline().strip() == "fact-synced"
+        committed = next(f for f in read_facts(home) if f.id == "killed")
+        proc.kill()
+        proc.wait(timeout=5)
+        assert not active(home)
+        assert append(home, Fact(kind="note", by="loom:aaaa", id="killed")) == committed
+        writer = Writer(home).start()
+        try:
+            append(home, Fact(kind="note", by="loom:aaaa", id="after-restart"))
+        finally:
+            writer.close()
+        assert writer.error is None
+        assert sum(f.id == "killed" for f in read_facts(home)) == 1
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=5)
+        proc.stdout.close()
+        proc.stderr.close()
+
+
+def test_batch_syncs_fact_file_once_and_keeps_per_request_conflicts(tmp_path, monkeypatch):
+    import os
+    import stat
+    from brr.loom.runtime import ledger
+    home = Home(tmp_path, install="aaaa")
+    syncs = []
+    fsync = os.fsync
+
+    def counted(fd):
+        if stat.S_ISREG(os.fstat(fd).st_mode):
+            syncs.append(fd)
+        return fsync(fd)
+
+    monkeypatch.setattr(ledger.os, "fsync", counted)
+    facts = [Fact(kind="note", by="loom:aaaa", id=str(n)) for n in range(32)]
+    results = ledger._append_batch(home, facts + [facts[0], Fact(
+        kind="note", by="loom:aaaa", id="0", data={"conflict": True})])
+    assert len(syncs) == 1
+    assert results[-2] == results[0]
+    assert isinstance(results[-1], LedgerConflict)
+    assert len({f.hlc for f in results[:32]}) == 32
+    assert read_facts(home) == results[:32]
+
+
+def test_decode_occurs_outside_facts_lock_even_offline(tmp_path, monkeypatch):
+    import fcntl
+    from brr.loom.runtime import ledger
+    home = Home(tmp_path, install="aaaa")
+    append(home, Fact(kind="note", by="loom:aaaa", id="before"))
+    ledger._writer_indexes.clear()  # a fresh CLI
+    real = ledger.Fact.from_row
+    checked = []
+
+    def outside(row):
+        with (home.facts_dir() / ".lock").open("a+") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            checked.append(row["id"])
+        return real(row)
+
+    monkeypatch.setattr(ledger.Fact, "from_row", outside)
+    append(home, Fact(kind="note", by="loom:aaaa", id="after"))
+    assert checked == ["before"]
+
+
+def test_failed_fsync_leaves_no_receipt_and_offline_retry_reaffirms_durability(tmp_path, monkeypatch):
+    import os
+    import stat
+    from brr.loom.runtime import ledger
+    home = Home(tmp_path, install="aaaa")
+    root = _root(home)
+    pending = root / "pending" / "io.json"
+    pending.parent.mkdir(parents=True)
+    fact = Fact(kind="note", by="loom:aaaa", id="io")
+    pending.write_text(json.dumps(fact.row()))
+    real, failed, synced = os.fsync, [], []
+
+    def fault(fd):
+        if stat.S_ISREG(os.fstat(fd).st_mode):
+            if not failed:
+                failed.append(True)
+                raise OSError("injected fact fsync failure")
+            synced.append(True)
+        return real(fd)
+
+    monkeypatch.setattr(ledger.os, "fsync", fault)
+    writer = Writer(home).start()
+    writer.thread.join(timeout=10)
+    assert not writer.thread.is_alive()
+    assert isinstance(writer.error, OSError)
+    assert pending.exists()
+    assert not (root / "receipts" / pending.name).exists()
+    stored = append(home, fact)
+    assert synced
+    assert read_facts(home) == [stored]
+
+
+@pytest.mark.parametrize("body", [
+    "{broken", "[]",
+    json.dumps(Fact(kind="sense.exited", by="loom:aaaa", id="invalid-sense").row()),
+    json.dumps(Fact(kind="router.renewed", by="loom:aaaa", id="invalid-renewal").row()),
+], ids=["broken-json", "not-object", "invalid-sense", "invalid-renewal"])
+def test_malformed_request_does_not_poison_following_commits(tmp_path, body):
+    home = Home(tmp_path, install="aaaa")
+    bad = _root(home) / "pending" / "bad.json"
+    bad.parent.mkdir(parents=True)
+    bad.write_text(body)
+    writer = Writer(home).start()
+    try:
+        stored = append(home, Fact(kind="note", by="loom:aaaa", id="good"))
+    finally:
+        writer.close()
+    assert writer.error is None
+    assert read_facts(home) == [stored]
+    assert "error" in json.loads((_root(home) / "receipts" / bad.name).read_text())
+
+
+def test_receipt_eviction_retries_through_canonical_log(tmp_path, monkeypatch):
+    from brr.loom.runtime import ledger_spool
+    home = Home(tmp_path, install="aaaa")
+    writer = Writer(home).start()
+    try:
+        fact = Fact(kind="note", by="loom:aaaa", id="retry")
+        stored = append(home, fact)
+        monkeypatch.setattr(ledger_spool, "RECEIPT_LIMIT", 0)
+        writer.last_cleanup = 0
+        writer._cleanup(_root(home))
+        assert list((_root(home) / "receipts").glob("*.json")) == []
+        assert append(home, fact) == stored
+        assert read_facts(home) == [stored]
+    finally:
+        writer.close()
+
+
+def test_start_can_wait_for_offline_owner_and_close_cancels_wait(tmp_path):
+    import fcntl
+    import os
+    from brr.loom.runtime.ledger_spool import _owner
+    home = Home(tmp_path, install="aaaa")
+    fd = _owner(home)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+    try:
+        writer = Writer(home).start(wait=True)
+        writer.close()
+        assert not writer.thread.is_alive()
+        assert writer.error is None
+    finally:
+        os.close(fd)
+
+
+@pytest.mark.parametrize("mode,kind,serviced", [
+    ("off", "note", False), ("senses", "note", False),
+    ("senses", "sense.exited", True), ("all", "note", True),
+])
+def test_staged_writers_keep_the_committed_barrier(tmp_path, monkeypatch, mode, kind, serviced):
+    import threading
+    from brr.loom.runtime import ledger
+    home = Home(tmp_path, install="aaaa")
+    config = home.root / "loom" / "config.toml"
+    config.parent.mkdir(parents=True)
+    config.write_text(f'ledger_spool = "{mode}"\n')
+    real, seen = ledger._append_batch, []
+
+    def capture(home, facts):
+        seen.append(threading.current_thread())
+        return real(home, facts)
+
+    monkeypatch.setattr(ledger, "_append_batch", capture)
+    writer = Writer(home).start()
+    try:
+        data = ({"sense": "thread/test", "run": "sense:run", "code": 0,
+                 "last": "done", "why": "exited"} if kind == "sense.exited" else {})
+        stored = append(home, Fact(kind=kind, by="loom:aaaa", id="stage", data=data))
+        assert stored in read_facts(home)
+        assert (seen[-1] is writer.thread) == serviced
+    finally:
+        writer.close()
+
+
+def test_failed_thread_start_releases_service_ownership(tmp_path, monkeypatch):
+    import threading
+    home = Home(tmp_path, install="aaaa")
+
+    def fail(self):
+        raise RuntimeError("no thread resources")
+
+    monkeypatch.setattr(threading.Thread, "start", fail)
+    with pytest.raises(RuntimeError, match="no thread resources"):
+        Writer(home).start()
+    assert not active(home)
+    assert append(home, Fact(kind="note", by="loom:aaaa", id="offline")) in read_facts(home)
+
+
+def test_legacy_append_between_refresh_and_lock_retries_outside_lock(tmp_path, monkeypatch):
+    import fcntl
+    import os
+    from brr.loom.runtime import ledger
+    home = Home(tmp_path, install="aaaa")
+    first = append(home, Fact(kind="note", by="loom:aaaa", id="first"))
+    real, raced = ledger._index_current, []
+    other = Fact(kind="note", by="loom:aaaa", id="legacy", hlc=(first.hlc[0] + 1, 0, "aaaa"))
+
+    def race(index, directory):
+        if not raced:
+            raced.append(True)
+            # This is the legacy writer's complete row landing after refresh,
+            # just before our metadata check. The next refresh must run unlocked.
+            with (directory / "loom.jsonl").open("a") as stream:
+                stream.write(json.dumps(other.row()) + "\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+        return real(index, directory)
+
+    refresh = ledger.WriterIndex.refresh
+
+    def unlocked(index, directory):
+        with (directory / ".lock").open("a+") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return refresh(index, directory)
+
+    monkeypatch.setattr(ledger, "_index_current", race)
+    monkeypatch.setattr(ledger.WriterIndex, "refresh", unlocked)
+    result = append(home, Fact(kind="note", by="loom:aaaa", id="last"))
+    assert result.hlc > other.hlc
+    assert [f.id for f in read_facts(home)] == ["first", "legacy", "last"]
+
+
+def test_retention_reaps_crashed_temp_writes_but_preserves_pending_requests(tmp_path):
+    import os
+    import time
+    from brr.loom.runtime.ledger_spool import RECEIPT_TTL
+    home = Home(tmp_path, install="aaaa")
+    root = _root(home)
+    folder = root / "pending"
+    folder.mkdir(parents=True)
+    stale = folder / "killed.123.456.tmp"
+    fresh = folder / "live.789.012.tmp"
+    pending = folder / "accepted.json"
+    for path in (stale, fresh, pending):
+        path.write_text("unfinished")
+    old = time.time() - RECEIPT_TTL - 60
+    os.utime(stale, (old, old))
+    os.utime(pending, (old, old))
+    Writer(home)._cleanup(root)
+    assert not stale.exists()
+    assert fresh.exists()
+    assert pending.exists()
+
+
+def test_direct_rollback_threads_share_one_index_and_distinct_clocks(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from brr.loom.runtime import ledger
+    home = Home(tmp_path, install="aaaa")
+    (home.root / "loom").mkdir(parents=True, exist_ok=True)
+    (home.root / "loom/config.toml").write_text('ledger_spool = "off"\n')
+    ledger._writer_indexes.clear()
+    monkeypatch.setattr(ledger.time, "time", lambda: 1000)
+    from threading import Barrier
+    from brr.loom.runtime.config import load_config
+    assert load_config(home.root).ledger_spool == "off"
+    barrier = Barrier(4)
+
+    def write(n):
+        if n < 4:
+            barrier.wait(timeout=5)
+        return ledger.append(home, Fact(kind="note", by="loom:aaaa", id=f"thread:{n}"))
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        facts = list(pool.map(write, range(16)))
+    assert len(ledger._writer_indexes) == 1
+    assert len({f.hlc for f in facts}) == 16
+    assert {f.id for f in ledger.read_facts(home)} == {f.id for f in facts}

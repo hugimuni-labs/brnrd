@@ -232,6 +232,15 @@ def _fold_index(room: Path) -> None:
             _git(room, "reset", "--soft", "HEAD~1")
 
 
+def push_lock_target(room: Path) -> Path | None:
+    """The local self's git dir that takes this clone's pushes, or None when the origin is remote."""
+    url = _git(room, "remote", "get-url", "origin", check=False).stdout.strip()
+    target = room / (url[7:] if url.startswith("file://") else url)
+    if not url or not target.is_dir():
+        return None
+    return target / ".git" if (target / ".git").is_dir() else target
+
+
 @contextmanager
 def _push_lock(room: Path):
     """One push into a local self at a time.
@@ -243,12 +252,10 @@ def _push_lock(room: Path):
     (#2370). The lock lives in the self's git dir, so every room that pushes
     there shares it. A remote that is not a local path is left to its server.
     """
-    url = _git(room, "remote", "get-url", "origin", check=False).stdout.strip()
-    target = room / (url[7:] if url.startswith("file://") else url)
-    if not url or not target.is_dir():
+    git_dir = push_lock_target(room)
+    if git_dir is None:
         yield
         return
-    git_dir = target / ".git" if (target / ".git").is_dir() else target
     with open(git_dir / "loom-push.lock", "a") as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
         try:

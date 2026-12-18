@@ -225,3 +225,39 @@ ctx.handoff({str(receipt)!r}, json.dumps({{k: [p.returncode, p.stderr] for k, p 
     assert not any(f.kind == 'letter' and f.data.get('to') in {'thread:failed-open', 'thread:tainted-open'}
                    for f in loom.facts())
     assert not loom.errors
+
+
+def test_an_unwritable_push_lock_refuses_a_new_thread_before_any_write(tmp_path):
+    """A walled body's shell cannot write the self push lock: refuse before writing or committing."""
+    from brr.daemon2.facts import Fact
+    from brr.loom.runtime.ledger import append
+    from brr.loom.runtime.selfrepo import room
+    from _step import home_with_install
+    from test_wake import cli
+
+    root = tmp_path / 'home'
+    init_self(root, person='test')
+    write_thread(root, 'opener', 'Opener', 'opener', wait='0')
+    home = home_with_install(root, 'aaaa')
+    append(home, Fact(kind='router', by='loom:aaaa', data={'gen': 1}))
+    append(home, Fact(kind='lease', by='loom:aaaa', data={
+        'thread': 'opener', 'strand': 's-aaaa-test', 'gen': 1, 'install': 'aaaa',
+        'router_gen': 1, 'shell': 'fake', 'core': 'fake', 'repos': []}))
+    seat = room(root, 's-aaaa-test').parent
+    before = git(root / 'self', 'rev-parse', 'HEAD').stdout.strip()
+    lock_dir = root / 'self' / '.git'
+    lock_dir.chmod(0o555)
+    try:
+        result = cli(['send', '--room', str(seat), '--to', 'thread:new-work',
+                      '--wish', 'new:New work', '--repo', 'none', 'New work\nDetails'])
+    finally:
+        lock_dir.chmod(0o755)
+    assert result.returncode == 1, result.stdout
+    assert 'landing refused before anything was written' in result.stderr
+    assert 'BRNRD_SAY' in result.stderr
+    assert git(root / 'self', 'rev-parse', 'HEAD').stdout.strip() == before
+    clone = seat / 'self'
+    assert not (clone / 'threads/new-work/README.md').exists()
+    assert not (clone / 'threads/new-work/seat').exists()
+    assert git(clone, 'rev-parse', 'HEAD').stdout.strip() == before
+    assert git(clone, 'status', '--porcelain').stdout == ''
