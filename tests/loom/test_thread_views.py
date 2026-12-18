@@ -120,8 +120,9 @@ def test_writer_publishes_compact_state_and_only_tail_is_applied(tmp_path):
     assert_oracle(view)
     checkpoints = view.by_kind['view.checkpoint']
     assert len(checkpoints) == 1
-    assert 'frontier' not in checkpoints[0].data
-    assert set(checkpoints[0].data['threads']) == {'work', 'other'}
+    assert isinstance(checkpoints[0].data['frontier'], list)
+    assert set(checkpoints[0].data['views']['thread-reads']['threads']) == {'work', 'other'}
+    assert 'wishes_zlib' in checkpoints[0].data
     old_count = state.count
     view.append(event(500, 'letter', to='thread:work', **{'from': 's-other'}, budget=12))
     assert read(view).count == old_count + 1
@@ -136,7 +137,7 @@ def test_checker_detects_and_repairs_valid_shape_wrong_state(tmp_path):
     (home.facts_dir() / 'historical.jsonl').write_text(''.join(json.dumps(f.row()) + '\n' for f in rows))
     view = LedgerView(union(rows))
     checkpoint = read(view).checkpoint(home)
-    checkpoint.data['threads']['work']['manual'] = [999, ['codex', '', ''], 'wake word']
+    checkpoint.data['views']['thread-reads']['threads']['work']['manual'] = [999, ['codex', '', ''], 'wake word']
     from brr.loom.runtime.ledger import append
     append(home, checkpoint)
     result = check(home)
@@ -149,7 +150,7 @@ def test_malformed_checkpoint_is_ignored_and_shared_read_is_thread_safe(tmp_path
     home = Home(tmp_path, install='aaaa')
     view = LedgerView(list(stream()))
     checkpoint = read(view).checkpoint(home)
-    checkpoint.data['threads']['work']['move'] = [1]
+    checkpoint.data['views']['thread-reads']['threads']['work']['move'] = [1]
     restored = LedgerView(union(list(view), [checkpoint]))
     with ThreadPoolExecutor(max_workers=4) as pool:
         answers = list(pool.map(lambda _: read(restored).wake('work'), range(20)))
@@ -184,7 +185,7 @@ def test_nightly_due_survives_restart_and_audit_publishes_next_due(tmp_path, mon
     assert again.next_check == restarted.next_check
 
 
-def test_checkpoint_with_3000_streams_and_five_dirty_threads_is_under_8kb(tmp_path):
+def test_checkpoint_frontier_covers_every_stream_and_stores_states_only(tmp_path):
     import json
     from types import SimpleNamespace
     home = Home(tmp_path, install='aaaa')
@@ -192,12 +193,16 @@ def test_checkpoint_with_3000_streams_and_five_dirty_threads_is_under_8kb(tmp_pa
     view = LedgerView(rows)
     publisher = Checkpointer(home)
     import threading
-    publisher.reader = SimpleNamespace(refresh=lambda _: view, ordered=view, lock=threading.Lock(),
-        streams={tmp_path / f'{n}.jsonl': (None, n, '', b'') for n in range(3000)})
-    publisher.reader.refresh(home)  # normal loop read, outside the committer
+    streams = {}
+    for n in range(3000):
+        path = home.facts_dir() / f'{n}.jsonl'
+        streams[path] = (None, 0, str(path), b'')
+    publisher.reader = SimpleNamespace(ordered=view, lock=threading.Lock(), streams=streams,
+                                       seen=(str(home.facts_dir()), None, 0.0))
     publisher.step(force=True)
     raw = (home.facts_dir() / 'views.jsonl').read_bytes()
-    assert len(raw) < 8192
     checkpoint = json.loads(raw)
-    assert len(checkpoint['data']['threads']) == 5
-    assert 'frontier' not in checkpoint['data']
+    data = checkpoint['data']
+    assert len(data['frontier']) == 3000
+    assert set(data['views']['thread-reads']['threads']) == {f'work-{n}' for n in range(5)}
+    assert {'counts', 'digests', 'max_order', 'missing'} <= set(data)

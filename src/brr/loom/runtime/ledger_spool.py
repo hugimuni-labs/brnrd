@@ -227,6 +227,8 @@ class Writer:
                         request.unlink(missing_ok=True)
                 if facts:
                     checkpoint(force=any(f.kind == "thread.closed" for f in facts))
+                elif checkpoints.first_pending:
+                    checkpoint(force=True)
                 elif (checkpoints.auditing is not None or
                       checkpoints.next_check is not None and time.time() >= checkpoints.next_check):
                     checkpoint()

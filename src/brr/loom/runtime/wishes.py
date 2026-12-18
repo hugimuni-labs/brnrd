@@ -209,6 +209,8 @@ def wishes(facts: Iterable[Fact]) -> dict[str, Wish]:
     from .ledger import LedgerView
     if isinstance(facts, LedgerView):
         return told(facts)
+    if getattr(facts, 'told_wishes', None) is not None:
+        return facts.told_wishes()
     ordered = union(facts)
     letters = {str(f.data.get("id", f.id)): f for f in ordered if f.kind == "letter"}
     found: dict[str, Wish] = {}

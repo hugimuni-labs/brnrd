@@ -2,6 +2,7 @@
 
 import os
 import re
+import subprocess
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -12,7 +13,7 @@ from .ledger import read_facts
 from .merge import _continue, _rebase, _rebasing, send_to_self
 from .port import PortError
 from .project import sender_threads
-from .selfrepo import ReadmeError, git, parse_readme, resolve_clone
+from .selfrepo import ReadmeError, _env_without_pin, git, parse_readme, resolve_clone
 
 CLOSED = {"settled", "retired"}
 
@@ -101,7 +102,18 @@ def read_thread(home: Home, thread: str, ref: str = "main") -> dict:
 
 
 def own_thread(room: Path) -> str:
-    thread = sender_threads(read_facts(home_of_room(room))).get(strand_of_room(room))
+    home = home_of_room(room)
+    strand = strand_of_room(room)
+    from .checkpoint import Fallback, load_views
+    try:
+        loaded = load_views(home)
+        if loaded is not None:
+            thread = loaded['wishes'].senders.get(strand)
+            if thread is not None:
+                return thread
+    except Fallback:
+        pass
+    thread = sender_threads(read_facts(home)).get(strand)
     if thread is None:
         raise PortError("room has no thread")
     return thread
@@ -507,6 +519,51 @@ def readme_at(home: Home, thread: str, blob: str, ref: str) -> dict:
     return _READMES[key]
 
 
+def _bulk_readmes(home: Home, repo: Path, ref: str, items) -> dict:
+    """Read many README blobs in one ``git cat-file --batch`` call.
+
+    ``read_thread`` starts one git process per thread; a CLI read over ~430
+    threads spent seconds there. The batch call returns the same parsed rows.
+    """
+    input_text = "".join(blob + "\n" for _thread, blob in items)
+    try:
+        proc = subprocess.run(["git", "cat-file", "--batch"], cwd=repo, env=_env_without_pin(),
+                              input=input_text.encode(), stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, check=False)
+    except OSError:
+        return {}
+    if proc.returncode:
+        return {}
+    out, data, pos = {}, proc.stdout, 0
+    for thread, blob in items:
+        nl = data.find(b"\n", pos)
+        if nl < 0:
+            break
+        header = data[pos:nl].split()
+        pos = nl + 1
+        if len(header) < 3 or header[1] != b"blob":
+            out[(thread, blob)] = {}
+            continue
+        try:
+            size = int(header[2])
+        except ValueError:
+            out[(thread, blob)] = {}
+            continue
+        body = data[pos:pos + size]
+        pos += size
+        if data[pos:pos + 1] == b"\n":
+            pos += 1
+        try:
+            text = body.decode("utf-8")
+            parsed = parse_readme(text)
+            parsed["plan_rows"] = parse_plan(text)
+            parsed["done"] = parse_done(text)
+        except (OSError, ReadmeError, UnicodeDecodeError, ValueError):
+            parsed = {}
+        out[(thread, blob)] = parsed
+    return out
+
+
 def main_snapshot(home: Home, tree: tuple[str, dict[str, str]] | None = None) -> dict[str, dict]:
     """Pin main once; both inventory and README fields come from that tree.
 
@@ -514,11 +571,22 @@ def main_snapshot(home: Home, tree: tuple[str, dict[str, str]] | None = None) ->
     commit landing between two reads cannot split one view across two tips.
     """
     repo = home.root / "self"
-    if is_git(repo):
+    versioned = is_git(repo)
+    if versioned:
         ref, blobs = tree or main_tree(repo)
         cached = _MAIN_SNAPSHOTS.get(repo)
         if cached and cached[0] == ref:
             return cached[1]
+        missing = []
+        for path, blob in blobs.items():
+            parts = path.split("/")
+            if len(parts) == 3 and parts[2] == "README.md" and blob:
+                key = (home.root / "self", parts[1], blob)
+                if key not in _READMES:
+                    missing.append((parts[1], blob))
+        if missing:
+            for (thread, blob), parsed in _bulk_readmes(home, repo, ref, missing).items():
+                _READMES[(home.root / "self", thread, blob)] = parsed
     else:
         ref = "main"
         blobs = {p.relative_to(repo).as_posix(): "" for p in (repo / "threads").glob("*/README.md")}

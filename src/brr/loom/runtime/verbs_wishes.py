@@ -18,15 +18,36 @@ from .wishes import Say, waits_on, waits_word, wishes, wish_line
 from .refusals import Parser, refuse
 
 
-def _context(args):
-    from .verbs_loom import _room
-    from .lifecycle import own_thread
+def _room_path(arg: str | None) -> Path:
+    raw = arg or os.environ.get("BRNRD_ROOM")
+    if not raw:
+        raise SystemExit("no --room and BRNRD_ROOM is unset")
+    return Path(raw)
+
+
+def _context(args, *, need_thread: bool = True):
     if args.room or os.environ.get("BRNRD_ROOM"):
         if args.home:
             raise ValueError("--home is not allowed inside a strand room")
-        room = _room(args.room)
-        return home_of_room(room), "strand:" + strand_of_room(room), own_thread(room)
+        room = _room_path(args.room)
+        thread = None
+        if need_thread:
+            from .lifecycle import own_thread
+            thread = own_thread(room)
+        return home_of_room(room), "strand:" + strand_of_room(room), thread
     return Home(resolve_home(args.home)[0]), "person:operator", None
+
+
+def checkpointed_wishes(home):
+    """The wishes projection: newest checkpoint plus tail, else a full fold."""
+    from .checkpoint import Fallback, load_views
+    try:
+        loaded = load_views(home)
+        if loaded is not None:
+            return loaded['wishes'].to_wishes()
+    except Fallback:
+        pass
+    return wishes(read_facts(home))
 
 
 def _declare(args, how: str) -> None:
@@ -181,10 +202,62 @@ def _wish_arguments(parser):
                         help="with --deliver: waiting rows this delivery does not meet, named to the person")
 
 
+class SeekFacts:
+    """A cmd_wish snapshot whose wishes projection starts from the checkpoint.
+
+    The full fact list loads only if a branch asks for facts beyond the
+    checkpointed projection; the common reads and writes never do.
+    """
+    def __init__(self, home):
+        self.home = home
+        self._loaded = None
+        self._told = None
+        self._state = None
+
+    def _checkpoint(self):
+        if self._state is None:
+            from .checkpoint import Fallback, load_views
+            try:
+                loaded = load_views(self.home)
+            except Fallback:
+                loaded = None
+            self._state = loaded
+
+    def told_wishes(self):
+        if self._told is None:
+            if self._loaded is not None:
+                return wishes(self._loaded)
+            self._checkpoint()
+            if self._state is not None:
+                self._told = self._state['wishes'].to_wishes()
+            else:
+                self._loaded = read_facts(self.home)
+                self._told = wishes(self._loaded)
+        return self._told
+
+    def strand_gen(self, strand: str) -> int:
+        self._checkpoint()
+        return self._state['wishes'].gens.get(strand, 0) if self._state is not None else _gen(self._facts(), strand)
+
+    def _facts(self):
+        if self._loaded is None:
+            self._loaded = read_facts(self.home)
+        return self._loaded
+
+    def __iter__(self):
+        return iter(self._facts())
+
+    def __len__(self):
+        return len(self._facts())
+
+    def __getitem__(self, index):
+        return self._facts()[index]
+
+
 def cmd_wish(args):
     try:
         home, by, thread = _context(args)
-        facts = read_facts(home)
+        facts = SeekFacts(home)
         if args.id is None and not args.needs:
             raise ValueError("wish: name the wish (wish <w-id> …); only --needs goes without one")
         if args.id is not None and args.id != "new":
@@ -831,6 +904,8 @@ def _held_left(args, facts, by, held: str, left):
 
 
 def _gen(facts, strand: str) -> int:
+    if getattr(facts, 'strand_gen', None) is not None:
+        return facts.strand_gen(strand)
     return max((int(f.data["gen"]) for f in facts if f.kind == "lease" and f.data.get("strand") == strand),
                default=0)
 
@@ -1338,10 +1413,10 @@ def _ask_arguments(parser):
 
 def cmd_wishes(args):
     try:
-        home, _by, _thread = _context(args)
+        home, _by, _thread = _context(args, need_thread=False)
         buckets = {name: [] for name in ("in hand", "asks (yours)", "put off", "delivered", "heard", "done")}
         from .lifecycle import main_snapshot
-        told = wishes(read_facts(home))
+        told = checkpointed_wishes(home)
         now = time.time()
         heads = waits_on(told, main_snapshot(home), now=now)
         if args.queues:
