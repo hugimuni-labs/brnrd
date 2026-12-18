@@ -19,7 +19,7 @@ import type {
 import { byAt, dated, time } from './text.ts';
 import type { Held } from './cache.ts';
 import type { View } from '../views.gen.ts';
-import { keyFuelWords } from '../loomSnapshot.ts';
+import { formatPct, keyFuelWords, resetsIn } from '../loomSnapshot.ts';
 
 export const BASE = '/v1/loom';
 
@@ -128,6 +128,33 @@ export function headerFuel(fuel: Fuel[] | undefined): string {
 		})
 		.filter((line) => line)
 		.join('   ');
+}
+
+// The header entry's hover above 799 px, where the row keeps only the sort's bar: every window with its reset
+// countdown, the state words, and the collector's reason. Below 799 px the full marks show them inline instead.
+export function fuelEntryTitle(shell: Fuel, now: number): string {
+	const bits: string[] = [];
+	if (shell.tank === 'key') {
+		bits.push(keyFuelWords(shell.spent_usd, shell.cap_usd));
+		const when = resetsIn(shell.resets_at, now);
+		if (when) bits.push(`resets ${when}`);
+	} else if (shell.gauges?.length) {
+		for (const gauge of shell.gauges) {
+			const when = resetsIn(gauge.resets_at, now);
+			bits.push(
+				`${gauge.window} ${formatPct(gauge.left_pct)} left${when ? `, resets ${when}` : ''}`
+			);
+		}
+	} else if (shell.state === 'unmetered' && !shell.error) {
+		bits.push('no usage readout');
+	}
+	if (shell.state === 'credits') bits.push('on credits');
+	if (shell.state === 'stale') bits.push('stale');
+	if (shell.error) bits.push(shell.error);
+	if (typeof shell.initiative_share === 'number' && shell.initiative_share !== 100)
+		bits.push(`share ${formatPct(shell.initiative_share)}`);
+	if (shell.reason) bits.push(shell.reason);
+	return bits.join(' · ');
 }
 
 function hm(iso: string | undefined): string {
