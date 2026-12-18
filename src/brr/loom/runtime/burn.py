@@ -34,7 +34,7 @@ from pathlib import Path
 
 from .ledger import kind_facts
 from .providers import PROVIDERS
-from .spend import WEIGHTS, claude_projects, codex_home
+from .spend import claude_projects, codex_home, weights
 from .usage import _reset, gauge_windows
 
 WINDOW = 5 * 3600
@@ -54,38 +54,43 @@ def _stamp(raw) -> float | None:
         return None
 
 
-def claude_weight(usage: dict) -> float:
-    return sum(WEIGHTS[name] * float(usage.get(field) or 0) for name, field in (
+def claude_weight(usage: dict, engine: str = "") -> float:
+    w = weights(engine)
+    return sum(w[name] * float(usage.get(field) or 0) for name, field in (
         ("input", "input_tokens"), ("output", "output_tokens"),
         ("cache_read", "cache_read_input_tokens"), ("cache_creation", "cache_creation_input_tokens")))
 
 
-def codex_weight(usage: dict) -> float:
+def codex_weight(usage: dict, engine: str = "") -> float:
+    w = weights(engine)
     cached = float(usage.get("cached_input_tokens") or 0)
-    return (WEIGHTS["input"] * (float(usage.get("input_tokens") or 0) - cached)
-            + WEIGHTS["cache_read"] * cached
-            + WEIGHTS["cache_creation"] * float(usage.get("cache_write_input_tokens") or 0)
-            + WEIGHTS["output"] * float(usage.get("output_tokens") or 0))
+    return (w["input"] * (float(usage.get("input_tokens") or 0) - cached)
+            + w["cache_read"] * cached
+            + w["cache_creation"] * float(usage.get("cache_write_input_tokens") or 0)
+            + w["output"] * float(usage.get("output_tokens") or 0))
 
 
-def _claude_row(line: bytes, seen: set) -> tuple[float, float] | None:
-    if b'"usage"' not in line:
-        return None
-    try:
-        row = json.loads(line)
-        message = row["message"]
-        usage = message["usage"]
-    except (ValueError, KeyError, TypeError):
-        return None
-    if row.get("type") != "assistant" or not isinstance(usage, dict):
-        return None
-    key = message.get("id") or row.get("requestId")
-    if key in seen:
-        return None
-    if key:
-        seen.add(key)
-    at = _stamp(row.get("timestamp"))
-    return None if at is None else (at, claude_weight(usage))
+def _claude_parser(engine: str = ""):
+    """A transcript row parser that weighs each request on ``engine``'s table."""
+    def parse(line: bytes, seen: set) -> tuple[float, float] | None:
+        if b'"usage"' not in line:
+            return None
+        try:
+            row = json.loads(line)
+            message = row["message"]
+            usage = message["usage"]
+        except (ValueError, KeyError, TypeError):
+            return None
+        if row.get("type") != "assistant" or not isinstance(usage, dict):
+            return None
+        key = message.get("id") or row.get("requestId")
+        if key in seen:
+            return None
+        if key:
+            seen.add(key)
+        at = _stamp(row.get("timestamp"))
+        return None if at is None else (at, claude_weight(usage, engine))
+    return parse
 
 
 class _Codex:
@@ -108,7 +113,7 @@ class _Codex:
             return None
         if not isinstance(usage, dict):
             return None
-        total = codex_weight(usage)
+        total = codex_weight(usage, "codex")
         if self.total is None:
             self.total = total
             return None
@@ -150,20 +155,21 @@ class _Rows:
         return self.rows
 
 
-_FILES: dict[Path, _Rows] = {}
+_FILES: dict[tuple[Path, str], _Rows] = {}
 
 
-def _rows(path: Path, since: float, make) -> list[tuple[float, float]]:
-    reader = _FILES.get(path)
+def _rows(path: Path, since: float, make, engine: str = "") -> list[tuple[float, float]]:
+    key = (path, engine)
+    reader = _FILES.get(key)
     if reader is None:
-        reader = _FILES[path] = _Rows(make)
+        reader = _FILES[key] = _Rows(make)
     return reader.read(path, since)
 
 
 def _forget(since: float) -> None:
     """Drop readers with nothing left in the window, so a long-lived loom holds only live files."""
-    for path in [path for path, reader in _FILES.items() if not reader.rows and not _recent(path, since)]:
-        del _FILES[path]
+    for key in [key for key, reader in _FILES.items() if not reader.rows and not _recent(key[0], since)]:
+        del _FILES[key]
 
 
 def _munged(room: Path) -> str:
@@ -212,12 +218,15 @@ def _recent(path: Path, since: float) -> bool:
         return False
 
 
-def claude_requests(home, facts, since: float) -> list[tuple[float, float, str]]:
-    """``(at, weighted, thread)`` for every Claude request on this machine since ``since``.
+def claude_requests(home, facts, since: float, engine: str = "claude") -> list[tuple[float, float, str]]:
+    """``(at, weighted, thread)`` for every request of ``engine`` on this machine since ``since``.
 
     A lease on the key tank does not draw on the Claude plan: each lease row
     is folded by its own start and end, so a strand that moved plan to key or
     key to plan has every row filed under the tank of the lease that was live.
+    A provider shell on the claude harness (opencode-go) is asked for by its
+    own name and read from its rooms on its own weight table; ``claude`` leaves
+    provider-only folders out.
     """
     claude_folders, elsewhere, folded = set(), set(), {}
     for strand, thread, shell, started, on_key in _all_leases(facts):
@@ -244,26 +253,31 @@ def claude_requests(home, facts, since: float) -> list[tuple[float, float, str]]
     except OSError:
         return []
     for folder in folders:
-        if folder.name in elsewhere - claude_folders:
-            continue
         entries = folded.get(folder.name, [])
+        if engine == "claude":
+            if folder.name in elsewhere - claude_folders:
+                continue
+        elif not any(row[2] == engine for row in entries):
+            continue
         for path in [*folder.glob("*.jsonl"), *folder.glob("*/subagents/*.jsonl")]:
             if not _recent(path, since):
                 continue
-            for at, weight in _rows(path, since, lambda: _claude_row):
+            for at, weight in _rows(path, since, lambda: _claude_parser(engine), engine):
                 if entries:
                     slot = bisect_right(starts[folder.name], at) - 1
                     if slot < 0:
                         # Rows before the folder's first lease start are earlier plan rows.
                         thread, shell = entries[0][1], entries[0][2]
-                        if shell != "claude":
+                        if shell != engine:
                             continue
                     else:
                         _, thread, shell, on_key = entries[slot]
-                        if shell != "claude" or on_key:
+                        if shell != engine or on_key:
                             continue
-                else:
+                elif engine == "claude":
                     thread = "other"
+                else:
+                    continue
                 out.append((at, weight, thread))
     return out
 
@@ -293,13 +307,13 @@ def codex_requests(home, facts, since: float, now: float) -> list[tuple[float, f
     for path in _codex_rollouts(since, now):
         if _recent(path, since):
             thread = next((t for ident, t in idents.items() if path.stem.endswith(ident)), "other")
-            out.extend((at, weight, thread) for at, weight in _rows(path, since, _Codex))
+            out.extend((at, weight, thread) for at, weight in _rows(path, since, _Codex, "codex"))
     return out
 
 
 def requests(home, facts, shell: str, since: float, now: float) -> list[tuple[float, float, str]]:
-    if shell == "claude":
-        return claude_requests(home, facts, since)
+    if shell == "claude" or shell in PROVIDERS:
+        return claude_requests(home, facts, since, shell)
     if shell == "codex":
         return codex_requests(home, facts, since, now)
     return []
@@ -318,10 +332,10 @@ def _molt_weight(home, shell: str, strand: str, until: float, key: str) -> float
         room = home.room(strand)
     except ValueError:
         return None
-    if shell == "claude":
+    if shell == "claude" or shell in PROVIDERS:
         folder = claude_projects() / _munged(room)
         paths = [*folder.glob("*.jsonl"), *folder.glob("*/subagents/*.jsonl")]
-        parse = _claude_row
+        parse = _claude_parser(shell)
     elif shell == "codex":
         try:
             text = (room / "port" / "body.log").read_text(errors="replace")

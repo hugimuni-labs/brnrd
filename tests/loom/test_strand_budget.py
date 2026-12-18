@@ -225,3 +225,17 @@ def test_an_opening_without_budget_takes_the_homes_default_and_a_parentless_thre
     assert spend.parse_tokens("1.5m") == 1_500_000
     with pytest.raises(ValueError):
         spend.parse_tokens("lots")
+
+
+def test_go_transcripts_weigh_cache_reads_at_go_prices_and_claude_keeps_its_own(home, tmp_path):
+    folder = _transcripts(tmp_path / "claude" / "projects", home.room(CHILD))
+    (folder / "s1.jsonl").write_text(_turn("m1", cache_read=1_000_000, inp=10_000))
+    assert spend.thread_spent(home, read_facts(home), "work") == 110_000
+    append(home, Fact(kind="lease", by="loom:aaaa", data={
+        "thread": "work", "strand": CHILD, "gen": 2, "install": "aaaa",
+        "router_gen": 1, "shell": "opencode-go", "core": "deepseek-v4.1-flash", "repos": []}))
+    facts = read_facts(home)
+    assert spend.thread_spent(home, facts, "work") == 30_000
+    assert spend.body_spent(home.room(CHILD), "opencode-go") == (30_000, 30_000)
+    assert spend.body_spent(home.room(CHILD), "claude") == (110_000, 110_000)
+    assert loom._budget(home, "work", facts, CHILD)["budget"] == "spent 30k/2M"

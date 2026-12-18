@@ -93,12 +93,14 @@ def line(g):
 
 
 def _spent(home, facts):
+    from .providers import harness
     from .spend import READERS
-    shells = {str(f.data.get("strand")): str(f.data.get("shell")) for f in kind_facts(facts, "lease")}
+    shells = {str(f.data.get("strand")): str(f.data.get("shell") or "") for f in kind_facts(facts, "lease")}
 
     def spent(strand):
-        reader = READERS.get(shells.get(strand, ""))
-        return int(reader(home.room(strand))) if reader else None
+        shell = shells.get(strand, "")
+        reader = READERS.get(harness(shell))
+        return int(reader(home.room(strand), shell)) if reader else None
     return spent
 
 

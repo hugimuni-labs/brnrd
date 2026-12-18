@@ -22,6 +22,15 @@ from .ledger import kind_facts
 from .providers import harness
 
 WEIGHTS = {"input": 1.0, "output": 5.0, "cache_read": 0.1, "cache_creation": 1.25}
+#: Per-engine overrides of ``WEIGHTS``. OpenCode Go bills cache reads at 0.02 of
+#: fresh input; its bodies run Claude Code, so the transcript is Claude's but
+#: the bill is Go's. Every other engine keeps ``WEIGHTS``.
+ENGINE_WEIGHTS = {"opencode-go": {**WEIGHTS, "cache_read": 0.02}}
+
+
+def weights(engine: str = "") -> dict[str, float]:
+    """The weight table for one engine; an empty or unknown engine gets ``WEIGHTS``."""
+    return ENGINE_WEIGHTS.get(str(engine or ""), WEIGHTS)
 
 _TOKENS = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([km]?)\s*$", re.IGNORECASE)
 
@@ -53,11 +62,11 @@ class _Reader:
         self.offset, self.total, self.seen, self.first = 0, 0.0, set(), None
 
 
-_FILES: dict[Path, _Reader] = {}
+_FILES: dict[tuple[Path, str], _Reader] = {}
 
 
-def _claude_rows(path: Path) -> float:
-    reader = _FILES.setdefault(path, _Reader())
+def _claude_rows(path: Path, engine: str = "") -> float:
+    reader = _FILES.setdefault((path, engine), _Reader())
     try:
         size = path.stat().st_size
         if size < reader.offset:
@@ -88,7 +97,8 @@ def _claude_rows(path: Path) -> float:
             continue
         if key:
             reader.seen.add(key)
-        weighted = sum(WEIGHTS[name] * float(usage.get(field) or 0) for name, field in (
+        w = weights(engine)
+        weighted = sum(w[name] * float(usage.get(field) or 0) for name, field in (
             ("input", "input_tokens"), ("output", "output_tokens"),
             ("cache_read", "cache_read_input_tokens"),
             ("cache_creation", "cache_creation_input_tokens")))
@@ -108,7 +118,7 @@ def claude_projects() -> Path:
 # sum. HOLD is the backstop for a write to one of them: a blind hold would
 # freeze the +5% the jack repeats (``over_line``) and the budget segment.
 HOLD = 60.0
-_SESSIONS: dict[Path, tuple] = {}
+_SESSIONS: dict[tuple[Path, str], tuple] = {}
 
 
 def _session_folder(room: Path) -> Path:
@@ -128,7 +138,7 @@ def _session_mark(folder: Path, live: tuple[Path, ...], subagents: Path | None):
     return tuple(marks)
 
 
-def _sum_sessions(folder: Path):
+def _sum_sessions(folder: Path, engine: str = ""):
     """One glob: the total, the live files, their directory, and the sum of the rest."""
     files = [*folder.glob("*.jsonl"), *folder.glob("*/subagents/*.jsonl")]
     top = [path for path in files if path.parent == folder]
@@ -137,34 +147,36 @@ def _sum_sessions(folder: Path):
     if sub is not None and not sub.is_dir():
         sub = None
     live = tuple(path for path in files if path == newest or (sub is not None and path.parent == sub))
-    total = sum(_claude_rows(path) for path in files)
-    historical = total - sum(_claude_rows(path) for path in live)
+    total = sum(_claude_rows(path, engine) for path in files)
+    historical = total - sum(_claude_rows(path, engine) for path in live)
     return total, live, sub, historical
 
 
-def claude_spent(room: Path) -> float:
+def claude_spent(room: Path, engine: str = "") -> float:
     """Every session Claude Code kept for the body's working directory.
 
     A body runs in ``<room>/self``; Claude names its folder by that path with
     each non-alphanumeric character a dash. Subagents keep their own files
-    under ``<session>/subagents/``: their spend is the strand's too.
+    under ``<session>/subagents/``: their spend is the strand's too. ``engine``
+    picks the weight table: OpenCode Go bodies write Claude transcripts too.
     """
     folder = _session_folder(room)
     if not folder.is_dir():
         return 0.0
     now = time.monotonic()
-    state = _SESSIONS.get(folder)
+    key = (folder, engine)
+    state = _SESSIONS.get(key)
     # (full_at, marks, live, subagents, total, historical)
     if state is not None and now - state[0] < HOLD:
         marks = _session_mark(folder, state[2], state[3])
         if marks is not None and marks == state[1]:
             return state[4]
         if marks is not None and state[1] is not None and marks[0] == state[1][0] and marks[1] == state[1][1]:
-            total = state[5] + sum(_claude_rows(path) for path in state[2])
-            _SESSIONS[folder] = (state[0], marks, state[2], state[3], total, state[5])
+            total = state[5] + sum(_claude_rows(path, engine) for path in state[2])
+            _SESSIONS[key] = (state[0], marks, state[2], state[3], total, state[5])
             return total
-    total, live, sub, historical = _sum_sessions(folder)
-    _SESSIONS[folder] = (now, _session_mark(folder, live, sub), live, sub, total, historical)
+    total, live, sub, historical = _sum_sessions(folder, engine)
+    _SESSIONS[key] = (now, _session_mark(folder, live, sub), live, sub, total, historical)
     return total
 
 
@@ -198,15 +210,16 @@ def _codex_total(path: Path) -> float:
         if not isinstance(usage, dict):
             continue
         cached = float(usage.get("cached_input_tokens") or 0)
-        reader.total = (WEIGHTS["input"] * (float(usage.get("input_tokens") or 0) - cached)
-                        + WEIGHTS["cache_read"] * cached
-                        + WEIGHTS["cache_creation"] * float(usage.get("cache_write_input_tokens") or 0)
-                        + WEIGHTS["output"] * float(usage.get("output_tokens") or 0))
+        w = weights("codex")
+        reader.total = (w["input"] * (float(usage.get("input_tokens") or 0) - cached)
+                        + w["cache_read"] * cached
+                        + w["cache_creation"] * float(usage.get("cache_write_input_tokens") or 0)
+                        + w["output"] * float(usage.get("output_tokens") or 0))
         break
     return reader.total
 
 
-def codex_spent(room: Path) -> float:
+def codex_spent(room: Path, engine: str = "") -> float:
     """Each ``codex exec`` names its session in the body log's ``thread.started``."""
     try:
         text = (Path(room) / "port" / "body.log").read_text(errors="replace")
@@ -248,10 +261,11 @@ def thread_spent(home, facts, thread: str) -> int | None:
             strands[lease.data.get("strand")] = lease.data.get("shell")
     total, known = 0.0, False
     for strand, shell in strands.items():
-        reader = READERS.get(harness(str(shell)))
+        engine = str(shell or "")
+        reader = READERS.get(harness(engine))
         if reader and strand:
             known = True
-            total += reader(home.room(strand))
+            total += reader(home.room(strand), engine)
     value = int(total) if known else None
     _THREADS[key] = (time.monotonic(), value)
     return value
@@ -316,6 +330,7 @@ def door(home, opener: str) -> str:
 def body_spent(room: Path, shell: str) -> tuple[int | None, int | None]:
     """``(this body, its boot)``: the newest session's weighted total, and its first
     message's (the wake read in, before the first act). None where unknown."""
+    engine = shell
     shell = harness(shell)
     if shell == "codex":
         try:
@@ -332,8 +347,8 @@ def body_spent(room: Path, shell: str) -> tuple[int | None, int | None]:
         session = max(folder.glob("*.jsonl"), key=lambda path: path.stat().st_mtime)
     except (ValueError, OSError):
         return None, None
-    total = _claude_rows(session) + sum(_claude_rows(path) for path in folder.glob(f"{session.stem}/subagents/*.jsonl"))
-    first = _FILES[session].first
+    total = _claude_rows(session, engine) + sum(_claude_rows(path, engine) for path in folder.glob(f"{session.stem}/subagents/*.jsonl"))
+    first = _FILES[(session, engine)].first
     return int(total), None if first is None else int(first)
 
 
