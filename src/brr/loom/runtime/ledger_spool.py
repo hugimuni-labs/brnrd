@@ -171,6 +171,9 @@ class Writer:
                     fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     break
                 except BlockingIOError:
+                    from . import ledger
+                    if ledger.ON_CONTENDED is not None:
+                        ledger.ON_CONTENDED(root / "writer.lock")
                     self.stop.wait(0.1)
             if self.stop.is_set():
                 return
