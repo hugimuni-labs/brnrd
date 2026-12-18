@@ -223,6 +223,29 @@ def test_a_plan_lease_keeps_counting_its_plan_rows(tmp_path, fresh):
     ]
 
 
+def test_go_cache_reads_weigh_go_prices_and_claude_keeps_its_own(tmp_path, fresh):
+    usage = {"input_tokens": 10_000, "cache_read_input_tokens": 1_000_000}
+    assert burn.claude_weight(usage) == 110_000
+    assert burn.claude_weight(usage, "opencode-go") == 30_000
+    root = tmp_path / "home"
+    write_thread(root, "a", "# a\n", "quit-now", wait="0")
+    home = Home(root)
+    install = home.install_id()
+    strand = f"s-{install}-a"
+    now = time.time()
+    started = now - 600
+    facts = ledger.LedgerView([Fact(
+        kind="lease", by=f"loom:{install}", at=_iso(started),
+        data={"strand": strand, "thread": "a", "shell": "opencode-go", "gen": 1})])
+    room = fresh / burn._munged(home.room(strand)) / "one.jsonl"
+    room.parent.mkdir(parents=True)
+    room.write_text(json.dumps({"type": "assistant", "timestamp": _iso(started + 60),
+                                "message": {"id": "g1", "usage": usage}}) + "\n")
+    rows = burn.requests(home, facts, "opencode-go", now - 3600, now)
+    assert [(weight, thread) for _, weight, thread in rows] == [(30_000, "a")]
+    assert burn.claude_requests(home, facts, now - 3600) == []
+
+
 def test_a_moved_number_is_the_same_line_said_anew_and_not_gone():
     first = "5h claude: 84% left · reset in 211m · burn 32%/h (board-focus 19, inbox 10)"
     second = "5h claude: 80% left · reset in 206m · burn 30%/h (board-focus 18, inbox 9)"
