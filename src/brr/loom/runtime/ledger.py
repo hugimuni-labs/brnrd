@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import fcntl
+import io
 import json
 import os
+import re
 import threading
 import time
 from collections import defaultdict, OrderedDict
@@ -116,11 +118,51 @@ def read_file(path: Path, select=None) -> list[Fact]:
 
 
 def _parse_lines(raw: bytes, select=None) -> list[Fact]:
-    if select is None:
-        lines = raw.decode().splitlines()
-    else:
-        lines = (line for line in raw.split(b"\n") if select(line))
-    return [Fact.from_row(renamed(json.loads(line))) for line in lines if line.strip()]
+    facts = []
+    # Iterate the buffer line by line: split/splitlines would copy the whole
+    # ledger (and its decoded text) before one fact is parsed.
+    for line in io.BytesIO(raw):
+        body = line[:-1] if line.endswith(b"\n") else line
+        if not body.strip():
+            continue
+        if select is not None and not select(body):
+            continue
+        facts.append(Fact.from_row(renamed(json.loads(body))))
+    return facts
+
+
+# A compact row written by ``append`` sorts keys, so "kind" and "v" end it.
+_RENEWAL_TAIL = b',"kind":"router.renewed","v":1}'
+_RENEWAL_GEN = re.compile(rb'"gen":(\d+)')
+_RENEWAL_INSTALL = re.compile(rb'"install":"([^"]+)"')
+_RENEWAL_HLC = re.compile(rb'"hlc":\[(\d+),(\d+),"([^"]+)"\]')
+_RENEWAL_ID = re.compile(rb'"id":"([^"]+)"')
+
+
+def _renewal_winner(line: bytes):
+    """``(key, order)`` of a compact ``router.renewed`` row, without decoding it.
+
+    Superseded renewals are cut by ``newest_renewals`` after decoding today;
+    reading only the fields that choose the winner keeps every other renewal
+    line out of JSON and Fact objects. Returns None when the row is not in the
+    writer's compact shape, so the caller falls back to the ordinary decode.
+    """
+    if not line.endswith(_RENEWAL_TAIL):
+        return None
+    data = line.find(b'"data":{')
+    end = line.find(b"}", data) if data >= 0 else -1
+    if data < 0 or end < 0:
+        return None
+    block = line[data:end]
+    gen = _RENEWAL_GEN.search(block)
+    install = _RENEWAL_INSTALL.search(block)
+    hlc = _RENEWAL_HLC.match(line, line.rfind(b'"hlc":['))
+    ident = _RENEWAL_ID.match(line, line.rfind(b'"id":"'))
+    if not (gen and install and hlc and ident):
+        return None
+    stamp = (int(hlc.group(1)), int(hlc.group(2)), hlc.group(3).decode())
+    return ((install.group(1).decode(), int(gen.group(1))),
+            (stamp, ident.group(1).decode()))
 
 
 def read_facts(home: Home) -> list[Fact]:
@@ -477,6 +519,7 @@ class LedgerReader:
         changed = set(paths) != set(self.streams)
         repair = bool(set(self.streams) - set(paths))
         additions = []
+        renewals = {}
         for path in paths:
             prior = self.streams.get(path)
             if prior is not None:
@@ -498,6 +541,33 @@ class LedgerReader:
                     streams[path] = prior
                     continue
                 changed = True
+                if prior is None:
+                    # A cold read streams complete lines: the file is never held
+                    # whole (nor split into a list of every line). Superseded
+                    # renewals are compared by their fields and only the winners
+                    # are decoded into Fact objects.
+                    offset, tail = 0, b""
+                    while True:
+                        line = handle.readline()
+                        if not line.endswith(b"\n"):
+                            break
+                        offset += len(line)
+                        tail = (tail + line)[-TAIL:]
+                        body = line[:-1]
+                        if not body.strip():
+                            continue
+                        if self.select is not None and not self.select(body):
+                            continue
+                        renewal = _renewal_winner(body)
+                        if renewal is not None:
+                            key, order = renewal
+                            old = renewals.get(key)
+                            if old is None or order > old[0]:
+                                renewals[key] = (order, body)
+                            continue
+                        additions.append(Fact.from_row(renamed(json.loads(body))))
+                    streams[path] = (stamp, offset, str(path), tail)
+                    continue
                 raw = None
                 if (prior is not None and prior[0][:2] == stamp[:2]
                         and stat.st_size > prior[0][2]):
@@ -515,11 +585,13 @@ class LedgerReader:
                     repair = repair or prior is not None
                     handle.seek(0)
                     raw = handle.read()
-                complete = raw[:raw.rfind(b"\n") + 1]
+                complete = raw if raw.endswith(b"\n") else raw[:raw.rfind(b"\n") + 1]
                 added = _parse_lines(complete, self.select)
                 tail = ((prior[3] if prior is not None and offset else b"") + complete)[-TAIL:]
                 streams[path] = (stamp, offset + len(complete), str(path), tail)
                 additions.extend(added)
+        for _key, (_order, body) in renewals.items():
+            additions.append(Fact.from_row(renamed(json.loads(body))))
         if changed:
             if repair:
                 duplicates = []

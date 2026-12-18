@@ -184,3 +184,41 @@ def test_a_built_view_keeps_only_each_generations_newest_renewal(tmp_path):
                      + renewed('r2a', 2, 3000) + renewed('r2b', 2, 4000) + row('note'))
     assert [f.id for f in LedgerReader().read(home)] == ['r1b', 'r2b', 'note']
     assert len(read_facts(home)) == 5  # the files keep every renewal
+
+
+def test_cold_scan_decodes_only_the_newest_compact_renewal(tmp_path, monkeypatch):
+    """A superseded compact router.renewed row is compared by its fields, never decoded."""
+    from brr.loom.runtime import ledger
+
+    def renewed(ident, gen, millis):
+        return (json.dumps(Fact(kind='router.renewed', by='loom:ae66', id=ident,
+                                data={'install': 'ae66', 'gen': gen, 'until': millis},
+                                hlc=(millis, 0, 'ae66')).row(),
+                           sort_keys=True, separators=(',', ':')) + '\n').encode()
+
+    home = Home(tmp_path)
+    path = home.facts_dir() / 'loom.jsonl'
+    path.write_bytes(renewed('r1a', 1, 1000) + renewed('r1b', 1, 2000)
+                     + renewed('r2a', 2, 3000) + renewed('r2b', 2, 4000))
+    real = ledger.json.loads
+    decoded = []
+
+    def counted(raw):
+        decoded.append(raw)
+        return real(raw)
+
+    monkeypatch.setattr(ledger.json, 'loads', counted)
+    assert [f.id for f in LedgerReader().read(home)] == ['r1b', 'r2b']
+    assert sorted(real(raw)['id'] for raw in decoded) == ['r1b', 'r2b']
+
+
+def test_cold_scan_splits_no_line_list_and_keeps_partial_tail_unparsed(tmp_path):
+    """The cold scan streams lines; an unfinished trailing row is not decoded yet."""
+    home = Home(tmp_path)
+    path = home.facts_dir() / 'loom.jsonl'
+    first, second = row('one'), row('two')
+    path.write_bytes(first + second[:12])
+    assert [f.id for f in LedgerReader().read(home)] == ['one']
+    with path.open('ab') as handle:
+        handle.write(second[12:])
+    assert [f.id for f in LedgerReader().read(home)] == ['one', 'two']

@@ -1098,7 +1098,8 @@ def board_threads(home: Home, facts, config, person: str | None = None, typed: d
     raw = told_of(facts)  # the projection the beads read too: one union of the wish facts per change
     lap("told")
     # The index carries no log, so none is built (it was a twelfth of a recompute, then dropped).
-    snap = assemble(home, facts, config, told=raw, skip=("log",))
+    # Parts keep every thread and full history (gzip, 4 MB cap); the bounded snapshot is the dashboard's.
+    snap = assemble(home, facts, config, told=raw, skip=("log",), full=True)
     lap("assemble")
     root = home.root / "self"
     main_name = home.main_thread()
@@ -1964,9 +1965,9 @@ class Parts:
             self.taped, self.tape_at = False, now
             parts, hashes = self._retaped()
             if usage != self.usage:
-                parts, hashes = self._with_fuel(parts, hashes, usage)
+                parts, hashes = self._with_fuel(parts, hashes, usage, facts)
         elif usage != self.usage:
-            parts, hashes = self._with_fuel(dict(self.parts), dict(self.hashes), usage)
+            parts, hashes = self._with_fuel(dict(self.parts), dict(self.hashes), usage, facts)
         else:
             return False
         if hashes == self.hashes:
@@ -2011,19 +2012,19 @@ class Parts:
         from . import tanks
         return (*found, *tanks.key_transcript_stamp(self.home))
 
-    def _fuel_rows(self, index: dict) -> list:
+    def _fuel_rows(self, index: dict, facts=None) -> list:
         from .snapshot import _fuel
         cores = {row["shell"]: row["cores"] for row in index.get("fuel") or []
                  if isinstance(row, dict) and row.get("cores")}
-        return _fuel(self.home, cores, self.config_of().hold_floor_pct)
+        return _fuel(self.home, cores, self.config_of().hold_floor_pct, facts=facts)
 
-    def _with_fuel(self, parts: dict, hashes: dict, usage: tuple) -> tuple[dict, dict]:
+    def _with_fuel(self, parts: dict, hashes: dict, usage: tuple, facts=None) -> tuple[dict, dict]:
         """The index's fuel rows, replaced when they differ. Cores already on a row stay until the next compute."""
         self.usage = usage
         index = parts.get("index")
         if not isinstance(index, dict):
             return parts, hashes
-        fuel = self._fuel_rows(index)
+        fuel = self._fuel_rows(index, facts)
         if (index.get("fuel") or []) == fuel:
             return parts, hashes
         index = dict(index)

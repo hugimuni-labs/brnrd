@@ -166,3 +166,27 @@ def test_sort_ranks_live_plan_shells_before_the_key_before_stale_and_last(tmp_pa
     rows = snapshot._fuel(home, {}, 10)
     assert [(r["shell"], r["state"]) for r in rows] == [
         ("codex", "ok"), ("fox", "credits"), ("key", "ok"), ("claude", "stale"), ("vibe", "unmetered")]
+
+
+def test_the_strip_path_reads_the_ledger_zero_times(tmp_path, monkeypatch):
+    now = time.time()
+    home = _key_home(tmp_path, monkeypatch, cap=1.0)
+    _key_run(home, now)
+    from brr.loom.runtime import ledger
+    folder = home.root / "loom" / "usage"
+    folder.mkdir(parents=True, exist_ok=True)
+    # A dry plan window with no native credits makes on_credits reach key_usable -> key_problem.
+    (folder / "claude.json").write_text(json.dumps({
+        "at": now, "windows": [{"name": "session", "left_pct": 0,
+                                "resets_at": "2099-01-01T00:00:00Z"}]}))
+    facts = ledger.read_facts(home)
+    calls, folders = [], []
+    real = ledger.read_facts
+    monkeypatch.setattr(ledger, "read_facts", lambda *a, **k: calls.append(1) or real(*a, **k))
+    real_folder = tanks._key_room_folder
+    monkeypatch.setattr(tanks, "_key_room_folder", lambda room: folders.append(room) or real_folder(room))
+    rows = snapshot._fuel(home, {}, 10, facts=facts)
+    assert calls == []
+    key = next(r for r in rows if r["shell"] == "key")
+    assert key["state"] == "dry"
+    assert len(folders) == 1

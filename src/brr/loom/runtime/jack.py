@@ -348,8 +348,8 @@ def _session_miss(room: Path, parsed: Boundary) -> str:
     """Processes still running in this body's session, or nothing when it is clean.
 
     The body is the live pid recorded at ``body.started`` for this boundary's
-    strand and gen (``running.body_pid`` proves it by ``lstart`` and the room's
-    ``.body`` lock). Jobs and senses run in their own sessions, so they are not
+    strand and gen (proven by ``lstart`` and the room's ``.body`` lock). Jobs
+    and senses run in their own sessions, so they are not
     listed. A failed check returns nothing: a broken check never holds every stop.
     """
     if not (parsed.strand and parsed.gen):
