@@ -2039,7 +2039,7 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
     # A person's "wake" on their own DM is `threads --force`, said in a word;
     # "wake <shell>[/<core>]" ends this park so the next gen runs on that body.
     commands = _commands(home, facts, thread, (shell, core), parked=state.name == "parked", held=held) if not (closed or fenced or away) else []
-    same = any(named == (shell, core) for named in commands)
+    same = any(named[:2] == (shell, core) for named in commands)
     if same and held:
         atomic_write(room / "port/in/hold", "release\n")
     force = force or same and not held
