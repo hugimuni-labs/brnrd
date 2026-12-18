@@ -1,0 +1,327 @@
+"""Exercise the loop's caller while the gate is blocked, not just its queue."""
+
+import subprocess
+import threading
+import time
+
+import pytest
+
+from brr.loom.runtime.home import Home
+from brr.daemon2.facts import Fact
+from brr.loom.runtime.ledger import append, read_facts
+from brr.loom.runtime.router import Router
+
+
+class Clock:
+    now = 100.0
+
+    def __call__(self):
+        return self.now
+
+
+@pytest.fixture
+def router(tmp_path):
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "--bare", "-q", str(remote)], check=True)
+    home = Home(tmp_path / "home", install="aaaa")
+    (home.root / "loom").mkdir(parents=True)
+    (home.root / "loom/config.toml").write_text(f'lease_remote = "{remote}"\n')
+    r = Router(home)
+    r.gate.clock = Clock()
+    r.begin_tick(read_facts(home))
+    assert r.armed()
+    yield r
+    r._fence_local()
+    if r.lease_lane is not None:
+        r.lease_lane.close()
+        r.lease_lane.thread.join(10)
+        assert not r.lease_lane.thread.is_alive()
+
+
+def completion(r):
+    """Wait in the test only; the production caller never does this."""
+    event = r.lease_lane.events.get(timeout=10)
+    assert event[0] == "done"
+    r.lease_lane.events.put(event)
+
+
+def test_blocked_git_does_not_block_keep_or_tick_and_requests_coalesce(router, monkeypatch):
+    r = router
+    entered, unblock = threading.Event(), threading.Event()
+    original = r.gate.git
+    calls = []
+    local_renewals = []
+    renew = r.authority.renew
+
+    def local_renew(*args):
+        local_renewals.append(True)
+        return renew(*args)
+
+    monkeypatch.setattr(r.authority, "renew", local_renew)
+
+    def git(args):
+        calls.append(threading.current_thread().name)
+        entered.set()
+        assert unblock.wait(10)
+        return original(args)
+
+    r.gate.git = git
+    r.start_lease_lane()
+    r.gate.clock.now += 60
+    try:
+        start = time.monotonic()
+        r.keep()
+        assert entered.wait(5)
+        for _ in range(10):
+            r.keep()
+            r.begin_tick(read_facts(r.home))
+        elapsed = time.monotonic() - start
+        assert elapsed < 2
+        assert calls == ["lease"]
+        assert r.armed()
+        # begin_tick renews once per pass; keep must not add hot-loop writes.
+        assert len(local_renewals) == 10
+        print(f"blocked git: 11 keep + 10 begin_tick calls {elapsed:.6f}s")
+    finally:
+        unblock.set()
+    completion(r)
+    r.begin_tick(read_facts(r.home))
+    assert r.armed() and r.gate_lease.until == 340
+    # No busy wake/request loop while neither renewal nor shuttle is due.
+    assert not r.lease_lane.inflight
+
+
+def test_deadline_fences_without_waiting_for_blocked_renewal(router):
+    r = router
+    entered, unblock = threading.Event(), threading.Event()
+    original = r.gate.renew
+
+    def renew(*args):
+        entered.set()
+        assert unblock.wait(10)
+        return original(*args)
+
+    r.gate.renew = renew
+    r.start_lease_lane()
+    r.gate.clock.now = 160
+    old = r.lease
+    try:
+        r.keep()
+        assert entered.wait(5)
+        r.gate.clock.now = 271  # accepted deadline was 280 - 10
+        r.keep()
+        assert r.lease is None and not r.armed()
+        assert not r.authority.authorize(old)
+    finally:
+        unblock.set()
+    completion(r)
+    # A late success must not resurrect outward authority.
+    r.begin_tick(read_facts(r.home))
+    assert not r.armed()
+
+
+def test_priority_yield_waits_for_loop_fence_before_release(router):
+    r = router
+    old = r.lease
+    released = threading.Event()
+    r.start_lease_lane()
+    original = r.gate.renew
+
+    def renew(lease, ttl):
+        r.gate.before_yield()
+        assert not r.authority.authorize(old)
+        released.set()
+        return None
+
+    r.gate.renew = renew
+    r.gate.clock.now += 60
+    r.keep()
+    event = r.lease_lane.events.get(timeout=5)
+    assert event[0] == "yield" and not released.is_set()
+    r.lease_lane.events.put(event)
+    r.keep()
+    assert released.wait(5)
+    completion(r)
+    r.begin_tick(read_facts(r.home))
+    assert not r.armed()
+    r.gate.renew = original
+
+
+def test_worker_failure_is_reported_and_fences(router):
+    r = router
+
+    def broken(*args):
+        raise RuntimeError("git failed")
+
+    r.gate.renew = broken
+    r.start_lease_lane()
+    r.gate.clock.now += 60
+    r.keep()
+    completion(r)
+    facts = r.begin_tick(read_facts(r.home))
+    assert not r.armed()
+    assert any(f.kind == "lease.fenced" for f in facts)
+
+
+def test_cold_acquire_and_catchup_git_run_only_on_lane(router):
+    r = router
+    r.gate.release(r.gate_lease)
+    r._step_down()
+    original = r.gate.git
+    threads = []
+
+    def git(args):
+        threads.append(threading.current_thread().name)
+        assert threading.current_thread().name == "lease"
+        return original(args)
+
+    r.gate.git = git
+    r.start_lease_lane()
+    r.begin_tick(read_facts(r.home))
+    assert not r.armed()
+    completion(r)
+    r.begin_tick(read_facts(r.home))
+    assert r.armed() and r.gate_lease.gen == 2
+    assert threads
+
+
+def test_shuttle_wait_does_not_block_loop(router):
+    r = router
+    entered, unblock = threading.Event(), threading.Event()
+    original = r.shuttle.sync
+
+    def sync(**kwargs):
+        assert threading.current_thread().name == "lease"
+        entered.set()
+        assert unblock.wait(10)
+        return original(**kwargs)
+
+    r.shuttle.sync = sync
+    r.start_lease_lane()
+    try:
+        r.begin_tick(read_facts(r.home))
+        assert entered.wait(5)
+        r.keep()
+        r.begin_tick(read_facts(r.home))
+        assert r.armed()
+    finally:
+        unblock.set()
+    completion(r)
+    r.begin_tick(read_facts(r.home))
+    assert r.armed()
+
+
+def test_same_slow_renewal_before_and_after_lane(router):
+    r = router
+    original = r.gate.renew
+
+    def slow(lease, ttl):
+        time.sleep(0.3)
+        return lease
+
+    r.gate.renew = slow
+    r.gate.clock.now += 60
+    start = time.monotonic()
+    r.keep()
+    before = time.monotonic() - start
+    r.gate.clock.now += 60
+    r.start_lease_lane()
+    start = time.monotonic()
+    r.keep()
+    after = time.monotonic() - start
+    completion(r)
+    r.begin_tick(read_facts(r.home))
+    assert before >= 0.3 and after < before / 2
+    print(f"keep with 300ms renewal: inline {before:.6f}s; lane {after:.6f}s")
+    r.gate.renew = original
+
+
+def test_prefer_queued_during_sync_fences_before_release(router):
+    r = router
+    stale = r.lease
+    original = r.gate.release
+    released = []
+
+    def release(lease, **kwargs):
+        assert threading.current_thread().name == "lease"
+        assert not r.authority.authorize(stale)
+        released.append(kwargs["preferred"])
+        return original(lease, **kwargs)
+
+    r.gate.release = release
+    append(r.home, Fact(kind="machines.prefer", by="person:operator", id="prefer:bbbb",
+                        data={"install": "bbbb", "from": "aaaa"}))
+    r.start_lease_lane()
+    r.begin_tick(read_facts(r.home))
+    assert not r.armed() and r._lane_release is not None
+    completion(r)  # the sync submitted before handover was noticed
+    r.begin_tick(read_facts(r.home))
+    assert not r.armed()  # its result must not restore the fenced lease
+    completion(r)  # remote release, submitted after sync finished
+    assert released == ["bbbb"]
+    facts = r.begin_tick(read_facts(r.home))
+    assert not r.armed()
+    assert len([f for f in facts if f.kind == "lease.handed"]) == 1
+    assert not [f for f in facts if f.kind == "lease.fenced"]
+
+
+@pytest.mark.parametrize("strict,contested", [(False, False), (True, False), (False, True)])
+def test_outage_grace_matches_git_authority_across_renewals(router, strict, contested):
+    from brr.loom.runtime.gitlease import LEDGERS, _Seen
+
+    r = router
+    r.gate.strict = strict
+    original = r.gate.git
+    polls = []
+
+    def offline(args):
+        if args[0] == "ls-remote":
+            assert threading.current_thread().name == "lease"
+            polls.append(r.gate.clock())
+            return subprocess.CompletedProcess(args, 128, "", "remote offline")
+        return original(args)
+
+    r.gate.git = offline
+    local_clock = Clock()
+    local_clock.now = r.clock()
+    r.clock = r.authority.clock = local_clock
+    local_start = local_clock.now
+    r.start_lease_lane()
+    for now in (160, 220):
+        if contested and now == 220:
+            # Grace already exists. A newly observed peer must prevent that
+            # old grace from surviving past the deadline on the loop.
+            r.gate.seen[LEDGERS + "bbbb"] = _Seen("peer", 160)
+            r.gate.polled = 160
+        r.gate.clock.now = now
+        local_clock.now = local_start + now - 100
+        r.keep()
+        completion(r)
+        r.begin_tick(read_facts(r.home))
+        assert r.armed()
+
+    if strict or contested:
+        if contested:
+            assert r._lane_graced and r._lane_contested
+        # Literal deadline: initial until 280, margin 10. No later loop
+        # progress or completed worker answer may extend outward authority.
+        r.gate.clock.now = 270
+        local_clock.now = local_start + 170
+        stale = r.lease
+        r.keep()
+        assert not r.armed() and r.lease is None
+        assert not r.authority.authorize(stale)
+    else:
+        # Three completed renewals after the original remote TTL, all with
+        # ls-remote failing, preserve the pre-lane uncontested outage grace.
+        for now in (281, 341, 401):
+            r.gate.clock.now = now
+            local_clock.now = local_start + now - 100
+            r.keep()
+            completion(r)
+            r.begin_tick(read_facts(r.home))
+            assert r.armed() and r._lane_graced and not r._lane_contested
+            assert r.gate_lease.until == 280
+            assert r._local_ttl() == 30
+            assert r.authority.authorize(r.lease)
+        assert len(polls) >= 5
