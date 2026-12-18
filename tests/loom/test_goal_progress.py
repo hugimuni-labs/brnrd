@@ -112,6 +112,23 @@ def test_goal_and_pick_write_both_facts_in_order(goal_command):
     ]
 
 
+def test_pick_and_left_together_record_both(goal_command, monkeypatch):
+    monkeypatch.setattr(verbs_wishes, "_declare", lambda *args: None)
+    before = len(goal_command())
+    assert verbs_wishes._wish(["w-pilot", "--pick", "Next on the route",
+                               "--left", "Ship PR 1", "--left", "Ship PR 2"]) == 0
+    pick, left = goal_command()[before:]
+    assert pick.kind == "wish.pick" and pick.data == {"wish": "w-pilot", "why": "Next on the route"}
+    assert left.kind == "wish.left" and left.data["steps"] == ["Ship PR 1", "Ship PR 2"]
+
+
+def test_pick_with_another_action_is_refused_and_writes_nothing(goal_command, capsys):
+    before = list(goal_command())
+    assert verbs_wishes._wish(["w-pilot", "--pick", "Next", "--read", "a reading"]) == 1
+    assert "--left may go with --pick" in capsys.readouterr().err
+    assert list(goal_command()) == before
+
+
 @pytest.mark.parametrize(("ident", "flags", "error"), [
     ("w-pilot", ["--goal", "nope", "--pick", "Screen the extract"], "not an active goal"),
     ("w-pilot", ["--goal", "growth", *FOUR, "--pick", " "], "--pick needs its why"),

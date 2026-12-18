@@ -259,11 +259,14 @@ def thread_spent(home, facts, thread: str) -> int | None:
 
 def allocation(facts, thread: str, opener: str, writers: dict[str, str], default: int,
                door: str | None = None) -> int | None:
-    """The opening letter's ``budget`` (or ``default``), plus each later grant.
+    """The thread's allocation: the opening letter's ``budget`` (or ``default``), plus
+    each later grant; a later letter marked ``budget_sets`` sets the total instead.
 
     Only a thread opened by another thread has one: it is the parent a
     strand returns to. A grant counts only from a strand of that parent or
-    of its ``door``, so a body cannot raise its own by writing a port file.
+    of its ``door``, so a body cannot set its own by writing a port file.
+    The mark is written by the sender now; letters already in the ledger were
+    written as raises and keep adding.
     """
     if not opener.startswith("thread:"):
         return None
@@ -288,7 +291,7 @@ def _allocation(facts, thread, parents, writers, default) -> int:
             first = False
             total = int(grant) if from_parent and isinstance(grant, int) and grant > 0 else default
         elif from_parent and isinstance(grant, int) and grant > 0:
-            total += grant
+            total = int(grant) if letter.data.get("budget_sets") else total + grant
     return default if total is None else total
 
 
@@ -345,17 +348,18 @@ def over_line(thread: str, door: str, spent: int, allocated: int,
     this = ("; this body " + format_tokens(body) + (f", its boot {format_tokens(boot)}" if boot else "")) if body else ""
     return (f"budget: thread {thread} is over its allocation by {format_tokens(spent - allocated)} "
             f"({format_tokens(spent)} of {format_tokens(allocated)}, +{over}%){this}. "
-            f"thread:{door} has the notice and decides a raise; you go on.")
+            f"thread:{door} has the notice and sets the new total; you go on.")
 
 
 def over_notice(thread: str, spent: int, allocated: int, boot: int | None) -> tuple[str, str]:
-    """The opener's notice at the crossing: what and how a raise is sized, then the act."""
+    """The opener's notice at the crossing: what and how a new total is sized, then the act."""
     size = ""
     if boot:
-        boots = 1_000_000 // boot
-        size = f" A boot there costs about {format_tokens(boot)}" + (
-            f": 1M more is about {boots} boot{'s' * (boots != 1)}." if boots else ".")
+        boots = max(allocated // boot, 1)
+        size = (f" A boot there costs about {format_tokens(boot)}: the current total "
+                f"{format_tokens(allocated)} is about {boots} boot{'s' * (boots != 1)}.")
     return (f"thread {thread} is over its allocation by {format_tokens(spent - allocated)} "
             f"({format_tokens(spent)} of {format_tokens(allocated)}).{size} "
             "Read what it spent against what came back.",
-            f'raise with `send --to thread:{thread} --budget <n> "…"`, or settle it')
+            f'set the new total with `send --to thread:{thread} --budget <total>` '
+            f"(now {format_tokens(allocated)}), or settle it")
