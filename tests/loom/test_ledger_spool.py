@@ -247,7 +247,7 @@ def test_failed_fsync_leaves_no_receipt_and_offline_retry_reaffirms_durability(t
     "{broken", "[]",
     json.dumps(Fact(kind="sense.exited", by="loom:aaaa", id="invalid-sense").row()),
     json.dumps(Fact(kind="router.renewed", by="loom:aaaa", id="invalid-renewal").row()),
-])
+], ids=["broken-json", "not-object", "invalid-sense", "invalid-renewal"])
 def test_malformed_request_does_not_poison_following_commits(tmp_path, body):
     home = Home(tmp_path, install="aaaa")
     bad = _root(home) / "pending" / "bad.json"
