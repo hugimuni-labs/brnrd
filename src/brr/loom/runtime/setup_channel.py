@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 from contextlib import redirect_stdout
+from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
 
@@ -1102,6 +1103,52 @@ def _readings_ok(reading):
     return isinstance(reading, list) or reading == UNMETERED
 
 
+def _at_floor(reading, floor):
+    """Whether a quota reading has a window at or below the floor: usable, waiting for its refill."""
+    return isinstance(reading, list) and any(w['left_pct'] <= floor for w in reading)
+
+
+def _fuel_usable(reading, floor):
+    """A harness setup can take as the AI: signed in and readable — unmetered, quota windows (even
+    at or below the floor: it waits for the refill), or a read still running (SLOW) — claude's probe
+    can outlast FUEL_TIMEOUT and setup gives SLOW the benefit of the doubt. Only signed out,
+    unreadable or broken (a reason string, or None) is unusable."""
+    return reading is SLOW or reading == UNMETERED or isinstance(reading, list)
+
+
+def _fuel_has_use(reading, floor):
+    """Whether the harness has use left right now: unmetered, SLOW (benefit of the doubt), or every
+    quota window above the floor. Used to order: an AI with use left goes first."""
+    return reading is SLOW or reading == UNMETERED or (
+        isinstance(reading, list) and not any(w['left_pct'] <= floor for w in reading))
+
+
+def _fuel_rank(reading, floor):
+    """Sort key for the found list: 0 has use left, 1 signed in at the floor, 2 unusable."""
+    if _fuel_has_use(reading, floor):
+        return 0
+    return 1 if _fuel_usable(reading, floor) else 2
+
+
+def _refill_time(reading, floor):
+    """When the at-floor windows refill, as ``Fri 01:32 CET``; None unless every one is known."""
+    if not _at_floor(reading, floor):
+        return None
+    resets = []
+    for window in reading:
+        if window['left_pct'] > floor:
+            continue
+        raw = window.get('resets_at')
+        if not isinstance(raw, str) or not raw:
+            return None
+        try:
+            resets.append(datetime.fromisoformat(raw.replace('Z', '+00:00')).timestamp())
+        except ValueError:
+            return None
+    from .clock import person_time
+    return person_time(max(resets), '%a %H:%M')
+
+
 def _fuel_text(windows):
     """``session 91% · week 76% left``: the one wording every setup line uses for windows."""
     return ' · '.join(f"{w['name']} {w['left_pct']:g}%" for w in windows) + ' left'
@@ -1142,8 +1189,11 @@ def _choose_body(home) -> BodyChoice:
     one left out is switched off. The first is ``model.default``; the loom
     falls down the list when it is missing or out of fuel. When nothing is
     installed, Screen A offers the free OpenCode start instead of a list of
-    not-installed harnesses. Returns whether setup found a harness here, and
-    whether Screen B was already shown on the way (the caller shows it once).
+    not-installed harnesses. A harness signed in at or below the floor is usable:
+    it stays ticked with the refill time when known, and Screen A is offered
+    beside it (the default, Enter, keeps it). Returns whether setup found a
+    harness here, and whether Screen B was already shown on the way (the caller
+    shows it once).
     """
     from .adapters import _preferences, body_label, body_order, default_order, parse_body, set_order
     from .service import _body_choice, _defaults, _windows, _write_body
@@ -1169,10 +1219,10 @@ def _choose_body(home) -> BodyChoice:
     _step('Which AI should brnrd think with? Best first')
     print(f"    {style.dim('· checking ' + ', '.join(installed) + ' …')}", flush=True)
     readings = _read_fuel(home.root, installed, _windows)
-    # A failed read cannot keep the default ahead of a harness that answered.
-    installed.sort(key=lambda shell: not _readings_ok(readings[shell]))
+    # An AI with use left goes ahead of one at the floor or a failed read; unusable ones last.
+    installed.sort(key=lambda shell: _fuel_rank(readings.get(shell), floor))
     known = [*installed, *(shell for shell in known if shell not in installed)]
-    found, fueled = [], []
+    found, usable, with_use = [], [], []
     for shell in known:
         if not _has_binary(shell):
             print(f"    {style.dim('·')} {shell}: {style.dim('not installed')}")
@@ -1191,17 +1241,22 @@ def _choose_body(home) -> BodyChoice:
             fuel = _fuel_text(reading)
             if _on_credits(home, shell):
                 fuel += ' (on credits)'
-            if any(w['left_pct'] <= floor for w in reading):
-                fuel += style.dim(' (low: it waits until this refills)')
+            if _at_floor(reading, floor):
+                when = _refill_time(reading, floor)
+                fuel += style.dim(' (low: it waits until this refills' + (f', {when}' if when else '') + ')')
         found.append(shell)
-        fueled.append(reading == UNMETERED
-                      or (isinstance(reading, list) and not any(w['left_pct'] <= floor for w in reading)))
+        usable.append(_fuel_usable(reading, floor))
+        with_use.append(_fuel_has_use(reading, floor))
         print(f"    {len(found)}. {shell}: {fuel}" + (style.dim(' (off)') if shell in off else ''))
-    # Enter keeps the order, the one already set first, else the first with fuel; the ones off stay off.
+    if not any(usable):
+        # Found but none signed in and readable: never tick one as the AI; offer Screen A.
+        return _free_start(home, unusable=bool(found))
+    # Enter keeps the order, the one already set first, else the first with use left, else the first usable.
     keep = [i for i, shell in enumerate(found) if shell not in off]
-    if (not current or parse_body(current)[0] not in found
-            or not _readings_ok(readings.get(parse_body(current)[0]))):
-        first = next((i for i in keep if fueled[i]), keep[0] if keep else 0)
+    current_i = next((i for i, shell in enumerate(found) if current and shell == parse_body(current)[0]), None)
+    if current_i is None or current_i not in keep or not with_use[current_i]:
+        first = next((i for i in keep if with_use[i]),
+                     next((i for i in keep if usable[i]), keep[0] if keep else 0))
         keep = [first, *(i for i in keep if i != first)]
     picked = keep or [0]
     if len(found) > 1:
@@ -1225,12 +1280,17 @@ def _choose_body(home) -> BodyChoice:
     if len(order) > 1:
         print(f"  {style.dim('then ' + ', '.join(order[1:]) + ' when ' + head + ' is out of fuel or missing')}")
     print(f"  {style.dim('Change it any time: brnrd setup ai, or bodies.order in loom/preferences.toml.')}")
-
+    # Out of quota is still signed in and usable: the AI stays ticked and the loom starts; the free
+    # start is offered beside it (skipping keeps this AI), never instead of it.
+    if _at_floor(readings.get(head), floor):
+        return _free_start(home, beside=head, refill=_refill_time(readings.get(head), floor))
     return BodyChoice(True)
 
 
-#: The OpenCode install line (opencode.ai/docs, read 2026-12-16 20:21Z).
-OPENCODE_INSTALL = 'curl -fsSL https://opencode.ai/v2/install | bash'
+#: The OpenCode install line, pinned to the verified 2.5.1 (opencode.ai/docs, read 2026-12-16 20:21Z).
+#: The installer accepts `-v/--version <version>` (https://opencode.ai/v2/install, read 2026-12-17 16:04Z)
+#: and @opencode/cli-darwin-arm64 2.5.1 is on npm (read 2026-12-17 16:05Z); the unpinned line installs 2.6.1.
+OPENCODE_INSTALL = 'curl -fsSL https://opencode.ai/v2/install | bash -s -- --version 2.5.1'
 #: Body choice written on the free OpenCode start: shell opencode, core opencode/deepseek-v4.1-flash-free.
 OPENCODE_FREE_CHOICE = 'opencode/opencode/deepseek-v4.1-flash-free'
 #: The Antigravity install line (antigravity.google/docs/getting-started, read 2026-12-17 10:34Z).
@@ -1378,13 +1438,22 @@ def _run_copilot_login(exe: str) -> None:
         pass
 
 
-def _copilot_start(home) -> BodyChoice:
+def _keep_hint(beside: str = '') -> str:
+    """What option 5 does on Screen A: keep the out-of-quota AI beside it, or skip."""
+    return f'keep {beside}' if beside else 'skip'
+
+
+def _copilot_start(home, *, beside: str = '') -> BodyChoice:
     """Screen A choice 3: install Copilot CLI, run its GitHub sign-in, check it again, put it first."""
     from brr import copilot_body
     if not _has_binary('copilot'):
         _say_install('copilot', doing=True)
         try:
             exe, version = _install_copilot()
+        except KeyboardInterrupt:
+            print(f"\n  {style.cross()} GitHub Copilot install was cancelled. "
+                  f"Pick 2 to start on OpenCode's free models instead, or 5 to {_keep_hint(beside)}.")
+            return BodyChoice(False)
         except (ValueError, OSError, subprocess.SubprocessError) as exc:
             print(f"  {style.cross()} GitHub Copilot could not be installed ({exc}). It needs the network once: "
                   "run the command above by hand, or pick 2 to start on OpenCode instead.")
@@ -1395,7 +1464,12 @@ def _copilot_start(home) -> BodyChoice:
     state = copilot_body.signed_in()
     if state is not True:
         print('     Sign in with your GitHub account: a browser tab or device code opens; finish there and come back.')
-        _run_copilot_login(exe)
+        try:
+            _run_copilot_login(exe)
+        except KeyboardInterrupt:
+            print(f"\n  {style.cross()} GitHub Copilot sign-in was cancelled. "
+                  f"Pick 2 to start on OpenCode's free models instead, or 5 to {_keep_hint(beside)}.")
+            return BodyChoice(False)
         state = copilot_body.signed_in()
     if state is None:
         print(f"  {style.cross()} Could not check whether GitHub Copilot is signed in (its config file could not "
@@ -1415,13 +1489,17 @@ def _copilot_start(home) -> BodyChoice:
     return BodyChoice(True)
 
 
-def _agy_start(home) -> BodyChoice:
+def _agy_start(home, *, beside: str = '') -> BodyChoice:
     """Screen A choice 1: install Antigravity, run its Google sign-in, check it again, put it first."""
     from brr import agy_body
     if not _has_binary('agy'):
         _say_install('agy', doing=True)
         try:
             exe, version = _install_agy()
+        except KeyboardInterrupt:
+            print(f"\n  {style.cross()} Antigravity install was cancelled. "
+                  f"Pick 2 to start on OpenCode's free models instead, or 5 to {_keep_hint(beside)}.")
+            return BodyChoice(False)
         except (ValueError, OSError, subprocess.SubprocessError) as exc:
             print(f"  {style.cross()} Antigravity could not be installed ({exc}). It needs the network once: "
                   "run the command above by hand, or pick 2 to start on OpenCode instead.")
@@ -1432,12 +1510,22 @@ def _agy_start(home) -> BodyChoice:
     state = agy_body.signed_in(exe)
     if state is not True:
         print('     Sign in with your Google account: a browser tab opens; finish there and come back.')
-        _run_agy_login(exe)
+        try:
+            _run_agy_login(exe)
+        except KeyboardInterrupt:
+            print(f"\n  {style.cross()} Antigravity sign-in was cancelled. "
+                  f"Pick 2 to start on OpenCode's free models instead, or 5 to {_keep_hint(beside)}.")
+            return BodyChoice(False)
         state = agy_body.signed_in(exe)
     if state is not True:
         print('     If no browser opened, sign in with a link instead: one is printed here, open it')
         print('     and paste the code back.')
-        _run_agy_login(exe, no_browser=True)
+        try:
+            _run_agy_login(exe, no_browser=True)
+        except KeyboardInterrupt:
+            print(f"\n  {style.cross()} Antigravity sign-in was cancelled. "
+                  f"Pick 2 to start on OpenCode's free models instead, or 5 to {_keep_hint(beside)}.")
+            return BodyChoice(False)
         state = agy_body.signed_in(exe)
     if state is None:
         print(f"  {style.cross()} Could not check whether Antigravity is signed in (agy login --status did not "
@@ -1464,6 +1552,9 @@ def _opencode_start(home) -> BodyChoice:
     _say_install('opencode', doing=True)
     try:
         _exe, version = _install_opencode()
+    except KeyboardInterrupt:
+        print(f"\n  {style.cross()} OpenCode install was cancelled. Nothing past the last ✓ was changed.")
+        return BodyChoice(False)
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
         print(f"  {style.cross()} OpenCode could not be installed ({exc}). It needs the network once: "
               "run the command above by hand, or pick 4 to use an AI you have.")
@@ -1475,40 +1566,53 @@ def _opencode_start(home) -> BodyChoice:
     return BodyChoice(True)
 
 
-def _free_start(home) -> BodyChoice:
-    """Screen A: no AI is installed yet. Offer Antigravity (Google sign-in) first, OpenCode free second,
-    GitHub Copilot third, the paid list, or skip."""
+def _free_start(home, *, unusable: bool = False, beside: str = '', refill: str | None = None) -> BodyChoice:
+    """Screen A: no usable AI yet, or ``beside`` an AI that is signed in but out of quota: offer
+    Antigravity (Google sign-in) first, OpenCode free second, GitHub Copilot third, the paid list,
+    or skip. With ``beside`` the free start is offered beside the ticked AI: skipping (default)
+    keeps it and its body choice stands."""
     if not _interactive():
-        return BodyChoice(False)
+        return BodyChoice(bool(beside))
     from .adapters import default_order
     from .service import _windows
+    floor = load_config(home.root).hold_floor_pct
     _step('Which AI should brnrd think with?')
-    print('  No AI is installed on this computer yet. brnrd can start free on Google Antigravity:')
+    if beside:
+        until = f' (it waits until {refill})' if refill else ''
+        print(f'  {beside} is out of quota right now{until}. You can also start free on Google Antigravity:')
+    elif unusable:
+        print('  No AI here is signed in with use left yet. brnrd can start free on Google Antigravity:')
+    else:
+        print('  No AI is installed on this computer yet. brnrd can start free on Google Antigravity:')
     print('  your Google account signs in, no card, a weekly limit on the free plan. Or on')
     print("  OpenCode's free models, which need no account at all (a daily request limit).")
     print()
     while True:
-        print('  1. Install Antigravity and sign in with Google to start free   (default)')
+        print('  1. Install Antigravity and sign in with Google to start free' + ('' if beside else '   (default)'))
         print('  2. Install OpenCode and start free (no account, no card)')
         print('  3. I have GitHub Copilot: install its CLI and sign in with GitHub')
         print('     Copilot works on any plan; Copilot Free has a small monthly allowance GitHub does not publish.')
         print('  4. I have Claude, ChatGPT or another AI to connect')
-        print('  5. Skip AI for now')
-        answer = _ask('Choose', '1')
+        print(f'  5. Keep {beside} and wait for it to refill   (default)' if beside else '  5. Skip AI for now')
+        answer = _ask('Choose', '5' if beside else '1')
         if answer == '1':
-            choice = _agy_start(home)
+            choice = _agy_start(home, beside=beside)
             if choice:
                 return choice
-            print(f"  {style.dot()} Pick 2 to start on OpenCode's free models instead, or 5 to skip.")
+            print(f"  {style.dot()} Pick 2 to start on OpenCode's free models instead, or 5 to {_keep_hint(beside)}.")
             print()
             continue
         if answer == '2':
-            return _opencode_start(home)
+            choice = _opencode_start(home)
+            if choice or not beside:
+                return choice
+            print(f"  {style.dot()} Keeping {beside}; it waits for its refill.")
+            return BodyChoice(True)
         if answer == '3':
-            choice = _copilot_start(home)
+            choice = _copilot_start(home, beside=beside)
             if choice:
                 return choice
-            print(f"  {style.dot()} Pick 2 to start on OpenCode's free models instead, or 5 to skip.")
+            print(f"  {style.dot()} Pick 2 to start on OpenCode's free models instead, or 5 to {_keep_hint(beside)}.")
             print()
             continue
         if answer == '4':
@@ -1517,9 +1621,11 @@ def _free_start(home) -> BodyChoice:
             _fuel_step(home)
             ready = [shell for shell in default_order() if _has_binary(shell)]
             readings = _read_fuel(home.root, ready, _windows)
-            return BodyChoice(any(_readings_ok(readings.get(shell)) for shell in ready), fuel_shown=True)
+            if beside:
+                return BodyChoice(True)
+            return BodyChoice(any(_fuel_usable(readings.get(shell), floor) for shell in ready), fuel_shown=True)
         if answer == '5':
-            return BodyChoice(False)
+            return BodyChoice(True) if beside else BodyChoice(False)
         print(f"  {style.dot()} Type 1, 2, 3, 4 or 5.")
 
 
