@@ -1,0 +1,13 @@
+# bodies/opencode/manifest — OpenCode v2: its bridge plugin speaks the jack protocol; Go's windows are the gauge when a Go key is named, otherwise unmetered.
+run headless
+start context
+pre.deny
+pre.rewrite updated-input
+pre.context
+post.context
+stop.block
+usage windows
+wall unsupported
+spend unsupported
+cache unsupported
+contract shell-guard

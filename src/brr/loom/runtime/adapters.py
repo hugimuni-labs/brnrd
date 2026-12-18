@@ -15,6 +15,10 @@ def resolve(home, shell: str, group: str = "bodies") -> Path:
     path = local if override else Path(__file__).parent / group / shell
     if not path.is_dir() or (group == "bodies" and not (path / "run").is_file()):
         raise ValueError(f"no {group} folder for {shell!r}")
+    if group == "bodies" and (path / "manifest").is_file():
+        from .manifest import parse as parse_manifest
+
+        parse_manifest(path)
     return path.resolve()
 
 
