@@ -180,6 +180,39 @@ def read_facts(home: Home) -> list[Fact]:
     return list(shared_reader(home).now(home))
 
 
+# A compact row written by ``append`` sorts its keys, so "kind" ends the
+# top-level object just before "v". Nested data's own "kind" never matches.
+_KIND_TAIL = re.compile(rb'"kind":"([^"]+)","v":\d+\}\s*$')
+
+
+def select_kinds(kinds):
+    """A ``LedgerReader(select=...)`` that keeps only rows whose top-level kind is named."""
+    wanted = {kind.encode() for kind in kinds}
+
+    def select(line: bytes) -> bool:
+        match = _KIND_TAIL.search(line)
+        if match is not None:
+            return match.group(1) in wanted
+        try:
+            return json.loads(line).get("kind") in kinds
+        except ValueError:
+            return True  # let the normal decode raise on a malformed row
+
+    return select
+
+
+def read_kinds(home: Home, kinds) -> list[Fact]:
+    """Read only the facts of ``kinds``: other rows are never json-decoded.
+
+    A fresh process-local selected reader, for one-shot verbs and hooks that
+    need a slice of the ledger instead of its whole hold.
+    """
+    root = home.root / "ledger" / "facts"
+    if not root.is_dir():
+        return []
+    return list(LedgerReader(select=select_kinds(kinds)).now(home))
+
+
 def fact_order(fact):
     return (fact.hlc or (int(datetime.fromisoformat(fact.at).timestamp() * 1000),
                          0, fact.by), fact.id)
@@ -621,6 +654,14 @@ def shared_reader(home: Home) -> LedgerReader:
     """The process's one reader of a home's ledger."""
     with _SHARED_LOCK:
         return _SHARED.setdefault(str(home.root / "ledger" / "facts"), LedgerReader())
+
+
+def release_reader(home: Home) -> None:
+    """Drop this process's full-ledger view when the caller no longer needs it."""
+    import gc
+    with _SHARED_LOCK:
+        _SHARED.pop(str(home.root / "ledger" / "facts"), None)
+    gc.collect()
 
 
 class WriterIndex:

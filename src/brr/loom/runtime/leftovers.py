@@ -9,10 +9,35 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .adapters import repos, seat_text
-from .ledger import read_facts
-from .project import fold, sender_threads
+from .ledger import read_kinds
+from .project import lease_accepted
 from .publish import _opened, _uncovered, read_command
 from .selfrepo import SelfError, git
+
+LEFTOVER_KINDS = ("router", "lease", "branch.published")
+
+
+def _writers(facts):
+    """``(writers, parents)`` from router and lease rows, as ``Fold.accepted`` builds them.
+
+    A lease counts from the newest ``router`` generation before it
+    (``lease_accepted``); no other kind writes ``Fold.writers``. The selected
+    read also carries the ``branch.published`` rows leftovers lists below.
+    """
+    newest, writers, parents = None, {}, {}
+    for fact in facts:
+        if fact.kind == "router":
+            try:
+                gen = int(fact.data["gen"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if newest is None or gen > newest:
+                newest = gen
+        elif fact.kind == "lease" and lease_accepted(newest, fact):
+            strand = str(fact.data["strand"])
+            writers[strand] = str(fact.data["thread"])
+            parents[strand] = str(fact.data.get("parent", ""))
+    return writers, parents
 
 
 @dataclass(frozen=True)
@@ -49,17 +74,16 @@ def leftovers(home, strand: str, only: str | None = None, *, facts=None) -> tupl
     or a descendant room cover commits, never another room's dirty edits.
     Missing rooms are empty; failed inspections are explicit retained items.
     ``only`` names the one checkout to read, so a clone is judged without fetching its siblings.
-    ``facts`` is a pass's already-read ledger. Without it, the ledger is read now.
+    ``facts`` is a pass's already-read ledger. Without it, only router, lease
+    and branch.published rows are decoded.
     """
     room = home.room(strand).resolve()
     if not room.is_dir():
         return ()
     if facts is None:
-        facts = read_facts(home)
-    writers = sender_threads(facts)
+        facts = read_kinds(home, LEFTOVER_KINDS)
+    writers, parents = _writers(facts)
     thread = writers.get(strand)
-    parents = {str(f.data['strand']): str(f.data.get('parent', ''))
-               for f in fold(facts).accepted if f.kind == 'lease'}
 
     def descendant(other):
         seen = set()
