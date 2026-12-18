@@ -45,7 +45,7 @@ def test_the_loop_reaps_only_what_is_held_elsewhere(tmp_path, monkeypatch):
     home = Home(tmp_path / "home", install="0001")
     init_self(home.root, person="test")
     done = _ended(home, "done", "0001-done", 8)
-    young = _ended(home, "young", "0001-young", 1)
+    young = _ended(home, "young", "0001-young", 0)
     kept = _ended(home, "kept", "0001-kept", 8)
     (kept / "self" / "work.md").write_text("only here")
     git(kept / "self", "add", "work.md")
@@ -84,7 +84,7 @@ def test_the_loop_reaps_only_what_is_held_elsewhere(tmp_path, monkeypatch):
     assert (kept / "self" / "work.md").exists() and fresh.exists() and young.exists()
     assert (loose / "pr2-body.md").exists()
     assert (home.root / "loom" / "loom.log.1").read_text().startswith("x" * 100)
-    assert "reap: 1 rooms reaped; kept 1 (leftovers in self), 1 (loose files), 1 (released less than 7 days ago)" in log.read_text()
+    assert "reap: 1 rooms reaped; kept 1 (leftovers in self), 1 (loose files), 1 (released less than 1 day ago)" in log.read_text()
 
 
 def test_reap_expires_scar_receipts_without_a_report(tmp_path):
@@ -102,6 +102,18 @@ def test_reap_expires_scar_receipts_without_a_report(tmp_path):
     header, *receipts = map(json.loads, path.with_suffix(".archive.jsonl").read_text().splitlines())
     assert header["since"] == expired["at"]
     assert receipts == [recent]
+
+
+def test_a_pass_keeps_the_newest_profiles_and_prunes_older_ones(tmp_path):
+    home = Home(tmp_path / "home", install="0001")
+    init_self(home.root, person="test")
+    folder = home.root / "loom" / "samples"
+    folder.mkdir(parents=True)
+    names = [f"20260101T0000{i:02d}Z.collapsed" for i in range(reap.SAMPLES_KEEP + 3)]
+    for name in names:
+        (folder / name).write_text("stack 1\n")
+    reap.Reaper(home, lambda *_: None).reap()
+    assert sorted(p.name for p in folder.iterdir()) == names[-reap.SAMPLES_KEEP:]
 
 
 def test_a_fact_left_by_a_crash_mid_delete_is_finished(tmp_path):
@@ -243,8 +255,11 @@ def test_a_new_rooms_kept_notice_settles_the_one_it_restates(tmp_path):
     assert latest.id in owed and first.id not in owed
 
 
-def _project(tmp_path, home, strands):
-    """Strands of one thread whose seat declares ``widget``; each released ``days`` ago, oldest lease first."""
+def _project(tmp_path, home, strands, held=()):
+    """Strands of one thread whose seat declares ``widget``; each released ``days`` ago, oldest lease first.
+
+    ``held`` rooms have an undrained port/out file, keeping the room past the day
+    so a clone's own keep rules are what a pass judges."""
     from brr.loom.runtime.repos import prepare_repos
     from test_project_repos import _source
     source, _ = _source(tmp_path)
@@ -258,6 +273,9 @@ def _project(tmp_path, home, strands):
         clone_room(home.root, strand)
         prepare_repos(home, strand, "w", [("widget", str(source))], None)
         (home.room(strand) / "port" / "in").mkdir(parents=True)
+        if strand in held:
+            (home.room(strand) / "port" / "out").mkdir(parents=True, exist_ok=True)
+            (home.room(strand) / "port" / "out" / "held").write_text("not drained")
         if days is not None:
             append(home, Fact(kind="released", by="loom:0001", id=f"released:{strand}:1", at=_ago(days),
                               data=dict(thread="w", strand=strand, gen=1, why="done", install="0001")))
@@ -270,7 +288,8 @@ def test_a_dead_strands_clean_clone_goes_and_self_and_port_stay(tmp_path):
     home = Home(tmp_path / "home", install="0001")
     init_self(home.root, person="test")
     _project(tmp_path, home, [("0001-old", 3), ("0001-dirty", 3), ("0001-young", 1),
-                              ("0001-open", None), ("0001-latest", 3)])
+                              ("0001-open", None), ("0001-latest", 3)],
+             held=("0001-old", "0001-young", "0001-open", "0001-latest"))
     (home.room("0001-dirty") / "widget" / "draft.md").write_text("untracked, only here")
     lines = []
     reaper = reap.Reaper(home, lambda _home, line: lines.append(line))
@@ -300,7 +319,7 @@ def test_a_dead_strands_clean_clone_goes_and_self_and_port_stay(tmp_path):
 def test_a_link_into_a_persons_folder_is_never_a_clone_or_loose(tmp_path):
     home = Home(tmp_path / "home", install="0001")
     init_self(home.root, person="test")
-    _project(tmp_path, home, [("0001-old", 3), ("0001-latest", 3)])
+    _project(tmp_path, home, [("0001-old", 3), ("0001-latest", 3)], held=("0001-old", "0001-latest"))
     kb = tmp_path / "kb"
     kb.mkdir()
     git(kb, "init", "-q")
@@ -325,7 +344,7 @@ def test_a_link_into_a_persons_folder_is_never_a_clone_or_loose(tmp_path):
 def test_a_clone_fact_left_by_a_crash_mid_delete_is_finished(tmp_path):
     home = Home(tmp_path / "home", install="0001")
     init_self(home.root, person="test")
-    _project(tmp_path, home, [("0001-young", 1)])
+    _project(tmp_path, home, [("0001-young", 1)], held=("0001-young",))
     clone = home.room("0001-young") / "widget"
     (clone / "only-here.md").write_text("the fact came first; the delete was cut short")
     append(home, Fact(kind="room.reaped", by="loom:0001", id="room.reaped:rooms/0001-young/widget", data={
@@ -338,7 +357,7 @@ def test_a_clone_fact_left_by_a_crash_mid_delete_is_finished(tmp_path):
 def test_a_process_in_the_room_keeps_its_clone(tmp_path, monkeypatch):
     home = Home(tmp_path / "home", install="0001")
     init_self(home.root, person="test")
-    _project(tmp_path, home, [("0001-old", 3), ("0001-latest", 3)])
+    _project(tmp_path, home, [("0001-old", 3), ("0001-latest", 3)], held=("0001-old", "0001-latest"))
     monkeypatch.setattr(reap, "busy", lambda rooms: {"0001-old"})
     reap.Reaper(home, lambda *_: None).reap()
     assert (home.room("0001-old") / "widget" / ".git").exists()
@@ -356,7 +375,7 @@ def test_a_settled_threads_room_goes_at_release_and_a_reopen_wakes_it_into_a_fre
     _commit(home.root / "self", "Settle.\n\nLoom-Label: taint=0; audience=self\n")
     reaper = reap.Reaper(home, lambda *_: None)
     reaper.reap()
-    # Settled: no age, and its latest strand is no reason. Open: the 7 days still hold.
+    # Settled: no age, and its latest strand is no reason. Open: the day still holds.
     assert not done.exists() and young.exists()
 
     # A wish reopens it; the next wake leases the same strand into a fresh room at that path.
@@ -375,7 +394,7 @@ def test_a_pass_folds_the_ledger_once_however_many_rooms_it_reads(tmp_path, monk
     init_self(home.root, person="test")
     strands = [f"0001-old{i}" for i in range(6)]
     for i, strand in enumerate(strands):
-        _ended(home, f"old{i}", strand, 1)
+        _ended(home, f"old{i}", strand, 0)
     write_thread(home.root, "live", "---\nid: live\nstatus: open\ntense: plan\n---\n# live", "quit-now", wait="0")
     append(home, Fact(kind="lease", by="router:0001", id="lease:0001-live",
                       data=dict(thread="live", strand="0001-live", gen=1)))
@@ -384,7 +403,7 @@ def test_a_pass_folds_the_ledger_once_however_many_rooms_it_reads(tmp_path, monk
     facts, now = read_facts(home), time.time()
     alone = {s: reap.room_kept(home, facts, s, now) for s in [*strands, "0001-live"]}
     assert alone["0001-live"] == "it holds its thread"
-    assert set(alone[s] for s in strands) == {"released less than 7 days ago"}
+    assert set(alone[s] for s in strands) == {"released less than 1 day ago"}
 
     folds = []
     real = project._fold
@@ -421,7 +440,7 @@ def test_a_clone_another_room_borrows_objects_from_goes_only_once_the_borrower_h
     # reaping fko75x (clean, nothing unpushed) left k7xzbz with bad objects.
     home = Home(tmp_path / "home", install="0001")
     init_self(home.root, person="test")
-    _project(tmp_path, home, [("0001-old", 3), ("0001-latest", 3)])
+    _project(tmp_path, home, [("0001-old", 3), ("0001-latest", 3)], held=("0001-old", "0001-latest"))
     lender = home.room("0001-old") / "widget"
     borrower = home.room("0001-latest") / "borrow"
     git(home.root, "clone", "-q", "--shared", str(lender), str(borrower))
@@ -489,7 +508,8 @@ def test_judging_clones_folds_the_pass_ledger_once(tmp_path, monkeypatch):
     home = Home(tmp_path / "home", install="0001")
     init_self(home.root, person="test")
     _project(tmp_path, home, [("0001-a", 3), ("0001-b", 3), ("0001-c", 3),
-                              ("0001-dirty", 8), ("0001-latest", 3)])
+                              ("0001-dirty", 8), ("0001-latest", 3)],
+             held=("0001-a", "0001-b", "0001-c", "0001-latest"))
     dirty = home.room("0001-dirty") / "widget"
     (dirty / "draft.md").write_text("only here")
     folds, reads = [], []
