@@ -112,6 +112,7 @@ def test_writer_publishes_shared_frontier_and_only_tail_is_applied(tmp_path):
     (home.facts_dir() / 'historical.jsonl').write_text(''.join(
         json.dumps(f.row()) + '\n' for f in list(stream())[:50]))
     publisher = Checkpointer(home)
+    publisher.reader.refresh(home)  # normal loop read, outside the committer
     publisher.step(force=True)
     view = LedgerReader().refresh(home)
     state = read(view)
@@ -163,9 +164,11 @@ def test_nightly_due_survives_restart_and_audit_publishes_next_due(tmp_path, mon
     (home.facts_dir() / 'historical.jsonl').write_text(''.join(
         json.dumps(f.row()) + '\n' for f in list(stream())[:50]))
     publisher = Checkpointer(home)
+    publisher.reader.refresh(home)  # normal loop read, outside the committer
     publisher.step(force=True)
     due = publisher.next_check
     restarted = Checkpointer(home)
+    restarted.reader.refresh(home)
     restarted.step()
     assert restarted.next_check == due
     monkeypatch.setattr(threadviews.time, 'time', lambda: due + 1)
@@ -176,6 +179,7 @@ def test_nightly_due_survives_restart_and_audit_publishes_next_due(tmp_path, mon
     assert restarted.next_check == due + 1 + 86400
     assert 'ledger-check:' in (home.root / 'loom/loom.log').read_text()
     again = Checkpointer(home)
+    again.reader.refresh(home)
     again.step()
     assert again.next_check == restarted.next_check
 
@@ -187,8 +191,10 @@ def test_checkpoint_with_3000_streams_and_five_dirty_threads_is_under_8kb(tmp_pa
     rows = [event(n + 1, 'lease', thread=f'work-{n}', strand=f's-{n}', gen=1) for n in range(5)]
     view = LedgerView(rows)
     publisher = Checkpointer(home)
-    publisher.reader = SimpleNamespace(refresh=lambda _: view,
+    import threading
+    publisher.reader = SimpleNamespace(refresh=lambda _: view, ordered=view, lock=threading.Lock(),
         streams={tmp_path / f'{n}.jsonl': (None, n, '', b'') for n in range(3000)})
+    publisher.reader.refresh(home)  # normal loop read, outside the committer
     publisher.step(force=True)
     raw = (home.facts_dir() / 'views.jsonl').read_bytes()
     assert len(raw) < 8192

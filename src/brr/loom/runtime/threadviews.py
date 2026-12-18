@@ -255,22 +255,40 @@ class Checkpointer:
 
     def step(self, *, force=False):
         from .ledger import _append_batch
-        facts = self.reader.refresh(self.home)
-        state = read(facts)
-        if self.next_check is None:
-            saved = [f.data.get('next_check') for f in facts if f.kind == 'view.checkpoint'
-                     and f.by == f'loom:{self.home.install_id()}'
-                     and f.data.get('view') == 'thread-reads']
-            saved = [v for v in saved if isinstance(v, (int, float))]
-            self.next_check = saved[-1] if saved else time.time() + 86400
-        if not state.dirty or not (force or state.count - self.last >= 200):
+        # Publication may skip a round. A cold scan/reorder belongs to the
+        # reader, never to the sole committer waiting to return a receipt.
+        if not self.reader.lock.acquire(blocking=False):
             return
-        checkpoint = state.checkpoint(self.home)
-        checkpoint.data['next_check'] = self.next_check
+        try:
+            facts = self.reader.ordered
+            state = getattr(facts, 'thread_reads', None)
+            if state is None:
+                state = facts.__dict__.setdefault('thread_reads', ThreadViews())
+            if not state.lock.acquire(blocking=False):
+                return
+            try:
+                state.read(facts)
+                if self.next_check is None:
+                    saved = [f.data.get('next_check') for f in facts if f.kind == 'view.checkpoint'
+                             and f.by == f'loom:{self.home.install_id()}'
+                             and f.data.get('view') == 'thread-reads']
+                    saved = [v for v in saved if isinstance(v, (int, float))]
+                    self.next_check = saved[-1] if saved else time.time() + 86400
+                if not state.dirty or not (force or state.count - self.last >= 200):
+                    return
+                checkpoint = state.checkpoint(self.home)
+                checkpoint.data['next_check'] = self.next_check
+            finally:
+                state.lock.release()
+        finally:
+            self.reader.lock.release()
         _append_batch(self.home, [checkpoint])
-        with state.lock:
-            if state.count == checkpoint.data['count']:
-                state.dirty.clear()
+        if state.lock.acquire(blocking=False):
+            try:
+                if state.count == checkpoint.data['count']:
+                    state.dirty.clear()
+            finally:
+                state.lock.release()
         self.last = checkpoint.data['count']
 
     def audit(self):
@@ -285,12 +303,8 @@ class Checkpointer:
             _log(self.home, 'ledger-check: ' + json.dumps(result, sort_keys=True))
             self.next_check = time.time() + (3600 if 'error' in result else 86400)
             self.auditing = None
-            facts = self.reader.now(self.home)
-            if repairs:
-                facts.thread_reads = ThreadViews()
-            state = read(facts)
-            with state.lock:
-                state.dirty.update(state.states)
+            # Normal reader refresh exposes repairs; the committer never
+            # refreshes or waits on that reader here.
             self.step(force=True)
         if self.auditing is not None or self.next_check is None or time.time() < self.next_check:
             return

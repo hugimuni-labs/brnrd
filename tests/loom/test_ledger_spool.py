@@ -434,3 +434,21 @@ def test_checkpoint_failure_does_not_stop_fact_commit(tmp_path, monkeypatch):
         assert 'view-checkpoint: failed: ValueError: bad view hint' in (home.root / 'loom/loom.log').read_text()
     finally:
         writer.close()
+
+
+def test_held_shared_reader_lock_does_not_delay_a_fact_receipt(tmp_path):
+    import time
+    from brr.loom.runtime.ledger import shared_reader
+    home = Home(tmp_path, install='aaaa')
+    reader = shared_reader(home)
+    with reader.lock:
+        writer = Writer(home).start(wait=True)
+        try:
+            began = time.monotonic()
+            stored = append(home, Fact(kind='note', by='loom:aaaa', id='reader-busy'))
+            assert time.monotonic() - began < 1.0
+            assert stored.hlc is not None
+            assert writer.error is None
+        finally:
+            writer.close()
+    assert stored in read_facts(home)
