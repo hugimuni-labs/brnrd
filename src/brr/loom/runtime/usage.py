@@ -311,7 +311,7 @@ def credit_reading(payload) -> dict:
     return result
 
 
-def on_credits(home, shell: str, payload, config, now=None) -> bool:
+def on_credits(home, shell: str, payload, config, now=None, facts=None) -> bool:
     """A dry plan window this body's credits tanks cover: native credits, or its key."""
     from . import tanks
 
@@ -322,7 +322,7 @@ def on_credits(home, shell: str, payload, config, now=None) -> bool:
     if not dry or any(not tanks.is_plan_window(window) for window in dry):
         return False
     return (tanks.native_usable(home, shell, payload, config, now)
-            or tanks.key_usable(home, shell, config, now))
+            or tanks.key_usable(home, shell, config, now, facts=facts))
 
 
 def dry_until(home, shell: str):
