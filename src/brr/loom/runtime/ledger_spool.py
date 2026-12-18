@@ -226,7 +226,8 @@ class Writer:
                         request.unlink(missing_ok=True)
                 if facts:
                     checkpoint(force=any(f.kind == "thread.closed" for f in facts))
-                elif checkpoints.next_check is not None and time.time() >= checkpoints.next_check:
+                elif (not checkpoints.audit_results.empty() or
+                      checkpoints.next_check is not None and time.time() >= checkpoints.next_check):
                     checkpoint()
                 self._cleanup(root)
                 if not requests:

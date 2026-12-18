@@ -11,6 +11,7 @@ from __future__ import annotations
 from copy import deepcopy
 import hashlib
 import json
+import queue
 import threading
 import time
 from functools import wraps
@@ -249,6 +250,8 @@ class Checkpointer:
         self.reader = shared_reader(home)
         self.last = 0
         self.next_check = None
+        self.auditing = None
+        self.audit_results = queue.SimpleQueue()
 
     def step(self, *, force=False):
         from .ledger import _append_batch
@@ -274,16 +277,35 @@ class Checkpointer:
         self.last = checkpoint.data['count']
 
     def audit(self):
-        if self.next_check is None or time.time() < self.next_check:
-            return
+        # Full replay can take tens of seconds. It must not occupy the sole
+        # committer: the audit worker returns repair requests, never writes.
         from .ledger import _append_batch
         from .loom import _log
-        result = check(self.home, commit=lambda fact: _append_batch(self.home, [fact]))
-        _log(self.home, 'ledger-check: ' + json.dumps(result, sort_keys=True))
-        self.next_check = time.time() + 86400
-        state = read(self.reader.now(self.home))
-        state.dirty.update(state.states)
-        self.step(force=True)
+        if not self.audit_results.empty():
+            result, repairs = self.audit_results.get_nowait()
+            if repairs:
+                _append_batch(self.home, repairs)
+            _log(self.home, 'ledger-check: ' + json.dumps(result, sort_keys=True))
+            self.next_check = time.time() + (3600 if 'error' in result else 86400)
+            self.auditing = None
+            facts = self.reader.now(self.home)
+            if repairs:
+                facts.thread_reads = ThreadViews()
+            state = read(facts)
+            with state.lock:
+                state.dirty.update(state.states)
+            self.step(force=True)
+        if self.auditing is not None or self.next_check is None or time.time() < self.next_check:
+            return
+        def run():
+            repairs = []
+            try:
+                result = check(self.home, commit=repairs.append)
+            except Exception as exc:
+                result = {'error': f'{type(exc).__name__}: {exc}'}
+            self.audit_results.put((result, repairs))
+        self.auditing = threading.Thread(target=run, name='ledger-check', daemon=True)
+        self.auditing.start()
 
 
 def check(home, *, repair=True, commit=None):

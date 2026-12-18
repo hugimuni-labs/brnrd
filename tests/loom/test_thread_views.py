@@ -170,6 +170,9 @@ def test_nightly_due_survives_restart_and_audit_publishes_next_due(tmp_path, mon
     assert restarted.next_check == due
     monkeypatch.setattr(threadviews.time, 'time', lambda: due + 1)
     restarted.audit()
+    restarted.auditing.join(10)
+    assert not restarted.auditing.is_alive()
+    restarted.audit()  # only the writer publishes the returned result
     assert restarted.next_check == due + 1 + 86400
     assert 'ledger-check:' in (home.root / 'loom/loom.log').read_text()
     again = Checkpointer(home)
