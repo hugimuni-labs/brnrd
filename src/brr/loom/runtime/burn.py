@@ -28,6 +28,7 @@ from __future__ import annotations
 import json
 import re
 import statistics
+from bisect import bisect_right
 from datetime import datetime
 from pathlib import Path
 
@@ -172,19 +173,36 @@ def _munged(room: Path) -> str:
 _LEASES: list = [None, None]
 
 
-def _leases(facts) -> dict[str, tuple[str, str]]:
-    """``strand -> (thread, shell)`` from every lease, read again only when a lease is added."""
+def _fold_leases(facts):
+    """Every lease row and the newest per strand, read again only when a lease is added."""
     rows = kind_facts(facts, "lease")
     key = (id(facts), len(rows))
     if _LEASES[0] == key:
         return _LEASES[1]
-    found = {}
+    every, by_strand = [], {}
     for lease in rows:
         if lease.kind == "lease" and lease.data.get("strand"):
-            found[str(lease.data["strand"])] = (str(lease.data.get("thread") or ""),
-                                                str(lease.data.get("shell") or ""))
-    _LEASES[:] = [key, found]
-    return found
+            data = lease.data
+            strand = str(data["strand"])
+            thread = str(data.get("thread") or "")
+            shell = str(data.get("shell") or "")
+            on_key = data.get("tank") == "key" or data.get("body_source") == "API credits"
+            started = _stamp(lease.at)
+            every.append((strand, thread, shell, started, on_key))
+            by_strand[strand] = (thread, shell, started, on_key)
+    value = (every, by_strand)
+    _LEASES[:] = [key, value]
+    return value
+
+
+def _leases(facts) -> dict[str, tuple[str, str, float | None, bool]]:
+    """``strand -> (thread, shell, started_at, key)`` for its newest lease."""
+    return _fold_leases(facts)[1]
+
+
+def _all_leases(facts) -> list[tuple[str, str, str, float | None, bool]]:
+    """Every lease as ``(strand, thread, shell, started_at, key)``."""
+    return _fold_leases(facts)[0]
 
 
 def _recent(path: Path, since: float) -> bool:
@@ -195,19 +213,30 @@ def _recent(path: Path, since: float) -> bool:
 
 
 def claude_requests(home, facts, since: float) -> list[tuple[float, float, str]]:
-    """``(at, weighted, thread)`` for every Claude request on this machine since ``since``."""
-    rooms, elsewhere = {}, set()
-    for strand, (thread, shell) in _leases(facts).items():
-        if shell == "claude" or shell in PROVIDERS:
-            try:
-                folder = _munged(home.room(strand))
-            except ValueError:
-                continue
-            if shell == "claude":
-                rooms[folder] = thread
-            else:
-                # Another provider's requests do not draw on the Claude gauge.
-                elsewhere.add(folder)
+    """``(at, weighted, thread)`` for every Claude request on this machine since ``since``.
+
+    A lease on the key tank does not draw on the Claude plan: each lease row
+    is folded by its own start and end, so a strand that moved plan to key or
+    key to plan has every row filed under the tank of the lease that was live.
+    """
+    claude_folders, elsewhere, folded = set(), set(), {}
+    for strand, thread, shell, started, on_key in _all_leases(facts):
+        if shell != "claude" and shell not in PROVIDERS:
+            continue
+        try:
+            folder = _munged(home.room(strand))
+        except ValueError:
+            continue
+        if shell == "claude":
+            claude_folders.add(folder)
+        else:
+            # Another provider's requests do not draw on the Claude gauge.
+            elsewhere.add(folder)
+        folded.setdefault(folder, []).append(
+            (0.0 if started is None else started, thread, shell, on_key))
+    for entries in folded.values():
+        entries.sort(key=lambda row: row[0])
+    starts = {folder: [row[0] for row in entries] for folder, entries in folded.items()}
     root = claude_projects()
     out = []
     try:
@@ -215,12 +244,27 @@ def claude_requests(home, facts, since: float) -> list[tuple[float, float, str]]
     except OSError:
         return []
     for folder in folders:
-        if folder.name in elsewhere - set(rooms):
+        if folder.name in elsewhere - claude_folders:
             continue
-        thread = rooms.get(folder.name, "other")
+        entries = folded.get(folder.name, [])
         for path in [*folder.glob("*.jsonl"), *folder.glob("*/subagents/*.jsonl")]:
-            if _recent(path, since):
-                out.extend((at, weight, thread) for at, weight in _rows(path, since, lambda: _claude_row))
+            if not _recent(path, since):
+                continue
+            for at, weight in _rows(path, since, lambda: _claude_row):
+                if entries:
+                    slot = bisect_right(starts[folder.name], at) - 1
+                    if slot < 0:
+                        # Rows before the folder's first lease start are earlier plan rows.
+                        thread, shell = entries[0][1], entries[0][2]
+                        if shell != "claude":
+                            continue
+                    else:
+                        _, thread, shell, on_key = entries[slot]
+                        if shell != "claude" or on_key:
+                            continue
+                else:
+                    thread = "other"
+                out.append((at, weight, thread))
     return out
 
 
@@ -233,7 +277,7 @@ def _codex_rollouts(since: float, now: float):
 
 def codex_requests(home, facts, since: float, now: float) -> list[tuple[float, float, str]]:
     idents = {}
-    for strand, (thread, shell) in _leases(facts).items():
+    for strand, (thread, shell, _started, _on_key) in _leases(facts).items():
         if shell != "codex":
             continue
         try:

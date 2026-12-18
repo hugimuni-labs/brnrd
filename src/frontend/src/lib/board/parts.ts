@@ -19,6 +19,7 @@ import type {
 import { byAt, dated, time } from './text.ts';
 import type { Held } from './cache.ts';
 import type { View } from '../views.gen.ts';
+import { keyFuelWords } from '../loomSnapshot.ts';
 
 export const BASE = '/v1/loom';
 
@@ -106,14 +107,18 @@ const PART_ONLY = new Set([
 ]);
 
 // The header line. One shell per provider, in the index's order (name order, the status line's without a seat
-// pulled forward). A collector error with no window is the word the index carries (`fails`); the error text stays off.
-// `unmetered` is that word when the collector named the state and wrote no error.
+// pulled forward). A collector error with no window is the word the index carries (`fails` or a known fault's
+// wording); the error text stays off. `unmetered` is "no usage readout" when the collector named the state.
 export function headerFuel(fuel: Fuel[] | undefined): string {
 	return (fuel ?? [])
 		.map((f) => {
 			const gauges = (f.gauges ?? []).map((g) => `${g.window} ${g.left_pct}%`).join(' ');
 			const word =
-				gauges || (f.state === 'unmetered' && !f.error ? 'unmetered' : '') || f.error || '';
+				(f.tank === 'key' ? keyFuelWords(f.spent_usd, f.cap_usd) : '') ||
+				gauges ||
+				(f.state === 'unmetered' && !f.error ? 'no usage readout' : '') ||
+				f.error ||
+				'';
 			const share =
 				typeof f.initiative_share === 'number' && f.initiative_share !== 100
 					? ` share ${f.initiative_share}%`
@@ -216,10 +221,11 @@ export function bodyWords(choice: string): string {
 
 function fuelWords(row: Fuel | undefined): string {
 	if (!row) return 'fuel unknown';
+	if (row.tank === 'key') return keyFuelWords(row.spent_usd, row.cap_usd);
 	if (row.state === 'credits') return 'on credits';
 	if (row.gauges?.length)
 		return row.gauges.map((g) => `${g.window} ${g.left_pct}% left`).join(', ');
-	if (row.state === 'unmetered' && !row.error) return 'unmetered';
+	if (row.state === 'unmetered' && !row.error) return 'no usage readout';
 	return 'fuel unknown';
 }
 

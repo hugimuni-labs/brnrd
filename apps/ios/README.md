@@ -21,7 +21,7 @@ About ten minutes the first time. A free Apple ID is enough: the Debug build car
 7. With a free Apple ID the first launch is refused. On the iPhone: Settings, General, VPN & Device Management, your Apple ID, Trust. Then open brnrd.
 8. In the app, tap Sign in. A Safari sheet opens brnrd.dev (sign in with GitHub if it asks). Tap Connect iPhone: the sheet closes and the app opens on the board.
 
-If Xcode says the bundle id `dev.brnrd.ios` is not available, change it in step 3 to something of your own, like `dev.brnrd.ios.arseni`, and the Share one to the same plus `.share`.
+With a free Apple ID, the bundle id `fr.hugimuni.brnrd` belongs to the HugiMuni team, so change it in step 3 to something of your own, like `fr.hugimuni.brnrd.arseni`, and the Share one to the same plus `.share`.
 
 A free-account install stops opening after seven days; press Run again to renew it. The board works, the conversation included. Alerts and the share sheet wait on the developer account below.
 
@@ -29,10 +29,10 @@ A free-account install stops opening after seven days; press Run again to renew 
 
 Live notifications and TestFlight need Arseni's Apple Developer account. Nothing here enrolls it.
 
-- Team ID, set as `DEVELOPMENT_TEAM` on both targets, and as `BRNRD_APNS_TEAM_ID` on the server.
+- Team ID: HugiMuni's is `4T53KHM395`, set as `DEVELOPMENT_TEAM` on both targets; the same as `BRNRD_APNS_TEAM_ID` on the server.
 - An APNs auth key: its key id as `BRNRD_APNS_KEY_ID`, and the `.p8` file base64-encoded as `BRNRD_APNS_PRIVATE_KEY_B64`.
-- The bundle id `dev.brnrd.ios` registered to that team, with the Push capability. The same string is `BRNRD_APNS_TOPIC`. The share extension is `dev.brnrd.ios.share`.
-- The app group `group.dev.brnrd.ios`, on both the app and the share extension. Without it, the share sheet can take a picture and then says so.
+- The bundle id `fr.hugimuni.brnrd` (the App Store Connect record) registered to that team, with the Push capability. The same string is `BRNRD_APNS_TOPIC`. The share extension is `fr.hugimuni.brnrd.share`.
+- The app group `group.fr.hugimuni.brnrd`, on both the app and the share extension. Without it, the share sheet can take a picture and then says so.
 - A signing certificate. `aps-environment` in the app entitlement is `development`. A Debug run registers a sandbox device token; a Release run (TestFlight or the store) registers a production one.
 - A device or TestFlight to install it. A cable install from Xcode lasts seven days and still will not deliver notifications until the key and the topic are set on the server.
 

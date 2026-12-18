@@ -1964,9 +1964,9 @@ class Parts:
             self.taped, self.tape_at = False, now
             parts, hashes = self._retaped()
             if usage != self.usage:
-                parts, hashes = self._with_fuel(parts, hashes, usage)
+                parts, hashes = self._with_fuel(parts, hashes, usage, facts)
         elif usage != self.usage:
-            parts, hashes = self._with_fuel(dict(self.parts), dict(self.hashes), usage)
+            parts, hashes = self._with_fuel(dict(self.parts), dict(self.hashes), usage, facts)
         else:
             return False
         if hashes == self.hashes:
@@ -1993,7 +1993,11 @@ class Parts:
         return self.looked[1]
 
     def _usage_stamp(self) -> tuple:
-        """``(name, mtime_ns, size)`` for each ``loom/usage/*.json``. The status line reads these files at each wake."""
+        """``(name, mtime_ns, size)`` for each ``loom/usage/*.json`` and each key-tank transcript file.
+
+        The status line reads the usage files at each wake; the key row also moves
+        when a key request appends to its room's transcript.
+        """
         directory = self.home.root / "loom" / "usage"
         if not directory.is_dir():
             return ()
@@ -2004,21 +2008,22 @@ class Parts:
             except OSError:
                 continue
             found.append((path.name, st.st_mtime_ns, st.st_size))
-        return tuple(found)
+        from . import tanks
+        return (*found, *tanks.key_transcript_stamp(self.home))
 
-    def _fuel_rows(self, index: dict) -> list:
+    def _fuel_rows(self, index: dict, facts=None) -> list:
         from .snapshot import _fuel
         cores = {row["shell"]: row["cores"] for row in index.get("fuel") or []
                  if isinstance(row, dict) and row.get("cores")}
-        return _fuel(self.home, cores, self.config_of().hold_floor_pct)
+        return _fuel(self.home, cores, self.config_of().hold_floor_pct, facts=facts)
 
-    def _with_fuel(self, parts: dict, hashes: dict, usage: tuple) -> tuple[dict, dict]:
+    def _with_fuel(self, parts: dict, hashes: dict, usage: tuple, facts=None) -> tuple[dict, dict]:
         """The index's fuel rows, replaced when they differ. Cores already on a row stay until the next compute."""
         self.usage = usage
         index = parts.get("index")
         if not isinstance(index, dict):
             return parts, hashes
-        fuel = self._fuel_rows(index)
+        fuel = self._fuel_rows(index, facts)
         if (index.get("fuel") or []) == fuel:
             return parts, hashes
         index = dict(index)

@@ -886,18 +886,18 @@ def test_usage_moves_the_header_fuel_without_a_recompute(parts, monkeypatch):
     assert parts.step()
     assert computed == []
     fuel = parts.parts["index"]["fuel"]
-    assert [row["shell"] for row in fuel] == ["claude", "grok", "vibe"]
+    assert [row["shell"] for row in fuel] == ["grok", "claude", "vibe"]
     assert "initiative_share" not in fuel[0]
-    assert fuel[0]["gauges"] == [
+    assert fuel[0]["gauges"] == [{"window": "week", "left_pct": 58}]
+    assert fuel[1]["gauges"] == [
         {"window": "session", "left_pct": 15}, {"window": "week", "left_pct": 48}]
-    assert fuel[1]["gauges"] == [{"window": "week", "left_pct": 58}]
     assert fuel[2]["state"] == "error" and fuel[2]["error"] == "fails" and fuel[2]["gauges"] == []
     assert "secret-looking" not in json.dumps(fuel)
     words = shell_fuels(parts.home)
     assert words["claude"] == "session 15% week 48%"
     assert words["grok"] == "week 58%"
     assert words["vibe"] == "quota unavailable"
-    assert [row["shell"] for row in fuel] == sorted(words)
+    assert sorted(row["shell"] for row in fuel) == sorted(words)
     held = parts.hashes["thread/web"]
     assert not parts.step()
     _reading(usage, "grok", [])
@@ -906,6 +906,42 @@ def test_usage_moves_the_header_fuel_without_a_recompute(parts, monkeypatch):
     assert [row["shell"] for row in parts.parts["index"]["fuel"]] == ["claude", "vibe"]
     assert "grok" not in shell_fuels(parts.home)
     assert parts.hashes["thread/web"] == held
+
+
+def test_a_key_request_refreshes_the_strip_without_a_usage_file(parts, monkeypatch, tmp_path):
+    from brr.loom.runtime import providers, tanks
+    now = time.time()
+    home = parts.home
+    root = home.root
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    monkeypatch.setenv("TANK_KEY", "sk-tank")
+    (root / "loom").mkdir(parents=True, exist_ok=True)
+    (root / "loom/config.toml").write_text('credit_key = "env: TANK_KEY"\ncredit_daily_cap_usd = 1\n')
+    strand = "s-test-key001"
+    room = home.room(strand)
+    (room / "self").mkdir(parents=True, exist_ok=True)
+    tanks.note_key_room(home, "claude", room)
+    folder = Path(providers._rooms_file(home, "claude-key").read_text().strip())
+    key_start = now - 600
+    append(home, Fact(kind="lease", by="loom:test",
+                      at=time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(key_start)),
+                      data={"strand": strand, "thread": "web", "gen": 1, "shell": "claude", "tank": "key"}))
+    inject_letter(root, to="thread:web", body="first")
+    assert parts.step()
+    row = next(r for r in parts.parts["index"]["fuel"] if r["shell"] == "key")
+    assert row["state"] == "ok" and row["spent_usd"] == 0.0
+    # A key request appends to the room's transcript and writes no usage file.
+    folder.mkdir(parents=True, exist_ok=True)
+    with (folder / "a.jsonl").open("a") as handle:
+        handle.write(json.dumps({
+            "type": "assistant",
+            "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(now)),
+            "message": {"id": "m1", "model": "claude-opus-5-5", "usage": {"output_tokens": 100_000}},
+        }) + "\n")
+    assert parts.step()
+    row = next(r for r in parts.parts["index"]["fuel"] if r["shell"] == "key")
+    assert row["state"] == "dry" and row["spent_usd"] == pytest.approx(2.0)
 
 
 def test_a_share_below_100_is_on_the_fuel_row(parts):

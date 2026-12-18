@@ -174,7 +174,8 @@ def test_setup_pairs_without_a_harness_and_skips_first_letter(
     output = capsys.readouterr().out
     assert 'Say hello' not in output
     assert (
-        'It answers once an AI is signed in: brnrd setup ai (the free option needs no account).'
+        'It answers once an AI is signed in: brnrd setup ai '
+        '(free: Antigravity with a Google account, or OpenCode with none).'
     ) in output
 
     monkeypatch.setattr(service, '_defaults', lambda: [('codex', '')])
@@ -1766,20 +1767,109 @@ def _tty(text=''):
 
 
 def _no_harness(monkeypatch):
-    """Every harness missing: nothing on PATH, no OpenCode install, no fuel."""
+    """Every harness missing: nothing on PATH, no OpenCode, agy or Copilot install, no fuel."""
     monkeypatch.setattr(setup_channel.shutil, 'which', lambda name: None)
     monkeypatch.setattr('brr.opencode_body.find_binary', lambda: None)
+    monkeypatch.setattr('brr.agy_body.find_binary', lambda: None)
+    monkeypatch.setattr('brr.copilot_body.find_binary', lambda: None)
     monkeypatch.setattr('brr.loom.runtime.service._windows', lambda home, shell: None)
 
 
-def test_screen_a_enter_installs_opencode_free_and_goes_on(tmp_path, monkeypatch, capsys, no_harness_on_path):
+def _agy_stub(tmp_path, signed=False):
+    """A fake agy CLI: --version says 1.5.32; login touches the signed-in marker; login --status reads it."""
+    exe = tmp_path / 'agy'
+    marker = tmp_path / 'agy-signed-in'
+    if signed:
+        marker.write_text('')
+    exe.write_text(f"""#!/bin/sh
+case "$1" in
+  --version) echo 1.5.32 ;;
+  login)
+    if [ "$2" = "--status" ]; then [ -f "{marker}" ] || exit 1; exit 0; fi
+    touch "{marker}" ;;
+esac
+""")
+    exe.chmod(0o755)
+    return exe
+
+
+def _opencode_stub(tmp_path, version='2.5.1'):
+    stub = tmp_path / 'opencode'
+    stub.write_text(f'#!/bin/sh\necho {version}\n')
+    stub.chmod(0o755)
+    return stub
+
+
+def _unmetered_agy_gauge(tmp_path, monkeypatch):
+    monkeypatch.setattr('brr.loom.runtime.service._windows', lambda home, shell: [])
+    (tmp_path / 'loom/usage').mkdir(parents=True, exist_ok=True)
+    (tmp_path / 'loom/usage/agy.json').write_text(json.dumps(
+        {'at': time.time(), 'windows': [], 'state': 'unmetered'}))
+
+
+def _unmetered_copilot_gauge(tmp_path, monkeypatch):
+    monkeypatch.setattr('brr.loom.runtime.service._windows', lambda home, shell: [])
+    (tmp_path / 'loom/usage').mkdir(parents=True, exist_ok=True)
+    (tmp_path / 'loom/usage/copilot.json').write_text(json.dumps(
+        {'at': time.time(), 'windows': [], 'state': 'unmetered'}))
+
+
+def _copilot_stub(tmp_path):
+    """A fake copilot CLI: --version prints the real first line."""
+    exe = tmp_path / 'copilot'
+    exe.write_text('#!/bin/sh\necho "GitHub Copilot CLI 1.0.127."\n')
+    exe.chmod(0o755)
+    return exe
+
+
+def test_screen_a_enter_installs_antigravity_signs_in_and_goes_on(
+        tmp_path, monkeypatch, capsys, no_harness_on_path):
+    """Screen A default: install agy, run its Google sign-in, check it again, put agy first."""
     from brr.loom.runtime.adapters import body_order, default_body
     home = home_at(tmp_path)
     _no_harness(monkeypatch)
     monkeypatch.setattr('brr.loom.runtime.service._defaults', no_harness_on_path)
-    stub = tmp_path / 'opencode'
-    stub.write_text('#!/bin/sh\necho 2.5.1\n')
-    stub.chmod(0o755)
+    exe = _agy_stub(tmp_path)
+    ran = []
+
+    def installer(command=setup_channel.AGY_INSTALL, timeout=300):
+        ran.append(command)
+        monkeypatch.setattr('brr.agy_body.find_binary', lambda: str(exe))
+        return subprocess.CompletedProcess(command, 0, '', '')
+
+    monkeypatch.setattr(setup_channel, '_run_installer', installer)
+    _unmetered_agy_gauge(tmp_path, monkeypatch)
+    monkeypatch.setattr('sys.stdin', _tty('\n'))
+    assert setup_channel._choose_body(home)
+    out = capsys.readouterr().out
+    assert 'No AI is installed on this computer yet. brnrd can start free on Google Antigravity:' in out
+    assert '1. Install Antigravity and sign in with Google to start free   (default)' in out
+    assert '2. Install OpenCode and start free (no account, no card)' in out
+    assert '3. I have GitHub Copilot: install its CLI and sign in with GitHub' in out
+    assert 'Copilot works on any plan; Copilot Free has a small monthly allowance GitHub does not publish.' in out
+    assert '4. I have Claude, ChatGPT or another AI to connect' in out
+    assert '5. Skip AI for now' in out
+    assert ran == [setup_channel.AGY_INSTALL]
+    assert ('agy is not installed yet. Installing it now '
+            '(antigravity.google/docs/getting-started, read 2026-12-17):') in out
+    assert setup_channel.AGY_INSTALL in out
+    assert '✓ Antigravity 1.5.32 installed' in out
+    assert 'Sign in with your Google account: a browser tab opens; finish there and come back.' in out
+    assert '✓ Antigravity is signed in with Google' in out
+    assert '✓ Antigravity: unmetered (free with a Google account: a weekly limit)' in out
+    assert '✓ brnrd will think with Antigravity' in out
+    assert default_body(home) == 'agy'
+    assert body_order(home) == ['agy', 'claude', 'codex', 'grok', 'vibe', 'copilot', 'opencode']
+
+
+def test_screen_a_option_two_installs_opencode_free_and_goes_on(
+        tmp_path, monkeypatch, capsys, no_harness_on_path):
+    """Screen A choice 2: the OpenCode free start (no account, no card) still works."""
+    from brr.loom.runtime.adapters import body_order, default_body
+    home = home_at(tmp_path)
+    _no_harness(monkeypatch)
+    monkeypatch.setattr('brr.loom.runtime.service._defaults', no_harness_on_path)
+    stub = _opencode_stub(tmp_path)
     ran = []
 
     def installer(command=setup_channel.OPENCODE_INSTALL, timeout=300):
@@ -1788,39 +1878,258 @@ def test_screen_a_enter_installs_opencode_free_and_goes_on(tmp_path, monkeypatch
         return subprocess.CompletedProcess(command, 0, '', '')
 
     monkeypatch.setattr(setup_channel, '_run_installer', installer)
-    monkeypatch.setattr('sys.stdin', _tty('\n'))
+    monkeypatch.setattr('sys.stdin', _tty('2\n'))
     assert setup_channel._choose_body(home)
     out = capsys.readouterr().out
-    assert "No AI is installed on this Mac yet. brnrd can start on OpenCode's free models:" in out
-    assert '1. Install OpenCode and start free (about a minute)        (default)' in out
-    assert '2. I have Claude, ChatGPT or another AI to connect' in out
-    assert '3. Skip AI for now' in out
     assert ran == [setup_channel.OPENCODE_INSTALL]
+    assert 'opencode is not installed yet. Installing it now (opencode.ai/docs, read 2026-12-17):' in out
+    assert setup_channel.OPENCODE_INSTALL in out
     assert '✓ OpenCode 2.5.1 installed' in out
     assert "✓ brnrd will think with OpenCode's free models (no account, no card)" in out
     assert default_body(home) == 'opencode/opencode/deepseek-v4.1-flash-free'
-    assert body_order(home) == ['opencode', 'claude', 'codex', 'grok', 'vibe', 'agy']
+    assert body_order(home) == ['opencode', 'claude', 'codex', 'grok', 'vibe', 'agy', 'copilot']
+
+
+def test_screen_a_agy_install_failure_offers_and_takes_the_opencode_fallback(
+        tmp_path, monkeypatch, capsys, no_harness_on_path):
+    """When Antigravity will not install, Screen A comes back and choice 2 starts OpenCode free."""
+    from brr.loom.runtime.adapters import default_body
+    home = home_at(tmp_path)
+    _no_harness(monkeypatch)
+    monkeypatch.setattr('brr.loom.runtime.service._defaults', no_harness_on_path)
+    stub = _opencode_stub(tmp_path)
+    ran = []
+
+    def installer(command=setup_channel.OPENCODE_INSTALL, timeout=300):
+        ran.append(command)
+        if command == setup_channel.AGY_INSTALL:
+            return subprocess.CompletedProcess(command, 1, '', 'network down')
+        monkeypatch.setattr('brr.opencode_body.find_binary', lambda: str(stub))
+        return subprocess.CompletedProcess(command, 0, '', '')
+
+    monkeypatch.setattr(setup_channel, '_run_installer', installer)
+    monkeypatch.setattr('sys.stdin', _tty('1\n2\n'))
+    assert setup_channel._choose_body(home)
+    out = capsys.readouterr().out
+    assert ran == [setup_channel.AGY_INSTALL, setup_channel.OPENCODE_INSTALL]
+    assert '✗ Antigravity could not be installed (network down).' in out
+    assert "Pick 2 to start on OpenCode's free models instead, or 5 to skip." in out
+    assert '✓ OpenCode 2.5.1 installed' in out
+    assert default_body(home) == 'opencode/opencode/deepseek-v4.1-flash-free'
+
+
+def test_screen_a_agy_sign_in_failure_offers_and_takes_the_opencode_fallback(
+        tmp_path, monkeypatch, capsys, no_harness_on_path):
+    """When Google sign-in does not finish, Screen A comes back and choice 2 starts OpenCode free."""
+    from brr.loom.runtime.adapters import default_body
+    home = home_at(tmp_path)
+    _no_harness(monkeypatch)
+    monkeypatch.setattr('brr.loom.runtime.service._defaults', no_harness_on_path)
+    exe = _agy_stub(tmp_path)  # --status always exits 1: never signed in
+    stub = _opencode_stub(tmp_path)
+    logins = []
+
+    def login(exe, *, no_browser=False):
+        logins.append(no_browser)
+
+    def installer(command=setup_channel.OPENCODE_INSTALL, timeout=300):
+        if command == setup_channel.AGY_INSTALL:
+            monkeypatch.setattr('brr.agy_body.find_binary', lambda: str(exe))
+            return subprocess.CompletedProcess(command, 0, '', '')
+        monkeypatch.setattr('brr.opencode_body.find_binary', lambda: str(stub))
+        return subprocess.CompletedProcess(command, 0, '', '')
+
+    monkeypatch.setattr(setup_channel, '_run_agy_login', login)
+    monkeypatch.setattr(setup_channel, '_run_installer', installer)
+    monkeypatch.setattr('sys.stdin', _tty('1\n2\n'))
+    assert setup_channel._choose_body(home)
+    out = capsys.readouterr().out
+    assert logins == [False, True]
+    assert 'If no browser opened, sign in with a link instead: one is printed here, open it' in out
+    assert "✗ Antigravity is not signed in yet. Pick 2 to start on OpenCode's free models instead" in out
+    assert '✓ OpenCode 2.5.1 installed' in out
+    assert default_body(home) == 'opencode/opencode/deepseek-v4.1-flash-free'
+
+
+def test_screen_a_agy_unreadable_sign_in_state_says_could_not_check_and_falls_back(
+        tmp_path, monkeypatch, capsys, no_harness_on_path):
+    """When agy login --status cannot be read (None), Screen A says it could not check and offers OpenCode free."""
+    from brr.loom.runtime.adapters import default_body
+    home = home_at(tmp_path)
+    _no_harness(monkeypatch)
+    monkeypatch.setattr('brr.loom.runtime.service._defaults', no_harness_on_path)
+    exe = _agy_stub(tmp_path)
+    stub = _opencode_stub(tmp_path)
+    logins = []
+
+    def login(exe, *, no_browser=False):
+        logins.append(no_browser)
+
+    def installer(command=setup_channel.OPENCODE_INSTALL, timeout=300):
+        if command == setup_channel.AGY_INSTALL:
+            monkeypatch.setattr('brr.agy_body.find_binary', lambda: str(exe))
+            return subprocess.CompletedProcess(command, 0, '', '')
+        monkeypatch.setattr('brr.opencode_body.find_binary', lambda: str(stub))
+        return subprocess.CompletedProcess(command, 0, '', '')
+
+    monkeypatch.setattr('brr.agy_body.signed_in', lambda exe: None)
+    monkeypatch.setattr(setup_channel, '_run_agy_login', login)
+    monkeypatch.setattr(setup_channel, '_run_installer', installer)
+    monkeypatch.setattr('sys.stdin', _tty('1\n2\n'))
+    assert setup_channel._choose_body(home)
+    out = capsys.readouterr().out
+    assert logins == [False, True]
+    assert '✗ Could not check whether Antigravity is signed in' in out
+    assert default_body(home) == 'opencode/opencode/deepseek-v4.1-flash-free'
+
+
+def test_screen_a_choice_three_installs_copilot_signs_in_and_goes_on(
+        tmp_path, monkeypatch, capsys, no_harness_on_path):
+    """Screen A choice 3: install Copilot CLI, run its GitHub sign-in, check it again, put copilot first."""
+    from brr.loom.runtime.adapters import body_order, default_body
+    home = home_at(tmp_path)
+    _no_harness(monkeypatch)
+    monkeypatch.setattr('brr.loom.runtime.service._defaults', no_harness_on_path)
+    exe = _copilot_stub(tmp_path)
+    ran, logins, states = [], [], [False, True]
+
+    def installer(command=setup_channel.OPENCODE_INSTALL, timeout=300):
+        ran.append(command)
+        monkeypatch.setattr('brr.copilot_body.find_binary', lambda: str(exe))
+        return subprocess.CompletedProcess(command, 0, '', '')
+
+    def login(path):
+        logins.append(path)
+
+    monkeypatch.setattr(setup_channel, '_run_installer', installer)
+    monkeypatch.setattr(setup_channel, '_run_copilot_login', login)
+    monkeypatch.setattr('brr.copilot_body.signed_in', lambda: states.pop(0))
+    _unmetered_copilot_gauge(tmp_path, monkeypatch)
+    monkeypatch.setattr('sys.stdin', _tty('3\n'))
+    assert setup_channel._choose_body(home)
+    out = capsys.readouterr().out
+    assert ran == [setup_channel.COPILOT_INSTALL]
+    assert ('copilot is not installed yet. Installing it now '
+            '(github.com/github/copilot-cli, read 2026-12-17):') in out
+    assert setup_channel.COPILOT_INSTALL in out
+    assert '✓ GitHub Copilot 1.0.127 installed' in out
+    assert logins == [str(exe)]
+    assert '✓ GitHub Copilot is signed in' in out
+    assert '✓ GitHub Copilot: unmetered (Copilot Free has a small monthly allowance GitHub does not publish)' in out
+    assert '✓ brnrd will think with GitHub Copilot' in out
+    assert default_body(home) == 'copilot'
+    assert body_order(home) == ['copilot', 'claude', 'codex', 'grok', 'vibe', 'agy', 'opencode']
+
+
+def test_screen_a_copilot_install_failure_falls_back_to_opencode(
+        tmp_path, monkeypatch, capsys, no_harness_on_path):
+    from brr.loom.runtime.adapters import default_body
+    home = home_at(tmp_path)
+    _no_harness(monkeypatch)
+    monkeypatch.setattr('brr.loom.runtime.service._defaults', no_harness_on_path)
+    stub = _opencode_stub(tmp_path)
+    ran = []
+
+    def installer(command=setup_channel.OPENCODE_INSTALL, timeout=300):
+        ran.append(command)
+        if command == setup_channel.COPILOT_INSTALL:
+            return subprocess.CompletedProcess(command, 1, '', 'network down')
+        monkeypatch.setattr('brr.opencode_body.find_binary', lambda: str(stub))
+        return subprocess.CompletedProcess(command, 0, '', '')
+
+    monkeypatch.setattr(setup_channel, '_run_installer', installer)
+    monkeypatch.setattr('sys.stdin', _tty('3\n2\n'))
+    assert setup_channel._choose_body(home)
+    out = capsys.readouterr().out
+    assert ran == [setup_channel.COPILOT_INSTALL, setup_channel.OPENCODE_INSTALL]
+    assert '✗ GitHub Copilot could not be installed (network down).' in out
+    assert "Pick 2 to start on OpenCode's free models instead, or 5 to skip." in out
+    assert '✓ OpenCode 2.5.1 installed' in out
+    assert default_body(home) == 'opencode/opencode/deepseek-v4.1-flash-free'
+
+
+def test_screen_a_copilot_sign_in_failure_falls_back_to_opencode(
+        tmp_path, monkeypatch, capsys, no_harness_on_path):
+    from brr.loom.runtime.adapters import default_body
+    home = home_at(tmp_path)
+    _no_harness(monkeypatch)
+    monkeypatch.setattr('brr.loom.runtime.service._defaults', no_harness_on_path)
+    exe = _copilot_stub(tmp_path)
+    stub = _opencode_stub(tmp_path)
+    logins = []
+
+    def login(path):
+        logins.append(path)
+
+    def installer(command=setup_channel.OPENCODE_INSTALL, timeout=300):
+        if command == setup_channel.COPILOT_INSTALL:
+            monkeypatch.setattr('brr.copilot_body.find_binary', lambda: str(exe))
+        else:
+            monkeypatch.setattr('brr.opencode_body.find_binary', lambda: str(stub))
+        return subprocess.CompletedProcess(command, 0, '', '')
+
+    monkeypatch.setattr('brr.copilot_body.signed_in', lambda: False)
+    monkeypatch.setattr(setup_channel, '_run_copilot_login', login)
+    monkeypatch.setattr(setup_channel, '_run_installer', installer)
+    monkeypatch.setattr('sys.stdin', _tty('3\n2\n'))
+    assert setup_channel._choose_body(home)
+    out = capsys.readouterr().out
+    assert logins == [str(exe)]
+    assert ("✗ GitHub Copilot is not signed in yet. Pick 2 to start on OpenCode's free models "
+            "instead, or run `copilot login` and then `brnrd setup ai`.") in out
+    assert "Pick 2 to start on OpenCode's free models instead, or 5 to skip." in out
+    assert '✓ OpenCode 2.5.1 installed' in out
+    assert default_body(home) == 'opencode/opencode/deepseek-v4.1-flash-free'
+
+
+def test_screen_a_copilot_unreadable_sign_in_state_says_could_not_check(
+        tmp_path, monkeypatch, capsys, no_harness_on_path):
+    from brr.loom.runtime.adapters import default_body
+    home = home_at(tmp_path)
+    _no_harness(monkeypatch)
+    monkeypatch.setattr('brr.loom.runtime.service._defaults', no_harness_on_path)
+    exe = _copilot_stub(tmp_path)
+    stub = _opencode_stub(tmp_path)
+    logins = []
+
+    def login(path):
+        logins.append(path)
+
+    def installer(command=setup_channel.OPENCODE_INSTALL, timeout=300):
+        if command == setup_channel.COPILOT_INSTALL:
+            monkeypatch.setattr('brr.copilot_body.find_binary', lambda: str(exe))
+        else:
+            monkeypatch.setattr('brr.opencode_body.find_binary', lambda: str(stub))
+        return subprocess.CompletedProcess(command, 0, '', '')
+
+    monkeypatch.setattr('brr.copilot_body.signed_in', lambda: None)
+    monkeypatch.setattr(setup_channel, '_run_copilot_login', login)
+    monkeypatch.setattr(setup_channel, '_run_installer', installer)
+    monkeypatch.setattr('sys.stdin', _tty('3\n2\n'))
+    assert setup_channel._choose_body(home)
+    out = capsys.readouterr().out
+    assert logins == [str(exe)]
+    assert '✗ Could not check whether GitHub Copilot is signed in' in out
+    assert default_body(home) == 'opencode/opencode/deepseek-v4.1-flash-free'
 
 
 def test_screen_a_refuses_an_opencode_series_other_than_2_5(tmp_path, monkeypatch, capsys, no_harness_on_path):
     home = home_at(tmp_path)
     _no_harness(monkeypatch)
     monkeypatch.setattr('brr.loom.runtime.service._defaults', no_harness_on_path)
-    stub = tmp_path / 'opencode'
-    stub.write_text('#!/bin/sh\necho 2.6.0\n')
-    stub.chmod(0o755)
+    stub = _opencode_stub(tmp_path, '2.6.0')
 
     def installer(command=setup_channel.OPENCODE_INSTALL, timeout=300):
         monkeypatch.setattr('brr.opencode_body.find_binary', lambda: str(stub))
         return subprocess.CompletedProcess(command, 0, '', '')
 
     monkeypatch.setattr(setup_channel, '_run_installer', installer)
-    monkeypatch.setattr('sys.stdin', _tty('1\n'))
+    monkeypatch.setattr('sys.stdin', _tty('2\n'))
     assert not setup_channel._choose_body(home)
     out = capsys.readouterr().out
     assert 'OpenCode could not be installed' in out
     assert 'OpenCode 2.5.x is needed (verified on 2.5.1); found 2.6.0' in out
-    assert 'run the command above by hand, or pick 2 to use an AI you have.' in out
+    assert 'run the command above by hand, or pick 4 to use an AI you have.' in out
 
 
 def test_screen_a_skip_changes_nothing(tmp_path, monkeypatch, capsys, no_harness_on_path):
@@ -1829,7 +2138,7 @@ def test_screen_a_skip_changes_nothing(tmp_path, monkeypatch, capsys, no_harness
     monkeypatch.setattr('brr.loom.runtime.service._defaults', no_harness_on_path)
     ran = []
     monkeypatch.setattr(setup_channel, '_run_installer', lambda *a, **k: ran.append(a))
-    monkeypatch.setattr('sys.stdin', _tty('3\n'))
+    monkeypatch.setattr('sys.stdin', _tty('5\n'))
     assert not setup_channel._choose_body(home)
     assert ran == []
     assert not (home.root / 'loom' / 'preferences.toml').exists()
@@ -1851,12 +2160,12 @@ def test_screen_b_lists_paid_fuel_with_url_and_read_date_and_enter_keeps(tmp_pat
     assert not (home.root / 'loom' / 'preferences.toml').exists()
 
 
-def test_screen_a_choice_two_opens_the_fuel_list_and_returns_without_a_harness(
+def test_screen_a_choice_four_opens_the_fuel_list_and_returns_without_a_harness(
         tmp_path, monkeypatch, capsys, no_harness_on_path):
     home = home_at(tmp_path)
     _no_harness(monkeypatch)
     monkeypatch.setattr('brr.loom.runtime.service._defaults', no_harness_on_path)
-    monkeypatch.setattr('sys.stdin', _tty('2\n\n'))
+    monkeypatch.setattr('sys.stdin', _tty('4\n\n'))
     assert not setup_channel._choose_body(home)
     out = capsys.readouterr().out
     assert 'claude: not installed' in out
@@ -1958,7 +2267,7 @@ def test_screen_b_row_one_without_claude_prints_the_install_line_before_the_sign
     home_at(tmp_path)
     _no_harness(monkeypatch)
     monkeypatch.setattr('brr.loom.runtime.service._defaults', no_harness_on_path)
-    monkeypatch.setattr('sys.stdin', _tty('2\n1\n\n'))
+    monkeypatch.setattr('sys.stdin', _tty('4\n1\n\n'))
     assert setup_channel.main(['ai', '--home', str(tmp_path)]) == 0
     out = capsys.readouterr().out
     install = 'curl -fsSL https://claude.ai/install.sh | bash'
@@ -1968,9 +2277,9 @@ def test_screen_b_row_one_without_claude_prints_the_install_line_before_the_sign
     assert 'read 2026-12-17' in out
 
 
-def test_main_shows_screen_b_once_after_option_two_checks_a_harness(
+def test_main_shows_screen_b_once_after_option_four_checks_a_harness(
         tmp_path, monkeypatch, capsys, no_harness_on_path):
-    """Screen A option 2 shows the fuel list once; main does not show it a second time."""
+    """Screen A option 4 shows the fuel list once; main does not show it a second time."""
     home_at(tmp_path)
     _no_harness(monkeypatch)
     monkeypatch.setattr('brr.loom.runtime.service._defaults', no_harness_on_path)
@@ -1985,7 +2294,7 @@ def test_main_shows_screen_b_once_after_option_two_checks_a_harness(
         return None
 
     monkeypatch.setattr('brr.loom.runtime.service._windows', windows)
-    monkeypatch.setattr('sys.stdin', _tty('2\n1\n\n'))
+    monkeypatch.setattr('sys.stdin', _tty('4\n1\n\n'))
     assert setup_channel.main(['ai', '--home', str(tmp_path)]) == 0
     out = capsys.readouterr().out
     assert out.count('→ Fuel: what keeps brnrd thinking') == 1

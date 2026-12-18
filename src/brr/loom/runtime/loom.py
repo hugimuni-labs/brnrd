@@ -3852,6 +3852,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
             return
         from .connector import Inputs
         inputs = Inputs(home, authorize=router.armed)
+        router.start_lease_lane()
         router.presence = inputs.presence
         health = Health(home, read_facts(home), _log)
         from .github_health import CredentialCheck
@@ -4012,6 +4013,9 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
             if _pause(stop, tick, ear, breath):
                 break
     finally:
+        if router is not None and getattr(router, "lease_lane", None) is not None:
+            router._fence_local()
+            router.lease_lane.close()
         if router is not None and getattr(router, "speaker", None) is not None:
             router.speaker.settle(SPEECH_SETTLE)
             router.speaker.close()

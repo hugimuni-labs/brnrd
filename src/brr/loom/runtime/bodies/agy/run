@@ -5,6 +5,7 @@ import shlex
 import sys
 from pathlib import Path
 
+from brr.agy_body import binary
 from brr.loom.runtime.home import atomic_write
 from brr.loom.runtime.port import wake_parts
 
@@ -26,8 +27,9 @@ for name, timeout in (
         events[name] = [handler]
 atomic_write(room / ".agents" / "hooks.json", json.dumps({"brnrd": events}) + "\n")
 
-args = ["agy", "-p", occasion, "--output-format", "stream-json"]
+exe = binary()
+args = ["-p", occasion, "--output-format", "stream-json"]
 if model:
     args.extend(["--model", model])
 os.chdir(room)
-os.execvp("agy", args)
+os.execvpe(exe, [exe, *args], dict(os.environ))

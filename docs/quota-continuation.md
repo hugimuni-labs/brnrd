@@ -40,8 +40,9 @@ A subsequent ordinary birth follows its usual preference again. Paid relay
 credits are not a continuation target. A body's own credits tanks come first
 and keep the same body, model and thread: native credits reported by the
 provider, then a key tank on the same harness (Claude: `ANTHROPIC_API_KEY` from
-`~/.config/brnrd/anthropic-api-key-default`), each bounded by a floor and a
-daily cap. Only when every tank of the body is spent does another body follow
+`~/.config/brnrd/anthropic-api-key-default`), each bounded by a floor and, when
+`credit_daily_cap_usd` is set, a daily cap (unset by default: no cap). Only when
+every tank of the body is spent does another body follow
 in `bodies.order`.
 
 The ledger records one `body.moved` fact per source generation, naming the

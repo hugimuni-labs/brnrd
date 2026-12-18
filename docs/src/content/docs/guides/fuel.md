@@ -1,18 +1,35 @@
 ---
 title: "Fuel: what keeps brnrd thinking"
-description: Start free on OpenCode's free models, then add a paid fuel when you want one — the same list brnrd setup ai shows, with prices as read on 2026-12-16.
+description: Start free on Google Antigravity (a Google sign-in) or on OpenCode's free models (no account), or bring an existing GitHub Copilot plan, then add a paid fuel when you want one — the same list brnrd setup ai shows, with prices as read on 2026-12-16.
 ---
 
-brnrd answers with no account and no card on OpenCode's free models. Paid fuel
-is optional and can be added any time: the same four rows `brnrd setup ai`
+brnrd can start free: Google Antigravity with your Google account, a weekly
+limit on its $0 plan, or OpenCode's free models with no account at all. Someone
+who already has GitHub Copilot on any plan can bring that instead. Paid
+fuel is optional and can be added any time: the same four rows `brnrd setup ai`
 offers are below, with the price each provider's own page showed on
 **2026-12-16** and a link to the page. Prices change; the date travels with
 every copy of the list.
 
 ## Start free
 
-A new `brnrd setup` with no AI installed offers **1. Install OpenCode and start
-free** as its default. It runs
+A new `brnrd setup` with no AI installed offers **1. Install Antigravity and
+sign in with Google to start free** as its default (antigravity.google/pricing,
+read 2026-12-17 10:33Z: Individual plan $0/month, Gemini 4 Hydrogen, a baseline
+agent quota refreshed weekly, a weekly rate limit, no card mentioned). It runs
+
+```bash
+curl -fsSL https://antigravity.google/cli/install.sh | bash
+```
+
+(antigravity.google/docs/getting-started, read 2026-12-17 10:34Z) and reads
+`agy --version` back. Then it runs `agy login` for the Google sign-in (a
+browser tab opens; with no browser it prints a link and takes the code back),
+checks `agy login --status`, and writes the body choice `agy` to
+`loom/preferences.toml`.
+
+**2. Install OpenCode and start free** stays as the choice for someone with no
+Google account, or when Antigravity will not install or sign in. It runs
 
 ```bash
 curl -fsSL https://opencode.ai/v2/install | bash
@@ -24,8 +41,27 @@ the body choice `opencode/opencode/deepseek-v4.1-flash-free` to
 Nothing is asked for: no account, no card. OpenCode's free models have a daily
 request limit (opencode.ai/pricing, read 2026-12-16 23:29Z).
 
-The install path is found on its own (`~/.opencode/bin/opencode`), so you do
-not edit `PATH`. `brnrd setup ai` sets or changes this later.
+The install paths are found on their own (`~/.local/bin/agy`,
+`~/.opencode/bin/opencode`), so you do not edit `PATH`. `brnrd setup ai` sets or
+changes this later.
+
+**3. I have GitHub Copilot** is only offered to someone who already has
+Copilot; it is never the default and never above Antigravity. Copilot works on
+any plan — every plan, Free included, includes the Copilot CLI — and Copilot
+Free has a small monthly allowance GitHub does not publish. Setup runs
+
+```bash
+curl -fsSL https://gh.io/copilot-install | PREFIX="$HOME/.local" bash
+```
+
+(github.com/github/copilot-cli, read 2026-12-17 11:46Z), reads
+`copilot --version` back, and runs `copilot login` (a browser tab or, headless,
+a device code) unless a GitHub sign-in is already stored or
+`COPILOT_GITHUB_TOKEN` is set. It then writes the body choice `copilot` to
+`loom/preferences.toml` and puts `copilot` first in `bodies.order`. The
+`copilot` body runs `copilot -p <wake> --output-format json --trust-folder
+--no-auto-update`, with hooks in `.github/hooks/brnrd.json` routed through the
+loom jack; its own model pick is used unless a core is named.
 
 ## The list
 
@@ -38,6 +74,20 @@ not edit `PATH`. `brnrd setup ai` sets or changes this later.
 
 Other provider keys (DeepSeek, OpenRouter) stay in `loom/providers.toml` for
 now; they get a row once their own pages are read the same way.
+
+## GitHub Copilot (any plan)
+
+1. If the Copilot CLI is not installed, setup runs the install line above; if
+   it is, `brnrd setup` uses the one already there.
+2. Sign in with your GitHub account: `copilot login` opens a browser (or
+   prints a device code when there is no browser). A stored sign-in in
+   `~/.copilot/config.json`, or `COPILOT_GITHUB_TOKEN` in the environment,
+   counts.
+3. Run `brnrd setup ai`, pick `3`, and press Enter when done. The body is
+   `copilot`; its model comes from the seat's core, else Copilot's own pick.
+4. Headless Copilot reports per-run usage only, with no remaining-allowance
+   figure, so the fuel bar reads `unmetered`: GitHub AI Credits, and for
+   Copilot Free a small monthly allowance GitHub does not publish.
 
 ## Claude
 
@@ -85,7 +135,7 @@ the same body going on the key and the fuel line says **on credits**.
 | dry | a window is at or below the floor: a body waits until it refills |
 | on credits | the plan is dry and a credits tank (native credits, or the key tank) is paying past it |
 | stale | a reading older than a window's reset that has already passed; shown with `?` |
-| unmetered | a known state with no quota to read: OpenCode's free models, Antigravity headless, the Vibe plan |
+| unmetered | a known state with no quota to read: OpenCode's free models, Antigravity headless, GitHub Copilot, the Vibe plan |
 | error / quota unavailable | the collector could not read the gauge |
 
 The same reading shows in three places: the board's fuel strip and header
@@ -113,3 +163,8 @@ Every price and term above was read from the provider's own page on
 | [opencode.ai/pricing](https://opencode.ai/pricing) | 2026-12-16 23:29Z |
 | [opencode.ai/docs/console/go](https://opencode.ai/docs/console/go/) | 2026-12-16 23:29Z (plan terms) |
 | [opencode.ai/docs](https://opencode.ai/docs/) | 2026-12-16 20:21Z (install line, free models) |
+| [antigravity.google/pricing](https://antigravity.google/pricing) and [docs/plans](https://antigravity.google/docs/plans) | 2026-12-17 10:33Z (free plan $0/month, Gemini 4 Hydrogen, weekly quota) |
+| [antigravity.google/docs/getting-started](https://antigravity.google/docs/getting-started) | 2026-12-17 10:34Z (CLI install line for macOS and Linux) |
+| [antigravity.google/docs/cli/install](https://antigravity.google/docs/cli/install) and [docs/cli/headless](https://antigravity.google/docs/cli/headless) | 2026-12-17 10:35Z (`agy login`, `--no-browser`, `--status`; headless uses cached credentials) |
+| [docs.github.com/en/copilot/get-started/plans](https://docs.github.com/en/copilot/get-started/plans) and [how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/install-copilot-cli) | 2026-12-17 10:35Z (all plans include the Copilot CLI; Free's monthly allowance is unpublished) |
+| [github.com/github/copilot-cli](https://github.com/github/copilot-cli) README and `copilot help hooks` / `copilot help config` on CLI 1.0.127 | 2026-12-17 11:46–11:55Z (install line with `PREFIX`, `copilot login`, `--output-format json`, `--trust-folder`, hooks) |

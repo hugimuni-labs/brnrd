@@ -2,7 +2,7 @@
 from brr.codex_usage import credit_fuel, probe_rate_limits
 from brr.loom.runtime.usage import print_windows
 
-quota = (probe_rate_limits(timeout_seconds=4) or {}).get("quota", {})
+quota = (probe_rate_limits(timeout_seconds=12) or {}).get("quota", {})
 print_windows((("week" if quota.get(slot + "_window_minutes", 0) == 10080 else "session",
                quota.get(slot + "_remaining_percent"), quota.get(slot + "_resets_at"))
               for slot in ("primary", "secondary") if quota.get(slot + "_window_minutes") in (300, 10080)), credits=credit_fuel(quota))

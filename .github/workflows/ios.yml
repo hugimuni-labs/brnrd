@@ -62,7 +62,7 @@ jobs:
             -configuration Debug -destination "id=$UDID" \
             -derivedDataPath "$RUNNER_TEMP/sim" build | tail -n 40
           xcrun simctl install "$UDID" "$RUNNER_TEMP/sim/Build/Products/Debug-iphonesimulator/Brnrd.app"
-          xcrun simctl launch "$UDID" dev.brnrd.ios
+          xcrun simctl launch "$UDID" fr.hugimuni.brnrd
           echo "UDID=$UDID" >> "$GITHUB_ENV"
       # What a person sees first, light and dark: a receipt for a change nobody here can open on a phone.
       - name: Screenshots
@@ -70,8 +70,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/shots"
           for look in light dark; do
             xcrun simctl ui "$UDID" appearance "$look"
-            xcrun simctl terminate "$UDID" dev.brnrd.ios || true
-            xcrun simctl launch "$UDID" dev.brnrd.ios
+            xcrun simctl terminate "$UDID" fr.hugimuni.brnrd || true
+            xcrun simctl launch "$UDID" fr.hugimuni.brnrd
             sleep 6
             xcrun simctl io "$UDID" screenshot "$RUNNER_TEMP/shots/first-screen-$look.png"
           done
@@ -80,8 +80,8 @@ jobs:
       # /service-worker.js on brnrd.dev and prints what WebKit said. "Job rejected for non app-bound domain" fails.
       - name: Service worker in the app's web view
         run: |
-          xcrun simctl terminate "$UDID" dev.brnrd.ios || true
-          xcrun simctl launch --stdout="$RUNNER_TEMP/probe.txt" "$UDID" dev.brnrd.ios -probe-service-worker
+          xcrun simctl terminate "$UDID" fr.hugimuni.brnrd || true
+          xcrun simctl launch --stdout="$RUNNER_TEMP/probe.txt" "$UDID" fr.hugimuni.brnrd -probe-service-worker
           for i in $(seq 1 45); do grep -q BRNRD_PROBE "$RUNNER_TEMP/probe.txt" 2>/dev/null && break; sleep 2; done
           cat "$RUNNER_TEMP/probe.txt"
           line=$(grep BRNRD_PROBE "$RUNNER_TEMP/probe.txt")

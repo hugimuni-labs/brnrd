@@ -22,6 +22,29 @@ TANK_NAMES = ("plan", "native", "key")
 _TANK_SUFFIX = re.compile(r"^(?P<body>.+)@(?P<tank>[A-Za-z0-9][A-Za-z0-9._-]*)$")
 
 
+def helpers(home, shell: str) -> tuple[str, ...]:
+    """Command basenames or globs a body folder declares as its harness's own helpers.
+
+    ``bodies/<shell>/helpers``: one basename or glob per line, ``#`` starts a
+    comment. Read beside ``run``, ``usage`` and ``tanks``; a missing file is
+    no helpers.
+    """
+    try:
+        folder = resolve(home, shell)
+    except ValueError:
+        return ()
+    try:
+        raw = (folder / "helpers").read_text().splitlines()
+    except OSError:
+        return ()
+    found = []
+    for line in raw:
+        text = line.split("#", 1)[0].strip()
+        if text:
+            found.append(text)
+    return tuple(found)
+
+
 def parse_choice(choice) -> tuple[str, str, str]:
     """``(shell, core, tank)`` from ``shell[/core][@tank]``.
 
@@ -100,7 +123,7 @@ def lease_cores(facts) -> dict[str, list[str]]:
     return {shell: sorted(values) for shell, values in cores.items()}
 
 
-def body_menu(home, cores: dict[str, list[str]] | None = None, default: str = "") -> list[dict]:
+def body_menu(home, cores: dict[str, list[str]] | None = None, default: str = "", facts=None) -> list[dict]:
     """Every body the loom can seat now, as records in menu order.
 
     Harness bodies come from the cores on record and the home's default. Every
@@ -142,7 +165,7 @@ def body_menu(home, cores: dict[str, list[str]] | None = None, default: str = ""
         shell = entry["shell"]
         if "@" in entry["choice"]:
             continue
-        said = tanks.key_menu_words(home, shell, config)
+        said = tanks.key_menu_words(home, shell, config, facts=facts)
         if said:
             choice = body_label(shell, entry["core"], "key")
             entries[choice] = {"choice": choice, "words": f"{choice} · {said}",
@@ -162,7 +185,7 @@ def format_menu(found: dict) -> str:
         for choice in choices)
 
 
-def home_body_menu(home, cores: dict[str, list[str]] | None = None, fallback: str = "") -> dict:
+def home_body_menu(home, cores: dict[str, list[str]] | None = None, fallback: str = "", facts=None) -> dict:
     """The ``bodies`` document: default, choices, and words where they differ.
 
     One source for ``runtime body``, the board snapshot, help and errors.
@@ -172,7 +195,7 @@ def home_body_menu(home, cores: dict[str, list[str]] | None = None, fallback: st
     except ValueError:
         default = fallback
     kept = []
-    for entry in body_menu(home, cores, default):
+    for entry in body_menu(home, cores, default, facts=facts):
         try:
             if resolve(home, entry["shell"]):
                 kept.append(entry)
@@ -195,7 +218,7 @@ def menu_line(home, *, cores: dict[str, list[str]] | None = None, facts=None) ->
             except Exception:  # help and refusals never fail on a missing ledger
                 facts = []
         cores = lease_cores(facts)
-    return format_menu(home_body_menu(home, cores))
+    return format_menu(home_body_menu(home, cores, facts=facts))
 
 
 def codex_model() -> str | None:

@@ -54,6 +54,8 @@ def quiet_harness(monkeypatch):
         lambda name: found.get(name),
     )
     monkeypatch.setattr('brr.opencode_body.find_binary', lambda: None)
+    monkeypatch.setattr('brr.agy_body.find_binary', lambda: None)
+    monkeypatch.setattr('brr.copilot_body.find_binary', lambda: None)
     monkeypatch.setattr(
         'brr.loom.runtime.service._windows',
         lambda home, shell: [
@@ -159,7 +161,8 @@ def test_setup_ai_with_no_harness_names_setup_ai_and_never_installs_when_piped(
     code, out, err = _run(['setup', 'ai', '--home', str(tmp_path)])
     assert code == 0, err
     assert installed == []
-    assert 'It answers once an AI is signed in: brnrd setup ai (the free option needs no account).' in out
+    assert ('It answers once an AI is signed in: brnrd setup ai '
+            '(free: Antigravity with a Google account, or OpenCode with none).') in out
 
 
 def test_setup_channel_still_walks_the_doors(tmp_path, monkeypatch, quiet_harness):

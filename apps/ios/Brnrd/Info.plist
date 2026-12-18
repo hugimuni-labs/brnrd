@@ -8,7 +8,7 @@
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>dev.brnrd.ios</string>
+			<string>fr.hugimuni.brnrd</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>brnrd</string>

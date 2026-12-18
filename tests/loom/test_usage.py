@@ -313,7 +313,8 @@ urllib.request.build_opener = lambda *handlers: Billing()
         response.unlink()
         usage._refresh(path, script, after=expiry_check + usage.PROBE_INTERVAL + 1)
         result = usage.reading(Home(tmp_path), "grok")
-        assert result["windows"] == [] and "HTTP 401" in result["error"]
+        # A failed probe keeps the last good windows, with their own `at`, and adds the error.
+        assert result["windows"] == expected and "HTTP 401" in result["error"]
 
 
 def test_boundary_lists_every_cached_shell_and_park_stays_seated(tmp_path, monkeypatch):
@@ -440,7 +441,7 @@ def test_fuel_line_has_no_role_labels_regardless_of_installed_harnesses(tmp_path
 
 
 def test_vibe_collector_reports_unmetered_without_inventing_fuel(tmp_path):
-    """The real vibe script names a known gap. The line says unmetered, and no percent is invented."""
+    """The real vibe script names a known gap. The line says no usage readout, never free."""
     home = Home(tmp_path)
     script = Path(usage.__file__).resolve().parent / "bodies/vibe/usage"
     assert 'state="unmetered"' in script.read_text()
@@ -451,8 +452,9 @@ def test_vibe_collector_reports_unmetered_without_inventing_fuel(tmp_path):
     assert result["state"] == "unmetered"
     assert "quota API" in result["reason"] and "browser session" in result["reason"]
     assert "error" not in result
-    assert usage.shell_fuels(home)["vibe"] == "unmetered"
-    assert usage.fuels(home, "vibe") == "fuel vibe unmetered"
+    assert usage.shell_fuels(home)["vibe"] == "no usage readout"
+    assert usage.fuels(home, "vibe") == "fuel vibe no usage readout"
+    assert "free" not in usage.fuels(home, "vibe")
 
 
 def test_tick_fuel_view_follows_collector_install_and_removal(tmp_path, monkeypatch):

@@ -238,7 +238,9 @@ from brr.loom.runtime.fakebody import Ctx
 ctx = Ctx(Path(sys.argv[1]))
 for letter in ctx.owed():
     if letter.body.startswith("pass:"):
-        Path({str(woken)!r}).write_text(letter.body)
+        part = Path({str(woken)!r} + ".part")
+        part.write_text(letter.body)
+        part.rename({str(woken)!r})
     ctx.send("thread:inbox", note="the pass", re=letter.id)
 ''')
     loom = Loom(root)
