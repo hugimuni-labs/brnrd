@@ -3,8 +3,10 @@
 	import { resolve } from '$app/paths';
 	import { DOCS_URL, GITHUB_REPO } from '$lib/publicStats';
 	import { isComplete as legalNoticeIsComplete } from '$lib/legalNotice';
-	import { SHELLS } from '$lib/supportMatrix';
+	import { SHELLS, HOSTED_REACH_NAMES, joinOr } from '$lib/supportMatrix';
 	import { slideNumber } from '$lib/landingStory';
+
+	const hostedReachSentence = `brnrd.dev carries letters from ${joinOr(HOSTED_REACH_NAMES)} to your loom and shows its board.`;
 
 	// The landing is the mock page told as five slides (brnrd-self threads/landing-story, agreed
 	// 2026-12-07). Every slide is plain HTML that reads whole with the scene off: the scene behind it
@@ -164,8 +166,7 @@
 					<div>
 						<h3>Hosted, if you want it</h3>
 						<p>
-							brnrd.dev carries letters from Telegram, WhatsApp or GitHub to your loom and shows its
-							board.
+							{hostedReachSentence}
 						</p>
 					</div>
 				</div>

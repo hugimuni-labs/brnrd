@@ -170,3 +170,22 @@ test('reach surface ids are unique even when a platform legitimately repeats', (
 test('GitHub keeps its notifications tag in the backend roster', () => {
 	assert.equal(DOORS.find((d) => d.slug === 'github')?.tag, 'notifications');
 });
+
+test('hosted reach copy has concrete connector names and natural joining', async () => {
+	const { HOSTED_REACH_NAMES, joinOr } = await import('./supportMatrix.ts');
+	const expected = [
+		...new Set(
+			REACH_GROUPS.filter((group) => group.slug === 'hosted' || group.slug === 'apps')
+				.flatMap((group) => group.surfaces)
+				.filter((surface) => surface.loomConnector)
+				.map(
+					(surface) =>
+						surface.heroLabel ?? DOORS.find((door) => door.slug === surface.platformSlug)?.label
+				)
+		)
+	];
+	assert.deepEqual(HOSTED_REACH_NAMES, expected);
+	assert.equal(joinOr(['one']), 'one');
+	assert.equal(joinOr(['one', 'two']), 'one or two');
+	assert.equal(joinOr(['one', 'two', 'three', 'four']), 'one, two, three or four');
+});
