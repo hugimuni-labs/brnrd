@@ -1098,7 +1098,8 @@ def board_threads(home: Home, facts, config, person: str | None = None, typed: d
     raw = told_of(facts)  # the projection the beads read too: one union of the wish facts per change
     lap("told")
     # The index carries no log, so none is built (it was a twelfth of a recompute, then dropped).
-    snap = assemble(home, facts, config, told=raw, skip=("log",))
+    # Parts keep every thread and full history (gzip, 4 MB cap); the bounded snapshot is the dashboard's.
+    snap = assemble(home, facts, config, told=raw, skip=("log",), full=True)
     lap("assemble")
     root = home.root / "self"
     main_name = home.main_thread()
@@ -1413,8 +1414,9 @@ def machines_of(home: Home, facts) -> list[dict]:
     liveness claim (a renewal alone never recomputes the board). An install with a ledger and no router
     fact is a follower. Empty when no router fact has been heard.
     """
+    from .renewals import snapshots
     newest: dict[str, tuple[int, object]] = {}
-    for f in kind_facts(facts, "router", "router.renewed"):
+    for f in [*kind_facts(facts, "router", "router.renewed"), *snapshots(home)]:
         if f.kind not in {"router", "router.renewed"}:
             continue
         who = f.data.get("install")

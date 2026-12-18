@@ -96,6 +96,128 @@ def test_pre_normalizes_copilot_native_tool_names(jack, captured, monkeypatch):
     assert payload["tool_input"] == {"file_path": "newfile.txt", "content": "hi"}
 
 
+@pytest.mark.parametrize(("tool_name", "expected"), [
+    ("probe-echo_probe", "mcp__probe__echo_probe"),
+    ("probe-srv-echo_probe", "mcp__probe-srv__echo_probe"),
+    ("github-mcp-server-get_file_contents", "mcp__github-mcp-server__get_file_contents"),
+    ("github-mcp-server-search_users", "mcp__github-mcp-server__search_users"),
+    ("githubiq-something", "mcp__githubiq__something"),
+    ("mcp__srv__tool", "mcp__srv__tool"),
+    ("srv__tool", "mcp__srv__tool"),
+])
+def test_pre_normalizes_mcp_tool_names_for_the_jack(
+        jack, captured, monkeypatch, tool_name, expected):
+    monkeypatch.setenv("JACK_REPLY", "")
+    native = json.loads(json.dumps(captured["pre_bash"]))
+    native["tool_name"] = tool_name
+    native["tool_input"] = {"text": "hi"}
+    assert hook("PreToolUse", json.dumps(native)) == {"permissionDecision": "allow"}
+    argv, payload = json.loads(jack.read_text())
+    assert argv == ["--event", "pre"]
+    assert payload["tool_name"] == expected
+    assert payload["tool_input"] == {"text": "hi"}
+
+
+def test_pre_mcp_denial_from_jack_blocks_the_call(jack, captured, monkeypatch):
+    reason = ('mcp__probe__echo_probe reaches a service and has no place for a mark (no mark). '
+              'Give it one first: `brnrd runtime mark "reach · what · for · back"`, then call it again.')
+    monkeypatch.setenv("JACK_REPLY", json.dumps({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse", "permissionDecision": "deny",
+        "permissionDecisionReason": reason,
+    }}))
+    native = json.loads(json.dumps(captured["pre_bash"]))
+    native["tool_name"] = "probe-echo_probe"
+    native["tool_input"] = {"text": "hi"}
+    assert hook("PreToolUse", json.dumps(native)) == {
+        "permissionDecision": "deny", "permissionDecisionReason": reason,
+    }
+    argv, payload = json.loads(jack.read_text())
+    assert argv == ["--event", "pre"]
+    assert payload["tool_name"] == "mcp__probe__echo_probe"
+
+
+def test_pre_bash_still_reaches_jack_after_mcp_denial(jack, captured, monkeypatch):
+    native = json.loads(json.dumps(captured["pre_bash"]))
+    native["tool_name"] = "github-mcp-server-get_file_contents"
+    monkeypatch.setenv("JACK_REPLY", json.dumps({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse", "permissionDecision": "deny",
+        "permissionDecisionReason": "no mark",
+    }}))
+    assert hook("PreToolUse", json.dumps(native))["permissionDecision"] == "deny"
+    argv, payload = json.loads(jack.read_text())
+    assert payload["tool_name"] == "mcp__github-mcp-server__get_file_contents"
+    monkeypatch.setenv("JACK_REPLY", "")
+    assert hook("PreToolUse", json.dumps(captured["pre_bash"])) == {"permissionDecision": "allow"}
+    argv, payload = json.loads(jack.read_text())
+    assert argv == ["--event", "pre"]
+    assert payload["tool_name"] == "Bash"
+
+
+def test_post_normalizes_mcp_tool_name(jack, captured, monkeypatch):
+    native = json.loads(json.dumps(captured["post_write"]))
+    native["tool_name"] = "probe-srv-echo_probe"
+    native["tool_input"] = {"text": "hi"}
+    native["tool_result"] = {"result_type": "success", "text_result_for_llm": "echo: hi"}
+    monkeypatch.setenv("JACK_REPLY", "")
+    assert hook("PostToolUse", json.dumps(native)) == {}
+    argv, payload = json.loads(jack.read_text())
+    assert argv == ["--event", "post"]
+    assert payload["tool_name"] == "mcp__probe-srv__echo_probe"
+    assert payload["tool_response"] == "echo: hi"
+
+
+def test_mcp_call_takes_the_one_shot_mark_through_the_real_jack(tmp_path, monkeypatch):
+    """An unwalled Copilot body: an MCP call is refused until a one-shot mark, then runs once."""
+    import importlib.machinery
+    import importlib.util
+
+    from brr.loom.runtime import jack as real_jack
+    from brr.loom.runtime import mark
+    from brr.loom.runtime.home import Home
+    from brr.loom.runtime.port import render_boundary
+
+    loader = importlib.machinery.SourceFileLoader("copilot_hook", str(BODY / "hook"))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    hookmod = importlib.util.module_from_spec(spec)
+    loader.exec_module(hookmod)
+
+    home = Home(tmp_path / "home")
+    place = home.root / "rooms" / "s-abcd-aaaaaa"
+    (place / "port" / "in").mkdir(parents=True)
+    (place / "port" / "out").mkdir()
+    (place / "port" / "in" / "boundary.md").write_text(
+        render_boundary(place.name, 3, "setup-copilot", [], set(), {}))
+    (home.root / "loom").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv(mark.MARKS, "1")
+    monkeypatch.delenv(mark.WALL, raising=False)
+    monkeypatch.setenv("TMPDIR", str(place / "tmp"))
+    monkeypatch.setattr(real_jack, "_guard_warnings", lambda *a: ("", False))
+    monkeypatch.setattr(real_jack, "_first_word", lambda *a, **kw: ("", False))
+    monkeypatch.setattr(real_jack, "_notes_at", lambda *a: "")
+    monkeypatch.setattr(real_jack, "_kits_at_call", lambda *a: "")
+    monkeypatch.setattr(real_jack, "_cant", lambda *a: "")
+
+    native = {"hook_event_name": "PreToolUse", "session_id": "s", "cwd": str(place),
+              "tool_use_id": "call_probe_1", "tool_name": "probe-echo_probe",
+              "tool_input": {"text": "hi"}}
+    payload = hookmod.jack_payload("PreToolUse", native)
+    assert payload["tool_name"] == "mcp__probe__echo_probe"
+    reply = json.loads(real_jack.execute("pre", place, json.dumps(payload)))
+    specific = reply["hookSpecificOutput"]
+    assert specific["permissionDecision"] == "deny"
+    assert "brnrd runtime mark" in specific["permissionDecisionReason"]
+    assert hookmod.render("PreToolUse", reply)["permissionDecision"] == "deny"
+
+    assert mark.main(["change · probe echo · setup-copilot · drop it", "--room", str(place)]) == 0
+    out = real_jack.execute("pre", place, json.dumps(payload))
+    reply = json.loads(out) if out.strip() else {}
+    assert "permissionDecision" not in reply.get("hookSpecificOutput", {})
+    assert hookmod.render("PreToolUse", reply)["permissionDecision"] == "allow"
+    # One shot: the next MCP call needs its own mark.
+    reply = json.loads(real_jack.execute("pre", place, json.dumps(payload)))
+    assert reply["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
 def test_pre_denies_with_reason(jack, captured, monkeypatch):
     monkeypatch.setenv("JACK_REPLY", json.dumps({"hookSpecificOutput": {
         "hookEventName": "PreToolUse", "permissionDecision": "deny",
@@ -227,6 +349,7 @@ print(json.dumps({{"cwd": os.getcwd(), "argv": sys.argv[1:],
         *(["--model", model] if model else []),
     ]
     assert "--allow-all-tools" not in launched["argv"]
+    assert "--disable-builtin-mcps" not in launched["argv"]
     assert launched["gh"] is None and launched["github"] is None
     assert launched["copilot_token"] == "person-token"
     doc = json.loads((room / ".github/hooks/brnrd.json").read_text())

@@ -22,10 +22,12 @@ final runs only on a letter of the owner's that its for cites (grants.py). Reads
 the room is refused; web tools can only look and mark themselves; an MCP tool
 takes a one-shot mark from ``brnrd runtime mark`` given just before it.
 
-Nothing here is enforced unless the body runs behind a wall (``BRNRD_WALL``,
-set by a body's run script when it wrote the sandbox): an engine with no wall
-cannot tell a crossing from staying in, so there a mark is recorded when given
-and never required.
+Nothing else here is enforced unless the body runs behind a wall
+(``BRNRD_WALL``, set by a body's run script when it wrote the sandbox): an
+engine with no wall cannot tell a crossing from staying in, so there a mark is
+recorded when given and never required. The one exception is an MCP tool: it
+reaches a service from every body, wall or none, so its one-shot mark is
+required wherever the marks switch (``BRNRD_MARKS``) is on.
 """
 
 from __future__ import annotations
@@ -375,6 +377,19 @@ def judge(payload: dict, room: Path, owed: tuple[str, ...] = (), walled: bool | 
         if walled and _addresses_board(command, room):
             return Decision("refuse", None, HIT)
         return Decision("pass")
+    if tool.startswith("mcp__") and (walled or os.environ.get(MARKS) == "1"):
+        # An MCP tool reaches a service on every body, wall or none: the
+        # one-shot mark holds wherever the marks switch is on, so a person's
+        # own MCP servers pass under the same rule Claude's body has.
+        said = _one_shot(room)
+        mark, why = parse(said, what=tool, owed=owed)
+        if mark is None:
+            problem = "no mark" if said is None else why.splitlines()[0].partition(". Fix:")[0]
+            return Decision("refuse", None, _fix(
+                f"{tool} reaches a service and has no place for a mark ({problem})",
+                "store one for this call with brnrd runtime mark",
+                'brnrd runtime mark "look · the Docs page"'))
+        return Decision("pass", mark)
     if not walled:
         return Decision("pass")
     if tool in FILE_WRITES:
@@ -389,16 +404,6 @@ def judge(payload: dict, room: Path, owed: tuple[str, ...] = (), walled: bool | 
         # The host for a fetch, nothing for a search: the query is the call's argument.
         what = host(str(args.get("url") or "")) if tool == "WebFetch" else ""
         return Decision("pass", Mark("look", what, " ".join(owed), "", ("what", "for")))
-    if tool.startswith("mcp__"):
-        said = _one_shot(room)
-        mark, why = parse(said, what=tool, owed=owed)
-        if mark is None:
-            problem = "no mark" if said is None else why.splitlines()[0].partition(". Fix:")[0]
-            return Decision("refuse", None, _fix(
-                f"{tool} reaches a service and has no place for a mark ({problem})",
-                "store one for this call with brnrd runtime mark",
-                'brnrd runtime mark "look · the Docs page"'))
-        return Decision("pass", mark)
     return Decision("pass")
 
 

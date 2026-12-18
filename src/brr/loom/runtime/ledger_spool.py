@@ -1,0 +1,255 @@
+"""Durable append requests; clients wait for commit outside the ledger lock.
+
+The spool is transport, never another fact store. Replaying a request after a
+writer crash uses append's existing identity/content check. A receipt contains
+the stored fact, including the writer's clock, rather than a promise to write.
+"""
+from __future__ import annotations
+
+import fcntl
+import hashlib
+import json
+import os
+import threading
+import time
+
+from brr.daemon2.facts import Fact
+from .home import atomic_write, durable_mkdir
+
+BATCH_SIZE = 64
+RECEIPT_LIMIT = 2048
+RECEIPT_TTL = 3600
+
+
+def _root(home):
+    return home.root / "ledger" / "spool" / home.install_id()
+
+
+def _owner(home):
+    path = _root(home) / "writer.lock"
+    durable_mkdir(path.parent)
+    return os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+
+
+def active(home):
+    """OS ownership, not a PID/marker that can survive its process."""
+    fd = _owner(home)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        return False
+    finally:
+        os.close(fd)
+
+
+def commit(home, fact):
+    """Use a live writer, or hold its ownership lock throughout offline append."""
+    from .ledger import _append_direct
+    from .config import ConfigError, load_config
+    try:
+        mode = load_config(home.root).ledger_spool
+    except ConfigError:
+        # Transport must still carry the loop's bad-config notice. Authority
+        # and verb validation keep their existing last-good-config policy.
+        mode = "all"
+    if mode == "off" or (mode == "senses" and fact.kind not in
+                            {"sense", "sense.said", "sense.exited"}):
+        return _append_direct(home, fact)
+    fd = _owner(home)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return submit(home, fact)
+        return _append_direct(home, fact)
+    finally:
+        os.close(fd)
+
+
+def submit(home, fact):
+    """Return the committed fact, recovering offline if the writer dies.
+
+    Never time out into a second writer while the owner is alive. If it dies,
+    the caller may use the ordinary offline path with this same fact identity.
+    The surviving request is safe to replay at the next start.
+    """
+    from .ledger import LedgerConflict, _content
+    key = hashlib.sha256((fact.id + "\n" + _content(fact)).encode()).hexdigest()
+    root = _root(home)
+    request, receipt = root / "pending" / (key + ".json"), root / "receipts" / (key + ".json")
+    if not receipt.exists():
+        atomic_write(request, json.dumps(fact.row()), sync_directory=True)
+    from .wake import poke_path
+    poke_path(root / "wake")
+    pause = threading.Event()
+    while True:
+        try:
+            result = json.loads(receipt.read_text())
+        except FileNotFoundError:
+            if not active(home):
+                return commit(home, fact)
+            if not request.exists():
+                atomic_write(request, json.dumps(fact.row()), sync_directory=True)
+                poke_path(root / "wake")
+            pause.wait(0.02)
+            continue
+        if "error" in result:
+            raise ValueError(result["error"])
+        if "conflict" in result:
+            raise LedgerConflict(result["conflict"])
+        return Fact.from_row(result["fact"])
+
+
+class Writer:
+    """One home/install spool drainer, independently of loop progress."""
+    def __init__(self, home):
+        self.home = home
+        self.stop = threading.Event()
+        self.thread = None
+        self.fd = None
+        self.ear = None
+        self.error = None
+        self.last_cleanup = 0.0
+
+    def start(self, *, wait=False):
+        """Start without warming the ledger on the caller's thread.
+
+        The loop uses wait=True: an offline writer finishing at startup must
+        not crash the loop. Waiting for ownership remains in this lane, and
+        close cancels that wait. Tests/standalone services may fail fast.
+        """
+        self.fd = _owner(self.home)
+        if not wait:
+            try:
+                fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BaseException:
+                os.close(self.fd)
+                self.fd = None
+                raise
+        self.thread = threading.Thread(target=self.run, name="ledger-writer", daemon=True)
+        try:
+            self.thread.start()
+        except BaseException:
+            os.close(self.fd)
+            self.fd = None
+            raise
+        return self
+
+    def _cleanup(self, root):
+        """Receipts are retry accelerators, not an unbounded second ledger.
+
+        Eviction is safe even for a slow client: its stable request is replayed
+        and the canonical log supplies the same stored fact. Pending requests
+        keep their receipt until the request is removed.
+        """
+        now = time.time()
+        if now - self.last_cleanup < 60:
+            return
+        self.last_cleanup = now
+        # A client killed before rename never accepted its request. Its temp
+        # file is transport debris, unlike a pending request, which must replay.
+        for folder in (root / "pending", root / "receipts"):
+            for path in folder.glob("*.tmp"):
+                if now - path.stat().st_mtime > RECEIPT_TTL:
+                    path.unlink(missing_ok=True)
+        receipts = sorted((root / "receipts").glob("*.json"),
+                          key=lambda path: path.stat().st_mtime, reverse=True)
+        for n, path in enumerate(receipts):
+            if n >= RECEIPT_LIMIT or now - path.stat().st_mtime > RECEIPT_TTL:
+                if not (root / "pending" / path.name).exists():
+                    path.unlink(missing_ok=True)
+
+    def run(self):
+        from .ledger import _append_batch, LedgerConflict
+        from .registry import admit
+        root = _root(self.home)
+        checkpoints = None
+        try:
+            while not self.stop.is_set():
+                try:
+                    fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    from . import ledger
+                    if ledger.ON_CONTENDED is not None:
+                        ledger.ON_CONTENDED(root / "writer.lock")
+                    self.stop.wait(0.1)
+            if self.stop.is_set():
+                return
+            from .renewals import compact
+            from .ledger import _writer_index
+            from .wake import Wake
+            compact(self.home)
+            _writer_index(self.home.facts_dir())
+            from .threadviews import Checkpointer
+            checkpoints = Checkpointer(self.home)
+            def checkpoint(*, force=False):
+                # Read accelerators must not stop committing facts if a view
+                # fails to replay. Legacy/full readers remain authoritative.
+                try:
+                    checkpoints.step(force=force)
+                    checkpoints.audit()
+                except Exception as exc:
+                    from .loom import _log
+                    _log(self.home, f"view-checkpoint: failed: {type(exc).__name__}: {exc}")
+
+            checkpoint(force=True)
+            self.ear = Wake(self.home.root, path=root / "wake")
+            while not self.stop.is_set():
+                requests = sorted((root / "pending").glob("*.json"))[:BATCH_SIZE]
+                valid, facts = [], []
+                for request in requests:
+                    try:
+                        fact = Fact.from_row(json.loads(request.read_text()))
+                        admit(fact)
+                        # Validate the target before the batch can touch disk.
+                        from .ledger import fact_filename
+                        fact_filename(fact)
+                        if fact.kind == "router.renewed":
+                            from .renewals import newer
+                            newer(fact, fact)  # validate both generation and deadline
+                    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+                        atomic_write(root / "receipts" / request.name,
+                                     json.dumps({"error": str(exc)}), sync_directory=True)
+                        request.unlink(missing_ok=True)
+                        continue
+                    valid.append(request)
+                    facts.append(fact)
+                if facts:
+                    results = _append_batch(self.home, facts)
+                    for request, stored in zip(valid, results):
+                        result = ({"conflict": str(stored)} if isinstance(stored, LedgerConflict)
+                                  else {"fact": stored.row()})
+                        atomic_write(root / "receipts" / request.name,
+                                     json.dumps(result), sync_directory=True)
+                        request.unlink(missing_ok=True)
+                if facts:
+                    checkpoint(force=any(f.kind == "thread.closed" for f in facts))
+                elif (checkpoints.auditing is not None or
+                      checkpoints.next_check is not None and time.time() >= checkpoints.next_check):
+                    checkpoint()
+                self._cleanup(root)
+                if not requests:
+                    self.ear.wait(1.0, self.stop)
+        except Exception as exc:
+            # Leave requests intact after uncertain commits. Clients recover via
+            # offline ownership; the loop can report this lane's actual error.
+            self.error = exc
+            from .loom import _log
+            _log(self.home, f"ledger-writer: stopped; direct recovery available: {type(exc).__name__}: {exc}")
+        finally:
+            if checkpoints is not None:
+                checkpoints.close()
+            if self.ear is not None:
+                self.ear.close()
+            os.close(self.fd)
+            self.fd = None
+
+    def close(self):
+        self.stop.set()
+        from .wake import poke_path
+        poke_path(_root(self.home) / "wake")
+        if self.thread is not None:
+            self.thread.join()

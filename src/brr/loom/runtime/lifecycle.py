@@ -107,9 +107,33 @@ def own_thread(room: Path) -> str:
     return thread
 
 
+def _push_lock_write(clone: Path) -> str | None:
+    """Why this room cannot take the self's push lock, or None when it can.
+
+    A body's shell wall refuses the write outside the room unless the call
+    carries a change mark that lifts it. Probing here, before the edit, keeps
+    a refused landing from leaving a committed README and seat in the room.
+    """
+    from .merge import push_lock_target
+    git_dir = push_lock_target(clone)
+    if git_dir is None:
+        return None
+    try:
+        with open(git_dir / "loom-push.lock", "a"):
+            pass
+    except OSError as exc:
+        return (f"the self push lock {git_dir / 'loom-push.lock'} is not writable here "
+                f"({exc.strerror or exc}): a walled body's shell reaches it only with a mark; "
+                'prefix the command with BRNRD_SAY="change · what · for · back"')
+    return None
+
+
 def land(room: Path, message: str, edit: Callable[[Path], dict[str, str]]) -> None:
     """Rebase, make one scoped edit, and land it through the existing door."""
     clone = resolve_clone(room)
+    blocked = _push_lock_write(clone)
+    if blocked:
+        raise PortError(f"landing refused before anything was written: {blocked}")
     stopped = _continue(clone) if _rebasing(clone) else _rebase(clone)
     if stopped is not None:
         raise PortError(f"landing {stopped.status}: {', '.join(stopped.files)}")
@@ -184,13 +208,13 @@ def open_thread(room: Path, thread: str, sender: str, text: str,
         raise PortError("send: a tainted strand cannot open a thread on main; "
                         f"send a clean letter to {home_of_room(room).main_thread()} instead")
     if body_choice is not None:
-        from .adapters import body_label, menu_line, parse_choice, tank_refusal
+        from .adapters import body_label, core_refusal, menu_line, parse_choice, tank_refusal
         try:
             shell, core, tank = parse_choice(body_choice)
         except ValueError as exc:
             hint = menu_line(home)
             raise PortError(f"send: --body {exc}" + (f"; {hint}" if hint else ""))
-        reason = tank_refusal(home, shell, tank)
+        reason = core_refusal(shell, core) or tank_refusal(home, shell, tank)
         if reason:
             raise PortError(f"send: --body {body_choice!r}: {reason}")
         body_choice = body_label(shell, core, tank)

@@ -48,7 +48,13 @@
 	gap: 22px;
 	border-bottom: 1px solid #222;
 	white-space: nowrap;
-	overflow: hidden;
+	/* a strip wider than the screen scrolls sideways at every width, so no item is ever unreachable */
+	overflow-x: auto;
+	overflow-y: hidden;
+	scrollbar-width: none;
+}
+.brd header::-webkit-scrollbar {
+	display: none;
 }
 /* each item keeps its own width: a gauge row that shrank drew over the open count on a phone */
 .brd header > * {
@@ -122,6 +128,16 @@
 }
 .brd #fuel .name {
 	font-weight: 600;
+}
+/* Above 799 px each entry is the compact one (name, the sort's bar, percent): tighter gaps let all eight
+   engines fit at 1280 px. Below 799 px the full marks keep the reset dial and other windows inline. */
+@media (min-width: 800px) {
+	.brd #fuel {
+		gap: 12px;
+	}
+	.brd #fuel .shell {
+		gap: 4px;
+	}
 }
 .brd #lead {
 	cursor: help;
@@ -768,11 +784,6 @@
 		padding: 5px 10px;
 		gap: 10px;
 		font-size: 10px;
-		overflow-x: auto;
-		scrollbar-width: none;
-	}
-	.brd header::-webkit-scrollbar {
-		display: none;
 	}
 	.brd #at,
 	.brd #internal {

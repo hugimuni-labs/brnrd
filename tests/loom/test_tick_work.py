@@ -64,8 +64,9 @@ def test_a_still_ledger_rebuilds_nothing_and_a_letter_rebuilds_each_once(ledger,
 
     tick(home, presence, config)
     first = dict(calls)
-    # Each derivation ran, once: the snapshot and every boundary share one result.
-    assert first == {"wishes": 1, "letter_index": 1, "_allocation": 2, "move": 1, "steps": 1}
+    # Full allocation scans are gone: its per-thread tail state is shared.
+    assert calls["_allocation"] == 0
+    assert first == {"wishes": 1, "letter_index": 1, "move": 1, "steps": 1}
 
     # Ten more ticks over the same ledger, and a renewal: nothing is rebuilt.
     for _ in range(5):

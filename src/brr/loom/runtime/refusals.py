@@ -102,6 +102,7 @@ VERB: dict[str, str] = {
     "asks": "asks",
     "graph": "graph",
     "gauge": "gauge --days 7",
+    "ledger": "ledger check",
     "scars": "scars",
     "trust": "trust --days 14",
     "audit": "audit verify",

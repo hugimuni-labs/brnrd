@@ -1,5 +1,6 @@
 """A shell is a folder; a home's folder wins over the bundled one."""
 
+import json
 import os
 from functools import lru_cache
 from pathlib import Path
@@ -160,6 +161,9 @@ def body_menu(home, cores: dict[str, list[str]] | None = None, default: str = ""
         except ValueError:
             continue
         entries[shell] = {"choice": shell, "words": shell, "shell": shell, "core": ""}
+    for choice in [choice for choice, entry in entries.items()
+                   if core_refusal(entry["shell"], entry["core"])]:
+        del entries[choice]
     config = load_config(home.root)
     for entry in list(entries.values()):
         shell = entry["shell"]
@@ -236,6 +240,36 @@ def codex_model() -> str | None:
         if match:
             return match.group(1)
     return None
+
+
+def codex_login() -> str:
+    """Codex's own login from its auth file: ``chatgpt``, ``apikey``, or "" when unknown."""
+    path = Path(os.environ.get("CODEX_HOME") or "~/.codex").expanduser() / "auth.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    mode = str(data.get("auth_mode") or "").strip().lower()
+    if mode:
+        return mode
+    if data.get("OPENAI_API_KEY"):
+        return "apikey"
+    tokens = data.get("tokens")
+    return "chatgpt" if isinstance(tokens, dict) and tokens else ""
+
+
+def core_refusal(shell: str, core: str) -> str:
+    """Why ``shell/core`` cannot run on the login this machine has now, in words; "" when it can.
+
+    Codex on a ChatGPT login refuses the model named ``core`` at turn start, so
+    it is not offered and not seated; every other codex core is left alone.
+    """
+    if shell == "codex" and core == "core" and codex_login() == "chatgpt":
+        return ("Codex on a ChatGPT login refuses the model 'core' at turn start; "
+                "use codex (its own model) or a model it serves, such as codex/gpt-6.1-sol")
+    return ""
 
 
 _SEAT_KEYS = {"body", "repo", "watch"}
@@ -808,9 +842,9 @@ def resolve_seat(home, facts, thread: str, default=("fake", "haiku"), text=None)
     pinned = next((value for key, value in reversed(list(_entries(text))) if key == "body"), None)
     if pinned:
         shell, core, tank = parse_choice(pinned)
-        reason = check_tank(home, shell, tank)
+        reason = core_refusal(shell, core) or check_tank(home, shell, tank)
         if reason:
-            raise ValueError(f"seat body {pinned!r}: {reason}")
+            raise ValueError(f"seat body {pinned!r}: {reason}; fix threads/{thread}/seat on self main")
         return _tank_boot(home, shell, core, "this thread's seat pin", tank)
     found = _preferences(home)[1]
     roles = [thread, "inbox"] if thread == home.main_thread() else [thread]

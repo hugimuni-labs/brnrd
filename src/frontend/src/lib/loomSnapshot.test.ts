@@ -9,6 +9,7 @@ import {
 	fetchLoom,
 	filterCounts,
 	barGauge,
+	sortGauge,
 	formatPct,
 	fuelPromoted,
 	isUnread,
@@ -151,6 +152,14 @@ test('the bar is the 5h window when the harness has one, else the week', () => {
 	assert.equal(barGauge([{ window: 'month', left_pct: 10 }]), null);
 	assert.equal(barGauge([]), null);
 	assert.equal(barGauge(undefined), null);
+	// the fuel sort ranks a row by its lowest readable gauge (snapshot._fuel_availability)
+	const month = { window: 'month', left_pct: 40 };
+	assert.equal(sortGauge([session, week, month]), week);
+	assert.equal(sortGauge([week, session])?.window, 'week');
+	assert.equal(sortGauge([{ window: 'month', left_pct: 10 }])?.window, 'month');
+	assert.equal(sortGauge([{ window: 'session' }, week])?.window, 'week');
+	assert.equal(sortGauge([]), null);
+	assert.equal(sortGauge(undefined), null);
 	assert.equal(formatPct(100), '100%');
 	assert.equal(formatPct(99.94), '99.9%');
 	assert.equal(formatPct(undefined), '—');

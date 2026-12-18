@@ -10,6 +10,7 @@ import { liveOf } from './tape.ts';
 import {
 	ancestors,
 	children,
+	fuelEntryTitle,
 	headerFuel,
 	offerAge,
 	leadName,
@@ -75,6 +76,62 @@ test('the header names every provider, and a collector error is the word it was 
 		'codex week 40% share 50%   grok week 90%'
 	);
 	equal(headerFuel(undefined), '');
+});
+
+test('a header entry title carries every window with its reset, the state words and the reason', () => {
+	const now = Date.parse('2026-12-18T06:00:00Z');
+	const at = (s: number) => new Date(now + s * 1000).toISOString();
+	equal(
+		fuelEntryTitle(
+			{
+				shell: 'opencode-go',
+				gauges: [
+					{ window: 'session', left_pct: 83, resets_at: at(13 * 60) },
+					{ window: 'week', left_pct: 62, resets_at: at(2 * 86400) },
+					{ window: 'month', left_pct: 81, resets_at: at(28 * 86400) }
+				]
+			},
+			now
+		),
+		'session 83% left, resets in 13m · week 62% left, resets in 2d · month 81% left, resets in 28d'
+	);
+	equal(
+		fuelEntryTitle(
+			{
+				shell: 'claude',
+				state: 'credits',
+				gauges: [{ window: 'week', left_pct: 2 }],
+				initiative_share: 50
+			},
+			now
+		),
+		'week 2% left · on credits · share 50%'
+	);
+	equal(
+		fuelEntryTitle(
+			{ shell: 'agy', state: 'unmetered', gauges: [], reason: 'no quota gauge headless' },
+			now
+		),
+		'no usage readout · no quota gauge headless'
+	);
+	equal(
+		fuelEntryTitle({ shell: 'key', tank: 'key', gauges: [], spent_usd: 54.15 }, now),
+		'54.15 USD · no cap'
+	);
+	equal(
+		fuelEntryTitle(
+			{ shell: 'key', tank: 'key', gauges: [], spent_usd: 3.2, cap_usd: 10, resets_at: at(3600) },
+			now
+		),
+		'3.20 of 10 USD · resets in 1h'
+	);
+	equal(
+		fuelEntryTitle(
+			{ shell: 'grok', state: 'error', gauges: [], error: 'key expired, run grok once' },
+			now
+		),
+		'key expired, run grok once'
+	);
 });
 
 test('the key tank row reads spent of cap, or no cap when none is set', () => {

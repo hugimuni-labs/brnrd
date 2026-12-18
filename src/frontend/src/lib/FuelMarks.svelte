@@ -16,8 +16,22 @@
 	import { DIAL_WEDGE_RADIUS, dialDasharray } from './railGauge.ts';
 	import { STATUS_BURNING, STATUS_COOLING, STATUS_SPENT, STATUS_UNKNOWN } from './statusPalette.ts';
 
-	let { gauges, now, share }: { gauges: LoomGauge[] | undefined; now: number; share?: number } =
-		$props();
+	let {
+		gauges,
+		now,
+		share,
+		compact = false,
+		gauge
+	}: {
+		gauges: LoomGauge[] | undefined;
+		now: number;
+		share?: number;
+		// The board header above 799 px shows only the bar and its percent; the reset dial and the other
+		// windows sit in the entry's title.
+		compact?: boolean;
+		// The gauge to draw, when the caller picks one (the header draws the gauge the fuel sort uses).
+		gauge?: LoomGauge | null;
+	} = $props();
 
 	const fill: Record<string, string> = {
 		burning: STATUS_BURNING,
@@ -26,7 +40,7 @@
 		unknown: STATUS_UNKNOWN
 	};
 
-	const binding = $derived(barGauge(gauges));
+	const binding = $derived(gauge === undefined ? barGauge(gauges) : gauge);
 	const week = $derived((gauges ?? []).find((gauge) => isWeek(gauge.window)));
 	const weekBeside = $derived(!!binding && isFiveHour(binding.window) && !!week);
 	const level = $derived(quotaLevel(binding?.left_pct));
@@ -51,28 +65,30 @@
 			{/if}
 		</span>
 		<span class="fuel-pct">{formatPct(binding.left_pct)}</span>
-		<span class="fuel-clock">
-			{#if fraction !== null}
-				<svg class="fuel-dial" viewBox="0 0 12 12" aria-label="reset window remaining">
-					<circle cx="6" cy="6" r="5.5" fill="none" stroke-width="1" class="fuel-ring" />
-					<circle
-						cx="6"
-						cy="6"
-						r={DIAL_WEDGE_RADIUS}
-						fill="none"
-						stroke-width={DIAL_WEDGE_RADIUS * 2}
-						stroke={colour}
-						stroke-dasharray={dialDasharray(fraction)}
-					/>
-				</svg>
+		{#if !compact}
+			<span class="fuel-clock">
+				{#if fraction !== null}
+					<svg class="fuel-dial" viewBox="0 0 12 12" aria-label="reset window remaining">
+						<circle cx="6" cy="6" r="5.5" fill="none" stroke-width="1" class="fuel-ring" />
+						<circle
+							cx="6"
+							cy="6"
+							r={DIAL_WEDGE_RADIUS}
+							fill="none"
+							stroke-width={DIAL_WEDGE_RADIUS * 2}
+							stroke={colour}
+							stroke-dasharray={dialDasharray(fraction)}
+						/>
+					</svg>
+				{/if}
+			</span>
+			<span class="fuel-when">{when ? `resets ${when}` : ''}</span>
+			{#if weekBeside && week}
+				<span class="fuel-side">week {formatPct(week.left_pct)}</span>
 			{/if}
-		</span>
-		<span class="fuel-when">{when ? `resets ${when}` : ''}</span>
-		{#if weekBeside && week}
-			<span class="fuel-side">week {formatPct(week.left_pct)}</span>
-		{/if}
-		{#if share != null && share !== 100}
-			<span class="fuel-share">share {formatPct(share)}</span>
+			{#if share != null && share !== 100}
+				<span class="fuel-share">share {formatPct(share)}</span>
+			{/if}
 		{/if}
 	{/if}
 </span>

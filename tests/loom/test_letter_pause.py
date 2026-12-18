@@ -397,3 +397,49 @@ Path({str(finished)!r}).write_text("1")
         pause.resume_pids(port)
     assert "which held the ledger lock: " in (root / "loom/loom.log").read_text()
     assert not pause.read_paused_record(port) and not loom._PAUSED
+
+
+def test_spool_start_resumes_paused_writer_lock_holder(tmp_path, monkeypatch):
+    """The independent writer must release the same paused-call deadlock as direct append."""
+    from brr.daemon2.facts import Fact
+    from brr.loom.runtime import ledger, ledger_spool, loom
+    monkeypatch.setattr(pausing, "MIN_AGE", 0)
+    monkeypatch.setattr(loom, "_PAUSED", {})
+    monkeypatch.setattr(ledger, "ON_CONTENDED", loom._free_ledger)
+    home = Home(tmp_path / "home", install="aaaa")
+    lock = ledger_spool._root(home) / "writer.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    port = home.room("s-test") / "port"
+    port.mkdir(parents=True)
+    locked, finished = tmp_path / "locked", tmp_path / "finished"
+    work = tmp_path / "holder.py"
+    work.write_text(f'''import fcntl, time
+from pathlib import Path
+with open({str(lock)!r}, "a+") as handle:
+    fcntl.flock(handle, fcntl.LOCK_EX)
+    Path({str(locked)!r}).write_text("1")
+    time.sleep(1)
+Path({str(finished)!r}).write_text("1")
+''')
+    since = time.time() - 1
+    call = subprocess.Popen(["/bin/sh", "-c", f": fake-tool-wrapper; {sys.executable} {work}"])
+    writer = None
+    try:
+        wait_until(locked.exists, 10, lambda: "")
+        [record] = pausing.pause_call(port, os.getpid(), re.compile("fake-tool-wrapper"), since)
+        assert _stat(record["pid"]).startswith("T")
+        loom._PAUSED[port] = home
+        writer = ledger_spool.Writer(home).start(wait=True)
+        wait_until(finished.exists, 10, lambda: str(writer.error))
+        stored = ledger.append(home, Fact(kind="note", by="loom:aaaa", id="after-resume"))
+        assert stored.hlc is not None
+        assert stored in ledger.read_facts(home)
+        assert writer.error is None
+        assert not pause.read_paused_record(port) and not loom._PAUSED
+    finally:
+        if writer is not None:
+            writer.close()
+        if call.poll() is None:
+            call.kill()
+        pause.resume_pids(port)
+    assert "which held the ledger lock: " in (home.root / "loom/loom.log").read_text()

@@ -663,10 +663,11 @@ def _refuse_other_loom(home, thread: str) -> None:
 
 
 def _check_grant(home, to: str, sender: str, opening: str | None, note, reincarnate) -> None:
-    """``--budget`` rides a letter to a thread: the one opening it, or the opener's answer.
+    """``--budget`` rides a letter to a thread: the one opening it, or a later letter from the opener.
 
-    The fold counts a grant only from the parent's strands as well; this is
-    the refusal its writer reads now.
+    A later letter sets the thread's allocation again, lower or higher. The
+    fold counts a grant only from the parent's strands as well; this is the
+    refusal its writer reads now.
     """
     if is_channel(to) or note is not None or reincarnate is not None:
         raise PortError("send: --budget is for a letter to a thread, without --note")
@@ -682,7 +683,7 @@ def _check_grant(home, to: str, sender: str, opening: str | None, note, reincarn
     mine = sender_threads(read_facts(home)).get(sender)
     if not mine or mine != hears:
         raise PortError(
-            f"send: --budget raises thread {thread}'s allocation, and only "
+            f"send: --budget sets thread {thread}'s allocation, and only "
             f"{f'thread:{hears}' if hears else 'its opener (none)'} may: ask it by letter")
 
 
@@ -1222,6 +1223,10 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         fields["at"] = at
     if budget is not None:
         fields["budget"] = str(budget)
+        if opening is None:
+            # A later letter sets the thread's allocation; unmarked letters
+            # from before this mark was written were raises and still add.
+            fields["budget_sets"] = "yes"
     if re:
         fields["re"] = re
     if chatter:
@@ -1431,7 +1436,7 @@ def write_reincarnate(room: Path, why: str, *, fresh: bool = False,
     if not why:
         raise PortError("molt: --why is empty")
     if body is not None:
-        from .adapters import body_label, menu_line, parse_choice, tank_refusal
+        from .adapters import body_label, core_refusal, menu_line, parse_choice, tank_refusal
         try:
             shell, core, tank = parse_choice(body)
         except ValueError as exc:
@@ -1441,7 +1446,7 @@ def write_reincarnate(room: Path, why: str, *, fresh: bool = False,
                 hint = ""
             raise PortError(f"molt: {exc}" + (f"; {hint}" if hint else "")) from exc
         try:
-            refusal = tank_refusal(home_of_room(Path(room)), shell, tank)
+            refusal = core_refusal(shell, core) or tank_refusal(home_of_room(Path(room)), shell, tank)
         except Exception:
             refusal = ""
         if refusal:
@@ -1703,6 +1708,8 @@ def fact_from_port(fm: dict[str, str], strand: str, gen: int | None,
                 data["budget"] = int(fm["budget"])
             except ValueError as exc:
                 raise PortError(f"letter {fact_id}: budget {fm['budget']!r} is not a count") from exc
+            if fm.get("budget_sets") == "yes":
+                data["budget_sets"] = True
         if fm.get("clean"):
             refs = (fm.get("refs") or "").split()
             sender = _current_label(room, strand)

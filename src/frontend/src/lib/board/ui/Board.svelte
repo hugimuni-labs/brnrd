@@ -22,6 +22,7 @@
 	import './board.css';
 	import { arrange, bst, byThread, SETTLED, sortThreads, wanted } from '../order.ts';
 	import {
+		fuelEntryTitle,
 		headerFuel,
 		offerAge,
 		leadName,
@@ -32,7 +33,7 @@
 		seatHover,
 		seatParts
 	} from '../parts.ts';
-	import { barGauge, fuelAge, keyFuelWords } from '../../loomSnapshot.ts';
+	import { barGauge, fuelAge, keyFuelWords, sortGauge } from '../../loomSnapshot.ts';
 	import FuelMarks from '../../FuelMarks.svelte';
 	import { INBOX } from '../sides.ts';
 	import Column from './Column.svelte';
@@ -723,13 +724,15 @@
 		<b>fuel</b>
 		<span id="fuel" title={headerFuel(b.model?.fuel)}>
 			{#each b.model?.fuel ?? [] as shell (shell.shell)}
-				{@const bar = barGauge(shell.gauges)}
+				{@const bar = narrow ? barGauge(shell.gauges) : sortGauge(shell.gauges)}
 				{@const age = fuelAge(shell.read_at, fuelNow, shell.state === 'stale')}
 				<span
 					class="shell"
 					data-shell={shell.shell}
 					data-bar={bar?.window ?? ''}
-					title={shell.reason ?? (shell.state === 'error' ? shell.error : undefined)}
+					title={narrow
+						? (shell.reason ?? (shell.state === 'error' ? shell.error : undefined))
+						: fuelEntryTitle(shell, fuelNow)}
 				>
 					<span class="name">{shell.shell}</span>
 					{#if shell.state === 'credits'}
@@ -738,11 +741,17 @@
 					{#if shell.tank === 'key'}
 						<span class="dim">{keyFuelWords(shell.spent_usd, shell.cap_usd)}</span>
 					{:else if shell.gauges?.length}
-						<FuelMarks gauges={shell.gauges} now={fuelNow} share={shell.initiative_share} />
+						<FuelMarks
+							gauges={shell.gauges}
+							now={fuelNow}
+							share={shell.initiative_share}
+							compact={!narrow}
+							gauge={bar}
+						/>
 						{#if shell.state === 'stale'}
 							<span class="dim">stale</span>
 						{/if}
-					{:else if shell.state === 'unmetered' && !shell.error}
+					{:else if narrow && shell.state === 'unmetered' && !shell.error}
 						<span class="dim">no usage readout</span>
 					{:else if shell.error}
 						<span class="fail">{shell.error}</span>

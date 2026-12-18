@@ -429,6 +429,20 @@ export function barGauge(gauges: readonly LoomGauge[] | undefined): LoomGauge | 
 	);
 }
 
+/** The gauge the fuel order uses: the row's lowest readable gauge (the least
+ * fuel left), or null when none is readable. Mirrors `_fuel_availability` in
+ * brr/loom/runtime/snapshot.py, which ranks live rows by that lowest gauge. */
+export function sortGauge(gauges: readonly LoomGauge[] | undefined): LoomGauge | null {
+	let best: LoomGauge | null = null;
+	for (const gauge of gauges ?? []) {
+		const left = gauge.left_pct;
+		if (typeof left !== 'number' || !Number.isFinite(left)) continue;
+		const low = best?.left_pct;
+		if (low === undefined || left < low) best = gauge;
+	}
+	return best;
+}
+
 /** A percent for the fixed-width slot beside the bar. One decimal when the
  * reading has one, so `week 100%` and `week 99.9%` share a width. */
 export function formatPct(left: number | undefined): string {

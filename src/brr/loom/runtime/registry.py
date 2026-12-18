@@ -53,11 +53,12 @@ def _kind(kind: str, resource: str, fields: str, writer: str, scope: str, once: 
     return Kind(kind, resource, tuple(fields.split()), tuple(writer.split()), scope, once)
 
 
-CLOSED = ("body", "wish", "pr", "loom", "board", "rest", "draft", "page", "block", "grant", "sense", "goal", "process")
+CLOSED = ("body", "wish", "pr", "loom", "board", "rest", "draft", "page", "block", "grant", "sense", "goal", "process", "view")
 ROLES = ("loom", "strand", "person")
 SCOPES = ("global", "machine")
 
 REGISTRY = (
+    _kind("view.checkpoint", "view", "view version count digest frontier? threads next_check?", "loom", "global"),
     _kind("draft",         "draft", "id rev body thread from", "person", "global"),
     _kind("draft.sent",    "draft", "id letter",              "person", "global"),
     _kind("draft.dropped", "draft", "id",                     "person", "global"),
@@ -80,7 +81,7 @@ REGISTRY = (
     _kind("ask.presentation",  "wish",    "wish ask_type steps rec",                        "strand person", "global"),
     _kind("ask.deferred",      "wish",    "wish seconds",                                    "loom",        "global"),
     _kind("ask.answer",        "wish",    "wish as ref",                                      "strand person loom", "global"),
-    _kind("wish.read",         "wish",    "wish reading by wait? thread?",                             "strand person", "global"),
+    _kind("wish.read",         "wish",    "wish reading by wait? thread?",                             "strand person loom", "global"),
     _kind("wish.result",       "wish",    "wish kind ref line delivered cmd? sha256? size? name? mime? verified? word? unverified? weakened? not_yet? cost?", "strand loom", "global"),
     _kind("wish.delivery.grant", "wish",  "thread wishes",                                    "strand",        "global"),
     _kind("wish.reopened",     "wish",    "wish close",                                          "loom",        "global"),
