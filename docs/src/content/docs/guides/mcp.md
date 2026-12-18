@@ -20,9 +20,11 @@ who is the MCP client.
   `brnrd runtime mcp`, with an owner's scope line and an audit receipt, and
   no harness configuration is written.
 
-Both paths are local and opt-in. What brnrd does not do today: HTTP, SSE or
-WebSocket servers (stdio only); one long-lived connection per room; or
-running a server without an owner's scope line.
+Your harness's MCP servers stay the harness's: whatever transports and
+permissions that harness supports apply, and brnrd adds only the hook's
+one-shot mark rule when the marks switch is on. The kit path is the one brnrd
+implements itself, and its limits — stdio only, a reviewed pin, an owner's
+scope line, one connection per call — apply to it alone.
 
 ## Where MCP sits beside kits and the CLI
 
@@ -45,10 +47,11 @@ line tool does the job, skip MCP.
 
 A body is one harness running in a room on your machine. brnrd installs its
 pre-tool hook (the jack) in the form each harness reads, and every call the
-harness sends to the hook is named. A tool whose name starts with `mcp__` is
-treated as a call that reaches a service, on every body. What differs from
-one body to the next is whether your harness's own MCP configuration reaches
-it, and what the hook sees.
+harness sends to the hook is named. With the marks switch on, a tool whose
+name starts with `mcp__` reaches a service and is refused until it has a
+one-shot mark, on every body. What differs from one body to the next is
+whether your harness's own MCP configuration reaches it, and what the hook
+sees.
 
 - **Claude Code (`claude`).** The body runs `claude -p` with an extra
   `--settings` file for its hooks (and its sandbox, when the marks switch is
@@ -158,90 +161,42 @@ versions)`.
 
 ### 3. Grant a scope line in a message
 
-Send the resident a message with one line of its own:
+For a direct call, the narrow scope line is enough. Send the resident a
+message with one line of its own:
+
+```text
+mcp call everything/everything@b502fd9fc711de7285977396db3b8a732d1c9f64 get-sum
+```
+
+That covers calling `get-sum` with any schema-valid input, including the
+initialization and schema lookup the call needs.
+
+Optional discovery — listing the server's tools or printing a tool's input
+schema with `mcp tools` — needs the broader line:
 
 ```text
 mcp use everything/everything@b502fd9fc711de7285977396db3b8a732d1c9f64
 ```
 
-That is the owner's scope for this server version: it covers discovery and
-every call of that version. For one tool only, the narrower line is
-`mcp call everything/everything@b502fd9fc711de7285977396db3b8a732d1c9f64 get-sum`.
-A new kit commit has a new pin and needs a new line. The line must sit on its
-own line of the owner's own message; the resident cites that message's letter
-id. A collaborator's message, or the resident's own words, cannot grant.
+That covers initialization, discovery and every call for that server version.
+A new kit commit has a new pin and needs a new line. A scope line must sit on
+its own line of the owner's own message; the resident cites that message's
+letter id. A collaborator's message, or the resident's own words, cannot
+grant.
 
-### 4. Discovery and the call, from the resident's room
+### 4. The call, from the resident's room
 
-A verb run with no mark refuses and prints the exact scope lines and
-`BRNRD_SAY` value to use, with the input digest already computed for a call:
+A verb run with no mark refuses before it starts the server and asks the owner
+for a letter with the scope line that authorizes the act. The refusal ends with
+one `e.g.` line holding the exact `BRNRD_SAY="…"` value to use for this call:
+take that line, replace `LETTER_ID` with the owner letter's id, and use it as
+the mark. Read the `e.g.` line from your installation's output rather than
+matching the sentence around it — the value in the line is the exact mark for
+the command, including the `sha256:` digest of the input and the target. (A
+broader `mcp use` letter is accepted too, when the owner wrote that line.)
 
-```text
-$ brnrd runtime mcp tools everything/everything@b502fd9fc711de7285977396db3b8a732d1c9f64
-owner authorization required. Ask for one scope line:
-mcp use everything/everything@b502fd9fc711de7285977396db3b8a732d1c9f64
-Then cite the owner's letter with BRNRD_SAY="look · mcp tools everything/everything@b502fd9fc711de7285977396db3b8a732d1c9f64 · LETTER_ID" (receipt a67eaecf5fde712a73bbb85d2cc28fb6)
-```
-
-With the mark, `mcp tools` lists the tool names. `p-ada/scope` below stands
-for the owner letter's id.
-
-```bash
-BRNRD_SAY="look · mcp tools everything/everything@b502fd9fc711de7285977396db3b8a732d1c9f64 · p-ada/scope" \
-  brnrd runtime mcp tools everything/everything@b502fd9fc711de7285977396db3b8a732d1c9f64
-```
-
-```json
-[
-  "echo",
-  "get-annotated-message",
-  "get-env",
-  "get-header-params",
-  "get-resource-links",
-  "get-resource-reference",
-  "get-structured-content",
-  "get-sum",
-  "get-tiny-image",
-  "gzip-file-as-resource",
-  "toggle-simulated-logging",
-  "toggle-subscriber-updates",
-  "trigger-list-changed",
-  "trigger-log-messages",
-  "trigger-long-running-operation",
-  "trigger-resource-update"
-]
-```
-
-`mcp tools PIN TOOL` prints that tool's input schema:
-
-```bash
-BRNRD_SAY="look · mcp tools everything/everything@b502fd9fc711de7285977396db3b8a732d1c9f64 get-sum · p-ada/scope" \
-  brnrd runtime mcp tools everything/everything@b502fd9fc711de7285977396db3b8a732d1c9f64 get-sum
-```
-
-```json
-{
-  "type": "object",
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "properties": {
-    "a": {
-      "type": "number",
-      "description": "First number"
-    },
-    "b": {
-      "type": "number",
-      "description": "Second number"
-    }
-  },
-  "required": [
-    "a",
-    "b"
-  ]
-}
-```
-
-`mcp call` takes a JSON object from a file, checks it against that schema,
-and prints the server result with a receipt id:
+`p-ada/scope` below stands for the owner letter's id. Write the input as a
+JSON object in a file, then run the call marked:
 
 ```bash
 printf '{"a": 17, "b": 25}\n' > sum.json
@@ -253,15 +208,26 @@ BRNRD_SAY="final · mcp call everything/everything@b502fd9fc711de7285977396db3b8
 {"receipt": "6321dc3e5e4ff542f72c2a0b5aa8e101", "result": {"content": [{"type": "text", "text": "The sum of 17 and 25 is 42."}]}}
 ```
 
-The `final` mark for a call carries the canonical JSON digest of the input
-(`sha256:7adcb8c7…`). The server's tools, schemas and results do not change
-what the owner's scope or the mark permit. An input that fails the schema
-exits nonzero before the tool is called (`MCP input does not match the tool
-schema`); a tool that reports an error still returns a receipt and exits
-nonzero. On your terminal, `brnrd runtime audit verify` checks the journal and
-prints its entry and epoch counts with `unclean: []`; the receipt id names the
-journal event holding the input and output digests, the grant letter and the
-outcome.
+An input that fails the tool's JSON Schema exits nonzero before the tool is
+called (`MCP input does not match the tool schema`); a tool that reports an
+error still returns a receipt and exits nonzero. On your terminal,
+`brnrd runtime audit verify` checks the journal and prints its entry and epoch
+counts with `unclean: []`; the receipt id names the journal event holding the
+input and output digests, the grant letter and the outcome.
+
+Optional discovery, when the owner wrote the broader `mcp use` line:
+`mcp tools PIN` prints the server's tool names (Everything 2.4.0 advertises 16,
+among them `echo`, `get-env` and `get-sum`), and `mcp tools PIN TOOL` prints one
+tool's input schema (for `get-sum`, an object with two required numbers, `a`
+and `b`). Discovery uses a `look` mark:
+
+```bash
+BRNRD_SAY="look · mcp tools everything/everything@b502fd9fc711de7285977396db3b8a732d1c9f64 get-sum · p-ada/scope" \
+  brnrd runtime mcp tools everything/everything@b502fd9fc711de7285977396db3b8a732d1c9f64 get-sum
+```
+
+The server's tools, schemas and results do not change what the owner's scope
+or the mark permit.
 
 ### Adding another existing server
 
@@ -325,30 +291,33 @@ scope; a new kit commit requires a new scope line.
 
 ## Permissions
 
-- **Who can grant.** Only the owner's letter grants: the person with an
-  agreement in the self. A scope line is matched as a whole line of the
-  owner's letter, for the exact kit pin. `mcp tools` and `mcp call` each need
-  a mark whose reach is `look` or `final` and whose target matches the act;
-  for a call that target includes the input digest.
-- **What the runtime checks.** A call's input must be a JSON object that
-  validates against the tool's advertised JSON Schema. Only an object schema
-  in a supported dialect is accepted; an unresolved or invalid schema is
-  refused, and `tools/call` is not sent when the input does not match. Tool
-  calls get one bounded connection; the runtime supervises and reaps the
-  direct child. A server tool error (`isError: true`) returns its receipt and
-  exits nonzero. A timeout reports that the outcome may be unknown — read
-  that before calling again.
+- **Who can grant.** For the kit verbs, only the owner's letter grants: the
+  person with an agreement in the self. A scope line is matched as a whole
+  line of the owner's letter, for the exact kit pin. `mcp tools` and
+  `mcp call` each need a mark whose reach is `look` or `final` and whose
+  target matches the act; for a call that target includes the input digest.
+- **What the runtime checks.** For `mcp call`, the input must be a JSON
+  object that validates against the tool's advertised JSON Schema. Only an
+  object schema in a supported dialect is accepted; an unresolved or invalid
+  schema is refused, and `tools/call` is not sent when the input does not
+  match. Tool calls get one bounded connection; the runtime supervises and
+  reaps the direct child. A server tool error (`isError: true`) returns its
+  receipt and exits nonzero. A timeout reports that the outcome may be
+  unknown — read that before calling again.
 - **Your harness's servers.** The harness applies its own configuration and
   permission rules. Several bodies run with their harness's approval prompts
   bypassed by design (Claude Code with `--dangerously-skip-permissions`,
   Codex with `--dangerously-bypass-approvals-and-sandbox`, Grok with
   `--permission-mode bypassPermissions`), so the harness settings and brnrd's
   hook are the guard. The posture is in [Security & privacy](../../security/).
-- **Receipts.** Every kit verb attempt is recorded in the local audit
-  journal: server, version, tool, request, result and target digests, the
-  grant letter, the outcome, and whether the result was redacted. The
-  journal stores digests, never raw arguments or results; tool names and cwd
-  are cleartext metadata. See the
+- **Receipts.** Each `mcp tools` or `mcp call` attempt that reaches the
+  runtime's MCP operation is recorded in the local audit journal, refused
+  attempts included: server, version, tool, request, result and target
+  digests, the grant letter, the outcome, and whether the result was redacted.
+  The journal stores digests, never raw arguments or results; tool names and
+  cwd are cleartext metadata. `mcp list` only reads installed manifests and
+  writes no entry, and a call refused before that point — an unknown server,
+  an invalid tool name, an unreadable input file — leaves none. See the
   [audit notes](https://github.com/hugimuni-labs/brnrd/blob/main/docs/audit.md).
 
 ## Secrets
@@ -401,55 +370,61 @@ those values; the harness starts the server as it always does.
 
 ## Limits
 
-- **Transport and lifetime.** Only stdio servers are supported; a `url` or
-  any other transport is refused. Each `mcp tools` or `mcp call` opens one
-  connection and closes it, so server session state is lost between
+These limits belong to brnrd's kit MCP path — kit imports, the
+`brnrd runtime mcp` verbs and the one-shot rule's enforcement. Your harness's
+own MCP servers follow that harness's own support and permissions; brnrd only
+adds the hook rule where the harness reports tool calls to it.
+
+- **Transport and lifetime.** For a kit's server, only stdio is supported; a
+  `url` or any other transport is refused. Each `mcp tools` or `mcp call` opens
+  one connection and closes it, so server session state is lost between
   invocations. A call has a 30-second timeout. The direct child is supervised
   and reaped when the command ends; descendants can outlive the connection
   and are outside the runtime's process supervision. A long-lived process per
   room and server is follow-up work.
-- **Messages.** JSON-RPC messages are limited to 1 MiB in each direction. An
-  invalid envelope, an unexpected id, an unsupported protocol version or a
-  server that does not advertise tools is refused with a fixed diagnostic
-  that never repeats server-supplied payloads.
-- **What a server process sees.** A scratch working directory under the
-  room's `tmp/` (`mcp-…`, removed afterwards) is its working directory,
-  `HOME` and `TMPDIR`; its `PATH` is `/usr/bin:/bin`, `LANG` is `C.UTF-8`,
-  and the environment adds only the key values declared for it. It runs as
-  your login user with your filesystem permissions and network access. brnrd
-  does not sandbox the server, and a marked call from a walled body lifts the
-  sandbox for the whole command, so the server is outside the body's wall.
-  Review what you import.
-- **Imports and pins.** An npm server needs `node`, `npm`, `git` and network
-  to github.com and the registry; its top-level version and sha512 integrity
-  are exact, only registry packages with integrity are accepted (no links,
-  git or file sources), dependencies resolve once at import within the ranges
-  the package declares, and the lock's digest is checked at every launch. A
-  PyPI server needs `uv`, `git`, and network to github.com, pypi.org and
-  files.pythonhosted.org; only wheels from the approved sha256 list are
-  installed (source builds are refused), the installed distribution set is
-  checked at launch, and a drifted install is rebuilt by running the same
-  `kit import` again. No package code runs during import. A local executable
-  entry needs an absolute path to an installed program, literal string
-  arguments and no import step; package launchers (`npx`, `npm`, `uvx`,
-  `sh`, `bash`, `env`, `curl`, `docker` and the like) are refused. A launch
-  fetches nothing.
-- **Marks and harnesses.** The one-shot rule is enforced only with
-  `BRNRD_MARKS=1`, which the loom sets when both `audit = "on"` and
-  `doors = "on"` are in `loom/config.toml`. The rule keys on tool names
-  starting `mcp__`; only Copilot's hook translates another naming scheme
-  (`<server>-<tool>`). The pass-through was probed with a local stdio server
-  through the hook and jack on Copilot CLI 1.0.127 (offline, 2026-12-17);
-  Claude Code's pre-tool hook matches every tool and its MCP tools arrive
-  with the `mcp__…` names the rule keys on; Grok Build, Vibe and Antigravity
-  were not probed with MCP. The Codex body ignores `$CODEX_HOME/config.toml`,
-  and the OpenCode bridge refuses every tool outside its seven-tool map, so
-  neither routes a harness MCP tool to the jack.
+- **Messages.** Kit MCP JSON-RPC messages are limited to 1 MiB in each
+  direction. An invalid envelope, an unexpected id, an unsupported protocol
+  version or a server that does not advertise tools is refused with a fixed
+  diagnostic that never repeats server-supplied payloads.
+- **What a server process sees.** A kit's server process gets a scratch
+  working directory under the room's `tmp/` (`mcp-…`, removed afterwards) as
+  its working directory, `HOME` and `TMPDIR`; its `PATH` is `/usr/bin:/bin`,
+  `LANG` is `C.UTF-8`, and the environment adds only the key values declared
+  for it. It runs as your login user with your filesystem permissions and
+  network access. brnrd does not sandbox the server, and a marked call from a
+  walled body lifts the sandbox for the whole command, so the server is
+  outside the body's wall. Review what you import.
+- **Imports and pins.** For a kit manifest: an npm server needs `node`, `npm`,
+  `git` and network to github.com and the registry; its top-level version and
+  sha512 integrity are exact, only registry packages with integrity are
+  accepted (no links, git or file sources), dependencies resolve once at
+  import within the ranges the package declares, and the lock's digest is
+  checked at every launch. A PyPI server needs `uv`, `git`, and network to
+  github.com, pypi.org and files.pythonhosted.org; only wheels from the
+  approved sha256 list are installed (source builds are refused), the
+  installed distribution set is checked at launch, and a drifted install is
+  rebuilt by running the same `kit import` again. No package code runs during
+  import. A local executable entry needs an absolute path to an installed
+  program, literal string arguments and no import step; package launchers
+  (`npx`, `npm`, `uvx`, `sh`, `bash`, `env`, `curl`, `docker` and the like)
+  are refused. A launch fetches nothing.
+- **Marks and harnesses.** For harness MCP tools, the one-shot rule is
+  enforced only with `BRNRD_MARKS=1`, which the loom sets when both
+  `audit = "on"` and `doors = "on"` are in `loom/config.toml`. The rule keys on
+  tool names starting `mcp__`; only Copilot's hook translates another naming
+  scheme (`<server>-<tool>`). The pass-through was probed with a local stdio
+  server through the hook and jack on Copilot CLI 1.0.127 (offline,
+  2026-12-17); Claude Code's pre-tool hook matches every tool and its MCP
+  tools arrive with the `mcp__…` names the rule keys on; Grok Build, Vibe and
+  Antigravity were not probed with MCP. The Codex body ignores
+  `$CODEX_HOME/config.toml`, and the OpenCode bridge refuses every tool
+  outside its seven-tool map, so neither routes a harness MCP tool to the
+  jack.
 - **Where each command runs.** Owner commands that take `--home` (`kit
   import`, `kit list`, `kit draft`, `kit sign`, `mcp list`, `mcp-key`, `audit
   verify`) run in your terminal. `mcp tools`, `mcp call` and `mark` run in a
-  body's room, where `BRNRD_ROOM` names the home. `mcp-key` refuses a room
-  on purpose.
+  body's room, where `BRNRD_ROOM` names the room from which the home is
+  derived. `mcp-key` refuses a room on purpose.
 
 ## Checked against main, 2026-12-18
 
@@ -458,8 +433,15 @@ those values; the harness starts the server as it always does.
   shipped CLI (main `6d42b18dd`): `mcp list` printed the pin, the marked
   `get-sum` call with `{"a": 17, "b": 25}` returned receipt
   `6321dc3e5e4ff542f72c2a0b5aa8e101` and "The sum of 17 and 25 is 42.", and
-  `brnrd runtime audit verify` reported `unclean: []`. The transcript above
-  is that run, with the input file path shortened.
+  `brnrd runtime audit verify` reported `unclean: []`. The same call with a
+  narrow `mcp call … get-sum` owner letter returned receipt
+  `42995767e937c425594462b2027b0996`, while `mcp tools` was refused with that
+  letter (it needs `mcp use …`). The commands and result above are that run,
+  with the input file path shortened.
+- The refusal's scope lines and the exact `BRNRD_SAY` line are described from
+  its `e.g.` line, not quoted: the wording around it differs between main and
+  PR #3247 (`48a08a437`, which puts the narrowest scope first), while the
+  `e.g.` line carries the exact mark in both.
 - The per-body behaviour is read from the body scripts and hooks on main:
   `bodies/claude/run`, `bodies/copilot/hook` and `run`, `bodies/codex/run`,
   `bodies/opencode/bridge.js`, `bodies/grok/run`, `bodies/vibe/run`,
