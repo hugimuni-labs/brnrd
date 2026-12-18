@@ -227,7 +227,7 @@ def refused(home, strand: str, gen: int | None, thread: str, cls: str, target: s
 
 
 def mcp_scopes(what: str) -> tuple[str, ...]:
-    """Owner scopes that cover an exact MCP mark, broadest first."""
+    """Owner scopes that cover an exact MCP mark, narrowest first."""
     action = what.split()
     if len(action) < 3 or action[0] != "mcp" or action[1] not in ("tools", "call"):
         return ()
@@ -237,7 +237,7 @@ def mcp_scopes(what: str) -> tuple[str, ...]:
         action = action[:-3]
     server = f"mcp use {action[2]}{suffix}"
     if action[1] == "call" and len(action) == 5:
-        return server, f"mcp call {action[2]} {action[3]}{suffix}"
+        return f"mcp call {action[2]} {action[3]}{suffix}", server
     return (server,)
 
 
