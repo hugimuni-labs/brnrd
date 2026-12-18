@@ -497,3 +497,59 @@ def test_the_publisher_folds_the_readers_view_not_a_copy(tmp_path, monkeypatch):
     publisher.step(load_config(root), router)
     publisher.worker.join(10)  # joined under the stand-in, as above
     assert isinstance(seen[0], LedgerView) and seen[0] is router.reader.ordered
+
+
+def big_home(root):
+    """A home whose histories would push the snapshot past the cloud's 1 MB cap without bounds:
+    160 threads (30 open, 130 settled), 8 strands and 6 PR receipts each, and 100 open wishes
+    each citing 30 letters. Written straight to disk, no git: the fixture is the ledger shape."""
+    (root / "loom").mkdir(parents=True, exist_ok=True)
+    (root / "loom/install-id").write_text("aaaa\n")
+    (root / "loom/config.toml").write_text('body = "fake/haiku"\n')
+    rows = []
+
+    def add(kind, ident, data, by="loom:aaaa", at="2026-12-01T00:00:00+00:00"):
+        rows.append(Fact(kind=kind, by=by, id=ident, data=data, at=at).row())
+
+    for i in range(160):
+        tid = f"t-{i:03d}"
+        status = "open" if i < 30 else "settled"
+        folder = root / "self" / "threads" / tid
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "README.md").write_text(
+            f"---\nid: {tid}\nstatus: {status}\ntense: plan\n---\n"
+            f"# Thread number {i} title that is a full sentence here.\n")
+        for n in range(8):
+            sid = f"s-aaaa-{i:03d}{n:03d}"
+            add("lease", f"lease:{tid}:{sid}",
+                {"thread": tid, "strand": sid, "gen": n + 1, "shell": "claude", "core": "opus"})
+            add("attempt.ended", f"ended:{sid}", {"thread": tid, "strand": sid, "gen": n + 1, "cause": "molted"})
+        for n in range(6):
+            num = i * 10 + n + 1
+            add("pr.opened", f"pr:{tid}:{num}", {
+                "thread": tid, "repo": "brnrd", "number": num,
+                "url": f"https://github.com/acme/brnrd/pull/{num}", "head": "a" * 40})
+    for n in range(30):
+        body = f"letter body {n:02d} " + ("The quick brown fox jumps over the lazy dog. " * 8)
+        add("letter", f"p-test/l{n:02d}", {
+            "id": f"p-test/l{n:02d}", "from": "person:test", "to": "thread:t-000", "body": body[:320]},
+            by="person:test")
+    for w in range(100):
+        says = [{"letter": f"p-test/l{n:02d}", "offset": 0} for n in range(30)]
+        add("wish", f"w-hist-{w:03d}", {
+            "wish": f"w-hist-{w:03d}", "says": says, "from": "person",
+            "line": f"Historical wish {w:03d} with a line long enough to look like a real wish line on the board.",
+            "thread": "t-000"}, by="person:test", at=f"2026-12-01T00:{w // 60:02d}:{w % 60:02d}+00:00")
+    with (Home(root).facts_dir() / "test.jsonl").open("w") as handle:
+        for row in rows:
+            handle.write(json.dumps(row) + "\n")
+
+
+def test_the_snapshot_stays_under_the_cloud_cap_as_histories_pile_up(tmp_path):
+    from brr.loom.runtime.config import load_config
+    root = tmp_path / "home"
+    big_home(root)
+    home = Home(root)
+    doc = snapshot.assemble(home, read_facts(home), load_config(root))
+    blob = json.dumps(doc, separators=(",", ":")).encode()
+    assert len(blob) < 1_000_000, f"snapshot is {len(blob)} bytes, over the cloud's 1 MB cap"

@@ -340,7 +340,13 @@ def dry_until_for(home, shell: str, *, on_key: bool = False, tank: str = ""):
     return _dry_until(home, shell, on_key=on_key, tank=tank)
 
 
-def _dry_until(home, shell: str, *, on_key: bool = False, tank: str = ""):
+def dry_window(home, shell: str, *, on_key: bool = False, tank: str = ""):
+    """The dry window of the latest reading that refills last, and its reset (epoch seconds).
+
+    ``(window, until)`` in the same terms as ``dry_until``: a dry window with
+    no reset ahead falls back to fifteen minutes from now. None when the
+    reading is unknown or no window gates this seat.
+    """
     from .config import load_config
     from . import tanks
 
@@ -349,7 +355,17 @@ def _dry_until(home, shell: str, *, on_key: bool = False, tank: str = ""):
     if not dry:
         return None
     now = time.time()
-    return max(_reset(w) if _reset(w) > now else now + 900 for w in dry)
+
+    def refill(window):
+        at = _reset(window)
+        return at if at > now else now + 900
+
+    return max(dry, key=refill), max(refill(window) for window in dry)
+
+
+def _dry_until(home, shell: str, *, on_key: bool = False, tank: str = ""):
+    found = dry_window(home, shell, on_key=on_key, tank=tank)
+    return found[1] if found else None
 
 
 def fuel(home, shell: str) -> str:

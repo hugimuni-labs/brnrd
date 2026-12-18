@@ -54,12 +54,20 @@
 	async function load(signal: AbortSignal): Promise<void> {
 		const nextRead = await fetchLoom(fetch, signal).catch(() => 'error' as const);
 		if (signal.aborted) return;
-		// Signed out, or a snapshot: this is the cloud account. Do not fall through
-		// to the loopback board, which would be another machine's letters.
-		if (nextRead === 'anon' || typeof nextRead === 'object') {
+		// Signed out: this is the cloud account. Do not fall through to the loopback
+		// board, which would be another machine's letters.
+		if (nextRead === 'anon') {
 			read = nextRead;
-			wishes = typeof nextRead === 'object' ? wishesFromSnapshot(nextRead.wishes ?? [], id) : [];
-			if (typeof nextRead === 'object') body ??= keptBody(nextRead);
+			wishes = [];
+			return;
+		}
+		// A snapshot that names this thread is the whole answer. One that leaves it
+		// out (an old settled thread past the snapshot's cap) still has its part on
+		// the parts push; a missing snapshot tries the loopback board the same way.
+		if (typeof nextRead === 'object' && nextRead.threads?.some((t) => t.id === id)) {
+			read = nextRead;
+			wishes = wishesFromSnapshot(nextRead.wishes ?? [], id);
+			body ??= keptBody(nextRead);
 			return;
 		}
 		try {
@@ -91,12 +99,22 @@
 					strands: part.strands,
 					last_at: part.last_at
 				};
-				read = { v: 1, threads: [row], log: [] };
+				read =
+					typeof nextRead === 'object'
+						? { ...nextRead, threads: [...(nextRead.threads ?? []), row] }
+						: { v: 1, threads: [row], log: [] };
 				wishes = wishesFromBoard(part);
+				if (typeof nextRead === 'object') body ??= keptBody(nextRead);
 				return;
 			}
 		} catch {
 			if (signal.aborted) return;
+		}
+		if (typeof nextRead === 'object') {
+			read = nextRead;
+			wishes = wishesFromSnapshot(nextRead.wishes ?? [], id);
+			body ??= keptBody(nextRead);
+			return;
 		}
 		if (snapshot) return;
 		read = nextRead;
