@@ -1414,8 +1414,9 @@ def machines_of(home: Home, facts) -> list[dict]:
     liveness claim (a renewal alone never recomputes the board). An install with a ledger and no router
     fact is a follower. Empty when no router fact has been heard.
     """
+    from .renewals import snapshots
     newest: dict[str, tuple[int, object]] = {}
-    for f in kind_facts(facts, "router", "router.renewed"):
+    for f in [*kind_facts(facts, "router", "router.renewed"), *snapshots(home)]:
         if f.kind not in {"router", "router.renewed"}:
             continue
         who = f.data.get("install")
