@@ -137,11 +137,14 @@ test('T6 failed send trace flushes online without message contents', async () =>
 test('T7 refused storage sends directly, and keeps the editor if that fails too', async () => {
 	const B = await phone();
 	try {
-		await B.page.evaluate(() => {
+		const refuseStorage = () => {
 			window.indexedDB.open = () => {
 				throw new DOMException('refused', 'QuotaExceededError');
 			};
-		});
+		};
+		// Also on the next document, should the page reload before the press.
+		await B.page.addInitScript(refuseStorage);
+		await B.page.evaluate(refuseStorage);
 		await B.page.route('**/v1/loom/letters', (r) =>
 			r.fulfill({
 				status: 403,
