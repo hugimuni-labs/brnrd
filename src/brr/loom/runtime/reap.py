@@ -441,10 +441,13 @@ def held_under(root: Path, timeout: float = SCRATCH_PROBE) -> set[Path] | None:
     if listed.returncode not in (0, 1):
         return None
     root_resolved = root.resolve()
+    bases = tuple(dict.fromkeys((os.fsdecode(root).rstrip("/"), str(root_resolved))))
     names = []
     for line in listed.stdout.splitlines():
         if line.startswith("n"):
-            names.append(line[1:])
+            path = line[1:]
+            if any(path == base or path.startswith(base + "/") for base in bases):
+                names.append(path)
     try:
         commands = subprocess.run(
             ["ps", "-axww", "-o", "command="], capture_output=True, text=True,
@@ -487,6 +490,11 @@ def clear_scratch(room: Path) -> None:
     """
     tmp = room / "tmp"
     if tmp.is_symlink() or not tmp.is_dir():
+        return
+    try:
+        if next(tmp.iterdir(), None) is None:
+            return  # nothing to clear, and no machine-wide probe to pay for
+    except OSError:
         return
     held = held_under(tmp)
     if held is None:
