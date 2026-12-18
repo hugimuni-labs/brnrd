@@ -1098,7 +1098,8 @@ def board_threads(home: Home, facts, config, person: str | None = None, typed: d
     raw = told_of(facts)  # the projection the beads read too: one union of the wish facts per change
     lap("told")
     # The index carries no log, so none is built (it was a twelfth of a recompute, then dropped).
-    snap = assemble(home, facts, config, told=raw, skip=("log",))
+    # Parts keep every thread and full history (gzip, 4 MB cap); the bounded snapshot is the dashboard's.
+    snap = assemble(home, facts, config, told=raw, skip=("log",), full=True)
     lap("assemble")
     root = home.root / "self"
     main_name = home.main_thread()
