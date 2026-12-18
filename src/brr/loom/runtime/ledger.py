@@ -622,7 +622,7 @@ def shared_reader(home: Home) -> LedgerReader:
 
 
 class WriterIndex:
-    """Thread-local ID/content and HLC cache, prepared outside the fact lock."""
+    """Process-shared ID/content and HLC cache, prepared outside the fact lock."""
     def __init__(self):
         self.stamps = {}
         self.existing = {}
@@ -674,16 +674,20 @@ class WriterIndex:
 
 
 _writer_indexes = OrderedDict()
+# Serialize cache refresh through commit, including direct rollback callers.
+# Reentrant because startup also uses _writer_index independently.
+_writer_lock = threading.RLock()
 
 
 def _writer_index(directory):
-    key = (directory.resolve(), threading.get_ident())
-    index = _writer_indexes.pop(key, None) or WriterIndex()
-    _writer_indexes[key] = index
-    while len(_writer_indexes) > 32:
-        _writer_indexes.popitem(last=False)
-    index.refresh(directory)
-    return index
+    with _writer_lock:
+        key = directory.resolve()
+        index = _writer_indexes.pop(key, None) or WriterIndex()
+        _writer_indexes[key] = index
+        while len(_writer_indexes) > 32:
+            _writer_indexes.popitem(last=False)
+        index.refresh(directory)
+        return index
 
 
 def _heal_tail(path: Path) -> None:
@@ -764,6 +768,11 @@ def _append_batch(home: Home, facts: list[Fact]) -> list[Fact | LedgerConflict]:
     After an I/O failure the index is discarded; replay deduplicates any
     complete rows that reached disk before the failure.
     """
+    with _writer_lock:
+        return _append_batch_locked(home, facts)
+
+
+def _append_batch_locked(home, facts):
     for fact in facts:
         admit(fact)
     directory = home.facts_dir()
@@ -819,7 +828,7 @@ def _append_batch(home: Home, facts: list[Fact]) -> list[Fact | LedgerConflict]:
                                        (best_ms, counter + 1, install))
                     stored = Fact(kind=fact.kind, by=fact.by, data=_freeze(fact.data),
                                   at=fact.at, id=fact.id, v=fact.v, hlc=hlc, after=fact.after)
-                    if stored.kind == "router.renewed":
+                    if renewals.replaceable(stored):
                         if renewals.newer(stored, next_renewal):
                             next_renewal = stored
                         else:
@@ -854,7 +863,7 @@ def _append_batch(home: Home, facts: list[Fact]) -> list[Fact | LedgerConflict]:
                             os.close(fd)
                         mark_changed(directory.parent)
                 except BaseException:
-                    _writer_indexes.pop((directory.resolve(), threading.get_ident()), None)
+                    _writer_indexes.pop(directory.resolve(), None)
                     raise
                 return results
             finally:

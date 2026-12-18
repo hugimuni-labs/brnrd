@@ -393,3 +393,28 @@ def test_retention_reaps_crashed_temp_writes_but_preserves_pending_requests(tmp_
     assert not stale.exists()
     assert fresh.exists()
     assert pending.exists()
+
+
+def test_direct_rollback_threads_share_one_index_and_distinct_clocks(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from brr.loom.runtime import ledger
+    home = Home(tmp_path, install="aaaa")
+    (home.root / "loom").mkdir(parents=True, exist_ok=True)
+    (home.root / "loom/config.toml").write_text('ledger_spool = "off"\n')
+    ledger._writer_indexes.clear()
+    monkeypatch.setattr(ledger.time, "time", lambda: 1000)
+    from threading import Barrier
+    from brr.loom.runtime.config import load_config
+    assert load_config(home.root).ledger_spool == "off"
+    barrier = Barrier(4)
+
+    def write(n):
+        if n < 4:
+            barrier.wait(timeout=5)
+        return ledger.append(home, Fact(kind="note", by="loom:aaaa", id=f"thread:{n}"))
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        facts = list(pool.map(write, range(16)))
+    assert len(ledger._writer_indexes) == 1
+    assert len({f.hlc for f in facts}) == 16
+    assert {f.id for f in ledger.read_facts(home)} == {f.id for f in facts}

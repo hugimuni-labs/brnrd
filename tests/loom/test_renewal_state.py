@@ -111,3 +111,13 @@ def test_restart_clock_is_later_than_replaced_renewal_state(tmp_path):
     ledger._writer_indexes.clear()
     stored = append(home, Fact(kind="note", by="loom:aaaa", id="later"))
     assert stored.hlc > future.hlc
+
+
+def test_compaction_retains_partial_legacy_renewals(tmp_path):
+    home = Home(tmp_path, install="aaaa")
+    partial = Fact(kind="router.renewed", by="loom:aaaa", id="legacy", data={"gen": 1})
+    path = home.facts_dir() / "loom.jsonl"
+    path.write_text("".join(json.dumps(f.row()) + "\n" for f in [partial, renewal(1)]))
+    compact(home)
+    assert read_facts(home) == [partial]
+    assert [f.id for f in snapshots(home)] == [renewal(1).id]

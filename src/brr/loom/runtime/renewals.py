@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import math
 import os
 
 from brr.daemon2.facts import Fact
@@ -31,6 +32,22 @@ def snapshots(home):
     root = home.root / "ledger" / "facts"
     return [fact for path in sorted(root.glob("*/" + NAME))
             if (fact := read(path)) is not None]
+
+
+def replaceable(fact):
+    """Only complete lease heartbeats can replace historical rows.
+
+    Older callers may record partial renewal facts; retain those verbatim in
+    the log so their identity, clock and replacement semantics stay intact.
+    """
+    if fact.kind != "router.renewed":
+        return False
+    try:
+        int(fact.data["gen"])
+        until = float(fact.data["until"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return False
+    return math.isfinite(until)
 
 
 def newer(fact, prior):
@@ -60,14 +77,21 @@ def compact(home):
             # Never rewrite away a torn append. The ordinary writer heals it.
             if raw and not raw.endswith(b"\n"):
                 break
+            # Most restarts have nothing left to compact. Match the kind
+            # bytes before JSON decoding; accept both compact and spaced rows.
+            if b'"router.renewed"' not in raw:
+                break
             kept, removed, latest = io.BytesIO(), io.BytesIO(), None
             for line in io.BytesIO(raw):
                 if not line.strip():
                     kept.write(line)
                     continue
+                if b'"router.renewed"' not in line:
+                    kept.write(line)
+                    continue
                 row = json.loads(line)
-                if row.get("kind") == "router.renewed":
-                    fact = Fact.from_row(row)
+                fact = Fact.from_row(row) if row.get("kind") == "router.renewed" else None
+                if fact is not None and replaceable(fact):
                     if newer(fact, latest):
                         latest = fact
                     removed.write(line)
