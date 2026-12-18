@@ -22,7 +22,7 @@ line says so. Another wish open on the same threads in the same span is named
 ("shared with"), never split by a guess.
 
 Kinds stay apart: input, output, cache read, cache write. ``weighted`` is the
-loom's budget unit (``spend.WEIGHTS``), fresh-input equivalents.
+loom's budget unit (``spend.weights`` per engine), fresh-input equivalents.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .providers import harness
-from .spend import WEIGHTS, claude_projects, codex_home, format_tokens
+from .spend import claude_projects, codex_home, format_tokens, weights
 
 KINDS = ("input", "output", "cache_read", "cache_write")
 _CLAUDE = {"input": "input_tokens", "output": "output_tokens",
@@ -64,9 +64,10 @@ def raw(usage: dict) -> int:
     return sum(int(usage.get(kind) or 0) for kind in KINDS)
 
 
-def weighted(usage: dict) -> int:
+def weighted(usage: dict, engine: str = "") -> int:
     names = {"cache_write": "cache_creation"}
-    return int(sum(WEIGHTS[names.get(kind, kind)] * int(usage.get(kind) or 0) for kind in KINDS))
+    w = weights(engine)
+    return int(sum(w[names.get(kind, kind)] * int(usage.get(kind) or 0) for kind in KINDS))
 
 
 def _within(at: float | None, since: float | None, until: float | None) -> bool:
@@ -266,10 +267,12 @@ def wish_cost(home, facts, ident: str, *, until: str | None = None, found: dict 
     seats = {f.data.get("strand"): f.data.get("thread") for f in leases_all(facts)}
     born_by = next((f.by for f in facts if f.kind == "wish" and f.data.get("wish") == wish.id), "")
     teller = seats.get(str(born_by).removeprefix("strand:")) if str(born_by).startswith("strand:") else None
+    total_weighted = sum(weighted(row["usage"], str(row.get("shell") or ""))
+                         for row in rows if row.get("usage") is not None)
     return {"wish": wish.id, "line": wish.line, "threads": threads,
             "teller": teller if teller and teller not in threads else None, "start": start, "end": end,
             "delivered": done is not None and until is None, "seconds": max(0, int((upto or 0) - (since or 0))),
-            "bodies": len(strands), "molts": molts, "usage": usage, "weighted": weighted(usage),
+            "bodies": len(strands), "molts": molts, "usage": usage, "weighted": total_weighted,
             "raw": raw(usage), "engines": engines, "unread": sorted(unread), "lost": sorted(lost), "shared": shared,
             "rows": rows}
 
@@ -302,7 +305,9 @@ def thread_cost(home, facts, thread: str) -> dict:
         seat = {"thread": thread, "shell": str(lease.data.get("shell") or ""), "gen": lease.data.get("gen"),
                 "at": lease.at}
         _count(home, strand, seat, (None, None), rows, usage, unread, lost)
-    return {"thread": thread, "bodies": len(rows), "usage": usage, "weighted": weighted(usage),
+    total_weighted = sum(weighted(row["usage"], str(row.get("shell") or ""))
+                         for row in rows if row.get("usage") is not None)
+    return {"thread": thread, "bodies": len(rows), "usage": usage, "weighted": total_weighted,
             "raw": raw(usage), "unread": sorted(unread), "lost": sorted(lost), "rows": rows,
             "engines": sorted({r["shell"] for r in rows if r.get("usage") is not None and raw(r["usage"])})}
 
@@ -378,12 +383,12 @@ def table(cost: dict) -> str:
                          *(f"not counted: {r.get('why') or 'no reader'}",) + ("",) * 6))
             continue
         u = r["usage"]
-        naive = weighted(r["naive"]) if r.get("naive") else None
-        engine = weighted(r["engine"]) if r.get("engine") else None
+        naive = weighted(r["naive"], r["shell"]) if r.get("naive") else None
+        engine = weighted(r["engine"], r["shell"]) if r.get("engine") else None
         msgs = str(r["messages"]) + (f"+{r['subagent_messages']} sub" if r.get("subagent_messages") else "")
         grid.append((r["strand"], r["thread"], str(r.get("gen") or ""), r["shell"], msgs,
                      _n(u["input"]), _n(u["output"]), _n(u["cache_read"]), _n(u["cache_write"]),
-                     _n(weighted(u)),
+                     _n(weighted(u, r["shell"])),
                      _n(naive) if naive is not None else "-",
                      _n(engine) if engine is not None else "none kept"))
     u = cost["usage"]
@@ -393,7 +398,8 @@ def table(cost: dict) -> str:
     for row in grid:
         out.append("  ".join(str(cell).ljust(widths[i]) for i, cell in enumerate(row)).rstrip())
     out.append("")
-    out.append(f"raw {_n(cost['raw'])} tokens; weighted = input + 5·output + 0.1·cache read + 1.25·cache write.")
+    out.append(f"raw {_n(cost['raw'])} tokens; weighted = input + 5·output + 0.1·cache read + 1.25·cache write "
+               "(opencode-go cache read 0.02).")
     out.append("naive row sum: the same files summed row by row, as a script that does not dedupe "
                "message ids would.")
     out.append("engine's own: Codex's turn.completed usage for the whole body; Claude Code bodies run "

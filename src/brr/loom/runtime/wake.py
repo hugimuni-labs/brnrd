@@ -67,8 +67,8 @@ def poke_drop(drop: Path | str) -> None:
 class Wake:
     """The reading end, held by the one loop on a home (``loop.lock`` serializes loops)."""
 
-    def __init__(self, root: Path | str):
-        self.path = path_of(root)
+    def __init__(self, root: Path | str, *, path: Path | None = None):
+        self.path = path_of(root) if path is None else Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         try:
             mode = os.lstat(self.path).st_mode

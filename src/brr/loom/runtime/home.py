@@ -245,8 +245,26 @@ def thread_of(to: str) -> str:
     return check_thread_id(to.split(":", 1)[1])
 
 
+def durable_mkdir(path: Path) -> None:
+    """Persist newly created directory entries, including missing parents."""
+    missing, cursor = [], path
+    while not cursor.exists():
+        missing.append(cursor)
+        cursor = cursor.parent
+    path.mkdir(parents=True, exist_ok=True)
+    for child in reversed(missing):
+        fd = os.open(child.parent, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+
 def atomic_write(path: Path, text: str | bytes, *, sync_directory: bool = False) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+    if sync_directory:
+        durable_mkdir(path.parent)
+    else:
+        path.parent.mkdir(parents=True, exist_ok=True)
     # One temp name per writer: two processes writing the same path must not
     # rename each other's temp file away (two jacks stopping at once did).
     tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
