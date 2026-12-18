@@ -65,7 +65,7 @@ from pathlib import Path
 
 EVERY = 3600
 ROOM_AGE = 7 * 86400
-# A finished room goes after a day, checkout or none (his decision 3, 2026-12-07).
+# A finished room goes after a day, checkout or none (decision 3, 2026-12-07).
 # ``ROOM_AGE`` stays the window for a stopped-process fact, which must outlive the
 # room.
 FINISHED_AGE = 86400
