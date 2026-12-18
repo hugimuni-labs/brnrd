@@ -1,4 +1,5 @@
 """Exact direct-chat commands traverse the router and real body observer."""
+import json
 import time
 
 import pytest
@@ -497,6 +498,32 @@ def test_wake_word_refuses_a_tank_it_cannot_run(tmp_path, monkeypatch):
         wait_until(lambda: any(f.id == f"letter.disposed:{ident}" for f in loom.facts()), 10, loom.dump)
         refused = next(f for f in loom.facts() if f.kind == "letter" and f.id.startswith("loom/wake-refused-"))
         assert "cannot run" in refused.data["body"] and "key tank" in refused.data["body"]
+        assert _leases(loom, "second") == []
+    finally:
+        loom.halt()
+        kill_bodies(loom)
+    assert not loom.errors
+
+
+def test_wake_word_refuses_codex_core_on_a_chatgpt_login(tmp_path, monkeypatch):
+    home = _home(tmp_path, monkeypatch)
+    codex = tmp_path / "codex-login"
+    codex.mkdir()
+    (codex / "auth.json").write_text(json.dumps({"auth_mode": "chatgpt"}))
+    monkeypatch.setenv("CODEX_HOME", str(codex))
+    # The parked home shadows codex with no gauge; give it one so a wake can name it.
+    usage = home.root / "loom/bodies/codex/usage"
+    usage.write_text("import json; print(json.dumps({'windows': [{'name': 'session', 'left_pct': 90}]}))\n")
+    usage.chmod(0o755)
+    loom = Loom(home.root)
+    ident = _Composer(loom.home).says("chatgpt", "second", "/wake codex/core")
+    loom.start()
+    try:
+        wait_until(lambda: any(f.id == f"letter.disposed:{ident}" for f in loom.facts()), 10, loom.dump)
+        refused = next(f for f in loom.facts() if f.kind == "letter" and f.id.startswith("loom/wake-refused-"))
+        assert "codex/core cannot run" in refused.data["body"]
+        assert "Codex on a ChatGPT login refuses the model 'core'" in refused.data["body"]
+        assert "Nothing was started" in refused.data["body"]
         assert _leases(loom, "second") == []
     finally:
         loom.halt()

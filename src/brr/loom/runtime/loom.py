@@ -2536,16 +2536,17 @@ def _shell_cores(home, facts, thread, shell, leased):
     """The cores a wake may name on ``shell``: the catalog's and those on record.
 
     A core every lease of which failed before the body did any work is left out:
-    it was refused by the account, not runnable here."""
+    it was refused by the account, not runnable here. A core the login this
+    machine has now refuses (``core_refusal``) is left out too."""
     from brr.runner_cores import all_cores
-    from .adapters import unproven_cores
+    from .adapters import core_refusal, unproven_cores
     bad = unproven_cores(facts)
     known = {e["model"] for e in all_cores().values() if e["shell"] == shell and e.get("model")}
     known.update(f.data["core"] for f in facts
                  if f.kind == "lease" and f.data.get("shell") == shell and f.data.get("core")
                  and (shell, f.data["core"]) not in bad)
-    known = {core for core in known if (shell, core) not in bad}
-    if shell == leased[0] and leased[1]:
+    known = {core for core in known if (shell, core) not in bad and not core_refusal(shell, core)}
+    if shell == leased[0] and leased[1] and not core_refusal(shell, leased[1]):
         known.add(leased[1])
     return known
 
@@ -2572,26 +2573,29 @@ def _wake_shells(home, leased):
 
 def _core_for(home, facts, thread, shell, leased):
     """The core a bare ``wake <shell>`` means, or None when none is on record."""
-    if shell == leased[0]:
+    from .adapters import at_birth, core_refusal, unproven_cores
+    if shell == leased[0] and not core_refusal(shell, leased[1]):
         return leased[1]
-    from .adapters import at_birth
     try:
         seated = at_birth(home, thread, ("", ""))
     except (ValueError, OSError):
         seated = ("", "")
-    if seated[0] == shell:
+    if seated[0] == shell and not core_refusal(shell, seated[1]):
         return seated[1]
-    from .adapters import unproven_cores
     bad = unproven_cores(facts)
     return next((f.data["core"] for f in reversed(facts)
                  if f.kind == "lease" and f.data.get("shell") == shell and f.data.get("core")
-                 and (shell, f.data["core"]) not in bad), None)
+                 and (shell, f.data["core"]) not in bad
+                 and not core_refusal(shell, f.data["core"])), None)
 
 
 def _wake_body(home, facts, thread, leased, said):
     """``(shell, core, tank)`` a wake names, or the words for why it names none."""
-    from .adapters import parse_choice, tank_refusal
+    from .adapters import core_refusal, parse_choice, tank_refusal
     if not said[1]:
+        refusal = core_refusal(leased[0], leased[1])
+        if refusal:
+            return f"{body_label(leased[0], leased[1])} cannot run: {refusal}."
         return leased[0], leased[1], ""
     label = f"{said[1]}/{said[2]}" if said[2] else said[1]
     try:
@@ -2605,6 +2609,9 @@ def _wake_body(home, facts, thread, leased, said):
     core = core or _core_for(home, facts, thread, shell, leased)
     if core is None:
         core = ""  # no recorded model means the harness chooses its own default
+    refusal = core_refusal(shell, core)
+    if refusal:
+        return f"{body_label(shell, core, tank)} cannot run: {refusal}."
     known = _shell_cores(home, facts, thread, shell, leased)
     # Custom harnesses own their core vocabulary. Bundled harnesses expose
     # their catalog and previously selected exact model IDs.

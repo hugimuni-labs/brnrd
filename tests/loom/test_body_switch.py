@@ -47,6 +47,35 @@ def test_the_wake_catalog_does_not_list_a_refused_core(tmp_path):
     assert isinstance(said, str) and "No core 'core'" in said
 
 
+def _codex_login(tmp_path, monkeypatch, mode):
+    folder = tmp_path / "codex-login"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "auth.json").write_text(json.dumps({"auth_mode": mode}))
+    monkeypatch.setenv("CODEX_HOME", str(folder))
+
+
+def test_a_wake_refuses_codex_core_on_a_chatgpt_login_and_other_codex_cores_stay(tmp_path, monkeypatch):
+    from brr.loom.runtime.loom import WAKE, _core_for, _shell_cores, _wake_body
+    home = Home(tmp_path / "home")
+    facts = [_lease("s-aaaa-codex", "codex", "core")]
+    _codex_login(tmp_path, monkeypatch, "chatgpt")
+    assert "core" not in _shell_cores(home, facts, "t", "codex", ("claude", ""))
+    assert _core_for(home, facts, "t", "codex", ("claude", "")) is None
+    said = _wake_body(home, facts, "t", ("claude", ""), WAKE.fullmatch("wake codex/core"))
+    assert isinstance(said, str)
+    assert "codex/core cannot run" in said
+    assert "Codex on a ChatGPT login refuses the model 'core'" in said
+    # A bare wake or molt on a thread already seated on codex/core is refused too.
+    retry = _wake_body(home, facts, "t", ("codex", "core"), WAKE.fullmatch("wake"))
+    assert isinstance(retry, str) and "ChatGPT login" in retry
+    other = _wake_body(home, facts, "t", ("claude", ""), WAKE.fullmatch("wake codex/gpt-5.6-sol"))
+    assert other == ("codex", "gpt-5.6-sol", "")
+    _codex_login(tmp_path, monkeypatch, "apikey")
+    assert "core" in _shell_cores(home, facts, "t", "codex", ("claude", ""))
+    assert _wake_body(home, facts, "t", ("claude", ""), WAKE.fullmatch("wake codex/core")) == (
+        "codex", "core", "")
+
+
 def test_presence_says_who_is_starting_on_which_tank_and_why(tmp_path):
     root = tmp_path / "home"
     (root / "self/threads/inbox").mkdir(parents=True)
