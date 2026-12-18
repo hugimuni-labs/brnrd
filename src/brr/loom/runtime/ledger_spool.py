@@ -165,6 +165,7 @@ class Writer:
         from .ledger import _append_batch, LedgerConflict
         from .registry import admit
         root = _root(self.home)
+        checkpoints = None
         try:
             while not self.stop.is_set():
                 try:
@@ -226,7 +227,7 @@ class Writer:
                         request.unlink(missing_ok=True)
                 if facts:
                     checkpoint(force=any(f.kind == "thread.closed" for f in facts))
-                elif (not checkpoints.audit_results.empty() or
+                elif (checkpoints.auditing is not None or
                       checkpoints.next_check is not None and time.time() >= checkpoints.next_check):
                     checkpoint()
                 self._cleanup(root)
@@ -239,6 +240,8 @@ class Writer:
             from .loom import _log
             _log(self.home, f"ledger-writer: stopped; direct recovery available: {type(exc).__name__}: {exc}")
         finally:
+            if checkpoints is not None:
+                checkpoints.close()
             if self.ear is not None:
                 self.ear.close()
             os.close(self.fd)

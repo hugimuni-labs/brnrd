@@ -3,15 +3,16 @@
 The full wake/allocation functions remain the independent replay oracles.
 A checkpoint is a hint: its canonical input-prefix digest must match before
 restoration. A late fact, changed duplicate or resolved predecessor changes
-that prefix and forces replay. Disk frontiers are evidence for later seek
-readers; this first cut still uses the shared logical LedgerView at startup.
+that prefix and forces replay. This cut uses the shared logical LedgerView
+at startup; it stores no unused disk cursor map.
 """
 from __future__ import annotations
 
 from copy import deepcopy
 import hashlib
 import json
-import queue
+import subprocess
+import sys
 import threading
 import time
 from functools import wraps
@@ -194,9 +195,9 @@ class ThreadViews:
         return total
 
     @locked
-    def checkpoint(self, home, frontier=None):
-        # One batch shares a frontier; repeating thousands of file cursors in
-        # every thread row would make the checkpoints larger than the inputs.
+    def checkpoint(self, home):
+        # Dirty thread state shares one canonical prefix digest. No disk
+        # cursor map is stored until a seek reader actually consumes it.
         return Fact(kind='view.checkpoint', by=f'loom:{home.install_id()}',
                     data={'view': 'thread-reads', 'version': VERSION,
                           'count': self.count, 'digest': self.digest.hexdigest(),
@@ -251,7 +252,7 @@ class Checkpointer:
         self.last = 0
         self.next_check = None
         self.auditing = None
-        self.audit_results = queue.SimpleQueue()
+        self.schedule_dirty = False
 
     def step(self, *, force=False):
         from .ledger import _append_batch
@@ -274,7 +275,7 @@ class Checkpointer:
                              and f.data.get('view') == 'thread-reads']
                     saved = [v for v in saved if isinstance(v, (int, float))]
                     self.next_check = saved[-1] if saved else time.time() + 86400
-                if not state.dirty or not (force or state.count - self.last >= 200):
+                if not (state.dirty or self.schedule_dirty) or not (force or state.count - self.last >= 200):
                     return
                 checkpoint = state.checkpoint(self.home)
                 checkpoint.data['next_check'] = self.next_check
@@ -290,33 +291,41 @@ class Checkpointer:
             finally:
                 state.lock.release()
         self.last = checkpoint.data['count']
+        self.schedule_dirty = False
 
     def audit(self):
-        # Full replay can take tens of seconds. It must not occupy the sole
-        # committer: the audit worker returns repair requests, never writes.
-        from .ledger import _append_batch
+        # Replay gets its own process and memory/GIL budget. Its repair uses
+        # the ordinary append/spool path; the committer only polls completion.
         from .loom import _log
-        if not self.audit_results.empty():
-            result, repairs = self.audit_results.get_nowait()
-            if repairs:
-                _append_batch(self.home, repairs)
-            _log(self.home, 'ledger-check: ' + json.dumps(result, sort_keys=True))
-            self.next_check = time.time() + (3600 if 'error' in result else 86400)
+        path = self.home.root / 'loom' / 'ledger-check.log'
+        if self.auditing is not None:
+            code = self.auditing.poll()
+            if code is None:
+                return
+            with path.open('rb') as stream:
+                stream.seek(max(0, path.stat().st_size - 8192))
+                lines = stream.read().decode(errors='replace').splitlines()
+            _log(self.home, f'ledger-check: exit {code}; ' + (lines[-1] if lines else '(no output)'))
+            self.next_check = time.time() + (86400 if code == 0 else 3600)
             self.auditing = None
-            # Normal reader refresh exposes repairs; the committer never
-            # refreshes or waits on that reader here.
+            self.schedule_dirty = True
             self.step(force=True)
-        if self.auditing is not None or self.next_check is None or time.time() < self.next_check:
+        if self.next_check is None or time.time() < self.next_check:
             return
-        def run():
-            repairs = []
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open('ab') as output:
+            self.auditing = subprocess.Popen(
+                [sys.executable, '-m', 'brr.loom.runtime', 'ledger', 'check', '--home', str(self.home.root)],
+                stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
+
+    def close(self):
+        if self.auditing is not None and self.auditing.poll() is None:
+            self.auditing.terminate()
             try:
-                result = check(self.home, commit=repairs.append)
-            except Exception as exc:
-                result = {'error': f'{type(exc).__name__}: {exc}'}
-            self.audit_results.put((result, repairs))
-        self.auditing = threading.Thread(target=run, name='ledger-check', daemon=True)
-        self.auditing.start()
+                self.auditing.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                self.auditing.kill()
+                self.auditing.wait(timeout=1)
 
 
 def check(home, *, repair=True, commit=None):
@@ -343,7 +352,7 @@ def check(home, *, repair=True, commit=None):
     if errors and repair:
         # Repair uses the independent row-zero state, not the restored hint.
         replay.dirty.update(replay.states)
-        (commit or (lambda fact: append(home, fact)))(replay.checkpoint(home, {}))
+        (commit or (lambda fact: append(home, fact)))(replay.checkpoint(home))
     return {'views': ['wake-choice', 'allocation'], 'threads': len(replay.states),
             'mismatched_threads': errors, 'repaired': bool(errors and repair)}
 

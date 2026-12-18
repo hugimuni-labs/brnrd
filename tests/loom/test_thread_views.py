@@ -58,7 +58,7 @@ def test_checkpoint_roundtrip_tail_and_late_import(tmp_path):
     rows = list(stream())
     first = LedgerView(rows[:90])
     state = read(first)
-    checkpoint = state.checkpoint(home, {'aaaa/log.jsonl': {'offset': 123, 'clock_upper_bound': [90, 0, 'aaaa']}})
+    checkpoint = state.checkpoint(home)
     restored = LedgerView(union(rows[:90], [checkpoint]))
     assert read(restored).restored == 2
     assert_oracle(restored)
@@ -78,7 +78,7 @@ def test_checkpoint_invalidated_by_resolved_cause_and_duplicate_winner(tmp_path)
     later = event(20, 'body.moved', thread='work', to_shell='codex', to_core='')
     later = Fact(**{**later.__dict__, 'after': ('missing',)})
     view = LedgerView(union([first, later]))
-    checkpoint = read(view).checkpoint(home, {})
+    checkpoint = read(view).checkpoint(home)
     cause = Fact(kind='letter', by='loom:aaaa', id='missing', hlc=(30, 0, 'peer'),
                  data={'to': 'thread:work', 'from': 's-other', 'budget': 50})
     repaired = LedgerView(union([first, later, checkpoint, cause]))
@@ -95,7 +95,7 @@ def test_marked_budget_sets_unmarked_adds_after_checkpoint(tmp_path):
     rows = [event(1, 'lease', thread='parent', strand='s-other', gen=1),
             event(2, 'letter', to='thread:work', **{'from': 's-other'}, budget=1000)]
     view = LedgerView(rows)
-    checkpoint = read(view).checkpoint(home, {})
+    checkpoint = read(view).checkpoint(home)
     rows += [checkpoint, event(3, 'letter', to='thread:work', **{'from': 's-other'}, budget=2000),
              event(4, 'letter', to='thread:work', **{'from': 's-other'}, budget=500, budget_sets=True),
              event(5, 'letter', to='thread:work', **{'from': 's-other'}, budget=100)]
@@ -104,7 +104,7 @@ def test_marked_budget_sets_unmarked_adds_after_checkpoint(tmp_path):
     assert_oracle(view)
 
 
-def test_writer_publishes_shared_frontier_and_only_tail_is_applied(tmp_path):
+def test_writer_publishes_compact_state_and_only_tail_is_applied(tmp_path):
     home = Home(tmp_path, install='aaaa')
     # Historical fixtures include the legacy minimal shape; read compatibility
     # is intentionally wider than today's new-fact admission schema.
@@ -135,7 +135,7 @@ def test_checker_detects_and_repairs_valid_shape_wrong_state(tmp_path):
     rows = list(stream())[:50]
     (home.facts_dir() / 'historical.jsonl').write_text(''.join(json.dumps(f.row()) + '\n' for f in rows))
     view = LedgerView(union(rows))
-    checkpoint = read(view).checkpoint(home, {})
+    checkpoint = read(view).checkpoint(home)
     checkpoint.data['threads']['work']['manual'] = [999, ['codex', '', ''], 'wake word']
     from brr.loom.runtime.ledger import append
     append(home, checkpoint)
@@ -148,7 +148,7 @@ def test_malformed_checkpoint_is_ignored_and_shared_read_is_thread_safe(tmp_path
     from concurrent.futures import ThreadPoolExecutor
     home = Home(tmp_path, install='aaaa')
     view = LedgerView(list(stream()))
-    checkpoint = read(view).checkpoint(home, {})
+    checkpoint = read(view).checkpoint(home)
     checkpoint.data['threads']['work']['move'] = [1]
     restored = LedgerView(union(list(view), [checkpoint]))
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -173,9 +173,9 @@ def test_nightly_due_survives_restart_and_audit_publishes_next_due(tmp_path, mon
     assert restarted.next_check == due
     monkeypatch.setattr(threadviews.time, 'time', lambda: due + 1)
     restarted.audit()
-    restarted.auditing.join(10)
-    assert not restarted.auditing.is_alive()
-    restarted.audit()  # only the writer publishes the returned result
+    assert restarted.auditing.pid != __import__('os').getpid()
+    assert restarted.auditing.wait(timeout=10) == 0
+    restarted.audit()  # poll the child result; repairs use the spool
     assert restarted.next_check == due + 1 + 86400
     assert 'ledger-check:' in (home.root / 'loom/loom.log').read_text()
     again = Checkpointer(home)
