@@ -195,17 +195,18 @@ matching the sentence around it — the value in the line is the exact mark for
 the command, including the `sha256:` digest of the input and the target. (A
 broader `mcp use` letter is accepted too, when the owner wrote that line.)
 
-`p-ada/scope` below stands for the owner letter's id. Write the input as a
-JSON object in a file, then run the call marked:
+`p-ada/call` below stands for the owner letter's id that carries the narrow
+`mcp call … get-sum` line. Write the input as a JSON object in a file, then
+run the call marked:
 
 ```bash
 printf '{"a": 17, "b": 25}\n' > sum.json
-BRNRD_SAY="final · mcp call everything/everything@b502fd9fc711de7285977396db3b8a732d1c9f64 get-sum sha256:7adcb8c7b88721a4ab79944f666da75e59f6bf813ceecdface0ae4350b7802cf · p-ada/scope" \
+BRNRD_SAY="final · mcp call everything/everything@b502fd9fc711de7285977396db3b8a732d1c9f64 get-sum sha256:7adcb8c7b88721a4ab79944f666da75e59f6bf813ceecdface0ae4350b7802cf · p-ada/call" \
   brnrd runtime mcp call everything/everything@b502fd9fc711de7285977396db3b8a732d1c9f64 get-sum --input sum.json
 ```
 
 ```json
-{"receipt": "6321dc3e5e4ff542f72c2a0b5aa8e101", "result": {"content": [{"type": "text", "text": "The sum of 17 and 25 is 42."}]}}
+{"receipt": "42995767e937c425594462b2027b0996", "result": {"content": [{"type": "text", "text": "The sum of 17 and 25 is 42."}]}}
 ```
 
 An input that fails the tool's JSON Schema exits nonzero before the tool is
@@ -215,14 +216,14 @@ error still returns a receipt and exits nonzero. On your terminal,
 counts with `unclean: []`; the receipt id names the journal event holding the
 input and output digests, the grant letter and the outcome.
 
-Optional discovery, when the owner wrote the broader `mcp use` line:
-`mcp tools PIN` prints the server's tool names (Everything 2.4.0 advertises 16,
-among them `echo`, `get-env` and `get-sum`), and `mcp tools PIN TOOL` prints one
-tool's input schema (for `get-sum`, an object with two required numbers, `a`
-and `b`). Discovery uses a `look` mark:
+Optional discovery, when the owner wrote the broader `mcp use` line (letter
+id `p-ada/use` here): `mcp tools PIN` prints the tool names (Everything 2.4.0
+advertises 16, among them `echo`, `get-env` and `get-sum`), and
+`mcp tools PIN TOOL` prints that tool's schema (for `get-sum`, an object with
+two required numbers, `a` and `b`). Discovery uses a `look` mark:
 
 ```bash
-BRNRD_SAY="look · mcp tools everything/everything@b502fd9fc711de7285977396db3b8a732d1c9f64 get-sum · p-ada/scope" \
+BRNRD_SAY="look · mcp tools everything/everything@b502fd9fc711de7285977396db3b8a732d1c9f64 get-sum · p-ada/use" \
   brnrd runtime mcp tools everything/everything@b502fd9fc711de7285977396db3b8a732d1c9f64 get-sum
 ```
 
@@ -370,10 +371,10 @@ those values; the harness starts the server as it always does.
 
 ## Limits
 
-These limits belong to brnrd's kit MCP path — kit imports, the
-`brnrd runtime mcp` verbs and the one-shot rule's enforcement. Your harness's
-own MCP servers follow that harness's own support and permissions; brnrd only
-adds the hook rule where the harness reports tool calls to it.
+These limits belong to brnrd's kit MCP path — kit imports and the
+`brnrd runtime mcp` verbs. Your harness's own MCP servers follow that
+harness's own support and permissions; brnrd only adds the hook rule where
+the harness reports tool calls to it.
 
 - **Transport and lifetime.** For a kit's server, only stdio is supported; a
   `url` or any other transport is refused. Each `mcp tools` or `mcp call` opens
@@ -431,13 +432,14 @@ adds the hook rule where the harness reports tool calls to it.
 - Everything 2.4.0 was imported fresh from `examples/kits/everything.json`
   into a scratch loom home (passing `--home` for it) and called through the
   shipped CLI (main `6d42b18dd`): `mcp list` printed the pin, the marked
-  `get-sum` call with `{"a": 17, "b": 25}` returned receipt
-  `6321dc3e5e4ff542f72c2a0b5aa8e101` and "The sum of 17 and 25 is 42.", and
-  `brnrd runtime audit verify` reported `unclean: []`. The same call with a
-  narrow `mcp call … get-sum` owner letter returned receipt
-  `42995767e937c425594462b2027b0996`, while `mcp tools` was refused with that
-  letter (it needs `mcp use …`). The commands and result above are that run,
-  with the input file path shortened.
+  `get-sum` call with `{"a": 17, "b": 25}` and a narrow `mcp call … get-sum`
+  owner letter returned receipt `42995767e937c425594462b2027b0996` and "The
+  sum of 17 and 25 is 42." (the same call under a broader `mcp use` letter
+  returned receipt `6321dc3e5e4ff542f72c2a0b5aa8e101`), and `brnrd runtime
+  audit verify` reported `unclean: []`. With the narrow letter `mcp tools`
+  was refused (it needs `mcp use …`); with the broader letter it listed 16
+  tools and printed the `get-sum` schema. The commands and result above are
+  that run, with the input file path shortened.
 - The refusal's scope lines and the exact `BRNRD_SAY` line are described from
   its `e.g.` line, not quoted: the wording around it differs between main and
   PR #3247 (`48a08a437`, which puts the narrowest scope first), while the
