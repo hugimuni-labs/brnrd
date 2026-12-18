@@ -232,7 +232,17 @@ def cmd_wish(args):
             print(args.id)
             return 0
         if args.top is not None or args.pick is not None:
-            append(home, _rank_fact(args, facts, by))
+            conflicting = any(x is not None for x in (
+                args.read, args.result, args.accept, args.drop, args.answer, args.line,
+                args.sender, args.thread, args.parent, args.ref, args.wait, args.until))
+            if conflicting or args.deliver or args.clear_wait or args.say or args.need or args.force:
+                raise ValueError("--top and --pick take no other wish change (--left may go with --pick)")
+            rank = _rank_fact(args, facts, by)
+            left = _left_fact(args, facts, by) if args.left else None
+            append(home, rank)
+            if left is not None:
+                append(home, left)
+                _declare(args, "left")
             print(args.id)
             return 0
         if args.answer is not None:

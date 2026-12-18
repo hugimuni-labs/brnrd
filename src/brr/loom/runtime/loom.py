@@ -8,6 +8,7 @@ import functools
 from contextlib import nullcontext
 from contextvars import ContextVar
 import json
+import math
 import os
 import re
 import signal
@@ -1744,6 +1745,17 @@ def _auth_block(facts, thread, install):
     return None
 
 
+def _body_tail(room, failure=""):
+    """The last 400 bytes of the room's body log, or ``failure`` when it cannot be read."""
+    try:
+        with (room / "port/body.log").open("rb") as log:
+            log.seek(0, os.SEEK_END)
+            log.seek(max(0, log.tell() - 400))
+            return log.read().decode(errors="replace")
+    except OSError:
+        return failure
+
+
 def _end_attempt(home, facts, strand, thread, gen, code, letters, cause, failure="",
                  failure_origin="", failure_letters=(), repair_thread=None,
                  await_repair=True):
@@ -1752,13 +1764,7 @@ def _end_attempt(home, facts, strand, thread, gen, code, letters, cause, failure
         return facts
     from .lifecycle import read_thread
     room = home.room(strand)
-    try:
-        with (room / "port/body.log").open("rb") as log:
-            log.seek(0, os.SEEK_END)
-            log.seek(max(0, log.tell() - 400))
-            tail = log.read().decode(errors="replace")
-    except OSError:
-        tail = failure
+    tail = _body_tail(room, failure)
     from brr.runner_failures import AUTH_ERROR, classify_failure
     failure_kind = classify_failure(detail=tail) if cause == "failed" else ""
     from .body_limits import limit_evidence
@@ -3368,6 +3374,87 @@ def _hand_drain(x, command, step):
     x.facts = _drain_strand(x.home, x.facts, x.o.strand)
 
 
+def _thread_wish(home, found, thread):
+    """The open wish a thread's work belongs to: its README's opened-for, else its newest open wish."""
+    from .threads import opened_for
+    opened = [found[ident] for ident in opened_for(main_snapshot(home).get(thread, {}))
+              if ident in found and found[ident].open]
+    if opened:
+        return opened[-1]
+    mine = [wish for wish in found.values() if wish.thread == thread and wish.open]
+    return max(mine, key=lambda wish: (wish.born, wish.id)) if mine else None
+
+
+def _dry_end_reset(home, facts, o, c, tail):
+    """The dry window and reset a body ended on, and whether the engine refused it at a quota.
+
+    The fuel readout at 0% (a window at or below the floor in the latest
+    reading) is the first word; without one, the engine's usage-limit refusal
+    in the body's log gives the reset ``limit_evidence`` reads for its core.
+    """
+    from brr.runner_failures import QUOTA_EXHAUSTED, classify_failure
+    from .usage import dry_window
+
+    refused = classify_failure(detail=tail) == QUOTA_EXHAUSTED
+    lease = fact_for(facts, "lease", o.strand, o.gen)
+    data = lease.data if lease else {}
+    requested = str(data.get("tank") or "")
+    on_key = data.get("body_source") == "API credits" or requested == "key"
+    tank = requested if requested in {"key", "native"} else ""
+    found = dry_window(home, c.shell, on_key=on_key, tank=tank)
+    if found is not None:
+        return found[0], found[1], refused
+    if not refused:
+        return None
+    from .body_limits import limit_evidence
+    limit = limit_evidence(facts, o.strand, o.gen, tail, home=home).get("core_limit")
+    return ({"name": ""}, limit["until"], True) if limit else None
+
+
+def _park_dry_end(home, facts, o, c, tail):
+    """Park the thread's wish on the reset of the window its body ended dry on.
+
+    A body that ends with nothing owed is not routed again, so without this
+    the thread sits on "the next letter" (w-m8pfrx60ftr3). The park is a
+    waiting read on ``at:<reset>`` with seconds: the wait observer writes one
+    letter to the thread when the reset passes, and that letter wakes it.
+    """
+    dry = _dry_end_reset(home, facts, o, c, tail)
+    if dry is None:
+        return facts
+    window, reset, refused = dry
+    now = time.time()
+    if not isinstance(reset, (int, float)) or isinstance(reset, bool) or reset <= now:
+        return facts
+    from .waits import park, parker, unresolved
+    from .wishes import told
+    found = told(facts)
+    if any(parker(home, facts, wish, read) == c.thread for wish, read in unresolved(found, facts)):
+        return facts
+    wish = _thread_wish(home, found, c.thread)
+    if wish is None:
+        return facts
+    moment = datetime.fromtimestamp(math.ceil(reset), timezone.utc)
+    iso = moment.strftime("%Y-%m-%dT%H:%M:%SZ")
+    wait = park(wish, f"at:{iso}", None, datetime.now(timezone.utc), found=found)
+    wait["thread"] = c.thread
+    name = _subscription_name(c.shell)
+    label = str((window or {}).get("name") or "")
+    left = (window or {}).get("left_pct")
+    if label and isinstance(left, (int, float)) and not isinstance(left, bool):
+        why = f"{name}'s {label} window ran dry ({left:g}% left), ending the body"
+        if refused:
+            why += ", which the engine refused at its usage limit"
+    else:
+        why = f"{name} refused the body at its usage limit"
+    reading = f"waiting: {why}; parked on the window's reset at {iso}"
+    data = {"wish": wish.id, "reading": reading, "by": "resident",
+            "thread": c.thread, "wait": wait}
+    facts.append(_record(home, "wish.read", data, f"wish.read:{mint(12)}"))
+    _log(home, f"dry end {o.strand}: parked {wish.id} at:{iso}")
+    return facts
+
+
 def _hand_end(x, command, step):
     from .bodies import exit_cause
     o, c = x.o, x.c
@@ -3389,10 +3476,13 @@ def _hand_end(x, command, step):
             o = replace(o, gauge="empty", until=dry_until(x.home, c.shell) or 0)
     shown = fold(x.facts).shown.get(o.strand, set())
     letters = [f for f in letters_for(x.facts, main_snapshot(x.home), c.thread) if step.arg == "failed" or f.id in shown]
+    cause = step.arg or exit_cause(x.facts, o, owed=bool(letters))
     x.facts = _end_attempt(x.home, x.facts, o.strand, c.thread, o.gen, exited.data.get("code") if exited else None,
-                           letters, step.arg or exit_cause(x.facts, o, owed=bool(letters)), c.failure,
+                           letters, cause, c.failure,
                            (exited.data if exited else x.values).get("failure_origin", ""),
                            (exited.data if exited else x.values).get("failure_letters", ()))
+    if not step.arg and cause == "idle":
+        x.facts = _park_dry_end(x.home, x.facts, o, c, _body_tail(x.home.room(o.strand)))
 
 
 def _hand_drained(x, command, step):
@@ -3853,6 +3943,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
     if held is None:
         return
     inputs = board = shell = reach = audit_writer = ear = router = None
+    ledger_writer = None
     bodies: dict[str, Body] = {}
     try:
         if stop is not None and stop.is_set():
@@ -3865,6 +3956,10 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         ear = Wake(home.root)
         from . import ledger
         ledger.ON_CONTENDED = _free_ledger
+        from .ledger_spool import Writer
+        from .config import load_config
+        if load_config(home.root).ledger_spool != "off":
+            ledger_writer = Writer(home).start(wait=True)
         # A pause outlives a re-exec on disk; the loop must still free its lock.
         _PAUSED.update((port.parent, home) for port in (home.root / "rooms").glob("*/port/.paused.json"))
         _migrate_gates(home)
@@ -4075,5 +4170,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
                 server.server_close()
         if inputs is not None:
             inputs.close()
+        if ledger_writer is not None:
+            ledger_writer.close()
         fcntl.flock(held, fcntl.LOCK_UN)
         os.close(held)
