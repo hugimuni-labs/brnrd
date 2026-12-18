@@ -90,8 +90,9 @@ def test_composer_body_starts_an_idle_thread_only_for_the_owner(tmp_path, monkey
     assert not loom.errors
 
 
-def test_composer_body_moves_a_live_thread_while_its_body_runs(tmp_path, monkeypatch):
-    """The switch beside the composer must move a body that is running or stuck."""
+def test_composer_body_on_a_live_thread_is_ignored(tmp_path, monkeypatch):
+    """The hosted board's sticky pick sends a `wake` field on every letter; on a live seat it must not restart the body.
+    The switch beside the composer posts `/wake <choice>` as text, which applies in every state."""
     home = _home(tmp_path, monkeypatch)
     with (home.root / "loom/config.toml").open("a") as stream:
         stream.write("\nstop_grace = 0.05\n")
@@ -102,12 +103,33 @@ def test_composer_body_moves_a_live_thread_while_its_body_runs(tmp_path, monkeyp
         composer.says("w1", "second", "start here")
         wait_until(lambda: home.starts.is_file(), 10, loom.dump)
         composer.says("w2", "second", "and now switch", body="claude/echo")
+        time.sleep(0.5)
+        assert _leases(loom, "second") == [("spare", "y")]
+        assert _woken(loom) == []
+    finally:
+        loom.halt()
+        kill_bodies(loom)
+    assert not loom.errors
+
+
+def test_composer_wake_text_moves_a_live_thread_while_its_body_runs(tmp_path, monkeypatch):
+    """Exact `/wake <choice>` words, the switch beside the composer, move a body that is running or stuck."""
+    home = _home(tmp_path, monkeypatch)
+    with (home.root / "loom/config.toml").open("a") as stream:
+        stream.write("\nstop_grace = 0.05\n")
+    loom = Loom(home.root)
+    loom.start()
+    try:
+        composer = _Composer(loom.home)
+        composer.says("w1", "second", "start here")
+        wait_until(lambda: home.starts.is_file(), 10, loom.dump)
+        letter = composer.says("w2", "second", "/wake claude/echo")
         wait_until(lambda: len(_leases(loom, "second")) == 2, 10, loom.dump)
         assert _leases(loom, "second") == [("spare", "y"), ("claude", "echo")]
-        # The switch letter's words stay owed to the new body; the wake itself is the composer's own disposition.
-        assert _woken(loom) == [{"id": "letter:relay:loom:ada:w2#wake", "outcome": "done",
-                                 "reason": "wake: on claude/echo", "thread": "second",
-                                 "body": "claude/echo", "continuation": None}]
+        disposed = [d for f in loom.facts() if f.kind == "letter.disposed" and f.id == f"letter.disposed:{letter}"
+                    for d in f.data["dispositions"]]
+        assert disposed == [{"id": letter, "outcome": "done", "reason": "wake: on claude/echo",
+                             "thread": "second", "body": "claude/echo", "continuation": None}]
     finally:
         loom.halt()
         kill_bodies(loom)

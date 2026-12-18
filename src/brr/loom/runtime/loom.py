@@ -2404,12 +2404,17 @@ def _commands(home, facts, thread, default, *, parked=False, held=False, authori
     holder = thread in fold(facts).holder
     freed = max((i for i, f in enumerate(facts) if f.kind == "released" and f.data.get("thread") == thread), default=-1)
     for letter, channel in dms:
-        # A composer's chosen body is a person's wake word in every state, the live
-        # seat included: the switch beside the composer must move a body that is
-        # stuck or working. A letter released before the last release is the only
-        # one left alone.
-        if letter.data.get("wake") and not holder and facts.index(letter) < freed:
-            continue
+        # Composer choices accompany work; on a live seat they keep their
+        # established meaning. Exact text controls apply in every state: the
+        # switch beside the composer posts `/wake <choice>` as text. The hosted
+        # board's composer keeps its pick and sends the `wake` field on every
+        # letter to a thread its snapshot shows without a live strand, so a
+        # field on a live seat would restart the body on each message.
+        if letter.data.get("wake"):
+            if holder and not (parked or held):
+                continue
+            if not holder and facts.index(letter) < freed:
+                continue
         named = _wake_letter(home, facts, thread, leased, letter, channel, parked=parked, held=held, authorize=authorized if authorize is not None else None)
         if named is not None:
             consumed.append(named)
