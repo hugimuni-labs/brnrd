@@ -188,8 +188,10 @@ def _forge_env(room: Path, env: dict[str, str], *, resolve: bool = True) -> bool
             + _FORGE_DOOR.replace("{brnrd}", shlex.quote(str(entry.shim())))
                          .replace("{endpoint}", shlex.quote(str(room.parent.parent / "loom" / "audit-endpoint.json")))
                          .replace("{room}", shlex.quote(str(room))) +
-            # Keep reads and calls without a supplied body on the direct gh path.
+            # pr merge and api calls that write a body or reach a merge endpoint
+            # go through the stand-in; other reads stay on the direct gh path.
             'body_flags=\ncase "$1 $2" in\n'
+            f'  "pr merge") exec {entry.command("_gh", str(room), real_gh)} "$@" ;;\n'
             '  "pr create"|"pr edit"|"pr comment"|"pr review"|'
             '"issue create"|"issue edit"|"issue comment") body_flags=body ;;\n'
             '  "pr close"|"issue close"|"issue reopen") body_flags=comment ;;\n'
@@ -202,7 +204,10 @@ def _forge_env(room: Path, env: dict[str, str], *, resolve: bool = True) -> bool
             '    "comment --comment"|"comment --comment="*|"comment -c"*|'
             '    "api --input"|"api --input="*|"api body="*|'
             '"api --field=body="*|"api --raw-field=body="*|'
-            '"api -Fbody="*|"api -fbody="*|"api -F=body="*|"api -f=body="*)\n'
+            '"api -Fbody="*|"api -fbody="*|"api -F=body="*|"api -f=body="*|'
+            '"api "*"/merge"*|'
+            '"api merge_method="*|"api --field=merge_method="*|"api --raw-field=merge_method="*|'
+            '"api -Fmerge_method="*|"api -fmerge_method="*)\n'
             f'      exec {entry.command("_gh", str(room), real_gh)} "$@" ;;\n'
             '  esac\n'
             'done\n'

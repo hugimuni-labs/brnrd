@@ -52,6 +52,18 @@ def test_lib_add_writes_a_page_and_commits_only_it(tmp_path: Path, capsys) -> No
     assert entry.inode == f"{kb.stat().st_dev}:{kb.stat().st_ino}"
 
 
+def test_lib_merge_method_is_written_read_and_validated(tmp_path: Path) -> None:
+    root = _home(tmp_path)
+    assert _add(root, "brnrd", "https://github.com/ada/brnrd", "--kind", "known",
+                "--whose", "Ada", "--for", "product", "--merge-method", "merge") == 0
+    text = (root / "self/library/brnrd.md").read_text()
+    assert "merge_method: merge" in text
+    assert library.parse("brnrd", text).merge_method == "merge"
+    assert library.parse("plain", text.replace("merge_method: merge\n", "")).merge_method == ""
+    with pytest.raises(library.LibraryError, match="merge_method"):
+        library.parse("brnrd", text.replace("merge_method: merge", "merge_method: fast-forward"))
+
+
 def test_lib_add_refuses_a_missing_folder_and_a_second_page(tmp_path: Path, capsys) -> None:
     root = _home(tmp_path)
     assert _add(root, "gone", str(tmp_path / "nope"), "--kind", "known", "--whose", "Ada",
