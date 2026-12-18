@@ -2618,14 +2618,8 @@ def _wake_selection_full(facts, thread):
     still converges: the parked gen ends, and the router leases this body.
     """
     if isinstance(facts, LedgerView):
-        key = ("wake-choice", thread)
-        revision = tuple(len(facts.by_kind[k]) for k in ("lease", "letter.disposed", "body.moved", "reincarnate"))
-        prior = facts.cache.get(key)
-        if prior is not None and prior[0] == revision:
-            return prior[1]
-        result = _uncached_wake_choice_full(facts, thread)
-        facts.cache[key] = (revision, result)
-        return result
+        from .threadviews import read
+        return read(facts).wake(thread)
     return _uncached_wake_choice_full(facts, thread)
 
 

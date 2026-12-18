@@ -53,11 +53,12 @@ def _kind(kind: str, resource: str, fields: str, writer: str, scope: str, once: 
     return Kind(kind, resource, tuple(fields.split()), tuple(writer.split()), scope, once)
 
 
-CLOSED = ("body", "wish", "pr", "loom", "board", "rest", "draft", "page", "block", "grant", "sense", "goal", "process")
+CLOSED = ("body", "wish", "pr", "loom", "board", "rest", "draft", "page", "block", "grant", "sense", "goal", "process", "view")
 ROLES = ("loom", "strand", "person")
 SCOPES = ("global", "machine")
 
 REGISTRY = (
+    _kind("view.checkpoint", "view", "view version count digest frontier? threads next_check?", "loom", "global"),
     _kind("draft",         "draft", "id rev body thread from", "person", "global"),
     _kind("draft.sent",    "draft", "id letter",              "person", "global"),
     _kind("draft.dropped", "draft", "id",                     "person", "global"),

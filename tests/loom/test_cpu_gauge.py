@@ -219,3 +219,29 @@ def test_a_real_tick_counts_its_stages(tmp_path):
     for name in ("tick", "tick.read", "tick.ingest.begin", "tick.ingest.ports", "tick.ingest.landed",
                  "tick.ingest.opened", "tick.bodies", "tick.observe", "tick.route", "tick.speak"):
         assert after[name][0] - before.get(name, (0, 0.0))[0] == 1, name
+
+
+def test_tick_wall_max_is_separate_from_window_cpu_and_resets(monkeypatch):
+    from brr.loom.runtime import tally
+    tally.take_wall_max()
+    clock = iter([1.0, 1.4, 2.0, 2.1])
+    monkeypatch.setattr(tally.time, 'monotonic', lambda: next(clock))
+    @tally.counted('tick')
+    def tick():
+        pass
+    tick()
+    tick()
+    assert abs(tally.take_wall_max() - 0.4) < 1e-9
+    assert tally.take_wall_max() == 0
+
+
+def test_gauge_prints_completed_tick_wall_max_distinct_from_cpu():
+    lines, now = [], [0.0]
+    peaks = iter([99.0, 0.125])
+    gauge = Gauge(lines.append, lambda: 0, clock=lambda: now[0], usage=lambda: 0.0,
+                  threads=lambda: None, wall_max=lambda: next(peaks))
+    gauge.step()
+    now[0] = 60.0
+    gauge.step()
+    assert 'tick 0/0ms' in lines[0]
+    assert 'tick_wall_max 125.0ms' in lines[0]

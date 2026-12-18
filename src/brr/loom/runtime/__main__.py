@@ -6,6 +6,7 @@ import importlib
 import sys
 
 VERBS = {
+    "ledger": ("threadviews", "main"),
     "audit": ("audit", "main"),
     "scars": ("scars", "main"),
     "where": ("service", "cmd_where"),
@@ -62,6 +63,7 @@ VERBS = {
 
 # One line per verb for ``brnrd runtime --help``; a verb's own ``--help`` has the rest.
 SUMMARY = {
+    "ledger": "check checkpointed wake and allocation views against row-zero replay",
     "audit": "verify the local record-only tool journal",
     "scars": "scar displays and failures over the last seven days",
     "send": "send a letter: a reply (--re), a note, a new thread, a timer (--at)",

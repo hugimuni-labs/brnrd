@@ -165,12 +165,16 @@ class Writer:
         from .ledger import _append_batch, LedgerConflict
         from .registry import admit
         root = _root(self.home)
+        checkpoints = None
         try:
             while not self.stop.is_set():
                 try:
                     fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     break
                 except BlockingIOError:
+                    from . import ledger
+                    if ledger.ON_CONTENDED is not None:
+                        ledger.ON_CONTENDED(root / "writer.lock")
                     self.stop.wait(0.1)
             if self.stop.is_set():
                 return
@@ -179,6 +183,19 @@ class Writer:
             from .wake import Wake
             compact(self.home)
             _writer_index(self.home.facts_dir())
+            from .threadviews import Checkpointer
+            checkpoints = Checkpointer(self.home)
+            def checkpoint(*, force=False):
+                # Read accelerators must not stop committing facts if a view
+                # fails to replay. Legacy/full readers remain authoritative.
+                try:
+                    checkpoints.step(force=force)
+                    checkpoints.audit()
+                except Exception as exc:
+                    from .loom import _log
+                    _log(self.home, f"view-checkpoint: failed: {type(exc).__name__}: {exc}")
+
+            checkpoint(force=True)
             self.ear = Wake(self.home.root, path=root / "wake")
             while not self.stop.is_set():
                 requests = sorted((root / "pending").glob("*.json"))[:BATCH_SIZE]
@@ -208,6 +225,11 @@ class Writer:
                         atomic_write(root / "receipts" / request.name,
                                      json.dumps(result), sync_directory=True)
                         request.unlink(missing_ok=True)
+                if facts:
+                    checkpoint(force=any(f.kind == "thread.closed" for f in facts))
+                elif (checkpoints.auditing is not None or
+                      checkpoints.next_check is not None and time.time() >= checkpoints.next_check):
+                    checkpoint()
                 self._cleanup(root)
                 if not requests:
                     self.ear.wait(1.0, self.stop)
@@ -218,6 +240,8 @@ class Writer:
             from .loom import _log
             _log(self.home, f"ledger-writer: stopped; direct recovery available: {type(exc).__name__}: {exc}")
         finally:
+            if checkpoints is not None:
+                checkpoints.close()
             if self.ear is not None:
                 self.ear.close()
             os.close(self.fd)
