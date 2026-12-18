@@ -100,20 +100,6 @@ def _body(facts, room, strand: str, gen: int | None) -> tuple[int, float | None,
     return pid, when, str(start.data.get("shell") or "")
 
 
-def body_pid(room, strand: str, gen: int | None, facts=None) -> int | None:
-    """The live body's pid, or None when it is not proven."""
-    from .home import home_of_room
-    from .ledger import read_facts
-
-    if facts is None:
-        try:
-            facts = read_facts(home_of_room(room))
-        except ValueError:
-            return None
-    found = _body(facts, room, strand, gen)
-    return found[0] if found else None
-
-
 def _zombie(pid: int) -> bool:
     from .loom import _ps_field
 
@@ -246,22 +232,41 @@ def _basename(command: str) -> str:
     return os.path.basename(text.split(None, 1)[0].strip("\"'"))
 
 
+def _descendants(procs, roots: set[int], allow=None) -> set[int]:
+    """Pids of ``procs`` descended from ``roots``, ``roots`` included."""
+    found = set(roots)
+    grew = True
+    while grew:
+        grew = False
+        for proc in procs:
+            if proc.pid <= 1 or proc.pid in found or proc.ppid not in found:
+                continue
+            if allow is not None and not allow(proc):
+                continue
+            found.add(proc.pid)
+            grew = True
+    return found
+
+
+def _sid(pid: int, outsiders: set[int]) -> int | None:
+    """``pid``'s session id, or None when unreadable or in an outsider's session or group."""
+    try:
+        sid = os.getsid(pid)
+        pgid = os.getpgid(pid)
+    except OSError:
+        return None
+    if sid in outsiders or pgid in outsiders:
+        return None
+    return sid
+
+
 def _helper_tree(procs, patterns) -> set[int]:
     """Pids of declared harness helpers and everything descended from them."""
     if not patterns:
         return set()
     found = {p.pid for p in procs if p.pid > 1
              and any(fnmatch.fnmatchcase(_basename(p.command), pat) for pat in patterns)}
-    if not found:
-        return set()
-    grew = True
-    while grew:
-        grew = False
-        for proc in procs:
-            if proc.pid > 1 and proc.pid not in found and proc.ppid in found:
-                found.add(proc.pid)
-                grew = True
-    return found
+    return _descendants(procs, found)
 
 
 def _descends(proc, body: int, by_pid, skip: set[int]) -> bool:
@@ -287,21 +292,13 @@ def members(body: int, procs, *, room=None, excluded=(), body_start: float | Non
     except OSError:
         return []
     # The hook's own chain: its ancestors up to the body, and its descendants below us.
-    skip = {body}
     chain: set[int] = set()
     cur = os.getpid()
     while cur and cur != body and cur not in chain:
         chain.add(cur)
         parent = by_pid.get(cur)
         cur = parent.ppid if parent else 0
-    skip |= chain
-    grew = True
-    while grew:
-        grew = False
-        for proc in procs:
-            if proc.pid not in skip and proc.ppid in skip and proc.ppid != body:
-                skip.add(proc.pid)
-                grew = True
+    skip = {body} | _descendants(procs, chain)
     outsiders = {int(pid) for pid in excluded if str(pid).isdigit() and int(pid) > 1}
     outsiders |= _helper_tree(procs, helper_patterns or ())
     blocked = skip | outsiders
@@ -319,14 +316,8 @@ def members(body: int, procs, *, room=None, excluded=(), body_start: float | Non
     for proc in procs:
         if proc.pid <= 1 or proc.pid in blocked:
             continue
-        try:
-            sid = os.getsid(proc.pid)
-            pgid = os.getpgid(proc.pid)
-        except OSError:
-            continue
-        if sid in outsiders or pgid in outsiders:
-            continue
-        if sid in sessions or _descends(proc, body, by_pid, skip):
+        sid = _sid(proc.pid, outsiders)
+        if sid is not None and (sid in sessions or _descends(proc, body, by_pid, skip)):
             found[proc.pid] = proc
     if room is not None:
         # Orphans: a tool shell ran a command in its own session and exited, leaving
@@ -337,12 +328,7 @@ def members(body: int, procs, *, room=None, excluded=(), body_start: float | Non
                 continue
             if proc.started_at is None or (body_start is not None and proc.started_at < body_start - 1.0):
                 continue
-            try:
-                sid = os.getsid(proc.pid)
-                pgid = os.getpgid(proc.pid)
-            except OSError:
-                continue
-            if sid in outsiders or pgid in outsiders:
+            if _sid(proc.pid, outsiders) is None:
                 continue
             candidates.append(proc)
         if candidates:
@@ -355,23 +341,9 @@ def members(body: int, procs, *, room=None, excluded=(), body_start: float | Non
                 if proc.pid in owned:
                     found[proc.pid] = proc
         # Children of anything found (for example of an orphan) are the body's too.
-        grew = True
-        while grew:
-            grew = False
-            for proc in procs:
-                if proc.pid <= 1 or proc.pid in found or proc.pid in blocked:
-                    continue
-                if proc.ppid not in found:
-                    continue
-                try:
-                    sid = os.getsid(proc.pid)
-                    pgid = os.getpgid(proc.pid)
-                except OSError:
-                    continue
-                if sid in outsiders or pgid in outsiders:
-                    continue
-                found[proc.pid] = proc
-                grew = True
+        grown = _descendants(procs, set(found),
+                             allow=lambda p: p.pid not in blocked and _sid(p.pid, outsiders) is not None)
+        found = {pid: by_pid[pid] for pid in grown}
     out = list(found.values())
     out.sort(key=lambda p: (p.started_at is None, p.started_at or 0.0, p.pid))
     return out
