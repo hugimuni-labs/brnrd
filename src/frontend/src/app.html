@@ -15,12 +15,13 @@
 		     losing the ~100ms pre-hydration placeholder there is the accepted
 		     cost of not shipping an ambiguous duplicate title on every public
 		     page a crawler actually reads. -->
-		<!-- The product mark is the site's face (his ask, 2026-08-12, #1329):
-		     the power-rune — the engineering glyph cut as a galdrastafur —
-		     same brr-avatar the docs use as favicon and logo, so every
-		     surface wears one identity in a tab strip. -->
-		<link rel="icon" type="image/png" href="/brr-avatar.png" />
-		<link rel="apple-touch-icon" href="/brr-avatar.png" />
+		<!-- The bd mark (Arseni's settled mark, 2026-12-17): the letters b and d
+		     overlapped and XOR-ed, with the blue/pink/amber chromatic split on
+		     cream. Source SVGs live in media/brand/bd/; these PNGs are the
+		     32 px and 16 px cuts (16 px with blur off) and the touch icon. -->
+		<link rel="icon" type="image/png" sizes="32x32" href="/bd-favicon-32.png" />
+		<link rel="icon" type="image/png" sizes="16x16" href="/bd-favicon-16.png" />
+		<link rel="apple-touch-icon" href="/bd-apple-touch-180.png" />
 		<!-- Site/entity signals live in the initial SPA shell so crawlers do not
 		     have to execute JavaScript before they can identify brnrd. This is
 		     the template every prerendered page shares (the head placeholder below

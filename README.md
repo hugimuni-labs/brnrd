@@ -3,6 +3,11 @@
 </p>
 
 <h1 align="center">brnrd</h1>
+<p align="center"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="media/brand/bd/bd-mark-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="media/brand/bd/bd-mark.svg">
+  <img src="media/brand/bd/bd-mark.svg" width="120" alt="the brnrd mark: the letters b and d overlapped and XOR-ed">
+</picture></p>
 <p align="center"><strong>Local agents go brr. From anywhere.</strong></p>
 
 <p align="center">
