@@ -3810,6 +3810,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
     if held is None:
         return
     inputs = board = shell = reach = audit_writer = ear = router = None
+    ledger_writer = None
     bodies: dict[str, Body] = {}
     try:
         if stop is not None and stop.is_set():
@@ -3822,6 +3823,8 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         ear = Wake(home.root)
         from . import ledger
         ledger.ON_CONTENDED = _free_ledger
+        from .ledger_spool import Writer
+        ledger_writer = Writer(home).start()
         # A pause outlives a re-exec on disk; the loop must still free its lock.
         _PAUSED.update((port.parent, home) for port in (home.root / "rooms").glob("*/port/.paused.json"))
         _migrate_gates(home)
@@ -4032,5 +4035,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
                 server.server_close()
         if inputs is not None:
             inputs.close()
+        if ledger_writer is not None:
+            ledger_writer.close()
         fcntl.flock(held, fcntl.LOCK_UN)
         os.close(held)

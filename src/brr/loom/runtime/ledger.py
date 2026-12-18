@@ -728,6 +728,13 @@ def append(home: Home, fact: Fact) -> Fact:
     declare is refused here, before anything touches the folder.
     """
     admit(fact)
+    from .ledger_spool import commit
+    return commit(home, fact)
+
+
+def _append_direct(home: Home, fact: Fact) -> Fact:
+    """The writer's commit path, also used with exclusive offline ownership."""
+    admit(fact)
     directory = home.facts_dir()
     lock_path = directory / ".lock"
     with open(lock_path, "a+") as lock:
