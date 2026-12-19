@@ -156,6 +156,20 @@ def lease_cores(facts, *, proven_only: bool = True) -> dict[str, list[str]]:
     return {shell: sorted(values) for shell, values in cores.items()}
 
 
+DISCOVERABLE_SHELLS = frozenset({"claude", "codex", "grok", "vibe"})
+
+
+def selectable_cores(shell, recorded=(), refused=()):
+    """Known IDs from the registry, leases and best-effort local discovery."""
+    from brr.runner_cores import all_cores, probe_shell_models
+    known = set(recorded)
+    known.update(entry["model"] for entry in all_cores().values()
+                 if entry["shell"] == shell and entry.get("model"))
+    if shell in DISCOVERABLE_SHELLS:
+        known.update(probe_shell_models(shell))
+    return {core for core in known if (shell, core) not in refused and not core_refusal(shell, core)}
+
+
 def body_menu(home, cores: dict[str, list[str]] | None = None, default: str = "", facts=None) -> list[dict]:
     """Every body the loom can seat now, as records in menu order.
 
@@ -173,7 +187,9 @@ def body_menu(home, cores: dict[str, list[str]] | None = None, default: str = ""
     from .config import load_config
     from .providers import PROVIDERS, configured_providers
     entries: dict[str, dict] = {}
-    for shell, values in (cores or {}).items():
+    recorded = cores or {}
+    bad = unproven_cores(facts or ())
+    for shell, values in recorded.items():
         for core in values:
             choice = body_label(shell, core)
             entries[choice] = {"choice": choice, "words": choice, "shell": shell, "core": core}
@@ -193,8 +209,12 @@ def body_menu(home, cores: dict[str, list[str]] | None = None, default: str = ""
         except ValueError:
             continue
         entries[shell] = {"choice": shell, "words": shell, "shell": shell, "core": ""}
+    for shell in set(body_order(home)) & DISCOVERABLE_SHELLS:
+        for core in selectable_cores(shell, recorded.get(shell, ()), bad):
+            choice = body_label(shell, core)
+            entries.setdefault(choice, {"choice": choice, "words": choice, "shell": shell, "core": core})
     for choice in [choice for choice, entry in entries.items()
-                   if core_refusal(entry["shell"], entry["core"])]:
+                   if (entry["shell"], entry["core"]) in bad or core_refusal(entry["shell"], entry["core"])]:
         del entries[choice]
     config = load_config(home.root)
     for entry in list(entries.values()):

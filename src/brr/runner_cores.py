@@ -364,9 +364,12 @@ def probe_shell_models(
     on_path = shutil.which(shell) is not None
     if not on_path:
         return ()
-    models: list[str] = list(_models_from_disk(shell))
-    models.extend(_probe_shell_models_cached(shell, on_path, timeout=timeout))
-    return tuple(dict.fromkeys(models))
+    models = _models_from_disk(shell)
+    if models:
+        # Codex's model feed is authoritative. Its help usually describes the
+        # flag without enumerating models, so skip the cold subprocess probe.
+        return tuple(models)
+    return _probe_shell_models_cached(shell, on_path, timeout=timeout)
 
 
 @lru_cache(maxsize=32)
