@@ -454,6 +454,8 @@ def kind_facts(facts, *kinds):
             prior = facts.merged_kinds[kinds] = (counts, sorted(
                 (f for kind in kinds for f in facts.by_kind[kind]), key=lambda f: facts.positions[f.id]))
         return prior[1]
+    if hasattr(facts, "rows_of_kind"):
+        return facts.rows_of_kind(*kinds)
     return [f for f in facts if f.kind in kinds]
 
 

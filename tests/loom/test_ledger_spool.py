@@ -563,7 +563,7 @@ def test_stale_or_missing_checkpoint_services_queued_append_before_rebuild(tmp_p
     assert (home.facts_dir() / "views.jsonl").exists()
     lines = [json.loads(x) for x in (home.facts_dir() / "views.jsonl").read_text().splitlines()]
     views = [x["data"]["view"] for x in lines if x.get("kind") == "view.checkpoint" and x["data"].get("version") == 3]
-    assert views[-4:] == ["thread-reads", "wishes", "projections", "startup"]
+    assert views[-5:] == ["thread-reads", "wishes", "projections", "startup", "router"]
     ids = [f.id for f in read_facts(home)]
     assert ids.count(request_fact.id) == 1
     if stale:
@@ -698,7 +698,7 @@ def test_missing_checkpoint_rebuild_does_not_block_client_append(tmp_path, monke
     lines = [json.loads(x) for x in (home.facts_dir() / "views.jsonl").read_text().splitlines()]
     views = [x["data"]["view"] for x in lines
              if x.get("kind") == "view.checkpoint" and x["data"].get("version") == 3]
-    assert views[-4:] == ["thread-reads", "wishes", "projections", "startup"]
+    assert views[-5:] == ["thread-reads", "wishes", "projections", "startup", "router"]
     assert [f.id for f in read_facts(home) if f.id == "during-rebuild"] == ["during-rebuild"]
 
 
@@ -754,7 +754,7 @@ def test_shutdown_stops_rebuild_promptly_and_successor_takes_over(tmp_path, monk
     lines = [json.loads(x) for x in (home.facts_dir() / "views.jsonl").read_text().splitlines()]
     views = [x["data"]["view"] for x in lines
              if x.get("kind") == "view.checkpoint" and x["data"].get("version") == 3]
-    assert views[-4:] == ["thread-reads", "wishes", "projections", "startup"]
+    assert views[-5:] == ["thread-reads", "wishes", "projections", "startup", "router"]
     body = json.loads(receipt.read_text())
     assert (body.get("fact") or {}).get("id") == fact.id
 

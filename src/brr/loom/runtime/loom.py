@@ -2670,6 +2670,8 @@ def _wake_selection_full(facts, thread):
     if isinstance(facts, LedgerView):
         from .threadviews import read
         return read(facts).wake(thread)
+    if hasattr(facts, "wake_choice"):
+        return facts.wake_choice(thread)
     return _uncached_wake_choice_full(facts, thread)
 
 

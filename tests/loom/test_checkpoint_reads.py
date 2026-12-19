@@ -349,7 +349,8 @@ def test_resume_replay_equals_row_zero_replay_and_continues(tmp_path):
         if row_json.get('kind') == 'view.checkpoint':
             views_b.setdefault(row_json['data'].get('view'), []).append(row_json['data'])
     from brr.loom.runtime.checkpoint import _unpack
-    blobs = {'wishes_index', 'wishes_state', 'wishes_small', 'projections_zlib', 'startup_zlib'}
+    blobs = {'wishes_index', 'wishes_state', 'wishes_small', 'projections_zlib', 'startup_zlib',
+             'router_zlib'}
 
     def rows_of(data):
         text = data['wishes_rows']
@@ -367,7 +368,7 @@ def test_resume_replay_equals_row_zero_replay_and_continues(tmp_path):
                     out[record['w']['id']] = (record['w'], record.get('u'))
         return out
 
-    for view in ('thread-reads', 'wishes', 'projections', 'startup'):
+    for view in ('thread-reads', 'wishes', 'projections', 'startup', 'router'):
         last_a, last_b = views_a[view][-1], views_b[view][-1]
         for key in set(last_a) | set(last_b):
             if key in ('digests', 'next_check', 'frontier', 'wishes_rows'):
@@ -465,8 +466,9 @@ def test_resume_frontier_never_covers_rows_unfolded_by_a_racing_append(tmp_path,
             if obj.get('kind') == 'view.checkpoint' and obj['data'].get('version') == 3:
                 target[obj['data']['view']] = obj['data']
     from brr.loom.runtime.checkpoint import _unpack
-    blobs = {'wishes_index', 'wishes_state', 'wishes_small', 'projections_zlib', 'startup_zlib'}
-    for view in ('thread-reads', 'wishes', 'projections', 'startup'):
+    blobs = {'wishes_index', 'wishes_state', 'wishes_small', 'projections_zlib', 'startup_zlib',
+             'router_zlib'}
+    for view in ('thread-reads', 'wishes', 'projections', 'startup', 'router'):
         a, b = views_a[view], views_b[view]
         for key in set(a) | set(b):
             if key in ('digests', 'next_check', 'frontier', 'wishes_rows'):

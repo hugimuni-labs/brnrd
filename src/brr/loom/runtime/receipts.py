@@ -242,6 +242,8 @@ def receipts(facts, install: str) -> dict[str, list[Receipt]]:
     ``install``'s latest start: another machine's loom runs its own checkout.
     Read off the ledger's kind index, so a tick's thread table walks no old
     ledger."""
+    if hasattr(facts, "receipts_for"):
+        return facts.receipts_for(install)
     opened, merged, start = {}, {}, None
     for fact in kind_facts(facts, "pr.opened", "pr.merged", "loom.started"):
         if fact.kind in ("pr.opened", "pr.merged"):

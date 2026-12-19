@@ -58,7 +58,7 @@ ROLES = ("loom", "strand", "person")
 SCOPES = ("global", "machine")
 
 REGISTRY = (
-    _kind("view.checkpoint", "view", "view version counts digests frontier? max_order? missing? views? wishes_zlib? wishes_index? wishes_rows? wishes_state? wishes_small? projections_zlib? startup_zlib? next_check? count? digest? threads?", "loom", "global"),
+    _kind("view.checkpoint", "view", "view version counts digests frontier? max_order? missing? views? wishes_zlib? wishes_index? wishes_rows? wishes_state? wishes_small? projections_zlib? startup_zlib? router_zlib? next_check? count? digest? threads?", "loom", "global"),
     _kind("draft",         "draft", "id rev body thread from", "person", "global"),
     _kind("draft.sent",    "draft", "id letter",              "person", "global"),
     _kind("draft.dropped", "draft", "id",                     "person", "global"),

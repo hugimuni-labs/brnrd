@@ -54,6 +54,8 @@ def install_silent(facts: list[Fact], install: str, ttl: float) -> bool:
     Fact timestamps are wall time. The skewed lease clock is not used here;
     a peer that is merely ahead on the lease clock is not "silent".
     """
+    if hasattr(facts, "is_install_silent"):
+        return facts.is_install_silent(install, ttl)
     latest: datetime | None = None
     mark = f"loom:{install}"
     for fact in facts:
@@ -756,7 +758,7 @@ class Router:
             if holding:
                 self.keep()
             facts = _start(home, strand, thread, gen, bodies, facts, choice,
-                           repos=declared, reader=self.reader)
+                           repos=declared, reader=_compact_reader(facts) or self.reader)
         if not holding or not self.armed():
             return facts
         facts = self._unrouted(facts, set(threads))
@@ -1137,3 +1139,10 @@ def _can_run(home, shell: str) -> bool:
     from .providers import installed
     from .usage import dry_until
     return installed(home, shell) and dry_until(home, shell) is None
+
+
+def _compact_reader(facts):
+    """The reader a compact route passes into ``_start``: refresh returns the
+    shared facts already current, never a full ledger read."""
+    from .routerviews import CompactReader, SharedFacts
+    return CompactReader(facts) if isinstance(facts, SharedFacts) else None

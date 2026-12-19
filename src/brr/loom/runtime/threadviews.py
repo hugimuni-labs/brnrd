@@ -325,6 +325,7 @@ class Checkpointer:
         self.wishes = None
         self.projections = None
         self.startup = None
+        self.router = None
         self.frontier = None
         self.max_order = None
         self.missing = []
@@ -341,6 +342,7 @@ class Checkpointer:
         self.wishes = rep.wishes
         self.projections = rep.projections
         self.startup = rep.startup
+        self.router = rep.router
         self.frontier = rep.frontier
         self.max_order = rep.max_order
         self.missing = rep.missing
@@ -390,6 +392,8 @@ class Checkpointer:
             self.projections.ingest(batch)
             if self.startup is not None:
                 self.startup.ingest(batch)
+            if self.router is not None:
+                self.router.ingest(batch)
         self.frontier = frontier
         return True
 
@@ -439,6 +443,7 @@ class Checkpointer:
             saved = self._saved_next_check()
             self.next_check = saved if saved is not None else time.time() + 86400
         threads, wishes, projections = self.threads, self.wishes, self.projections
+        router = self.router
         # A ledger holding only inputs that derive no state (e.g. a lone router
         # fact before any lease) publishes no empty checkpoint.
         has_state = bool(threads.dirty or threads.states or wishes.found or wishes.start)
@@ -454,7 +459,8 @@ class Checkpointer:
         facts = build_checkpoint_facts(
             self.home, threads, wishes, frontier=self.frontier,
             max_order_value=self.max_order, missing=self.missing,
-            next_check=self.next_check, pstate=projections, sstate=self.startup)
+            next_check=self.next_check, pstate=projections, sstate=self.startup,
+            rstate=router)
         written = _append_batch(self.home, facts)
         self._note_written(written)
         self.last = threads.count
@@ -640,12 +646,13 @@ def _check_oracle(home, main):
 def check(home, *, repair=True, commit=None):
     """Check checkpointed views against a bounded row-zero replay."""
     from dataclasses import asdict
-    from .checkpoint import Fallback, load_projections, load_views, replay as replay_home
+    from .checkpoint import (Fallback, load_projections, load_router_state, load_views,
+                             replay as replay_home)
     from .lifecycle import main_snapshot
     main = main_snapshot(home)
     fresh = replay_home(home)
     oracle_wake, oracle_alloc, writers = _check_oracle(home, main)
-    errors, wishes_errors, proj_errors = [], [], []
+    errors, wishes_errors, proj_errors, router_errors = [], [], [], []
     loaded = None
     try:
         loaded = load_views(home)
@@ -688,7 +695,29 @@ def check(home, *, repair=True, commit=None):
                 proj_errors.append("receipts")
         elif not proj_errors:
             proj_errors.append("projections checkpoint missing")
-    if (errors or wishes_errors or proj_errors) and repair:
+        try:
+            rstate = load_router_state(home)
+        except Fallback as exc:
+            rstate = None
+            router_errors = [f"checkpoint fallback: {exc}"]
+        if rstate is not None:
+            from .routerviews import RouterState
+            fields = ("holder", "handled", "shown", "channel_replies", "writers",
+                      "activity", "boundary", "bodies", "ends", "routes", "origin_parents")
+            a, b = rstate.fold_state(), fresh.router.fold_state()
+            for name in fields:
+                if getattr(a, name) != getattr(b, name):
+                    router_errors.append(name)
+            try:
+                back = RouterState.from_data(rstate.to_data(), count=rstate.count,
+                                             digest=rstate.digest_text())
+                if back.to_data() != rstate.to_data():
+                    router_errors.append("roundtrip")
+            except Exception as exc:
+                router_errors.append(f"roundtrip: {type(exc).__name__}")
+        elif not router_errors:
+            router_errors.append("router checkpoint missing")
+    if (errors or wishes_errors or proj_errors or router_errors) and repair:
         # Repair writes the independent row-zero states with the frontier this
         # replay just read. No stale checkpoint is folded forward.
         from .checkpoint import build_checkpoint_facts
@@ -698,15 +727,16 @@ def check(home, *, repair=True, commit=None):
             max_order_value=fresh.max_order,
             missing=fresh.missing,
             next_check=time.time() + 86400,
-            pstate=fresh.projections, sstate=fresh.startup)
+            pstate=fresh.projections, sstate=fresh.startup, rstate=fresh.router)
         from .ledger import append
         emit = commit or (lambda row: append(home, row))
         for fact in clean:
             emit(fact)
-    return {"views": ["thread-reads", "wishes", "projections"], "threads": len(fresh.threads.states),
+    return {"views": ["thread-reads", "wishes", "projections", "router"],
+            "threads": len(fresh.threads.states),
             "mismatched_threads": errors, "mismatched_wishes": wishes_errors,
-            "mismatched_projections": proj_errors,
-            "repaired": bool((errors or wishes_errors or proj_errors) and repair)}
+            "mismatched_projections": proj_errors, "mismatched_router": router_errors,
+            "repaired": bool((errors or wishes_errors or proj_errors or router_errors) and repair)}
 
 
 def main(argv):
@@ -719,4 +749,5 @@ def main(argv):
     args = parser.parse_args(argv)
     result = check(home_for(args.home, args.room))
     print(json.dumps(result, sort_keys=True))
-    return 1 if result['mismatched_threads'] or result['mismatched_wishes'] else 0
+    return 1 if (result['mismatched_threads'] or result['mismatched_wishes']
+                 or result['mismatched_router']) else 0

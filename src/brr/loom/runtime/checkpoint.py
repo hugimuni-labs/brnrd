@@ -53,6 +53,7 @@ VIEW_WISHES = "wishes"
 VIEW_THREADS = "thread-reads"
 VIEW_PROJECTIONS = "projections"
 VIEW_STARTUP = "startup"
+VIEW_ROUTER = "router"
 TAIL = 256
 CHUNK = 32
 
@@ -234,7 +235,8 @@ def _tail_from_handle(handle, skip_checkpoints=True):
     return facts
 
 
-_BLOB_FIELDS = ("wishes_rows", "wishes_state", "wishes_index", "wishes_small", "wishes_zlib", "projections_zlib")
+_BLOB_FIELDS = ("wishes_rows", "wishes_state", "wishes_index", "wishes_small", "wishes_zlib",
+                 "projections_zlib", "startup_zlib", "router_zlib")
 
 
 def _parse_checkpoint_line(line: bytes):
@@ -702,15 +704,16 @@ class CanonicalStream:
 class Replay:
     """Result of a bounded row-zero replay: states plus their file frontier."""
 
-    __slots__ = ("threads", "wishes", "projections", "startup", "frontier", "max_order",
+    __slots__ = ("threads", "wishes", "projections", "startup", "router", "frontier", "max_order",
                  "missing", "facts", "ids", "stats")
 
     def __init__(self, threads, wishes, frontier, max_order_value, missing, facts, ids,
-                 stats=None, projections=None, startup=None):
+                 stats=None, projections=None, startup=None, router=None):
         self.threads = threads
         self.wishes = wishes
         self.projections = projections
         self.startup = startup
+        self.router = router
         self.frontier = frontier
         self.max_order = max_order_value
         self.missing = missing
@@ -721,6 +724,7 @@ class Replay:
 
 def _stream_replay(home, *, facts_root=None, batch=5000, stop=None):
     from .projectviews import ProjectionState
+    from .routerviews import RouterState
     from .startupviews import StartupState
     from .threadviews import ThreadViews
     from .wishviews import WishState
@@ -728,6 +732,7 @@ def _stream_replay(home, *, facts_root=None, batch=5000, stop=None):
     wstate = WishState()
     pstate = ProjectionState()
     sstate = StartupState()
+    rstate = RouterState()
     stream = CanonicalStream(home, facts_root=facts_root, stop=stop)
     chunk = []
 
@@ -737,6 +742,7 @@ def _stream_replay(home, *, facts_root=None, batch=5000, stop=None):
             tstate.ingest(chunk)
             pstate.ingest(chunk)
             sstate.ingest(chunk)
+            rstate.ingest(chunk)
             chunk.clear()
 
     for fact in stream:
@@ -746,12 +752,13 @@ def _stream_replay(home, *, facts_root=None, batch=5000, stop=None):
         if len(chunk) >= batch:
             flush()
     flush()
+    rstate.ingest_renewals(stream.renewals.values())
     return Replay(tstate, wstate, stream.frontier, _max_order_value(stream.max_key),
                   stream.missing, stream.facts_count, stream.canonical_ids,
                   {"rows": stream.rows_total, "duplicates": stream.duplicates,
                    "renewal_rows": stream.renewal_rows,
                    "renewal_winners": len(stream.renewals),
-                   "facts": stream.facts_count}, pstate, sstate)
+                   "facts": stream.facts_count}, pstate, sstate, rstate)
 
 
 def _full_replay(home, stop=None):
@@ -762,6 +769,7 @@ def _full_replay(home, stop=None):
     """
     from .ledger import LedgerReader, ScanStopped
     from .projectviews import ProjectionState
+    from .routerviews import RouterState
     from .startupviews import StartupState
     from .threadviews import ThreadViews
     from .wishviews import WishState
@@ -779,10 +787,12 @@ def _full_replay(home, stop=None):
     pstate.ingest(facts)
     sstate = StartupState()
     sstate.ingest(facts)
+    rstate = RouterState()
+    rstate.ingest(facts)
     return Replay(tstate, wstate,
                   frontier_from_streams(viewer.streams, home.root / "ledger" / "facts"),
                   max_order(facts), sorted(view.missing), len(facts),
-                  {f.id for f in facts}, {"fallback": "full"}, pstate, sstate)
+                  {f.id for f in facts}, {"fallback": "full"}, pstate, sstate, rstate)
 
 
 def replay(home, *, facts_root=None, stop=None):
@@ -839,11 +849,12 @@ def resume_replay(home, *, known_ids=None, stop=None):
     raises :class:`Fallback` so the caller replays from row zero.
     """
     from .projectviews import Fallback as ProjFallback, ProjectionState
+    from .routerviews import Fallback as RouterFallback, RouterState
     from .startupviews import Fallback as StartFallback, StartupState
     from .threadviews import ThreadViews
     from .wishviews import Fallback as WishFallback, WishState, _Digest, wish_from_row
     founds = [find_checkpoint(home, (view,)) for view in
-              (VIEW_WISHES, VIEW_THREADS, VIEW_PROJECTIONS, VIEW_STARTUP)]
+              (VIEW_WISHES, VIEW_THREADS, VIEW_PROJECTIONS, VIEW_STARTUP, VIEW_ROUTER)]
     if any(found is None for found in founds):
         raise Fallback("no complete v3 checkpoint set")
     if any(found.get("legacy") for found in founds):
@@ -859,7 +870,7 @@ def resume_replay(home, *, known_ids=None, stop=None):
                 or (data.get("missing") or []) != (base.get("missing") or [])):
             raise Fallback("checkpoint views do not share one frontier")
     tail, scanned_frontier = _tail_scan(home, base, stop=stop)
-    found_w, found_t, found_p, found_s = founds
+    found_w, found_t, found_p, found_s, found_r = founds
     # thread-reads
     tdata = found_t["data"]
     views = tdata.get("views")
@@ -954,6 +965,25 @@ def resume_replay(home, *, known_ids=None, stop=None):
         raise Fallback(str(exc)) from exc
     except Exception as exc:
         raise Fallback(f"malformed startup checkpoint: {type(exc).__name__}: {exc}") from exc
+    # router: the compact fold/route state, restored with the tail in canonical order.
+    rdata = found_r["data"]
+    packed_r = rdata.get("router_zlib")
+    if not isinstance(packed_r, (str, bytes, bytearray, memoryview)):
+        raise Fallback("router checkpoint missing")
+    rcounts = rdata.get("counts") or {}
+    rdigests = rdata.get("digests") or {}
+    try:
+        rstate = RouterState.from_data(
+            _unpack(packed_r), count=rcounts.get("router", 0),
+            digest=rdigests.get("router"))
+        if tail:
+            rstate.ingest(union(tail))
+    except Fallback:
+        raise
+    except RouterFallback as exc:
+        raise Fallback(str(exc)) from exc
+    except Exception as exc:
+        raise Fallback(f"malformed router checkpoint: {type(exc).__name__}: {exc}") from exc
     # Clocks, missing predecessors and the id oracle for later advances.
     clock = base.get("max_order")
     best = None if clock is None else (int(clock[0]), int(clock[1]), str(clock[2]), str(clock[3]))
@@ -974,7 +1004,7 @@ def resume_replay(home, *, known_ids=None, stop=None):
     max_order_value = None if best is None else [best[0], best[1], best[2], best[3]]
     return Replay(tstate, wstate, scanned_frontier,
                   max_order_value, sorted(missing), len(tail), resolved,
-                  {"resumed": True, "tail_facts": len(tail)}, pstate, sstate)
+                  {"resumed": True, "tail_facts": len(tail)}, pstate, sstate, rstate)
 
 
 # ------------------------------------------------------------ checkpoint facts
@@ -1045,7 +1075,7 @@ def _checkpoint_frontier(home, frontier, install):
 
 
 def build_checkpoint_facts(home, tstate, wstate, *, frontier, max_order_value,
-                           missing, next_check=None, pstate=None, sstate=None):
+                           missing, next_check=None, pstate=None, sstate=None, rstate=None):
     """Serialize the two v3 checkpoint facts from the current view states.
 
     Returns ``[threads_fact, wishes_fact]``; the wishes fact is aimed to sit
@@ -1133,6 +1163,14 @@ def build_checkpoint_facts(home, tstate, wstate, *, frontier, max_order_value,
             "counts": {"startup": sstate.count},
             "digests": {"startup": sstate.digest_text()},
             "startup_zlib": _pack(sstate.to_data()),
+        }))
+    if rstate is not None:
+        out.append(Fact(kind="view.checkpoint", by=f"loom:{install}", data={
+            **common,
+            "view": VIEW_ROUTER,
+            "counts": {"router": rstate.count},
+            "digests": {"router": rstate.digest_text()},
+            "router_zlib": _pack(rstate.to_data()),
         }))
     return out
 
@@ -1741,6 +1779,37 @@ def load_startup(home):
         raise Fallback(f"malformed checkpoint: {type(exc).__name__}: {exc}") from exc
     if tail:
         state.ingest(tail)
+    return state
+
+
+def load_router_state(home):
+    """The compact router state (fold/mail/wake reads) from the newest
+    checkpoint plus its tail; None if none. Legacy checkpoints carry none."""
+    from .routerviews import Fallback as RouterFallback, RouterState
+    found = find_checkpoint(home, (VIEW_ROUTER,))
+    if found is None:
+        return None
+    if found.get("legacy"):
+        raise Fallback("legacy checkpoint carries no router view")
+    data = found["data"]
+    tail = read_tail(home, data)
+    packed = data.get("router_zlib")
+    if not isinstance(packed, (str, bytes, bytearray, memoryview)):
+        raise Fallback("router checkpoint missing")
+    counts = data.get("counts") or {}
+    digests = data.get("digests") or {}
+    try:
+        state = RouterState.from_data(
+            _unpack(packed), count=counts.get("router", 0),
+            digest=digests.get("router"))
+    except RouterFallback as exc:
+        raise Fallback(str(exc)) from exc
+    except Fallback:
+        raise
+    except Exception as exc:
+        raise Fallback(f"malformed checkpoint: {type(exc).__name__}: {exc}") from exc
+    if tail:
+        state.ingest(union(tail))
     return state
 
 
