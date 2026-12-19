@@ -1,0 +1,13 @@
+# bodies/copilot/manifest — GitHub Copilot CLI: hooks through its translator; it takes an explicit allow and context but cannot rewrite tool input.
+run headless
+start context
+pre.deny
+pre.rewrite unsupported
+pre.context
+post.context
+stop.block
+usage unmetered
+wall unsupported
+spend unsupported
+cache unsupported
+contract shell-guard

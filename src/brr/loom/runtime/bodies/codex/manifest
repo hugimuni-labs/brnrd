@@ -1,0 +1,13 @@
+# bodies/codex/manifest — Codex: hooks in inline TOML on codex exec; spend is read from its rollouts.
+run headless
+start context
+pre.deny
+pre.rewrite updated-input
+pre.context
+post.context
+stop.block
+usage windows credits
+wall unsupported
+spend transcript
+cache unsupported
+contract shell-guard

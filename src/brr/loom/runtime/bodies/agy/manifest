@@ -1,0 +1,13 @@
+# bodies/agy/manifest — Antigravity: native JSON hooks through its translator; pre overwrites input instead of updating it.
+run headless
+start context
+pre.deny
+pre.rewrite overwrite
+pre.context unsupported
+post.context
+stop.block
+usage unmetered
+wall unsupported
+spend unsupported
+cache unsupported
+contract shell-guard
