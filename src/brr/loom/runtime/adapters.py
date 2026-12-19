@@ -159,14 +159,14 @@ def lease_cores(facts, *, proven_only: bool = True) -> dict[str, list[str]]:
 DISCOVERABLE_SHELLS = frozenset({"claude", "codex", "grok", "vibe"})
 
 
-def selectable_cores(shell, recorded=(), refused=()):
+def selectable_cores(shell, recorded=(), refused=(), *, allow_help=False):
     """Known IDs from the registry, leases and best-effort local discovery."""
     from brr.runner_cores import all_cores, probe_shell_models
     known = set(recorded)
     known.update(entry["model"] for entry in all_cores().values()
                  if entry["shell"] == shell and entry.get("model"))
     if shell in DISCOVERABLE_SHELLS:
-        known.update(probe_shell_models(shell))
+        known.update(probe_shell_models(shell, allow_help=allow_help))
     return {core for core in known if (shell, core) not in refused and not core_refusal(shell, core)}
 
 

@@ -173,7 +173,7 @@ def test_a_keyed_provider_is_in_every_body_menu_without_its_key(tmp_path, monkey
 
     from brr import runner_cores
     monkeypatch.setattr(runner_cores, "all_cores", lambda: {})
-    monkeypatch.setattr(runner_cores, "probe_shell_models", lambda shell: ())
+    monkeypatch.setattr(runner_cores, "probe_shell_models", lambda shell, **kwargs: ())
     monkeypatch.setenv("GO_SOURCE", "sk-secret-never-printed")
     home = _menu_home(tmp_path, 'opencode-go.key = "env: GO_SOURCE"')
     cores = {"claude": ["opus", "sonnet"]}

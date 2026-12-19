@@ -130,3 +130,33 @@ def test_send_attach_stores_the_file_and_a_file_to_a_person_keeps_the_mark(perso
                 if "attach:" in p.read_text() and ident.rpartition("/")[2] in p.read_text()]
     assert letter["attach"] == f"{sha} board.png" and letter["to"] == "channel:mine/42"
     assert (home.root / "blobs" / sha).read_bytes() == b"\x89PNG board"
+
+
+def test_generated_file_url_receipt_keeps_delivery_details(monkeypatch, tmp_path):
+    from brr.loom.runtime import cost, needs, port, verbs_loom, verbs_wishes
+    from brr.loom.runtime.home import Home
+
+    sent = []
+    monkeypatch.setattr(verbs_wishes, "_delivery_target", lambda *args: "channel:mine/42")
+    monkeypatch.setattr(verbs_loom, "_room", lambda raw: tmp_path / "s-aaaa-work")
+    monkeypatch.setattr(verbs_wishes, "strand_of_room", lambda room: "s-aaaa-work")
+    monkeypatch.setattr(port, "write_send", lambda room, **kw: sent.append(kw))
+    monkeypatch.setattr(needs, "delivery_line", lambda wish, rows: "Still open: confirm how the proposal will be reviewed.")
+    monkeypatch.setattr(cost, "line", lambda data: "Cost: 2 minutes")
+
+    import json
+    fixture = Path(__file__).parents[2] / "src/frontend/e2e/chat-delivery.fixture.json"
+    delivery = json.loads(fixture.read_text())
+    wish = SimpleNamespace(id=delivery["wish"], line=delivery["title"], sender="person", needs={})
+    result = {
+        "kind": "file",
+        "ref": delivery["ref"],
+        "line": delivery["summary"],
+        "cost": {"wall_s": 120},
+        "verified": "The document opens and the proposal includes a review checklist.",
+        "weakened": "The deployment itself still needs an independent check.",
+    }
+    verbs_wishes._tell_delivered(
+        Home(tmp_path), SimpleNamespace(room=None), wish, result, "inbox", delivery["delivery_id"])
+    assert sent[0]["delivery_receipt"] == delivery["delivery_id"]
+    assert sent[0]["body"] == delivery["body"]

@@ -3,18 +3,21 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { at, fixture, reindex } from './fixture.mjs';
 import { open } from './harness.mjs';
+import generated from './chat-delivery.fixture.json' with { type: 'json' };
 
-const wish = 'w-synthetic123';
-const id = 'wish.result:synthetic';
-const title = 'Show the release evidence in chat';
-const summary = 'The fix is ready for review';
-const ref = 'https://github.com/example/a-very-long-synthetic-repository-name/pull/12345';
+const { wish, delivery_id: id, title, summary, ref: fileRef, body, details } = generated;
+const prRef = 'https://github.com/example/a-very-long-synthetic-repository-name/pull/12345';
+const proposal = [
+	'Open the proposal and start with the rollout section. It describes the initial audience, the review window and the handoff to the maintainer.',
+	'Then compare the checklist against the acceptance criteria. Leave any missing evidence in the review thread so we have one place to resolve it.'
+];
+const extra = [...details, ...proposal];
 const receipt = {
 	id: 'letter:synthetic:receipt',
 	from: 's-inbox/test',
 	threads: ['inbox'],
 	at: at(575),
-	body: `delivered &${wish}: ${title}\n${summary}: ${ref}\nReply ok to accept, or say what is off.`
+	body: body.replace(fileRef, prRef) + proposal.join('\n')
 };
 const request = {
 	id: 'letter:synthetic:request',
@@ -39,7 +42,17 @@ const parts = (withReceipt, withResult, tagged) => {
 		commands: ['/wake', '/molt', '/reincarnate'],
 		choices: ['codex/gpt-6.2-sol', 'codex/gpt-6.3-astra']
 	};
-	const letter = tagged ? { ...receipt, delivery_receipt: id } : receipt;
+	const ref = tagged ? fileRef : prRef;
+	const letter = tagged
+		? {
+				...receipt,
+				body: body + proposal.join('\n'),
+				delivery_receipt: id,
+				blobs: [
+					{ sha: 'a'.repeat(64), mime: 'application/pdf', size: 10, name: 'review-notes.pdf' }
+				]
+			}
+		: receipt;
 	p['conversation/0'] = withReceipt ? [request, letter, reply] : [request];
 	const inbox = p['thread/inbox'];
 	inbox.letters = p['conversation/0'];
@@ -51,7 +64,16 @@ const parts = (withReceipt, withResult, tagged) => {
 			state: 'delivered',
 			stamps: [{ stamp: 'delivered', at: at(575) }],
 			says: [{ id: request.id, quote: title, cites: 'whole' }],
-			results: [{ kind: 'pr', ref, line: summary, at: at(575), delivered: true, delivery_id: id }]
+			results: [
+				{
+					kind: tagged ? 'file' : 'pr',
+					ref,
+					line: summary,
+					at: at(575),
+					delivered: true,
+					delivery_id: id
+				}
+			]
 		});
 		inbox.board.calls.push({
 			kind: 'verdict',
@@ -101,11 +123,25 @@ for (const narrow of [false, true]) {
 			equal(await structured.count(), 1);
 			equal(await raw.count(), 1);
 			equal(await raw.getAttribute('data-item'), id);
-			equal(
-				await structured.getByRole('link', { name: /Open pull request/ }).getAttribute('href'),
-				ref
-			);
+			const expectedRef = narrow ? fileRef : prRef;
+			const resultLink = structured.getByRole('link', {
+				name: narrow ? /Open file/ : /Open pull request/
+			});
+			equal(await resultLink.getAttribute('href'), expectedRef);
+			await page
+				.context()
+				.route(expectedRef, (route) => route.fulfill({ body: 'Synthetic result page' }));
+			const popupWait = page.waitForEvent('popup');
+			await resultLink.click();
+			const popup = await popupWait;
+			await popup.getByText('Synthetic result page').waitFor();
+			equal(popup.url(), expectedRef);
+			await popup.close();
 			ok(await structured.getByText(summary, { exact: true }).isVisible());
+			for (const line of extra)
+				equal(await structured.getByText(line, { exact: false }).count(), 1);
+			if (narrow) await structured.getByText('review-notes.pdf', { exact: false }).waitFor();
+			equal(await chat.locator('.quote-line').innerText(), title);
 			await structured.getByRole('button', { name: 'agree', exact: false }).waitFor();
 			await box.fill('ordinary text /mol');
 			equal(await page.getByRole('option', { name: '/molt', exact: true }).count(), 0);
@@ -115,6 +151,9 @@ for (const narrow of [false, true]) {
 			await box.press('ArrowDown');
 			await box.press('Enter');
 			equal(await box.inputValue(), '/molt ');
+			await box.fill('/molt codex/6.');
+			await page.getByRole('option', { name: /gpt-6.2-sol/ }).waitFor();
+			await shot('arguments');
 			await box.fill('/molt codex/6.3');
 			await page.getByRole('option', { name: '/molt codex/gpt-6.3-astra', exact: true }).click();
 			equal(await box.inputValue(), '/molt codex/gpt-6.3-astra');
@@ -122,6 +161,28 @@ for (const narrow of [false, true]) {
 			await box.press('Tab');
 			equal(await box.inputValue(), '/molt codex/gpt-6.2-sol');
 			equal(B.loom.sent.length, 0);
+			await box.fill('/molt codex/gpt-6.2-sol');
+			await box.dispatchEvent('keydown', { key: 'Enter', ctrlKey: true, isComposing: true });
+			equal(B.loom.sent.length, 0);
+			await box.press('Control+Enter');
+			await page.waitForFunction(() => !document.querySelector('#say')?.value);
+			equal(B.loom.sent.at(-1)?.body, '/molt codex/gpt-6.2-sol');
+			const local = parts(true, true, narrow);
+			const localId = 'wish.result:local';
+			const localLine = 'A local draft ready to read';
+			local['thread/inbox'].wishes[0].results.push({
+				kind: 'file',
+				ref: '/home/review-notes.md',
+				line: localLine,
+				at: at(577),
+				delivered: true,
+				delivery_id: localId
+			});
+			B.loom.set(reindex(local));
+			const localCard = chat.locator(`[data-item="${localId}"]`);
+			await localCard.getByText(localLine, { exact: true }).waitFor();
+			equal(await localCard.getByText(localLine, { exact: false }).count(), 1);
+			await localCard.getByRole('button', { name: /review-notes.md/ }).waitFor();
 			equal(B.errors.length, 0, B.errors.join('\n'));
 		} finally {
 			await B.close();

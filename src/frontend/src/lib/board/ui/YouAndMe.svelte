@@ -31,17 +31,31 @@
 	let list = $state<HTMLDivElement>();
 	const phone = $derived(b.phone);
 	const callTrace = $derived(b.inspected ? null : b.activeCallTrace);
-	// Older receipts lack an ID. Only fold the generated receipt format when
-	// its wish and complete result line identify exactly one historical result.
+	const receiptHeading = /^delivered &(w-[a-z0-9]+): ([^\r\n]*)\r?\n/i;
+	function receiptDetail(body: string, summary?: string, ref?: string) {
+		const heading = receiptHeading.exec(body);
+		if (!heading) return { title: '', tail: body, matched: false };
+		const text = body.slice(heading[0].length);
+		const prefix = summary && ref ? `${summary}: ${ref}` : '';
+		const matched = !!prefix && (text === prefix || text.startsWith(prefix + '\n'));
+		const tail = matched ? text.slice(prefix.length) : text;
+		return {
+			title: heading[2],
+			tail: tail.replace(/(?:^|\n)Reply ok to accept, or say what is off\.(?=\n|$)/, '').trim(),
+			matched
+		};
+	}
+	// Older receipts lack an ID. Only fold when the generated receipt
+	// identifies exactly one historical result.
 	function receiptId(letter: Letter) {
-		if (letter.person || letter.re || letter.blobs?.length) return undefined;
+		if (letter.person || letter.re) return undefined;
+		const body = letter.body ?? '';
+		const heading = receiptHeading.exec(body);
+		if (!heading) return undefined;
 		if (letter.delivery_receipt) return letter.delivery_receipt;
-		const [heading, summary] = (letter.body ?? '').split('\n');
-		const key = /^delivered &(w-[a-z0-9]+): /.exec(heading)?.[1];
-		if (!key) return undefined;
-		const wish = b.model?.wishes.find((w) => w.wish === key);
+		const wish = b.model?.wishes.find((w) => w.wish === heading[1]);
 		const matches = wish?.results?.filter(
-			(r) => r.delivery_id && summary === `${r.line}: ${r.ref}`
+			(r) => r.delivery_id && receiptDetail(body, r.line, r.ref).matched
 		);
 		return matches?.length === 1 ? matches[0].delivery_id : undefined;
 	}
@@ -108,15 +122,17 @@
 			nodes.filter((n) => n.mark.kind === 'delivery' && (n.result || n.call?.ref)).map((n) => n.id)
 		)
 	);
+	const foldedReceipt = (letter: Letter) => {
+		const id = receiptId(letter);
+		return id != null && represented.has(id) && receipts.get(id)?.id === letter.id;
+	};
 	const items = $derived(
 		[
 			...letters
 				.filter(dated)
 				.filter(
 					(letter) =>
-						!askMails.has(letter.id) &&
-						!routed.shown.has(letter.id) &&
-						!represented.has(receiptId(letter) ?? '')
+						!askMails.has(letter.id) && !routed.shown.has(letter.id) && !foldedReceipt(letter)
 				)
 				.map((letter) => ({ id: letter.id, at: letter.at, letter })),
 			...routed.pairs.map((pair) => ({ id: pair.letter.id, at: pair.letter.at, routed: pair })),
@@ -176,7 +192,9 @@
 		letters.find((l) => l.id === re || l.id === 'letter:' + re) ?? b.model?.byId.get(re);
 	// the first words of the letter a reply answers, on one line; null when it is not known
 	const quoted = (re: string) => {
-		const words = String(answered(re)?.body ?? '')
+		const parent = answered(re);
+		const delivered = !parent?.person && receiptHeading.exec(parent?.body ?? '')?.[2];
+		const words = String(delivered || parent?.body || '')
 			.replace(/^ask w-[a-z0-9]{12,} from \S+?: /, '')
 			.replace(/\s+/g, ' ')
 			.trim();
@@ -351,11 +369,13 @@
 		{:else if 'node' in item && item.node}
 			{@const node = item.node}
 			{@const receipt = receipts.get(node.id)}
-			{@const link =
-				node.mark.kind === 'delivery'
-					? deliveryLink(node.result?.ref ?? node.call?.ref)
-					: undefined}
+			{@const ref = node.result?.ref ?? node.call?.ref}
+			{@const link = node.mark.kind === 'delivery' ? deliveryLink(ref) : undefined}
 			{@const summary = node.result?.line ?? node.call?.result}
+			{@const receiptExtra =
+				receipt && represented.has(node.id)
+					? receiptDetail(receipt.body ?? '', summary, ref)
+					: undefined}
 			{@const result = resultStrip(
 				node.result,
 				node.call?.kind === 'verdict' ? node.call : undefined
@@ -387,7 +407,7 @@
 						)}</span
 					>
 					{node.mark.kind === 'delivery'
-						? (wishes.find((w) => w.wish === node.wish)?.line ?? node.line)
+						? (wishes.find((w) => w.wish === node.wish)?.line ?? receiptExtra?.title ?? node.line)
 						: node.line}
 				</button>
 				{#if node.handoff}<button
@@ -409,13 +429,27 @@
 						target="_blank"
 						rel="noopener noreferrer"
 					>
-						{node.result?.kind === 'pr' ? 'Open pull request' : 'Open result'} · {link.hostname}
+						{node.result?.kind === 'pr'
+							? 'Open pull request'
+							: node.result?.kind === 'file'
+								? 'Open file'
+								: 'Open result'} · {link.hostname}
 					</a>
 					<!-- eslint-enable svelte/no-navigation-without-resolve -->
 				{:else if result && result.kind !== 'link'}
-					<ResultStrip strip={result} />
+					<ResultStrip strip={{ ...result, detail: result.ref }} onOpen={() => openItem(node)} />
 				{/if}
-				{#if receipt && represented.has(node.id)}
+				{#if receipt && receiptExtra}
+					{#if receiptExtra.tail}<p class="receipt-extra">
+							<Linked text={receiptExtra.tail} />
+						</p>{/if}
+					<Thumbs letter={receipt} />
+					{#if receipt.page && deliveryLink(receipt.page.url) && receipt.page.url !== link?.href}
+						<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- validated external page -->
+						<a href={receipt.page.url} target="_blank" rel="noopener noreferrer"
+							>{receipt.page.name}</a
+						>
+					{/if}
 					<button type="button" class="reply" onclick={() => b.startReply(receipt)}>Reply</button>
 				{/if}
 				{#if node.call}<TimelineActions call={node.call} thread="inbox" />{/if}
@@ -432,6 +466,10 @@
 </div>
 
 <style>
+	.receipt-extra {
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
 	.delivery-link {
 		display: inline-block;
 		text-decoration: underline;

@@ -106,7 +106,7 @@
 		});
 	};
 	const slashKey = (e: KeyboardEvent) => {
-		if (e.isComposing || !suggestions.length) return false;
+		if (!suggestions.length || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) return false;
 		if (e.key === 'Escape') slashOpen = false;
 		else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
 			const count = suggestions.length;
@@ -123,7 +123,7 @@
 			);
 		} else if ((e.key === 'Tab' && !e.shiftKey) || (e.key === 'Enter' && slashIndex >= 0)) {
 			complete(suggestions[slashIndex] ?? suggestions[0]);
-		} else if (e.key !== 'Enter' || !(e.ctrlKey || e.metaKey)) return false;
+		} else return false;
 		e.preventDefault();
 		e.stopPropagation();
 		return true;
@@ -674,7 +674,7 @@
 				oninput={(e) => typed(e.currentTarget.value)}
 				onpaste={paste}
 				onkeydown={(e) => {
-					if (slashKey(e)) return;
+					if (e.isComposing || e.keyCode === 229 || slashKey(e)) return;
 					if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
 						e.preventDefault();
 						b.send(thread);
@@ -794,7 +794,7 @@
 					placeholder="write…"
 					oninput={(e) => typed(e.currentTarget.value)}
 					onkeydown={(e) => {
-						if (slashKey(e)) return;
+						if (e.isComposing || e.keyCode === 229 || slashKey(e)) return;
 						if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
 							e.preventDefault();
 							void pageSend();
