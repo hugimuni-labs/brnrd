@@ -301,11 +301,11 @@ def _send(argv: list[str]) -> int:
             page = (published.url, published.name)
         letter_id = write_send(
             room, to=args.to, sender=strand_of_room(room), body=body,
+            close_reason=args.close_reason,
             re=args.re, note=args.note, clean=args.clean, kind=args.kind,
             refs=tuple(args.ref or ()), body_choice=args.body_choice, spend=args.spend,
             repo_sources=args.repo, at=args.at, may_deliver=args.may_deliver,
             wish=args.wish, budget=None if args.budget is None else parse_tokens(args.budget),
-            close_reason=args.close_reason,
             chatter=chatter, ask_for=args.ask_for, choices=choices_of(args.choice, args.ask_for), triage=branches[0] if branches else None,
             echo=echo, reopen=args.reopen is not None, attach=attach, page=page,
             without=args.without, not_answer=args.not_answer,

@@ -770,6 +770,7 @@ def _newest_router_gen(facts) -> int | None:
 
 def write_send(room: Path, *, to: str, sender: str, body: str = "",
                re: str | None = None, note: str | None = None,
+               close_reason: str | None = None,
                clean: bool = False, kind: str | None = None,
                refs: tuple[str, ...] | list[str] = (),
                reincarnate: str | None = None, body_choice: str | None = None,
@@ -783,7 +784,6 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
                triage: tuple[str, str] | None = None, receipt: bool = False,
                may_deliver: bool = False, page: tuple[str, str] | None = None,
                without: str | None = None, not_answer: tuple[str, ...] | list[str] | None = None,
-               close_reason: str | None = None,
                notification: tuple[str, str] | None = None,
                delivery_receipt: str | None = None) -> str:
     """Write one letter (or note) into port/out, with the wish stamps it carries.
