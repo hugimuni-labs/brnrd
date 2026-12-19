@@ -40,11 +40,11 @@ def _context(args, *, need_thread: bool = True):
 
 def checkpointed_wishes(home):
     """The wishes projection: newest checkpoint plus tail, else a full fold."""
-    from .checkpoint import Fallback, load_views
+    from .checkpoint import Fallback, load_wishes
     try:
-        loaded = load_views(home)
+        loaded = load_wishes(home)
         if loaded is not None:
-            return loaded['wishes'].to_wishes()
+            return loaded.to_wishes()
     except Fallback:
         pass
     return wishes(read_facts(home))
@@ -216,9 +216,9 @@ class SeekFacts:
 
     def _checkpoint(self):
         if self._state is None:
-            from .checkpoint import Fallback, load_views
+            from .checkpoint import Fallback, load_wishes
             try:
-                loaded = load_views(self.home)
+                loaded = load_wishes(self.home)
             except Fallback:
                 loaded = None
             self._state = loaded
@@ -229,7 +229,7 @@ class SeekFacts:
                 return wishes(self._loaded)
             self._checkpoint()
             if self._state is not None:
-                self._told = self._state['wishes'].to_wishes()
+                self._told = self._state.to_wishes()
             else:
                 self._loaded = read_facts(self.home)
                 self._told = wishes(self._loaded)
@@ -237,7 +237,7 @@ class SeekFacts:
 
     def strand_gen(self, strand: str) -> int:
         self._checkpoint()
-        return self._state['wishes'].gens.get(strand, 0) if self._state is not None else _gen(self._facts(), strand)
+        return self._state.gens.get(strand, 0) if self._state is not None else _gen(self._facts(), strand)
 
     def _facts(self):
         if self._loaded is None:
@@ -1424,18 +1424,23 @@ def cmd_wishes(args):
             found = queues(told, heads)
             print(render(found) + (render_idle(found) if args.all else ""), end="")
             return 0
-        rows = sorted(told.values(), key=lambda w: (w.at, w.id), reverse=True)
+        streamed = hasattr(told, "iter_rows")
+        rows = told.iter_rows(args.thread) if streamed else sorted(
+            told.values(), key=lambda w: (w.at, w.id), reverse=True)
+        sortable = {name: [] for name in buckets}
         for w in rows:
-            if (args.thread and w.thread != args.thread) or (not args.all and not w.open):
+            if (not streamed and args.thread and w.thread != args.thread) or (not args.all and not w.open):
                 continue
             bucket = ("done" if not w.open else "asks (yours)" if w.sender == "resident" else
                       "delivered" if w.state == "delivered" else "heard" if w.state == "heard" else "in hand")
             if bucket == "asks (yours)" and w.deferred(now):
                 bucket = "put off"
-            buckets[bucket].append(wish_line(w, now=now) + (waits_word(heads[w.id]) if w.id in heads else ""))
-        for name, lines in buckets.items():
-            if lines:
-                print(name + "\n" + "\n".join(lines))
+            line = wish_line(w, now=now) + (waits_word(heads[w.id]) if w.id in heads else "")
+            sortable[bucket].append((w.at, w.id, line))
+        for name, items in sortable.items():
+            if items:
+                items.sort(key=lambda item: (item[0], item[1]), reverse=True)
+                print(name + "\n" + "\n".join(item[2] for item in items))
         return 0
     except (ValueError, OSError, RuntimeError) as exc:
         return refuse("wishes", exc)

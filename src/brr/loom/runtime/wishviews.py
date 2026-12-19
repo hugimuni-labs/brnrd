@@ -526,43 +526,159 @@ class WishState:
         return self.finalize()
 
     # -------------------------------------------------------------- persistence
+    def _finish_capture_locked(self):
+        """Retire the capture-only indexes exactly once (to_data/snapshot share it)."""
+        if self.capture:
+            for wish in self.found.values():
+                if wish.sender == "resident":
+                    self.cands.setdefault(wish.id, [])
+            for ref in self.verdict_refs:
+                if ref in self._seen:
+                    self.valid_refs.add(ref)
+            self.capture = False
+            self._seen = {}
+            self._seen_re = {}
+            self._places = {}
+            self.replies_to = {}
+            self._add_to = []
+
+    def _globals_locked(self) -> dict:
+        return {
+            'version': VERSION,
+            'writers': dict(self.writers),
+            'newest_router': self.newest_router,
+            'senders': dict(self.senders),
+            'gens': dict(self.gens),
+            'start': deepcopy(self.start),
+            'named': dict(self.named),
+            'closed': dict(self.closed),
+            'cands': {wid: [list(row) for row in rows] for wid, rows in self.cands.items()},
+            'cand_meta': {cid: list(meta) for cid, meta in self.cand_meta.items()},
+            'letter_links': {cid: list(links) for cid, links in self.letter_links.items()},
+            'speak': {cid: list(meta) for cid, meta in self.speak.items()},
+            'recent': {cid: list(meta) for cid, meta in self.recent.items()},
+            'review': sorted(self.review),
+            'verdict_refs': sorted(self.verdict_refs),
+            'valid_refs': sorted(self.valid_refs),
+            'place': self.place_counter,
+        }
+
     def to_data(self) -> dict:
         with self.lock:
             self._prepare_raw()
-            if self.capture:
-                for wish in self.found.values():
-                    if wish.sender == "resident":
-                        self.cands.setdefault(wish.id, [])
-                for ref in self.verdict_refs:
-                    if ref in self._seen:
-                        self.valid_refs.add(ref)
-                self.capture = False
-                self._seen = {}
-                self._seen_re = {}
-                self._places = {}
-                self.replies_to = {}
-                self._add_to = []
+            self._finish_capture_locked()
             wishes = {wid: asdict(wish) for wid, wish in self.found.items()}
-            return {
-                'version': VERSION,
-                'wishes': wishes,
-                'writers': dict(self.writers),
-                'newest_router': self.newest_router,
-                'senders': dict(self.senders),
-                'gens': dict(self.gens),
-                'start': deepcopy(self.start),
-                'named': dict(self.named),
-                'closed': dict(self.closed),
-                'cands': {wid: [list(row) for row in rows] for wid, rows in self.cands.items()},
-                'cand_meta': {cid: list(meta) for cid, meta in self.cand_meta.items()},
-                'letter_links': {cid: list(links) for cid, links in self.letter_links.items()},
-                'speak': {cid: list(meta) for cid, meta in self.speak.items()},
-                'recent': {cid: list(meta) for cid, meta in self.recent.items()},
-                'review': sorted(self.review),
-                'verdict_refs': sorted(self.verdict_refs),
-                'valid_refs': sorted(self.valid_refs),
-                'place': self.place_counter,
-            }
+            data = self._globals_locked()
+            data['wishes'] = wishes
+            return data
+
+    def snapshot(self):
+        """The finalized wishes view as indexable state (v3 checkpoints).
+
+        Returns ``(rows, globals)``: ``rows`` maps each wish id to ``(final
+        row, undo)`` where ``undo`` (or None) holds the pre-finalize fields
+        needed to resume a tail fact over just that wish; ``globals`` is the
+        resume state plus the small reverse indexes a tail uses to find the
+        wishes it can change. The state itself is left finalized: the next
+        ingest, to_data or finalize restores the raw fields first.
+        """
+        with self.lock:
+            self._finish_capture_locked()
+            self.finalize()
+            names = {f.name for f in fields(Wish)}
+            rows = {}
+            letter_wishes: dict[str, list[str]] = {}
+            cross_met: dict[str, list[str]] = {}
+            undelivered: list[str] = []
+            for wid, wish in self.found.items():
+                row = asdict(wish)
+                undo = {}
+                if wid in self._scoped:
+                    undo['scoped'] = deepcopy(self._scoped[wid])
+                cross = {str(n): deepcopy(raw) for (w, n), raw in self._cross_backups.items() if w == wid}
+                if cross:
+                    undo['cross'] = cross
+                auto = [r.get('delivery_id') for r in wish.results if r.get('delivery_id') in self._auto]
+                if auto:
+                    undo['auto'] = auto
+                rows[wid] = (row, undo or None)
+                raw_verdict = undo.get('scoped', row.get('verdict'))
+                refs = set()
+                for stamp in row.get('stamps') or []:
+                    refs.update(i for i in stamp.get('letters') or [] if i)
+                for say in row.get('says') or []:
+                    if say.get('letter'):
+                        refs.add(say['letter'])
+                if isinstance(raw_verdict, dict) and raw_verdict.get('as') == 'answered' and raw_verdict.get('ref'):
+                    refs.add(str(raw_verdict['ref']))
+                for ref in refs:
+                    letter_wishes.setdefault(ref, []).append(wid)
+                auto_ids = set(undo.get('auto') or ())
+                for result in row.get('results') or []:
+                    if not result.get('delivered') or result.get('delivery_id') in auto_ids:
+                        undelivered.append(wid)
+                        break
+                raw_needs = row.get('needs') or {}
+                for n, raw in (undo.get('cross') or {}).items():
+                    raw_needs = dict(raw_needs)
+                    raw_needs[int(n)] = raw
+                for need in raw_needs.values():
+                    of = need.get('of') if isinstance(need, dict) else None
+                    if isinstance(of, dict) and of.get('wish') and need.get('state') == 'met':
+                        cross_met.setdefault(str(of['wish']), []).append(wid)
+            writer_sensitive = []
+            for wid, (row, _undo) in rows.items():
+                if row.get('sender') != 'resident':
+                    continue
+                for _place, cid in self.cands.get(wid, ()):
+                    meta = self.cand_meta.get(cid)
+                    if meta and not meta[1] and meta[2]:
+                        writer_sensitive.append(wid)
+                        break
+            data = self._globals_locked()
+            data['letter_wishes'] = letter_wishes
+            data['cross_met'] = cross_met
+            data['undelivered'] = undelivered
+            data['writer_sensitive'] = writer_sensitive
+            return rows, data
+
+    @classmethod
+    def restore_globals(cls, data: dict) -> "WishState":
+        """A wishless state carrying the saved globals, to ingest a tail over a subset."""
+        if not isinstance(data, dict) or data.get('version') != VERSION:
+            raise Fallback("unknown wishes checkpoint version")
+        required = ('writers', 'newest_router', 'senders', 'gens',
+                    'named', 'closed', 'cands', 'cand_meta',
+                    'letter_links', 'speak', 'recent', 'review', 'verdict_refs',
+                    'valid_refs', 'place')
+        if any(key not in data for key in required):
+            raise Fallback("incomplete wishes checkpoint")
+        self = cls()
+        self.capture = False
+        try:
+            self.writers = {str(k): str(v) for k, v in data['writers'].items()}
+            self.newest_router = data['newest_router']
+            self.senders = {str(k): str(v) for k, v in data['senders'].items()}
+            self.gens = {str(k): int(v) for k, v in data['gens'].items()}
+            self.start = deepcopy(data['start'])
+            self.named = {str(k): str(v) for k, v in data['named'].items()}
+            self.closed = {str(k): str(v) for k, v in data['closed'].items()}
+            self.cands = {str(k): [[int(e[0]), str(e[1])] for e in v] for k, v in data['cands'].items()}
+            self.cand_meta = {str(k): list(v) for k, v in data['cand_meta'].items()}
+            self.letter_links = {str(k): [str(x) for x in v] for k, v in data['letter_links'].items()}
+            self.link_to_letters = {}
+            for cid, links in self.letter_links.items():
+                for link in links:
+                    self.link_to_letters.setdefault(link, []).append(cid)
+            self.speak = {str(k): list(v) for k, v in data['speak'].items()}
+            self.recent = {str(k): list(v) for k, v in data['recent'].items()}
+            self.review = {str(x) for x in data['review']}
+            self.verdict_refs = {str(x) for x in data['verdict_refs']}
+            self.valid_refs = {str(x) for x in data['valid_refs']}
+            self.place_counter = int(data['place'])
+        except Exception as exc:
+            raise Fallback(f"malformed wishes checkpoint globals: {type(exc).__name__}: {exc}") from exc
+        return self
 
     @classmethod
     def from_data(cls, data: dict, *, count: int = 0, digest: str | None = None,
@@ -588,11 +704,7 @@ class WishState:
                 wid, row = rows.popitem()
                 if not isinstance(row, dict) or set(row) != names:
                     raise Fallback(f"wishes checkpoint wish shape: {wid}")
-                row['says'] = [Say.read(s) for s in row.get('says') or ()]
-                needs = row.get('needs')
-                if isinstance(needs, dict):
-                    row['needs'] = {int(k): v for k, v in needs.items()}
-                self.found[wid] = Wish(**row)
+                self.found[wid] = wish_from_row(row)
             self.writers = {str(k): str(v) for k, v in data.pop('writers').items()}
             self.newest_router = data.pop('newest_router')
             self.senders = {str(k): str(v) for k, v in data.pop('senders').items()}
@@ -618,3 +730,13 @@ class WishState:
         except Exception as exc:
             raise Fallback(f"malformed wishes checkpoint: {type(exc).__name__}: {exc}") from exc
         return self
+
+
+def wish_from_row(row: dict) -> Wish:
+    """A Wish from an asdict-shaped row (JSON strings become Say and int need keys again)."""
+    row = dict(row)
+    row['says'] = [Say.read(s) for s in row.get('says') or ()]
+    needs = row.get('needs')
+    if isinstance(needs, dict):
+        row['needs'] = {int(k): v for k, v in needs.items()}
+    return Wish(**row)

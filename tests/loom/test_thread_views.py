@@ -112,17 +112,18 @@ def test_writer_publishes_compact_state_and_only_tail_is_applied(tmp_path):
     (home.facts_dir() / 'historical.jsonl').write_text(''.join(
         json.dumps(f.row()) + '\n' for f in list(stream())[:50]))
     publisher = Checkpointer(home)
-    publisher.reader.refresh(home)  # normal loop read, outside the committer
     publisher.step(force=True)
     view = LedgerReader().refresh(home)
     state = read(view)
     assert state.restored == 2
     assert_oracle(view)
     checkpoints = view.by_kind['view.checkpoint']
-    assert len(checkpoints) == 1
-    assert isinstance(checkpoints[0].data['frontier'], list)
-    assert set(checkpoints[0].data['views']['thread-reads']['threads']) == {'work', 'other'}
-    assert 'wishes_zlib' in checkpoints[0].data
+    assert len(checkpoints) == 2
+    by_view = {c.data['view']: c.data for c in checkpoints}
+    assert set(by_view) == {'thread-reads', 'wishes'}
+    assert isinstance(by_view['thread-reads']['frontier'], list)
+    assert set(by_view['thread-reads']['views']['thread-reads']['threads']) == {'work', 'other'}
+    assert {'wishes_index', 'wishes_rows', 'wishes_state', 'wishes_small'} <= set(by_view['wishes'])
     old_count = state.count
     view.append(event(500, 'letter', to='thread:work', **{'from': 's-other'}, budget=12))
     assert read(view).count == old_count + 1
@@ -165,11 +166,9 @@ def test_nightly_due_survives_restart_and_audit_publishes_next_due(tmp_path, mon
     (home.facts_dir() / 'historical.jsonl').write_text(''.join(
         json.dumps(f.row()) + '\n' for f in list(stream())[:50]))
     publisher = Checkpointer(home)
-    publisher.reader.refresh(home)  # normal loop read, outside the committer
     publisher.step(force=True)
     due = publisher.next_check
     restarted = Checkpointer(home)
-    restarted.reader.refresh(home)
     restarted.step()
     assert restarted.next_check == due
     monkeypatch.setattr(threadviews.time, 'time', lambda: due + 1)
@@ -180,29 +179,24 @@ def test_nightly_due_survives_restart_and_audit_publishes_next_due(tmp_path, mon
     assert restarted.next_check == due + 1 + 86400
     assert 'ledger-check:' in (home.root / 'loom/loom.log').read_text()
     again = Checkpointer(home)
-    again.reader.refresh(home)
     again.step()
     assert again.next_check == restarted.next_check
 
 
 def test_checkpoint_frontier_covers_every_stream_and_stores_states_only(tmp_path):
     import json
-    from types import SimpleNamespace
     home = Home(tmp_path, install='aaaa')
     rows = [event(n + 1, 'lease', thread=f'work-{n}', strand=f's-{n}', gen=1) for n in range(5)]
-    view = LedgerView(rows)
-    publisher = Checkpointer(home)
-    import threading
-    streams = {}
+    (home.facts_dir() / 'seed.jsonl').write_text(''.join(json.dumps(r.row()) + '\n' for r in rows))
     for n in range(3000):
-        path = home.facts_dir() / f'{n}.jsonl'
-        streams[path] = (None, 0, str(path), b'')
-    publisher.reader = SimpleNamespace(ordered=view, lock=threading.Lock(), streams=streams,
-                                       seen=(str(home.facts_dir()), None, 0.0))
+        (home.facts_dir() / f'{n}.jsonl').touch()
+    publisher = Checkpointer(home)
     publisher.step(force=True)
-    raw = (home.facts_dir() / 'views.jsonl').read_bytes()
-    checkpoint = json.loads(raw)
-    data = checkpoint['data']
-    assert len(data['frontier']) == 3000
-    assert set(data['views']['thread-reads']['threads']) == {f'work-{n}' for n in range(5)}
-    assert {'counts', 'digests', 'max_order', 'missing'} <= set(data)
+    lines = [json.loads(line) for line in (home.facts_dir() / 'views.jsonl').read_text().splitlines()]
+    assert len(lines) == 2
+    for checkpoint in lines:
+        data = checkpoint['data']
+        assert len(data['frontier']) in (3001, 3002)  # 3000 empty + seed (+ views.jsonl when present)
+        assert {'counts', 'digests', 'max_order', 'missing'} <= set(data)
+    threads = [c['data'] for c in lines if c['data']['view'] == 'thread-reads'][0]
+    assert set(threads['views']['thread-reads']['threads']) == {f'work-{n}' for n in range(5)}

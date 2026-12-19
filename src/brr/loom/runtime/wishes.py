@@ -442,10 +442,11 @@ def waits_on(found: dict[str, Wish], main: dict, *, now: float | None = None,
     nobody else will wake for it.
     """
     from .lifecycle import CLOSED
-    asks = {
-        w.id: w for w in found.values()
-        if w.open and w.sender == "resident" and (w.parent or w.line != ONBOARDING_WISH)
-    }
+    source = found.ask_rows() if hasattr(found, "ask_rows") else found.values()
+    asks = {}
+    for w in source:
+        if w.open and w.sender == "resident" and (w.parent or w.line != ONBOARDING_WISH):
+            asks[w.id] = w
     now = time.time() if now is None else now
     onward: dict[tuple[str, str], Wish] = {}
     for w in asks.values():

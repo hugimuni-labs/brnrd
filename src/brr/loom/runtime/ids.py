@@ -97,8 +97,28 @@ def letter_pool(letters: Mapping[str, object]) -> dict[str, str]:
     return out
 
 
-def wish_pool(found: Mapping[str, object]) -> dict[str, str]:
+class _LazyWishPool(Mapping):
+    """``{w-id: line}`` over a lazily decoded wishes view; one row per shown id."""
+
+    def __init__(self, view):
+        self._view = view
+
+    def __iter__(self):
+        return iter(self._view)
+
+    def __len__(self):
+        return len(self._view)
+
+    def __getitem__(self, key):
+        if key not in self._view:
+            raise KeyError(key)
+        return self._view.line_of(key)
+
+
+def wish_pool(found: Mapping[str, object]) -> Mapping[str, str]:
     """``{w-id: line}`` of a wish fold (wishes.wishes); a settled wish says so."""
+    if hasattr(found, "line_of"):
+        return _LazyWishPool(found)
     out = {}
     for ident, wish in found.items():
         line = str(getattr(wish, "line", "") or "")

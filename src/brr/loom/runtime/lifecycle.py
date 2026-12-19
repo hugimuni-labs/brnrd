@@ -104,11 +104,11 @@ def read_thread(home: Home, thread: str, ref: str = "main") -> dict:
 def own_thread(room: Path) -> str:
     home = home_of_room(room)
     strand = strand_of_room(room)
-    from .checkpoint import Fallback, load_views
+    from .checkpoint import Fallback, load_wishes
     try:
-        loaded = load_views(home)
+        loaded = load_wishes(home)
         if loaded is not None:
-            thread = loaded['wishes'].senders.get(strand)
+            thread = loaded.senders.get(strand)
             if thread is not None:
                 return thread
     except Fallback:

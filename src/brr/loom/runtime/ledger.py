@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import io
 import json
 import os
@@ -623,53 +624,88 @@ def shared_reader(home: Home) -> LedgerReader:
         return _SHARED.setdefault(str(home.root / "ledger" / "facts"), LedgerReader())
 
 
+def _content_key(fact: Fact) -> bytes:
+    """A compact fingerprint of a fact's content (id-independent, as _content is)."""
+    return hashlib.blake2b(_content(fact).encode(), digest_size=16).digest()
+
+
 class WriterIndex:
-    """Process-shared ID/content and HLC cache, prepared outside the fact lock."""
+    """Process-shared ID/content and HLC cache, prepared outside the fact lock.
+
+    ``existing`` maps each row id to a 16-byte content digest rather than the
+    decoded Fact, so the writer's cold index stays a small fraction of the
+    ledger in memory; a duplicate append reads its stored row back from the
+    file only when one actually recurs.
+    """
     def __init__(self):
         self.stamps = {}
         self.existing = {}
         self.clocks = {}
 
     def refresh(self, directory):
-        stamps, additions = {}, []
         paths = sorted(directory.glob('*.jsonl'))
+        stamps = {}
+        changed = []
         repair = bool(set(self.stamps) - set(paths))
         for path in paths:
-            with path.open('rb') as handle:
-                stat = os.fstat(handle.fileno())
-                stamp = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
-                prior = self.stamps.get(path)
-                if prior and prior[0] == stamp:
-                    stamps[path] = prior
-                    continue
-                grows = prior and prior[0][:2] == stamp[:2] and stamp[2] > prior[0][2]
-                repair |= bool(prior and not grows)
-                offset = prior[1] if grows else 0
-                handle.seek(offset)
-                raw = handle.read()
-                complete = raw[:raw.rfind(b'\n') + 1]
-                additions.extend(Fact.from_row(renamed(json.loads(line))) for line in complete.splitlines() if line.strip())
-                stamps[path] = (stamp, offset + len(complete))
+            try:
+                with path.open('rb') as handle:
+                    stat = os.fstat(handle.fileno())
+            except OSError:
+                repair = True
+                continue
+            stamp = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+            prior = self.stamps.get(path)
+            if prior and prior[0] == stamp:
+                stamps[path] = prior
+                continue
+            grows = bool(prior and prior[0][:2] == stamp[:2] and stamp[2] > prior[0][2])
+            if prior and not grows:
+                repair = True
+            changed.append((path, stamp, prior[1] if grows else 0))
         if repair:
-            additions = [f for path in paths for f in read_file(path)]
             existing, clocks = {}, {}
         else:
             existing, clocks = self.existing, self.clocks
-        # Validate before publishing cursor progress, including conflicts.
-        batch = {}
-        for fact in additions:
-            old = batch.get(fact.id, existing.get(fact.id))
-            if old is not None and _content(old) != _content(fact):
-                raise LedgerConflict(f'conflicting fact id: {fact.id}')
-            batch[fact.id] = fact
-        for fact in additions:
-            existing[fact.id] = fact
-            if fact.hlc:
-                install = fact.hlc[2]
-                clocks[install] = max(clocks.get(install, (-1, -1)), fact.hlc[:2])
+        streams = [(path, stamp, 0) for path, stamp, _offset in changed]
+        if repair:
+            # Rebuild every file from row zero using its fresh metadata.
+            streams = []
+            for path in paths:
+                try:
+                    with path.open('rb') as handle:
+                        stat = os.fstat(handle.fileno())
+                    stamp = (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns,
+                             stat.st_ctime_ns)
+                except OSError:
+                    continue
+                streams.append((path, stamp, 0))
+            stamps = {}
+        for path, stamp, offset in streams:
+            try:
+                with path.open('rb') as handle:
+                    handle.seek(offset)
+                    raw = handle.read()
+            except OSError:
+                continue
+            complete = raw[:raw.rfind(b'\n') + 1]
+            for line in io.BytesIO(complete):
+                body = line[:-1] if line.endswith(b'\n') else line
+                if not body.strip():
+                    continue
+                fact = Fact.from_row(renamed(json.loads(body)))
+                key = _content_key(fact)
+                old = existing.get(fact.id)
+                if old is not None and old != key:
+                    raise LedgerConflict(f'conflicting fact id: {fact.id}')
+                existing[fact.id] = key
+                if fact.hlc:
+                    install = fact.hlc[2]
+                    clocks[install] = max(clocks.get(install, (-1, -1)), fact.hlc[:2])
+            stamps[path] = (stamp, offset + len(complete))
         self.existing, self.clocks, self.stamps = existing, clocks, stamps
 
-    def next_hlc(self, install):
+def next_hlc(self, install):
         ms = int(time.time() * 1000)
         best_ms, counter = self.clocks.get(install, (-1, -1))
         return (ms, 0, install) if ms > best_ms else (best_ms, counter + 1, install)
@@ -774,6 +810,34 @@ def _append_batch(home: Home, facts: list[Fact]) -> list[Fact | LedgerConflict]:
         return _append_batch_locked(home, facts)
 
 
+def _stored_fact(directory, fact: Fact) -> Fact:
+    """Read back the stored row for a duplicate id (the writer index keeps digests)."""
+    candidates = []
+    try:
+        candidates.append(directory / fact_filename(fact))
+    except ValueError:
+        pass
+    needle = fact.id.encode()
+    for path in sorted(directory.glob("*.jsonl")):
+        if path not in candidates:
+            candidates.append(path)
+    for path in candidates:
+        try:
+            with path.open("rb") as handle:
+                for line in handle:
+                    if not line.endswith(b"\n") or needle not in line:
+                        continue
+                    try:
+                        row = json.loads(line)
+                    except ValueError:
+                        continue
+                    if row.get("id") == fact.id:
+                        return Fact.from_row(renamed(row))
+        except OSError:
+            continue
+    raise LedgerConflict(f"stored fact not found for duplicate id: {fact.id}")
+
+
 def _append_batch_locked(home, facts):
     for fact in facts:
         admit(fact)
@@ -814,14 +878,20 @@ def _append_batch_locked(home, facts):
                 for fact in facts:
                     old = staged.get(fact.id, index.existing.get(fact.id))
                     if old is not None:
-                        same = _content(old) == _content(fact)
-                        results.append(old if same else LedgerConflict(f"conflicting fact id: {fact.id}"))
-                        if same and renewal is not None and old.id == renewal.id:
+                        if isinstance(old, Fact):
+                            same = _content(old) == _content(fact)
+                            existing_fact = old
+                        else:
+                            same = old == _content_key(fact)
+                            existing_fact = _stored_fact(directory, fact) if same else None
+                        results.append(existing_fact if same else LedgerConflict(
+                            f"conflicting fact id: {fact.id}"))
+                        if same and renewal is not None and existing_fact.id == renewal.id:
                             sync_renewal = True
-                        if same and old.id not in staged:
+                        if same and existing_fact.id not in staged:
                             # Recovery after a failed fsync must reaffirm the
                             # complete row's durability before acknowledging it.
-                            rows[directory / fact_filename(old)]
+                            rows[directory / fact_filename(existing_fact)]
                         continue
                     install = home.install_id()
                     ms = int(time.time() * 1000)

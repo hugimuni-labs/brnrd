@@ -8,14 +8,12 @@ changed duplicate or resolved predecessor invalidates it and forces replay.
 from __future__ import annotations
 
 from copy import deepcopy
-import base64
 import hashlib
 import json
 import subprocess
 import sys
 import threading
 import time
-import zlib
 from functools import wraps
 
 from brr.daemon2.facts import Fact
@@ -78,7 +76,7 @@ class ThreadViews:
         rows = facts[self.offset:end]
         prehashed = False
         if not self.offset:
-            from .checkpoint import CHECKPOINT_VIEW, CHECKPOINT_VERSION
+            from .checkpoint import CHECKPOINT_VIEW, CHECKPOINT_VERSION, COMPACT_VERSION, VIEW_THREADS
             relevant = [f for f in rows if f.kind in KINDS]
             digest, prefixes = hashlib.sha256(), {0: hashlib.sha256().hexdigest()}
             candidates = {}
@@ -86,8 +84,9 @@ class ThreadViews:
                 if f.kind != 'view.checkpoint':
                     continue
                 d = f.data
-                if (f.by.startswith('loom:') and d.get('view') == CHECKPOINT_VIEW
-                        and d.get('version') == CHECKPOINT_VERSION
+                if (f.by.startswith('loom:')
+                        and ((d.get('view') == CHECKPOINT_VIEW and d.get('version') == CHECKPOINT_VERSION)
+                             or (d.get('view') == VIEW_THREADS and d.get('version') == COMPACT_VERSION))
                         and isinstance(d.get('views'), dict)):
                     state = d['views'].get('thread-reads')
                     threads = state.get('threads') if isinstance(state, dict) else None
@@ -303,35 +302,26 @@ def read(facts):
     return state.read(facts)
 
 
-def checkpoint_fact(home, reader, tstate, wstate, next_check):
-    """Build the combined checkpoint fact for the reader's current prefix."""
-    from .checkpoint import CHECKPOINT_VIEW, CHECKPOINT_VERSION, frontier_from_streams, max_order
-    facts = reader.ordered
-    frontier = frontier_from_streams(getattr(reader, 'streams', None), home.root / 'ledger' / 'facts')
-    if frontier is None and facts:
-        return None
-    digest = wstate.digest.hexdigest()
-    wishes_blob = base64.b64encode(zlib.compress(
-        json.dumps(wstate.to_data(), separators=(',', ':')).encode(), 1)).decode()
-    return Fact(kind='view.checkpoint', by=f'loom:{home.install_id()}', data={
-        'view': CHECKPOINT_VIEW, 'version': CHECKPOINT_VERSION,
-        'counts': {'thread-reads': tstate.count, 'wishes': wstate.count},
-        'digests': {'thread-reads': tstate.digest.hexdigest(), 'wishes': digest},
-        'frontier': frontier or [],
-        'max_order': max_order(facts),
-        'missing': sorted(getattr(facts, 'missing', ()) or ()),
-        'views': {'thread-reads': tstate.to_data()},
-        'wishes_zlib': wishes_blob,
-        'next_check': next_check,
-    })
-
-
 class Checkpointer:
-    """The writer publishes the shared canonical views and their file frontier."""
+    """The writer publishes both checkpointed views from a bounded replay.
+
+    The initial state comes from a streaming canonical merge of the fact files
+    (bounded memory; full union only as a correctness fallback when a file is
+    not sorted by replay order). Later steps read only the files' tails after
+    the last checkpoint frontier and fold those facts into the owned states.
+    """
+
     def __init__(self, home):
-        from .ledger import shared_reader
+        from .checkpoint import replay
         self.home = home
-        self.reader = shared_reader(home)
+        self._replay = replay
+        self.ready = False
+        self.threads = None
+        self.wishes = None
+        self.frontier = None
+        self.max_order = None
+        self.missing = []
+        self.ids = set()
         self.last = 0
         self.wishes_last = 0
         self.first_pending = False
@@ -339,71 +329,88 @@ class Checkpointer:
         self.auditing = None
         self.schedule_dirty = False
 
-    def step(self, *, force=False):
-        from .checkpoint import CHECKPOINT_VIEW
-        from .ledger import _append_batch
-        from .wishviews import WishState
-        if not self.reader.lock.acquire(blocking=False):
-            return
+    def _install(self, rep):
+        self.threads = rep.threads
+        self.wishes = rep.wishes
+        self.frontier = rep.frontier
+        self.max_order = rep.max_order
+        self.missing = rep.missing
+        self.ids = rep.ids
+        self.ready = True
+
+    def _advance(self):
+        """Fold facts added after this checkpointer's frontier; False to replay."""
+        from brr.daemon2.facts import union
+        from .checkpoint import Fallback as _Fallback, advance_scan, _order_tuple
         try:
-            facts = self.reader.ordered
-            seen = getattr(self.reader, 'seen', None)
-            if seen is not None and seen[0] is None and not len(facts):
-                # The shared reader has not scanned the ledger yet; an empty
-                # checkpoint would claim a prefix it never read.
-                self.first_pending = True
-                return
-            tstate = facts.__dict__.setdefault('thread_reads', ThreadViews())
-            wstate = facts.__dict__.setdefault('wish_views', WishState())
-            if not tstate.lock.acquire(blocking=False):
-                return
-            if not wstate.lock.acquire(blocking=False):
-                tstate.lock.release()
-                return
-            try:
-                tstate.read(facts)
-                start = getattr(wstate, 'offset', 0)
-                if start != len(facts):
-                    try:
-                        wstate.ingest(facts[start:])
-                    except Exception:
-                        # A tail the state cannot resume exactly drops the hint;
-                        # the next publish rebuilds it from row zero.
-                        facts.__dict__.pop('wish_views', None)
-                        raise
-                    wstate.offset = len(facts)
-                if self.next_check is None:
-                    saved = [f.data.get('next_check') for f in facts if f.kind == 'view.checkpoint'
-                             and f.by == f'loom:{self.home.install_id()}'
-                             and f.data.get('view') in {CHECKPOINT_VIEW, 'thread-reads'}]
-                    saved = [v for v in saved if isinstance(v, (int, float))]
-                    self.next_check = saved[-1] if saved else time.time() + 86400
-                t_due = bool(tstate.dirty) and (force or tstate.count - self.last >= 200)
-                w_due = (wstate.count > self.wishes_last
-                         and ((force and self.wishes_last == 0)
-                              or wstate.count - self.wishes_last >= WISHES_BATCH))
-                if not (t_due or w_due or self.schedule_dirty):
-                    self.first_pending = False
-                    return
-                checkpoint = checkpoint_fact(self.home, self.reader, tstate, wstate, self.next_check)
-                if checkpoint is None:
-                    return
-                tcount, wcount = tstate.count, wstate.count
-            finally:
-                wstate.lock.release()
-                tstate.lock.release()
-        finally:
-            self.reader.lock.release()
-        _append_batch(self.home, [checkpoint])
-        self.last = tcount
-        self.wishes_last = wcount
-        self.first_pending = False
-        if tstate.lock.acquire(blocking=False):
-            try:
-                if tstate.count == tcount:
-                    tstate.dirty.clear()
-            finally:
-                tstate.lock.release()
+            facts, frontier = advance_scan(self.home, self.frontier)
+        except _Fallback:
+            return False
+        if not facts:
+            self.frontier = frontier
+            return True
+        max_key = tuple(self.max_order) if self.max_order else None
+        missing = set(self.missing)
+        batch = []
+        for fact in union(facts):
+            if max_key is not None and _order_tuple(fact) <= max_key:
+                if fact.kind == 'view.checkpoint':
+                    continue
+                return False
+            if fact.kind != 'view.checkpoint' and fact.id in missing:
+                return False
+            if fact.id in self.ids:
+                continue
+            key = _order_tuple(fact)
+            if max_key is None or key > max_key:
+                max_key = key
+            self.ids.add(fact.id)
+            batch.append(fact)
+        for fact in batch:
+            missing.discard(fact.id)
+        for fact in batch:
+            for pred in fact.after:
+                if pred not in self.ids:
+                    missing.add(pred)
+        self.missing = sorted(missing)
+        if max_key is not None:
+            self.max_order = [int(max_key[0]), int(max_key[1]), str(max_key[2]), str(max_key[3])]
+        if batch:
+            self.wishes.ingest(batch)
+            self.threads.ingest(batch)
+        self.frontier = frontier
+        return True
+
+    def _saved_next_check(self):
+        from .checkpoint import find_checkpoint, VIEW_THREADS
+        found = find_checkpoint(self.home, (VIEW_THREADS,))
+        if found is None:
+            return None
+        value = (found.get('data') or {}).get('next_check')
+        return float(value) if isinstance(value, (int, float)) else None
+
+    def step(self, *, force=False):
+        from .checkpoint import build_checkpoint_facts
+        from .ledger import _append_batch
+        if not self.ready or not self._advance():
+            self._install(self._replay(self.home))
+        if self.next_check is None:
+            saved = self._saved_next_check()
+            self.next_check = saved if saved is not None else time.time() + 86400
+        threads, wishes = self.threads, self.wishes
+        t_due = bool(threads.dirty) and (force or threads.count - self.last >= 200)
+        w_due = (wishes.count > self.wishes_last
+                 and ((force and self.wishes_last == 0)
+                      or wishes.count - self.wishes_last >= WISHES_BATCH))
+        if not (t_due or w_due or self.schedule_dirty):
+            return
+        facts = build_checkpoint_facts(
+            self.home, threads, wishes, frontier=self.frontier,
+            max_order_value=self.max_order, missing=self.missing, next_check=self.next_check)
+        _append_batch(self.home, facts)
+        self.last = threads.count
+        self.wishes_last = wishes.count
+        threads.dirty.clear()
         self.schedule_dirty = False
 
     def audit(self):
@@ -442,7 +449,7 @@ class Checkpointer:
 def check(home, *, repair=True, commit=None):
     """Check checkpointed views against a full row-zero replay."""
     from dataclasses import asdict
-    from brr.daemon2.facts import union
+    from brr.daemon2.facts import union as union_facts
     from .ledger import LedgerReader, append
     from .loom import _uncached_wake_choice_full
     from .spend import _allocation
@@ -450,7 +457,7 @@ def check(home, *, repair=True, commit=None):
     from .lifecycle import main_snapshot
     from .wishes import wishes
     from .wishviews import WishState, RELEVANT
-    from .checkpoint import Fallback, load_views
+    from .checkpoint import Fallback, load_views, frontier_from_streams, max_order as max_order_of
     reader = LedgerReader()
     facts = reader.refresh(home)
     current = read(facts)
@@ -467,7 +474,7 @@ def check(home, *, repair=True, commit=None):
                    != _allocation(rows, thread, parents, writers, 1000)):
             errors.append(thread)
     oracle = wishes(list(facts))
-    fresh = WishState().ingest(union([f for f in rows if f.kind in RELEVANT]))
+    fresh = WishState().ingest(union_facts([f for f in rows if f.kind in RELEVANT]))
     wishes_errors = []
     try:
         loaded = load_views(home)
@@ -484,24 +491,18 @@ def check(home, *, repair=True, commit=None):
     if (errors or wishes_errors) and repair:
         # Repair writes the independent row-zero states with the frontier this
         # reader just scanned. No stale checkpoint is folded forward.
-        # ``replay`` already holds the row-zero thread states; copy them and
-        # rebuild digest/count over the full canonical relevant prefix.
+        from .checkpoint import build_checkpoint_facts
         fresh_replay = ThreadViews()
-        fresh_replay.digest = hashlib.sha256()
-        fresh_replay.count = 0
-        fresh_replay.states = deepcopy(replay.states)
-        fresh_replay.bodies = deepcopy(replay.bodies)
-        fresh_replay.offset = len(facts)
-        fresh_replay.dirty = set(replay.states)
-        # Recompute count/digest as the Checkpointer path does.
-        relevant = [f for f in facts if f.kind in KINDS]
-        for fact in relevant:
-            fresh_replay.count += 1
-            fresh_replay.digest.update(encoded(fact))
-        fact = checkpoint_fact(home, reader, fresh_replay, fresh, time.time() + 86400)
-        if fact is None:
-            fact = replay.checkpoint(home)
-        (commit or (lambda row: append(home, row)))(fact)
+        fresh_replay.ingest(rows)
+        clean = build_checkpoint_facts(
+            home, fresh_replay, fresh,
+            frontier=frontier_from_streams(reader.streams, home.root / 'ledger' / 'facts') or [],
+            max_order_value=max_order_of(facts),
+            missing=sorted(getattr(facts, 'missing', ()) or ()),
+            next_check=time.time() + 86400)
+        emit = commit or (lambda row: append(home, row))
+        for fact in clean:
+            emit(fact)
     return {'views': ['thread-reads', 'wishes'], 'threads': len(replay.states),
             'mismatched_threads': errors, 'mismatched_wishes': wishes_errors,
             'repaired': bool((errors or wishes_errors) and repair)}
