@@ -205,6 +205,7 @@ def test_a_body_on_an_install_that_never_held_the_lease_is_refused(pair):
 def test_receipt_survives_delayed_route_and_replays_committed_transport(
         pair, monkeypatch, capsys):
     import time
+    from types import SimpleNamespace
 
     from brr.loom.runtime import speak as transport
     from brr.loom.runtime.__main__ import main
@@ -230,7 +231,14 @@ def test_receipt_survives_delayed_route_and_replays_committed_transport(
     def interrupted(*args, **kwargs):
         raise SystemExit("lose process before ledger receipt")
 
+    def connector_with_platform_id(*args, **kwargs):
+        result = subprocess.run(*args, **kwargs)
+        assert result.returncode == 0
+        result.stdout = json.dumps({"ids": ["platform-1"]})
+        return result
+
     with monkeypatch.context() as patch:
+        patch.setattr(transport, "subprocess", SimpleNamespace(run=connector_with_platform_id))
         patch.setattr(transport, "append", interrupted)
         with pytest.raises(SystemExit, match="before ledger receipt"):
             transport.speak(home, router.lease, key, "Answer", channel=CHANNEL,
@@ -239,7 +247,9 @@ def test_receipt_survives_delayed_route_and_replays_committed_transport(
     assert collect(room, key, now=now).state == "routed"
 
     restarted = _router(home, router.gate.clock.now + PAST)
-    restarted.speak_out(restarted.begin_tick(read_facts(home)))
+    facts = restarted.begin_tick(read_facts(home))
+    assert restarted.armed()
+    restarted.speak_out(facts)
     restarted.speak_out(read_facts(home))
     assert [row["key"] for row in _sent(home)] == [key]
 
@@ -248,5 +258,5 @@ def test_receipt_survives_delayed_route_and_replays_committed_transport(
     assert receipt["id"] == key
     assert receipt["state"] == "confirmed"
     assert receipt["transport_state"] == "sent"
-    assert receipt["platform_ids"]
+    assert receipt["platform_ids"] == ["platform-1"]
     assert receipt["visibility"] == "unknown"
