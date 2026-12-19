@@ -27,10 +27,12 @@ this module does not remove them.
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import os
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import time
@@ -260,21 +262,27 @@ def read_claim(home: Home, meta: dict) -> dict:
 
 
 def _create_claim(home: Home, meta: dict, claim: dict) -> bool:
+    """Create the run's claim exclusively; False when one exists, OSError when the write fails."""
     path = _claim_path(home, meta)
     try:
         fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
-    except (FileExistsError, OSError):
+    except FileExistsError:
         return False
-    with os.fdopen(fd, "w") as handle:
-        handle.write(json.dumps(claim, sort_keys=True) + "\n")
+    try:
+        with os.fdopen(fd, "w") as handle:
+            handle.write(json.dumps(claim, sort_keys=True) + "\n")
+    except OSError:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
     return True
 
 
 def _replace_claim(home: Home, meta: dict, claim: dict) -> None:
-    try:
-        atomic_write(_claim_path(home, meta), json.dumps(claim, sort_keys=True) + "\n")
-    except OSError:
-        pass
+    """Replace an existing claim. An OSError propagates: a failed write never reports ownership."""
+    atomic_write(_claim_path(home, meta), json.dumps(claim, sort_keys=True) + "\n")
 
 
 def claim_body_alive(home: Home, claim: dict) -> bool:
@@ -288,18 +296,32 @@ def claim_body_alive(home: Home, claim: dict) -> bool:
         return False
 
 
-def claim_hook(home: Home, meta: dict, strand: str, gen: int) -> str:
-    """A live hook takes a run to report. One of ``new``, ``same``, ``notice``, ``done``, ``busy``."""
+def _under_claim_lock(home: Home, meta: dict, decide) -> str:
+    """Run ``decide`` under the run's exclusive claim lock; any OSError is ``busy``, never ownership."""
+    here = folder(home, str(meta.get("id") or ""))
+    if not here.is_dir():
+        return "busy"
+    try:
+        with (here / "claim.lock").open("a") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            try:
+                return decide()
+            finally:
+                fcntl.flock(handle, fcntl.LOCK_UN)
+    except OSError:
+        return "busy"
+
+
+def _take_claim(home: Home, meta: dict, claim: dict, same: tuple[str, int] | None) -> str:
     if delivered(home, meta):
         return "done"
-    claim = {"by": "hook", "strand": strand, "gen": gen, "at": time.time()}
     if _create_claim(home, meta, claim):
         return "new"
     current = read_claim(home, meta)
     if current.get("by") == "notice":
         return "notice"
     if current.get("by") == "hook":
-        if current.get("strand") == strand and current.get("gen") == gen:
+        if same is not None and current.get("strand") == same[0] and current.get("gen") == same[1]:
             return "same"
         if claim_body_alive(home, current):
             return "busy"
@@ -309,23 +331,16 @@ def claim_hook(home: Home, meta: dict, strand: str, gen: int) -> str:
     return "new"
 
 
+def claim_hook(home: Home, meta: dict, strand: str, gen: int) -> str:
+    """A live hook takes a run to report. One of ``new``, ``same``, ``notice``, ``done``, ``busy``."""
+    claim = {"by": "hook", "strand": strand, "gen": gen, "at": time.time()}
+    return _under_claim_lock(home, meta, lambda: _take_claim(home, meta, claim, (strand, gen)))
+
+
 def claim_notice(home: Home, meta: dict) -> str:
     """The loom takes a run to wake the thread with. One of ``new``, ``notice``, ``done``, ``busy``."""
-    if delivered(home, meta):
-        return "done"
     claim = {"by": "notice", "at": time.time()}
-    if _create_claim(home, meta, claim):
-        return "new"
-    current = read_claim(home, meta)
-    if current.get("by") == "notice":
-        return "notice"
-    if current.get("by") == "hook":
-        if claim_body_alive(home, current):
-            return "busy"
-        _replace_claim(home, meta, claim)
-        return "new"
-    _replace_claim(home, meta, claim)
-    return "new"
+    return _under_claim_lock(home, meta, lambda: _take_claim(home, meta, claim, None))
 
 
 # --- the loom's observer -------------------------------------------------
@@ -482,55 +497,82 @@ def main(argv: list[str]) -> int:
         command = args.command[1:]
         from .config import load_config
         limit = int(load_config(home.root).run_limit)
-        if limit:
-            running = in_flight(home, thread)
-            if len(running) >= limit:
-                rows = "\n".join(f"  {meta['id']} · {meta.get('name', '')} · exit {meta.get('exit')}"
-                                 for meta in running)
-                raise ValueError(
-                    f"at most {limit} runs in flight on thread {thread} (run_limit); running:\n{rows}\n"
-                    "wait for one to end, or stop one: brnrd runtime run --stop <id>")
-        rid = "r-" + mint(10)
         root = home.root / "loom" / "jobs"
         root.mkdir(parents=True, exist_ok=True)
-        here = root / rid
-        here.mkdir(parents=True, exist_ok=False)
-        log, exit_path = here / "output.log", here / "exit"
-        name = " ".join((args.name or Path(command[0]).name).split())
-        heavy = gate.heavy(shlex.join(command), gate.patterns(home.root)) if gate.limit(home.root) > 0 else None
-        if heavy:
-            take = gate.invocation(home.root, f"{heavy} from {by.removeprefix('strand:')}", "$$")
-            script = ["/bin/sh", "-c", _GATED, "brnrd run", str(exit_path), take]
-        else:
-            script = ["/bin/sh", "-c", _RUN, "brnrd run", str(exit_path)]
-        # A run outlives the call that started it, so a slot that call holds is not its own.
-        env = {k: v for k, v in os.environ.items() if k != gate.HELD}
-        with log.open("wb") as stream:
-            proc = subprocess.Popen(
-                [*script, *command],
-                stdin=subprocess.PIPE, stdout=stream, stderr=subprocess.STDOUT,
-                start_new_session=True, bufsize=0, env=env,
-            )
-        meta = {
-            "id": rid, "name": name, "command": shlex.join(command), "thread": thread,
-            "strand": by.removeprefix("strand:"), "by": by, "install": home.install_id(),
-            "log": str(log), "exit": str(exit_path), "started": _now(),
-            "cwd": os.getcwd(), "pid": proc.pid, "heavy": heavy,
-        }
-        # The record is on disk and in the ledger before the child is released.
-        atomic_write(here / "run.json", json.dumps(meta, sort_keys=True) + "\n")
-        with proc.stdin:
-            append(home, Fact(kind="run", by=by, id="run:" + rid, data={
-                "id": rid, "thread": thread, "strand": meta["strand"], "name": name,
-                "command": meta["command"], "pid": proc.pid, "install": meta["install"],
-                "log": meta["log"], "exit": meta["exit"], "started": meta["started"],
-                "heavy": heavy,
-            }))
+        proc = None
+        here = None
+        # The cap check and the reservation are one critical section: a second
+        # client waits on this lock until the first run is on disk and in the ledger.
+        with (root / ".limit.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
             try:
-                proc.stdin.write(b"start\n")
-            except BrokenPipeError:
-                # The record is already durable. The observer reports the death.
-                pass
+                if limit:
+                    running = in_flight(home, thread)
+                    if len(running) >= limit:
+                        rows = "\n".join(f"  {meta['id']} · {meta.get('name', '')} · exit {meta.get('exit')}"
+                                         for meta in running)
+                        raise ValueError(
+                            f"at most {limit} runs in flight on thread {thread} (run_limit); running:\n{rows}\n"
+                            "wait for one to end, or stop one: brnrd runtime run --stop <id>")
+                rid = "r-" + mint(10)
+                here = root / rid
+                here.mkdir(parents=True, exist_ok=False)
+                log, exit_path = here / "output.log", here / "exit"
+                name = " ".join((args.name or Path(command[0]).name).split())
+                heavy = (gate.heavy(shlex.join(command), gate.patterns(home.root))
+                         if gate.limit(home.root) > 0 else None)
+                if heavy:
+                    take = gate.invocation(home.root, f"{heavy} from {by.removeprefix('strand:')}", "$$")
+                    script = ["/bin/sh", "-c", _GATED, "brnrd run", str(exit_path), take]
+                else:
+                    script = ["/bin/sh", "-c", _RUN, "brnrd run", str(exit_path)]
+                # A run outlives the call that started it, so a slot that call holds is not its own.
+                env = {k: v for k, v in os.environ.items() if k != gate.HELD}
+                with log.open("wb") as stream:
+                    proc = subprocess.Popen(
+                        [*script, *command],
+                        stdin=subprocess.PIPE, stdout=stream, stderr=subprocess.STDOUT,
+                        start_new_session=True, bufsize=0, env=env,
+                    )
+                meta = {
+                    "id": rid, "name": name, "command": shlex.join(command), "thread": thread,
+                    "strand": by.removeprefix("strand:"), "by": by, "install": home.install_id(),
+                    "log": str(log), "exit": str(exit_path), "started": _now(),
+                    "cwd": os.getcwd(), "pid": proc.pid, "heavy": heavy,
+                }
+                # The record is on disk and in the ledger before the child is released.
+                atomic_write(here / "run.json", json.dumps(meta, sort_keys=True) + "\n")
+                with proc.stdin:
+                    append(home, Fact(kind="run", by=by, id="run:" + rid, data={
+                        "id": rid, "thread": thread, "strand": meta["strand"], "name": name,
+                        "command": meta["command"], "pid": proc.pid, "install": meta["install"],
+                        "log": meta["log"], "exit": meta["exit"], "started": meta["started"],
+                        "heavy": heavy,
+                    }))
+                    try:
+                        proc.stdin.write(b"start\n")
+                    except BrokenPipeError:
+                        # The record is already durable. The observer reports the death.
+                        pass
+            except BaseException:
+                if proc is not None:
+                    try:
+                        proc.stdin.close()
+                    except Exception:  # noqa: BLE001 - closing an already-broken pipe
+                        pass
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except OSError:
+                        pass
+                    try:
+                        proc.wait(timeout=1)
+                    except Exception:  # noqa: BLE001 - a failed cleanup never hides the cause
+                        pass
+                if here is not None:
+                    shutil.rmtree(here, ignore_errors=True)
+                raise
+            finally:
+                fcntl.flock(lock, fcntl.LOCK_UN)
         print(f"run: {rid}\npid: {proc.pid}\nlog: {log}\nexit: {exit_path}")
         return 0
     except (OSError, ValueError, RuntimeError) as exc:

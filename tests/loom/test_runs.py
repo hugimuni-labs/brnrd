@@ -8,6 +8,7 @@ responses never consuming a completion.
 import json
 import os
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -347,4 +348,123 @@ def test_the_boundary_lists_runs_in_flight_and_a_post_does_not_repeat_the_line(l
         assert jack.execute("post", seat, "{}") == "", "the runs line is not news"
     finally:
         release.touch()
+        _kill(pid)
+
+
+def test_two_clients_racing_for_one_run_slot_start_only_one(ledger, tmp_path, monkeypatch):
+    from brr.loom.runtime.config import load_config
+    home, seat = ledger
+    seat = _seat(home, seat, monkeypatch)
+    config = home.root / "loom" / "config.toml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    with config.open("a") as handle:
+        handle.write("\nrun_limit = 1\n")
+    assert load_config(home.root).run_limit == 1
+    release = tmp_path / "release"
+    script = ("import pathlib, sys, time\n"
+              "print('started', flush=True)\n"
+              "while not pathlib.Path(sys.argv[1]).exists(): time.sleep(0.02)\n")
+    root = Path(__file__).resolve().parents[2]
+    args = [sys.executable, "-m", "brr.loom.runtime", "run", "--room", str(seat), "--name", "race",
+            "--", sys.executable, "-c", script, str(release)]
+    barrier = threading.Barrier(2)
+    results = [None, None]
+
+    def go(index):
+        barrier.wait()
+        results[index] = subprocess.run(args, capture_output=True, text=True,
+                                        env=os.environ.copy(), cwd=str(root))
+
+    threads = [threading.Thread(target=go, args=(index,)) for index in range(2)]
+    pid = None
+    try:
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(30)
+        wins = [r for r in results if r is not None and r.returncode == 0]
+        losses = [r for r in results if r is not None and r.returncode != 0]
+        assert len(wins) == 1, [(r.returncode, r.stdout, r.stderr) for r in results]
+        assert len(losses) == 1
+        assert "at most 1 runs in flight" in losses[0].stderr + losses[0].stdout
+        info = _parse(wins[0].stdout)
+        rid, pid = info["run"].strip(), int(info["pid"])
+        wait_until(lambda: "started" in Path(info["log"]).read_text(), 10, "winner did not run")
+        facts = [f for f in read_facts(home) if f.kind == "run"]
+        assert len(facts) == 1 and facts[0].data["id"] == rid
+    finally:
+        release.touch()
+        if pid is not None:
+            _kill(pid)
+
+
+def test_one_winner_across_observer_and_hook_on_a_stale_claim(ledger, tmp_path, monkeypatch):
+    home, seat = ledger
+    seat = _seat(home, seat, monkeypatch)
+    out = command(home, seat, "run", "--name", "stale", "--",
+                  sys.executable, "-c", "print('done', flush=True)\n")
+    info = _parse(out)
+    rid, pid = info["run"].strip(), int(info["pid"])
+    meta = runs.read_meta(home, rid)
+    _wait_result(home, rid)
+    claim_path = runs.folder(home, rid) / "claim"
+    delivered = runs.folder(home, rid) / "delivered"
+    monkeypatch.setattr(runs, "claim_body_alive", lambda home_, claim: claim.get("strand") == "s-live")
+    try:
+        for _ in range(5):
+            claim_path.write_text(json.dumps({"by": "hook", "strand": "s-dead", "gen": 1, "at": 0}) + "\n")
+            delivered.unlink(missing_ok=True)
+            barrier = threading.Barrier(2)
+            got = {}
+
+            def hook():
+                barrier.wait()
+                got["hook"] = runs.claim_hook(home, meta, "s-live", 7)
+
+            def notice():
+                barrier.wait()
+                got["notice"] = runs.claim_notice(home, meta)
+
+            threads = [threading.Thread(target=hook), threading.Thread(target=notice)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(10)
+            winners = [who for who, verdict in got.items() if verdict == "new"]
+            assert len(winners) == 1, got
+            assert all(verdict in {"new", "same", "notice", "busy", "done"} for verdict in got.values())
+    finally:
+        _kill(pid)
+
+
+def test_a_failed_claim_write_never_reports_ownership(ledger, tmp_path, monkeypatch):
+    home, seat = ledger
+    seat = _seat(home, seat, monkeypatch)
+    out = command(home, seat, "run", "--name", "failwrite", "--",
+                  sys.executable, "-c", "print('x', flush=True)\n")
+    info = _parse(out)
+    rid, pid = info["run"].strip(), int(info["pid"])
+    meta = runs.read_meta(home, rid)
+    try:
+        _wait_result(home, rid)
+        claim_path = runs.folder(home, rid) / "claim"
+        with monkeypatch.context() as patch:
+            def broken(*args, **kwargs):
+                raise OSError("disk full")
+
+            patch.setattr(runs, "_create_claim", broken)
+            assert runs.claim_hook(home, meta, seat.name, 1) == "busy"
+            assert runs.claim_notice(home, meta) == "busy"
+        assert not claim_path.exists(), "a failed create leaves no claim behind"
+        stale = json.dumps({"by": "hook", "strand": "s-dead", "gen": 1, "at": 0}) + "\n"
+        claim_path.write_text(stale)
+        with monkeypatch.context() as patch:
+            def broken_replace(*args, **kwargs):
+                raise OSError("read-only")
+
+            patch.setattr(runs, "_replace_claim", broken_replace)
+            assert runs.claim_notice(home, meta) == "busy"
+            assert runs.claim_hook(home, meta, seat.name, 1) == "busy"
+        assert claim_path.read_text() == stale, "a failed takeover leaves the stale claim"
+    finally:
         _kill(pid)
