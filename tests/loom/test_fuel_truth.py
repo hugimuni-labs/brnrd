@@ -206,3 +206,24 @@ def test_probe_budgets_are_raised_for_claude_and_codex(monkeypatch):
     with pytest.raises(SystemExit):
         runpy.run_path(str(script), run_name="__main__")
     assert calls and calls[0]["timeout_seconds"] == 12
+
+
+def test_copilot_credits_reach_resident_and_board(tmp_path):
+    home = Home(tmp_path)
+    now = time.time()
+    reset = datetime.fromtimestamp(now + 86400, timezone.utc)
+    _reading(tmp_path, "copilot", {
+        "at": now,
+        "windows": [{"name": "month", "left_pct": 99.8, "ai_credit_total": 200,
+                     "resets_at": reset.isoformat()}],
+    })
+    assert usage.shell_fuels(home)["copilot"] == (
+        f"≈199.6 / 200 AI credits left · resets {reset:%Y-%m-%d %H:%MZ}"
+    )
+    row, = snapshot._fuel(home, {}, 10)
+    assert row["state"] == "ok" and row["read_at"] == snapshot._iso(now)
+    assert row["gauges"] == [{
+        "window": "month", "left_pct": 99.8, "ai_credit_total": 200,
+        "resets_at": snapshot._iso(reset.isoformat()),
+    }]
+    assert "pace" not in row

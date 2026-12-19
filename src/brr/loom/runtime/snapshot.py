@@ -238,6 +238,7 @@ def _fuel(home: Home, cores: dict[str, list[str]], floor: float, facts=None) -> 
                     found.append(row)
                 continue
             gauges = [{"window": w["name"], "left_pct": w["left_pct"],
+                       **({"ai_credit_total": w["ai_credit_total"]} if "ai_credit_total" in w else {}),
                        **({"resets_at": _iso(w["resets_at"])} if w.get("resets_at") else {})}
                       for w in windows]
             pace = session_pace_line(session_pace(payload))

@@ -370,9 +370,9 @@ print(json.dumps({{"cwd": os.getcwd(), "argv": sys.argv[1:],
             assert "matcher" not in handler
 
 
-def _usage(tmp_path, monkeypatch, *, copilot_home=None, token=None, config=None):
+def _usage(tmp_path, monkeypatch, *, copilot_home=None, token=None, config=None, program="#!/bin/sh\nexit 0\n"):
     stub = tmp_path / "copilot"
-    stub.write_text("#!/bin/sh\nexit 0\n")
+    stub.write_text(program)
     stub.chmod(0o755)
     monkeypatch.setenv("BRNRD_COPILOT_BIN", str(stub))
     home = tmp_path / "home"
@@ -396,7 +396,7 @@ def _usage(tmp_path, monkeypatch, *, copilot_home=None, token=None, config=None)
 def test_usage_is_unmetered_when_signed_in_by_token(tmp_path, monkeypatch):
     usage = _usage(tmp_path, monkeypatch, token="person-token")
     assert usage["state"] == "unmetered" and usage["windows"] == []
-    assert "small monthly allowance GitHub does not publish" in usage["reason"]
+    assert "no active AI credit entitlement" in usage["reason"]
 
 
 def test_usage_reports_not_signed_in(tmp_path, monkeypatch):
@@ -429,3 +429,55 @@ def test_signed_in_three_states(tmp_path):
     copilot_home.mkdir()
     (copilot_home / "config.json").write_text(good.read_text())
     assert copilot_body.signed_in(env={"COPILOT_HOME": str(copilot_home)}) is True
+
+
+def test_usage_reads_account_quota(tmp_path, monkeypatch):
+    reset = "2099-01-01T00:00:00Z"
+    result = {"quotaSnapshots": {
+        "chat": {"tokenBasedBilling": True, "hasQuota": True, "entitlementRequests": 200,
+                 "usedRequests": 0, "remainingPercentage": 99.8, "resetDate": reset},
+        "completions": {"entitlementRequests": 9000},
+        "premium_interactions": {"entitlementRequests": 0},
+    }}
+    stub = f"""#!{sys.executable}
+import json, os, sys
+assert sys.argv[1:] == ["--headless", "--no-auto-update", "--stdio"]
+assert "GH_TOKEN" not in os.environ and "GITHUB_TOKEN" not in os.environ
+header = sys.stdin.buffer.readline()
+assert sys.stdin.buffer.readline() == b"\\r\\n"
+request = json.loads(sys.stdin.buffer.read(int(header.split()[1])))
+assert request == {{"jsonrpc": "2.0", "id": 1, "method": "account.getQuota", "params": {{}}}}
+response = json.dumps({{"jsonrpc": "2.0", "id": 1, "result": {result!r}}}).encode()
+sys.stdout.buffer.write(b"Content-Length: %d\\r\\n\\r\\n" % len(response) + response)
+sys.stdout.buffer.flush()
+sys.stdin.buffer.read()
+"""
+    payload = _usage(tmp_path, monkeypatch, token="person-token", program=stub)
+    assert payload["windows"] == [{
+        "name": "month", "left_pct": 99.8, "ai_credit_total": 200,
+        "resets_at": "2099-01-01T00:00:00+00:00",
+    }]
+
+
+@pytest.mark.parametrize("override", [
+    {"tokenBasedBilling": False}, {"hasQuota": False}, {"unlimited": True},
+    {"entitlementRequests": 0}, {"entitlementRequests": True},
+    {"remainingPercentage": 101}, {"remainingPercentage": "99.8"},
+    {"resetDate": "2000-01-01T00:00:00Z"}, {"resetDate": "2099-01-01T00:00:00"},
+])
+def test_credit_window_rejects_ambiguous_or_invalid_quota(override):
+    from brr.copilot_quota import credit_window
+
+    chat = {"tokenBasedBilling": True, "hasQuota": True, "entitlementRequests": 200,
+            "remainingPercentage": 99.8, "resetDate": "2099-01-01T00:00:00Z", **override}
+    assert credit_window({"quotaSnapshots": {"chat": chat}}, 1797638400) is None
+
+
+@pytest.mark.parametrize("program", ["sleep 30", "yes x"])
+def test_account_quota_bounds_silent_and_noisy_cli(tmp_path, program):
+    from brr.copilot_quota import account_quota
+
+    exe = tmp_path / "copilot"
+    exe.write_text(f"#!/bin/sh\n{program}\n")
+    exe.chmod(0o755)
+    assert account_quota(exe, timeout=0.2) is None

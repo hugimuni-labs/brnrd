@@ -457,6 +457,9 @@ def gauge_windows(payload) -> list[dict] | None:
         row = {"name": name, "left_pct": left}
         if window.get("resets_at"):
             row["resets_at"] = window["resets_at"]
+        total = window.get("ai_credit_total")
+        if type(total) is int and 0 < total <= 2**53 - 1 and 0 <= left <= 100 and _reset(row):
+            row["ai_credit_total"] = total
         found.append(row)
     return found
 
@@ -489,6 +492,10 @@ def week_pace(window, now=None):
 
 
 def window_text(window):
+    if total := window.get("ai_credit_total"):
+        left = total * window["left_pct"] / 100
+        reset = datetime.fromtimestamp(_reset(window), timezone.utc)
+        return f"≈{left:.1f}".removesuffix(".0") + f" / {total} AI credits left · resets {reset:%Y-%m-%d %H:%MZ}"
     text = f"{window['name']} {window['left_pct']:g}%"
     pace = week_pace(window) if window['name'] == 'week' else None
     if pace is not None:
