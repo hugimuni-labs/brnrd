@@ -162,7 +162,8 @@ for (const [width, height] of [
 		await card.getByRole('link', { name: 'single reply' }).waitFor();
 		assert.equal(await card.getByRole('link').getAttribute('href'), url);
 		assert.equal(await card.getByText('Closed', { exact: true }).isVisible(), true);
-		assert.equal((await chat.innerText()).includes('[single reply]('), false);
+		const chatText = await chat.innerText();
+		assert.ok(!chatText.includes('[single reply]('), chatText);
 		assert.equal(await card.locator('[data-act]').count(), 0);
 		for (const wish of assignments) {
 			const assignment = chat.locator(`[data-trace-node="${wish}"]`);

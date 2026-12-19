@@ -5,7 +5,7 @@
 	import { board } from './board.svelte.ts';
 	import { CLAMP_LINES, dayLabel, timeLabel } from '../youandme.ts';
 	import { firstWords, routedLine, routedPairs } from '../routed.ts';
-	import { byAt, dated, threadColour } from '../text.ts';
+	import { byAt, dated, stepText, threadColour } from '../text.ts';
 	import Thumbs from './Thumbs.svelte';
 	import Fold from './Fold.svelte';
 	import { replyGesture } from './reply.ts';
@@ -240,7 +240,7 @@
 	const quoted = (re: string) => {
 		const parent = answered(re);
 		const delivered = !parent?.person && receiptHeading.exec(parent?.body ?? '')?.[2];
-		const words = String(delivered || parent?.body || '')
+		const words = stepText(delivered || parent?.body || '')
 			.replace(/^ask w-[a-z0-9]{12,} from \S+?: /, '')
 			.replace(/\s+/g, ' ')
 			.trim();
@@ -265,9 +265,8 @@
 	// a handoff: a sub-wish handed to a thread, named by its thread and linked up to the parent wish it hangs from
 	const handoffLabel = (h: { thread?: string }) => (h.thread ? `handoff → ${h.thread}` : 'handoff');
 	const parentLine = (id: string) => {
-		const line = b.model?.wishes
-			.find((w) => w.wish === id)
-			?.line.replace(/\s+/g, ' ')
+		const line = stepText(b.model?.wishes.find((w) => w.wish === id)?.line ?? '')
+			.replace(/\s+/g, ' ')
 			.trim();
 		return line ? (line.length > 60 ? line.slice(0, 59).trimEnd() + '…' : line) : id;
 	};
@@ -509,7 +508,7 @@
 							class="reply ask-reply"
 							onclick={() =>
 								b.startReply(
-									{ id: askSource?.id ?? node.wish!, body: node.line },
+									{ id: askSource?.id ?? node.wish!, body: stepText(node.line) },
 									askSource
 										? 'inbox'
 										: (b.model?.wishes.find((wish) => wish.wish === node.wish)?.thread ?? 'inbox')
