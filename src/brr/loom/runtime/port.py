@@ -783,7 +783,8 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
                triage: tuple[str, str] | None = None, receipt: bool = False,
                may_deliver: bool = False, page: tuple[str, str] | None = None,
                without: str | None = None, not_answer: tuple[str, ...] | list[str] | None = None,
-               notification: tuple[str, str] | None = None) -> str:
+               notification: tuple[str, str] | None = None,
+               delivery_receipt: str | None = None) -> str:
     """Write one letter (or note) into port/out, with the wish stamps it carries.
 
     ``receipt`` is the loom's own letter for a verified delivery (verbs_wishes): its words are
@@ -1211,6 +1212,8 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         "kind": "note" if note is not None else "letter",
         "id": letter_id, "to": to, "from": sender,
     }
+    if delivery_receipt:
+        fields["delivery_receipt"] = delivery_receipt
     if notification is not None:
         fields["notification_kind"], fields["notification_ref"] = notification
     if is_channel(to) and note is None and captured is not None:
@@ -1546,7 +1549,7 @@ def _words(value) -> tuple:
     return tuple(value.split()) if isinstance(value, str) else tuple(value or ())
 
 
-def answered(room: Path) -> set[str]:
+def answered(room: Path, *, strict=False) -> set[str]:
     """Letter ids a reply or note from this strand already answers, drained or not.
 
     The loom drains port/out on its tick and regenerates the boundary later; in
@@ -1562,13 +1565,15 @@ def answered(room: Path) -> set[str]:
         try:
             fields = parse_frontmatter(path.read_text())
         except (PortError, OSError):
+            if strict:
+                raise
             continue
         if fields.get("kind") in {"letter", "note"} and fields.get("re"):
             found.add(fields["re"])
-    return found | _ledger_answered(room)
+    return found | (_ledger_answered(room, strict=True) if strict else _ledger_answered(room))
 
 
-def _ledger_answered(room: Path) -> set[str]:
+def _ledger_answered(room: Path, *, strict=False) -> set[str]:
     """Letter ids this strand's drained letters and notes name in ``re``.
 
     Only the strand's own file, and only lines that carry a ``re``: a stop
@@ -1583,6 +1588,8 @@ def _ledger_answered(room: Path) -> set[str]:
         try:
             lines = path.read_text().splitlines()
         except OSError:
+            if strict:
+                raise
             continue
         for line in lines:
             if '"re"' not in line:
@@ -1590,6 +1597,8 @@ def _ledger_answered(room: Path) -> set[str]:
             try:
                 row = json.loads(line)
             except ValueError:
+                if strict:
+                    raise
                 continue
             ref = (row.get("data") or {}).get("re")
             if row.get("kind") in {"letter", "note"} and row.get("by") == by and isinstance(ref, str) and ref:
@@ -1697,6 +1706,8 @@ def fact_from_port(fm: dict[str, str], strand: str, gen: int | None,
             if room is not None:
                 _blob_of(home_of_room(Path(room)).root, fm["attach"])
             data["attach"] = fm["attach"]
+        if fm.get("delivery_receipt"):
+            data["delivery_receipt"] = fm["delivery_receipt"]
         if fm.get("page_url") and fm.get("page_name"):
             data["page"] = {"url": fm["page_url"], "name": fm["page_name"]}
         if fm.get("reincarnate"):

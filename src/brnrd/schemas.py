@@ -578,6 +578,7 @@ class LoomPresenceIn(BaseModel):
     letters: list[LoomPresenceLetter] = Field(default_factory=list)
     letters_more: int | None = None
     wait: str | None = None
+    starting: str | None = None
 
 
 class LoomFuelGaugeIn(BaseModel):

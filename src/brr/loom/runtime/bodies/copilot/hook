@@ -6,6 +6,13 @@ Copilot's own keys (path, file_text, old_str, new_str), and its replies are
 top-level keys rather than Claude's hookSpecificOutput. updatedInput cannot be
 honored by Copilot hooks, so the jack's rewrites are ignored and only the
 allow/deny decision and additionalContext cross back.
+
+MCP tools are not denied here: their Copilot names are normalised to the
+jack's ``mcp__<server>__<tool>`` shape and the call goes to the jack, where
+mark.py's mcp__ rule asks for its one-shot mark (``brnrd runtime mark``)
+before the call runs. The person's own MCP servers and Copilot's built-in
+GitHub servers take the same rule, so nothing acts on the stored login
+unmarked.
 """
 
 import json
@@ -27,6 +34,61 @@ EVENTS = {
     "PostToolUseFailure": "post",
     "Stop": "stop",
 }
+
+
+#: Copilot's own tools: no hyphen, so a hyphenated name is an MCP server's.
+COPILOT_TOOLS = frozenset({
+    "bash", "read_bash", "stop_bash", "list_bash", "view", "create", "edit",
+    "grep", "glob", "task", "skill", "sql", "session_store_sql",
+    "read_agent", "list_agents", "write_agent", "web_fetch", "web_search",
+    "fetch_copilot_cli_documentation", "run_dynamic_workflow",
+    "dynamic_workflows_manage",
+    # Claude-named forms Copilot sends to Claude Code-named hooks.
+    "Bash", "Read", "Write", "Edit", "Grep", "Glob", "Task",
+    "WebFetch", "WebSearch", "NotebookEdit", "MultiEdit",
+})
+
+
+def is_mcp_tool(tool_name):
+    """True when the tool belongs to an MCP server rather than Copilot's own set.
+
+    Copilot names an MCP server's tools '<server>-<tool>'. Probed on CLI
+    1.0.127 offline (BYOK): a local server 'probe' exposing 'echo_probe'
+    arrives at PreToolUse and PostToolUse as 'probe-echo_probe', and one
+    named 'probe-srv' as 'probe-srv-echo_probe'; Copilot's built-in GitHub
+    servers (github-mcp-server, githubiq) take the same shape. Its own tools
+    are plain names (bash, view, create, edit, grep, glob, task, skill, ...)
+    or Claude-named forms (Bash, Read, Write, ...), none hyphenated; any
+    other separator or an mcp__ prefix is MCP-shaped too.
+    """
+    if not isinstance(tool_name, str):
+        return False
+    name = tool_name.strip()
+    if not name or name in COPILOT_TOOLS:
+        return False
+    if name.startswith("mcp__") or name.lower().startswith(("github-mcp-server", "githubiq")):
+        return True
+    return "-" in name or any(sep in name for sep in ("__", "/", "\\", ":", "("))
+
+
+def mcp_tool_name(tool_name):
+    """The jack's name for a Copilot MCP tool: 'mcp__<server>__<tool>'.
+
+    mark.py's rule only knows names starting ``mcp__``. Copilot joins the
+    server and tool with '-'; server names may contain hyphens
+    (github-mcp-server, probe-srv) and the tools observed carry underscores,
+    so split at the last hyphen. Names already ``mcp__``-shaped stay as they
+    are; other MCP shapes keep their text after an ``mcp__`` prefix.
+    """
+    if not is_mcp_tool(tool_name):
+        return tool_name
+    name = tool_name.strip()
+    if name.startswith("mcp__"):
+        return name
+    server, sep, tool = name.rpartition("-")
+    if not sep or not server or not tool:
+        return "mcp__" + name
+    return f"mcp__{server}__{tool}"
 
 
 def normalize_input(tool_input):
@@ -54,7 +116,7 @@ def jack_payload(name, native):
         payload["hook_event_name"] = name
         tool_name = native.get("tool_name")
         tool_name = TOOL_NAMES.get(tool_name, tool_name)
-        payload["tool_name"] = tool_name
+        payload["tool_name"] = mcp_tool_name(tool_name)
         payload["tool_input"] = normalize_input(native.get("tool_input"))
         if name in {"PostToolUse", "PostToolUseFailure"}:
             result = native.get("tool_result")

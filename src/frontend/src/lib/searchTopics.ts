@@ -1,3 +1,5 @@
+import { INSTALL_LINE } from './install.ts';
+
 export type SearchTopicSection = {
 	heading: string;
 	paragraphs: string[];
@@ -30,7 +32,7 @@ export const SEARCH_TOPICS: SearchTopic[] = [
 				heading: '1. Set up the machine',
 				paragraphs: [
 					'Install git and sign in to Claude Code (claude) or Codex (codex) on the machine that will do the work. Run the following in a terminal.',
-					'curl -fsSL https://brnrd.dev/install | sh',
+					INSTALL_LINE,
 					'Then run brnrd setup, choose your coding tool, and pair the place you want to send the job from, such as Telegram. If the shell cannot find brnrd after install, open a new terminal and try again.',
 					'From the project checkout, run brnrd add. For a GitHub pull request, use a checkout with a GitHub origin and sign in to gh on that machine with access to push a branch and open a pull request.',
 					'Plug the machine in and turn off automatic system sleep for the night. Leave a laptop lid open. The display can go dark, and you can close the terminal once setup is complete.'
@@ -199,7 +201,7 @@ export const SEARCH_TOPICS: SearchTopic[] = [
 				heading: '1. Set up the computer',
 				paragraphs: [
 					'Install git and sign in to Claude Code (claude) or Codex (codex) on the computer that will do the work. Then install brnrd in a terminal.',
-					'curl -fsSL https://brnrd.dev/install | sh',
+					INSTALL_LINE,
 					'Run brnrd setup and choose your coding tool. Then connect Telegram, in one of two ways: through brnrd.dev, which is the paid part, or with a Telegram bot of your own, which is free and needs a token from @BotFather.',
 					'In each project you want it to work on, run brnrd add from the project folder. For pull requests, the checkout needs a GitHub origin, and gh must be signed in with access to push a branch and open a pull request.'
 				]

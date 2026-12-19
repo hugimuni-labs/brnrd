@@ -469,7 +469,7 @@ def cmd_wish(args):
             return 1
         if actions and kind == "wish.result" and by.startswith("strand:"):
             if args.deliver:
-                _tell_delivered(home, args, wishes(facts)[args.id], data, thread)
+                _tell_delivered(home, args, wishes(facts)[args.id], data, thread, fact.id)
             _declare(args, "result")
         elif actions and kind == "wish.read" and by.startswith("strand:") and "wait" in data:
             _declare(args, "park")
@@ -989,7 +989,7 @@ def _in_chat(home, ref: str, chat: str) -> bool:
     return any(chats.get(name) == chat for name in names)
 
 
-def _tell_delivered(home, args, wish, result, thread) -> None:
+def _tell_delivered(home, args, wish, result, thread, delivery_id=None) -> None:
     from .home import is_channel
     from .port import write_send
     from .verbs_loom import _room
@@ -1033,7 +1033,7 @@ def _tell_delivered(home, args, wish, result, thread) -> None:
         attach = f"{result['sha256']} {result['name']}"
     if channel:
         body += "Reply ok to accept, or say what is off.\n"
-    write_send(room, to=target, sender=strand_of_room(room), body=body, receipt=True, notification=("delivery", wish.id),
+    write_send(room, to=target, sender=strand_of_room(room), body=body, receipt=True, notification=("delivery", wish.id), delivery_receipt=delivery_id,
                **({"attach": attach} if channel and attach else {}))
     if wish.sender == "person" and not channel:
         print(f"delivered to {target.removeprefix('thread:')}, not to the person: "
