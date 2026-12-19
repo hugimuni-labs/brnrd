@@ -1452,7 +1452,8 @@ def floor_refusal(home, facts=None, *, repo=None, tip: str | None = None, extra=
 def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
              loom_part: Path | None = None, repos: Path | None = None,
              core: Path | None = None, stdout=None, stderr=None,
-             recipe: Path | None = None, sizes: Path | None = None) -> int:
+             recipe: Path | None = None, sizes: Path | None = None,
+             revision: str = "") -> int:
     """Run the self recipe and add the loom briefing and thread wishes within the wake budget.
 
     With ``core``, a recipe that knows ``LOOM_CORE`` writes the core there and
@@ -1489,7 +1490,7 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
     from .home import home_of_room
     from .ledger import read_facts
     from .wishes import insert_wishes, wake_wishes
-    section = ""
+    section = decision = ""
     goal_rows, ask_rows, queue_rows = [], [], []
     try:
         home = home_of_room(clone.parent)
@@ -1512,7 +1513,18 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
         from .queues import held_rows_for, standing_ask_rows
         from .wishes import waits_on
 
+        from .loom import _available_moves, _goal_blocker
+
         waits = waits_on(told_wishes, main)
+        moves = _available_moves(told_wishes, waits, facts, thread)
+        goal = _goal_blocker(home, told_wishes, waits, thread, facts=facts)
+        from .wishes import _short
+        current = [_short(revision.partition("; where its code lives")[0], 320),
+                   *(f"Ready {move}" for move in moves[:2]), goal]
+        if len(moves) > 2:
+            current.append(f"{len(moves) - 2} more movable · brnrd runtime wishes --thread {thread}")
+        if any(current):
+            decision = "## Current decision\n" + "\n".join(filter(None, current)) + "\n"
         goal_rows = goal_rows_for(home, thread, told_wishes, waits)
         ask_rows = standing_ask_rows(told_wishes, waits, thread, env_names)
         queue_rows = held_rows_for(told_wishes, waits, thread, home.main_thread())
@@ -1535,18 +1547,19 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
     if home is not None:
         from .notes import hands_section
         hands = hands_section(clone.parent, limit // HANDS_SHARE)
-    # What the person granted to stand, with their words (grants.standing): at most eight
-    # lines of 120 chars, never folded, so a body reads them before it says it cannot.
+    # Standing grants may concern other threads or bodies. Keep the lookup in
+    # reach without presenting an unrelated grant as authority for this work.
     grants = ""
     if home is not None:
-        from .grants import grants_section
-        grants = grants_section(facts)
+        from .grants import standing
+        if standing(facts):
+            grants = "## Grants\nCheck current scope with brnrd runtime grant --list.\n"
 
     spare = core_room(clone)
 
     def recipe_budget() -> str:
         return str(max(0, limit + spare - len(
-            (section + briefing + topics + held + grants + hands + ((cost + "\n") if cost else "")).encode("utf-8"))))
+            (section + briefing + topics + decision + held + grants + hands + ((cost + "\n") if cost else "")).encode("utf-8"))))
 
     env["LOOM_BUDGET_BYTES"] = recipe_budget()
     folded: list[str] = []
@@ -1590,7 +1603,9 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
                 section = (f"## Wishes\n[Folded {len(section.encode('utf-8'))} bytes to fit. "
                            f"Whole in brnrd runtime wishes --thread {thread}.]\n")
                 folded.append("wishes")
-            if folded:
+            if folded or decision:
+                # The decision summary also contains wish text from the folded sections.
+                decision = ""
                 env["LOOM_BUDGET_BYTES"] = recipe_budget()
                 if sizes is not None:
                     Path(sizes).unlink(missing_ok=True)
@@ -1611,10 +1626,10 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
             if core is not None and Path(core).is_file():
                 with open(core, "a", encoding="utf-8") as handle:
                     handle.write(briefing)
-                if held or grants or hands:
-                    output = insert_briefing(output, held + grants + hands)
+                if decision or held or grants or hands:
+                    output = insert_briefing(output, decision + held + grants + hands)
             else:
-                output = insert_briefing(output, briefing + held + grants + hands)
+                output = insert_briefing(output, briefing + decision + held + grants + hands)
         if proc.returncode == 0 and section:
             output = insert_wishes(output, section)
         if proc.returncode == 0 and topics:
@@ -1623,7 +1638,7 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
             output = cost + "\n" + output
         if proc.returncode == 0 and sizes is not None:
             kept = Path(core).read_text(encoding="utf-8") if core is not None and Path(core).is_file() else ""
-            generated = section + topics + grants + hands + ((cost + "\n") if cost else "")
+            generated = section + topics + decision + grants + hands + ((cost + "\n") if cost else "")
             measured = wake_sizes(
                 Path(sizes), kept + output, briefing=briefing, generated=generated, held=held, legacy_letters=legacy_letters)
             if folded:
