@@ -907,6 +907,8 @@ def _pin_fallback(facts, thread, pin, source, ending=None):
     """Two consecutive startup failures on the pin make its last working alternative eligible."""
     from .ledger import LedgerView, kind_facts
 
+    # An omitted tank and @plan both boot the subscription.
+    pin_choice = (pin[0], pin[1], pin[2] or "plan")
     history = (facts.seat_history.get(thread, ()) if isinstance(facts, LedgerView)
                else kind_facts(facts, "lease", "attempt.ended"))
     ends = {}
@@ -929,14 +931,15 @@ def _pin_fallback(facts, thread, pin, source, ending=None):
         choice = (data["shell"], data["core"], tank)
         finished = (ended.get("cause") in {"idle", "stopped", "reincarnated", "settled"}
                     and (ended.get("code") in (None, 0) or ended.get("evidence", {}).get("reads")))
-        if choice == pin and len(failures) < 2:
+        same_body = (choice[0], choice[1], tank or "plan") == pin_choice
+        if same_body and len(failures) < 2:
             if data.get("body_source") == source:
                 if not failed_at_start(ended):
                     return None
                 failures.append(ended)
             elif finished:
                 return None
-        if completed is None and choice != pin and finished:
+        if completed is None and not same_body and finished:
             completed = choice
         if len(failures) == 2 and completed is not None:
             last = failures[0]
