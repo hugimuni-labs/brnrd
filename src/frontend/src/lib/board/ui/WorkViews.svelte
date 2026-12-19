@@ -195,22 +195,17 @@
 			.join(' · ');
 	}
 
+	export function openCurrentDecision() {
+		if (!lead) return;
+		view = 'needs';
+		select(lead.call);
+	}
+
 	function switchView(next: typeof view) {
 		select(null);
 		view = next;
 	}
 </script>
-
-{#if lead}
-	<button
-		type="button"
-		class="current-decision"
-		onclick={() => {
-			view = 'needs';
-			select(lead.call);
-		}}>Current decision · {lead.call.line}</button
-	>
-{/if}
 
 <nav aria-label="Work views" class:idle={!view}>
 	{#each views as item (item.id)}
@@ -371,13 +366,6 @@
 {/if}
 
 <style>
-	.current-decision {
-		max-width: calc(100% - 2rem);
-		margin: 0.25rem 1rem;
-		align-self: flex-start;
-		text-align: left;
-		overflow-wrap: anywhere;
-	}
 	.review-conversation {
 		display: flex;
 		align-items: center;

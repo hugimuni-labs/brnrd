@@ -42,6 +42,7 @@
 	import Face from './Face.svelte';
 	import Topics from './Topics.svelte';
 	import WorkViews from './WorkViews.svelte';
+	let workViews: WorkViews | undefined = $state();
 	let workView = $state<'goals' | 'needs' | 'ready' | null>(null);
 	import Stack from './Stack.svelte';
 	import Composer from './Composer.svelte';
@@ -843,11 +844,15 @@
 		</div>
 	{/if}
 	{#if view === 'board'}
-		<WorkViews bind:view={workView} {openConversation} />
+		<WorkViews bind:this={workViews} bind:view={workView} {openConversation} />
 		<div hidden={!!workView} class="board-columns">
 			<main id="board" bind:this={main} onscrollcapture={scrolled} onscrollend={phoneColumn}>
 				{#if !b.model}<div class="empty">{b.error || 'loading the board'}</div>{:else}<RenderScope
-						name="Overview"><Overview onCalls={(v) => (workView = v)} /></RenderScope
+						name="Overview"
+						><Overview
+							onCalls={(v) => (workView = v)}
+							onDecision={() => workViews?.openCurrentDecision()}
+						/></RenderScope
 					>{#if lensShown}<section
 							class="desk-lens inbox-history"
 							class:as-sheet={narrow}

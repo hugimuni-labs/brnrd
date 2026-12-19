@@ -1359,7 +1359,7 @@ export class Board {
 		if (!q.extra.aside) void this.#showSent(sent.thread ?? q.extra.thread ?? 'inbox', sent.id);
 		return true;
 	}
-	async send(screen?: string, o?: { aside?: boolean }) {
+	async send(screen?: string, o?: { aside?: boolean; chatBubble?: boolean }) {
 		const body = this.draft,
 			files = this.attached;
 		if ((!body.trim() && !files.length) || this.enqueuing) return;
@@ -1407,6 +1407,7 @@ export class Board {
 				: {
 						id,
 						owner: this.#owner,
+						chatBubble: o?.chatBubble,
 						body,
 						at,
 						typedBy: this.typedBy,
@@ -1451,8 +1452,6 @@ export class Board {
 				this.attached = this.attached.filter((a) => !files.includes(a));
 			}
 			this.keep();
-			if (isChatQueued(q) && this.phone && !document.querySelector('.conversation-sheet'))
-				void this.go('inbox', { push: true });
 			void this.#drainOutbox();
 			return true;
 		} catch (e) {

@@ -224,7 +224,7 @@
 	const holdEnd = () => clearTimeout(holdTimer);
 	const sendAs = (aside: boolean) => {
 		closeMenu();
-		void b.send(thread, aside ? { aside } : undefined);
+		void b.send(thread, { aside, chatBubble: chatOutbox });
 	};
 	const menuKey = (e: KeyboardEvent) => {
 		const items = [...(sendWrap?.querySelectorAll<HTMLButtonElement>('[role=menuitem]') ?? [])];
@@ -347,7 +347,7 @@
 	const closePage = () => paged?.close();
 	const pageSend = async () => {
 		// kept counts as gone: the box mirrors it until the server answers
-		if ((await b.send(thread)) || !b.draft.trim()) closePage();
+		if ((await b.send(thread, { chatBubble: chatOutbox })) || !b.draft.trim()) closePage();
 	};
 	const pageKeep = () => {
 		void b.saveDraft(true);
@@ -548,7 +548,7 @@
 		data-about={about ? target : undefined}
 		onsubmit={(e) => {
 			e.preventDefault();
-			b.send(thread);
+			b.send(thread, { chatBubble: chatOutbox });
 		}}
 	>
 		{#if about}<span id="about-what" hidden>About: {about}</span>{/if}
@@ -683,7 +683,7 @@
 					if (e.isComposing || e.keyCode === 229 || slashKey(e)) return;
 					if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
 						e.preventDefault();
-						b.send(thread);
+						b.send(thread, { chatBubble: chatOutbox });
 					} else if (e.key === 'Escape' && b.about) {
 						// Esc drops the dot first; the desk's Esc (close the thread) waits for the next press
 						e.preventDefault();

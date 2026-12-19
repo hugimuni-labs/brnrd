@@ -51,8 +51,14 @@ for (const [width, height] of [
 					visualViewport.dispatchEvent(new Event('resize'));
 				});
 				await page.waitForFunction(() => document.querySelector('.brd').offsetHeight === 480);
-				const expand = await page.locator('.say-expand').boundingBox();
-				ok(expand.width >= 44 && expand.height >= 44);
+				const reachable = await page.locator('.say-expand').evaluate((mark) => {
+					const box = mark.getBoundingClientRect();
+					const x = box.x + box.width / 2;
+					return [-21, 21].every((dx) =>
+						[1, 42].every((dy) => document.elementFromPoint(x + dx, box.y + dy) === mark)
+					);
+				});
+				ok(reachable, 'the small expand mark has a 44 px hit area');
 				const composer = await page.locator('#compose').boundingBox();
 				ok(composer.y + composer.height <= 480);
 			}

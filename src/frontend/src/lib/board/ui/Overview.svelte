@@ -7,9 +7,11 @@
 	import type { PlaceMark } from '../../marks.ts';
 
 	let {
-		onCalls
+		onCalls,
+		onDecision
 	}: {
 		onCalls: (view: 'goals' | 'needs' | 'ready') => void;
+		onDecision: () => void;
 	} = $props();
 	const b = board();
 	let place = $state<PlaceMark>('yours');
@@ -21,6 +23,6 @@
 
 <!-- the list: it takes the desktop's keys (deskKeys.ts), so it can hold the focus -->
 <section class="overview" id="overview" aria-label="overview" tabindex="-1">
-	<PhonePlaces bind:place bind:picked />
+	<PhonePlaces bind:place bind:picked {onDecision} />
 	{#if place === 'work'}<PhoneWork bind:picked onGoalDetails={() => onCalls('goals')} />{/if}
 </section>

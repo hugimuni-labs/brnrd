@@ -383,8 +383,11 @@
 						<span role="status"
 							>{queued.held ||
 								b.outboxFailures.get(queued.id) ||
-								'Not sent yet · kept on this device'}</span
+								'not sent yet, kept on this device'}</span
 						>
+						{#if queued.held && b.outbox[0]?.id === queued.id && b.outbox.length > 1}
+							<span>the others wait for this one</span>
+						{/if}
 						<button
 							type="button"
 							disabled={b.activeSend === queued.id}
@@ -393,7 +396,7 @@
 						<button
 							type="button"
 							disabled={b.activeSend === queued.id}
-							onclick={() => b.dropQueued(queued.id)}>Drop</button
+							onclick={() => b.dropQueued(queued.id)}>drop</button
 						>
 					</div>
 				{/if}
