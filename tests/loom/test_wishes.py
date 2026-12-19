@@ -452,3 +452,141 @@ def test_a_wish_whose_thread_left_main_can_still_end(ledger):
     assert view(home, dropped).state == "dropped"
     command(home, seat, "wish", granted, "--result", "url:https://example.com/2", "--line", "Shipped")
     assert view(home, granted).state == "granting"
+
+
+def test_concurrent_openings_from_one_room(ledger):
+    from collections import Counter
+    from concurrent.futures import ThreadPoolExecutor
+
+    from _step import Loom, kill_bodies, wait_until
+    from test_lifecycle import bodies
+
+    from brr.loom.runtime.selfrepo import git
+
+    home, seat = ledger
+    clone = seat / "self"
+    work = clone / "threads/work/README.md"
+    work.write_text(work.read_text() + "\nPreserve the room's existing edit.\n")
+    commit(clone, "Edit existing work")
+    names = [f"parallel-{i}" for i in range(6)]
+    source = inject_letter(home.root, to="thread:work", body="Six independent jobs")
+
+    def send(name):
+        return cli(["send", "--room", str(seat), "--to", f"thread:{name}",
+                    "--repo", "none", "--wish", f"new:{name}", "--re", source, name])
+
+    with ThreadPoolExecutor(max_workers=len(names)) as callers:
+        results = list(callers.map(send, names))
+    assert all(result.returncode == 0 for result in results), [
+        result.stderr for result in results
+    ]
+    assert "Preserve the room's existing edit." in git(
+        clone, "show", "origin/main:threads/work/README.md").stdout
+    assert git(clone, "status", "--porcelain").stdout == ""
+    index = git(clone, "show", "origin/main:INDEX.md").stdout
+    assigned = {wish.line: wish for wish in wishes(read_facts(home)).values()}
+    for name, result in zip(names, results):
+        letter = result.stdout.splitlines()[0].strip()
+        readme = git(clone, "show", f"origin/main:threads/{name}/README.md").stdout
+        assert assigned[name].thread == name
+        assert assigned[name].id in readme and name in index
+        assert f"opening-letter: {letter}" in readme
+        outgoing = seat / "port/out" / f"{letter.split('/')[-1]}.md"
+        text = outgoing.read_text()
+        assert f"to: thread:{name}" in text and f"re: {source}" in text
+        (home.thread_dir(name) / "policy").write_text("opening replay\n")
+    assert len(list((seat / "port/out").glob("*.md"))) == len(names)
+
+    # Hold the fake processes alive, so all starts must happen before any ends.
+    bodies(home.root, "import time; time.sleep(120)\n")
+    loom = Loom(home.root)
+    loom.start()
+    try:
+        def starts():
+            facts = loom.facts()
+            targets = {f.data["strand"]: f.data["thread"] for f in facts
+                       if f.kind == "lease" and f.data.get("thread") in names}
+            return Counter(targets[f.data["strand"]] for f in facts
+                           if f.kind == "body.started" and f.data["strand"] in targets)
+
+        wait_until(lambda: set(starts()) == set(names), 75, loom.dump)
+        assert starts() == Counter(names)
+    finally:
+        loom.halt()
+        kill_bodies(loom)
+    assert not loom.errors
+
+
+@pytest.mark.parametrize("cut", ["staged", "committed", "queued"])
+def test_opening_retries_after_process_death(ledger, cut):
+    import json
+    import signal
+    import subprocess
+    import sys
+
+    from brr.loom.runtime.dispositions import letter_index
+    from brr.loom.runtime.loom import _ingest
+    from brr.loom.runtime.selfrepo import git
+    from test_wake import ROOT, SRC, _env
+
+    home, seat = ledger
+    source = inject_letter(home.root, to="thread:work", body="Keep this assignment")
+    args = ["send", "--room", str(seat), "--to", "thread:interrupted",
+            "--repo", "none", "--wish", "new:Keep assignment", "--re", source,
+            "--may-deliver", "Keep assignment"]
+    crash = """
+import os, signal, sys
+from brr.loom.runtime import lifecycle, port
+from brr.loom.runtime.__main__ import main
+
+def die(*args, **kwargs):
+    os.kill(os.getpid(), signal.SIGKILL)
+
+cut = sys.argv.pop(1)
+if cut == 'staged':
+    original = lifecycle.git
+    def git(clone, *args, **kwargs):
+        if args[0] == 'commit':
+            die()
+        return original(clone, *args, **kwargs)
+    lifecycle.git = git
+elif cut == 'committed':
+    lifecycle._finish_landing = die
+else:
+    original = port.write_port
+    def after_queue(*args, **kwargs):
+        original(*args, **kwargs)
+        die()
+    port.write_port = after_queue
+sys.exit(main())
+"""
+    interrupted = subprocess.run([sys.executable, "-c", crash, cut, *args],
+                                 cwd=ROOT, env=_env(PYTHONPATH=str(SRC)),
+                                 capture_output=True, text=True, timeout=60)
+    assert interrupted.returncode == -signal.SIGKILL, interrupted.stderr
+    pending = seat / "port/opening/interrupted.json"
+    state = json.loads(pending.read_text())
+    if cut == "queued":
+        _ingest(home)
+        assert state["letter"] in letter_index(read_facts(home))
+
+    retried = cli(args)
+    assert retried.returncode == 0, retried.stderr
+    assert retried.stdout.strip() == state["letter"]
+    assert json.loads(pending.read_text())["complete"]
+    assert cli(args).stdout.strip() == state["letter"]
+    _ingest(home)
+    facts = read_facts(home)
+    [assignment] = [f for f in facts if f.kind == "letter"
+                    and f.data.get("to") == "thread:interrupted"]
+    assert assignment.data["id"] == state["letter"]
+    assert assignment.data["re"] == source
+    [wish_id] = state["wishes"]
+    assert wishes(facts)[wish_id].thread == "interrupted"
+    [grant] = [f for f in facts if f.kind == "wish.delivery.grant"]
+    assert grant.data == {"thread": "interrupted", "wishes": [wish_id]}
+    clone = seat / "self"
+    readme = git(clone, "show", "origin/main:threads/interrupted/README.md").stdout
+    assert f"opened-for: [{wish_id}]" in readme
+    assert f"opening-letter: {state['letter']}" in readme
+    assert git(clone, "status", "--porcelain").stdout == ""
