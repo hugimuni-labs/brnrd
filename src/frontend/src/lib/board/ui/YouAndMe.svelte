@@ -54,10 +54,11 @@
 		if (!heading) return undefined;
 		if (letter.delivery_receipt) return letter.delivery_receipt;
 		const wish = b.model?.wishes.find((w) => w.wish === heading[1]);
-		const matches = wish?.results?.filter(
+		if (!Array.isArray(wish?.results)) return undefined;
+		const matches = wish.results.filter(
 			(r) => r.delivery_id && receiptDetail(body, r.line, r.ref).matched
 		);
-		return matches?.length === 1 ? matches[0].delivery_id : undefined;
+		return matches.length === 1 ? matches[0].delivery_id : undefined;
 	}
 	const receipts = $derived(
 		new Map(
@@ -74,7 +75,9 @@
 			all.filter(
 				(wish) =>
 					wish.says?.some((say) => ids.has(say.id)) ||
-					wish.results?.some((r) => r.delivery_id && receipts.has(r.delivery_id)) ||
+					(receipts.size > 0 &&
+						Array.isArray(wish.results) &&
+						wish.results.some((r) => r.delivery_id && receipts.has(r.delivery_id))) ||
 					(callTrace?.thread === 'inbox' && callTrace.wish === wish.wish)
 			),
 			all
