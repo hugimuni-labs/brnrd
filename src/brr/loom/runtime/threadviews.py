@@ -392,14 +392,25 @@ class Checkpointer:
     def step(self, *, force=False):
         from .checkpoint import build_checkpoint_facts
         from .ledger import _append_batch
-        if not self.ready or not self._advance():
+        if not self.ready:
             self._install(self._replay(self.home))
+        else:
+            from .wishviews import Fallback as WishFallback
+            try:
+                advanced = self._advance()
+            except WishFallback:
+                advanced = False
+            if not advanced:
+                self._install(self._replay(self.home))
         if self.next_check is None:
             saved = self._saved_next_check()
             self.next_check = saved if saved is not None else time.time() + 86400
         threads, wishes = self.threads, self.wishes
-        t_due = bool(threads.dirty) and (force or threads.count - self.last >= 200)
-        w_due = (wishes.count > self.wishes_last
+        # A ledger holding only inputs that derive no state (e.g. a lone router
+        # fact before any lease) publishes no empty checkpoint.
+        has_state = bool(threads.dirty or threads.states or wishes.found or wishes.start)
+        t_due = has_state and bool(threads.dirty) and (force or threads.count - self.last >= 200)
+        w_due = (has_state and wishes.count > self.wishes_last
                  and ((force and self.wishes_last == 0)
                       or wishes.count - self.wishes_last >= WISHES_BATCH))
         if not (t_due or w_due or self.schedule_dirty):
@@ -407,11 +418,44 @@ class Checkpointer:
         facts = build_checkpoint_facts(
             self.home, threads, wishes, frontier=self.frontier,
             max_order_value=self.max_order, missing=self.missing, next_check=self.next_check)
-        _append_batch(self.home, facts)
+        written = _append_batch(self.home, facts)
+        self._note_written(written)
         self.last = threads.count
         self.wishes_last = wishes.count
         threads.dirty.clear()
         self.schedule_dirty = False
+
+    def _note_written(self, written):
+        """Fold the just-published checkpoint rows into the frontier and clocks."""
+        import hashlib
+        from .checkpoint import _order_tuple
+        for fact in written or ():
+            if not isinstance(fact, Fact):
+                continue
+            self.ids.add(fact.id)
+            key = _order_tuple(fact)
+            if self.max_order is None or key > tuple(self.max_order):
+                self.max_order = [int(key[0]), int(key[1]), str(key[2]), str(key[3])]
+        path = self.home.facts_dir() / 'views.jsonl'
+        try:
+            with path.open('rb') as handle:
+                handle.seek(0, 2)
+                end = handle.tell()
+                if end:
+                    handle.seek(end - 1)
+                    if handle.read(1) != b'\n':
+                        return
+                tail_len = min(256, end)
+                handle.seek(end - tail_len)
+                tail = handle.read(tail_len)
+        except OSError:
+            return
+        rel = f'{self.home.install_id()}/views.jsonl'
+        entry = [rel, end, len(tail), hashlib.sha256(tail).hexdigest()]
+        frontier = [row for row in (self.frontier or []) if row[0] != rel]
+        frontier.append(entry)
+        frontier.sort(key=lambda row: row[0])
+        self.frontier = frontier
 
     def audit(self):
         from .loom import _log

@@ -282,6 +282,8 @@ class WishState:
             return
         meta = self.recent.get(cid)
         if meta is None:
+            meta = self._seen.get(cid)
+        if meta is None:
             raise Fallback(f"wish references unseen old letter {cid}")
         self.speak[cid] = list(meta)
 
@@ -333,6 +335,8 @@ class WishState:
         if self.capture:
             self._seen[cid] = meta
             self._seen_re[cid] = re_
+        else:
+            self._seen[cid] = list(meta)
         if cid in self.speak:
             self.speak[cid] = list(meta)
         if not self.capture:
@@ -527,7 +531,14 @@ class WishState:
 
     # -------------------------------------------------------------- persistence
     def _finish_capture_locked(self):
-        """Retire the capture-only indexes exactly once (to_data/snapshot share it)."""
+        """Retire the capture-only indexes exactly once (to_data/snapshot share it).
+
+        ``_seen`` (letter metadata by id) is kept: a long-lived writer state
+        still ingests new facts after its first checkpoint, and a wish fact
+        naming an older letter must resolve it rather than fall back. The
+        checkpoint globals do not serialize it; a restored reader raises
+        Fallback for unseen old letters as before.
+        """
         if self.capture:
             for wish in self.found.values():
                 if wish.sender == "resident":
@@ -536,7 +547,6 @@ class WishState:
                 if ref in self._seen:
                     self.valid_refs.add(ref)
             self.capture = False
-            self._seen = {}
             self._seen_re = {}
             self._places = {}
             self.replies_to = {}

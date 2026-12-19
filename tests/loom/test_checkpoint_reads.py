@@ -394,3 +394,170 @@ def test_compact_tail_parity_letter_lease_need_hold_and_new_wish(tmp_path, monke
     assert loaded['wishes']['w-parent'].needs[1]['state'] == 'met'
     assert 'w-new' in got
     assert check(home, repair=False)['mismatched_wishes'] == []
+
+
+def test_stream_bounds_descriptors_and_fails_closed_under_low_rlimit(tmp_path):
+    """80 one-line files with distinct ids survive RLIMIT_NOFILE=24: no drops."""
+    import os
+    import subprocess
+    import sys
+    home = Home(tmp_path / 'lowfd', install='aaaa')
+    files = home.root / 'ledger' / 'facts' / 'aaaa'
+    files.mkdir(parents=True)
+    for n in range(80):
+        fact = row(n + 1, 'note', ident=f'note:{n:03d}', by='loom:aaaa', data={'body': 'x'})
+        (files / f'{n:03d}.jsonl').write_text(
+            json.dumps(fact.row(), sort_keys=True, separators=(',', ':')) + '\n')
+    src = str(__import__('pathlib').Path(__file__).resolve().parents[2] / 'src')
+    script = (
+        "import json, os, resource, sys\n"
+        f"sys.path.insert(0, {src!r})\n"
+        "from brr.loom.runtime.home import Home\n"
+        "from brr.loom.runtime.checkpoint import CanonicalStream\n"
+        "home = Home(sys.argv[1])\n"
+        "soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)\n"
+        "limit = 24 if hard in (resource.RLIM_INFINITY, -1) or hard >= 24 else hard\n"
+        "resource.setrlimit(resource.RLIMIT_NOFILE, (limit, hard))\n"
+        "facts = list(CanonicalStream(home))\n"
+        "stream = CanonicalStream(home); list(stream)\n"
+        "print(json.dumps({'facts': len(facts), 'frontier': len(stream.frontier),"
+        " 'ids': len({f.id for f in facts}), 'limit': limit, 'rows': stream.rows_total}))\n"
+    )
+    env = dict(os.environ)
+    env['PYTHONPATH'] = src + (os.pathsep + env['PYTHONPATH'] if env.get('PYTHONPATH') else '')
+    proc = subprocess.run([sys.executable, '-c', script, str(home.root)],
+                          capture_output=True, text=True, env=env, timeout=60)
+    assert proc.returncode == 0, proc.stderr
+    got = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert got == {'facts': 80, 'frontier': 80, 'ids': 80, 'limit': 24, 'rows': 80}
+    # An unreadable stream is refused, never skipped.
+    from brr.loom.runtime import checkpoint as cp
+    bad = files / '000.jsonl'
+    real_open = __import__('pathlib').Path.open
+    def guarded(self, *a, **k):
+        if self == bad:
+            raise PermissionError('denied')
+        return real_open(self, *a, **k)
+    mp = pytest.MonkeyPatch()
+    mp.setattr(__import__('pathlib').Path, 'open', guarded)
+    try:
+        with pytest.raises(cp.FileChanged):
+            list(cp.CanonicalStream(home))
+    finally:
+        mp.undo()
+
+
+def test_stream_detects_replacement_truncation_rewrite_and_sees_append(tmp_path, monkeypatch):
+    import os
+    from brr.loom.runtime import checkpoint as cp
+    from brr.loom.runtime.checkpoint import CanonicalStream, FileChanged, _FileStream
+
+    def write(path, rows):
+        path.write_text(''.join(
+            json.dumps(r.row(), sort_keys=True, separators=(',', ':')) + '\n' for r in rows))
+
+    def one_file_case(name):
+        home = Home(tmp_path / name, install='aaaa')
+        files = home.root / 'ledger' / 'facts' / 'aaaa'
+        files.mkdir(parents=True)
+        rows = [row(n + 1, 'note', ident=f'note:{n}', by='loom:aaaa',
+                    data={'body': 'x' * 200}) for n in range(2)]
+        target = files / '000.jsonl'
+        write(target, rows)
+        return home, target, rows
+
+    monkeypatch.setattr(_FileStream, 'CHUNK', 64)
+    real_fill = _FileStream._fill
+    for mode in ('replace', 'truncate', 'rewrite'):
+        home, target, rows = one_file_case(mode)
+        seen = []
+        def fill(self):
+            ok = real_fill(self)
+            if self.rel == 'aaaa/000.jsonl' and not seen:
+                seen.append(True)
+                if mode == 'replace':
+                    replacement = target.with_suffix('.new')
+                    write(replacement, [rows[1]])
+                    os.replace(replacement, target)
+                elif mode == 'truncate':
+                    target.write_bytes(b'')
+                else:
+                    target.write_bytes(b' ' * target.stat().st_size)
+            return ok
+        monkeypatch.setattr(_FileStream, '_fill', fill)
+        with pytest.raises(FileChanged):
+            list(CanonicalStream(home))
+        monkeypatch.setattr(_FileStream, '_fill', real_fill)
+    # A normal append between fills is read by this replay.
+    home, target, rows = one_file_case('append')
+    added = []
+    def append_fill(self):
+        ok = real_fill(self)
+        if self.rel == 'aaaa/000.jsonl' and not added:
+            added.append(True)
+            extra = row(9, 'note', ident='note:late', by='loom:aaaa', data={'body': 'y' * 200})
+            with target.open('a') as handle:
+                handle.write(json.dumps(extra.row(), sort_keys=True, separators=(',', ':')) + '\n')
+        return ok
+    monkeypatch.setattr(_FileStream, 'CHUNK', 16)
+    monkeypatch.setattr(_FileStream, '_fill', append_fill)
+    facts = list(CanonicalStream(home))
+    monkeypatch.setattr(_FileStream, '_fill', real_fill)
+    assert [f.id for f in facts] == ['note:0', 'note:1', 'note:late']
+    # An append after EOF is visible on the next replay / advance_scan from the frontier.
+    home2, target2, rows2 = one_file_case('after_eof')
+    first = cp.replay(home2)
+    extra = row(9, 'note', ident='note:later', by='loom:aaaa', data={'body': 'z'})
+    with target2.open('a') as handle:
+        handle.write(json.dumps(extra.row(), sort_keys=True, separators=(',', ':')) + '\n')
+    additions, frontier = cp.advance_scan(home2, first.frontier)
+    assert [f.id for f in additions] == ['note:later']
+    assert cp.replay(home2).max_order[3] == 'note:later' or cp.replay(home2).max_order != first.max_order
+    # A checkpoint is never published from a stream that saw a replaced file.
+    home3, target3, rows3 = one_file_case('publish')
+    from brr.loom.runtime.threadviews import Checkpointer
+    trigger = []
+    def replace_fill(self):
+        ok = real_fill(self)
+        if self.rel == 'aaaa/000.jsonl' and not trigger:
+            trigger.append(True)
+            replacement = target3.with_suffix('.new')
+            write(replacement, [rows3[1]])
+            os.replace(replacement, target3)
+        return ok
+    monkeypatch.setattr(_FileStream, '_fill', replace_fill)
+    with pytest.raises(FileChanged):
+        Checkpointer(home3).step(force=True)
+    monkeypatch.setattr(_FileStream, '_fill', real_fill)
+    assert not (home3.facts_dir() / 'views.jsonl').exists()
+
+
+def test_writer_tail_wish_names_letter_from_prefix(tmp_path):
+    """A live writer's post-checkpoint wish may cite an older prefix letter."""
+    from brr.loom.runtime.checkpoint import load_views
+    home = Home(tmp_path, install='aaaa')
+    rows = [
+        row(1, 'lease', data={'thread': 'work', 'strand': 's-work', 'gen': 1}),
+        row(2, 'letter', by='person:p-person', ident='s-p/old', data={
+            'id': 's-p/old', 'to': 'thread:work', 'from': 'p-person', 'body': 'an old letter'}),
+    ]
+    _write(home, rows)
+    publisher = Checkpointer(home)
+    publisher.step(force=True)
+    (home.facts_dir() / 'views.jsonl').exists()
+    new = row(30, 'wish', by='strand:s-work', ident='w-new', data={
+        'wish': 'w-new', 'says': [{'letter': 's-p/old'}], 'from': 'resident',
+        'parent': 'w-new', 'line': 'later wish', 'thread': 'work'})
+    _write(home, [new])
+    publisher.step(force=True)
+    oracle = full_views(home)
+    from brr.loom.runtime.verbs_wishes import checkpointed_wishes
+    same_wishes(checkpointed_wishes(home), oracle)
+    # The reader may refuse an old prefix letter it never saw referenced and
+    # fall back to the full fold; the CLI covers that, the writer must not.
+    try:
+        loaded = load_views(home)
+    except Fallback:
+        loaded = None
+    if loaded is not None:
+        same_wishes(loaded['wishes'].to_wishes(), oracle)

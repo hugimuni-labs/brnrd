@@ -62,6 +62,14 @@ class StreamFallback(Fallback):
     """The files cannot be merged as sorted streams; use canonical full replay."""
 
 
+class FileChanged(Fallback):
+    """A fact file changed under the streaming reader (replaced, shrunk or rewritten).
+
+    This is never masked as a sorted-input fallback: a checkpoint built from a
+    mix of two file versions must not be published. The caller retries later.
+    """
+
+
 def frontier_from_streams(streams, facts_root: Path):
     """[[relpath, offset, tail_len, sha256], ...] for every stream read."""
     if streams is None:
@@ -409,15 +417,99 @@ def advance_scan(home, frontier_entries):
 
 
 # --------------------------------------------------------------- bounded replay
+class _FileStream:
+    """One fact file read in fixed-size chunks, opened only while filling.
+
+    The merge keeps at most one descriptor open at a time (no per-file fd
+    pool), so a low RLIMIT_NOFILE cannot drop streams. Every reopen verifies
+    the file identity, that the size did not shrink below the bytes already
+    read, and that the bytes just before the read offset are unchanged; a
+    replacement, truncation or rewrite between fills raises :class:`FileChanged`
+    instead of mixing two versions. A normal append grows the file and is
+    picked up on the next fill (or, after EOF, by a later replay/advance).
+    """
+
+    CHUNK = 8192
+
+    def __init__(self, rel, path):
+        self.rel = rel
+        self.path = path
+        self.consumed = 0       # bytes of complete lines consumed
+        self.tail = b""         # last TAIL bytes of consumed complete lines
+        self.buf = b""          # bytes read from disk but not yet consumed
+        self.end = 0            # absolute offset read from disk so far
+        self.recent = b""       # last TAIL bytes read from disk (overlap check)
+        self.identity = None
+        self.done = False
+        self.last_key = None
+        self.rows = 0
+
+    def _fill(self):
+        try:
+            with self.path.open("rb") as handle:
+                stat = os.fstat(handle.fileno())
+                ident = (stat.st_dev, stat.st_ino)
+                if self.identity is None:
+                    self.identity = ident
+                elif ident != self.identity:
+                    raise FileChanged(f"file replaced during replay: {self.rel}")
+                if stat.st_size < self.end:
+                    raise FileChanged(f"file shrank during replay: {self.rel}")
+                if self.end:
+                    overlap = min(TAIL, self.end)
+                    handle.seek(self.end - overlap)
+                    got = handle.read(overlap)
+                    if len(got) != overlap or got != self.recent[-overlap:]:
+                        raise FileChanged(f"file rewritten during replay: {self.rel}")
+                handle.seek(self.end)
+                chunk = handle.read(self.CHUNK)
+        except OSError as exc:
+            raise FileChanged(f"cannot read {self.rel}: {exc}") from exc
+        if not chunk:
+            self.done = True
+            return False
+        self.recent = (self.recent + chunk)[-TAIL:]
+        self.end += len(chunk)
+        self.buf += chunk
+        return True
+
+    def next_fact(self):
+        while True:
+            cut = self.buf.find(b"\n")
+            if cut >= 0:
+                line = self.buf[:cut + 1]
+                self.buf = self.buf[cut + 1:]
+                self.consumed += len(line)
+                self.tail = (self.tail + line)[-TAIL:]
+                body = line[:-1]
+                if not body.strip():
+                    continue
+                fact = Fact.from_row(renamed(json.loads(body)))
+                key = fact_order(fact)
+                if self.last_key is not None and key < self.last_key:
+                    raise StreamFallback(f"file not sorted by canonical order: {self.rel}")
+                self.last_key = key
+                self.rows += 1
+                return fact
+            if self.done:
+                return None
+            if not self._fill():
+                return None
+
+    def frontier_entry(self):
+        return [self.rel, self.consumed, len(self.tail),
+                hashlib.sha256(self.tail).hexdigest()]
+
+
 class CanonicalStream:
     """Every canonical fact file merged in replay order with bounded memory.
 
-    Each file is read once and must be non-decreasing by ``fact_order``. A
-    decreasing row, a causal predecessor that appears after its dependent, or
-    a duplicate copy that would win ``keep`` where the earlier copy did not
-    raises :class:`StreamFallback`; the caller then replays from row zero with
-    the canonical ``union``. ``router.renewed`` rows are reduced to the newest
-    per (install, gen) in ``.renewals`` (not yielded), matching
+    Each file is read once in bounded chunks through at most one open
+    descriptor at a time. A decreasing order key per file or a causal
+    predecessor that appears after its dependent raises :class:`StreamFallback`;
+    a file whose identity, size or consumed prefix changes between buffer
+    fills raises :class:`FileChanged`. ``router.renewed`` rows are reduced to
+    the newest per (install, gen) in ``.renewals`` (not yielded), matching
     ``LedgerView``'s ``newest_renewals`` cut.
     """
 
@@ -432,141 +524,91 @@ class CanonicalStream:
         self.waiting = set()
         self.max_key = None
         self.facts_count = 0
+        self.rows_total = 0
+        self.duplicates = 0
+        self.renewal_rows = 0
+        self.missing = []
 
     def _files(self):
         out = []
         if not self.root.is_dir():
             return out
-        for directory in sorted(self.root.iterdir()):
-            if not directory.is_dir():
-                continue
-            for item in sorted(directory.iterdir()):
-                if item.is_file() and item.name.endswith(".jsonl"):
-                    out.append((directory.name + "/" + item.name, item))
+        try:
+            for directory in sorted(self.root.iterdir()):
+                if not directory.is_dir():
+                    continue
+                for item in sorted(directory.iterdir()):
+                    if item.is_file() and item.name.endswith(".jsonl"):
+                        out.append((directory.name + "/" + item.name, item))
+        except OSError as exc:
+            raise FileChanged(f"cannot list fact files: {exc}") from exc
         return out
 
     def _see(self, key):
         if self.max_key is None or key > self.max_key:
             self.max_key = key
 
-    def _finish_file(self, state, idx):
-        rel, path, handle, offset, tail, last_key = state[idx]
-        if handle is not None:
-            try:
-                handle.close()
-            except OSError:
-                pass
-            state[idx][2] = None
-            self.frontier.append([rel, offset, len(tail), hashlib.sha256(tail).hexdigest()])
-
-    def _next(self, idx, state):
-        rel = state[idx][0]
-        while True:
-            handle = state[idx][2]
-            if handle is None:
-                return None
-            line = handle.readline()
-            if not line.endswith(b"\n"):
-                self._finish_file(state, idx)
-                return None
-            offset, tail, last_key = state[idx][3], state[idx][4], state[idx][5]
-            offset += len(line)
-            tail = (tail + line)[-TAIL:]
-            state[idx][3], state[idx][4] = offset, tail
-            body = line[:-1]
-            if not body.strip():
-                continue
-            fact = Fact.from_row(renamed(json.loads(body)))
-            key = fact_order(fact)
-            if last_key is not None and key < last_key:
-                raise StreamFallback(f"file not sorted by canonical order: {rel}")
-            state[idx][5] = key
-            return fact
-
     def __iter__(self):
-        files = self._files()
-        state = []
+        streams = [_FileStream(rel, path) for rel, path in self._files()]
         heap = []
-        opened = []
-        try:
-            for rel, path in files:
-                try:
-                    handle = path.open("rb")
-                except OSError:
-                    continue
-                opened.append(handle)
-                idx = len(state)
-                state.append([rel, path, handle, 0, b"", None])
-                fact = self._next(idx, state)
-                if fact is not None:
-                    heapq.heappush(heap, (fact_order(fact), idx, fact))
-            while heap:
-                key, idx, fact = heapq.heappop(heap)
-                if fact.id not in self.emitted_ids:
-                    self.emitted_ids.add(fact.id)
-                    if fact.kind != "router.renewed":
-                        self._see(key)
-                    if fact.id in self.waiting and fact.kind != "router.renewed":
-                        raise StreamFallback(f"causal predecessor sorted after its dependent: {fact.id}")
+        for idx, stream in enumerate(streams):
+            fact = stream.next_fact()
+            if fact is not None:
+                heapq.heappush(heap, (fact_order(fact), idx, fact))
+        while heap:
+            key, idx, fact = heapq.heappop(heap)
+            if fact.id not in self.emitted_ids:
+                self.emitted_ids.add(fact.id)
                 if fact.kind == "router.renewed":
-                    if fact.id not in self.canonical_ids:
-                        self.canonical_ids.add(fact.id)
-                        self._see(fact_order(fact))
-                        k = (fact.data.get("install"), fact.data.get("gen"))
-                        old = self.renewals.get(k)
-                        if old is None or fact_order(fact) > fact_order(old):
-                            self.renewals[k] = fact
-                elif fact.id in self.canonical_ids:
-                    pass
+                    self.renewal_rows += 1
+                    k = (fact.data.get("install"), fact.data.get("gen"))
+                    old = self.renewals.get(k)
+                    if old is None or key > fact_order(old):
+                        self.renewals[k] = fact
                 else:
-                    # First and kept copy of this id.
-                    self.canonical_ids.add(fact.id)
                     if fact.id in self.waiting:
-                        raise StreamFallback(f"causal predecessor sorted after its dependent: {fact.id}")
+                        raise StreamFallback(
+                            f"causal predecessor sorted after its dependent: {fact.id}")
+                    self._see(key)
+                    self.canonical_ids.add(fact.id)
                     for pred in fact.after:
                         if pred not in self.canonical_ids:
                             self.waiting.add(pred)
                             self.missing_refs.add(pred)
                     self.facts_count += 1
                     yield fact
-                nxt = self._next(idx, state)
-                if nxt is not None:
-                    heapq.heappush(heap, (fact_order(nxt), idx, nxt))
-            for fact in self.renewals.values():
-                if fact.id in self.canonical_ids:
-                    continue
-                self.canonical_ids.add(fact.id)
-                if fact.id in self.waiting:
-                    raise StreamFallback(f"causal predecessor sorted after its dependent: {fact.id}")
-                for pred in fact.after:
-                    if pred not in self.canonical_ids:
-                        self.waiting.add(pred)
-                        self.missing_refs.add(pred)
-            for pred in self.waiting:
-                if pred in self.canonical_ids:
-                    raise StreamFallback(f"causal predecessor sorted after its dependent: {pred}")
-        finally:
-            for rel, path, handle, offset, tail, last_key in state:
-                if handle is not None:
-                    try:
-                        handle.close()
-                    except OSError:
-                        pass
-                    handle = None
-            for handle in opened:
-                try:
-                    handle.close()
-                except OSError:
-                    pass
+            else:
+                self.duplicates += 1
+            nxt = streams[idx].next_fact()
+            if nxt is not None:
+                heapq.heappush(heap, (fact_order(nxt), idx, nxt))
+        # Renewals are canonical only after the whole merge: keep the newest
+        # per (install, gen) and validate its causal edges then.
+        for fact in self.renewals.values():
+            self.canonical_ids.add(fact.id)
+            self._see(fact_order(fact))
+            if fact.id in self.waiting:
+                raise StreamFallback(f"causal predecessor sorted after its dependent: {fact.id}")
+            for pred in fact.after:
+                if pred not in self.canonical_ids:
+                    self.waiting.add(pred)
+                    self.missing_refs.add(pred)
+        for pred in self.waiting:
+            if pred in self.canonical_ids:
+                raise StreamFallback(f"causal predecessor sorted after its dependent: {pred}")
+        self.rows_total = sum(stream.rows for stream in streams)
+        self.frontier = [stream.frontier_entry() for stream in streams]
         self.missing = sorted(p for p in self.missing_refs if p not in self.canonical_ids)
 
 
 class Replay:
     """Result of a bounded row-zero replay: states plus their file frontier."""
 
-    __slots__ = ("threads", "wishes", "frontier", "max_order", "missing", "facts", "ids")
+    __slots__ = ("threads", "wishes", "frontier", "max_order", "missing", "facts", "ids",
+                 "stats")
 
-    def __init__(self, threads, wishes, frontier, max_order_value, missing, facts, ids):
+    def __init__(self, threads, wishes, frontier, max_order_value, missing, facts, ids,
+                 stats=None):
         self.threads = threads
         self.wishes = wishes
         self.frontier = frontier
@@ -574,6 +616,7 @@ class Replay:
         self.missing = missing
         self.facts = facts
         self.ids = ids
+        self.stats = stats or {}
 
 
 def _stream_replay(home, *, facts_root=None, batch=5000):
@@ -596,7 +639,11 @@ def _stream_replay(home, *, facts_root=None, batch=5000):
             flush()
     flush()
     return Replay(tstate, wstate, stream.frontier, _max_order_value(stream.max_key),
-                  stream.missing, stream.facts_count, stream.canonical_ids)
+                  stream.missing, stream.facts_count, stream.canonical_ids,
+                  {"rows": stream.rows_total, "duplicates": stream.duplicates,
+                   "renewal_rows": stream.renewal_rows,
+                   "renewal_winners": len(stream.renewals),
+                   "facts": stream.facts_count})
 
 
 def _full_replay(home):
@@ -614,7 +661,7 @@ def _full_replay(home):
     return Replay(tstate, wstate,
                   frontier_from_streams(reader.streams, home.root / "ledger" / "facts"),
                   max_order(facts), sorted(view.missing), len(facts),
-                  {f.id for f in facts})
+                  {f.id for f in facts}, {"fallback": "full"})
 
 
 def replay(home, *, facts_root=None):
@@ -801,6 +848,15 @@ class CompactWishes(Mapping):
         self._tail_checked = False
         self._tail_wishes = {}
         self._tail_state = None
+        if self.tail:
+            # Fold the tail at load time so an un-resumable tail raises Fallback
+            # here, where readers catch it and fold from row zero.
+            from .wishviews import Fallback as WishFallback
+            self._tail_checked = True
+            try:
+                self._build_tail()
+            except WishFallback as exc:
+                raise Fallback(str(exc)) from exc
 
     # -- index and chunks
     def _load_index(self):

@@ -708,7 +708,7 @@ class WriterIndex:
             existing, clocks = {}, {}
         else:
             existing, clocks = self.existing, self.clocks
-        streams = [(path, stamp, 0) for path, stamp, _offset in changed]
+        streams = changed
         if repair:
             # Rebuild every file from row zero using its fresh metadata.
             streams = []
