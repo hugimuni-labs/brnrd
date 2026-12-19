@@ -152,12 +152,26 @@ class Writer:
         # file is transport debris, unlike a pending request, which must replay.
         for folder in (root / "pending", root / "receipts"):
             for path in folder.glob("*.tmp"):
-                if now - path.stat().st_mtime > RECEIPT_TTL:
+                try:
+                    expired = now - path.stat().st_mtime > RECEIPT_TTL
+                except FileNotFoundError:
+                    continue  # renamed to its request or receipt by a client
+                if expired:
                     path.unlink(missing_ok=True)
-        receipts = sorted((root / "receipts").glob("*.json"),
-                          key=lambda path: path.stat().st_mtime, reverse=True)
+
+        def stamp(path):
+            try:
+                return path.stat().st_mtime
+            except FileNotFoundError:
+                return 0.0
+
+        receipts = sorted((root / "receipts").glob("*.json"), key=stamp, reverse=True)
         for n, path in enumerate(receipts):
-            if n >= RECEIPT_LIMIT or now - path.stat().st_mtime > RECEIPT_TTL:
+            try:
+                expired = now - path.stat().st_mtime > RECEIPT_TTL
+            except FileNotFoundError:
+                continue
+            if n >= RECEIPT_LIMIT or expired:
                 if not (root / "pending" / path.name).exists():
                     path.unlink(missing_ok=True)
 
