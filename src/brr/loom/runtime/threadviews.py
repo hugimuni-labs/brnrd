@@ -311,13 +311,15 @@ class Checkpointer:
     the last checkpoint frontier and fold those facts into the owned states.
     """
 
-    def __init__(self, home, *, known_ids=None):
+    def __init__(self, home, *, known_ids=None, stop=None):
         from .checkpoint import replay
         self.home = home
         self._replay = replay
         # Exact id oracle for a resumed writer (the lane's index keys); None
         # lets resume treat unknown predecessors as older ledger ids.
         self.known_ids = known_ids
+        # Optional shutdown Event checked during long replay/resume scans.
+        self.stop = stop
         self.ready = False
         self.threads = None
         self.wishes = None
@@ -401,7 +403,7 @@ class Checkpointer:
         if self.ready:
             return True
         try:
-            rep = resume_replay(self.home, known_ids=self.known_ids)
+            rep = resume_replay(self.home, known_ids=self.known_ids, stop=self.stop)
         except _Fallback:
             return False
         self._install(rep)
@@ -424,7 +426,7 @@ class Checkpointer:
         from .ledger import _append_batch
         if not self.ready:
             if not self.resume():
-                self._install(self._replay(self.home))
+                self._install(self._replay(self.home, stop=self.stop))
         else:
             from .wishviews import Fallback as WishFallback
             try:
@@ -432,7 +434,7 @@ class Checkpointer:
             except WishFallback:
                 advanced = False
             if not advanced:
-                self._install(self._replay(self.home))
+                self._install(self._replay(self.home, stop=self.stop))
         if self.next_check is None:
             saved = self._saved_next_check()
             self.next_check = saved if saved is not None else time.time() + 86400

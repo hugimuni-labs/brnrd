@@ -187,13 +187,16 @@ class Writer:
             # are also the exact id oracle a resumed checkpoint set needs.
             index = _writer_index(self.home.facts_dir())
             from .threadviews import Checkpointer
-            checkpoints = Checkpointer(self.home, known_ids=index.existing)
+            checkpoints = Checkpointer(self.home, known_ids=index.existing, stop=self.stop)
             def checkpoint(*, force=False):
                 # Read accelerators must not stop committing facts if a view
                 # fails to replay. Legacy/full readers remain authoritative.
+                from .checkpoint import ReplayStopped
                 try:
                     checkpoints.step(force=force)
                     checkpoints.audit()
+                except ReplayStopped:
+                    return
                 except Exception as exc:
                     from .loom import _log
                     _log(self.home, f"view-checkpoint: failed: {type(exc).__name__}: {exc}")
@@ -208,9 +211,12 @@ class Writer:
                 box = {'thread': None, 'error': None}
 
                 def build():
+                    from .checkpoint import ReplayStopped
                     try:
                         if not checkpoints.resume():
-                            checkpoints._install(checkpoints._replay(self.home))
+                            checkpoints._install(checkpoints._replay(self.home, stop=self.stop))
+                    except ReplayStopped:
+                        pass
                     except BaseException as exc:
                         box['error'] = exc
                     finally:

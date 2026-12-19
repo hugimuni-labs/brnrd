@@ -700,3 +700,60 @@ def test_missing_checkpoint_rebuild_does_not_block_client_append(tmp_path, monke
              if x.get("kind") == "view.checkpoint" and x["data"].get("version") == 3]
     assert views[-4:] == ["thread-reads", "wishes", "projections", "startup"]
     assert [f.id for f in read_facts(home) if f.id == "during-rebuild"] == ["during-rebuild"]
+
+
+def test_shutdown_stops_rebuild_promptly_and_successor_takes_over(tmp_path, monkeypatch):
+    """close() ends a long replay promptly, releases the lane lock, publishes
+    no stale checkpoint, leaves pending requests, and a successor takes over."""
+    import threading
+    import time
+    from brr.loom.runtime import checkpoint as cp
+    home = Home(tmp_path, install="aaaa")
+    _seed_checkpoint(home)
+    (home.facts_dir() / "views.jsonl").unlink()
+    real_next = cp._FileStream.next_fact
+    entered = threading.Event()
+
+    def slow_next(self):
+        entered.set()
+        time.sleep(1.5)
+        return real_next(self)
+
+    monkeypatch.setattr(cp._FileStream, "next_fact", slow_next)
+    writer = Writer(home).start()
+    try:
+        assert entered.wait(15), "writer did not begin the missing-checkpoint replay"
+        began = time.monotonic()
+        writer.close()
+        elapsed = time.monotonic() - began
+        assert elapsed < 2.2, f"shutdown waited {elapsed:.2f}s on the replay"
+        assert not active(home)
+        assert writer.error is None
+        assert not (home.facts_dir() / "views.jsonl").exists(), "stopped replay published a checkpoint"
+    finally:
+        if writer.thread is not None and writer.thread.is_alive():
+            writer.close()
+    # A request queued while the lane was down is still there for a successor,
+    # which acquires the lane lock, receipts it and rebuilds the checkpoint.
+    fact = Fact(kind="note", by="loom:aaaa", id="after-shutdown", data={"body": "kept"})
+    pending, receipt = _queue(home, "kept.json", fact)
+    monkeypatch.setattr(cp._FileStream, "next_fact", real_next)
+    successor = Writer(home).start()
+    try:
+        assert _wait_for(receipt), "successor did not service the queued request"
+        assert not pending.exists()
+        deadline = time.time() + 15
+        while time.time() < deadline:
+            views = home.facts_dir() / "views.jsonl"
+            if views.exists() and len(views.read_text().splitlines()) >= 4:
+                break
+            time.sleep(0.01)
+    finally:
+        successor.close()
+    assert [f.id for f in read_facts(home) if f.id == fact.id] == [fact.id]
+    lines = [json.loads(x) for x in (home.facts_dir() / "views.jsonl").read_text().splitlines()]
+    views = [x["data"]["view"] for x in lines
+             if x.get("kind") == "view.checkpoint" and x["data"].get("version") == 3]
+    assert views[-4:] == ["thread-reads", "wishes", "projections", "startup"]
+    body = json.loads(receipt.read_text())
+    assert (body.get("fact") or {}).get("id") == fact.id

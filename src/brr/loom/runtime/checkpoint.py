@@ -61,6 +61,10 @@ class Fallback(Exception):
     """The checkpoint cannot be used for this ledger; fold from row zero."""
 
 
+class ReplayStopped(Exception):
+    """The caller asked a replay or resume scan to stop (shutdown); nothing was installed."""
+
+
 class StreamFallback(Fallback):
     """The files cannot be merged as sorted streams; use canonical full replay."""
 
@@ -321,7 +325,7 @@ def _parse_complete_tail(complete):
     return _tail_from_handle(io.BytesIO(complete))
 
 
-def _tail_scan(home, data):
+def _tail_scan(home, data, stop=None):
     """Read every fact after the checkpoint frontier and report that same read's frontier.
 
     Returns ``(tail_facts, frontier_entries)``. Each file is opened once: the
@@ -364,6 +368,8 @@ def _tail_scan(home, data):
                 if item.is_file() and item.name.endswith(".jsonl"):
                     names.append(item)
     for path in names:
+        if stop is not None and stop.is_set():
+            raise ReplayStopped()
         rel = path.relative_to(root).as_posix()
         seen_paths.add(rel)
         entry = frontier.get(rel)
@@ -699,7 +705,7 @@ class Replay:
         self.stats = stats or {}
 
 
-def _stream_replay(home, *, facts_root=None, batch=5000):
+def _stream_replay(home, *, facts_root=None, batch=5000, stop=None):
     from .projectviews import ProjectionState
     from .startupviews import StartupState
     from .threadviews import ThreadViews
@@ -720,6 +726,8 @@ def _stream_replay(home, *, facts_root=None, batch=5000):
             chunk.clear()
 
     for fact in stream:
+        if stop is not None and stop.is_set():
+            raise ReplayStopped()
         chunk.append(fact)
         if len(chunk) >= batch:
             flush()
@@ -756,12 +764,18 @@ def _full_replay(home):
                   {f.id for f in facts}, {"fallback": "full"}, pstate, sstate)
 
 
-def replay(home, *, facts_root=None):
+def replay(home, *, facts_root=None, stop=None):
     """Bounded row-zero replay; falls back to the canonical full fold when the
-    files are not sorted by replay order or carry an out-of-order causal edge."""
+    files are not sorted by replay order or carry an out-of-order causal edge.
+
+    ``stop`` (a ``threading.Event``) is checked every fact so a shutdown can
+    end a long replay promptly with :class:`ReplayStopped`.
+    """
     try:
-        return _stream_replay(home, facts_root=facts_root)
+        return _stream_replay(home, facts_root=facts_root, stop=stop)
     except StreamFallback:
+        if stop is not None and stop.is_set():
+            raise ReplayStopped()
         return _full_replay(home)
 
 
@@ -793,7 +807,7 @@ class ResumedIds:
         self.tail.add(ident)
 
 
-def resume_replay(home, *, known_ids=None):
+def resume_replay(home, *, known_ids=None, stop=None):
     """Restore the Checkpointer states from verified v3 checkpoints plus their tail.
 
     The four v3 view facts (thread-reads, wishes, projections, startup) must
@@ -823,7 +837,7 @@ def resume_replay(home, *, known_ids=None):
                 or data.get("max_order") != base.get("max_order")
                 or (data.get("missing") or []) != (base.get("missing") or [])):
             raise Fallback("checkpoint views do not share one frontier")
-    tail, scanned_frontier = _tail_scan(home, base)
+    tail, scanned_frontier = _tail_scan(home, base, stop=stop)
     found_w, found_t, found_p, found_s = founds
     # thread-reads
     tdata = found_t["data"]
@@ -863,6 +877,8 @@ def resume_replay(home, *, known_ids=None):
         sizes = index["sizes"]
         char_off = 0
         for size in sizes:
+            if stop is not None and stop.is_set():
+                raise ReplayStopped()
             chars = 4 * ((int(size) + 2) // 3)
             raw = zlib.decompress(base64.b64decode(text[char_off:char_off + chars]))
             char_off += chars
