@@ -1546,7 +1546,7 @@ def _words(value) -> tuple:
     return tuple(value.split()) if isinstance(value, str) else tuple(value or ())
 
 
-def answered(room: Path) -> set[str]:
+def answered(room: Path, *, strict=False) -> set[str]:
     """Letter ids a reply or note from this strand already answers, drained or not.
 
     The loom drains port/out on its tick and regenerates the boundary later; in
@@ -1562,13 +1562,15 @@ def answered(room: Path) -> set[str]:
         try:
             fields = parse_frontmatter(path.read_text())
         except (PortError, OSError):
+            if strict:
+                raise
             continue
         if fields.get("kind") in {"letter", "note"} and fields.get("re"):
             found.add(fields["re"])
-    return found | _ledger_answered(room)
+    return found | (_ledger_answered(room, strict=True) if strict else _ledger_answered(room))
 
 
-def _ledger_answered(room: Path) -> set[str]:
+def _ledger_answered(room: Path, *, strict=False) -> set[str]:
     """Letter ids this strand's drained letters and notes name in ``re``.
 
     Only the strand's own file, and only lines that carry a ``re``: a stop
@@ -1583,6 +1585,8 @@ def _ledger_answered(room: Path) -> set[str]:
         try:
             lines = path.read_text().splitlines()
         except OSError:
+            if strict:
+                raise
             continue
         for line in lines:
             if '"re"' not in line:
@@ -1590,6 +1594,8 @@ def _ledger_answered(room: Path) -> set[str]:
             try:
                 row = json.loads(line)
             except ValueError:
+                if strict:
+                    raise
                 continue
             ref = (row.get("data") or {}).get("re")
             if row.get("kind") in {"letter", "note"} and row.get("by") == by and isinstance(ref, str) and ref:
