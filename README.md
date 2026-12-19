@@ -38,6 +38,8 @@ Write from your phone. The resident reads it, opens a thread, does the work,
 and answers in the same chat with a branch, a PR or a sourced answer. Leave
 the machine running and take the phone.
 
+**Still carrying review comments between Codex and Claude Code?** Bring one handoff that keeps getting stuck. We’ll reproduce it in a disposable repo and interrupt the run together. You’ll see which commit got reviewed, what resumed and where you still had to step in. [Request a 15-minute trial](https://github.com/hugimuni-labs/brnrd/issues/new?title=Trial+request%3A+review+handoff&body=I+want+to+try+brnrd+on+a+disposable+repo.%0A%0AMy+CLI+%28Codex+or+Claude+Code%29%3A+%0AWhere+I+have+to+step+in+today+%28optional%29%3A+%0A%0A%3C%21--+Public.+No+private+code%2C+personal+details%2C+credentials+or+repo+access.+--%3E). Public issue, just name your CLI. Please leave private details out.
+
 brnrd is **not another coding agent.** It runs the one you chose, on your
 machine, under your accounts.
 
