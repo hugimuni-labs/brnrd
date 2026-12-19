@@ -18,11 +18,10 @@ from brr.daemon2.leases import Lease, LocalLeaseAuthority
 from .adapters import body_label
 from .config import LoomConfig, granting_window, load_config, loom_clock
 from .home import HOME_THREAD, Home, is_channel, mint
-from .ledger import LedgerConflict, LedgerView, kind_facts, shared_reader
+from .ledger import LedgerConflict, kind_facts, shared_reader
 from .project import (
     fold, holder, is_notice, reply_channels, sender_threads,
 )
-from .selfrepo import ReadmeError, parse_readme
 from .owners import active_owners, letter_owners, letters_for, mail_by_thread
 from .lifecycle import main_snapshot
 from .speak import speak
@@ -150,6 +149,8 @@ class Router:
     def __init__(self, home: Home, config: LoomConfig | None = None):
         self.home = home
         self.reader = shared_reader(home)
+        #: SharedFacts kept between ticks when a checkpointed compact tick runs.
+        self.shared = None
         self.projections = {}
         self.projection_revision = -1
         self.live_observations: dict[str, tuple] = {}
@@ -612,7 +613,7 @@ class Router:
         holding = self.armed()
         if not holding and self.gate is None:
             return facts
-        from .loom import _attention, _closures, _policy, _start, body_alive, notice
+        from .loom import _closures, _policy, _start, body_alive, notice
 
         home = self.home
         install = home.install_id()
@@ -758,7 +759,7 @@ class Router:
             if holding:
                 self.keep()
             facts = _start(home, strand, thread, gen, bodies, facts, choice,
-                           repos=declared, reader=_compact_reader(facts) or self.reader)
+                           repos=declared, reader=_compact_reader(facts, self) or self.reader)
         if not holding or not self.armed():
             return facts
         facts = self._unrouted(facts, set(threads))
@@ -1141,8 +1142,8 @@ def _can_run(home, shell: str) -> bool:
     return installed(home, shell) and dry_until(home, shell) is None
 
 
-def _compact_reader(facts):
+def _compact_reader(facts, router=None):
     """The reader a compact route passes into ``_start``: refresh returns the
     shared facts already current, never a full ledger read."""
     from .routerviews import CompactReader, SharedFacts
-    return CompactReader(facts) if isinstance(facts, SharedFacts) else None
+    return CompactReader(facts, router=router) if isinstance(facts, SharedFacts) else None

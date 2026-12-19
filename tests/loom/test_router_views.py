@@ -320,3 +320,55 @@ def test_shared_advance_folds_tail_and_refuses_late_fact(tmp_path):
     assert not isinstance(current, SharedFacts)
     assert shared.fallback_scans == 1
     assert any(f.id == "event:late2" for f in current), "the fallback read sees the late fact"
+
+
+def test_serialization_trims_bulk_fields_and_serves_extra_kinds():
+    from brr.loom.runtime.routerviews import SharedFacts
+    rows = [
+        row(1, "lease", data={"thread": "work", "strand": "s-aaaa-1", "gen": 1}),
+        row(2, "lease", data={"thread": "work", "strand": "s-aaaa-2", "gen": 2}),
+        row(3, "reincarnate", by="strand:s-aaaa-1", data={
+            "strand": "s-aaaa-1", "gen": 1, "carry": "old carry text"}),
+        row(4, "reincarnate", by="strand:s-aaaa-2", data={
+            "strand": "s-aaaa-2", "gen": 2, "carry": "newest carry text"}),
+        row(5, "shown", by="strand:s-aaaa-2", data={
+            "strand": "s-aaaa-2", "gen": 2, "ids": ["p-ann/1"],
+            "wait": {"thread": "work", "event": "wake", "boundary_at": 5.0,
+                     "previous_gap": None, "letters": []}}),
+        row(6, "note", by="person:p-ann", data={"re": "p-ann/1", "why": "kept"}),
+        row(7, "attempt.ended", by="loom:aaaa", data={
+            "thread": "work", "strand": "s-aaaa-1", "gen": 1, "cause": "failed",
+            "ids": ["p-ann/0"], "evidence": {"tail": "old body tail",
+                                             "self_revision": "old-rev", "fuel": ""}}),
+        row(8, "wish", by="person:p-ann", ident="w-work", data={
+            "wish": "w-work", "says": [{"letter": "p-ann/1"}], "from": "person",
+            "line": "do", "thread": "work"}),
+        row(9, "loom.started", by="loom:aaaa", data={
+            "install": "aaaa", "commit": "abc12345", "loaded": ["brnrd#1"], "pid": 1}),
+        row(10, "attempt.ended", by="loom:aaaa", data={
+            "thread": "work", "strand": "s-aaaa-2", "gen": 2, "cause": "failed",
+            "ids": ["p-ann/1"], "evidence": {"tail": "private body tail",
+                                             "self_revision": "rev", "fuel": ""}}),
+    ]
+    state = RouterState.from_facts(rows)
+    data = state.to_data()
+    again = RouterState.from_data(data, count=state.count, digest=state.digest_text())
+    assert again.to_data() == data
+    ended = {f.data["gen"]: f.data for f in again.raw_by_kind["attempt.ended"]}
+    assert "ids" not in ended[1] and "tail" not in ended[1]["evidence"]
+    assert ended[1]["evidence"]["self_revision"] == "old-rev"
+    # The newest attempt per thread stays whole: it is the fold's ``ends`` fact.
+    assert ended[2]["ids"] == ["p-ann/1"]
+    assert ended[2]["evidence"]["tail"] == "private body tail"
+    molts = {f.data["gen"]: f.data for f in again.raw_by_kind["reincarnate"]}
+    assert "carry" not in molts[1] and molts[2]["carry"] == "newest carry text"
+    shown = again.extra_by_kind["shown"][0]
+    assert "wait" not in shown.data and shown.data["ids"] == ["p-ann/1"]
+    assert again.extra_by_kind["loom.started"][0].data == {"install": "aaaa", "commit": "abc12345"}
+    shared = SharedFacts(again)
+    assert [f.id for f in shared.rows_of_kind("shown")] == [shown.id]
+    assert [f.id for f in shared.rows_of_kind("note")] == [f.id for f in rows if f.kind == "note"]
+    assert [f.id for f in shared.rows_of_kind("wish")] == ["w-work"]
+    # Full rows iteration order includes the extra kinds by canonical clock.
+    assert [f.kind for f in shared if f.kind in ("shown", "note", "wish")] == \
+        ["shown", "note", "wish"]

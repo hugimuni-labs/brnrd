@@ -3686,11 +3686,30 @@ def tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
         router.keep()
 
     _unstick(home)
-    facts = router.reader.refresh(home)
+    from .checkpoint import Fallback as CheckpointFallback
+    from .routerviews import CompactReader, SharedFacts, load_shared
+    shared = None
+    prior = getattr(router, "shared", None)
+    if isinstance(prior, SharedFacts) and not prior.fell_back and prior.advance(home):
+        shared = prior
+    else:
+        try:
+            shared = load_shared(home)
+        except CheckpointFallback:
+            shared = None
+    if shared is not None:
+        router.shared = shared
+        facts = shared
+        revision = shared.revision
+    else:
+        router.shared = None
+        facts = router.reader.refresh(home)
+        revision = router.reader.revision
     lap("read")
-    if router.projection_revision != router.reader.revision:
+    if router.projection_revision != revision:
         router.projections.clear()
-        router.projection_revision = router.reader.revision
+        router.projection_revision = revision
+    compact_reader = CompactReader(shared, router=router) if shared is not None else None
     with projection_cache(router.projections), tick_inputs(), keeping(router.keep):
         facts = router.begin_tick(facts)
         lap("ingest.begin")
@@ -3703,7 +3722,8 @@ def tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
         # A shared input needs one cache validation per tick across all boundaries.
         render_stats = _RENDER_STATS.set({})
         try:
-            facts = _advance_bodies(home, bodies, facts, (adapter, core), reader=router.reader,
+            facts = _advance_bodies(home, bodies, facts, (adapter, core),
+                                    reader=compact_reader or router.reader,
                                     observations=router.live_observations, keep=router.keep)
         finally:
             _RENDER_STATS.reset(render_stats)

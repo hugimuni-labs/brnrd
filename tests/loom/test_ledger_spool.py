@@ -550,12 +550,22 @@ def test_stale_or_missing_checkpoint_services_queued_append_before_rebuild(tmp_p
         return real(h, **kw)
 
     monkeypatch.setattr(cp, "replay", watched)
+    views = home.facts_dir() / "views.jsonl"
+    prior = views.read_bytes() if views.exists() else None
     writer = Writer(home).start()
     try:
         assert _wait_for(receipt)
         import time
         deadline = time.monotonic() + 15
-        while not seen and time.monotonic() < deadline:
+        while time.monotonic() < deadline:
+            if seen and views.exists():
+                raw = views.read_bytes()
+                if raw != prior:
+                    lines = [json.loads(x) for x in raw.decode().splitlines()]
+                    found = [x["data"]["view"] for x in lines
+                             if x.get("kind") == "view.checkpoint" and x["data"].get("version") == 3]
+                    if found[-5:] == ["thread-reads", "wishes", "projections", "startup", "router"]:
+                        break
             time.sleep(0.01)
     finally:
         writer.close()

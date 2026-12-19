@@ -94,7 +94,10 @@ class StartupState:
             since = data.get("since")
             ident = str(fact.id)
             if ident not in self.closed:
-                self.open.append([install, ident, step, str(since), str(data.get("error", ""))])
+                self.open.append([install, ident, step, str(since), str(data.get("error", "")),
+                                  str(data.get("where") or ""),
+                                  str(data.get("episode") or since),
+                                  int(data.get("dips") or 1)])
             key = (install, step)
             prior = self.latest.get(key)
             if prior is None or str(since) >= str(prior[1]):
@@ -110,7 +113,10 @@ class StartupState:
             from .health import _seconds
             up = _seconds(str(data.get("up") or fact.at))
             self.recovered[(install, closed_id)] = (
-                str(data.get("told") or ""), int(data.get("grade") or 0), up)
+                str(data.get("told") or ""), int(data.get("grade") or 0), up,
+                int(data.get("count") or 0), str(data.get("last") or ""),
+                str(data.get("since") or data.get("episode") or ""),
+                str(data.get("episode") or data.get("since") or ""))
             return
         if kind == "pr.merged":
             row = [data.get("repo"), data.get("number"), data.get("merge_commit")]
@@ -147,8 +153,8 @@ class StartupState:
     def streaks(self, install) -> list[tuple[str, str, str]]:
         """Open streaks for ``install`` as ``(step, since, error)`` in order."""
         with self.lock:
-            return [(step, since, error) for inst, _ident, step, since, error in self.open
-                    if inst == install]
+            return [(row[2], row[3], row[4]) for row in self.open
+                    if row[0] == install]
 
     def episodes(self, install) -> dict[str, tuple[str, int, tuple[str, int, float] | None]]:
         """Per step: ``(episode, dips, recovered (told, grade, up) | None)``.
@@ -161,7 +167,8 @@ class StartupState:
             for (inst, step), (_ident, since, episode, dips) in self.latest.items():
                 if inst != install:
                     continue
-                out[step] = (episode, dips, self.recovered.get((inst, _ident)))
+                back = self.recovered.get((inst, _ident))
+                out[step] = (episode, dips, back[:3] if back is not None else None)
             return out
 
     def first_commit(self, install: str) -> str | None:
@@ -192,8 +199,8 @@ class StartupState:
                 "version": VERSION,
                 "open": [list(row) for row in self.open],
                 "closed": sorted(self.closed),
-                "recovered": [[inst, ident, told, grade, up]
-                              for (inst, ident), (told, grade, up) in self.recovered.items()],
+                "recovered": [[inst, ident, *row]
+                              for (inst, ident), row in self.recovered.items()],
                 "latest": [[inst, step, ident, since, episode, dips]
                            for (inst, step), (ident, since, episode, dips)
                            in self.latest.items()],
@@ -216,9 +223,13 @@ class StartupState:
             self.digest = _Digest(digest)
         try:
             self.open = [list(row) for row in data["open"]]
+            self.open = [row + [""] * (8 - len(row)) for row in self.open]
             self.closed = {str(x) for x in data["closed"]}
-            self.recovered = {(row[0], str(row[1])): (str(row[2]), int(row[3]), float(row[4]))
-                              for row in data["recovered"]}
+            self.recovered = {
+                (row[0], str(row[1])): (
+                    str(row[2]), int(row[3]), float(row[4]),
+                    *(list(row[5:9]) + [0, "", "", ""])[:4])
+                for row in data["recovered"]}
             self.latest = {(row[0], str(row[1])): [str(row[2]), row[3], str(row[4]), int(row[5])]
                            for row in data["latest"]}
             self.merged = [list(row) for row in data["merged"]]
