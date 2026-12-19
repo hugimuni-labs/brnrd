@@ -412,6 +412,7 @@
 					{node.mark.kind === 'delivery'
 						? (wishes.find((w) => w.wish === node.wish)?.line ?? receiptExtra?.title ?? node.line)
 						: node.line}
+					{#if summary}<span class="delivery-summary">{summary}</span>{/if}
 				</button>
 				{#if node.handoff}<button
 						type="button"
@@ -423,7 +424,6 @@
 							void b.openThing(node.handoff!.parent);
 						}}>↳ {parentLine(node.handoff.parent)}</button
 					>{/if}
-				{#if summary}<p>{summary}</p>{/if}
 				{#if link}
 					<!-- eslint-disable svelte/no-navigation-without-resolve -- validated external URL -->
 					<a
@@ -471,6 +471,10 @@
 <style>
 	.receipt-extra {
 		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	.delivery-summary {
+		display: block;
 		overflow-wrap: anywhere;
 	}
 	.delivery-link {
