@@ -1603,7 +1603,9 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
                 section = (f"## Wishes\n[Folded {len(section.encode('utf-8'))} bytes to fit. "
                            f"Whole in brnrd runtime wishes --thread {thread}.]\n")
                 folded.append("wishes")
-            if folded:
+            if folded or decision:
+                # The decision summary also contains wish text from the folded sections.
+                decision = ""
                 env["LOOM_BUDGET_BYTES"] = recipe_budget()
                 if sizes is not None:
                     Path(sizes).unlink(missing_ok=True)
