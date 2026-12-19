@@ -55,3 +55,63 @@ for (const [width, height] of [
 		equal(B.errors.length, 0, B.errors.join('\n'));
 	});
 }
+
+for (const [width, height] of [
+	[375, 812],
+	[1280, 800]
+]) {
+	test(`nonempty older history preserves the visible message at ${width}px`, async (t) => {
+		const parts = fixture();
+		const message = (i) => ({
+			id: 's-test-inbox/history-' + i,
+			at: at(i + 100),
+			body: 'History message ' + i,
+			from: 's-test-inbox',
+			threads: ['inbox']
+		});
+		parts['conversation/0'] = Array.from({ length: 20 }, (_, i) => message(i));
+		parts['conversation/1'] = Array.from({ length: 30 }, (_, i) => message(i + 20));
+		const B = await open({
+			parts: reindex(parts),
+			viewport: { width, height },
+			hasTouch: width < 800,
+			navigationTimeout: 90_000
+		});
+		t.after(() => B.close());
+		const { page } = B;
+		const chat = page.locator(width < 800 ? '.conversation-sheet' : '.desk-chat');
+		if (width < 800) await page.locator('#compose .face').tap();
+		const rows = chat.locator('.conversation-messages');
+		const editor = chat.locator('#say');
+		const anchor = rows.locator('[data-letter="s-test-inbox/history-20"]');
+		await anchor.waitFor();
+		await editor.fill('Keep this draft and focus');
+		let release;
+		const ready = new Promise((resolve) => (release = resolve));
+		await page.route('**/v1/loom/conversation/0', async (route) => {
+			await ready;
+			await route.continue();
+		});
+		await rows.evaluate((pane) => {
+			pane.scrollTop = 0;
+		});
+		const spinner = rows.getByRole('status').filter({ hasText: 'Loading older messages' });
+		await spinner.waitFor();
+		const top = () =>
+			anchor.evaluate(
+				(el) => el.getBoundingClientRect().top - el.closest('.messages').getBoundingClientRect().top
+			);
+		const before = await top();
+		release();
+		await rows.getByText('History message 0', { exact: true }).waitFor();
+		await spinner.waitFor({ state: 'hidden' });
+		await page.evaluate(
+			() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+		);
+		const after = await top();
+		t.diagnostic(`anchor top ${before}px → ${after}px`);
+		equal(Math.abs(after - before) <= 1, true, 'same message stays within one pixel');
+		equal(await editor.inputValue(), 'Keep this draft and focus');
+		equal(await editor.evaluate((el) => el === document.activeElement), true);
+	});
+}
