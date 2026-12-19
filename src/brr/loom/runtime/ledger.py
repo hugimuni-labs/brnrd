@@ -413,8 +413,6 @@ class LedgerView(list):
         keeps the result. Without ``kinds`` a name falls back to the table below,
         then to ``semantic_revision``: any fact but a renewal rebuilds it.
         """
-        from .wishes import WISH_KINDS
-
         if kinds is not None:
             kinds = tuple(kinds)
             revision = tuple(len(self.by_kind[kind]) for kind in kinds)
@@ -498,6 +496,10 @@ def _names(directory, *, dirs=False):
         return []
 
 
+class ScanStopped(Exception):
+    """A stop Event set during a ledger scan (shutdown); the view is not used."""
+
+
 class LedgerReader:
     """Process-local incremental view; the files remain authoritative.
 
@@ -508,9 +510,11 @@ class LedgerReader:
     new view, so a walker on another thread never sees one half-rebuilt.
     """
 
-    def __init__(self, *, select=None):
+    def __init__(self, *, select=None, stop=None):
         # A read-only projection can discard unrelated JSONL rows before decoding.
         self.select = select
+        # Optional threading.Event checked during a scan (shutdown).
+        self.stop = stop
         self.streams = {}
         self.listing = (None, [])
         self.ordered = LedgerView()
@@ -557,6 +561,8 @@ class LedgerReader:
         additions = []
         renewals = {}
         for path in paths:
+            if self.stop is not None and self.stop.is_set():
+                raise ScanStopped()
             prior = self.streams.get(path)
             if prior is not None:
                 # An unchanged stream costs one stat, not an open: hundreds of streams, every body, every tick.
@@ -584,6 +590,8 @@ class LedgerReader:
                     # are decoded into Fact objects.
                     offset, tail = 0, b""
                     while True:
+                        if self.stop is not None and self.stop.is_set():
+                            raise ScanStopped()
                         line = handle.readline()
                         if not line.endswith(b"\n"):
                             break
@@ -621,6 +629,8 @@ class LedgerReader:
                     repair = repair or prior is not None
                     handle.seek(0)
                     raw = handle.read()
+                if self.stop is not None and self.stop.is_set():
+                    raise ScanStopped()
                 complete = raw if raw.endswith(b"\n") else raw[:raw.rfind(b"\n") + 1]
                 added = _parse_lines(complete, self.select)
                 tail = ((prior[3] if prior is not None and offset else b"") + complete)[-TAIL:]

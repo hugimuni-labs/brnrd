@@ -597,8 +597,9 @@ class CanonicalStream:
     ``LedgerView``'s ``newest_renewals`` cut.
     """
 
-    def __init__(self, home, *, facts_root=None):
+    def __init__(self, home, *, facts_root=None, stop=None):
         self.home = home
+        self.stop = stop
         self.root = Path(facts_root) if facts_root is not None else home.root / "ledger" / "facts"
         self.frontier = []
         self.renewals = {}
@@ -615,13 +616,19 @@ class CanonicalStream:
 
     def _files(self):
         out = []
+        if self.stop is not None and self.stop.is_set():
+            raise ReplayStopped()
         if not self.root.is_dir():
             return out
         try:
             for directory in sorted(self.root.iterdir()):
+                if self.stop is not None and self.stop.is_set():
+                    raise ReplayStopped()
                 if not directory.is_dir():
                     continue
                 for item in sorted(directory.iterdir()):
+                    if self.stop is not None and self.stop.is_set():
+                        raise ReplayStopped()
                     if item.is_file() and item.name.endswith(".jsonl"):
                         out.append((directory.name + "/" + item.name, item))
         except OSError as exc:
@@ -633,9 +640,16 @@ class CanonicalStream:
             self.max_key = key
 
     def __iter__(self):
-        streams = [_FileStream(rel, path) for rel, path in self._files()]
+        if self.stop is not None and self.stop.is_set():
+            raise ReplayStopped()
+        files = self._files()
+        if self.stop is not None and self.stop.is_set():
+            raise ReplayStopped()
+        streams = [_FileStream(rel, path) for rel, path in files]
         heap = []
         for idx, stream in enumerate(streams):
+            if self.stop is not None and self.stop.is_set():
+                raise ReplayStopped()
             fact = stream.next_fact()
             if fact is not None:
                 heapq.heappush(heap, (fact_order(fact), idx, fact))
@@ -714,7 +728,7 @@ def _stream_replay(home, *, facts_root=None, batch=5000, stop=None):
     wstate = WishState()
     pstate = ProjectionState()
     sstate = StartupState()
-    stream = CanonicalStream(home, facts_root=facts_root)
+    stream = CanonicalStream(home, facts_root=facts_root, stop=stop)
     chunk = []
 
     def flush():
@@ -740,15 +754,22 @@ def _stream_replay(home, *, facts_root=None, batch=5000, stop=None):
                    "facts": stream.facts_count}, pstate, sstate)
 
 
-def _full_replay(home):
-    """Canonical row-zero replay through the ordinary full reader (safe fallback)."""
-    from .ledger import LedgerReader
+def _full_replay(home, stop=None):
+    """Canonical row-zero replay through the ordinary full reader (safe fallback).
+
+    ``stop`` is honoured per file and per line of the reader's cold scan; a
+    stop during this fallback raises :class:`ReplayStopped` and installs nothing.
+    """
+    from .ledger import LedgerReader, ScanStopped
     from .projectviews import ProjectionState
     from .startupviews import StartupState
     from .threadviews import ThreadViews
     from .wishviews import WishState
-    viewer = LedgerReader()
-    view = viewer.now(home)
+    viewer = LedgerReader(stop=stop)
+    try:
+        view = viewer.now(home)
+    except ScanStopped:
+        raise ReplayStopped()
     facts = list(view)
     tstate = ThreadViews()
     tstate.ingest(facts)
@@ -776,7 +797,7 @@ def replay(home, *, facts_root=None, stop=None):
     except StreamFallback:
         if stop is not None and stop.is_set():
             raise ReplayStopped()
-        return _full_replay(home)
+        return _full_replay(home, stop=stop)
 
 
 class ResumedIds:

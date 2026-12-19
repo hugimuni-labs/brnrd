@@ -757,3 +757,83 @@ def test_shutdown_stops_rebuild_promptly_and_successor_takes_over(tmp_path, monk
     assert views[-4:] == ["thread-reads", "wishes", "projections", "startup"]
     body = json.loads(receipt.read_text())
     assert (body.get("fact") or {}).get("id") == fact.id
+
+
+def test_shutdown_cancels_during_file_enumeration(tmp_path, monkeypatch):
+    """close() interrupts a replay held during fact-file enumeration promptly."""
+    import threading
+    import time
+    from brr.loom.runtime import checkpoint as cp
+    home = Home(tmp_path, install="aaaa")
+    _seed_checkpoint(home)
+    (home.facts_dir() / "views.jsonl").unlink()
+    entered = threading.Event()
+    real_files = cp.CanonicalStream._files
+
+    def slow_files(self):
+        entered.set()
+        time.sleep(1.5)
+        return real_files(self)
+
+    monkeypatch.setattr(cp.CanonicalStream, "_files", slow_files)
+    writer = Writer(home).start()
+    try:
+        assert entered.wait(15), "writer did not reach file enumeration"
+        began = time.monotonic()
+        writer.close()
+        elapsed = time.monotonic() - began
+        assert elapsed < 2.2, f"shutdown waited {elapsed:.2f}s on enumeration"
+        assert not active(home)
+        assert writer.error is None
+        assert not (home.facts_dir() / "views.jsonl").exists()
+    finally:
+        if writer.thread is not None and writer.thread.is_alive():
+            writer.close()
+
+
+def test_shutdown_cancels_unsorted_full_fallback(tmp_path, monkeypatch):
+    """An unsorted ledger replays via the full fallback; close() still ends it promptly."""
+    import threading
+    import time
+    from brr.daemon2.facts import Fact as FactCls
+    from brr.loom.runtime import checkpoint as cp
+    home = Home(tmp_path, install="aaaa")
+    rows = []
+    order = [20, 10] + list(range(30, 40))
+    for i, n in enumerate(order):
+        rows.append(Fact(kind="note", by="loom:aaaa", id=f"u:{i}", hlc=(n, 0, "aaaa"),
+                         at="2026-01-01T00:00:00+00:00", data={"body": f"row {i}"}))
+    (home.facts_dir() / "seed.jsonl").write_text("".join(
+        json.dumps(r.row(), sort_keys=True, separators=(",", ":")) + "\n" for r in rows))
+    entered = threading.Event()
+    real_full = cp._full_replay
+
+    def slow_full(h, stop=None):
+        entered.set()
+        return real_full(h, stop=stop)
+
+    real_from_row = FactCls.from_row
+
+    class SlowFact(FactCls):
+        @classmethod
+        def from_row(cls, row):
+            time.sleep(0.2)
+            return real_from_row(row)
+
+    monkeypatch.setattr(cp, "_full_replay", slow_full)
+    import brr.loom.runtime.ledger as ledger_mod
+    monkeypatch.setattr(ledger_mod, "Fact", SlowFact)
+    monkeypatch.setattr(cp, "Fact", SlowFact)
+    writer = Writer(home).start()
+    try:
+        assert entered.wait(15), "writer did not fall back to the full replay"
+        began = time.monotonic()
+        writer.close()
+        elapsed = time.monotonic() - began
+        assert elapsed < 1.2, f"shutdown waited {elapsed:.2f}s on the unsorted fallback"
+        assert not active(home)
+        assert writer.error is None
+        assert not (home.facts_dir() / "views.jsonl").exists()
+    finally:
+        if writer.thread is not None and writer.thread.is_alive():
+            writer.close()
