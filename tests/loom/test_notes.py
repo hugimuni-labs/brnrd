@@ -60,8 +60,8 @@ def test_a_note_opens_at_the_call_that_names_its_trigger_once_per_body(tmp_path,
     try:
         said = _context(execute("pre", room, _call("gh pr checks 12 --watch")))
         assert "note (gh pr checks): self/memory/scars/git/a-merge-gated.md: A merge gated on grepped" in said
-        # A scar shows its rule, not only its path: one read away is the reflex that failed.
-        assert "  Read the exit code of `gh pr checks`, never its text." in said
+        # A scar shows its title line and path only; the body is one Read away.
+        assert "Read the exit code of `gh pr checks`, never its text." not in said
         assert "trigger:" not in said and "date:" not in said
         # Once per body: the same body does not hear it again.
         assert "a-merge-gated" not in _context(execute("pre", room, _call("gh pr merge 12")))
@@ -114,22 +114,18 @@ def test_a_note_opens_at_its_act_never_at_a_word_in_an_argument_or_a_body(tmp_pa
         _kill(read_facts(home))
 
 
-def test_a_scar_a_molted_body_already_saw_whole_shows_as_its_line(tmp_path, monkeypatch):
+def test_a_scar_shows_its_line_and_path_only_once_per_body(tmp_path, monkeypatch):
     home, room = _body(tmp_path, monkeypatch)
     try:
         first = _context(execute("pre", room, _call("gh pr checks 12", session="gen1")))
-        assert "  Read the exit code of `gh pr checks`, never its text." in first
-        # The successor in the same wake: the line that names it, not the text again.
+        assert "note (gh pr checks): self/memory/scars/git/a-merge-gated.md" in first
+        assert "Read the exit code" not in first
+        # The same body does not hear it again.
+        assert "a-merge-gated" not in _context(execute("pre", room, _call("gh pr checks 13", session="gen1")))
+        # A successor body hears the line again, never the body of the scar.
         second = _context(execute("pre", room, _call("gh pr checks 12", session="gen2")))
         assert "note (gh pr checks): self/memory/scars/git/a-merge-gated.md" in second
         assert "Read the exit code" not in second
-        # A wake later, the text is news again.
-        seen = room / "port" / "notes-shown.json"
-        kept = json.loads(seen.read_text())
-        kept["whole"] = {path: at - notes.WAKE - 1 for path, at in kept["whole"].items()}
-        seen.write_text(json.dumps(kept))
-        later = _context(execute("pre", room, _call("gh pr checks 12", session="gen3")))
-        assert "Read the exit code" in later
     finally:
         _kill(read_facts(home))
 

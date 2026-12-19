@@ -529,6 +529,39 @@ def test_a_post_says_only_what_changed_since_the_last_boundary(tmp_path):
     assert execute("post", room, json.dumps({"tool_name": "Bash"})) == ""
 
 
+def test_a_status_line_shows_only_when_its_text_changed(tmp_path):
+    """wakes at, held next, fuel and body are said once when they change, never repeated."""
+    room = _room(tmp_path)
+
+    def write(body="body: cpu 39% of a core for 10 min", pace="5h claude: 97% left · reset in 104m",
+              wakes="07:00Z", held="w-held · do the work"):
+        text = render_boundary(STRAND, 1, "ta", [], set(), {}, pace=pace, body=body,
+                               next_wake=wakes, held_next=held)
+        (room / "port" / "in" / "boundary.md").write_text(text)
+        return text
+
+    write()
+    wake = execute("start", room, "{}")
+    for line in ("body: cpu 39% of a core for 10 min", "5h claude: 97% left · reset in 104m",
+                 "wakes at: 07:00Z", "held next: w-held · do the work"):
+        assert line in wake
+    call = json.dumps({"tool_name": "Bash"})
+    assert execute("post", room, call) == ""
+    # One status line changed: it is shown alone, not the three unchanged ones with it.
+    write(body="body: cpu 39% of a core for 11 min")
+    said = json.loads(execute("post", room, call))["hookSpecificOutput"]["additionalContext"]
+    assert "body: cpu 39% of a core for 11 min" in said
+    assert "5h claude" not in said and "wakes at" not in said and "held next" not in said
+    assert execute("post", room, call) == ""
+    # A foot line that changes is shown once, and the unchanged ones stay quiet.
+    write(body="body: cpu 39% of a core for 11 min", pace="5h claude: 97% left · reset in 103m",
+          wakes="08:30Z")
+    said = json.loads(execute("post", room, call))["hookSpecificOutput"]["additionalContext"]
+    assert "5h claude: 97% left · reset in 103m" in said and "wakes at: 08:30Z" in said
+    assert "held next" not in said and "body:" not in said
+    assert execute("post", room, call) == ""
+
+
 def _reply(room: Path, re: str) -> None:
     (room / "port" / "out" / "zzzzz.md").write_text(
         f"---\nkind: letter\nid: {STRAND}/zzzzz\nto: thread:tb\nfrom: {STRAND}\nre: {re}\n---\nanswered\n")
