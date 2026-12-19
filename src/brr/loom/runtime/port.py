@@ -325,14 +325,6 @@ def _letter_lines(letter: Fact, reply: str, compact: bool,
     # The file is the letter's content: it sits under the text, before the conversation tail.
     lines.extend(f"  {attachment}" for attachment in attachments)
     lines.extend(f"  {line}" for line in context.splitlines())
-    if not compact and is_channel(reply):
-        from .dispositions import is_person
-        if is_person(letter):
-            lines.append(
-                '  Acknowledge with send --ack --re <letter> --to <reply> '
-                '--wish <id>|new:"<outcome>" [--need "<requirement>" --says "<source>"]; '
-                'repeat --wish for each outcome and use --answer <ask> for an explicit answer.'
-            )
     return lines
 
 
@@ -465,6 +457,14 @@ def render_boundary(strand: str, gen: int, thread: str, letters: list[Fact],
         reply = replies.get(letter.id, "-") if replies is not None else _reply(letter, sender_threads, thread, channels or {})
         lines.extend(_letter_lines(letter, reply, compact, (attachments or {}).get(letter.id, ()),
                                    (reply_context or {}).get(letter.id, "")))
+        if not compact and is_channel(reply):
+            from .dispositions import is_person
+            if is_person(letter):
+                lines.append(
+                    'Intake guidance: Acknowledge with send --ack --re <letter> --to <reply> '
+                    '--wish <id>|new:"<outcome>" [--need "<requirement>" --says "<source>"]; '
+                    'repeat --wish for each outcome. For an explicit answer, use send --answer <ask>.'
+                )
     if pace:
         # Its own line, not the status line: the jack shows the status line only when the plan moves,
         # and fuel written there reaches the body at a wake, not at the step where the burn changed.
