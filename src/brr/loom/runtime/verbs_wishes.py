@@ -14,7 +14,7 @@ from brr.daemon2.facts import Fact
 from .home import Home, home_of_room, mint, resolve_home, strand_of_room
 from .ledger import append, read_facts
 from .waits import GRAMMAR, wish_waiters
-from .wishes import Say, waits_on, waits_word, wishes, wish_line
+from .wishes import WISH_KINDS, Say, waits_on, waits_word, wishes, wish_line
 from .refusals import Parser, refuse
 
 
@@ -1341,7 +1341,8 @@ def cmd_wishes(args):
         home, _by, _thread = _context(args)
         buckets = {name: [] for name in ("in hand", "asks (yours)", "put off", "delivered", "heard", "done")}
         from .lifecycle import main_snapshot
-        told = wishes(read_facts(home))
+        from .ledger import read_kinds
+        told = wishes(read_kinds(home, (*WISH_KINDS, "wish.same")))
         now = time.time()
         heads = waits_on(told, main_snapshot(home), now=now)
         if args.queues:
