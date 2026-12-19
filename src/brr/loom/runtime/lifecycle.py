@@ -434,6 +434,67 @@ def _closing_commit(home: Home, path: str) -> tuple[str, str, str]:
     return commit, subject.partition(": ")[2] or subject, writer[0].strip() if writer else ""
 
 
+def closing_commits(home: Home, threads, tree: tuple[str, dict[str, str]] | None = None) -> dict[str, tuple[str, str, str]]:
+    """Batched :func:`closing_commit`: one history walk for every thread needing one.
+
+    Cached answers are reused per README blob. Missing ones come from a single
+    ``git log -p -G ^status:`` over main restricted to those README paths,
+    newest commit first, recording the last commit whose diff added or removed
+    a ``status:`` line for each path. That is the same answer as the per-thread
+    query, so reopen/reclose histories and the Loom-Strand writer are preserved.
+    """
+    _, blobs = tree or main_tree(home.root / "self")
+    results = {}
+    missing = []
+    for thread in threads:
+        path = f"threads/{thread}/README.md"
+        blob = blobs.get(path, "")
+        key = (str(home.root), thread, blob)
+        if key in _closing:
+            results[thread] = _closing[key]
+        else:
+            missing.append((thread, path, key))
+    if missing:
+        progressed()
+        found = _closing_commits(home, [path for _, path, _ in missing])
+        for thread, path, key in missing:
+            value = found.get(path, ("", "", ""))
+            _closing[key] = value
+            results[thread] = value
+    return results
+
+
+def _closing_commits(home: Home, paths) -> dict[str, tuple[str, str, str]]:
+    found: dict[str, tuple[str, str, str]] = {}
+    wanted = set(paths)
+    if not wanted:
+        return found
+    text = git(home.root / "self", "log", "-p", "--unified=0", "-G", "^status:",
+               "--format=%x1e%H%n%s%n%(trailers:key=Loom-Strand,valueonly)%x1f",
+               "main", "--", *sorted(wanted), check=False).stdout
+    for block in text.split("\x1e"):
+        head, sep, diff = block.partition("\x1f")
+        if not sep:
+            continue
+        lines = head.splitlines()
+        if len(lines) < 2:
+            continue
+        sha, subject = lines[0].strip(), lines[1]
+        writer = lines[2].strip() if len(lines) > 2 else ""
+        commit = (sha, subject.partition(": ")[2] or subject, writer)
+        current = None
+        for line in diff.splitlines():
+            if line.startswith("diff --git "):
+                match = re.match(r"diff --git a/(.*) b/(.*)$", line)
+                current = match.group(2) if match else None
+            elif (current in wanted and current not in found
+                  and (line.startswith("+status:") or line.startswith("-status:"))):
+                found[current] = commit
+        if len(found) == len(wanted):
+            break
+    return found
+
+
 _MAIN_SNAPSHOTS = {}
 _MAIN_TREES = {}
 _READMES = {}

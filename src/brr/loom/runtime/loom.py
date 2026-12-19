@@ -636,18 +636,22 @@ def route_header(home: Home, facts, letter: Fact, rule: str, *, who: str | None 
 
 
 def _closures(home: Home, facts: list[Fact], threads: list[str]) -> list[Fact]:
-    from .lifecycle import CLOSED, closing_commit, landed_reader, main_tree
+    from .lifecycle import CLOSED, closing_commits, landed_reader, main_tree
     writers = sender_threads(facts)
     ids = facts.by_id if isinstance(facts, LedgerView) else {fact.id for fact in facts}
     read_thread = landed_reader(home)
-    tree = None
+    closed = []
     for thread in threads:
         data = read_thread(thread)
-        if data.get("status") not in CLOSED:
-            continue
-        # main is read once for the pass: ~180 closed threads each asked for it.
-        tree = tree or main_tree(home.root / "self")
-        commit, why, writer = closing_commit(home, thread, tree)
+        if data.get("status") in CLOSED:
+            closed.append((thread, data))
+    if not closed:
+        return facts
+    # One history walk answers every closed thread still missing from the cache.
+    tree = main_tree(home.root / "self")
+    commits = closing_commits(home, [thread for thread, _ in closed], tree)
+    for thread, data in closed:
+        commit, why, writer = commits[thread]
         ident = f"thread.closed:{thread}:{commit}"
         if ident not in ids:
             facts.append(_record(home, "thread.closed", {
