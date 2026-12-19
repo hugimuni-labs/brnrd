@@ -51,6 +51,7 @@ from .lifecycle import keeping, main_snapshot
 from .timers import observe_due
 from .collectors import observe_collectors
 from .conditions import observe_conditions
+from .welcome import observe_welcome
 from .waits import Watcher, forge_wants, observe_waits, shown_lines as wait_lines
 from .selfrepo import (
     AUTHOR_EMAIL, AUTHOR_NAME, SelfError, _env_without_pin, git,
@@ -3712,6 +3713,8 @@ def tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
                               pace=_turn_pace(home, facts, router.config))
         # The tick's sweeps as conditions: each firing told once, to its seat or a cond: park.
         facts = observe_conditions(home, facts, router.armed())
+        # A fresh local page gets one welcome and an onboarding first wake, read from the ledger.
+        facts = observe_welcome(home, facts, router.armed())
         # A fuel collector's error is an ask to the person, with the act that fixes it.
         facts = observe_collectors(home, facts, router.armed())
         # What a sense heard reaches the body that is present (stream.py); it wakes nobody.
