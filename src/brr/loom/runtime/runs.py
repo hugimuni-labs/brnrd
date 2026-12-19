@@ -261,23 +261,9 @@ def read_claim(home: Home, meta: dict) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def _create_claim(home: Home, meta: dict, claim: dict) -> bool:
-    """Create the run's claim exclusively; False when one exists, OSError when the write fails."""
-    path = _claim_path(home, meta)
-    try:
-        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
-    except FileExistsError:
-        return False
-    try:
-        with os.fdopen(fd, "w") as handle:
-            handle.write(json.dumps(claim, sort_keys=True) + "\n")
-    except OSError:
-        try:
-            path.unlink(missing_ok=True)
-        except OSError:
-            pass
-        raise
-    return True
+def _write_claim(home: Home, meta: dict, claim: dict) -> None:
+    """Write a new claim atomically (temp then rename); an OSError propagates, never ownership."""
+    atomic_write(_claim_path(home, meta), json.dumps(claim, sort_keys=True) + "\n")
 
 
 def _replace_claim(home: Home, meta: dict, claim: dict) -> None:
@@ -315,9 +301,17 @@ def _under_claim_lock(home: Home, meta: dict, decide) -> str:
 def _take_claim(home: Home, meta: dict, claim: dict, same: tuple[str, int] | None) -> str:
     if delivered(home, meta):
         return "done"
-    if _create_claim(home, meta, claim):
+    path = _claim_path(home, meta)
+    if not path.exists():
+        # Creation is atomic under the claim lock: an interrupted write leaves no claim.
+        _write_claim(home, meta, claim)
         return "new"
-    current = read_claim(home, meta)
+    try:
+        current = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return "busy"  # unreadable ownership is never replaced
+    if not isinstance(current, dict) or current.get("by") not in {"hook", "notice"}:
+        return "busy"
     if current.get("by") == "notice":
         return "notice"
     if current.get("by") == "hook":
@@ -327,8 +321,7 @@ def _take_claim(home: Home, meta: dict, claim: dict, same: tuple[str, int] | Non
             return "busy"
         _replace_claim(home, meta, claim)
         return "new"
-    _replace_claim(home, meta, claim)
-    return "new"
+    return "busy"
 
 
 def claim_hook(home: Home, meta: dict, strand: str, gen: int) -> str:
@@ -501,6 +494,8 @@ def main(argv: list[str]) -> int:
         root.mkdir(parents=True, exist_ok=True)
         proc = None
         here = None
+        created = recorded = False
+        rid = None
         # The cap check and the reservation are one critical section: a second
         # client waits on this lock until the first run is on disk and in the ledger.
         with (root / ".limit.lock").open("a") as lock:
@@ -517,6 +512,7 @@ def main(argv: list[str]) -> int:
                 rid = "r-" + mint(10)
                 here = root / rid
                 here.mkdir(parents=True, exist_ok=False)
+                created = True
                 log, exit_path = here / "output.log", here / "exit"
                 name = " ".join((args.name or Path(command[0]).name).split())
                 heavy = (gate.heavy(shlex.join(command), gate.patterns(home.root))
@@ -549,6 +545,7 @@ def main(argv: list[str]) -> int:
                         "log": meta["log"], "exit": meta["exit"], "started": meta["started"],
                         "heavy": heavy,
                     }))
+                    recorded = True
                     try:
                         proc.stdin.write(b"start\n")
                     except BrokenPipeError:
@@ -568,7 +565,16 @@ def main(argv: list[str]) -> int:
                         proc.wait(timeout=1)
                     except Exception:  # noqa: BLE001 - a failed cleanup never hides the cause
                         pass
-                if here is not None:
+                # Remove only a reservation this call made, and never a durable record's folder.
+                durable = recorded
+                if created and not durable and rid is not None:
+                    try:
+                        from .ledger import read_kinds
+                        durable = any(f.kind == "run" and f.id == f"run:{rid}"
+                                      for f in read_kinds(home, ("run",)))
+                    except Exception:  # noqa: BLE001 - unsure means keep it
+                        durable = True
+                if created and not durable:
                     shutil.rmtree(here, ignore_errors=True)
                 raise
             finally:

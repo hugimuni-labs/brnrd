@@ -452,10 +452,12 @@ def test_a_failed_claim_write_never_reports_ownership(ledger, tmp_path, monkeypa
             def broken(*args, **kwargs):
                 raise OSError("disk full")
 
-            patch.setattr(runs, "_create_claim", broken)
+            patch.setattr(runs, "_write_claim", broken)
             assert runs.claim_hook(home, meta, seat.name, 1) == "busy"
             assert runs.claim_notice(home, meta) == "busy"
         assert not claim_path.exists(), "a failed create leaves no claim behind"
+        assert runs.claim_hook(home, meta, seat.name, 1) == "new", "a failed write can be retried"
+        claim_path.unlink()
         stale = json.dumps({"by": "hook", "strand": "s-dead", "gen": 1, "at": 0}) + "\n"
         claim_path.write_text(stale)
         with monkeypatch.context() as patch:
@@ -466,5 +468,69 @@ def test_a_failed_claim_write_never_reports_ownership(ledger, tmp_path, monkeypa
             assert runs.claim_notice(home, meta) == "busy"
             assert runs.claim_hook(home, meta, seat.name, 1) == "busy"
         assert claim_path.read_text() == stale, "a failed takeover leaves the stale claim"
+    finally:
+        _kill(pid)
+
+
+def test_a_precreated_run_folder_is_not_deleted(ledger, tmp_path, monkeypatch):
+    home, seat = ledger
+    seat = _seat(home, seat, monkeypatch)
+    folder = home.root / "loom" / "jobs" / "r-abcdef1234"
+    folder.mkdir(parents=True)
+    (folder / "output.log").write_text("prior content\n")
+    monkeypatch.setattr(runs, "mint", lambda n: "abcdef1234")
+    code = runs.main(["--room", str(seat), "--", sys.executable, "-c", "pass"])
+    assert code == 1
+    assert (folder / "output.log").read_text() == "prior content\n", "an existing folder was removed"
+    assert not [f for f in read_facts(home) if f.kind == "run"]
+
+
+def test_cleanup_keeps_a_folder_whose_run_fact_was_already_durable(ledger, tmp_path, monkeypatch):
+    home, seat = ledger
+    seat = _seat(home, seat, monkeypatch)
+    real_append = runs.append
+
+    def append_then_fail(home_, fact):
+        real_append(home_, fact)
+        raise OSError("failed after the durable append")
+
+    monkeypatch.setattr(runs, "mint", lambda n: "fedcba9876")
+    monkeypatch.setattr(runs, "append", append_then_fail)
+    code = runs.main(["--room", str(seat), "--", sys.executable, "-c", "pass"])
+    assert code == 1
+    facts = [f for f in read_facts(home) if f.kind == "run" and f.data["id"] == "r-fedcba9876"]
+    assert len(facts) == 1
+    folder = home.root / "loom" / "jobs" / "r-fedcba9876"
+    assert folder.is_dir() and (folder / "run.json").is_file(), "a durable record's folder was removed"
+
+
+def test_an_unreadable_claim_is_busy_and_is_never_replaced(ledger, tmp_path, monkeypatch):
+    home, seat = ledger
+    seat = _seat(home, seat, monkeypatch)
+    out = command(home, seat, "run", "--name", "unreadable", "--",
+                  sys.executable, "-c", "print('x', flush=True)\n")
+    info = _parse(out)
+    rid, pid = info["run"].strip(), int(info["pid"])
+    meta = runs.read_meta(home, rid)
+    try:
+        _wait_result(home, rid)
+        assert runs.claim_hook(home, meta, "first", 1) == "new"
+        claim_path = runs.folder(home, rid) / "claim"
+        before = claim_path.read_bytes()
+        real_read_text = Path.read_text
+
+        def guarded(path, *args, **kwargs):
+            if Path(path) == claim_path:
+                raise OSError("unreadable claim")
+            return real_read_text(path, *args, **kwargs)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "read_text", guarded)
+            assert runs.claim_notice(home, meta) == "busy"
+            assert runs.claim_hook(home, meta, "second", 2) == "busy"
+        assert claim_path.read_bytes() == before, "an unreadable claim was replaced"
+        claim_path.write_text("{")
+        assert runs.claim_notice(home, meta) == "busy"
+        assert claim_path.read_text() == "{", "a malformed claim was replaced"
     finally:
         _kill(pid)
