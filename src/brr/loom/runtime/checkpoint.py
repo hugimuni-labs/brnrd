@@ -1461,9 +1461,14 @@ class CompactWishes(Mapping):
     def _ensure_tail(self):
         if self._tail_checked:
             return
-        self._tail_checked = True
         if self.tail:
             self._build_tail()
+        self._tail_checked = True
+
+    def validate(self):
+        """Fold the tail now so an un-resumable tail raises ``Fallback`` here."""
+        self._ensure_tail()
+        return self
 
     def _small_state(self):
         if self._small is None:

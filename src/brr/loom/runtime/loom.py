@@ -3687,29 +3687,35 @@ def tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
 
     _unstick(home)
     from .checkpoint import Fallback as CheckpointFallback
-    from .routerviews import CompactReader, SharedFacts, load_shared
     shared = None
-    prior = getattr(router, "shared", None)
-    if isinstance(prior, SharedFacts) and not prior.fell_back and prior.advance(home):
-        shared = prior
-    else:
-        try:
-            shared = load_shared(home)
-        except CheckpointFallback:
-            shared = None
+    mod = sys.modules.get("brr.loom.runtime.routerviews")
+    if (home.facts_dir() / "views.jsonl").is_file():
+        from . import routerviews as mod
+        prior = getattr(router, "shared", None)
+        if (isinstance(prior, mod.SharedFacts) and not prior.fell_back
+                and prior.advance(home)):
+            shared = prior
+        else:
+            try:
+                shared = mod.load_shared(home)
+            except CheckpointFallback:
+                shared = None
     if shared is not None:
         router.shared = shared
+        mod.remember_shared(home, shared)
         facts = shared
         revision = shared.revision
     else:
         router.shared = None
+        if mod is not None:
+            mod.forget_shared(home)
         facts = router.reader.refresh(home)
         revision = router.reader.revision
     lap("read")
     if router.projection_revision != revision:
         router.projections.clear()
         router.projection_revision = revision
-    compact_reader = CompactReader(shared, router=router) if shared is not None else None
+    compact_reader = mod.CompactReader(shared, router=router) if shared is not None else None
     with projection_cache(router.projections), tick_inputs(), keeping(router.keep):
         facts = router.begin_tick(facts)
         lap("ingest.begin")
@@ -3876,13 +3882,22 @@ def _source_fingerprint():
     ]).encode()).hexdigest()
 
 
+def _holders(home: Home):
+    """The holder table from the compact state when its checkpoint is valid, else full."""
+    from .routerviews import retained_shared
+    shared = retained_shared(home)
+    if shared is not None:
+        return shared.fold_state().holder
+    from .ledger import shared_reader
+    return fold(shared_reader(home).refresh(home)).holder
+
+
 def _live_bodies(home: Home) -> int:
     """This install's bodies that are running. Not ``len(bodies)``, the processes this image
     started: after a re-exec it holds none of those it inherited, and the gauge read 0."""
-    from .ledger import shared_reader
     from .router import install_of
     return sum(install_of(strand) == home.install_id() and body_alive(home.room(strand))
-               for strand, _gen in fold(shared_reader(home).refresh(home)).holder.values())
+               for strand, _gen in _holders(home).values())
 
 
 #: An open call older than this is a lost post hook, not a body at work.
@@ -3894,11 +3909,10 @@ def _idle(home: Home, young: float | None = None) -> bool:
     (``None``: none open at all): the loom may move its code."""
     limit = IDLE_STALE if young is None else min(young, IDLE_STALE)
     from . import tooltrace
-    from .ledger import shared_reader
     from .router import install_of
-    # The shared view folds only what it has not seen: this runs every LOOK_EVERY seconds
-    # for as long as a checked move waits, and a copied list would be folded whole each time.
-    for strand, _gen in fold(shared_reader(home).now(home)).holder.values():
+    # The compact state advances only the tail when its checkpoint is valid; on any
+    # invalidation it drops to the full reader so a move is never decided on stale holders.
+    for strand, _gen in _holders(home).values():
         room = home.room(strand)
         if install_of(strand) != home.install_id() or not body_alive(room):
             continue
@@ -4056,6 +4070,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         fingerprint = _source_fingerprint()
         next_source, source_moved = time.monotonic() + SOURCE_EVERY, False
         next_usage = 0
+        from . import projectviews, routerviews, wishviews  # noqa: F401 - preload before the first tick
         from .router import Router
         router = Router(home, config)
         from .speech import Speaker

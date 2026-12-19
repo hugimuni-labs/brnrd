@@ -14,7 +14,7 @@ from brr.daemon2.facts import Fact
 from .home import Home, home_of_room, mint, resolve_home, strand_of_room
 from .ledger import append, read_facts
 from .waits import GRAMMAR, wish_waiters
-from .wishes import Say, waits_on, waits_word, wishes, wish_line
+from .wishes import WISH_KINDS, Say, waits_on, waits_word, wishes, wish_line
 from .refusals import Parser, refuse
 
 
@@ -39,7 +39,7 @@ def _context(args, *, need_thread: bool = True):
 
 
 def checkpointed_wishes(home):
-    """The wishes projection: newest checkpoint plus tail, else a full fold."""
+    """The wishes projection: newest checkpoint plus tail, else the narrow kinds fold."""
     from .checkpoint import Fallback, load_wishes
     try:
         loaded = load_wishes(home)
@@ -47,7 +47,8 @@ def checkpointed_wishes(home):
             return loaded.to_wishes()
     except Fallback:
         pass
-    return wishes(read_facts(home))
+    from .ledger import read_kinds
+    return wishes(read_kinds(home, (*WISH_KINDS, "wish.same")))
 
 
 def _declare(args, how: str) -> None:

@@ -528,14 +528,18 @@ def test_checkpointed_wishes_prefers_checkpoint_and_falls_back(tmp_path, monkeyp
     publisher.step(force=True)
     oracle = full_views(home)
     calls = []
-    real = verbs_wishes.read_facts
-    monkeypatch.setattr(verbs_wishes, 'read_facts', lambda _home: calls.append(1) or real(_home))
+
+    def boom(_home):
+        calls.append(1)
+        raise AssertionError("read_facts called by the wishes CLI")
+
+    monkeypatch.setattr(verbs_wishes, 'read_facts', boom)
     same_wishes(verbs_wishes.checkpointed_wishes(home), oracle)
     assert calls == []  # served from checkpoint plus tail, no full ledger read
-    # With the checkpoint gone the CLI falls back to the full fold.
+    # With the checkpoint gone the CLI falls back to the narrow kinds read, not read_facts.
     (home.facts_dir() / 'views.jsonl').unlink()
     same_wishes(verbs_wishes.checkpointed_wishes(home), oracle)
-    assert calls == [1]
+    assert calls == []
 
 
 def _write(home, rows, directory='aaaa', filename='seed.jsonl'):

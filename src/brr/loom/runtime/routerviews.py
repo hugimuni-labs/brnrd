@@ -840,6 +840,41 @@ class RouterState:
         return self.digest.hexdigest()
 
 
+_SHARED_STATES: dict[str, "SharedFacts"] = {}
+
+
+def remember_shared(home, shared: "SharedFacts") -> None:
+    if shared is None:
+        _SHARED_STATES.pop(str(home.root), None)
+    else:
+        _SHARED_STATES[str(home.root)] = shared
+
+
+def forget_shared(home) -> None:
+    _SHARED_STATES.pop(str(home.root), None)
+
+
+def retained_shared(home) -> "SharedFacts | None":
+    """The retained compact state advanced to the ledger tail, else a fresh load.
+
+    None means no usable checkpoint: the caller must read the full ledger.
+    A retained state that cannot extend exactly is dropped, never reused.
+    """
+    from .checkpoint import Fallback as CkFallback
+    key = str(home.root)
+    shared = _SHARED_STATES.get(key)
+    if isinstance(shared, SharedFacts) and not shared.fell_back:
+        if shared.advance(home):
+            return shared
+    try:
+        fresh = load_shared(home)
+    except CkFallback:
+        _SHARED_STATES.pop(key, None)
+        return None
+    _SHARED_STATES[key] = fresh
+    return fresh
+
+
 class SharedFacts:
     """The router and tick readers over checkpointed views, not the full ledger.
 
@@ -924,7 +959,7 @@ class SharedFacts:
         for fact in facts:
             self.append(fact)
 
-    def _ingest_views(self, rows) -> None:
+    def _ingest_views(self, rows, *, wishes_done: bool = False) -> None:
         rows = list(rows)
         if not rows:
             return
@@ -932,11 +967,13 @@ class SharedFacts:
             self.threads.ingest(rows)
         if self.projections is not None and hasattr(self.projections, "ingest"):
             self.projections.ingest(rows)
-        if self.wishes is not None and hasattr(self.wishes, "ingest"):
+        if not wishes_done and self.wishes is not None and hasattr(self.wishes, "ingest"):
             from .wishviews import RELEVANT as WISH_KINDS
             wish_rows = [f for f in rows if f.kind in WISH_KINDS]
             if wish_rows:
                 self.wishes.ingest(wish_rows)
+                if hasattr(self.wishes, "validate"):
+                    self.wishes.validate()
         if self.startup is not None and hasattr(self.startup, "ingest"):
             self.startup.ingest(rows)
 
@@ -1140,8 +1177,18 @@ class SharedFacts:
                 best = key
             self.tail_ids.add(fact.id)
             self.missing.discard(fact.id)
+        from .checkpoint import Fallback as CkFallback
+        from .wishviews import Fallback as WishFallback, RELEVANT as WISH_KINDS
+        wish_rows = [f for f in fresh if f.kind in WISH_KINDS]
+        if wish_rows and self.wishes is not None and hasattr(self.wishes, "ingest"):
+            try:
+                self.wishes.ingest(wish_rows)
+                if hasattr(self.wishes, "validate"):
+                    self.wishes.validate()
+            except (WishFallback, CkFallback):
+                return False
         self.router.ingest(fresh)
-        self._ingest_views(fresh)
+        self._ingest_views(fresh, wishes_done=bool(wish_rows))
         for fact in fresh:
             if fact.kind in ("loom.degraded", "loom.recovered"):
                 self._ordered_cache = None
@@ -1207,6 +1254,7 @@ class CompactReader:
             return self.facts
         self.facts.fallback_scans += 1
         self.facts.fell_back = True
+        forget_shared(home)
         if self.router is not None:
             self.router.shared = None
         full = self._full(home)

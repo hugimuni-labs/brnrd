@@ -5,6 +5,8 @@ import json
 import os
 import re
 import shutil
+
+import pytest
 from types import SimpleNamespace
 
 
@@ -12,7 +14,7 @@ from brr.daemon2.facts import Fact
 from brr.loom.runtime import adapters, lifecycle, loom, repos, usage
 from brr.loom.runtime import ledger as ledger_mod
 from brr.loom.runtime.home import Home
-from brr.loom.runtime.ledger import LedgerReader, append, read_facts
+from brr.loom.runtime.ledger import LedgerReader, append, inject_letter, read_facts
 from brr.loom.runtime.router import Router
 from brr.loom.runtime.routerviews import FullRead
 from brr.loom.runtime.threadviews import Checkpointer
@@ -210,6 +212,7 @@ def _texts(home, minted, locks):
             text = MINTED.sub("s-aaaa-MINTED", text)
             text = re.sub(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d+\+00:00", "<TS>", text)
             text = re.sub(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}Z", "<MIN>", text)
+            text = re.sub(r"\b\d{2}:\d{2}Z\b", "<HM>", text)
             text = re.sub(r"(?:\d+% left|reset in [^·\n]*|in \d+m|· \d+m|\d+ movable rows)", "<VOL>", text)
             texts.append(text)
         out[rel] = sorted(texts)
@@ -218,7 +221,7 @@ def _texts(home, minted, locks):
 
 def _both(tmp_path, monkeypatch, ticks=2, exit_body=True, alive_body=False):
     seed = _seed(tmp_path)
-    oracle_root, compact_root = tmp_path / "oracle", tmp_path / "compact"
+    oracle_root, compact_root = tmp_path / "aaa-root", tmp_path / "bbb-root"
     shutil.copytree(seed.root, oracle_root, symlinks=True)
     Checkpointer(seed).step(force=True)
     shutil.copytree(seed.root, compact_root, symlinks=True)
@@ -419,7 +422,7 @@ def _rich_seed(tmp_path):
 
 def test_rich_kinds_compact_tick_equals_full_reader(tmp_path, monkeypatch):
     seed = _rich_seed(tmp_path)
-    oracle_root, compact_root = tmp_path / "oracle", tmp_path / "compact"
+    oracle_root, compact_root = tmp_path / "aaa-root", tmp_path / "bbb-root"
     shutil.copytree(seed.root, oracle_root, symlinks=True)
     Checkpointer(seed).step(force=True)
     shutil.copytree(seed.root, compact_root, symlinks=True)
@@ -462,7 +465,7 @@ def _compare_tick(a, b, label):
 
 def test_startup_fallback_on_late_fact_reads_full_and_drops_stale_state(tmp_path, monkeypatch):
     seed = _seed(tmp_path)
-    oracle_root, compact_root = tmp_path / "oracle", tmp_path / "compact"
+    oracle_root, compact_root = tmp_path / "aaa-root", tmp_path / "bbb-root"
     shutil.copytree(seed.root, oracle_root, symlinks=True)
     Checkpointer(seed).step(force=True)
     shutil.copytree(seed.root, compact_root, symlinks=True)
@@ -509,7 +512,7 @@ def test_startup_fallback_on_late_fact_reads_full_and_drops_stale_state(tmp_path
 
 def test_mid_tick_fallback_from_competing_release_matches_full_reader(tmp_path, monkeypatch):
     seed = _seed(tmp_path)
-    oracle_root, compact_root = tmp_path / "oracle", tmp_path / "compact"
+    oracle_root, compact_root = tmp_path / "aaa-root", tmp_path / "bbb-root"
     shutil.copytree(seed.root, oracle_root, symlinks=True)
     Checkpointer(seed).step(force=True)
     shutil.copytree(seed.root, compact_root, symlinks=True)
@@ -571,3 +574,122 @@ def test_mid_tick_fallback_from_competing_release_matches_full_reader(tmp_path, 
             os.close(fd)
         except OSError:
             pass
+
+
+def _holder_home(tmp_path):
+    home = _home(tmp_path, "holder")
+    for name in ("work", "inbox"):
+        write_thread(home.root, name, name, "quit-now", wait="0")
+    _add(home, "router", {"install": "aaaa", "gen": 1}, ident="router:1")
+    _add(home, "lease", {"thread": "work", "strand": "s-aaaa-live", "gen": 1,
+                         "install": "aaaa", "router_gen": 1, "shell": "fake",
+                         "core": "echo", "repos": []}, ident="lease:work:1")
+    (home.room("s-aaaa-live") / ".body").parent.mkdir(parents=True, exist_ok=True)
+    (home.room("s-aaaa-live") / ".body").write_text("")
+    Checkpointer(home).step(force=True)
+    return home
+
+
+def test_gauge_and_idle_use_compact_holders_without_scans(tmp_path, monkeypatch):
+    from brr.loom.runtime import cpugauge, tooltrace
+    from brr.loom.runtime.routerviews import FullRead, retained_shared
+
+    home = _holder_home(tmp_path)
+    next_hlc = _next_hlc(home)
+    real_scan = LedgerReader._scan
+    real_reads = [(mod, mod.read_facts) for mod in (loom, ledger_mod)]
+    monkeypatch.setattr(loom, "body_alive", lambda room: True)
+    monkeypatch.setattr(tooltrace, "live", lambda room: {"open": []})
+    monkeypatch.setattr(LedgerReader, "_scan", lambda *a, **k: (_ for _ in ()).throw(
+        FullRead("full ledger scan during gauge/idle on a valid checkpoint")))
+    for mod, _real in real_reads:
+        monkeypatch.setattr(mod, "read_facts", lambda *a, **k: (_ for _ in ()).throw(
+            FullRead("read_facts during gauge/idle on a valid checkpoint")))
+    assert retained_shared(home) is not None
+    logs = []
+    clock = [0.0]
+
+    def tick_clock():
+        clock[0] += 1.0
+        return clock[0]
+
+    gauge = cpugauge.Gauge(lambda line: logs.append(line), lambda: loom._live_bodies(home),
+                           clock=tick_clock, threads=lambda: None, usage=lambda: 0.0, every=0)
+    gauge.step()
+    gauge.step()
+    assert any("bodies 1" in line for line in logs), logs
+    assert loom._live_bodies(home) == 1
+    assert loom._idle(home) is True
+
+    # A fact appended since the checkpoint is advanced without a full scan.
+    _add(home, "released", {"thread": "work", "strand": "s-aaaa-live", "gen": 1},
+         ident="released:work:1", hlc=next_hlc)
+    assert loom._live_bodies(home) == 0
+    assert loom._idle(home) is True
+
+    # Invalidation is fail-safe: a late fact falls back to the full reader, not stale holders.
+    monkeypatch.setattr(LedgerReader, "_scan", real_scan)
+    for mod, real in real_reads:
+        monkeypatch.setattr(mod, "read_facts", real)
+    from brr.loom.runtime.routerviews import forget_shared
+    forget_shared(home)
+    _add(home, "attention", {"letter": "p-ann/1", "why": "late"},
+         ident="attention:late", hlc=(1, 0, "aaaa"))
+    holders = loom._holders(home)
+    assert "work" not in holders  # released holder still absent, from the full reader
+
+
+def test_wishes_cli_uses_narrow_fallback_without_read_facts(tmp_path, monkeypatch, capsys):
+    import argparse
+    from brr.loom.runtime import ledger as ledger_mod
+    from brr.loom.runtime import verbs_wishes
+    from brr.loom.runtime.threadviews import Checkpointer
+    from brr.loom.runtime.wishes import wishes
+
+    home = _home(tmp_path, "wishes-home")
+    for name in ("work", "inbox"):
+        write_thread(home.root, name, name, "quit-now", wait="0")
+    letter = inject_letter(home.root, to="thread:work", body="Please build a thing")
+    _add(home, "wish", {"wish": "w-work", "says": [{"letter": letter}],
+                        "from": "person", "line": "Build a thing", "thread": "work"},
+         by="person:p-ann", ident="w-work")
+    _add(home, "wish", {"wish": "w-alias", "says": [{"letter": letter}],
+                        "from": "person", "line": "Same thing", "thread": "work"},
+         by="person:p-ann", ident="w-alias")
+    _add(home, "wish.same", {"wish": "w-alias", "candidates": ["w-work"], "letter": letter},
+         by="strand:s-aaaa-test", ident="wish.same:alias1")
+    args = argparse.Namespace(room=None, home=str(home.root), thread=None, all=True, queues=False)
+
+    def output():
+        capsys.readouterr()
+        verbs_wishes.cmd_wishes(args)
+        return capsys.readouterr().out
+
+    real = verbs_wishes.checkpointed_wishes
+    monkeypatch.setattr(verbs_wishes, "checkpointed_wishes",
+                        lambda h: wishes(ledger_mod.read_facts(h)))
+    oracle = output()
+    monkeypatch.setattr(verbs_wishes, "checkpointed_wishes", real)
+
+    def boom(*a, **k):
+        raise AssertionError("read_facts called on the wishes CLI fallback")
+
+    for state in ("absent", "invalid"):
+        views = home.facts_dir() / "views.jsonl"
+        if state == "invalid":
+            Checkpointer(home).step(force=True)
+            lines = views.read_text().splitlines()
+            tampered = []
+            for line in lines:
+                obj = json.loads(line)
+                if obj.get("kind") == "view.checkpoint" and obj["data"].get("view") == "wishes":
+                    obj["data"]["frontier"] = [
+                        [e[0], int(e[1]) + 1, e[2], e[3]] for e in obj["data"]["frontier"]]
+                tampered.append(json.dumps(obj, sort_keys=True, separators=(",", ":")))
+            views.write_text("\n".join(tampered) + "\n")
+        else:
+            views.unlink(missing_ok=True)
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(verbs_wishes, "read_facts", boom)
+            mp.setattr(ledger_mod, "read_facts", boom)
+            assert output() == oracle, state
