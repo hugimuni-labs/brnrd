@@ -640,3 +640,63 @@ def test_first_request_after_empty_initial_spool_poll(tmp_path, monkeypatch, mis
     finally:
         writer.close()
     assert calls == ([] if not missing else [home.root])
+
+
+def test_missing_checkpoint_rebuild_does_not_block_client_append(tmp_path, monkeypatch):
+    """The optional row-zero replay must not hold up a client write or receipt."""
+    import threading
+    import time
+    from brr.loom.runtime import checkpoint as cp
+    home = Home(tmp_path, install="aaaa")
+    _seed_checkpoint(home)
+    (home.facts_dir() / "views.jsonl").unlink()
+    entered = threading.Event()
+    release = threading.Event()
+    real = cp.replay
+
+    def held(h, **kw):
+        entered.set()
+        if not release.wait(15):
+            raise TimeoutError("test never released replay")
+        return real(h, **kw)
+
+    monkeypatch.setattr(cp, "replay", held)
+    writer = Writer(home).start()
+    client = None
+    result = []
+    try:
+        assert entered.wait(15), "writer did not begin the missing-checkpoint replay"
+        # A separate client enqueues while the replay is held at entry.
+        def enqueue():
+            try:
+                result.append(append(home, Fact(kind="note", by="loom:aaaa",
+                                                id="during-rebuild", data={"body": "x"})))
+            except BaseException as exc:
+                result.append(exc)
+
+        client = threading.Thread(target=enqueue)
+        client.start()
+        client.join(5)
+        assert not client.is_alive(), "client append blocked on the held replay"
+        assert len(result) == 1 and isinstance(result[0], Fact)
+        assert result[0].id == "during-rebuild"
+        receipts = [json.loads(p.read_text()) for p in (_root(home) / "receipts").glob("*.json")]
+        assert any((body.get("fact") or {}).get("id") == "during-rebuild" for body in receipts)
+        assert [f.id for f in read_facts(home) if f.id == "during-rebuild"] == ["during-rebuild"]
+    finally:
+        release.set()
+        if client is not None:
+            client.join(10)
+        deadline = time.time() + 15
+        while time.time() < deadline:
+            views = home.facts_dir() / "views.jsonl"
+            if views.exists() and len(views.read_text().splitlines()) >= 4:
+                break
+            time.sleep(0.01)
+        writer.close()
+    assert writer.error is None
+    lines = [json.loads(x) for x in (home.facts_dir() / "views.jsonl").read_text().splitlines()]
+    views = [x["data"]["view"] for x in lines
+             if x.get("kind") == "view.checkpoint" and x["data"].get("version") == 3]
+    assert views[-4:] == ["thread-reads", "wishes", "projections", "startup"]
+    assert [f.id for f in read_facts(home) if f.id == "during-rebuild"] == ["during-rebuild"]
