@@ -878,6 +878,9 @@ def observe_waits(home, facts, armed: bool, forge: dict | None = None, now: date
                     from .loom import _log
                     _log(home, f"turn: skipped {wish.id} ({type(exc).__name__}: {exc})")
             continue
+        from .merge_reminders import covered
+        if covered(wish, read, said, facts):
+            continue
         resolved = not said.startswith("nothing resolved by")
         head = (f"wait on {wish.id} {'resolved' if resolved else 'ran out'}: {said}. "
                 f"Parked as: {read['reading']}")
