@@ -601,3 +601,42 @@ def test_crash_retry_pending_after_commit_is_exactly_once_on_resumed_checkpoint(
     rows = [f for f in read_facts(home) if f.id == fact.id]
     assert len(rows) == 1 and rows[0] == stored
     assert not pending.exists() and not bad_pending.exists()
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_first_request_after_empty_initial_spool_poll(tmp_path, monkeypatch, missing):
+    """A request arriving after the writer's first empty idle poll is serviced."""
+    import threading
+    from brr.loom.runtime import checkpoint as cp
+    from brr.loom.runtime.wake import Wake
+    home = Home(tmp_path, install="aaaa")
+    _seed_checkpoint(home)
+    if missing:
+        (home.facts_dir() / "views.jsonl").unlink()
+    calls = []
+    real = cp.replay
+
+    def counted(h, **kw):
+        calls.append(h.root)
+        return real(h, **kw)
+
+    monkeypatch.setattr(cp, "replay", counted)
+    first_poll = threading.Event()
+    real_wait = Wake.wait
+
+    def wait(self, *args, **kwargs):
+        first_poll.set()
+        return real_wait(self, *args, **kwargs)
+
+    monkeypatch.setattr(Wake, "wait", wait)
+    writer = Writer(home).start()
+    try:
+        assert first_poll.wait(15), "writer never reached its empty initial poll"
+        fact = Fact(kind="note", by="loom:aaaa", id="after-empty-poll", data={"body": "late"})
+        stored = append(home, fact)
+        assert stored.id == fact.id
+        assert writer.error is None
+        assert [f.id for f in read_facts(home) if f.id == fact.id] == [fact.id]
+    finally:
+        writer.close()
+    assert calls == ([] if not missing else [home.root])

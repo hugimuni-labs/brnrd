@@ -31,6 +31,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import heapq
+import io
 import json
 import os
 import re
@@ -315,8 +316,24 @@ def find_checkpoint(home, wanted=(VIEW_WISHES,)):
     return None
 
 
-def read_tail(home, data):
-    """Read every fact after the checkpoint frontier; raise Fallback if stale."""
+def _parse_complete_tail(complete):
+    """Facts in complete (newline-terminated) tail bytes, checkpoint rows dropped."""
+    return _tail_from_handle(io.BytesIO(complete))
+
+
+def _tail_scan(home, data):
+    """Read every fact after the checkpoint frontier and report that same read's frontier.
+
+    Returns ``(tail_facts, frontier_entries)``. Each file is opened once: the
+    continuity bytes before its offset are verified, the bytes from the offset
+    to the end are read, and the frontier entry (the last complete-line offset
+    and the 256 bytes ending there) is taken from that same handle and read.
+    The frontier therefore never advances past rows folded here: a row
+    appended to the file after this read, or a new file created after the
+    directory listing, lies beyond the recorded offset and is found by the
+    next :func:`advance_scan`. Raises :class:`Fallback` on a changed prefix,
+    a late fact or a predecessor resolved after the checkpoint.
+    """
     facts_root = home.root / "ledger" / "facts"
     max_clock = data.get("max_order")
     if max_clock is None:
@@ -337,6 +354,7 @@ def read_tail(home, data):
     root = facts_root
     seen_paths = set()
     tail_facts = []
+    entries = []
     names = []
     if root.is_dir():
         for directory in sorted(root.iterdir()):
@@ -363,14 +381,27 @@ def read_tail(home, data):
                         # No bytes recorded as continuity: a non-empty prefix
                         # without its tail hash was not written by our reader.
                         raise Fallback(f"no continuity hash for {rel}")
-                    handle.seek(offset)
-                # No file is skipped for having no frontier entry: an unseen
-                # views.jsonl may hold a non-checkpoint row a foreign writer
-                # appended after the checkpoint. Checkpoint rows themselves
-                # are dropped while streaming, payloads never parsed.
-                tail_facts.extend(_tail_from_handle(handle))
+                handle.seek(offset)
+                raw = handle.read()
+                cut = raw.rfind(b"\n")
+                complete = raw[:cut + 1] if cut >= 0 else b""
+                end = offset + len(complete)
+                tail_len = min(TAIL, end)
+                tail = b""
+                if tail_len:
+                    handle.seek(end - tail_len)
+                    tail = handle.read(tail_len)
+                    if len(tail) != tail_len:
+                        raise Fallback(f"file shrank while reading {rel}")
         except OSError as exc:
             raise Fallback(f"cannot read {rel}: {exc}") from exc
+        entries.append([rel, end, len(tail), hashlib.sha256(tail).hexdigest()])
+        if complete:
+            # No file is skipped for having no frontier entry: an unseen
+            # views.jsonl may hold a non-checkpoint row a foreign writer
+            # appended after the checkpoint. Checkpoint rows themselves are
+            # dropped while parsing, payloads never parsed.
+            tail_facts.extend(_parse_complete_tail(complete))
     for rel, (offset, _tail_len, _sha) in frontier.items():
         if offset > 0 and rel not in seen_paths:
             raise Fallback(f"frontier file disappeared: {rel}")
@@ -379,7 +410,13 @@ def read_tail(home, data):
             raise Fallback(f"late fact {fact.id}")
         if fact.id in missing:
             raise Fallback(f"predecessor resolved after checkpoint: {fact.id}")
-    return tail_facts
+    entries.sort(key=lambda row: row[0])
+    return tail_facts, entries
+
+
+def read_tail(home, data):
+    """Read every fact after the checkpoint frontier; raise Fallback if stale."""
+    return _tail_scan(home, data)[0]
 
 
 def advance_scan(home, frontier_entries):
@@ -756,61 +793,6 @@ class ResumedIds:
         self.tail.add(ident)
 
 
-def _resume_frontier(home, entries):
-    """Every fact file's end after the complete lines read since the checkpoint."""
-    root = home.root / "ledger" / "facts"
-    old = {entry[0]: int(entry[1]) for entry in entries}
-    names = []
-    if root.is_dir():
-        for directory in sorted(root.iterdir()):
-            if not directory.is_dir():
-                continue
-            for item in sorted(directory.iterdir()):
-                if item.is_file() and item.name.endswith(".jsonl"):
-                    names.append(item)
-    seen = set()
-    out = []
-    for path in names:
-        rel = path.relative_to(root).as_posix()
-        seen.add(rel)
-        try:
-            with path.open("rb") as handle:
-                handle.seek(0, os.SEEK_END)
-                size = handle.tell()
-                if size == 0:
-                    end = 0
-                else:
-                    handle.seek(size - 1)
-                    if handle.read(1) == b"\n":
-                        end = size
-                    else:
-                        end, pos = 0, size
-                        while pos > 0:
-                            step = min(1 << 20, pos)
-                            pos -= step
-                            handle.seek(pos)
-                            block = handle.read(step)
-                            cut = block.rfind(b"\n")
-                            if cut >= 0:
-                                end = pos + cut + 1
-                                break
-                if end < old.get(rel, 0):
-                    raise Fallback(f"frontier file shrank: {rel}")
-                tail_len = min(TAIL, end)
-                tail = b""
-                if tail_len:
-                    handle.seek(end - tail_len)
-                    tail = handle.read(tail_len)
-        except OSError as exc:
-            raise Fallback(f"cannot read {rel}: {exc}") from exc
-        out.append([rel, end, len(tail), hashlib.sha256(tail).hexdigest()])
-    for rel, offset in old.items():
-        if offset > 0 and rel not in seen:
-            raise Fallback(f"frontier file disappeared: {rel}")
-    out.sort(key=lambda row: row[0])
-    return out
-
-
 def resume_replay(home, *, known_ids=None):
     """Restore the Checkpointer states from verified v3 checkpoints plus their tail.
 
@@ -841,7 +823,7 @@ def resume_replay(home, *, known_ids=None):
                 or data.get("max_order") != base.get("max_order")
                 or (data.get("missing") or []) != (base.get("missing") or [])):
             raise Fallback("checkpoint views do not share one frontier")
-    tail = read_tail(home, base)
+    tail, scanned_frontier = _tail_scan(home, base)
     found_w, found_t, found_p, found_s = founds
     # thread-reads
     tdata = found_t["data"]
@@ -953,7 +935,7 @@ def resume_replay(home, *, known_ids=None):
             if pred not in resolved:
                 missing.add(pred)
     max_order_value = None if best is None else [best[0], best[1], best[2], best[3]]
-    return Replay(tstate, wstate, _resume_frontier(home, frontier_entries),
+    return Replay(tstate, wstate, scanned_frontier,
                   max_order_value, sorted(missing), len(tail), resolved,
                   {"resumed": True, "tail_facts": len(tail)}, pstate, sstate)
 

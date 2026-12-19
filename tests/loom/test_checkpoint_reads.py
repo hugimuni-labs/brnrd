@@ -394,6 +394,101 @@ def test_resume_replay_equals_row_zero_replay_and_continues(tmp_path):
     assert find_checkpoint(home, ('startup',))['data']['counts'] == find_checkpoint(other, ('startup',))['data']['counts']
 
 
+def test_resume_frontier_never_covers_rows_unfolded_by_a_racing_append(tmp_path, monkeypatch):
+    """A peer append to an existing file and a new peer file created right
+    after the tail bytes were read stay past the resumed frontier; the next
+    advance folds them and its checkpoint equals a full row-zero replay."""
+    import shutil
+    from brr.loom.runtime import checkpoint as cp
+    from brr.loom.runtime.ledger import read_facts
+    home = Home(tmp_path / 'race', install='aaaa')
+    write_rows(home, _projection_rows())
+    Checkpointer(home).step(force=True)
+    seed = home.facts_dir() / 'seed.jsonl'
+    seed_bytes_before = seed.stat().st_size
+    existing = Fact(kind='letter', by='person:p-person', id='s-p/inject1', hlc=(50, 0, 'aaaa'),
+                    at='2026-01-01T00:00:50+00:00',
+                    data={'id': 's-p/inject1', 'to': 'thread:work', 'from': 'p-person',
+                          'body': 'injected existing file'})
+    peer_rows = [
+        Fact(kind='wish', by='person:p-person', id='w-inject', hlc=(51, 0, 'bbbb'),
+             at='2026-01-01T00:00:51+00:00',
+             data={'wish': 'w-inject', 'says': [{'letter': 's-p/inject1'}], 'from': 'person',
+                   'line': 'injected new file', 'thread': 'work'}),
+        Fact(kind='wish.read', by='loom:bbbb', id='wish.read:inject', hlc=(52, 0, 'bbbb'),
+             at='2026-01-01T00:00:52+00:00',
+             data={'wish': 'w-inject', 'reading': 'injected', 'by': 'resident'}),
+    ]
+    fired = []
+    real_parse = cp._parse_complete_tail
+
+    def parse_with_race(complete):
+        if not fired:
+            fired.append(True)
+            # The peer writes right after this file's bytes were read: an append
+            # to the existing file and a brand-new peer fact file.
+            with seed.open('a') as handle:
+                handle.write(json.dumps(existing.row(), sort_keys=True, separators=(',', ':')) + '\n')
+            peer = home.facts_dir().parent / 'bbbb' / 'peer.jsonl'
+            peer.parent.mkdir(parents=True, exist_ok=True)
+            peer.write_text(''.join(
+                json.dumps(r.row(), sort_keys=True, separators=(',', ':')) + '\n' for r in peer_rows))
+        return real_parse(complete)
+
+    monkeypatch.setattr(cp, '_parse_complete_tail', parse_with_race)
+    known = {f.id for f in read_facts(home)}
+    resumed = cp.resume_replay(home, known_ids=known)
+    assert fired == [True]
+    # The resumed frontier stops where the folded bytes ended, before both peers.
+    seed_entry = next(e for e in resumed.frontier if e[0] == 'aaaa/seed.jsonl')
+    assert seed_entry[1] == seed_bytes_before
+    assert all(e[0] != 'bbbb/peer.jsonl' for e in resumed.frontier)
+    assert resumed.max_order[0] < 50
+    # The next advance reads exactly the racing rows that were not folded.
+    delta, new_frontier = cp.advance_scan(home, resumed.frontier)
+    assert {f.id for f in delta} == {'s-p/inject1', 'w-inject', 'wish.read:inject'}
+    # Continue the resumed writer: its next checkpoint must equal a fresh
+    # row-zero replay of the same ledger.
+    writer = Checkpointer(home, known_ids=known)
+    writer._install(resumed)
+    writer.step(force=True)
+    other = Home(tmp_path / 'fresh', install='aaaa')
+    dest = other.root / 'ledger' / 'facts'
+    shutil.copytree(home.root / 'ledger' / 'facts', dest)
+    (dest / 'aaaa' / 'views.jsonl').unlink()
+    Checkpointer(other).step(force=True)
+    views_a, views_b = {}, {}
+    for target, path in ((views_a, home.facts_dir() / 'views.jsonl'),
+                         (views_b, other.facts_dir() / 'views.jsonl')):
+        for line in path.read_text().splitlines():
+            obj = json.loads(line)
+            if obj.get('kind') == 'view.checkpoint' and obj['data'].get('version') == 3:
+                target[obj['data']['view']] = obj['data']
+    from brr.loom.runtime.checkpoint import _unpack
+    blobs = {'wishes_index', 'wishes_state', 'wishes_small', 'projections_zlib', 'startup_zlib'}
+    for view in ('thread-reads', 'wishes', 'projections', 'startup'):
+        a, b = views_a[view], views_b[view]
+        for key in set(a) | set(b):
+            if key in ('digests', 'next_check', 'frontier', 'wishes_rows'):
+                continue
+            va, vb = a.get(key), b.get(key)
+            if key in blobs:
+                va, vb = _unpack(va), _unpack(vb)
+            if key == 'wishes_state':
+                va, vb = dict(va), dict(vb)
+                va.pop('recent', None)
+                vb.pop('recent', None)
+            assert va == vb, (view, key)
+        assert a['counts'] == b['counts'], view
+    loaded = load_views(home)
+    oracle = load_views(other)
+    assert 'w-inject' in loaded['wishes'].to_wishes()
+    same_wishes(loaded['wishes'].to_wishes(), oracle['wishes'].to_wishes())
+    assert loaded['threads'].states == oracle['threads'].states
+    assert loaded['checkpoint']['tail_facts'] == 0
+    assert oracle['checkpoint']['tail_facts'] == 0
+
+
 def test_checkpointer_incremental_after_compaction_matches_oracle(tmp_path):
     home = Home(tmp_path, install='aaaa')
     write_rows(home, initial_rows())
