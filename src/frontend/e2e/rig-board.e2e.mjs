@@ -36,8 +36,13 @@ for (const [width, height] of [
 			equal(await review.getByRole('button', { name: ask.letter }).isVisible(), true);
 			equal(await review.getByRole('button', { name: 'the new one' }).isVisible(), true);
 
+			equal(new URL(page.url()).searchParams.get('ask'), ask.wish);
 			await page.reload({ timeout: 90_000 });
-			await heading.waitFor();
+			await heading.waitFor({ timeout: 60_000 });
+			if (width < 800 && process.env.BRNRD_VIEWPORT_SHOTS)
+				await page.screenshot({
+					path: join(process.env.BRNRD_VIEWPORT_SHOTS, 'rig-board-390-decision.png')
+				});
 			const editor = page.locator('#say');
 			await editor.fill('Keep this draft');
 			if (width < 800) {
