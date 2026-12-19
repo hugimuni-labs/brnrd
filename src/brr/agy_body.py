@@ -67,3 +67,38 @@ def signed_in(exe: str, timeout: float | None = None) -> bool | None:
     except (OSError, subprocess.SubprocessError):
         return None
     return done.returncode == 0
+
+
+def usage_windows(exe: str) -> tuple[list[tuple[str, float, float]], str]:
+    """Read the weekly allowance when it unambiguously applies to the whole body."""
+    import json
+    from datetime import datetime
+
+    try:
+        result = subprocess.run([exe, "usage", "--json"], capture_output=True,
+                                text=True, timeout=5, check=True)
+        payload = json.loads(result.stdout)
+        if payload["status"] != "SUCCESS" or payload["command"]["name"] != "usage":
+            return [], ""
+        groups = payload["command"]["data"]["groups"]
+        if not isinstance(groups, list) or not groups:
+            return [], ""
+        if len(groups) != 1:
+            return [], "Antigravity reports separate model-group allowances; run agy usage for details"
+        buckets = groups[0]["buckets"]
+        if not isinstance(buckets, list):
+            return [], ""
+        weekly = [bucket for bucket in buckets if bucket["window"] == "weekly"]
+        if len(weekly) != 1:
+            return [], ""
+        row = weekly[0]
+        fraction = row["remaining_fraction"]
+        if type(fraction) not in (int, float) or not 0 <= fraction <= 1:
+            return [], ""
+        reset = datetime.fromisoformat(row["reset_time"].replace("Z", "+00:00"))
+        if reset.tzinfo is None:
+            return [], ""
+        return [("week", fraction * 100, reset.timestamp())], ""
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError,
+            AttributeError, OverflowError):
+        return [], ""

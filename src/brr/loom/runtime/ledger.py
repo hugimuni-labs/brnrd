@@ -236,6 +236,9 @@ def newest_renewals(facts) -> list:
             or newest[(f.data.get("install"), f.data.get("gen"))] == f.id]
 
 
+ANSWER_EVIDENCE_SHELLS = ("agy", "copilot")
+
+
 class LedgerView(list):
     """Canonical process-local ledger, with an explicit revision and delta.
 
@@ -263,6 +266,7 @@ class LedgerView(list):
         self.latest = {}
         self.latest_strand = {}
         self.latest_at = {}
+        self.body_outcomes = {}
         self.timed = {}
         self.due_ids = set()
         self.missing = set()
@@ -310,10 +314,34 @@ class LedgerView(list):
         elif fact.kind == 'letter.due':
             self.due_ids.add(fact.id)
             self.timed.pop(fact.data.get('letter'), None)
+        self._index_body_outcome(fact, stamp)
         self.missing.update(p for p in fact.after if p not in self.by_id)
         self.missing.discard(fact.id)
         key = fact_order(fact)
         self.maximum = max(self.maximum, key) if self.maximum is not None else key
+
+    def _index_body_outcome(self, fact, stamp):
+        data = fact.data
+        body = data.get("body")
+        if (fact.kind == "letter" and data.get("re") and isinstance(body, str) and body.strip()
+                and data.get("from") and fact.by == f"strand:{data['from']}"
+                and not (data.get("edit") or data.get("reincarnate"))):
+            strand, outcome, reason = data["from"], "answer", ""
+        elif (fact.kind == "attempt.ended" and data.get("cause") == "failed"
+              and not data.get("evidence", {}).get("home_failure")):
+            strand, outcome = data["strand"], "failure"
+            evidence = data.get("evidence", {})
+            reason = ("sign-in blocked" if evidence.get("auth_block") else
+                      "quota blocked" if evidence.get("core_limit") else "attempt failed")
+        else:
+            return
+        lease = self.latest.get(("lease", strand, data.get("gen")))
+        if lease is None or lease.data.get("shell") not in ANSWER_EVIDENCE_SHELLS:
+            return
+        key = (lease.data.get("install"), lease.data["shell"], outcome)
+        previous = self.body_outcomes.get(key)
+        if previous is None or previous[0] <= stamp:
+            self.body_outcomes[key] = (stamp, fact.at, reason)
 
     def incoming(self, facts) -> tuple[list, bool]:
         """The batch's new facts in canonical order, and whether they reorder this view.

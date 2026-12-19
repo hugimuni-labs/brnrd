@@ -7,14 +7,28 @@ from pathlib import Path
 import re
 
 
-def resolve(home, shell: str, group: str = "bodies") -> Path:
+#: The directory holding the bundled ``bodies/`` (and other groups' folders).
+BUNDLED = Path(__file__).parent
+
+
+def _locate(home, shell: str, group: str = "bodies") -> tuple[Path, bool]:
+    """The folder for ``shell`` and whether it is the home's own override."""
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", shell):
         raise ValueError(f"invalid {group} name {shell!r}")
     local = home.root / "loom" / group / shell
     override = local.is_dir() if group == "bodies" else (local / "carries").is_file()
-    path = local if override else Path(__file__).parent / group / shell
+    path = local if override else BUNDLED / group / shell
     if not path.is_dir() or (group == "bodies" and not (path / "run").is_file()):
         raise ValueError(f"no {group} folder for {shell!r}")
+    return path, override
+
+
+def resolve(home, shell: str, group: str = "bodies") -> Path:
+    path, override = _locate(home, shell, group)
+    if group == "bodies":
+        from .manifest import check_body
+
+        check_body(path, bundled=not override)
     return path.resolve()
 
 

@@ -2144,7 +2144,7 @@ def _observe_body(home, facts, strand, thread, gen, bodies, *, choice=None, forc
         proven = _proven_body(room, pid, str(start.data.get("lstart") or "") if start else "",
                               body.proc if body else None, alive=alive)
     # The boundary lists every cached shell. Park still reads `empty`, the seated gauge only.
-    fuel = fuels(home, shell)
+    fuel = fuels(home, shell, facts)
     # The memory floor holds only a start, and never the inbox's or a first worker's:
     # a new worker waits only while another worker of this install is live.
     squeeze = None if alive or thread == home.main_thread() else pressed(home.root, config)
@@ -2637,7 +2637,7 @@ def _wake_lines(home, facts, thread, leased, park, *, held=False):
     A held body is alive: ``wake`` lets it take its turn now, on what fuel is left.
     """
     from .usage import shell_fuels
-    found = shell_fuels(home)
+    found = shell_fuels(home, facts)
     retry = (f"wake: go on with {body_label(*leased)} now, the turn may fail on fuel" if held
              else f"wake: retry {body_label(*leased)}")
     if park:

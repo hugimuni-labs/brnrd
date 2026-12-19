@@ -1,0 +1,13 @@
+# bodies/grok/manifest — Grok: Claude-compatible project hooks calling the jack; pre-context support on the installed build is unverified.
+run headless
+start context
+pre.deny
+pre.rewrite updated-input
+pre.context unsupported
+post.context
+stop.block
+usage windows credits
+wall unsupported
+spend unsupported
+cache unsupported
+contract shell-guard
