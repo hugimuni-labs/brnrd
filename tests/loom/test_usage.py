@@ -380,9 +380,10 @@ def test_boundary_lists_every_cached_shell_and_park_stays_seated(tmp_path, monke
     loom._advance_body(home, strand, "work", 1, {}, facts)
     status = next(line for line in (home.room(strand) / "port/in/boundary.md").read_text().splitlines()
                   if line.startswith("status:"))
-    assert "fuel grok week 45% left" in status
-    assert "claude session 72% week 11% left" in status
-    assert "codex session 100% week 100%?" in status
+    grok = "fuel grok week 45% left · 7.0d to reset · pace 100% · 3.8d behind"
+    claude = "claude session 72% week 11% left · 7.0d to reset · pace 100% · 6.2d behind"
+    codex = "codex session 100% week 100%?"
+    assert status.index(grok) < status.index(claude) < status.index(codex)
     assert f"agy week 96%; last answer {reply.at}" in status
     assert "copilot no usage readout; answer unverified; check quota in Copilot /usage" in status
     assert "vibe" not in status and "blank" not in status
