@@ -1750,7 +1750,7 @@ def _stop_block(room: Path, text: str, plan: str) -> str:
     head = STOP.format(n=f"{len(sections)} thing{'s' * (len(sections) > 1)}")
     people = _soft(room, _people, room, parsed, "stop", default="")
     return _json({"decision": "block", "reason": "\n\n".join(
-        [head, *sections, *([preview] if preview else []), *([news] if news else []), *([people] if people else [])])})
+        [head, *([preview] if preview else []), *sections, *([news] if news else []), *([people] if people else [])])})
 
 
 END = """Work left on this thread (plan {plan}), with no disposition recorded. Choose one:

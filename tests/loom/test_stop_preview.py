@@ -104,7 +104,7 @@ def test_replay(tmp_path, monkeypatch, capsys, history):
                 assert "test outbox" in output and "reply unverified" in output
                 (room / "port/out/broken.md").unlink()
             elif history == "reminders":
-                assert "published" in output and "reminder due" in output
+                assert "published" in output and "context mark reached" in output and "due" not in output
             else:
                 assert "REQUIRED · 0" in output
         if history == "late_letter":
@@ -113,6 +113,7 @@ def test_replay(tmp_path, monkeypatch, capsys, history):
         if history in ("late_letter", "read_failure"):
             assert "send --re p-test/abcde" in result[1]
             assert result[1].count("STOP PREVIEW") == int(preview)
+            assert "next boot" not in result[1]
             jack.execute("post", room, "{}")
             assert "STOP PREVIEW" not in _stop(room)[1]
         elif history == "reminders":

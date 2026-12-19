@@ -113,8 +113,8 @@ def collect(room: Path, *, state=None):
         items.append(Item("required", name, "room root", "loose file", "move or discard"))
     for line in state.get("left") or []:
         items.append(Item("judgment", line.partition("; ")[0], "last room check", "may be stale", "verify checkout"))
-    items.append(Item("unknown", "live refs, processes, guards and next boot", "stop only",
-                      "additional holds possible", "check at stop"))
+    items.append(Item("unknown", "remote refs, session processes, path guards and wake size",
+                      "outside preview", "live status unverified", "see stop diagnostics"))
     for command in observe("paused calls", lambda: _pauses(room), []):
         items.append(Item("required", command, PAUSED_CONTROL_NAME, "call suspended", "resume or drop"))
     if thread:
@@ -134,7 +134,7 @@ def collect(room: Path, *, state=None):
                      if state.get("mark_at") is not None else reincarnate.MARK)
         items.append(Item("judgment" if due else "optional",
                           f"context {state['context']} · next mark {threshold}", "jack-state",
-                          "reminder due" if due else "context in use", "consider hold or molt"))
+                          "context mark reached" if due else "context in use", "consider hold or molt"))
     else:
         items.append(_unknown("jack-state", "context unavailable"))
     if observe("ledger", lambda: jack._rendered_before_ledger(room)):
