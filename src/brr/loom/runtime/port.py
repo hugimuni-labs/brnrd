@@ -783,6 +783,7 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
                triage: tuple[str, str] | None = None, receipt: bool = False,
                may_deliver: bool = False, page: tuple[str, str] | None = None,
                without: str | None = None, not_answer: tuple[str, ...] | list[str] | None = None,
+               close_reason: str | None = None,
                notification: tuple[str, str] | None = None,
                delivery_receipt: str | None = None) -> str:
     """Write one letter (or note) into port/out, with the wish stamps it carries.
@@ -1112,6 +1113,27 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
                 ' or not them (out of pattern but reversible: --wish, and say it loudly)',
                 '--wish <w-id> --need "<words>" (an existing wish; --no-need if it asks nothing new)'
                 ' | --wish new:"<line>" | --chatter', None))
+    if not_answer is not None:
+        from .dispositions import disposed
+        from .wishes import wishes
+
+        closing = set(chatter or ())
+        if triage is not None and triage[0] == "silent":
+            closing.add(re)
+        answered_says = {
+            say["letter"] for stamp, item in zip(wish_stamps, asked)
+            if item.get("answered") for say in stamp.data.get("says", ())
+        }
+        closing.update(answered_says)
+        if closing and not (close_reason or "").strip():
+            found = wishes([*facts, *wish_stamps, *need_rows, *results])
+            for ident in sorted(closing - disposed(facts, Path(room))):
+                if _about_own_work(letters, ident, found) and not any(
+                    w.open and w.state != "delivered" and any(say.letter == ident for say in w.says)
+                    for w in found.values()
+                ):
+                    raise PortError(f'{ident} concerns our work: carry the fix on --wish or give '
+                                    '--close-reason "<why nothing follows>"')
     if echo is not None and re in letters and not asked and reincarnate is None:
         from .dispositions import is_person
         from .wishes import untouched_line, wishes
@@ -1239,6 +1261,8 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
             fields["budget_sets"] = "yes"
     if re:
         fields["re"] = re
+    if close_reason and close_reason.strip():
+        fields["close_reason"] = " ".join(close_reason.split())
     if chatter:
         fields["chatter"] = " ".join(chatter)
     if triage is not None:
@@ -1313,6 +1337,22 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
                   "The letter goes out when this install holds the lease again; if another machine "
                   "takes over first, it is held for review and sent by no one.", file=sys.stderr)
     return letter_id
+
+
+def _about_own_work(letters: dict, ident: str, found: dict) -> bool:
+    from .dispositions import is_person
+
+    letter = letters.get(ident)
+    if letter is None or not is_person(letter):
+        return False
+    if any(link in found and found[link].thread for link in letter.data.get("links", ())):
+        return True
+    reply_to = letter.data.get("re")
+    source = letters.get(reply_to)
+    return source is not None and not is_person(source) and (
+        any(source.data.get(key) for key in ("attach", "page", "refs", "delivery_receipt"))
+        or any(result.get("ref") == reply_to for w in found.values() for result in w.results)
+    )
 
 
 def _round_wishes(facts, answers: str) -> list[str]:
@@ -1713,6 +1753,8 @@ def fact_from_port(fm: dict[str, str], strand: str, gen: int | None,
             if room is not None:
                 _blob_of(home_of_room(Path(room)).root, fm["attach"])
             data["attach"] = fm["attach"]
+        if fm.get("close_reason"):
+            data["close_reason"] = fm["close_reason"]
         if fm.get("delivery_receipt"):
             data["delivery_receipt"] = fm["delivery_receipt"]
         if fm.get("page_url") and fm.get("page_name"):
@@ -1753,7 +1795,8 @@ def fact_from_port(fm: dict[str, str], strand: str, gen: int | None,
             kind="note", by=f"strand:{strand}", id=fact_id,
             data={"re": fm["re"], "why": fm["note"], "gen": gen,
                   **({"chatter": fm["chatter"].split()} if fm.get("chatter") else {}),
-                  **({"triage": fm["triage"]} if fm.get("triage") else {})},
+                  **({"triage": fm["triage"]} if fm.get("triage") else {}),
+                  **({"close_reason": fm["close_reason"]} if fm.get("close_reason") else {})},
         )
     if kind == "shown":
         owner = fm.get("strand") or strand

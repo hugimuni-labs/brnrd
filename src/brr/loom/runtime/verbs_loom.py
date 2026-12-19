@@ -190,6 +190,7 @@ def _send(argv: list[str]) -> int:
                         help="after --wish ... --answered: the waiting rows this delivery leaves")
     parser.add_argument("--without", metavar="N,N",
                         help="a forwarded letter's child wish leaves these parent rows out, recorded")
+    parser.add_argument("--close-reason", metavar="WHY", help="why a letter about our work needs no follow-up")
     parser.add_argument("--chatter", action="store_true", help="cites the --re letter as no wish")
     parser.add_argument("--not-answer", dest="not_answer", action="append", default=[], metavar="ASK",
                         help="an open ask the --re letter's thread carried that this person letter does not answer; 'all' skips asks needing an explicit verdict")
@@ -304,6 +305,7 @@ def _send(argv: list[str]) -> int:
             refs=tuple(args.ref or ()), body_choice=args.body_choice, spend=args.spend,
             repo_sources=args.repo, at=args.at, may_deliver=args.may_deliver,
             wish=args.wish, budget=None if args.budget is None else parse_tokens(args.budget),
+            close_reason=args.close_reason,
             chatter=chatter, ask_for=args.ask_for, choices=choices_of(args.choice, args.ask_for), triage=branches[0] if branches else None,
             echo=echo, reopen=args.reopen is not None, attach=attach, page=page,
             without=args.without, not_answer=args.not_answer,

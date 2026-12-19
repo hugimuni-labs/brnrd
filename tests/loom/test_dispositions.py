@@ -179,3 +179,50 @@ def test_a_pr_result_the_running_commit_merged_reads_delivered(ledger, tmp_path,
     git(src, "checkout", "-q", "--detach", "HEAD^1")
     receipts.record_start(home, read_facts(home))
     assert by_line(home, "Seven").state == "granting"
+
+
+def test_closing_feedback_on_our_preview_requires_a_reason_or_work(ledger):
+    home, seat = ledger
+    preview = "s-bbbb-x/aaaaa"
+    append(home, Fact(kind="letter", by="strand:s-bbbb-x", id=preview, data={
+        "id": preview, "from": "s-bbbb-x", "to": "thread:work",
+        "body": "Here is the preview", "page": {"url": "https://example.test/preview", "name": "Preview"},
+    }))
+    critique = inject_letter(home.root, to="thread:work", re=preview, body="The headline covers the phone number.")
+    refused = send(seat, "--re", critique, "--chatter", "seen")
+    assert refused.returncode == 1 and "--close-reason" in refused.stderr
+    assert not list((seat / "port/out").glob("*.md"))
+    refused = send(seat, "--re", critique, "--wish", "new:Review headline", "--answered", "seen")
+    assert refused.returncode == 1 and "--close-reason" in refused.stderr
+    assert not list((seat / "port/out").glob("*.md"))
+
+    explained = send(seat, "--re", critique, "--chatter", "--close-reason", "The sample was retired.", "seen")
+    assert explained.returncode == 0, explained.stderr
+    fm = parse_frontmatter(out_file(seat, explained.stdout.strip()).read_text())
+    assert fact_from_port(fm, "s-aaaa-test", 1).data["close_reason"] == "The sample was retired."
+
+    followup = inject_letter(home.root, to="thread:work", re=preview, body="The footer also overlaps.")
+    carried = send(seat, "--re", followup, "--wish", "new:Fix footer overlap", "on it")
+    assert carried.returncode == 0, carried.stderr
+    assert by_line(home, "Fix footer overlap").open
+
+    thanks = inject_letter(home.root, to="thread:work", body="thanks!")
+    chatted = send(seat, "--re", thanks, "--chatter", "Anytime.")
+    assert chatted.returncode == 0, chatted.stderr
+
+
+def test_feedback_citing_a_thread_wish_requires_followup(ledger):
+    home, seat = ledger
+    request = inject_letter(home.root, to="thread:work", body="Prepare the preview.")
+    created = send(seat, "--re", request, "--wish", "new:Prepare preview", "on it")
+    assert created.returncode == 0, created.stderr
+    wish = by_line(home, "Prepare preview")
+    feedback = "p-test/feedback"
+    append(home, Fact(kind="letter", by="person:p-test", id=feedback, data={
+        "id": feedback, "from": "p-test", "to": "thread:work",
+        "body": f"The footer overlaps on phones. &{wish.id}", "links": [wish.id],
+    }))
+    result = send(seat, "--re", feedback, "--chatter", "seen")
+    assert result.returncode == 1 and "--close-reason" in result.stderr
+    result = send(seat, "--re", feedback, "--wish", wish.id, "--need", "Fix the footer overlap.", "on it")
+    assert result.returncode == 0, result.stderr
