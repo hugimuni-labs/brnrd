@@ -134,6 +134,7 @@ for (const [width, height] of [
 		fixtureParts['thread/charlie'].wishes.push({
 			...source,
 			wish: closedWish,
+			sender: 'resident',
 			line,
 			says: [{ id: ASK_LETTER, quote: 'May I post', cites: 'whole' }]
 		});
@@ -167,6 +168,10 @@ for (const [width, height] of [
 			await assignment.getByText('Resident work ' + wish).waitFor();
 			assert.equal(await assignment.locator('[data-act], .ask-reply').count(), 0);
 		}
+
+		await card.scrollIntoViewIfNeeded();
+		const dir = process.env.BRNRD_CHAT_FILES_SHOTS;
+		if (dir) await page.screenshot({ path: join(dir, `chat-ask-${width}.png`) });
 
 		await page.route('**/v1/loom/letters', async (route) => {
 			await route.fulfill({
@@ -204,8 +209,7 @@ for (const [width, height] of [
 		assert.equal(posted.body, 'Sasha pressed it &' + WISH);
 		assert.equal(posted.wish, WISH);
 		assert.equal(posted.verdict, 'agree');
-		const dir = process.env.BRNRD_CHAT_FILES_SHOTS;
-		if (dir) await page.screenshot({ path: join(dir, `chat-ask-${width}.png`) });
+
 		assert.deepEqual(B.errors, []);
 	});
 }
