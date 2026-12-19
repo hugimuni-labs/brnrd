@@ -209,6 +209,8 @@ def wishes(facts: Iterable[Fact]) -> dict[str, Wish]:
     from .ledger import LedgerView
     if isinstance(facts, LedgerView):
         return told(facts)
+    if getattr(facts, 'told_wishes', None) is not None:
+        return facts.told_wishes()
     ordered = union(facts)
     letters = {str(f.data.get("id", f.id)): f for f in ordered if f.kind == "letter"}
     found: dict[str, Wish] = {}
@@ -440,10 +442,11 @@ def waits_on(found: dict[str, Wish], main: dict, *, now: float | None = None,
     nobody else will wake for it.
     """
     from .lifecycle import CLOSED
-    asks = {
-        w.id: w for w in found.values()
-        if w.open and w.sender == "resident" and (w.parent or w.line != ONBOARDING_WISH)
-    }
+    source = found.ask_rows() if hasattr(found, "ask_rows") else found.values()
+    asks = {}
+    for w in source:
+        if w.open and w.sender == "resident" and (w.parent or w.line != ONBOARDING_WISH):
+            asks[w.id] = w
     now = time.time() if now is None else now
     onward: dict[tuple[str, str], Wish] = {}
     for w in asks.values():

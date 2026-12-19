@@ -2,6 +2,7 @@
 
 import os
 import re
+import subprocess
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -12,7 +13,7 @@ from .ledger import read_facts
 from .merge import _continue, _rebase, _rebasing, send_to_self
 from .port import PortError
 from .project import sender_threads
-from .selfrepo import ReadmeError, git, parse_readme, resolve_clone
+from .selfrepo import ReadmeError, _env_without_pin, git, parse_readme, resolve_clone
 
 CLOSED = {"settled", "retired"}
 
@@ -101,7 +102,18 @@ def read_thread(home: Home, thread: str, ref: str = "main") -> dict:
 
 
 def own_thread(room: Path) -> str:
-    thread = sender_threads(read_facts(home_of_room(room))).get(strand_of_room(room))
+    home = home_of_room(room)
+    strand = strand_of_room(room)
+    from .checkpoint import Fallback, load_wishes
+    try:
+        loaded = load_wishes(home)
+        if loaded is not None:
+            thread = loaded.senders.get(strand)
+            if thread is not None:
+                return thread
+    except Fallback:
+        pass
+    thread = sender_threads(read_facts(home)).get(strand)
     if thread is None:
         raise PortError("room has no thread")
     return thread
@@ -394,33 +406,169 @@ def effects(home: Home, stamps, reopened) -> list[str]:
 
 
 _closing: dict[tuple[str, str, str], tuple[str, str, str]] = {}
+#: The main revision each root's cached closing answers were computed for.
+_closing_main: dict[str, str] = {}
+
+
+def _drop_closing_root(root: str) -> None:
+    for key in [k for k in _closing if k[0] == root]:
+        _closing.pop(key, None)
+    _closing_main.pop(root, None)
+
+
+def _cached_closing(root: str, thread: str):
+    for (cached_root, cached_thread, _blob), value in _closing.items():
+        if cached_root == root and cached_thread == thread:
+            return value
+    return None
+
+
+def _changed_closing_paths(home: Home, prior: str, revision: str):
+    """Threads whose status-line history changed between two main revisions.
+
+    Returns a set of thread ids, or None when the history cannot be compared
+    safely (replaced/rewritten history, unknown commit, not a repository):
+    callers then drop every cached answer for the root, the safe fallback.
+    """
+    repo = home.root / "self"
+    proc = git(repo, "merge-base", "--is-ancestor", prior, revision, check=False)
+    if proc.returncode != 0:
+        return None
+    root = str(home.root)
+    paths = sorted({f"threads/{k[1]}/README.md" for k in _closing if k[0] == root})
+    if not paths:
+        return set()
+    # -G walks commits: a status change and its revert are both seen even when
+    # the final tree (and README blob) is byte-identical to the cached one.
+    text = git(repo, "log", "-p", "--unified=0", "-G", "^status:", "--format=",
+               f"{prior}..{revision}", "--", *paths, check=False).stdout
+    changed = set()
+    current = None
+    for line in text.splitlines():
+        if line.startswith("diff --git "):
+            match = re.match(r"diff --git a/(.*) b/(.*)$", line)
+            current = match.group(2) if match else None
+        elif current in paths and (line.startswith("+status:") or line.startswith("-status:")):
+            changed.add(current.split("/")[1])
+    return changed
+
+
+def _sync_closing(home: Home, revision: str) -> None:
+    """Bring cached closing answers to ``revision``, invalidating touched paths."""
+    root = str(home.root)
+    prior = _closing_main.get(root)
+    if prior == revision:
+        return
+    if prior is not None:
+        changed = _changed_closing_paths(home, prior, revision)
+        if changed is None:
+            _drop_closing_root(root)
+        else:
+            for key in [k for k in _closing if k[0] == root and k[1] in changed]:
+                _closing.pop(key, None)
+    _closing_main[root] = revision
 
 
 def closing_commit(home: Home, thread: str, tree: tuple[str, dict[str, str]] | None = None) -> tuple[str, str, str]:
     """The commit that last changed the status line: (sha, why, writing strand).
 
-    The loom asks on every tick, and the search walks the README's whole
-    history, so the answer is kept per README blob on main. A loop over many
-    threads passes the ``main_tree`` it read once.
+    The answer is kept per README blob on main and revalidated as main moves:
+    a path whose status history changed since the cached revision, including a
+    change reverted to the same bytes, is dropped; history replacement drops
+    the root's cache; a body-only change carries the same answer to the new
+    blob. The history lookup is pinned to the tree revision it was read at.
     """
+    ref, blobs = tree if tree is not None else main_tree(home.root / "self")
+    revision = ref or "main"
+    _sync_closing(home, revision)
     path = f"threads/{thread}/README.md"
-    _, blobs = tree or main_tree(home.root / "self")
     blob = blobs.get(path, "")
     key = (str(home.root), thread, blob)
     if key not in _closing:
-        progressed()
-        _closing[key] = _closing_commit(home, path)
+        cached = _cached_closing(str(home.root), thread)
+        if cached is not None:
+            _closing[key] = cached
+        else:
+            progressed()
+            _closing[key] = _closing_commit(home, path, revision)
     return _closing[key]
 
 
-def _closing_commit(home: Home, path: str) -> tuple[str, str, str]:
+def _closing_commit(home: Home, path: str, revision: str = "main") -> tuple[str, str, str]:
     text = git(home.root / "self", "log", "-1", "-G", "^status:", "--format=%H%n%s%n%(trailers:key=Loom-Strand,valueonly)",
-               "main", "--", path, check=False).stdout.splitlines()
+               revision, "--", path, check=False).stdout.splitlines()
     if len(text) < 2:
         return "", "", ""
     commit, subject, *writer = text
     return commit, subject.partition(": ")[2] or subject, writer[0].strip() if writer else ""
 
+
+def closing_commits(home: Home, threads, tree: tuple[str, dict[str, str]] | None = None) -> dict[str, tuple[str, str, str]]:
+    """Batched :func:`closing_commit`: one history walk for every thread needing one.
+
+    Cache answers stay valid across main moves unless the path's status
+    history changed since the cached revision (change-and-revert included);
+    untouched body edits carry their answer to the new blob; replaced history
+    drops the cache. The history walk is pinned to the tree revision so the
+    blobs and the commits they are judged against are the same tree.
+    """
+    ref, blobs = tree if tree is not None else main_tree(home.root / "self")
+    revision = ref or "main"
+    _sync_closing(home, revision)
+    results = {}
+    missing = []
+    for thread in threads:
+        path = f"threads/{thread}/README.md"
+        blob = blobs.get(path, "")
+        key = (str(home.root), thread, blob)
+        if key in _closing:
+            results[thread] = _closing[key]
+            continue
+        cached = _cached_closing(str(home.root), thread)
+        if cached is not None:
+            _closing[key] = cached
+            results[thread] = cached
+            continue
+        missing.append((thread, path, key))
+    if missing:
+        progressed()
+        found = _closing_commits(home, [path for _, path, _ in missing], revision)
+        for thread, path, key in missing:
+            value = found.get(path, ("", "", ""))
+            _closing[key] = value
+            results[thread] = value
+    return results
+
+
+def _closing_commits(home: Home, paths, revision: str = "main") -> dict[str, tuple[str, str, str]]:
+    found: dict[str, tuple[str, str, str]] = {}
+    wanted = set(paths)
+    if not wanted:
+        return found
+    text = git(home.root / "self", "log", "-p", "--unified=0", "-G", "^status:",
+               "--format=%x1e%H%n%s%n%(trailers:key=Loom-Strand,valueonly)%x1f",
+               revision, "--", *sorted(wanted), check=False).stdout
+    for block in text.split("\x1e"):
+        head, sep, diff = block.partition("\x1f")
+        if not sep:
+            continue
+        lines = head.splitlines()
+        if len(lines) < 2:
+            continue
+        sha, subject = lines[0].strip(), lines[1]
+        writer = lines[2].strip() if len(lines) > 2 else ""
+        commit = (sha, subject.partition(": ")[2] or subject, writer)
+        current = None
+        for line in diff.splitlines():
+            if line.startswith("diff --git "):
+                match = re.match(r"diff --git a/(.*) b/(.*)$", line)
+                current = match.group(2) if match else None
+            elif (current in wanted and current not in found
+                  and (line.startswith("+status:") or line.startswith("-status:"))):
+                found[current] = commit
+        if len(found) == len(wanted):
+            break
+    return found
 
 _MAIN_SNAPSHOTS = {}
 _MAIN_TREES = {}
@@ -507,6 +655,51 @@ def readme_at(home: Home, thread: str, blob: str, ref: str) -> dict:
     return _READMES[key]
 
 
+def _bulk_readmes(home: Home, repo: Path, ref: str, items) -> dict:
+    """Read many README blobs in one ``git cat-file --batch`` call.
+
+    ``read_thread`` starts one git process per thread; a CLI read over ~430
+    threads spent seconds there. The batch call returns the same parsed rows.
+    """
+    input_text = "".join(blob + "\n" for _thread, blob in items)
+    try:
+        proc = subprocess.run(["git", "cat-file", "--batch"], cwd=repo, env=_env_without_pin(),
+                              input=input_text.encode(), stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, check=False)
+    except OSError:
+        return {}
+    if proc.returncode:
+        return {}
+    out, data, pos = {}, proc.stdout, 0
+    for thread, blob in items:
+        nl = data.find(b"\n", pos)
+        if nl < 0:
+            break
+        header = data[pos:nl].split()
+        pos = nl + 1
+        if len(header) < 3 or header[1] != b"blob":
+            out[(thread, blob)] = {}
+            continue
+        try:
+            size = int(header[2])
+        except ValueError:
+            out[(thread, blob)] = {}
+            continue
+        body = data[pos:pos + size]
+        pos += size
+        if data[pos:pos + 1] == b"\n":
+            pos += 1
+        try:
+            text = body.decode("utf-8")
+            parsed = parse_readme(text)
+            parsed["plan_rows"] = parse_plan(text)
+            parsed["done"] = parse_done(text)
+        except (OSError, ReadmeError, UnicodeDecodeError, ValueError):
+            parsed = {}
+        out[(thread, blob)] = parsed
+    return out
+
+
 def main_snapshot(home: Home, tree: tuple[str, dict[str, str]] | None = None) -> dict[str, dict]:
     """Pin main once; both inventory and README fields come from that tree.
 
@@ -514,11 +707,22 @@ def main_snapshot(home: Home, tree: tuple[str, dict[str, str]] | None = None) ->
     commit landing between two reads cannot split one view across two tips.
     """
     repo = home.root / "self"
-    if is_git(repo):
+    versioned = is_git(repo)
+    if versioned:
         ref, blobs = tree or main_tree(repo)
         cached = _MAIN_SNAPSHOTS.get(repo)
         if cached and cached[0] == ref:
             return cached[1]
+        missing = []
+        for path, blob in blobs.items():
+            parts = path.split("/")
+            if len(parts) == 3 and parts[2] == "README.md" and blob:
+                key = (home.root / "self", parts[1], blob)
+                if key not in _READMES:
+                    missing.append((parts[1], blob))
+        if missing:
+            for (thread, blob), parsed in _bulk_readmes(home, repo, ref, missing).items():
+                _READMES[(home.root / "self", thread, blob)] = parsed
     else:
         ref = "main"
         blobs = {p.relative_to(repo).as_posix(): "" for p in (repo / "threads").glob("*/README.md")}

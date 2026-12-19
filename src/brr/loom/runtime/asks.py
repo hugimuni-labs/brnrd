@@ -68,33 +68,89 @@ def render_graph(edges: list[Edge], by: str = "thread", only: str | None = None)
     return "".join(f"{key}\n" + "\n".join(lines) + "\n" for key, lines in groups.items())
 
 
+def _unanswered_ids_by_thread(ids, main: dict) -> dict[str, tuple[str, ...]]:
+    """``unanswered_by_thread`` from the unanswered ids alone (checkpointed asks)."""
+    from .owners import plan_citations
+    return {t: tuple(sorted({ident for _, row in data.get('plan_rows') or ()
+                             for ident in plan_citations(row) if ident in ids}))
+            for t, data in main.items()}
+
+
 def asks(facts, main: dict, thread: str | None = None, everything: bool = False, *,
-         install: str, person_names: dict[str, str] | None = None) -> str:
-    """Ask and work rows over every thread, settled ones included."""
-    holder = fold(facts).holder
-    told = wishes(facts)
-    found = told.values()
+         install: str, person_names: dict[str, str] | None = None,
+         projections=None, told=None) -> str:
+    """Ask and work rows over every thread, settled ones included.
+
+    ``projections`` (a checkpointed ProjectionState) and ``told`` (the wishes
+    projection, checkpointed or full) replace the full-ledger fold when given;
+    ``facts`` is then unused and may be None.
+    """
+    holder = fold(facts).holder if projections is None else projections.holder()
+    told = wishes(facts) if told is None else told
     now = time.time()
     heads = waits_on(told, main, now=now)
     mine = lambda t: thread is None or t == thread  # noqa: E731
+    if projections is None:
+        unanswered = unanswered_by_thread(facts, main)
+        shipped = receipts(facts, install)
+    else:
+        unanswered = _unanswered_ids_by_thread(projections.unanswered_ids(), main)
+        shipped = projections.receipts(install)
+    compact = hasattr(told, "iter_rows") and hasattr(told, "order_of")
+    in_hand = []
+    for t, d in sorted(main.items()):
+        if mine(t) and t in holder and d.get("status") not in CLOSED:
+            if compact:
+                plan = plan_word({w.id: w for w in told.iter_rows(thread=t)}, t)
+            else:
+                plan = plan_word(told, t)
+            in_hand.append(f"{t} · {holder[t][0]} · plan {plan}")
+    if compact:
+        resident = {s.id: s for s in told.ask_rows()}
+
+        def stub_line(stub, wid):
+            wish = stub.wish() if hasattr(stub, "wish") else None
+            return wish_line(wish if wish is not None else told[wid], now=now)
+
+        yours_ids = sorted((wid for wid in heads
+                            if wid in resident and mine(resident[wid].thread)),
+                           key=lambda wid: told.order_of(wid))
+        yours = [stub_line(resident[wid], wid) + waits_word(person_label(heads[wid], person_names))
+                 for wid in yours_ids]
+        off_ids = sorted((wid for wid, s in resident.items()
+                          if mine(s.thread) and s.sender == "resident" and s.open and s.deferred(now)),
+                         key=lambda wid: told.order_of(wid))
+        put_off = [stub_line(resident[wid], wid) for wid in off_ids]
+    else:
+        found = told.values()
+        yours = [wish_line(w, now=now) + waits_word(person_label(heads[w.id], person_names)) for w in found
+                 if mine(w.thread) and w.id in heads]
+        put_off = [wish_line(w, now=now) for w in found
+                   if mine(w.thread) and w.sender == "resident" and w.open and w.deferred(now)]
+    fixed_done = [f"{t} · {kind} {ref} — {line}" for t, d in sorted(main.items()) if mine(t)
+                  for kind, ref, line in d.get("done") or ()] + [
+                 f"{t} · {r.line()}" for t, rs in sorted(shipped.items()) if mine(t) for r in rs]
+    if compact:
+        if everything:
+            accepted = sorted((w for w in told.iter_rows(thread=thread) if w.state == "accepted"),
+                              key=lambda w: told.order_of(w.id))
+            done = fixed_done + [wish_line(w) for w in accepted]
+        else:
+            total = len(fixed_done) + told.accepted_count(thread)
+            done = [f"{total} · asks --all"] if total else []
+    else:
+        done = fixed_done + [wish_line(w) for w in found if mine(w.thread) and w.state == "accepted"]
     buckets = {
-        "in hand": [f"{t} · {holder[t][0]} · plan {plan_word(told, t)}" for t, d in sorted(main.items())
-                    if mine(t) and t in holder and d.get("status") not in CLOSED],
-        "yours": [wish_line(w, now=now) + waits_word(person_label(heads[w.id], person_names)) for w in found
-                  if mine(w.thread) and w.id in heads],
-        "put off": [wish_line(w, now=now) for w in found
-                    if mine(w.thread) and w.sender == "resident" and w.open and w.deferred(now)],
-        "unanswered": [f"{t} · {i}" for t, ids in sorted(unanswered_by_thread(facts, main).items())
+        "in hand": in_hand,
+        "yours": yours,
+        "put off": put_off,
+        "unanswered": [f"{t} · {i}" for t, ids in sorted(unanswered.items())
                        if mine(t) for i in ids],
-        "done": [f"{t} · {kind} {ref} — {line}" for t, d in sorted(main.items()) if mine(t)
-                 for kind, ref, line in d.get("done") or ()]
-                + [f"{t} · {r.line()}" for t, rs in sorted(receipts(facts, install).items()) if mine(t)
-                   for r in rs]
-                + [wish_line(w) for w in found if mine(w.thread) and w.state == "accepted"],
+        "done": done,
     }
     text = ""
     for name, lines in buckets.items():
-        if name == "done" and lines and not everything:
+        if name == "done" and lines and not everything and not compact:
             lines = [f"{len(lines)} · asks --all"]
         if lines:
             text += name + "\n" + "\n".join(lines) + "\n"

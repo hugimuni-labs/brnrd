@@ -316,11 +316,12 @@ class WakeFailure(SelfError):
         self.letter_ids = tuple(letter_ids)
 
 
-def _run_recipe(clone, thread, owed_path, part_path, repo_file, core_path, recipe=None):
+def _run_recipe(clone, thread, owed_path, part_path, repo_file, core_path, recipe=None,
+                facts=None):
     with tempfile.TemporaryFile(mode="w+") as wake, tempfile.TemporaryFile(mode="w+") as why:
         code = run_wake(clone, thread, owed_path, loom_part=part_path, repos=repo_file,
                         core=core_path, stdout=wake, stderr=why, recipe=recipe,
-                        sizes=core_path.with_name("sizes.json"))
+                        sizes=core_path.with_name("sizes.json"), facts=facts)
         wake.seek(0)
         why.seek(0)
         return code, wake.read(), why.read().strip()
@@ -337,7 +338,8 @@ def _loom_line(home, facts) -> str:
         return ""
 
 
-def _build_wake(home, strand, gen, clone, thread, rows, part, owed_path, part_path, repo_file, core_path):
+def _build_wake(home, strand, gen, clone, thread, rows, part, owed_path, part_path,
+                repo_file, core_path, facts=None):
     """Run the recipe; a start is never refused for the home's sake (11737, 11739).
 
     The resident is who repairs its home, and it can only do that awake. A letter
@@ -350,7 +352,8 @@ def _build_wake(home, strand, gen, clone, thread, rows, part, owed_path, part_pa
     def attempt(carried, text, recipe):
         atomic_write(owed_path, json.dumps(carried))
         atomic_write(part_path, text)
-        return _run_recipe(clone, thread, owed_path, part_path, repo_file, core_path, recipe)
+        return _run_recipe(clone, thread, owed_path, part_path, repo_file, core_path, recipe,
+                           facts=facts)
 
     from .converge import WAKE_FALLBACK, record
     rows = _cut_letters(home, strand, gen, rows, owed_path.parent / "letters")
@@ -636,18 +639,22 @@ def route_header(home: Home, facts, letter: Fact, rule: str, *, who: str | None 
 
 
 def _closures(home: Home, facts: list[Fact], threads: list[str]) -> list[Fact]:
-    from .lifecycle import CLOSED, closing_commit, landed_reader, main_tree
+    from .lifecycle import CLOSED, closing_commits, landed_reader, main_tree
     writers = sender_threads(facts)
     ids = facts.by_id if isinstance(facts, LedgerView) else {fact.id for fact in facts}
     read_thread = landed_reader(home)
-    tree = None
+    closed = []
     for thread in threads:
         data = read_thread(thread)
-        if data.get("status") not in CLOSED:
-            continue
-        # main is read once for the pass: ~180 closed threads each asked for it.
-        tree = tree or main_tree(home.root / "self")
-        commit, why, writer = closing_commit(home, thread, tree)
+        if data.get("status") in CLOSED:
+            closed.append((thread, data))
+    if not closed:
+        return facts
+    # One history walk answers every closed thread still missing from the cache.
+    tree = main_tree(home.root / "self")
+    commits = closing_commits(home, [thread for thread, _ in closed], tree)
+    for thread, data in closed:
+        commit, why, writer = commits[thread]
         ident = f"thread.closed:{thread}:{commit}"
         if ident not in ids:
             facts.append(_record(home, "thread.closed", {
@@ -804,7 +811,7 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
     # hand's append does: a list copy drops every incremental projection, and
     # each read below then replays the whole ledger (seconds per body start on
     # a long-lived home, so a burst of starts outran the router lease).
-    if isinstance(facts, LedgerView):
+    if isinstance(facts, LedgerView) or hasattr(facts, "extend"):
         facts.extend([*repaired, *fell])
     else:
         facts = [*facts, *repaired, *fell]
@@ -873,7 +880,7 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
         part += "\n" + line + "\n"
     core_path = room / "port" / "core.md"
     occasion = _build_wake(home, strand, gen, clone, thread, rows, part, owed_path, part_path,
-                           repo_file, core_path)
+                           repo_file, core_path, facts=facts)
     # The core rides in a body's system slot, where automated turns and
     # compaction do not wear it down. wake.md stays whole, so a body that
     # reads only BRNRD_WAKE never loses it. An older recipe writes no core.
@@ -2666,6 +2673,8 @@ def _wake_selection_full(facts, thread):
     if isinstance(facts, LedgerView):
         from .threadviews import read
         return read(facts).wake(thread)
+    if hasattr(facts, "wake_choice"):
+        return facts.wake_choice(thread)
     return _uncached_wake_choice_full(facts, thread)
 
 
@@ -3677,11 +3686,36 @@ def tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
         router.keep()
 
     _unstick(home)
-    facts = router.reader.refresh(home)
+    from .checkpoint import Fallback as CheckpointFallback
+    shared = None
+    mod = sys.modules.get("brr.loom.runtime.routerviews")
+    if (home.facts_dir() / "views.jsonl").is_file():
+        from . import routerviews as mod
+        prior = getattr(router, "shared", None)
+        if (isinstance(prior, mod.SharedFacts) and not prior.fell_back
+                and prior.advance(home)):
+            shared = prior
+        else:
+            try:
+                shared = mod.load_shared(home)
+            except CheckpointFallback:
+                shared = None
+    if shared is not None:
+        router.shared = shared
+        mod.remember_shared(home, shared)
+        facts = shared
+        revision = shared.revision
+    else:
+        router.shared = None
+        if mod is not None:
+            mod.forget_shared(home)
+        facts = router.reader.refresh(home)
+        revision = router.reader.revision
     lap("read")
-    if router.projection_revision != router.reader.revision:
+    if router.projection_revision != revision:
         router.projections.clear()
-        router.projection_revision = router.reader.revision
+        router.projection_revision = revision
+    compact_reader = mod.CompactReader(shared, router=router) if shared is not None else None
     with projection_cache(router.projections), tick_inputs(), keeping(router.keep):
         facts = router.begin_tick(facts)
         lap("ingest.begin")
@@ -3694,7 +3728,8 @@ def tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
         # A shared input needs one cache validation per tick across all boundaries.
         render_stats = _RENDER_STATS.set({})
         try:
-            facts = _advance_bodies(home, bodies, facts, (adapter, core), reader=router.reader,
+            facts = _advance_bodies(home, bodies, facts, (adapter, core),
+                                    reader=compact_reader or router.reader,
                                     observations=router.live_observations, keep=router.keep)
         finally:
             _RENDER_STATS.reset(render_stats)
@@ -3847,13 +3882,22 @@ def _source_fingerprint():
     ]).encode()).hexdigest()
 
 
+def _holders(home: Home):
+    """The holder table from the compact state when its checkpoint is valid, else full."""
+    from .routerviews import retained_shared
+    shared = retained_shared(home)
+    if shared is not None:
+        return shared.fold_state().holder
+    from .ledger import shared_reader
+    return fold(shared_reader(home).refresh(home)).holder
+
+
 def _live_bodies(home: Home) -> int:
     """This install's bodies that are running. Not ``len(bodies)``, the processes this image
     started: after a re-exec it holds none of those it inherited, and the gauge read 0."""
-    from .ledger import shared_reader
     from .router import install_of
     return sum(install_of(strand) == home.install_id() and body_alive(home.room(strand))
-               for strand, _gen in fold(shared_reader(home).refresh(home)).holder.values())
+               for strand, _gen in _holders(home).values())
 
 
 #: An open call older than this is a lost post hook, not a body at work.
@@ -3865,11 +3909,10 @@ def _idle(home: Home, young: float | None = None) -> bool:
     (``None``: none open at all): the loom may move its code."""
     limit = IDLE_STALE if young is None else min(young, IDLE_STALE)
     from . import tooltrace
-    from .ledger import shared_reader
     from .router import install_of
-    # The shared view folds only what it has not seen: this runs every LOOK_EVERY seconds
-    # for as long as a checked move waits, and a copied list would be folded whole each time.
-    for strand, _gen in fold(shared_reader(home).now(home)).holder.values():
+    # The compact state advances only the tail when its checkpoint is valid; on any
+    # invalidation it drops to the full reader so a move is never decided on stale holders.
+    for strand, _gen in _holders(home).values():
         room = home.room(strand)
         if install_of(strand) != home.install_id() or not body_alive(room):
             continue
@@ -3967,6 +4010,20 @@ def _serve_reach(board, port, hosts):
 BREATH = 10
 
 
+def _startup_state(home):
+    """The checkpointed startup state for Health and record_start, or None.
+
+    None means no usable checkpoint (missing, legacy, or stale): the callers
+    read the full ledger as before. A malformed startup blob raises Fallback
+    inside load_startup and is caught here the same way.
+    """
+    from .checkpoint import Fallback, load_startup
+    try:
+        return load_startup(home)
+    except Fallback:
+        return None
+
+
 def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         tick: float = 0.2, stop=None, install: str | None = None,
         breath: float | None = None) -> None:
@@ -4013,6 +4070,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         fingerprint = _source_fingerprint()
         next_source, source_moved = time.monotonic() + SOURCE_EVERY, False
         next_usage = 0
+        from . import projectviews, routerviews, wishviews  # noqa: F401 - preload before the first tick
         from .router import Router
         router = Router(home, config)
         from .speech import Speaker
@@ -4030,7 +4088,8 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         inputs = Inputs(home, authorize=router.armed)
         router.start_lease_lane()
         router.presence = inputs.presence
-        health = Health(home, read_facts(home), _log)
+        startup = _startup_state(home)
+        health = Health(home, None if startup is not None else read_facts(home), _log, state=startup)
         from .github_health import CredentialCheck
         github = CredentialCheck(home, _log)
         from .snapshot import Publisher
@@ -4097,7 +4156,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         from .receipts import record_start
         try:
             # Each start and re-exec: which merged pull requests this code holds.
-            record_start(home, read_facts(home))
+            record_start(home, None if startup is not None else read_facts(home), state=startup)
         except Exception:
             _log(home, traceback.format_exc().rstrip())
         from .launcher import healthy

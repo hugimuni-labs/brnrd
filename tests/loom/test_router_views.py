@@ -1,0 +1,374 @@
+"""The compact router checkpoint view: fold parity, resume, tail and fallbacks."""
+from __future__ import annotations
+
+import json
+import pytest
+
+from brr.daemon2.facts import Fact
+from brr.loom.runtime.checkpoint import Fallback, load_router_state, replay, resume_replay
+from brr.loom.runtime.home import Home
+from brr.loom.runtime.ledger import LedgerView, kind_facts, read_facts
+from brr.loom.runtime.project import fold
+from brr.loom.runtime.routerviews import FullRead, RouterState
+from brr.loom.runtime.threadviews import Checkpointer
+
+FOLD_FIELDS = ("holder", "handled", "shown", "channel_replies", "writers",
+               "activity", "boundary", "bodies", "ends", "routes", "origin_parents")
+
+
+def at(n):
+    return f"2026-01-01T00:{n // 60:02d}:{n % 60:02d}+00:00"
+
+
+def row(n, kind, by="loom:aaaa", ident=None, data=None, install="aaaa"):
+    return Fact(kind=kind, by=by, id=ident or f"event:{n}", data=data or {},
+                hlc=(n, 0, install), at=at(n))
+
+
+def rich_rows():
+    """A small ledger exercising every router/fold rule once."""
+    rows = [
+        row(1, "router", data={"install": "aaaa", "gen": 1}),
+        row(2, "lease", data={"thread": "work", "strand": "s-aaaa-1", "gen": 1, "router_gen": 1}),
+        row(3, "lease", data={"thread": "other", "strand": "s-aaaa-2", "gen": 1, "router_gen": 1}),
+        # A stale lease (older router gen) is ignored by the fold.
+        row(4, "lease", data={"thread": "work", "strand": "s-stale-9", "gen": 1, "router_gen": 0}),
+        row(5, "letter", by="person:p-ann", ident="p-ann/1", data={
+            "id": "p-ann/1", "to": "thread:work", "from": "p-ann", "body": "do the work",
+            "budget": 500, "at": at(5)}),
+        row(6, "letter", by="loom:aaaa", ident="src-1", data={
+            "id": "src-1", "to": "channel:telegram/1", "from": "p-ann", "cites": "source:tg-1",
+            "body": "from chat", "budget": 200}),
+        row(7, "source", by="loom:aaaa", ident="src:tg-1", data={
+            "channel": "channel:telegram/1", "message": "tg-1"}),
+        row(8, "shown", by="strand:s-aaaa-1", data={
+            "strand": "s-aaaa-1", "gen": 1, "ids": ["p-ann/1", "loom/notice-x"]}),
+        row(9, "note", by="strand:s-aaaa-1", data={
+            "strand": "s-aaaa-1", "gen": 1, "re": "p-ann/1", "triage": "silent try"}),
+        row(10, "lease", data={"thread": "work", "strand": "s-aaaa-3", "gen": 2, "router_gen": 1}),
+        row(11, "released", data={"thread": "work", "strand": "s-aaaa-3", "gen": 2}),
+        row(12, "lease", data={"thread": "work", "strand": "s-aaaa-4", "gen": 3, "router_gen": 1}),
+        row(13, "body.started", by="strand:s-aaaa-4", data={
+            "strand": "s-aaaa-4", "gen": 3, "pid": 7, "shell": "fake", "core": "echo"}),
+        row(14, "letter", by="strand:s-aaaa-4", ident="s-aaaa-4/2", data={
+            "id": "s-aaaa-4/2", "to": "channel:telegram/1", "from": "s-aaaa-4",
+            "re": "src-1", "body": "an answer", "gen": 3}),
+        row(15, "speech.part", by="loom:aaaa", data={
+            "key": "s-aaaa-4/2", "channel": "channel:telegram/1", "receipt": {"message_id": 9}}),
+        row(16, "speech", by="loom:aaaa", data={
+            "key": "s-aaaa-4/2", "state": "sent", "channel": "channel:telegram/1"}),
+        row(17, "attempt.ended", by="strand:s-aaaa-2", data={
+            "strand": "s-aaaa-2", "gen": 1, "thread": "other", "cause": "failed",
+            "dispositions": [{"id": "s-aaaa-2/in", "outcome": "done", "reason": "bounced"}]}),
+        row(18, "letter", by="person:p-bob", ident="s-aaaa-2/in", data={
+            "id": "s-aaaa-2/in", "to": "thread:other", "from": "p-bob", "body": "hello other"}),
+        row(19, "letter", by="person:p-bob", ident="p-bob/2", data={
+            "id": "p-bob/2", "to": "thread:work", "from": "p-bob", "body": "move me",
+            "re": "p-bob/1"}),
+        row(20, "letter.routed", by="strand:s-aaaa-4", data={
+            "strand": "s-aaaa-4", "gen": 3, "letter": "p-bob/2", "to": "thread:other"}),
+        row(21, "letter", by="strand:s-aaaa-4", ident="n-1", data={
+            "id": "n-1", "to": "thread:work", "from": "s-aaaa-4", "re": "p-ann/1", "gen": 3,
+            "body": "done"}),
+        row(22, "released", data={"thread": "other", "strand": "s-aaaa-2", "gen": 1}),
+        row(23, "letter", by="loom:aaaa", ident="loom/notice-x", data={
+            "id": "loom/notice-x", "from": "loom", "to": "thread:work", "notice": True,
+            "body": "a notice"}),
+        row(24, "letter", by="loom:aaaa", ident="loom/notice-y", data={
+            "id": "loom/notice-y", "from": "loom", "to": "thread:work", "notice": True,
+            "stands": "loom/notice-x", "body": "paired notice"}),
+        row(25, "letter.disposed", by="loom:aaaa", data={"dispositions": [{
+            "id": "loom/notice-x", "outcome": "done", "successor": {
+                "id": "loom/follow-x", "from": "loom", "to": "thread:work",
+                "notice": True, "body": "a successor notice"}}]}),
+        row(26, "port.drained", by="strand:s-aaaa-1", data={
+            "strand": "s-aaaa-1", "gen": 1, "thread": "work"}),
+        row(27, "attention", by="loom:aaaa", data={"letter": "p-bob/2", "why": "needs a look"}),
+        row(28, "letter.due", by="loom:aaaa", data={"letter": "p-bob/2"}),
+        row(29, "reincarnate", by="strand:s-aaaa-1", data={
+            "strand": "s-aaaa-1", "gen": 1, "body": "claude/opus", "body_reason": "tired",
+            "why": "carry on"}),
+        row(30, "body.parked", by="strand:s-aaaa-1", data={
+            "strand": "s-aaaa-1", "gen": 1, "until": 1234, "window": "5h", "left_pct": 0}),
+        row(31, "machine.ignored", by="loom:aaaa", data={"install": "aaaa"}),
+        row(32, "machines.pin", by="loom:aaaa", data={
+            "thread": "deck", "install": "bbbb", "from": "aaaa"}),
+        row(33, "thread.closed", by="loom:aaaa", data={
+            "thread": "old", "status": "settled", "why": "done", "commit": "abc"}),
+        row(34, "wish", by="person:p-ann", ident="w-work", data={
+            "wish": "w-work", "says": [{"letter": "p-ann/1"}], "from": "person",
+            "line": "do the thing", "thread": "work"}),
+        row(35, "router", data={"install": "aaaa", "gen": 2}),
+        # A pinned lease counts at any gen.
+        row(36, "lease", data={"thread": "deck", "strand": "s-bbbb-9", "gen": 1,
+                               "router_gen": 1, "pin": "bbbb", "install": "bbbb"}),
+        # A channel letter answered by its holder strand.
+        row(37, "letter", by="loom:aaaa", ident="src-2", data={
+            "id": "src-2", "to": "channel:telegram/1", "from": "p-ann", "cites": "source:tg-1",
+            "body": "second chat letter", "budget": 300}),
+        row(38, "letter", by="strand:s-aaaa-4", ident="s-aaaa-4/3", data={
+            "id": "s-aaaa-4/3", "to": "thread:channel", "from": "s-aaaa-4",
+            "re": "src-2", "body": "reply", "gen": 3}),
+        row(39, "note", by="person:p-ann", data={"re": "src-2", "note": "person note"}),
+        row(40, "speech", by="loom:aaaa", data={
+            "key": "src-2", "state": "sent", "channel": "channel:telegram/1"}),
+    ]
+    return rows
+
+
+def fields(state: RouterState) -> dict:
+    folded = state.fold_state()
+    return {name: getattr(folded, name) for name in FOLD_FIELDS}
+
+
+def oracle_fields(rows) -> dict:
+    folded = fold(LedgerView(list(rows)))
+    return {name: getattr(folded, name) for name in FOLD_FIELDS}
+
+
+def oracle_accepted(rows):
+    from brr.loom.runtime.routerviews import kept_kind
+    return [(f.id, f.kind, f.row()["data"])
+            for f in fold(LedgerView(list(rows))).accepted if kept_kind(f.kind)]
+
+
+def test_router_state_matches_full_fold_and_accepted_prefix():
+    rows = rich_rows()
+    state = RouterState.from_facts(rows)
+    assert fields(state) == oracle_fields(rows)
+    assert [(f.id, f.kind, f.row()["data"]) for f in state.accepted_list] == oracle_accepted(rows)
+    view = LedgerView(rows)
+    for kind in ("lease", "released", "letter", "attempt.ended", "speech",
+                 "letter.disposed", "body.started", "machines.pin", "router"):
+        assert [f.id for f in state.rows_of_kind(kind)] == [f.id for f in kind_facts(view, kind)], kind
+    with pytest.raises(FullRead):
+        state.rows_of_kind("shown")
+    with pytest.raises(FullRead):
+        state.rows_of_kind("wish")
+
+
+def test_router_state_incremental_ingest_equals_one_shot():
+    rows = rich_rows()
+    one = RouterState.from_facts(rows)
+    many = RouterState()
+    for chunk in (rows[:5], rows[5:17], rows[17:29], rows[29:]):
+        many.ingest(chunk)
+    assert fields(many) == fields(one)
+    assert [f.id for f in many.accepted_list] == [f.id for f in one.accepted_list]
+
+
+def test_router_state_serialization_roundtrip_and_stripped_bodies():
+    rows = rich_rows()
+    state = RouterState.from_facts(rows)
+    data = state.to_data()
+    again = RouterState.from_data(data, count=state.count, digest=state.digest_text())
+    assert again.to_data() == data
+    assert fields(again) == fields(state)
+    # The plain letter "hello other" was shown/answered? Its body stays until
+    # it is handled; p-ann/1 was shown and answered by a strand note (handled).
+    handled = state.handled
+    assert "p-ann/1" in handled
+    body_of = {f.id: f.data.get("body") for f in again.raw_by_kind["letter"]}
+    assert body_of["p-ann/1"] is None
+    assert body_of["p-bob/2"] == "move me"
+    stripped = [f for f in again.raw_by_kind["letter"] if f.id == "p-ann/1"][0]
+    kept = [f for f in again.raw_by_kind["letter"] if f.id == "p-bob/2"][0]
+    assert not again.letter_body_ok(stripped)
+    assert again.letter_body_ok(kept)
+
+
+def test_checkpoint_resume_tail_and_late_fact(tmp_path):
+    home = Home(tmp_path, install="aaaa")
+    rows = rich_rows()
+    (home.facts_dir() / "seed.jsonl").write_text("".join(
+        json.dumps(f.row(), sort_keys=True, separators=(",", ":")) + "\n" for f in rows))
+    Checkpointer(home).step(force=True)
+    loaded = load_router_state(home)
+    assert loaded is not None
+    assert fields(loaded) == oracle_fields(rows)
+    rep = replay(home)
+    assert fields(rep.router) == fields(loaded)
+    resumed = resume_replay(home, known_ids={f.id for f in read_facts(home)})
+    assert fields(resumed.router) == fields(loaded)
+
+    # A tail fact after the checkpoint is folded by the loader and matches the
+    # full ledger fold; it also changes routing state (releases the work thread).
+    tail = row(50, "released", data={"thread": "work", "strand": "s-aaaa-4", "gen": 3})
+    with (home.facts_dir() / "seed.jsonl").open("a") as handle:
+        handle.write(json.dumps(tail.row(), sort_keys=True, separators=(",", ":")) + "\n")
+    all_rows = rows + [tail]
+    loaded = load_router_state(home)
+    assert fields(loaded) == oracle_fields(all_rows)
+    assert "work" not in loaded.holder
+    assert fields(resume_replay(home).router) == oracle_fields(all_rows)
+
+    # A late peer fact older than the checkpoint frontier invalidates it.
+    late = row(3, "lease", ident="event:late", install="bbbb", data={
+        "thread": "work", "strand": "s-bbbb-3", "gen": 1, "router_gen": 1})
+    peer = home.facts_dir().parent / "bbbb" / "peer.jsonl"
+    peer.parent.mkdir(parents=True, exist_ok=True)
+    peer.write_text(json.dumps(late.row(), sort_keys=True, separators=(",", ":")) + "\n")
+    with pytest.raises(Fallback):
+        load_router_state(home)
+    assert fields(replay(home).router) == oracle_fields(all_rows + [late])
+
+
+def test_resumed_writer_advances_router_state_with_tail(tmp_path):
+    home = Home(tmp_path, install="aaaa")
+    rows = rich_rows()
+    (home.facts_dir() / "seed.jsonl").write_text("".join(
+        json.dumps(f.row(), sort_keys=True, separators=(",", ":")) + "\n" for f in rows))
+    Checkpointer(home).step(force=True)
+    tail = row(60, "letter", by="strand:s-aaaa-4", ident="s-aaaa-4/4", data={
+        "id": "s-aaaa-4/4", "to": "thread:other", "from": "s-aaaa-4",
+        "body": "another", "gen": 3})
+    with (home.facts_dir() / "seed.jsonl").open("a") as handle:
+        handle.write(json.dumps(tail.row(), sort_keys=True, separators=(",", ":")) + "\n")
+    writer = Checkpointer(home, known_ids={f.id for f in read_facts(home)})
+    assert writer.resume()
+    writer.step(force=True)
+    loaded = load_router_state(home)
+    assert fields(loaded) == oracle_fields(rows + [tail])
+    assert any(f.id == "s-aaaa-4/4" for f in loaded.rows_of_kind("letter"))
+
+
+def test_load_shared_uses_one_checkpoint_tail_scan_and_refuses_mismatch(tmp_path, monkeypatch):
+    from brr.loom.runtime import checkpoint as cp
+    from brr.loom.runtime.routerviews import load_shared
+    home = Home(tmp_path, install="aaaa")
+    rows = rich_rows()
+    (home.facts_dir() / "seed.jsonl").write_text("".join(
+        json.dumps(f.row(), sort_keys=True, separators=(",", ":")) + "\n" for f in rows))
+    Checkpointer(home).step(force=True)
+    calls = []
+    real = cp._tail_scan
+
+    def counted(*args, **kwargs):
+        calls.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(cp, "_tail_scan", counted)
+    shared = load_shared(home)
+    assert len(calls) == 1, "load_shared must read one checkpoint set and one tail scan"
+    assert fields(shared.router) == oracle_fields(rows)
+    assert shared.frontier is not None and shared.max_order is not None
+    # A newer checkpoint row of one view carrying a different frontier is refused.
+    lines = (home.facts_dir() / "views.jsonl").read_text().splitlines()
+    tampered = []
+    for line in lines:
+        obj = json.loads(line)
+        if obj.get("kind") == "view.checkpoint" and obj["data"].get("view") == "projections":
+            obj["id"] = "tamper:projections"
+            frontier = [list(e) for e in obj["data"]["frontier"]]
+            if frontier:
+                frontier[0][1] = int(frontier[0][1]) + 1
+            obj["data"]["frontier"] = frontier
+        tampered.append(json.dumps(obj, sort_keys=True, separators=(",", ":")))
+    (home.facts_dir() / "views.jsonl").write_text("\n".join(tampered) + "\n")
+    with pytest.raises(Fallback):
+        load_shared(home)
+
+
+def test_stripped_letter_body_is_restored_lazily_and_missing_body_fails_closed(tmp_path):
+    from brr.loom.runtime.routerviews import BodyMissing, SharedFacts, load_shared
+    home = Home(tmp_path, install="aaaa")
+    rows = rich_rows()
+    (home.facts_dir() / "seed.jsonl").write_text("".join(
+        json.dumps(f.row(), sort_keys=True, separators=(",", ":")) + "\n" for f in rows))
+    Checkpointer(home).step(force=True)
+    shared = load_shared(home)
+    letter = next(f for f in shared.rows_of_kind("letter") if f.id == "p-ann/1")
+    assert "body" not in letter.data, "a settled letter's body is omitted at checkpoint"
+    assert not shared.router.letter_body_ok(letter)
+    assert shared.body_of(letter) == "do the work", "historical text is restored lazily from the ledger"
+    assert shared.router.letter_body_ok(letter)
+    # No home to read the row from: fails closed with BodyMissing, never empty text.
+    state = RouterState.from_facts(rows)
+    again = RouterState.from_data(state.to_data(), count=state.count, digest=state.digest_text())
+    fact = next(f for f in again.raw_by_kind["letter"] if f.id == "p-ann/1")
+    with pytest.raises(BodyMissing):
+        SharedFacts(again, home=None).body_of(fact)
+    # A home whose ledger lacks the row also fails closed.
+    empty = RouterState.from_data(state.to_data(), count=state.count, digest=state.digest_text())
+    fact2 = next(f for f in empty.raw_by_kind["letter"] if f.id == "p-ann/1")
+    with pytest.raises(BodyMissing):
+        SharedFacts(empty, home=Home(tmp_path / "empty", install="aaaa")).hydrate(fact2)
+
+
+def test_shared_advance_folds_tail_and_refuses_late_fact(tmp_path):
+    from brr.loom.runtime.routerviews import CompactReader, SharedFacts, load_shared
+    home = Home(tmp_path, install="aaaa")
+    rows = rich_rows()
+    (home.facts_dir() / "seed.jsonl").write_text("".join(
+        json.dumps(f.row(), sort_keys=True, separators=(",", ":")) + "\n" for f in rows))
+    Checkpointer(home).step(force=True)
+    shared = load_shared(home)
+    reader = CompactReader(shared)
+    tail = row(50, "released", data={"thread": "work", "strand": "s-aaaa-4", "gen": 3})
+    with (home.facts_dir() / "seed.jsonl").open("a") as handle:
+        handle.write(json.dumps(tail.row(), sort_keys=True, separators=(",", ":")) + "\n")
+    current = reader.refresh(home)
+    assert current is shared and "work" not in shared.fold_state().holder
+    assert shared.advances >= 1 and shared.fallback_scans == 0
+    # A late fact (clock before the checkpoint high-water) cannot be appended in
+    # order: refresh falls back to the full ledger for that check and still sees it.
+    late = row(2, "lease", ident="event:late2", install="bbbb", data={
+        "thread": "work", "strand": "s-bbbb-4", "gen": 4, "router_gen": 1})
+    with (home.facts_dir() / "seed.jsonl").open("a") as handle:
+        handle.write(json.dumps(late.row(), sort_keys=True, separators=(",", ":")) + "\n")
+    current = reader.refresh(home)
+    assert not isinstance(current, SharedFacts)
+    assert shared.fallback_scans == 1
+    assert any(f.id == "event:late2" for f in current), "the fallback read sees the late fact"
+
+
+def test_serialization_trims_bulk_fields_and_serves_extra_kinds():
+    from brr.loom.runtime.routerviews import SharedFacts
+    rows = [
+        row(1, "lease", data={"thread": "work", "strand": "s-aaaa-1", "gen": 1}),
+        row(2, "lease", data={"thread": "work", "strand": "s-aaaa-2", "gen": 2}),
+        row(3, "reincarnate", by="strand:s-aaaa-1", data={
+            "strand": "s-aaaa-1", "gen": 1, "carry": "old carry text"}),
+        row(4, "reincarnate", by="strand:s-aaaa-2", data={
+            "strand": "s-aaaa-2", "gen": 2, "carry": "newest carry text"}),
+        row(5, "shown", by="strand:s-aaaa-2", data={
+            "strand": "s-aaaa-2", "gen": 2, "ids": ["p-ann/1"],
+            "wait": {"thread": "work", "event": "wake", "boundary_at": 5.0,
+                     "previous_gap": None, "letters": []}}),
+        row(6, "note", by="person:p-ann", data={"re": "p-ann/1", "why": "kept"}),
+        row(7, "attempt.ended", by="loom:aaaa", data={
+            "thread": "work", "strand": "s-aaaa-1", "gen": 1, "cause": "failed",
+            "ids": ["p-ann/0"], "evidence": {"tail": "old body tail",
+                                             "self_revision": "old-rev", "fuel": ""}}),
+        row(8, "wish", by="person:p-ann", ident="w-work", data={
+            "wish": "w-work", "says": [{"letter": "p-ann/1"}], "from": "person",
+            "line": "do", "thread": "work"}),
+        row(9, "loom.started", by="loom:aaaa", data={
+            "install": "aaaa", "commit": "abc12345", "loaded": ["brnrd#1"], "pid": 1}),
+        row(10, "attempt.ended", by="loom:aaaa", data={
+            "thread": "work", "strand": "s-aaaa-2", "gen": 2, "cause": "failed",
+            "ids": ["p-ann/1"], "evidence": {"tail": "private body tail",
+                                             "self_revision": "rev", "fuel": ""}}),
+    ]
+    state = RouterState.from_facts(rows)
+    data = state.to_data()
+    again = RouterState.from_data(data, count=state.count, digest=state.digest_text())
+    assert again.to_data() == data
+    ended = {f.data["gen"]: f.data for f in again.raw_by_kind["attempt.ended"]}
+    assert "ids" not in ended[1] and "tail" not in ended[1]["evidence"]
+    assert ended[1]["evidence"]["self_revision"] == "old-rev"
+    # The newest attempt per thread stays whole: it is the fold's ``ends`` fact.
+    assert ended[2]["ids"] == ["p-ann/1"]
+    assert ended[2]["evidence"]["tail"] == "private body tail"
+    molts = {f.data["gen"]: f.data for f in again.raw_by_kind["reincarnate"]}
+    assert "carry" not in molts[1] and molts[2]["carry"] == "newest carry text"
+    shown = again.extra_by_kind["shown"][0]
+    assert "wait" not in shown.data and shown.data["ids"] == ["p-ann/1"]
+    assert again.extra_by_kind["loom.started"][0].data == {"install": "aaaa", "commit": "abc12345"}
+    shared = SharedFacts(again)
+    assert [f.id for f in shared.rows_of_kind("shown")] == [shown.id]
+    assert [f.id for f in shared.rows_of_kind("note")] == [f.id for f in rows if f.kind == "note"]
+    assert [f.id for f in shared.rows_of_kind("wish")] == ["w-work"]
+    # Full rows iteration order includes the extra kinds by canonical clock.
+    assert [f.kind for f in shared if f.kind in ("shown", "note", "wish")] == \
+        ["shown", "note", "wish"]

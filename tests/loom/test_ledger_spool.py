@@ -1,5 +1,6 @@
 """The spool acknowledges committed facts and survives uncertain completion."""
 import json
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -431,7 +432,17 @@ def test_checkpoint_failure_does_not_stop_fact_commit(tmp_path, monkeypatch):
         stored = append(home, Fact(kind='note', by='loom:aaaa', id='still-committed'))
         assert stored in read_facts(home)
         assert writer.error is None
-        assert 'view-checkpoint: failed: ValueError: bad view hint' in (home.root / 'loom/loom.log').read_text()
+        # The receipt is written before the checkpoint runs, so the failing
+        # checkpoint logs asynchronously after the commit it cannot stop.
+        log = home.root / 'loom/loom.log'
+        expected = 'view-checkpoint: failed: ValueError: bad view hint'
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and not (log.is_file() and expected in log.read_text()):
+            time.sleep(0.02)
+        assert expected in log.read_text()
+        second = append(home, Fact(kind='note', by='loom:aaaa', id='still-commits'))
+        assert second in read_facts(home)
+        assert writer.error is None
     finally:
         writer.close()
 
@@ -452,3 +463,398 @@ def test_held_shared_reader_lock_does_not_delay_a_fact_receipt(tmp_path):
         finally:
             writer.close()
     assert stored in read_facts(home)
+
+
+def _seed_checkpoint(home):
+    """A small ledger with thread, letter and wish state, then one v3 checkpoint set."""
+    from brr.loom.runtime.threadviews import Checkpointer
+    rows = [
+        Fact(kind="lease", by="loom:aaaa", id="lease:work:1", hlc=(1, 0, "aaaa"),
+             at="2026-01-01T00:00:01+00:00",
+             data={"thread": "work", "strand": "s-work", "gen": 1}),
+        Fact(kind="letter", by="person:p", id="s-p/one", hlc=(2, 0, "aaaa"),
+             at="2026-01-01T00:00:02+00:00",
+             data={"id": "s-p/one", "to": "thread:work", "from": "p", "body": "hi"}),
+        Fact(kind="wish", by="person:p", id="w-work", hlc=(3, 0, "aaaa"),
+             at="2026-01-01T00:00:03+00:00",
+             data={"wish": "w-work", "says": [{"letter": "s-p/one"}], "from": "person",
+                   "line": "do", "thread": "work"}),
+    ]
+    (home.facts_dir() / "seed.jsonl").write_text("".join(
+        json.dumps(r.row(), sort_keys=True, separators=(",", ":")) + "\n" for r in rows))
+    Checkpointer(home).step(force=True)
+    return rows
+
+
+def _start_request():
+    return Fact(kind="loom.started", by="loom:aaaa", id="loom.started:queued",
+                data={"install": "aaaa", "pid": 1, "loaded": []})
+
+
+def _queue(home, name, fact):
+    pending = _root(home) / "pending" / name
+    pending.parent.mkdir(parents=True, exist_ok=True)
+    pending.write_text(json.dumps(fact.row()))
+    return pending, _root(home) / "receipts" / name
+
+
+def _wait_for(path, timeout=15.0):
+    import time
+    deadline = time.monotonic() + timeout
+    while not path.exists() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return path.exists()
+
+
+def test_verified_checkpoint_services_queued_start_append_without_replay(tmp_path, monkeypatch):
+    from brr.loom.runtime import checkpoint as cp
+    home = Home(tmp_path, install="aaaa")
+    _seed_checkpoint(home)
+    calls = []
+    real = cp.replay
+
+    def counted(h, **kw):
+        calls.append(h.root)
+        return real(h, **kw)
+
+    monkeypatch.setattr(cp, "replay", counted)
+    request_fact = _start_request()
+    pending, receipt = _queue(home, "start.json", request_fact)
+    writer = Writer(home).start()
+    try:
+        assert _wait_for(receipt), "writer did not receipt the queued start append"
+        assert not pending.exists()
+        # Conflict checking still runs on the resumed writer.
+        stored = append(home, request_fact)
+        assert stored.id == request_fact.id
+        with pytest.raises(LedgerConflict):
+            append(home, Fact(kind="loom.started", by="loom:aaaa", id=request_fact.id,
+                              data={"install": "aaaa", "pid": 2, "loaded": ["x"]}))
+    finally:
+        writer.close()
+    assert calls == []
+    result = json.loads(receipt.read_text())
+    assert result["fact"]["id"] == request_fact.id
+    rows = [f for f in read_facts(home) if f.id == request_fact.id]
+    assert len(rows) == 1 and rows[0] == stored
+
+
+@pytest.mark.parametrize("stale", [True, False])
+def test_stale_or_missing_checkpoint_services_queued_append_before_rebuild(tmp_path, monkeypatch, stale):
+    from brr.loom.runtime import checkpoint as cp
+    home = Home(tmp_path, install="aaaa")
+    _seed_checkpoint(home)
+    if stale:
+        late = Fact(kind="note", by="loom:aaaa", id="late:note", hlc=(1, 0, "aaaa"),
+                    at="2026-01-01T00:00:01+00:00", data={"body": "late"})
+        with (home.facts_dir() / "seed.jsonl").open("a") as handle:
+            handle.write(json.dumps(late.row(), sort_keys=True, separators=(",", ":")) + "\n")
+    else:
+        (home.facts_dir() / "views.jsonl").unlink()
+    request_fact = _start_request()
+    pending, receipt = _queue(home, "start.json", request_fact)
+    seen = []
+    real = cp.replay
+
+    def watched(h, **kw):
+        seen.append({"receipt": receipt.exists(), "pending": pending.exists()})
+        return real(h, **kw)
+
+    monkeypatch.setattr(cp, "replay", watched)
+    views = home.facts_dir() / "views.jsonl"
+    prior = views.read_bytes() if views.exists() else None
+    writer = Writer(home).start()
+    try:
+        assert _wait_for(receipt)
+        import time
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            if seen and views.exists():
+                raw = views.read_bytes()
+                if raw != prior:
+                    lines = [json.loads(x) for x in raw.decode().splitlines()]
+                    found = [x["data"]["view"] for x in lines
+                             if x.get("kind") == "view.checkpoint" and x["data"].get("version") == 3]
+                    if found[-5:] == ["thread-reads", "wishes", "projections", "startup", "router"]:
+                        break
+            time.sleep(0.01)
+    finally:
+        writer.close()
+    assert seen and seen[0] == {"receipt": True, "pending": False}
+    assert (home.facts_dir() / "views.jsonl").exists()
+    lines = [json.loads(x) for x in (home.facts_dir() / "views.jsonl").read_text().splitlines()]
+    views = [x["data"]["view"] for x in lines if x.get("kind") == "view.checkpoint" and x["data"].get("version") == 3]
+    assert views[-5:] == ["thread-reads", "wishes", "projections", "startup", "router"]
+    ids = [f.id for f in read_facts(home)]
+    assert ids.count(request_fact.id) == 1
+    if stale:
+        assert "late:note" in ids
+
+
+def test_crash_retry_pending_after_commit_is_exactly_once_on_resumed_checkpoint(tmp_path, monkeypatch):
+    from brr.loom.runtime import checkpoint as cp
+    home = Home(tmp_path, install="aaaa")
+    _seed_checkpoint(home)
+    fact = Fact(kind="loom.started", by="loom:aaaa", id="loom.started:crashed",
+                data={"install": "aaaa", "pid": 3, "loaded": []})
+    stored = append(home, fact)  # committed offline, receipt lost in the crash
+    pending, receipt = _queue(home, "crashed.json", fact)
+    conflict = Fact(kind="loom.started", by="loom:aaaa", id="loom.started:crashed",
+                    data={"install": "aaaa", "pid": 4, "loaded": ["x"]})
+    bad_pending, bad_receipt = _queue(home, "conflict.json", conflict)
+    calls = []
+    real = cp.replay
+
+    def counted(h, **kw):
+        calls.append(h.root)
+        return real(h, **kw)
+
+    monkeypatch.setattr(cp, "replay", counted)
+    writer = Writer(home).start()
+    try:
+        assert _wait_for(receipt) and _wait_for(bad_receipt)
+    finally:
+        writer.close()
+    assert calls == []
+    result = json.loads(receipt.read_text())
+    assert Fact.from_row(result["fact"]) == stored
+    assert "conflict" in json.loads(bad_receipt.read_text())
+    rows = [f for f in read_facts(home) if f.id == fact.id]
+    assert len(rows) == 1 and rows[0] == stored
+    assert not pending.exists() and not bad_pending.exists()
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_first_request_after_empty_initial_spool_poll(tmp_path, monkeypatch, missing):
+    """A request arriving after the writer's first empty idle poll is serviced."""
+    import threading
+    from brr.loom.runtime import checkpoint as cp
+    from brr.loom.runtime.wake import Wake
+    home = Home(tmp_path, install="aaaa")
+    _seed_checkpoint(home)
+    if missing:
+        (home.facts_dir() / "views.jsonl").unlink()
+    calls = []
+    real = cp.replay
+
+    def counted(h, **kw):
+        calls.append(h.root)
+        return real(h, **kw)
+
+    monkeypatch.setattr(cp, "replay", counted)
+    first_poll = threading.Event()
+    real_wait = Wake.wait
+
+    def wait(self, *args, **kwargs):
+        first_poll.set()
+        return real_wait(self, *args, **kwargs)
+
+    monkeypatch.setattr(Wake, "wait", wait)
+    writer = Writer(home).start()
+    try:
+        assert first_poll.wait(15), "writer never reached its empty initial poll"
+        fact = Fact(kind="note", by="loom:aaaa", id="after-empty-poll", data={"body": "late"})
+        stored = append(home, fact)
+        assert stored.id == fact.id
+        assert writer.error is None
+        assert [f.id for f in read_facts(home) if f.id == fact.id] == [fact.id]
+    finally:
+        writer.close()
+    assert calls == ([] if not missing else [home.root])
+
+
+def test_missing_checkpoint_rebuild_does_not_block_client_append(tmp_path, monkeypatch):
+    """The optional row-zero replay must not hold up a client write or receipt."""
+    import threading
+    import time
+    from brr.loom.runtime import checkpoint as cp
+    home = Home(tmp_path, install="aaaa")
+    _seed_checkpoint(home)
+    (home.facts_dir() / "views.jsonl").unlink()
+    entered = threading.Event()
+    release = threading.Event()
+    real = cp.replay
+
+    def held(h, **kw):
+        entered.set()
+        if not release.wait(15):
+            raise TimeoutError("test never released replay")
+        return real(h, **kw)
+
+    monkeypatch.setattr(cp, "replay", held)
+    writer = Writer(home).start()
+    client = None
+    result = []
+    try:
+        assert entered.wait(15), "writer did not begin the missing-checkpoint replay"
+        # A separate client enqueues while the replay is held at entry.
+        def enqueue():
+            try:
+                result.append(append(home, Fact(kind="note", by="loom:aaaa",
+                                                id="during-rebuild", data={"body": "x"})))
+            except BaseException as exc:
+                result.append(exc)
+
+        client = threading.Thread(target=enqueue)
+        client.start()
+        client.join(5)
+        assert not client.is_alive(), "client append blocked on the held replay"
+        assert len(result) == 1 and isinstance(result[0], Fact)
+        assert result[0].id == "during-rebuild"
+        receipts = [json.loads(p.read_text()) for p in (_root(home) / "receipts").glob("*.json")]
+        assert any((body.get("fact") or {}).get("id") == "during-rebuild" for body in receipts)
+        assert [f.id for f in read_facts(home) if f.id == "during-rebuild"] == ["during-rebuild"]
+    finally:
+        release.set()
+        if client is not None:
+            client.join(10)
+        deadline = time.time() + 15
+        while time.time() < deadline:
+            views = home.facts_dir() / "views.jsonl"
+            if views.exists() and len(views.read_text().splitlines()) >= 4:
+                break
+            time.sleep(0.01)
+        writer.close()
+    assert writer.error is None
+    lines = [json.loads(x) for x in (home.facts_dir() / "views.jsonl").read_text().splitlines()]
+    views = [x["data"]["view"] for x in lines
+             if x.get("kind") == "view.checkpoint" and x["data"].get("version") == 3]
+    assert views[-5:] == ["thread-reads", "wishes", "projections", "startup", "router"]
+    assert [f.id for f in read_facts(home) if f.id == "during-rebuild"] == ["during-rebuild"]
+
+
+def test_shutdown_stops_rebuild_promptly_and_successor_takes_over(tmp_path, monkeypatch):
+    """close() ends a long replay promptly, releases the lane lock, publishes
+    no stale checkpoint, leaves pending requests, and a successor takes over."""
+    import threading
+    import time
+    from brr.loom.runtime import checkpoint as cp
+    home = Home(tmp_path, install="aaaa")
+    _seed_checkpoint(home)
+    (home.facts_dir() / "views.jsonl").unlink()
+    real_next = cp._FileStream.next_fact
+    entered = threading.Event()
+
+    def slow_next(self):
+        entered.set()
+        time.sleep(1.5)
+        return real_next(self)
+
+    monkeypatch.setattr(cp._FileStream, "next_fact", slow_next)
+    writer = Writer(home).start()
+    try:
+        assert entered.wait(15), "writer did not begin the missing-checkpoint replay"
+        began = time.monotonic()
+        writer.close()
+        elapsed = time.monotonic() - began
+        assert elapsed < 2.2, f"shutdown waited {elapsed:.2f}s on the replay"
+        assert not active(home)
+        assert writer.error is None
+        assert not (home.facts_dir() / "views.jsonl").exists(), "stopped replay published a checkpoint"
+    finally:
+        if writer.thread is not None and writer.thread.is_alive():
+            writer.close()
+    # A request queued while the lane was down is still there for a successor,
+    # which acquires the lane lock, receipts it and rebuilds the checkpoint.
+    fact = Fact(kind="note", by="loom:aaaa", id="after-shutdown", data={"body": "kept"})
+    pending, receipt = _queue(home, "kept.json", fact)
+    monkeypatch.setattr(cp._FileStream, "next_fact", real_next)
+    successor = Writer(home).start()
+    try:
+        assert _wait_for(receipt), "successor did not service the queued request"
+        assert not pending.exists()
+        deadline = time.time() + 15
+        while time.time() < deadline:
+            views = home.facts_dir() / "views.jsonl"
+            if views.exists() and len(views.read_text().splitlines()) >= 4:
+                break
+            time.sleep(0.01)
+    finally:
+        successor.close()
+    assert [f.id for f in read_facts(home) if f.id == fact.id] == [fact.id]
+    lines = [json.loads(x) for x in (home.facts_dir() / "views.jsonl").read_text().splitlines()]
+    views = [x["data"]["view"] for x in lines
+             if x.get("kind") == "view.checkpoint" and x["data"].get("version") == 3]
+    assert views[-5:] == ["thread-reads", "wishes", "projections", "startup", "router"]
+    body = json.loads(receipt.read_text())
+    assert (body.get("fact") or {}).get("id") == fact.id
+
+
+def test_shutdown_cancels_during_file_enumeration(tmp_path, monkeypatch):
+    """close() interrupts a replay held during fact-file enumeration promptly."""
+    import threading
+    import time
+    from brr.loom.runtime import checkpoint as cp
+    home = Home(tmp_path, install="aaaa")
+    _seed_checkpoint(home)
+    (home.facts_dir() / "views.jsonl").unlink()
+    entered = threading.Event()
+    real_files = cp.CanonicalStream._files
+
+    def slow_files(self):
+        entered.set()
+        time.sleep(1.5)
+        return real_files(self)
+
+    monkeypatch.setattr(cp.CanonicalStream, "_files", slow_files)
+    writer = Writer(home).start()
+    try:
+        assert entered.wait(15), "writer did not reach file enumeration"
+        began = time.monotonic()
+        writer.close()
+        elapsed = time.monotonic() - began
+        assert elapsed < 2.2, f"shutdown waited {elapsed:.2f}s on enumeration"
+        assert not active(home)
+        assert writer.error is None
+        assert not (home.facts_dir() / "views.jsonl").exists()
+    finally:
+        if writer.thread is not None and writer.thread.is_alive():
+            writer.close()
+
+
+def test_shutdown_cancels_unsorted_full_fallback(tmp_path, monkeypatch):
+    """An unsorted ledger replays via the full fallback; close() still ends it promptly."""
+    import threading
+    import time
+    from brr.daemon2.facts import Fact as FactCls
+    from brr.loom.runtime import checkpoint as cp
+    home = Home(tmp_path, install="aaaa")
+    rows = []
+    order = [20, 10] + list(range(30, 40))
+    for i, n in enumerate(order):
+        rows.append(Fact(kind="note", by="loom:aaaa", id=f"u:{i}", hlc=(n, 0, "aaaa"),
+                         at="2026-01-01T00:00:00+00:00", data={"body": f"row {i}"}))
+    (home.facts_dir() / "seed.jsonl").write_text("".join(
+        json.dumps(r.row(), sort_keys=True, separators=(",", ":")) + "\n" for r in rows))
+    entered = threading.Event()
+    real_full = cp._full_replay
+
+    def slow_full(h, stop=None):
+        entered.set()
+        return real_full(h, stop=stop)
+
+    real_from_row = FactCls.from_row
+
+    class SlowFact(FactCls):
+        @classmethod
+        def from_row(cls, row):
+            time.sleep(0.2)
+            return real_from_row(row)
+
+    monkeypatch.setattr(cp, "_full_replay", slow_full)
+    import brr.loom.runtime.ledger as ledger_mod
+    monkeypatch.setattr(ledger_mod, "Fact", SlowFact)
+    monkeypatch.setattr(cp, "Fact", SlowFact)
+    writer = Writer(home).start()
+    try:
+        assert entered.wait(15), "writer did not fall back to the full replay"
+        began = time.monotonic()
+        writer.close()
+        elapsed = time.monotonic() - began
+        assert elapsed < 1.2, f"shutdown waited {elapsed:.2f}s on the unsorted fallback"
+        assert not active(home)
+        assert writer.error is None
+        assert not (home.facts_dir() / "views.jsonl").exists()
+    finally:
+        if writer.thread is not None and writer.thread.is_alive():
+            writer.close()

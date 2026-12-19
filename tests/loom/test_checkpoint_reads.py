@@ -1,0 +1,1160 @@
+"""Seek checkpoint reads: tail harmony, late facts, fallbacks and resume."""
+from dataclasses import asdict
+import hashlib
+import json
+import pytest
+
+from brr.daemon2.facts import Fact
+from brr.loom.runtime.checkpoint import Fallback, load_views, load_wishes
+from brr.loom.runtime.home import Home
+from brr.loom.runtime.ledger import LedgerReader
+from brr.loom.runtime.threadviews import Checkpointer
+from brr.loom.runtime.wishes import wishes
+
+
+def row(n, kind, by='loom:aaaa', ident=None, data=None, **extra):
+    return Fact(kind=kind, by=by, id=ident or f'event:{n}', data=data or {},
+                hlc=(n, 0, extra.pop('install', 'aaaa')), at=f'2026-01-01T00:{n // 60:02d}:{n % 60:02d}+00:00')
+
+
+def initial_rows():
+    return [
+        row(1, 'lease', data={'thread': 'work', 'strand': 's-work', 'gen': 1}),
+        row(2, 'lease', data={'thread': 'other', 'strand': 's-other', 'gen': 1}),
+        row(3, 'letter', by='person:p-person', ident='s-p/one', data={
+            'id': 's-p/one', 'to': 'thread:work', 'from': 'p-person', 'body': 'please do it', 'budget': 100}),
+        row(4, 'wish', by='person:p-person', ident='w-work', data={
+            'wish': 'w-work', 'says': [{'letter': 's-p/one'}], 'from': 'person',
+            'line': 'do the thing', 'thread': 'work'}),
+        row(5, 'wish.read', ident='wish.read:1', data={
+            'wish': 'w-work', 'reading': 'waiting: on the person', 'by': 'resident',
+            'wait': {'on': 'letter:s-p/one', 'until': '2026-02-01T00:00:00Z'}}),
+        row(6, 'lease', data={'thread': 'work', 'strand': 's-work', 'gen': 2}),
+    ]
+
+
+def write_rows(home, rows, filename='seed.jsonl'):
+    (home.facts_dir() / filename).write_text(''.join(
+        json.dumps(row.row(), sort_keys=True, separators=(',', ':')) + '\n' for row in rows))
+
+
+def same_wishes(a, b):
+    assert set(a) == set(b), (sorted(set(a) - set(b)), sorted(set(b) - set(a)))
+    for wid in sorted(a):
+        assert asdict(a[wid]) == asdict(b[wid]), wid
+
+
+def full_views(home):
+    view = LedgerReader().refresh(home)
+    return wishes(list(view))
+
+
+def test_seek_checkpoint_matches_row_zero_and_tail_resume(tmp_path):
+    home = Home(tmp_path, install='aaaa')
+    write_rows(home, initial_rows())
+    publisher = Checkpointer(home)
+    publisher.step(force=True)
+    assert (home.facts_dir() / 'views.jsonl').exists()
+    oracle = full_views(home)
+    loaded = load_views(home)
+    same_wishes(loaded['wishes'].to_wishes(), oracle)
+    # Thread-reads view comes back with the same allocation/wake answers.
+    from brr.loom.runtime.project import sender_threads
+    from brr.loom.runtime.loom import _uncached_wake_choice_full
+    view = LedgerReader().refresh(home)
+    writers = sender_threads(view)
+    for thread in ('work', 'other'):
+        assert loaded['threads'].wake(thread) == _uncached_wake_choice_full(list(view), thread)
+        assert loaded['threads'].allocation(thread, {'p', None}, writers, 1000) == (
+            100 if thread == 'work' else 1000)
+
+    # A tail fact after the checkpoint is folded, not ignored.
+    tail = Fact(kind='wish.read', by='strand:s-work', id='wish.read:tail',
+                hlc=(20, 0, 'aaaa'), at='2026-01-01T00:00:20+00:00',
+                data={'wish': 'w-work', 'reading': 'working on it', 'by': 'resident', 'gen': 2})
+    path = home.facts_dir() / 'seed.jsonl'
+    with path.open('a') as handle:
+        handle.write(json.dumps(tail.row(), sort_keys=True, separators=(',', ':')) + '\n')
+    loaded = load_views(home)
+    oracle = full_views(home)
+    same_wishes(loaded['wishes'].to_wishes(), oracle)
+    assert loaded['wishes'].to_wishes()['w-work'].reads[-1]['reading'] == 'working on it'
+
+
+def test_late_peer_fact_older_than_checkpoint_frontier_forces_replay(tmp_path):
+    """Gate 1: a peer fact whose HLC is older than the checkpoint's prefix."""
+    home = Home(tmp_path, install='aaaa')
+    write_rows(home, initial_rows())
+    publisher = Checkpointer(home)
+    publisher.step(force=True)
+    late = Fact(kind='wish', by='person:p', id='w-late', hlc=(3, 0, 'bbbb'),
+                at='2026-01-01T00:00:03+00:00',
+                data={'wish': 'w-late', 'says': [], 'from': 'person',
+                      'line': 'a fact that sorts before the checkpoint', 'thread': 'work'})
+    peer = home.facts_dir().parent / 'bbbb' / 'peer.jsonl'
+    peer.parent.mkdir(parents=True, exist_ok=True)
+    peer.write_text(json.dumps(late.row(), sort_keys=True, separators=(',', ':')) + '\n')
+    with pytest.raises(Fallback):
+        load_views(home)
+    # Row zero includes the imported fact; nothing was folded into the wrong place.
+    oracle = full_views(home)
+    assert 'w-late' in oracle
+    # A checkpoint built from the same full row-zero replay agrees with the fold.
+    fresh = Home(tmp_path / 'fresh', install='aaaa')
+    (fresh.facts_dir()).mkdir(parents=True, exist_ok=True)
+    write_rows(fresh, list(LedgerReader().refresh(home)))
+    pub2 = Checkpointer(fresh)
+    pub2.step(force=True)
+    same_wishes(load_views(fresh)['wishes'].to_wishes(), oracle)
+
+
+def test_changed_prefix_or_missing_file_invalidates_checkpoint(tmp_path):
+    home = Home(tmp_path, install='aaaa')
+    write_rows(home, initial_rows())
+    publisher = Checkpointer(home)
+    publisher.step(force=True)
+    path = home.facts_dir() / 'seed.jsonl'
+    original = path.read_bytes()
+    path.write_bytes(original[:len(original) // 2])
+    with pytest.raises(Fallback):
+        load_views(home)
+    path.write_bytes(original)
+    path.unlink()
+    with pytest.raises(Fallback):
+        load_views(home)
+
+
+def test_views_jsonl_non_checkpoint_row_is_folded_and_late_row_falls_back(tmp_path):
+    """A foreign row written into views.jsonl must never be skipped.
+
+    The first checkpoint records views.jsonl in its own frontier at the byte
+    its batch starts (zero on a new file); a non-checkpoint row appended after
+    it is folded (newer clock) or invalidates the checkpoint (late clock), as
+    the full fold sees it. Checkpoint payloads themselves stay unparsed.
+    """
+    from brr.loom.runtime.checkpoint import (VIEW_PROJECTIONS, VIEW_THREADS,
+                                             VIEW_WISHES, find_checkpoint)
+    home = Home(tmp_path, install='aaaa')
+    write_rows(home, initial_rows())
+    Checkpointer(home).step(force=True)
+    views = home.facts_dir() / 'views.jsonl'
+    for view in (VIEW_WISHES, VIEW_THREADS, VIEW_PROJECTIONS):
+        found = find_checkpoint(home, (view,))
+        own = [e for e in found['data']['frontier'] if e[0] == 'aaaa/views.jsonl']
+        assert own == [['aaaa/views.jsonl', 0, 0, hashlib.sha256(b'').hexdigest()]], (view, own)
+    assert load_views(home)['checkpoint']['tail_facts'] == 0
+    fresh = Fact(kind='wish.read', by='strand:s-work', id='wish.read:views',
+                 hlc=(20, 0, 'aaaa'), at='2026-01-01T00:00:20+00:00',
+                 data={'wish': 'w-work', 'reading': 'from views.jsonl', 'by': 'resident', 'gen': 2})
+    with views.open('a') as handle:
+        handle.write(json.dumps(fresh.row(), sort_keys=True, separators=(',', ':')) + '\n')
+    loaded = load_views(home)
+    same_wishes(loaded['wishes'].to_wishes(), full_views(home))
+    assert loaded['wishes'].to_wishes()['w-work'].reads[-1]['reading'] == 'from views.jsonl'
+    assert loaded['checkpoint']['tail_facts'] == 1
+    # A second batch records the file's then-current end, not zero: resume the
+    # verified set (which folds the views.jsonl tail row), then append a new
+    # fact and force a checkpoint.
+    publisher = Checkpointer(home)
+    assert publisher.resume()
+    end_second = views.stat().st_size
+    trigger = Fact(kind='lease', by='loom:aaaa', id='lease:trig:1', hlc=(40, 0, 'aaaa'),
+                   at='2026-01-01T00:00:40+00:00',
+                   data={'thread': 'work', 'strand': 's-work', 'gen': 3, 'router_gen': 1})
+    with (home.facts_dir() / 'trigger.jsonl').open('a') as handle:
+        handle.write(json.dumps(trigger.row(), sort_keys=True, separators=(',', ':')) + '\n')
+    publisher.step(force=True)
+    found = find_checkpoint(home, (VIEW_WISHES,))
+    own = [e for e in found['data']['frontier'] if e[0] == 'aaaa/views.jsonl']
+    assert len(own) == 1 and own[0][1] == end_second and own[0][2] == 256
+    # A late non-checkpoint row in views.jsonl (older than the checkpoint's
+    # high-water clock) raises Fallback instead of being dropped.
+    late = Fact(kind='wish.read', by='strand:s-work', id='wish.read:late-in-views',
+                hlc=(1, 0, 'aaaa'), at='2026-01-01T00:00:01+00:00',
+                data={'wish': 'w-work', 'reading': 'late in views', 'by': 'resident', 'gen': 1})
+    with views.open('a') as handle:
+        handle.write(json.dumps(late.row(), sort_keys=True, separators=(',', ':')) + '\n')
+    with pytest.raises(Fallback):
+        load_views(home)
+    assert any(f.id == 'wish.read:late-in-views' for f in LedgerReader().refresh(home))
+
+
+def test_views_jsonl_without_frontier_entry_is_read_not_skipped(tmp_path):
+    """Legacy or hand-made checkpoints carry no views.jsonl frontier entry."""
+    from brr.loom.runtime.checkpoint import find_checkpoint, VIEW_WISHES
+    home = Home(tmp_path, install='aaaa')
+    write_rows(home, initial_rows())
+    Checkpointer(home).step(force=True)
+    views = home.facts_dir() / 'views.jsonl'
+    stripped = []
+    for line in views.read_text().splitlines():
+        row = json.loads(line)
+        if row.get('kind') == 'view.checkpoint':
+            row['data']['frontier'] = [e for e in row['data']['frontier']
+                                       if e[0] != 'aaaa/views.jsonl']
+        stripped.append(json.dumps(row, sort_keys=True, separators=(',', ':')))
+    views.write_text('\n'.join(stripped) + '\n')
+    found = find_checkpoint(home, (VIEW_WISHES,))
+    assert all(e[0] != 'aaaa/views.jsonl' for e in found['data']['frontier'])
+    fresh = Fact(kind='wish.read', by='strand:s-work', id='wish.read:unseen-views',
+                 hlc=(20, 0, 'aaaa'), at='2026-01-01T00:00:20+00:00',
+                 data={'wish': 'w-work', 'reading': 'unseen views', 'by': 'resident', 'gen': 2})
+    with views.open('a') as handle:
+        handle.write(json.dumps(fresh.row(), sort_keys=True, separators=(',', ':')) + '\n')
+    loaded = load_views(home)
+    same_wishes(loaded['wishes'].to_wishes(), full_views(home))
+    assert loaded['wishes'].to_wishes()['w-work'].reads[-1]['reading'] == 'unseen views'
+
+
+def test_startup_checkpoint_matches_health_and_record_start_facts(tmp_path):
+    """The compact startup view equals the full reads Health and record_start make."""
+    from brr.loom.runtime.checkpoint import load_startup
+    from brr.loom.runtime.health import Health, _episodes, open_streaks
+    from brr.loom.runtime.startupviews import StartupState
+    from brr.loom.runtime.ledger import read_facts
+    home = Home(tmp_path, install='aaaa')
+    rows = initial_rows() + [
+        row(7, 'loom.degraded', ident='loom.degraded:aaaa:tick:a',
+            data={'install': 'aaaa', 'step': 'tick', 'since': '2026-01-01T00:00:07+00:00',
+                  'error': 'E: one', 'episode': '2026-01-01T00:00:07+00:00', 'dips': 1}),
+        row(8, 'loom.degraded', ident='loom.degraded:aaaa:tick:b',
+            data={'install': 'aaaa', 'step': 'tick', 'since': '2026-01-01T00:01:08+00:00',
+                  'error': 'E: two', 'episode': '2026-01-01T00:00:07+00:00', 'dips': 2}),
+        row(9, 'loom.degraded', ident='loom.degraded:aaaa:other:c',
+            data={'install': 'aaaa', 'step': 'other', 'since': '2026-01-01T00:00:08+00:00',
+                  'error': 'F: x', 'episode': '2026-01-01T00:00:08+00:00', 'dips': 1}),
+        row(10, 'loom.recovered', ident='loom.recovered:aaaa:other:c',
+            data={'install': 'aaaa', 'step': 'other', 'since': '2026-01-01T00:00:08+00:00',
+                  'told': 'F at x', 'grade': 2, 'up': '2026-01-01T00:00:10+00:00',
+                  'episode': '2026-01-01T00:00:08+00:00'}),
+        row(11, 'loom.degraded', ident='loom.degraded:bbbb:tick:z',
+            data={'install': 'bbbb', 'step': 'tick', 'since': '2026-01-01T00:00:11+00:00',
+                  'error': 'E: other install', 'episode': '2026-01-01T00:00:11+00:00', 'dips': 1}),
+        row(12, 'pr.merged', ident='pr.merged:o/r#1',
+            data={'thread': 'work', 'repo': 'o/r', 'number': 1, 'merge_commit': 'aaa',
+                  'head': 'h1', 'url': 'https://x/1'}),
+        row(13, 'pr.merged', ident='pr.merged:c0-o/r#1',
+            data={'thread': 'work', 'repo': 'o/r', 'number': 1, 'merge_commit': 'aaa',
+                  'head': 'h1', 'url': 'https://x/1'}),
+        row(14, 'pr.opened', ident='pr.opened:o/r#2',
+            data={'thread': 'work', 'repo': 'o/r', 'number': 2, 'head': 'h2'}),
+        row(15, 'loom.started', ident='start:1',
+            data={'install': 'aaaa', 'commit': 'c1', 'loaded': ['o/r#1'], 'merges': {}}),
+        row(16, 'loom.started', ident='start:2',
+            data={'install': 'aaaa', 'commit': 'c2', 'loaded': ['o/r#1'], 'merges': {}}),
+        row(17, 'update.checked', ident='update.checked:1',
+            data={'install': 'aaaa', 'root': str(tmp_path), 'ok': True, 'new': 'c2',
+                  'base': 'c1', 'tip': 'c2', 'mode': 'ff', 'own': 0}),
+        row(18, 'update.checked', ident='update.checked:2',
+            data={'install': 'aaaa', 'root': str(tmp_path), 'ok': True, 'new': 'c2',
+                  'base': 'c1', 'tip': 'c2', 'mode': 'ff', 'own': 0}),
+    ]
+    write_rows(home, rows)
+    Checkpointer(home).step(force=True)
+    state = load_startup(home)
+    assert state is not None
+    full = read_facts(home)
+    facts_state = StartupState.from_facts(full)
+    assert state.merged == facts_state.merged
+    assert state.opened == facts_state.opened
+    assert state.starts == facts_state.starts == {'aaaa': ['c1', 'c2']}
+    assert len(state.updates) == 1 == len(facts_state.updates)
+    assert state.latest_update('aaaa', str(tmp_path)) == facts_state.latest_update('aaaa', str(tmp_path))
+    assert state.streaks('aaaa') == facts_state.streaks('aaaa') == [
+        ('tick', '2026-01-01T00:00:07+00:00', 'E: one'),
+        ('tick', '2026-01-01T00:01:08+00:00', 'E: two')]
+    assert state.streaks('bbbb') == facts_state.streaks('bbbb')
+    assert state.episodes('aaaa') == facts_state.episodes('aaaa')
+    old = Health(home, full, lambda *a, **k: None)
+    new = Health(home, None, lambda *a, **k: None, state=state)
+    assert set(old.streaks) == set(new.streaks) and set(old.episodes) == set(new.episodes)
+    for step in old.streaks:
+        assert old.streaks[step].__dict__ == new.streaks[step].__dict__
+    for step in old.episodes:
+        assert old.episodes[step].__dict__ == new.episodes[step].__dict__
+    assert open_streaks(full, 'aaaa') and _episodes(full, 'aaaa', 0)
+    # A health fact appended after the checkpoint is folded from the tail.
+    tail = Fact(kind='loom.degraded', by='loom:aaaa', id='loom.degraded:aaaa:late:q',
+                hlc=(30, 0, 'aaaa'), at='2026-01-01T00:00:30+00:00',
+                data={'install': 'aaaa', 'step': 'late', 'since': '2026-01-01T00:00:30+00:00',
+                      'error': 'G', 'episode': '2026-01-01T00:00:30+00:00', 'dips': 1})
+    path = home.facts_dir() / 'seed.jsonl'
+    with path.open('a') as handle:
+        handle.write(json.dumps(tail.row(), sort_keys=True, separators=(',', ':')) + '\n')
+    again = load_startup(home)
+    assert ('late', '2026-01-01T00:00:30+00:00', 'G') in again.streaks('aaaa')
+
+
+def test_resume_replay_equals_row_zero_replay_and_continues(tmp_path):
+    """A resumed Checkpointer folds tail and writes the same checkpoint as row zero."""
+    from brr.loom.runtime.checkpoint import replay, resume_replay, find_checkpoint
+    from brr.loom.runtime.ledger import read_facts
+    base = _projection_rows() + [
+        row(17, 'wish', by='person:p-person', ident='w-work', data={
+            'wish': 'w-work', 'says': [{'letter': 's-p/one'}], 'from': 'person',
+            'line': 'do the thing', 'thread': 'work'}),
+        row(18, 'wish.read', ident='wish.read:1', data={
+            'wish': 'w-work', 'reading': 'waiting', 'by': 'resident',
+            'wait': {'on': 'letter:s-p/one', 'until': '2026-02-01T00:00:00Z'}}),
+    ]
+    home = Home(tmp_path / 'resume', install='aaaa')
+    write_rows(home, base)
+    Checkpointer(home).step(force=True)
+    fresh = replay(home)
+    resumed = resume_replay(home, known_ids={f.id for f in read_facts(home)})
+    assert resumed.threads.states == fresh.threads.states
+    assert resumed.threads.bodies == fresh.threads.bodies
+    assert {w: asdict(x) for w, x in resumed.wishes.to_wishes().items()} == \
+           {w: asdict(x) for w, x in fresh.wishes.to_wishes().items()}
+    assert resumed.projections.holder() == fresh.projections.holder()
+    assert resumed.projections.unanswered_ids() == fresh.projections.unanswered_ids()
+    assert resumed.projections.receipts('aaaa') == fresh.projections.receipts('aaaa')
+    assert resumed.startup.to_data() == fresh.startup.to_data()
+    assert resumed.frontier == fresh.frontier
+    stored = find_checkpoint(home, ('wishes',))['data']
+    assert resumed.max_order == stored['max_order']
+    assert sorted(resumed.missing) == sorted(fresh.missing)
+    # Same tail over a resumed writer and over a forced row-zero replay.
+    other = Home(tmp_path / 'fresh', install='aaaa')
+    write_rows(other, base)
+    Checkpointer(other).step(force=True)
+    (other.facts_dir() / 'views.jsonl').unlink()
+    tail = [
+        row(30, 'lease', ident='lease:work:2',
+            data={'thread': 'work', 'strand': 's-work', 'gen': 2, 'router_gen': 1}),
+        row(31, 'letter', by='person:p-person', ident='s-p/later', data={
+            'id': 's-p/later', 'to': 'thread:work', 'from': 'p-person', 'body': 'later'}),
+        row(32, 'wish.read', ident='wish.read:2', data={
+            'wish': 'w-work', 'reading': 'working', 'by': 'resident', 'gen': 2}),
+        row(33, 'loom.degraded', ident='loom.degraded:aaaa:tick:t',
+            data={'install': 'aaaa', 'step': 'tick', 'since': '2026-01-01T00:00:33+00:00',
+                  'error': 'E: tail', 'episode': '2026-01-01T00:00:33+00:00', 'dips': 1}),
+        Fact(kind='note', by='strand:s-work', id='note:after-prefix', hlc=(34, 0, 'aaaa'),
+             at='2026-01-01T00:00:34+00:00', data={'why': 'after old'}, after=('s-p/one',)),
+    ]
+    for h in (home, other):
+        write_rows(h, tail, filename='tail.jsonl')
+    ids = {f.id for f in read_facts(home)}
+    for h in (home, other):
+        writer = Checkpointer(h, known_ids=ids if h is home else None)
+        writer.step(force=True)
+    views_a = {}
+    for line in (home.facts_dir() / 'views.jsonl').read_text().splitlines():
+        row_json = json.loads(line)
+        if row_json.get('kind') == 'view.checkpoint':
+            views_a.setdefault(row_json['data'].get('view'), []).append(row_json['data'])
+    views_b = {}
+    for line in (other.facts_dir() / 'views.jsonl').read_text().splitlines():
+        row_json = json.loads(line)
+        if row_json.get('kind') == 'view.checkpoint':
+            views_b.setdefault(row_json['data'].get('view'), []).append(row_json['data'])
+    from brr.loom.runtime.checkpoint import _unpack
+    blobs = {'wishes_index', 'wishes_state', 'wishes_small', 'projections_zlib', 'startup_zlib',
+             'router_zlib'}
+
+    def rows_of(data):
+        text = data['wishes_rows']
+        text = text if isinstance(text, (bytes, bytearray, memoryview)) else str(text).encode()
+        sizes = _unpack(data['wishes_index'])['sizes']
+        out, off = {}, 0
+        for size in sizes:
+            chars = 4 * ((int(size) + 2) // 3)
+            import base64, zlib
+            raw = zlib.decompress(base64.b64decode(text[off:off + chars]))
+            off += chars
+            for line in raw.splitlines():
+                if line:
+                    record = json.loads(line)
+                    out[record['w']['id']] = (record['w'], record.get('u'))
+        return out
+
+    for view in ('thread-reads', 'wishes', 'projections', 'startup', 'router'):
+        last_a, last_b = views_a[view][-1], views_b[view][-1]
+        for key in set(last_a) | set(last_b):
+            if key in ('digests', 'next_check', 'frontier', 'wishes_rows'):
+                continue
+            va, vb = last_a.get(key), last_b.get(key)
+            if key in blobs:
+                va, vb = _unpack(va), _unpack(vb)
+            if key == 'wishes_state':
+                # recent is a tail-letter lookup cache: the resumed writer folds
+                # tail letters with capture off (cache populated), the first
+                # row-zero snapshot folds them with capture on (cache empty). The
+                # rows and every other global are identical.
+                va, vb = dict(va), dict(vb)
+                va.pop('recent', None)
+                vb.pop('recent', None)
+            assert va == vb, (view, key)
+        assert last_a['counts'] == last_b['counts'], view
+        if view == 'wishes':
+            assert rows_of(last_a) == rows_of(last_b)
+    assert load_views(home)['checkpoint']['tail_facts'] == 0
+    assert load_views(other)['checkpoint']['tail_facts'] == 0
+    assert load_views(home)['threads'].states == load_views(other)['threads'].states
+    same_wishes(load_views(home)['wishes'].to_wishes(), load_views(other)['wishes'].to_wishes())
+    assert find_checkpoint(home, ('startup',))['data']['counts'] == find_checkpoint(other, ('startup',))['data']['counts']
+
+
+def test_resume_frontier_never_covers_rows_unfolded_by_a_racing_append(tmp_path, monkeypatch):
+    """A peer append to an existing file and a new peer file created right
+    after the tail bytes were read stay past the resumed frontier; the next
+    advance folds them and its checkpoint equals a full row-zero replay."""
+    import shutil
+    from brr.loom.runtime import checkpoint as cp
+    from brr.loom.runtime.ledger import read_facts
+    home = Home(tmp_path / 'race', install='aaaa')
+    write_rows(home, _projection_rows())
+    Checkpointer(home).step(force=True)
+    seed = home.facts_dir() / 'seed.jsonl'
+    seed_bytes_before = seed.stat().st_size
+    existing = Fact(kind='letter', by='person:p-person', id='s-p/inject1', hlc=(50, 0, 'aaaa'),
+                    at='2026-01-01T00:00:50+00:00',
+                    data={'id': 's-p/inject1', 'to': 'thread:work', 'from': 'p-person',
+                          'body': 'injected existing file'})
+    peer_rows = [
+        Fact(kind='wish', by='person:p-person', id='w-inject', hlc=(51, 0, 'bbbb'),
+             at='2026-01-01T00:00:51+00:00',
+             data={'wish': 'w-inject', 'says': [{'letter': 's-p/inject1'}], 'from': 'person',
+                   'line': 'injected new file', 'thread': 'work'}),
+        Fact(kind='wish.read', by='loom:bbbb', id='wish.read:inject', hlc=(52, 0, 'bbbb'),
+             at='2026-01-01T00:00:52+00:00',
+             data={'wish': 'w-inject', 'reading': 'injected', 'by': 'resident'}),
+    ]
+    fired = []
+    real_parse = cp._parse_complete_tail
+
+    def parse_with_race(complete):
+        if not fired:
+            fired.append(True)
+            # The peer writes right after this file's bytes were read: an append
+            # to the existing file and a brand-new peer fact file.
+            with seed.open('a') as handle:
+                handle.write(json.dumps(existing.row(), sort_keys=True, separators=(',', ':')) + '\n')
+            peer = home.facts_dir().parent / 'bbbb' / 'peer.jsonl'
+            peer.parent.mkdir(parents=True, exist_ok=True)
+            peer.write_text(''.join(
+                json.dumps(r.row(), sort_keys=True, separators=(',', ':')) + '\n' for r in peer_rows))
+        return real_parse(complete)
+
+    monkeypatch.setattr(cp, '_parse_complete_tail', parse_with_race)
+    known = {f.id for f in read_facts(home)}
+    resumed = cp.resume_replay(home, known_ids=known)
+    assert fired == [True]
+    # The resumed frontier stops where the folded bytes ended, before both peers.
+    seed_entry = next(e for e in resumed.frontier if e[0] == 'aaaa/seed.jsonl')
+    assert seed_entry[1] == seed_bytes_before
+    assert all(e[0] != 'bbbb/peer.jsonl' for e in resumed.frontier)
+    assert resumed.max_order[0] < 50
+    # The next advance reads exactly the racing rows that were not folded.
+    delta, new_frontier = cp.advance_scan(home, resumed.frontier)
+    assert {f.id for f in delta} == {'s-p/inject1', 'w-inject', 'wish.read:inject'}
+    # Continue the resumed writer: its next checkpoint must equal a fresh
+    # row-zero replay of the same ledger.
+    writer = Checkpointer(home, known_ids=known)
+    writer._install(resumed)
+    writer.step(force=True)
+    other = Home(tmp_path / 'fresh', install='aaaa')
+    dest = other.root / 'ledger' / 'facts'
+    shutil.copytree(home.root / 'ledger' / 'facts', dest)
+    (dest / 'aaaa' / 'views.jsonl').unlink()
+    Checkpointer(other).step(force=True)
+    views_a, views_b = {}, {}
+    for target, path in ((views_a, home.facts_dir() / 'views.jsonl'),
+                         (views_b, other.facts_dir() / 'views.jsonl')):
+        for line in path.read_text().splitlines():
+            obj = json.loads(line)
+            if obj.get('kind') == 'view.checkpoint' and obj['data'].get('version') == 3:
+                target[obj['data']['view']] = obj['data']
+    from brr.loom.runtime.checkpoint import _unpack
+    blobs = {'wishes_index', 'wishes_state', 'wishes_small', 'projections_zlib', 'startup_zlib',
+             'router_zlib'}
+    for view in ('thread-reads', 'wishes', 'projections', 'startup', 'router'):
+        a, b = views_a[view], views_b[view]
+        for key in set(a) | set(b):
+            if key in ('digests', 'next_check', 'frontier', 'wishes_rows'):
+                continue
+            va, vb = a.get(key), b.get(key)
+            if key in blobs:
+                va, vb = _unpack(va), _unpack(vb)
+            if key == 'wishes_state':
+                va, vb = dict(va), dict(vb)
+                va.pop('recent', None)
+                vb.pop('recent', None)
+            assert va == vb, (view, key)
+        assert a['counts'] == b['counts'], view
+    loaded = load_views(home)
+    oracle = load_views(other)
+    assert 'w-inject' in loaded['wishes'].to_wishes()
+    same_wishes(loaded['wishes'].to_wishes(), oracle['wishes'].to_wishes())
+    assert loaded['threads'].states == oracle['threads'].states
+    assert loaded['checkpoint']['tail_facts'] == 0
+    assert oracle['checkpoint']['tail_facts'] == 0
+
+
+def test_checkpointer_incremental_after_compaction_matches_oracle(tmp_path):
+    home = Home(tmp_path, install='aaaa')
+    write_rows(home, initial_rows())
+    publisher = Checkpointer(home)
+    publisher.step(force=True)
+    tail = [
+        Fact(kind='letter', by='person:p', id='s-p/two', hlc=(20, 0, 'aaaa'),
+             at='2026-01-01T00:00:20+00:00',
+             data={'id': 's-p/two', 'to': 'thread:work', 'from': 'p-person', 'body': 'more'}),
+        Fact(kind='wish.result', by='strand:s-work', id='wish.result:tail', hlc=(21, 0, 'aaaa'),
+             at='2026-01-01T00:00:21+00:00',
+             data={'wish': 'w-work', 'kind': 'pr', 'ref': '#1', 'line': 'done', 'delivered': True}),
+        Fact(kind='wish.verdict', by='person:p', id='wish.verdict:tail', hlc=(22, 0, 'aaaa'),
+             at='2026-01-01T00:00:22+00:00',
+             data={'wish': 'w-work', 'as': 'accepted', 'evidence': 'word', 'ref': 's-p/two'}),
+    ]
+    path = home.facts_dir() / 'seed.jsonl'
+    with path.open('a') as handle:
+        for row in tail:
+            handle.write(json.dumps(row.row(), sort_keys=True, separators=(',', ':')) + '\n')
+        handle.write(json.dumps(Fact(kind='lease', by='loom:aaaa', id='lease:work:3',
+                                     hlc=(23, 0, 'aaaa'), at='2026-01-01T00:00:23+00:00',
+                                     data={'thread': 'work', 'strand': 's-work', 'gen': 3}).row(),
+                           sort_keys=True, separators=(',', ':')) + '\n')
+    publisher.step(force=True)
+    oracle = full_views(home)
+    same_wishes(load_views(home)['wishes'].to_wishes(), oracle)
+
+
+def test_checkpointed_wishes_prefers_checkpoint_and_falls_back(tmp_path, monkeypatch):
+    from brr.loom.runtime import verbs_wishes
+    home = Home(tmp_path, install='aaaa')
+    write_rows(home, initial_rows())
+    publisher = Checkpointer(home)
+    publisher.step(force=True)
+    oracle = full_views(home)
+    calls = []
+
+    def boom(_home):
+        calls.append(1)
+        raise AssertionError("read_facts called by the wishes CLI")
+
+    monkeypatch.setattr(verbs_wishes, 'read_facts', boom)
+    same_wishes(verbs_wishes.checkpointed_wishes(home), oracle)
+    assert calls == []  # served from checkpoint plus tail, no full ledger read
+    # With the checkpoint gone the CLI falls back to the narrow kinds read, not read_facts.
+    (home.facts_dir() / 'views.jsonl').unlink()
+    same_wishes(verbs_wishes.checkpointed_wishes(home), oracle)
+    assert calls == []
+
+
+def _write(home, rows, directory='aaaa', filename='seed.jsonl'):
+    path = home.root / 'ledger' / 'facts' / directory / filename
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open('a') as handle:
+        for fact in rows:
+            handle.write(json.dumps(fact.row(), sort_keys=True, separators=(',', ':')) + '\n')
+
+
+def _state_dict(view):
+    return {wid: asdict(view[wid]) for wid in view}
+
+
+def test_streaming_replay_matches_canonical_union_and_falls_back_on_unsorted_file(tmp_path):
+    from brr.loom.runtime.checkpoint import CanonicalStream, StreamFallback, replay
+    from brr.loom.runtime.threadviews import ThreadViews
+    home = Home(tmp_path / 'sorted', install='aaaa')
+    rows = [
+        Fact(kind='lease', by='loom:aaaa', id='lease:a1', hlc=(1, 0, 'aaaa'),
+             at='2026-01-01T00:00:01+00:00', data={'thread': 'work', 'strand': 's-work', 'gen': 1}),
+        Fact(kind='letter', by='person:p', id='s-p/one', hlc=(2, 0, 'aaaa'),
+             at='2026-01-01T00:00:02+00:00',
+             data={'id': 's-p/one', 'to': 'thread:work', 'from': 'p-person', 'body': 'do it'}),
+        Fact(kind='wish', by='person:p', id='w-one', hlc=(3, 0, 'aaaa'),
+             at='2026-01-01T00:00:03+00:00',
+             data={'wish': 'w-one', 'says': [{'letter': 's-p/one'}], 'from': 'person',
+                   'line': 'do it', 'thread': 'work'}),
+        Fact(kind='wish.read', by='strand:s-work', id='wish.read:c1', hlc=(4, 0, 'aaaa'),
+             at='2026-01-01T00:00:04+00:00',
+             data={'wish': 'w-one', 'reading': 'working', 'by': 'resident', 'gen': 1},
+             after=('w-one',)),
+        # Two renewals for one (install, gen): only the newest is canonical.
+        Fact(kind='router.renewed', by='loom:aaaa', id='renew:1', hlc=(5, 0, 'aaaa'),
+             at='2026-01-01T00:00:05+00:00', data={'install': 'aaaa', 'gen': 1, 'until': 100}),
+        Fact(kind='router.renewed', by='loom:aaaa', id='renew:2', hlc=(6, 0, 'aaaa'),
+             at='2026-01-01T00:00:06+00:00', data={'install': 'aaaa', 'gen': 1, 'until': 200}),
+        # The same source id copied by two installs: the lower HLC is kept.
+        Fact(kind='letter', by='loom:aaaa', id='shared:1', hlc=(7, 0, 'aaaa'),
+             at='2026-01-01T00:00:07+00:00',
+             data={'id': 'shared:1', 'to': 'thread:work', 'from': 'p-person', 'body': 'shared'}),
+    ]
+    peer = Fact(kind='letter', by='loom:bbbb', id='shared:1', hlc=(7, 0, 'bbbb'),
+                at='2026-01-01T00:00:07+00:00',
+                data={'id': 'shared:1', 'to': 'thread:work', 'from': 'p-person', 'body': 'shared'})
+    other = Fact(kind='lease', by='loom:bbbb', id='lease:b1', hlc=(8, 0, 'bbbb'),
+                 at='2026-01-01T00:00:08+00:00', data={'thread': 'side', 'strand': 's-side', 'gen': 1})
+    _write(home, rows)
+    _write(home, [peer], directory='bbbb', filename='peer.jsonl')
+    _write(home, [other], directory='bbbb', filename='peer2.jsonl')
+    view = LedgerReader().refresh(home)
+    oracle = wishes(list(view))
+    rep = replay(home)
+    assert rep.max_order == __import__('brr.loom.runtime.checkpoint', fromlist=['max_order']).max_order(list(view))
+    assert rep.missing == sorted(view.missing)
+    assert _state_dict(rep.wishes.to_wishes()) == {k: asdict(v) for k, v in oracle.items()}
+    full_threads = ThreadViews().ingest(list(view))
+    assert rep.threads.states == full_threads.states
+    assert len(rep.frontier) == 3
+    # An unsorted file (an older fact appended after a newer one) raises
+    # StreamFallback in the streaming merge, and replay falls back to the
+    # canonical full fold with the same result.
+    late = Fact(kind='wish.read', by='strand:s-work', id='wish.read:old', hlc=(2, 5, 'aaaa'),
+                at='2026-01-01T00:00:02+00:00',
+                data={'wish': 'w-one', 'reading': 'an older fact appended late', 'by': 'resident', 'gen': 1})
+    _write(home, [late], filename='seed.jsonl')
+    with pytest.raises(StreamFallback):
+        list(CanonicalStream(home))
+    rep2 = replay(home)
+    oracle2 = wishes(list(LedgerReader().refresh(home)))
+    assert _state_dict(rep2.wishes.to_wishes()) == {k: asdict(v) for k, v in oracle2.items()}
+    other_home = Home(tmp_path / 'cause', install='aaaa')
+    _write(other_home, rows)
+    # A causal edge whose predecessor sorts later also falls back.
+    bad = Fact(kind='wish.read', by='strand:s-work', id='wish.read:cause', hlc=(2, 9, 'aaaa'),
+               at='2026-01-01T00:00:02+00:00',
+               data={'wish': 'w-one', 'reading': 'before my cause', 'by': 'resident', 'gen': 1},
+               after=('lease:late',))
+    _write(other_home, [bad])
+    _write(other_home, [Fact(kind='lease', by='loom:aaaa', id='lease:late', hlc=(9, 0, 'aaaa'),
+                             at='2026-01-01T00:00:09+00:00',
+                             data={'thread': 'work', 'strand': 's-work', 'gen': 2})])
+    with pytest.raises(StreamFallback):
+        list(CanonicalStream(other_home))
+    rep3 = replay(other_home)
+    oracle3 = wishes(list(LedgerReader().refresh(other_home)))
+    assert _state_dict(rep3.wishes.to_wishes()) == {k: asdict(v) for k, v in oracle3.items()}
+
+
+def test_checkpointer_restart_advance_and_late_fact_fallback(tmp_path):
+    from brr.loom.runtime.threadviews import check
+    home = Home(tmp_path, install='aaaa')
+    _write(home, initial_rows())
+    publisher = Checkpointer(home)
+    publisher.step(force=True)
+    oracle = full_views(home)
+    same_wishes(load_wishes(home).to_wishes(), oracle)
+    # A restarted checkpointer folds the new tail from the frontier without a
+    # second row-zero replay.
+    tail = Fact(kind='wish.verdict', by='person:p', id='wish.verdict:tail', hlc=(22, 0, 'aaaa'),
+                at='2026-01-01T00:00:22+00:00',
+                data={'wish': 'w-work', 'as': 'accepted', 'evidence': 'word', 'ref': 's-p/one'})
+    _write(home, [tail])
+    restarted = Checkpointer(home)
+    restarted.step(force=True)
+    assert restarted.last == restarted.threads.count
+    oracle = full_views(home)
+    same_wishes(load_views(home)['wishes'].to_wishes(), oracle)
+    assert load_views(home)['wishes']['w-work'].verdict['as'] == 'accepted'
+    # A late peer fact older than the new checkpoint forces a fresh replay on
+    # the checkpointer's next step, and the view stays equal to row zero.
+    late = Fact(kind='wish', by='person:p', id='w-late', hlc=(3, 0, 'bbbb'),
+                at='2026-01-01T00:00:03+00:00',
+                data={'wish': 'w-late', 'says': [], 'from': 'person', 'line': 'late wish', 'thread': 'work'})
+    _write(home, [late], directory='bbbb', filename='peer.jsonl')
+    with pytest.raises(Fallback):
+        load_views(home)
+    restarted.step(force=True)
+    oracle = full_views(home)
+    same_wishes(load_views(home)['wishes'].to_wishes(), oracle)
+    assert check(home, repair=False)['mismatched_wishes'] == []
+
+
+def test_compact_read_decodes_only_needed_chunks(tmp_path, monkeypatch):
+    from brr.loom.runtime.checkpoint import CompactWishes, load_wishes
+    home = Home(tmp_path, install='aaaa')
+    rows = [row(1, 'lease', data={'thread': 'work', 'strand': 's-work', 'gen': 1}),
+            row(2, 'lease', data={'thread': 'other', 'strand': 's-other', 'gen': 1})]
+    n = 10
+    for i in range(70):
+        thread = 'work' if i % 2 else 'other'
+        rows.append(row(100 + i, 'wish', by='person:p', ident=f'w-{i:03d}', data={
+            'wish': f'w-{i:03d}', 'says': [], 'from': 'person',
+            'line': f'wish {i}', 'thread': thread}))
+    _write(home, rows)
+    Checkpointer(home).step(force=True)
+    calls = []
+    real = CompactWishes._decode_chunk
+    def counting(self, ci):
+        calls.append(ci)
+        return real(self, ci)
+    monkeypatch.setattr(CompactWishes, '_decode_chunk', counting)
+    view = load_wishes(home)
+    assert isinstance(view, CompactWishes)
+    assert calls == []
+    assert view['w-005'].line == 'wish 5'
+    assert len(set(calls)) == 1
+    calls.clear()
+    assert view.line_of('w-004') == 'wish 4'
+    assert len(set(calls)) == 1
+    calls.clear()
+    work = list(view.iter_rows('work'))
+    assert len(work) == 35
+    assert len(set(calls)) <= 3
+    oracle = full_views(home)
+    same_wishes(view.to_wishes(), oracle)
+
+
+def test_compact_tail_parity_letter_lease_need_hold_and_new_wish(tmp_path, monkeypatch):
+    from brr.loom.runtime import receipts
+    from brr.loom.runtime.checkpoint import load_views
+    from brr.loom.runtime.threadviews import check
+    home = Home(tmp_path, install='aaaa')
+    rows = [
+        row(1, 'lease', data={'thread': 'other', 'strand': 's-x', 'gen': 1}),
+        row(2, 'lease', data={'thread': 'work', 'strand': 's-work', 'gen': 1}),
+        row(3, 'letter', by='person:p-person', ident='s-p/one', data={
+            'id': 's-p/one', 'to': 'thread:work', 'from': 'p-person', 'body': 'please', 'budget': 100}),
+        row(4, 'wish', by='person:p-person', ident='w-parent', data={
+            'wish': 'w-parent', 'says': [{'letter': 's-p/one'}], 'from': 'person',
+            'line': 'parent wish', 'thread': 'work'}),
+        # Resident ask waiting on a person's reply; probe its answer via a tail letter.
+        row(5, 'wish', by='strand:s-work', ident='w-ask1', data={
+            'wish': 'w-ask1', 'says': [], 'from': 'resident', 'parent': 'w-parent',
+            'line': 'may I?', 'thread': 'work'}),
+        # Resident ask whose answer depends on writers via a strand letter candidate.
+        row(6, 'wish', by='strand:s-work', ident='w-ask2', data={
+            'wish': 'w-ask2', 'says': [], 'from': 'resident', 'parent': 'w-parent',
+            'line': 'will you?', 'thread': 'work'}),
+        row(7, 'letter', by='strand:s-x', ident='s-x/reply', data={
+            'id': 's-x/reply', 'to': 'thread:work', 'from': 's-x', 'body': 'yes', 're': 'w-ask2'}),
+        # A wish with an undelivered result for the loom.started auto-hold tail.
+        row(8, 'wish', by='person:p-person', ident='w-hold', data={
+            'wish': 'w-hold', 'says': [{'letter': 's-p/one'}], 'from': 'person',
+            'line': 'merge it', 'thread': 'work'}),
+        row(9, 'wish.result', by='strand:s-work', ident='wish.result:r1', data={
+            'wish': 'w-hold', 'kind': 'pr', 'ref': '7', 'line': 'opened', 'delivered': False}),
+        # A needed row on the parent, open, for the cross mark tail.
+        row(10, 'wish.need', by='person:p-person', ident='wish.need:n1', data={
+            'wish': 'w-parent', 'n': 1, 'state': 'open', 'words': 'must be green'}),
+    ]
+    _write(home, rows)
+    Checkpointer(home).step(force=True)
+    monkeypatch.setattr(receipts, 'held_merge', lambda result, start: 'deadbeef')
+    tail = [
+        # Person reply answering w-ask1.
+        row(30, 'letter', by='person:p-person', ident='s-p/two', data={
+            'id': 's-p/two', 'to': 'thread:work', 'from': 'p-person', 'body': 'yes go',
+            're': 'w-ask1'}),
+        # The strand lease moves to thread work: w-ask2's writer becomes the ask's thread.
+        row(31, 'lease', data={'thread': 'work', 'strand': 's-x', 'gen': 2}),
+        # A child wish meets a need carried from the parent's row 1.
+        row(32, 'wish', by='strand:s-work', ident='w-child', data={
+            'wish': 'w-child', 'says': [], 'from': 'resident', 'parent': 'w-parent',
+            'line': 'child ask', 'thread': 'work'}),
+        row(33, 'wish.need', by='person:p-person', ident='wish.need:child', data={
+            'wish': 'w-child', 'n': 1, 'state': 'met', 'words': 'done',
+            'of': {'wish': 'w-parent', 'n': 1}}),
+        # Loom start with a commit: the undelivered PR result is auto-held.
+        row(34, 'loom.started', data={'commit': 'cafe1234', 'merges': {}}),
+        # A brand-new person wish created by the tail.
+        row(35, 'wish', by='person:p-person', ident='w-new', data={
+            'wish': 'w-new', 'says': [], 'from': 'person', 'line': 'new in tail', 'thread': 'work'}),
+    ]
+    _write(home, tail)
+    oracle = full_views(home)
+    loaded = load_views(home)
+    got = _state_dict(loaded['wishes'])
+    assert got == {k: asdict(v) for k, v in oracle.items()}
+    assert loaded['wishes']['w-ask1'].answer == 's-p/two'
+    assert loaded['wishes']['w-ask2'].answer == ''
+    assert loaded['wishes']['w-hold'].results[0]['delivered'] is True
+    assert loaded['wishes']['w-hold'].results[0]['held'] == 'deadbeef'
+    assert loaded['wishes']['w-parent'].needs[1]['state'] == 'met'
+    assert 'w-new' in got
+    assert check(home, repair=False)['mismatched_wishes'] == []
+
+
+def test_stream_bounds_descriptors_and_fails_closed_under_low_rlimit(tmp_path):
+    """80 one-line files with distinct ids survive RLIMIT_NOFILE=24: no drops."""
+    import os
+    import subprocess
+    import sys
+    home = Home(tmp_path / 'lowfd', install='aaaa')
+    files = home.root / 'ledger' / 'facts' / 'aaaa'
+    files.mkdir(parents=True)
+    for n in range(80):
+        fact = row(n + 1, 'note', ident=f'note:{n:03d}', by='loom:aaaa', data={'body': 'x'})
+        (files / f'{n:03d}.jsonl').write_text(
+            json.dumps(fact.row(), sort_keys=True, separators=(',', ':')) + '\n')
+    src = str(__import__('pathlib').Path(__file__).resolve().parents[2] / 'src')
+    script = (
+        "import json, os, resource, sys\n"
+        f"sys.path.insert(0, {src!r})\n"
+        "from brr.loom.runtime.home import Home\n"
+        "from brr.loom.runtime.checkpoint import CanonicalStream\n"
+        "home = Home(sys.argv[1])\n"
+        "soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)\n"
+        "limit = 24 if hard in (resource.RLIM_INFINITY, -1) or hard >= 24 else hard\n"
+        "resource.setrlimit(resource.RLIMIT_NOFILE, (limit, hard))\n"
+        "facts = list(CanonicalStream(home))\n"
+        "stream = CanonicalStream(home); list(stream)\n"
+        "print(json.dumps({'facts': len(facts), 'frontier': len(stream.frontier),"
+        " 'ids': len({f.id for f in facts}), 'limit': limit, 'rows': stream.rows_total}))\n"
+    )
+    env = dict(os.environ)
+    env['PYTHONPATH'] = src + (os.pathsep + env['PYTHONPATH'] if env.get('PYTHONPATH') else '')
+    proc = subprocess.run([sys.executable, '-c', script, str(home.root)],
+                          capture_output=True, text=True, env=env, timeout=60)
+    assert proc.returncode == 0, proc.stderr
+    got = json.loads(proc.stdout.strip().splitlines()[-1])
+    assert got == {'facts': 80, 'frontier': 80, 'ids': 80, 'limit': 24, 'rows': 80}
+    # An unreadable stream is refused, never skipped.
+    from brr.loom.runtime import checkpoint as cp
+    bad = files / '000.jsonl'
+    real_open = __import__('pathlib').Path.open
+    def guarded(self, *a, **k):
+        if self == bad:
+            raise PermissionError('denied')
+        return real_open(self, *a, **k)
+    mp = pytest.MonkeyPatch()
+    mp.setattr(__import__('pathlib').Path, 'open', guarded)
+    try:
+        with pytest.raises(cp.FileChanged):
+            list(cp.CanonicalStream(home))
+    finally:
+        mp.undo()
+
+
+def test_stream_detects_replacement_truncation_rewrite_and_sees_append(tmp_path, monkeypatch):
+    import os
+    from brr.loom.runtime import checkpoint as cp
+    from brr.loom.runtime.checkpoint import CanonicalStream, FileChanged, _FileStream
+
+    def write(path, rows):
+        path.write_text(''.join(
+            json.dumps(r.row(), sort_keys=True, separators=(',', ':')) + '\n' for r in rows))
+
+    def one_file_case(name):
+        home = Home(tmp_path / name, install='aaaa')
+        files = home.root / 'ledger' / 'facts' / 'aaaa'
+        files.mkdir(parents=True)
+        rows = [row(n + 1, 'note', ident=f'note:{n}', by='loom:aaaa',
+                    data={'body': 'x' * 200}) for n in range(2)]
+        target = files / '000.jsonl'
+        write(target, rows)
+        return home, target, rows
+
+    monkeypatch.setattr(_FileStream, 'CHUNK', 64)
+    real_fill = _FileStream._fill
+    for mode in ('replace', 'truncate', 'rewrite'):
+        home, target, rows = one_file_case(mode)
+        seen = []
+        def fill(self):
+            ok = real_fill(self)
+            if self.rel == 'aaaa/000.jsonl' and not seen:
+                seen.append(True)
+                if mode == 'replace':
+                    replacement = target.with_suffix('.new')
+                    write(replacement, [rows[1]])
+                    os.replace(replacement, target)
+                elif mode == 'truncate':
+                    target.write_bytes(b'')
+                else:
+                    target.write_bytes(b' ' * target.stat().st_size)
+            return ok
+        monkeypatch.setattr(_FileStream, '_fill', fill)
+        with pytest.raises(FileChanged):
+            list(CanonicalStream(home))
+        monkeypatch.setattr(_FileStream, '_fill', real_fill)
+    # A normal append between fills is read by this replay.
+    home, target, rows = one_file_case('append')
+    added = []
+    def append_fill(self):
+        ok = real_fill(self)
+        if self.rel == 'aaaa/000.jsonl' and not added:
+            added.append(True)
+            extra = row(9, 'note', ident='note:late', by='loom:aaaa', data={'body': 'y' * 200})
+            with target.open('a') as handle:
+                handle.write(json.dumps(extra.row(), sort_keys=True, separators=(',', ':')) + '\n')
+        return ok
+    monkeypatch.setattr(_FileStream, 'CHUNK', 16)
+    monkeypatch.setattr(_FileStream, '_fill', append_fill)
+    facts = list(CanonicalStream(home))
+    monkeypatch.setattr(_FileStream, '_fill', real_fill)
+    assert [f.id for f in facts] == ['note:0', 'note:1', 'note:late']
+    # An append after EOF is visible on the next replay / advance_scan from the frontier.
+    home2, target2, rows2 = one_file_case('after_eof')
+    first = cp.replay(home2)
+    extra = row(9, 'note', ident='note:later', by='loom:aaaa', data={'body': 'z'})
+    with target2.open('a') as handle:
+        handle.write(json.dumps(extra.row(), sort_keys=True, separators=(',', ':')) + '\n')
+    additions, frontier = cp.advance_scan(home2, first.frontier)
+    assert [f.id for f in additions] == ['note:later']
+    assert cp.replay(home2).max_order[3] == 'note:later' or cp.replay(home2).max_order != first.max_order
+    # A checkpoint is never published from a stream that saw a replaced file.
+    home3, target3, rows3 = one_file_case('publish')
+    from brr.loom.runtime.threadviews import Checkpointer
+    trigger = []
+    def replace_fill(self):
+        ok = real_fill(self)
+        if self.rel == 'aaaa/000.jsonl' and not trigger:
+            trigger.append(True)
+            replacement = target3.with_suffix('.new')
+            write(replacement, [rows3[1]])
+            os.replace(replacement, target3)
+        return ok
+    monkeypatch.setattr(_FileStream, '_fill', replace_fill)
+    with pytest.raises(FileChanged):
+        Checkpointer(home3).step(force=True)
+    monkeypatch.setattr(_FileStream, '_fill', real_fill)
+    assert not (home3.facts_dir() / 'views.jsonl').exists()
+
+
+def test_writer_tail_wish_names_letter_from_prefix(tmp_path):
+    """A live writer's post-checkpoint wish may cite an older prefix letter."""
+    from brr.loom.runtime.checkpoint import load_views
+    home = Home(tmp_path, install='aaaa')
+    rows = [
+        row(1, 'lease', data={'thread': 'work', 'strand': 's-work', 'gen': 1}),
+        row(2, 'letter', by='person:p-person', ident='s-p/old', data={
+            'id': 's-p/old', 'to': 'thread:work', 'from': 'p-person', 'body': 'an old letter'}),
+    ]
+    _write(home, rows)
+    publisher = Checkpointer(home)
+    publisher.step(force=True)
+    (home.facts_dir() / 'views.jsonl').exists()
+    new = row(30, 'wish', by='strand:s-work', ident='w-new', data={
+        'wish': 'w-new', 'says': [{'letter': 's-p/old'}], 'from': 'resident',
+        'parent': 'w-new', 'line': 'later wish', 'thread': 'work'})
+    _write(home, [new])
+    publisher.step(force=True)
+    oracle = full_views(home)
+    from brr.loom.runtime.verbs_wishes import checkpointed_wishes
+    same_wishes(checkpointed_wishes(home), oracle)
+    # The reader may refuse an old prefix letter it never saw referenced and
+    # fall back to the full fold; the CLI covers that, the writer must not.
+    try:
+        loaded = load_views(home)
+    except Fallback:
+        loaded = None
+    if loaded is not None:
+        same_wishes(loaded['wishes'].to_wishes(), oracle)
+
+
+def test_stream_rejects_same_size_rewrite_after_first_fact_with_default_chunk(tmp_path):
+    """Default CHUNK=8192: overwriting a 3x5000-byte file in place after one fact
+    must not continue with the old buffered prefix mixed into the new version."""
+    from brr.loom.runtime.checkpoint import CanonicalStream, FileChanged
+
+    def version(letter):
+        return [row(i + 1, 'note', by='loom:aaaa', ident=f'note:{i}',
+                    data={'body': letter + 'x' * 5000}) for i in range(3)]
+
+    def blob(facts):
+        return ''.join(json.dumps(f.row(), sort_keys=True, separators=(',', ':')) + '\n'
+                       for f in facts).encode()
+
+    home = Home(tmp_path, install='aaaa')
+    files = home.root / 'ledger' / 'facts' / 'aaaa'
+    files.mkdir(parents=True)
+    target = files / '000.jsonl'
+    a_bytes, b_bytes = blob(version('A')), blob(version('B'))
+    assert len(a_bytes) == len(b_bytes)
+    target.write_bytes(a_bytes)
+    stream = CanonicalStream(home)
+    it = iter(stream)
+    first = next(it)
+    assert first.id == 'note:0' and first.data['body'].startswith('A')
+    with target.open('r+b') as handle:
+        handle.seek(0)
+        handle.write(b_bytes)
+        handle.truncate()
+    with pytest.raises(FileChanged):
+        list(it)
+    fresh = list(CanonicalStream(home))
+    assert [f.id for f in fresh] == ['note:0', 'note:1', 'note:2']
+    assert all(f.data['body'].startswith('B') for f in fresh)
+
+
+def _projection_rows():
+    return [
+        row(1, 'router', ident='router:1', data={'gen': 1}),
+        row(2, 'lease', ident='lease:work:1',
+            data={'thread': 'work', 'strand': 's-work', 'gen': 1, 'router_gen': 1}),
+        row(3, 'source', ident='source:1',
+            data={'channel': 'channel:telegram/42', 'body': 'chat'}),
+        row(4, 'letter', by='loom:aaaa', ident='s-p/one', data={
+            'id': 's-p/one', 'to': 'thread:work', 'from': 'p-person',
+            'cites': 'source:1', 'body': 'please do it'}),
+        row(5, 'letter', by='person:p-person', ident='s-p/two', data={
+            'id': 's-p/two', 'to': 'thread:work', 'from': 'p-person', 'body': 'and this'}),
+        row(6, 'letter', by='person:p-person', ident='s-p/three', data={
+            'id': 's-p/three', 'to': 'thread:work', 'from': 'p-person', 'body': 'third'}),
+        row(7, 'letter', by='person:p-person', ident='s-p/four', data={
+            'id': 's-p/four', 'to': 'thread:work', 'from': 'p-person', 'body': 'fourth'}),
+        row(8, 'note', by='person:p-person', ident='note:1', data={'re': 's-p/two', 'why': 'thanks'}),
+        row(9, 'letter', by='strand:s-work', ident='s-work/silent', data={
+            'id': 's-work/silent', 're': 's-p/three', 'triage': 'silent joke', 'gen': 1, 'body': 'ha'}),
+        row(10, 'letter', by='strand:s-work', ident='s-work/reply', data={
+            'id': 's-work/reply', 're': 's-p/one', 'to': 'channel:telegram/42', 'gen': 1, 'body': 'done'}),
+        row(11, 'speech', ident='speech:1', data={'key': 's-work/reply', 'state': 'sent'}),
+        row(12, 'speech.part', ident='speech.part:1', data={
+            'key': 's-work/reply', 'channel': 'channel:telegram/42', 'receipt': {'message_id': 7}}),
+        row(13, 'pr.opened', ident='pr:1', data={
+            'thread': 'work', 'repo': 'o/r', 'number': 11, 'url': 'https://x/11', 'head': 'aaa'}),
+        row(14, 'pr.merged', ident='pr:2', data={
+            'thread': 'work', 'repo': 'o/r', 'number': 11, 'merge_commit': 'bbb', 'head': 'bbb'}),
+        row(15, 'loom.started', ident='start:1', data={
+            'install': 'aaaa', 'commit': 'bbb', 'loaded': ['o/r#11'], 'merges': {}}),
+        row(16, 'pr.opened', ident='pr:3', data={
+            'thread': 'other', 'repo': 'o/r', 'number': 12, 'url': 'https://x/12', 'head': 'ccc'}),
+    ]
+
+
+def _projection_oracles(home):
+    from brr.loom.runtime.owners import unanswered_letters
+    from brr.loom.runtime.project import fold
+    from brr.loom.runtime.receipts import receipts
+    facts = list(LedgerReader().refresh(home))
+    return fold(facts).holder, set(unanswered_letters(facts)), receipts(facts, 'aaaa')
+
+
+def _assert_projections_match(home):
+    from brr.loom.runtime.checkpoint import load_projections
+    holder, unanswered, shipped = _projection_oracles(home)
+    state = load_projections(home)
+    assert state is not None
+    assert state.holder() == holder
+    assert state.unanswered_ids() == unanswered
+    assert state.receipts('aaaa') == shipped
+
+
+def test_projections_checkpoint_matches_full_folds_and_resumes_tail(tmp_path):
+    home = Home(tmp_path, install='aaaa')
+    write_rows(home, _projection_rows())
+    Checkpointer(home).step(force=True)
+    assert _projection_oracles(home) == (
+        {'work': ('s-work', 1)}, {'s-p/four'},
+        _projection_oracles(home)[2])
+    _assert_projections_match(home)
+    tail = [
+        row(20, 'lease', ident='lease:work:2',
+            data={'thread': 'work', 'strand': 's-work', 'gen': 2, 'router_gen': 1}),
+        row(21, 'letter', by='person:p-person', ident='s-p/five', data={
+            'id': 's-p/five', 'to': 'thread:work', 'from': 'p-person', 'body': 'fifth'}),
+        row(22, 'note', by='person:p-person', ident='note:2', data={'re': 's-p/four', 'why': 'ok'}),
+        row(23, 'pr.merged', ident='pr:4', data={
+            'thread': 'other', 'repo': 'o/r', 'number': 12, 'merge_commit': 'ddd', 'head': 'ddd'}),
+        row(24, 'loom.started', ident='start:2', data={
+            'install': 'aaaa', 'commit': 'ddd', 'loaded': ['o/r#11', 'o/r#12'], 'merges': {}}),
+    ]
+    path = home.facts_dir() / 'seed.jsonl'
+    with path.open('a') as handle:
+        for fact in tail:
+            handle.write(json.dumps(fact.row(), sort_keys=True, separators=(',', ':')) + '\n')
+    _assert_projections_match(home)
+    state_holder, state_unanswered, state_shipped = _projection_oracles(home)
+    assert state_holder == {'work': ('s-work', 2)}
+    assert state_unanswered == {'s-p/five'}
+    assert [(r.number, r.loaded) for r in state_shipped['other']] == [(12, True)]
+
+
+def test_projections_checkpoint_falls_back_on_late_peer_fact(tmp_path):
+    from brr.loom.runtime.checkpoint import load_projections
+    home = Home(tmp_path, install='aaaa')
+    write_rows(home, _projection_rows())
+    Checkpointer(home).step(force=True)
+    late = Fact(kind='letter', by='person:p-person', id='s-p/late', hlc=(3, 0, 'bbbb'),
+                at='2026-01-01T00:00:03+00:00',
+                data={'id': 's-p/late', 'to': 'thread:work', 'from': 'p-person', 'body': 'late'})
+    peer = home.facts_dir().parent / 'bbbb' / 'peer.jsonl'
+    peer.parent.mkdir(parents=True, exist_ok=True)
+    peer.write_text(json.dumps(late.row(), sort_keys=True, separators=(',', ':')) + '\n')
+    with pytest.raises(Fallback):
+        load_projections(home)
+
+
+def test_checkpointed_asks_serves_from_checkpoint_and_falls_back(tmp_path, monkeypatch):
+    from brr.loom.runtime import verbs_asks
+    from brr.loom.runtime.ledger import read_facts
+    import brr.loom.runtime.asks as asks_mod
+    home = Home(tmp_path, install='aaaa')
+    write_rows(home, _projection_rows())
+    Checkpointer(home).step(force=True)
+    main = {'work': {'status': 'open', 'opened-by': 'person:p-person',
+                     'plan_rows': [(True, 'work · re: s-p/one, s-p/two, s-p/three, s-p/four')]}}
+    names = verbs_asks.person_names(home.root / 'self')
+    from brr.loom.runtime.asks import asks as asks_fn
+    full = asks_fn(list(read_facts(home)), main, None, True, install='aaaa',
+                   person_names=names)
+    assert 'work · s-p/four' in full and 'o/r#11 merged, loaded https://x/11' in full
+    assert 's-p/one' not in full and 's-p/two' not in full and 's-p/three' not in full
+    def no_fold(*_a, **_k):
+        raise AssertionError('full fold used for a checkpointed asks read')
+    monkeypatch.setattr(asks_mod, 'fold', no_fold)
+    served = verbs_asks.checkpointed_asks(home, main, None, True)
+    assert served == full
+    (home.facts_dir() / 'views.jsonl').unlink()
+    assert verbs_asks.checkpointed_asks(home, main, None, True) is None
+
+
+def test_checker_detects_projection_mismatch_and_repairs(tmp_path):
+    from brr.loom.runtime.threadviews import check
+    from brr.loom.runtime.checkpoint import load_projections
+    import base64
+    import zlib
+    home = Home(tmp_path, install='aaaa')
+    write_rows(home, _projection_rows())
+    Checkpointer(home).step(force=True)
+    views = home.facts_dir() / 'views.jsonl'
+    out = []
+    for line in views.read_text().splitlines():
+        row = json.loads(line)
+        if row.get('data', {}).get('view') == 'projections':
+            state = json.loads(zlib.decompress(base64.b64decode(row['data']['projections_zlib'])))
+            state['holders'] = {}
+            row['data']['projections_zlib'] = base64.b64encode(
+                zlib.compress(json.dumps(state, separators=(',', ':')).encode(), 1)).decode()
+            line = json.dumps(row, sort_keys=True, separators=(',', ':'))
+        out.append(line)
+    views.write_text('\n'.join(out) + '\n')
+    result = check(home)
+    assert result['mismatched_projections'] == ['holders']
+    assert result['mismatched_threads'] == [] and result['mismatched_wishes'] == []
+    assert result['repaired']
+    again = check(home, repair=False)
+    assert again['mismatched_projections'] == [] and again['mismatched_threads'] == []
+    assert again['mismatched_wishes'] == []
+    assert load_projections(home).holder() == {'work': ('s-work', 1)}
+
+
+def test_ask_stub_renders_wish_line_like_the_full_wish():
+    from dataclasses import asdict
+    from brr.loom.runtime.checkpoint import _ask_stub, _AskStub
+    from brr.loom.runtime.wishes import Wish, wish_line
+    cases = [
+        Wish('w-1', sender='resident', line='do a thing', thread='work', parent='w-p',
+             origin='said', at='2026-05-01T00:00:00+00:00', reads=[], results=[]),
+        Wish('w-2', sender='resident', line='delivered thing', thread='work', parent='w-p',
+             origin='derived', at='2026-10-01T00:00:00+00:00', heard_at='',
+             results=[{'at': '2026-12-18T00:00:00+00:00', 'ref': 'pr:1', 'delivered': True}]),
+        Wish('w-3', sender='resident', line='expired thing', thread='work', parent='w-p',
+             origin='said', at='2026-10-01T00:00:00+00:00', heard_at='',
+             results=[{'at': '2026-12-01T00:00:00+00:00', 'ref': 'pr:2', 'delivered': True}]),
+        Wish('w-4', sender='resident', line='verdict thing', thread='work', parent='w-p',
+             origin='said', at='2026-10-01T00:00:00+00:00', verdict={'as': 'accepted'}, results=[]),
+        Wish('w-5', sender='resident', line='read thing', thread='work', parent='w-p',
+             origin='said', at='2026-10-01T00:00:00+00:00',
+             reads=[{'by': 'person', 'at': '2026-10-02T00:00:00+00:00'}]),
+        Wish('w-6', sender='resident', line='deferred thing', thread='work', parent='w-p',
+             origin='said', at='2026-10-01T00:00:00+00:00', deferred_until=4102444800.0),
+        Wish('w-7', sender='resident', line='granting thing', thread='work', parent='w-p',
+             origin='said', at='2026-10-01T00:00:00+00:00', heard_at='2026-12-18T00:00:00+00:00',
+             results=[{'at': '2026-12-18T00:00:00+00:00', 'ref': 'pr:3', 'delivered': True}],
+             needs={1: {'n': 1, 'words': 'more', 'state': 'open', 'at': '2026-12-18T12:00:00+00:00'}}),
+        Wish('w-8', sender='resident', line='answered thing', thread='work', parent='w-p',
+             origin='said', at='2026-10-01T00:00:00+00:00', answer='letter:x', results=[]),
+        Wish('w-9', sender='resident', line='granting only', thread='work', parent='w-p',
+             origin='said', at='2026-12-18T00:00:00+00:00',
+             results=[{'at': '', 'ref': 'pr:4', 'delivered': False}]),
+    ]
+    now = 1797570000.315
+    for wish in cases:
+        stub = _AskStub(_ask_stub(wish.id, asdict(wish)))
+        clone = stub.wish()
+        assert clone is not None
+        assert wish_line(clone, now=now) == wish_line(wish, now=now), (wish.id, wish_line(wish, now=now), wish_line(clone, now=now))

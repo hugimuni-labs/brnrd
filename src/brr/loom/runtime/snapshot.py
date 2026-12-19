@@ -267,9 +267,23 @@ def _fuel(home: Home, cores: dict[str, list[str]], floor: float, facts=None) -> 
     return found
 
 
-def _log_rows(accepted, writers, done_refs, wish_threads) -> list[dict]:
+def _body(facts, fact) -> str:
+    """A letter's text, restored lazily from the ledger when a compact view stripped it."""
+    data = fact.data or {}
+    if "body" in data:
+        return str(data.get("body") or "")
+    body_of = getattr(facts, "body_of", None)
+    if body_of is not None:
+        return str(body_of(fact) or "")
+    return str(data.get("body") or "")
+
+
+def _log_rows(accepted, writers, done_refs, wish_threads, body_of=None) -> list[dict]:
+    # Hydrate only the rows this page shows: the last LOG past/failed letters and receipts.
+    shown = [f for f in accepted if f.kind == "letter"
+             or (f.kind == "wish.result" and f.data.get("delivered"))][-LOG:]
     rows = []
-    for f in accepted:
+    for f in shown:
         d = f.data
         if f.kind == "letter":
             strand = f.by.removeprefix("strand:") if f.by.startswith("strand:") else None
@@ -279,19 +293,17 @@ def _log_rows(accepted, writers, done_refs, wish_threads) -> list[dict]:
                     thread = thread_of(d.get("to"))
                 except ValueError:
                     pass
-            body = str(d.get("body") or "")
+            body = str(body_of(f) or "") if body_of is not None else str(d.get("body") or "")
             ref = next((u for u in _PR.findall(body) if u in done_refs.get(thread, ())), None)
             kind = "notice" if is_notice(f) else "receipt" if ref else "letter"
             row = {"id": d.get("id") or f.id, "at": _iso(f.at), "from": d.get("from") or strand,
                    "to": d.get("to"), "thread": thread, "kind": kind, "head": body[:HEAD], "ref": ref}
-        elif f.kind == "wish.result" and d.get("delivered"):
+        else:
             row = {"id": f.id, "at": _iso(f.at), "from": f.by.removeprefix("strand:"),
                    "thread": wish_threads.get(d.get("wish")), "kind": "receipt",
                    "head": str(d.get("line") or "")[:HEAD], "ref": d.get("ref")}
-        else:
-            continue
         rows.append({k: v for k, v in row.items() if v})
-    return rows[-LOG:]
+    return rows
 
 
 def _bare(entry: dict) -> dict:
@@ -300,10 +312,12 @@ def _bare(entry: dict) -> dict:
 
 def _wish_rows(told, facts) -> list[dict]:
     """Open wishes first, then by the newest result, else the wish itself."""
-    letters = {str(f.data.get("id", f.id)): f for f in facts if f.kind == "letter"}
+    from .ledger import kind_facts
+    letter_rows = kind_facts(facts, "letter")
+    letters = {str(f.data.get("id", f.id)): f for f in letter_rows}
     answers = {}
-    for f in facts:
-        if f.kind == "letter" and f.data.get("wish") and f.data.get("verdict"):
+    for f in letter_rows:
+        if f.data.get("wish") and f.data.get("verdict"):
             old = answers.get(f.data["wish"])
             if old is None or _when(f.at) >= _when(old.at):
                 answers[f.data["wish"]] = f
@@ -318,7 +332,7 @@ def _wish_rows(told, facts) -> list[dict]:
             letter = letters.get(say.letter)
             if letter is None:
                 continue
-            text = say.text(str(letter.data.get("body") or ""))
+            text = say.text(_body(facts, letter))
             says.append(_bare({"id": say.letter, "from": letter.data.get("from"),
                                "at": _iso(letter.at), "head": text[:HEAD]}))
         says = _says(says)
@@ -342,7 +356,7 @@ def _wish_rows(told, facts) -> list[dict]:
             "verdict": _bare({"as": w.verdict["as"], "evidence": w.verdict.get("evidence"),
                               "at": _iso(w.verdict["at"])}) if w.verdict else None,
             "answer": {"verdict": answer.data["verdict"], "at": _iso(answer.at),
-                       "head": str(answer.data.get("body") or "")[:HEAD]}
+                       "head": _body(facts, answer)[:HEAD]}
             if answer is not None and _when(answer.at) > _when(w.at) else None}))
     return rows
 
@@ -697,7 +711,8 @@ def bodies(v: View) -> dict:
 def log(v: View) -> list[dict]:
     done_refs = {row["thread"]: {d["ref"] for d in _done(v.texts.get(row["thread"], "")) if "ref" in d}
                  for row in v.table}
-    return _log_rows(v.state.accepted, v.writers, done_refs, {w.id: w.thread for w in v.told.values()})
+    return _log_rows(v.state.accepted, v.writers, done_refs, {w.id: w.thread for w in v.told.values()},
+                     lambda f: _body(v.facts, f))
 
 
 def _raise(step, fn, *args):
@@ -769,10 +784,13 @@ class Publisher:
             from .lifecycle import main_tip
             from .selfrepo import SelfError
             self.assembled = now
-            # The reader's own view, not a copy: its fold resumes from the
-            # last delta and its projections key on semantic_revision, which
-            # the loom's own router.renewed heartbeat (6 a minute) never moves.
-            facts = router.reader.refresh(self.home)
+            # The compact checkpointed state when it is valid, advanced only over
+            # the tail; else the reader's own view. Both expose semantic_revision,
+            # which the loom's router.renewed heartbeat (6 a minute) never moves.
+            from .routerviews import retained_shared
+            facts = retained_shared(self.home)
+            if facts is None:
+                facts = router.reader.refresh(self.home)
             try:
                 tip = main_tip(self.home.root / "self")
             except (SelfError, OSError):

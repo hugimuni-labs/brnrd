@@ -59,19 +59,34 @@ def test_a_cold_thread_table_in_a_boundary_keeps_the_lease(tmp_path, monkeypatch
     monkeypatch.setattr(loom, "body_alive", lambda room: True)
     _cold()
 
-    calls = []
+    steps = []
+
+    def spent():
+        steps.append(1)
+        a.gate.clock.now += SECONDS_A_CALL
+        b.gate.clock.now += SECONDS_A_CALL
+        b.begin_tick(read_facts(b_home))
 
     def slow(*args, **kwargs):
         """Every read of the self costs time, and the other install keeps watching."""
         if args[0] == repo:
-            calls.append(args[1:])
-            a.gate.clock.now += SECONDS_A_CALL
-            b.gate.clock.now += SECONDS_A_CALL
-            b.begin_tick(read_facts(b_home))
+            spent()
         return git(*args, **kwargs)
+
+    real_progressed = lifecycle.progressed
+
+    def progress():
+        """A cold table's history is now two batched passes, not a call per thread:
+        charge the time per thread/commit the pass gets past (each one is a progress
+        point), so the long boundary still crosses the lease and the tick's own
+        progress hook has to renew it as it goes."""
+        spent()
+        real_progressed()
 
     monkeypatch.setattr(threads, "git", slow)
     monkeypatch.setattr(lifecycle, "git", slow)
+    monkeypatch.setattr(lifecycle, "progressed", progress)
+    monkeypatch.setattr(threads, "progressed", progress)
     tables, real = [], threads.thread_table
 
     def table(home, facts, opened_by=None):
@@ -81,7 +96,7 @@ def test_a_cold_thread_table_in_a_boundary_keeps_the_lease(tmp_path, monkeypatch
     monkeypatch.setattr(threads, "thread_table", table)
     loom.tick_once(a_home, {}, "fake", "echo", a)
 
-    assert len(calls) * SECONDS_A_CALL > 180, "the tick was not longer than the lease"
+    assert len(steps) * SECONDS_A_CALL > 180, "the tick was not longer than the lease"
     # The boundary of the seated body built the whole table, cold.
     assert tables[0][0] == "thread:work" and len(tables[0][1]) == THREADS
     assert b.gate_lease is None and not b.armed()

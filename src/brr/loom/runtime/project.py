@@ -85,6 +85,8 @@ def cached_projection(facts, name, inputs, build, kinds=None):
     """
     if isinstance(facts, LedgerView):
         return facts.project(name, inputs, build, kinds)
+    if hasattr(facts, "project"):
+        return facts.project(name, inputs, build, kinds)
     if kinds is not None:
         facts = kind_facts(facts, *kinds)
     cache = _projection_cache.get()
@@ -98,7 +100,7 @@ def cached_projection(facts, name, inputs, build, kinds=None):
 
 
 def ordered_facts(facts: Iterable[Fact]) -> list[Fact]:
-    if isinstance(facts, LedgerView):
+    if isinstance(facts, LedgerView) or hasattr(facts, "fold_state"):
         return facts
     cache = _projection_cache.get()
     if cache is None:
@@ -115,6 +117,8 @@ def fold(facts: Iterable[Fact]) -> Fold:
         if facts.reducer is None:
             facts.reducer = Reducer()
         return facts.reducer.resume(facts)
+    if hasattr(facts, "fold_state"):
+        return facts.fold_state()
     cache = _projection_cache.get()
     if cache is None:
         return _fold(facts)
@@ -407,7 +411,7 @@ def generation(facts: Iterable[Fact], strand: str) -> int | None:
 
 def sender_threads(facts: Iterable[Fact]) -> dict[str, str]:
     """Latest lease wins, including a strand that has since been released."""
-    if isinstance(facts, LedgerView):
+    if isinstance(facts, LedgerView) or hasattr(facts, "fold_state"):
         return fold(facts).writers
     return cached_projection(facts, "senders", (), _sender_threads)
 
@@ -430,6 +434,9 @@ def reply_channels(facts: Iterable[Fact], home=None) -> dict[str, str]:
     if isinstance(facts, LedgerView):
         return facts.project_letters("reply-channels", enabled,
                                      lambda rows, selected: _reply_channels(rows, enabled, selected))
+    if hasattr(facts, "project"):
+        return facts.project("reply-channels", enabled,
+                             lambda rows: _reply_channels(rows, enabled))
     return cached_projection(facts, "reply-channels", enabled,
                              lambda rows: _reply_channels(rows, enabled))
 
