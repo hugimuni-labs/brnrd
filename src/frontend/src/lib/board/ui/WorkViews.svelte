@@ -119,11 +119,12 @@
 	let linkedWish = $state<string | null>(null);
 	let linkResolved = false;
 	$effect(() => {
-		if (linkResolved || !linkedWish || target || askTarget || !b.model || b.model.partial) return;
+		const wish = linkedWish;
+		if (linkResolved || !wish || target || askTarget || !b.model || b.model.partial) return;
 		linkResolved = true;
-		const review = reviews.find((call) => call.wish === linkedWish && call.delivery_id);
+		const review = reviews.find((call) => call.wish === wish && call.delivery_id);
 		untrack(() => {
-			if (!review) return b.openThing(linkedWish);
+			if (!review) return b.openThing(wish);
 			view = 'ready';
 			select(review);
 		});
