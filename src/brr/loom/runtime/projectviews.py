@@ -353,7 +353,8 @@ class ProjectionState:
             values = [str(v) for v in data["chan_values"]]
             self.sources = {str(k): values[int(v)] for k, v in data["sources"].items()}
             self.channels = {str(k): values[int(v)] for k, v in data["channels"].items()}
-            self.replies = {str(k): [str(v[0]), str(v[1])] for k, v in data["replies"].items()}
+            self.replies = {str(k): [str(v[0]), None if v[1] is None else str(v[1])]
+                            for k, v in data["replies"].items()}
             self.parts_ok = {(str(a), str(b)) for a, b in data["parts_ok"]}
             self.note_authors = {str(k): {str(x) for x in v} for k, v in data["note_authors"].items()}
             self.silent = {str(x) for x in data["silent"]}

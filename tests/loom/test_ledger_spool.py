@@ -452,3 +452,152 @@ def test_held_shared_reader_lock_does_not_delay_a_fact_receipt(tmp_path):
         finally:
             writer.close()
     assert stored in read_facts(home)
+
+
+def _seed_checkpoint(home):
+    """A small ledger with thread, letter and wish state, then one v3 checkpoint set."""
+    from brr.loom.runtime.threadviews import Checkpointer
+    rows = [
+        Fact(kind="lease", by="loom:aaaa", id="lease:work:1", hlc=(1, 0, "aaaa"),
+             at="2026-01-01T00:00:01+00:00",
+             data={"thread": "work", "strand": "s-work", "gen": 1}),
+        Fact(kind="letter", by="person:p", id="s-p/one", hlc=(2, 0, "aaaa"),
+             at="2026-01-01T00:00:02+00:00",
+             data={"id": "s-p/one", "to": "thread:work", "from": "p", "body": "hi"}),
+        Fact(kind="wish", by="person:p", id="w-work", hlc=(3, 0, "aaaa"),
+             at="2026-01-01T00:00:03+00:00",
+             data={"wish": "w-work", "says": [{"letter": "s-p/one"}], "from": "person",
+                   "line": "do", "thread": "work"}),
+    ]
+    (home.facts_dir() / "seed.jsonl").write_text("".join(
+        json.dumps(r.row(), sort_keys=True, separators=(",", ":")) + "\n" for r in rows))
+    Checkpointer(home).step(force=True)
+    return rows
+
+
+def _start_request():
+    return Fact(kind="loom.started", by="loom:aaaa", id="loom.started:queued",
+                data={"install": "aaaa", "pid": 1, "loaded": []})
+
+
+def _queue(home, name, fact):
+    pending = _root(home) / "pending" / name
+    pending.parent.mkdir(parents=True, exist_ok=True)
+    pending.write_text(json.dumps(fact.row()))
+    return pending, _root(home) / "receipts" / name
+
+
+def _wait_for(path, timeout=15.0):
+    import time
+    deadline = time.monotonic() + timeout
+    while not path.exists() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return path.exists()
+
+
+def test_verified_checkpoint_services_queued_start_append_without_replay(tmp_path, monkeypatch):
+    from brr.loom.runtime import checkpoint as cp
+    home = Home(tmp_path, install="aaaa")
+    _seed_checkpoint(home)
+    calls = []
+    real = cp.replay
+
+    def counted(h, **kw):
+        calls.append(h.root)
+        return real(h, **kw)
+
+    monkeypatch.setattr(cp, "replay", counted)
+    request_fact = _start_request()
+    pending, receipt = _queue(home, "start.json", request_fact)
+    writer = Writer(home).start()
+    try:
+        assert _wait_for(receipt), "writer did not receipt the queued start append"
+        assert not pending.exists()
+        # Conflict checking still runs on the resumed writer.
+        stored = append(home, request_fact)
+        assert stored.id == request_fact.id
+        with pytest.raises(LedgerConflict):
+            append(home, Fact(kind="loom.started", by="loom:aaaa", id=request_fact.id,
+                              data={"install": "aaaa", "pid": 2, "loaded": ["x"]}))
+    finally:
+        writer.close()
+    assert calls == []
+    result = json.loads(receipt.read_text())
+    assert result["fact"]["id"] == request_fact.id
+    rows = [f for f in read_facts(home) if f.id == request_fact.id]
+    assert len(rows) == 1 and rows[0] == stored
+
+
+@pytest.mark.parametrize("stale", [True, False])
+def test_stale_or_missing_checkpoint_services_queued_append_before_rebuild(tmp_path, monkeypatch, stale):
+    from brr.loom.runtime import checkpoint as cp
+    home = Home(tmp_path, install="aaaa")
+    _seed_checkpoint(home)
+    if stale:
+        late = Fact(kind="note", by="loom:aaaa", id="late:note", hlc=(1, 0, "aaaa"),
+                    at="2026-01-01T00:00:01+00:00", data={"body": "late"})
+        with (home.facts_dir() / "seed.jsonl").open("a") as handle:
+            handle.write(json.dumps(late.row(), sort_keys=True, separators=(",", ":")) + "\n")
+    else:
+        (home.facts_dir() / "views.jsonl").unlink()
+    request_fact = _start_request()
+    pending, receipt = _queue(home, "start.json", request_fact)
+    seen = []
+    real = cp.replay
+
+    def watched(h, **kw):
+        seen.append({"receipt": receipt.exists(), "pending": pending.exists()})
+        return real(h, **kw)
+
+    monkeypatch.setattr(cp, "replay", watched)
+    writer = Writer(home).start()
+    try:
+        assert _wait_for(receipt)
+        import time
+        deadline = time.monotonic() + 15
+        while not seen and time.monotonic() < deadline:
+            time.sleep(0.01)
+    finally:
+        writer.close()
+    assert seen and seen[0] == {"receipt": True, "pending": False}
+    assert (home.facts_dir() / "views.jsonl").exists()
+    lines = [json.loads(x) for x in (home.facts_dir() / "views.jsonl").read_text().splitlines()]
+    views = [x["data"]["view"] for x in lines if x.get("kind") == "view.checkpoint" and x["data"].get("version") == 3]
+    assert views[-4:] == ["thread-reads", "wishes", "projections", "startup"]
+    ids = [f.id for f in read_facts(home)]
+    assert ids.count(request_fact.id) == 1
+    if stale:
+        assert "late:note" in ids
+
+
+def test_crash_retry_pending_after_commit_is_exactly_once_on_resumed_checkpoint(tmp_path, monkeypatch):
+    from brr.loom.runtime import checkpoint as cp
+    home = Home(tmp_path, install="aaaa")
+    _seed_checkpoint(home)
+    fact = Fact(kind="loom.started", by="loom:aaaa", id="loom.started:crashed",
+                data={"install": "aaaa", "pid": 3, "loaded": []})
+    stored = append(home, fact)  # committed offline, receipt lost in the crash
+    pending, receipt = _queue(home, "crashed.json", fact)
+    conflict = Fact(kind="loom.started", by="loom:aaaa", id="loom.started:crashed",
+                    data={"install": "aaaa", "pid": 4, "loaded": ["x"]})
+    bad_pending, bad_receipt = _queue(home, "conflict.json", conflict)
+    calls = []
+    real = cp.replay
+
+    def counted(h, **kw):
+        calls.append(h.root)
+        return real(h, **kw)
+
+    monkeypatch.setattr(cp, "replay", counted)
+    writer = Writer(home).start()
+    try:
+        assert _wait_for(receipt) and _wait_for(bad_receipt)
+    finally:
+        writer.close()
+    assert calls == []
+    result = json.loads(receipt.read_text())
+    assert Fact.from_row(result["fact"]) == stored
+    assert "conflict" in json.loads(bad_receipt.read_text())
+    rows = [f for f in read_facts(home) if f.id == fact.id]
+    assert len(rows) == 1 and rows[0] == stored
+    assert not pending.exists() and not bad_pending.exists()

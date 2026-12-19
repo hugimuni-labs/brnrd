@@ -152,13 +152,21 @@ def test_views_jsonl_non_checkpoint_row_is_folded_and_late_row_falls_back(tmp_pa
     same_wishes(loaded['wishes'].to_wishes(), full_views(home))
     assert loaded['wishes'].to_wishes()['w-work'].reads[-1]['reading'] == 'from views.jsonl'
     assert loaded['checkpoint']['tail_facts'] == 1
-    # A second batch records the file's then-current end, not zero.
-    end_first = views.stat().st_size
+    # A second batch records the file's then-current end, not zero: resume the
+    # verified set (which folds the views.jsonl tail row), then append a new
+    # fact and force a checkpoint.
     publisher = Checkpointer(home)
-    publisher.step(force=True)  # fresh checkpointer replays the whole ledger
+    assert publisher.resume()
+    end_second = views.stat().st_size
+    trigger = Fact(kind='lease', by='loom:aaaa', id='lease:trig:1', hlc=(40, 0, 'aaaa'),
+                   at='2026-01-01T00:00:40+00:00',
+                   data={'thread': 'work', 'strand': 's-work', 'gen': 3, 'router_gen': 1})
+    with (home.facts_dir() / 'trigger.jsonl').open('a') as handle:
+        handle.write(json.dumps(trigger.row(), sort_keys=True, separators=(',', ':')) + '\n')
+    publisher.step(force=True)
     found = find_checkpoint(home, (VIEW_WISHES,))
     own = [e for e in found['data']['frontier'] if e[0] == 'aaaa/views.jsonl']
-    assert len(own) == 1 and own[0][1] == end_first and own[0][2] == 256
+    assert len(own) == 1 and own[0][1] == end_second and own[0][2] == 256
     # A late non-checkpoint row in views.jsonl (older than the checkpoint's
     # high-water clock) raises Fallback instead of being dropped.
     late = Fact(kind='wish.read', by='strand:s-work', id='wish.read:late-in-views',
@@ -275,6 +283,115 @@ def test_startup_checkpoint_matches_health_and_record_start_facts(tmp_path):
         handle.write(json.dumps(tail.row(), sort_keys=True, separators=(',', ':')) + '\n')
     again = load_startup(home)
     assert ('late', '2026-01-01T00:00:30+00:00', 'G') in again.streaks('aaaa')
+
+
+def test_resume_replay_equals_row_zero_replay_and_continues(tmp_path):
+    """A resumed Checkpointer folds tail and writes the same checkpoint as row zero."""
+    from brr.loom.runtime.checkpoint import replay, resume_replay, find_checkpoint
+    from brr.loom.runtime.ledger import read_facts
+    base = _projection_rows() + [
+        row(17, 'wish', by='person:p-person', ident='w-work', data={
+            'wish': 'w-work', 'says': [{'letter': 's-p/one'}], 'from': 'person',
+            'line': 'do the thing', 'thread': 'work'}),
+        row(18, 'wish.read', ident='wish.read:1', data={
+            'wish': 'w-work', 'reading': 'waiting', 'by': 'resident',
+            'wait': {'on': 'letter:s-p/one', 'until': '2026-02-01T00:00:00Z'}}),
+    ]
+    home = Home(tmp_path / 'resume', install='aaaa')
+    write_rows(home, base)
+    Checkpointer(home).step(force=True)
+    fresh = replay(home)
+    resumed = resume_replay(home, known_ids={f.id for f in read_facts(home)})
+    assert resumed.threads.states == fresh.threads.states
+    assert resumed.threads.bodies == fresh.threads.bodies
+    assert {w: asdict(x) for w, x in resumed.wishes.to_wishes().items()} == \
+           {w: asdict(x) for w, x in fresh.wishes.to_wishes().items()}
+    assert resumed.projections.holder() == fresh.projections.holder()
+    assert resumed.projections.unanswered_ids() == fresh.projections.unanswered_ids()
+    assert resumed.projections.receipts('aaaa') == fresh.projections.receipts('aaaa')
+    assert resumed.startup.to_data() == fresh.startup.to_data()
+    assert resumed.frontier == fresh.frontier
+    stored = find_checkpoint(home, ('wishes',))['data']
+    assert resumed.max_order == stored['max_order']
+    assert sorted(resumed.missing) == sorted(fresh.missing)
+    # Same tail over a resumed writer and over a forced row-zero replay.
+    other = Home(tmp_path / 'fresh', install='aaaa')
+    write_rows(other, base)
+    Checkpointer(other).step(force=True)
+    (other.facts_dir() / 'views.jsonl').unlink()
+    tail = [
+        row(30, 'lease', ident='lease:work:2',
+            data={'thread': 'work', 'strand': 's-work', 'gen': 2, 'router_gen': 1}),
+        row(31, 'letter', by='person:p-person', ident='s-p/later', data={
+            'id': 's-p/later', 'to': 'thread:work', 'from': 'p-person', 'body': 'later'}),
+        row(32, 'wish.read', ident='wish.read:2', data={
+            'wish': 'w-work', 'reading': 'working', 'by': 'resident', 'gen': 2}),
+        row(33, 'loom.degraded', ident='loom.degraded:aaaa:tick:t',
+            data={'install': 'aaaa', 'step': 'tick', 'since': '2026-01-01T00:00:33+00:00',
+                  'error': 'E: tail', 'episode': '2026-01-01T00:00:33+00:00', 'dips': 1}),
+        Fact(kind='note', by='strand:s-work', id='note:after-prefix', hlc=(34, 0, 'aaaa'),
+             at='2026-01-01T00:00:34+00:00', data={'why': 'after old'}, after=('s-p/one',)),
+    ]
+    for h in (home, other):
+        write_rows(h, tail, filename='tail.jsonl')
+    ids = {f.id for f in read_facts(home)}
+    for h in (home, other):
+        writer = Checkpointer(h, known_ids=ids if h is home else None)
+        writer.step(force=True)
+    views_a = {}
+    for line in (home.facts_dir() / 'views.jsonl').read_text().splitlines():
+        row_json = json.loads(line)
+        if row_json.get('kind') == 'view.checkpoint':
+            views_a.setdefault(row_json['data'].get('view'), []).append(row_json['data'])
+    views_b = {}
+    for line in (other.facts_dir() / 'views.jsonl').read_text().splitlines():
+        row_json = json.loads(line)
+        if row_json.get('kind') == 'view.checkpoint':
+            views_b.setdefault(row_json['data'].get('view'), []).append(row_json['data'])
+    from brr.loom.runtime.checkpoint import _unpack
+    blobs = {'wishes_index', 'wishes_state', 'wishes_small', 'projections_zlib', 'startup_zlib'}
+
+    def rows_of(data):
+        text = data['wishes_rows']
+        text = text if isinstance(text, (bytes, bytearray, memoryview)) else str(text).encode()
+        sizes = _unpack(data['wishes_index'])['sizes']
+        out, off = {}, 0
+        for size in sizes:
+            chars = 4 * ((int(size) + 2) // 3)
+            import base64, zlib
+            raw = zlib.decompress(base64.b64decode(text[off:off + chars]))
+            off += chars
+            for line in raw.splitlines():
+                if line:
+                    record = json.loads(line)
+                    out[record['w']['id']] = (record['w'], record.get('u'))
+        return out
+
+    for view in ('thread-reads', 'wishes', 'projections', 'startup'):
+        last_a, last_b = views_a[view][-1], views_b[view][-1]
+        for key in set(last_a) | set(last_b):
+            if key in ('digests', 'next_check', 'frontier', 'wishes_rows'):
+                continue
+            va, vb = last_a.get(key), last_b.get(key)
+            if key in blobs:
+                va, vb = _unpack(va), _unpack(vb)
+            if key == 'wishes_state':
+                # recent is a tail-letter lookup cache: the resumed writer folds
+                # tail letters with capture off (cache populated), the first
+                # row-zero snapshot folds them with capture on (cache empty). The
+                # rows and every other global are identical.
+                va, vb = dict(va), dict(vb)
+                va.pop('recent', None)
+                vb.pop('recent', None)
+            assert va == vb, (view, key)
+        assert last_a['counts'] == last_b['counts'], view
+        if view == 'wishes':
+            assert rows_of(last_a) == rows_of(last_b)
+    assert load_views(home)['checkpoint']['tail_facts'] == 0
+    assert load_views(other)['checkpoint']['tail_facts'] == 0
+    assert load_views(home)['threads'].states == load_views(other)['threads'].states
+    same_wishes(load_views(home)['wishes'].to_wishes(), load_views(other)['wishes'].to_wishes())
+    assert find_checkpoint(home, ('startup',))['data']['counts'] == find_checkpoint(other, ('startup',))['data']['counts']
 
 
 def test_checkpointer_incremental_after_compaction_matches_oracle(tmp_path):

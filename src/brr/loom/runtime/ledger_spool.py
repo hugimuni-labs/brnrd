@@ -182,9 +182,11 @@ class Writer:
             from .ledger import _writer_index
             from .wake import Wake
             compact(self.home)
-            _writer_index(self.home.facts_dir())
+            # Conflict checking and HLC clocks come from the index; its keys
+            # are also the exact id oracle a resumed checkpoint set needs.
+            index = _writer_index(self.home.facts_dir())
             from .threadviews import Checkpointer
-            checkpoints = Checkpointer(self.home)
+            checkpoints = Checkpointer(self.home, known_ids=index.existing)
             def checkpoint(*, force=False):
                 # Read accelerators must not stop committing facts if a view
                 # fails to replay. Legacy/full readers remain authoritative.
@@ -195,8 +197,8 @@ class Writer:
                     from .loom import _log
                     _log(self.home, f"view-checkpoint: failed: {type(exc).__name__}: {exc}")
 
-            checkpoint(force=True)
             self.ear = Wake(self.home.root, path=root / "wake")
+            first = True
             while not self.stop.is_set():
                 requests = sorted((root / "pending").glob("*.json"))[:BATCH_SIZE]
                 valid, facts = [], []
@@ -225,6 +227,14 @@ class Writer:
                         atomic_write(root / "receipts" / request.name,
                                      json.dumps(result), sync_directory=True)
                         request.unlink(missing_ok=True)
+                if first:
+                    first = False
+                    # Startup checkpoint work runs only after any queued appends
+                    # above were committed and receipted. A verified v3 set
+                    # resumes with no rewrite; a missing or stale one replays
+                    # from row zero and rewrites only here.
+                    if not checkpoints.ready and not checkpoints.resume():
+                        checkpoint(force=True)
                 if facts:
                     checkpoint(force=any(f.kind == "thread.closed" for f in facts))
                 elif checkpoints.first_pending:

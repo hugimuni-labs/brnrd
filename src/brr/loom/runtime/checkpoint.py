@@ -728,6 +728,236 @@ def replay(home, *, facts_root=None):
         return _full_replay(home)
 
 
+class ResumedIds:
+    """Prefix id membership for a resumed Checkpointer without the stored id set.
+
+    Every prefix id existed at the checkpoint except the ids in ``missing``.
+    ``base`` is an exact oracle (the writer lane's index keys: every id on
+    disk); a tail fact may also name an id in the tail. Without an oracle an
+    unknown id not listed missing is treated as an older ledger id.
+    """
+    __slots__ = ("base", "prefix_missing", "tail")
+
+    def __init__(self, base, prefix_missing, tail_ids):
+        self.base = base
+        self.prefix_missing = set(prefix_missing)
+        self.tail = set(tail_ids)
+
+    def __contains__(self, ident):
+        if ident in self.tail:
+            return True
+        if ident in self.prefix_missing:
+            return False
+        if self.base is not None:
+            return ident in self.base
+        return True
+
+    def add(self, ident):
+        self.tail.add(ident)
+
+
+def _resume_frontier(home, entries):
+    """Every fact file's end after the complete lines read since the checkpoint."""
+    root = home.root / "ledger" / "facts"
+    old = {entry[0]: int(entry[1]) for entry in entries}
+    names = []
+    if root.is_dir():
+        for directory in sorted(root.iterdir()):
+            if not directory.is_dir():
+                continue
+            for item in sorted(directory.iterdir()):
+                if item.is_file() and item.name.endswith(".jsonl"):
+                    names.append(item)
+    seen = set()
+    out = []
+    for path in names:
+        rel = path.relative_to(root).as_posix()
+        seen.add(rel)
+        try:
+            with path.open("rb") as handle:
+                handle.seek(0, os.SEEK_END)
+                size = handle.tell()
+                if size == 0:
+                    end = 0
+                else:
+                    handle.seek(size - 1)
+                    if handle.read(1) == b"\n":
+                        end = size
+                    else:
+                        end, pos = 0, size
+                        while pos > 0:
+                            step = min(1 << 20, pos)
+                            pos -= step
+                            handle.seek(pos)
+                            block = handle.read(step)
+                            cut = block.rfind(b"\n")
+                            if cut >= 0:
+                                end = pos + cut + 1
+                                break
+                if end < old.get(rel, 0):
+                    raise Fallback(f"frontier file shrank: {rel}")
+                tail_len = min(TAIL, end)
+                tail = b""
+                if tail_len:
+                    handle.seek(end - tail_len)
+                    tail = handle.read(tail_len)
+        except OSError as exc:
+            raise Fallback(f"cannot read {rel}: {exc}") from exc
+        out.append([rel, end, len(tail), hashlib.sha256(tail).hexdigest()])
+    for rel, offset in old.items():
+        if offset > 0 and rel not in seen:
+            raise Fallback(f"frontier file disappeared: {rel}")
+    out.sort(key=lambda row: row[0])
+    return out
+
+
+def resume_replay(home, *, known_ids=None):
+    """Restore the Checkpointer states from verified v3 checkpoints plus their tail.
+
+    The four v3 view facts (thread-reads, wishes, projections, startup) must
+    all exist, not be legacy, and share one frontier, high-water clock and
+    missing list, as one ``build_checkpoint_facts`` writes them. ``read_tail``
+    verifies every file's continuity, rejects late facts and resolved
+    predecessors, and returns only the rows past that frontier. Any failure
+    raises :class:`Fallback` so the caller replays from row zero.
+    """
+    from .projectviews import Fallback as ProjFallback, ProjectionState
+    from .startupviews import Fallback as StartFallback, StartupState
+    from .threadviews import ThreadViews
+    from .wishviews import Fallback as WishFallback, WishState, _Digest, wish_from_row
+    founds = [find_checkpoint(home, (view,)) for view in
+              (VIEW_WISHES, VIEW_THREADS, VIEW_PROJECTIONS, VIEW_STARTUP)]
+    if any(found is None for found in founds):
+        raise Fallback("no complete v3 checkpoint set")
+    if any(found.get("legacy") for found in founds):
+        raise Fallback("legacy checkpoint cannot be resumed")
+    base = founds[0]["data"]
+    frontier_entries = base.get("frontier")
+    if not isinstance(frontier_entries, list):
+        raise Fallback("checkpoint frontier missing")
+    for found in founds[1:]:
+        data = found["data"]
+        if (data.get("frontier") != frontier_entries
+                or data.get("max_order") != base.get("max_order")
+                or (data.get("missing") or []) != (base.get("missing") or [])):
+            raise Fallback("checkpoint views do not share one frontier")
+    tail = read_tail(home, base)
+    found_w, found_t, found_p, found_s = founds
+    # thread-reads
+    tdata = found_t["data"]
+    views = tdata.get("views")
+    if not isinstance(views, dict) or not isinstance(views.get("thread-reads"), dict):
+        raise Fallback("checkpoint views missing")
+    tcounts = tdata.get("counts") or {}
+    tdigests = tdata.get("digests") or {}
+    try:
+        tstate = ThreadViews.from_data(
+            views["thread-reads"], count=tcounts.get("thread-reads", 0),
+            digest=tdigests.get("thread-reads"))
+    except Exception as exc:
+        raise Fallback(f"malformed thread-reads checkpoint: {type(exc).__name__}: {exc}") from exc
+    if tail:
+        tstate.ingest(tail)
+    # wishes: rows decode in chunks; _reverse_undo restores the raw rows a
+    # live state holds before finalize, so later ingest + snapshot re-finalizes
+    # them the way the live writer would.
+    wdata = found_w["data"]
+    wcounts = wdata.get("counts") or {}
+    wdigests = wdata.get("digests") or {}
+    packed_state, packed_index = wdata.get("wishes_state"), wdata.get("wishes_index")
+    rows_text = wdata.get("wishes_rows")
+    if not all(isinstance(x, (str, bytes, bytearray, memoryview))
+               for x in (packed_state, packed_index, rows_text)):
+        raise Fallback("wishes checkpoint missing")
+    try:
+        globals_ = _unpack(packed_state)
+        index = _unpack(packed_index)
+        wstate = WishState.restore_globals(globals_)
+        wstate.count = int(wcounts.get("wishes", 0))
+        if wdigests.get("wishes") is not None:
+            wstate.digest = _Digest(wdigests.get("wishes"))
+        wstate.order = {str(k): int(v) for k, v in (globals_.get("order") or {}).items()}
+        text = rows_text if isinstance(rows_text, (bytes, bytearray, memoryview)) else str(rows_text).encode()
+        sizes = index["sizes"]
+        char_off = 0
+        for size in sizes:
+            chars = 4 * ((int(size) + 2) // 3)
+            raw = zlib.decompress(base64.b64decode(text[char_off:char_off + chars]))
+            char_off += chars
+            for line in raw.splitlines():
+                if not line:
+                    continue
+                record = json.loads(line)
+                row = _reverse_undo(record["w"], record.get("u"))
+                wstate.found[row["id"]] = wish_from_row(row)
+        if tail:
+            wstate.ingest(tail)
+    except Fallback:
+        raise
+    except WishFallback as exc:
+        raise Fallback(str(exc)) from exc
+    except Exception as exc:
+        raise Fallback(f"malformed wishes checkpoint: {type(exc).__name__}: {exc}") from exc
+    # projections and startup
+    pdata = found_p["data"]
+    packed_p = pdata.get("projections_zlib")
+    if not isinstance(packed_p, (str, bytes, bytearray, memoryview)):
+        raise Fallback("projections checkpoint missing")
+    pcounts = pdata.get("counts") or {}
+    pdigests = pdata.get("digests") or {}
+    try:
+        pstate = ProjectionState.from_data(
+            _unpack(packed_p), count=pcounts.get("projections", 0),
+            digest=pdigests.get("projections"))
+        if tail:
+            pstate.ingest(tail)
+    except Fallback:
+        raise
+    except ProjFallback as exc:
+        raise Fallback(str(exc)) from exc
+    except Exception as exc:
+        raise Fallback(f"malformed projections checkpoint: {type(exc).__name__}: {exc}") from exc
+    sdata = found_s["data"]
+    packed_s = sdata.get("startup_zlib")
+    if not isinstance(packed_s, (str, bytes, bytearray, memoryview)):
+        raise Fallback("startup checkpoint missing")
+    scounts = sdata.get("counts") or {}
+    sdigests = sdata.get("digests") or {}
+    try:
+        sstate = StartupState.from_data(
+            _unpack(packed_s), count=scounts.get("startup", 0),
+            digest=sdigests.get("startup"))
+        if tail:
+            sstate.ingest(tail)
+    except Fallback:
+        raise
+    except StartFallback as exc:
+        raise Fallback(str(exc)) from exc
+    except Exception as exc:
+        raise Fallback(f"malformed startup checkpoint: {type(exc).__name__}: {exc}") from exc
+    # Clocks, missing predecessors and the id oracle for later advances.
+    clock = base.get("max_order")
+    best = None if clock is None else (int(clock[0]), int(clock[1]), str(clock[2]), str(clock[3]))
+    for fact in tail:
+        key = _order_tuple(fact)
+        if best is None or key > best:
+            best = key
+    prefix_missing = set(str(x) for x in (base.get("missing") or ()))
+    tail_ids = {fact.id for fact in tail}
+    resolved = ResumedIds(known_ids, prefix_missing, tail_ids)
+    missing = set(prefix_missing)
+    for fact in tail:
+        missing.discard(fact.id)
+    for fact in tail:
+        for pred in fact.after:
+            if pred not in resolved:
+                missing.add(pred)
+    max_order_value = None if best is None else [best[0], best[1], best[2], best[3]]
+    return Replay(tstate, wstate, _resume_frontier(home, frontier_entries),
+                  max_order_value, sorted(missing), len(tail), resolved,
+                  {"resumed": True, "tail_facts": len(tail)}, pstate, sstate)
+
+
 # ------------------------------------------------------------ checkpoint facts
 def _pack(obj) -> str:
     raw = json.dumps(obj, separators=(",", ":")).encode()

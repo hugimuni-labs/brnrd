@@ -311,10 +311,13 @@ class Checkpointer:
     the last checkpoint frontier and fold those facts into the owned states.
     """
 
-    def __init__(self, home):
+    def __init__(self, home, *, known_ids=None):
         from .checkpoint import replay
         self.home = home
         self._replay = replay
+        # Exact id oracle for a resumed writer (the lane's index keys); None
+        # lets resume treat unknown predecessors as older ledger ids.
+        self.known_ids = known_ids
         self.ready = False
         self.threads = None
         self.wishes = None
@@ -388,6 +391,26 @@ class Checkpointer:
         self.frontier = frontier
         return True
 
+    def resume(self) -> bool:
+        """Install states from the newest verified v3 checkpoints plus tail.
+
+        False when no complete verified set resumes (missing, legacy, stale or
+        changed prefix), so the caller falls back to a row-zero replay.
+        """
+        from .checkpoint import Fallback as _Fallback, resume_replay
+        if self.ready:
+            return True
+        try:
+            rep = resume_replay(self.home, known_ids=self.known_ids)
+        except _Fallback:
+            return False
+        self._install(rep)
+        # Resuming covers the tail already: nothing awaits a forced rewrite.
+        self.threads.dirty.clear()
+        self.last = self.threads.count
+        self.wishes_last = self.wishes.count
+        return True
+
     def _saved_next_check(self):
         from .checkpoint import find_checkpoint, VIEW_THREADS
         found = find_checkpoint(self.home, (VIEW_THREADS,))
@@ -400,7 +423,8 @@ class Checkpointer:
         from .checkpoint import build_checkpoint_facts
         from .ledger import _append_batch
         if not self.ready:
-            self._install(self._replay(self.home))
+            if not self.resume():
+                self._install(self._replay(self.home))
         else:
             from .wishviews import Fallback as WishFallback
             try:
@@ -420,7 +444,10 @@ class Checkpointer:
         w_due = (has_state and wishes.count > self.wishes_last
                  and ((force and self.wishes_last == 0)
                       or wishes.count - self.wishes_last >= WISHES_BATCH))
-        if not (t_due or w_due or self.schedule_dirty):
+        # An explicit force publishes a checkpoint whenever there is state to
+        # carry, including a resumed checkpoint whose tail was already folded.
+        forced = force and has_state
+        if not (t_due or w_due or forced or self.schedule_dirty):
             return
         facts = build_checkpoint_facts(
             self.home, threads, wishes, frontier=self.frontier,
