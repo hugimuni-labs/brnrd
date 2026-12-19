@@ -81,6 +81,7 @@ VERB: dict[str, str] = {
     "letter": "letter <id>",
     "drafts": "drafts <id>",
     "letter-wait": "letter-wait inbox --limit 10",
+    "receipt": "receipt <message-id> --json",
     "send": 'send --re <letter id> --to thread:inbox "reply"',
     "settle": 'settle <thread> --why "what it became"',
     "molt": "molt --carry <file>",
