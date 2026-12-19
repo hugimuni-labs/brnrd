@@ -10,6 +10,11 @@ export default defineConfig({
       title: 'brnrd',
       description: 'Local coding agents, reachable from anywhere, with continuity across runs.',
       favicon: '/bd-favicon-32.png',
+      logo: {
+        light: './src/assets/bd-mark-header.png',
+        dark: './src/assets/bd-mark-header-dark.png',
+        alt: '',
+      },
       editLink: {
         baseUrl: 'https://github.com/hugimuni-labs/brnrd/edit/main/docs/src/content/docs/',
       },
