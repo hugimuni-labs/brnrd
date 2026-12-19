@@ -200,3 +200,53 @@ def test_a_body_on_an_install_that_never_held_the_lease_is_refused(pair):
     with pytest.raises(PortError, match="no router gen is known"):
         write_send(_home(b_home.root.parent, "cccc", "unused").room("s-cccc-first"),
                    to=CHANNEL, sender="s-cccc-first", body="Answer")
+
+
+def test_receipt_survives_delayed_route_and_replays_committed_transport(
+        pair, monkeypatch, capsys):
+    import time
+
+    from brr.loom.runtime import speak as transport
+    from brr.loom.runtime.__main__ import main
+    from brr.loom.runtime.outbound_receipts import collect
+
+    home, _, router = pair
+    room = home.room(STRAND)
+    key = _lapsed_send(home, router, monkeypatch, capsys)
+    now = time.time() + 120
+    queued = collect(room, key, now=now)
+    assert (queued.id, queued.state, queued.visibility) == (key, "queued", "unknown")
+    assert _sent(home) == []
+
+    router.gate.clock.now += PAST
+    _ingest(home, router.begin_tick(read_facts(home)))
+    routed = collect(room, key, now=now)
+    assert (routed.state, routed.age_seconds, routed.platform_ids) == (
+        "routed", queued.age_seconds, ())
+    assert _sent(home) == []
+
+    # The connector has sent and persisted its effect receipt, but the
+    # process loses power before recording any platform IDs in the ledger.
+    def interrupted(*args, **kwargs):
+        raise SystemExit("lose process before ledger receipt")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(transport, "append", interrupted)
+        with pytest.raises(SystemExit, match="before ledger receipt"):
+            transport.speak(home, router.lease, key, "Answer", channel=CHANNEL,
+                            authorize=router.armed)
+    assert [row["key"] for row in _sent(home)] == [key]
+    assert collect(room, key, now=now).state == "routed"
+
+    restarted = _router(home, router.gate.clock.now + PAST)
+    restarted.speak_out(restarted.begin_tick(read_facts(home)))
+    restarted.speak_out(read_facts(home))
+    assert [row["key"] for row in _sent(home)] == [key]
+
+    assert main(["receipt", key, "--room", str(room), "--json"]) == 0
+    receipt = json.loads(capsys.readouterr().out)
+    assert receipt["id"] == key
+    assert receipt["state"] == "confirmed"
+    assert receipt["transport_state"] == "sent"
+    assert receipt["platform_ids"]
+    assert receipt["visibility"] == "unknown"
