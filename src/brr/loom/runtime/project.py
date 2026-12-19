@@ -316,7 +316,9 @@ class Reducer:
                 else:
                     consider(strand, gen, re)
             elif fact.kind == "reincarnate" and data.get("continuation"):
-                state.continuations[self.live_threads[strand]] = data["continuation"]
+                thread = self.live_threads.get(strand)
+                if thread is not None:
+                    state.continuations[thread] = data["continuation"]
             elif fact.kind == "note":
                 consider(strand, gen, data.get("re"))
             elif fact.kind == "letter.routed":

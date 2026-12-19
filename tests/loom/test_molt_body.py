@@ -124,3 +124,29 @@ for letter in ctx.owed():
     shown = next(root.rglob("body.out")).read_text()
     assert "now: fake" in shown
     assert "to switch: brnrd runtime molt" in shown
+
+
+@pytest.mark.parametrize("fenced", [False, True])
+def test_a_stale_molt_cannot_change_the_standing_continuation(fenced):
+    from dataclasses import replace
+
+    from brr.loom.runtime.ledger import LedgerView
+    from brr.loom.runtime.project import fold
+
+    first = _lease("work", "s-old")
+    valid = _molt("s-old", "claude/fable")
+    valid.data["continuation"] = "claude/fable"
+    stale = _molt("s-old", "claude/opus")
+    stale.data["continuation"] = "claude/opus"
+    stale = replace(stale, id="s-old/stale")
+    boundary = (_lease("work", "s-new", gen=2) if fenced else
+                Fact(kind="released", by="loom:a", id="released:old", data=first.data))
+    first, valid, boundary, stale = [
+        replace(fact, at=f"2026-12-19T22:00:0{index}+00:00")
+        for index, fact in enumerate((first, valid, boundary, stale))
+    ]
+    view = LedgerView([first, valid])
+    assert fold(view).continuations["work"] == "claude/fable"
+    view.extend([boundary, stale])
+    assert fold(view).continuations["work"] == "claude/fable"
+    assert stale.id not in {fact.id for fact in fold(view).accepted}
