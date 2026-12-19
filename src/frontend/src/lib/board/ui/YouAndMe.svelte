@@ -487,7 +487,8 @@
 							b.now
 						)}</span
 					>
-					{#if !node.askStatus}{node.mark.kind === 'delivery'
+					{#if node.mark.kind === 'ask' && !node.askStatus}Ask closed{:else if !node.askStatus}{node
+							.mark.kind === 'delivery'
 							? (wishes.find((w) => w.wish === node.wish)?.line ?? receiptExtra?.title ?? node.line)
 							: node.line}{/if}
 					{#if summary}<span class="delivery-summary">{summary}</span>{/if}
