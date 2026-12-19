@@ -118,12 +118,13 @@ def test_writer_publishes_compact_state_and_only_tail_is_applied(tmp_path):
     assert state.restored == 2
     assert_oracle(view)
     checkpoints = view.by_kind['view.checkpoint']
-    assert len(checkpoints) == 2
+    assert len(checkpoints) == 3
     by_view = {c.data['view']: c.data for c in checkpoints}
-    assert set(by_view) == {'thread-reads', 'wishes'}
+    assert set(by_view) == {'thread-reads', 'wishes', 'projections'}
     assert isinstance(by_view['thread-reads']['frontier'], list)
     assert set(by_view['thread-reads']['views']['thread-reads']['threads']) == {'work', 'other'}
     assert {'wishes_index', 'wishes_rows', 'wishes_state', 'wishes_small'} <= set(by_view['wishes'])
+    assert 'projections_zlib' in by_view['projections']
     old_count = state.count
     view.append(event(500, 'letter', to='thread:work', **{'from': 's-other'}, budget=12))
     assert read(view).count == old_count + 1
@@ -193,7 +194,7 @@ def test_checkpoint_frontier_covers_every_stream_and_stores_states_only(tmp_path
     publisher = Checkpointer(home)
     publisher.step(force=True)
     lines = [json.loads(line) for line in (home.facts_dir() / 'views.jsonl').read_text().splitlines()]
-    assert len(lines) == 2
+    assert len(lines) == 3
     for checkpoint in lines:
         data = checkpoint['data']
         assert len(data['frontier']) in (3001, 3002)  # 3000 empty + seed (+ views.jsonl when present)

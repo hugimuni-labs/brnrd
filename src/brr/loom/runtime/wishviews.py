@@ -97,6 +97,10 @@ class WishState:
         self.review: set[str] = set()
         self.verdict_refs: set[str] = set()
         self.valid_refs: set[str] = set()
+        # Creation order of wishes (the running relevant-fact count of each
+        # first ``wish`` fact): the fold's insertion order, carried in a v3
+        # checkpoint's index so compact readers reproduce the oracle's order.
+        self.order: dict[str, int] = {}
         # Derived-state undo bookkeeping.
         self._scoped: dict[str, dict] = {}
         self._cross_backups: dict[tuple[str, int], dict] = {}
@@ -240,6 +244,8 @@ class WishState:
         d = fact.data
         ident = d["wish"]
         known = ident in self.found
+        if not known:
+            self.order[ident] = self.count
         wish = self.found.setdefault(ident, Wish(ident, born=fact.at))
         says = read_says(d.get("says"))
         if fact.id != ident:
@@ -650,6 +656,10 @@ class WishState:
             data['cross_met'] = cross_met
             data['undelivered'] = undelivered
             data['writer_sensitive'] = writer_sensitive
+            data['order'] = {wid: int(self.order.get(wid, 0)) for wid in rows}
+            data['accepted'] = sorted(
+                wid for wid, (row, _undo) in rows.items()
+                if isinstance(row.get('verdict'), dict) and row['verdict'].get('as') == 'accepted')
             return rows, data
 
     @classmethod

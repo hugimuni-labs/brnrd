@@ -318,6 +318,7 @@ class Checkpointer:
         self.ready = False
         self.threads = None
         self.wishes = None
+        self.projections = None
         self.frontier = None
         self.max_order = None
         self.missing = []
@@ -332,6 +333,7 @@ class Checkpointer:
     def _install(self, rep):
         self.threads = rep.threads
         self.wishes = rep.wishes
+        self.projections = rep.projections
         self.frontier = rep.frontier
         self.max_order = rep.max_order
         self.missing = rep.missing
@@ -378,6 +380,7 @@ class Checkpointer:
         if batch:
             self.wishes.ingest(batch)
             self.threads.ingest(batch)
+            self.projections.ingest(batch)
         self.frontier = frontier
         return True
 
@@ -405,7 +408,7 @@ class Checkpointer:
         if self.next_check is None:
             saved = self._saved_next_check()
             self.next_check = saved if saved is not None else time.time() + 86400
-        threads, wishes = self.threads, self.wishes
+        threads, wishes, projections = self.threads, self.wishes, self.projections
         # A ledger holding only inputs that derive no state (e.g. a lone router
         # fact before any lease) publishes no empty checkpoint.
         has_state = bool(threads.dirty or threads.states or wishes.found or wishes.start)
@@ -417,7 +420,8 @@ class Checkpointer:
             return
         facts = build_checkpoint_facts(
             self.home, threads, wishes, frontier=self.frontier,
-            max_order_value=self.max_order, missing=self.missing, next_check=self.next_check)
+            max_order_value=self.max_order, missing=self.missing,
+            next_check=self.next_check, pstate=projections)
         written = _append_batch(self.home, facts)
         self._note_written(written)
         self.last = threads.count
@@ -490,66 +494,186 @@ class Checkpointer:
                 self.auditing.wait(timeout=1)
 
 
+def _check_oracle(home, main):
+    """Independent row-zero replay from a canonical stream, bounded memory.
+
+    Computes, in one forward pass over the canonical facts: the accepted lease
+    writers (``fold.writers``), each thread's wake choice (the rule of
+    ``loom._uncached_wake_choice_full``) and each thread's allocation (the rule
+    of ``spend._allocation``). No accepted-fact list is kept.
+    """
+    from .adapters import parse_choice
+    from .checkpoint import CanonicalStream
+    from .project import lease_accepted
+    writers, newest_router = {}, None
+    windows: dict = {}
+    live_lease: dict = {}
+    letters_by_thread: dict = {}
+    seq = 0
+
+    def window(thread):
+        return windows.setdefault(thread, {"lease": None, "manual": None, "move": None, "molt": None})
+
+    for fact in CanonicalStream(home):
+        seq += 1
+        kind, data, by = fact.kind, fact.data, fact.by
+        if kind == "router":
+            try:
+                gen = int(data["gen"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if newest_router is None or gen > newest_router:
+                newest_router = gen
+        elif kind == "lease":
+            strand, gen = data.get("strand"), data.get("gen")
+            try:
+                gen_i = int(gen)
+            except (TypeError, ValueError):
+                gen_i = gen
+            if lease_accepted(newest_router, fact):
+                key = str(data["strand"]) if data.get("strand") is not None else by.removeprefix("strand:")
+                writers[key] = str(data["thread"])
+            thread = data.get("thread")
+            if isinstance(thread, str):
+                windows[thread] = {"lease": (strand, gen), "manual": None, "move": None,
+                                   "molt": None, "_raw": (strand, gen_i)}
+                live_lease[(strand, gen)] = thread
+        elif kind == "body.moved":
+            thread = data.get("thread")
+            if isinstance(thread, str):
+                funding, reason = data.get("funding"), str(data.get("reason") or "").strip()
+                source = ("API credits" if funding == "api-credits"
+                          else "back on the plan" if funding == "plan" else "quota recovery")
+                if funding == "plan" and reason:
+                    source = f"back on the plan: {reason}"
+                window(thread)["move"] = (seq, [data.get("to_shell"), data.get("to_core"),
+                                                source, str(data.get("tank") or "")])
+        elif kind == "reincarnate" and data.get("body"):
+            key = (data.get("strand"), data.get("gen"))
+            thread = live_lease.get(key)
+            if thread is not None and windows[thread]["lease"] == key:
+                try:
+                    shell, core, tank = parse_choice(data["body"])
+                    why = str(data.get("body_reason") or "").strip()
+                    windows[thread]["molt"] = (seq, (shell, core, "chosen by brnrd" + (f": {why}" if why else ""), tank))
+                except ValueError:
+                    windows[thread]["molt"] = (seq, None)
+        elif kind == "letter.disposed" and by.startswith("loom:"):
+            for item in data.get("dispositions", ()) or ():
+                if not isinstance(item, dict):
+                    continue
+                thread, body = item.get("thread"), item.get("body")
+                if not isinstance(thread, str) or not body:
+                    continue
+                try:
+                    shell, core, tank = parse_choice(body)
+                except ValueError:
+                    continue
+                window(thread)["manual"] = (shell, core,
+                                            "continue command" if item.get("continuation") else "wake word", tank)
+        elif kind == "letter":
+            to = data.get("to")
+            if isinstance(to, str) and to.startswith("thread:"):
+                letters_by_thread.setdefault(to[7:], []).append(
+                    (data.get("budget"), data.get("from"), data.get("budget_sets")))
+    wake: dict = {}
+    for thread, st in windows.items():
+        result = None
+        if st["manual"] is not None:
+            result = tuple(st["manual"])
+        elif (st["lease"] is not None and st["molt"] is not None
+              and (st["move"] is None or st["molt"][0] > st["move"][0])):
+            choice = st["molt"][1]
+            result = tuple(st["move"][1]) if choice is None and st["move"] is not None else choice
+        elif st["move"] is not None:
+            result = tuple(st["move"][1])
+        wake[thread] = result
+    allocation: dict = {}
+    for thread in windows:
+        opener = str(main.get(thread, {}).get("opened-by") or "thread:inbox")
+        parents = {opener.removeprefix("thread:"), None}
+        total, first = None, True
+        for grant, src, sets in letters_by_thread.get(thread, ()):
+            from_parent = writers.get(str(src)) in parents
+            if first:
+                first = False
+                total = int(grant) if from_parent and isinstance(grant, int) and grant > 0 else 1000
+            elif from_parent and isinstance(grant, int) and grant > 0:
+                total = int(grant) if sets else total + grant
+        allocation[thread] = 1000 if total is None else total
+    return wake, allocation, writers
+
+
 def check(home, *, repair=True, commit=None):
-    """Check checkpointed views against a full row-zero replay."""
+    """Check checkpointed views against a bounded row-zero replay."""
     from dataclasses import asdict
-    from brr.daemon2.facts import union as union_facts
-    from .ledger import LedgerReader, append
-    from .loom import _uncached_wake_choice_full
-    from .spend import _allocation
-    from .project import sender_threads
+    from .checkpoint import Fallback, load_projections, load_views, replay as replay_home
     from .lifecycle import main_snapshot
-    from .wishes import wishes
-    from .wishviews import WishState, RELEVANT
-    from .checkpoint import Fallback, load_views, frontier_from_streams, max_order as max_order_of
-    reader = LedgerReader()
-    facts = reader.refresh(home)
-    current = read(facts)
-    rows = [f for f in facts if f.kind != 'view.checkpoint']
-    replay = ThreadViews().read(rows)
-    writers, main = sender_threads(facts), main_snapshot(home)
-    errors = []
-    for thread in sorted(current.states.keys() | replay.states.keys()):
-        opener = str(main.get(thread, {}).get('opened-by') or 'thread:inbox')
-        parents = {opener.removeprefix('thread:'), None}
-        if (current.states.get(thread) != replay.states.get(thread)
-                or current.wake(thread) != _uncached_wake_choice_full(rows, thread)
-                or current.allocation(thread, parents, writers, 1000)
-                   != _allocation(rows, thread, parents, writers, 1000)):
-            errors.append(thread)
-    oracle = wishes(list(facts))
-    fresh = WishState().ingest(union_facts([f for f in rows if f.kind in RELEVANT]))
-    wishes_errors = []
+    main = main_snapshot(home)
+    fresh = replay_home(home)
+    oracle_wake, oracle_alloc, writers = _check_oracle(home, main)
+    errors, wishes_errors, proj_errors = [], [], []
+    loaded = None
     try:
         loaded = load_views(home)
     except Fallback as exc:
-        loaded = None
-        wishes_errors = [f'checkpoint fallback: {exc}']
-    restored = loaded['wishes'].to_wishes() if loaded is not None else fresh.to_wishes()
+        errors = [f"checkpoint fallback: {exc}"]
     if loaded is not None:
-        for wid in sorted(set(oracle) | set(restored)):
-            a = asdict(oracle[wid]) if wid in oracle else None
-            b = asdict(restored[wid]) if wid in restored else None
-            if a != b:
-                wishes_errors.append(wid)
-    if (errors or wishes_errors) and repair:
+        current = loaded["threads"]
+        for thread in sorted(current.states.keys() | fresh.threads.states.keys()):
+            opener = str(main.get(thread, {}).get("opened-by") or "thread:inbox")
+            parents = {opener.removeprefix("thread:"), None}
+            if (current.states.get(thread) != fresh.threads.states.get(thread)
+                    or current.wake(thread) != oracle_wake.get(thread)
+                    or current.allocation(thread, parents, writers, 1000) != oracle_alloc.get(thread, 1000)):
+                errors.append(thread)
+        oracle = fresh.wishes.to_wishes()
+        view = loaded["wishes"]
+        try:
+            restored = ({w.id: w for w in view.iter_rows()} if hasattr(view, "iter_rows")
+                        else view.to_wishes())
+        except Fallback as exc:
+            restored = {}
+            wishes_errors = [f"checkpoint fallback: {exc}"]
+        if not wishes_errors:
+            for wid in sorted(set(oracle) | set(restored)):
+                a = asdict(oracle[wid]) if wid in oracle else None
+                b = asdict(restored[wid]) if wid in restored else None
+                if a != b:
+                    wishes_errors.append(wid)
+        try:
+            proj = load_projections(home)
+        except Fallback as exc:
+            proj = None
+            proj_errors = [f"checkpoint fallback: {exc}"]
+        if proj is not None:
+            if proj.holder() != fresh.projections.holder():
+                proj_errors.append("holders")
+            if proj.unanswered_ids() != fresh.projections.unanswered_ids():
+                proj_errors.append("unanswered")
+            if proj.receipts(home.install_id()) != fresh.projections.receipts(home.install_id()):
+                proj_errors.append("receipts")
+        elif not proj_errors:
+            proj_errors.append("projections checkpoint missing")
+    if (errors or wishes_errors or proj_errors) and repair:
         # Repair writes the independent row-zero states with the frontier this
-        # reader just scanned. No stale checkpoint is folded forward.
+        # replay just read. No stale checkpoint is folded forward.
         from .checkpoint import build_checkpoint_facts
-        fresh_replay = ThreadViews()
-        fresh_replay.ingest(rows)
         clean = build_checkpoint_facts(
-            home, fresh_replay, fresh,
-            frontier=frontier_from_streams(reader.streams, home.root / 'ledger' / 'facts') or [],
-            max_order_value=max_order_of(facts),
-            missing=sorted(getattr(facts, 'missing', ()) or ()),
-            next_check=time.time() + 86400)
+            home, fresh.threads, fresh.wishes,
+            frontier=fresh.frontier or [],
+            max_order_value=fresh.max_order,
+            missing=fresh.missing,
+            next_check=time.time() + 86400,
+            pstate=fresh.projections)
+        from .ledger import append
         emit = commit or (lambda row: append(home, row))
         for fact in clean:
             emit(fact)
-    return {'views': ['thread-reads', 'wishes'], 'threads': len(replay.states),
-            'mismatched_threads': errors, 'mismatched_wishes': wishes_errors,
-            'repaired': bool((errors or wishes_errors) and repair)}
+    return {"views": ["thread-reads", "wishes", "projections"], "threads": len(fresh.threads.states),
+            "mismatched_threads": errors, "mismatched_wishes": wishes_errors,
+            "mismatched_projections": proj_errors,
+            "repaired": bool((errors or wishes_errors or proj_errors) and repair)}
 
 
 def main(argv):

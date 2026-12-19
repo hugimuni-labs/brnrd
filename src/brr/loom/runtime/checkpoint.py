@@ -50,6 +50,7 @@ CHECKPOINT_VERSION = 2
 COMPACT_VERSION = 3
 VIEW_WISHES = "wishes"
 VIEW_THREADS = "thread-reads"
+VIEW_PROJECTIONS = "projections"
 TAIL = 256
 CHUNK = 32
 
@@ -203,7 +204,7 @@ def _parse_tail(raw: bytes, skip_checkpoints: bool = False):
     return facts
 
 
-_BLOB_FIELDS = ("wishes_rows", "wishes_state", "wishes_index", "wishes_small", "wishes_zlib")
+_BLOB_FIELDS = ("wishes_rows", "wishes_state", "wishes_index", "wishes_small", "wishes_zlib", "projections_zlib")
 
 
 def _parse_checkpoint_line(line: bytes):
@@ -223,10 +224,9 @@ def _parse_checkpoint_line(line: bytes):
         vend = line.find(b'"', vstart)
         if vend < 0:
             return None
-        value = line[vstart:vend]
-        if b"\\" in value:
+        if line.find(b"\\", vstart, vend) >= 0:
             return None
-        blobs[key] = value
+        blobs[key] = memoryview(line)[vstart:vend]
         ranges.append((vstart, vend))
     if not ranges:
         try:
@@ -324,6 +324,10 @@ def read_tail(home, data):
         rel = path.relative_to(root).as_posix()
         seen_paths.add(rel)
         entry = frontier.get(rel)
+        if entry is None and path.name == "views.jsonl":
+            # Only view.checkpoint rows are written here and they are skipped
+            # below; reading the whole file would copy the checkpoint payloads.
+            continue
         offset = entry[0] if entry else 0
         try:
             with path.open("rb") as handle:
@@ -619,13 +623,14 @@ class CanonicalStream:
 class Replay:
     """Result of a bounded row-zero replay: states plus their file frontier."""
 
-    __slots__ = ("threads", "wishes", "frontier", "max_order", "missing", "facts", "ids",
-                 "stats")
+    __slots__ = ("threads", "wishes", "projections", "frontier", "max_order", "missing",
+                 "facts", "ids", "stats")
 
     def __init__(self, threads, wishes, frontier, max_order_value, missing, facts, ids,
-                 stats=None):
+                 stats=None, projections=None):
         self.threads = threads
         self.wishes = wishes
+        self.projections = projections
         self.frontier = frontier
         self.max_order = max_order_value
         self.missing = missing
@@ -635,10 +640,12 @@ class Replay:
 
 
 def _stream_replay(home, *, facts_root=None, batch=5000):
+    from .projectviews import ProjectionState
     from .threadviews import ThreadViews
     from .wishviews import WishState
     tstate = ThreadViews()
     wstate = WishState()
+    pstate = ProjectionState()
     stream = CanonicalStream(home, facts_root=facts_root)
     chunk = []
 
@@ -646,6 +653,7 @@ def _stream_replay(home, *, facts_root=None, batch=5000):
         if chunk:
             wstate.ingest(chunk)
             tstate.ingest(chunk)
+            pstate.ingest(chunk)
             chunk.clear()
 
     for fact in stream:
@@ -658,12 +666,13 @@ def _stream_replay(home, *, facts_root=None, batch=5000):
                   {"rows": stream.rows_total, "duplicates": stream.duplicates,
                    "renewal_rows": stream.renewal_rows,
                    "renewal_winners": len(stream.renewals),
-                   "facts": stream.facts_count})
+                   "facts": stream.facts_count}, pstate)
 
 
 def _full_replay(home):
     """Canonical row-zero replay through the ordinary full reader (safe fallback)."""
     from .ledger import LedgerReader
+    from .projectviews import ProjectionState
     from .threadviews import ThreadViews
     from .wishviews import WishState
     reader = LedgerReader()
@@ -673,10 +682,12 @@ def _full_replay(home):
     tstate.ingest(facts)
     wstate = WishState()
     wstate.ingest(facts)
+    pstate = ProjectionState()
+    pstate.ingest(facts)
     return Replay(tstate, wstate,
                   frontier_from_streams(reader.streams, home.root / "ledger" / "facts"),
                   max_order(facts), sorted(view.missing), len(facts),
-                  {f.id for f in facts}, {"fallback": "full"})
+                  {f.id for f in facts}, {"fallback": "full"}, pstate)
 
 
 def replay(home, *, facts_root=None):
@@ -709,14 +720,21 @@ def _ask_stub(wid: str, row: dict):
     needs_after = bool(delivered_at) and any(
         isinstance(n, dict) and n.get("state") in WAITING and (n.get("at") or "") > delivered_at
         for n in (row.get("needs") or {}).values())
+    reads = row.get("reads") or []
     onboarding = (not row.get("parent")) and row.get("line") == ONBOARDING_WISH
     return [wid, row.get("thread") or "", row.get("parent") or "", 1 if onboarding else 0,
             float(row.get("deferred_until") or 0), verdict_state,
-            1 if row.get("answer") else 0, delivered_at, heard_at, 1 if needs_after else 0]
+            1 if row.get("answer") else 0, delivered_at, heard_at, 1 if needs_after else 0,
+            str(row.get("line") or ""), 1 if row.get("origin") == "derived" else 0,
+            str(row.get("at") or ""),
+            str((results[-1] or {}).get("ref") or "") if results else "",
+            1 if results else 0,
+            1 if any(isinstance(r, dict) and r.get("by") == "person" for r in reads) else 0,
+            1 if reads else 0]
 
 
 def build_checkpoint_facts(home, tstate, wstate, *, frontier, max_order_value,
-                           missing, next_check=None):
+                           missing, next_check=None, pstate=None):
     """Serialize the two v3 checkpoint facts from the current view states.
 
     Returns ``[threads_fact, wishes_fact]``; the wishes fact is aimed to sit
@@ -748,7 +766,16 @@ def build_checkpoint_facts(home, tstate, wstate, *, frontier, max_order_value,
     for wid, (row, _undo) in rows.items():
         if row.get("sender") == "resident":
             asks.append(_ask_stub(wid, row))
-    index = {"chunks": chunks, "sizes": sizes, "asks": asks}
+    order_map = globals_.get("order") or {}
+    accepted_ids = sorted(str(x) for x in (globals_.get("accepted") or ()))
+    accepted_set = set(accepted_ids)
+    orders, accepted_counts = [], {}
+    for thread, wid in items:
+        orders.append(int(order_map.get(wid, 0)))
+        if wid in accepted_set:
+            accepted_counts[thread] = accepted_counts.get(thread, 0) + 1
+    index = {"chunks": chunks, "sizes": sizes, "asks": asks, "orders": orders,
+             "accepted": accepted_counts, "accepted_ids": accepted_ids}
     small = {
         "senders": globals_["senders"], "gens": globals_["gens"],
         "writers": globals_["writers"], "newest_router": globals_["newest_router"],
@@ -779,25 +806,66 @@ def build_checkpoint_facts(home, tstate, wstate, *, frontier, max_order_value,
         "wishes_state": _pack(globals_),
         "wishes_small": _pack(small),
     })
-    return [threads, wishes]
+    out = [threads, wishes]
+    if pstate is not None:
+        out.append(Fact(kind="view.checkpoint", by=f"loom:{install}", data={
+            **common,
+            "view": VIEW_PROJECTIONS,
+            "counts": {"projections": pstate.count},
+            "digests": {"projections": pstate.digest_text()},
+            "projections_zlib": _pack(pstate.to_data()),
+        }))
+    return out
 
 
 # ------------------------------------------------------------ compact read view
 class _AskStub:
-    """A resident ask row from the compact index; ``open`` matches Wish.state."""
+    """A resident ask row from the compact index; ``open`` matches Wish.state.
+
+    A rich stub (17 fields) also renders ``wish_line`` exactly without
+    decoding its chunk: ``wish()`` builds the same Wish-shaped view.
+    """
 
     __slots__ = ("id", "thread", "parent", "line", "deferred_until", "sender",
-                 "_verdict_state", "_answered", "_delivered_at", "_heard_at", "_needs_after")
+                 "_verdict_state", "_answered", "_delivered_at", "_heard_at", "_needs_after",
+                 "_rich", "_derived", "_at", "_ref", "_has_results", "_read_person", "_has_reads")
 
     def __init__(self, row):
         from .wishes import ONBOARDING_WISH
         (self.id, self.thread, self.parent, onboarding, self.deferred_until,
          self._verdict_state, answered, self._delivered_at, self._heard_at,
-         needs_after) = row
+         needs_after) = row[:10]
         self.line = ONBOARDING_WISH if onboarding else ""
         self.sender = "resident"
         self._answered = bool(answered)
         self._needs_after = bool(needs_after)
+        self._rich = len(row) >= 17
+        if self._rich:
+            self.line = str(row[10] or "")
+            self._derived = bool(row[11])
+            self._at = str(row[12] or "")
+            self._ref = str(row[13] or "")
+            self._has_results = bool(row[14])
+            self._read_person = bool(row[15])
+            self._has_reads = bool(row[16])
+
+    def wish(self):
+        """A Wish carrying what ``wish_line`` reads, or None for a short stub."""
+        if not self._rich:
+            return None
+        from .wishes import Wish
+        results = ([{"ref": self._ref, "at": self._delivered_at or "",
+                     "delivered": bool(self._delivered_at)}] if self._has_results else [])
+        reads = ([{"by": "person"}] if self._read_person else
+                 [{"by": "other"}] if self._has_reads else [])
+        return Wish(
+            self.id, sender="resident", line=self.line, thread=self.thread,
+            parent=self.parent, origin=("derived" if self._derived else "said"),
+            at=self._at, reads=reads, results=results,
+            verdict={"as": self._verdict_state} if self._verdict_state else None,
+            answer=("x" if self._answered else ""), heard_at=self._heard_at,
+            deferred_until=self.deferred_until,
+            needs=({0: {"at": "9999", "state": "open"}} if self._needs_after else {}))
 
     @property
     def open(self) -> bool:
@@ -882,7 +950,8 @@ class CompactWishes(Mapping):
         self._sizes = index["sizes"]
         self._asks = index["asks"]
         rows_text = self.data.pop("wishes_rows")
-        self._row_text = rows_text if isinstance(rows_text, (bytes, bytearray)) else rows_text.encode()
+        self._row_text = (rows_text if isinstance(rows_text, (bytes, bytearray, memoryview))
+                          else rows_text.encode())
         # Base64 character offsets: each chunk is encoded on its own, padded to 4.
         self._char_offsets = []
         total = 0
@@ -891,11 +960,18 @@ class CompactWishes(Mapping):
             total += 4 * ((int(size) + 2) // 3)
         self._id_chunk = {}
         self._thread_chunks = {}
+        flat = []
         for ci, (threads, ids) in enumerate(self._chunks):
             for thread in threads:
                 self._thread_chunks.setdefault(thread, []).append(ci)
             for wid in ids:
                 self._id_chunk[wid] = ci
+                flat.append(wid)
+        orders = index.get("orders") or []
+        self._order = {wid: int(orders[i]) for i, wid in enumerate(flat) if i < len(orders)}
+        self._order_base = max(self._order.values(), default=0) + 1
+        self._accepted_counts = {str(k): int(v) for k, v in (index.get("accepted") or {}).items()}
+        self._accepted_ids = {str(x) for x in (index.get("accepted_ids") or ())}
         self._index = index
 
     def _decode_chunk(self, ci):
@@ -1006,6 +1082,9 @@ class CompactWishes(Mapping):
             state.found[wid] = wish_from_row(raw)
         state.ingest(self.tail)
         state.finalize()
+        for wid in state.found:
+            if wid not in self._order:
+                self._order[wid] = self._order_base + int(getattr(state, "order", {}).get(wid, 0))
         self._tail_wishes = state.found
         self._tail_state = state
 
@@ -1093,33 +1172,49 @@ class CompactWishes(Mapping):
         stored = self._stored_row(wid)
         return "" if stored is None else str(stored[0].get("line") or "")
 
+    def order_of(self, wid):
+        """The wish's creation order in the fold (insertion order of the oracle)."""
+        self._load_index()
+        self._ensure_tail()
+        return self._order.get(wid, self._order_base + 10 ** 12)
+
+    def accepted_count(self, thread=None):
+        """How many finalized wishes have verdict accepted, for the thread or all."""
+        self._load_index()
+        self._ensure_tail()
+        if thread is None:
+            total = sum(self._accepted_counts.values())
+        else:
+            total = int(self._accepted_counts.get(thread, 0))
+        if self.tail:
+            for wid, wish in self._tail_wishes.items():
+                was = wid in self._accepted_ids
+                now = bool(wish.verdict and wish.verdict.get("as") == "accepted")
+                if was != now and (thread is None or wish.thread == thread):
+                    total += 1 if now else -1
+        return total
+
     def iter_rows(self, thread=None):
         """Every wish (decoded one chunk at a time), optionally one thread's."""
         self._load_index()
         self._ensure_tail()
         from .wishviews import wish_from_row
-        if self.tail:
-            for wid in self._id_chunk:
-                if wid in self._tail_wishes:
-                    wish = self._tail_wishes[wid]
-                else:
-                    stored = self._stored_row(wid)
-                    wish = wish_from_row(stored[0])
-                if thread is None or wish.thread == thread:
-                    yield wish
-            for wid, wish in self._tail_wishes.items():
-                if wid not in self._id_chunk and (thread is None or wish.thread == thread):
-                    yield wish
-            return
         if thread is not None:
             chunk_ids = self._thread_chunks.get(thread, [])
         else:
             chunk_ids = range(len(self._chunks))
         for ci in chunk_ids:
             decoded = self._decode_chunk(ci)
-            for row, _undo in decoded.values():
-                wish = wish_from_row(row)
+            for wid, (row, _undo) in decoded.items():
+                if wid in self._tail_wishes:
+                    wish = self._tail_wishes[wid]
+                else:
+                    wish = wish_from_row(row)
                 if thread is None or wish.thread == thread:
+                    yield wish
+        if self.tail:
+            for wid, wish in self._tail_wishes.items():
+                if wid not in self._id_chunk and (thread is None or wish.thread == thread):
                     yield wish
 
     def iter_chunk_rows(self):
@@ -1176,6 +1271,25 @@ class _LazyWishPool(Mapping):
 
 
 # ------------------------------------------------------------------- loading
+def _legacy_relevant(rows, kinds, count, digest):
+    """Relevant facts after a legacy checkpoint's embedded prefix.
+
+    A legacy checkpoint written by hand or by a reader helper may carry no
+    frontier, so ``read_tail`` returns the whole ledger; when its stored count
+    and digest match the first ``count`` relevant facts of ``rows``, those are
+    the embedded prefix and are left out. A checkpoint with a real frontier
+    starts after its prefix, so its rows never match that digest and are kept.
+    """
+    relevant = [f for f in rows if f.kind in kinds]
+    if isinstance(count, int) and count > 0 and isinstance(digest, str) and len(relevant) >= count:
+        check = hashlib.sha256()
+        for fact in relevant[:count]:
+            check.update((json.dumps(fact.row(), sort_keys=True, separators=(",", ":")) + "\n").encode())
+        if check.hexdigest() == digest:
+            return relevant[count:]
+    return relevant
+
+
 def _legacy_state(home, found, tail):
     """Decode a v2 combined checkpoint's wishes state (full materialize)."""
     from .wishviews import Fallback as WishFallback, RELEVANT as WISH_KINDS, WishState
@@ -1183,7 +1297,7 @@ def _legacy_state(home, found, tail):
     if not isinstance(data.get("views"), dict) or "thread-reads" not in data["views"]:
         raise Fallback("checkpoint views missing")
     blob = data.get("wishes_zlib")
-    if not isinstance(blob, (str, bytes, bytearray)):
+    if not isinstance(blob, (str, bytes, bytearray, memoryview)):
         raise Fallback("checkpoint wishes state missing")
     counts = data.get("counts") or {}
     digests = data.get("digests") or {}
@@ -1191,8 +1305,8 @@ def _legacy_state(home, found, tail):
         wishes_data = json.loads(zlib.decompress(base64.b64decode(blob)))
         wishes_state = WishState.from_data(wishes_data, count=counts.get("wishes", 0),
                                            digest=digests.get("wishes"))
-        wish_tail = union([f for f in tail if f.kind in WISH_KINDS]) \
-            if any(f.kind in WISH_KINDS for f in tail) else []
+        wish_tail = union(_legacy_relevant(tail, WISH_KINDS, counts.get("wishes"),
+                                            digests.get("wishes")))
         if wish_tail:
             wishes_state.ingest(wish_tail)
     except WishFallback as exc:
@@ -1230,8 +1344,8 @@ def _build_threads(home, found, tail):
         threads_state = ThreadViews.from_data(
             views["thread-reads"], count=counts.get("thread-reads", 0),
             digest=digests.get("thread-reads"))
-        thread_tail = union([f for f in tail if f.kind in THREAD_KINDS]) \
-            if any(f.kind in THREAD_KINDS for f in tail) else []
+        thread_tail = union(_legacy_relevant(tail, THREAD_KINDS, counts.get("thread-reads"),
+                                              digests.get("thread-reads")))
         if thread_tail:
             threads_state.ingest(thread_tail)
     except Fallback:
@@ -1248,6 +1362,75 @@ def load_threads(home):
         return None
     tail = read_tail(home, found["data"])
     return _build_threads(home, found, tail)
+
+
+def load_projections(home):
+    """The holders/unanswered/receipts view from the newest checkpoint plus its tail."""
+    from .projectviews import Fallback as ProjFallback, ProjectionState
+    found = find_checkpoint(home, (VIEW_PROJECTIONS,))
+    if found is None:
+        return None
+    if found.get("legacy"):
+        raise Fallback("legacy checkpoint carries no projections view")
+    data = found["data"]
+    tail = read_tail(home, data)
+    packed = data.get("projections_zlib")
+    if not isinstance(packed, (str, bytes, bytearray, memoryview)):
+        raise Fallback("projections checkpoint missing")
+    counts = data.get("counts") or {}
+    digests = data.get("digests") or {}
+    try:
+        state = ProjectionState.from_data(
+            _unpack(packed), count=counts.get("projections", 0),
+            digest=digests.get("projections"))
+    except ProjFallback as exc:
+        raise Fallback(str(exc)) from exc
+    except Fallback:
+        raise
+    except Exception as exc:
+        raise Fallback(f"malformed checkpoint: {type(exc).__name__}: {exc}") from exc
+    if tail:
+        state.ingest(tail)
+    return state
+
+
+def load_asks_views(home):
+    """``(projections, CompactWishes)`` for the asks read: both checkpoints,
+    one tail scan when their frontiers agree. None when either is missing;
+    Fallback when either cannot serve this ledger."""
+    from .projectviews import Fallback as ProjFallback, ProjectionState
+    from .wishviews import RELEVANT as WISH_KINDS
+    found_p = find_checkpoint(home, (VIEW_PROJECTIONS,))
+    if found_p is None:
+        return None
+    found_w = find_checkpoint(home, (VIEW_WISHES,))
+    if found_w is None:
+        return None
+    if found_p.get("legacy") or found_w.get("legacy"):
+        raise Fallback("legacy checkpoint carries no projections view")
+    pdata = found_p["data"].get("projections_zlib")
+    if not isinstance(pdata, (str, bytes, bytearray, memoryview)):
+        raise Fallback("projections checkpoint missing")
+    tail_p = read_tail(home, found_p["data"])
+    same = found_w["data"].get("frontier") == found_p["data"].get("frontier")
+    tail_w = tail_p if same else read_tail(home, found_w["data"])
+    counts = found_p["data"].get("counts") or {}
+    digests = found_p["data"].get("digests") or {}
+    try:
+        state = ProjectionState.from_data(
+            _unpack(pdata), count=counts.get("projections", 0),
+            digest=digests.get("projections"))
+    except ProjFallback as exc:
+        raise Fallback(str(exc)) from exc
+    except Fallback:
+        raise
+    except Exception as exc:
+        raise Fallback(f"malformed checkpoint: {type(exc).__name__}: {exc}") from exc
+    if tail_p:
+        state.ingest(tail_p)
+    wish_tail = union([f for f in tail_w if f.kind in WISH_KINDS]) \
+        if any(f.kind in WISH_KINDS for f in tail_w) else []
+    return state, CompactWishes(home, found_w, wish_tail)
 
 
 def load_views(home):

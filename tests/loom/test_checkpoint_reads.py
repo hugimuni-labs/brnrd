@@ -596,3 +596,193 @@ def test_stream_rejects_same_size_rewrite_after_first_fact_with_default_chunk(tm
     fresh = list(CanonicalStream(home))
     assert [f.id for f in fresh] == ['note:0', 'note:1', 'note:2']
     assert all(f.data['body'].startswith('B') for f in fresh)
+
+
+def _projection_rows():
+    return [
+        row(1, 'router', ident='router:1', data={'gen': 1}),
+        row(2, 'lease', ident='lease:work:1',
+            data={'thread': 'work', 'strand': 's-work', 'gen': 1, 'router_gen': 1}),
+        row(3, 'source', ident='source:1',
+            data={'channel': 'channel:telegram/42', 'body': 'chat'}),
+        row(4, 'letter', by='loom:aaaa', ident='s-p/one', data={
+            'id': 's-p/one', 'to': 'thread:work', 'from': 'p-person',
+            'cites': 'source:1', 'body': 'please do it'}),
+        row(5, 'letter', by='person:p-person', ident='s-p/two', data={
+            'id': 's-p/two', 'to': 'thread:work', 'from': 'p-person', 'body': 'and this'}),
+        row(6, 'letter', by='person:p-person', ident='s-p/three', data={
+            'id': 's-p/three', 'to': 'thread:work', 'from': 'p-person', 'body': 'third'}),
+        row(7, 'letter', by='person:p-person', ident='s-p/four', data={
+            'id': 's-p/four', 'to': 'thread:work', 'from': 'p-person', 'body': 'fourth'}),
+        row(8, 'note', by='person:p-person', ident='note:1', data={'re': 's-p/two', 'why': 'thanks'}),
+        row(9, 'letter', by='strand:s-work', ident='s-work/silent', data={
+            'id': 's-work/silent', 're': 's-p/three', 'triage': 'silent joke', 'gen': 1, 'body': 'ha'}),
+        row(10, 'letter', by='strand:s-work', ident='s-work/reply', data={
+            'id': 's-work/reply', 're': 's-p/one', 'to': 'channel:telegram/42', 'gen': 1, 'body': 'done'}),
+        row(11, 'speech', ident='speech:1', data={'key': 's-work/reply', 'state': 'sent'}),
+        row(12, 'speech.part', ident='speech.part:1', data={
+            'key': 's-work/reply', 'channel': 'channel:telegram/42', 'receipt': {'message_id': 7}}),
+        row(13, 'pr.opened', ident='pr:1', data={
+            'thread': 'work', 'repo': 'o/r', 'number': 11, 'url': 'https://x/11', 'head': 'aaa'}),
+        row(14, 'pr.merged', ident='pr:2', data={
+            'thread': 'work', 'repo': 'o/r', 'number': 11, 'merge_commit': 'bbb', 'head': 'bbb'}),
+        row(15, 'loom.started', ident='start:1', data={
+            'install': 'aaaa', 'commit': 'bbb', 'loaded': ['o/r#11'], 'merges': {}}),
+        row(16, 'pr.opened', ident='pr:3', data={
+            'thread': 'other', 'repo': 'o/r', 'number': 12, 'url': 'https://x/12', 'head': 'ccc'}),
+    ]
+
+
+def _projection_oracles(home):
+    from brr.loom.runtime.owners import unanswered_letters
+    from brr.loom.runtime.project import fold
+    from brr.loom.runtime.receipts import receipts
+    facts = list(LedgerReader().refresh(home))
+    return fold(facts).holder, set(unanswered_letters(facts)), receipts(facts, 'aaaa')
+
+
+def _assert_projections_match(home):
+    from brr.loom.runtime.checkpoint import load_projections
+    holder, unanswered, shipped = _projection_oracles(home)
+    state = load_projections(home)
+    assert state is not None
+    assert state.holder() == holder
+    assert state.unanswered_ids() == unanswered
+    assert state.receipts('aaaa') == shipped
+
+
+def test_projections_checkpoint_matches_full_folds_and_resumes_tail(tmp_path):
+    home = Home(tmp_path, install='aaaa')
+    write_rows(home, _projection_rows())
+    Checkpointer(home).step(force=True)
+    assert _projection_oracles(home) == (
+        {'work': ('s-work', 1)}, {'s-p/four'},
+        _projection_oracles(home)[2])
+    _assert_projections_match(home)
+    tail = [
+        row(20, 'lease', ident='lease:work:2',
+            data={'thread': 'work', 'strand': 's-work', 'gen': 2, 'router_gen': 1}),
+        row(21, 'letter', by='person:p-person', ident='s-p/five', data={
+            'id': 's-p/five', 'to': 'thread:work', 'from': 'p-person', 'body': 'fifth'}),
+        row(22, 'note', by='person:p-person', ident='note:2', data={'re': 's-p/four', 'why': 'ok'}),
+        row(23, 'pr.merged', ident='pr:4', data={
+            'thread': 'other', 'repo': 'o/r', 'number': 12, 'merge_commit': 'ddd', 'head': 'ddd'}),
+        row(24, 'loom.started', ident='start:2', data={
+            'install': 'aaaa', 'commit': 'ddd', 'loaded': ['o/r#11', 'o/r#12'], 'merges': {}}),
+    ]
+    path = home.facts_dir() / 'seed.jsonl'
+    with path.open('a') as handle:
+        for fact in tail:
+            handle.write(json.dumps(fact.row(), sort_keys=True, separators=(',', ':')) + '\n')
+    _assert_projections_match(home)
+    state_holder, state_unanswered, state_shipped = _projection_oracles(home)
+    assert state_holder == {'work': ('s-work', 2)}
+    assert state_unanswered == {'s-p/five'}
+    assert [(r.number, r.loaded) for r in state_shipped['other']] == [(12, True)]
+
+
+def test_projections_checkpoint_falls_back_on_late_peer_fact(tmp_path):
+    from brr.loom.runtime.checkpoint import load_projections
+    home = Home(tmp_path, install='aaaa')
+    write_rows(home, _projection_rows())
+    Checkpointer(home).step(force=True)
+    late = Fact(kind='letter', by='person:p-person', id='s-p/late', hlc=(3, 0, 'bbbb'),
+                at='2026-01-01T00:00:03+00:00',
+                data={'id': 's-p/late', 'to': 'thread:work', 'from': 'p-person', 'body': 'late'})
+    peer = home.facts_dir().parent / 'bbbb' / 'peer.jsonl'
+    peer.parent.mkdir(parents=True, exist_ok=True)
+    peer.write_text(json.dumps(late.row(), sort_keys=True, separators=(',', ':')) + '\n')
+    with pytest.raises(Fallback):
+        load_projections(home)
+
+
+def test_checkpointed_asks_serves_from_checkpoint_and_falls_back(tmp_path, monkeypatch):
+    from brr.loom.runtime import verbs_asks
+    from brr.loom.runtime.ledger import read_facts
+    import brr.loom.runtime.asks as asks_mod
+    home = Home(tmp_path, install='aaaa')
+    write_rows(home, _projection_rows())
+    Checkpointer(home).step(force=True)
+    main = {'work': {'status': 'open', 'opened-by': 'person:p-person',
+                     'plan_rows': [(True, 'work · re: s-p/one, s-p/two, s-p/three, s-p/four')]}}
+    names = verbs_asks.person_names(home.root / 'self')
+    from brr.loom.runtime.asks import asks as asks_fn
+    full = asks_fn(list(read_facts(home)), main, None, True, install='aaaa',
+                   person_names=names)
+    assert 'work · s-p/four' in full and 'o/r#11 merged, loaded https://x/11' in full
+    assert 's-p/one' not in full and 's-p/two' not in full and 's-p/three' not in full
+    def no_fold(*_a, **_k):
+        raise AssertionError('full fold used for a checkpointed asks read')
+    monkeypatch.setattr(asks_mod, 'fold', no_fold)
+    served = verbs_asks.checkpointed_asks(home, main, None, True)
+    assert served == full
+    (home.facts_dir() / 'views.jsonl').unlink()
+    assert verbs_asks.checkpointed_asks(home, main, None, True) is None
+
+
+def test_checker_detects_projection_mismatch_and_repairs(tmp_path):
+    from brr.loom.runtime.threadviews import check
+    from brr.loom.runtime.checkpoint import load_projections
+    import base64
+    import zlib
+    home = Home(tmp_path, install='aaaa')
+    write_rows(home, _projection_rows())
+    Checkpointer(home).step(force=True)
+    views = home.facts_dir() / 'views.jsonl'
+    out = []
+    for line in views.read_text().splitlines():
+        row = json.loads(line)
+        if row.get('data', {}).get('view') == 'projections':
+            state = json.loads(zlib.decompress(base64.b64decode(row['data']['projections_zlib'])))
+            state['holders'] = {}
+            row['data']['projections_zlib'] = base64.b64encode(
+                zlib.compress(json.dumps(state, separators=(',', ':')).encode(), 1)).decode()
+            line = json.dumps(row, sort_keys=True, separators=(',', ':'))
+        out.append(line)
+    views.write_text('\n'.join(out) + '\n')
+    result = check(home)
+    assert result['mismatched_projections'] == ['holders']
+    assert result['mismatched_threads'] == [] and result['mismatched_wishes'] == []
+    assert result['repaired']
+    again = check(home, repair=False)
+    assert again['mismatched_projections'] == [] and again['mismatched_threads'] == []
+    assert again['mismatched_wishes'] == []
+    assert load_projections(home).holder() == {'work': ('s-work', 1)}
+
+
+def test_ask_stub_renders_wish_line_like_the_full_wish():
+    from dataclasses import asdict
+    from brr.loom.runtime.checkpoint import _ask_stub, _AskStub
+    from brr.loom.runtime.wishes import Wish, wish_line
+    cases = [
+        Wish('w-1', sender='resident', line='do a thing', thread='work', parent='w-p',
+             origin='said', at='2026-05-01T00:00:00+00:00', reads=[], results=[]),
+        Wish('w-2', sender='resident', line='delivered thing', thread='work', parent='w-p',
+             origin='derived', at='2026-10-01T00:00:00+00:00', heard_at='',
+             results=[{'at': '2026-12-18T00:00:00+00:00', 'ref': 'pr:1', 'delivered': True}]),
+        Wish('w-3', sender='resident', line='expired thing', thread='work', parent='w-p',
+             origin='said', at='2026-10-01T00:00:00+00:00', heard_at='',
+             results=[{'at': '2026-12-01T00:00:00+00:00', 'ref': 'pr:2', 'delivered': True}]),
+        Wish('w-4', sender='resident', line='verdict thing', thread='work', parent='w-p',
+             origin='said', at='2026-10-01T00:00:00+00:00', verdict={'as': 'accepted'}, results=[]),
+        Wish('w-5', sender='resident', line='read thing', thread='work', parent='w-p',
+             origin='said', at='2026-10-01T00:00:00+00:00',
+             reads=[{'by': 'person', 'at': '2026-10-02T00:00:00+00:00'}]),
+        Wish('w-6', sender='resident', line='deferred thing', thread='work', parent='w-p',
+             origin='said', at='2026-10-01T00:00:00+00:00', deferred_until=4102444800.0),
+        Wish('w-7', sender='resident', line='granting thing', thread='work', parent='w-p',
+             origin='said', at='2026-10-01T00:00:00+00:00', heard_at='2026-12-18T00:00:00+00:00',
+             results=[{'at': '2026-12-18T00:00:00+00:00', 'ref': 'pr:3', 'delivered': True}],
+             needs={1: {'n': 1, 'words': 'more', 'state': 'open', 'at': '2026-12-18T12:00:00+00:00'}}),
+        Wish('w-8', sender='resident', line='answered thing', thread='work', parent='w-p',
+             origin='said', at='2026-10-01T00:00:00+00:00', answer='letter:x', results=[]),
+        Wish('w-9', sender='resident', line='granting only', thread='work', parent='w-p',
+             origin='said', at='2026-12-18T00:00:00+00:00',
+             results=[{'at': '', 'ref': 'pr:4', 'delivered': False}]),
+    ]
+    now = 1797570000.315
+    for wish in cases:
+        stub = _AskStub(_ask_stub(wish.id, asdict(wish)))
+        clone = stub.wish()
+        assert clone is not None
+        assert wish_line(clone, now=now) == wish_line(wish, now=now), (wish.id, wish_line(wish, now=now), wish_line(clone, now=now))
