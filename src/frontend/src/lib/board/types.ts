@@ -145,6 +145,7 @@ export type Letter = {
 	pressed_at?: string;
 	// A pending letter sent while the machine was not connected: when it was last seen ('' for never).
 	away?: string;
+	delivery_receipt?: string;
 	// a live page this letter published: one link, opened in a new tab
 	page?: { url: string; name: string };
 	// the files the letter carried, as the ledger stored them (board.letter_files); a picture opens at <BASE>/file/<sha>
@@ -289,7 +290,7 @@ export type Presence = {
 	starting?: string;
 };
 // The bodies this install can run (snapshot.bodies): `shell` or `shell/core`, the default first.
-export type Bodies = { default?: string; choices?: string[] };
+export type Bodies = { default?: string; choices?: string[]; commands?: string[] };
 export type Fuel = {
 	shell: string;
 	gauges: Gauge[];

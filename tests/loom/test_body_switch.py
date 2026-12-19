@@ -2,6 +2,8 @@
 
 import json
 import time
+
+import pytest
 from datetime import datetime, timedelta, timezone
 
 from brr.daemon2.facts import Fact
@@ -178,3 +180,41 @@ def test_the_composer_wake_command_leases_and_starts_a_body_end_to_end(tmp_path,
         loombox.halt()
         kill_bodies(loombox)
     assert not loombox.errors
+
+
+def test_advertised_codex_cores_are_available_before_any_lease(tmp_path, monkeypatch, capsys):
+    from brr import runner_cores
+    from brr.loom.runtime.loom import WAKE, _wake_body, _wake_catalog
+    from brr.loom.runtime.verbs_loom import _send, body_lines
+
+    home = Home(tmp_path)
+    _codex_login(tmp_path, monkeypatch, "chatgpt")
+    (tmp_path / "codex-login/models_cache.json").write_text(json.dumps({
+        "models": [{"slug": core} for core in ("gpt-6.2-sol", "gpt-6.3-astra", "core")]
+    }))
+    monkeypatch.setattr(runner_cores, "_codex_feed_cache_path", lambda: tmp_path / "feed.json")
+    real_which = runner_cores.shutil.which
+    monkeypatch.setattr(runner_cores.shutil, "which", lambda binary: (
+        "/synthetic/codex" if binary == "codex" else real_which(binary)))
+    monkeypatch.setattr(runner_cores, "_probe_shell_models_cached", lambda shell, *a, **kw: (
+        pytest.fail("Codex discovery spawned a help probe with a feed on disk") if shell == "codex" else ()))
+    leased = ("claude", "opus")
+    menu = adapters.home_body_menu(home, facts=[])
+    delegation = " ".join(body_lines(home, [], None))
+    room = tmp_path / "rooms/s-ae66-test"
+    room.mkdir(parents=True)
+    with pytest.raises(SystemExit) as help_exit:
+        _send(["--room", str(room), "--help"])
+    assert help_exit.value.code == 0
+    send_help = capsys.readouterr().out
+    refusal = _wake_body(home, [], "inbox", leased, WAKE.fullmatch("/molt codex/6.3-astra"))
+    assert _wake_catalog(home, [], "inbox", leased) in refusal
+    assert "local discovery may be incomplete" in refusal.lower()
+    for core in ("gpt-6.2-sol", "gpt-6.3-astra"):
+        assert core in refusal
+        assert f"codex/{core}" in menu["choices"]
+        assert f"codex/{core}" in delegation
+        assert f"codex/{core}" in send_help
+        assert _wake_body(home, [], "inbox", leased, WAKE.fullmatch(f"/molt codex/{core}")) == (
+            "codex", core, "")
+    assert "codex/core" not in menu["choices"]

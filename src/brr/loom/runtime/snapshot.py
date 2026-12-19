@@ -689,7 +689,9 @@ def fuel(v: View) -> list[dict]:
 def bodies(v: View) -> dict:
     from .adapters import home_body_menu
     # A broken preferences file still falls back to the config's body.
-    return home_body_menu(v.home, v.cores, fallback=v.config.body, facts=getattr(v, "facts", None))
+    from .loom import WAKE_VERBS
+    menu = home_body_menu(v.home, v.cores, fallback=v.config.body, facts=getattr(v, "facts", None))
+    return {**menu, "commands": ["/" + verb for verb in WAKE_VERBS]}
 
 
 def log(v: View) -> list[dict]:

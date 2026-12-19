@@ -2364,8 +2364,10 @@ CONTINUE = re.compile(
 )
 
 
-MOLT_COMMAND = r"(?:molt|reincarnate)"
-WAKE_VERB = rf"/?(?:wake|{MOLT_COMMAND})"
+MOLT_VERBS = ("molt", "reincarnate")
+WAKE_VERBS = ("wake", *MOLT_VERBS)
+MOLT_COMMAND = "(?:" + "|".join(MOLT_VERBS) + ")"
+WAKE_VERB = "/?(?:" + "|".join(WAKE_VERBS) + ")"
 # A body is ``shell[/core][@tank]``: the shell may carry a tank alone (``codex@key``),
 # and a core carries one after it (``claude/opus@key``).
 WAKE = re.compile(WAKE_VERB + r"(?:\s+([A-Za-z0-9][A-Za-z0-9._@-]*)(?:/(\S+))?)?", re.IGNORECASE)
@@ -2532,26 +2534,20 @@ def _lease_tank_for(facts, thread):
     return "key" if lease.data.get("body_source") == "API credits" else "plan"
 
 
-def _shell_cores(home, facts, thread, shell, leased):
+def _shell_cores(home, facts, thread, shell, leased, *, allow_help=False):
     """The cores a wake may name on ``shell``: the catalog's and those on record.
 
     A core every lease of which failed before the body did any work is left out:
     it was refused by the account, not runnable here. A core the login this
     machine has now refuses (``core_refusal``) is left out too."""
-    from brr.runner_cores import all_cores
-    from .adapters import core_refusal, unproven_cores
-    bad = unproven_cores(facts)
-    known = {e["model"] for e in all_cores().values() if e["shell"] == shell and e.get("model")}
-    known.update(f.data["core"] for f in facts
-                 if f.kind == "lease" and f.data.get("shell") == shell and f.data.get("core")
-                 and (shell, f.data["core"]) not in bad)
-    known = {core for core in known if (shell, core) not in bad and not core_refusal(shell, core)}
-    if shell == leased[0] and leased[1] and not core_refusal(shell, leased[1]):
-        known.add(leased[1])
-    return known
+    from .adapters import lease_cores, selectable_cores, unproven_cores
+    recorded = lease_cores(facts).get(shell, [])
+    if shell == leased[0] and leased[1]:
+        recorded.append(leased[1])
+    return selectable_cores(shell, recorded, unproven_cores(facts), allow_help=allow_help)
 
 
-def _wake_catalog(home, facts, thread, leased):
+def _wake_catalog(home, facts, thread, leased, *, checked=None):
     """Every body a wake may name, each with its cores, as one sentence."""
     from .providers import PROVIDERS, words
     parts = []
@@ -2560,7 +2556,8 @@ def _wake_catalog(home, facts, thread, leased):
             # The same wording every body menu uses, from the one provider source.
             parts.append(words(home, shell))
             continue
-        cores = sorted(_shell_cores(home, facts, thread, shell, leased))
+        cores = sorted(checked[1] if checked and checked[0] == shell else
+                       _shell_cores(home, facts, thread, shell, leased))
         parts.append(f"{shell} ({', '.join(cores)})" if cores else f"{shell} (any core it takes)")
     return "Bodies and cores: " + "; ".join(parts) + "."
 
@@ -2612,15 +2609,14 @@ def _wake_body(home, facts, thread, leased, said):
     refusal = core_refusal(shell, core)
     if refusal:
         return f"{body_label(shell, core, tank)} cannot run: {refusal}."
-    known = _shell_cores(home, facts, thread, shell, leased)
-    # Custom harnesses own their core vocabulary. Bundled harnesses expose
-    # their catalog and previously selected exact model IDs.
-    if shell in {"claude", "codex", "grok", "vibe"} and core and core not in known:
-        from brr.runner_cores import probe_shell_models
-        known.update(probe_shell_models(shell))
-    if shell in {"claude", "codex", "grok", "vibe"} and core and core not in known:
-        return (f"No core {core!r} on {shell}; cores are {', '.join(sorted(known))}. "
-                f"{_wake_catalog(home, facts, thread, leased)}")
+    from .adapters import DISCOVERABLE_SHELLS
+    if shell in DISCOVERABLE_SHELLS and core:
+        known = _shell_cores(home, facts, thread, shell, leased)
+        if core not in known:
+            known = _shell_cores(home, facts, thread, shell, leased, allow_help=True)
+            if core not in known:
+                catalog = _wake_catalog(home, facts, thread, leased, checked=(shell, known))
+                return f"No core {core!r} found on {shell}. {catalog} Local discovery may be incomplete."
     if tank:
         refusal = tank_refusal(home, shell, tank)
         if refusal:

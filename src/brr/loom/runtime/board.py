@@ -981,6 +981,7 @@ def letters_of(facts, typed: dict | None = None, told: dict | None = None, root:
                "person": _person_side(sender), "notice": is_notice(f), "body": str(d.get("body") or ""),
                "re": d.get("re"), "wish": d.get("wish"), "shown": shown.get(ident),
                "delivery_id": d.get("delivery_id"), "verdict": d.get("verdict"),
+               "delivery_receipt": d.get("delivery_receipt"),
                "sent": sent.get(ident), "wishes": answered.get(ident), "chatter": chattered.get(ident),
                "triage": filed.get(ident),
                "typed_by": (typed or {}).get(ident), "blobs": files.get(ident), "pressed_at": d.get("pressed_at")}
