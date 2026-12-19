@@ -364,16 +364,20 @@ def test_boundary_lists_every_cached_shell_and_park_stays_seated(tmp_path, monke
     def unexpected_install_lookup(home):
         pytest.fail("both shells already have readings")
 
-    monkeypatch.setattr(adapters, "installed_shells", unexpected_install_lookup)
     write("agy", now, [{"name": "week", "left_pct": 96}])
     (root / "loom/usage/copilot.json").write_text(json.dumps({
         "at": now, "windows": [], "state": "unmetered",
     }))
-    agy = fact("lease", shell="agy", install=home.install_id(), strand="s-ab12-bbbbbb")
+    agy = fact("lease", shell="agy", core="echo", thread="other",
+               install=home.install_id(), strand="s-ab12-bbbbbb")
     reply = Fact(kind="letter", by="strand:s-ab12-bbbbbb",
                  data={"from": "s-ab12-bbbbbb", "gen": 1, "re": "inbound", "body": "Reply"})
     monkeypatch.setattr(loom, "body_alive", lambda room: True)
-    loom._advance_body(home, strand, "work", 1, {}, LedgerView([lease, started, agy, reply]))
+    facts = LedgerView([lease, started, agy, reply])
+    with monkeypatch.context() as scoped:
+        scoped.setattr(adapters, "installed_shells", unexpected_install_lookup)
+        assert f"last answer {reply.at}" in usage.shell_fuels(home, facts)["agy"]
+    loom._advance_body(home, strand, "work", 1, {}, facts)
     status = next(line for line in (home.room(strand) / "port/in/boundary.md").read_text().splitlines()
                   if line.startswith("status:"))
     assert "fuel grok week 45% left" in status
