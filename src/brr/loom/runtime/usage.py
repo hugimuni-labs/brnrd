@@ -712,19 +712,21 @@ def shell_fuels(home, facts=None) -> dict[str, str]:
             found[name] = error_words(payload) or QUOTA_UNAVAILABLE
     if facts is not None:
         from .ledger import ANSWER_EVIDENCE_SHELLS, LedgerView
-        view = facts if isinstance(facts, LedgerView) else LedgerView(facts)
+        outcomes = facts.body_outcomes if isinstance(facts, LedgerView) else {}
         install = home.install_id()
         from .adapters import installed_shells
-        available = found.keys() | set(installed_shells(home))
+        available = set(found)
+        if not available.issuperset(ANSWER_EVIDENCE_SHELLS):
+            available.update(installed_shells(home))
         for shell in ANSWER_EVIDENCE_SHELLS:
-            answer = view.body_outcomes.get((install, shell, "answer"))
-            failure = view.body_outcomes.get((install, shell, "failure"))
+            answer = outcomes.get((install, shell, "answer"))
+            failure = outcomes.get((install, shell, "failure"))
             if shell not in available and not (answer or failure):
                 continue
             words = [found.get(shell, QUOTA_UNAVAILABLE),
                      f"last answer {answer[1]}" if answer else "answer unverified"]
             if failure:
-                words.append(f"last blocking attempt failed {failure[1]}")
+                words.append(f"last {failure[2]} {failure[1]}")
                 if answer and answer[0] > failure[0]:
                     words.append("answered since")
             if shell == "copilot":

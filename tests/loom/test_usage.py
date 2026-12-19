@@ -359,13 +359,28 @@ def test_boundary_lists_every_cached_shell_and_park_stays_seated(tmp_path, monke
     lease = fact("lease", shell="grok", core="echo", thread="work")
     started = fact("body.started", pid=1, shell="grok")
     from brr.loom.runtime import adapters
-    monkeypatch.setattr(adapters, "installed_shells", lambda home: ["grok", "claude", "codex"])
+    from brr.loom.runtime.ledger import LedgerView
+
+    def unexpected_install_lookup(home):
+        pytest.fail("both shells already have readings")
+
+    monkeypatch.setattr(adapters, "installed_shells", unexpected_install_lookup)
+    write("agy", now, [{"name": "week", "left_pct": 96}])
+    (root / "loom/usage/copilot.json").write_text(json.dumps({
+        "at": now, "windows": [], "state": "unmetered",
+    }))
+    agy = fact("lease", shell="agy", install=home.install_id(), strand="s-ab12-bbbbbb")
+    reply = Fact(kind="letter", by="strand:s-ab12-bbbbbb",
+                 data={"from": "s-ab12-bbbbbb", "gen": 1, "re": "inbound", "body": "Reply"})
     monkeypatch.setattr(loom, "body_alive", lambda room: True)
-    loom._advance_body(home, strand, "work", 1, {}, [lease, started])
+    loom._advance_body(home, strand, "work", 1, {}, LedgerView([lease, started, agy, reply]))
     status = next(line for line in (home.room(strand) / "port/in/boundary.md").read_text().splitlines()
                   if line.startswith("status:"))
-    assert status.endswith(
-        "fuel grok week 45% left · 7.0d to reset · pace 100% · 3.8d behind · claude session 72% week 11% left · 7.0d to reset · pace 100% · 6.2d behind · codex session 100% week 100%?")
+    assert "fuel grok week 45% left" in status
+    assert "claude session 72% week 11% left" in status
+    assert "codex session 100% week 100%?" in status
+    assert f"agy week 96%; last answer {reply.at}" in status
+    assert "copilot no usage readout; answer unverified; check quota in Copilot /usage" in status
     assert "vibe" not in status and "blank" not in status
     # threads.py strips this prefix. It must stay one shell.
     assert usage.fuel(home, "grok") == "fuel grok week 45%"
@@ -525,9 +540,9 @@ def test_resident_body_outcomes(tmp_path, monkeypatch):
     reply(6)
     assert "last answer 2026-12-19T01:00:06" in status()
     add("attempt.ended", 7, cause="failed", evidence={"home_failure": True})
-    assert "blocking attempt" not in status()
+    assert "attempt failed" not in status()
     add("attempt.ended", 8, cause="failed", evidence={})
-    assert "last blocking attempt failed 2026-12-19T01:00:08" in status()
+    assert "last attempt failed 2026-12-19T01:00:08" in status()
     assert "answered since" not in status()
     assert "agy week 96%; answer unverified" in status()
 
@@ -539,5 +554,13 @@ def test_resident_body_outcomes(tmp_path, monkeypatch):
     assert "last answer 2026-12-19T01:00:10" in before
     assert "answered since" in before
     assert usage.fuels(home, "", facts) == before
+    add("attempt.ended", 12, gen=2, cause="failed",
+        evidence={"auth_block": {"retry_at": 1}, "tail": "private text"})
+    assert "last sign-in blocked 2026-12-19T01:00:12" in status()
+    assert "private text" not in status()
+    add("attempt.ended", 13, strand="agy", cause="failed",
+        evidence={"core_limit": {"until": 1}})
+    assert "last quota blocked 2026-12-19T01:00:13" in status()
+    before = status()
     facts = LedgerView(facts)
     assert status() == before

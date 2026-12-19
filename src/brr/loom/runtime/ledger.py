@@ -325,10 +325,13 @@ class LedgerView(list):
         if (fact.kind == "letter" and data.get("re") and isinstance(body, str) and body.strip()
                 and data.get("from") and fact.by == f"strand:{data['from']}"
                 and not (data.get("edit") or data.get("reincarnate"))):
-            strand, outcome = data["from"], "answer"
+            strand, outcome, reason = data["from"], "answer", ""
         elif (fact.kind == "attempt.ended" and data.get("cause") == "failed"
               and not data.get("evidence", {}).get("home_failure")):
             strand, outcome = data["strand"], "failure"
+            evidence = data.get("evidence", {})
+            reason = ("sign-in blocked" if evidence.get("auth_block") else
+                      "quota blocked" if evidence.get("core_limit") else "attempt failed")
         else:
             return
         lease = self.latest.get(("lease", strand, data.get("gen")))
@@ -337,7 +340,7 @@ class LedgerView(list):
         key = (lease.data.get("install"), lease.data["shell"], outcome)
         previous = self.body_outcomes.get(key)
         if previous is None or previous[0] <= stamp:
-            self.body_outcomes[key] = (stamp, fact.at)
+            self.body_outcomes[key] = (stamp, fact.at, reason)
 
     def incoming(self, facts) -> tuple[list, bool]:
         """The batch's new facts in canonical order, and whether they reorder this view.
