@@ -326,8 +326,10 @@ def test_recent_asks_are_ranked_by_raise_across_only_that_persons_channels(ledge
     assert rows[-1] == "  2 more"
 
 
-def test_ack_retries_three_sourced_outcomes_after_partial_write(ledger, monkeypatch):
-    from brr.loom.runtime import acknowledgments
+@pytest.mark.parametrize("retire_after_drain", [False, True])
+def test_ack_recovers_three_outcomes_in_a_fresh_room(ledger, monkeypatch, capsys, retire_after_drain):
+    from brr.loom.runtime import acknowledgments, port
+    from brr.loom.runtime.loom import _ingest
     from brr.loom.runtime.verbs_loom import _send
 
     home, seat = ledger
@@ -362,17 +364,42 @@ def test_ack_retries_three_sourced_outcomes_after_partial_write(ledger, monkeypa
                    for p in (seat / "port/out").glob("*.md"))
     assert wishes(read_facts(home))[palette.id].answer == incoming
 
-    ack = command(home, seat, "send", *args)
-    assert command(home, seat, "send", *args) == ack
-    reply = sent(seat, ack)
-    assert "not_answer" not in reply
-    assert sum(parse_frontmatter(p.read_text()).get("re") == incoming
-               for p in (seat / "port/out").glob("*.md")) == 1
-    append(home, fact_from_port(reply, seat.name, 1))
-    path = seat / "port/out" / (ack.rsplit("/", 1)[1] + ".md")
-    path.unlink()
-    assert command(home, seat, "send", *args) == ack
-    assert not path.exists()
+    if retire_after_drain:
+        original = command(home, seat, "send", *args)
+        assert "not_answer" not in sent(seat, original)
+        _ingest(home)
+        assert not list((seat / "port/out").glob("*.md"))
+
+    seat.rename(home.root / "retired")
+    successor = room(home.root, "s-aaaa-next").parent
+    append(home, Fact(kind="lease", by="loom:aaaa", data={
+        "thread": "work", "strand": successor.name, "gen": 2,
+        "install": "aaaa", "router_gen": 1, "shell": "fake", "core": "fake", "repos": [],
+    }))
+    with monkeypatch.context() as patch:
+        patch.setenv("BRNRD_MARKS", "1")
+        patch.delenv("BRNRD_SAY", raising=False)
+        assert "refused at the door" in command(home, successor, "send", *args, ok=False)
+    if not retire_after_drain:
+        with monkeypatch.context() as patch:
+            patch.setattr(port, "_newest_router", lambda _: (2, "aaaa"))
+            assert _send(["--room", str(successor), *args]) == 1
+            assert "inbox lease changed since preparation" in capsys.readouterr().err
+        assert not list((successor / "port/out").glob("*.md"))
+
+    ack = command(home, successor, "send", *args)
+    assert ack.startswith(seat.name + "/")
+    assert command(home, successor, "send", *args) == ack
+    if retire_after_drain:
+        assert ack == original
+        assert not list((successor / "port/out").glob("*.md"))
+    else:
+        assert "not_answer" not in sent(successor, ack)
+        assert len(list((successor / "port/out").glob("*.md"))) == 1
+        _ingest(home)
+    replies = [f for f in read_facts(home) if f.kind == "letter" and f.data.get("re") == incoming]
+    assert [f.id for f in replies] == [ack]
+    assert not list((successor / "port/out").glob("*.md"))
 
     found = wishes(read_facts(home))
     assert found[palette.id].answer == incoming

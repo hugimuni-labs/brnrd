@@ -823,13 +823,13 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         raise PortError("send: --spend and --body are exclusive")
     if is_channel(to):
         from .loom import _fenced
-        from .ledger import read_facts
+        from .ledger import read_facts, shared_reader
         from .mark import door_refusal
         refusal = door_refusal(room) if note is None and reincarnate is None and not receipt else None
         if refusal:
             missing.append((refusal, 'BRNRD_SAY="final · <what> · <letter it serves>" before the command', None))
         from .loom import _handed_away
-        seen = read_facts(home)
+        seen = shared_reader(home).now(home) if ack else read_facts(home)
         if _handed_away(home, seen):
             raise PortError(
                 "send: this machine handed the inbox lease to another; a letter to a person "
@@ -946,14 +946,19 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
                 or chatter is not None):
             raise PortError("send --ack: use a person reply with text and wish stamps, without delivery or ask flags")
         from .acknowledgments import resume
-        from .dispositions import is_person, letter_index
-        from .ledger import read_facts
-        incoming = letter_index(read_facts(home)).get(re)
+        from .dispositions import is_person
+        from .project import sender_threads
+        if re not in seen.named_letters:
+            re = _letter_re(seen.named_letters, re)
+        incoming = seen.named_letters.get(re)
         if incoming is None or not is_person(incoming):
             raise PortError("send --ack: --re must name a person letter")
         if missing:
             raise Missing(missing, re)
-        request = [sender, to, re, body, asked, list(not_answer or ())]
+        thread = sender_threads(seen).get(sender)
+        if thread is None:
+            raise PortError("send --ack: room has no thread")
+        request = [thread, to, re, body, asked, list(not_answer or ())]
         previous = resume(Path(room), home, request, captured)
         if previous is not None:
             return previous
@@ -982,8 +987,11 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         from .dispositions import is_person, letter_index, result_of, say_of
         from .ledger import read_facts, read_kinds
         narrow = note is not None and not asked and chatter is None and not refs_mod.tokens(note)
-        facts = read_kinds(home, ("letter",)) if narrow else read_facts(home)
-        letters = letter_index(facts)
+        if ack:
+            facts, letters = seen, seen.named_letters
+        else:
+            facts = read_kinds(home, ("letter",)) if narrow else read_facts(home)
+            letters = letter_index(facts)
         if re and re not in letters:
             re = _letter_re(letters, re)
         if narrow and re in letters and is_person(letters[re]):
@@ -1172,7 +1180,7 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         from .raises import RaiseError, about as ask_about, capture, linked_asks, refuse
         from .registry import admit
         from .wishes import wishes as all_wishes
-        facts = read_facts(home)
+        facts = seen if ack else read_facts(home)
         found = all_wishes(facts)
         links.extend(a.id for a in linked_asks(found, refs_mod.bare_asks(body)) if a.id not in links)
         named_asks = linked_asks(found, links)
