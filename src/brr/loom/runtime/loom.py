@@ -3967,6 +3967,20 @@ def _serve_reach(board, port, hosts):
 BREATH = 10
 
 
+def _startup_state(home):
+    """The checkpointed startup state for Health and record_start, or None.
+
+    None means no usable checkpoint (missing, legacy, or stale): the callers
+    read the full ledger as before. A malformed startup blob raises Fallback
+    inside load_startup and is caught here the same way.
+    """
+    from .checkpoint import Fallback, load_startup
+    try:
+        return load_startup(home)
+    except Fallback:
+        return None
+
+
 def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         tick: float = 0.2, stop=None, install: str | None = None,
         breath: float | None = None) -> None:
@@ -4030,7 +4044,8 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         inputs = Inputs(home, authorize=router.armed)
         router.start_lease_lane()
         router.presence = inputs.presence
-        health = Health(home, read_facts(home), _log)
+        startup = _startup_state(home)
+        health = Health(home, None if startup is not None else read_facts(home), _log, state=startup)
         from .github_health import CredentialCheck
         github = CredentialCheck(home, _log)
         from .snapshot import Publisher
@@ -4097,7 +4112,7 @@ def run(root: Path | str, *, adapter: str = "fake", core: str = "haiku",
         from .receipts import record_start
         try:
             # Each start and re-exec: which merged pull requests this code holds.
-            record_start(home, read_facts(home))
+            record_start(home, None if startup is not None else read_facts(home), state=startup)
         except Exception:
             _log(home, traceback.format_exc().rstrip())
         from .launcher import healthy

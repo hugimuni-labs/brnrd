@@ -319,6 +319,7 @@ class Checkpointer:
         self.threads = None
         self.wishes = None
         self.projections = None
+        self.startup = None
         self.frontier = None
         self.max_order = None
         self.missing = []
@@ -334,6 +335,7 @@ class Checkpointer:
         self.threads = rep.threads
         self.wishes = rep.wishes
         self.projections = rep.projections
+        self.startup = rep.startup
         self.frontier = rep.frontier
         self.max_order = rep.max_order
         self.missing = rep.missing
@@ -381,6 +383,8 @@ class Checkpointer:
             self.wishes.ingest(batch)
             self.threads.ingest(batch)
             self.projections.ingest(batch)
+            if self.startup is not None:
+                self.startup.ingest(batch)
         self.frontier = frontier
         return True
 
@@ -421,7 +425,7 @@ class Checkpointer:
         facts = build_checkpoint_facts(
             self.home, threads, wishes, frontier=self.frontier,
             max_order_value=self.max_order, missing=self.missing,
-            next_check=self.next_check, pstate=projections)
+            next_check=self.next_check, pstate=projections, sstate=self.startup)
         written = _append_batch(self.home, facts)
         self._note_written(written)
         self.last = threads.count
@@ -665,7 +669,7 @@ def check(home, *, repair=True, commit=None):
             max_order_value=fresh.max_order,
             missing=fresh.missing,
             next_check=time.time() + 86400,
-            pstate=fresh.projections)
+            pstate=fresh.projections, sstate=fresh.startup)
         from .ledger import append
         emit = commit or (lambda row: append(home, row))
         for fact in clean:

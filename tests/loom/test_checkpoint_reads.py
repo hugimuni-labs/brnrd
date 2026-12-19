@@ -198,6 +198,85 @@ def test_views_jsonl_without_frontier_entry_is_read_not_skipped(tmp_path):
     assert loaded['wishes'].to_wishes()['w-work'].reads[-1]['reading'] == 'unseen views'
 
 
+def test_startup_checkpoint_matches_health_and_record_start_facts(tmp_path):
+    """The compact startup view equals the full reads Health and record_start make."""
+    from brr.loom.runtime.checkpoint import load_startup
+    from brr.loom.runtime.health import Health, _episodes, open_streaks
+    from brr.loom.runtime.startupviews import StartupState
+    from brr.loom.runtime.ledger import read_facts
+    home = Home(tmp_path, install='aaaa')
+    rows = initial_rows() + [
+        row(7, 'loom.degraded', ident='loom.degraded:aaaa:tick:a',
+            data={'install': 'aaaa', 'step': 'tick', 'since': '2026-01-01T00:00:07+00:00',
+                  'error': 'E: one', 'episode': '2026-01-01T00:00:07+00:00', 'dips': 1}),
+        row(8, 'loom.degraded', ident='loom.degraded:aaaa:tick:b',
+            data={'install': 'aaaa', 'step': 'tick', 'since': '2026-01-01T00:01:08+00:00',
+                  'error': 'E: two', 'episode': '2026-01-01T00:00:07+00:00', 'dips': 2}),
+        row(9, 'loom.degraded', ident='loom.degraded:aaaa:other:c',
+            data={'install': 'aaaa', 'step': 'other', 'since': '2026-01-01T00:00:08+00:00',
+                  'error': 'F: x', 'episode': '2026-01-01T00:00:08+00:00', 'dips': 1}),
+        row(10, 'loom.recovered', ident='loom.recovered:aaaa:other:c',
+            data={'install': 'aaaa', 'step': 'other', 'since': '2026-01-01T00:00:08+00:00',
+                  'told': 'F at x', 'grade': 2, 'up': '2026-01-01T00:00:10+00:00',
+                  'episode': '2026-01-01T00:00:08+00:00'}),
+        row(11, 'loom.degraded', ident='loom.degraded:bbbb:tick:z',
+            data={'install': 'bbbb', 'step': 'tick', 'since': '2026-01-01T00:00:11+00:00',
+                  'error': 'E: other install', 'episode': '2026-01-01T00:00:11+00:00', 'dips': 1}),
+        row(12, 'pr.merged', ident='pr.merged:o/r#1',
+            data={'thread': 'work', 'repo': 'o/r', 'number': 1, 'merge_commit': 'aaa',
+                  'head': 'h1', 'url': 'https://x/1'}),
+        row(13, 'pr.merged', ident='pr.merged:c0-o/r#1',
+            data={'thread': 'work', 'repo': 'o/r', 'number': 1, 'merge_commit': 'aaa',
+                  'head': 'h1', 'url': 'https://x/1'}),
+        row(14, 'pr.opened', ident='pr.opened:o/r#2',
+            data={'thread': 'work', 'repo': 'o/r', 'number': 2, 'head': 'h2'}),
+        row(15, 'loom.started', ident='start:1',
+            data={'install': 'aaaa', 'commit': 'c1', 'loaded': ['o/r#1'], 'merges': {}}),
+        row(16, 'loom.started', ident='start:2',
+            data={'install': 'aaaa', 'commit': 'c2', 'loaded': ['o/r#1'], 'merges': {}}),
+        row(17, 'update.checked', ident='update.checked:1',
+            data={'install': 'aaaa', 'root': str(tmp_path), 'ok': True, 'new': 'c2',
+                  'base': 'c1', 'tip': 'c2', 'mode': 'ff', 'own': 0}),
+        row(18, 'update.checked', ident='update.checked:2',
+            data={'install': 'aaaa', 'root': str(tmp_path), 'ok': True, 'new': 'c2',
+                  'base': 'c1', 'tip': 'c2', 'mode': 'ff', 'own': 0}),
+    ]
+    write_rows(home, rows)
+    Checkpointer(home).step(force=True)
+    state = load_startup(home)
+    assert state is not None
+    full = read_facts(home)
+    facts_state = StartupState.from_facts(full)
+    assert state.merged == facts_state.merged
+    assert state.opened == facts_state.opened
+    assert state.starts == facts_state.starts == {'aaaa': ['c1', 'c2']}
+    assert len(state.updates) == 1 == len(facts_state.updates)
+    assert state.latest_update('aaaa', str(tmp_path)) == facts_state.latest_update('aaaa', str(tmp_path))
+    assert state.streaks('aaaa') == facts_state.streaks('aaaa') == [
+        ('tick', '2026-01-01T00:00:07+00:00', 'E: one'),
+        ('tick', '2026-01-01T00:01:08+00:00', 'E: two')]
+    assert state.streaks('bbbb') == facts_state.streaks('bbbb')
+    assert state.episodes('aaaa') == facts_state.episodes('aaaa')
+    old = Health(home, full, lambda *a, **k: None)
+    new = Health(home, None, lambda *a, **k: None, state=state)
+    assert set(old.streaks) == set(new.streaks) and set(old.episodes) == set(new.episodes)
+    for step in old.streaks:
+        assert old.streaks[step].__dict__ == new.streaks[step].__dict__
+    for step in old.episodes:
+        assert old.episodes[step].__dict__ == new.episodes[step].__dict__
+    assert open_streaks(full, 'aaaa') and _episodes(full, 'aaaa', 0)
+    # A health fact appended after the checkpoint is folded from the tail.
+    tail = Fact(kind='loom.degraded', by='loom:aaaa', id='loom.degraded:aaaa:late:q',
+                hlc=(30, 0, 'aaaa'), at='2026-01-01T00:00:30+00:00',
+                data={'install': 'aaaa', 'step': 'late', 'since': '2026-01-01T00:00:30+00:00',
+                      'error': 'G', 'episode': '2026-01-01T00:00:30+00:00', 'dips': 1})
+    path = home.facts_dir() / 'seed.jsonl'
+    with path.open('a') as handle:
+        handle.write(json.dumps(tail.row(), sort_keys=True, separators=(',', ':')) + '\n')
+    again = load_startup(home)
+    assert ('late', '2026-01-01T00:00:30+00:00', 'G') in again.streaks('aaaa')
+
+
 def test_checkpointer_incremental_after_compaction_matches_oracle(tmp_path):
     home = Home(tmp_path, install='aaaa')
     write_rows(home, initial_rows())

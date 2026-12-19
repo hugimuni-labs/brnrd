@@ -51,6 +51,7 @@ COMPACT_VERSION = 3
 VIEW_WISHES = "wishes"
 VIEW_THREADS = "thread-reads"
 VIEW_PROJECTIONS = "projections"
+VIEW_STARTUP = "startup"
 TAIL = 256
 CHUNK = 32
 
@@ -644,14 +645,15 @@ class CanonicalStream:
 class Replay:
     """Result of a bounded row-zero replay: states plus their file frontier."""
 
-    __slots__ = ("threads", "wishes", "projections", "frontier", "max_order", "missing",
-                 "facts", "ids", "stats")
+    __slots__ = ("threads", "wishes", "projections", "startup", "frontier", "max_order",
+                 "missing", "facts", "ids", "stats")
 
     def __init__(self, threads, wishes, frontier, max_order_value, missing, facts, ids,
-                 stats=None, projections=None):
+                 stats=None, projections=None, startup=None):
         self.threads = threads
         self.wishes = wishes
         self.projections = projections
+        self.startup = startup
         self.frontier = frontier
         self.max_order = max_order_value
         self.missing = missing
@@ -662,11 +664,13 @@ class Replay:
 
 def _stream_replay(home, *, facts_root=None, batch=5000):
     from .projectviews import ProjectionState
+    from .startupviews import StartupState
     from .threadviews import ThreadViews
     from .wishviews import WishState
     tstate = ThreadViews()
     wstate = WishState()
     pstate = ProjectionState()
+    sstate = StartupState()
     stream = CanonicalStream(home, facts_root=facts_root)
     chunk = []
 
@@ -675,6 +679,7 @@ def _stream_replay(home, *, facts_root=None, batch=5000):
             wstate.ingest(chunk)
             tstate.ingest(chunk)
             pstate.ingest(chunk)
+            sstate.ingest(chunk)
             chunk.clear()
 
     for fact in stream:
@@ -687,17 +692,18 @@ def _stream_replay(home, *, facts_root=None, batch=5000):
                   {"rows": stream.rows_total, "duplicates": stream.duplicates,
                    "renewal_rows": stream.renewal_rows,
                    "renewal_winners": len(stream.renewals),
-                   "facts": stream.facts_count}, pstate)
+                   "facts": stream.facts_count}, pstate, sstate)
 
 
 def _full_replay(home):
     """Canonical row-zero replay through the ordinary full reader (safe fallback)."""
     from .ledger import LedgerReader
     from .projectviews import ProjectionState
+    from .startupviews import StartupState
     from .threadviews import ThreadViews
     from .wishviews import WishState
-    reader = LedgerReader()
-    view = reader.now(home)
+    viewer = LedgerReader()
+    view = viewer.now(home)
     facts = list(view)
     tstate = ThreadViews()
     tstate.ingest(facts)
@@ -705,10 +711,12 @@ def _full_replay(home):
     wstate.ingest(facts)
     pstate = ProjectionState()
     pstate.ingest(facts)
+    sstate = StartupState()
+    sstate.ingest(facts)
     return Replay(tstate, wstate,
-                  frontier_from_streams(reader.streams, home.root / "ledger" / "facts"),
+                  frontier_from_streams(viewer.streams, home.root / "ledger" / "facts"),
                   max_order(facts), sorted(view.missing), len(facts),
-                  {f.id for f in facts}, {"fallback": "full"}, pstate)
+                  {f.id for f in facts}, {"fallback": "full"}, pstate, sstate)
 
 
 def replay(home, *, facts_root=None):
@@ -788,7 +796,7 @@ def _checkpoint_frontier(home, frontier, install):
 
 
 def build_checkpoint_facts(home, tstate, wstate, *, frontier, max_order_value,
-                           missing, next_check=None, pstate=None):
+                           missing, next_check=None, pstate=None, sstate=None):
     """Serialize the two v3 checkpoint facts from the current view states.
 
     Returns ``[threads_fact, wishes_fact]``; the wishes fact is aimed to sit
@@ -868,6 +876,14 @@ def build_checkpoint_facts(home, tstate, wstate, *, frontier, max_order_value,
             "counts": {"projections": pstate.count},
             "digests": {"projections": pstate.digest_text()},
             "projections_zlib": _pack(pstate.to_data()),
+        }))
+    if sstate is not None:
+        out.append(Fact(kind="view.checkpoint", by=f"loom:{install}", data={
+            **common,
+            "view": VIEW_STARTUP,
+            "counts": {"startup": sstate.count},
+            "digests": {"startup": sstate.digest_text()},
+            "startup_zlib": _pack(sstate.to_data()),
         }))
     return out
 
@@ -1438,6 +1454,37 @@ def load_projections(home):
             _unpack(packed), count=counts.get("projections", 0),
             digest=digests.get("projections"))
     except ProjFallback as exc:
+        raise Fallback(str(exc)) from exc
+    except Fallback:
+        raise
+    except Exception as exc:
+        raise Fallback(f"malformed checkpoint: {type(exc).__name__}: {exc}") from exc
+    if tail:
+        state.ingest(tail)
+    return state
+
+
+def load_startup(home):
+    """The trimmed startup state (Health, record_start) from the newest
+    checkpoint plus its tail; None if none. Legacy checkpoints carry none."""
+    from .startupviews import Fallback as StartFallback, StartupState
+    found = find_checkpoint(home, (VIEW_STARTUP,))
+    if found is None:
+        return None
+    if found.get("legacy"):
+        raise Fallback("legacy checkpoint carries no startup view")
+    data = found["data"]
+    tail = read_tail(home, data)
+    packed = data.get("startup_zlib")
+    if not isinstance(packed, (str, bytes, bytearray, memoryview)):
+        raise Fallback("startup checkpoint missing")
+    counts = data.get("counts") or {}
+    digests = data.get("digests") or {}
+    try:
+        state = StartupState.from_data(
+            _unpack(packed), count=counts.get("startup", 0),
+            digest=digests.get("startup"))
+    except StartFallback as exc:
         raise Fallback(str(exc)) from exc
     except Fallback:
         raise

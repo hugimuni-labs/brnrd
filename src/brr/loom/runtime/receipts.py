@@ -63,9 +63,18 @@ def source_root() -> Path:
     return once("source-root", brr.__file__, lambda: Path(brr.__file__).resolve().parents[2])
 
 
-def record_start(home, facts, *, root: Path | None = None) -> Fact:
+def record_start(home, facts=None, *, root: Path | None = None, state=None) -> Fact:
     """``loom.started`` for this process. ``.git`` is looked for at the root
-    itself: a site-packages install inside some other repo is not that repo."""
+    itself: a site-packages install inside some other repo is not that repo.
+
+    ``facts`` (or a checkpointed ``startupviews.StartupState``) supplies only
+    the pull-request, start and update rows this needs. The git checks are
+    memoized by commit and range, so a 10x ledger's repeated copies cost one
+    subprocess each, not ten.
+    """
+    from .startupviews import StartupState
+    if state is None:
+        state = StartupState.from_facts(facts or ())
     root = source_root() if root is None else root
     commit, loaded, merges = None, [], {}
     if (root / ".git").exists():
@@ -73,19 +82,20 @@ def record_start(home, facts, *, root: Path | None = None) -> Fact:
         commit = proc.stdout.strip() or None
     if commit:
         recorded = set()
-        for fact in kind_facts(facts, "pr.merged"):
-            data = fact.data or {}
-            name = f"{data.get('repo')}#{data.get('number')}"
+        held_commits = {}
+        for repo, number, merge_commit in state.merged:
+            name = f"{repo}#{number}"
             recorded.add(name)
-            held = git(root, "merge-base", "--is-ancestor", str(data.get("merge_commit")),
-                       commit, check=False)
-            if held.returncode == 0:
+            key = str(merge_commit)
+            if key not in held_commits:
+                held_commits[key] = git(root, "merge-base", "--is-ancestor", key,
+                                        commit, check=False).returncode == 0
+            if held_commits[key]:
                 loaded.append(name)
-        merges = _merges_held(root, commit, facts, recorded)
+        merges = _merges_held(root, commit, state.opened, recorded)
         loaded.extend(merges)
     install = home.install_id()
-    first = next((str(f.data["commit"]) for f in kind_facts(facts, "loom.started")
-                  if f.data.get("install") == install and f.data.get("commit")), None)
+    first = state.first_commit(install)
     if commit and first:
         loaded.extend(_landed_since(root, first, commit))
     if commit:
@@ -93,33 +103,41 @@ def record_start(home, facts, *, root: Path | None = None) -> Fact:
         # Retain the precise upstream range each checked take brought in;
         # counting all branch subjects would mistake private commits for PRs.
         from .update import merges as between
-        for taken in kind_facts(facts, "update.checked"):
-            d = taken.data
-            if (d.get("install") == install and d.get("root") == str(root.resolve()) and d.get("ok")
-                    and git(root, "merge-base", "--is-ancestor", d["new"], commit, check=False).returncode == 0):
-                numbers = {int(number[1:]) for number in between(root, d["base"], d["tip"])}
-                for landed, _head, number in _merge_log(root, d["tip"]):
-                    if number in numbers:
-                        name = f"{_repo_name(root)}#{number}"
-                        loaded.append(name)
-                        merges[name] = landed
+        root_text = str(root.resolve())
+        ancestors, ranges = {}, {}
+        for t_install, t_root, ok, new, base, tip, _mode, _own in state.updates:
+            if not (t_install == install and t_root == root_text and ok):
+                continue
+            key = str(new)
+            if key not in ancestors:
+                ancestors[key] = git(root, "merge-base", "--is-ancestor", key,
+                                     commit, check=False).returncode == 0
+            if not ancestors[key]:
+                continue
+            span = (str(base), str(tip))
+            if span not in ranges:
+                ranges[span] = {int(number[1:]) for number in between(root, span[0], span[1])}
+            numbers = ranges[span]
+            for landed, _head, number in _merge_log(root, span[1]):
+                if number in numbers:
+                    name = f"{_repo_name(root)}#{number}"
+                    loaded.append(name)
+                    merges[name] = landed
     data = {"install": install, "pid": os.getpid(), "loaded": sorted(set(loaded))}
     if commit:
         data["commit"] = commit
         if merges:
             data["merges"] = merges
-    before = next((str(f.data["commit"]) for f in reversed(kind_facts(facts, "loom.started"))
-                   if f.data.get("install") == install and f.data.get("commit")), None)
+    before = state.last_commits().get(install)
     started = append(home, Fact(kind="loom.started", by=f"loom:{install}", data=data))
     if commit and before and before != commit:
         # Whoever moved it, the updater or a hand: the seated bodies hear it once.
         from .update import merges as between
-        from .update import latest
-        taken = latest(facts, home, root, "update.checked")
+        taken = state.latest_update(install, str(root.resolve()))
         detail = {}
-        if taken and taken.data["ok"] and taken.data["new"] == commit:
-            detail = {"mode": taken.data["mode"], "own": taken.data["own"]}
-            landed = between(root, taken.data["base"], taken.data["tip"])
+        if taken and taken["ok"] and taken["new"] == commit:
+            detail = {"mode": taken["mode"], "own": taken["own"]}
+            landed = between(root, taken["base"], taken["tip"])
         else:
             landed = between(root, before, commit)
         append(home, Fact(kind="loom.moved", by=f"loom:{install}", id=f"loom.moved:{started.id}", data={
@@ -144,24 +162,23 @@ def _merge_log(root: Path, commit: str) -> tuple[tuple[str, str, int], ...]:
     return tuple(rows)
 
 
-def _merges_held(root: Path, commit: str, facts, recorded: set[str]) -> dict[str, str]:
+def _merges_held(root: Path, commit: str, opened_rows, recorded: set[str]) -> dict[str, str]:
     """``repo#N`` to the commit that landed it in ``commit``'s history, for each
     opened pull request with no ``pr.merged``. A merge commit counts when its
-    second parent is an opened head and its subject names ``#N``, as ``publish
-    --merged`` proves it; a squash keeps no head, so its ``(#N)`` counts for the
-    loom's own repo alone."""
+    second parent is an opened head and its subject names ``#N``, as
+    ``publish --merged`` proves it; a squash keeps no head, so its ``(#N)`` counts for
+    the loom's own repo alone."""
     heads: dict[str, tuple[str, int]] = {}
     own: dict[int, str] = {}
     repo = _repo_name(root)
-    for fact in kind_facts(facts, "pr.opened"):
-        data = fact.data or {}
-        name = f"{data.get('repo')}#{data.get('number')}"
+    for repo_name, number, head in opened_rows:
+        name = f"{repo_name}#{number}"
         if name in recorded:
             continue
-        if data.get("head"):
-            heads[str(data["head"])] = (name, data.get("number"))
-        if data.get("repo") == repo:
-            own[data.get("number")] = name
+        if head:
+            heads[str(head)] = (name, number)
+        if repo_name == repo:
+            own[number] = name
     found = {}
     for landed, head, number in (_merge_log(root, commit) if heads or own else ()):
         if head in heads and heads[head][1] == number:

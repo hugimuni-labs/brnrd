@@ -200,11 +200,23 @@ class Health:
     #: Called after each step the loop gets past; the loop sets it to the router's ``keep``.
     progress = None
 
-    def __init__(self, home, facts, log):
+    def __init__(self, home, facts, log, *, state=None):
         self.home, self.log = home, log
         self.install = home.install_id()
         self.streaks: dict[str, Streak] = {}
         self.episodes: dict[str, Episode] = {}
+        if state is not None:
+            # Checkpointed startup state: the same streaks and episodes the
+            # full read below builds, without decoding the ledger's health history.
+            for step, since, error in state.streaks(self.install):
+                self.streaks[step] = Streak(since, error)
+            now = time.time()
+            for step, (episode, dips, back) in state.episodes(self.install).items():
+                if back is None or (back[0] and now - back[2] < CLEAR_AFTER):
+                    self.episodes[step] = Episode(
+                        episode, dips, back[0] if back else "", back[1] if back else 0,
+                        back[2] if back else 0.0)
+            return
         for fact in open_streaks(facts, self.install):
             self.streaks[str(fact.data["step"])] = Streak(
                 str(fact.data["since"]), str(fact.data.get("error", "")))
