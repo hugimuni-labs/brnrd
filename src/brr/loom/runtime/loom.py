@@ -1832,19 +1832,6 @@ def _end_attempt(home, facts, strand, thread, gen, code, letters, cause, failure
                thread=repair_thread)
     auth_block = None
     lease = fact_for(facts, "lease", strand, gen)
-    from .adapters import PIN_FALLBACK, SEAT_PIN, body_pinned, failed_at_start
-    source = lease.data.get("body_source") if lease else None
-    pinned = source == SEAT_PIN or (
-        source == "API credits" and body_pinned(home, thread, lease.data["shell"], lease.data["core"])
-    )
-    pin_start_failure = bool(
-        pinned and not limit
-        and (cause == "failed" or (cause == "idle" and code not in (0, None)))
-        and failed_at_start({"cause": "failed", "evidence": {
-            "home_failure": failure_origin == "home", "reads": reads, "first_word_s": first_word_s}})
-    )
-    if pin_start_failure:
-        cause = "failed"
     if (failure_kind == AUTH_ERROR and failure_origin != "home" and lease
             and lease.data["shell"] == "claude"
             and re.search(r"oauth|not (?:logged in|authenticated)|login required|failed to authenticate", tail, re.I)):
@@ -1857,6 +1844,20 @@ def _end_attempt(home, facts, strand, thread, gen, code, letters, cause, failure
             notice(home, facts, "auth-block", f"{auth_block['episode']}:{channel}", CLAUDE_LOGIN,
                    "Your message is kept. I’ll retry automatically.", about=letter,
                    channel=channel, passive=True)
+    from .adapters import PIN_FALLBACK, SEAT_PIN, body_pinned, failed_at_start
+    source = lease.data.get("body_source") if lease else None
+    pinned = source == SEAT_PIN or (
+        source == "API credits" and body_pinned(home, thread, lease.data["shell"], lease.data["core"])
+    )
+    pin_start_failure = bool(
+        pinned and not limit
+        and (cause == "failed" or (cause == "idle" and code not in (0, None)))
+        and failed_at_start({"cause": "failed", "evidence": {
+            "home_failure": failure_origin == "home", "reads": reads, "first_word_s": first_word_s,
+            "auth_block": auth_block, "tail": tail}})
+    )
+    if pin_start_failure:
+        cause = "failed"
     for letter in letters:
         ident, author = letter.id, str(letter.data.get("from", ""))
         if cause == "failed" and failure_origin == "home" and ident not in failure_letters:

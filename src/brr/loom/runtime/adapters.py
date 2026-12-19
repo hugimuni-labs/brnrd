@@ -893,11 +893,14 @@ def prefer(home, role: str, body: str | None) -> None:
 
 
 def failed_at_start(data):
+    from brr.runner_failures import HOST_SUSPENDED, TRANSPORT_ERROR, classify_failure
+
     evidence = data.get("evidence", {})
     return (data.get("cause") == "failed" and not evidence.get("home_failure")
-            and not evidence.get("core_limit")
+            and not evidence.get("core_limit") and not evidence.get("auth_block")
             and not evidence.get("reads")
-            and not any(value is not None for value in (evidence.get("first_word_s") or {}).values()))
+            and not any(value is not None for value in (evidence.get("first_word_s") or {}).values())
+            and classify_failure(detail=evidence.get("tail")) not in {HOST_SUSPENDED, TRANSPORT_ERROR})
 
 
 def _pin_fallback(facts, thread, pin, source):
