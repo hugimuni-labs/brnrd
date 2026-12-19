@@ -3,6 +3,8 @@
 import subprocess
 import sys
 
+import pytest
+
 from brr.daemon2.facts import Fact
 from brr.loom.runtime.ledger import inject_letter
 from brr.loom.runtime.loom import _uncached_wake_choice
@@ -57,12 +59,13 @@ def test_molt_refuses_a_body_without_a_reason_and_a_reason_without_a_body(tmp_pa
         assert said in proc.stderr
 
 
-def test_a_molt_with_a_body_wakes_its_successor_there_and_runtime_body_lists_choices(tmp_path):
+@pytest.mark.parametrize("stay", [False, True])
+def test_a_molt_with_a_body_wakes_its_successor_there_and_runtime_body_lists_choices(tmp_path, stay):
     from test_lifecycle import bodies
     root = tmp_path / "home"
     init_self(root, person="test")
     write_thread(root, "work", "Work\n\n## Now", "work", wait="0")
-    bodies(root, '''import subprocess, sys
+    bodies(root, f'''import subprocess, sys
 from pathlib import Path
 from brr.loom.runtime.fakebody import Ctx
 ctx = Ctx(Path(sys.argv[1]))
@@ -70,7 +73,17 @@ ctx.owed()
 shown = subprocess.run([sys.executable, "-m", "brr.loom.runtime", "body", "--room", str(ctx.room)],
                        capture_output=True, text=True, env=ctx.env, cwd=ctx.room)
 (ctx.room.parent / "body.out").write_text(shown.stdout + shown.stderr)
-ctx.reincarnate("hand over", body="other/small", reason="a short reply needs no large model")
+# Only the first session requests a molt; returning to the pin answers.
+if (ctx.room.parent / "molt.out").exists():
+    for letter in ctx.owed():
+        ctx.send("thread:work", note="answered on the pin", re=letter.id)
+else:
+    molt = subprocess.run(
+        [sys.executable, "-m", "brr.loom.runtime", "molt", "--room", str(ctx.room),
+         "--why", "hand over", "--body", "other/small", "--reason", "a short reply needs no large model",
+         *{(["--stay"] if stay else [])!r}],
+        capture_output=True, text=True, env=ctx.env, cwd=ctx.room, check=True)
+    (ctx.room.parent / "molt.out").write_text(molt.stderr)
 ''')
     folder = root / "loom/bodies/other"
     folder.mkdir(parents=True)
@@ -95,6 +108,16 @@ for letter in ctx.owed():
         assert leases[-1].data["body_source"] == "chosen by brnrd: a short reply needs no large model"
         molt = next(f for f in loom.facts() if f.kind == "reincarnate")
         assert molt.data["body"] == "other/small"
+        assert molt.data.get("continuation") == ("other/small" if stay else None)
+        notice = (root / "rooms/molt.out").read_text()
+        assert ("The seat pin and standing continuation still apply" in notice) is not stay
+        from brr.loom.runtime.project import fold
+        wait_until(lambda: "work" not in fold(loom.facts()).holder, 15, loom.dump)
+        inject_letter(root, to="thread:work", body="a later wake after rest")
+        wait_until(lambda: len([f for f in loom.facts() if f.kind == "lease" and f.data["thread"] == "work"]) == 3,
+                   15, loom.dump)
+        latest = next(f for f in reversed(loom.facts()) if f.kind == "lease" and f.data["thread"] == "work")
+        assert latest.data["shell"] == ("other" if stay else "fake")
     finally:
         loom.halt()
     assert not loom.errors

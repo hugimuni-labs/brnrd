@@ -1844,20 +1844,23 @@ def _end_attempt(home, facts, strand, thread, gen, code, letters, cause, failure
             notice(home, facts, "auth-block", f"{auth_block['episode']}:{channel}", CLAUDE_LOGIN,
                    "Your message is kept. I’ll retry automatically.", about=letter,
                    channel=channel, passive=True)
-    from .adapters import PIN_FALLBACK, SEAT_PIN, body_pinned, failed_at_start
+    from .adapters import PIN_FALLBACK, SEAT_PIN, _pin_fallback, body_pinned, failed_at_start
     source = lease.data.get("body_source") if lease else None
     pinned = source == SEAT_PIN or (
         source == "API credits" and body_pinned(home, thread, lease.data["shell"], lease.data["core"])
     )
-    pin_start_failure = bool(
-        pinned and not limit
-        and (cause == "failed" or (cause == "idle" and code not in (0, None)))
-        and failed_at_start({"cause": "failed", "evidence": {
-            "home_failure": failure_origin == "home", "reads": reads, "first_word_s": first_word_s,
-            "auth_block": auth_block, "tail": tail}})
-    )
-    if pin_start_failure:
+    fallback = None
+    ending = {
+        "strand": strand, "gen": gen, "code": code, "cause": "failed",
+        "evidence": {"home_failure": failure_origin == "home", "reads": reads,
+                     "first_word_s": first_word_s, "auth_block": auth_block, "tail": tail},
+    }
+    if (pinned and not limit and (cause == "failed" or (cause == "idle" and code not in (0, None)))
+            and failed_at_start(ending)):
         cause = "failed"
+        data = lease.data
+        pin = (data["shell"], data["core"], data.get("tank") or ("key" if source == "API credits" else ""))
+        fallback = _pin_fallback(facts, thread, pin, source, ending)
     for letter in letters:
         ident, author = letter.id, str(letter.data.get("from", ""))
         if cause == "failed" and failure_origin == "home" and ident not in failure_letters:
@@ -1866,7 +1869,7 @@ def _end_attempt(home, facts, strand, thread, gen, code, letters, cause, failure
             if author.startswith(("p-", "person:")) and channel:
                 _start_failed_notice(home, facts, thread, gen, letter, channel)
             continue
-        if pin_start_failure and author.startswith(("p-", "person:")):
+        if fallback and author.startswith(("p-", "person:")):
             channel = channels.get(ident)
             if channel:
                 notice(home, facts, "start-failed", f"{thread}:{ident}",
@@ -1897,7 +1900,7 @@ def _end_attempt(home, facts, strand, thread, gen, code, letters, cause, failure
             if channel and person_dm(home, channel) == person:
                 successor = notice(home, facts, "failed-message", ident,
                                    _failed_words(thread, str(letter.data.get("body", "")), tail, 1 if failure_kind == AUTH_ERROR else 2) + _body_origin(facts, strand, gen),
-                                   "Send it again, or leave it.", about=letter, channel=channel,
+                                   "Your message will be shown the next time this thread starts.", about=letter, channel=channel,
                                    source_strand=strand, draft_only=True)
                 if isinstance(successor, Fact):
                     dispositions.append({"id": ident, "outcome": "done",
@@ -2467,12 +2470,6 @@ def _wake_letter(home, facts, thread, leased, letter, channel, *, parked=True, h
     """
     chosen = letter.data.get("wake")
     text = str(letter.data.get("body", "")).strip()
-    # A direct instruction can name a Claude alias, just as "continue on" can.
-    molt_to = re.fullmatch(r"(?:okay\s+)?molt to ([\w./@-]+)", text, re.IGNORECASE)
-    if molt_to and not chosen:
-        from brr.runner_cores import CLAUDE_ALIASES
-        label = molt_to[1].lower()
-        text = f"/molt claude/{label}" if label in CLAUDE_ALIASES else f"/molt {label}"
     continuation = CONTINUE.fullmatch(text) if not chosen else None
     said = WAKE.fullmatch(f"wake {chosen}" if chosen else text)
     ident = f"{letter.id}#wake" if chosen else letter.id
@@ -2763,13 +2760,9 @@ def _continuation_choice_full(facts, thread):
     """Read the standing preference without treating it as work to wake for: ``(shell, core, tank)``."""
     from .adapters import parse_choice
 
-    for f in reversed(kind_facts(facts, "letter.disposed")):
-        if not f.by.startswith("loom:"):
-            continue
-        for d in reversed(f.data.get("dispositions", ())):
-            if d.get("thread") == thread and "continuation" in d:
-                return parse_choice(d["continuation"]) if d["continuation"] else None
-    return None
+    choice = fold(facts).continuations.get(thread)
+    return parse_choice(choice) if choice else None
+
 
 
 def _continuation_choice(facts, thread):

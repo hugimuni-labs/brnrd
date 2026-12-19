@@ -537,6 +537,7 @@ def test_named_molt_rests_then_failed_key_pin_falls_back_with_persons_letter(tmp
     from pathlib import Path
 
     from brr.loom.runtime import usage
+    from brr.loom.runtime.ledger import inject_letter
     from brr.loom.runtime.project import fold
 
     home = _home(tmp_path, monkeypatch)
@@ -548,15 +549,30 @@ def test_named_molt_rests_then_failed_key_pin_falls_back_with_persons_letter(tmp
     monkeypatch.setenv("TANK_KEY", "sk-test-key")
     fake = Path(usage.__file__).parent / "bodies/fake/run"
     (claude / "run").write_text(
-        f"#!{sys.executable}\nimport os, sys\n"
+        f"#!{sys.executable}\nimport os, subprocess, sys\nfrom pathlib import Path\n"
         "if sys.argv[2] == 'opus':\n"
         "    sys.exit('Credit balance is too low')\n"
+        "if sys.argv[2] == 'echo' and os.environ['BRNRD_THREAD'] == 'second':\n"
+        "    from brr.loom.runtime.fakebody import Ctx\n"
+        "    ctx = Ctx(Path(sys.argv[1]))\n"
+        "    letter, = ctx.owed()\n"
+        "    assert letter.body.strip() == 'okay molt to fable, thanks, it was a great session'\n"
+        "    ctx.send('thread:second', note='acknowledged', re=letter.id)\n"
+        "    subprocess.run([sys.executable, '-m', 'brr.loom.runtime', 'molt', '--room', str(ctx.room),\n"
+        "                    '--why', 'carry on', '--body', 'claude/fable', '--reason', 'person requested Fable',\n"
+        "                    '--stay'], check=True)\n"
+        "    sys.exit(0)\n"
         f"os.execv({str(fake)!r}, [{str(fake)!r}, *sys.argv[1:]])\n"
     )
     self_repo = home.root / "self"
-    (self_repo / "threads/second/seat").write_text("body: claude/opus@key\n")
-    git(self_repo, "add", "threads/second/seat")
-    git(self_repo, "commit", "-m", "Seat second on the key tank")
+    seat = self_repo / "threads/second/seat"
+
+    def pin(body):
+        seat.write_text(f"body: {body}\n")
+        git(self_repo, "add", "threads/second/seat")
+        git(self_repo, "commit", "-m", f"Seat second on {body}")
+
+    pin("claude/echo")
 
     loom = Loom(home.root)
     composer = _Composer(loom.home)
@@ -568,19 +584,25 @@ def test_named_molt_rests_then_failed_key_pin_falls_back_with_persons_letter(tmp
 
     loom.start()
     try:
-        composer.says("molt", "second", "okay molt to fable")
-        wait_until(lambda: rested(1), 15, loom.dump)
+        inject_letter(home.root, to="thread:second", sender="p-ada",
+                      body="okay molt to fable, thanks, it was a great session")
+        wait_until(lambda: rested(2), 25, loom.dump)
+        pin("claude/opus@key")
         composer.says("later", "second", "another question after resting")
-        wait_until(lambda: rested(2), 15, loom.dump)
-        assert _leases(loom, "second") == [("claude", "fable")] * 2
+        wait_until(lambda: rested(3), 15, loom.dump)
+        assert _leases(loom, "second") == [("claude", "echo"), ("claude", "fable"), ("claude", "fable")]
 
         # An explicit one-shot wake clears the continuation, exposing the pin.
         composer.says("one-shot", "second", "wake claude/fable")
-        wait_until(lambda: rested(3), 15, loom.dump)
+        wait_until(lambda: rested(4), 15, loom.dump)
         ident = composer.says("arrival", "second", "please answer this letter")
-        wait_until(lambda: rested(5), 15, loom.dump)
+        wait_until(lambda: rested(7), 25, loom.dump)
         leases = [f for f in loom.facts() if f.kind == "lease" and f.data["thread"] == "second"]
-        pin, fallback = leases[-2:]
+        first, pin, fallback = leases[-3:]
+        assert (first.data["core"], first.data["tank"]) == ("opus", "key")
+        first_end = next(f for f in loom.facts() if f.kind == "attempt.ended"
+                         and f.data["strand"] == first.data["strand"])
+        assert first_end.data["dispositions"][0]["reason"] == "first failed attempt"
         assert (pin.data["core"], pin.data["tank"]) == ("opus", "key")
         assert fallback.data["core"] == "fable"
         reason = "seat pin failed to start: claude/opus@key: Credit balance is too low"
@@ -593,8 +615,67 @@ def test_named_molt_rests_then_failed_key_pin_falls_back_with_persons_letter(tmp
         assert {"id": ident, "outcome": "retry", "reason": "seat pin failed to start"} in ended.data["dispositions"]
 
         composer.says("next", "second", "please answer another letter")
-        wait_until(lambda: rested(6), 15, loom.dump)
+        wait_until(lambda: rested(8), 15, loom.dump)
         assert _leases(loom, "second")[-1] == ("claude", "fable")
+    finally:
+        loom.halt()
+        kill_bodies(loom)
+    assert not loom.errors
+
+
+@pytest.mark.parametrize("failures", [1, 2])
+def test_fresh_pin_retries_and_a_later_molt_recovers_the_original_letter(tmp_path, monkeypatch, failures):
+    import sys
+    from pathlib import Path
+
+    from brr.loom.runtime import usage
+    from brr.loom.runtime.project import fold
+
+    home = _home(tmp_path, monkeypatch)
+    home.fuel.write_text("100")
+    fake = Path(usage.__file__).parent / "bodies/fake/run"
+    claude = home.root / "loom/bodies/claude/run"
+    attempts = tmp_path / "opus-attempts"
+    claude.write_text(
+        f"#!{sys.executable}\nimport os, sys\nfrom pathlib import Path\n"
+        "if sys.argv[2] == 'opus':\n"
+        f"    attempts = Path({str(attempts)!r})\n"
+        "    with attempts.open('a') as log: log.write('start\\n')\n"
+        f"    if len(attempts.read_text().splitlines()) <= {failures}:\n"
+        "        sys.exit('startup refused')\n"
+        f"os.execv({str(fake)!r}, [{str(fake)!r}, *sys.argv[1:]])\n"
+    )
+    self_repo = home.root / "self"
+    (self_repo / "threads/second/seat").write_text("body: claude/opus\n")
+    git(self_repo, "add", "threads/second/seat")
+    git(self_repo, "commit", "-m", "Pin a fresh thread")
+
+    loom = Loom(home.root)
+    composer = _Composer(loom.home)
+
+    def rested(count):
+        facts = loom.facts()
+        return (sum(f.kind == "lease" and f.data["thread"] == "second" for f in facts) == count
+                and "second" not in fold(facts).holder)
+
+    loom.start()
+    try:
+        ident = composer.says("original", "second", "please answer this later")
+        wait_until(lambda: rested(2), 25, loom.dump)
+        ends = [f.data for f in loom.facts() if f.kind == "attempt.ended" and f.data["thread"] == "second"]
+        assert ends[0]["dispositions"][0]["reason"] == "first failed attempt"
+        if failures == 1:
+            assert ends[1]["cause"] == "idle"
+            assert _leases(loom, "second") == [("claude", "opus")] * 2
+        else:
+            assert ends[1]["dispositions"][0]["reason"] == "failure message owed to author"
+            assert ident not in {f.id for f in mail(home.root, loom.facts(), "second")}
+            composer.says("switch", "second", "/molt claude/fable")
+            wait_until(lambda: rested(3), 15, loom.dump)
+            lease = next(f for f in reversed(loom.facts()) if f.kind == "lease" and f.data["thread"] == "second")
+            assert lease.data["core"] == "fable"
+            assert ident in (loom.home.room(lease.data["strand"]) / "port/wake.md").read_text()
+        assert ident not in {f.id for f in mail(home.root, loom.facts(), "second")}
     finally:
         loom.halt()
         kill_bodies(loom)

@@ -37,7 +37,7 @@ BRIEFING = f"""You hold this seat between letters. A wake returns you to work yo
 HANDOFF = (
     "- Choose an engine at each handoff using the fuel readings and the person's initiative share. "
     "Use `send --spend` to pick by configured spend order within that share, or `send --body` to name the engine. "
-    "Your own successor runs on `molt --body <shell/core> --reason \"<why>\"`; `runtime body` lists the choices. "
+    "Your own successor runs on `molt --body <shell/core> --reason \"<why>\"`; `runtime body` lists the choices. Add `--stay` to keep that body on later wakes. "
     "Keep judgement and replies to the person here.\n"
 )
 

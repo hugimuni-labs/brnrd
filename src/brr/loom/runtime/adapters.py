@@ -903,14 +903,18 @@ def failed_at_start(data):
             and classify_failure(detail=evidence.get("tail")) not in {HOST_SUSPENDED, TRANSPORT_ERROR})
 
 
-def _pin_fallback(facts, thread, pin, source):
-    """Use completed sessions as evidence, keeping a failed pin out of later wakes."""
-    from .ledger import kind_facts
+def _pin_fallback(facts, thread, pin, source, ending=None):
+    """Two consecutive startup failures on the pin make its last working alternative eligible."""
+    from .ledger import LedgerView, kind_facts
 
+    history = (facts.seat_history.get(thread, ()) if isinstance(facts, LedgerView)
+               else kind_facts(facts, "lease", "attempt.ended"))
     ends = {}
-    failed_pin = None
+    if ending is not None:
+        ends[(ending["strand"], ending["gen"])] = ending
+    failures = []
     completed = None
-    for fact in reversed(kind_facts(facts, "lease", "attempt.ended")):
+    for fact in reversed(history):
         data = fact.data
         if data.get("thread") != thread:
             continue
@@ -923,24 +927,23 @@ def _pin_fallback(facts, thread, pin, source):
             continue
         tank = data.get("tank") or ("key" if data.get("body_source") == "API credits" else "")
         choice = (data["shell"], data["core"], tank)
-        if choice == pin and failed_pin is None:
+        finished = (ended.get("cause") in {"idle", "stopped", "reincarnated", "settled"}
+                    and (ended.get("code") in (None, 0) or ended.get("evidence", {}).get("reads")))
+        if choice == pin and len(failures) < 2:
             if data.get("body_source") == source:
                 if not failed_at_start(ended):
                     return None
-                failed_pin = ended
-            elif ended.get("cause") in {"idle", "settled"} and ended.get("code") == 0:
-                # A successful explicit retry proves the same body and tank again.
+                failures.append(ended)
+            elif finished:
                 return None
-        if completed is None and choice != pin and ended.get("cause") in {"idle", "stopped", "reincarnated", "settled"}:
-            if ended.get("code") in (None, 0) or ended.get("evidence", {}).get("reads"):
-                completed = choice
-        if failed_pin is not None and completed is not None:
-            tail = " ".join(str(failed_pin.get("evidence", {}).get("tail") or "").split())
-            why = tail or f"exit {failed_pin.get('code')}"
+        if completed is None and choice != pin and finished:
+            completed = choice
+        if len(failures) == 2 and completed is not None:
+            last = failures[0]
+            tail = " ".join(str(last.get("evidence", {}).get("tail") or "").split())
+            why = tail or f"exit {last.get('code')}"
             shell, core, tank = completed
             return shell, core, f"{PIN_FALLBACK}: {body_label(*pin)}: {why}", tank
-    if failed_pin is not None:
-        raise ValueError(f"{PIN_FALLBACK}: {body_label(*pin)}; no completed session to fall back to")
     return None
 
 
