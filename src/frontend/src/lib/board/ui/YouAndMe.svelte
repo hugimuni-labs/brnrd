@@ -380,7 +380,11 @@
 				<Thumbs {letter} files={queued?.files} />
 				{#if queued}
 					<div class="chat-queue">
-						<span role="status">{queued.held || 'Not sent yet · kept on this device'}</span>
+						<span role="status"
+							>{queued.held ||
+								b.outboxFailures.get(queued.id) ||
+								'Not sent yet · kept on this device'}</span
+						>
 						<button
 							type="button"
 							disabled={b.activeSend === queued.id}

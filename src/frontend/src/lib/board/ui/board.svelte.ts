@@ -1042,6 +1042,7 @@ export class Board {
 	// The durable queue owns delivery. The editor mirrors its current press until acknowledgment;
 	// typing detaches a new draft, so a second offline press never replaces the first.
 	outbox = $state<Queued[]>([]);
+	outboxFailures = new SvelteMap<string, string>();
 	#owner = '';
 	#draining = false;
 	#outboxAttempt = 0;
@@ -1089,6 +1090,7 @@ export class Board {
 		this.keep();
 	}
 	async #finishQueued(q: Queued) {
+		this.outboxFailures.delete(q.id);
 		const mirrored = this.#mirror(q);
 		await removeQueued(q.owner, q.id);
 		this.outbox = this.outbox.filter((x) => x.id !== q.id);
@@ -1141,7 +1143,7 @@ export class Board {
 		try {
 			await navigator.locks.request('board.outbox:' + this.#owner, async () => {
 				const q = (await readQueued(this.#owner)).find((entry) => entry.id === id);
-				if (q?.held) await keepQueued({ ...q, held: undefined });
+				if (q?.held) await keepQueued({ ...q, held: undefined, renewedFiles: false });
 			});
 			await this.resumeOutbox();
 		} catch {
@@ -1262,10 +1264,11 @@ export class Board {
 					break;
 				}
 				traceSend(step, this.#outboxAttempt);
-				if (this.#mirror(q))
-					this.sendError = offline()
-						? 'offline: not sent yet, trying again'
-						: 'not sent yet, trying again';
+				const status = offline()
+					? 'offline: not sent yet, trying again'
+					: 'not sent yet, trying again';
+				this.outboxFailures.set(q.id, status);
+				if (this.#mirror(q)) this.sendError = status;
 				this.#retryOutbox();
 				break;
 			} finally {
