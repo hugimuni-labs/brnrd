@@ -1,5 +1,6 @@
 """Seek checkpoint reads: tail harmony, late facts, fallbacks and resume."""
 from dataclasses import asdict
+import hashlib
 import json
 import pytest
 
@@ -121,6 +122,80 @@ def test_changed_prefix_or_missing_file_invalidates_checkpoint(tmp_path):
     path.unlink()
     with pytest.raises(Fallback):
         load_views(home)
+
+
+def test_views_jsonl_non_checkpoint_row_is_folded_and_late_row_falls_back(tmp_path):
+    """A foreign row written into views.jsonl must never be skipped.
+
+    The first checkpoint records views.jsonl in its own frontier at the byte
+    its batch starts (zero on a new file); a non-checkpoint row appended after
+    it is folded (newer clock) or invalidates the checkpoint (late clock), as
+    the full fold sees it. Checkpoint payloads themselves stay unparsed.
+    """
+    from brr.loom.runtime.checkpoint import (VIEW_PROJECTIONS, VIEW_THREADS,
+                                             VIEW_WISHES, find_checkpoint)
+    home = Home(tmp_path, install='aaaa')
+    write_rows(home, initial_rows())
+    Checkpointer(home).step(force=True)
+    views = home.facts_dir() / 'views.jsonl'
+    for view in (VIEW_WISHES, VIEW_THREADS, VIEW_PROJECTIONS):
+        found = find_checkpoint(home, (view,))
+        own = [e for e in found['data']['frontier'] if e[0] == 'aaaa/views.jsonl']
+        assert own == [['aaaa/views.jsonl', 0, 0, hashlib.sha256(b'').hexdigest()]], (view, own)
+    assert load_views(home)['checkpoint']['tail_facts'] == 0
+    fresh = Fact(kind='wish.read', by='strand:s-work', id='wish.read:views',
+                 hlc=(20, 0, 'aaaa'), at='2026-01-01T00:00:20+00:00',
+                 data={'wish': 'w-work', 'reading': 'from views.jsonl', 'by': 'resident', 'gen': 2})
+    with views.open('a') as handle:
+        handle.write(json.dumps(fresh.row(), sort_keys=True, separators=(',', ':')) + '\n')
+    loaded = load_views(home)
+    same_wishes(loaded['wishes'].to_wishes(), full_views(home))
+    assert loaded['wishes'].to_wishes()['w-work'].reads[-1]['reading'] == 'from views.jsonl'
+    assert loaded['checkpoint']['tail_facts'] == 1
+    # A second batch records the file's then-current end, not zero.
+    end_first = views.stat().st_size
+    publisher = Checkpointer(home)
+    publisher.step(force=True)  # fresh checkpointer replays the whole ledger
+    found = find_checkpoint(home, (VIEW_WISHES,))
+    own = [e for e in found['data']['frontier'] if e[0] == 'aaaa/views.jsonl']
+    assert len(own) == 1 and own[0][1] == end_first and own[0][2] == 256
+    # A late non-checkpoint row in views.jsonl (older than the checkpoint's
+    # high-water clock) raises Fallback instead of being dropped.
+    late = Fact(kind='wish.read', by='strand:s-work', id='wish.read:late-in-views',
+                hlc=(1, 0, 'aaaa'), at='2026-01-01T00:00:01+00:00',
+                data={'wish': 'w-work', 'reading': 'late in views', 'by': 'resident', 'gen': 1})
+    with views.open('a') as handle:
+        handle.write(json.dumps(late.row(), sort_keys=True, separators=(',', ':')) + '\n')
+    with pytest.raises(Fallback):
+        load_views(home)
+    assert any(f.id == 'wish.read:late-in-views' for f in LedgerReader().refresh(home))
+
+
+def test_views_jsonl_without_frontier_entry_is_read_not_skipped(tmp_path):
+    """Legacy or hand-made checkpoints carry no views.jsonl frontier entry."""
+    from brr.loom.runtime.checkpoint import find_checkpoint, VIEW_WISHES
+    home = Home(tmp_path, install='aaaa')
+    write_rows(home, initial_rows())
+    Checkpointer(home).step(force=True)
+    views = home.facts_dir() / 'views.jsonl'
+    stripped = []
+    for line in views.read_text().splitlines():
+        row = json.loads(line)
+        if row.get('kind') == 'view.checkpoint':
+            row['data']['frontier'] = [e for e in row['data']['frontier']
+                                       if e[0] != 'aaaa/views.jsonl']
+        stripped.append(json.dumps(row, sort_keys=True, separators=(',', ':')))
+    views.write_text('\n'.join(stripped) + '\n')
+    found = find_checkpoint(home, (VIEW_WISHES,))
+    assert all(e[0] != 'aaaa/views.jsonl' for e in found['data']['frontier'])
+    fresh = Fact(kind='wish.read', by='strand:s-work', id='wish.read:unseen-views',
+                 hlc=(20, 0, 'aaaa'), at='2026-01-01T00:00:20+00:00',
+                 data={'wish': 'w-work', 'reading': 'unseen views', 'by': 'resident', 'gen': 2})
+    with views.open('a') as handle:
+        handle.write(json.dumps(fresh.row(), sort_keys=True, separators=(',', ':')) + '\n')
+    loaded = load_views(home)
+    same_wishes(loaded['wishes'].to_wishes(), full_views(home))
+    assert loaded['wishes'].to_wishes()['w-work'].reads[-1]['reading'] == 'unseen views'
 
 
 def test_checkpointer_incremental_after_compaction_matches_oracle(tmp_path):

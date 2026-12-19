@@ -204,6 +204,30 @@ def _parse_tail(raw: bytes, skip_checkpoints: bool = False):
     return facts
 
 
+def _tail_from_handle(handle, skip_checkpoints=True):
+    """Read complete lines from an open binary handle, streaming one at a time.
+
+    With ``skip_checkpoints`` a ``view.checkpoint`` row is recognized and
+    dropped without parsing its payload blobs, so reading the checkpoint rows
+    a frontier points at costs only their bytes; any other row, including one
+    written into ``views.jsonl`` after the checkpoint by another writer, is
+    parsed and returned. A trailing line without its newline is incomplete
+    and ignored.
+    """
+    facts = []
+    for raw in handle:
+        if not raw.endswith(b"\n"):
+            break
+        if not raw.strip():
+            continue
+        if skip_checkpoints and raw.rstrip(b"\n").rstrip().endswith(_CHECKPOINT_SUFFIX):
+            parsed = _parse_checkpoint_line(raw[:-1])
+            if parsed is not None and parsed[0].get("kind") == "view.checkpoint":
+                continue
+        facts.append(Fact.from_row(renamed(json.loads(raw))))
+    return facts
+
+
 _BLOB_FIELDS = ("wishes_rows", "wishes_state", "wishes_index", "wishes_small", "wishes_zlib", "projections_zlib")
 
 
@@ -324,10 +348,6 @@ def read_tail(home, data):
         rel = path.relative_to(root).as_posix()
         seen_paths.add(rel)
         entry = frontier.get(rel)
-        if entry is None and path.name == "views.jsonl":
-            # Only view.checkpoint rows are written here and they are skipped
-            # below; reading the whole file would copy the checkpoint payloads.
-            continue
         offset = entry[0] if entry else 0
         try:
             with path.open("rb") as handle:
@@ -343,16 +363,17 @@ def read_tail(home, data):
                         # without its tail hash was not written by our reader.
                         raise Fallback(f"no continuity hash for {rel}")
                     handle.seek(offset)
-                raw = handle.read()
+                # No file is skipped for having no frontier entry: an unseen
+                # views.jsonl may hold a non-checkpoint row a foreign writer
+                # appended after the checkpoint. Checkpoint rows themselves
+                # are dropped while streaming, payloads never parsed.
+                tail_facts.extend(_tail_from_handle(handle))
         except OSError as exc:
             raise Fallback(f"cannot read {rel}: {exc}") from exc
-        tail_facts.extend(_parse_tail(raw, skip_checkpoints=True))
     for rel, (offset, _tail_len, _sha) in frontier.items():
         if offset > 0 and rel not in seen_paths:
             raise Fallback(f"frontier file disappeared: {rel}")
     for fact in tail_facts:
-        if fact.kind == "view.checkpoint":
-            continue
         if max_key is not None and _order_tuple(fact) <= max_key:
             raise Fallback(f"late fact {fact.id}")
         if fact.id in missing:
@@ -733,6 +754,39 @@ def _ask_stub(wid: str, row: dict):
             1 if reads else 0]
 
 
+def _checkpoint_frontier(home, frontier, install):
+    """The frontier a checkpoint fact carries, including its own fact file.
+
+    ``views.jsonl`` gets its exact end just before this batch is appended, so
+    even the very first checkpoint records where its own rows begin. A reader
+    then verifies the bytes before that offset, streams past the checkpoint
+    rows (payloads never parsed) and folds any other row in the file, whether
+    written before or after the checkpoint. Without the entry an unseen
+    ``views.jsonl`` could hide a non-checkpoint row appended later.
+    """
+    rel = f"{install}/views.jsonl"
+    path = home.facts_dir() / "views.jsonl"
+    end, tail = 0, b""
+    try:
+        with path.open("rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            end = handle.tell()
+            if end:
+                tail_len = min(TAIL, end)
+                handle.seek(end - tail_len)
+                tail = handle.read(tail_len)
+                if len(tail) != tail_len:
+                    end, tail = 0, b""
+    except OSError:
+        end, tail = 0, b""
+    own = [rel, end, len(tail), hashlib.sha256(tail).hexdigest()]
+    entries = [list(entry) for entry in (frontier or [])
+               if not (isinstance(entry, list) and entry and entry[0] == rel)]
+    entries.append(own)
+    entries.sort(key=lambda row: row[0] if row and isinstance(row[0], str) else "")
+    return entries
+
+
 def build_checkpoint_facts(home, tstate, wstate, *, frontier, max_order_value,
                            missing, next_check=None, pstate=None):
     """Serialize the two v3 checkpoint facts from the current view states.
@@ -784,7 +838,7 @@ def build_checkpoint_facts(home, tstate, wstate, *, frontier, max_order_value,
     install = home.install_id()
     common = {
         "version": COMPACT_VERSION,
-        "frontier": frontier or [],
+        "frontier": _checkpoint_frontier(home, frontier, install),
         "max_order": max_order_value,
         "missing": list(missing or ()),
     }
