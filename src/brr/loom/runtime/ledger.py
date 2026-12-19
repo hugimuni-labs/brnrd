@@ -786,7 +786,7 @@ class WriterIndex:
             stamps[path] = (stamp, offset + len(complete))
         self.existing, self.clocks, self.stamps = existing, clocks, stamps
 
-def next_hlc(self, install):
+    def next_hlc(self, install):
         ms = int(time.time() * 1000)
         best_ms, counter = self.clocks.get(install, (-1, -1))
         return (ms, 0, install) if ms > best_ms else (best_ms, counter + 1, install)

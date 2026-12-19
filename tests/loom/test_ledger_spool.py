@@ -1,5 +1,6 @@
 """The spool acknowledges committed facts and survives uncertain completion."""
 import json
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -431,7 +432,17 @@ def test_checkpoint_failure_does_not_stop_fact_commit(tmp_path, monkeypatch):
         stored = append(home, Fact(kind='note', by='loom:aaaa', id='still-committed'))
         assert stored in read_facts(home)
         assert writer.error is None
-        assert 'view-checkpoint: failed: ValueError: bad view hint' in (home.root / 'loom/loom.log').read_text()
+        # The receipt is written before the checkpoint runs, so the failing
+        # checkpoint logs asynchronously after the commit it cannot stop.
+        log = home.root / 'loom/loom.log'
+        expected = 'view-checkpoint: failed: ValueError: bad view hint'
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and not (log.is_file() and expected in log.read_text()):
+            time.sleep(0.02)
+        assert expected in log.read_text()
+        second = append(home, Fact(kind='note', by='loom:aaaa', id='still-commits'))
+        assert second in read_facts(home)
+        assert writer.error is None
     finally:
         writer.close()
 

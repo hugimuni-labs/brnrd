@@ -192,7 +192,10 @@ def test_impossible_router_window_does_not_silently_abandon_messages(root):
     config.write_text("router_ttl = 0.2\nmax_skew = 0.2\nmargin = 0.1\n")
     original = inject_letter(root, to="thread:work", body="begin")
     with running(root) as loom:
-        reach(lambda: any(f.kind == "router.renewed" for f in loom.facts()), loom)
+        # Heartbeats are replaceable state in router-renewal.json, read through
+        # snapshots(home) as the board does, not always a ledger row.
+        from brr.loom.runtime.renewals import snapshots
+        reach(lambda: any(f.kind == "router.renewed" for f in snapshots(loom.home)), loom)
         wait_until(lambda: answered(loom, original), 2, loom.dump)
 
 
