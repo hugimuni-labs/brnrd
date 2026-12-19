@@ -20,7 +20,8 @@ def test_idle_exact_command_selects_body_before_routing(tmp_path, monkeypatch, t
     try:
         wait_until(lambda: _leases(loom, "second"), 10, loom.dump)
         lease = next(f for f in loom.facts() if f.kind == "lease" and f.data["thread"] == "second")
-        assert (lease.data["shell"], lease.data["core"], lease.data["body_source"]) == ("claude", core, "wake word")
+        source = "continue command" if text.startswith(("/molt", "reincarnate")) else "wake word"
+        assert (lease.data["shell"], lease.data["core"], lease.data["body_source"]) == ("claude", core, source)
         assert ident not in {f.id for f in mail(home.root, loom.facts(), "second")}
         assert (home.root / "self/threads/second/seat").read_text() == "body: spare/y\n"
     finally:
@@ -525,6 +526,75 @@ def test_wake_word_refuses_codex_core_on_a_chatgpt_login(tmp_path, monkeypatch):
         assert "Codex on a ChatGPT login refuses the model 'core'" in refused.data["body"]
         assert "Nothing was started" in refused.data["body"]
         assert _leases(loom, "second") == []
+    finally:
+        loom.halt()
+        kill_bodies(loom)
+    assert not loom.errors
+
+
+def test_named_molt_rests_then_failed_key_pin_falls_back_with_persons_letter(tmp_path, monkeypatch):
+    import sys
+    from pathlib import Path
+
+    from brr.loom.runtime import usage
+    from brr.loom.runtime.project import fold
+
+    home = _home(tmp_path, monkeypatch)
+    home.fuel.write_text("100")
+    claude = home.root / "loom/bodies/claude"
+    (claude / "tanks").write_text("plan\nnative\nkey env=ANTHROPIC_API_KEY\n")
+    with (home.root / "loom/config.toml").open("a") as stream:
+        stream.write('\ncredit_key = "env: TANK_KEY"\n')
+    monkeypatch.setenv("TANK_KEY", "sk-test-key")
+    fake = Path(usage.__file__).parent / "bodies/fake/run"
+    (claude / "run").write_text(
+        f"#!{sys.executable}\nimport os, sys\n"
+        "if sys.argv[2] == 'opus':\n"
+        "    sys.exit('Credit balance is too low')\n"
+        f"os.execv({str(fake)!r}, [{str(fake)!r}, *sys.argv[1:]])\n"
+    )
+    self_repo = home.root / "self"
+    (self_repo / "threads/second/seat").write_text("body: claude/opus@key\n")
+    git(self_repo, "add", "threads/second/seat")
+    git(self_repo, "commit", "-m", "Seat second on the key tank")
+
+    loom = Loom(home.root)
+    composer = _Composer(loom.home)
+
+    def rested(count):
+        facts = loom.facts()
+        return (sum(f.kind == "lease" and f.data["thread"] == "second" for f in facts) == count
+                and "second" not in fold(facts).holder)
+
+    loom.start()
+    try:
+        composer.says("molt", "second", "okay molt to fable")
+        wait_until(lambda: rested(1), 15, loom.dump)
+        composer.says("later", "second", "another question after resting")
+        wait_until(lambda: rested(2), 15, loom.dump)
+        assert _leases(loom, "second") == [("claude", "fable")] * 2
+
+        # An explicit one-shot wake clears the continuation, exposing the pin.
+        composer.says("one-shot", "second", "wake claude/fable")
+        wait_until(lambda: rested(3), 15, loom.dump)
+        ident = composer.says("arrival", "second", "please answer this letter")
+        wait_until(lambda: rested(5), 15, loom.dump)
+        leases = [f for f in loom.facts() if f.kind == "lease" and f.data["thread"] == "second"]
+        pin, fallback = leases[-2:]
+        assert (pin.data["core"], pin.data["tank"]) == ("opus", "key")
+        assert fallback.data["core"] == "fable"
+        reason = "seat pin failed to start: claude/opus@key: Credit balance is too low"
+        assert reason in fallback.data["body_source"]
+        wake = loom.home.room(fallback.data["strand"]) / "port/wake.md"
+        assert reason in wake.read_text()
+        assert ident in wake.read_text()
+        ended = next(f for f in loom.facts() if f.kind == "attempt.ended"
+                     and f.data["strand"] == pin.data["strand"])
+        assert {"id": ident, "outcome": "retry", "reason": "seat pin failed to start"} in ended.data["dispositions"]
+
+        composer.says("next", "second", "please answer another letter")
+        wait_until(lambda: rested(6), 15, loom.dump)
+        assert _leases(loom, "second")[-1] == ("claude", "fable")
     finally:
         loom.halt()
         kill_bodies(loom)

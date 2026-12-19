@@ -555,7 +555,9 @@ def fall_down(home, choice: tuple[str, str], usable) -> tuple[str, str]:
 #: seat file, or a person's wake word / continue command. A dry plan on such a
 #: seat keeps its model on the body's key tank before any other body's plan;
 #: a default or a preference falls to another body's plan first.
-PINNED_SOURCES = frozenset({"this thread's seat pin", "wake word", "continue command"})
+SEAT_PIN = "this thread's seat pin"
+PIN_FALLBACK = "seat pin failed to start"
+PINNED_SOURCES = frozenset({SEAT_PIN, "wake word", "continue command"})
 
 
 def pinned_body(source: str | None) -> bool:
@@ -890,6 +892,55 @@ def prefer(home, role: str, body: str | None) -> None:
     atomic_write(path, "\n".join(lines) + "\n" if lines else "")
 
 
+def failed_at_start(data):
+    evidence = data.get("evidence", {})
+    return (data.get("cause") == "failed" and not evidence.get("home_failure")
+            and not evidence.get("core_limit")
+            and not evidence.get("reads")
+            and not any(value is not None for value in (evidence.get("first_word_s") or {}).values()))
+
+
+def _pin_fallback(facts, thread, pin, source):
+    """Use completed sessions as evidence, keeping a failed pin out of later wakes."""
+    from .ledger import kind_facts
+
+    ends = {}
+    failed_pin = None
+    completed = None
+    for fact in reversed(kind_facts(facts, "lease", "attempt.ended")):
+        data = fact.data
+        if data.get("thread") != thread:
+            continue
+        key = (data.get("strand"), data.get("gen"))
+        if fact.kind == "attempt.ended":
+            ends[key] = data
+            continue
+        ended = ends.get(key)
+        if ended is None:
+            continue
+        tank = data.get("tank") or ("key" if data.get("body_source") == "API credits" else "")
+        choice = (data["shell"], data["core"], tank)
+        if choice == pin and failed_pin is None:
+            if data.get("body_source") == source:
+                if not failed_at_start(ended):
+                    return None
+                failed_pin = ended
+            elif ended.get("cause") in {"idle", "settled"} and ended.get("code") == 0:
+                # A successful explicit retry proves the same body and tank again.
+                return None
+        if completed is None and choice != pin and ended.get("cause") in {"idle", "stopped", "reincarnated", "settled"}:
+            if ended.get("code") in (None, 0) or ended.get("evidence", {}).get("reads"):
+                completed = choice
+        if failed_pin is not None and completed is not None:
+            tail = " ".join(str(failed_pin.get("evidence", {}).get("tail") or "").split())
+            why = tail or f"exit {failed_pin.get('code')}"
+            shell, core, tank = completed
+            return shell, core, f"{PIN_FALLBACK}: {body_label(*pin)}: {why}", tank
+    if failed_pin is not None:
+        raise ValueError(f"{PIN_FALLBACK}: {body_label(*pin)}; no completed session to fall back to")
+    return None
+
+
 def resolve_seat(home, facts, thread: str, default=("fake", "haiku"), text=None):
     """``(shell, core, source, tank)``: one precedence rule, with a readable receipt of the winning setting."""
     from .config import load_config
@@ -901,17 +952,24 @@ def resolve_seat(home, facts, thread: str, default=("fake", "haiku"), text=None)
     if continued:
         return continued[0], continued[1], "continue command", continued[2]
     seat = _api_credit_return(home, facts, thread)
-    if seat:
-        return seat[0], seat[1], seat[2], ""
     if text is None:
         text = seat_text(home, thread)
     pinned = next((value for key, value in reversed(list(_entries(text))) if key == "body"), None)
     if pinned:
         shell, core, tank = parse_choice(pinned)
+        boot = (*seat, "") if seat and not tank else _tank_boot(home, shell, core, SEAT_PIN, tank)
+        boot_shell, boot_core, source, boot_tank = boot
+        if source != "back on the plan":
+            effective_tank = "key" if source == "API credits" else boot_tank
+            fallback = _pin_fallback(facts, thread, (boot_shell, boot_core, effective_tank), source)
+            if fallback:
+                return fallback
         reason = core_refusal(shell, core) or check_tank(home, shell, tank)
         if reason:
             raise ValueError(f"seat body {pinned!r}: {reason}; fix threads/{thread}/seat on self main")
-        return _tank_boot(home, shell, core, "this thread's seat pin", tank)
+        return boot
+    if seat:
+        return (*seat, "")
     found = _preferences(home)[1]
     roles = [thread, "inbox"] if thread == home.main_thread() else [thread]
     for role in [*roles, "default"]:

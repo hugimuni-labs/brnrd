@@ -871,6 +871,10 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
     from .drafts import summary as drafts_summary
     if line := drafts_summary(facts, strand):
         part += "\n" + line + "\n"
+    from .adapters import PIN_FALLBACK
+    source = str(lease.data.get("body_source") or "") if lease else ""
+    if source.startswith(PIN_FALLBACK):
+        part += f"\n{source}.\n"
     core_path = room / "port" / "core.md"
     occasion = _build_wake(home, strand, gen, clone, thread, rows, part, owed_path, part_path,
                            repo_file, core_path)
@@ -1828,6 +1832,19 @@ def _end_attempt(home, facts, strand, thread, gen, code, letters, cause, failure
                thread=repair_thread)
     auth_block = None
     lease = fact_for(facts, "lease", strand, gen)
+    from .adapters import PIN_FALLBACK, SEAT_PIN, body_pinned, failed_at_start
+    source = lease.data.get("body_source") if lease else None
+    pinned = source == SEAT_PIN or (
+        source == "API credits" and body_pinned(home, thread, lease.data["shell"], lease.data["core"])
+    )
+    pin_start_failure = bool(
+        pinned and not limit
+        and (cause == "failed" or (cause == "idle" and code not in (0, None)))
+        and failed_at_start({"cause": "failed", "evidence": {
+            "home_failure": failure_origin == "home", "reads": reads, "first_word_s": first_word_s}})
+    )
+    if pin_start_failure:
+        cause = "failed"
     if (failure_kind == AUTH_ERROR and failure_origin != "home" and lease
             and lease.data["shell"] == "claude"
             and re.search(r"oauth|not (?:logged in|authenticated)|login required|failed to authenticate", tail, re.I)):
@@ -1848,6 +1865,15 @@ def _end_attempt(home, facts, strand, thread, gen, code, letters, cause, failure
             if author.startswith(("p-", "person:")) and channel:
                 _start_failed_notice(home, facts, thread, gen, letter, channel)
             continue
+        if pin_start_failure and author.startswith(("p-", "person:")):
+            channel = channels.get(ident)
+            if channel:
+                notice(home, facts, "start-failed", f"{thread}:{ident}",
+                       "The pinned body couldn't start." + _body_origin(facts, strand, gen),
+                       "Your message stays queued on this thread.",
+                       about=letter, channel=channel, passive=True)
+            dispositions.append({"id": ident, "outcome": "retry", "reason": PIN_FALLBACK})
+            continue
         if auth_block:
             dispositions.append({"id": ident, "outcome": "retry", "reason": "Claude Code login"})
             continue
@@ -1858,7 +1884,7 @@ def _end_attempt(home, facts, strand, thread, gen, code, letters, cause, failure
             dispositions.append({"id": ident, "outcome": "retry", "reason": cause})
             continue
         failures = sum(f.kind == "attempt.ended" and f.data.get("cause") == "failed"
-                       and any(d.get("id") == ident and d.get("reason") != "home-caused failure"
+                       and any(d.get("id") == ident and d.get("reason") not in {"home-caused failure", PIN_FALLBACK}
                                for d in f.data.get("dispositions", ())) for f in facts)
         if author.startswith(("p-", "person:")) and failures == 0 and failure_kind != AUTH_ERROR:
             dispositions.append({"id": ident, "outcome": "retry", "reason": "first failed attempt"})
@@ -2440,6 +2466,12 @@ def _wake_letter(home, facts, thread, leased, letter, channel, *, parked=True, h
     """
     chosen = letter.data.get("wake")
     text = str(letter.data.get("body", "")).strip()
+    # A direct instruction can name a Claude alias, just as "continue on" can.
+    molt_to = re.fullmatch(r"(?:okay\s+)?molt to ([\w./@-]+)", text, re.IGNORECASE)
+    if molt_to and not chosen:
+        from brr.runner_cores import CLAUDE_ALIASES
+        label = molt_to[1].lower()
+        text = f"/molt claude/{label}" if label in CLAUDE_ALIASES else f"/molt {label}"
     continuation = CONTINUE.fullmatch(text) if not chosen else None
     said = WAKE.fullmatch(f"wake {chosen}" if chosen else text)
     ident = f"{letter.id}#wake" if chosen else letter.id
@@ -2455,7 +2487,8 @@ def _wake_letter(home, facts, thread, leased, letter, channel, *, parked=True, h
     else:
         named = _wake_body(home, facts, thread, leased, said)
     disposition = {"id": ident, "outcome": "done"}
-    restart = not chosen and bool(re.match(rf"/?{MOLT_COMMAND}(?:\s|$)", text, re.IGNORECASE))
+    molt = not chosen and bool(re.match(rf"/?{MOLT_COMMAND}(?:\s|$)", text, re.IGNORECASE))
+    restart = molt
     # A named tank that differs from the tank paying now is a switch even on the
     # same shell and core (plan to key, key back to plan).
     if (not isinstance(named, str) and named[:2] == leased and named[2]
@@ -2478,9 +2511,10 @@ def _wake_letter(home, facts, thread, leased, letter, channel, *, parked=True, h
         if restart:
             disposition["restart"] = True
     if not isinstance(named, str) and (continuation or said[1]):
-        # A named wake clears the preference but still selects only one lease.
+        # A named molt continues on that body. A named wake selects one lease
+        # and clears the standing continuation.
         # Keep this separate from "body", which requests an immediate wake.
-        disposition.update(thread=thread, continuation=label if continuation else None)
+        disposition.update(thread=thread, continuation=label if continuation or molt else None)
     try:
         facts.append(_record(home, "letter.disposed", {"dispositions": [disposition]},
                              f"letter.disposed:{ident}"))
