@@ -3447,17 +3447,21 @@ html.phone-board body {
 	}
 }
 
-/* A thumb needs 44 by 44 on the corner mark; the mark itself keeps its size. The area reaches down and to both sides,
-   never above the mark: the mark already sits on the composer's top edge. */
-@media (max-width: 799px) {
-	.brd #compose .say-expand::after {
-		content: '';
-		position: absolute;
-		left: 50%;
+@media (max-width: 799px), (pointer: coarse) {
+	.brd #compose .say-expand {
 		top: 0;
 		width: 44px;
 		height: 44px;
-		transform: translateX(-50%);
+	}
+	.brd #compose .say-wrap:has(.say-expand) textarea {
+		padding-right: 56px;
+	}
+	.brd #compose .to-thread,
+	.brd #compose .to-body,
+	.brd #compose > button,
+	.brd #resident .seat-conversation {
+		min-height: 44px;
+		min-width: 44px;
 	}
 }
 /* The thread's wish on top, one line until tapped; under a letter, what it changed on the wish; a pick lights

@@ -227,7 +227,8 @@
 		margin: 0;
 	}
 	.list-heading .order-toggle {
-		min-height: 28px;
+		min-height: 44px;
+		min-width: 44px;
 		color: #555;
 		font-size: 11px;
 		text-decoration: underline;

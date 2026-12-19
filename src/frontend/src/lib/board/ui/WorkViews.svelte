@@ -2,15 +2,20 @@
 	import { page } from '$app/state';
 	import { replaceState } from '$app/navigation';
 	import { onMount, untrack } from 'svelte';
-	import { allCalls, answered } from '../calls.ts';
+	import { allCalls, answered, callKey } from '../calls.ts';
 	import { attemptLines } from '../overview.ts';
-	import type { Call, Goal, GoalAsk } from '../types.ts';
+	import type { Call, Goal, GoalAsk, Letter } from '../types.ts';
 	import { board } from './board.svelte.ts';
 	import { wishWord } from '../item.ts';
 	import { mark } from '../../marks.ts';
 	import Ref from './Ref.svelte';
+	import AskButtons from './AskButtons.svelte';
+	import { placesOrder } from '../focus.ts';
 
-	let { view = $bindable(null) }: { view: 'goals' | 'needs' | 'ready' | null } = $props();
+	let {
+		view = $bindable(null),
+		openConversation
+	}: { view: 'goals' | 'needs' | 'ready' | null; openConversation: () => void } = $props();
 	const b = board();
 	const calls = $derived(
 		allCalls(b.model?.threads ?? []).filter((call) => !call.stale && !answered(call, b.pending))
@@ -23,7 +28,40 @@
 		{ id: 'ready', label: 'To judge', count: reviews.length }
 	] as const);
 	let selectedCall = $state<Call | null>(null);
-	const target = $derived(page.url.searchParams.get('delivery'));
+	const ranked = $derived(placesOrder(b.lists, !!b.model?.yours));
+	const lead = $derived(ranked.find(({ call }) => call.kind === 'ask'));
+	let askTarget = $state<string | null>(null);
+	let conversationLetter = $state.raw<Letter>();
+	const conversationHead = $derived(b.model?.conversation?.at(-1));
+	const newestInboxLetter = $derived(
+		b.letters.findLast(
+			(letter) => !letter.person && !letter.notice && letter.threads?.includes('inbox')
+		)
+	);
+	const latestLetter = $derived(
+		conversationLetter && (!newestInboxLetter || conversationLetter.at >= newestInboxLetter.at)
+			? conversationLetter
+			: newestInboxLetter
+	);
+	$effect(() => {
+		const head = conversationHead;
+		if (!view || !head) return;
+		let current = true;
+		void b.store.conversationPage(head[0]).then(
+			(letters) => {
+				if (!current) return;
+				const incoming = letters.findLast((letter) => !letter.person && !letter.notice);
+				if (incoming) conversationLetter = incoming;
+			},
+			() => {
+				// Keep the last available letter while a changed page is unavailable.
+			}
+		);
+		return () => {
+			current = false;
+		};
+	});
+	let target = $state<string | null>(null);
 	const historical = $derived.by((): Call | undefined => {
 		if (!target) return;
 		for (const wish of b.model?.wishes ?? []) {
@@ -40,7 +78,19 @@
 				};
 		}
 	});
-	const selected = $derived(target ? historical || selectedCall : selectedCall);
+	const selected = $derived(
+		target
+			? (reviews.find((call) => call.delivery_id === target) ?? historical ?? selectedCall)
+			: askTarget
+				? (asks.find((call) => call.wish === askTarget) ?? selectedCall)
+				: selectedCall
+	);
+	const selectedThread = $derived(
+		b.model?.wishes.find((wish) => wish.wish === selected?.wish)?.thread ??
+			ranked.find(({ call }) => selected && callKey(call) === callKey(selected))?.thread ??
+			'inbox'
+	);
+	const askReceipt = $derived(selected?.kind === 'ask' ? b.askReceipt(selected.wish) : '');
 	const current = $derived(
 		selected &&
 			calls.find(
@@ -66,10 +116,10 @@
 	// waiting on that wish's current delivery, or the wish's history when nothing waits. A cold load's first
 	// model is not loaded: the calls ride on the thread parts, so resolving then opens the bead and never
 	// looks again.
-	const linkedWish = page.url.searchParams.get('wish');
+	let linkedWish = $state<string | null>(null);
 	let linkResolved = false;
 	$effect(() => {
-		if (linkResolved || !linkedWish || target || !b.model || b.model.partial) return;
+		if (linkResolved || !linkedWish || target || askTarget || !b.model || b.model.partial) return;
 		linkResolved = true;
 		const review = reviews.find((call) => call.wish === linkedWish && call.delivery_id);
 		untrack(() => {
@@ -80,16 +130,25 @@
 	});
 
 	onMount(() => {
+		const url = new URL(location.href);
+		askTarget = url.searchParams.get('ask');
+		target = url.searchParams.get('delivery');
+		linkedWish = url.searchParams.get('wish');
 		if (target) view = 'ready';
+		else if (askTarget) view = 'needs';
 	});
 
 	function select(call: Call | null) {
 		selectedCall = call;
-		const url = new URL(page.url);
-		if (call?.delivery_id) url.searchParams.set('delivery', call.delivery_id);
+		const url = new URL(location.href);
+		askTarget = call?.kind === 'ask' ? call.wish : null;
+		target = call?.delivery_id ?? null;
+		if (askTarget) url.searchParams.set('ask', askTarget);
+		else url.searchParams.delete('ask');
+		if (target) url.searchParams.set('delivery', target);
 		else url.searchParams.delete('delivery');
 		// eslint-disable-next-line svelte/no-navigation-without-resolve -- change only the current page's query
-		if (url.href !== page.url.href) replaceState(url, page.state);
+		if (url.href !== location.href) replaceState(url, page.state);
 	}
 
 	function openAsk(ask: GoalAsk) {
@@ -141,6 +200,17 @@
 	}
 </script>
 
+{#if lead}
+	<button
+		type="button"
+		class="current-decision"
+		onclick={() => {
+			view = 'needs';
+			select(lead.call);
+		}}>Current decision · {lead.call.line}</button
+	>
+{/if}
+
 <nav aria-label="Work views" class:idle={!view}>
 	{#each views as item (item.id)}
 		<button
@@ -154,6 +224,12 @@
 </nav>
 
 {#if view}
+	<div class="review-conversation">
+		<div role="status">
+			{#if latestLetter?.body}<span>Latest letter · {latestLetter.body}</span>{/if}
+		</div>
+		<button type="button" onclick={openConversation}>Conversation</button>
+	</div>
 	<section aria-label={views.find((item) => item.id === view)?.label}>
 		<button type="button" onclick={() => switchView(null)}>‹ Board</button>
 		{#if !b.model}
@@ -205,6 +281,9 @@
 					{b.model.goals ? 'No active goals.' : 'Goals are unavailable from this board connection.'}
 				</p>
 			{/each}
+		{:else if askTarget && !selected}
+			<h2>Decision unavailable</h2>
+			<p>This ask is no longer waiting for a decision.</p>
 		{:else if target && !selected}
 			<h2>Delivery unavailable</h2>
 			<p>This board has no record of the linked delivery.</p>
@@ -216,6 +295,14 @@
 				}}>‹ {view === 'needs' ? 'Asks' : 'To judge'}</button
 			>
 			<h2>{selected.line}</h2>
+			{#if selected.why}<p>{selected.why}</p>{/if}
+			{#if selected.rec}<p><strong>Recommendation</strong> · {selected.rec}</p>{/if}
+			{#if selected.letter}
+				<p>Evidence · <Ref ref={selected.letter} /></p>
+				{#if b.model.byId.get(selected.letter)?.body}
+					<blockquote>{b.model.byId.get(selected.letter)?.body}</blockquote>
+				{/if}
+			{/if}
 			{#if selected.blocks}<p><strong>Holds up</strong> · {selected.blocks}</p>{/if}
 			{#if selected.next}<p><strong>Next</strong> · {selected.next}</p>{/if}
 			{#if selected.meanwhile?.length}
@@ -232,22 +319,32 @@
 				<button type="button" onclick={() => b.openThing(selected!.parent!)}>Related work</button>
 			{/if}
 			{#if selected.result}<p>{selected.result}</p>{/if}
-			{#if selected.ref}<p><Ref ref={selected.ref} /></p>{/if}
+			{#if selected.ref && selected.ref !== selected.letter}<p><Ref ref={selected.ref} /></p>{/if}
+			{#if selected.steps?.length}
+				<ol>
+					{#each selected.steps as step, index (index)}
+						<li><pre>{step}</pre></li>
+					{/each}
+				</ol>
+			{/if}
 			<button type="button" onclick={() => b.openThing(selected!.wish)}>Wish history</button>
-			{#if current && (view === 'needs' || current.delivery_id)}
+			{#if askReceipt}
+				<p role="status">{askReceipt}</p>
+			{:else if current?.kind === 'ask'}
+				<AskButtons call={current} thread={selectedThread} />
+			{:else if current?.delivery_id}
 				<button
 					type="button"
 					disabled={b.sending.has(current.wish)}
-					onclick={() =>
-						b.answer(current!.wish, view === 'needs' ? 'done' : 'agree', current!.delivery_id)}
+					onclick={() => b.answer(current!.wish, 'agree', current!.delivery_id)}
 				>
-					{view === 'needs' ? 'Done' : 'Accept'}
+					Accept
 				</button>
 				<button
 					type="button"
 					onclick={() => {
 						b.answer(current!.wish, 'correct', current!.delivery_id);
-					}}>{view === 'needs' ? 'Reply with details' : 'Correct'}</button
+					}}>Correct</button
 				>
 			{:else if current}
 				<p>Review actions require an updated board connection.</p>
@@ -273,12 +370,40 @@
 {/if}
 
 <style>
+	.current-decision {
+		max-width: calc(100% - 2rem);
+		margin: 0.25rem 1rem;
+		align-self: flex-start;
+		text-align: left;
+		overflow-wrap: anywhere;
+	}
+	.review-conversation {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
+		padding-inline: 1rem;
+		border-bottom: 1px solid #ddd;
+	}
+	.review-conversation [role='status'] {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: 0.875rem;
+	}
+	section :global(.ask-buttons button),
+	section :global(button.ref) {
+		min-height: 44px;
+		min-width: 44px;
+	}
 	.attempt[data-attempt='overdue'] {
 		font-weight: 600;
 	}
 	nav {
 		display: flex;
 		gap: 0.5rem;
+		flex-wrap: wrap;
 		padding: 0.4rem 1rem;
 		border-bottom: 1px solid #aaa;
 	}
@@ -303,6 +428,11 @@
 		overflow: auto;
 		padding: 1rem;
 		font-size: 14px;
+	}
+	blockquote,
+	pre {
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
 	}
 	h2 {
 		margin-block: 1rem;

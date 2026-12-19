@@ -304,9 +304,8 @@
 	// thread that took the chat's place (under 1200 px), where that thread's dot is lit.
 	const desk = $derived(!narrow && view === 'board' && !workView);
 	const resident = $derived(residentText(b.model?.presence, b.model?.fuel));
-	const conversationOpen = $derived(!!page.state.conversation && !workView && view === 'board');
+	const conversationOpen = $derived(!!page.state.conversation && view === 'board');
 	const openConversation = () => {
-		workView = null;
 		if (!page.state.conversation) pushState('', { ...page.state, conversation: true });
 	};
 	const closed = $derived(residentClosed(b.model?.presence, b.model?.fuel));
@@ -712,7 +711,7 @@
 <div
 	class="brd"
 	bind:this={boardElement}
-	class:sheet-open={(!!b.sheet || conversationOpen) && !workView}
+	class:sheet-open={conversationOpen || (!!b.sheet && !workView)}
 	data-partial={b.model?.partial ? '1' : undefined}
 >
 	<header>
@@ -844,7 +843,7 @@
 		</div>
 	{/if}
 	{#if view === 'board'}
-		<WorkViews bind:view={workView} />
+		<WorkViews bind:view={workView} {openConversation} />
 		<div hidden={!!workView} class="board-columns">
 			<main id="board" bind:this={main} onscrollcapture={scrolled} onscrollend={phoneColumn}>
 				{#if !b.model}<div class="empty">{b.error || 'loading the board'}</div>{:else}<RenderScope
