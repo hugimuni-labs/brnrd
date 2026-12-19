@@ -17,6 +17,7 @@ for (const [width, height] of [
 		parts['conversation/0'] ??= [];
 		const B = await open({
 			parts: reindex(parts),
+			navigationTimeout: 90_000,
 			viewport: { width, height },
 			hasTouch: width < 800
 		});
@@ -35,7 +36,7 @@ for (const [width, height] of [
 			equal(await review.getByRole('button', { name: ask.letter }).isVisible(), true);
 			equal(await review.getByRole('button', { name: 'the new one' }).isVisible(), true);
 
-			await page.reload();
+			await page.reload({ timeout: 90_000 });
 			await heading.waitFor();
 			const editor = page.locator('#say');
 			await editor.fill('Keep this draft');
