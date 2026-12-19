@@ -63,24 +63,31 @@ def _onboarding_tree(found: dict) -> set[str]:
 
 
 def fresh_local(home, facts, known: set[str] | None = None):
-    """``(channel, person_wrote)`` when this is a fresh home with a local page door, else None.
+    """``(channel, person_wrote, person_from)`` when this is a fresh home with a local page door, else None.
 
     Fresh is read from the ledger: no lease or body has run; the only letters
     are a person's first and this module's own; and every wish belongs to
     setup's onboarding tree. An existing letter of any other kind, an ask of
     the person's own, or any body start makes the home established.
+    ``person_from`` is the channel the person's first letter came from, when
+    the ledger names it, so the notice never calls another door the page.
     """
     from .ledger import kind_facts
     from .wishes import _person, told
     if kind_facts(facts, "lease") or kind_facts(facts, "body.started"):
         return None
     person_wrote = False
+    person_from = None
     for letter in kind_facts(facts, "letter"):
         ident = str(letter.data.get("id") or letter.id)
         if _own_letter(ident):
             continue
         if _person(letter):
-            person_wrote = True
+            if not person_wrote:
+                person_wrote = True
+                place = letter.data.get("place")
+                to = str(letter.data.get("to") or "")
+                person_from = str(place) if place else (to if to.startswith("channel:") else None)
             continue
         return None
     if known is None:
@@ -94,7 +101,7 @@ def fresh_local(home, facts, known: set[str] | None = None):
     allowed = _onboarding_tree(found)
     if not all(wish.id in allowed for wish in found.values()):
         return None
-    return channel, person_wrote
+    return channel, person_wrote, person_from
 
 
 def first_wake_pending(home, facts) -> bool:
@@ -129,10 +136,16 @@ def welcome_text(home) -> str:
     return "\n\n".join(parts)
 
 
-def _first_wake_text(channel: str, person_wrote: bool) -> tuple[str, str]:
+def _first_wake_text(channel: str, person_wrote: bool, person_from: str | None = None) -> tuple[str, str]:
     if person_wrote:
+        if person_from == channel:
+            where = f"the person wrote first on their local page ({channel})"
+        elif person_from:
+            where = f"the person wrote first at {person_from}, not on the local page ({channel})"
+        else:
+            where = "the person wrote first"
         what = (
-            f"welcome: the person wrote first on their local page ({channel}). Their letter is in this "
+            f"welcome: {where}. Their letter is in this "
             "wake; your reply to it is the greeting, so there is no separate welcome to send. "
             "The onboarding questions from core/onboarding.md are on the board as asks; raise them "
             "when they fit."
@@ -160,10 +173,10 @@ def observe_welcome(home, facts, armed: bool):
     fresh = fresh_local(home, facts, known)
     if fresh is None:
         return facts
-    channel, person_wrote = fresh
+    channel, person_wrote, person_from = fresh
     from .loom import notice
     if not person_wrote and welcome_id(channel) not in known:
         notice(home, facts, WELCOME_KIND, channel, welcome_text(home), "", channel=channel)
-    what, can = _first_wake_text(channel, person_wrote)
+    what, can = _first_wake_text(channel, person_wrote, person_from)
     notice(home, facts, FIRST_WAKE_KIND, "local-page", what, can, thread=home.main_thread())
     return facts

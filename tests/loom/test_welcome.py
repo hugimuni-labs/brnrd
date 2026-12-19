@@ -10,7 +10,6 @@ from brr.loom.runtime.ledger import append, inject_letter, read_facts
 from brr.loom.runtime.port import parse_frontmatter
 from brr.loom.runtime.selfrepo import init_self
 from test_lifecycle import bodies
-from test_wake import cli
 from test_wishes import command, ledger  # noqa: F401  (ledger is a fixture)
 from _step import Loom, home_with_install, kill_bodies, wait_until, write_thread
 
@@ -153,6 +152,7 @@ for letter in owed:
     assert "wrote first" in notice_lines["body"] and "no separate welcome" in notice_lines["body"]
     stored = [f for f in read_facts(home) if f.id == welcome.first_wake_id()]
     assert len(stored) == 1 and "brnrd runtime send --help" in stored[0].data["body"]
+    assert "wrote first on their local page (channel:web/local)" in stored[0].data["body"]
     rows = chat_rows(home)
     bodies_shown = [row["body"] for row in rows]
     assert sum("Hello — I'm brnrd." in body for body in bodies_shown) == 1
@@ -201,11 +201,11 @@ def test_an_existing_ask_outside_onboarding_makes_a_home_established(tmp_path):
 def test_send_help_writes_nothing_and_an_intentional_short_reply_still_sends(ledger):  # noqa: F811
     home, seat = ledger
     before = [(f.kind, f.id) for f in read_facts(home)]
+    assert any(f.kind == "lease" for f in read_facts(home))  # the fixture ledger --room below resolves to
     out = seat / "port/out"
     before_files = sorted(p.name for p in out.glob("*")) if out.is_dir() else []
-    helped = cli(["send", "--help"])
-    assert helped.returncode == 0, helped.stderr
-    assert "--re" in helped.stdout and "--chatter" in helped.stdout
+    helped = command(home, seat, "send", "--help")
+    assert "--re" in helped and "--chatter" in helped
     assert [(f.kind, f.id) for f in read_facts(home)] == before
     after_files = sorted(p.name for p in out.glob("*")) if out.is_dir() else []
     assert after_files == before_files == []
@@ -217,3 +217,71 @@ def test_send_help_writes_nothing_and_an_intentional_short_reply_still_sends(led
     assert len(files) == 1
     fm = parse_frontmatter(files[0].read_text())
     assert fm["body"].strip() == "ok" and fm["chatter"] == letter
+
+
+def test_a_restart_between_the_page_welcome_and_the_first_wake_notice_writes_each_once(tmp_path, monkeypatch):
+    monkeypatch.delenv("BRNRD_LOOM_PASS", raising=False)  # pass due and armed: the first wake is still the welcome
+    home = fresh_home(tmp_path)
+    set_value(home.root, "pass_hour", 0)
+    # The tick that wrote the page welcome died before the first-wake notice; only that notice is missing.
+    from brr.loom.runtime.loom import notice
+    seeded = notice(home, read_facts(home), welcome.WELCOME_KIND, "channel:web/local",
+                    welcome.welcome_text(home), "", channel="channel:web/local")
+    assert seeded is True
+    wel_id = welcome.welcome_id("channel:web/local")
+    ids = {f.id for f in read_facts(home)}
+    assert wel_id in ids and welcome.first_wake_id() not in ids
+    assert welcome.first_wake_pending(home, read_facts(home))
+    marker = tmp_path / "first-wake.json"
+    bodies(home.root, f'''import json, sys
+from pathlib import Path
+from brr.loom.runtime.fakebody import Ctx
+ctx = Ctx(Path(sys.argv[1]))
+owed = ctx.owed()
+marker = Path({str(marker)!r})
+if not marker.exists():
+    marker.write_text(json.dumps([{{"id": l.id, "body": l.body}} for l in owed]))
+for letter in owed:
+    ctx.send("thread:inbox", note="read", re=letter.id)
+''')
+    loom = Loom(home.root)
+    loom.start()
+    try:
+        wait_until(marker.exists, 20, loom.dump)
+        first_wake = json.loads(marker.read_text())
+        assert not any(row["body"].startswith("pass:") for row in first_wake), first_wake
+        assert any(row["body"].startswith("welcome:") for row in first_wake), first_wake
+    finally:
+        loom.halt()
+        kill_bodies(loom)
+    assert not loom.errors, loom.errors
+    facts = read_facts(home)
+    welcomes = [f for f in page_letters(home) if f.id.startswith("loom/welcome-")]
+    assert [f.id for f in welcomes] == [wel_id]
+    notices = [f for f in facts if f.kind == "letter" and f.id == welcome.first_wake_id()]
+    assert len(notices) == 1
+    assert "already on the page" in notices[0].data["body"]
+    assert "brnrd runtime send --help" in notices[0].data["body"]
+
+
+def test_a_first_letter_on_another_connector_is_not_described_as_the_local_page(tmp_path):
+    from brr.loom.runtime.connector import ingest
+    home = fresh_home(tmp_path)
+    set_value(home.root, "connectors", ["web=web", "mine=fake"])
+    (home.root / "self/people/ada/channels.toml").write_text('channels = ["web:local", "mine:ada"]\n')
+    ingest(home, "mine", dict(id="m1", kind="letter", to="channel:mine/ada", **{"from": "mine:ada"},
+                              body="Hello from chat", thread="inbox"), [])
+    facts = read_facts(home)
+    person = [f for f in facts if f.kind == "letter" and f.data.get("from") == "person:ada"]
+    assert len(person) == 1 and person[0].data.get("place") == "channel:mine/ada"
+    assert welcome.local_page(home) == "channel:web/local"
+    assert welcome.fresh_local(home, facts) == ("channel:web/local", True, "channel:mine/ada")
+    welcome.observe_welcome(home, facts, True)
+    facts = read_facts(home)
+    assert not [f for f in facts if f.id.startswith("loom/welcome-")]  # the reply to the letter is the greeting
+    stored = [f for f in facts if f.kind == "letter" and f.id == welcome.first_wake_id()]
+    assert len(stored) == 1
+    body = stored[0].data["body"]
+    assert "the person wrote first at channel:mine/ada, not on the local page (channel:web/local)" in body
+    assert "wrote first on their local page" not in body
+    assert "no separate welcome" in body
