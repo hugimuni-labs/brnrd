@@ -192,6 +192,9 @@ KEYS: tuple[Key, ...] = (
         "contested: a holder that cannot reach lease_remote keeps routing unless a peer's "
         "ledger moved there in the last 10 minutes; strict: it stops at the end of its ttl.",
         choices=("contested", "strict")),
+    Key("run_limit", "count", 4,
+        "How many brnrd runtime run commands one thread may have in flight before another is "
+        "refused; 0: no limit."),
     Key("heavy_limit", "count", 1,
         "How many heavy local commands (see heavy) may run at once on this machine, across "
         "every room, home and engine of this OS user; the rest wait in line and say what they wait "
