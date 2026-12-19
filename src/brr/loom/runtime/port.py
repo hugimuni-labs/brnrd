@@ -325,6 +325,14 @@ def _letter_lines(letter: Fact, reply: str, compact: bool,
     # The file is the letter's content: it sits under the text, before the conversation tail.
     lines.extend(f"  {attachment}" for attachment in attachments)
     lines.extend(f"  {line}" for line in context.splitlines())
+    if not compact and is_channel(reply):
+        from .dispositions import is_person
+        if is_person(letter):
+            lines.append(
+                '  Acknowledge with send --ack --re <letter> --to <reply> '
+                '--wish <id>|new:"<outcome>" [--need "<requirement>" --says "<source>"]; '
+                'repeat --wish for each outcome and use --answer <ask> for an explicit answer.'
+            )
     return lines
 
 
@@ -784,7 +792,7 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
                may_deliver: bool = False, page: tuple[str, str] | None = None,
                without: str | None = None, not_answer: tuple[str, ...] | list[str] | None = None,
                notification: tuple[str, str] | None = None,
-               delivery_receipt: str | None = None) -> str:
+               delivery_receipt: str | None = None, ack: bool = False) -> str:
     """Write one letter (or note) into port/out, with the wish stamps it carries.
 
     ``receipt`` is the loom's own letter for a verified delivery (verbs_wishes): its words are
@@ -931,6 +939,24 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
     for item in asked:
         first.setdefault(item["value"], item)
     asked = list(first.values())
+    if ack:
+        if (not is_channel(to) or not re or not body.strip() or not asked
+                or any(item.get("answered") or item.get("refs") for item in asked)
+                or any((note, clean, triage, ask_for, choices, attach, page, reincarnate, budget))
+                or chatter is not None):
+            raise PortError("send --ack: use a person reply with text and wish stamps, without delivery or ask flags")
+        from .acknowledgments import resume
+        from .dispositions import is_person, letter_index
+        from .ledger import read_facts
+        incoming = letter_index(read_facts(home)).get(re)
+        if incoming is None or not is_person(incoming):
+            raise PortError("send --ack: --re must name a person letter")
+        if missing:
+            raise Missing(missing, re)
+        request = [sender, to, re, body, asked, list(not_answer or ())]
+        previous = resume(Path(room), home, request, captured)
+        if previous is not None:
+            return previous
     if opening is not None and not asked:
         raise PortError(OPEN_NEEDS_WISH)
     stem = mint(5)
@@ -1157,7 +1183,7 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
             echo.extend(f'linked {a.id}: "{a.line}"' for a in named_asks)
         try:
             refuse(facts, Path(room), links)
-            ask = None if chatter is not None else capture(
+            ask = None if ack or chatter is not None else capture(
                 facts, by="strand:" + sender, thread=sender_threads(facts).get(sender),
                 main=home.main_thread(), body=body, links=links, ask_for=ask_for,
                 choices=choices)
@@ -1192,6 +1218,10 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
             not_answer = [a for a in not_answer if a != "all"] + [a.id for a in open_asks]
             if open_asks and echo is not None:
                 echo += [f"not answering {len(open_asks)} ask(s), each stays open:", *ask_lines(open_asks)]
+            open_asks = []
+        if ack and open_asks:
+            if echo is not None:
+                echo += ["Pending review on " + re + ":", *ask_lines(open_asks)]
             open_asks = []
         if open_asks:
             missing.append((
@@ -1291,8 +1321,15 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
                     opened_for=[stamp.data["wish"] for stamp in wish_stamps],
                     wish_lines={stamp.data["wish"]: stamp.data.get("line", "") for stamp in wish_stamps},
                     may_deliver=may_deliver)
-    write_port(room, stem, text)
-    if wish_stamps:
+    if ack:
+        from .acknowledgments import resume
+        letter_id = resume(Path(room), home, request, captured, {
+            "id": letter_id, "text": text,
+            "facts": [f.row() for f in (*reopened, *wish_stamps, *need_rows)],
+        })
+    else:
+        write_port(room, stem, text)
+    if wish_stamps and not ack:
         from .ledger import append
         for fact in reopened:
             append(home, fact)

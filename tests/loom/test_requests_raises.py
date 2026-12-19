@@ -324,3 +324,62 @@ def test_recent_asks_are_ranked_by_raise_across_only_that_persons_channels(ledge
     assert rows[1] == '  w-000000000000 · thread:other · raised 5m ago · "Question 0?"'
     assert [int(row.split()[0].removeprefix("w-")) for row in rows[1:-1]] == [0, 9, 8, 7, 6, 5, 4, 3]
     assert rows[-1] == "  2 more"
+
+
+def test_ack_retries_three_sourced_outcomes_after_partial_write(ledger, monkeypatch):
+    from brr.loom.runtime import acknowledgments
+    from brr.loom.runtime.verbs_loom import _send
+
+    home, seat = ledger
+    channel(home)
+    art = person_wish(home, seat, "Revise the art")
+    command(home, seat, "send", "--to", TO, "Approve the outreach?")
+    unrelated, = asks(home)
+    command(home, seat, "send", "--to", TO, "Use the blue palette?")
+    palette = next(w for w in asks(home) if w.id != unrelated.id)
+    outgoing = command(home, seat, "send", "--to", TO, "Here is the current work.")
+    append(home, fact_from_port(sent(seat, outgoing), seat.name, 1))
+    incoming = inject_letter(
+        home.root, to="thread:work", re=outgoing,
+        body="Use the blue palette. Revise the art. Assess the rig. Find one technical user.",
+    )
+    outcomes = [(art, "Revise the art"), ("new:Assess the rig", "Assess the rig"),
+                ("new:Find one technical user", "Find one technical user")]
+    args = ["--to", TO, "--re", incoming, "--ack"]
+    for target, words in outcomes:
+        args += ["--wish", target, "--need", words, "--says", words + "."]
+    args += ["--answer", palette.id, "I have the three outcomes."]
+
+    def interrupted(home, fact):
+        if fact.kind == "wish.need":
+            raise OSError("injected ledger failure")
+        return append(home, fact)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(acknowledgments, "append", interrupted)
+        assert _send(["--room", str(seat), *args]) == 1
+    assert not any(parse_frontmatter(p.read_text()).get("re") == incoming
+                   for p in (seat / "port/out").glob("*.md"))
+    assert wishes(read_facts(home))[palette.id].answer == incoming
+
+    ack = command(home, seat, "send", *args)
+    assert command(home, seat, "send", *args) == ack
+    reply = sent(seat, ack)
+    assert "not_answer" not in reply
+    assert sum(parse_frontmatter(p.read_text()).get("re") == incoming
+               for p in (seat / "port/out").glob("*.md")) == 1
+    append(home, fact_from_port(reply, seat.name, 1))
+    path = seat / "port/out" / (ack.rsplit("/", 1)[1] + ".md")
+    path.unlink()
+    assert command(home, seat, "send", *args) == ack
+    assert not path.exists()
+
+    found = wishes(read_facts(home))
+    assert found[palette.id].answer == incoming
+    assert found[unrelated.id].open and not found[unrelated.id].answer
+    for _, words in outcomes:
+        outcome, = [w for w in found.values() if w.line == words]
+        row, = outcome.needs.values()
+        assert row["source"]["letter"] == incoming
+        assert row["state"] == "open"
+    assert not any(f.kind.startswith("grant") for f in read_facts(home))
