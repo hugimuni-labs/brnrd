@@ -650,10 +650,13 @@ class RouterState:
                     newest_molt[thread] = fact
             keep_carry = {fact.id for fact in newest_molt.values()}
             full_ends = {fact.id for fact in self.ends.values()}
+            # An embedded disposition successor letter has no row of its own in the
+            # ledger, so stripping its body would leave nothing to hydrate from.
+            embedded_ids = {fact.id for fact in self.embedded}
 
             def row_of(fact: Fact):
                 row = fact.row()
-                if fact.kind == "letter" and (
+                if fact.kind == "letter" and fact.id not in embedded_ids and (
                         fact.id in done or str(fact.data.get("id")) in done):
                     data = dict(row["data"])
                     had = "body" in data or "attachments" in data
@@ -904,6 +907,9 @@ class SharedFacts:
         self.missing: set[str] = set()
         self.tail_ids: set[str] = set()
         self.advances = 0
+        # LedgerView's revision without the router's own heartbeat: a renewal arrives
+        # in the tail but the board's inputs do not move, so it does not reassemble.
+        self.semantic_revision = 0
         self.fallback_scans = 0
         self.fell_back = False
         self.startup = None
@@ -991,6 +997,8 @@ class SharedFacts:
         self.tail_ids.add(fact.id)
         self.missing.discard(fact.id)
         self.revision += 1
+        if fact.kind != "router.renewed":
+            self.semantic_revision += 1
         if fact.kind in ("loom.degraded", "loom.recovered"):
             self._ordered_cache = None
         else:
@@ -1154,9 +1162,11 @@ class SharedFacts:
         # them would move nothing, so they do not make the snapshot late.
         unread = DROPPED - EXTRA_KINDS
         ordered = []
+        late_unread = []
         for fact in fresh:
             if best is not None and _order_tuple(fact) <= best:
                 if fact.kind in unread:
+                    late_unread.append(fact)
                     continue
                 return False
             if fact.id in self.missing:
@@ -1170,6 +1180,9 @@ class SharedFacts:
             self.frontier = frontier
             self.max_order = best
             self.advances += 1
+            if late_unread:
+                self.revision += 1
+                self.semantic_revision += 1
             return True
         for fact in fresh:
             key = _order_tuple(fact)
@@ -1197,6 +1210,8 @@ class SharedFacts:
         self.frontier = frontier
         self.max_order = best
         self.revision += 1
+        if any(f.kind != "router.renewed" for f in fresh):
+            self.semantic_revision += 1
         self.advances += 1
         return True
 
