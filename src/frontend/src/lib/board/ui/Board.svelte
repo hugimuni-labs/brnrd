@@ -689,8 +689,8 @@
 		>{/if}
 {/snippet}
 
-{#snippet composer(thread?: string, onPull?: () => void)}
-	<RenderScope name="Composer"><Composer {thread} {onPull} /></RenderScope>
+{#snippet composer(thread?: string, onPull?: () => void, chatOutbox = false)}
+	<RenderScope name="Composer"><Composer {thread} {onPull} {chatOutbox} /></RenderScope>
 {/snippet}
 
 {#snippet grip()}
@@ -917,7 +917,7 @@
 								><Ledger t={inbox} letters={[]} only={b.conversationWish} />
 							</div>{/if}
 						<ConversationSheet onTimelineLetters={(letters) => (conversationLetters = letters)} />
-						{#if desk && !conversationOpen}{@render composer()}{/if}
+						{#if desk && !conversationOpen}{@render composer(undefined, undefined, true)}{/if}
 					</section>
 				{/if}
 			</main>
@@ -935,7 +935,7 @@
 				<Face onclick={() => void openChat()} />
 			</div>
 			<ConversationSheet />
-			{@render composer(INBOX)}
+			{@render composer(INBOX, undefined, true)}
 		</section>
 	{:else if !desk && (!b.sheet || workView || view !== 'board')}
 		{@render composer(undefined, view === 'board' && !workView ? openConversation : undefined)}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isChatQueued } from '../outbox.ts';
 	import { slashChoices } from '../slash.ts';
 	import { threadColour } from '../text.ts';
 	import { board } from './board.svelte.ts';
@@ -18,8 +19,13 @@
 	// the screen. `thread` is set where the box stands under a thread (a phone's sheet, or a narrow desktop's thread
 	// column): there the thread's dot is lit until he drops it. What a message is about is a dot (rule 2): a stub and
 	// an x on the box's edge in the thread's colour, and the dot on the message, ask or title it answers.
-	let { thread, onPull }: { thread?: string; onPull?: () => void } = $props();
+	let {
+		thread,
+		onPull,
+		chatOutbox = false
+	}: { thread?: string; onPull?: () => void; chatOutbox?: boolean } = $props();
 	const b = board();
+	const shelf = $derived(chatOutbox ? b.outbox.filter((q) => !isChatQueued(q)) : b.outbox);
 	const freshCard = $derived(
 		b.fresh ? (b.lists.asks.find((c) => c.call.wish === b.fresh) ?? null) : null
 	);
@@ -521,8 +527,8 @@
 				>{/each}
 			{#if b.fileNote}<span class="file-note" role="status">{b.fileNote}</span>{/if}
 		</div>{/if}
-	{#if b.outbox.length}<section class="outbox" aria-label="Messages waiting to send">
-			{#each b.outbox as q, i (q.id)}
+	{#if shelf.length}<section class="outbox" aria-label="Messages waiting to send">
+			{#each shelf as q, i (q.id)}
 				<div class="outbox-message" role="status" data-outbox={q.id}>
 					<small>pressed {new Date(q.at).toLocaleTimeString()}</small>
 					<p>{q.held || 'not sent yet, kept on this device'}: {q.body}</p>

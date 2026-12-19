@@ -1,4 +1,5 @@
 import {
+	isChatQueued,
 	directSend,
 	keepOrSend,
 	keepQueued,
@@ -1061,7 +1062,8 @@ export class Board {
 	}
 	// What a queued message answers went with it (it holds its own copy): the next one does not carry it.
 	#releaseContext({ extra: { wish, re } }: Queued) {
-		if (re && this.replying?.id === re) this.replying = null;
+		if (this.replying && (this.replying.id === re || this.replying.id === wish))
+			this.replying = null;
 		if (!wish) return;
 		if (this.answering === wish) this.answering = null;
 		if (this.armed === wish) {
@@ -1074,7 +1076,7 @@ export class Board {
 	}
 	#restoreEditor() {
 		if (this.draft || this.attached.length) return;
-		const q = this.outbox.at(-1);
+		const q = this.outbox.findLast((entry) => !isChatQueued(entry));
 		if (!q) return;
 		this.draftId = q.id;
 		this.draft = q.body;
@@ -1132,6 +1134,18 @@ export class Board {
 			void this.#drainOutbox();
 		} catch {
 			if (this.outbox.length) this.#retryOutbox();
+		}
+	}
+	async retryQueued(id: string) {
+		if (this.activeSend === id) return;
+		try {
+			await navigator.locks.request('board.outbox:' + this.#owner, async () => {
+				const q = (await readQueued(this.#owner)).find((entry) => entry.id === id);
+				if (q?.held) await keepQueued({ ...q, held: undefined });
+			});
+			await this.resumeOutbox();
+		} catch {
+			this.sendError = 'not retried: device storage refused the change';
 		}
 	}
 	async dropQueued(id: string) {
@@ -1355,10 +1369,11 @@ export class Board {
 		const answer = this.answering,
 			armed = this.armed,
 			oldThread = this.draftThread;
+		const replyWish = this.replying?.id.startsWith('w-') ? this.replying.id : undefined;
 		const on = oldThread ?? screen,
 			// An answer to an ask replies to the letter that asked it, so the loom binds it as a reply and the chat
 			// quotes the question; else the message of mine a swipe picked.
-			re = (answer && this.askLetter(answer)) || this.replying?.id,
+			re = (answer && this.askLetter(answer)) || (replyWish ? undefined : this.replying?.id),
 			delivery_id = this.armedDelivery;
 		const verdict = aside ? {} : answer ? { wish: answer, verdict: 'agree' } : armedVerdict(armed);
 		const thread =
@@ -1409,7 +1424,8 @@ export class Board {
 										...verdict,
 										thread,
 										delivery_id: !answer && verdict.wish ? delivery_id : undefined,
-										...(re ? { re } : {})
+										...(re ? { re } : {}),
+										...(replyWish ? { wish: replyWish } : {})
 									})
 						}
 					};
@@ -1423,12 +1439,17 @@ export class Board {
 			this.outbox = [...this.outbox.filter((x) => x.id !== q.id), q];
 			this.force = false;
 			this.draftItems = this.draftItems.filter((d) => d.id !== id);
-			if (this.draftId === id && this.draft !== body) {
+			if (isChatQueued(q) && this.#mirror(q)) {
+				this.clearDraft();
+				this.attached = this.attached.filter((a) => !files.includes(a));
+			} else if (this.draftId === id && this.draft !== body) {
 				this.draftId = undefined;
 				this.#releaseContext(q);
 				this.attached = this.attached.filter((a) => !files.includes(a));
 			}
 			this.keep();
+			if (isChatQueued(q) && this.phone && !document.querySelector('.conversation-sheet'))
+				void this.go('inbox', { push: true });
 			void this.#drainOutbox();
 			return true;
 		} catch (e) {

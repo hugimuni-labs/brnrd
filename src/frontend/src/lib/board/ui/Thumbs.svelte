@@ -2,15 +2,29 @@
 	// The files a letter carried: those sent from this page by their own blob: URL, else the ledger's (after a reload,
 	// or from another device) through the server. A picture is a thumbnail that opens it, anything else a name; a
 	// picture the server cannot give shows what it was, never a bare time (the 2026-12-10 20:54Z screenshots).
+	import type { Queued } from '../outbox.ts';
+	import type { Thumb } from '../files.ts';
 	import { SvelteSet } from 'svelte/reactivity';
 	import type { Letter } from '../types.ts';
 	import { blobThumbs, thumbsFor } from '../files.ts';
 	import { BASE } from '../parts.ts';
 	import { board } from './board.svelte.ts';
-	let { letter }: { letter: Letter } = $props();
+	let { letter, files }: { letter: Letter; files?: Queued['files'] } = $props();
 	const b = board();
 	const local = $derived(b.sentFiles.size ? thumbsFor(b.sentFiles, letter.id) : []);
-	const thumbs = $derived(local.length ? local : blobThumbs(letter.blobs, BASE));
+	let queued = $state.raw<Thumb[]>([]);
+	$effect(() => {
+		const next = (files ?? []).map((file) => ({
+			url: URL.createObjectURL(new Blob([file.bytes], { type: file.type })),
+			image: file.type.startsWith('image/'),
+			name: file.name
+		}));
+		queued = next;
+		return () => next.forEach((thumb) => URL.revokeObjectURL(thumb.url));
+	});
+	const thumbs = $derived(
+		queued.length ? queued : local.length ? local : blobThumbs(letter.blobs, BASE)
+	);
 	const broken = new SvelteSet<string>();
 </script>
 

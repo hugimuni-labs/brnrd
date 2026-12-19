@@ -19,6 +19,9 @@ export type Queued = {
 	held?: string;
 	renewedFiles?: boolean;
 };
+export const isChatQueued = (q: Queued) =>
+	!q.extra.aside && (!q.extra.thread || q.extra.thread === 'inbox');
+
 const DB = 'board.outbox';
 async function database(): Promise<IDBDatabase> {
 	return new Promise((resolve, reject) => {
