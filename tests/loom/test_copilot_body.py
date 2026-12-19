@@ -435,6 +435,7 @@ def test_usage_reads_account_quota(tmp_path, monkeypatch):
     reset = "2099-01-01T00:00:00Z"
     result = {"quotaSnapshots": {
         "chat": {"tokenBasedBilling": True, "hasQuota": True, "entitlementRequests": 200,
+                 "isUnlimitedEntitlement": False,
                  "usedRequests": 0, "remainingPercentage": 99.8, "resetDate": reset},
         "completions": {"entitlementRequests": 9000},
         "premium_interactions": {"entitlementRequests": 0},
@@ -461,6 +462,9 @@ sys.stdin.buffer.read()
 
 @pytest.mark.parametrize("override", [
     {"tokenBasedBilling": False}, {"hasQuota": False}, {"unlimited": True},
+    {"isUnlimitedEntitlement": True}, {"isUnlimitedEntitlement": None},
+    {"isUnlimitedEntitlement": "false"}, {"isUnlimitedEntitlement": 0},
+    {"unlimited": "false"},
     {"entitlementRequests": 0}, {"entitlementRequests": True},
     {"remainingPercentage": 101}, {"remainingPercentage": "99.8"},
     {"resetDate": "2000-01-01T00:00:00Z"}, {"resetDate": "2099-01-01T00:00:00"},

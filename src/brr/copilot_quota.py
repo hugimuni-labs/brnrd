@@ -81,6 +81,8 @@ def credit_window(result, now):
         chat = result["quotaSnapshots"]["chat"]
         if chat["tokenBasedBilling"] is not True or chat["hasQuota"] is not True:
             return None
+        if chat.get("isUnlimitedEntitlement", False) is not False:
+            return None
         if chat.get("unlimited", False) is not False:
             return None
         total, remaining = chat["entitlementRequests"], chat["remainingPercentage"]
