@@ -358,6 +358,8 @@ def test_boundary_lists_every_cached_shell_and_park_stays_seated(tmp_path, monke
 
     lease = fact("lease", shell="grok", core="echo", thread="work")
     started = fact("body.started", pid=1, shell="grok")
+    from brr.loom.runtime import adapters
+    monkeypatch.setattr(adapters, "installed_shells", lambda home: ["grok", "claude", "codex"])
     monkeypatch.setattr(loom, "body_alive", lambda room: True)
     loom._advance_body(home, strand, "work", 1, {}, [lease, started])
     status = next(line for line in (home.room(strand) / "port/in/boundary.md").read_text().splitlines()
@@ -479,3 +481,63 @@ def test_tick_fuel_view_follows_collector_install_and_removal(tmp_path, monkeypa
         assert usage.fuel(home, shell) == f"fuel {shell} session 73%"
     with tick_inputs():
         assert usage.fuel(home, shell) == ""
+
+
+def test_resident_body_outcomes(tmp_path, monkeypatch):
+    from brr.daemon2.facts import Fact
+    from brr.loom.runtime import adapters
+    from brr.loom.runtime.ledger import LedgerView
+    from brr.loom.runtime.verbs_loom import body_lines
+
+    home = Home(tmp_path)
+    monkeypatch.setattr(adapters, "installed_shells", lambda home: ["copilot", "agy"])
+    monkeypatch.setattr(adapters, "menu_line", lambda *args, **kwargs: "")
+    import time
+    readings = tmp_path / "loom/usage"
+    readings.mkdir(parents=True)
+    for shell, window, left in [("claude", "session", 72), ("agy", "week", 96)]:
+        (readings / f"{shell}.json").write_text(json.dumps({
+            "at": time.time(), "windows": [{"name": window, "left_pct": left}],
+        }))
+    facts = LedgerView()
+
+    def add(kind, seconds, *, strand="cop", gen=1, **data):
+        by = f"strand:{strand}" if kind == "letter" else "loom:local"
+        facts.append(Fact(kind, by, {"strand": strand, "gen": gen, **data},
+                          at=f"2026-12-19T01:00:{seconds:02d}+00:00"))
+
+    def reply(seconds, *, strand="cop", gen=1):
+        add("letter", seconds, strand=strand, gen=gen,
+            **{"from": strand, "re": "inbound", "body": "An answer."})
+
+    def status():
+        return next(line for line in body_lines(home, facts, None) if line.startswith("fuel "))
+
+    add("lease", 1, shell="copilot", install=home.install_id())
+    add("lease", 2, strand="agy", shell="agy", install=home.install_id())
+    add("body.exited", 3, code=0)
+    add("lease", 4, strand="remote", shell="agy", install="another-install")
+    reply(5, strand="remote")
+    assert "agy week 96%; answer unverified" in status()
+    assert "copilot quota unavailable; answer unverified; check quota in Copilot /usage" in status()
+    assert "claude session 72%" in status()
+
+    reply(6)
+    assert "last answer 2026-12-19T01:00:06" in status()
+    add("attempt.ended", 7, cause="failed", evidence={"home_failure": True})
+    assert "blocking attempt" not in status()
+    add("attempt.ended", 8, cause="failed", evidence={})
+    assert "last blocking attempt failed 2026-12-19T01:00:08" in status()
+    assert "answered since" not in status()
+    assert "agy week 96%; answer unverified" in status()
+
+    add("lease", 9, gen=2, shell="copilot", install=home.install_id())
+    reply(10, gen=2)
+    reply(11, strand="agy")
+    before = status()
+    assert "agy week 96%; last answer 2026-12-19T01:00:11" in before
+    assert "last answer 2026-12-19T01:00:10" in before
+    assert "answered since" in before
+    assert usage.fuels(home, "", facts) == before
+    facts = LedgerView(facts)
+    assert status() == before
