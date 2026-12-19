@@ -5,7 +5,7 @@
 	import { board } from './board.svelte.ts';
 	import { CLAMP_LINES, dayLabel, timeLabel } from '../youandme.ts';
 	import { firstWords, routedLine, routedPairs } from '../routed.ts';
-	import { byAt, dated, threadColour } from '../text.ts';
+	import { byAt, dated, stepText, threadColour } from '../text.ts';
 	import Thumbs from './Thumbs.svelte';
 	import Fold from './Fold.svelte';
 	import { replyGesture } from './reply.ts';
@@ -68,6 +68,17 @@
 			})
 		)
 	);
+	// Older ask letters can exist after the call has left the board snapshot.
+	const askHeading = /^ask (w-[a-z0-9]{12,}) from \S+?: /;
+	const askId = (letter: Letter) => !letter.person && askHeading.exec(letter.body ?? '')?.[1];
+	const askLetters = $derived(
+		new Map(
+			letters.flatMap((letter) => {
+				const id = askId(letter);
+				return id ? [[id, letter] as const] : [];
+			})
+		)
+	);
 	const wishes = $derived.by(() => {
 		const ids = new Set(letters.map((letter) => letter.id));
 		const all = b.model?.wishes ?? [];
@@ -75,6 +86,7 @@
 			all.filter(
 				(wish) =>
 					wish.says?.some((say) => ids.has(say.id)) ||
+					askLetters.has(wish.wish) ||
 					(receipts.size > 0 &&
 						Array.isArray(wish.results) &&
 						wish.results.some((r) => r.delivery_id && receipts.has(r.delivery_id))) ||
@@ -85,9 +97,12 @@
 	});
 	const nodes = $derived.by(() => {
 		const ids = new Set(wishes.map((wish) => wish.wish));
+		const mail = new Set(letters.map((letter) => letter.id));
 		const calls = allCalls(b.model?.threads ?? []).filter(
 			(call) =>
 				ids.has(call.wish) ||
+				(call.kind === 'ask' &&
+					(askLetters.has(call.wish) || !!(call.letter && mail.has(call.letter)))) ||
 				(callTrace?.thread === 'inbox' && callTrace.key === callKey(call)) ||
 				!!(call.delivery_id && receipts.has(call.delivery_id))
 		);
@@ -105,8 +120,20 @@
 
 	// The letter an ask was asked in shows as the ask's own card; shown again as a plain letter it read twice (his
 	// screenshot, 2026-12-15). Only where the card is on this screen.
+	const sourceFor = (node: TimelineNode) =>
+		node.askStatus && node.wish
+			? node.askLetter
+				? (letters.find((letter) => letter.id === node.askLetter) ??
+					b.model?.byId.get(node.askLetter))
+				: askLetters.get(node.wish)
+			: undefined;
 	const askMails = $derived(
-		new Set(nodes.flatMap((n) => (n.call?.kind === 'ask' && n.call.letter ? [n.call.letter] : [])))
+		new Set(
+			nodes.flatMap((node) => {
+				const source = sourceFor(node);
+				return source ? [source.id] : [];
+			})
+		)
 	);
 	const routed = $derived(routedPairs(letters));
 	function deliveryLink(ref?: string) {
@@ -137,7 +164,11 @@
 					(letter) =>
 						!askMails.has(letter.id) && !routed.shown.has(letter.id) && !foldedReceipt(letter)
 				)
-				.map((letter) => ({ id: letter.id, at: letter.at, letter })),
+				.map((letter) => ({
+					id: letter.from_draft ? letter.from_draft + ':' + (letter.body ?? '') : letter.id,
+					at: letter.pressed_at ?? letter.at,
+					letter
+				})),
 			...routed.pairs.map((pair) => ({ id: pair.letter.id, at: pair.letter.at, routed: pair })),
 			...nodes.filter((node) => !node.letter).map((node) => ({ id: node.id, at: node.at, node })),
 			...events.filter(dated).map((event, i) => ({ id: 'event-' + i, at: event.at, event }))
@@ -151,7 +182,10 @@
 		untrack(() => {
 			folded = null;
 			if (!id || !list) return;
-			const row = list.querySelector<HTMLElement>(`[data-letter="${CSS.escape(id)}"]`);
+			const key = CSS.escape(id);
+			const row = list.querySelector<HTMLElement>(
+				`[data-letter="${key}"], [data-ask-letter="${key}"]`
+			);
 			const pane = list.closest<HTMLElement>('.messages');
 			const end = list.lastElementChild;
 			if (!row || !pane || !end) return;
@@ -161,7 +195,16 @@
 			void tick().then(() => (pane.scrollTop = pane.scrollHeight));
 		});
 	});
-	const foldAt = $derived(folded ? items.findIndex((item) => item.id === folded) : -1);
+	const foldAt = $derived(
+		folded
+			? items.findIndex(
+					(item) =>
+						item.id === folded ||
+						('letter' in item && item.letter?.id === folded) ||
+						('node' in item && item.node && sourceFor(item.node)?.id === folded)
+				)
+			: -1
+	);
 	const hidden = $derived(foldAt >= 0 ? items.length - foldAt - 1 : 0);
 	const rows = $derived(hidden ? items.slice(0, foldAt + 1) : items);
 	const opened = new SvelteSet<string>();
@@ -197,7 +240,7 @@
 	const quoted = (re: string) => {
 		const parent = answered(re);
 		const delivered = !parent?.person && receiptHeading.exec(parent?.body ?? '')?.[2];
-		const words = String(delivered || parent?.body || '')
+		const words = stepText(delivered || parent?.body || '')
 			.replace(/^ask w-[a-z0-9]{12,} from \S+?: /, '')
 			.replace(/\s+/g, ' ')
 			.trim();
@@ -205,7 +248,10 @@
 	};
 	// the letter answered, where it stands in this chat; one older than the page loaded is found by the board
 	function goTo(id: string) {
-		const row = list?.querySelector<HTMLElement>('[data-letter="' + CSS.escape(id) + '"]');
+		const key = CSS.escape(id);
+		const row = list?.querySelector<HTMLElement>(
+			`[data-letter="${key}"], [data-ask-letter="${key}"]`
+		);
 		if (!row) return void b.openThing(id, 'inbox');
 		row.scrollIntoView({ block: 'center', behavior: 'instant' });
 		b.highlight = id;
@@ -219,9 +265,8 @@
 	// a handoff: a sub-wish handed to a thread, named by its thread and linked up to the parent wish it hangs from
 	const handoffLabel = (h: { thread?: string }) => (h.thread ? `handoff → ${h.thread}` : 'handoff');
 	const parentLine = (id: string) => {
-		const line = b.model?.wishes
-			.find((w) => w.wish === id)
-			?.line.replace(/\s+/g, ' ')
+		const line = stepText(b.model?.wishes.find((w) => w.wish === id)?.line ?? '')
+			.replace(/\s+/g, ' ')
 			.trim();
 		return line ? (line.length > 60 ? line.slice(0, 59).trimEnd() + '…' : line) : id;
 	};
@@ -266,7 +311,9 @@
 			</div>
 		{:else if 'letter' in item && item.letter}
 			{@const letter = item.letter}
-			{@const open = opened.has(letter.id)}
+			{@const open = opened.has(item.id)}
+			{@const queued =
+				letter.id === letter.from_draft ? b.outbox.find((q) => q.id === letter.id) : undefined}
 			<article
 				class:his={letter.person}
 				class:open
@@ -276,6 +323,8 @@
 				class:highlight={b.highlight === letter.id}
 				class:about-on={b.replying?.id === letter.id}
 				data-letter={letter.id}
+				data-chat-message={letter.from_draft ?? letter.id}
+				data-outbox={queued?.id}
 				use:replyGesture={mine(letter) ? () => b.startReply(letter) : null}
 			>
 				{#if b.replying?.id === letter.id}<span
@@ -290,18 +339,18 @@
 					role="button"
 					tabindex="0"
 					aria-expanded={open}
-					onclick={() => String(getSelection() ?? '') || toggle(letter.id)}
+					onclick={() => String(getSelection() ?? '') || toggle(item.id)}
 					onkeydown={(e) => {
 						if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
 						e.preventDefault();
-						toggle(letter.id);
+						toggle(item.id);
 					}}
 				>
 					<!-- what it answers: its first words on the time's line, after a ↩, never a row of its own (board-lens
 					     row 1; reply-look: a ring in the gutter said nothing); a tap goes to it -->
 					<span class="at"
 						>{#if letter.re && quoted(letter.re)}<span class="when"
-								>{timeLabel(letter.at, b.now)}</span
+								>{timeLabel(letter.pressed_at ?? letter.at, b.now)}</span
 							><button
 								type="button"
 								class="quote-line"
@@ -310,11 +359,12 @@
 									e.stopPropagation();
 									goTo(answered(letter.re!)!.id);
 								}}><span class="quote-words">{quoted(letter.re)}</span></button
-							>{:else}{timeLabel(letter.at, b.now)}{/if}</span
+							>{:else}{timeLabel(letter.pressed_at ?? letter.at, b.now)}{/if}</span
 					>
 					{#if letter.body}<span class="body" class:clamp={!open}
 							>{#if letter.person}<AskLinked text={letter.body} />{:else}<Linked
-									text={letter.body}
+									text={askId(letter) ? letter.body.replace(askHeading, '') : letter.body}
+									markdown={!!askId(letter)}
 								/>{/if}</span
 						>{/if}
 					{#if long(letter.body)}<span class="more">{open ? 'Less' : 'More'}</span>{/if}
@@ -327,7 +377,29 @@
 						aria-label={'About ' + thread + ', open it'}
 						onclick={() => void b.go(thread)}
 					></button>{/if}
-				<Thumbs {letter} />
+				<Thumbs {letter} files={queued?.files} />
+				{#if queued}
+					<div class="chat-queue">
+						<span role="status"
+							>{queued.held ||
+								b.outboxFailures.get(queued.id) ||
+								'not sent yet, kept on this device'}</span
+						>
+						{#if queued.held && b.outbox[0]?.id === queued.id && b.outbox.length > 1}
+							<span>the others wait for this one</span>
+						{/if}
+						<button
+							type="button"
+							disabled={b.activeSend === queued.id}
+							onclick={() => b.retryQueued(queued.id)}>Retry</button
+						>
+						<button
+							type="button"
+							disabled={b.activeSend === queued.id}
+							onclick={() => b.dropQueued(queued.id)}>drop</button
+						>
+					</div>
+				{/if}
 				{#if letter.timing}
 					<div class="reply-time">
 						{#if letter.timing.intake_to_read === null}
@@ -344,7 +416,13 @@
 						{/if}
 					</div>
 				{/if}
-				{#if mine(letter)}<button
+				{#if askId(letter)}
+					<p class="ask-status">Status unavailable</p>
+					<button type="button" class="reply ask-reply" onclick={() => b.startReply(letter)}
+						>Reply</button
+					>
+				{/if}
+				{#if mine(letter) && !askId(letter)}<button
 						type="button"
 						class="reply-to"
 						aria-label="Reply to this message"
@@ -361,7 +439,7 @@
 								>{letter.page.name}</a
 							>
 						{/if}
-						{#if mine(letter)}<button
+						{#if mine(letter) && !askId(letter)}<button
 								type="button"
 								class="reply-link"
 								onclick={() => b.startReply(letter)}>Reply</button
@@ -372,6 +450,7 @@
 		{:else if 'node' in item && item.node}
 			{@const node = item.node}
 			{@const receipt = receipts.get(node.id)}
+			{@const askSource = sourceFor(node)}
 			{@const ref = node.result?.ref ?? node.call?.ref}
 			{@const link = node.mark.kind === 'delivery' ? deliveryLink(ref) : undefined}
 			{@const summary = node.result?.line ?? node.call?.result}
@@ -388,6 +467,11 @@
 				data-trace-node={node.id}
 				data-letter={receipts.get(node.id)?.id}
 				data-item={node.item}
+				data-ask-letter={askSource?.id}
+				class:about-on={!!node.askStatus &&
+					!!b.replying &&
+					(b.replying.id === askSource?.id || b.replying.id === node.wish)}
+				class:highlight={!!askSource && b.highlight === askSource.id}
 				class:trace-parent={trail?.parents.has(node.id)}
 				class:trace-selected={trace.selected === node.id}
 				class:trace-dim={trail && !trail.visible.has(node.id)}
@@ -409,11 +493,36 @@
 							b.now
 						)}</span
 					>
-					{node.mark.kind === 'delivery'
-						? (wishes.find((w) => w.wish === node.wish)?.line ?? receiptExtra?.title ?? node.line)
-						: node.line}
+					{#if node.mark.kind === 'ask' && !node.askStatus}Ask closed{:else if !node.askStatus}{node
+							.mark.kind === 'delivery'
+							? (wishes.find((w) => w.wish === node.wish)?.line ?? receiptExtra?.title ?? node.line)
+							: node.line}{/if}
 					{#if summary}<span class="delivery-summary">{summary}</span>{/if}
 				</button>
+				{#if node.askStatus}
+					<p class="ask-line">
+						<Linked
+							text={askSource?.body && askId(askSource)
+								? askSource.body.replace(askHeading, '')
+								: node.line}
+							markdown
+						/>
+					</p>
+					<p class="ask-status">{node.askStatus}</p>
+					{#if node.wish}
+						<button
+							type="button"
+							class="reply ask-reply"
+							onclick={() =>
+								b.startReply(
+									{ id: askSource?.id ?? node.wish!, body: stepText(node.line) },
+									askSource
+										? 'inbox'
+										: (b.model?.wishes.find((wish) => wish.wish === node.wish)?.thread ?? 'inbox')
+								)}>Reply</button
+						>
+					{/if}
+				{/if}
 				{#if node.handoff}<button
 						type="button"
 						class="handoff-parent"
@@ -455,7 +564,10 @@
 					{/if}
 					<button type="button" class="reply" onclick={() => b.startReply(receipt)}>Reply</button>
 				{/if}
-				{#if node.call}<TimelineActions call={node.call} thread="inbox" />{/if}
+				{#if node.call && (node.call.kind !== 'ask' || node.call.actionable)}<TimelineActions
+						call={node.call}
+						thread="inbox"
+					/>{/if}
 			</article>
 		{:else if 'event' in item && item.event}
 			<div class="event">
@@ -463,12 +575,45 @@
 			</div>
 		{/if}
 	{:else}
-		<p class="none">{loading ? 'Loading…' : 'No messages yet.'}</p>
+		{#if !loading}<p class="none">No messages yet.</p>{/if}
 	{/each}
 	{#if hidden}<Fold count={hidden} onopen={() => (folded = null)} />{/if}
 </div>
 
 <style>
+	.chat-queue {
+		contain: inline-size;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.5rem;
+		font-size: 0.75rem;
+	}
+	.chat-queue button {
+		min-width: 44px;
+		min-height: 44px;
+	}
+
+	.ask-line {
+		margin: 0.25rem 0;
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	.ask-status {
+		font-size: 0.75rem;
+		margin: 0.25rem 0;
+	}
+	.ask-reply {
+		min-width: 44px;
+		min-height: 44px;
+	}
+	@media (pointer: coarse), (max-width: 799px) {
+		.trace-item :global(.ask-buttons button) {
+			min-height: 44px;
+			min-width: 44px;
+		}
+	}
+
 	.receipt-extra {
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;

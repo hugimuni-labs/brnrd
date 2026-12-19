@@ -127,6 +127,17 @@ function trimUrl(url: string): string {
 		} else return url;
 	}
 }
+// Keep Markdown link labels as text and use the same URL handling as plain messages.
+export function markdownLinks(text: string): LinkRun[] {
+	const out: LinkRun[] = [];
+	let last = 0;
+	for (const match of text.matchAll(/\[([^\]\n]+)\]\((https?:\/\/[^\s]+?)\)/gi)) {
+		out.push(...links(text.slice(last, match.index)));
+		out.push({ text: match[1], href: match[2] });
+		last = match.index + match[0].length;
+	}
+	return [...out, ...links(text.slice(last))];
+}
 export function links(text: string): LinkRun[] {
 	const s = String(text ?? ''),
 		out: LinkRun[] = [];

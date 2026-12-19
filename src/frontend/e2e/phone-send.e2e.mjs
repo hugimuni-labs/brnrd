@@ -416,7 +416,13 @@ test('T16 outbox rows say their state once', async () => {
 		await press(B, 'first words');
 		const rows = B.page.locator('[data-outbox]');
 		await rows.first().waitFor();
-		ok((await rows.first().innerText()).includes('not sent yet, kept on this device: first words'));
+		const status = rows.first().getByRole('status');
+		ok((await status.count()) === 1, 'state is shown once');
+		ok((await status.innerText()).includes('not sent yet'), 'queued state is visible');
+		ok(
+			await rows.first().getByText('first words', { exact: true }).isVisible(),
+			'the same bubble holds its text'
+		);
 		await shot('outbox-waiting');
 		refuse = true;
 		await rows.filter({ hasText: 'test refusal' }).waitFor({ timeout: 20000 });
