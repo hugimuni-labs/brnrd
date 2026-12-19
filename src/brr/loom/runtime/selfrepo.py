@@ -1452,7 +1452,8 @@ def floor_refusal(home, facts=None, *, repo=None, tip: str | None = None, extra=
 def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
              loom_part: Path | None = None, repos: Path | None = None,
              core: Path | None = None, stdout=None, stderr=None,
-             recipe: Path | None = None, sizes: Path | None = None) -> int:
+             recipe: Path | None = None, sizes: Path | None = None,
+             facts=None) -> int:
     """Run the self recipe and add the loom briefing and thread wishes within the wake budget.
 
     With ``core``, a recipe that knows ``LOOM_CORE`` writes the core there and
@@ -1499,7 +1500,8 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
         from .lifecycle import main_snapshot
         main = main_snapshot(home)
         rows = main.get(thread, {}).get("plan_rows") or ()
-        facts = read_facts(home)
+        if facts is None:
+            facts = read_facts(home)
         from .wishes import wishes as fold_wishes
         told_wishes = fold_wishes(facts)
         section = wake_wishes(facts, thread, rows, told=told_wishes)

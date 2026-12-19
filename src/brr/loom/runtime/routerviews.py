@@ -34,7 +34,7 @@ import heapq
 import json
 import threading
 
-from brr.daemon2.facts import Fact
+from brr.daemon2.facts import Fact, union
 
 from .ledger import renamed, strand_of
 from .project import Fold, _destination, is_notice, lease_accepted
@@ -477,24 +477,96 @@ class RouterState:
             return ident in self.raw_by_id
 
     def letter_body_ok(self, fact: Fact) -> bool:
-        """False when a serialized-and-reloaded letter lost its body."""
-        if fact.kind != "letter" or not _letter_lacks_body(fact):
+        """False when this stored letter's body was omitted at serialization
+        (the reader can restore it lazily with :meth:`hydrate_letter`)."""
+        if fact.kind != "letter":
             return True
-        return fact.id not in self.stripped and str(fact.data.get("id")) not in self.stripped
+        if "body" in (fact.data or {}):
+            return True
+        return fact.id not in self.stripped
+
+    def hydrate_letter(self, fact: Fact, home):
+        """Restore a stripped historical letter's body by reading its ledger row.
+
+        Only settled letters lose their body in the checkpoint; a reader that
+        still needs the words (a board page, a quoted notice) calls this. The
+        row is located by its deterministic fact filename, read once, and its
+        body/attachments are put back in place. If the row cannot be found, or
+        no home was given, :class:`BodyMissing` is raised rather than serving a
+        letter with no text.
+        """
+        with self.lock:
+            if fact.kind != "letter" or "body" in (fact.data or {}):
+                return fact
+            if fact.id not in self.stripped:
+                return fact
+            if home is None:
+                raise BodyMissing(
+                    f"letter {fact.id} body was omitted at checkpoint and no home was given to read it")
+            from .ledger import fact_filename
+            try:
+                name = fact_filename(fact)
+            except ValueError:
+                name = None
+            folder = home.facts_dir()
+            first = []
+            if name:
+                first = sorted(folder.glob("*/" + name))
+                if not first and (folder / name).exists():
+                    first = [folder / name]
+            needle = fact.id.encode()
+
+            def search(paths):
+                for path in paths:
+                    try:
+                        with path.open("rb") as handle:
+                            for line in handle:
+                                if not line.endswith(b"\n") or needle not in line:
+                                    continue
+                                try:
+                                    row = json.loads(line)
+                                except ValueError:
+                                    continue
+                                if row.get("id") != fact.id or row.get("kind") != "letter":
+                                    continue
+                                full = Fact.from_row(renamed(row))
+                                if "body" in full.data:
+                                    fact.data["body"] = full.data["body"]
+                                if "attachments" in full.data:
+                                    fact.data["attachments"] = full.data["attachments"]
+                                self.stripped.discard(fact.id)
+                                return True
+                    except OSError:
+                        continue
+                return False
+
+            if search(first):
+                return fact
+            # A fixture or legacy file may hold the row under another filename.
+            seen = set(first)
+            rest = sorted(list(folder.glob("*/*.jsonl")) + list(folder.glob("*.jsonl")))
+            if search(path for path in rest if path not in seen):
+                return fact
+            raise BodyMissing(f"letter {fact.id} body was omitted at checkpoint and not found in the ledger")
 
     # ------------------------------------------------------------- persistence
     def to_data(self) -> dict:
         with self.lock:
             done = set(self.handled) | self.sent_keys
 
+            stripped_ids: set[str] = set()
+
             def row_of(fact: Fact):
                 row = fact.row()
                 if fact.kind == "letter" and (
                         fact.id in done or str(fact.data.get("id")) in done):
                     data = dict(row["data"])
+                    had = "body" in data or "attachments" in data
                     data.pop("body", None)
                     data.pop("attachments", None)
                     row["data"] = data
+                    if had or fact.id in self.stripped:
+                        stripped_ids.add(fact.id)
                 return row
 
             embedded_pos = {f.id: i for i, f in enumerate(self.embedded)}
@@ -505,6 +577,11 @@ class RouterState:
                     accepted_order.append(index)
                 elif fact.id in embedded_pos:
                     accepted_order.append(-1 - embedded_pos[fact.id])
+            routes_out = [row_of(f) for f in self.routes.values()]
+            ends_out = [row_of(f) for f in self.ends.values()]
+            bodies_out = [row_of(f) for f in self.bodies.values()]
+            rows_out = [row_of(f) for f in self.raw]
+            embedded_out = [row_of(f) for f in self.embedded]
             return {
                 "version": VERSION,
                 "newest": self.newest,
@@ -513,9 +590,9 @@ class RouterState:
                 "writers": dict(self.writers),
                 "shown": {str(s): sorted(ids) for s, ids in self.shown.items()},
                 "channel_replies": dict(self.channel_replies),
-                "routes": [row_of(f) for f in self.routes.values()],
-                "ends": [row_of(f) for f in self.ends.values()],
-                "bodies": [row_of(f) for f in self.bodies.values()],
+                "routes": routes_out,
+                "ends": ends_out,
+                "bodies": bodies_out,
                 "activity": dict(self.activity),
                 "boundary": dict(self.boundary),
                 "origin_parents": {str(k): [[int(o), str(i)] for o, i in v]
@@ -534,14 +611,14 @@ class RouterState:
                 "origin_order": self.origin_order,
                 "published": sorted(self.published),
                 "sent_keys": sorted(self.sent_keys),
-                "stripped": sorted(i for i in done),
+                "stripped": sorted(stripped_ids),
                 "latest_install": dict(self.latest_install),
-                "rows": [row_of(f) for f in self.raw],
+                "rows": rows_out,
                 # Accepted order as indexes: >= 0 into rows, < 0 into embedded
                 # (a disposition's embedded successor letter). Accepted facts of
                 # derived-only kinds are rebuilt by their own view, not stored.
                 "accepted": accepted_order,
-                "embedded": [row_of(f) for f in self.embedded],
+                "embedded": embedded_out,
             }
 
     @classmethod
@@ -646,15 +723,25 @@ class SharedFacts:
     never silent.
     """
 
-    def __init__(self, router: RouterState, *, threads=None, wishes=None, projections=None):
+    def __init__(self, router: RouterState, *, threads=None, wishes=None, projections=None,
+                 home=None):
         self.router = router
         self.threads = threads
         self.wishes = wishes
         self.projections = projections
+        self.home = home
         self.cache: dict = {}
         self.revision = 0
         self._local: set[str] = set()
         self.reads = {"iter": 0, "reversed": 0, "kind": 0}
+        # Resume position shared by every view (one checkpoint set + one tail sca).
+        self.frontier = None
+        self.max_order = None
+        self.missing: set[str] = set()
+        self.tail_ids: set[str] = set()
+        self.advances = 0
+        self.fallback_scans = 0
+        self.startup = None
 
     # ------------------------------------------------------------- list-like
     def __iter__(self):
@@ -674,16 +761,63 @@ class SharedFacts:
             raise ValueError(f"{fact.id} is not in the compact ledger")
         return position
 
+    def extend(self, facts) -> None:
+        for fact in facts:
+            self.append(fact)
+
     def append(self, fact: Fact) -> None:
         if fact.id in self._local or fact.id in self.router.raw_by_id:
             return
+        from .checkpoint import _order_tuple
         self._local.add(fact.id)
         self.router.ingest([fact])
+        key = _order_tuple(fact)
+        if self.max_order is None or key > self.max_order:
+            self.max_order = key
+        self.tail_ids.add(fact.id)
+        self.missing.discard(fact.id)
         self.revision += 1
 
     # ------------------------------------------------------------- dispatch
+    def _health_rows(self, kind: str) -> list[Fact]:
+        """Synthetic loom.degraded/loom.recovered rows from the startup view,
+        so Health's open_streaks/_episodes read the same facts unchanged."""
+        state = self.startup
+        if state is None:
+            raise FullRead("no startup view attached to this shared state")
+        if kind == "loom.recovered":
+            out = []
+            for (install, closed_id), (told, grade, up) in state.recovered.items():
+                ident = closed_id.replace("loom.degraded:", "loom.recovered:", 1)
+                out.append(Fact(kind="loom.recovered", by=f"loom:{install}", id=ident,
+                                at=str(up),
+                                data={"install": install, "told": told, "grade": grade, "up": up}))
+            out.sort(key=lambda f: f.id)
+            return out
+        seen: dict[str, Fact] = {}
+        for install, ident, step, since, error in state.open:
+            seen[ident] = Fact(kind="loom.degraded", by=f"loom:{install}", id=ident,
+                               at=since,
+                               data={"install": install, "step": step, "since": since,
+                                     "error": error})
+        for (install, step), (ident, since, episode, dips) in state.latest.items():
+            if ident not in seen:
+                seen[ident] = Fact(kind="loom.degraded", by=f"loom:{install}", id=ident,
+                                   at=str(since),
+                                   data={"install": install, "step": step, "since": since,
+                                         "episode": episode, "dips": dips})
+        return sorted(seen.values(), key=lambda f: f.id)
+
     def rows_of_kind(self, *kinds):
         self.reads["kind"] += 1
+        if any(kind in ("loom.degraded", "loom.recovered") for kind in kinds):
+            rows = []
+            for kind in kinds:
+                if kind in ("loom.degraded", "loom.recovered"):
+                    rows.extend(self._health_rows(kind))
+                else:
+                    rows.extend(self.router.rows_of_kind(kind))
+            return rows
         return self.router.rows_of_kind(*kinds)
 
     def fold_state(self):
@@ -710,6 +844,80 @@ class SharedFacts:
             raise FullRead("no projections view attached to this shared state")
         return self.projections.receipts(str(install))
 
+    def hydrate(self, fact: Fact) -> Fact:
+        """Restore a stripped historical letter's body from the ledger lazily."""
+        return self.router.hydrate_letter(fact, self.home)
+
+    def body_of(self, fact: Fact) -> str | None:
+        """The letter's text, restoring a stripped body from the ledger if needed."""
+        self.hydrate(fact)
+        return (fact.data or {}).get("body")
+
+    def advance(self, home) -> bool:
+        """Fold ledger additions after this state's frontier into every view.
+
+        Reads only complete lines appended past the frontier (``advance_scan``)
+        and verifies the bytes before it. Returns False when the checkpoint can
+        no longer be extended exactly: a changed, shrunk or vanished prefix; a
+        fact that sorts at or before the high-water clock (a late fact); a
+        predecessor that was missing at the checkpoint; or a causal edge whose
+        ordering needs the full id oracle. The caller must then read the full
+        ledger for its check instead of trusting this stale snapshot.
+        """
+        from .checkpoint import Fallback as CkFallback, _order_tuple, advance_scan
+        if self.frontier is None:
+            return False
+        try:
+            facts, frontier = advance_scan(home, self.frontier)
+        except CkFallback:
+            return False
+        if not facts:
+            self.frontier = frontier
+            self.advances += 1
+            return True
+        try:
+            fresh = union(facts)
+        except Exception:
+            return False
+        # Rows this state already folded as local appends reappear in the tail;
+        # skip them (LedgerView.incoming does the same by id).
+        fresh = [f for f in fresh if f.id not in self.router.raw_by_id and f.id not in self._local]
+        if not fresh:
+            self.frontier = frontier
+            self.advances += 1
+            return True
+        best = self.max_order
+        fresh_ids = {f.id for f in fresh}
+        for fact in fresh:
+            if best is not None and _order_tuple(fact) <= best:
+                return False
+            if fact.id in self.missing:
+                return False
+            for pred in getattr(fact, "after", ()) or ():
+                if pred not in self.tail_ids and pred not in fresh_ids:
+                    return False
+        for fact in fresh:
+            key = _order_tuple(fact)
+            if best is None or key > best:
+                best = key
+            self.tail_ids.add(fact.id)
+            self.missing.discard(fact.id)
+        self.router.ingest(fresh)
+        if self.threads is not None:
+            self.threads.ingest(fresh)
+        if self.projections is not None:
+            self.projections.ingest(fresh)
+        if self.wishes is not None:
+            from .wishviews import RELEVANT as WISH_KINDS
+            wish_rows = [f for f in fresh if f.kind in WISH_KINDS]
+            if wish_rows and hasattr(self.wishes, "ingest"):
+                self.wishes.ingest(wish_rows)
+        self.frontier = frontier
+        self.max_order = best
+        self.revision += 1
+        self.advances += 1
+        return True
+
     def project(self, name, inputs, build, kinds=None):
         key = (name, inputs)
         prior = self.cache.get(key)
@@ -731,35 +939,137 @@ class SharedFacts:
 
 
 class CompactReader:
-    """The router's ``reader`` surface for a compact tick: refresh returns the
-    shared facts themselves, because the checkpointed state is already current."""
+    """The router's ``reader`` surface for a compact tick.
+
+    ``refresh`` advances the shared state from the ledger's tail before handing
+    it back, so a holder or lease committed after route selection but before
+    the ``_start`` lock is seen exactly as a full reader would see it. Only a
+    frontier that cannot be extended exactly (rewritten prefix, late fact,
+    unresolved predecessor) falls back to reading the full ledger for that
+    check; ``facts.fallback_scans`` counts those.
+    """
 
     def __init__(self, facts: SharedFacts):
         self.facts = facts
         self.revision = 0
 
-    def refresh(self, _home):
-        return self.facts
+    def refresh(self, home):
+        if self.facts.advance(home):
+            return self.facts
+        from .ledger import read_facts
+        self.facts.fallback_scans += 1
+        return read_facts(home)
 
-    def now(self, _home):
-        return self.facts
+    def now(self, home):
+        return self.refresh(home)
 
 
 def load_shared(home) -> SharedFacts:
-    """Compose the checkpointed views into one reader for the router and tick.
+    """Compose the five checkpointed views from ONE checkpoint set and ONE tail scan.
 
-    Missing, legacy or stale views raise :class:`checkpoint.Fallback`, so the
-    caller reads the full ledger instead of silently mixing checkpoint and
-    tail state.
+    Every v3 view must exist, be non-legacy and share the same frontier,
+    high-water clock and missing list; ``_tail_scan`` then verifies every file's
+    continuity once and yields the tail facts, which are folded into each view
+    in canonical order. The scanned frontier is kept on the shared state so
+    ``advance`` can later extend it from the ledger's tail without a full scan.
+    Any missing, legacy, stale or mismatched set raises ``checkpoint.Fallback``.
     """
-    from .checkpoint import (Fallback as CkFallback, load_projections,
-                             load_router_state, load_threads, load_wishes)
-    router = load_router_state(home)
-    if router is None:
-        raise CkFallback("no router checkpoint")
-    threads = load_threads(home)
-    wishes = load_wishes(home)
-    projections = load_projections(home)
-    if threads is None or wishes is None or projections is None:
+    from .checkpoint import (Fallback as CkFallback, VIEW_PROJECTIONS, VIEW_ROUTER,
+                             VIEW_STARTUP, VIEW_THREADS, VIEW_WISHES, _build_threads,
+                             _order_tuple, _tail_scan, _unpack, find_checkpoint)
+    from .projectviews import Fallback as ProjFallback, ProjectionState
+    from .wishviews import RELEVANT as WISH_KINDS
+    founds = [find_checkpoint(home, (view,)) for view in
+              (VIEW_WISHES, VIEW_THREADS, VIEW_PROJECTIONS, VIEW_STARTUP, VIEW_ROUTER)]
+    if any(found is None for found in founds):
         raise CkFallback("incomplete checkpoint views for shared state")
-    return SharedFacts(router, threads=threads, wishes=wishes, projections=projections)
+    if any(found.get("legacy") for found in founds):
+        raise CkFallback("legacy checkpoint cannot back shared state")
+    base = founds[0]["data"]
+    frontier_entries = base.get("frontier")
+    if not isinstance(frontier_entries, list):
+        raise CkFallback("checkpoint frontier missing")
+    for found in founds[1:]:
+        data = found["data"]
+        if (data.get("frontier") != frontier_entries
+                or data.get("max_order") != base.get("max_order")
+                or (data.get("missing") or []) != (base.get("missing") or [])):
+            raise CkFallback("checkpoint views do not share one frontier")
+    tail, scanned = _tail_scan(home, base)
+    tail_sorted = union(tail) if tail else []
+    found_w, found_t, found_p, found_s, found_r = founds
+    # thread-reads
+    threads = _build_threads(home, found_t, tail_sorted)
+    # wishes: lazy chunks plus the tail's wish-relevant rows
+    from .checkpoint import CompactWishes
+    wish_tail = [f for f in tail_sorted if f.kind in WISH_KINDS]
+    wishes = CompactWishes(home, found_w, union(wish_tail) if wish_tail else [])
+    # projections
+    pdata = found_p["data"].get("projections_zlib")
+    if not isinstance(pdata, (str, bytes, bytearray, memoryview)):
+        raise CkFallback("projections checkpoint missing")
+    pcounts = found_p["data"].get("counts") or {}
+    pdigests = found_p["data"].get("digests") or {}
+    try:
+        projections = ProjectionState.from_data(
+            _unpack(pdata), count=pcounts.get("projections", 0),
+            digest=pdigests.get("projections"))
+        if tail_sorted:
+            projections.ingest(tail_sorted)
+    except CkFallback:
+        raise
+    except ProjFallback as exc:
+        raise CkFallback(str(exc)) from exc
+    except Exception as exc:
+        raise CkFallback(f"malformed projections checkpoint: {type(exc).__name__}: {exc}") from exc
+    # startup: validated so a broken startup blob is not hidden; not needed to route
+    from .startupviews import Fallback as StartFallback, StartupState
+    sdata = found_s["data"].get("startup_zlib")
+    if not isinstance(sdata, (str, bytes, bytearray, memoryview)):
+        raise CkFallback("startup checkpoint missing")
+    scounts = found_s["data"].get("counts") or {}
+    sdigests = found_s["data"].get("digests") or {}
+    try:
+        startup = StartupState.from_data(
+            _unpack(sdata), count=scounts.get("startup", 0), digest=sdigests.get("startup"))
+        if tail_sorted:
+            startup.ingest(tail_sorted)
+    except CkFallback:
+        raise
+    except StartFallback as exc:
+        raise CkFallback(str(exc)) from exc
+    except Exception as exc:
+        raise CkFallback(f"malformed startup checkpoint: {type(exc).__name__}: {exc}") from exc
+    # router
+    rdata = found_r["data"].get("router_zlib")
+    if not isinstance(rdata, (str, bytes, bytearray, memoryview)):
+        raise CkFallback("router checkpoint missing")
+    rcounts = found_r["data"].get("counts") or {}
+    rdigests = found_r["data"].get("digests") or {}
+    try:
+        router = RouterState.from_data(
+            _unpack(rdata), count=rcounts.get("router", 0), digest=rdigests.get("router"))
+        if tail_sorted:
+            router.ingest(tail_sorted)
+    except CkFallback:
+        raise
+    except Fallback as exc:
+        raise CkFallback(str(exc)) from exc
+    except Exception as exc:
+        raise CkFallback(f"malformed router checkpoint: {type(exc).__name__}: {exc}") from exc
+    shared = SharedFacts(router, threads=threads, wishes=wishes,
+                         projections=projections, home=home)
+    clock = base.get("max_order")
+    best = None if clock is None else (int(clock[0]), int(clock[1]), str(clock[2]), str(clock[3]))
+    for fact in tail_sorted:
+        key = _order_tuple(fact)
+        if best is None or key > best:
+            best = key
+    prefix_missing = {str(x) for x in (base.get("missing") or ())}
+    tail_ids = {fact.id for fact in tail_sorted}
+    shared.frontier = scanned
+    shared.max_order = best
+    shared.missing = {ident for ident in prefix_missing if ident not in tail_ids}
+    shared.tail_ids = tail_ids
+    shared.startup = startup
+    return shared

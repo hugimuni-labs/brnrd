@@ -316,11 +316,12 @@ class WakeFailure(SelfError):
         self.letter_ids = tuple(letter_ids)
 
 
-def _run_recipe(clone, thread, owed_path, part_path, repo_file, core_path, recipe=None):
+def _run_recipe(clone, thread, owed_path, part_path, repo_file, core_path, recipe=None,
+                facts=None):
     with tempfile.TemporaryFile(mode="w+") as wake, tempfile.TemporaryFile(mode="w+") as why:
         code = run_wake(clone, thread, owed_path, loom_part=part_path, repos=repo_file,
                         core=core_path, stdout=wake, stderr=why, recipe=recipe,
-                        sizes=core_path.with_name("sizes.json"))
+                        sizes=core_path.with_name("sizes.json"), facts=facts)
         wake.seek(0)
         why.seek(0)
         return code, wake.read(), why.read().strip()
@@ -337,7 +338,8 @@ def _loom_line(home, facts) -> str:
         return ""
 
 
-def _build_wake(home, strand, gen, clone, thread, rows, part, owed_path, part_path, repo_file, core_path):
+def _build_wake(home, strand, gen, clone, thread, rows, part, owed_path, part_path,
+                repo_file, core_path, facts=None):
     """Run the recipe; a start is never refused for the home's sake (11737, 11739).
 
     The resident is who repairs its home, and it can only do that awake. A letter
@@ -350,7 +352,8 @@ def _build_wake(home, strand, gen, clone, thread, rows, part, owed_path, part_pa
     def attempt(carried, text, recipe):
         atomic_write(owed_path, json.dumps(carried))
         atomic_write(part_path, text)
-        return _run_recipe(clone, thread, owed_path, part_path, repo_file, core_path, recipe)
+        return _run_recipe(clone, thread, owed_path, part_path, repo_file, core_path, recipe,
+                           facts=facts)
 
     from .converge import WAKE_FALLBACK, record
     rows = _cut_letters(home, strand, gen, rows, owed_path.parent / "letters")
@@ -808,7 +811,7 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
     # hand's append does: a list copy drops every incremental projection, and
     # each read below then replays the whole ledger (seconds per body start on
     # a long-lived home, so a burst of starts outran the router lease).
-    if isinstance(facts, LedgerView):
+    if isinstance(facts, LedgerView) or hasattr(facts, "extend"):
         facts.extend([*repaired, *fell])
     else:
         facts = [*facts, *repaired, *fell]
@@ -877,7 +880,7 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
         part += "\n" + line + "\n"
     core_path = room / "port" / "core.md"
     occasion = _build_wake(home, strand, gen, clone, thread, rows, part, owed_path, part_path,
-                           repo_file, core_path)
+                           repo_file, core_path, facts=facts)
     # The core rides in a body's system slot, where automated turns and
     # compaction do not wear it down. wake.md stays whole, so a body that
     # reads only BRNRD_WAKE never loses it. An older recipe writes no core.

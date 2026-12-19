@@ -13,6 +13,8 @@ import json
 import re
 import shutil
 
+import pytest
+
 from brr.daemon2.facts import Fact
 from brr.loom.runtime import adapters, lifecycle, loom, repos, router as routing
 from brr.loom.runtime.home import Home
@@ -255,3 +257,147 @@ def test_route_outcomes_after_restart_with_tail_equal_full_replay(tmp_path, monk
     assert not any(ident.startswith("lease:retry:") for ident in ids)
     retired = [data for kind, ident, data in rows if ident == "lease:other:2"]
     assert retired and "s-aaaa-prev" in json.loads(retired[0]).get("parent", "")
+
+
+# ------------------------------------------------------------ real start safety
+
+def _start_home(tmp_path):
+    home = _home(tmp_path, "seed")
+    for name in ("work", "inbox"):
+        write_thread(home.root, name, name, "quit-now", wait="0")
+    _add(home, "letter", {"id": "p-ann/1", "to": "thread:work", "from": "p-ann",
+                          "body": "please do it", "budget": 100}, by="person:p-ann")
+    Checkpointer(home).step(force=True)
+    return home
+
+
+def _start_run(root, monkeypatch, compact, compete):
+    from types import SimpleNamespace
+    import os
+    from brr.loom.runtime import ledger as ledger_mod
+    from brr.loom.runtime import threads, usage
+    for cache in (threads._MAIN, threads._ROWS, lifecycle._MAIN_TREES,
+                  lifecycle._MAIN_SNAPSHOTS, lifecycle._READMES, loom._RENDERS):
+        cache.clear()
+    home = Home(root, install="aaaa")
+    launches, injected = [], []
+
+    def spawn(room, argv, shell, thread, tank="plan"):
+        launches.append((shell, thread, tank))
+        return SimpleNamespace(pid=4242), open(os.devnull, "ab")
+
+    monkeypatch.setattr(loom, "_spawn", spawn)
+    monkeypatch.setattr(loom, "_ps_field", lambda pid, field: "")
+    from brr.loom.runtime import entry
+    monkeypatch.setattr(entry, "sound", lambda: True)
+    monkeypatch.setattr(entry, "ensure", lambda: None)
+    monkeypatch.setattr(usage, "_refresh", lambda *a, **k: None)
+    monkeypatch.setattr(adapters, "repos", lambda text, home=None: [])
+    monkeypatch.setattr(repos, "require_body_author", lambda home: None)
+    monkeypatch.setattr(loom, "_policy", lambda home, thread: "")
+    real_record = loom._record
+
+    def record(h, kind, data, fact_id):
+        fact = real_record(h, kind, data, fact_id)
+        if kind == "lease" and data.get("thread") == "work" and not injected and compete:
+            injected.append(True)
+            strand, gen = data["strand"], data["gen"]
+            ledger_mod.append(h, Fact(kind="released", by=f"loom:{h.install_id()}",
+                                      id=f"released:work:{gen}",
+                                      data={"thread": "work", "strand": strand, "gen": gen}))
+            if compete == "replacement":
+                ledger_mod.append(h, Fact(kind="lease", by=f"loom:{h.install_id()}",
+                    id=f"lease:work:{gen + 1}",
+                    data={"thread": "work", "strand": "s-bbbb-repl", "gen": gen + 1,
+                          "router_gen": data.get("router_gen"), "install": "bbbb",
+                          "shell": "fake", "core": "echo", "repos": []}))
+        return fact
+
+    monkeypatch.setattr(loom, "_record", record)
+    router = Router(home)
+    bodies = {}
+    if compact:
+        shared = load_shared(home)
+        facts = router.begin_tick(shared)
+        before = {f.id for f in ledger_mod.read_facts(home)}
+        real_scan = LedgerReader._scan
+        real_reads = [(mod, mod.read_facts) for mod in (loom, ledger_mod)]
+
+        def forbidden(*a, **k):
+            raise FullRead("full ledger read during compact route")
+
+        monkeypatch.setattr(LedgerReader, "_scan", forbidden)
+        for mod, _real in real_reads:
+            monkeypatch.setattr(mod, "read_facts", forbidden)
+        try:
+            out = router.route(facts, bodies, ("fake", "echo"))
+        finally:
+            monkeypatch.setattr(LedgerReader, "_scan", real_scan)
+            for mod, real in real_reads:
+                monkeypatch.setattr(mod, "read_facts", real)
+        state = out.router.fold_state()
+        meta = {"advances": out.advances, "fallbacks": out.fallback_scans}
+    else:
+        facts = router.reader.refresh(home)
+        facts = router.begin_tick(facts)
+        before = {f.id for f in ledger_mod.read_facts(home)}
+        out = router.route(facts, bodies, ("fake", "echo"))
+        state = out.reducer.state
+        meta = {}
+    holder = {k: (MINTED.sub("s-aaaa-MINTED", v[0]), int(v[1])) for k, v in state.holder.items()}
+    volatile = {"boundary_at", "arrival_at", "seconds", "previous_gap"}
+
+    def strip(value):
+        if isinstance(value, dict):
+            return {k: strip(v) for k, v in value.items() if k not in volatile}
+        if isinstance(value, list):
+            return [strip(v) for v in value]
+        return value
+
+    rows = _rows_after(home, before)
+    # _rows_after normalizes data; also drop wall-clock fields the waits record.
+    rows = sorted((kind, MINTED.sub("s-aaaa-MINTED", ident),
+                   json.dumps(strip(json.loads(data)), sort_keys=True))
+                  for kind, ident, data in rows)
+    return rows, launches, holder, meta, len(bodies)
+
+
+def _check_start(tmp_path, monkeypatch, compete):
+    seed = _start_home(tmp_path)
+    oracle_root, compact_root = tmp_path / "oracle", tmp_path / "compact"
+    shutil.copytree(seed.root, oracle_root, symlinks=True)
+    shutil.copytree(seed.root, compact_root, symlinks=True)
+    a = _start_run(oracle_root, monkeypatch, False, compete)
+    b = _start_run(compact_root, monkeypatch, True, compete)
+    assert b[0] == a[0], "ledger rows written by route+start differ"
+    assert b[1] == a[1], "spawned bodies differ"
+    assert b[2] == a[2], "final holders differ"
+    return a, b
+
+
+def test_real_start_launches_once_in_control_without_full_scan(tmp_path, monkeypatch):
+    (a_rows, a_launch, a_holder, _a_meta, a_bodies), (b_rows, b_launch, b_holder, b_meta, b_bodies) = (
+        _check_start(tmp_path, monkeypatch, None))
+    assert a_launch == [("fake", "work", "plan")] and b_launch == a_launch
+    assert a_bodies == 1 and b_bodies == 1
+    kinds = {kind for kind, _id, _data in b_rows}
+    assert {"lease", "body.started", "shown"} <= kinds
+    # The compact start advanced from the ledger tail; it never read the whole ledger.
+    assert b_meta["advances"] >= 1 and b_meta["fallbacks"] == 0
+
+
+@pytest.mark.parametrize("compete", ["release", "replacement"])
+def test_real_start_rechecks_holder_under_lock_and_does_not_launch_stale(tmp_path, monkeypatch, compete):
+    (a_rows, a_launch, a_holder, _a_meta, a_bodies), (b_rows, b_launch, b_holder, b_meta, b_bodies) = (
+        _check_start(tmp_path, monkeypatch, compete))
+    # A release or replacement lease committed after route selection is seen before
+    # the launch: neither build starts a body, and the competitor wins the holder.
+    assert a_launch == [] and b_launch == []
+    assert a_bodies == 0 and b_bodies == 0
+    assert not any(kind.startswith("body.") for kind, _id, _data in b_rows)
+    assert b_holder == a_holder
+    if compete == "release":
+        assert "work" not in b_holder
+    else:
+        assert b_holder.get("work") == ("s-bbbb-repl", 2)
+    assert b_meta["advances"] >= 1 and b_meta["fallbacks"] == 0

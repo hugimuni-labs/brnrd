@@ -1354,6 +1354,19 @@ class CompactWishes(Mapping):
             self._last_chunk = self._decode_chunk(ci)
         return self._last_chunk.get(wid)
 
+    def ingest(self, rows):
+        """Extend the tail with later ledger rows; changed wishes re-finalize on
+        the next read (or the next read raises Fallback if the tail cannot be
+        folded)."""
+        rows = list(rows)
+        if not rows:
+            return self
+        self.tail.extend(rows)
+        self._tail_checked = False
+        self._tail_wishes = {}
+        self._tail_state = None
+        return self
+
     # -- tail
     def _build_tail(self):
         from .wishviews import WishState, _letter_meta, wish_from_row

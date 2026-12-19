@@ -230,3 +230,93 @@ def test_resumed_writer_advances_router_state_with_tail(tmp_path):
     loaded = load_router_state(home)
     assert fields(loaded) == oracle_fields(rows + [tail])
     assert any(f.id == "s-aaaa-4/4" for f in loaded.rows_of_kind("letter"))
+
+
+def test_load_shared_uses_one_checkpoint_tail_scan_and_refuses_mismatch(tmp_path, monkeypatch):
+    from brr.loom.runtime import checkpoint as cp
+    from brr.loom.runtime.routerviews import load_shared
+    home = Home(tmp_path, install="aaaa")
+    rows = rich_rows()
+    (home.facts_dir() / "seed.jsonl").write_text("".join(
+        json.dumps(f.row(), sort_keys=True, separators=(",", ":")) + "\n" for f in rows))
+    Checkpointer(home).step(force=True)
+    calls = []
+    real = cp._tail_scan
+
+    def counted(*args, **kwargs):
+        calls.append(1)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(cp, "_tail_scan", counted)
+    shared = load_shared(home)
+    assert len(calls) == 1, "load_shared must read one checkpoint set and one tail scan"
+    assert fields(shared.router) == oracle_fields(rows)
+    assert shared.frontier is not None and shared.max_order is not None
+    # A newer checkpoint row of one view carrying a different frontier is refused.
+    lines = (home.facts_dir() / "views.jsonl").read_text().splitlines()
+    tampered = []
+    for line in lines:
+        obj = json.loads(line)
+        if obj.get("kind") == "view.checkpoint" and obj["data"].get("view") == "projections":
+            obj["id"] = "tamper:projections"
+            frontier = [list(e) for e in obj["data"]["frontier"]]
+            if frontier:
+                frontier[0][1] = int(frontier[0][1]) + 1
+            obj["data"]["frontier"] = frontier
+        tampered.append(json.dumps(obj, sort_keys=True, separators=(",", ":")))
+    (home.facts_dir() / "views.jsonl").write_text("\n".join(tampered) + "\n")
+    with pytest.raises(Fallback):
+        load_shared(home)
+
+
+def test_stripped_letter_body_is_restored_lazily_and_missing_body_fails_closed(tmp_path):
+    from brr.loom.runtime.routerviews import BodyMissing, SharedFacts, load_shared
+    home = Home(tmp_path, install="aaaa")
+    rows = rich_rows()
+    (home.facts_dir() / "seed.jsonl").write_text("".join(
+        json.dumps(f.row(), sort_keys=True, separators=(",", ":")) + "\n" for f in rows))
+    Checkpointer(home).step(force=True)
+    shared = load_shared(home)
+    letter = next(f for f in shared.rows_of_kind("letter") if f.id == "p-ann/1")
+    assert "body" not in letter.data, "a settled letter's body is omitted at checkpoint"
+    assert not shared.router.letter_body_ok(letter)
+    assert shared.body_of(letter) == "do the work", "historical text is restored lazily from the ledger"
+    assert shared.router.letter_body_ok(letter)
+    # No home to read the row from: fails closed with BodyMissing, never empty text.
+    state = RouterState.from_facts(rows)
+    again = RouterState.from_data(state.to_data(), count=state.count, digest=state.digest_text())
+    fact = next(f for f in again.raw_by_kind["letter"] if f.id == "p-ann/1")
+    with pytest.raises(BodyMissing):
+        SharedFacts(again, home=None).body_of(fact)
+    # A home whose ledger lacks the row also fails closed.
+    empty = RouterState.from_data(state.to_data(), count=state.count, digest=state.digest_text())
+    fact2 = next(f for f in empty.raw_by_kind["letter"] if f.id == "p-ann/1")
+    with pytest.raises(BodyMissing):
+        SharedFacts(empty, home=Home(tmp_path / "empty", install="aaaa")).hydrate(fact2)
+
+
+def test_shared_advance_folds_tail_and_refuses_late_fact(tmp_path):
+    from brr.loom.runtime.routerviews import CompactReader, SharedFacts, load_shared
+    home = Home(tmp_path, install="aaaa")
+    rows = rich_rows()
+    (home.facts_dir() / "seed.jsonl").write_text("".join(
+        json.dumps(f.row(), sort_keys=True, separators=(",", ":")) + "\n" for f in rows))
+    Checkpointer(home).step(force=True)
+    shared = load_shared(home)
+    reader = CompactReader(shared)
+    tail = row(50, "released", data={"thread": "work", "strand": "s-aaaa-4", "gen": 3})
+    with (home.facts_dir() / "seed.jsonl").open("a") as handle:
+        handle.write(json.dumps(tail.row(), sort_keys=True, separators=(",", ":")) + "\n")
+    current = reader.refresh(home)
+    assert current is shared and "work" not in shared.fold_state().holder
+    assert shared.advances >= 1 and shared.fallback_scans == 0
+    # A late fact (clock before the checkpoint high-water) cannot be appended in
+    # order: refresh falls back to the full ledger for that check and still sees it.
+    late = row(2, "lease", ident="event:late2", install="bbbb", data={
+        "thread": "work", "strand": "s-bbbb-4", "gen": 4, "router_gen": 1})
+    with (home.facts_dir() / "seed.jsonl").open("a") as handle:
+        handle.write(json.dumps(late.row(), sort_keys=True, separators=(",", ":")) + "\n")
+    current = reader.refresh(home)
+    assert not isinstance(current, SharedFacts)
+    assert shared.fallback_scans == 1
+    assert any(f.id == "event:late2" for f in current), "the fallback read sees the late fact"
