@@ -561,3 +561,38 @@ def test_writer_tail_wish_names_letter_from_prefix(tmp_path):
         loaded = None
     if loaded is not None:
         same_wishes(loaded['wishes'].to_wishes(), oracle)
+
+
+def test_stream_rejects_same_size_rewrite_after_first_fact_with_default_chunk(tmp_path):
+    """Default CHUNK=8192: overwriting a 3x5000-byte file in place after one fact
+    must not continue with the old buffered prefix mixed into the new version."""
+    from brr.loom.runtime.checkpoint import CanonicalStream, FileChanged
+
+    def version(letter):
+        return [row(i + 1, 'note', by='loom:aaaa', ident=f'note:{i}',
+                    data={'body': letter + 'x' * 5000}) for i in range(3)]
+
+    def blob(facts):
+        return ''.join(json.dumps(f.row(), sort_keys=True, separators=(',', ':')) + '\n'
+                       for f in facts).encode()
+
+    home = Home(tmp_path, install='aaaa')
+    files = home.root / 'ledger' / 'facts' / 'aaaa'
+    files.mkdir(parents=True)
+    target = files / '000.jsonl'
+    a_bytes, b_bytes = blob(version('A')), blob(version('B'))
+    assert len(a_bytes) == len(b_bytes)
+    target.write_bytes(a_bytes)
+    stream = CanonicalStream(home)
+    it = iter(stream)
+    first = next(it)
+    assert first.id == 'note:0' and first.data['body'].startswith('A')
+    with target.open('r+b') as handle:
+        handle.seek(0)
+        handle.write(b_bytes)
+        handle.truncate()
+    with pytest.raises(FileChanged):
+        list(it)
+    fresh = list(CanonicalStream(home))
+    assert [f.id for f in fresh] == ['note:0', 'note:1', 'note:2']
+    assert all(f.data['body'].startswith('B') for f in fresh)

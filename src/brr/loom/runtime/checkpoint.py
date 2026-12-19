@@ -422,11 +422,13 @@ class _FileStream:
 
     The merge keeps at most one descriptor open at a time (no per-file fd
     pool), so a low RLIMIT_NOFILE cannot drop streams. Every reopen verifies
-    the file identity, that the size did not shrink below the bytes already
-    read, and that the bytes just before the read offset are unchanged; a
-    replacement, truncation or rewrite between fills raises :class:`FileChanged`
-    instead of mixing two versions. A normal append grows the file and is
-    picked up on the next fill (or, after EOF, by a later replay/advance).
+    the file identity and that the size did not shrink below the bytes already
+    read. When the file's metadata changed since the previous fill (an append
+    or a rewrite - including a same-size rewrite in place), the whole prefix
+    already read is re-hashed and compared with the digest accumulated while
+    reading; any mismatch raises :class:`FileChanged` instead of mixing two
+    versions. A normal append changes only bytes beyond the read offset, so
+    the prefix still matches and the appended rows are read by this replay.
     """
 
     CHUNK = 8192
@@ -438,7 +440,8 @@ class _FileStream:
         self.tail = b""         # last TAIL bytes of consumed complete lines
         self.buf = b""          # bytes read from disk but not yet consumed
         self.end = 0            # absolute offset read from disk so far
-        self.recent = b""       # last TAIL bytes read from disk (overlap check)
+        self.digest = hashlib.sha256()   # over every byte read from disk
+        self.last_sig = None    # (dev, ino, size, mtime_ns, ctime_ns) at last fill's stat
         self.identity = None
         self.done = False
         self.last_key = None
@@ -448,27 +451,39 @@ class _FileStream:
         try:
             with self.path.open("rb") as handle:
                 stat = os.fstat(handle.fileno())
-                ident = (stat.st_dev, stat.st_ino)
+                sig = (stat.st_dev, stat.st_ino, stat.st_size,
+                       stat.st_mtime_ns, stat.st_ctime_ns)
                 if self.identity is None:
-                    self.identity = ident
-                elif ident != self.identity:
+                    self.identity = sig[:2]
+                elif sig[:2] != self.identity:
                     raise FileChanged(f"file replaced during replay: {self.rel}")
                 if stat.st_size < self.end:
                     raise FileChanged(f"file shrank during replay: {self.rel}")
-                if self.end:
-                    overlap = min(TAIL, self.end)
-                    handle.seek(self.end - overlap)
-                    got = handle.read(overlap)
-                    if len(got) != overlap or got != self.recent[-overlap:]:
+                if self.last_sig is not None and sig != self.last_sig and self.end:
+                    # Metadata changed: verify the consumed prefix is unchanged
+                    # before trusting the buffer or reading further.
+                    check = hashlib.sha256()
+                    left = self.end
+                    handle.seek(0)
+                    while left > 0:
+                        block = handle.read(min(1 << 20, left))
+                        if not block:
+                            raise FileChanged(f"file shrank during replay: {self.rel}")
+                        check.update(block)
+                        left -= len(block)
+                    if check.digest() != self.digest.digest():
                         raise FileChanged(f"file rewritten during replay: {self.rel}")
                 handle.seek(self.end)
                 chunk = handle.read(self.CHUNK)
+                # Record the stat taken before the read: any later change of
+                # metadata triggers prefix verification on the next fill.
+                self.last_sig = sig
         except OSError as exc:
             raise FileChanged(f"cannot read {self.rel}: {exc}") from exc
         if not chunk:
             self.done = True
             return False
-        self.recent = (self.recent + chunk)[-TAIL:]
+        self.digest.update(chunk)
         self.end += len(chunk)
         self.buf += chunk
         return True
