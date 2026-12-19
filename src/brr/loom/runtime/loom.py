@@ -893,12 +893,14 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
     _record_sizes(home, room, strand, gen, thread, core + occasion)
     write_wake(room, core, built, occasion)
     from .threads import thread_table
+    from .runs import in_flight_lines
     state = fold(facts)
     shown = state.shown.get(strand, set())
     atomic_write(
         room / "port" / "in" / "boundary.md",
         render_boundary(strand, gen, thread, letters, shown, threads,
                         fuel=fuel, channels=reply_channels(facts, home),
+                        runs=in_flight_lines(home, facts, thread),
                         opened=thread_table(home, facts, f"thread:{thread}"), forge=_forge(home), plan=_plan(home, thread, facts),
                         replies={f.letter.id: f.reply_to for f in active_owners(facts, main_snapshot(home))},
                         attachments=attachments, reply_context=reply_context,
@@ -2922,6 +2924,11 @@ def _render_boundary(home, facts, strand, gen, context, *, defer_budget=False):
         return _render_boundary_once(home, facts, strand, gen, context, defer_budget=defer_budget)
 
 
+def _runs_in_flight(home, facts, thread):
+    from .runs import in_flight_lines
+    return in_flight_lines(home, facts, thread)
+
+
 def _render_boundary_once(home, facts, strand, gen, context, *, defer_budget=False):
     from .threads import thread_table
     main, state = main_snapshot(home), fold(facts)
@@ -2951,6 +2958,7 @@ def _render_boundary_once(home, facts, strand, gen, context, *, defer_budget=Fal
         idle=_idle_acts(home, facts, strand, context, proposal, opened),
         left=_left(facts, context.thread, strand),
         pace=_pace_line(home, facts, context),
+        runs=_runs_in_flight(home, facts, context.thread),
         **_pull(home, facts, context.thread, strand, home.room(strand)),
         defer_budget=defer_budget,
         **({} if defer_budget else _budget(home, context.thread, facts, strand)),
@@ -3710,6 +3718,9 @@ def tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
         watcher = getattr(router, "watcher", None)
         facts = observe_waits(home, facts, router.armed(), watcher.states if watcher else None,
                               pace=_turn_pace(home, facts, router.config))
+        # A run that ended is recorded, and wakes its thread with a notice when the body is gone.
+        from .runs import observe as observe_runs
+        facts = observe_runs(home, facts, router.armed())
         # The tick's sweeps as conditions: each firing told once, to its seat or a cond: park.
         facts = observe_conditions(home, facts, router.armed())
         # A fuel collector's error is an ask to the person, with the act that fixes it.

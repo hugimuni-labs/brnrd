@@ -145,7 +145,7 @@ def _news(text: str, state: dict, plan_changed: bool, *,
     for line in text[header.end():].splitlines():
         if line.startswith("  ") and units:
             units[-1].append(line)
-        elif line.startswith(("first-word: ", "next wake: ", "<!-- rest price: ")):
+        elif line.startswith(("first-word: ", "next wake: ", "<!-- rest price: ", "runs: ")):
             continue
         elif line.strip() and line != "owed:":
             units.append([line])
@@ -428,12 +428,12 @@ def _rest_recorded(room: Path, parsed: Boundary) -> bool:
     return False
 
 
-def _block(room: Path, text: str, parsed: Boundary) -> str:
+def _block(room: Path, text: str, parsed: Boundary, *, cap: bool = True) -> str:
     count = int(_state(room).get("stop_blocks") or 0)
-    if _hand() and count >= 3:
+    if cap and _hand() and count >= 3:
         return ""
     boundary = _boundary_reading(room, "stop")
-    if parsed.ids:
+    if parsed.ids and text:
         _shown(room, parsed, boundary, _displayed_ids(text))
     _working(room, stop_blocks=count + 1)
     return _json({"decision": "block", "reason": _with(text, _kits_in_letters(room, text))})
@@ -532,7 +532,12 @@ def _poll(room: Path, stdin_text: str = '') -> str:
         if (set(parsed.ids) - done if _hand() else
                 any(not letter.compact and letter.id not in done for letter in parsed.letters)):
             return _block(room, _stop_news(room, text, parsed), parsed)
-        if recorded:
+        # A run ending wins the hold, as a letter does; while runs are still
+        # going the stop keeps holding up to its deadline (see below).
+        ended_runs, running_runs = _soft(room, _runs_pending, room, default=(0, 0))
+        if ended_runs:
+            return _block(room, "", parsed, cap=False)
+        if recorded and not running_runs:
             # Explicit rest, and nothing owed on this boundary. Leave. An idle
             # card is not a reason to start a turn on the way out.
             return ""
@@ -542,6 +547,10 @@ def _poll(room: Path, stdin_text: str = '') -> str:
             return ""
         remaining = deadline - time.monotonic()
         if remaining <= 0:
+            if running_runs:
+                # The hook deadline ends the turn; the loom wakes a fresh body
+                # when a run ends (runs.observe writes the notice).
+                return ""
             if _hand():
                 return ""
             # A harness with nothing new stays in this hook, idle card or not.
@@ -735,23 +744,248 @@ def _tool_use_id(stdin_text: str) -> str:
         return ""
 
 
-def _pending(room: Path, stdin_text: str, letters: list[str]) -> None:
-    """Letters a post showed wait for the scroll to say the body got them.
+def _pending(room: Path, stdin_text: str, letters: list[str], runs: list[str] = ()) -> None:
+    """Letters and run results a post showed wait for the scroll to say the body got them.
 
     The engine can cancel a post hook after it ran (seen-marks item 3: a
     ``hook_cancelled PostToolUseFailure``); its letters never reached the
     body, and the next post said ``owed … (shown before)``. With no scroll to
-    read (Codex), what a post showed counts as seen, as before.
+    read (Codex), what a post showed counts as seen, as before. Run results
+    work the same way: a dropped post never writes ``delivered``.
     """
     tool, path = _tool_use_id(stdin_text), _transcript_path(stdin_text)
-    if tool and path and letters:
+    if tool and path and (letters or runs):
         pending = list(_state(room).get("pending") or [])
-        pending.append({"tool": tool, "transcript": path, "letters": letters})
+        entry = {"tool": tool, "transcript": path, "letters": letters}
+        if runs:
+            entry["runs"] = list(runs)
+        pending.append(entry)
         _set_state(room, pending=pending[-PENDING_KEPT:])
 
 
 # Calls whose post showed letters and that the scroll has not yet settled.
 PENDING_KEPT = 8
+
+
+def _runs_context(room: Path):
+    """(home, thread, strand, gen) for this hook's room, or None outside a home."""
+    try:
+        home = home_of_room(room)
+    except ValueError:
+        return None
+    thread = os.environ.get("BRNRD_THREAD") or ""
+    if not thread:
+        try:
+            for line in _boundary_text(room).splitlines():
+                if line.startswith("status: thread "):
+                    thread = line.split()[2]
+                    break
+        except OSError:
+            pass
+    try:
+        gen = parse_boundary(_boundary_text(room)).gen or 0
+    except Exception:  # noqa: BLE001 - a broken boundary never costs a run report
+        gen = 0
+    return home, thread, room.name, gen
+
+
+def _runs_blocked(room: Path) -> set[str]:
+    """Runs whose post or stop block is still waiting for delivery confirmation."""
+    state = _state(room)
+    blocked = set()
+    pending = state.get("pending") or []
+    if isinstance(pending, dict):
+        pending = [pending]
+    for entry in pending:
+        blocked.update(str(rid) for rid in (entry.get("runs") or ()))
+    block = state.get("run_block")
+    if isinstance(block, dict):
+        blocked.update(str(rid) for rid in (block.get("runs") or ()))
+    return blocked
+
+
+def _confirm_run_block(room: Path, event: str, stdin_text: str) -> None:
+    """A stop block that carried run results was accepted: mark those runs delivered.
+
+    A following pre or post hook is a tool call from the model that read the
+    block. A following stop is proof only when the transcript shows the block
+    reached the model, or no transcript exists (the fake body and the tests);
+    with the block unseen the pending mark is cleared so the stop reports it again.
+    """
+    state = _state(room)
+    block = state.get("run_block")
+    if not isinstance(block, dict):
+        return
+    rids = [str(rid) for rid in (block.get("runs") or [])]
+    if not rids:
+        _set_state(room, run_block=None)
+        return
+    if event == "stop":
+        path = _transcript_path(stdin_text) or state.get("transcript") or ""
+        if path and Path(path).is_file():
+            try:
+                size = Path(path).stat().st_size
+                with Path(path).open("rb") as handle:
+                    handle.seek(max(size - 400_000, 0))
+                    tail = handle.read().decode(errors="replace")
+            except (OSError, TypeError, ValueError):
+                size, tail = 0, ""
+            grew = size > int(block.get("size") or 0)
+            if not grew and not all(rid in tail for rid in rids):
+                # The scroll shows no turn after the block: it may never have reached the model.
+                _set_state(room, run_block=None)
+                return
+    context = _runs_context(room)
+    if context is not None:
+        home, _thread, strand, gen = context
+        from . import runs as runrail
+        for rid in rids:
+            meta = runrail.read_meta(home, rid)
+            if meta is not None:
+                runrail.mark_delivered(home, meta, "stop", strand, gen)
+    _set_state(room, run_block=None)
+
+
+def _confirm_pending_runs(room: Path, stdin_text: str) -> None:
+    """Confirm or drop run results a post showed, by the same scroll check as letters.
+
+    Confirmed runs are marked delivered; dropped ones lose the pending claim so
+    the next report shows them again; an undecided entry stays pending.
+    """
+    pending = _state(room).get("pending") or []
+    if isinstance(pending, dict):
+        pending = [pending]
+    if not any(entry.get("runs") for entry in pending):
+        return
+    context = _runs_context(room)
+    if context is None:
+        return
+    home, _thread, strand, gen = context
+    from . import runs as runrail
+    current = _tool_use_id(stdin_text)
+    scrolls: dict[str, list[str]] = {}
+    kept: list[dict] = []
+    changed = False
+    for entry in pending:
+        rids = [str(rid) for rid in (entry.get("runs") or [])]
+        if not rids:
+            kept.append(entry)
+            continue
+        tool, path = entry.get("tool") or "", entry.get("transcript") or ""
+        if tool and tool == current:
+            kept.append(entry)
+            continue
+        if path:
+            if path not in scrolls:
+                try:
+                    with Path(path).open("rb") as handle:
+                        handle.seek(max(Path(path).stat().st_size - 400_000, 0))
+                        scrolls[path] = handle.read().decode(errors="replace").splitlines()
+                except (OSError, TypeError, ValueError):
+                    scrolls[path] = []
+            verdict = _arrived(scrolls[path], tool) if scrolls[path] else True
+        else:
+            verdict = True
+        if verdict is None:
+            kept.append(entry)
+            continue
+        changed = True
+        if verdict is True:
+            for rid in rids:
+                meta = runrail.read_meta(home, rid)
+                if meta is not None:
+                    runrail.mark_delivered(home, meta, "post", strand, gen)
+        rest = {key: value for key, value in entry.items() if key != "runs"}
+        if rest.get("letters"):
+            kept.append(rest)
+    if changed:
+        _set_state(room, pending=kept[-PENDING_KEPT:] if kept else [])
+
+
+def _run_report(room: Path, event: str, stdin_text: str = "") -> tuple[str, list[str]]:
+    """Claim this thread's ended-undelivered runs and render them, batched.
+
+    A run claimed by a notice is left to its letter; a run already shown and
+    awaiting confirmation is not shown twice. Returns (text, run ids).
+    """
+    context = _runs_context(room)
+    if context is None:
+        return "", []
+    home, thread, strand, gen = context
+    if not thread:
+        return "", []
+    from . import runs as runrail
+    blocked = _runs_blocked(room)
+    claimed: list[dict] = []
+    rids: list[str] = []
+    for meta, res in runrail.ready(home, thread):
+        if res is None:
+            continue
+        rid = str(meta["id"])
+        if rid in blocked:
+            continue
+        verdict = runrail.claim_hook(home, meta, strand, gen)
+        if verdict in {"new", "same"}:
+            claimed.append(res)
+            rids.append(rid)
+    if not claimed:
+        return "", []
+    if event == "post" and not (_tool_use_id(stdin_text) and _transcript_path(stdin_text)):
+        # No scroll to confirm delivery: a shown post counts as delivered.
+        for rid in rids:
+            meta = runrail.read_meta(home, rid)
+            if meta is not None:
+                runrail.mark_delivered(home, meta, "post", strand, gen)
+    return runrail.report_block(claimed), rids
+
+
+def _runs_pending(room: Path) -> tuple[int, int]:
+    """(ended and reportable now, still running) for this thread's undelivered runs."""
+    context = _runs_context(room)
+    if context is None:
+        return 0, 0
+    home, thread, strand, gen = context
+    if not thread:
+        return 0, 0
+    from . import runs as runrail
+    blocked = _runs_blocked(room)
+    ended = running = 0
+    for meta, res in runrail.ready(home, thread):
+        if res is None:
+            running += 1
+            continue
+        rid = str(meta["id"])
+        if rid in blocked:
+            continue
+        claim = runrail.read_claim(home, meta)
+        if claim.get("by") == "notice":
+            continue
+        if claim.get("by") == "hook" and (
+                claim.get("strand") != strand or claim.get("gen") != gen) and runrail.claim_body_alive(home, claim):
+            continue
+        ended += 1
+    return ended, running
+
+
+def _attach_runs(room: Path, out: str, gen: int) -> str:
+    """Append this stop's ended-run report to a block reason and mark it for confirmation."""
+    try:
+        payload = json.loads(out)
+    except ValueError:
+        return out
+    if not isinstance(payload, dict) or payload.get("decision") != "block" or not isinstance(payload.get("reason"), str):
+        return out
+    text, rids = _run_report(room, "stop")
+    if not text:
+        return out if payload["reason"].strip() else ""
+    path = _state(room).get("transcript") or ""
+    try:
+        size = Path(path).stat().st_size if path else 0
+    except OSError:
+        size = 0
+    _set_state(room, run_block={"runs": rids, "at": time.time(), "gen": gen, "size": size})
+    payload["reason"] = (payload["reason"].rstrip() + '\n' + text).lstrip('\n')
+    return json.dumps(payload, separators=(",", ":")) + '\n'
 
 
 def _letter_lines(news: str) -> list[str]:
@@ -1350,6 +1584,9 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
     room = Path(room)
     if event not in {"start", "pre", "post", "stop", "subagent-stop"}:
         raise ValueError(f"unknown jack event {event!r}")
+    if event in {"pre", "post", "stop"}:
+        _soft(room, _confirm_run_block, room, event, stdin_text)
+        _soft(room, _confirm_pending_runs, room, stdin_text)
     shell = os.environ.get("BRNRD_BODY_SHELL")
     if event in {"pre", "post"} and shell in {"grok", "vibe"}:
         # Grok calls the jack directly; Vibe's adapter also translates, so
@@ -1481,7 +1718,8 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
             text = first + "\n" + text
         boundary = _boundary_reading(room, "wake")
         text = _with(text, _kits_in_letters(room, _boundary_text(room), wishes=True))
-        if not (_boundary_line(text, "kit ") or parsed.ids or opened or plan or broken or left or _boundary_line(text, "held next: ")):
+        if not (_boundary_line(text, "kit ") or parsed.ids or opened or plan or broken or left
+                or _boundary_line(text, "held next: ") or _boundary_line(text, "runs: ")):
             return ""
         if parsed.ids:
             _shown(room, parsed, boundary, parsed.ids)
@@ -1509,7 +1747,8 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
         # Every line is news the first time it appears; only the status line waits on the plan.
         dropped = _undelivered(room, stdin_text)
         news, said, told = _news(text, state, plan_changed)
-        _pending(room, stdin_text, _letter_lines(news) + _letter_lines(dropped))
+        runs_text, runs_ids = _run_report(room, "post", stdin_text)
+        _pending(room, stdin_text, _letter_lines(news) + _letter_lines(dropped), runs_ids)
         boundary = _boundary_reading(room, "post", said=said, told=told)
         if not news:
             if parsed.ids:
@@ -1517,11 +1756,14 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
             _set_state(room, plan=plan)
             if parsed.settled is not None:
                 _set_state(room, settled=parsed.settled)
-            if not paused and not over and not guarded and not left and not people and not dropped and not streamed:
+            if (not paused and not over and not guarded and not left and not people and not dropped
+                    and not streamed and not runs_text):
                 return ""
             return _json({"hookSpecificOutput": {"hookEventName": hook, "additionalContext": "\n".join(
-                filter(None, (dropped, guarded, paused, over, left, people, streamed)))}})
+                filter(None, (dropped, guarded, paused, over, left, people, streamed, runs_text)))}})
         text = dropped + news
+        if runs_text:
+            text = text.rstrip("\n") + "\n" + runs_text + "\n"
         if streamed:
             text = text.rstrip("\n") + "\n" + streamed + "\n"
         text = _with(text, _kits_in_letters(room, news))
@@ -1553,6 +1795,7 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
     if resting:
         out = _poll(room, stdin_text)
     if out:
+        out = _soft(room, _attach_runs, room, out, parsed.gen, default=out)
         _opened(room)
         footer = _stop_footer(_boundary_text(room), resting=resting)
         if footer:
