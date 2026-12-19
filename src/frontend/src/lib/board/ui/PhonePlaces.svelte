@@ -11,11 +11,11 @@
 	let {
 		place = $bindable(),
 		picked = $bindable(),
-		onDecision
+		decision
 	}: {
 		place: PlaceMark;
 		picked: string | null;
-		onDecision: () => void;
+		decision: import('svelte').Snippet;
 	} = $props();
 	const b = board();
 	let oldestFirst = $state(false);
@@ -98,17 +98,10 @@
 			{#if tab !== place && b.counts[tab]}<em class="new">{b.counts[tab]} new</em>{/if}
 		</button>
 	{/each}
-	{#if b.lists.asks.length}
-		<button
-			type="button"
-			class="current-decision"
-			aria-label="Current decision"
-			onclick={onDecision}>Decision</button
-		>
-	{/if}
 </nav>
 {#if place === 'yours'}
 	<div class="messages phone-feed" aria-label="Yours">
+		{@render decision()}
 		{#if copyStatus}<p role="status">{copyStatus}</p>{/if}
 		{#if picked}
 			<button
@@ -180,7 +173,7 @@
 		{/if}
 	</div>
 {:else if place === 'made'}
-	<Made {made} />
+	<Made {made} {decision} />
 {/if}
 
 <style>
@@ -213,10 +206,6 @@
 		color: #fff;
 		border-color: #222;
 		font-weight: 700;
-	}
-	.phone-places .current-decision {
-		min-height: 44px;
-		min-width: 44px;
 	}
 	/* The iPhone app's Settings is behind the top row's account. */
 	@media (max-width: 799px) {

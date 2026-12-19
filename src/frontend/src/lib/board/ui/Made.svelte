@@ -23,7 +23,7 @@
 	import { board } from './board.svelte.ts';
 	import Rounds from './Rounds.svelte';
 
-	let { made }: { made: Made[] } = $props();
+	let { made, decision }: { made: Made[]; decision: import('svelte').Snippet } = $props();
 	const b = board();
 	let query = $state('');
 	let chip = $state<Chip | null>(null);
@@ -55,6 +55,7 @@
 </script>
 
 <div class="messages phone-feed made" aria-label="Made">
+	{@render decision()}
 	<input
 		class="search"
 		type="search"
