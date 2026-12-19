@@ -19,7 +19,7 @@ import type {
 import { byAt, dated, time } from './text.ts';
 import type { Held } from './cache.ts';
 import type { View } from '../views.gen.ts';
-import { formatPct, keyFuelWords, resetsIn } from '../loomSnapshot.ts';
+import { formatPct, gaugeBalance, keyFuelWords, resetsIn } from '../loomSnapshot.ts';
 
 export const BASE = '/v1/loom';
 
@@ -142,7 +142,7 @@ export function fuelEntryTitle(shell: Fuel, now: number): string {
 		for (const gauge of shell.gauges) {
 			const when = resetsIn(gauge.resets_at, now);
 			bits.push(
-				`${gauge.window} ${formatPct(gauge.left_pct)} left${when ? `, resets ${when}` : ''}`
+				`${gauge.ai_credit_total ? '' : `${gauge.window} `}${gaugeBalance(gauge)} left${when ? `, resets ${when}` : ''}`
 			);
 		}
 	} else if (shell.state === 'unmetered' && !shell.error) {

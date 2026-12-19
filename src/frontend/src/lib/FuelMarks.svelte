@@ -7,6 +7,7 @@
 	import {
 		barGauge,
 		formatPct,
+		gaugeBalance,
 		isFiveHour,
 		isWeek,
 		resetFraction,
@@ -58,13 +59,18 @@
 			class="fuel-track"
 			data-bar={binding.window}
 			role="img"
-			aria-label={`${binding.window} ${formatPct(binding.left_pct)} left`}
+			aria-label={`${binding.ai_credit_total ? '' : `${binding.window} `}${gaugeBalance(binding)} left`}
 		>
 			{#if width !== null}
 				<span class="fuel-fill" style:width={`${width}%`} style:background={colour}></span>
 			{/if}
 		</span>
-		<span class="fuel-pct">{formatPct(binding.left_pct)}</span>
+		<span class="fuel-pct" class:ai-credits={binding.ai_credit_total}>
+			{gaugeBalance(binding)}{binding.ai_credit_total ? ' left' : ''}
+		</span>
+		{#if compact && binding.ai_credit_total && when}
+			<span class="fuel-when">resets {when}</span>
+		{/if}
 		{#if !compact}
 			<span class="fuel-clock">
 				{#if fraction !== null}
@@ -124,6 +130,9 @@
 		flex: none;
 		width: 6ch;
 		text-align: right;
+	}
+	.fuel-pct.ai-credits {
+		width: auto;
 	}
 	.fuel-clock {
 		flex: none;
