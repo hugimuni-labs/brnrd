@@ -1437,7 +1437,7 @@ def _carried(home, facts, stamped, re, target, sender, without=None) -> tuple[li
 def write_reincarnate(room: Path, why: str, *, fresh: bool = False,
                       cites: str | None = None, carry: str | None = None,
                       friction: dict | None = None, body: str | None = None,
-                      reason: str | None = None) -> str:
+                      reason: str | None = None, stay: bool = False) -> str:
     """Record a molt using the existing reincarnate wire and ledger kind.
 
     ``body`` names the successor's ``shell/core`` and ``reason`` says why: the
@@ -1445,6 +1445,8 @@ def write_reincarnate(room: Path, why: str, *, fresh: bool = False,
     """
     if not why:
         raise PortError("molt: --why is empty")
+    if stay and body is None:
+        raise PortError("molt: --stay requires --body")
     if body is not None:
         from .adapters import body_label, core_refusal, menu_line, parse_choice, tank_refusal
         try:
@@ -1534,6 +1536,8 @@ def write_reincarnate(room: Path, why: str, *, fresh: bool = False,
         # `body` in a port file is its text; the choice travels as `next_body`.
         fields["next_body"] = body
         fields["body_reason"] = reason
+        if stay:
+            fields["stay"] = "true"
     if friction is not None:
         from .friction import room_gen, facts_for
         from .ledger import append
@@ -1781,6 +1785,7 @@ def fact_from_port(fm: dict[str, str], strand: str, gen: int | None,
                   **({"context": int(fm["context"])} if fm.get("context", "").isdigit() else {}),
                   **({"carry": fm["carry"]} if "carry" in fm else {}),
                   **({"body": fm["next_body"], "body_reason": fm.get("body_reason", "")} if fm.get("next_body") else {}),
+                  **({"continuation": fm["next_body"]} if fm.get("next_body") and fm.get("stay") == "true" else {}),
                   **({"friction": {"id": fm["friction"], "line": fm.get("friction_line", ""),
                                    "sink": fm.get("friction_sink", "")}} if fm.get("friction") else {})},
         )
