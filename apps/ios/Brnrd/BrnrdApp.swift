@@ -34,7 +34,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
         Task { @MainActor in
-            AppModel.shared?.pushNote = "Notifications are not signed on this build yet."
+            AppModel.shared?.pushNote = AppModel.alertsOff
         }
     }
 
