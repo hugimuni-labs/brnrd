@@ -119,9 +119,9 @@
 	.wish-row > summary {
 		display: flex;
 		align-items: center;
-		gap: 5px;
+		gap: 4px;
 		min-height: 33px;
-		padding: 0 7px;
+		padding: 0 5px;
 		cursor: pointer;
 		list-style: none;
 	}
@@ -151,6 +151,7 @@
 		color: #595959;
 	}
 	.state {
+		font-size: 10px;
 		text-align: right;
 	}
 	.wish-detail {
