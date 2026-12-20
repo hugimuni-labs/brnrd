@@ -98,7 +98,7 @@ test('on a desktop a thread closed with Esc is not the target: the conversation 
 });
 
 for (const browserType of [chromium, webkit]) {
-	test(`${browserType.name()}: at 390px a thread opens as a sheet and its composer sends there and a pull down closes it`, async () => {
+	test(`${browserType.name()}: at 390px a thread sheet can explicitly route a draft and a pull down closes it`, async () => {
 		const B = await open({ browserType, viewport: { width: 390, height: 844 }, hasTouch: true });
 		try {
 			await B.page.locator('[data-phone-place="work"]').click();
@@ -107,8 +107,10 @@ for (const browserType of [chromium, webkit]) {
 			await tag.tap({ timeout: 5000 });
 			const panel = B.page.locator('[data-sheet="charlie"]');
 			await panel.locator('#compose').waitFor({ timeout: 5000 });
-			// the box says to brnrd; standing under the thread, the thread's dot is lit and the letter goes there
+			// Opening the sheet keeps the inbox target until the reader chooses the thread.
 			assert.equal(await label(B), 'to brnrd');
+			await panel.locator('#compose:not(.about)').waitFor({ timeout: 5000 });
+			await panel.getByRole('button', { name: 'Write to this thread' }).tap();
 			await panel.locator('#compose.about[data-about="charlie"]').waitFor();
 			assert.match(
 				await panel.locator('[data-item="w-charlie0000000:ask"]').textContent(),
