@@ -410,3 +410,75 @@ def test_ack_recovers_three_outcomes_in_a_fresh_room(ledger, monkeypatch, capsys
         assert row["source"]["letter"] == incoming
         assert row["state"] == "open"
     assert not any(f.kind.startswith("grant") for f in read_facts(home))
+
+
+def test_joined_rig_restart_and_successor_edit(ledger):
+    import signal
+    import subprocess
+    import sys
+
+    from brr.loom.runtime.loom import _ingest
+    from test_wake import ROOT, SRC, _env
+
+    home, seat = ledger
+    channel(home)
+    art = person_wish(home, seat, "Revise the art")
+    command(home, seat, "send", "--to", TO, "Approve the outreach?")
+    unrelated, = asks(home)
+    incoming = inject_letter(home.root, to="thread:work", body="Revise art, assess rig, and find a user.")
+    opening = command(home, seat, "send", "--to", "thread:rig-joined-child",
+                      "--repo", "none", "--wish", "new:Review opening",
+                      "--re", incoming, "Review opening")
+    _ingest(home)
+    args = ["--to", TO, "--re", incoming, "--ack"]
+    outcomes = [(art, "Revise the art"), ("new:Assess the rig", "Assess the rig"),
+                ("new:Find one user", "Find one user")]
+    for target, words in outcomes:
+        args += ["--wish", target, "--need", words, "--says", words + "."]
+    args += ["I have the three outcomes."]
+    crash = """
+import os, signal, sys
+from brr.loom.runtime import acknowledgments
+from brr.loom.runtime.__main__ import main
+
+original = acknowledgments.append
+def stop(home, fact):
+    if fact.kind == "wish.need":
+        os.kill(os.getpid(), signal.SIGKILL)
+    return original(home, fact)
+
+acknowledgments.append = stop
+sys.exit(main())
+"""
+    interrupted = subprocess.run(
+        [sys.executable, "-c", crash, "send", "--room", str(seat), *args],
+        cwd=ROOT, env=_env(PYTHONPATH=str(SRC)), capture_output=True, timeout=60)
+    assert interrupted.returncode == -signal.SIGKILL, interrupted.stderr
+    seat.rename(home.root / "retired")
+    successor = room(home.root, "s-aaaa-next").parent
+    append(home, Fact(kind="lease", by="loom:aaaa", data={
+        "thread": "work", "strand": successor.name, "gen": 2,
+        "install": "aaaa", "router_gen": 1, "shell": "fake", "core": "fake", "repos": [],
+    }))
+    ack = command(home, successor, "send", *args)
+    _ingest(home)
+    facts = read_facts(home)
+    found = wishes(facts)
+    assess, = [wish for wish in found.values() if wish.line == "Assess the rig"]
+    command(home, successor, "wish", assess.id, "--need",
+            "1:Assess the cold-start rig", "--say", incoming)
+
+    facts = read_facts(home)
+    assignments = [fact for fact in facts if fact.kind == "letter"
+                   and fact.data.get("to") == "thread:rig-joined-child"]
+    assert [fact.id for fact in assignments] == [opening]
+    replies = [fact for fact in facts if fact.kind == "letter" and fact.data.get("re") == incoming
+               and fact.data.get("to") == TO]
+    assert [fact.id for fact in replies] == [ack]
+    found = wishes(facts)
+    assert found[unrelated.id].open and not found[unrelated.id].answer
+    for _, words in outcomes:
+        wish, = [wish for wish in found.values() if wish.line == words]
+        active, = [row for row in wish.needs.values() if row["state"] == "open"]
+        assert active["words"] == ("Assess the cold-start rig" if wish.id == assess.id else words)
+        assert active["source"]["letter"] == incoming
