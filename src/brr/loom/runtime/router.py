@@ -163,6 +163,12 @@ class Router:
         self.granting = False
         self.caught_up = False
         self._renew_bucket: int | None = None
+        # A renewal row left for a later tick (bucket, data, id): retried with
+        # the same payload so the same id and content never pile up.
+        self._renew_pending: tuple[int, dict, str] | None = None
+        # State-changing lease facts left by a held folder lock (kind, data,
+        # id): retried in order at the next begin_tick, never dropped.
+        self._deferred: list[tuple[str, dict, str]] = []
         #: The speech hand (speech.py), set by the loop; without one a send runs inline.
         self.speaker = None
         # With lease_remote set, the git inbox lease decides who routes; the
@@ -311,6 +317,51 @@ class Router:
             pass
         return facts
 
+    def _keep_nowait(self, facts: list[Fact], kind: str, data: dict, fact_id: str) -> list[Fact]:
+        """Record a state-changing fact without waiting on the folder lock.
+
+        Every fact the lease path records from ``begin_tick`` (machines.name,
+        router, lease.fenced, loom.degraded, loom.recovered, lease.handed)
+        goes through here: a tick that waits on the lock never comes back to
+        renew at the next stage, so the local lease lapses under a live loom
+        (the 2026-12-07 failure by another door). Committed now: folded into
+        ``facts``. Handed to a live writer lane: the spool carries it; not
+        folded here. Folder lock held with no live writer: kept for the next
+        tick, which retries the same id and content before anything new. A
+        conflicting id is ignored, as ``_keep`` does.
+        """
+        from .ledger import QUEUED, LockContended
+        from .loom import _try_record
+        try:
+            recorded = _try_record(self.home, kind, data, fact_id)
+        except LedgerConflict:
+            return facts
+        except LockContended:
+            if not any(entry[2] == fact_id for entry in self._deferred):
+                self._deferred.append((kind, data, fact_id))
+            return facts
+        if recorded is not QUEUED and facts is not None:
+            facts.append(recorded)
+        return facts
+
+    def _flush_deferred(self, facts: list[Fact]) -> list[Fact]:
+        """Retry facts left by a held folder lock, in order, without waiting."""
+        from .ledger import QUEUED, LockContended
+        from .loom import _try_record
+        while self._deferred:
+            kind, data, fact_id = self._deferred[0]
+            try:
+                recorded = _try_record(self.home, kind, data, fact_id)
+            except LedgerConflict:
+                self._deferred.pop(0)
+                continue
+            except LockContended:
+                break
+            self._deferred.pop(0)
+            if recorded is not QUEUED and facts is not None:
+                facts.append(recorded)
+        return facts
+
     def _prior_visible(self, facts: list[Fact], gen: int) -> bool:
         if gen <= 1:
             return True
@@ -401,7 +452,7 @@ class Router:
         if streak is None:
             return facts
         install = self.home.install_id()
-        return self._keep(facts, "loom.recovered", {
+        return self._keep_nowait(facts, "loom.recovered", {
             "install": install, "step": "lease", "since": streak.data["since"],
             "count": 1, "last": streak.data.get("error", ""),
         }, streak.id.replace("loom.degraded:", "loom.recovered:", 1))
@@ -424,7 +475,7 @@ class Router:
             return facts
         lease = self.gate_lease
         self._step_down()
-        facts = self._keep(facts, "lease.handed", {
+        facts = self._keep_nowait(facts, "lease.handed", {
             "install": install, "gen": lease.gen, "prefer": prefer.id, "to": to,
         }, handed)
         if self.lease_lane is not None:
@@ -451,13 +502,13 @@ class Router:
         gen = self.gate_lease.gen if self.gate_lease else 0
         self._step_down()
         install = self.home.install_id()
-        facts = self._keep(facts, "lease.fenced", {
+        facts = self._keep_nowait(facts, "lease.fenced", {
             "install": install, "gen": gen, "why": why,
         }, f"lease.fenced:{install}:{gen}:{why}")
         if self._lease_streak(facts) is None:
             from .health import _iso
             since = _iso(time.time())
-            facts = self._keep(facts, "loom.degraded", {
+            facts = self._keep_nowait(facts, "loom.degraded", {
                 "install": install, "step": "lease", "error": f"fenced: inbox gen {gen} {why}",
                 "where": "", "since": since,
             }, f"loom.degraded:{install}:lease:{since}")
@@ -466,13 +517,17 @@ class Router:
     def begin_tick(self, facts: list[Fact]) -> list[Fact]:
         self._tick_facts = facts
         from .installs import display_name
+        facts = self._flush_deferred(facts)
         name = display_name(self.config)
         names = [f for f in kind_facts(facts, "machines.name")
                  if f.data.get("install") == self.home.install_id()]
         if not names or names[-1].data.get("name") != name:
-            facts = self._keep(facts, "machines.name", {
+            # A deferred name keeps the id it was first given, so retries
+            # repeat one row instead of minting a new id every tick.
+            held = next((entry[2] for entry in self._deferred if entry[0] == "machines.name"), None)
+            facts = self._keep_nowait(facts, "machines.name", {
                 "install": self.home.install_id(), "name": name,
-            }, "machines.name:" + mint(12))
+            }, held or "machines.name:" + mint(12))
         if self.gate is not None:
             facts = self._gate_tick(facts)
             if self.lease_lane is None:
@@ -570,12 +625,13 @@ class Router:
             return facts
         self.lease = acquired
         self._renew_bucket = self._bucket()
+        self._renew_pending = None
         known = any(
             fact.kind == "router" and int(fact.data.get("gen", -1)) == acquired.gen
             for fact in facts
         )
         if not known:
-            facts = self._keep(facts, "router", {
+            facts = self._keep_nowait(facts, "router", {
                 "install": self.home.install_id(),
                 "gen": acquired.gen,
                 "until": acquired.until,
@@ -596,12 +652,35 @@ class Router:
         bucket = self._bucket()
         if bucket == self._renew_bucket:
             return facts
+        pending = self._renew_pending
+        if pending is None or pending[0] != bucket or pending[1].get("gen") != self.lease.gen:
+            pending = (bucket, {
+                "install": self.home.install_id(),
+                "gen": self.lease.gen,
+                "until": self.lease.until,
+            }, f"router.renewed:{self.home.install_id()}:{self.lease.gen}:{bucket}")
+            self._renew_pending = pending
+        _bucket, data, fact_id = pending
+        from .ledger import QUEUED, LockContended
+        from .loom import _try_record
+        try:
+            recorded = _try_record(self.home, "router.renewed", data, fact_id)
+        except LedgerConflict:
+            self._renew_bucket = bucket
+            self._renew_pending = None
+            return facts
+        except LockContended:
+            # Dropped for this tick, not waited on: the heartbeat row is
+            # replaceable and the next tick retries the same id and content
+            # (the bucket marker stays, so nothing piles up). It cannot cost
+            # the lease: renewals.py keeps this row outside authority, and the
+            # local lease was renewed above through authority.renew.
+            return facts
         self._renew_bucket = bucket
-        return self._keep(facts, "router.renewed", {
-            "install": self.home.install_id(),
-            "gen": self.lease.gen,
-            "until": self.lease.until,
-        }, f"router.renewed:{self.home.install_id()}:{self.lease.gen}:{bucket}")
+        self._renew_pending = None
+        if recorded is not QUEUED:
+            facts.append(recorded)
+        return facts
 
     def route(self, facts: list[Fact], bodies: dict, default: tuple[str, str]) -> list[Fact]:
         """The inbox holder grants every thread not pinned to another install.

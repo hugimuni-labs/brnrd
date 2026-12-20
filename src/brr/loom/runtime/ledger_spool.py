@@ -68,6 +68,54 @@ def commit(home, fact):
         os.close(fd)
 
 
+def _request_key(fact):
+    from .ledger import _content
+    return hashlib.sha256((fact.id + "\n" + _content(fact)).encode()).hexdigest()
+
+
+def _enqueue(home, fact):
+    """Leave a request for the live writer lane without waiting for a receipt."""
+    root = _root(home)
+    name = _request_key(fact) + ".json"
+    request, receipt = root / "pending" / name, root / "receipts" / name
+    if request.exists() or receipt.exists():
+        return
+    atomic_write(request, json.dumps(fact.row()), sync_directory=True)
+    from .wake import poke_path
+    poke_path(root / "wake")
+
+
+def try_commit(home, fact):
+    """Commit without waiting: now if free, queued if a writer owns the lane.
+
+    Returns the stored fact when the folder lock was free and no live writer
+    owned the lane; the ledger's ``QUEUED`` sentinel when a live writer took
+    the request durably (it commits it when the lock frees); raises
+    :class:`~brr.loom.runtime.ledger.LockContended` when the folder lock is
+    held and nothing was written. No receipt is waited for and
+    ``ON_CONTENDED`` is not called.
+    """
+    from .ledger import QUEUED, _append_direct
+    from .config import ConfigError, load_config
+    try:
+        mode = load_config(home.root).ledger_spool
+    except ConfigError:
+        mode = "all"
+    if mode == "off" or (mode == "senses" and fact.kind not in
+                            {"sense", "sense.said", "sense.exited"}):
+        return _append_direct(home, fact, blocking=False)
+    fd = _owner(home)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            _enqueue(home, fact)
+            return QUEUED
+        return _append_direct(home, fact, blocking=False)
+    finally:
+        os.close(fd)
+
+
 def submit(home, fact):
     """Return the committed fact, recovering offline if the writer dies.
 

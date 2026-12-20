@@ -310,9 +310,9 @@ def test_staged_writers_keep_the_committed_barrier(tmp_path, monkeypatch, mode, 
     config.write_text(f'ledger_spool = "{mode}"\n')
     real, seen = ledger._append_batch, []
 
-    def capture(home, facts):
+    def capture(home, facts, **kwargs):
         seen.append(threading.current_thread())
-        return real(home, facts)
+        return real(home, facts, **kwargs)
 
     monkeypatch.setattr(ledger, "_append_batch", capture)
     writer = Writer(home).start()

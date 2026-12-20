@@ -105,6 +105,11 @@ def deferral_counts() -> dict[str, dict[str, int]]:
 
 
 def _note_deferred(home, folder: Path) -> None:
+    from . import tick_inputs
+    if not tick_inputs.once_in_tick("deferral", str(folder)):
+        # One deferral per folder per tick: retries inside one loop pass
+        # (refresh, retained_shared) are the same miss, not a longer run.
+        return
     row = _DEFERRALS.setdefault(str(folder), {"total": 0, "run": 0, "told": 0})
     row["total"] += 1
     row["run"] += 1
@@ -119,7 +124,12 @@ def _note_deferred(home, folder: Path) -> None:
 
 
 def _note_read_ok(paths) -> None:
-    """A non-deferred read acquired every folder lock: its runs of deferrals end."""
+    """A folder was read: its run of consecutive deferrals ends.
+
+    Called for each file as soon as that file's folder lock was acquired and
+    its bytes read, so a later folder deferring in the same scan never keeps
+    an earlier folder's run alive.
+    """
     for path in paths:
         row = _DEFERRALS.get(str(Path(path).parent))
         if row is not None:
@@ -564,6 +574,7 @@ def _tail_scan(home, data, stop=None, *, blocking=True):
             raise
         except OSError as exc:
             raise Fallback(f"cannot read {rel}: {exc}") from exc
+        _note_read_ok([path])
         entries.append(_entry(rel, end, tail, head, generation))
         if complete:
             # No file is skipped for having no frontier entry: an unseen
@@ -571,7 +582,6 @@ def _tail_scan(home, data, stop=None, *, blocking=True):
             # appended after the checkpoint. Checkpoint rows themselves are
             # dropped while parsing, payloads never parsed.
             tail_facts.extend(_parse_complete_tail(complete))
-    _note_read_ok(names)
     for rel, (offset, _tail_len, _sha, _identity, _gen) in frontier.items():
         if offset > 0 and rel not in seen_paths:
             raise Fallback(f"frontier file disappeared: {rel}")
@@ -646,6 +656,7 @@ def advance_scan(home, frontier_entries, *, blocking=True):
             raise
         except OSError as exc:
             raise Fallback(f"cannot read {rel}: {exc}") from exc
+        _note_read_ok([path])
         if raw_end:
             facts.extend(_parse_tail(raw_end, skip_checkpoints=True))
             new_tail = (tail + raw_end)[-TAIL:]
@@ -656,7 +667,6 @@ def advance_scan(home, frontier_entries, *, blocking=True):
         else:
             empty = hashlib.sha256(b"").hexdigest()
             entries.append([rel, 0, 0, empty, empty, generation])
-    _note_read_ok(names)
     for rel, (offset, _tail_len, _sha, _identity, _gen) in frontier.items():
         if offset > 0 and rel not in seen:
             raise Fallback(f"frontier file disappeared: {rel}")

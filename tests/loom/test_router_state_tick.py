@@ -744,10 +744,14 @@ def _run_bounded(func, bound=10.0):
 
 def test_tick_defers_checkpoint_read_behind_held_folder_lock_keeping_prior_view(tmp_path, monkeypatch):
     """A writer holding the folder lock must not stall the tick: the read is
-    deferred, the prior SharedFacts view is kept, no full scan runs, and the
-    next tick after the lock is released advances the same state."""
+    deferred, the prior SharedFacts view is kept, no full scan runs, a due
+    heartbeat bucket is left for the next tick without waiting, and a real
+    letter appended during the hold is routed by the next tick after release."""
     import fcntl
-    from brr.loom.runtime import checkpoint as ck
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from brr.loom.runtime import checkpoint as ck, ledger_spool
 
     seed = _seed(tmp_path)
     Checkpointer(seed).step(force=True)
@@ -760,43 +764,146 @@ def test_tick_defers_checkpoint_read_behind_held_folder_lock_keeping_prior_view(
 
     home = Home(root, install="aaaa")
     folder = home.facts_dir()
+    # The heartbeat bucket turns while the lock is held.
+    before_bucket = router._renew_bucket
+    hlc = _next_hlc(home)
+    monkeypatch.setattr(router, "_bucket", lambda: router._renew_bucket + 1)
+    contended = []
+    monkeypatch.setattr(ledger_mod, "ON_CONTENDED",
+                        lambda path: contended.append(threading.current_thread().name))
+
+    def forbidden(*a, **k):
+        raise AssertionError("full ledger scan during a deferred tick")
+    monkeypatch.setattr(LedgerReader, "_scan", forbidden)
+    monkeypatch.setattr(loom, "read_facts", forbidden)
+    monkeypatch.setattr(ledger_mod, "read_facts", forbidden)
+
+    advances = prior.advances
     lock = open(folder / ".lock", "a+")
     fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-    try:
-        def forbidden(*a, **k):
-            raise AssertionError("full ledger scan during a deferred tick")
-        monkeypatch.setattr(LedgerReader, "_scan", forbidden)
-        monkeypatch.setattr(loom, "read_facts", forbidden)
-        monkeypatch.setattr(ledger_mod, "read_facts", forbidden)
-        advances = prior.advances
-        elapsed, error, finished = _run_bounded(
-            lambda: loom.tick_once(home, bodies, "fake", "echo", router), bound=10.0)
-        assert finished, "tick_once waited on the held folder lock"
-        assert error is None, error
-        assert elapsed < 5.0, elapsed
-        assert router.shared is prior, "the tick dropped the view it already had"
-        assert prior.fell_back is False and prior.fallback_scans == 0
-        assert prior.advances == advances
-        row = ck.deferral_counts()[str(folder)]
-        assert row["total"] >= 1 and row["run"] >= 1
-    finally:
-        fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
-        lock.close()
 
-    # Lock released: the next tick advances the same shared state and routes
-    # a letter appended meanwhile, with no fallback and no reload.
+    def unlock():
+        if not lock.closed:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+            lock.close()
+
+    tick_thread = []
+    try:
+        with ThreadPoolExecutor(2) as pool:
+            def tick():
+                tick_thread.append(threading.current_thread().name)
+                started = time.monotonic()
+                loom.tick_once(home, bodies, "fake", "echo", router)
+                return time.monotonic() - started
+
+            # A real letter arrives during the hold. Its append waits on the
+            # same folder lock as any sender behind that writer.
+            letter = pool.submit(
+                _add, home, "letter",
+                {"id": "p-bob/1", "to": "thread:other", "from": "p-bob",
+                 "body": "other work", "budget": 100},
+                by="person:p-bob", hlc=hlc, ident="seed:letter:p-bob/1")
+            deadline = time.monotonic() + 5.0
+            while not ledger_spool.active(home) and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert ledger_spool.active(home), "the letter append never took the writer lane"
+            future = pool.submit(tick)
+            try:
+                elapsed = future.result(timeout=10.0)
+                assert elapsed < 5.0, elapsed
+                assert not letter.done(), "the letter committed while the lock was held"
+                assert router.shared is prior, "the tick dropped the view it already had"
+                assert prior.fell_back is False and prior.fallback_scans == 0
+                assert prior.advances == advances
+                # The live writer lane took the renewal request durably; the
+                # tick did not wait for its receipt and the bucket is spent.
+                assert router._renew_bucket == before_bucket + 1
+                pending = list((home.root / "ledger" / "spool" / "aaaa" / "pending").glob("*.json"))
+                assert len(pending) == 1, pending
+                queued = json.loads(pending[0].read_text())
+                assert queued["kind"] == "router.renewed"
+                assert queued["id"].endswith(f":{before_bucket + 1}")
+                row = ck.deferral_counts()[str(folder)]
+                assert row["total"] == 1 and row["run"] == 1
+            finally:
+                unlock()
+            letter.result(timeout=10.0)
+            assert letter.done()
+    finally:
+        unlock()
+    # The wait hook was never called on the tick thread: nothing in the tick
+    # waited on the folder lock, the letter's own append being the only waiter.
+    assert tick_thread and all(name != tick_thread[0] for name in contended), contended
+
+    # Lock released: the next tick advances the same shared state, routes the
+    # letter appended during the hold, writes the next heartbeat row directly
+    # and ends the deferral run, with no fallback and no reload.
     monkeypatch.undo()
     _patches(monkeypatch, locks)
+    monkeypatch.setattr(router, "_bucket", lambda: router._renew_bucket + 1)
     second = _tick_run(root, monkeypatch, True, forbid=True, router=router, bodies=bodies, locks=locks)
     assert second[6].shared is prior, "the next tick reloaded instead of advancing"
     assert second[6].shared.advances > advances
     assert second[6].shared.fallback_scans == 0
     assert ck.deferral_counts()[str(folder)]["run"] == 0
+    assert "other" in second[2], second[2]
+    assert any(thread == "other" for _shell, thread, _tank in second[1]), second[1]
+    from brr.loom.runtime import renewals
+    assert router._renew_bucket == before_bucket + 2
+    assert len(list((home.root / "ledger" / "spool" / "aaaa" / "pending").glob("*.json"))) == 1
+    stored = renewals.read(folder / renewals.NAME)
+    assert stored is not None
+    assert stored.id == f"router.renewed:aaaa:{router.lease.gen}:{before_bucket + 2}"
     for fd in locks:
         try:
             os.close(fd)
         except OSError:
             pass
+
+
+def test_deferred_tick_does_not_wait_when_heartbeat_is_due(tmp_path, monkeypatch):
+    """After a deferred read the heartbeat bucket turns under the same held
+    folder lock: the renewal row is left for the next tick, no wait hook is
+    called, and the tick returns at once. With no live writer the write takes
+    the folder lock non-blocking; the next unlocked tick writes the row."""
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    home = _seed(tmp_path)
+    Checkpointer(home).step(force=True)
+    _, _, _, _, bodies, locks, router, _ = _tick_run(home.root, monkeypatch, True)
+    assert router.shared is not None and router.lease is not None
+    before = router._renew_bucket
+    monkeypatch.setattr(router, "_bucket", lambda: router._renew_bucket + 1)
+    waiting = threading.Event()
+    monkeypatch.setattr(ledger_mod, "ON_CONTENDED", lambda _: waiting.set())
+    try:
+        with ThreadPoolExecutor(1) as pool:
+            with ledger_mod.facts_lock(home.facts_dir(), shared=False):
+                started = time.monotonic()
+                future = pool.submit(loom.tick_once, home, bodies, "fake", "echo", router)
+                assert not waiting.wait(1), "renewal waited on the writer after the read deferred"
+                future.result(timeout=2)
+                assert time.monotonic() - started < 5.0
+                assert router._renew_bucket == before, "a deferred renewal consumed its bucket"
+                from brr.loom.runtime import renewals
+                stored = renewals.read(home.facts_dir() / renewals.NAME)
+                assert stored is None or not stored.id.endswith(f":{before + 1}")
+    finally:
+        for fd in locks:
+            os.close(fd)
+        locks.clear()
+    monkeypatch.undo()
+    _patches(monkeypatch, locks)
+    monkeypatch.setattr(router, "_bucket", lambda: router._renew_bucket + 1)
+    _tick_run(home.root, monkeypatch, True, router=router, bodies=bodies, locks=locks)
+    assert router._renew_bucket == before + 1
+    stored = renewals.read(home.facts_dir() / renewals.NAME)
+    assert stored is not None
+    assert stored.id.startswith("router.renewed:aaaa:") and stored.id.endswith(f":{before + 1}")
+    for fd in locks:
+        os.close(fd)
 
 
 def test_first_tick_defers_when_folder_lock_held_without_a_full_read(tmp_path, monkeypatch):
@@ -852,3 +959,105 @@ def test_first_tick_defers_when_folder_lock_held_without_a_full_read(tmp_path, m
     with pytest.raises(StopIteration):
         loom.tick_once(home, {}, "fake", "echo", router)
     assert router.shared is not None and len(reached2) == 1
+
+
+def test_lease_is_renewed_while_another_process_holds_the_folder_lock(tmp_path, monkeypatch):
+    """A second process holds the folder lock for longer than router_ttl while
+    the loom ticks: no fact begin_tick reaches waits on the lock (machines.name,
+    router and router.renewed are deferred), so the tick keeps renewing the
+    local lease; the lease is still held and authorize passes after a full ttl
+    under the hold, and the deferred rows land once the lock is free."""
+    import subprocess
+    import sys
+    import time
+    from brr.loom.runtime import renewals
+    from brr.loom.runtime.connector_presence import Presence
+    from brr.loom.runtime.waits import Watcher
+
+    home = _home(tmp_path, "lease-hold")
+    (home.root / "loom" / "config.toml").write_text(
+        'body = "fake/echo"\nlease_remote = ""\nrouter_ttl = 1.0\nmax_skew = 0.0\nmargin = 0.0\n')
+    for name in ("work", "other", "inbox"):
+        write_thread(home.root, name, name, "quit-now", wait="0")
+    locks = []
+    _patches(monkeypatch, locks)
+    router = Router(home)
+    router.watcher = Watcher()
+    router.presence = Presence(home, authorize=router.armed)
+    folder = home.facts_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    ttl = float(router.config.router_ttl)
+    holder = subprocess.Popen(
+        [sys.executable, "-c",
+         "import fcntl, sys; f = open(sys.argv[1], 'a+'); fcntl.flock(f.fileno(), fcntl.LOCK_EX);"
+         " print('locked', flush=True); sys.stdin.read()", str(folder / ".lock")],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    try:
+        assert holder.stdout.readline().strip() == "locked"
+        started = time.time()
+        ticks = 0
+        while time.time() - started < ttl * 1.6:
+            elapsed, error, finished = _run_bounded(
+                lambda: loom.tick_once(home, {}, "fake", "echo", router), bound=5.0)
+            assert finished, "a tick waited on a folder lock another process held"
+            assert error is None, error
+            ticks += 1
+            time.sleep(0.05)
+        assert ticks >= 3 and time.time() - started > ttl
+        assert router.lease is not None
+        assert router.authority.authorize(router.lease)
+        assert router.armed()
+        assert router._deferred, "the held lock should have deferred begin_tick's facts"
+        kinds = {f.kind for f in read_facts(home)}
+        assert "router" not in kinds and "machines.name" not in kinds
+        assert router.lease.until > started + ttl, "the lease was not renewed during the hold"
+    finally:
+        holder.stdin.close()
+        holder.wait(timeout=10)
+    elapsed, error, finished = _run_bounded(
+        lambda: loom.tick_once(home, {}, "fake", "echo", router), bound=10.0)
+    assert finished and error is None, error
+    kinds = {f.kind for f in read_facts(home)}
+    assert {"machines.name", "router"} <= kinds
+    stored = renewals.read(home.facts_dir() / renewals.NAME)
+    assert stored is not None and stored.kind == "router.renewed"
+    for fd in locks:
+        os.close(fd)
+
+
+def test_lease_facts_defer_behind_held_folder_lock_and_flush_next_tick(tmp_path, monkeypatch):
+    """lease.fenced and loom.degraded (like router and machines.name) are
+    never dropped and never waited on: behind a held folder lock they are kept
+    in order and written by the next begin_tick once the lock is free."""
+    from types import SimpleNamespace
+    from brr.loom.runtime import ledger as ledger_mod
+
+    home = _home(tmp_path, "lease-fence")
+    for name in ("work", "other", "inbox"):
+        write_thread(home.root, name, name, "quit-now", wait="0")
+    locks = []
+    _patches(monkeypatch, locks)
+    router = Router(home)
+    folder = home.facts_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    with ledger_mod.facts_lock(folder, shared=False):
+        facts = router.begin_tick([])
+        assert router.lease is not None
+        assert facts == []
+        assert [entry[0] for entry in router._deferred] == ["machines.name", "router"]
+        router.gate_lease = SimpleNamespace(gen=3)
+        facts = router._fence(facts, "lost")
+        assert facts == []
+        assert [entry[0] for entry in router._deferred] == [
+            "machines.name", "router", "lease.fenced", "loom.degraded"]
+        assert {f.kind for f in read_facts(home)} == set()
+    facts = router.begin_tick([])
+    assert router._deferred == []
+    kinds = [f.kind for f in read_facts(home)]
+    for kind in ("machines.name", "router", "lease.fenced", "loom.degraded"):
+        assert kind in kinds, kinds
+    # The fence is recorded before the lease this tick acquired again.
+    assert kinds.index("lease.fenced") < kinds.index("loom.degraded")
+    assert len([f for f in read_facts(home) if f.kind == "router"]) == 2
+    for fd in locks:
+        os.close(fd)

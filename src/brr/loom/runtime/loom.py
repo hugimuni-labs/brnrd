@@ -38,7 +38,7 @@ from .receipts import source_root
 from .tally import counted, laps
 from .update import Updater, moved_line, offer_line, checkout_lock
 from .home import Home, atomic_write, is_channel, mint, notice_id
-from .ledger import LedgerView, kind_facts, LedgerConflict, append, read_facts
+from .ledger import LedgerView, kind_facts, LedgerConflict, append, try_append, read_facts
 from .registry import KINDS
 from .port import (
     fact_from_port, fact_from_taint, letter_attachments, letter_replies,
@@ -312,6 +312,11 @@ def _attention(home: Home, fact_id: str, why: str, *,
 
 def _record(home: Home, kind: str, data: dict, fact_id: str) -> Fact:
     return append(home, Fact(kind=kind, by=_by(home), data=data, id=fact_id))
+
+
+def _try_record(home: Home, kind: str, data: dict, fact_id: str):
+    """Record without waiting on another holder: stored Fact, QUEUED, or LockContended."""
+    return try_append(home, Fact(kind=kind, by=_by(home), data=data, id=fact_id))
 
 
 class WakeFailure(SelfError):
@@ -3722,7 +3727,16 @@ def tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
 
     ``router`` is omitted only by callers that have not opened one yet;
     ``run`` always passes the process's router.
+
+    The whole tick shares one ``tick_inputs`` scope, so a read deferred inside
+    this pass counts as one deferral per folder however many attempts it makes.
     """
+    with tick_inputs():
+        _tick_once(home, bodies, adapter, core, router)
+
+
+def _tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
+               router) -> None:
     from .router import Router
     if router is None:
         router = Router(home)

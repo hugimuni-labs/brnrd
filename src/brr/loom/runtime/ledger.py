@@ -949,9 +949,30 @@ def append(home: Home, fact: Fact) -> Fact:
     return commit(home, fact)
 
 
-def _append_direct(home: Home, fact: Fact) -> Fact:
-    """Offline and single-writer commit; never decode while holding facts/.lock."""
-    result = _append_batch(home, [fact])[0]
+#: ``try_append`` result: a live writer lane durably took the request and
+#: commits it when the folder lock frees; the row is not stored yet.
+QUEUED = object()
+
+
+def try_append(home: Home, fact: Fact):
+    """Append without waiting on another holder.
+
+    Returns the stored :class:`Fact` when committed now; :data:`QUEUED` when a
+    live writer lane durably took the request; raises :class:`LockContended`
+    when the folder lock is held and nothing was written, for the caller to
+    retry on a later pass. Never waits and never calls ``ON_CONTENDED``.
+    """
+    admit(fact)
+    from .ledger_spool import try_commit
+    return try_commit(home, fact)
+
+
+def _append_direct(home: Home, fact: Fact, *, blocking: bool = True) -> Fact:
+    """Offline and single-writer commit; never decode while holding facts/.lock.
+
+    With ``blocking=False`` a held folder lock raises :class:`LockContended`
+    without touching anything."""
+    result = _append_batch(home, [fact], blocking=blocking)[0]
     if isinstance(result, LedgerConflict):
         raise result
     return result
@@ -970,17 +991,19 @@ def _index_current(index, directory):
     return True
 
 
-def _append_batch(home: Home, facts: list[Fact]) -> list[Fact | LedgerConflict]:
+def _append_batch(home: Home, facts: list[Fact], *, blocking: bool = True) -> list[Fact | LedgerConflict]:
     """Commit a bounded batch, syncing each touched fact file once.
 
     Refresh before locking, then validate file metadata under the lock. A
     legacy append racing that refresh causes a retry outside the lock. No
     receipt may be published until every file has reached durable storage.
     After an I/O failure the index is discarded; replay deduplicates any
-    complete rows that reached disk before the failure.
+    complete rows that reached disk before the failure. With
+    ``blocking=False`` a held folder lock raises :class:`LockContended`
+    before any write, leaving the batch for the caller to retry.
     """
     with _writer_lock:
-        return _append_batch_locked(home, facts)
+        return _append_batch_locked(home, facts, blocking=blocking)
 
 
 def _stored_fact(directory, fact: Fact) -> Fact:
@@ -1011,7 +1034,7 @@ def _stored_fact(directory, fact: Fact) -> Fact:
     raise LedgerConflict(f"stored fact not found for duplicate id: {fact.id}")
 
 
-def _append_batch_locked(home, facts):
+def _append_batch_locked(home, facts, *, blocking=True):
     for fact in facts:
         admit(fact)
     directory = home.facts_dir()
@@ -1028,6 +1051,10 @@ def _append_batch_locked(home, facts):
             try:
                 fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
+                if not blocking:
+                    # Deferred, not waited on: nothing was admitted, no wait
+                    # hook is called, and the caller retries on its next pass.
+                    raise LockContended(directory) from None
                 if ON_CONTENDED is not None:
                     ON_CONTENDED(directory / ".lock")
                 fcntl.flock(lock.fileno(), fcntl.LOCK_EX)

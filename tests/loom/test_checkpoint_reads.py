@@ -1424,3 +1424,65 @@ def test_blocking_checkpoint_read_still_waits_for_the_folder_lock(tmp_path):
     worker.join(5.0)
     assert not worker.is_alive() and done.get('ok') is True
     assert done['elapsed'] >= 0.3
+
+
+def test_folder_run_resets_even_when_later_folder_defers(tmp_path):
+    """A folder read successfully in a scan ends its deferral run even when a
+    later folder in the same scan defers: its misses were not consecutive."""
+    from brr.loom.runtime import checkpoint, ledger
+
+    home = Home(tmp_path, install="aaaa")
+    write_rows(home, initial_rows())
+    first = home.facts_dir()
+    later = first.parent / "zzzz"
+    later.mkdir()
+    (later / "facts.jsonl").touch()
+    with ledger.facts_lock(first, shared=False):
+        with pytest.raises(ledger.LockContended):
+            checkpoint.advance_scan(home, [], blocking=False)
+    assert checkpoint.deferral_counts()[str(first)]["run"] == 1
+    with ledger.facts_lock(later, shared=False):
+        with pytest.raises(ledger.LockContended) as caught:
+            checkpoint.advance_scan(home, [], blocking=False)
+    assert caught.value.folder == later
+    assert checkpoint.deferral_counts()[str(first)]["run"] == 0
+    assert checkpoint.deferral_counts()[str(later)]["run"] == 1
+
+
+def test_one_deferral_is_counted_per_folder_per_tick(tmp_path):
+    """Several reads of one held folder inside one tick scope (the tick's own
+    advance, a reload, a compact refresh) are one miss: the run grows per
+    tick, not per attempt, and a read of that folder ends it."""
+    from brr.loom.runtime import checkpoint as ck
+    from brr.loom.runtime.checkpoint import LockContended, advance_scan
+    from brr.loom.runtime.routerviews import CompactReader, load_shared
+    from brr.loom.runtime.tick_inputs import tick_inputs
+
+    home = Home(tmp_path, install='aaaa')
+    write_rows(home, initial_rows())
+    Checkpointer(home).step(force=True)
+    shared = load_shared(home)
+    frontier = shared.frontier
+    folder = home.facts_dir()
+    reader = CompactReader(shared, router=None)
+    lock = _held_folder_lock(home)
+    try:
+        with tick_inputs():
+            for attempt in (lambda: advance_scan(home, frontier, blocking=False),
+                            lambda: load_shared(home, blocking=False)):
+                with pytest.raises(LockContended):
+                    attempt()
+            assert reader.refresh(home) is shared
+            assert shared.fell_back is False and shared.fallback_scans == 0
+        row = ck.deferral_counts()[str(folder)]
+        assert row["total"] == 1 and row["run"] == 1
+        with tick_inputs():
+            with pytest.raises(LockContended):
+                advance_scan(home, frontier, blocking=False)
+        assert ck.deferral_counts()[str(folder)]["run"] == 2
+    finally:
+        import fcntl
+        fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+        lock.close()
+    advance_scan(home, frontier, blocking=False)
+    assert ck.deferral_counts()[str(folder)]["run"] == 0
