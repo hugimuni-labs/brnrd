@@ -965,6 +965,51 @@ def test_setup_is_done_when_the_first_reply_is_delivered(tmp_path):
     assert 'brnrd got your message' in words and 'brnrd answered in that chat (s-1)' in words
 
 
+def _seed_early_setup_reply(home):
+    from brr.daemon2.facts import Fact
+    from brr.loom.runtime.ledger import append
+
+    append(home, Fact(kind='letter', by='person:ada', id='hello',
+                      data={'from': 'person:ada', 'body': 'ok'}))
+    append(home, Fact(kind='shown', by='s-1', id='shown',
+                      data={'strand': 's-1', 'gen': 1, 'ids': ['hello']}))
+    append(home, Fact(kind='letter', by='s-1', id='s-1/answer',
+                      data={'from': 's-1', 're': 'hello', 'to': 'channel:page/ada'}))
+    append(home, Fact(kind='speech', by='loom', id='sent',
+                      data={'key': 's-1/answer', 'state': 'sent'}))
+
+
+def test_setup_counts_first_letter_landed_before_wait(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(setup_channel, '_choose_body', lambda *a: True)
+    monkeypatch.setattr(setup_channel, '_fuel_step', lambda *a: None)
+    step = setup_channel._step
+
+    def show_step(label):
+        step(label)
+        if label.startswith('Say hello'):
+            _seed_early_setup_reply(Home(tmp_path))
+
+    monkeypatch.setattr(setup_channel, '_step', show_step)
+    assert setup_channel.main(['--home', str(tmp_path), '--kind', 'web',
+                               '--person', 'ada', '--wait', '1']) == 0
+    out = capsys.readouterr().out
+    assert 'brnrd got your message' in out
+    assert 'brnrd answered in that chat (s-1)' in out
+
+
+def test_setup_counts_first_letter_landed_during_loom_start(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(setup_channel, '_choose_body', lambda *a: True)
+    monkeypatch.setattr(setup_channel, '_fuel_step', lambda *a: None)
+    monkeypatch.setattr(setup_channel, '_run_loom',
+                        lambda home, before: _seed_early_setup_reply(home))
+
+    assert setup_channel.main(['--home', str(tmp_path), '--kind', 'web',
+                               '--person', 'ada', '--wait', '1']) == 0
+    out = capsys.readouterr().out
+    assert 'brnrd got your message' in out
+    assert 'brnrd answered in that chat (s-1)' in out
+
+
 def test_setup_says_when_nothing_is_running_to_hear_the_first_letter(tmp_path):
     home = home_at(tmp_path)
     said = []

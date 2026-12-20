@@ -357,13 +357,14 @@ def pair(home, kind, name, person, *, timeout=180, out=print, qr=None, env=None,
                     shutil.rmtree(path.with_suffix('.d'))
 
 
-def first_letter(home, person, *, timeout=600, out=print, running=None, sleep=time.sleep):
+def first_letter(home, person, *, timeout=600, out=print, running=None, sleep=time.sleep, before=None):
     """Wait for a delivered reply to a new letter from ``person``; return its strand."""
     from .firstword import first_word
     from .ledger import read_facts
     from .service import _lock_held
     sender = f'person:{person}'
-    before = {f.id for f in read_facts(home) if f.kind == 'letter'}
+    if before is None:
+        before = {f.id for f in read_facts(home) if f.kind == 'letter'}
     running = running or (lambda: _lock_held(home.root))
     told = landed = False
     reading = {}
@@ -627,7 +628,7 @@ def _walk_doors(home, doors, kinds, connect):
     return paired, missed
 
 
-def _say_hello(home, person, links, wait):
+def _say_hello(home, person, links, wait, before):
     """After brnrd runs: where to talk to it, the hello step, and the wait for its first reply."""
     if wait > 0:
         _step('Say hello: send brnrd any message in ' + ('one of your chats' if len(links) > 1 else 'that chat'))
@@ -635,7 +636,7 @@ def _say_hello(home, person, links, wait):
         if wait > 0 or where == PLATFORMS['web']:
             print(f"    {where}: {style.accent(link)}")
     if wait > 0:
-        first_letter(home, person, timeout=wait)
+        first_letter(home, person, timeout=wait, before=before)
 
 
 def _no_ai_yet(links):
@@ -1968,6 +1969,7 @@ def main(argv=None):
         parser.print_help()
         raise SystemExit(0 if args.step == 'help' else 2)
     # Pair the home the operator controls with loom status/where/install.
+    from .ledger import read_facts
     from .service import _lock_held, _service_home
     home = Home(_service_home(args.home)[0])
     bundled = Path(__file__).parent / 'connectors'
@@ -2006,13 +2008,13 @@ def main(argv=None):
             if not has_harness:
                 _no_ai_yet(links)
                 return 0
+            person = _person(home, args)
+            letters = [f for f in read_facts(home) if f.kind == 'letter']
+            # A returning person has already said hello before this setup starts the loom.
+            wrote = any(f.data.get('from') == f'person:{person}' for f in letters)
             if not _lock_held(home.root):
                 _run_loom(home, before)
-            person = _person(home, args)
-            # Only a person who never wrote is asked to: a returning one is not made to wait for a message.
-            from .ledger import read_facts
-            wrote = any(f.kind == 'letter' and f.data.get('from') == f'person:{person}' for f in read_facts(home))
-            _say_hello(home, person, links, 0 if wrote else args.wait)
+            _say_hello(home, person, links, 0 if wrote else args.wait, {f.id for f in letters})
             return 0
         if not args.kind:
             for kind in doors:
@@ -2046,6 +2048,10 @@ def main(argv=None):
                 paired = [connect(args.kind)]
             else:
                 paired, _ = _walk_doors(home, doors, kinds, connect)
+            # Pairing has finished. The loom can ingest a message during startup.
+            letters_before = None
+            if has_harness and args.wait > 0 and any(paired):
+                letters_before = {f.id for f in read_facts(home) if f.kind == 'letter'}
         finally:
             if 'app' in picked and not relay_paired:
                 left.append('app')
@@ -2060,7 +2066,7 @@ def main(argv=None):
             return 0
         if any(paired):
             _run_loom(home, before)
-            _say_hello(home, person, links, args.wait)
+            _say_hello(home, person, links, args.wait, letters_before)
             if args.wait > 0 and not fuel_shown:
                 _fuel_step(home)
     except (ValueError, OSError, TimeoutError, subprocess.SubprocessError, SelfError) as exc:
