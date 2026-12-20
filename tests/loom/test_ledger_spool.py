@@ -865,13 +865,12 @@ def test_cleanup_tolerates_client_publishing_pending_request(tmp_path, monkeypat
     from pathlib import Path
     from threading import Event
 
-    from brr.loom.runtime.threadviews import Checkpointer
-
     home = Home(tmp_path, install="aaaa")
     pending = _root(home) / "pending"
     temp_ready, temp_seen, published = Event(), Event(), Event()
     replace = os.replace
     stat = Path.stat
+    cleanup = Writer._cleanup
 
     def hold_publication(source, destination):
         if Path(destination).parent != pending:
@@ -887,12 +886,16 @@ def test_cleanup_tolerates_client_publishing_pending_request(tmp_path, monkeypat
             assert published.wait(10)
         return stat(path, *args, **kwargs)
 
-    def wait_for_client(self, **kwargs):
+    def wait_for_client(self, root):
+        # The writer now starts its startup checkpoint off the lane, so its
+        # first cleanup can run before the client has a temp file. Hold that
+        # cleanup until the client is at publication, not the checkpoint step.
         assert temp_ready.wait(10)
+        return cleanup(self, root)
 
     monkeypatch.setattr(os, "replace", hold_publication)
     monkeypatch.setattr(Path, "stat", hold_cleanup_stat)
-    monkeypatch.setattr(Checkpointer, "step", wait_for_client)
+    monkeypatch.setattr(Writer, "_cleanup", wait_for_client)
 
     writer = Writer(home).start()
     try:
