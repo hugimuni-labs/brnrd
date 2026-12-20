@@ -1,3 +1,4 @@
+import base64
 """Seek checkpoint reads: tail harmony, late facts, fallbacks and resume."""
 from dataclasses import asdict
 import hashlib
@@ -362,7 +363,7 @@ def test_resume_replay_equals_row_zero_replay_and_continues(tmp_path):
                 chars = 4 * ((int(size) + 2) // 3)
                 chunk = base64.b64decode(text[off:off + chars])
                 off += chars
-            import zlib
+            import base64, zlib
             raw = zlib.decompress(chunk)
             for line in raw.splitlines():
                 if line:
