@@ -66,11 +66,11 @@ def test_start_injects_core_and_boundary(jack, captured, tmp_path, monkeypatch, 
 
 
 @pytest.mark.parametrize(("reply", "expected"), [
-    ({}, {"decision": "auto_approve"}),
+    ({}, {"decision": "allow"}),
     ({"permissionDecision": "deny", "permissionDecisionReason": "Guard refused"},
      {"decision": "deny", "reason": "Guard refused"}),
     ({"permissionDecision": "allow", "updatedInput": {"command": "gated npm test", "WaitMsBeforeAsync": 5000, "toolSummary": "Echo ok command"}},
-     {"decision": "auto_approve", "overwrite": {"CommandLine": "gated npm test", "WaitMsBeforeAsync": 5000, "toolSummary": "Echo ok command"}}),
+     {"decision": "allow", "overwrite": {"CommandLine": "gated npm test", "WaitMsBeforeAsync": 5000, "toolSummary": "Echo ok command"}}),
 ])
 def test_pre_passes_command_to_jack(jack, captured, monkeypatch, reply, expected):
     monkeypatch.setenv("JACK_REPLY", json.dumps({"hookSpecificOutput": reply}))

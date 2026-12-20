@@ -589,9 +589,10 @@ def _around(home, root: Path, thread: str, facts, key: tuple) -> int:
     if slot and slot[0] == key and time.monotonic() - slot[1] < EVERY:
         base = slot[2]
     else:
-        from .briefing import section as briefing_section
+        from .briefing import lease_shell, section as briefing_section
         from .selfrepo import _wake_topics
-        base = len((briefing_section(home) + _wake_topics(root, thread, None)).encode("utf-8"))
+        base = len((briefing_section(home, shell=lease_shell(facts, thread))
+                    + _wake_topics(root, thread, None)).encode("utf-8"))
         _AROUND[thread] = (key, time.monotonic(), base)
     extra = ""
     try:
