@@ -159,7 +159,7 @@
 						<span class="outline-state"
 							>{a ? (a.pending ? 'sending…' : 'answered ' + hm(a.at)) : 'waits for you'}</span
 						>
-						{#if !a}
+						{#if !a && !b.actionsInYours(ask, t.id)}
 							<button type="button" data-act="answer" onclick={() => b.startAnswer(ask.wish)}
 								>answer</button
 							>
@@ -233,7 +233,7 @@
 										: mark('delivery', 'open').word}</span
 							></span
 						>
-						{#if v.kind === 'delivery' && call && !call.stale}
+						{#if v.kind === 'delivery' && call && !call.stale && !b.actionsInYours(call, t.id)}
 							<button
 								type="button"
 								data-act="agree"

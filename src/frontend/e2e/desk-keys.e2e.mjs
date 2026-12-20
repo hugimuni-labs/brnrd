@@ -31,19 +31,21 @@ for (const browserType of [chromium, webkit]) {
 			const page = B.page;
 			// nothing focused: the list takes the keys
 			await page.keyboard.press('ArrowDown');
+			await page.locator(`${thread}[data-column="charlie"]`).waitFor();
+			assert.equal(await selected(B), 'call:w-charlie0000000:', 'the open ask comes first');
+			await page.keyboard.press('j');
 			await page.locator(`${thread}[data-column="bravo"]`).waitFor();
-			assert.equal(await selected(B), BRAVO, 'the first card');
+			assert.equal(await selected(B), BRAVO, 'j: the next card, no Enter');
 			assert.match(
 				await page.locator('#overview [data-yours-wish="w-bravo0000000"]').getAttribute('class'),
 				/selected/
 			);
-			await page.keyboard.press('j');
-			await page.locator(`${thread}[data-column="charlie"]`).waitFor();
-			assert.equal(await selected(B), 'call:w-charlie0000000:', 'j: the next card, no Enter');
 			await page.keyboard.press('k');
-			await page.locator(`${thread}[data-column="bravo"]`).waitFor();
+			await page.locator(`${thread}[data-column="charlie"]`).waitFor();
 			await page.keyboard.press('ArrowUp');
-			assert.equal(await selected(B), BRAVO, 'the top holds');
+			assert.equal(await selected(B), 'call:w-charlie0000000:', 'the top holds');
+			await page.keyboard.press('j');
+			await page.locator(`${thread}[data-column="bravo"]`).waitFor();
 
 			// / goes to the chat's box; there keys type, and the arrows are the box's
 			await page.keyboard.press('/');
@@ -105,6 +107,8 @@ for (const browserType of [chromium, webkit]) {
 		try {
 			const page = B.page;
 			await page.keyboard.press('ArrowDown');
+			await page.locator(`${thread}[data-column="charlie"]`).waitFor();
+			await page.keyboard.press('ArrowDown');
 			await page.locator(`${thread}[data-column="bravo"]`).waitFor();
 			assert.ok(await page.locator('.desk-chat').isVisible(), 'the chat stays');
 			await page.keyboard.press('Enter');
@@ -128,6 +132,8 @@ test('chromium: a key on the picked card acts as its button does: a for Agree', 
 			posts.push(route.request().postDataJSON());
 			await route.continue();
 		});
+		await B.page.keyboard.press('ArrowDown');
+		await B.page.locator(`${thread}[data-column="charlie"]`).waitFor();
 		await B.page.keyboard.press('ArrowDown');
 		assert.equal(await selected(B), BRAVO);
 		await B.page.keyboard.press('r');

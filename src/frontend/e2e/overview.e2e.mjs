@@ -108,11 +108,11 @@ test('the first screen holds the switch and the threads that still have work', a
 		feed.locator('article').evaluateAll((rows) => rows.map((row) => row.dataset.yoursWish));
 	const grammarId = 'w-grammar0000000';
 	const deltaId = 'w-delta0000000';
-	// Judgement comes first within a topic, even when the ask was untouched for longer.
-	deepEqual(await order(), [BRAVO, grammarId, deltaId]);
+	// Questions come first within a topic, above the work awaiting a verdict.
+	deepEqual(await order(), [grammarId, BRAVO, deltaId]);
 	deepEqual(await feed.locator('h4').allTextContents(), [
-		'Work to judge',
 		'Things only you have',
+		'Work to judge',
 		'Things only you have'
 	]);
 	ok(await feed.getByText('No goal', { exact: true }).isVisible());
@@ -123,10 +123,10 @@ test('the first screen holds the switch and the threads that still have work', a
 	delta.touched_at = '2026-10-01T00:00:00Z'; // Before it arrived, so this does not change its age.
 	B.loom.set(reindex(sameTopic));
 	await feed.getByText('No goal', { exact: true }).waitFor({ state: 'detached' });
-	deepEqual(await order(), [BRAVO, deltaId, grammarId]);
+	deepEqual(await order(), [deltaId, grammarId, BRAVO]);
 	const sort = feed.getByRole('button', { name: 'newest first' });
 	await sort.click();
-	deepEqual(await order(), [BRAVO, grammarId, deltaId]);
+	deepEqual(await order(), [grammarId, deltaId, BRAVO]);
 	await feed.getByRole('button', { name: 'oldest first' }).waitFor();
 	B.loom.set(home());
 	await feed.getByText('No goal', { exact: true }).waitFor();
@@ -158,6 +158,9 @@ test('the first screen holds the switch and the threads that still have work', a
 		'[data-sheet="charlie"] [data-item="w-grammar0000000:ask"].highlight'
 	);
 	await item.locator('svg[data-kind="ask"][data-state="open"]').waitFor();
+	equal(await item.locator('.actions').count(), 1, 'the phone sheet covers Yours');
+	equal(await item.locator('[data-handoff-parent]').count(), 1, 'the ask retains its handoff link');
+	equal(await item.locator('xpath=..').locator('[data-wish="w-grammar0000000"]').count(), 1);
 	const sheet = B.page.locator('[data-sheet="charlie"]');
 	await sheet.locator('svg[data-kind="letter"]').first().waitFor();
 	await shot('item');

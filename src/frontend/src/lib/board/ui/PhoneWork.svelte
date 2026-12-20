@@ -96,7 +96,6 @@
 		data-key={'thread:' + t.id}
 		class:selected={b.selected === 'thread:' + t.id}
 		onclick={() => {
-			b.sheetWish = null;
 			b.choose('thread:' + t.id, t.id);
 		}}
 	>
