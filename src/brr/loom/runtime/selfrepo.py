@@ -1490,7 +1490,7 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
     from .home import home_of_room
     from .ledger import read_facts
     from .wishes import insert_wishes, wake_wishes
-    section = decision = ""
+    section = decision = compact_decision = ""
     goal_rows, ask_rows, queue_rows = [], [], []
     try:
         home = home_of_room(clone.parent)
@@ -1519,8 +1519,11 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
         moves = _available_moves(told_wishes, waits, facts, thread)
         goal = _goal_blocker(home, told_wishes, waits, thread, facts=facts)
         from .wishes import _short
-        current = [_short(revision.partition("; where its code lives")[0], 320),
-                   *(f"Ready {move}" for move in moves[:2]), goal]
+        revision_line = _short(revision.partition("; where its code lives")[0], 320)
+        evidence = list(filter(None, (revision_line, goal)))
+        if evidence:
+            compact_decision = "## Current decision\n" + "\n".join(evidence) + "\n"
+        current = [revision_line, *(f"Ready {move}" for move in moves[:2]), goal]
         if len(moves) > 2:
             current.append(f"{len(moves) - 2} more movable · brnrd runtime wishes --thread {thread}")
         if any(current):
@@ -1551,9 +1554,13 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
     # reach without presenting an unrelated grant as authority for this work.
     grants = ""
     if home is not None:
-        from .grants import standing
-        if standing(facts):
-            grants = "## Grants\nCheck current scope with brnrd runtime grant --list.\n"
+        from .grants import GRANTS_TITLE, WAKE_MAX, standing
+        rows = standing(facts)
+        if rows:
+            relevant = {"", thread, home.main_thread()}
+            lines = [grant.line() for grant in rows if grant.thread in relevant]
+            grants = GRANTS_TITLE + "".join(line + "\n" for line in lines[:WAKE_MAX])
+            grants += "Check current scope with brnrd runtime grant --list.\n"
 
     spare = core_room(clone)
 
@@ -1605,7 +1612,7 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
                 folded.append("wishes")
             if folded or decision:
                 # The decision summary also contains wish text from the folded sections.
-                decision = ""
+                decision = compact_decision
                 env["LOOM_BUDGET_BYTES"] = recipe_budget()
                 if sizes is not None:
                     Path(sizes).unlink(missing_ok=True)

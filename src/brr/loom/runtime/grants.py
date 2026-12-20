@@ -336,6 +336,7 @@ class Standing:
     hand: str
     label: str
     at: str = ""
+    thread: str = ""
 
     def number(self) -> str:
         return re.split(r"[:/]", self.letter)[-1]
@@ -415,7 +416,8 @@ def standing(facts: Iterable[Fact], now: datetime | None = None) -> list[Standin
                 or _flat(d.get("quote")) not in _flat(letter.data.get("body"))):
             continue
         out.append(Standing(ident, cited, str(d.get("person") or ""), str(d.get("quote") or ""),
-                            str(d.get("hand") or ""), str(d.get("label") or ""), f.at))
+                            str(d.get("hand") or ""), str(d.get("label") or ""), f.at,
+                            str(d.get("thread") or "")))
     return sorted(out, key=lambda g: g.at, reverse=True)
 
 

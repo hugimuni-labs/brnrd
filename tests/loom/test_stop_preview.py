@@ -213,11 +213,13 @@ def test_wake_and_stop_lead_with_active_relay(worker, monkeypatch, capsys):  # n
         "reply_to": "channel:test", "body": "Please check the relay.",
     }
     append(home, Fact(kind="letter", id=person["id"], by="person:test", data=person))
-    for ident in ("retired", "other"):
+    for ident, thread, hand in (("retired", "inbox", "retired-hand"),
+                                ("other", "work", "safari"),
+                                ("relay", "inbox", "relay-client")):
         append(home, Fact(kind=grants.STANDING, by="strand:s-ab12-other", data={
             "grant": ident, "letter": person["id"], "quote": "check the relay",
-            "person": "person:test", "hand": "safari", "label": "unrelated",
-            "thread": "work", "strand": "s-ab12-other",
+            "person": "person:test", "hand": hand, "label": "Relay checks",
+            "thread": thread, "strand": "s-ab12-other",
         }))
     append(home, Fact(kind=grants.DROPPED, by="strand:s-ab12-other", data={
         "grant": "retired", "thread": "work", "strand": "s-ab12-other",
@@ -236,6 +238,8 @@ def test_wake_and_stop_lead_with_active_relay(worker, monkeypatch, capsys):  # n
     assert "#123" in current and f"w-bbbb waits on {dependency}" in current
     assert "Old contest submission" not in current and "Old contest submission" in wake
     assert "grant:retired" not in wake and "grant:other" not in wake
+    assert "grant:relay · relay-client · Relay checks" in wake
+    assert "safari" not in wake
     assert "brnrd runtime grant --list" in wake
     assert len((core_text + wake).encode("utf-8")) <= selfrepo.wake_budget() + selfrepo.core_room(clone)
 
