@@ -19,8 +19,8 @@ test('what waits is Yours in the first column: the delivery and the ask, each an
 		.locator('article')
 		.evaluateAll((cs) => cs.map((c) => [c.dataset.yoursWish, c.classList.contains('ask')]));
 	deepEqual(cards, [
-		['w-bravo0000000', false],
-		['w-charlie0000000', true]
+		['w-charlie0000000', true],
+		['w-bravo0000000', false]
 	]);
 	const bravo = feed.locator('[data-yours-wish="w-bravo0000000"]');
 	ok(await bravo.getByRole('button', { name: 'Agree' }).isVisible());
@@ -49,11 +49,14 @@ test("a card's trail opens its item in the thread column, highlighted, and no sh
 	ok(await B.page.locator('#board > .desk-chat').isVisible(), 'the chat stays beside it');
 });
 
-test("the result strip opens its thread with that verdict's card on top", async () => {
+test('the result strip opens the exact delivery in its thread history', async () => {
 	await B.page.locator('#overview [data-yours-wish="w-bravo0000000"] .result-strip').click();
-	const pinned = B.page.locator(`${thread('bravo')} .sheet-call`);
-	await pinned.waitFor();
-	ok((await pinned.innerText()).includes('bravo happens'), await pinned.innerText());
+	const delivery = B.page.locator(
+		`${thread('bravo')} [data-item="w-bravo0000000:delivery"].highlight`
+	);
+	await delivery.waitFor();
+	ok((await delivery.innerText()).includes('threads/bravo/README.md'));
+	equal(await delivery.locator('[data-act]').count(), 0);
 	equal(await B.page.locator('[data-sheet]').count(), 0);
 });
 
