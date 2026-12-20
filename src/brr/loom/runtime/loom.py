@@ -2377,15 +2377,15 @@ def _continue_targets(home, facts, thread, leased):
     """Installed alternatives with fresh quota; inspection never starts a probe."""
     from .adapters import installed_shells
     from .config import load_config
-    from .usage import collector_failed, reading
-    floor = load_config(home.root).hold_floor_pct
+    from .tanks import plan_ok
+    from .usage import reading
+    config = load_config(home.root)
     targets = []
     for shell in installed_shells(home):
         if shell == leased[0]:
             continue
         gauge = reading(home, shell, cached_only=True)
-        if (gauge and not collector_failed(gauge) and gauge.get("windows")
-                and all(w["left_pct"] > floor for w in gauge["windows"])):
+        if plan_ok(gauge, config):
             targets.append((shell, _core_for(home, facts, thread, shell, leased) or ""))
     return targets
 

@@ -431,14 +431,19 @@ def test_signed_in_three_states(tmp_path):
     assert copilot_body.signed_in(env={"COPILOT_HOME": str(copilot_home)}) is True
 
 
-@pytest.mark.parametrize("unlimited", [False, True])
-def test_usage_reads_account_quota(tmp_path, monkeypatch, unlimited):
-    from brr.loom.runtime import snapshot, tanks, usage
+@pytest.mark.parametrize("billing, has_quota, unlimited, reason", [
+    (True, True, False, None),
+    (True, True, True, "unlimited chat entitlement"),
+    (False, True, False, "does not report this plan in AI credits"),
+    (True, False, False, "does not report this plan in AI credits"),
+])
+def test_usage_reads_account_quota(tmp_path, monkeypatch, billing, has_quota, unlimited, reason):
+    from brr.loom.runtime import collectors, snapshot, tanks, usage
     from brr.loom.runtime.config import load_config
     from brr.loom.runtime.home import Home
     reset = "2099-01-01T00:00:00Z"
     result = {"quotaSnapshots": {
-        "chat": {"tokenBasedBilling": True, "hasQuota": True, "entitlementRequests": 200,
+        "chat": {"tokenBasedBilling": billing, "hasQuota": has_quota, "entitlementRequests": 200,
                  "isUnlimitedEntitlement": unlimited,
                  "usedRequests": 0, "remainingPercentage": 2, "resetDate": reset},
         "completions": {"entitlementRequests": 9000},
@@ -463,9 +468,19 @@ sys.stdin.buffer.read()
     usage._refresh(path, BODY / "usage")
     reading = json.loads(path.read_text())
     row, = snapshot._fuel(home, {}, 3)
-    if unlimited:
+    if reason:
+        monkeypatch.setattr(usage, "shells", lambda home: ["copilot"])
+        monkeypatch.setattr(Home, "routable", lambda self, thread: True)
+        facts = []
+        for attempt in range(collectors.READINGS):
+            if attempt:
+                path.with_suffix(".lock").write_text("")
+                usage._refresh(path, BODY / "usage")
+            collectors.observe_collectors(home, facts, armed=True)
+        row, = snapshot._fuel(home, {}, 3)
         assert row["state"] == "unmetered" and row["gauges"] == []
-        assert "unlimited chat entitlement" in row["reason"]
+        assert reason in row["reason"] and "error" not in row
+        assert facts == []
         return
 
     assert row["state"] == "ok"

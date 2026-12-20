@@ -625,7 +625,8 @@ def quota_target(home, thread: str, source: str) -> tuple[str, str, str] | None:
     no authority here; unknown or failed collectors never authorize a move.
     """
     from .config import load_config
-    from .usage import collector_failed, reading
+    from .tanks import plan_ok
+    from .usage import reading
     found = _preferences(home)[1]
     roles = [thread]
     if thread == home.main_thread():
@@ -637,7 +638,7 @@ def quota_target(home, thread: str, source: str) -> tuple[str, str, str] | None:
     if not targets:
         return None
     installed = set(installed_shells(home))
-    floor = load_config(home.root).hold_floor_pct
+    config = load_config(home.root)
     for target in targets:
         shell, core, tank = parse_choice(target)
         if shell == source or shell not in installed:
@@ -645,8 +646,7 @@ def quota_target(home, thread: str, source: str) -> tuple[str, str, str] | None:
         if check_tank(home, shell, tank):
             continue
         gauge = reading(home, shell, cached_only=True)
-        if (gauge and not collector_failed(gauge) and gauge.get("windows")
-                and all(w["left_pct"] > floor for w in gauge["windows"])):
+        if plan_ok(gauge, config):
             return shell, core, tank
     return None
 

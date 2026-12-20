@@ -75,14 +75,21 @@ def account_quota(exe, *, timeout=8):
             pass
 
 
-def unlimited_entitlement(result):
-    """Recognize an explicit unlimited chat entitlement."""
+def unmetered_reason(result):
+    """Describe explicitly unmetered chat plans in a successful reply."""
     try:
         chat = result["quotaSnapshots"]["chat"]
         flags = (chat.get("isUnlimitedEntitlement", False), chat.get("unlimited", False))
-        return all(type(flag) is bool for flag in flags) and any(flags)
+        if not all(type(flag) is bool for flag in flags):
+            return None
+        if any(flags):
+            return "Copilot reports an unlimited chat entitlement"
+        billing, quota = chat.get("tokenBasedBilling"), chat.get("hasQuota")
+        if type(billing) is bool and type(quota) is bool and (not billing or not quota):
+            return "Copilot does not report this plan in AI credits"
     except (KeyError, TypeError, AttributeError):
-        return False
+        return None
+    return None
 
 
 def credit_window(result, now):

@@ -3,7 +3,7 @@ import json
 import time
 
 from brr.copilot_body import find_binary, signed_in
-from brr.copilot_quota import account_quota, credit_window, unlimited_entitlement
+from brr.copilot_quota import account_quota, credit_window, unmetered_reason
 from brr.loom.runtime.usage import print_windows
 
 exe = find_binary()
@@ -15,7 +15,7 @@ else:
     quota = account_quota(exe)
     if window := credit_window(quota, time.time()):
         print(json.dumps({"windows": [window]}))
-    elif unlimited_entitlement(quota):
-        print_windows([], state="unmetered", reason="Copilot reports an unlimited chat entitlement")
+    elif reason := unmetered_reason(quota):
+        print_windows([], state="unmetered", reason=reason)
     else:
         print_windows([], error="Copilot account quota probe returned no usable reading")
