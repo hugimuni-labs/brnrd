@@ -71,9 +71,9 @@ test('at 390px a wish mark reveals a delivery and the thread control routes a me
 		await delivery.locator('[data-kind="delivery"][data-state="open"]').waitFor();
 		assert.ok(await delivery.getByRole('button', { name: 'agree' }).isVisible());
 		assert.equal(await B.page.locator('#bead').count(), 0);
-		await thread.getByPlaceholder('write to brnrd…').waitFor();
+		await B.page.getByPlaceholder('write to brnrd…').waitFor();
 		await thread.getByRole('button', { name: 'Write to this thread' }).click();
-		await thread.getByPlaceholder('write to bravo…').fill('Thanks for the delivery');
+		await B.page.getByPlaceholder('write to bravo…').fill('Thanks for the delivery');
 		await B.page.getByRole('button', { name: /^send(?: to .+)?$/ }).click();
 		await B.page.waitForFunction(() => document.querySelector('#say').value === '');
 		// every letter goes under a send id of its own, so a retry after a lost answer names the same letter
