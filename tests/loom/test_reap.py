@@ -435,6 +435,22 @@ def test_loose_scratch_dirs_never_keep_a_room_but_a_loose_file_by_their_name_doe
     assert reap.loose(room) == ["runs"]
 
 
+def test_the_agy_hook_folder_at_the_room_root_is_plumbing_not_a_loose_leftover(tmp_path):
+    """A real agy turn on the loaded run rail (s-ae66-egbym0, 08:45Z): agy's launcher writes
+    .agents/hooks.json at the room root. Flagged loose it sat in every stop list, and the stop
+    never reached the hold for the run in flight."""
+    home = Home(tmp_path / "home", install="0001")
+    init_self(home.root, person="test")
+    room = _ended(home, "proof", "0001-agyproof", 8)
+    (room / ".agents").mkdir()
+    (room / ".agents" / "hooks.json").write_text("{}\n")
+    (room / ".claude").mkdir()
+    (room / ".claude" / "settings.json").write_text("{}\n")
+    assert reap.loose(room) == []
+    (room / "stray").write_text("x")
+    assert reap.loose(room) == ["stray"]
+
+
 def test_a_clone_another_room_borrows_objects_from_goes_only_once_the_borrower_holds_its_own(tmp_path):
     # 2026-10-30: s-ae66-k7xzbz/brnrd was a `git clone --shared` of s-ae66-fko75x/brnrd;
     # reaping fko75x (clean, nothing unpushed) left k7xzbz with bad objects.
