@@ -87,6 +87,7 @@ export type Wish = {
 	parent?: string;
 	yours?: boolean;
 	park?: 'person' | 'stuck';
+	park_phrase?: string;
 	needs?: Needs | null;
 	// the headline's versions, oldest first, when it changed: each with the letters of the stamp that set it
 	versions?: { at: string; line: string; letters: string[] }[];

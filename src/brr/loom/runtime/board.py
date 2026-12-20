@@ -1146,13 +1146,23 @@ def board_threads(home: Home, facts, config, person: str | None = None, typed: d
     reply_from = _reply_holder(facts)
     row_parks = {}
     row_asks = waits_on(raw, main_snapshot(home))
-    wish_rows_by_id = {row["wish"]: row for row in told if row.get("yours")}
+    wish_rows_by_id = {row["wish"]: row for row in told if row.get("yours") and row["state"] != "delivered"}
     for wish, read in unresolved(raw, facts):
         if read.get("by") == "person" or wish.deferred(now):
             continue
         if row := wish_rows_by_id.get(wish.id):
             on = (read.get("wait") or {}).get("on")
             row["park"] = "person" if on and _bucket(on, raw, row_asks) == "on you" else "stuck"
+            if row["park"] == "stuck" and on:
+                kind, _, target = on.partition(":")
+                labels = {"ci": "CI", "pr": "a pull request", "letter": "a reply",
+                          "file": "a file", "sense": "a job", "cond": "a condition"}
+                if kind in labels:
+                    row["park_phrase"] = "Waiting on " + labels[kind]
+                elif kind == "at":
+                    row["park_phrase"] = "Waiting until " + target.replace("T", " ").replace("Z", " UTC")
+                elif kind == "wish" and (dependency := raw.get(target)) and dependency.thread:
+                    row["park_phrase"] = "Waiting on " + dependency.thread
         thread = parker(home, facts, wish, read)
         row_parks.setdefault(thread, []).append((wish, read))
         at = _iso(read["at"])

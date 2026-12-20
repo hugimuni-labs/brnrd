@@ -9,7 +9,7 @@
 	const limit = 5;
 	const states = {
 		doing: { order: 0, phrase: 'Working on this now' },
-		stuck: { order: 1, phrase: 'Waiting on a recorded dependency' },
+		waiting: { order: 1, phrase: 'Waiting' },
 		yours: { order: 2, phrase: 'Waiting on you' },
 		open: { order: 3, phrase: 'Open' }
 	};
@@ -32,7 +32,7 @@
 			}
 		}
 		return wishes
-			.filter((w) => w.yours && !isAsk(w) && wishState(w) !== 'done')
+			.filter((w) => w.yours && !isAsk(w) && w.state !== 'delivered' && wishState(w) !== 'done')
 			.map((w) => {
 				const owner = w.thread ? byThread.get(w.thread) : undefined;
 				const doing =
@@ -46,12 +46,17 @@
 					: call || w.park === 'person'
 						? 'yours'
 						: w.park === 'stuck'
-							? 'stuck'
+							? 'waiting'
 							: 'open';
 				return {
 					w,
 					state,
-					phrase: state === 'yours' ? call || states.yours.phrase : states[state].phrase,
+					phrase:
+						state === 'yours'
+							? call || states.yours.phrase
+							: state === 'waiting'
+								? w.park_phrase || states.waiting.phrase
+								: states[state].phrase,
 					thread: doing || w.thread
 				};
 			})

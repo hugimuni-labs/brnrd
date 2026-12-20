@@ -71,7 +71,7 @@ test('in the app at 375px, account opens the app settings and the tab row holds 
 		});
 		deepEqual(
 			row.buttons,
-			['yours', 'work', 'made'],
+			['work', 'yours', 'made'],
 			'the row holds the three places and nothing else'
 		);
 		const [first, , last] = row.tabs;

@@ -13,7 +13,11 @@ for (const count of [0, 3, 10]) {
 			state: 'granting',
 			yours: true,
 			stamps: [],
-			...(i === 0 ? { park: 'person' } : i === 1 ? { park: 'stuck' } : {}),
+			...(i === 0
+				? { park: 'person' }
+				: i === 1
+					? { park: 'stuck', park_phrase: 'Waiting on CI' }
+					: {}),
 			...(i === 2
 				? {
 						needs: {
@@ -28,7 +32,16 @@ for (const count of [0, 3, 10]) {
 		}));
 		// All rows share a holding thread. Only the explicitly carried row has a working strand elsewhere.
 		parts['thread/alpha'].strands[0].state = 'holding';
-		parts['thread/alpha'].wishes.push(...wishes);
+		parts['thread/alpha'].wishes.push(...wishes, {
+			wish: 'w-strip-delivered',
+			thread: 'alpha',
+			line: 'Already delivered for review',
+			yours: true,
+			state: 'delivered',
+			park: 'stuck',
+			stamps: [],
+			results: [{ delivered: true }]
+		});
 		parts['thread/delta'].strands = [{ id: 's-strip', state: 'working' }];
 		parts['thread/delta'].opened_for = [{ wish: 'w-strip-2' }];
 		const b = await open({
@@ -40,6 +53,7 @@ for (const count of [0, 3, 10]) {
 			const page = b.page;
 			await page.locator('[data-phone-place="work"]').click();
 			const strip = page.locator('.wish-strip');
+			equal(await strip.getByText('Already delivered for review').count(), 0);
 			equal(await strip.count(), count ? 1 : 0);
 			equal(await page.getByText('You asked for', { exact: true }).count(), count ? 1 : 0);
 			if (!count) return;
@@ -47,9 +61,13 @@ for (const count of [0, 3, 10]) {
 			equal(await visible.count(), Math.min(count, 5));
 			deepEqual((await visible.locator('.state').allTextContents()).slice(0, 3), [
 				'doing',
-				'stuck',
+				'waiting',
 				'yours'
 			]);
+			const parked = visible.nth(1);
+			await parked.locator('summary').click();
+			ok(await parked.getByText('Waiting on CI · alpha').isVisible());
+			await parked.locator('summary').click();
 			const first = visible.first();
 			const summary = first.locator('summary');
 			ok((await summary.textContent()).includes('0/1'));
