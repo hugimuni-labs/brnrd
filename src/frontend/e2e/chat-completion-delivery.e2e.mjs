@@ -164,8 +164,12 @@ for (const narrow of [false, true]) {
 			await box.fill('/molt codex/gpt-6.2-sol');
 			await box.dispatchEvent('keydown', { key: 'Enter', ctrlKey: true, isComposing: true });
 			equal(B.loom.sent.length, 0);
+			const sentCommand = page.waitForResponse(
+				(response) => response.ok() && response.url().endsWith('/v1/loom/letters')
+			);
 			await box.press('Control+Enter');
-			await page.waitForFunction(() => !document.querySelector('#say')?.value);
+			await sentCommand;
+			equal(await box.inputValue(), '');
 			equal(B.loom.sent.at(-1)?.body, '/molt codex/gpt-6.2-sol');
 			const local = parts(true, true, narrow);
 			const localId = 'wish.result:local';
