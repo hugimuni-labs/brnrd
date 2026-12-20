@@ -211,15 +211,17 @@ export class Board {
 	private async openDelivery(thread: string, request: NonNullable<Board['callTrace']>) {
 		// The first paint only carries the newest page. Load the rest before the delivery takes
 		// its scroll position, so prepending a page cannot move the reader off the selected row.
+		const navigation = this.#navigation;
+		const active = () => this.#navigation === navigation && this.callTrace === request;
 		if (this.model?.partial || !this.store.threads.has(thread)) await this.load();
 		let page = this.store.threads.get(thread);
-		while (this.callTrace === request && page?.more) {
+		while (active() && page?.more) {
 			const oldest = page.letters[0]?.id;
 			if (!(await this.older(thread))) break;
 			page = this.store.threads.get(thread);
 			if (page?.letters[0]?.id === oldest) break;
 		}
-		if (this.callTrace !== request) return;
+		if (!active()) return;
 		await this.openThing(request.wish, thread, request.item);
 	}
 
@@ -401,19 +403,27 @@ export class Board {
 	away = new SvelteSet<string>();
 	// Scrolled to the top: the 200 letters before the oldest held. One load per thread at a time; true when any came.
 	loading = new SvelteSet<string>();
-	async older(thread: string): Promise<boolean> {
-		if (this.loading.has(thread)) return false;
+	#historyReads = new Map<string, Promise<boolean>>();
+	older(thread: string): Promise<boolean> {
+		const pending = this.#historyReads.get(thread);
+		if (pending) return pending;
 		this.loading.add(thread);
-		try {
-			if (!(await this.store.older(thread))) return false;
-			this.model = this.store.model();
-			return true;
-		} catch (e) {
-			this.error = String(e);
-			return false;
-		} finally {
-			this.loading.delete(thread);
-		}
+		const read = this.store
+			.older(thread)
+			.then((changed) => {
+				if (changed) this.model = this.store.model();
+				return changed;
+			})
+			.catch((e) => {
+				this.error = String(e);
+				return false;
+			})
+			.finally(() => {
+				this.loading.delete(thread);
+				this.#historyReads.delete(thread);
+			});
+		this.#historyReads.set(thread, read);
+		return read;
 	}
 
 	// A tab in front of the person, on a screen in view: its badge goes to zero on every screen. Only a tab with a
