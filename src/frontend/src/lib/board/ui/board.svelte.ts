@@ -403,7 +403,7 @@ export class Board {
 	away = new SvelteSet<string>();
 	// Scrolled to the top: the 200 letters before the oldest held. One load per thread at a time; true when any came.
 	loading = new SvelteSet<string>();
-	#historyReads = new Map<string, Promise<boolean>>();
+	#historyReads = new SvelteMap<string, Promise<boolean>>();
 	older(thread: string): Promise<boolean> {
 		const pending = this.#historyReads.get(thread);
 		if (pending) return pending;
