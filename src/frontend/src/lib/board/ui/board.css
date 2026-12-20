@@ -571,31 +571,6 @@
 	align-self: center;
 	white-space: nowrap;
 }
-.brd #compose label.aim {
-	cursor: pointer;
-}
-.brd #compose label.aim.to-thread-on {
-	color: #60584d;
-	font-weight: normal;
-}
-.brd #compose .to-thread {
-	flex: 0 0 auto;
-	min-height: 28px;
-	padding: 2px 10px;
-	border: 1px solid var(--t);
-	border-radius: 14px;
-	background: #fff;
-	color: var(--t);
-	font: inherit;
-	font-size: 12px;
-	font-weight: 600;
-	white-space: nowrap;
-	cursor: pointer;
-}
-.brd #compose .to-thread[aria-pressed='true'] {
-	background: var(--t);
-	color: #fff;
-}
 .brd #compose .to-switch {
 	position: relative;
 	display: inline-flex;
@@ -3743,27 +3718,13 @@ html.phone-board body {
 	border-left-color: var(--dot, #171717);
 }
 .brd .heading .about-title {
-	flex: none;
-	width: 22px;
-	height: 22px;
-	padding: 0;
-	border: 0;
+	padding: 2px 6px;
+	border: 1px solid currentColor;
 	background: transparent;
+	color: var(--h);
+	font: inherit;
+	font-size: 11px;
 	cursor: pointer;
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-}
-.brd .heading .about-title i {
-	width: 9px;
-	height: 9px;
-	border-radius: 50%;
-	border: 1.5px solid var(--h);
-	box-sizing: border-box;
-}
-.brd .heading .about-title[aria-pressed='true'] i,
-.brd .heading .about-title:hover i {
-	background: var(--h);
 }
 /* the stub joins the chat's line only when the thing answered stands in the chat; an ask in the list has no line */
 .brd:has(.you .about-on) #compose .about-stub {

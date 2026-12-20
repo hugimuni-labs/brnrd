@@ -428,7 +428,6 @@
 		b.sheet = asSheet ? id : null;
 		if (asSheet) {
 			settleScreen();
-			if (!o?.push) b.retargetDraft(id);
 		}
 		await flushed();
 		const c = column(id);

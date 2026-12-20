@@ -704,13 +704,6 @@ export class Board {
 			/* Storage can be unavailable; keep the draft in this page. */
 		}
 	}
-	retargetDraft(thread: string) {
-		if (this.enqueuing || this.answering || this.armed || !this.draft.trim()) return;
-		if (this.draftThread === thread) return;
-		this.draftThread = thread;
-		this.keep();
-		void this.saveDraft();
-	}
 	typeDraft(body: string, screen?: string) {
 		const queued = this.outbox.find((q) => q.id === this.draftId);
 		if (queued && body !== queued.body) {
