@@ -61,6 +61,7 @@ export default defineConfig({
           items: [
             { label: 'Models & quota', slug: 'guides/models' },
             { label: 'Fuel: what keeps brnrd thinking', slug: 'guides/fuel' },
+            { label: 'MCP servers: yours, a kit\'s, or the CLI', slug: 'guides/mcp' },
             { label: 'No always-on machine? Use a VPS', slug: 'guides/vps-install' },
             { label: 'A second machine', slug: 'guides/second-machine' },
             { label: 'Your board on your phone', slug: 'guides/reach' },
