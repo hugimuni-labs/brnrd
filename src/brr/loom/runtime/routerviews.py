@@ -62,11 +62,13 @@ DROPPED = frozenset((
 #: Kinds the state keeps as raw rows (everything else is derived or dropped).
 KEPT = None  # resolved dynamically: not DERIVED_ONLY, not DROPPED, not view.checkpoint
 
-#: Every derived or dropped kind except the synthetic health rows: a compact
-#: reader asking for any ledger kind is served its rows rather than losing
-#: them to :class:`FullRead` (room.reaped made a disk streak break every
-#: boundary render; the class was the real defect).
-EXTRA_KINDS = frozenset((DERIVED_ONLY | DROPPED) - {"loom.degraded", "loom.recovered"})
+#: Every derived or dropped kind, health rows included: a compact reader
+#: asking for any ledger kind is served its rows rather than losing them to
+#: :class:`FullRead` (room.reaped made a disk streak break every boundary
+#: render; the class was the real defect). Raw health rows are kept so a
+#: `since` walk sees the ledger's episodes exactly; a legacy checkpoint
+#: without them still synthesises from its startup view.
+EXTRA_KINDS = frozenset(DERIVED_ONLY | DROPPED)
 
 #: Kinds whose first answer/failure evidence the usage line reads (see
 #: ``ledger.ANSWER_EVIDENCE_SHELLS`` and ``LedgerView._index_body_outcome``).
@@ -170,6 +172,8 @@ class RouterState:
         # Latest fact time per install among every ingested fact (install_silent).
         self.latest_install: dict[str, float] = {}
         self._merged: dict[tuple, list[Fact]] = {}
+        # Lazy letter row locations for hydration: {fact id: (path, offset)}.
+        self._letter_index: dict[str, tuple[str, int]] | None = None
 
     # ------------------------------------------------------------------ inputs
     @staticmethod
@@ -564,15 +568,52 @@ class RouterState:
             return True
         return fact.id not in self.stripped
 
+    def _letter_index_build(self, home) -> dict[str, tuple[str, int]]:
+        """Locate every letter row once: {fact id: (file path, byte offset)}.
+
+        A state that hydrates many settled letters (a board page, reply
+        context over a channel, a wake) would otherwise scan the fact files
+        line by line for each one; after this one pass each lookup is a seek
+        to one line. Covers every install's folder.
+        """
+        index: dict[str, tuple[str, int]] = {}
+        root = home.root / "ledger" / "facts"
+        paths = []
+        if root.is_dir():
+            for install in sorted(root.iterdir()):
+                if install.is_dir():
+                    paths.extend(sorted(p for p in install.iterdir()
+                                        if p.is_file() and p.name.endswith(".jsonl")))
+            paths.extend(sorted(p for p in root.iterdir()
+                                if p.is_file() and p.name.endswith(".jsonl")))
+        for path in paths:
+            try:
+                with path.open("rb") as handle:
+                    offset = 0
+                    for line in handle:
+                        if b'"kind":"letter"' in line or b'"kind": "letter"' in line:
+                            try:
+                                row = json.loads(line)
+                            except ValueError:
+                                row = None
+                            if (isinstance(row, dict) and row.get("kind") == "letter"
+                                    and isinstance(row.get("id"), str)):
+                                index.setdefault(row["id"], (str(path), offset))
+                        offset += len(line)
+            except OSError:
+                continue
+        self._letter_index = index
+        return index
+
     def hydrate_letter(self, fact: Fact, home):
         """Restore a stripped historical letter's body by reading its ledger row.
 
         Only settled letters lose their body in the checkpoint; a reader that
         still needs the words (a board page, a quoted notice) calls this. The
-        row is located by its deterministic fact filename, read once, and its
-        body/attachments are put back in place. If the row cannot be found, or
-        no home was given, :class:`BodyMissing` is raised rather than serving a
-        letter with no text.
+        first call indexes every letter row by file offset; each later call
+        seeks to one line and puts its body/attachments back in place. If the
+        row cannot be found, or no home was given, :class:`BodyMissing` is
+        raised rather than serving a letter with no text.
         """
         with self.lock:
             if fact.kind != "letter" or "body" in (fact.data or {}):
@@ -582,6 +623,28 @@ class RouterState:
             if home is None:
                 raise BodyMissing(
                     f"letter {fact.id} body was omitted at checkpoint and no home was given to read it")
+            if self._letter_index is None:
+                self._letter_index_build(home)
+            located = self._letter_index.get(fact.id)
+            if located is not None:
+                path, offset = located
+                try:
+                    with open(path, "rb") as handle:
+                        handle.seek(offset)
+                        line = handle.readline()
+                    row = json.loads(line) if line.endswith(b"\n") else None
+                except (OSError, ValueError):
+                    row = None
+                if isinstance(row, dict) and row.get("id") == fact.id and row.get("kind") == "letter":
+                    full = Fact.from_row(renamed(row))
+                    if "body" in full.data:
+                        fact.data["body"] = full.data["body"]
+                    if "attachments" in full.data:
+                        fact.data["attachments"] = full.data["attachments"]
+                    self.stripped.discard(fact.id)
+                    return fact
+                # Files were replaced under the index: rebuild it once.
+                self._letter_index_build(home)
             from .ledger import fact_filename
             try:
                 name = fact_filename(fact)
@@ -937,9 +1000,12 @@ class SharedFacts:
         if self._ordered_cache is None:
             rows = list(self.router.raw)
             rows.extend(self.router.extra)
+            # Raw health rows ride in extra; only a legacy set without them
+            # falls back to the startup view's synthetic rows.
             if self.startup is not None:
-                rows.extend(self._health_rows("loom.degraded"))
-                rows.extend(self._health_rows("loom.recovered"))
+                for kind in ("loom.degraded", "loom.recovered"):
+                    if not self.router.extra_by_kind.get(kind):
+                        rows.extend(self._health_rows(kind))
             rows.sort(key=order_of)
             self._ordered_cache = rows
             self._pos_cache = None
@@ -1082,6 +1148,9 @@ class SharedFacts:
 
     def _rows_one(self, kind: str) -> list[Fact]:
         if kind in ("loom.degraded", "loom.recovered"):
+            rows = self.router.extra_by_kind.get(kind)
+            if rows:
+                return rows
             return self._health_rows(kind)
         if kind in EXTRA_KINDS:
             return self.router.extra_by_kind.get(kind, [])

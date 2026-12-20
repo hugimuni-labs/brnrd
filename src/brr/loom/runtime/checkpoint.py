@@ -1102,8 +1102,9 @@ def resume_replay(home, *, known_ids=None, stop=None):
             digest=tdigests.get("thread-reads"))
     except Exception as exc:
         raise Fallback(f"malformed thread-reads checkpoint: {type(exc).__name__}: {exc}") from exc
-    if tail:
-        tstate.ingest(tail)
+    ordered_tail = union(tail) if tail else []
+    if ordered_tail:
+        tstate.ingest(ordered_tail)
     # wishes: rows decode in chunks; _reverse_undo restores the raw rows a
     # live state holds before finalize, so later ingest + snapshot re-finalizes
     # them the way the live writer would.
@@ -1144,8 +1145,8 @@ def resume_replay(home, *, known_ids=None, stop=None):
                 record = json.loads(line)
                 row = _reverse_undo(record["w"], record.get("u"))
                 wstate.found[row["id"]] = wish_from_row(row)
-        if tail:
-            wstate.ingest(tail)
+        if ordered_tail:
+            wstate.ingest(ordered_tail)
     except Fallback:
         raise
     except WishFallback as exc:
@@ -1163,8 +1164,8 @@ def resume_replay(home, *, known_ids=None, stop=None):
         pstate = ProjectionState.from_data(
             _unpack(packed_p), count=pcounts.get("projections", 0),
             digest=pdigests.get("projections"))
-        if tail:
-            pstate.ingest(tail)
+        if ordered_tail:
+            pstate.ingest(ordered_tail)
     except Fallback:
         raise
     except ProjFallback as exc:
@@ -1181,8 +1182,8 @@ def resume_replay(home, *, known_ids=None, stop=None):
         sstate = StartupState.from_data(
             _unpack(packed_s), count=scounts.get("startup", 0),
             digest=sdigests.get("startup"))
-        if tail:
-            sstate.ingest(tail)
+        if ordered_tail:
+            sstate.ingest(ordered_tail)
     except Fallback:
         raise
     except StartFallback as exc:
@@ -1665,9 +1666,10 @@ class CompactWishes(Mapping):
         self._asks = None
         self._id_chunk = None
         self._thread_chunks = None
-        self._last_chunk_id = None
-        self._last_chunk = None
-        self._last_chunk_map = None
+        # Decoded chunks, kept for the view's life: a caller that walks the
+        # mapping once per thread (runtime threads, the board) would otherwise
+        # re-inflate every chunk on each pass.
+        self._chunk_cache: dict = {}
         self._small = None
         self._tail_checked = False
         self._tail_wishes = {}
@@ -1719,6 +1721,9 @@ class CompactWishes(Mapping):
         self._index = index
 
     def _decode_chunk(self, ci):
+        cached = self._chunk_cache.get(ci)
+        if cached is not None:
+            return cached
         if self._row_binary:
             start = self._byte_offsets[ci]
             raw = zlib.decompress(self._row_text[start:start + int(self._sizes[ci])])
@@ -1733,6 +1738,7 @@ class CompactWishes(Mapping):
             record = json.loads(line)
             row = record["w"]
             out[row["id"]] = (row, record.get("u"))
+        self._chunk_cache[ci] = out
         return out
 
     def _stored_row(self, wid):
@@ -1740,10 +1746,7 @@ class CompactWishes(Mapping):
         ci = self._id_chunk.get(wid)
         if ci is None:
             return None
-        if self._last_chunk_id != ci:
-            self._last_chunk_id = ci
-            self._last_chunk = self._decode_chunk(ci)
-        return self._last_chunk.get(wid)
+        return self._decode_chunk(ci).get(wid)
 
     def ingest(self, rows):
         """Extend the tail with later ledger rows; changed wishes re-finalize on
@@ -2171,7 +2174,7 @@ def load_projections(home):
     except Exception as exc:
         raise Fallback(f"malformed checkpoint: {type(exc).__name__}: {exc}") from exc
     if tail:
-        state.ingest(tail)
+        state.ingest(union(tail))
     return state
 
 
@@ -2202,7 +2205,7 @@ def load_startup(home):
     except Exception as exc:
         raise Fallback(f"malformed checkpoint: {type(exc).__name__}: {exc}") from exc
     if tail:
-        state.ingest(tail)
+        state.ingest(union(tail))
     return state
 
 
@@ -2270,7 +2273,7 @@ def load_asks_views(home):
     except Exception as exc:
         raise Fallback(f"malformed checkpoint: {type(exc).__name__}: {exc}") from exc
     if tail_p:
-        state.ingest(tail_p)
+        state.ingest(union(tail_p))
     wish_tail = union([f for f in tail_w if f.kind in WISH_KINDS]) \
         if any(f.kind in WISH_KINDS for f in tail_w) else []
     return state, CompactWishes(home, found_w, wish_tail)
