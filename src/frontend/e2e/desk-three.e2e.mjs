@@ -1,4 +1,4 @@
-// The desktop board on the phone flow (board-lens, shape B). From 1200 px the phone's places (Yours, Work, Made) at 390,
+// The desktop board on the phone flow (board-lens, shape B). From 1200 px the phone's places (Work, Yours, Made) at 390,
 // then the lens at 400 (the thread of whatever he picked, drawn as the phone's thread screen, or the main conversation's
 // history the face opens), then the brnrd chat in the rest. From 800 to 1199 the places and one column: the chat, or the picked thread until Esc or its close
 // brings the chat back. Whatever he picks on any place, its thread is what stands; a News line has none and leaves it.
@@ -30,9 +30,12 @@ for (const browserType of [chromium, webkit]) {
 		const B = await open({ browserType, viewport: { width: 1440, height: 900 } });
 		try {
 			const page = B.page;
-			// the places, as on a phone: Yours with its cards, Work, Made
-			for (const place of ['yours', 'work', 'made'])
-				assert.ok(await page.locator(`#overview [data-phone-place="${place}"]`).isVisible(), place);
+			// the places follow the same order as on a phone
+			const tabs = page.locator('#overview [data-phone-place]:visible');
+			assert.deepEqual(
+				await tabs.evaluateAll((buttons) => buttons.map((button) => button.dataset.phonePlace)),
+				['work', 'yours', 'made']
+			);
 			assert.ok(
 				await page.locator('#overview [data-yours-wish]').first().isVisible(),
 				'Yours cards'

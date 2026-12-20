@@ -28,6 +28,7 @@ function inList(at: Element | null) {
 	);
 }
 
+// Tab and the number keys follow the rendered order: Work, Yours, then Made when shown.
 function places() {
 	return [...(list()?.querySelectorAll<HTMLButtonElement>('[data-phone-place]') ?? [])];
 }

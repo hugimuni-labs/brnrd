@@ -1,4 +1,4 @@
-// Piece 3 of Yours, Work, Made (yours-agreed, "The conversation" and "Agreed later"): at 390 px there is one chat, called
+// Piece 3 of the board's three-place design (yours-agreed, "The conversation" and "Agreed later"): at 390 px there is one chat, called
 // brnrd, with the face on top of it and at the left of the write box, awake while a body works and quiet when none
 // does. Three ways in: tap the face, pull the box up, or send with no thread picked. A phone's board never scrolls
 // sideways and mounts no conversation column; the chat opens as its own screen and Back returns to the tab.
