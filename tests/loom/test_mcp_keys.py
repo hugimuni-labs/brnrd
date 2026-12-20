@@ -97,6 +97,15 @@ def test_keyed_mcp_owner_and_room_cli(tmp_path, monkeypatch, capsys, reviewed_so
     arguments = {"text": "hello"}
     input_file = tmp_path / "input.json"
     input_file.write_text(json.dumps(arguments))
+    owner_letter(Home(root), "p-test/wrongtool", f"mcp call {pin} fail with keys FIXTURE_TOKEN")
+    monkeypatch.setenv(
+        "BRNRD_SAY",
+        f"final · mcp call {pin} echo sha256:{audit.digest(arguments)} with keys FIXTURE_TOKEN · p-test/wrongtool",
+    )
+    assert cli(["mcp", "call", pin, "echo", "--input", str(input_file)]) == 1
+    wrong = capsys.readouterr().err
+    assert f"`mcp call {pin} echo with keys FIXTURE_TOKEN`" in wrong
+    assert f"`mcp use {pin} with keys FIXTURE_TOKEN`" not in wrong
     monkeypatch.setenv(
         "BRNRD_SAY",
         f"final · mcp call {pin} echo sha256:{audit.digest(arguments)} with keys FIXTURE_TOKEN · p-test/keyed",

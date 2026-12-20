@@ -209,6 +209,8 @@ def _current_thread(state, letter: Fact) -> str | None:
 
 
 def _letter_owners(facts, main, inputs=None, selected=None):
+    from .project import failed_letter_notice
+
     facts = ordered_facts(facts)
     state = fold(facts)
     if inputs is None:
@@ -255,7 +257,8 @@ def _letter_owners(facts, main, inputs=None, selected=None):
             cited = tuple(i + 1 for i, (_, text) in enumerate(rows)
                           if ident in plan_citations(text))
             result[ident] = Ownership(letter, owner, why, target, reply, action, cited)
-        if ident in state.handled or ident in sent or disposition.get('outcome') == 'done':
+        if (ident in state.handled or ident in sent
+                or (disposition.get('outcome') == 'done' and not failed_letter_notice(disposition))):
             keep(None, reason or 'reply or note recorded')
         elif d.get('notice') and is_notice(letter) and any(ident in ids for ids in state.shown.values()):
             # A passive notice informs; once a body was shown it, nobody owes it a word.

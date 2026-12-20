@@ -138,3 +138,26 @@ test('in the app with /v1/site failing, account still opens the app settings', a
 		await B.close();
 	}
 });
+
+test('in the app, an account with no computer is told so and stays signed in', async () => {
+	const B = await open({ viewport, browserType: webkit, site });
+	try {
+		const page = B.page;
+		await page.addInitScript(appScript);
+		// the cloud's answer with no home connected; every read past /v1/loom lacks the browser's sign-in
+		await page.route('**/v1/loom/**', (r) =>
+			r.fulfill({ status: 404, json: { error: 'no loom' } })
+		);
+		await page.route('**/v1/dashboard/**', (r) => r.fulfill({ status: 401, json: {} }));
+		await page.reload();
+		const told = page.locator('[data-no-computer]');
+		await told.waitFor();
+		ok((await told.innerText()).includes('brnrd.dev/account'), 'it says where to connect one');
+		equal(new URL(page.url()).pathname, '/', 'the app is not sent to the sign-in page');
+		await told.getByRole('button', { name: 'Settings' }).click();
+		equal(await page.evaluate(() => window.settingsOpened), 1, 'sign-out stays in reach');
+		await capture(page, 'no-computer-app');
+	} finally {
+		await B.close();
+	}
+});

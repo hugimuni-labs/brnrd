@@ -370,9 +370,9 @@ print(json.dumps({{"cwd": os.getcwd(), "argv": sys.argv[1:],
             assert "matcher" not in handler
 
 
-def _usage(tmp_path, monkeypatch, *, copilot_home=None, token=None, config=None):
+def _usage(tmp_path, monkeypatch, *, copilot_home=None, token=None, config=None, program="#!/bin/sh\nexit 0\n"):
     stub = tmp_path / "copilot"
-    stub.write_text("#!/bin/sh\nexit 0\n")
+    stub.write_text(program)
     stub.chmod(0o755)
     monkeypatch.setenv("BRNRD_COPILOT_BIN", str(stub))
     home = tmp_path / "home"
@@ -393,10 +393,10 @@ def _usage(tmp_path, monkeypatch, *, copilot_home=None, token=None, config=None)
     return json.loads(result.stdout)
 
 
-def test_usage_is_unmetered_when_signed_in_by_token(tmp_path, monkeypatch):
+def test_usage_reports_silent_probe_when_signed_in_by_token(tmp_path, monkeypatch):
     usage = _usage(tmp_path, monkeypatch, token="person-token")
-    assert usage["state"] == "unmetered" and usage["windows"] == []
-    assert "small monthly allowance GitHub does not publish" in usage["reason"]
+    assert usage["windows"] == [] and "state" not in usage
+    assert "no usable reading" in usage["error"]
 
 
 def test_usage_reports_not_signed_in(tmp_path, monkeypatch):
@@ -405,9 +405,9 @@ def test_usage_reports_not_signed_in(tmp_path, monkeypatch):
     assert "state" not in usage and usage["error"] == "Copilot is not signed in: run copilot login"
 
 
-def test_usage_reads_unparsable_config_as_unmetered(tmp_path, monkeypatch):
+def test_usage_can_probe_with_unparsable_config(tmp_path, monkeypatch):
     usage = _usage(tmp_path, monkeypatch, config="not json")
-    assert usage["state"] == "unmetered" and usage["windows"] == []
+    assert usage["windows"] == [] and "no usable reading" in usage["error"]
 
 
 def test_signed_in_three_states(tmp_path):
@@ -429,3 +429,103 @@ def test_signed_in_three_states(tmp_path):
     copilot_home.mkdir()
     (copilot_home / "config.json").write_text(good.read_text())
     assert copilot_body.signed_in(env={"COPILOT_HOME": str(copilot_home)}) is True
+
+
+@pytest.mark.parametrize("billing, has_quota, unlimited, reason, left_pct", [
+    (True, True, False, None, 2),
+    (True, True, False, None, 0),
+    (True, True, True, "unlimited chat entitlement", 2),
+    (False, True, False, "does not report this plan in AI credits", 2),
+    (True, False, False, "does not report this plan in AI credits", 2),
+])
+def test_usage_reads_account_quota(tmp_path, monkeypatch, billing, has_quota, unlimited, reason, left_pct):
+    from brr.loom.runtime import collectors, snapshot, tanks, usage
+    from brr.loom.runtime.config import load_config
+    from brr.loom.runtime.home import Home
+    reset = "2099-01-01T00:00:00Z"
+    result = {"quotaSnapshots": {
+        "chat": {"tokenBasedBilling": billing, "hasQuota": has_quota, "entitlementRequests": 200,
+                 "isUnlimitedEntitlement": unlimited,
+                 "usedRequests": 0, "remainingPercentage": left_pct, "resetDate": reset},
+        "completions": {"entitlementRequests": 9000},
+        "premium_interactions": {"entitlementRequests": 0},
+    }}
+    stub = f"""#!{sys.executable}
+import json, os, sys
+assert sys.argv[1:] == ["--headless", "--no-auto-update", "--stdio"]
+assert "GH_TOKEN" not in os.environ and "GITHUB_TOKEN" not in os.environ
+header = sys.stdin.buffer.readline()
+assert sys.stdin.buffer.readline() == b"\\r\\n"
+request = json.loads(sys.stdin.buffer.read(int(header.split()[1])))
+assert request == {{"jsonrpc": "2.0", "id": 1, "method": "account.getQuota", "params": {{}}}}
+response = json.dumps({{"jsonrpc": "2.0", "id": 1, "result": {result!r}}}).encode()
+sys.stdout.buffer.write(b"Content-Length: %d\\r\\n\\r\\n" % len(response) + response)
+sys.stdout.buffer.flush()
+sys.stdin.buffer.read()
+"""
+    _usage(tmp_path, monkeypatch, token="person-token", program=stub)
+    home = Home(tmp_path)
+    path = tmp_path / "loom" / "usage" / "copilot.json"
+    usage._refresh(path, BODY / "usage")
+    reading = json.loads(path.read_text())
+    row, = snapshot._fuel(home, {}, 3)
+    if reason:
+        monkeypatch.setattr(usage, "shells", lambda home: ["copilot"])
+        monkeypatch.setattr(Home, "routable", lambda self, thread: True)
+        facts = []
+        for attempt in range(collectors.READINGS):
+            if attempt:
+                path.with_suffix(".lock").write_text("")
+                usage._refresh(path, BODY / "usage")
+            collectors.observe_collectors(home, facts, armed=True)
+        row, = snapshot._fuel(home, {}, 3)
+        assert row["state"] == "unmetered" and row["gauges"] == []
+        assert reason in row["reason"] and "error" not in row
+        assert facts == []
+        return
+
+    assert row["state"] == ("ok" if left_pct else "dry")
+    assert row["gauges"] == [{
+        "window": "month", "left_pct": left_pct, "ai_credit_total": 200,
+        "resets_at": snapshot._iso(reset),
+    }]
+    assert tanks.dry_windows(home, "copilot", reading, load_config(home.root)) == (
+        [] if left_pct else reading["windows"]
+    )
+
+    for program in ("exit 0", "printf 'malformed reply'"):
+        (tmp_path / "copilot").write_text(f"#!/bin/sh\n{program}\n")
+        path.with_suffix(".lock").write_text("")
+        usage._refresh(path, BODY / "usage")
+        stale, = snapshot._fuel(home, {}, 3)
+        assert stale["state"] == "stale"
+        assert stale["gauges"] == row["gauges"]
+        assert stale["read_at"] == row["read_at"]
+        assert f"≈{2 * left_pct} / 200 AI credits left" in usage.shell_fuels(home)["copilot"]
+
+
+@pytest.mark.parametrize("override", [
+    {"tokenBasedBilling": False}, {"hasQuota": False}, {"unlimited": True},
+    {"isUnlimitedEntitlement": True}, {"isUnlimitedEntitlement": None},
+    {"isUnlimitedEntitlement": "false"}, {"isUnlimitedEntitlement": 0},
+    {"unlimited": "false"},
+    {"entitlementRequests": 0}, {"entitlementRequests": True},
+    {"remainingPercentage": 101}, {"remainingPercentage": "99.8"},
+    {"resetDate": "2000-01-01T00:00:00Z"}, {"resetDate": "2099-01-01T00:00:00"},
+])
+def test_credit_window_rejects_ambiguous_or_invalid_quota(override):
+    from brr.copilot_quota import credit_window
+
+    chat = {"tokenBasedBilling": True, "hasQuota": True, "entitlementRequests": 200,
+            "remainingPercentage": 99.8, "resetDate": "2099-01-01T00:00:00Z", **override}
+    assert credit_window({"quotaSnapshots": {"chat": chat}}, 1797638400) is None
+
+
+@pytest.mark.parametrize("program", ["sleep 30", "yes x"])
+def test_account_quota_bounds_silent_and_noisy_cli(tmp_path, program):
+    from brr.copilot_quota import account_quota
+
+    exe = tmp_path / "copilot"
+    exe.write_text(f"#!/bin/sh\n{program}\n")
+    exe.chmod(0o755)
+    assert account_quota(exe, timeout=0.2) is None

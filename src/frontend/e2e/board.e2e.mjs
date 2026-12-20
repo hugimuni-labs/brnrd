@@ -185,16 +185,18 @@ test('a long letter is its first line until a press opens it whole', async () =>
 
 test('the composer sends a letter to the inbox and shows it pending', async () => {
 	await B.show('inbox');
+	const before = B.loom.sent.length;
 	await B.page.fill('#say', 'hello from the board');
 	await B.page
 		.locator('.desk-chat')
 		.getByRole('button', { name: /^send(?: to .+)?$/ })
 		.click();
 	await B.page.waitForFunction(() => document.querySelector('#say').value === '');
-	assert.equal(B.loom.sent.at(-1).body, 'hello from the board');
 	await B.page
-		.locator('.desk-chat [data-letter]', { hasText: 'hello from the board' })
+		.locator('.desk-chat [data-letter]:not([data-outbox])', { hasText: 'hello from the board' })
 		.waitFor({ timeout: 2000 });
+	assert.equal(B.loom.sent.length, before + 1);
+	assert.equal(B.loom.sent.at(-1).body, 'hello from the board');
 	assert.deepEqual(B.errors, []);
 });
 

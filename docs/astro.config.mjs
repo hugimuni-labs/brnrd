@@ -10,6 +10,11 @@ export default defineConfig({
       title: 'brnrd',
       description: 'Local coding agents, reachable from anywhere, with continuity across runs.',
       favicon: '/bd-favicon-32.png',
+      logo: {
+        light: './src/assets/bd-mark-header.png',
+        dark: './src/assets/bd-mark-header-dark.png',
+        alt: '',
+      },
       editLink: {
         baseUrl: 'https://github.com/hugimuni-labs/brnrd/edit/main/docs/src/content/docs/',
       },
@@ -56,6 +61,7 @@ export default defineConfig({
           items: [
             { label: 'Models & quota', slug: 'guides/models' },
             { label: 'Fuel: what keeps brnrd thinking', slug: 'guides/fuel' },
+            { label: 'MCP servers: yours, a kit\'s, or the CLI', slug: 'guides/mcp' },
             { label: 'No always-on machine? Use a VPS', slug: 'guides/vps-install' },
             { label: 'A second machine', slug: 'guides/second-machine' },
             { label: 'Your board on your phone', slug: 'guides/reach' },

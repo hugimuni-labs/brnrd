@@ -69,7 +69,7 @@ def _boot(room: Path, thread: str, layout: str) -> None:
     core = (port / "core.md").read_text()
     opened = loom._wake_opening(core, built, gone, CARRY if layout == "carry" else "", "",
                                 owed=layout == "mail", hand=False,
-                                person_letter=LETTER["id"] if layout == "mail" else "")
+                                live_letter=LETTER["id"] if layout == "mail" else "")
     loom.write_wake(room, core, built, *opened[1:])
     # The README is in the prompt in every layout, and the start hook does not say it: Claude
     # Code replaces a hook's output over about 10,000 characters with a 2 KB preview.

@@ -89,7 +89,8 @@ def collect(room: Path, *, state=None):
         state = {}
 
     done = observe("outbox and ledger", lambda: answered(room, strict=True))
-    for letter in owed_letters(parsed, done or set()):
+    letters = sorted(owed_letters(parsed, done or set()), key=lambda letter: letter.id not in parsed.first_words)
+    for letter in letters:
         action = "record a note" if letter.reply == "-" else f"reply to {letter.reply}"
         items.append(Item("required" if done is not None else "unknown", letter.id, source,
                           "reply owed" if done is not None else "reply unverified", action, True))
@@ -106,7 +107,15 @@ def collect(room: Path, *, state=None):
     for line in lines:
         if line.startswith(("waiting: ", "wakes at: ")):
             items.append(Item("waiting", line, "boundary", "wake dependency", "check before resuming"))
-        elif line.startswith(("asks: ", "held next: ")):
+        elif line.startswith("moved: "):
+            items.append(Item("current", line, "boundary", "loaded revision", "review affected work"))
+        elif line.startswith("held next: "):
+            decision, _, rest = line.removeprefix("held next: ").partition("rest costs ")
+            if decision := decision.removesuffix(" · "):
+                items.append(Item("current", decision, "boundary", "recorded next move", "review current work"))
+            if rest:
+                items.append(Item("optional", rest, "boundary", "cost of resting", "weigh remaining fuel"))
+        elif line.startswith("asks: "):
             items.append(Item("judgment", line, "boundary", "decision pending", "review next move"))
 
     for name in observe("room", lambda: reap.loose(room), []):
@@ -147,8 +156,10 @@ def collect(room: Path, *, state=None):
 def render(snapshot, *, expand=False):
     source, items = snapshot
     out = [f"STOP PREVIEW · read only · {source}"]
-    for group in ("required", "judgment", "waiting", "optional", "unknown"):
+    for group in ("required", "current", "waiting", "judgment", "optional", "unknown"):
         rows = [item for item in items if item.group == group]
+        if group == "current" and not rows:
+            continue
         out.append(f"{group.upper()} · {len(rows)}")
         hidden = 0
         for index, item in enumerate(rows):

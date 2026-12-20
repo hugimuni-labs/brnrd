@@ -22,6 +22,7 @@ export async function open({
 	// A cold load paints before the parts it names have arrived: the board is ready once it is whole.
 	ready = READY,
 	path = '/',
+	navigationTimeout = 30_000,
 	lag = null,
 	persistent = false,
 	hasTouch = false,
@@ -82,7 +83,7 @@ export async function open({
 	});
 	page.on('request', (r) => requests.push(new URL(r.url()).pathname));
 	try {
-		await page.goto(new URL(path, base).href);
+		await page.goto(new URL(path, base).href, { timeout: navigationTimeout });
 		await page.waitForSelector(ready, {
 			timeout: 60_000,
 			...(ready === READY ? { state: 'attached' } : {})

@@ -984,7 +984,8 @@ def letters_of(facts, typed: dict | None = None, told: dict | None = None, root:
                "delivery_receipt": d.get("delivery_receipt"),
                "sent": sent.get(ident), "wishes": answered.get(ident), "chatter": chattered.get(ident),
                "triage": filed.get(ident),
-               "typed_by": (typed or {}).get(ident), "blobs": files.get(ident), "pressed_at": d.get("pressed_at")}
+               "typed_by": (typed or {}).get(ident), "blobs": files.get(ident), "pressed_at": d.get("pressed_at"),
+               "from_draft": d.get("from_draft")}
         page = d.get("page")
         if (isinstance(page, dict) and isinstance(page.get("url"), str) and page.get("url")
                 and isinstance(page.get("name"), str) and page.get("name")):
@@ -1351,7 +1352,7 @@ def activity_of(facts, told: list[dict], limit: int | None = ACTIVITY) -> list[d
             if r.get("delivered"):
                 events.append({"at": r["at"], "kind": "delivered", "wish": w["wish"], "thread": w.get("thread"),
                                "line": r.get("line") or w["line"]})
-        if w.get("parent") and w.get("sender") == "resident":
+        if w.get("parent") and w.get("sender") == "resident" and not w.get("internal_assignment"):
             events.append({"at": w["at"], "kind": "ask", "wish": w["wish"], "thread": w.get("thread"),
                            "line": w["line"]})
     for (wish, _), v in verdict_letters(facts)[1].items():
@@ -1553,15 +1554,16 @@ def _sent(w, a: dict) -> str:
     return _iso(max(ats)) if ats else ""
 
 
-def goal_blocker(goals: list[dict], told: dict, waits: dict[str, str], thread: str, home_thread: str) -> str:
+def goal_blocker(goals: list[dict], told: dict, waits: dict[str, str], thread: str, home_thread: str, *, facts=None) -> str:
     """What holds the top goal, said first in a wake's next lines (letter 12062): the home thread's is the
     first active goal; another thread's is the first goal one of its open wishes serves, else nothing.
 
     A goal every live wish of which waits on the person names its oldest ask; one with a runnable step
-    names that step; otherwise an open ask, else the goal's own ``now:``."""
+    names that step; otherwise an open ask, an unresolved dependency on a live
+    attempt, or the goal's recorded ``now:``."""
     from .wishes import _short
 
-    rows = goal_progress(goals, told, waits)
+    rows = goal_progress(goals, told, waits, facts=facts)
     if thread != home_thread:
         served = {goal_held(w, told) for w in told.values() if w.thread == thread and w.open
                   and w.state != "delivered"}
@@ -1574,7 +1576,12 @@ def goal_blocker(goals: list[dict], told: dict, waits: dict[str, str], thread: s
         return f"goal {goal['id']} waits on ask {asks[0]['wish']}: {_short(asks[0]['line'], 80)}"
     if move := goal.get("move"):
         return f"goal {goal['id']} · ready {move['wish']}: {_short(move['step'], 80)}"
-    return f"goal {goal['id']} · now: {_short(goal['now'], 80)}"
+    for attempt in goal["trying"]:
+        on = attempt.get("park", "")
+        wish = told[attempt["wish"]]
+        if on and not on.startswith("at:") and wish.open and wish.state != "delivered":
+            return f"goal {goal['id']} · {wish.id} waits on {_short(on, 160)}: {_short(wish.line, 80)}"
+    return f"goal {goal['id']} · recorded now: {_short(goal['now'], 160)}"
 
 
 CONVERSATION_PAGE = 50
@@ -1594,8 +1601,9 @@ def conversation_parts(home: Home, person: str | None, letters: list[dict], timi
     direct = {channel for channel in channels if person_dm(home, channel) == sender}
     from .plain import for_person
 
-    fields = ("id", "at", "from", "to", "body", "person", "threads", "re", "page", "blobs", "notice")
-    wake_notices = ("loom/auth-block-", "loom/parked-", "loom/failed-message-", "loom/wake-refused-")
+    fields = ("id", "at", "from", "to", "body", "person", "threads", "re", "page", "blobs", "notice", "from_draft", "pressed_at")
+    wake_notices = ("loom/auth-block-", "loom/parked-", "loom/failed-message-", "loom/wake-refused-",
+                    "loom/welcome-")
     rows = [
         {key: row[key] for key in fields if key in row}
         for row in letters
@@ -1671,6 +1679,16 @@ def compute(home: Home, facts, config, tools: dict, live: dict, person: str | No
     by_thread: dict[str, list] = {}
     by_letter = {row["id"]: row for row in letters}
     by_wish = {row["wish"]: row for row in told}
+    # A resident-created wish that opened a thread is an assignment unless
+    # the board also has a person-facing call for it.
+    opened_for = {opened["wish"] for thread in threads for opened in thread.get("opened_for") or ()}
+    person_asks = {
+        call["wish"] for thread in threads for call in (thread.get("board") or {}).get("calls") or ()
+        if call["kind"] == "ask"
+    }
+    for ident in opened_for - person_asks:
+        if (row := by_wish.get(ident)) and row.get("sender") == "resident" and row.get("parent"):
+            row["internal_assignment"] = True
     for row in letters:
         for name in row.get("threads") or ():
             by_thread.setdefault(name, []).append(row)

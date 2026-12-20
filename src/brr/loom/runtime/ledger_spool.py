@@ -153,10 +153,11 @@ class Writer:
         for folder in (root / "pending", root / "receipts"):
             for path in folder.glob("*.tmp"):
                 try:
-                    expired = now - path.stat().st_mtime > RECEIPT_TTL
+                    modified = path.stat().st_mtime
                 except FileNotFoundError:
-                    continue  # renamed to its request or receipt by a client
-                if expired:
+                    # A client can publish by renaming the temp after globbing.
+                    continue
+                if now - modified > RECEIPT_TTL:
                     path.unlink(missing_ok=True)
 
         def stamp(path):

@@ -261,6 +261,7 @@ class LedgerView(list):
         self.sources_by_blob = defaultdict(set)
         self.letter_projections = {}
         self.noncanonical_letters = False
+        self.seat_history = defaultdict(list)
         self.by_body = defaultdict(list)
         self.by_strand = defaultdict(list)
         self.latest = {}
@@ -289,6 +290,8 @@ class LedgerView(list):
         super().append(fact)
         self.by_id[fact.id] = fact
         self.by_kind[fact.kind].append(fact)
+        if fact.kind in {"lease", "attempt.ended"}:
+            self.seat_history[fact.data.get("thread")].append(fact)
         if fact.kind in {"letter", "source"} and str(fact.data.get("from", "")).startswith(("person:", "p-")):
             target = str(fact.data.get("to", ""))
             self.person_inputs[target.removeprefix("thread:") if target.startswith("thread:") else "*"] += 1

@@ -858,3 +858,48 @@ def test_shutdown_cancels_unsorted_full_fallback(tmp_path, monkeypatch):
     finally:
         if writer.thread is not None and writer.thread.is_alive():
             writer.close()
+
+
+def test_cleanup_tolerates_client_publishing_pending_request(tmp_path, monkeypatch):
+    import os
+    from pathlib import Path
+    from threading import Event
+
+    from brr.loom.runtime.threadviews import Checkpointer
+
+    home = Home(tmp_path, install="aaaa")
+    pending = _root(home) / "pending"
+    temp_ready, temp_seen, published = Event(), Event(), Event()
+    replace = os.replace
+    stat = Path.stat
+
+    def hold_publication(source, destination):
+        if Path(destination).parent != pending:
+            return replace(source, destination)
+        temp_ready.set()
+        assert temp_seen.wait(10)
+        replace(source, destination)
+        published.set()
+
+    def hold_cleanup_stat(path, *args, **kwargs):
+        if path.parent == pending and path.suffix == ".tmp":
+            temp_seen.set()
+            assert published.wait(10)
+        return stat(path, *args, **kwargs)
+
+    def wait_for_client(self, **kwargs):
+        assert temp_ready.wait(10)
+
+    monkeypatch.setattr(os, "replace", hold_publication)
+    monkeypatch.setattr(Path, "stat", hold_cleanup_stat)
+    monkeypatch.setattr(Checkpointer, "step", wait_for_client)
+
+    writer = Writer(home).start()
+    try:
+        fact = Fact(kind="note", by="loom:aaaa", id="published-during-cleanup")
+        stored = append(home, fact)
+        assert temp_seen.is_set()
+        assert stored in read_facts(home)
+    finally:
+        writer.close()
+    assert writer.error is None

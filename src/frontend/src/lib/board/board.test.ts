@@ -923,3 +923,12 @@ test('an open update keeps aging even when the ledger stays quiet', () => {
 	equal(offerAge(offer, Date.parse('2026-12-11T09:00:00Z')), 'offer open 9h · abc · 2 own commits');
 	equal(offerAge(undefined, Date.now()), '');
 });
+
+test('header fuel shows Copilot monthly usage in AI credits', () => {
+	equal(
+		headerFuel([
+			{ shell: 'copilot', gauges: [{ window: 'month', left_pct: 2, ai_credit_total: 200 }] }
+		]),
+		'copilot ≈4 / 200 AI credits left'
+	);
+});
