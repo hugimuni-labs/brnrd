@@ -30,13 +30,15 @@ struct RootView: View {
     var body: some View {
         ZStack {
             Color.void.ignoresSafeArea()
-            if model.token == nil {
-                pair
-            } else if !model.agreed {
-                consent
+            #if DEBUG
+            if let look = AppModel.look {
+                if look == "settings" { settingsSheet } else { consent }
             } else {
-                shell
+                screens
             }
+            #else
+            screens
+            #endif
         }
         .foregroundStyle(Color.parchment)
         .tint(Color.amber)
@@ -46,6 +48,16 @@ struct RootView: View {
             Task { await model.checkKey() }
         }
         .onOpenURL { _ in model.collectShares() }
+    }
+
+    @ViewBuilder private var screens: some View {
+        if model.token == nil {
+            pair
+        } else if !model.agreed {
+            consent
+        } else {
+            shell
+        }
     }
 
     private var pair: some View {
@@ -140,7 +152,7 @@ struct RootView: View {
                     Stepper("From \(model.quietStart):00", value: $model.quietStart, in: 0...23)
                     Stepper("Until \(model.quietEnd):00", value: $model.quietEnd, in: 0...23)
                 } footer: {
-                    Text("While the app is open, banners wait until quiet hours end. A locked phone still shows them: that needs the Apple account.")
+                    Text("While the app is open, no banner shows during quiet hours. A locked phone still shows them.")
                 }
                 if let push = model.pushNote {
                     Section { Text(push).font(.footnote) }

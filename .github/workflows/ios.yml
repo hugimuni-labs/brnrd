@@ -1,6 +1,7 @@
 name: iOS
 
-# Compiles the iPhone shell in apps/ios, unsigned, for a generic iOS device.
+# Compiles the iPhone shell in apps/ios for a device and archives it as the App Store build, without Apple's
+# certificate; then opens it on a 6.9-inch simulator.
 # Runs only when the app changes: macOS minutes cost ten Linux ones.
 on:
   push:
@@ -19,6 +20,9 @@ jobs:
     name: iOS build (unsigned)
     runs-on: macos-15
     timeout-minutes: 30
+    env:
+      # Apple takes only builds made with Xcode 26 or later; this image's default is 16.4.
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
       - name: Xcode version
@@ -38,6 +42,27 @@ jobs:
             -configuration Debug -destination 'generic/platform=iOS' \
             -derivedDataPath "$RUNNER_TEMP/dd" \
             CODE_SIGNING_ALLOWED=NO build | tail -n 80
+      # The store build is archived here and signed on export, with what the archive's own signature asks for. An
+      # archive with no signature asks for nothing: the build uploaded on 2026-12-15 went out without alerts and
+      # without the share sheet's app group. An ad-hoc signature carries both.
+      - name: Archive for the App Store
+        working-directory: apps/ios
+        run: |
+          set -o pipefail
+          xcodebuild -project Brnrd.xcodeproj -scheme Brnrd \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/dd" -archivePath "$RUNNER_TEMP/Brnrd.xcarchive" \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- AD_HOC_CODE_SIGNING_ALLOWED=YES DEVELOPMENT_TEAM= \
+            archive | tail -n 40
+          app="$RUNNER_TEMP/Brnrd.xcarchive/Products/Applications/Brnrd.app"
+          codesign -d --entitlements - --xml "$app" > "$RUNNER_TEMP/app.plist"
+          codesign -d --entitlements - --xml "$app/PlugIns/Share.appex" > "$RUNNER_TEMP/share.plist"
+          plutil -p "$RUNNER_TEMP/app.plist"
+          plutil -p "$RUNNER_TEMP/share.plist"
+          grep -q aps-environment "$RUNNER_TEMP/app.plist"
+          grep -q group.fr.hugimuni.brnrd "$RUNNER_TEMP/app.plist"
+          grep -q group.fr.hugimuni.brnrd "$RUNNER_TEMP/share.plist"
+          test -f "$app/PrivacyInfo.xcprivacy"
       # A build that compiles can still be refused at install: on 2026-12-12
       # the share extension had no CFBundleDisplayName, and every iPhone,
       # simulated or real, refused the app. Install and open it once.
@@ -52,10 +77,10 @@ jobs:
               if ".iOS-" not in runtime:
                   continue
               for d in devices[runtime]:
-                  if d["isAvailable"] and d["name"].startswith("iPhone"):
+                  if d["isAvailable"] and d["name"] == "iPhone 17 Pro Max":
                       print(d["udid"])
                       sys.exit(0)
-          sys.exit("no available iPhone simulator")
+          sys.exit("no 6.9-inch iPhone simulator")
           ')
           xcrun simctl boot "$UDID"
           xcodebuild -project Brnrd.xcodeproj -scheme Brnrd \
@@ -74,6 +99,12 @@ jobs:
             xcrun simctl launch "$UDID" fr.hugimuni.brnrd
             sleep 6
             xcrun simctl io "$UDID" screenshot "$RUNNER_TEMP/shots/first-screen-$look.png"
+            for screen in consent settings; do
+              xcrun simctl terminate "$UDID" fr.hugimuni.brnrd || true
+              xcrun simctl launch "$UDID" fr.hugimuni.brnrd -look "$screen"
+              sleep 4
+              xcrun simctl io "$UDID" screenshot "$RUNNER_TEMP/shots/$screen-$look.png"
+            done
           done
       # The board's service worker can run in this app's web view: WebKit allows it only on app-bound domains
       # (Info.plist WKAppBoundDomains, limitsNavigationsToAppBoundDomains). The Debug build's probe registers
