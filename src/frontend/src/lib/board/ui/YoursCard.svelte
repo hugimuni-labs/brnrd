@@ -52,13 +52,9 @@
 	const name = $derived(own?.thread || thread);
 	const artifact = $derived(strip(call, wishes));
 	const result = $derived((artifact?.detail || call.result || '').trim());
-	const firstSentence = $derived(result.split(/(?<=[.!?])\s/u, 1)[0].split('\n', 1)[0]);
+	const firstLine = $derived(result.split(/\r?\n/, 1)[0]);
 	const summary = $derived(
-		ask
-			? call.result
-			: firstSentence.length > 120
-				? firstSentence.slice(0, 119).trimEnd() + '…'
-				: firstSentence
+		ask ? call.result : firstLine.length > 120 ? firstLine.slice(0, 119).trimEnd() + '…' : firstLine
 	);
 	const key = $derived(callKey(call));
 </script>
@@ -107,12 +103,12 @@
 		{#if name !== 'inbox'}<button
 				type="button"
 				class="thread-name"
-				onclick={() => b.choose(key, name, call.wish)}>{name}</button
+				onclick={() => b.choose(key, name, call.wish, !pane)}>{name}</button
 			>{/if}
 	</div>
 	{@render trail(w, ask ? 'ask' : 'delivery', () => {
-		if (ask && name !== 'inbox') void b.openCall(call, thread);
-		else b.choose(key, name, call.wish);
+		if (ask && name !== 'inbox') void b.openCall(call, thread, !pane);
+		else b.choose(key, name, call.wish, !pane);
 	})}
 	<p><Linked text={call.line} /></p>
 	{#if pane && call.why}<p class="support"><Linked text={call.why} /></p>{/if}
@@ -124,7 +120,7 @@
 		<div class="phone-result">
 			<ResultStrip
 				strip={{ ...artifact, detail: '' }}
-				onOpen={() => b.choose(key, name, call.wish)}
+				onOpen={() => b.choose(key, name, call.wish, !pane)}
 			/>
 		</div>
 	{/if}

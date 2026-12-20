@@ -61,7 +61,7 @@
 	// A desktop picks a card by a click anywhere on it that is not one of its buttons or links (desk-flow §3).
 	const onCard = (e: MouseEvent, key: string, thread: string, wish: string) => {
 		if ((e.target as Element).closest('button, a, input, textarea, select, label')) return;
-		b.choose(key, thread, wish);
+		b.choose(key, thread, wish, true);
 	};
 	function age(moved: string) {
 		const n = Math.max(0, Math.floor((Date.now() - Date.parse(moved)) / 86_400_000));
@@ -89,6 +89,7 @@
 						?.querySelector('.messages')
 						?.scrollTo({ top: 0, behavior: 'smooth' });
 				if (tab !== 'yours') oldestFirst = false;
+				if (tab !== 'yours') b.yoursThread = null;
 				place = tab;
 			}}
 		>
@@ -153,7 +154,13 @@
 		{#if judged.length}
 			<div class="list-heading">
 				<h3>News</h3>
-				<button type="button" class="order-toggle" onclick={() => (place = 'made')}>See Made</button
+				<button
+					type="button"
+					class="order-toggle"
+					onclick={() => {
+						b.yoursThread = null;
+						place = 'made';
+					}}>See Made</button
 				>
 			</div>
 			{#each judged.slice(0, 3) as row (row.w.wish + row.at + (row.result.delivery_id ?? ''))}

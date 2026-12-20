@@ -33,6 +33,7 @@ function bravoPr() {
 	];
 	const call = parts['thread/inbox'].board.calls.find((c) => c.wish === BRAVO);
 	call.delivery_id = 'd-2';
+	call.at = at(30);
 	call.ref = 'https://github.com/hugimuni-labs/brnrd/pull/7';
 	return reindex(parts);
 }
@@ -79,11 +80,12 @@ function manyLetters() {
 		part.letters.push({
 			...seed,
 			id: `s-test-brav1/more${i}`,
-			at: at(50 + i),
+			at: i < 200 ? at(-200 + i) : at(50 + i - 200),
 			body: `a later letter, number ${i + 1}, so that the sheet has to scroll`,
 			shown: undefined,
 			wishes: undefined
 		});
+	part.letters.sort((a, b) => a.at.localeCompare(b.at));
 	part.count = part.letters.length;
 	return reindex(parts);
 }
@@ -152,10 +154,17 @@ for (const browserType of [chromium, webkit]) {
 			await B.close();
 		}
 	});
-	test(`${browserType.name()}: a result opens the exact delivery after loading the full thread`, async () => {
+	test(`${browserType.name()}: a result opens the exact delivery without paging past its history`, async () => {
 		const parts = manyLetters();
 		const B = await open({ parts, browserType, viewport: { width: 390, height: 844 } });
 		try {
+			const pages = [];
+			B.page.on('request', (request) => {
+				const url = new URL(request.url());
+				if (url.pathname === '/v1/loom/thread/bravo' && url.searchParams.has('before')) {
+					pages.push(url);
+				}
+			});
 			const card = B.page.locator(`#overview [data-yours-wish="${BRAVO}"]`);
 			const strip = card.locator('[data-strip]');
 			await strip.click();
@@ -169,8 +178,14 @@ for (const browserType of [chromium, webkit]) {
 				const box = row.getBoundingClientRect();
 				return box.top >= pane.top - 1 && box.top < pane.bottom;
 			});
-			assert.equal(await panel.getByRole('button', { name: 'Older messages' }).count(), 0);
-			assert.ok(B.requests.filter((url) => url === '/v1/loom/thread/bravo').length >= 3);
+			assert.equal(pages.length, 1);
+			const older = panel.getByRole('button', { name: 'Older messages' });
+			const y = () => delivery.evaluate((row) => row.getBoundingClientRect().top);
+			const before = await y();
+			await older.evaluate((button) => button.click());
+			await panel.locator('[data-letter="s-test-brav1/more0"]').waitFor({ state: 'attached' });
+			assert.equal(pages.length, 2);
+			assert.ok(Math.abs((await y()) - before) <= 1, 'prepending retains the delivery position');
 			assert.doesNotMatch(await strip.textContent(), /Step 40/);
 			assert.match(await delivery.textContent(), /Step 40/);
 			assert.deepEqual(B.errors, []);
@@ -200,7 +215,7 @@ for (const browserType of [chromium, webkit]) {
 			await B.close();
 		}
 	});
-	test(`${browserType.name()}: at 390px a strip opens its thread's sheet with the result, correct writes to that exact delivery`, async () => {
+	test(`${browserType.name()}: Yours owns the actions for its delivery, and Work retains them`, async () => {
 		const B = await open({
 			parts: bravoPr(),
 			browserType,
@@ -225,6 +240,11 @@ for (const browserType of [chromium, webkit]) {
 			await delivery.waitFor({ timeout: 5000 });
 			assert.equal(await delivery.locator('[data-result]').getAttribute('data-result'), 'change');
 			assert.match(await delivery.textContent(), /Step 40/);
+			assert.equal(await delivery.locator('[data-act]').count(), 0);
+			await panel.locator('.home').tap();
+			await panel.waitFor({ state: 'detached' });
+			await B.page.locator('[data-phone-place="work"]').tap();
+			await B.page.locator('#overview [data-thread="bravo"]').tap();
 			await delivery.getByRole('button', { name: 'correct', exact: true }).tap({ timeout: 5000 });
 			await B.page.waitForFunction(() => document.activeElement?.id === 'say');
 			assert.equal(await B.page.locator('#say').inputValue(), '', 'correct pastes nothing');

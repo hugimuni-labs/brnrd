@@ -145,19 +145,33 @@
 	async function previous() {
 		if (!pane || fetchingOlder || !b.store.threads.get(t.id)?.more) return;
 		const scroll = pane;
+		const anchor = scroll.querySelector<HTMLElement>(
+			'[data-item="' + CSS.escape(b.activeCallTrace?.item ?? '') + '"]'
+		);
+		const anchorTop = anchor?.getBoundingClientRect().top;
 		const height = scroll.scrollHeight;
 		const top = scroll.scrollTop;
 		fetchingOlder = true;
 		try {
 			if (!(await b.older(t.id))) return;
 			await tick();
-			scroll.scrollTop = top + scroll.scrollHeight - height;
+			if (anchor && anchorTop !== undefined && anchor.isConnected) {
+				scroll.scrollTop += anchor.getBoundingClientRect().top - anchorTop;
+			} else {
+				scroll.scrollTop = top + scroll.scrollHeight - height;
+			}
 		} finally {
 			fetchingOlder = false;
 		}
 	}
 	async function onscroll() {
-		if (chatSheet && pane && pane.scrollTop < 80 && pane.scrollHeight > pane.clientHeight) {
+		if (
+			chatSheet &&
+			pane &&
+			b.highlight !== b.activeCallTrace?.item &&
+			pane.scrollTop < 80 &&
+			pane.scrollHeight > pane.clientHeight
+		) {
 			await previous();
 			return;
 		}

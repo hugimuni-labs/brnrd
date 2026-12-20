@@ -120,6 +120,13 @@ export class Board {
 			this.model?.yours
 		)
 	);
+	#yoursCalls = $derived(
+		new SvelteSet([...this.lists.judge, ...this.lists.asks].map(({ call }) => callKey(call)))
+	);
+	yoursThread = $state<string | null>(null);
+	actionsInYours(call: Call, thread: string): boolean {
+		return this.yoursThread === thread && this.#yoursCalls.has(callKey(call));
+	}
 	// wishes whose done/agree is in flight: the button shows it at once and takes no second press (10099)
 	sending = new SvelteSet<string>();
 	#askRequests = new SvelteMap<string, string>();
@@ -160,7 +167,7 @@ export class Board {
 	activeCallTrace = $derived(
 		this.phone || this.callTrace?.key === this.selected ? this.callTrace : null
 	);
-	choose(key: string, thread: string | null, wish?: string) {
+	choose(key: string, thread: string | null, wish?: string, fromYours = false) {
 		this.inspected = null;
 		const fromChat = thread === null && key.startsWith('call:');
 		this.callTrace = null;
@@ -189,6 +196,7 @@ export class Board {
 				item: call.delivery_id ?? call.wish + (call.kind === 'ask' ? ':ask' : ':delivery')
 			};
 		}
+		this.yoursThread = fromYours ? thread : null;
 		if (fromChat && thread === 'inbox' && this.phone) return;
 		if (thread && !this.model?.threads.some((candidate) => candidate.id === thread))
 			thread = 'inbox';
@@ -199,7 +207,7 @@ export class Board {
 			if (picked?.call.kind === 'verdict') {
 				this.selected = key;
 				this.selectedThread = thread;
-				void this.openDelivery(thread, this.callTrace!);
+				void this.openDelivery(thread, this.callTrace!, picked.call.at);
 				return;
 			}
 			void this.go(thread);
@@ -208,14 +216,14 @@ export class Board {
 		this.selected = key;
 		this.selectedThread = thread === 'inbox' ? null : thread;
 	}
-	private async openDelivery(thread: string, request: NonNullable<Board['callTrace']>) {
-		// The first paint only carries the newest page. Load the rest before the delivery takes
-		// its scroll position, so prepending a page cannot move the reader off the selected row.
+	private async openDelivery(thread: string, request: NonNullable<Board['callTrace']>, at: string) {
+		// The result record arrives with the thread part. Page back until the loaded letters
+		// reach its timestamp so it opens in context, then leave earlier pages for the reader.
 		const navigation = this.#navigation;
 		const active = () => this.#navigation === navigation && this.callTrace === request;
 		if (this.model?.partial || !this.store.threads.has(thread)) await this.load();
 		let page = this.store.threads.get(thread);
-		while (active() && page?.more) {
+		while (active() && at && page?.more && (page.letters[0]?.at ?? at) > at) {
 			const oldest = page.letters[0]?.id;
 			if (!(await this.older(thread))) break;
 			page = this.store.threads.get(thread);
@@ -547,7 +555,10 @@ export class Board {
 		}, 2400);
 	}
 	#navigation = 0;
-	openCall(call: Call, thread: string) {
+	openCall(call: Call, thread: string, fromYours = false) {
+		this.yoursThread = fromYours
+			? (this.model?.wishes.find((wish) => wish.wish === call.wish)?.thread ?? thread)
+			: null;
 		return this.openThing(
 			call.wish,
 			thread === 'inbox' ? undefined : thread,
