@@ -4,9 +4,11 @@
 
 ![A request to make the Fieldwork Studio header blue, Claude's reply with a pull request, and the blue header](media/readme-header-blue.gif)
 
+<!-- support:fence/3 -->
 ```bash
 curl -fsSL https://brnrd.dev/install | sh
 ```
+<!-- /support -->
 
 Then run [setup](#-install).
 
