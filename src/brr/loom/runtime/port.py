@@ -13,6 +13,7 @@ from pathlib import Path
 from brr.daemon2.facts import Fact
 from .ledger import FRESH_MOLT, LEGACY_FRESH_MOLT, LedgerView, kind_facts
 from .project import cached_projection
+from .openings import finish as finish_opening, retryable as retryable_opening
 
 #: The whole wake a body received, in the order it was built (loom.write_wake): what a
 #: resting stop measures the next boot against (nextboot.py).
@@ -768,6 +769,7 @@ def _newest_router_gen(facts) -> int | None:
     return newest[0] if newest else None
 
 
+@retryable_opening
 def write_send(room: Path, *, to: str, sender: str, body: str = "",
                re: str | None = None, note: str | None = None,
                clean: bool = False, kind: str | None = None,
@@ -784,7 +786,8 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
                may_deliver: bool = False, page: tuple[str, str] | None = None,
                without: str | None = None, not_answer: tuple[str, ...] | list[str] | None = None,
                notification: tuple[str, str] | None = None,
-               delivery_receipt: str | None = None) -> str:
+               delivery_receipt: str | None = None,
+               _opening_pending: tuple[Path, str] | None = None) -> str:
     """Write one letter (or note) into port/out, with the wish stamps it carries.
 
     ``receipt`` is the loom's own letter for a verified delivery (verbs_wishes): its words are
@@ -1303,10 +1306,25 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
             echo.extend(effects(home, wish_stamps, reopened))
     if opening is not None:
         from .lifecycle import open_thread
+        pending, fingerprint = _opening_pending
+        opened_for = [stamp.data["wish"] for stamp in wish_stamps]
+        facts = [*reopened, *wish_stamps, *need_rows, *results]
+        if may_deliver:
+            facts.append(Fact(kind="wish.delivery.grant", by=f"strand:{sender}",
+                              data={"thread": opening, "wishes": opened_for}))
+        state = {"request": fingerprint, "thread": opening, "letter": letter_id,
+                 "text": text, "facts": [fact.row() for fact in facts],
+                 "repos": list(repo_sources), "wishes": opened_for}
+
+        def prepare(message, files):
+            state.update(message=message, files=files)
+            atomic_write(pending, json.dumps(state), sync_directory=True)
+
         open_thread(Path(room), opening, sender, body, body_choice, repo_sources,
-                    opened_for=[stamp.data["wish"] for stamp in wish_stamps],
+                    opened_for=opened_for,
                     wish_lines={stamp.data["wish"]: stamp.data.get("line", "") for stamp in wish_stamps},
-                    may_deliver=may_deliver)
+                    letter=letter_id, prepare=prepare)
+        return finish_opening(Path(room), pending, state)
     write_port(room, stem, text)
     if wish_stamps:
         from .ledger import append

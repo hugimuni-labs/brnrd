@@ -331,6 +331,7 @@ def room_kept(home, facts, strand: str, now: float, force: bool = False,
     passed in by a pass over every room: the fold reads the whole ledger.
     """
     from .loom import body_alive
+    from .openings import unfinished
     room = home.room(strand)
     leases = [f for f in facts if f.kind == "lease" and f.data.get("strand") == strand]
     if not leases:
@@ -352,6 +353,8 @@ def room_kept(home, facts, strand: str, now: float, force: bool = False,
     out = room / "port" / "out"
     if out.is_dir() and any(out.iterdir()):
         return "port/out is not empty"
+    if unfinished(room):
+        return "a thread opening is interrupted"
     done = {(str(f.data.get("strand")), int(f.data.get("gen") or 0))
             for f in facts if f.kind == "released"}
     for lease in facts:
