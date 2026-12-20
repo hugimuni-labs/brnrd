@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isChatQueued } from '../outbox.ts';
 	import { slashChoices } from '../slash.ts';
 	import { threadColour } from '../text.ts';
 	import { board } from './board.svelte.ts';
@@ -18,8 +19,13 @@
 	// the screen. `thread` is set where the box stands under a thread (a phone's sheet, or a narrow desktop's thread
 	// column): there the thread's dot is lit until he drops it. What a message is about is a dot (rule 2): a stub and
 	// an x on the box's edge in the thread's colour, and the dot on the message, ask or title it answers.
-	let { thread, onPull }: { thread?: string; onPull?: () => void } = $props();
+	let {
+		thread,
+		onPull,
+		chatOutbox = false
+	}: { thread?: string; onPull?: () => void; chatOutbox?: boolean } = $props();
 	const b = board();
+	const shelf = $derived(chatOutbox ? b.outbox.filter((q) => !isChatQueued(q)) : b.outbox);
 	const freshCard = $derived(
 		b.fresh ? (b.lists.asks.find((c) => c.call.wish === b.fresh) ?? null) : null
 	);
@@ -218,7 +224,7 @@
 	const holdEnd = () => clearTimeout(holdTimer);
 	const sendAs = (aside: boolean) => {
 		closeMenu();
-		void b.send(thread, aside ? { aside } : undefined);
+		void b.send(thread, { aside, chatBubble: chatOutbox });
 	};
 	const menuKey = (e: KeyboardEvent) => {
 		const items = [...(sendWrap?.querySelectorAll<HTMLButtonElement>('[role=menuitem]') ?? [])];
@@ -341,7 +347,7 @@
 	const closePage = () => paged?.close();
 	const pageSend = async () => {
 		// kept counts as gone: the box mirrors it until the server answers
-		if ((await b.send(thread)) || !b.draft.trim()) closePage();
+		if ((await b.send(thread, { chatBubble: chatOutbox })) || !b.draft.trim()) closePage();
 	};
 	const pageKeep = () => {
 		void b.saveDraft(true);
@@ -521,8 +527,8 @@
 				>{/each}
 			{#if b.fileNote}<span class="file-note" role="status">{b.fileNote}</span>{/if}
 		</div>{/if}
-	{#if b.outbox.length}<section class="outbox" aria-label="Messages waiting to send">
-			{#each b.outbox as q, i (q.id)}
+	{#if shelf.length}<section class="outbox" aria-label="Messages waiting to send">
+			{#each shelf as q, i (q.id)}
 				<div class="outbox-message" role="status" data-outbox={q.id}>
 					<small>pressed {new Date(q.at).toLocaleTimeString()}</small>
 					<p>{q.held || 'not sent yet, kept on this device'}: {q.body}</p>
@@ -542,7 +548,7 @@
 		data-about={about ? target : undefined}
 		onsubmit={(e) => {
 			e.preventDefault();
-			b.send(thread);
+			b.send(thread, { chatBubble: chatOutbox });
 		}}
 	>
 		{#if about}<span id="about-what" hidden>About: {about}</span>{/if}
@@ -677,7 +683,7 @@
 					if (e.isComposing || e.keyCode === 229 || slashKey(e)) return;
 					if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
 						e.preventDefault();
-						b.send(thread);
+						b.send(thread, { chatBubble: chatOutbox });
 					} else if (e.key === 'Escape' && b.about) {
 						// Esc drops the dot first; the desk's Esc (close the thread) waits for the next press
 						e.preventDefault();

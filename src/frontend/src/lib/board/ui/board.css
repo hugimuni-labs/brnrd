@@ -3447,9 +3447,8 @@ html.phone-board body {
 	}
 }
 
-/* A thumb needs 44 by 44 on the corner mark; the mark itself keeps its size. The area reaches down and to both sides,
-   never above the mark: the mark already sits on the composer's top edge. */
-@media (max-width: 799px) {
+/* Keep the mark small and extend its hit area below the composer's top edge. */
+@media (max-width: 799px), (pointer: coarse) {
 	.brd #compose .say-expand::after {
 		content: '';
 		position: absolute;

@@ -13,8 +13,13 @@
 
 	let {
 		picked = $bindable(),
-		onGoalDetails
-	}: { picked: string | null; onGoalDetails: () => void } = $props();
+		onGoalDetails,
+		decision
+	}: {
+		picked: string | null;
+		onGoalDetails: () => void;
+		decision: import('svelte').Snippet;
+	} = $props();
 	const b = board();
 	let showQuiet = $state(false);
 	let showSettled = $state(false);
@@ -150,6 +155,7 @@
 {/snippet}
 
 <div class="messages phone-work" aria-label="Work" data-work-rows>
+	{@render decision()}
 	{#if allRows}
 		<p class="work-rows-total" title={rowsTitle(allRows)} style:--h="#8a5a00">
 			{`rows ${allRows.met}/${allRows.total} met across threads`}{#if allRows.yours}<span

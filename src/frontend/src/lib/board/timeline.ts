@@ -14,6 +14,8 @@ export type TimelineNode = Entry & {
 	letter?: Letter;
 	result?: Result;
 	call?: Call;
+	askStatus?: 'Open' | 'Closed' | 'Superseded' | 'Status unavailable';
+	askLetter?: string;
 };
 type News = Entry & { news: true };
 
@@ -170,6 +172,14 @@ export function timeline(
 			at: call.at,
 			line: call.line,
 			mark: { kind: 'ask', state: closed && !answerAt ? 'done' : 'open' },
+			askLetter: call.letter,
+			askStatus: closed
+				? 'Closed'
+				: call.stale
+					? 'Superseded'
+					: call.actionable
+						? 'Open'
+						: 'Status unavailable',
 			call: closed || call.stale ? undefined : call
 		});
 		if (call.waits) news(item + ':wait', call.at, 'waiting on you');

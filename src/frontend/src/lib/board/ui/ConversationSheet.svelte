@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
+	import { isChatQueued } from '../outbox.ts';
 	import type { Letter } from '../types.ts';
 	import { board } from './board.svelte.ts';
 	import YouAndMe from './YouAndMe.svelte';
@@ -34,9 +35,32 @@
 		const traced = b.reach.get('inbox');
 		const tracedLetter = traced ? b.model?.byId.get(traced) : undefined;
 		if (tracedLetter && !ids.includes(tracedLetter.id)) rows.set(tracedLetter.id, tracedLetter);
-		for (const letter of sent.values())
-			if (!ids.some((id) => id === letter.id || id.endsWith(':' + letter.id)))
+		for (const letter of [...sent.values(), ...b.pending])
+			if (
+				letter.threads?.includes('inbox') &&
+				!ids.some((id) => id === letter.id || id.endsWith(':' + letter.id))
+			)
 				rows.set(letter.id, letter);
+		const echoed = new Set(
+			[...rows.values()].flatMap((letter) =>
+				letter.from_draft ? [letter.from_draft + ':' + (letter.body ?? '')] : []
+			)
+		);
+		for (const q of b.outbox) {
+			if (!isChatQueued(q) || echoed.has(q.id + ':' + q.body)) continue;
+			rows.set(q.id, {
+				id: q.id,
+				from_draft: q.id,
+				at: q.at,
+				from: 'person:' + (b.model?.person ?? ''),
+				person: true,
+				threads: ['inbox'],
+				body: q.body,
+				re: q.extra.re,
+				wish: q.extra.wish,
+				verdict: q.extra.verdict
+			});
+		}
 		return [...rows.values()];
 	});
 	$effect(() => {
@@ -114,10 +138,40 @@
 				retry++;
 			}}>Couldn’t load messages. Try again</button
 		>
+	{:else if older || (!landed && pages.length)}
+		<div class="chat-page history-loading" role="status">
+			<span class="spinner" aria-hidden="true"></span>
+			{older ? 'Loading older messages…' : 'Loading messages…'}
+		</div>
 	{:else if earliest > 0}
-		<button class="chat-page" type="button" onclick={previous} disabled={older}>
-			{older ? 'Loading…' : 'Older messages'}
-		</button>
+		<button class="chat-page" type="button" onclick={previous}>Older messages</button>
 	{/if}
 	<YouAndMe {letters} loading={!landed && !!pages.length && !error} />
 </div>
+
+<style>
+	.history-loading {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 0.5rem;
+	}
+	.spinner {
+		width: 0.875rem;
+		height: 0.875rem;
+		border: 2px solid currentColor;
+		border-inline-end-color: transparent;
+		border-radius: 50%;
+		animation: spin 0.8s linear infinite;
+	}
+	@keyframes spin {
+		to {
+			transform: rotate(1turn);
+		}
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.spinner {
+			animation: none;
+		}
+	}
+</style>

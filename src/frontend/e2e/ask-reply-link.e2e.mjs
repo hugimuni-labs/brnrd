@@ -109,3 +109,110 @@ for (const [name, viewport] of [
 		assert.deepEqual(B.errors, []);
 	});
 }
+
+for (const [width, height] of [
+	[375, 812],
+	[1280, 800]
+]) {
+	test(`chat ask links, direct reply and scoped choice at ${width}px`, async (t) => {
+		const fixtureParts = parts();
+		const inbox = fixtureParts['thread/inbox'];
+		const live = inbox.board.calls.find(({ wish }) => wish === WISH);
+		// Shape of the historical dia96 ask: a closed wish card without a source letter.
+		const closedWish = 'w-historical00';
+		const url = 'https://example.com/decision';
+		const line = 'May I post the [single reply](' + url + ') if the rules allow?';
+		inbox.board.calls.push({
+			...live,
+			wish: closedWish,
+			letter: undefined,
+			at: '2026-12-19T13:21:51Z',
+			line,
+			closed: { verdict: 'answered', at: '2026-12-19T13:25:39Z', letter: 'letter:mine:closed' }
+		});
+		const source = fixtureParts['thread/charlie'].wishes.find((wish) => wish.wish === WISH);
+		fixtureParts['thread/charlie'].wishes.push({
+			...source,
+			wish: closedWish,
+			sender: 'resident',
+			line,
+			says: [{ id: ASK_LETTER, quote: 'May I post', cites: 'whole' }]
+		});
+		const assignments = ['w-0ym2h7zq2nmp', 'w-hhjijree983t'];
+		for (const wish of assignments)
+			fixtureParts['thread/charlie'].wishes.push({
+				...source,
+				wish,
+				sender: 'resident',
+				parent: closedWish,
+				line: 'Resident work ' + wish,
+				internal_assignment: true
+			});
+		const B = await open({
+			parts: reindex(fixtureParts),
+			viewport: { width, height },
+			hasTouch: width < 800,
+			navigationTimeout: 90_000
+		});
+		t.after(() => B.close());
+		const { page } = B;
+		const chat = page.locator(width < 800 ? '.conversation-sheet' : '.desk-chat');
+		if (width < 800) await page.locator('#compose .face').tap();
+		const card = chat.locator(`[data-item="${closedWish}:ask"]`);
+		await card.getByRole('link', { name: 'single reply' }).waitFor();
+		assert.equal(await card.getByRole('link').getAttribute('href'), url);
+		assert.equal(await card.getByText('Closed', { exact: true }).isVisible(), true);
+		const chatText = await chat.innerText();
+		assert.ok(!chatText.includes('[single reply]('), chatText);
+		assert.equal(await card.locator('[data-act]').count(), 0);
+		for (const wish of assignments) {
+			const assignment = chat.locator(`[data-trace-node="${wish}"]`);
+			await assignment.getByText('Resident work ' + wish).waitFor();
+			assert.equal(await assignment.locator('[data-act], .ask-reply').count(), 0);
+		}
+
+		await card.scrollIntoViewIfNeeded();
+		const dir = process.env.BRNRD_CHAT_FILES_SHOTS;
+		if (dir) await page.screenshot({ path: join(dir, `chat-ask-${width}.png`) });
+
+		await page.route('**/v1/loom/letters', async (route) => {
+			await route.fulfill({
+				json: { id: 'letter:mine:' + route.request().postDataJSON().from_draft, thread: 'inbox' }
+			});
+		});
+		const openAsk = chat.locator(`[data-ask-letter="${ASK_LETTER}"]`);
+		await openAsk.getByRole('button', { name: 'other', exact: true }).click();
+		const reply = card.getByRole('button', { name: 'Reply', exact: true });
+		if (width < 800) await reply.tap();
+		else await reply.click();
+		const editor = chat.locator('#say');
+		assert.equal(await editor.evaluate((el) => document.activeElement === el), true);
+		await editor.fill('Following up on this ask');
+		const sentLetter = page.waitForRequest(
+			(req) => req.method() === 'POST' && req.url().endsWith('/v1/loom/letters')
+		);
+		await chat.locator('#compose .send').click();
+		const followUp = (await sentLetter).postDataJSON();
+		assert.equal(followUp.wish, closedWish);
+		assert.equal(followUp.verdict, undefined);
+		assert.equal(followUp.re, undefined);
+		assert.equal(await openAsk.getByText('Open', { exact: true }).isVisible(), true);
+		await openAsk.getByRole('button', { name: 'Reply', exact: true }).click();
+		await editor.fill('A reply to the source letter');
+		const sentReply = page.waitForRequest(
+			(req) => req.method() === 'POST' && req.url().endsWith('/v1/loom/letters')
+		);
+		await chat.locator('#compose .send').click();
+		assert.equal((await sentReply).postDataJSON().re, ASK_LETTER);
+		const sentChoice = page.waitForRequest(
+			(req) => req.method() === 'POST' && req.url().endsWith('/v1/loom/letters')
+		);
+		await openAsk.getByRole('button', { name: 'Sasha pressed it', exact: true }).click();
+		const posted = (await sentChoice).postDataJSON();
+		assert.equal(posted.body, 'Sasha pressed it &' + WISH);
+		assert.equal(posted.wish, WISH);
+		assert.equal(posted.verdict, 'agree');
+
+		assert.deepEqual(B.errors, []);
+	});
+}

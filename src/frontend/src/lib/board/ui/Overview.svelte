@@ -7,9 +7,11 @@
 	import type { PlaceMark } from '../../marks.ts';
 
 	let {
-		onCalls
+		onCalls,
+		onDecision
 	}: {
 		onCalls: (view: 'goals' | 'needs' | 'ready') => void;
+		onDecision: () => void;
 	} = $props();
 	const b = board();
 	let place = $state<PlaceMark>('yours');
@@ -19,8 +21,27 @@
 	});
 </script>
 
+{#snippet decision()}
+	{#if b.lists.asks.length}
+		<button type="button" class="current-decision" onclick={onDecision}>Current decision</button>
+	{/if}
+{/snippet}
+
 <!-- the list: it takes the desktop's keys (deskKeys.ts), so it can hold the focus -->
 <section class="overview" id="overview" aria-label="overview" tabindex="-1">
-	<PhonePlaces bind:place bind:picked />
-	{#if place === 'work'}<PhoneWork bind:picked onGoalDetails={() => onCalls('goals')} />{/if}
+	<PhonePlaces bind:place bind:picked {decision} />
+	{#if place === 'work'}<PhoneWork
+			bind:picked
+			{decision}
+			onGoalDetails={() => onCalls('goals')}
+		/>{/if}
 </section>
+
+<style>
+	.current-decision {
+		min-height: 44px;
+		min-width: 44px;
+		padding-inline: 8px;
+		text-decoration: underline;
+	}
+</style>
