@@ -36,13 +36,18 @@ def _boundary_text(room: Path) -> str:
 _STATE_HELD = threading.local()
 
 
+#: How long a writer waits for the room's jack-state lock before skipping its write.
+STATE_LOCK_WAIT = 5.0
+
+
 @contextmanager
-def _state_lock(room: Path, timeout: float = 1.0):
+def _state_lock(room: Path, timeout: float | None = None):
     """Serialize jack-state read/modify/write across hooks and threads.
 
-    Reentrant per thread: a caller that already holds the room lock (a whole
-    claim-and-record step) nests without a second flock. If the lock is not
-    taken within ``timeout`` the hook proceeds fail-open rather than hang."""
+    Reentrant per thread. Yields True when the lock is held, False when it could
+    not be had within the deadline: a writer must then skip rather than replace
+    the file without the lock, so two writers can never interleave snapshots.
+    Readers use ``_state`` without a lock; the file is replaced atomically."""
     key = str(Path(room))
     held = getattr(_STATE_HELD, "depth", None)
     if held is None:
@@ -50,10 +55,11 @@ def _state_lock(room: Path, timeout: float = 1.0):
     if held.get(key):
         held[key] += 1
         try:
-            yield
+            yield True
         finally:
             held[key] -= 1
         return
+    wait = STATE_LOCK_WAIT if timeout is None else timeout
     handle = None
     try:
         lock_path = Path(room) / "port" / "jack-state.lock"
@@ -63,7 +69,7 @@ def _state_lock(room: Path, timeout: float = 1.0):
         handle = None
     locked = False
     if handle is not None:
-        deadline = time.monotonic() + timeout
+        deadline = time.monotonic() + wait
         while True:
             try:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -75,34 +81,42 @@ def _state_lock(room: Path, timeout: float = 1.0):
                 time.sleep(0.01)
             except OSError:
                 break
-    held[key] = 1
-    try:
-        yield
-    finally:
-        held.pop(key, None)
+    if not locked:
         if handle is not None:
-            if locked:
-                try:
-                    fcntl.flock(handle, fcntl.LOCK_UN)
-                except OSError:
-                    pass
             try:
                 handle.close()
             except OSError:
                 pass
+        yield False
+        return
+    held[key] = 1
+    try:
+        yield True
+    finally:
+        held.pop(key, None)
+        try:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        try:
+            handle.close()
+        except OSError:
+            pass
 
 
 def _state(room: Path) -> dict:
+    """Read jack-state without creating a lock or touching the port directory."""
     path = room / "port" / "jack-state.json"
-    with _state_lock(room):
-        if not path.is_file():
-            return {}
-        return json.loads(path.read_text())
+    if not path.is_file():
+        return {}
+    return json.loads(path.read_text())
 
 
 def _set_state(room: Path, **updates) -> None:
     path = room / "port" / "jack-state.json"
-    with _state_lock(room):
+    with _state_lock(room) as locked:
+        if not locked:
+            return
         state = _state(room)
         state.update(updates)
         atomic_write(path, json.dumps(state) + "\n")
@@ -819,7 +833,11 @@ def _pending(room: Path, stdin_text: str, letters: list[str], runs: list[str] = 
     work the same way: a dropped post never writes ``delivered``.
     """
     tool, path = _tool_use_id(stdin_text), _transcript_path(stdin_text)
-    if tool and path and (letters or runs):
+    if not (tool and path and (letters or runs)):
+        return
+    with _state_lock(room) as locked:
+        if not locked:
+            return
         pending = list(_state(room).get("pending") or [])
         entry = {"tool": tool, "transcript": path, "letters": letters}
         if runs:
@@ -869,13 +887,89 @@ def _runs_blocked(room: Path) -> set[str]:
     return blocked
 
 
-def _confirm_run_block(room: Path, event: str, stdin_text: str) -> None:
-    """A stop block that carried run results was accepted: mark those runs delivered.
+def _reason_has_content(reason: str) -> bool:
+    return any(line.strip() and not line.startswith("now: ") for line in reason.splitlines())
 
-    A following pre or post hook is a tool call from the model that read the
-    block. A following stop is proof only when the transcript shows the block
-    reached the model, or no transcript exists (the fake body and the tests);
-    with the block unseen the pending mark is cleared so the stop reports it again.
+
+def _carries_stop_block(row, expect: list[str]) -> bool:
+    """Does this transcript row record the Stop block carrying every result line?"""
+    if not isinstance(row, dict):
+        return False
+
+    def covers(text) -> bool:
+        return isinstance(text, str) and all(line in text for line in expect)
+
+    if row.get("type") == "attachment":
+        attachment = row.get("attachment")
+        if isinstance(attachment, dict) and attachment.get("type") == "hook_blocking_error" \
+                and attachment.get("hookName") == "Stop":
+            error = attachment.get("blockingError")
+            if isinstance(error, dict):
+                error = error.get("blockingError")
+            if covers(error):
+                return True
+    if row.get("type") == "user":
+        message = row.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        if isinstance(content, str) and content.startswith("Stop hook feedback:") and covers(content):
+            return True
+        if isinstance(content, list):
+            for part in content:
+                if (isinstance(part, dict) and part.get("type") == "text"
+                        and str(part.get("text") or "").startswith("Stop hook feedback:")
+                        and covers(part.get("text"))):
+                    return True
+    return False
+
+
+#: How much new transcript after a recorded stop block is scanned for the row that carries it.
+STOP_SCROLL_LIMIT = 8 * 1024 * 1024
+
+
+def _stop_block_in_scroll(path: Path, start: int, expect: list[str]) -> bool:
+    """Scan the scroll after ``start`` for a row that carries the Stop block's result lines."""
+    try:
+        with path.open("rb") as handle:
+            handle.seek(max(start, 0))
+            tail = b""
+            read = 0
+            while read < STOP_SCROLL_LIMIT:
+                chunk = handle.read(min(1_048_576, STOP_SCROLL_LIMIT - read))
+                if not chunk:
+                    break
+                read += len(chunk)
+                tail += chunk
+                lines = tail.split(b"\n")
+                tail = lines.pop()
+                for line in lines:
+                    if not line.strip():
+                        continue
+                    try:
+                        row = json.loads(line.decode("utf-8", "replace"))
+                    except ValueError:
+                        continue
+                    if _carries_stop_block(row, expect):
+                        return True
+            if tail.strip():
+                try:
+                    row = json.loads(tail.decode("utf-8", "replace"))
+                except ValueError:
+                    row = None
+                if _carries_stop_block(row, expect):
+                    return True
+    except (OSError, TypeError, ValueError):
+        return False
+    return False
+
+
+def _confirm_run_block(room: Path, event: str, stdin_text: str) -> None:
+    """A block that carried run results was accepted: mark those runs delivered.
+
+    Proof is the transcript: a row after the block's recorded offset in the same
+    file (same device and inode), carrying every reported result line. A missing,
+    replaced, truncated or rewritten transcript is never proof; the block is
+    cleared and the result reported again. With no transcript at all (the fake
+    body and the tests) any following hook is proof, as before.
     """
     state = _state(room)
     block = state.get("run_block")
@@ -885,29 +979,38 @@ def _confirm_run_block(room: Path, event: str, stdin_text: str) -> None:
     if not rids:
         _set_state(room, run_block=None)
         return
-    if event == "stop":
-        path = _transcript_path(stdin_text) or state.get("transcript") or ""
-        if path and Path(path).is_file():
-            recorded = str(block.get("transcript") or "")
-            if not recorded or recorded != path:
-                # The size was measured on another scroll (or none): cannot confirm this one.
-                _set_state(room, run_block=None)
-                return
-            try:
-                start = int(block.get("size") or 0)
-                with Path(path).open("rb") as handle:
-                    handle.seek(max(start, 0))
-                    tail = handle.read(400_000).decode(errors="replace")
-            except (OSError, TypeError, ValueError):
-                tail = ""
-            if not all(rid in tail for rid in rids):
-                # No row after the block carries its result: the block may never have reached
-                # the model, and unrelated transcript growth is not proof that it did.
-                _set_state(room, run_block=None)
-                return
+    expect = [str(line) for line in (block.get("expect") or [])]
+    if not expect:
+        expect = [f"run {rid} ended" for rid in rids]
+    path = _transcript_path(stdin_text) or state.get("transcript") or ""
+    recorded = str(block.get("transcript") or "")
+    if recorded or path:
+        if not recorded or recorded != path or not Path(path).is_file():
+            _set_state(room, run_block=None)
+            return
+        try:
+            info = Path(path).stat()
+        except OSError:
+            _set_state(room, run_block=None)
+            return
+        if block.get("ino") is not None and (info.st_dev, info.st_ino) != (block.get("dev"), block.get("ino")):
+            _set_state(room, run_block=None)
+            return
+        try:
+            start = int(block.get("size") or 0)
+        except (TypeError, ValueError):
+            start = 0
+        if info.st_size < start or not _stop_block_in_scroll(Path(path), start, expect):
+            _set_state(room, run_block=None)
+            return
     context = _runs_context(room)
     if context is not None:
         home, _thread, strand, gen = context
+        block_gen = block.get("gen")
+        if isinstance(block_gen, int) and isinstance(gen, int) and gen and block_gen and block_gen != gen:
+            # A stale block from a previous generation never confirms the successor's run.
+            _set_state(room, run_block=None)
+            return
         from . import runs as runrail
         for rid in rids:
             meta = runrail.read_meta(home, rid)
@@ -972,18 +1075,20 @@ def _confirm_pending_runs(room: Path, stdin_text: str) -> None:
         _set_state(room, pending=kept[-PENDING_KEPT:] if kept else [])
 
 
-def _run_report(room: Path, event: str, stdin_text: str = "") -> tuple[str, list[str]]:
+def _run_report(room: Path, event: str, stdin_text: str = "") -> tuple[str, list[str], list[str]]:
     """Claim this thread's ended-undelivered runs and render them, batched.
 
     A run claimed by a notice is left to its letter; a run already shown and
-    awaiting confirmation is not shown twice. Returns (text, run ids).
+    awaiting confirmation is not shown twice. A claim error renders too, so an
+    unwritable claim folder does not silence a result. Returns (text, run ids,
+    the result lines that prove delivery).
     """
     context = _runs_context(room)
     if context is None:
-        return "", []
+        return "", [], []
     home, thread, strand, gen = context
     if not thread:
-        return "", []
+        return "", [], []
     from . import runs as runrail
     blocked = _runs_blocked(room)
     claimed: list[dict] = []
@@ -996,20 +1101,21 @@ def _run_report(room: Path, event: str, stdin_text: str = "") -> tuple[str, list
             if rid in blocked:
                 continue
             verdict = runrail.claim_hook(home, meta, strand, gen)
-            if verdict in {"new", "same"}:
+            if verdict in {"new", "same", "error"}:
                 claimed.append(res)
                 rids.append(rid)
         except Exception:  # noqa: BLE001 - one run's I/O never loses the rest of the batch
             continue
     if not claimed:
-        return "", []
+        return "", [], []
     if event == "post" and not (_tool_use_id(stdin_text) and _transcript_path(stdin_text)):
         # No scroll to confirm delivery: a shown post counts as delivered.
         for rid in rids:
             meta = runrail.read_meta(home, rid)
             if meta is not None:
                 runrail.mark_delivered(home, meta, "post", strand, gen)
-    return runrail.report_block(claimed), rids
+    expect = [runrail.report_line(res) for res in claimed]
+    return runrail.report_block(claimed), rids, expect
 
 
 def _runs_pending(room: Path) -> tuple[int, int]:
@@ -1036,6 +1142,10 @@ def _runs_pending(room: Path) -> tuple[int, int]:
         if claim.get("by") == "hook" and (
                 claim.get("strand") != strand or claim.get("gen") != gen) and runrail.claim_body_alive(home, claim):
             continue
+        if runrail.claim_lock_busy(home, meta):
+            # A fresh holder is deciding it: keep holding instead of returning an empty block.
+            running += 1
+            continue
         ended += 1
     return ended, running
 
@@ -1048,17 +1158,21 @@ def _attach_runs(room: Path, out: str, gen: int, stdin_text: str = "") -> str:
         return out
     if not isinstance(payload, dict) or payload.get("decision") != "block" or not isinstance(payload.get("reason"), str):
         return out
-    with _state_lock(room):
-        text, rids = _run_report(room, "stop", stdin_text)
+    with _state_lock(room) as locked:
+        if not locked:
+            return out if _reason_has_content(payload["reason"]) else ""
+        text, rids, expect = _run_report(room, "stop", stdin_text)
         if not text:
-            return out if payload["reason"].strip() else ""
+            return out if _reason_has_content(payload["reason"]) else ""
         path = _transcript_path(stdin_text) or _state(room).get("transcript") or ""
         try:
-            size = Path(path).stat().st_size if path else 0
+            info = Path(path).stat() if path else None
         except OSError:
-            size = 0
-        _set_state(room, run_block={"runs": rids, "at": time.time(), "gen": gen,
-                                    "size": size, "transcript": path})
+            info = None
+        _set_state(room, run_block={"runs": rids, "expect": expect, "at": time.time(), "gen": gen,
+                                    "size": info.st_size if info else 0, "transcript": path,
+                                    "dev": info.st_dev if info else None,
+                                    "ino": info.st_ino if info else None})
     payload["reason"] = (payload["reason"].rstrip() + '\n' + text).lstrip('\n')
     return json.dumps(payload, separators=(",", ":")) + '\n'
 
@@ -1110,7 +1224,17 @@ def _arrived(lines: list[str], tool: str) -> bool | None:
 
 
 def _undelivered(room: Path, stdin_text: str) -> str:
-    """The letters a post showed that the scroll says never reached the body, once."""
+    """The letters a post showed that the scroll says never reached the body, once.
+
+    The read and the replace are one lock scope so a concurrent post's pending row
+    cannot be erased by a stale snapshot."""
+    with _state_lock(room) as locked:
+        if not locked:
+            return ""
+        return _undelivered_locked(room, stdin_text)
+
+
+def _undelivered_locked(room: Path, stdin_text: str) -> str:
     pending = _state(room).get("pending") or []
     if isinstance(pending, dict):
         pending = [pending]
@@ -1652,9 +1776,10 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
     if event not in {"start", "pre", "post", "stop", "subagent-stop"}:
         raise ValueError(f"unknown jack event {event!r}")
     if event in {"pre", "post", "stop"}:
-        with _state_lock(room):
-            _soft(room, _confirm_run_block, room, event, stdin_text)
-            _soft(room, _confirm_pending_runs, room, stdin_text)
+        with _state_lock(room) as locked:
+            if locked:
+                _soft(room, _confirm_run_block, room, event, stdin_text)
+                _soft(room, _confirm_pending_runs, room, stdin_text)
     shell = os.environ.get("BRNRD_BODY_SHELL")
     if event in {"pre", "post"} and shell in {"grok", "vibe"}:
         # Grok calls the jack directly; Vibe's adapter also translates, so
@@ -1815,10 +1940,13 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
         # Every line is news the first time it appears; only the status line waits on the plan.
         dropped = _undelivered(room, stdin_text)
         news, said, told = _news(text, state, plan_changed)
-        with _state_lock(room):
-            runs_text, runs_ids = _soft(room, _run_report, room, "post", stdin_text,
-                                        default=("", []))
-            _pending(room, stdin_text, _letter_lines(news) + _letter_lines(dropped), runs_ids)
+        with _state_lock(room) as locked:
+            if locked:
+                runs_text, runs_ids, _expect = _soft(room, _run_report, room, "post", stdin_text,
+                                                     default=("", [], []))
+                _pending(room, stdin_text, _letter_lines(news) + _letter_lines(dropped), runs_ids)
+            else:
+                runs_text, runs_ids = "", []
         boundary = _boundary_reading(room, "post", said=said, told=told)
         if not news:
             if parsed.ids:

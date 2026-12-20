@@ -160,11 +160,59 @@ def identity(pid: int) -> str:
     return "ps:" + text if out.returncode == 0 and text else ""
 
 
+def _ps_epoch(text: str) -> int | None:
+    """The epoch second named by a ``ps -o lstart=`` timestamp in local time."""
+    import time
+    parts = " ".join(str(text).split())
+    for fmt in ("%a %b %d %H:%M:%S %Y",):
+        try:
+            return int(time.mktime(time.strptime(parts, fmt)))
+        except (ValueError, OverflowError):
+            return None
+    return None
+
+
+def _darwin_parts(ident: str) -> tuple[int, int | None] | None:
+    if ident.startswith("darwin:"):
+        parts = ident.split(":")
+        try:
+            return int(parts[1]), int(parts[2])
+        except (IndexError, ValueError):
+            return None
+    if ident.startswith("ps:"):
+        epoch = _ps_epoch(ident[3:])
+        return (epoch, None) if epoch is not None else None
+    return None
+
+
+def identities_equal(a: str, b: str) -> bool:
+    """Whether two recorded identities name the same process start.
+
+    An empty identity never matches anything. On Darwin a ``ps:`` start text left
+    by an earlier head names the same start as ``darwin:sec:usec`` at second
+    resolution, so a live run survives the format change."""
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    left, right = _darwin_parts(a), _darwin_parts(b)
+    if left is None or right is None:
+        return False
+    (sec_a, usec_a), (sec_b, usec_b) = left, right
+    if usec_a is not None and usec_b is not None:
+        return sec_a == sec_b and usec_a == usec_b
+    return sec_a == sec_b
+
+
 def alive(pid: int, ident: str | None = None) -> bool:
-    if ident:
+    """Is the process group ``pid`` alive, and — given ``ident`` — still the same process?
+
+    With an identity (a string, even empty), a missing or different current
+    identity is never alive: an empty identity matches nothing. ``None`` keeps
+    the one-argument group check for jobs and senses."""
+    if ident is not None:
         current = identity(pid)
-        if current and current != ident:
-            # The number belongs to another process now: never read it as this one.
+        if not current or not identities_equal(ident, current):
             return False
     if sys.platform.startswith("linux"):
         # A detached process can be a zombie under a non-reaping PID 1.

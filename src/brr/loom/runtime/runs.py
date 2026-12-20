@@ -78,6 +78,8 @@ _RUN_ID = re.compile(r"^r-[A-Za-z0-9]{6,32}$")
 #: How long ``run --stop`` waits after SIGTERM before SIGKILL, and after SIGKILL.
 STOP_GRACE = 2.0
 STOP_KILL_WAIT = 2.0
+#: A per-run claim lock older than this belongs to a suspended holder and may be broken.
+CLAIM_STALE = 5.0
 
 
 def _now() -> str:
@@ -172,7 +174,7 @@ def _exit_code(home: Home, meta: dict) -> int | None:
     head = _head(path)
     if not head:
         pid = int(meta.get("pid") or 0)
-        ident = str(meta.get("identity") or "") or None
+        ident = meta["identity"] if isinstance(meta.get("identity"), str) else None
         if pid and alive(pid, ident):
             return None
         # The wrapper may have written its marker between the read and the pid check.
@@ -205,9 +207,14 @@ def result(home: Home, meta: dict) -> dict | None:
             "log": log, "name": str(meta.get("name") or ""), "command": str(meta.get("command") or "")}
 
 
+def report_line(res: dict) -> str:
+    """The stable line a delivered result carries; also the proof a transcript shows it."""
+    return f"run {res['rid']} ended: exit {res['code']} at {res['at']}"
+
+
 def report(res: dict) -> str:
     """One ended run as the body reads it: id, exit code, time, log, last 5 lines."""
-    head = f"run {res['rid']} ended: exit {res['code']} at {res['at']}"
+    head = report_line(res)
     if res.get("name"):
         head += f" · {res['name']}"
     lines = [head, f"  log: {res['log']}"]
@@ -307,39 +314,103 @@ def claim_body_alive(home: Home, claim: dict) -> bool:
         if not body_alive(room):
             return False
         gen = _room_gen(home, strand)
-        if gen is not None:
-            try:
-                claimed = int(claim.get("gen"))
-            except (TypeError, ValueError):
-                return False
-            if claimed != gen:
-                return False
-        return True
+        if gen is None:
+            # Without a boundary generation the claim cannot be proven current.
+            return False
+        try:
+            claimed = int(claim.get("gen"))
+        except (TypeError, ValueError):
+            return False
+        return claimed == gen
     except Exception:  # noqa: BLE001 - a claim check never costs a report
+        return False
+
+
+def _claim_lock_path(home: Home, meta: dict) -> Path:
+    return folder(home, str(meta.get("id") or "")) / "claim.lock"
+
+
+def claim_lock_busy(home: Home, meta: dict) -> bool:
+    """Is a fresh holder still inside the run's claim lock? A stale lock is not busy.
+
+    A read-only probe: it never creates or breaks the lock file."""
+    path = _claim_lock_path(home, meta)
+    try:
+        if not path.is_file():
+            return False
+        if time.time() - path.stat().st_mtime >= CLAIM_STALE:
+            return False
+        with path.open("rb") as handle:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+            fcntl.flock(handle, fcntl.LOCK_UN)
+            return False
+    except OSError:
         return False
 
 
 def _under_claim_lock(home: Home, meta: dict, decide) -> str:
     """Run ``decide`` under the run's exclusive claim lock without waiting.
 
-    The lock is tried non-blocking: a suspended or slow holder returns ``busy``,
-    so the loom's synchronous tick and a stop hook never hang on it. Any OSError
-    is ``busy``, never ownership."""
+    A fresh holder means ``busy`` so the loom's synchronous tick and a stop hook
+    never hang. A lock older than ``CLAIM_STALE`` is broken (its holder is
+    suspended); the breaker checks that its own descriptor still names the lock
+    path before deciding. An OSError is ``error``, never ownership, and lets the
+    caller report without a durable claim rather than go silent."""
     here = folder(home, str(meta.get("id") or ""))
     if not here.is_dir():
         return "busy"
+    path = here / "claim.lock"
     try:
-        with (here / "claim.lock").open("a") as handle:
+        while True:
+            handle = path.open("a")
             try:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
-                return "busy"
+                handle.close()
+                try:
+                    age = time.time() - path.stat().st_mtime
+                except OSError:
+                    return "busy"
+                if age < CLAIM_STALE:
+                    return "busy"
+                try:
+                    path.unlink()
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    return "error"
+                continue
+            except OSError:
+                handle.close()
+                return "error"
             try:
+                try:
+                    current = path.stat().st_ino
+                except OSError:
+                    handle.close()
+                    return "busy"
+                if os.fstat(handle.fileno()).st_ino != current:
+                    handle.close()
+                    continue
+                handle.seek(0)
+                handle.truncate()
+                handle.write(f"{os.getpid()} {time.time():.3f}\n")
+                handle.flush()
                 return decide()
             finally:
-                fcntl.flock(handle, fcntl.LOCK_UN)
+                try:
+                    fcntl.flock(handle, fcntl.LOCK_UN)
+                except OSError:
+                    pass
+                try:
+                    handle.close()
+                except OSError:
+                    pass
     except OSError:
-        return "busy"
+        return "error"
 
 
 def _take_claim(home: Home, meta: dict, claim: dict, same: tuple[str, int] | None) -> str:
@@ -359,8 +430,18 @@ def _take_claim(home: Home, meta: dict, claim: dict, same: tuple[str, int] | Non
     if current.get("by") == "notice":
         return "notice"
     if current.get("by") == "hook":
-        if same is not None and current.get("strand") == same[0] and current.get("gen") == same[1]:
-            return "same"
+        if same is not None and current.get("strand") == same[0]:
+            if current.get("gen") == same[1]:
+                return "same"
+            caller_gen, claimed_gen = same[1], current.get("gen")
+            if (isinstance(caller_gen, int) and caller_gen
+                    and isinstance(claimed_gen, int) and claimed_gen):
+                if caller_gen > claimed_gen:
+                    # A newer generation of this same room replaces an older claim.
+                    _replace_claim(home, meta, claim)
+                    return "new"
+                if caller_gen < claimed_gen:
+                    return "busy"
         if claim_body_alive(home, current):
             return "busy"
         _replace_claim(home, meta, claim)
@@ -369,13 +450,13 @@ def _take_claim(home: Home, meta: dict, claim: dict, same: tuple[str, int] | Non
 
 
 def claim_hook(home: Home, meta: dict, strand: str, gen: int) -> str:
-    """A live hook takes a run to report. One of ``new``, ``same``, ``notice``, ``done``, ``busy``."""
+    """A live hook takes a run to report. One of ``new``, ``same``, ``notice``, ``done``, ``busy``, ``error``."""
     claim = {"by": "hook", "strand": strand, "gen": gen, "at": time.time()}
     return _under_claim_lock(home, meta, lambda: _take_claim(home, meta, claim, (strand, gen)))
 
 
 def claim_notice(home: Home, meta: dict) -> str:
-    """The loom takes a run to wake the thread with. One of ``new``, ``notice``, ``done``, ``busy``."""
+    """The loom takes a run to wake the thread with. One of ``new``, ``notice``, ``done``, ``busy``, ``error``."""
     claim = {"by": "notice", "at": time.time()}
     return _under_claim_lock(home, meta, lambda: _take_claim(home, meta, claim, None))
 
@@ -511,12 +592,12 @@ def _wait_ended(home: Home, meta: dict, wait: float) -> dict | None:
 
 
 def _same_process(pid: int, ident: str) -> bool:
-    """True unless ``pid`` now belongs to a different process than the one recorded."""
+    """True only when ``pid`` reads as the recorded process start; empty never matches."""
+    from .jobs import identities_equal, identity
     if not ident:
-        return True
-    from .jobs import identity
+        return False
     current = identity(pid)
-    return not current or current == ident
+    return bool(current) and identities_equal(ident, current)
 
 
 def _stop(home: Home, thread: str, wanted: str) -> int:
@@ -537,7 +618,7 @@ def _stop(home: Home, thread: str, wanted: str) -> int:
     if not _same_process(pid, ident):
         observed = result(home, meta)
         if observed is not None:
-            print(f"stopped {rid}: exit {observed['code']}")
+            print(f"run {rid} already ended: exit {observed['code']} at {observed['at']}")
             return 0
         print(f"run {rid} was not signalled: pid {pid} is gone or belongs to another process")
         return 1
@@ -627,11 +708,14 @@ def main(argv: list[str]) -> int:
                         start_new_session=True, bufsize=0, env=env,
                     )
                 from .jobs import identity
+                start_identity = identity(proc.pid)
+                if not start_identity:
+                    raise RuntimeError("cannot read the run's start identity")
                 meta = {
                     "id": rid, "name": name, "command": shlex.join(command), "thread": thread,
                     "strand": by.removeprefix("strand:"), "by": by, "install": home.install_id(),
                     "log": str(log), "exit": str(exit_path), "started": _now(),
-                    "cwd": os.getcwd(), "pid": proc.pid, "identity": identity(proc.pid),
+                    "cwd": os.getcwd(), "pid": proc.pid, "identity": start_identity,
                     "heavy": heavy,
                 }
                 # The record is on disk and in the ledger before the child is released.
