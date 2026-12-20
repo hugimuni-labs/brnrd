@@ -123,11 +123,14 @@ test('the seated column shows its body at work and its plan', async () => {
 	try {
 		await B.show('alpha');
 		const heading = B.page.locator('[data-column="alpha"] .heading .thread-status');
-		assert.match(await heading.innerText(), /claude\/opus\s+is working/);
-		assert.match(await heading.innerText(), /plan 1\/2/);
-		const trigger = await heading
-			.getByRole('button', { name: 'Change the body on alpha' })
-			.boundingBox();
+		const body = heading.getByRole('button', { name: 'Change the body on alpha' });
+		const state = heading.locator('.state');
+		assert.match(
+			[await body.innerText(), await state.innerText()].join(' '),
+			/claude\/opus\s+is working/
+		);
+		assert.match(await state.innerText(), /plan 1\/2/);
+		const trigger = await body.boundingBox();
 		const status = await heading.locator('.say').boundingBox();
 		assert.ok(trigger.x + trigger.width <= status.x, 'the status follows the body trigger');
 		assert.ok(Math.abs(trigger.y + trigger.height / 2 - (status.y + status.height / 2)) < 3);
