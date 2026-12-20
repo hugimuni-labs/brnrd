@@ -156,14 +156,6 @@
 {/snippet}
 
 <div class="messages phone-work" aria-label="Work" data-work-rows>
-	{@render decision()}
-	{#if allRows}
-		<p class="work-rows-total" title={rowsTitle(allRows)} style:--h="#8a5a00">
-			{`rows ${allRows.met}/${allRows.total} met across threads`}{#if allRows.yours}<span
-					class="rows-yours">{` · ${allRows.yours} waits on you`}</span
-				>{/if}
-		</p>
-	{/if}
 	{#if picked}
 		<div class="goal-filter">
 			<button
@@ -181,6 +173,14 @@
 	{/if}
 	{#if inbox && !picked}{@render row(inbox)}{/if}
 	{#each active as t (t.id)}{@render row(t)}{/each}
+	{@render decision()}
+	{#if allRows}
+		<p class="work-rows-total" title={rowsTitle(allRows)} style:--h="#8a5a00">
+			{`rows ${allRows.met}/${allRows.total} met across threads`}{#if allRows.yours}<span
+					class="rows-yours">{` · ${allRows.yours} waits on you`}</span
+				>{/if}
+		</p>
+	{/if}
 	{#if quiet.length}
 		<button
 			type="button"
@@ -201,7 +201,7 @@
 		>
 		{#if showSettled}{#each settled as t (t.id)}{@render row(t)}{/each}{/if}
 	{/if}
-	{#if !active.length && !quiet.length && !settled.length}<p>No threads here.</p>{/if}
+	{#if !active.length && !quiet.length && !settled.length}<p>No work here.</p>{/if}
 </div>
 
 <style>
