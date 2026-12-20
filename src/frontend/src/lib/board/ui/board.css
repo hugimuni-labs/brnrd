@@ -402,6 +402,31 @@
 	border-bottom: 1px solid #ccc;
 	overflow: auto;
 }
+.brd .heading:has(.body-menu) {
+	position: relative;
+	z-index: 3;
+	overflow: visible;
+}
+.brd .thread-status {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+@media (min-width: 800px) {
+	.brd .thread-status .body-switch {
+		order: -1;
+		flex: none;
+	}
+}
+@media (max-width: 799px) {
+	.brd .thread-status {
+		flex-direction: column;
+		align-items: flex-start;
+	}
+	.brd .thread-status .body-trigger {
+		min-height: 36px;
+	}
+}
 .brd h2 {
 	font-size: 22px;
 	letter-spacing: -1px;

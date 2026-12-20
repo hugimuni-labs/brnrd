@@ -3,18 +3,35 @@ import assert from 'node:assert/strict';
 import { open } from './harness.mjs';
 import { fixture, reindex } from './fixture.mjs';
 
+async function expectMenuItemsReachable(menu) {
+	const entries = menu.getByRole('menuitem');
+	assert.ok((await entries.count()) > 1);
+	for (const item of [entries.first(), entries.last()]) {
+		assert.ok(
+			await item.evaluate((element) => {
+				const box = element.getBoundingClientRect();
+				return element.contains(
+					document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+				);
+			}),
+			`menu item is clipped or covered: ${await item.innerText()}`
+		);
+	}
+}
+
 test('the body menu opens at its trigger, rounds fuel, and dismisses without closing the thread', async () => {
 	const parts = fixture();
-	parts.index.bodies = { choices: ['claude/opus'] };
+	parts.index.bodies = { choices: ['claude/opus', 'codex/gpt-6.2-sol'] };
 	parts.index.fuel[0].gauges[1].left_pct = 48.290079832077026;
 	reindex(parts);
-	const board = await open({ parts, opened: 'bravo' });
+	const board = await open({ parts, opened: 'bravo', viewport: { width: 1877, height: 825 } });
 	try {
 		const { page } = board;
 		const pill = page.getByRole('button', { name: 'Change the body on bravo' });
 		const menu = page.getByRole('menu', { name: 'Switch the body on bravo' });
 		await pill.click();
 		assert.match(await menu.innerText(), /week 48% left/);
+		await expectMenuItemsReachable(menu);
 		assert.ok(Math.abs((await pill.boundingBox()).x - (await menu.boundingBox()).x) <= 1);
 		await page.keyboard.press('Escape');
 		await menu.waitFor({ state: 'hidden' });
@@ -34,13 +51,14 @@ test('the inbox heading and slash completion share the body catalog', async () =
 		choices: ['claude/opus', 'codex/gpt-6.2-sol']
 	};
 	reindex(parts);
-	const board = await open({ parts });
+	const board = await open({ parts, viewport: { width: 1877, height: 825 } });
 	try {
 		const { page } = board;
 		const pill = page.getByRole('button', { name: 'Change the body on inbox' });
 		assert.match(await pill.innerText(), /opus/);
 		await pill.click();
 		const menu = page.getByRole('menu', { name: 'Switch the body on inbox' });
+		await expectMenuItemsReachable(menu);
 		const choices = await menu
 			.getByRole('menuitem')
 			.evaluateAll((items) => items.map((item) => item.dataset.choice));
@@ -67,7 +85,9 @@ test('the inbox heading and slash completion share the body catalog', async () =
 
 for (const width of [390, 1877]) {
 	test(`the thread control and composer share one pressed state at ${width}px`, async () => {
-		const board = await open({ viewport: { width, height: 825 } });
+		const parts = fixture();
+		parts.index.bodies = { choices: ['claude/opus', 'codex/gpt-6.2-sol'] };
+		const board = await open({ parts: reindex(parts), viewport: { width, height: 825 } });
 		try {
 			const { page } = board;
 			for (const [mode, release] of [
@@ -76,6 +96,13 @@ for (const width of [390, 1877]) {
 			]) {
 				await page.emulateMedia({ colorScheme: mode });
 				await board.show('bravo', { unfold: false });
+				if (width === 390 && mode === 'light') {
+					await page.getByRole('button', { name: 'Change the body on bravo' }).click();
+					await expectMenuItemsReachable(
+						page.getByRole('menu', { name: 'Switch the body on bravo' })
+					);
+					await page.keyboard.press('Escape');
+				}
 				const control = page.getByRole('button', { name: 'Write to this thread' });
 				const background = () => control.evaluate((item) => getComputedStyle(item).backgroundColor);
 				const unpressed = await background();
@@ -100,6 +127,7 @@ for (const width of [390, 1877]) {
 					await trigger.click();
 					const menu = inbox.getByRole('menu', { name: 'Switch the body on inbox' });
 					await menu.waitFor();
+					await expectMenuItemsReachable(menu);
 					const pos = await menu.boundingBox();
 					const composer = await inbox.locator('#compose').boundingBox();
 					assert.ok(pos.x >= 0 && pos.x + pos.width <= width);
