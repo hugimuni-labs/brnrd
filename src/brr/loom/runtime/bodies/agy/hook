@@ -57,7 +57,7 @@ def render(name, native, reply):
         # agy 1.6.1's PreToolUse contract: decision is allow, deny, ask or force_ask,
         # "allow" being the default. The old "auto_approve" from the 1.5 capture is
         # unrecognized there and falls back to a confirmation prompt that print mode
-        # soft-denies (real agy turn, 2026-12-20 09:45Z: send, run --list denied).
+        # soft-denies (real agy turns: send and run --list soft-denied).
         decision = {"decision": "allow"} if tool["name"] in GUARDED_TOOLS else {}
         if "updatedInput" in specific:
             updated = dict(specific["updatedInput"])
