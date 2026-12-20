@@ -256,7 +256,7 @@ export type Live = {
 	paused_at?: string;
 };
 
-type Gauge = { window: string; left_pct: number; resets_at?: string };
+type Gauge = { window: string; left_pct: number; resets_at?: string; ai_credit_total?: number };
 type PresenceLetter = {
 	id: string;
 	filed: 'wish' | 'chatter' | 'open';

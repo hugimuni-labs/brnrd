@@ -267,3 +267,18 @@ def test_re_pinned_seat_off_the_plan_is_not_held_on_api_credits(tmp_path, monkey
                         lambda home, shell, *a, **k: gauge if shell == "claude" else None)
     assert adapters.resolve_body(home, _credit_facts(), "work") == (
         "opencode-go", "deepseek-v4.1-flash", "this thread's seat pin")
+
+
+@pytest.mark.parametrize("left_pct", [2, 0])
+def test_copilot_quota_targets_gate_only_on_exhaustion(tmp_path, monkeypatch, left_pct):
+    from brr.loom.runtime import usage
+    from brr.loom.runtime.loom import _continue_targets
+
+    home = _quota_inputs(tmp_path, monkeypatch, False, 0)
+    (tmp_path / "loom/preferences.toml").write_text('quota.inbox = ["copilot"]\n')
+    monkeypatch.setattr(adapters, "installed_shells", lambda home: ["claude", "copilot"])
+    monkeypatch.setattr(usage, "reading", lambda *args, **kwargs: {
+        "windows": [{"name": "month", "left_pct": left_pct, "ai_credit_total": 200}],
+    })
+    assert adapters.quota_target(home, "inbox", "claude") == (("copilot", "", "") if left_pct else None)
+    assert _continue_targets(home, [], "inbox", ("claude", "")) == ([("copilot", "")] if left_pct else [])
