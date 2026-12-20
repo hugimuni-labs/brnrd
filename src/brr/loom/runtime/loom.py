@@ -322,11 +322,11 @@ class WakeFailure(SelfError):
         self.letter_ids = tuple(letter_ids)
 
 
-def _run_recipe(clone, thread, owed_path, part_path, repo_file, core_path, recipe=None):
+def _run_recipe(clone, thread, owed_path, part_path, repo_file, core_path, recipe=None, *, revision=""):
     with tempfile.TemporaryFile(mode="w+") as wake, tempfile.TemporaryFile(mode="w+") as why:
         code = run_wake(clone, thread, owed_path, loom_part=part_path, repos=repo_file,
                         core=core_path, stdout=wake, stderr=why, recipe=recipe,
-                        sizes=core_path.with_name("sizes.json"))
+                        sizes=core_path.with_name("sizes.json"), revision=revision)
         wake.seek(0)
         why.seek(0)
         return code, wake.read(), why.read().strip()
@@ -343,7 +343,7 @@ def _loom_line(home, facts) -> str:
         return ""
 
 
-def _build_wake(home, strand, gen, clone, thread, rows, part, owed_path, part_path, repo_file, core_path):
+def _build_wake(home, strand, gen, clone, thread, rows, part, owed_path, part_path, repo_file, core_path, *, revision=""):
     """Run the recipe; a start is never refused for the home's sake (11737, 11739).
 
     The resident is who repairs its home, and it can only do that awake. A letter
@@ -356,7 +356,7 @@ def _build_wake(home, strand, gen, clone, thread, rows, part, owed_path, part_pa
     def attempt(carried, text, recipe):
         atomic_write(owed_path, json.dumps(carried))
         atomic_write(part_path, text)
-        return _run_recipe(clone, thread, owed_path, part_path, repo_file, core_path, recipe)
+        return _run_recipe(clone, thread, owed_path, part_path, repo_file, core_path, recipe, revision=revision)
 
     from .converge import WAKE_FALLBACK, record
     rows = _cut_letters(home, strand, gen, rows, owed_path.parent / "letters")
@@ -819,7 +819,8 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
     attachments = letter_attachments(home.root, facts)
     reply_context = _reply_context(facts, thread, letters, room)
     from .dispositions import is_person
-    ordered_letters = sorted(letters, key=lambda letter: not is_person(letter))
+    ordered_letters = sorted(letters, key=lambda letter: (
+        not is_person(letter), bool(letter.data.get("reincarnate"))))
     rows = [dict(letter.data, attachments=attachments.get(letter.id, []),
                  reply_context=reply_context.get(letter.id, ""),
                  reply_to=letter_owners(facts, main_snapshot(home))[letter.id].reply_to)
@@ -833,6 +834,7 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
     from .reap import kept_line
     gone += kept_line(home, thread, threads)
     forge = forge_threads(home.root / "self")
+    revision = _loom_line(home, facts)
     part = gone + inherited + (
         f"strand {strand} · thread {thread}"
         + (f" ({forge}/{thread})" if forge else "")
@@ -840,7 +842,7 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
         + ('; call `"$BRNRD_JACK" --event start` now, `"$BRNRD_JACK" --event post` between '
            'steps and `"$BRNRD_JACK" --event stop` before ending; read each returned boundary\n'
            if jack == "hand" else "\n")
-    ) + _loom_line(home, facts)
+    ) + revision
     part += "".join(line + "\n" for line in wait_lines(home, facts, thread))
     atomic_write(part_path, part)
     if repos is None:
@@ -883,7 +885,7 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
         part += f"\n{source}.\n"
     core_path = room / "port" / "core.md"
     occasion = _build_wake(home, strand, gen, clone, thread, rows, part, owed_path, part_path,
-                           repo_file, core_path)
+                           repo_file, core_path, revision=revision)
     # The core rides in a body's system slot, where automated turns and
     # compaction do not wear it down. wake.md stays whole, so a body that
     # reads only BRNRD_WAKE never loses it. An older recipe writes no core.
@@ -895,11 +897,11 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
     # A note deliberately written after the carry updates its instructions.
     amended = any(line.startswith("After the molt, ") for line in context_note.splitlines())
     first = ordered_letters[0] if ordered_letters else None
-    person_letter = first.id if first is not None and is_person(first) else ""
+    live_letter = first.id if first is not None and not first.data.get("reincarnate") else ""
     built = occasion
     core, occasion = _wake_opening(core, occasion, gone, carry, cost,
                                   owed=owed or amended, hand=jack == "hand",
-                                  person_letter=person_letter)
+                                  live_letter=live_letter)
     _record_sizes(home, room, strand, gen, thread, core + occasion)
     write_wake(room, core, built, occasion)
     from .threads import thread_table
@@ -945,14 +947,13 @@ def write_wake(room: Path, core: str, built: str, occasion: str) -> None:
     atomic_write(port / RECEIVED, core + built)
 
 
-def _wake_opening(core, occasion, gone, carry, cost, *, owed, hand, person_letter=""):
-    """``(core, occasion)`` with what comes first moved to the front: a person's letter, else
-    the carry after the goals. Every other part follows, in the recipe's order."""
+def _wake_opening(core, occasion, gone, carry, cost, *, owed, hand, live_letter=""):
+    """Move live mail first, then current decision evidence ahead of a quiet carry."""
     receipt = cost + "\n" if cost else ""
     occasion = occasion.removeprefix(receipt)
     mail = ""
-    if person_letter:
-        marker = f"## Letters\n### {person_letter} from "
+    if live_letter:
+        marker = f"## Letters\n### {live_letter} from "
         before, found, after = occasion.partition(marker)
         if found and (not before or before.endswith("\n")):
             mail, occasion = found + after, before
@@ -961,12 +962,13 @@ def _wake_opening(core, occasion, gone, carry, cost, *, owed, hand, person_lette
         opening = header + (carry if carry.endswith("\n") else carry + "\n")
         if core and not owed:
             rest = occasion.replace(opening, "", 1)
-            held = ""
-            if rest.startswith("## Held\n"):
-                end = rest.find("\n## ", len("## Held\n") - 1)
+            front = ""
+            heading = "## Current decision\n"
+            if rest.startswith(heading):
+                end = rest.find("\n## ", len(heading) - 1)
                 end = end + 1 if end >= 0 else len(rest)
-                held, rest = rest[:end], rest[end:]
-            initial = receipt + held + opening
+                front, rest = rest[:end], rest[end:]
+            initial = receipt + front + opening
             if hand:
                 initial += '\nCall `"$BRNRD_JACK" --event start` to read the room.\n'
             return core, initial + rest
@@ -1475,13 +1477,13 @@ def _plan(home: Home, thread: str, facts: list[Fact]) -> str:
     if unanswered:
         parts.append("unanswered: " + ", ".join(unanswered))
     found = told(facts)
-    blocker = _goal_blocker(home, found, waits_on(found, main), thread)
+    blocker = _goal_blocker(home, found, waits_on(found, main), thread, facts=facts)
     if blocker or plan and plan.get("next"):
         parts.append(f"next: {blocker[:100] if blocker else plan['next'][:60]}")
     return " · ".join(parts)
 
 
-def _goal_blocker(home, found, waits, thread: str) -> str:
+def _goal_blocker(home, found, waits, thread: str, *, facts=None) -> str:
     """The top goal's blocker for this thread (board.goal_blocker); a self with no goals says nothing."""
     from .board import goal_blocker
     from .idle import active_goals
@@ -1489,7 +1491,7 @@ def _goal_blocker(home, found, waits, thread: str) -> str:
         goals = active_goals(home)
     except Exception:  # noqa: BLE001 - a goal file that cannot be read never costs the boundary
         return ""
-    return goal_blocker(goals, found, waits, thread, home.main_thread()) if goals else ""
+    return goal_blocker(goals, found, waits, thread, home.main_thread(), facts=facts) if goals else ""
 
 
 def _left(facts, thread: str, strand: str) -> str:
@@ -2922,26 +2924,27 @@ def _write_boundary(path, text):
 
 
 def _held_boundary(home, facts, main, thread):
-    from .queues import held_move, movable, queues
     from .usage import lapsing_fuel
-    from .waits import unresolved
     from .wishes import told, waits_on
 
     found = told(facts)
     heads = waits_on(found, main)
+    moves = _available_moves(found, heads, facts, thread)
+    rest_price = f"{lapsing_fuel(home)} · {len(moves)} movable rows"
+    blocker = _goal_blocker(home, found, heads, thread, facts=facts)
+    row = moves[0] if moves else f"rest costs {rest_price}"
+    held_next = f"{blocker} · then {row}" if blocker and moves else " · ".join(filter(None, (blocker, row)))
+    return {"held_next": held_next, "rest_price": rest_price if moves else ""}
+
+
+def _available_moves(found, heads, facts, thread):
+    from .queues import held_move, movable, queues
+    from .waits import unresolved
+
     queue = queues(found, heads)
     parked = {wish.id for wish, _ in unresolved(found, facts)}
-    free = movable(queue, thread, parked)
-    rest_price = f"{lapsing_fuel(home)} · {len(free)} movable rows"
-    # The top goal's blocker first, then the queue's row (letter 12062): the oldest row is not the move.
-    blocker = _goal_blocker(home, found, heads, thread)
-    if free:
-        top = free[0]
-        row = f"{top.id} · {held_move(top, queue.blocked.get(top.id, []))}"
-        held_next = f"{blocker} · then {row}" if blocker else row
-    else:
-        held_next = (f"{blocker} · " if blocker else "") + f"rest costs {rest_price}"
-    return {"held_next": held_next, "rest_price": rest_price if free else ""}
+    return [f"{wish.id} · {held_move(wish, queue.blocked.get(wish.id, []))}"
+            for wish in movable(queue, thread, parked)]
 
 
 def _pace_line(home, facts, context) -> str:

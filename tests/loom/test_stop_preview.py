@@ -189,3 +189,70 @@ def test_bad_boundary_is_unknown(tmp_path, capsys):
     room = _room(tmp_path)
     (room / "port/in/boundary.md").write_text("truncated")
     assert "boundary has no port header" in _twice(room, capsys)
+
+
+def test_wake_and_stop_lead_with_active_relay(worker, monkeypatch, capsys):  # noqa: F811
+    from io import StringIO
+
+    from brr.daemon2.facts import Fact
+    from brr.loom.runtime import grants, loom, selfrepo, waits
+    from brr.loom.runtime.ledger import read_facts
+    from test_goal_confirm import _goal
+    from test_wake import commit
+
+    room, home = _setup(worker, monkeypatch)
+    _goal(home, "earning", "Old contest submission", "one paid invoice")
+    commit(home.root / "self", "stale earning summary")
+    _attempt(home, "w-aaaa", "earning", 20, judged=10)
+    _attempt(home, "w-bbbb", "earning", 5)
+    dependency = "sense:agentic-entry/relay-live~/^400$/"
+    command(home, room, "wish", "w-bbbb", "--read", "waiting: relay", "--wait", dependency)
+
+    person = {
+        "id": "p-test/current", "from": "person:test", "to": "thread:inbox",
+        "reply_to": "channel:test", "body": "Please check the relay.",
+    }
+    append(home, Fact(kind="letter", id=person["id"], by="person:test", data=person))
+    for ident, thread, hand in (("retired", "inbox", "retired-hand"),
+                                ("other", "work", "safari"),
+                                ("relay", "inbox", "relay-client")):
+        append(home, Fact(kind=grants.STANDING, by="strand:s-ab12-other", data={
+            "grant": ident, "letter": person["id"], "quote": "check the relay",
+            "person": "person:test", "hand": hand, "label": "Relay checks",
+            "thread": thread, "strand": "s-ab12-other",
+        }))
+    append(home, Fact(kind=grants.DROPPED, by="strand:s-ab12-other", data={
+        "grant": "retired", "thread": "work", "strand": "s-ab12-other",
+    }))
+    clone = selfrepo.room(home.root, room.name)
+    owed = room / "port/owed.json"
+    owed.write_text(json.dumps([person]))
+    core = room / "port/core.md"
+    out = StringIO()
+    assert selfrepo.run_wake(clone, "inbox", owed, core=core, stdout=out,
+                             revision="loom: runs 12345678; last move loaded #123") == 0
+    core_text, wake = loom._wake_opening(core.read_text(), out.getvalue(), "", "", "",
+                                        owed=True, hand=False, live_letter=person["id"])
+    assert wake.startswith("## Letters\n")
+    current = wake.split("## Current decision\n", 1)[1].split("\n## Held", 1)[0]
+    assert "#123" in current and f"w-bbbb waits on {dependency}" in current
+    assert "Old contest submission" not in current and "Old contest submission" in wake
+    assert "grant:retired" not in wake and "grant:other" not in wake
+    assert "grant:relay · relay-client · Relay checks" in wake
+    assert "safari" not in wake
+    assert "brnrd runtime grant --list" in wake
+    assert len((core_text + wake).encode("utf-8")) <= selfrepo.wake_budget() + selfrepo.core_room(clone)
+
+    facts = read_facts(home)
+    (room / "port/in/boundary.md").write_text(port.render_boundary(
+        room.name, 1, "inbox", [next(f for f in facts if f.id == person["id"])],
+        set(), {}, moved="moved: loaded #123", **loom._held_boundary(home, facts, loom.main_snapshot(home), "inbox"),
+        waits=waits.thread_lines(home, facts, "inbox")))
+    preview = _twice(room, capsys)
+    assert preview.index(person["id"]) < preview.index("CURRENT") < preview.index("JUDGMENT")
+    assert "#123" in preview and dependency in preview
+    assert "Old contest submission" not in preview and "grant:" not in preview
+
+    command(home, room, "wish", "w-bbbb", "--clear-wait")
+    facts = read_facts(home)
+    assert dependency not in loom._held_boundary(home, facts, loom.main_snapshot(home), "inbox")["held_next"]

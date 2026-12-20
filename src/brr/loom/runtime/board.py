@@ -1553,15 +1553,16 @@ def _sent(w, a: dict) -> str:
     return _iso(max(ats)) if ats else ""
 
 
-def goal_blocker(goals: list[dict], told: dict, waits: dict[str, str], thread: str, home_thread: str) -> str:
+def goal_blocker(goals: list[dict], told: dict, waits: dict[str, str], thread: str, home_thread: str, *, facts=None) -> str:
     """What holds the top goal, said first in a wake's next lines (letter 12062): the home thread's is the
     first active goal; another thread's is the first goal one of its open wishes serves, else nothing.
 
     A goal every live wish of which waits on the person names its oldest ask; one with a runnable step
-    names that step; otherwise an open ask, else the goal's own ``now:``."""
+    names that step; otherwise an open ask, an unresolved dependency on a live
+    attempt, or the goal's recorded ``now:``."""
     from .wishes import _short
 
-    rows = goal_progress(goals, told, waits)
+    rows = goal_progress(goals, told, waits, facts=facts)
     if thread != home_thread:
         served = {goal_held(w, told) for w in told.values() if w.thread == thread and w.open
                   and w.state != "delivered"}
@@ -1574,7 +1575,12 @@ def goal_blocker(goals: list[dict], told: dict, waits: dict[str, str], thread: s
         return f"goal {goal['id']} waits on ask {asks[0]['wish']}: {_short(asks[0]['line'], 80)}"
     if move := goal.get("move"):
         return f"goal {goal['id']} · ready {move['wish']}: {_short(move['step'], 80)}"
-    return f"goal {goal['id']} · now: {_short(goal['now'], 80)}"
+    for attempt in goal["trying"]:
+        on = attempt.get("park", "")
+        wish = told[attempt["wish"]]
+        if on and not on.startswith("at:") and wish.open and wish.state != "delivered":
+            return f"goal {goal['id']} · {wish.id} waits on {_short(on, 160)}: {_short(wish.line, 80)}"
+    return f"goal {goal['id']} · recorded now: {_short(goal['now'], 160)}"
 
 
 CONVERSATION_PAGE = 50
