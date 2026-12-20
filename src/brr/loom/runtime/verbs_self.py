@@ -49,6 +49,8 @@ def cmd_lib(argv: list[str]) -> int:
     add.add_argument("--for", dest="purpose", required=True)
     add.add_argument("--git-init", action="store_true",
                      help="kept, plain folder: run git init there (say so to the person first)")
+    add.add_argument("--merge-method", choices=library.MERGE_METHODS, default="",
+                     help="method its pull requests must merge with at the gh wall")
     add.add_argument("--room", default=".", help="the self clone to commit in")
     commit = sub.add_parser("commit", help="commit the paths you wrote in a kept folder, nothing else")
     commit.add_argument("name")
@@ -96,7 +98,8 @@ def cmd_lib(argv: list[str]) -> int:
         room = Path(args.room).resolve()
         if args.verb == "add":
             dest = library.add(room, args.name, args.target, kind=args.kind,
-                               whose=args.whose, purpose=args.purpose, git_init=args.git_init)
+                               whose=args.whose, purpose=args.purpose, git_init=args.git_init,
+                               merge_method=args.merge_method)
             print(f"wrote and committed {dest.relative_to(room)}; land it with "
                   f"`python -m brr.loom.runtime send-self --room .`")
             entry = library.parse(args.name, dest.read_text())
