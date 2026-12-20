@@ -63,13 +63,13 @@ test('a letter written in a thread reads sent in its timeline, never born proces
 test('at 390px a wish mark reveals the delivery in its thread and the composer sends to that thread', async () => {
 	const B = await open({ parts: conversationFixture(), viewport: { width: 390, height: 844 } });
 	try {
-		await B.page
-			.locator('#overview [data-yours-wish="' + bravo + '"] .trail button:last-child')
-			.click();
+		const card = B.page.locator('#overview [data-yours-wish="' + bravo + '"]');
+		assert.ok(await card.getByRole('button', { name: 'Agree', exact: true }).isVisible());
+		await card.locator('.trail button:last-child').click();
 		const thread = B.page.locator('[data-column="bravo"]');
 		const delivery = thread.locator('[data-item="' + bravo + ':delivery"]');
 		await delivery.locator('[data-kind="delivery"][data-state="open"]').waitFor();
-		assert.ok(await delivery.getByRole('button', { name: 'agree' }).isVisible());
+		assert.equal(await delivery.getByRole('button', { name: 'agree' }).count(), 0);
 		assert.equal(await B.page.locator('#bead').count(), 0);
 		await B.page.getByPlaceholder('write to brnrd…').fill('Thanks for the delivery');
 		await B.page.getByRole('button', { name: /^send(?: to .+)?$/ }).click();
