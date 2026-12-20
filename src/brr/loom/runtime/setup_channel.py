@@ -357,13 +357,14 @@ def pair(home, kind, name, person, *, timeout=180, out=print, qr=None, env=None,
                     shutil.rmtree(path.with_suffix('.d'))
 
 
-def first_letter(home, person, *, timeout=600, out=print, running=None, sleep=time.sleep):
+def first_letter(home, person, *, timeout=600, out=print, running=None, sleep=time.sleep, before=None):
     """Wait for a delivered reply to a new letter from ``person``; return its strand."""
     from .firstword import first_word
     from .ledger import read_facts
     from .service import _lock_held
     sender = f'person:{person}'
-    before = {f.id for f in read_facts(home) if f.kind == 'letter'}
+    if before is None:
+        before = {f.id for f in read_facts(home) if f.kind == 'letter'}
     running = running or (lambda: _lock_held(home.root))
     told = landed = False
     reading = {}
@@ -630,12 +631,16 @@ def _walk_doors(home, doors, kinds, connect):
 def _say_hello(home, person, links, wait):
     """After brnrd runs: where to talk to it, the hello step, and the wait for its first reply."""
     if wait > 0:
+        from .ledger import read_facts
+
+        # A reply can land as soon as the prompt is visible.
+        before = {f.id for f in read_facts(home) if f.kind == 'letter'}
         _step('Say hello: send brnrd any message in ' + ('one of your chats' if len(links) > 1 else 'that chat'))
     for where, link in links:
         if wait > 0 or where == PLATFORMS['web']:
             print(f"    {where}: {style.accent(link)}")
     if wait > 0:
-        first_letter(home, person, timeout=wait)
+        first_letter(home, person, timeout=wait, before=before)
 
 
 def _no_ai_yet(links):
