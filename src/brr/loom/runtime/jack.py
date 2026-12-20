@@ -1074,9 +1074,9 @@ def _confirm_pending_runs(room: Path, stdin_text: str, final: bool = False) -> N
     """Confirm or drop run results a post showed, by the same scroll check as letters.
 
     Confirmed runs are marked delivered; dropped ones lose the pending claim so
-    the next report shows them again; an undecided entry stays pending until the
-    turn ends (``final``, the stop hook), where it is resolved as dropped so the
-    run result is reported once more.
+    the next report shows them again; an undecided entry stays pending through
+    the first stop that sees it (stamped with that stop's token) and is resolved
+    as dropped at a later stop, so the run result is reported once more.
     """
     pending = _state(room).get("pending") or []
     if isinstance(pending, dict):
@@ -1089,6 +1089,7 @@ def _confirm_pending_runs(room: Path, stdin_text: str, final: bool = False) -> N
     home, _thread, strand, gen = context
     from . import runs as runrail
     current = _tool_use_id(stdin_text)
+    stop_token = int(_state(room).get("pending_stops") or 0) if final else 0
     scrolls: dict[str, list[str]] = {}
     kept: list[dict] = []
     changed = False
@@ -1113,6 +1114,13 @@ def _confirm_pending_runs(room: Path, stdin_text: str, final: bool = False) -> N
         else:
             verdict = True
         if verdict is None and final:
+            stamped = entry
+            entry, resolve = _stop_undecided(entry, stop_token)
+            if not resolve:
+                if entry is not stamped:
+                    changed = True
+                kept.append(entry)
+                continue
             verdict = False
         if verdict is None:
             kept.append(entry)
@@ -1326,12 +1334,28 @@ def _arrived(lines: list[str], tool: str) -> bool | None:
     return None
 
 
+def _stop_undecided(entry: dict, token: int) -> tuple[dict, bool]:
+    """An undecided pending entry at a stop: stamp it once, resolve it one stop later.
+
+    Real rollouts (inbox vwktm, 2026-12-20) show a post's developer row can still
+    follow the stop cut, so the first stop that sees an entry undecided leaves it
+    pending; a later stop still undecided resolves it as dropped. Returns
+    (entry to keep, resolve_now)."""
+    stamp = entry.get("stop_undecided")
+    if stamp == token:
+        return entry, False
+    if stamp is None:
+        return {**entry, "stop_undecided": token}, False
+    return entry, True
+
+
 def _undelivered(room: Path, stdin_text: str, final: bool = False) -> str:
     """The letters a post showed that the scroll says never reached the body, once.
 
     The read and the replace are one lock scope so a concurrent post's pending row
     cannot be erased by a stale snapshot. ``final`` is the turn-end stop hook: an
-    entry the scroll still leaves undecided is resolved there as dropped."""
+    entry the scroll still leaves undecided is stamped there and resolved as
+    dropped at a later stop."""
     with _state_lock(room) as locked:
         if not locked:
             return ""
@@ -1345,6 +1369,7 @@ def _undelivered_locked(room: Path, stdin_text: str, final: bool = False) -> str
     current = _tool_use_id(stdin_text)
     if not pending or all(entry.get("tool") == current for entry in pending):
         return ""
+    stop_token = int(_state(room).get("pending_stops") or 0) if final else 0
     scrolls: dict[str, list[str]] = {}
     kept: list[dict] = []
     dropped: list[str] = []
@@ -1362,6 +1387,10 @@ def _undelivered_locked(room: Path, stdin_text: str, final: bool = False) -> str
                 scrolls[path] = []
         verdict = _arrived(scrolls[path], tool) if scrolls[path] and _reads_rows() else True
         if verdict is None and final:
+            entry, resolve = _stop_undecided(entry, stop_token)
+            if not resolve:
+                kept.append(entry)
+                continue
             verdict = False
         if verdict is None:
             kept.append(entry)
@@ -1884,6 +1913,10 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
     if event in {"pre", "post", "stop"}:
         with _state_lock(room) as locked:
             if locked:
+                if event == "stop":
+                    # One token per stop event: an undecided pending entry is stamped at
+                    # the first stop that sees it and resolved at a later stop.
+                    _set_state(room, pending_stops=int(_state(room).get("pending_stops") or 0) + 1)
                 _soft(room, _confirm_run_block, room, event, stdin_text)
                 _soft(room, _confirm_pending_runs, room, stdin_text, event == "stop")
     shell = os.environ.get("BRNRD_BODY_SHELL")

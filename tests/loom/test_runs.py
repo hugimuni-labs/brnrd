@@ -1388,18 +1388,26 @@ def test_a_codex_run_result_left_undecided_is_reported_once_at_the_stop(ledger, 
             "tool_name": "Bash", "tool_use_id": "call_2", "transcript_path": str(transcript)}))
         assert f"run {rid} ended" not in (second or "")
         assert not runs.delivered(home, meta)
-        # The turn-end stop resolves the undecided entry as dropped: the result is
-        # reported once in the stop block, and confirmed delivered once the body has it.
+        # The first stop stamps the undecided entry; it must be still undecided at
+        # one more stop before it resolves as dropped.
+        first = jack.execute("stop", seat, json.dumps({
+            "transcript_path": str(transcript), "stop_hook_active": False}))
+        assert f"run {rid} ended" not in (first or "")
+        assert not runs.delivered(home, meta)
+        # The next stop resolves it as dropped: the result is reported once in the
+        # stop block, and confirmed delivered once the body has the <hook_prompt> row.
         blocks = 0
-        for n in range(5):
+        for n in range(1, 6):
             out = jack.execute("stop", seat, json.dumps({
-                "transcript_path": str(transcript), "stop_hook_active": n > 0}))
+                "transcript_path": str(transcript), "stop_hook_active": True}))
             if not out:
-                break
+                continue
             reason = json.loads(out)["reason"]
             if f"run {rid} ended: exit 0" in reason:
                 blocks += 1
             _codex_row(transcript, reason)
+            if runs.delivered(home, meta):
+                break
         assert blocks == 1, f"{blocks} stop blocks for one run left undecided"
         assert runs.delivered(home, meta)
     finally:
