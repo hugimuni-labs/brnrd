@@ -177,6 +177,8 @@ def _send(argv: list[str]) -> int:
     parser.add_argument("--off-topic", action="store_true",
                         help="send the --re letter back to the inbox; no --to")
     parser.add_argument("--note")
+    parser.add_argument("--ack", action="store_true",
+                        help="acknowledge a person letter with explicit wish stamps, leaving unresolved asks open")
     parser.add_argument("--wish", "--answer", dest="wish", action=_Wish, default=None,
                         help='w-id or new:"<line>"; --answer is the explicit verdict on an ask')
     parser.add_argument("--says", action=_Wish, help='"quote" or <letter id>:"quote"; never refused')
@@ -272,6 +274,8 @@ def _send(argv: list[str]) -> int:
                     or args.repo or args.spend or args.may_deliver):
                 raise PortError("send: --reopen supplies the letter text; drop the body, --note, --spend and --may-deliver")
             land_status(room, thread_of(args.to), "open", f"reopen {thread_of(args.to)}")
+        if args.ack and (args.attach or args.page or args.reopen):
+            raise PortError("send --ack: an acknowledgment carries only text and wish stamps")
         attach = None
         if args.attach is not None:
             from .home import home_of_room, is_channel
@@ -306,7 +310,7 @@ def _send(argv: list[str]) -> int:
             wish=args.wish, budget=None if args.budget is None else parse_tokens(args.budget),
             chatter=chatter, ask_for=args.ask_for, choices=choices_of(args.choice, args.ask_for), triage=branches[0] if branches else None,
             echo=echo, reopen=args.reopen is not None, attach=attach, page=page,
-            without=args.without, not_answer=args.not_answer,
+            without=args.without, not_answer=args.not_answer, ack=args.ack,
         )
     except Missing as exc:
         return refuse("send", f"{exc}{corrected_send(room, args, argv, exc)}")
@@ -398,7 +402,7 @@ def _ready_reply(room: Path, args, argv: list[str], exc: object, branches: list,
 
 def _move_extras(args) -> bool:
     """A forward or a return carries the letter that already exists."""
-    return bool(args.body or args.note or args.wish or args.without or args.chatter or args.chatter_of
+    return bool(args.ack or args.body or args.note or args.wish or args.without or args.chatter or args.chatter_of
                 or args.correction or args.silent or args.hold or args.ask_for
                 or args.reopen or args.at or args.body_choice or args.spend
                 or args.may_deliver or args.repo or args.budget or args.clean

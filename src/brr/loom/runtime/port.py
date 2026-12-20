@@ -458,6 +458,14 @@ def render_boundary(strand: str, gen: int, thread: str, letters: list[Fact],
         reply = replies.get(letter.id, "-") if replies is not None else _reply(letter, sender_threads, thread, channels or {})
         lines.extend(_letter_lines(letter, reply, compact, (attachments or {}).get(letter.id, ()),
                                    (reply_context or {}).get(letter.id, "")))
+        if not compact and is_channel(reply):
+            from .dispositions import is_person
+            if is_person(letter):
+                lines.append(
+                    'Intake guidance: Acknowledge with send --ack --re <letter> --to <reply> '
+                    '--wish <id>|new:"<outcome>" [--need "<requirement>" --says "<source>"]; '
+                    'repeat --wish for each outcome. For an explicit answer, use send --answer <ask>.'
+                )
     if pace:
         # Its own line, not the status line: the jack shows the status line only when the plan moves,
         # and fuel written there reaches the body at a wake, not at the step where the burn changed.
@@ -786,7 +794,7 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
                may_deliver: bool = False, page: tuple[str, str] | None = None,
                without: str | None = None, not_answer: tuple[str, ...] | list[str] | None = None,
                notification: tuple[str, str] | None = None,
-               delivery_receipt: str | None = None,
+               delivery_receipt: str | None = None, ack: bool = False,
                _opening_pending: tuple[Path, str] | None = None) -> str:
     """Write one letter (or note) into port/out, with the wish stamps it carries.
 
@@ -818,13 +826,13 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         raise PortError("send: --spend and --body are exclusive")
     if is_channel(to):
         from .loom import _fenced
-        from .ledger import read_facts
+        from .ledger import read_facts, shared_reader
         from .mark import door_refusal
         refusal = door_refusal(room) if note is None and reincarnate is None and not receipt else None
         if refusal:
             missing.append((refusal, 'BRNRD_SAY="final · <what> · <letter it serves>" before the command', None))
         from .loom import _handed_away
-        seen = read_facts(home)
+        seen = shared_reader(home).now(home) if ack else read_facts(home)
         if _handed_away(home, seen):
             raise PortError(
                 "send: this machine handed the inbox lease to another; a letter to a person "
@@ -934,6 +942,29 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
     for item in asked:
         first.setdefault(item["value"], item)
     asked = list(first.values())
+    if ack:
+        if (not is_channel(to) or not re or not body.strip() or not asked
+                or any(item.get("answered") or item.get("refs") for item in asked)
+                or any((note, clean, triage, ask_for, choices, attach, page, reincarnate, budget))
+                or chatter is not None):
+            raise PortError("send --ack: use a person reply with text and wish stamps, without delivery or ask flags")
+        from .acknowledgments import resume
+        from .dispositions import is_person
+        from .project import sender_threads
+        if re not in seen.named_letters:
+            re = _letter_re(seen.named_letters, re)
+        incoming = seen.named_letters.get(re)
+        if incoming is None or not is_person(incoming):
+            raise PortError("send --ack: --re must name a person letter")
+        if missing:
+            raise Missing(missing, re)
+        thread = sender_threads(seen).get(sender)
+        if thread is None:
+            raise PortError("send --ack: room has no thread")
+        request = [thread, to, re, body, asked, list(not_answer or ())]
+        previous = resume(Path(room), home, request, captured)
+        if previous is not None:
+            return previous
     if opening is not None and not asked:
         raise PortError(OPEN_NEEDS_WISH)
     stem = mint(5)
@@ -959,8 +990,11 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         from .dispositions import is_person, letter_index, result_of, say_of
         from .ledger import read_facts, read_kinds
         narrow = note is not None and not asked and chatter is None and not refs_mod.tokens(note)
-        facts = read_kinds(home, ("letter",)) if narrow else read_facts(home)
-        letters = letter_index(facts)
+        if ack:
+            facts, letters = seen, seen.named_letters
+        else:
+            facts = read_kinds(home, ("letter",)) if narrow else read_facts(home)
+            letters = letter_index(facts)
         if re and re not in letters:
             re = _letter_re(letters, re)
         if narrow and re in letters and is_person(letters[re]):
@@ -1149,7 +1183,7 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         from .raises import RaiseError, about as ask_about, capture, linked_asks, refuse
         from .registry import admit
         from .wishes import wishes as all_wishes
-        facts = read_facts(home)
+        facts = seen if ack else read_facts(home)
         found = all_wishes(facts)
         links.extend(a.id for a in linked_asks(found, refs_mod.bare_asks(body)) if a.id not in links)
         named_asks = linked_asks(found, links)
@@ -1160,7 +1194,7 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
             echo.extend(f'linked {a.id}: "{a.line}"' for a in named_asks)
         try:
             refuse(facts, Path(room), links)
-            ask = None if chatter is not None else capture(
+            ask = None if ack or chatter is not None else capture(
                 facts, by="strand:" + sender, thread=sender_threads(facts).get(sender),
                 main=home.main_thread(), body=body, links=links, ask_for=ask_for,
                 choices=choices)
@@ -1195,6 +1229,10 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
             not_answer = [a for a in not_answer if a != "all"] + [a.id for a in open_asks]
             if open_asks and echo is not None:
                 echo += [f"not answering {len(open_asks)} ask(s), each stays open:", *ask_lines(open_asks)]
+            open_asks = []
+        if ack and open_asks:
+            if echo is not None:
+                echo += ["Pending review on " + re + ":", *ask_lines(open_asks)]
             open_asks = []
         if open_asks:
             missing.append((
@@ -1309,8 +1347,15 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
                     wish_lines={stamp.data["wish"]: stamp.data.get("line", "") for stamp in wish_stamps},
                     letter=letter_id, prepare=prepare)
         return finish_opening(Path(room), pending, state)
-    write_port(room, stem, text)
-    if wish_stamps:
+    if ack:
+        from .acknowledgments import resume
+        letter_id = resume(Path(room), home, request, captured, {
+            "id": letter_id, "text": text,
+            "facts": [f.row() for f in (*reopened, *wish_stamps, *need_rows)],
+        })
+    else:
+        write_port(room, stem, text)
+    if wish_stamps and not ack:
         from .ledger import append
         for fact in reopened:
             append(home, fact)
