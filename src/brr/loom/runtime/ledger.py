@@ -236,9 +236,10 @@ def fact_order(fact):
 def newest_renewals(facts) -> list:
     """``facts`` with each (install, gen)'s ``router.renewed`` cut to its newest.
 
-    A renewal only says its lease was alive until ``until``; the router reads
-    the newest per generation (``_prior_visible``) and nothing names one in
-    ``after``. On 2026-10-30 they were 107k of the ledger's 155k facts. The
+    A renewal only says its lease was alive until ``until``; the router row
+    for a generation is what grants (never a renewal), only a generation's
+    newest deadline is ever read, and nothing names one in ``after``. On
+    2026-10-30 they were 107k of the ledger's 155k facts. The
     files keep every one; only a built view drops the superseded.
     """
     facts = list(facts)

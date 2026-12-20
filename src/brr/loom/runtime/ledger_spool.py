@@ -199,7 +199,20 @@ class Writer:
         The loop uses wait=True: an offline writer finishing at startup must
         not crash the loop. Waiting for ownership remains in this lane, and
         close cancels that wait. Tests/standalone services may fail fast.
+
+        The lane flock is taken here, before the thread starts, and held until
+        close: ``draining(home)`` is true from the moment start returns even
+        while the lane thread still waits for an offline owner, so
+        ``try_commit`` never races startup to learn that a live Writer owns
+        the spool. The OS releases the lock if the process dies.
         """
+        self.lane = _lane(self.home)
+        try:
+            fcntl.flock(self.lane, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BaseException:
+            os.close(self.lane)
+            self.lane = None
+            raise
         self.fd = _owner(self.home)
         if not wait:
             try:
@@ -207,6 +220,8 @@ class Writer:
             except BaseException:
                 os.close(self.fd)
                 self.fd = None
+                os.close(self.lane)
+                self.lane = None
                 raise
         self.thread = threading.Thread(target=self.run, name="ledger-writer", daemon=True)
         try:
@@ -214,6 +229,8 @@ class Writer:
         except BaseException:
             os.close(self.fd)
             self.fd = None
+            os.close(self.lane)
+            self.lane = None
             raise
         return self
 
@@ -276,8 +293,10 @@ class Writer:
                 return
             # The lane lock tells try_commit a live Writer owns the spool; an
             # offline append holds only the owner lock and drains nothing.
-            self.lane = _lane(self.home)
-            fcntl.flock(self.lane, fcntl.LOCK_EX)
+            # start() takes it before the thread begins, so it is already ours.
+            if self.lane is None:
+                self.lane = _lane(self.home)
+                fcntl.flock(self.lane, fcntl.LOCK_EX)
             from .renewals import compact
             from .ledger import _writer_index
             from .wake import Wake

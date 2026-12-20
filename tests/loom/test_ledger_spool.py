@@ -297,6 +297,37 @@ def test_start_can_wait_for_offline_owner_and_close_cancels_wait(tmp_path):
         os.close(fd)
 
 
+def test_start_holds_the_lane_before_the_thread_runs(tmp_path, monkeypatch):
+    """Writer.start returns only once the lane flock is held, so draining()
+    is true from the moment start returns even if the lane thread has not run
+    a single instruction yet."""
+    import os
+    import threading
+    from brr.loom.runtime import ledger_spool
+    from brr.loom.runtime.home import Home
+    from brr.loom.runtime.ledger_spool import Writer
+
+    home = Home(tmp_path / "lane-ready", install="aaaa")
+    release = threading.Event()
+
+    def not_yet(self):
+        release.wait(5)
+        os.close(self.fd)
+        self.fd = None
+        if self.lane is not None:
+            os.close(self.lane)
+            self.lane = None
+
+    monkeypatch.setattr(Writer, "run", not_yet)
+    writer = Writer(home).start()
+    try:
+        assert ledger_spool.draining(home), \
+            "Writer.start returned before the lane flock was held"
+    finally:
+        release.set()
+        writer.close()
+
+
 @pytest.mark.parametrize("mode,kind,serviced", [
     ("off", "note", False), ("senses", "note", False),
     ("senses", "sense.exited", True), ("all", "note", True),

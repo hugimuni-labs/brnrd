@@ -1076,6 +1076,80 @@ def test_fresh_router_after_a_fenced_unrecorded_generation_loses_no_authority(tm
         os.close(fd)
 
 
+def test_restart_within_ttl_after_a_skipped_generation_grants_every_tick(tmp_path, monkeypatch):
+    """Reader reproduction: gen 1 is acquired while the fact folder is locked
+    so its router row is never stored, then fenced; a fresh Router records and
+    grants gen 2; a third Router restarts without release inside gen 2's TTL
+    with the stored facts and reacquires the same live gen 2. The row for
+    gen 2 is visible, so each of the three ticks grants: the rule is the
+    visible row for this generation, whoever wrote it and whatever came
+    before."""
+    from brr.loom.runtime import ledger as ledger_mod
+
+    home = _home(tmp_path, "restart")
+    _patches(monkeypatch, [])
+    router = Router(home)
+    folder = home.facts_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    with ledger_mod.facts_lock(folder, shared=False):
+        facts = router.begin_tick([])
+        assert facts == []
+        assert router.lease.gen == 1 and not router.armed()
+        router._fence(facts, "lost")
+    second = Router(home)
+    facts = second.begin_tick([])
+    assert second.lease.gen == 2 and second.armed()
+    resumed = Router(home)
+    for _ in range(3):
+        facts = resumed.begin_tick(facts)
+        assert resumed.lease.gen == 2
+        assert resumed.granting and resumed.armed()
+
+
+def test_stalled_writer_gets_one_pending_request_per_id_across_ticks(tmp_path, monkeypatch):
+    """Writer parked in its append; the clock advances one second across five
+    ticks while the visible facts stay empty. The router row is one immutable
+    payload under ``router:<gen>`` and machines.name keeps one stable id per
+    name, so the spool's id-and-content dedup yields exactly one pending
+    request per id instead of a new version each tick."""
+    import threading
+    import time
+    from brr.loom.runtime import ledger, ledger_spool
+
+    home = _home(tmp_path, "duplicates")
+    _patches(monkeypatch, [])
+    router = Router(home)
+    clock = [time.time()]
+    router.clock = router.authority.clock = lambda: clock[0]
+    entered, release = threading.Event(), threading.Event()
+    real = ledger._append_batch
+
+    def parked(*args, **kwargs):
+        entered.set()
+        assert release.wait(5)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(ledger, "_append_batch", parked)
+    writer = ledger_spool.Writer(home).start()
+    try:
+        assert ledger_spool.draining(home)
+        router.begin_tick([])
+        assert entered.wait(5)
+        for _ in range(4):
+            clock[0] += 1
+            router.begin_tick([])
+        pending = ledger_spool._root(home) / "pending"
+        rows = [json.loads(path.read_text()) for path in pending.glob("*.json")]
+        ids = [row["id"] for row in rows]
+        assert ids.count("router:1") == 1, rows
+        names = [row for row in rows if row["kind"] == "machines.name"]
+        assert len(names) == 1, rows
+        assert len(ids) == len(set(ids)), rows
+    finally:
+        release.set()
+        writer.close()
+
+
 def test_no_grant_and_no_thread_lease_while_the_router_row_is_missing(tmp_path, monkeypatch):
     """While the current generation's router row is not stored and visible in
     facts the lease is held but grants nothing: armed() is False and route()

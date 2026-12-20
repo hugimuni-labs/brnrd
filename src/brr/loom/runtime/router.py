@@ -352,12 +352,15 @@ class Router:
     def _write_router_row(self, facts: list[Fact], lease) -> list[Fact]:
         """Record the lease generation's ``router`` row without waiting.
 
-        Same id ``router:<gen>`` on every retry, so a row left unrecorded is
-        re-derived each tick until it is stored. Until it is visible in
-        ``facts`` this generation grants nothing and stamps nothing. Stored
-        now: folded into ``facts``. Handed to a live writer lane: queued, not
-        folded here. Folder lock held with no live writer: dropped until the
-        next tick.
+        The payload is the generation's identity only (install and gen), never
+        a deadline: the deadline belongs to ``router.renewed``. One immutable
+        payload and the stable id ``router:<gen>`` mean a retry after
+        LockContended or a stalled writer is the same request the spool
+        already holds, so the id-and-content dedup skips it instead of
+        queueing another version. Until the row is visible in ``facts`` this
+        generation grants nothing and stamps nothing. Stored now: folded into
+        ``facts``. Handed to a live writer lane: queued, not folded here.
+        Folder lock held with no live writer: dropped until the next tick.
         """
         from .ledger import QUEUED, LockContended
         from .loom import _try_record
@@ -365,7 +368,6 @@ class Router:
             recorded = _try_record(self.home, "router", {
                 "install": self.home.install_id(),
                 "gen": lease.gen,
-                "until": lease.until,
             }, f"router:{lease.gen}")
         except LedgerConflict:
             return facts
@@ -375,27 +377,17 @@ class Router:
             facts.append(recorded)
         return facts
 
-    def _prior_visible(self, facts: list[Fact], gen: int) -> bool:
-        if gen <= 1:
-            return True
-        for fact in kind_facts(facts, "router", "router.renewed"):
-            if fact.kind not in {"router", "router.renewed"}:
-                continue
-            try:
-                previous = int(fact.data["gen"])
-            except (KeyError, TypeError, ValueError):
-                continue
-            if previous < gen:
-                return True
-        return False
-
     def _caught_up(self, facts: list[Fact], gen: int) -> bool:
-        """Under the git lease, the previous holder's ledger, at the sha its
-        lease carried, is in this install's folder for it; any earlier router
-        fact (``_prior_visible``) passes for an install that synced an hour
-        ago."""
+        """Whether this generation may proceed.
+
+        Locally the rule is only that the ``router`` row for ``gen`` is
+        visible in facts, whoever wrote it and whatever came before: the
+        visible row is what makes the local lease authority's generation
+        real. Under the git lease, the previous holder's ledger, at the sha
+        its lease carried, is in this install's folder for it (the lane's
+        last answer with the lane, the shuttle fetch without)."""
         if self.gate is None:
-            return self._prior_visible(facts, gen)
+            return self._router_row_visible(facts, gen)
         if self.lease_lane is not None:
             return self._lane_caught_up
         holder, sha = self.gate.prior.get("inbox", ("", ""))
@@ -536,7 +528,7 @@ class Router:
         if not names or names[-1].data.get("name") != name:
             facts = self._keep_nowait(facts, "machines.name", {
                 "install": self.home.install_id(), "name": name,
-            }, "machines.name:" + mint(12))
+            }, f"machines.name:{self.home.install_id()}:{name}")
         if self.gate is not None:
             facts = self._gate_tick(facts)
             if self.lease_lane is None:
@@ -568,6 +560,10 @@ class Router:
         self.lease = renewed
         if not self._router_row_visible(facts, self.lease.gen):
             facts = self._write_router_row(facts, self.lease)
+        if self.gate is None:
+            # The local grant rule, evaluated every tick: the visible row for
+            # this generation, whoever wrote it and whatever came before.
+            self.caught_up = self._router_row_visible(facts, self.lease.gen)
         facts = self._mark_renewed(facts)
         self.granting = (self._router_row_visible(facts, self.lease.gen)
                          and self.caught_up and self._window())
@@ -627,30 +623,10 @@ class Router:
             ttl = min(ttl, self.gate_lease.until - self.gate.margin - self.gate.clock())
         return ttl
 
-    def _prior_closed_locally(self, row: dict, gen: int) -> bool:
-        """The generation just below ``gen`` was this install's own lease and
-        is now dead on disk.
-
-        A generation whose router row was never stored granted nothing and
-        stamped nothing, so no row for it can ever become visible. A fence or
-        expiry under contention followed by a stop leaves exactly this state
-        in the local lease authority; without this the fresh Router would wait
-        forever for a prior row that was never written.
-        """
-        try:
-            previous = int(row.get("gen", 0))
-            until = float(row.get("until", 0))
-        except (TypeError, ValueError):
-            return False
-        return (previous == gen - 1 and previous >= 1
-                and str(row.get("holder") or "") == self.home.install_id()
-                and until <= self.clock())
-
     def _acquire(self, facts: list[Fact], gen: int | None = None) -> list[Fact]:
         ttl = self._local_ttl()
         if ttl <= 0:
             return self._fence(facts, "expired")
-        prior_row = self.authority._read(self.authority._paths("router")[0])
         acquired = self.authority.acquire(
             "router", self.home.install_id(), ttl, gen=gen,
         )
@@ -663,10 +639,7 @@ class Router:
         self._renew_bucket = self._bucket()
         if not self._router_row_visible(facts, acquired.gen):
             facts = self._write_router_row(facts, acquired)
-        caught = self._caught_up(facts, acquired.gen)
-        if not caught and self.gate is None:
-            caught = self._prior_closed_locally(prior_row, acquired.gen)
-        self.caught_up = caught
+        self.caught_up = self._caught_up(facts, acquired.gen)
         # An unrecorded generation grants nothing and stamps nothing: the
         # lease is held and renewed, but granting waits until its router row
         # is stored and visible in facts.

@@ -137,7 +137,7 @@ def test_lease_config_change_fences_before_next_input_or_route(tmp_path, monkeyp
     polls, routes, execs = [], [], []
     monkeypatch.setattr(Inputs, 'step', lambda self: polls.append(path.read_text()))
 
-    changed = []
+    changed, changed_at = [], []
 
     def step(home, bodies, adapter, core, router):
         armed_before = router.armed()
@@ -148,6 +148,7 @@ def test_lease_config_change_fences_before_next_input_or_route(tmp_path, monkeyp
             # already polled the good config), change a lease setting: the
             # next iteration must fence and re-exec before any further poll.
             changed.append(True)
+            changed_at.append(len(routes))
             path.write_text(good + '\n' + setting + '\n')
         if len(routes) >= 50:
             stop.set()
@@ -160,7 +161,8 @@ def test_lease_config_change_fences_before_next_input_or_route(tmp_path, monkeyp
     monkeypatch.setattr(loom, 'tick_once', step)
     monkeypatch.setattr(loom.os, 'execv', execute)
     loom.run(tmp_path, stop=stop, tick=.001)
-    assert changed and len(routes) >= 2
+    assert changed and changed_at[0] >= 2
+    assert len(routes) == changed_at[0], "a route call ran after the config change"
     assert polls == [good]
     assert execs == [(sys.executable, [sys.executable, *sys.orig_argv[1:]])]
 
