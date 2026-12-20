@@ -11,12 +11,13 @@ import re
 import threading
 import time
 from collections import defaultdict, OrderedDict
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
 from brr.daemon2.facts import Fact, keep, union
 
-from .home import Home, mint, thread_of
+from .home import Home, atomic_write, mint, thread_of
 from .registry import admit, resource_of
 from .tally import counted
 
@@ -865,6 +866,59 @@ def _heal_tail(path: Path) -> None:
 # Called with the lock's path when ``append`` finds it held, before it waits:
 # the loom sets it to resume a call it paused that holds the lock (pausing.py).
 ON_CONTENDED = None
+
+
+def generation_path(path: Path) -> Path:
+    """Sidecar file holding a fact file's replacement generation token."""
+    return path.with_name(f".{path.name}.gen")
+
+
+def read_generation(path: Path) -> str:
+    """A fact file's replacement generation; empty until a product path replaces it.
+
+    The sidecar sits beside the fact file, so a copied home carries the token
+    with the bytes it names.
+    """
+    try:
+        return generation_path(path).read_text(encoding="ascii").strip()
+    except FileNotFoundError:
+        return ""
+
+
+def bump_generation(folder: Path, path: Path) -> str:
+    """Give a fact file a fresh token. Caller holds ``folder/.lock`` exclusive.
+
+    The token is durable before the caller's ``os.replace``: a crash in between
+    leaves the old bytes under a new token, which invalidates old frontiers
+    instead of letting them match the replacement.
+    """
+    token = os.urandom(16).hex()
+    atomic_write(generation_path(path), token + "\n", sync_directory=True)
+    return token
+
+
+@contextmanager
+def facts_lock(folder: Path, *, shared: bool):
+    """``folder/.lock``: held exclusive by appends, compaction and peer writes.
+
+    Product paths replacing a fact file hold it exclusive across bumping the
+    generation token and ``os.replace``. Checkpoint readers hold it shared
+    while they read a file's token and the bytes they pair with it, so the two
+    never disagree.
+    """
+    folder.mkdir(parents=True, exist_ok=True)
+    with open(folder / ".lock", "a+") as handle:
+        mode = fcntl.LOCK_SH if shared else fcntl.LOCK_EX
+        try:
+            fcntl.flock(handle.fileno(), mode | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if ON_CONTENDED is not None:
+                ON_CONTENDED(folder / ".lock")
+            fcntl.flock(handle.fileno(), mode)
+        try:
+            yield handle
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 @counted("append")

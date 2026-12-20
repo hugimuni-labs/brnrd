@@ -478,26 +478,30 @@ class Checkpointer:
             key = _order_tuple(fact)
             if self.max_order is None or key > tuple(self.max_order):
                 self.max_order = [int(key[0]), int(key[1]), str(key[2]), str(key[3])]
+        from .ledger import facts_lock, read_generation
         path = self.home.facts_dir() / 'views.jsonl'
+        generation = ''
         try:
-            with path.open('rb') as handle:
-                handle.seek(0, 2)
-                end = handle.tell()
-                if end:
-                    handle.seek(end - 1)
-                    if handle.read(1) != b'\n':
+            with facts_lock(path.parent, shared=True):
+                generation = read_generation(path)
+                with path.open('rb') as handle:
+                    handle.seek(0, 2)
+                    end = handle.tell()
+                    if end:
+                        handle.seek(end - 1)
+                        if handle.read(1) != b'\n':
+                            return
+                    tail_len = min(TAIL, end)
+                    handle.seek(end - tail_len)
+                    tail = handle.read(tail_len)
+                    handle.seek(0)
+                    head = handle.read(min(BLOCK, end))
+                    if len(tail) != tail_len or len(head) != min(BLOCK, end):
                         return
-                tail_len = min(TAIL, end)
-                handle.seek(end - tail_len)
-                tail = handle.read(tail_len)
-                handle.seek(0)
-                head = handle.read(min(BLOCK, end))
-                if len(tail) != tail_len or len(head) != min(BLOCK, end):
-                    return
         except OSError:
             return
         rel = f'{self.home.install_id()}/views.jsonl'
-        entry = _entry(rel, end, tail, head)
+        entry = _entry(rel, end, tail, head, generation)
         frontier = [row for row in (self.frontier or []) if row[0] != rel]
         frontier.append(entry)
         frontier.sort(key=lambda row: row[0])

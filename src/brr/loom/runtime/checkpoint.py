@@ -1,14 +1,25 @@
 """Seek readers, bounded replay and compact indexed checkpoints.
 
 A checkpoint fact carries the folded state of a view plus a frontier of every
-fact file it read (byte offset, the hash of the bytes just before it, and a
-hash of the file's first block as a cheap content identity). A reader opens
-each file at its frontier offset, verifies the first-block identity and the
-continuity bytes, and folds only the complete lines after them. Any fact in
-that tail that sorts at or before the checkpoint's highest clock, resolves a
-predecessor the checkpoint was missing, or any file that shrank, was replaced
-or changed invalidates the checkpoint and raises :class:`Fallback`; the caller
-then folds from row zero with the ordinary reader.
+fact file it read: byte offset, the hash of the bytes just before it, a hash
+of the file's first block as a cheap content identity, and the file's
+replacement generation token. A reader opens each file under the folder's
+shared lock, verifies the generation, reads the first-block identity and the
+continuity bytes, and folds only the complete lines after the offset.
+
+Every product path that replaces a fact file (``renewals.compact`` and the
+replace branch of ``Shuttle._write``) gives the file a fresh generation token
+stored beside it, in the same exclusive lock section as ``os.replace``. Every
+frontier taken before that replacement therefore mismatches the file's
+generation and raises :class:`Fallback`; a copied home carries token and file
+together, so it stays valid. Replacements or edits outside those paths are
+caught only when the file shrank or vanished, or the sampled bytes changed:
+the first ``min(4096, offset)`` bytes or the 256 bytes ending at the frontier
+offset. A rewrite confined to the middle of a file, past the first block and
+before the continuity tail, is not detected. Any fact in the tail that sorts
+at or before the checkpoint's highest clock, or resolves a predecessor the
+checkpoint was missing, also invalidates the checkpoint; the caller then
+folds from row zero with the ordinary reader.
 
 Two checkpoint shapes exist:
 
@@ -44,7 +55,7 @@ from pathlib import Path
 
 from brr.daemon2.facts import Fact, union
 
-from .ledger import fact_order, renamed
+from .ledger import fact_order, facts_lock, read_generation, renamed
 from .threadviews import KINDS as THREAD_KINDS
 
 CHECKPOINT_VIEW = "views"
@@ -80,28 +91,30 @@ class FileChanged(Fallback):
     """
 
 
-def _entry(rel, offset, tail, head):
-    """Frontier entry ``[rel, offset, tail_len, tail_sha, head_sha]``.
+def _entry(rel, offset, tail, head, generation):
+    """Frontier entry ``[rel, offset, tail_len, tail_sha, head_sha, generation]``.
 
     ``head`` holds the first ``min(BLOCK, offset)`` bytes of the file. Its
     digest is a cheap content identity: it survives a copied home and catches
-    a replaced or head-rewritten file that the 256-byte continuity tail misses.
+    a head-rewritten file that the 256-byte continuity tail misses.
+    ``generation`` is the file's replacement token read under the same lock as
+    ``head`` and the bytes it names; a product replacement always changes it.
     """
     length = min(BLOCK, offset)
     if len(head) < length:
         raise Fallback(f"short prefix for {rel}")
     return [rel, offset, len(tail), hashlib.sha256(tail).hexdigest(),
-            hashlib.sha256(head[:length]).hexdigest()]
+            hashlib.sha256(head[:length]).hexdigest(), generation]
 
 
 def _frontier_entry(entry):
-    """Parse a stored frontier entry; anything not five valid fields is Fallback."""
-    if not isinstance(entry, (list, tuple)) or len(entry) != 5:
+    """Parse a stored frontier entry; anything not six valid fields is Fallback."""
+    if not isinstance(entry, (list, tuple)) or len(entry) != 6:
         raise Fallback("bad frontier entry")
-    rel, offset, tail_len, sha, identity = entry
+    rel, offset, tail_len, sha, identity, generation = entry
     if not isinstance(rel, str) or ".." in Path(rel).parts:
         raise Fallback("unsafe frontier path")
-    if not isinstance(sha, str) or not isinstance(identity, str):
+    if not isinstance(sha, str) or not isinstance(identity, str) or not isinstance(generation, str):
         raise Fallback("bad frontier entry")
     try:
         offset, tail_len = int(offset), int(tail_len)
@@ -109,7 +122,7 @@ def _frontier_entry(entry):
         raise Fallback("bad frontier entry") from exc
     if offset < 0 or tail_len < 0 or tail_len > offset:
         raise Fallback("bad frontier entry")
-    return rel, offset, tail_len, sha, identity
+    return rel, offset, tail_len, sha, identity, generation
 
 
 def _verify_identity(handle, rel, offset, identity):
@@ -138,7 +151,15 @@ def _read_identity(handle, rel, end):
 
 
 def frontier_from_streams(streams, facts_root: Path):
-    """[[relpath, offset, tail_len, tail_sha, head_sha], ...] for every stream read."""
+    """Frontier entries for streams read by a full ``LedgerReader`` scan.
+
+    The identity is taken from the same file the streaming read produced: the
+    reopened file must still carry the stream's stat stamp (device, inode,
+    size, mtime and ctime), the generation token read with it, and the tail
+    bytes the stream recorded at its offset. A replacement or change between
+    the scan and this capture raises :class:`FileChanged` rather than building
+    a frontier whose head and bytes come from two file versions.
+    """
     if streams is None:
         return None
     try:
@@ -153,22 +174,36 @@ def frontier_from_streams(streams, facts_root: Path):
             return None
         if not isinstance(stream, (tuple, list)) or len(stream) < 4:
             return None
-        offset = int(stream[1])
-        tail = bytes(stream[3] or b"")
-        if offset < 0 or len(tail) > offset:
+        stamp, raw_offset, tail = stream[0], stream[1], bytes(stream[3] or b"")
+        offset = int(raw_offset)
+        if offset < 0 or len(tail) > offset or not isinstance(stamp, tuple) or len(stamp) < 5:
             return None
+        expected = tuple(stamp[:5])
         length = min(BLOCK, offset)
-        head = b""
-        if length:
-            try:
+        try:
+            folder = Path(path).parent
+            with facts_lock(folder, shared=True):
                 with open(path, "rb") as handle:
-                    head = handle.read(length)
-            except OSError:
-                return None
-            if len(head) != length:
-                return None
+                    sig = os.fstat(handle.fileno())
+                    if (sig.st_dev, sig.st_ino, sig.st_size,
+                            sig.st_mtime_ns, sig.st_ctime_ns) != expected:
+                        raise FileChanged(f"file replaced during replay: {rel}")
+                    generation = read_generation(Path(path))
+                    head = handle.read(length) if length else b""
+                    if len(head) != length:
+                        raise FileChanged(f"file shrank during replay: {rel}")
+                    if tail:
+                        handle.seek(offset - len(tail))
+                        if handle.read(len(tail)) != tail:
+                            raise FileChanged(f"file changed during replay: {rel}")
+                    after = os.fstat(handle.fileno())
+                    if (after.st_dev, after.st_ino, after.st_size,
+                            after.st_mtime_ns, after.st_ctime_ns) != expected:
+                        raise FileChanged(f"file changed during replay: {rel}")
+        except OSError as exc:
+            raise FileChanged(f"cannot read {rel}: {exc}") from exc
         entries.append([rel, offset, len(tail), hashlib.sha256(tail).hexdigest(),
-                        hashlib.sha256(head).hexdigest()])
+                        hashlib.sha256(head).hexdigest(), generation])
     entries.sort(key=lambda row: row[0])
     return entries
 
@@ -434,8 +469,8 @@ def _tail_scan(home, data, stop=None):
     if not isinstance(stored, list):
         raise Fallback("bad frontier")
     for entry in stored:
-        rel, offset, tail_len, sha, identity = _frontier_entry(entry)
-        frontier[rel] = (offset, tail_len, sha, identity)
+        rel, offset, tail_len, sha, identity, generation = _frontier_entry(entry)
+        frontier[rel] = (offset, tail_len, sha, identity, generation)
     root = facts_root
     seen_paths = set()
     tail_facts = []
@@ -456,42 +491,46 @@ def _tail_scan(home, data, stop=None):
         entry = frontier.get(rel)
         offset = entry[0] if entry else 0
         try:
-            with path.open("rb") as handle:
-                if entry is not None:
-                    _offset, tail_len, sha, identity = entry
-                    _verify_identity(handle, rel, offset, identity)
+            with facts_lock(path.parent, shared=True):
+                generation = read_generation(path)
+                if entry is not None and generation != entry[4]:
+                    raise Fallback(f"generation changed in {rel}")
+                with path.open("rb") as handle:
+                    if entry is not None:
+                        _offset, tail_len, sha, identity, _gen = entry
+                        _verify_identity(handle, rel, offset, identity)
+                        if tail_len:
+                            handle.seek(offset - tail_len)
+                            got = handle.read(tail_len)
+                            if len(got) != tail_len or hashlib.sha256(got).hexdigest() != sha:
+                                raise Fallback(f"prefix changed in {rel}")
+                        elif offset:
+                            # No bytes recorded as continuity: a non-empty prefix
+                            # without its tail hash was not written by our reader.
+                            raise Fallback(f"no continuity hash for {rel}")
+                    handle.seek(offset)
+                    raw = handle.read()
+                    cut = raw.rfind(b"\n")
+                    complete = raw[:cut + 1] if cut >= 0 else b""
+                    end = offset + len(complete)
+                    tail_len = min(TAIL, end)
+                    tail = b""
                     if tail_len:
-                        handle.seek(offset - tail_len)
-                        got = handle.read(tail_len)
-                        if len(got) != tail_len or hashlib.sha256(got).hexdigest() != sha:
-                            raise Fallback(f"prefix changed in {rel}")
-                    elif offset:
-                        # No bytes recorded as continuity: a non-empty prefix
-                        # without its tail hash was not written by our reader.
-                        raise Fallback(f"no continuity hash for {rel}")
-                handle.seek(offset)
-                raw = handle.read()
-                cut = raw.rfind(b"\n")
-                complete = raw[:cut + 1] if cut >= 0 else b""
-                end = offset + len(complete)
-                tail_len = min(TAIL, end)
-                tail = b""
-                if tail_len:
-                    handle.seek(end - tail_len)
-                    tail = handle.read(tail_len)
-                    if len(tail) != tail_len:
-                        raise Fallback(f"file shrank while reading {rel}")
-                head = _read_identity(handle, rel, end)
+                        handle.seek(end - tail_len)
+                        tail = handle.read(tail_len)
+                        if len(tail) != tail_len:
+                            raise Fallback(f"file shrank while reading {rel}")
+                    head = _read_identity(handle, rel, end)
         except OSError as exc:
             raise Fallback(f"cannot read {rel}: {exc}") from exc
-        entries.append(_entry(rel, end, tail, head))
+        entries.append(_entry(rel, end, tail, head, generation))
         if complete:
             # No file is skipped for having no frontier entry: an unseen
             # views.jsonl may hold a non-checkpoint row a foreign writer
             # appended after the checkpoint. Checkpoint rows themselves are
             # dropped while parsing, payloads never parsed.
             tail_facts.extend(_parse_complete_tail(complete))
-    for rel, (offset, _tail_len, _sha, _identity) in frontier.items():
+    for rel, (offset, _tail_len, _sha, _identity, _gen) in frontier.items():
         if offset > 0 and rel not in seen_paths:
             raise Fallback(f"frontier file disappeared: {rel}")
     for fact in tail_facts:
@@ -517,8 +556,8 @@ def advance_scan(home, frontier_entries):
     root = home.root / "ledger" / "facts"
     frontier = {}
     for entry in frontier_entries or ():
-        rel, offset, tail_len, sha, identity = _frontier_entry(entry)
-        frontier[rel] = (offset, tail_len, sha, identity)
+        rel, offset, tail_len, sha, identity, generation = _frontier_entry(entry)
+        frontier[rel] = (offset, tail_len, sha, identity, generation)
     names = []
     if root.is_dir():
         for directory in sorted(root.iterdir()):
@@ -537,34 +576,39 @@ def advance_scan(home, frontier_entries):
         offset = entry[0] if entry else 0
         tail = b""
         try:
-            with path.open("rb") as handle:
-                if entry is not None:
-                    _offset, tail_len, sha, identity = entry
-                    _verify_identity(handle, rel, offset, identity)
-                    if tail_len:
-                        handle.seek(offset - tail_len)
-                        got = handle.read(tail_len)
-                        if len(got) != tail_len or hashlib.sha256(got).hexdigest() != sha:
-                            raise Fallback(f"prefix changed in {rel}")
-                        tail = got
-                    elif offset:
-                        raise Fallback(f"no continuity hash for {rel}")
-                    handle.seek(offset)
-                raw = handle.read()
-                raw_end = raw if raw.endswith(b"\n") else raw[:raw.rfind(b"\n") + 1]
-                head = _read_identity(handle, rel, offset + len(raw_end))
+            with facts_lock(path.parent, shared=True):
+                generation = read_generation(path)
+                if entry is not None and generation != entry[4]:
+                    raise Fallback(f"generation changed in {rel}")
+                with path.open("rb") as handle:
+                    if entry is not None:
+                        _offset, tail_len, sha, identity, _gen = entry
+                        _verify_identity(handle, rel, offset, identity)
+                        if tail_len:
+                            handle.seek(offset - tail_len)
+                            got = handle.read(tail_len)
+                            if len(got) != tail_len or hashlib.sha256(got).hexdigest() != sha:
+                                raise Fallback(f"prefix changed in {rel}")
+                            tail = got
+                        elif offset:
+                            raise Fallback(f"no continuity hash for {rel}")
+                        handle.seek(offset)
+                    raw = handle.read()
+                    raw_end = raw if raw.endswith(b"\n") else raw[:raw.rfind(b"\n") + 1]
+                    head = _read_identity(handle, rel, offset + len(raw_end))
         except OSError as exc:
             raise Fallback(f"cannot read {rel}: {exc}") from exc
         if raw_end:
             facts.extend(_parse_tail(raw_end, skip_checkpoints=True))
             new_tail = (tail + raw_end)[-TAIL:]
-            entries.append(_entry(rel, offset + len(raw_end), new_tail, head))
+            entries.append(_entry(rel, offset + len(raw_end), new_tail, head, generation))
         elif entry is not None:
-            entries.append([rel, offset, len(tail), hashlib.sha256(tail).hexdigest(), entry[3]])
+            entries.append([rel, offset, len(tail), hashlib.sha256(tail).hexdigest(),
+                            entry[3], generation])
         else:
-            entries.append([rel, 0, 0, hashlib.sha256(b"").hexdigest(),
-                            hashlib.sha256(b"").hexdigest()])
-    for rel, (offset, _tail_len, _sha, _identity) in frontier.items():
+            empty = hashlib.sha256(b"").hexdigest()
+            entries.append([rel, 0, 0, empty, empty, generation])
+    for rel, (offset, _tail_len, _sha, _identity, _gen) in frontier.items():
         if offset > 0 and rel not in seen:
             raise Fallback(f"frontier file disappeared: {rel}")
     return facts, entries
@@ -575,9 +619,11 @@ class _FileStream:
     """One fact file read in fixed-size chunks, opened only while filling.
 
     The merge keeps at most one descriptor open at a time (no per-file fd
-    pool), so a low RLIMIT_NOFILE cannot drop streams. Every reopen verifies
-    the file identity and that the size did not shrink below the bytes already
-    read. When the file's metadata changed since the previous fill (an append
+    pool), so a low RLIMIT_NOFILE cannot drop streams. Every reopen holds the
+    folder's shared lock, reads the file's replacement generation token and
+    verifies both the token and the file identity are unchanged, and that the
+    size did not shrink below the bytes already read. When the file's metadata
+    changed since the previous fill (an append
     or a rewrite - including a same-size rewrite in place), the whole prefix
     already read is re-hashed and compared with the digest accumulated while
     reading; any mismatch raises :class:`FileChanged` instead of mixing two
@@ -598,41 +644,45 @@ class _FileStream:
         self.digest = hashlib.sha256()   # over every byte read from disk
         self.last_sig = None    # (dev, ino, size, mtime_ns, ctime_ns) at last fill's stat
         self.identity = None
+        self.gen = None         # replacement generation token at the first fill
         self.done = False
         self.last_key = None
         self.rows = 0
 
     def _fill(self):
         try:
-            with self.path.open("rb") as handle:
-                stat = os.fstat(handle.fileno())
-                sig = (stat.st_dev, stat.st_ino, stat.st_size,
-                       stat.st_mtime_ns, stat.st_ctime_ns)
-                if self.identity is None:
-                    self.identity = sig[:2]
-                elif sig[:2] != self.identity:
-                    raise FileChanged(f"file replaced during replay: {self.rel}")
-                if stat.st_size < self.end:
-                    raise FileChanged(f"file shrank during replay: {self.rel}")
-                if self.last_sig is not None and sig != self.last_sig and self.end:
-                    # Metadata changed: verify the consumed prefix is unchanged
-                    # before trusting the buffer or reading further.
-                    check = hashlib.sha256()
-                    left = self.end
-                    handle.seek(0)
-                    while left > 0:
-                        block = handle.read(min(1 << 20, left))
-                        if not block:
-                            raise FileChanged(f"file shrank during replay: {self.rel}")
-                        check.update(block)
-                        left -= len(block)
-                    if check.digest() != self.digest.digest():
-                        raise FileChanged(f"file rewritten during replay: {self.rel}")
-                handle.seek(self.end)
-                chunk = handle.read(self.CHUNK)
-                # Record the stat taken before the read: any later change of
-                # metadata triggers prefix verification on the next fill.
-                self.last_sig = sig
+            with facts_lock(self.path.parent, shared=True):
+                generation = read_generation(self.path)
+                with self.path.open("rb") as handle:
+                    stat = os.fstat(handle.fileno())
+                    sig = (stat.st_dev, stat.st_ino, stat.st_size,
+                           stat.st_mtime_ns, stat.st_ctime_ns)
+                    if self.identity is None:
+                        self.identity = sig[:2]
+                        self.gen = generation
+                    elif sig[:2] != self.identity or generation != self.gen:
+                        raise FileChanged(f"file replaced during replay: {self.rel}")
+                    if stat.st_size < self.end:
+                        raise FileChanged(f"file shrank during replay: {self.rel}")
+                    if self.last_sig is not None and sig != self.last_sig and self.end:
+                        # Metadata changed: verify the consumed prefix is unchanged
+                        # before trusting the buffer or reading further.
+                        check = hashlib.sha256()
+                        left = self.end
+                        handle.seek(0)
+                        while left > 0:
+                            block = handle.read(min(1 << 20, left))
+                            if not block:
+                                raise FileChanged(f"file shrank during replay: {self.rel}")
+                            check.update(block)
+                            left -= len(block)
+                        if check.digest() != self.digest.digest():
+                            raise FileChanged(f"file rewritten during replay: {self.rel}")
+                    handle.seek(self.end)
+                    chunk = handle.read(self.CHUNK)
+                    # Record the stat taken before the read: any later change of
+                    # metadata triggers prefix verification on the next fill.
+                    self.last_sig = sig
         except OSError as exc:
             raise FileChanged(f"cannot read {self.rel}: {exc}") from exc
         if not chunk:
@@ -672,7 +722,7 @@ class _FileStream:
                 return None
 
     def frontier_entry(self):
-        return _entry(self.rel, self.consumed, self.tail, self.head)
+        return _entry(self.rel, self.consumed, self.tail, self.head, self.gen or "")
 
 
 class CanonicalStream:
@@ -877,8 +927,12 @@ def _full_replay(home, stop=None):
     sstate.ingest(facts)
     rstate = RouterState()
     rstate.ingest(facts)
-    return Replay(tstate, wstate,
-                  frontier_from_streams(viewer.streams, home.root / "ledger" / "facts"),
+    frontier = frontier_from_streams(viewer.streams, home.root / "ledger" / "facts")
+    if frontier is None:
+        # An unverifiable frontier must never be published: a checkpoint with
+        # missing entries would be rejected as stale and force another replay.
+        raise Fallback("cannot identify fact files for the replay frontier")
+    return Replay(tstate, wstate, frontier,
                   max_order(facts), sorted(view.missing), len(facts),
                   {f.id for f in facts}, {"fallback": "full"}, pstate, sstate, rstate)
 
@@ -1141,25 +1195,27 @@ def _checkpoint_frontier(home, frontier, install):
     """
     rel = f"{install}/views.jsonl"
     path = home.facts_dir() / "views.jsonl"
-    end, tail, head = 0, b"", b""
+    end, tail, head, generation = 0, b"", b"", ""
     try:
-        with path.open("rb") as handle:
-            handle.seek(0, os.SEEK_END)
-            end = handle.tell()
-            if end:
-                tail_len = min(TAIL, end)
-                handle.seek(end - tail_len)
-                tail = handle.read(tail_len)
-                if len(tail) != tail_len:
-                    end, tail = 0, b""
-                else:
-                    handle.seek(0)
-                    head = handle.read(min(BLOCK, end))
-                    if len(head) != min(BLOCK, end):
-                        end, tail, head = 0, b"", b""
+        with facts_lock(path.parent, shared=True):
+            generation = read_generation(path)
+            with path.open("rb") as handle:
+                handle.seek(0, os.SEEK_END)
+                end = handle.tell()
+                if end:
+                    tail_len = min(TAIL, end)
+                    handle.seek(end - tail_len)
+                    tail = handle.read(tail_len)
+                    if len(tail) != tail_len:
+                        end, tail = 0, b""
+                    else:
+                        handle.seek(0)
+                        head = handle.read(min(BLOCK, end))
+                        if len(head) != min(BLOCK, end):
+                            end, tail, head = 0, b"", b""
     except OSError:
-        end, tail, head = 0, b"", b""
-    own = _entry(rel, end, tail, head)
+        end, tail, head, generation = 0, b"", b"", ""
+    own = _entry(rel, end, tail, head, generation)
     entries = [list(entry) for entry in (frontier or [])
                if not (isinstance(entry, list) and entry and entry[0] == rel)]
     entries.append(own)

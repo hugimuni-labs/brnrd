@@ -207,5 +207,45 @@ def test_peer_file_replacement_invalidates_checkpoint(tmp_path):
     inode = peer.stat().st_ino
     b.shuttle._write("aaaa", after_sha)
     assert peer.stat().st_ino != inode
-    with pytest.raises(Fallback, match="prefix replaced"):
+    with pytest.raises(Fallback, match="generation changed"):
+        load_views(b_home)
+
+
+def test_peer_replacement_with_same_sampled_bytes_falls_back(tmp_path):
+    """Same size, first 4096 bytes and last 256 bytes as the checkpointed peer
+    file: Shuttle._write's replace branch still invalidates the frontier."""
+    import pytest
+    from brr.loom.runtime.checkpoint import Fallback, load_views
+    from brr.loom.runtime.threadviews import Checkpointer
+    from test_checkpoint_reads import initial_rows, row, write_rows
+    remote = _remote(tmp_path)
+    a_home, b_home = _home(tmp_path, 'aaaa', remote), _home(tmp_path, 'bbbb', remote)
+    a, b = _router(a_home, 100), _router(b_home, 100)
+    write_rows(a_home, [row(0, 'note', ident='head', data={'body': 'H' * 4300}),
+                        *initial_rows(), row(7, 'note', data={'body': 'T' * 400})], 'work.jsonl')
+    write_rows(b_home, [row(1, 'note', ident='own', data={'body': 'own'}, install='bbbb')])
+    path = a_home.facts_dir() / 'work.jsonl'
+
+    def sync():
+        sha = a.shuttle.pack()
+        a.shuttle.gate.git(['push', '--quiet', str(remote), f'{sha}:{a.shuttle.ref}'])
+        b.shuttle.gate.repo.mkdir(parents=True, exist_ok=True)
+        b.shuttle.gate.git(['fetch', '--quiet', str(remote), f'{a.shuttle.ref}:{a.shuttle.ref}'])
+        b.shuttle._write('aaaa', sha)
+
+    sync()
+    Checkpointer(b_home).step(force=True)
+    assert 'w-work' in load_views(b_home)['wishes'].to_wishes()
+    raw = path.read_bytes()
+    lines = raw.splitlines(keepends=True)
+    i = next(i for i, line in enumerate(lines) if b'"kind":"wish"' in line)
+    lines[i] = lines[i].replace(b'"kind":"wish"', b'"kind":"note"')
+    changed = b''.join(lines)
+    assert changed != raw and len(changed) == len(raw)
+    assert changed[:4096] == raw[:4096] and changed[-256:] == raw[-256:]
+    path.write_bytes(changed)
+    sync()
+    peer = b_home.root / 'ledger' / 'facts' / 'aaaa' / 'work.jsonl'
+    assert peer.read_bytes() == changed
+    with pytest.raises(Fallback, match='generation changed'):
         load_views(b_home)

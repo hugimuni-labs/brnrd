@@ -142,7 +142,7 @@ def test_views_jsonl_non_checkpoint_row_is_folded_and_late_row_falls_back(tmp_pa
         found = find_checkpoint(home, (view,))
         own = [e for e in found['data']['frontier'] if e[0] == 'aaaa/views.jsonl']
         empty_sha = hashlib.sha256(b'').hexdigest()
-        assert own == [['aaaa/views.jsonl', 0, 0, empty_sha, empty_sha]], (view, own)
+        assert own == [['aaaa/views.jsonl', 0, 0, empty_sha, empty_sha, '']], (view, own)
     assert load_views(home)['checkpoint']['tail_facts'] == 0
     fresh = Fact(kind='wish.read', by='strand:s-work', id='wish.read:views',
                  hlc=(20, 0, 'aaaa'), at='2026-01-01T00:00:20+00:00',
@@ -1218,3 +1218,106 @@ def test_renewal_compaction_invalidates_checkpoint(tmp_path):
         load_views(home)
     Checkpointer(home).step(force=True)
     same_wishes(load_views(home)['wishes'].to_wishes(), full_views(home))
+
+
+def test_non_mapping_row_with_renewal_marker_does_not_break_compact(tmp_path):
+    from brr.loom.runtime.renewals import compact
+    from brr.loom.runtime.ledger import read_facts
+    home = Home(tmp_path, install='aaaa')
+    rows = initial_rows() + [
+        row(300 + i, 'router.renewed', by='loom:aaaa', ident=f'renew:{i}',
+            data={'install': 'aaaa', 'gen': 1, 'until': 100 + i}) for i in range(3)]
+    write_rows(home, rows, filename='loom.jsonl')
+    path = home.facts_dir() / 'loom.jsonl'
+    with path.open('ab') as handle:
+        handle.write(b'["router.renewed"]\n')
+    expected = {f.id for f in rows if f.kind != 'router.renewed'} | {'renew:2'}
+    assert {f.id for f in LedgerReader().refresh(home)} == expected
+    compact(home)
+    assert b'["router.renewed"]\n' in path.read_bytes()
+    assert not any(f.kind == 'router.renewed' for f in read_facts(home))
+    assert {f.id for f in read_facts(home)} == expected - {'renew:2'}
+
+
+def test_renewal_compaction_returning_to_the_saved_size_falls_back(tmp_path):
+    """Compaction plus an equal-length append restores size, head and tail;
+    the generation token still makes the old frontier stale."""
+    from brr.loom.runtime import renewals
+    home = Home(tmp_path, install='aaaa')
+    path = home.facts_dir() / 'loom.jsonl'
+
+    def line(fact):
+        obj = fact.row()
+        payload = obj.pop('data')
+        obj['data'] = payload
+        return (json.dumps(obj, separators=(',', ':')) + '\n').encode()
+
+    head = line(row(0, 'note', ident='head', data={'body': 'H' * 4300}))
+    middle = b''.join(line(fact) for fact in initial_rows())
+    renewal = line(row(7, 'router.renewed', data={'gen': 1, 'until': 10, 'padding': 'R' * 600}))
+    tail = line(row(8, 'note', data={'body': 'T' * 400}))
+    raw = head + middle + renewal + tail
+    path.write_bytes(raw)
+    Checkpointer(home).step(force=True)
+    data = {'body': ''}
+    data['body'] = 'T' * (len(renewal) - len(line(row(9, 'note', data=data))))
+    append = line(row(9, 'note', data=data))
+    assert len(append) == len(renewal)
+    with path.open('ab') as handle:
+        handle.write(append)
+    renewals.compact(home)
+    changed = path.read_bytes()
+    assert changed == head + middle + tail + append
+    assert changed != raw and len(changed) == len(raw)
+    assert changed[:4096] == raw[:4096] and changed[-256:] == raw[-256:]
+    with pytest.raises(Fallback, match='generation changed'):
+        load_views(home)
+    Checkpointer(home).step(force=True)
+    same_wishes(load_views(home)['wishes'].to_wishes(), full_views(home))
+
+
+def test_full_replay_rejects_replacement_after_the_reader_scan(tmp_path, monkeypatch):
+    """A replacement between LedgerReader.now and frontier capture must not
+    yield a frontier with the new file's head and the old file's offset."""
+    from brr.loom.runtime import checkpoint as cp
+    home = Home(tmp_path, install='aaaa')
+    write_rows(home, initial_rows() + [row(7, 'note', data={'body': 'T' * 500})])
+    path = home.facts_dir() / 'seed.jsonl'
+    real_now = LedgerReader.now
+
+    def swap(self, target):
+        view = real_now(self, target)
+        raw = path.read_bytes()
+        tmp = path.with_suffix('.tmp')
+        tmp.write_bytes(raw.replace(b'"kind":"wish"', b'"kind":"note"'))
+        tmp.replace(path)
+        return view
+
+    monkeypatch.setattr(LedgerReader, 'now', swap)
+    with pytest.raises(Fallback, match='file replaced during replay'):
+        cp._full_replay(home)
+    monkeypatch.undo()
+    rep = cp._full_replay(home)
+    facts, _frontier = cp.advance_scan(home, rep.frontier)
+    assert not facts and 'w-work' not in rep.wishes.to_wishes()
+
+
+def test_copied_home_keeps_generation_frontier_valid(tmp_path):
+    import shutil
+    from brr.loom.runtime.renewals import compact
+    home = Home(tmp_path / 'home', install='aaaa')
+    rows = initial_rows() + [
+        row(300 + i, 'router.renewed', by='loom:aaaa', ident=f'renew:{i}',
+            data={'install': 'aaaa', 'gen': 1, 'until': 100 + i}) for i in range(3)]
+    write_rows(home, rows, filename='loom.jsonl')
+    Checkpointer(home).step(force=True)
+    compact(home)
+    Checkpointer(home).step(force=True)
+    tokens = [p for p in home.facts_dir().iterdir() if p.name.endswith('.jsonl.gen')]
+    assert tokens, 'a product replacement records a generation token'
+    copy_root = tmp_path / 'backup'
+    shutil.copytree(home.root, copy_root)
+    backup = Home(copy_root, install='aaaa')
+    loaded = load_views(backup)
+    assert loaded['checkpoint']['tail_facts'] == 0
+    same_wishes(loaded['wishes'].to_wishes(), full_views(backup))
