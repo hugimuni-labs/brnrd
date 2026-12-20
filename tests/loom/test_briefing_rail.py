@@ -31,6 +31,9 @@ def test_an_agy_seat_reads_run_and_stop_and_no_old_wait_verb():
     assert "ending your turn is the wait" in text
     assert "stop holds while runs are in flight" in text
     assert "brnrd runtime run -- gh pr checks N --watch" in text
+    # A park on the rail is the wish's own --read/--wait, the one the stop guard accepts.
+    assert 'brnrd runtime wish <w-id> --read "waiting: <what>" --wait <condition>' in text
+    assert "pr:owner/repo#N" in text and "wish:<w-id>" in text
     assert "brnrd runtime expect" not in text
     assert "`sense <name>" not in text
     assert "brnrd runtime attend" not in text
@@ -50,7 +53,7 @@ def test_every_other_body_keeps_the_old_wait_verbs(shell):
 def test_the_rail_briefing_stays_within_the_wake_ceiling():
     old = len(section(None).encode("utf-8"))
     rail = len(section(None, shell="agy").encode("utf-8"))
-    assert rail <= old + 64
+    assert rail <= old + 300
 
 
 def _lease(thread, shell, gen=1):

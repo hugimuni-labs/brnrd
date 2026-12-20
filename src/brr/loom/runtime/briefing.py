@@ -35,8 +35,10 @@ RAIL_WAIT = (
     "`--stop <id>`), and ending your turn is the wait: stop holds while runs are in flight and returns on the first "
     "run ending, letter or deadline, reporting ended runs (exit, last 5 lines, log). A CI watch is "
     "`brnrd runtime run -- gh pr checks N --watch`; a timer is `brnrd runtime run -- sleep 3600`. Heavy commands "
-    "queue, 4 at most in flight. Runs survive a molt; the boundary lists them as `runs:`. Old verbs (`expect`, "
-    "`sense`, `job`, `attend`) stay aliases for one release; this body does not use them.\n"
+    "queue, 4 at most in flight. Runs survive a molt; the boundary lists them as `runs:`. A park is the wish's "
+    "own: `brnrd runtime wish <w-id> --read \"waiting: <what>\" --wait <condition>` (`pr:owner/repo#N`, "
+    "`letter:<id>`, `at:<when>`, `wish:<w-id>`); the stop guard accepts it and a met condition wakes you. Old "
+    "verbs (`expect`, `sense`, `job`, `attend`) stay aliases for one release; this body does not use them.\n"
 )
 
 BRIEFING = f"""You hold this seat between letters. A wake returns you to work you already own.
