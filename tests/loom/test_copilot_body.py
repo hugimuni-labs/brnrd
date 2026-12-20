@@ -393,10 +393,10 @@ def _usage(tmp_path, monkeypatch, *, copilot_home=None, token=None, config=None,
     return json.loads(result.stdout)
 
 
-def test_usage_is_unmetered_when_signed_in_by_token(tmp_path, monkeypatch):
+def test_usage_reports_silent_probe_when_signed_in_by_token(tmp_path, monkeypatch):
     usage = _usage(tmp_path, monkeypatch, token="person-token")
-    assert usage["state"] == "unmetered" and usage["windows"] == []
-    assert "no active AI credit entitlement" in usage["reason"]
+    assert usage["windows"] == [] and "state" not in usage
+    assert "no usable reading" in usage["error"]
 
 
 def test_usage_reports_not_signed_in(tmp_path, monkeypatch):
@@ -405,9 +405,9 @@ def test_usage_reports_not_signed_in(tmp_path, monkeypatch):
     assert "state" not in usage and usage["error"] == "Copilot is not signed in: run copilot login"
 
 
-def test_usage_reads_unparsable_config_as_unmetered(tmp_path, monkeypatch):
+def test_usage_can_probe_with_unparsable_config(tmp_path, monkeypatch):
     usage = _usage(tmp_path, monkeypatch, config="not json")
-    assert usage["state"] == "unmetered" and usage["windows"] == []
+    assert usage["windows"] == [] and "no usable reading" in usage["error"]
 
 
 def test_signed_in_three_states(tmp_path):
@@ -431,12 +431,16 @@ def test_signed_in_three_states(tmp_path):
     assert copilot_body.signed_in(env={"COPILOT_HOME": str(copilot_home)}) is True
 
 
-def test_usage_reads_account_quota(tmp_path, monkeypatch):
+@pytest.mark.parametrize("unlimited", [False, True])
+def test_usage_reads_account_quota(tmp_path, monkeypatch, unlimited):
+    from brr.loom.runtime import snapshot, tanks, usage
+    from brr.loom.runtime.config import load_config
+    from brr.loom.runtime.home import Home
     reset = "2099-01-01T00:00:00Z"
     result = {"quotaSnapshots": {
         "chat": {"tokenBasedBilling": True, "hasQuota": True, "entitlementRequests": 200,
-                 "isUnlimitedEntitlement": False,
-                 "usedRequests": 0, "remainingPercentage": 99.8, "resetDate": reset},
+                 "isUnlimitedEntitlement": unlimited,
+                 "usedRequests": 0, "remainingPercentage": 2, "resetDate": reset},
         "completions": {"entitlementRequests": 9000},
         "premium_interactions": {"entitlementRequests": 0},
     }}
@@ -453,11 +457,33 @@ sys.stdout.buffer.write(b"Content-Length: %d\\r\\n\\r\\n" % len(response) + resp
 sys.stdout.buffer.flush()
 sys.stdin.buffer.read()
 """
-    payload = _usage(tmp_path, monkeypatch, token="person-token", program=stub)
-    assert payload["windows"] == [{
-        "name": "month", "left_pct": 99.8, "ai_credit_total": 200,
-        "resets_at": "2099-01-01T00:00:00+00:00",
+    _usage(tmp_path, monkeypatch, token="person-token", program=stub)
+    home = Home(tmp_path)
+    path = tmp_path / "loom" / "usage" / "copilot.json"
+    usage._refresh(path, BODY / "usage")
+    reading = json.loads(path.read_text())
+    row, = snapshot._fuel(home, {}, 3)
+    if unlimited:
+        assert row["state"] == "unmetered" and row["gauges"] == []
+        assert "unlimited chat entitlement" in row["reason"]
+        return
+
+    assert row["state"] == "ok"
+    assert row["gauges"] == [{
+        "window": "month", "left_pct": 2, "ai_credit_total": 200,
+        "resets_at": snapshot._iso(reset),
     }]
+    assert tanks.dry_windows(home, "copilot", reading, load_config(home.root)) == []
+
+    for program in ("exit 0", "printf 'malformed reply'"):
+        (tmp_path / "copilot").write_text(f"#!/bin/sh\n{program}\n")
+        path.with_suffix(".lock").write_text("")
+        usage._refresh(path, BODY / "usage")
+        stale, = snapshot._fuel(home, {}, 3)
+        assert stale["state"] == "stale"
+        assert stale["gauges"] == row["gauges"]
+        assert stale["read_at"] == row["read_at"]
+        assert "≈4 / 200 AI credits left" in usage.shell_fuels(home)["copilot"]
 
 
 @pytest.mark.parametrize("override", [

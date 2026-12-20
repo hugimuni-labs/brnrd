@@ -3,7 +3,7 @@ import json
 import time
 
 from brr.copilot_body import find_binary, signed_in
-from brr.copilot_quota import account_quota, credit_window
+from brr.copilot_quota import account_quota, credit_window, unlimited_entitlement
 from brr.loom.runtime.usage import print_windows
 
 exe = find_binary()
@@ -11,7 +11,11 @@ if not exe:
     print_windows([], state="unmetered", reason="Copilot CLI unavailable")
 elif signed_in() is False:
     print_windows([], error="Copilot is not signed in: run copilot login")
-elif window := credit_window(account_quota(exe), time.time()):
-    print(json.dumps({"windows": [window]}))
 else:
-    print_windows([], state="unmetered", reason="Copilot returned no active AI credit entitlement")
+    quota = account_quota(exe)
+    if window := credit_window(quota, time.time()):
+        print(json.dumps({"windows": [window]}))
+    elif unlimited_entitlement(quota):
+        print_windows([], state="unmetered", reason="Copilot reports an unlimited chat entitlement")
+    else:
+        print_windows([], error="Copilot account quota probe returned no usable reading")

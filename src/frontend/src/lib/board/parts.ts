@@ -112,7 +112,9 @@ const PART_ONLY = new Set([
 export function headerFuel(fuel: Fuel[] | undefined): string {
 	return (fuel ?? [])
 		.map((f) => {
-			const gauges = (f.gauges ?? []).map((g) => `${g.window} ${g.left_pct}%`).join(' ');
+			const gauges = (f.gauges ?? [])
+				.map((g) => (g.ai_credit_total ? `${gaugeBalance(g)} left` : `${g.window} ${g.left_pct}%`))
+				.join(' ');
 			const word =
 				(f.tank === 'key' ? keyFuelWords(f.spent_usd, f.cap_usd) : '') ||
 				gauges ||

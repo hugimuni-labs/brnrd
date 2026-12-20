@@ -206,6 +206,7 @@ def _fuel(home: Home, cores: dict[str, list[str]], floor: float, facts=None) -> 
     collector's reason for hover. A failed probe that kept its last good
     windows shows them as stale with their own read_at.
     """
+    from . import tanks
     from .config import initiative_share, load_config
     from .tick_inputs import read_json
     from .usage import (FAILS, UNMETERED, _SHELL_NAME, _past_reset, collector_failed,
@@ -246,7 +247,7 @@ def _fuel(home: Home, cores: dict[str, list[str]], floor: float, facts=None) -> 
             continue
         state = ("stale" if failed or _past_reset(payload, now)
                  else "credits" if on_credits(home, shell, payload, config, now, facts=facts)
-                 else "dry" if any(g["left_pct"] <= floor for g in gauges) else "ok")
+                 else "dry" if any(tanks.below_seat_floor(g, floor) for g in gauges) else "ok")
         share = initiative_share(home.root, shell)
         found.append({"shell": shell, "state": state, "gauges": gauges, **known,
                       **({"error": error_words(payload) or FAILS} if failed else {}),
@@ -254,7 +255,6 @@ def _fuel(home: Home, cores: dict[str, list[str]], floor: float, facts=None) -> 
                       **({"pace": pace} if pace else {}),
                       **({"initiative_share": share} if share != 100 else {}),
                       **({"cores": cores[shell]} if cores.get(shell) else {})})
-    from . import tanks
     try:
         key = tanks.key_spend_row(home, "claude", config, now, facts=facts)
     except (OSError, ValueError, KeyError, TypeError):

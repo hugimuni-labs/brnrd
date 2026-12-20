@@ -75,6 +75,16 @@ def account_quota(exe, *, timeout=8):
             pass
 
 
+def unlimited_entitlement(result):
+    """Recognize an explicit unlimited chat entitlement."""
+    try:
+        chat = result["quotaSnapshots"]["chat"]
+        flags = (chat.get("isUnlimitedEntitlement", False), chat.get("unlimited", False))
+        return all(type(flag) is bool for flag in flags) and any(flags)
+    except (KeyError, TypeError, AttributeError):
+        return False
+
+
 def credit_window(result, now):
     """Use only the finite, active token-billed chat entitlement."""
     try:
