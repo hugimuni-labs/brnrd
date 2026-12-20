@@ -4,11 +4,8 @@ import re
 
 from .home import notice_id
 
-# The legacy wait writer included either the recorded merge SHA or the forge URL.
-_MERGED = re.compile(
-    r"(?P<pr>pr:[\w.-]+/[\w.-]+#\d+) merged "
-    r"(?:\((?P<sha>[0-9a-f]{8,40})\)|at \S+: https://github\.com/\S+)"
-)
+# URL-only notices carry no revision evidence.
+_MERGED = re.compile(r"(?P<pr>pr:[\w.-]+/[\w.-]+#\d+) merged \((?P<sha>[0-9a-f]{8,40})\)")
 
 
 def covered(wish, read, outcome, facts):
@@ -37,7 +34,7 @@ def covered(wish, read, outcome, facts):
             verified = re.fullmatch(rf"{re.escape(repo)}#{number} merged at ([0-9a-f]{{8}})(?:, .* as CI says)?",
                                     result.get("verified") or "")
             sha = verified[1] if verified else ""
-        if sha and (not match["sha"] or sha[:8] == match["sha"][:8]):
+        if sha and sha[:8] == match["sha"][:8]:
             return True
     return False
 

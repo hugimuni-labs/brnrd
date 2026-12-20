@@ -9,7 +9,7 @@ from brr.loom.runtime.conditions import signal_unread
 from brr.loom.runtime.home import notice_id
 from brr.loom.runtime.ledger import LedgerView
 from brr.loom.runtime.project import fold
-from brr.loom.runtime.waits import subject
+from brr.loom.runtime.waits import _leaf, subject
 
 
 @pytest.mark.parametrize("view", [list, LedgerView])
@@ -57,12 +57,17 @@ def test_merge_reminders_survive_replay_with_their_own_proof(view, tmp_path):
     deliver("partial")
     deliver("unchecked", verified=False)
     newer = park("fuel")
+    legacy = park("fuel")
 
-    retired = {notice(fuel), notice(duplicate, f"{pr} merged (7996575c)")}
+    resolved = _leaf(pr, None, {"wait": {"on": pr}}, [], {},
+                     {pr: {"state": "merged", "merge_commit": "7996575c" + "0" * 32}},
+                     datetime(2026, 12, 21, tzinfo=timezone.utc))
+    assert resolved == (f"{pr} merged (7996575c)", True)
+    retired = {notice(fuel, resolved[0]), notice(duplicate, resolved[0])}
     visible = {
         notice(watch, f"{pr} came first: {merged}"),
-        notice(partial), notice(unchecked), notice(wrong_sha, f"{pr} merged (12345678)"),
-        notice(newer),
+        notice(partial, resolved[0]), notice(unchecked, resolved[0]), notice(wrong_sha, f"{pr} merged (12345678)"),
+        notice(newer, resolved[0]), notice(legacy),
     }
 
     ledger = tmp_path / "ledger.json"
