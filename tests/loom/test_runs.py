@@ -67,6 +67,7 @@ def test_run_starts_detached_records_the_run_and_reports_its_exit(ledger, tmp_pa
     assert fact.id == f"run:{rid}" and fact.by == f"strand:{seat.name}"
     assert fact.data["thread"] == "work" and fact.data["pid"] == pid
     assert fact.data["name"] == "demo"
+    assert fact.data.get("identity") and runs.read_meta(home, rid).get("identity") == fact.data["identity"]
     assert os.getsid(pid) == pid, "the run is not in its own session"
     try:
         wait_until(lambda: "hello run" in Path(info["log"]).read_text(), 10, "no output")
@@ -783,10 +784,13 @@ def test_a_reused_pgid_never_reads_as_running_and_stop_never_signals_a_stranger(
     seat = _seat(home, seat, monkeypatch)
     decoy = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
                              start_new_session=True)
-    # The kernel's start time cannot be read under a sandbox that forbids ps; give the
-    # pid the identity a reused number would carry now.
-    monkeypatch.setattr(jobs, "identity", lambda pid: "now-other-run" if pid == decoy.pid else "", raising=False)
     try:
+        real_ident = jobs.identity(decoy.pid)
+        assert real_ident, "the start identity must be readable without a subprocess"
+        assert jobs.alive(decoy.pid, real_ident)
+        # Give the pid the identity a reused number would carry now.
+        monkeypatch.setattr(jobs, "identity",
+                            lambda pid: "now-other-run" if pid == decoy.pid else "", raising=False)
         assert jobs.alive(decoy.pid, "now-other-run")
         assert not jobs.alive(decoy.pid, "when-this-run-started")
         folder = home.root / "loom" / "jobs" / "r-reeeeeee"

@@ -95,6 +95,47 @@ def main(argv):
         return refuse("job", exc)
 
 
+_DARWIN_PROC = None
+
+
+def _darwin_identity(pid: int) -> str:
+    """The process start time from libproc, with no subprocess: ps is blocked in a sandbox."""
+    import ctypes
+    import ctypes.util
+    global _DARWIN_PROC
+    if _DARWIN_PROC is None:
+        class _BsdInfo(ctypes.Structure):
+            _fields_ = [
+                ("pbi_flags", ctypes.c_uint32), ("pbi_status", ctypes.c_uint32),
+                ("pbi_xstatus", ctypes.c_uint32), ("pbi_pid", ctypes.c_uint32),
+                ("pbi_ppid", ctypes.c_uint32), ("pbi_uid", ctypes.c_uint32),
+                ("pbi_gid", ctypes.c_uint32), ("pbi_ruid", ctypes.c_uint32),
+                ("pbi_rgid", ctypes.c_uint32), ("pbi_svuid", ctypes.c_uint32),
+                ("pbi_svgid", ctypes.c_uint32), ("rfu_1", ctypes.c_uint32),
+                ("pbi_comm", ctypes.c_char * 16), ("pbi_name", ctypes.c_char * 32),
+                ("pbi_nfiles", ctypes.c_uint32), ("pbi_pgid", ctypes.c_uint32),
+                ("pbi_pjobc", ctypes.c_uint32), ("e_tdev", ctypes.c_uint32),
+                ("e_tpgid", ctypes.c_uint32), ("pbi_nice", ctypes.c_int32),
+                ("pbi_start_tvsec", ctypes.c_uint64), ("pbi_start_tvusec", ctypes.c_uint64),
+            ]
+        try:
+            lib = ctypes.CDLL(ctypes.util.find_library("proc") or "/usr/lib/libproc.dylib")
+            lib.proc_pidinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64,
+                                         ctypes.c_void_p, ctypes.c_int]
+            lib.proc_pidinfo.restype = ctypes.c_int
+        except (OSError, AttributeError):
+            lib = None
+        _DARWIN_PROC = (lib, _BsdInfo)
+    lib, info_type = _DARWIN_PROC
+    if lib is None:
+        return ""
+    info = info_type()
+    got = lib.proc_pidinfo(pid, 3, 0, ctypes.byref(info), ctypes.sizeof(info))
+    if got != ctypes.sizeof(info):
+        return ""
+    return f"darwin:{info.pbi_start_tvsec}:{info.pbi_start_tvusec}"
+
+
 def identity(pid: int) -> str:
     """A start identity for ``pid`` that changes when the kernel reuses the number.
 
@@ -105,6 +146,8 @@ def identity(pid: int) -> str:
             return "linux:" + fields[19].decode()
         except (OSError, IndexError, ValueError):
             return ""
+    if sys.platform == "darwin":
+        return _darwin_identity(pid)
     try:
         out = subprocess.run(
             ["ps", "-ww", "-p", str(pid), "-o", "lstart="],
