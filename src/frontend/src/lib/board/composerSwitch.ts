@@ -47,3 +47,107 @@ export function switchLabel(s: DeskSwitch): string {
 export function composerPlaceholder(s: DeskSwitch | null): string {
 	return s?.pressed ? `write to ${s.thread}…` : 'write to brnrd…';
 }
+
+// The body side of the same pill: who is awake on the open thread, on which tank and how much fuel is left, and
+// the choices a press switches to. A choice the read cannot prove runnable is listed and marked, never offered.
+import { keyFuelWords } from '../loomSnapshot.ts';
+
+export type SwitchFuel = {
+	shell?: string;
+	state?: string;
+	error?: string;
+	reason?: string;
+	gauges?: { window?: string; left_pct?: number }[];
+	tank?: string;
+	spent_usd?: number;
+	cap_usd?: number;
+};
+
+export type SwitchChoice = {
+	choice: string;
+	shell: string;
+	fuel: string;
+	runnable: boolean;
+	why?: string;
+};
+
+export function choiceShell(choice: string): string {
+	const bare = String(choice ?? '').replace(/@[^/@]+$/u, '');
+	const cut = bare.indexOf('/');
+	return (cut < 0 ? bare : bare.slice(0, cut)).trim();
+}
+
+export function choiceTank(choice: string): string {
+	const at = String(choice ?? '').lastIndexOf('@');
+	return at > 0 ? String(choice).slice(at + 1) : '';
+}
+
+function gaugeWords(row: SwitchFuel): string {
+	const gauges = (row.gauges ?? []).filter((g) => typeof g.left_pct === 'number');
+	if (gauges.length)
+		return gauges.map((g) => `${g.window ?? 'fuel'} ${g.left_pct}% left`).join(' · ');
+	if (row.state === 'unmetered') return 'no usage readout';
+	return row.error || 'fuel unknown';
+}
+
+export function switchChoices(
+	bodies: string[] | undefined,
+	fuel: SwitchFuel[] | undefined
+): SwitchChoice[] {
+	const key = (fuel ?? []).find((row) => row.tank === 'key');
+	return (bodies ?? []).map((choice) => {
+		const shell = choiceShell(choice);
+		const tank = choiceTank(choice);
+		if (tank === 'key') {
+			const dry = key?.state === 'dry' || key?.state === 'error';
+			const words = key ? keyFuelWords(key.spent_usd, key.cap_usd) : '';
+			return {
+				choice,
+				shell,
+				fuel: words,
+				runnable: !!key && !dry,
+				...(key ? {} : { why: 'no key configured' }),
+				...(dry ? { why: key?.error || 'key cap reached' } : {})
+			};
+		}
+		const row = (fuel ?? []).find((r) => r.shell === shell && r.tank !== 'key');
+		if (!row) return { choice, shell, fuel: 'unproven', runnable: false, why: 'unproven' };
+		const blocked = row.state === 'dry' || row.state === 'error';
+		return {
+			choice,
+			shell,
+			fuel: gaugeWords(row),
+			runnable: !blocked,
+			...(blocked ? { why: row.error || row.state || 'cannot run' } : {})
+		};
+	});
+}
+
+export function awakeWords({
+	seat,
+	strands,
+	fuel
+}: {
+	seat?: string;
+	strands?: { body?: string; state?: string }[];
+	fuel?: SwitchFuel[];
+}): { body: string; live: boolean; words: string } {
+	const last = strands?.length ? strands[strands.length - 1] : undefined;
+	const live = !!last && (last.state === 'working' || last.state === 'holding');
+	const body = (live ? last?.body : undefined) || seat || last?.body || '';
+	if (!body) return { body: '', live, words: '' };
+	const tank = choiceTank(body);
+	const row =
+		tank === 'key'
+			? fuel?.find((r) => r.tank === 'key')
+			: fuel?.find((r) => r.shell === choiceShell(body) && r.tank !== 'key');
+	const fuelWords =
+		tank === 'key'
+			? row
+				? `on the key · ${keyFuelWords(row.spent_usd, row.cap_usd)}`
+				: 'on the key'
+			: row
+				? gaugeWords(row)
+				: '';
+	return { body, live, words: [engineWord(body) || body, fuelWords].filter(Boolean).join(' · ') };
+}

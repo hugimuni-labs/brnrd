@@ -238,6 +238,23 @@ def test_with_no_wall_a_mark_is_recorded_and_never_required(walled, monkeypatch)
     assert [m["reach"] for _, m in _marks(home) if m] == ["look"]
 
 
+def test_mcp_tools_take_the_one_shot_mark_on_a_body_with_no_wall(walled, monkeypatch):
+    """An MCP tool reaches a service from every body: with the marks switch on, a body
+    without a wall still needs the one-shot mark for mcp__ calls, and only for them."""
+    home, place = walled
+    monkeypatch.delenv(mark.WALL)
+    monkeypatch.setenv(mark.MARKS, "1")
+    out = _out(jack.execute("pre", place, _tool("mcp__docs__update", ref={})))
+    assert out["permissionDecision"] == "deny" and "brnrd runtime mark" in out["permissionDecisionReason"]
+    assert mark.main(["change · the Docs page · l-5 · restore the version", "--room", str(place)]) == 0
+    assert jack.execute("pre", place, _tool("mcp__docs__update", ref={})) == ""
+    # One shot: the next MCP call needs its own.
+    assert _out(jack.execute("pre", place, _tool("mcp__docs__update", ref={})))["permissionDecision"] == "deny"
+    # The wall's other rules still need a wall of their own.
+    assert jack.execute("pre", place, _tool("Write", file_path=str(Path.home() / ".zshrc"), content="x")) == ""
+    assert jack.execute("pre", place, _tool("WebFetch", url="https://example.com", prompt="p")) == ""
+
+
 def test_a_call_the_wall_stopped_hears_how_to_cross(walled):
     home, place = walled
     hit = json.loads(_bash("touch ~/x"))

@@ -474,7 +474,7 @@ def body_lines(home, facts, strand: str | None) -> list[str]:
     can_run = menu_line(home, facts=facts)
     if can_run:
         lines.append(can_run)
-    fuel = fuels(home, shell)
+    fuel = fuels(home, shell, facts)
     if fuel:
         lines.append(fuel)
     lines.append('to switch: brnrd runtime molt --carry <file> --body <shell[/core][@tank]> --reason "<why>"')
@@ -488,7 +488,8 @@ def _body(argv: list[str]) -> int:
     try:
         room = _room(args.room)
         home = home_of_room(room)
-        lines = body_lines(home, read_facts(home), strand_of_room(room))
+        from .ledger import shared_reader
+        lines = body_lines(home, shared_reader(home).now(home), strand_of_room(room))
     except (PortError, ValueError, OSError) as exc:
         return refuse("body", exc)
     sys.stdout.write("\n".join(lines) + "\n")

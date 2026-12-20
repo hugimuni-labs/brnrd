@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { slashChoices } from '../slash.ts';
 	import { threadColour } from '../text.ts';
 	import { board } from './board.svelte.ts';
 	import Mark from '../../Mark.svelte';
@@ -6,7 +7,13 @@
 	import DraftComments from './DraftComments.svelte';
 	import Face from './Face.svelte';
 	import { tick, untrack } from 'svelte';
-	import { composerPlaceholder, deskSwitch, switchLabel } from '../composerSwitch.ts';
+	import {
+		awakeWords,
+		composerPlaceholder,
+		deskSwitch,
+		switchChoices,
+		switchLabel
+	} from '../composerSwitch.ts';
 	// One write box on the screen at every width (board-lens, his rule 1): it always says "to brnrd" and never follows
 	// the screen. `thread` is set where the box stands under a thread (a phone's sheet, or a narrow desktop's thread
 	// column): there the thread's dot is lit until he drops it. What a message is about is a dot (rule 2): a stub and
@@ -50,6 +57,18 @@
 			strands: openThreadInfo?.strands
 		})
 	);
+	// The switch on the pill: who is awake on the open thread, on which fuel, how much is left, and one press on a
+	// choice sends /wake <body> to that thread (the loom answers it, awake or not).
+	let switchOpen = $state(false);
+	const choices = $derived(switchChoices(b.model?.bodies?.choices, b.model?.fuel));
+	const awake = $derived(
+		awakeWords({
+			seat: openThreadInfo?.seat,
+			strands: openThreadInfo?.strands,
+			fuel: b.model?.fuel
+		})
+	);
+	const switchLine = $derived(awake.words || 'body');
 	const callLine = (wish: string | null) =>
 		wish ? b.lists.asks.find(({ call }) => call.wish === wish)?.call.line : undefined;
 	// What the dot is on, in words for a screen reader and the x's title only: never a row on the screen.
@@ -66,10 +85,48 @@
 	// A dot that stands on something in the chat (a message, an ask, a delivery), not on a thread's title: its line
 	// runs down the chat's gutter into the box's left edge, and on a phone the box takes the full width for it.
 	const pointed = $derived(!!(b.replying || answering || b.armed));
+	let slashOpen = $state(false);
+	let slashIndex = $state(-1);
+	const suggestions = $derived(slashOpen && !answering ? slashChoices(text, b.model?.bodies) : []);
 	const typed = (value: string) => {
+		slashIndex = -1;
+		slashOpen = true;
 		b.force = false;
 		b.typeDraft(value, thread);
 		if (b.draft.includes('&') && !b.beads) void b.wantBeads();
+	};
+	const complete = (choice: string) => {
+		const more = !choice.includes(' ');
+		typed(choice + (more ? ' ' : ''));
+		slashOpen = more;
+		void tick().then(() => {
+			const box = page ? pageTa : ta;
+			box?.focus();
+			box?.setSelectionRange(box.value.length, box.value.length);
+		});
+	};
+	const slashKey = (e: KeyboardEvent) => {
+		if (!suggestions.length || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) return false;
+		if (e.key === 'Escape') slashOpen = false;
+		else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+			const count = suggestions.length;
+			slashIndex =
+				e.key === 'ArrowDown'
+					? (slashIndex + 1) % count
+					: slashIndex <= 0
+						? count - 1
+						: slashIndex - 1;
+			void tick().then(() =>
+				(page ? paged : area)
+					?.querySelector('[data-slash-active]')
+					?.scrollIntoView({ block: 'nearest' })
+			);
+		} else if ((e.key === 'Tab' && !e.shiftKey) || (e.key === 'Enter' && slashIndex >= 0)) {
+			complete(suggestions[slashIndex] ?? suggestions[0]);
+		} else return false;
+		e.preventDefault();
+		e.stopPropagation();
+		return true;
 	};
 	let expanded = $state(false);
 	// The shelf holds the stashed messages only. The one in the box is saved too, after a pause, but listing it there
@@ -321,6 +378,24 @@
 	});
 </script>
 
+{#snippet slashMenu(id: string)}
+	{#if suggestions.length}
+		<div class="slash-menu" {id} aria-label="Command suggestions" role="listbox">
+			{#each suggestions as choice, i (choice)}
+				<button
+					type="button"
+					id={id + '-' + i}
+					role="option"
+					aria-selected={slashIndex === i}
+					data-slash-active={slashIndex === i ? '' : undefined}
+					onpointerdown={(e) => e.preventDefault()}
+					onclick={() => complete(choice)}>{choice}</button
+				>
+			{/each}
+		</div>
+	{/if}
+{/snippet}
+
 <div
 	class="write-area"
 	bind:this={area}
@@ -332,6 +407,7 @@
 		}
 	}}
 >
+	{#if !page}{@render slashMenu('say-slash')}{/if}
 	{#if freshCard && !thread}
 		<div class="fresh" data-fresh={freshCard.call.wish}>
 			<CallCard
@@ -486,21 +562,57 @@
 						}
 					: undefined}>to brnrd</label
 			>
-			{#if toSwitch}<button
-					type="button"
-					class="to-thread"
-					aria-pressed={toSwitch.pressed}
-					style:--t={threadColour(toSwitch.thread)}
-					title={toSwitch.pressed
-						? 'Press again to write to brnrd'
-						: 'Write to ' + toSwitch.thread + ' only'}
-					disabled={b.enqueuing}
-					onclick={() => {
-						if (toSwitch.pressed) b.dropAbout();
-						else b.talkAbout(toSwitch.thread);
-						ta?.focus();
-					}}>{switchLabel(toSwitch)}</button
-				>{/if}
+			{#if toSwitch}<span class="to-switch">
+					<button
+						type="button"
+						class="to-thread"
+						aria-pressed={toSwitch.pressed}
+						style:--t={threadColour(toSwitch.thread)}
+						title={toSwitch.pressed
+							? 'Press again to write to brnrd'
+							: 'Write to ' + toSwitch.thread + ' only'}
+						disabled={b.enqueuing}
+						onclick={() => {
+							if (toSwitch.pressed) b.dropAbout();
+							else b.talkAbout(toSwitch.thread);
+							ta?.focus();
+						}}>{switchLabel(toSwitch)}</button
+					><button
+						type="button"
+						class="to-body"
+						aria-haspopup="menu"
+						aria-expanded={switchOpen}
+						title={awake.words
+							? `Awake here: ${awake.words}. Change the body`
+							: 'Change the body on this thread'}
+						disabled={b.enqueuing}
+						onclick={() => (switchOpen = !switchOpen)}>{switchLine}</button
+					>
+					{#if switchOpen}
+						<div class="body-menu" role="menu" aria-label={`Switch the body on ${toSwitch.thread}`}>
+							{#each choices as c (c.choice)}
+								<button
+									type="button"
+									role="menuitem"
+									class="body-choice"
+									data-choice={c.choice}
+									data-runnable={c.runnable ? 'true' : 'false'}
+									disabled={!c.runnable || b.enqueuing}
+									title={c.runnable
+										? `Switch ${toSwitch.thread} to ${c.choice}`
+										: `cannot run: ${c.why ?? 'unproven'}`}
+									onclick={() => {
+										switchOpen = false;
+										void b.switchBody(toSwitch.thread, c.choice);
+									}}
+									><span>{c.choice}</span><span class="body-fuel"
+										>{c.runnable ? c.fuel : `cannot run: ${c.why ?? 'unproven'}`}</span
+									></button
+								>
+							{/each}
+						</div>
+					{/if}
+				</span>{/if}
 		</span>
 		<input
 			type="file"
@@ -541,6 +653,11 @@
 					></span
 				>{/if}<textarea
 				id="say"
+				aria-autocomplete="list"
+				aria-controls={!page && suggestions.length ? 'say-slash' : undefined}
+				aria-activedescendant={suggestions[slashIndex] && slashIndex >= 0 && !page
+					? 'say-slash-' + slashIndex
+					: undefined}
 				aria-describedby={about ? 'about-what' : undefined}
 				rows="1"
 				bind:this={ta}
@@ -557,6 +674,7 @@
 				oninput={(e) => typed(e.currentTarget.value)}
 				onpaste={paste}
 				onkeydown={(e) => {
+					if (e.isComposing || e.keyCode === 229 || slashKey(e)) return;
 					if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
 						e.preventDefault();
 						b.send(thread);
@@ -664,6 +782,11 @@
 				</div>
 				<textarea
 					id="say-page"
+					aria-autocomplete="list"
+					aria-controls={suggestions.length ? 'say-page-slash' : undefined}
+					aria-activedescendant={suggestions[slashIndex] && slashIndex >= 0
+						? 'say-page-slash-' + slashIndex
+						: undefined}
 					class="wp-text"
 					aria-label="write to brnrd"
 					bind:this={pageTa}
@@ -671,11 +794,13 @@
 					placeholder="write…"
 					oninput={(e) => typed(e.currentTarget.value)}
 					onkeydown={(e) => {
+						if (e.isComposing || e.keyCode === 229 || slashKey(e)) return;
 						if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
 							e.preventDefault();
 							void pageSend();
 						}
 					}}></textarea>
+				{@render slashMenu('say-page-slash')}
 				<div class="wp-foot">
 					<span
 						>{text.length.toLocaleString('en')} characters{#if b.sendError}
@@ -694,6 +819,23 @@
 </div>
 
 <style>
+	.slash-menu {
+		max-height: 10rem;
+		overflow: auto;
+		display: grid;
+	}
+	.slash-menu button {
+		text-align: left;
+		padding: 0.4rem 0.65rem;
+		overflow-wrap: anywhere;
+	}
+	.slash-menu button:hover,
+	.slash-menu button:focus-visible,
+	.slash-menu button[data-slash-active] {
+		background: Highlight;
+		color: HighlightText;
+	}
+
 	.outbox {
 		max-height: 25dvh;
 		overflow-y: auto;

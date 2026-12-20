@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { INSTALL_LINE } from './install';
+	import { INSTALL_LINE, INSTALL_NPM } from './install';
 	import { resolve } from '$app/paths';
 	import MessengerDoors from './MessengerDoors.svelte';
 	import PairingCommand from './PairingCommand.svelte';
@@ -370,7 +370,7 @@
 						>
 					</div>
 					<p class="mt-1 font-mono text-[11px] text-ink-mute">
-						or <code class="text-stone-400">npm install -g brnrd</code>, the same installer
+						or <code class="text-stone-400">{INSTALL_NPM}</code>, the same installer
 					</p>
 				</li>
 

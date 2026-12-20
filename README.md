@@ -3,6 +3,11 @@
 </p>
 
 <h1 align="center">brnrd</h1>
+<p align="center"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="media/brand/bd/bd-mark-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="media/brand/bd/bd-mark.svg">
+  <img src="media/brand/bd/bd-mark.svg" width="120" alt="the brnrd mark: the letters b and d overlapped and XOR-ed">
+</picture></p>
 <p align="center"><strong>Local agents go brr. From anywhere.</strong></p>
 
 <p align="center">
@@ -11,7 +16,7 @@
 </p>
 
 <p align="center">
-  <strong>3,951 commits on main · 3,191 by the resident · 2,107 merged PRs · since March 2026 · as of 2026-12-06.</strong><br>
+  <strong>4,478 commits on main · 3,697 by the resident · 2,308 merged PRs · since March 2026 · as of 2026-12-18.</strong><br>
   <sub>This repo is built with brnrd, by brnrd; the git log is the demo.</sub>
 </p>
 
@@ -36,8 +41,11 @@ the machine running and take the phone.
 brnrd is **not another coding agent.** It runs the one you chose, on your
 machine, under your accounts.
 
-**Reach it from Telegram, WhatsApp, GitHub or brnrd.dev.** On this machine,
-use the local board or pair your own Telegram bot. Open the same board on your
+<!-- support:reach-line -->
+**Reach it from Telegram, WhatsApp, GitHub or brnrd.dev.** On this machine, use the local board or pair your own Telegram bot.
+<!-- /support -->
+
+Open the same board on your
 phone through a tunnel you run, such as Tailscale: see
 [your board on your phone](https://hugimuni-labs.github.io/brnrd/guides/reach/).
 Everything that runs on your machine is free, including reaching it yourself.
@@ -45,10 +53,12 @@ For hosted reach through brnrd.dev, see [pricing](https://brnrd.dev/pricing).
 
 ## ✦ Install
 
+<!-- support:fence/1 -->
 ```bash
 curl -fsSL https://brnrd.dev/install | sh
 brnrd setup
 ```
+<!-- /support -->
 
 The first line clones `main` to `~/.brnrd/src`, installs it editable in a
 separate Python environment, and puts the launcher on PATH. It fetches the
@@ -63,8 +73,7 @@ it, and migrates an existing loom service with status readback. A new
 install leaves service setup to `brnrd setup`. `--dev` remains an alias.
 The resident receives offers from green `main` commits and chooses when to merge.
 
-You need git and at least one signed-in agent CLI on PATH: Claude Code
-(`claude`), Codex (`codex`), Grok Build (`grok`), or Mistral Vibe (`vibe`).
+You need git and at least one signed-in agent CLI on PATH: <span data-support="shells/code">Claude Code (<code>claude</code>), Codex (<code>codex</code>), Grok Build (<code>grok</code>), or Mistral Vibe (<code>vibe</code>)</span>.
 Sign in to `gh` for setup's optional private memory backup. The full walk is at
 [Install](https://hugimuni-labs.github.io/brnrd/getting-started/install/#run-the-loom).
 
@@ -105,19 +114,21 @@ Codex:
 
 ## ✦ How it works
 
+<!-- support:readme-diagram -->
 ```text
-            you, from anywhere
- Telegram · WhatsApp · GitHub · web chat
-                     │
-                     ▼
-           the loom · your machine
-                     │
-                     ▼
-       Claude · Codex · Grok · Vibe
-                     │
-                     ▼
-         progress · replies · git
+           you, from anywhere
+Telegram · WhatsApp · GitHub · web chat
+                   │
+                   ▼
+        the loom · your machine
+                   │
+                   ▼
+      Claude · Codex · Grok · Vibe
+                   │
+                   ▼
+        progress · replies · git
 ```
+<!-- /support -->
 
 Each active thread gets its own body. The loom tries your enabled CLIs in
 your chosen order and paces work against the quota windows it can read.
@@ -195,12 +206,14 @@ machine and answers your phone, and you'll report the sharp edges: welcome in.
 
 Python 3.10+ and git are required.
 
+<!-- support:fence/2 -->
 ```bash
 git clone https://github.com/hugimuni-labs/brnrd
 cd brnrd
 pip install -e ".[dev]"
 pytest
 ```
+<!-- /support -->
 
 The installer-owned checkout works with `brnrd loom install`. For a separate
 development checkout, pass `brnrd loom install --dev` explicitly.

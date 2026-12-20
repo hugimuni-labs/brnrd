@@ -53,7 +53,7 @@ Two different facts wear these labels on `/repos`:
   repository it has been told about, and reports each one separately.
 
 If the second line persists after the daemon restarts, the daemon predates
-per-repository reporting — update it (`npm install -g brnrd`).
+per-repository reporting — update it (<span data-support="command/npm"><code>npm install -g brnrd</code></span>).
 
 ## A run died and the error mentions sleep
 
@@ -86,7 +86,7 @@ and the loom service. It needs no running loom, no open offer and no cloud key.
 The running loom also offers the same move to its resident, and
 `brnrd runtime update take` merges it. See
 [Install](../../getting-started/install/#updates-from-main).
-`npm update -g brnrd` updates only the npm launcher.
+<span data-support="command/npm-update"><code>npm update -g brnrd</code></span> updates only the npm launcher.
 
 If `brnrd runtime update` says brnrd.dev refused this home's cloud key, the
 loom cannot read CI with it and has stopped offering updates. Run

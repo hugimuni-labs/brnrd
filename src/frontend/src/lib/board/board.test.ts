@@ -10,6 +10,7 @@ import { liveOf } from './tape.ts';
 import {
 	ancestors,
 	children,
+	fuelEntryTitle,
 	headerFuel,
 	offerAge,
 	leadName,
@@ -75,6 +76,62 @@ test('the header names every provider, and a collector error is the word it was 
 		'codex week 40% share 50%   grok week 90%'
 	);
 	equal(headerFuel(undefined), '');
+});
+
+test('a header entry title carries every window with its reset, the state words and the reason', () => {
+	const now = Date.parse('2026-12-18T06:00:00Z');
+	const at = (s: number) => new Date(now + s * 1000).toISOString();
+	equal(
+		fuelEntryTitle(
+			{
+				shell: 'opencode-go',
+				gauges: [
+					{ window: 'session', left_pct: 83, resets_at: at(13 * 60) },
+					{ window: 'week', left_pct: 62, resets_at: at(2 * 86400) },
+					{ window: 'month', left_pct: 81, resets_at: at(28 * 86400) }
+				]
+			},
+			now
+		),
+		'session 83% left, resets in 13m · week 62% left, resets in 2d · month 81% left, resets in 28d'
+	);
+	equal(
+		fuelEntryTitle(
+			{
+				shell: 'claude',
+				state: 'credits',
+				gauges: [{ window: 'week', left_pct: 2 }],
+				initiative_share: 50
+			},
+			now
+		),
+		'week 2% left · on credits · share 50%'
+	);
+	equal(
+		fuelEntryTitle(
+			{ shell: 'agy', state: 'unmetered', gauges: [], reason: 'no quota gauge headless' },
+			now
+		),
+		'no usage readout · no quota gauge headless'
+	);
+	equal(
+		fuelEntryTitle({ shell: 'key', tank: 'key', gauges: [], spent_usd: 54.15 }, now),
+		'54.15 USD · no cap'
+	);
+	equal(
+		fuelEntryTitle(
+			{ shell: 'key', tank: 'key', gauges: [], spent_usd: 3.2, cap_usd: 10, resets_at: at(3600) },
+			now
+		),
+		'3.20 of 10 USD · resets in 1h'
+	);
+	equal(
+		fuelEntryTitle(
+			{ shell: 'grok', state: 'error', gauges: [], error: 'key expired, run grok once' },
+			now
+		),
+		'key expired, run grok once'
+	);
 });
 
 test('the key tank row reads spent of cap, or no cap when none is set', () => {
@@ -486,6 +543,31 @@ test('parts: only a moved hash is fetched again; a letter in two parts is held o
 		['l1', 'l2']
 	);
 	deepEqual(moved(index({ 'thread/inbox': 'h1' }), store.held).drop, ['thread/web']);
+});
+
+test('parts: a partial restored board still fetches parts its byte-equal index names', async () => {
+	const idx = index({ 'thread/a': 'ha', 'thread/b': 'hb' });
+	const served: Record<string, unknown> = {
+		'/v1/loom/thread/a': part('a', [L('la', '1', { threads: ['a'] })]),
+		'/v1/loom/thread/b': part('b', [L('lb', '2', { threads: ['b'] })])
+	};
+	const asked: string[] = [];
+	const store = new Store(async (p) => {
+		asked.push(p);
+		return p === '/v1/loom/index' ? idx : served[p];
+	});
+	store.prime({
+		index: idx,
+		threads: new Map([['a', part('a', [L('la', '1', { threads: ['a'] })])]]),
+		topics: null,
+		unthreaded: null,
+		beads: null,
+		at: '2026-12-18T00:00:00Z'
+	});
+	ok(await store.sync());
+	deepEqual(asked, ['/v1/loom/index', '/v1/loom/thread/b']);
+	equal(store.model()!.byId.has('lb'), true);
+	equal(await store.sync(), false);
 });
 
 test('parts: a short index row joins its part; unthreaded wishes load from theirs', async () => {

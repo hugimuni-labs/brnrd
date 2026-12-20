@@ -19,7 +19,7 @@ import type {
 import { byAt, dated, time } from './text.ts';
 import type { Held } from './cache.ts';
 import type { View } from '../views.gen.ts';
-import { keyFuelWords } from '../loomSnapshot.ts';
+import { formatPct, keyFuelWords, resetsIn } from '../loomSnapshot.ts';
 
 export const BASE = '/v1/loom';
 
@@ -130,6 +130,33 @@ export function headerFuel(fuel: Fuel[] | undefined): string {
 		.join('   ');
 }
 
+// The header entry's hover above 799 px, where the row keeps only the sort's bar: every window with its reset
+// countdown, the state words, and the collector's reason. Below 799 px the full marks show them inline instead.
+export function fuelEntryTitle(shell: Fuel, now: number): string {
+	const bits: string[] = [];
+	if (shell.tank === 'key') {
+		bits.push(keyFuelWords(shell.spent_usd, shell.cap_usd));
+		const when = resetsIn(shell.resets_at, now);
+		if (when) bits.push(`resets ${when}`);
+	} else if (shell.gauges?.length) {
+		for (const gauge of shell.gauges) {
+			const when = resetsIn(gauge.resets_at, now);
+			bits.push(
+				`${gauge.window} ${formatPct(gauge.left_pct)} left${when ? `, resets ${when}` : ''}`
+			);
+		}
+	} else if (shell.state === 'unmetered' && !shell.error) {
+		bits.push('no usage readout');
+	}
+	if (shell.state === 'credits') bits.push('on credits');
+	if (shell.state === 'stale') bits.push('stale');
+	if (shell.error) bits.push(shell.error);
+	if (typeof shell.initiative_share === 'number' && shell.initiative_share !== 100)
+		bits.push(`share ${formatPct(shell.initiative_share)}`);
+	if (shell.reason) bits.push(shell.reason);
+	return bits.join(' · ');
+}
+
 function hm(iso: string | undefined): string {
 	return iso && iso.length >= 16 ? iso.slice(11, 16) + 'Z' : '';
 }
@@ -186,6 +213,8 @@ export function seatParts(p: Presence | undefined): {
 	state: string;
 } {
 	if (!p) return { engine: '', model: '', how: '', state: '' };
+	if (p.state === 'starting')
+		return { engine: '', model: '', how: '', state: p.starting || 'starting' };
 	if (!awake(p))
 		return {
 			engine: '',
@@ -274,6 +303,8 @@ export function residentText(p: Presence | undefined, fuel: Fuel[] | undefined):
 		lines.push(
 			`${who} in the seat${since ? ` since ${since}` : ''}${p.wait ? `, ${p.wait}` : ''}.`
 		);
+	} else if (p.state === 'starting') {
+		lines.push(`${p.starting || 'starting a body'}.`);
 	} else {
 		const last = (p.last_body || p.body || 'unknown').split('/')[0];
 		const wait = p.wait ? p.wait.charAt(0).toUpperCase() + p.wait.slice(1) : '';
@@ -335,7 +366,9 @@ export function residentClosed(
 	const who =
 		p.state === 'working' || p.state === 'holding'
 			? `${p.body || 'a body'} in the seat${since ? ` since ${since}` : ''}`
-			: `Seat empty${since ? ` since ${since}` : ''}. Last engine ${(p.last_body || p.body || 'unknown').split('/')[0]}`;
+			: p.state === 'starting'
+				? p.starting || 'starting a body'
+				: `Seat empty${since ? ` since ${since}` : ''}. Last engine ${(p.last_body || p.body || 'unknown').split('/')[0]}`;
 	const raw = (p.now ?? '').replace(/\s+/g, ' ').trim();
 	const plan = raw.length > PLAN_CUT ? raw.slice(0, PLAN_CUT - 1).trimEnd() + '…' : raw;
 	const shell = p.shell || (p.body || p.last_body || '').split('/')[0];
@@ -564,11 +597,24 @@ export class Store {
 		}
 	}
 
+	// Parts the index names that this store does not hold: evicted under the cache cap, or left out by a partial
+	// restore. A byte-equal index still syncs while any is missing (a frozen cloud snapshot never moves it). Beads
+	// stay out: they load lazily on the first press (loadBeads) and follow the index by patch, as on a cold board.
+	private missing(index: Index): boolean {
+		if (moved(index, this.held).fetch.length) return true;
+		for (const name of ['topics', 'unthreaded'])
+			if (index.parts[name] && this.held.get(name) !== index.parts[name]) return true;
+		return ['view/yours', 'view/work', 'view/made'].some(
+			(path) => !!index.parts[path] && this.held.get(path) !== index.parts[path]
+		);
+	}
+
 	// Bring every part to the index's hashes; true when anything changed. Thread parts load PARTS_AT_ONCE at a time;
 	// on a cold sync (nothing held yet) each arriving part is kept at once and `arrived` is told, so the board paints early.
 	async sync(arrived?: () => void): Promise<boolean> {
 		const index = (await this.get(`${BASE}/index`)) as Index;
-		if (this.index && JSON.stringify(this.index) === JSON.stringify(index)) return false;
+		if (this.index && JSON.stringify(this.index) === JSON.stringify(index) && !this.missing(index))
+			return false;
 		const { fetch, drop } = moved(index, this.held);
 		if (!this.index) this.cold = index;
 		const got = await inTurns(fetch, PARTS_AT_ONCE, async (n) => {

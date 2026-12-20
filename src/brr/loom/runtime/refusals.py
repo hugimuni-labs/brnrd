@@ -77,6 +77,7 @@ FLAGS: dict[str, list[tuple[str, str]]] = {
 VERB: dict[str, str] = {
     "update": "update take",
     "attend": "attend --for 30s",
+    "preview": "preview --expand",
     "letter": "letter <id>",
     "drafts": "drafts <id>",
     "letter-wait": "letter-wait inbox --limit 10",

@@ -32,7 +32,7 @@ checks `agy login --status`, and writes the body choice `agy` to
 Google account, or when Antigravity will not install or sign in. It runs
 
 ```bash
-curl -fsSL https://opencode.ai/v2/install | bash
+curl -fsSL https://opencode.ai/v2/install | bash -s -- --version 2.5.1
 ```
 
 then reads `opencode --version` back, refuses any series but 2.5.x, and writes
@@ -61,7 +61,13 @@ a device code) unless a GitHub sign-in is already stored or
 `loom/preferences.toml` and puts `copilot` first in `bodies.order`. The
 `copilot` body runs `copilot -p <wake> --output-format json --trust-folder
 --no-auto-update`, with hooks in `.github/hooks/brnrd.json` routed through the
-loom jack; its own model pick is used unless a core is named.
+loom jack. MCP tools — servers you configured and Copilot's built-in GitHub
+servers alike — pass through the jack under the same rule as Claude: when the
+marks switch is on (`audit = "on"` and `doors = "on"` in `loom/config.toml`),
+a call runs only with a one-shot mark (`brnrd runtime mark "reach · what ·
+for · back"`) just before it, and is refused without one; with the switch off
+the harness's own permissions are the only gate. See [MCP servers](../mcp/).
+Its own model pick is used unless a core is named.
 
 ## The list
 

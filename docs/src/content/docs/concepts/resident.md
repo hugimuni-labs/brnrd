@@ -3,8 +3,7 @@ title: The resident
 description: The repo-aware continuity that survives across Runner processes and models.
 ---
 
-A resident is the repo-aware coworker behind the remote door. Claude Code,
-Codex, Grok Build, or Mistral Vibe is the medium for a particular run; the
+A resident is the repo-aware coworker behind the remote door. <span data-support="shells/labels">Claude Code, Codex, Grok Build, or Mistral Vibe</span> is the medium for a particular run; the
 resident is the continuity that survives when that process exits and another
 one starts.
 

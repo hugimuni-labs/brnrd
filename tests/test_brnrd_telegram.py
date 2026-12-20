@@ -1821,6 +1821,7 @@ def test_telegram_pair_omits_deep_link_without_username(env):
 
 def test_startup_registers_hosted_telegram_webhook(monkeypatch):
     calls: list[dict] = []
+    menus: list[dict] = []
     monkeypatch.setattr(
         "brnrd.platforms.telegram.set_webhook",
         lambda token, url, *, secret_token, timeout=30.0: calls.append(
@@ -1830,6 +1831,12 @@ def test_startup_registers_hosted_telegram_webhook(monkeypatch):
                 "secret_token": secret_token,
                 "timeout": timeout,
             }
+        ),
+    )
+    monkeypatch.setattr(
+        "brnrd.platforms.telegram.set_commands",
+        lambda token, commands, *, timeout=10.0: menus.append(
+            {"token": token, "commands": commands, "timeout": timeout}
         ),
     )
     settings = Settings(
@@ -1850,6 +1857,8 @@ def test_startup_registers_hosted_telegram_webhook(monkeypatch):
             "timeout": 10.0,
         }
     ]
+    assert [m["token"] for m in menus] == ["bot:TOKEN"]
+    assert [c["command"] for c in menus[0]["commands"]] == ["wake", "molt"]
 
 
 def test_startup_skips_telegram_webhook_for_local_http(monkeypatch):

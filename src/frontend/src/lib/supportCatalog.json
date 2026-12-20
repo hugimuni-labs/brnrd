@@ -1,0 +1,335 @@
+{
+  "shells": [
+    {
+      "slug": "claude",
+      "label": "Claude Code",
+      "cores": [
+        {
+          "id": "claude",
+          "model": "CLI default",
+          "provider": "anthropic"
+        },
+        {
+          "id": "claude-bare-api-only",
+          "model": "CLI default",
+          "provider": "anthropic"
+        },
+        {
+          "id": "claude-haiku",
+          "model": "haiku",
+          "provider": "anthropic"
+        },
+        {
+          "id": "claude-sonnet",
+          "model": "sonnet",
+          "provider": "anthropic"
+        },
+        {
+          "id": "claude-opus",
+          "model": "opus",
+          "provider": "anthropic"
+        },
+        {
+          "id": "claude-fable",
+          "model": "fable",
+          "provider": "anthropic"
+        }
+      ]
+    },
+    {
+      "slug": "codex",
+      "label": "Codex",
+      "cores": [
+        {
+          "id": "codex",
+          "model": "CLI default",
+          "provider": "openai"
+        },
+        {
+          "id": "codex-gpt-5.6-luna",
+          "model": "gpt-5.6-luna",
+          "provider": "openai"
+        },
+        {
+          "id": "codex-gpt-5.6-terra",
+          "model": "gpt-5.6-terra",
+          "provider": "openai"
+        },
+        {
+          "id": "codex-gpt-5.6-sol",
+          "model": "gpt-5.6-sol",
+          "provider": "openai"
+        }
+      ]
+    },
+    {
+      "slug": "grok",
+      "label": "Grok Build",
+      "cores": [
+        {
+          "id": "grok",
+          "model": "CLI default",
+          "provider": "xai"
+        },
+        {
+          "id": "grok-4.5",
+          "model": "grok-4.5",
+          "provider": "xai"
+        },
+        {
+          "id": "grok-4.6",
+          "model": "grok-4.6",
+          "provider": "xai"
+        },
+        {
+          "id": "grok-4.7",
+          "model": "grok-4.7",
+          "provider": "xai"
+        },
+        {
+          "id": "grok-4.7-build-fast",
+          "model": "grok-4.7-build-fast",
+          "provider": "xai"
+        }
+      ]
+    },
+    {
+      "slug": "vibe",
+      "label": "Mistral Vibe",
+      "cores": [
+        {
+          "id": "vibe",
+          "model": "CLI default",
+          "provider": "mistral"
+        },
+        {
+          "id": "vibe-mistral-medium-3.5",
+          "model": "mistral-medium-3.5",
+          "provider": "mistral"
+        },
+        {
+          "id": "vibe-glm-5-3",
+          "model": "glm-5-3",
+          "provider": "mistral"
+        },
+        {
+          "id": "vibe-local",
+          "model": "local",
+          "provider": "local"
+        }
+      ]
+    }
+  ],
+  "gates": [
+    "telegram",
+    "slack",
+    "github",
+    "cloud",
+    "signal"
+  ],
+  "providers": [
+    {
+      "body": "opencode-go",
+      "harness": "claude",
+      "model": "deepseek-v4.1-flash",
+      "url": "https://opencode.ai/inference/go/anthropic",
+      "usageUrl": "https://opencode.ai/inference/go/v1/usage",
+      "budgetUsd": 0,
+      "runsOn": "[OpenCode Go](https://opencode.ai/docs/go/)",
+      "fuelReading": "5-hour, week and month, from Go's usage endpoint"
+    },
+    {
+      "body": "deepseek",
+      "harness": "claude",
+      "model": "deepseek-flash",
+      "url": "https://api.deepseek.com/anthropic",
+      "usageUrl": "https://api.deepseek.com/user/balance",
+      "budgetUsd": 0,
+      "runsOn": "DeepSeek's Anthropic-compatible API",
+      "fuelReading": "balance against `budget_usd`; `unmetered` without one"
+    },
+    {
+      "body": "openrouter",
+      "harness": "claude",
+      "model": "z-ai/glm-5.3:free",
+      "url": "https://openrouter.ai/api",
+      "usageUrl": "https://openrouter.ai/api/v1/key",
+      "budgetUsd": 0,
+      "runsOn": "[OpenRouter](https://openrouter.ai/docs/guides/coding-agents/claude-code-integration)",
+      "fuelReading": "the key's limit, or this month's use against `budget_usd`"
+    }
+  ],
+  "doors": [
+    {
+      "slug": "telegram",
+      "label": "Telegram"
+    },
+    {
+      "slug": "slack",
+      "label": "Slack"
+    },
+    {
+      "slug": "github",
+      "label": "GitHub",
+      "tag": "notifications"
+    },
+    {
+      "slug": "dashboard",
+      "label": "Web dashboard"
+    },
+    {
+      "slug": "whatsapp",
+      "label": "WhatsApp"
+    },
+    {
+      "slug": "signal",
+      "label": "Signal"
+    }
+  ],
+  "reachGroups": [
+    {
+      "slug": "hosted",
+      "label": "hosted identities",
+      "description": "brnrd-operated identities — no bot token or phone number to provision.",
+      "surfaces": [
+        {
+          "id": "telegram-hosted",
+          "label": "Telegram",
+          "detail": "Message the shared brnrd bot; brnrd.dev relays the letter to the loom on your machine.",
+          "icon": "telegram",
+          "doorSlug": "telegram",
+          "statusMode": "hosted",
+          "loomConnector": true,
+          "platformSlug": "telegram"
+        },
+        {
+          "id": "whatsapp-hosted",
+          "label": "WhatsApp",
+          "detail": "Message the brnrd number; brnrd.dev relays the letter to the loom on your machine.",
+          "icon": "whatsapp",
+          "doorSlug": "whatsapp",
+          "statusMode": "hosted",
+          "loomConnector": true,
+          "platformSlug": "whatsapp"
+        }
+      ]
+    },
+    {
+      "slug": "apps",
+      "label": "installable apps",
+      "description": "brnrd gets an identity inside a workspace or repository you own.",
+      "surfaces": [
+        {
+          "id": "github-app",
+          "label": "GitHub App",
+          "detail": "Issues, review requests, replies, and a managed identity for the resident’s pushes.",
+          "icon": "github",
+          "doorSlug": "github",
+          "statusMode": "hosted",
+          "loomConnector": true,
+          "platformSlug": "github"
+        },
+        {
+          "id": "slack-app",
+          "label": "Slack App",
+          "detail": "Workspace-installed ingress.",
+          "icon": "slack-mono",
+          "doorSlug": "slack",
+          "statusMode": "hosted",
+          "loomConnector": false,
+          "platformSlug": "slack"
+        }
+      ]
+    },
+    {
+      "slug": "byo",
+      "label": "bring your own",
+      "description": "your credentials, your identity, wired straight to the loom on your machine.",
+      "surfaces": [
+        {
+          "id": "telegram-byo",
+          "label": "Telegram bot",
+          "detail": "Run your own bot token directly against the loom.",
+          "icon": "telegram",
+          "statusMode": "byo",
+          "loomConnector": true,
+          "platformSlug": "telegram"
+        },
+        {
+          "id": "signal-byo",
+          "label": "Signal",
+          "detail": "Your own Signal number or device.",
+          "icon": "signal",
+          "statusMode": "byo",
+          "loomConnector": false,
+          "platformSlug": "signal"
+        }
+      ]
+    },
+    {
+      "slug": "control",
+      "label": "control",
+      "description": "a surface for seeing and steering the resident, not another messaging identity.",
+      "surfaces": [
+        {
+          "id": "web-dashboard",
+          "label": "Web dashboard",
+          "detail": "Your resident’s threads and receipts on brnrd.dev.",
+          "icon": "dashboard",
+          "doorSlug": "dashboard",
+          "statusMode": "hosted",
+          "loomConnector": true,
+          "platformSlug": "dashboard",
+          "heroLabel": "brnrd.dev",
+          "diagramLabel": "web chat"
+        }
+      ]
+    }
+  ],
+  "copy": {
+    "hostedReachNames": [
+      "Telegram",
+      "WhatsApp",
+      "GitHub"
+    ]
+  },
+  "installRoutes": {
+    "main": {
+      "label": "Main checkout",
+      "command": "curl -fsSL https://brnrd.dev/install | sh"
+    },
+    "release": {
+      "label": "Release checkout",
+      "command": "curl -fsSL https://brnrd.dev/install | BRNRD_REF=vX.Y.Z sh"
+    },
+    "npm": {
+      "label": "npm launcher",
+      "command": "npm install -g brnrd"
+    },
+    "npx": {
+      "label": "One-off npm launcher",
+      "command": "npx brnrd"
+    },
+    "development": {
+      "label": "Development checkout",
+      "command": "git clone https://github.com/hugimuni-labs/brnrd\ncd brnrd\npip install -e \".[dev]\""
+    },
+    "npx-account": {
+      "label": "npm launcher with account setup",
+      "command": "npx brnrd account connect"
+    },
+    "npm-update": {
+      "label": "Update the npm launcher",
+      "command": "npm update -g brnrd"
+    },
+    "legacy-uv": {
+      "label": "Retired uv install",
+      "command": "uv tool install brnrd",
+      "retired": true
+    },
+    "npx-command": {
+      "label": "One-off launcher command",
+      "command": "npx brnrd <command>"
+    }
+  }
+}

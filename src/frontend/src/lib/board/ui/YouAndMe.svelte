@@ -31,6 +31,43 @@
 	let list = $state<HTMLDivElement>();
 	const phone = $derived(b.phone);
 	const callTrace = $derived(b.inspected ? null : b.activeCallTrace);
+	const receiptHeading = /^delivered &(w-[a-z0-9]+): ([^\r\n]*)\r?\n/i;
+	function receiptDetail(body: string, summary?: string, ref?: string) {
+		const heading = receiptHeading.exec(body);
+		if (!heading) return { title: '', tail: body, matched: false };
+		const text = body.slice(heading[0].length);
+		const prefix = summary && ref ? `${summary}: ${ref}` : '';
+		const matched = !!prefix && (text === prefix || text.startsWith(prefix + '\n'));
+		const tail = matched ? text.slice(prefix.length) : text;
+		return {
+			title: heading[2],
+			tail: tail.replace(/(?:^|\n)Reply ok to accept, or say what is off\.(?=\n|$)/, '').trim(),
+			matched
+		};
+	}
+	// Older receipts lack an ID. Only fold when the generated receipt
+	// identifies exactly one historical result.
+	function receiptId(letter: Letter) {
+		if (letter.person || letter.re) return undefined;
+		const body = letter.body ?? '';
+		const heading = receiptHeading.exec(body);
+		if (!heading) return undefined;
+		if (letter.delivery_receipt) return letter.delivery_receipt;
+		const wish = b.model?.wishes.find((w) => w.wish === heading[1]);
+		if (!Array.isArray(wish?.results)) return undefined;
+		const matches = wish.results.filter(
+			(r) => r.delivery_id && receiptDetail(body, r.line, r.ref).matched
+		);
+		return matches.length === 1 ? matches[0].delivery_id : undefined;
+	}
+	const receipts = $derived(
+		new Map(
+			letters.flatMap((letter) => {
+				const id = receiptId(letter);
+				return id ? [[id, letter] as const] : [];
+			})
+		)
+	);
 	const wishes = $derived.by(() => {
 		const ids = new Set(letters.map((letter) => letter.id));
 		const all = b.model?.wishes ?? [];
@@ -38,6 +75,9 @@
 			all.filter(
 				(wish) =>
 					wish.says?.some((say) => ids.has(say.id)) ||
+					(receipts.size > 0 &&
+						Array.isArray(wish.results) &&
+						wish.results.some((r) => r.delivery_id && receipts.has(r.delivery_id))) ||
 					(callTrace?.thread === 'inbox' && callTrace.wish === wish.wish)
 			),
 			all
@@ -47,7 +87,9 @@
 		const ids = new Set(wishes.map((wish) => wish.wish));
 		const calls = allCalls(b.model?.threads ?? []).filter(
 			(call) =>
-				ids.has(call.wish) || (callTrace?.thread === 'inbox' && callTrace.key === callKey(call))
+				ids.has(call.wish) ||
+				(callTrace?.thread === 'inbox' && callTrace.key === callKey(call)) ||
+				!!(call.delivery_id && receipts.has(call.delivery_id))
 		);
 		return timeline({ id: 'inbox' }, wishes, letters, calls, b.pending).filter(
 			(node): node is TimelineNode => 'mark' in node && dated(node)
@@ -67,11 +109,34 @@
 		new Set(nodes.flatMap((n) => (n.call?.kind === 'ask' && n.call.letter ? [n.call.letter] : [])))
 	);
 	const routed = $derived(routedPairs(letters));
+	function deliveryLink(ref?: string) {
+		if (!ref) return undefined;
+		try {
+			const url = new URL(ref);
+			return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password
+				? url
+				: undefined;
+		} catch {
+			return undefined;
+		}
+	}
+	const represented = $derived(
+		new Set(
+			nodes.filter((n) => n.mark.kind === 'delivery' && (n.result || n.call?.ref)).map((n) => n.id)
+		)
+	);
+	const foldedReceipt = (letter: Letter) => {
+		const id = receiptId(letter);
+		return id != null && represented.has(id) && receipts.get(id)?.id === letter.id;
+	};
 	const items = $derived(
 		[
 			...letters
 				.filter(dated)
-				.filter((letter) => !askMails.has(letter.id) && !routed.shown.has(letter.id))
+				.filter(
+					(letter) =>
+						!askMails.has(letter.id) && !routed.shown.has(letter.id) && !foldedReceipt(letter)
+				)
 				.map((letter) => ({ id: letter.id, at: letter.at, letter })),
 			...routed.pairs.map((pair) => ({ id: pair.letter.id, at: pair.letter.at, routed: pair })),
 			...nodes.filter((node) => !node.letter).map((node) => ({ id: node.id, at: node.at, node })),
@@ -130,7 +195,9 @@
 		letters.find((l) => l.id === re || l.id === 'letter:' + re) ?? b.model?.byId.get(re);
 	// the first words of the letter a reply answers, on one line; null when it is not known
 	const quoted = (re: string) => {
-		const words = String(answered(re)?.body ?? '')
+		const parent = answered(re);
+		const delivered = !parent?.person && receiptHeading.exec(parent?.body ?? '')?.[2];
+		const words = String(delivered || parent?.body || '')
 			.replace(/^ask w-[a-z0-9]{12,} from \S+?: /, '')
 			.replace(/\s+/g, ' ')
 			.trim();
@@ -304,6 +371,14 @@
 			</article>
 		{:else if 'node' in item && item.node}
 			{@const node = item.node}
+			{@const receipt = receipts.get(node.id)}
+			{@const ref = node.result?.ref ?? node.call?.ref}
+			{@const link = node.mark.kind === 'delivery' ? deliveryLink(ref) : undefined}
+			{@const summary = node.result?.line ?? node.call?.result}
+			{@const receiptExtra =
+				receipt && represented.has(node.id)
+					? receiptDetail(receipt.body ?? '', summary, ref)
+					: undefined}
 			{@const result = resultStrip(
 				node.result,
 				node.call?.kind === 'verdict' ? node.call : undefined
@@ -311,6 +386,7 @@
 			<article
 				class="trace-item"
 				data-trace-node={node.id}
+				data-letter={receipts.get(node.id)?.id}
 				data-item={node.item}
 				class:trace-parent={trail?.parents.has(node.id)}
 				class:trace-selected={trace.selected === node.id}
@@ -333,7 +409,10 @@
 							b.now
 						)}</span
 					>
-					{node.line}
+					{node.mark.kind === 'delivery'
+						? (wishes.find((w) => w.wish === node.wish)?.line ?? receiptExtra?.title ?? node.line)
+						: node.line}
+					{#if summary}<span class="delivery-summary">{summary}</span>{/if}
 				</button>
 				{#if node.handoff}<button
 						type="button"
@@ -345,7 +424,37 @@
 							void b.openThing(node.handoff!.parent);
 						}}>↳ {parentLine(node.handoff.parent)}</button
 					>{/if}
-				{#if result}<ResultStrip strip={result} />{/if}
+				{#if link}
+					<!-- eslint-disable svelte/no-navigation-without-resolve -- validated external URL -->
+					<a
+						class="result-strip delivery-link"
+						href={link.href}
+						target="_blank"
+						rel="noopener noreferrer"
+					>
+						{node.result?.kind === 'pr'
+							? 'Open pull request'
+							: node.result?.kind === 'file'
+								? 'Open file'
+								: 'Open result'} · {link.hostname}
+					</a>
+					<!-- eslint-enable svelte/no-navigation-without-resolve -->
+				{:else if result && result.kind !== 'link'}
+					<ResultStrip strip={{ ...result, detail: result.ref }} onOpen={() => openItem(node)} />
+				{/if}
+				{#if receipt && receiptExtra}
+					{#if receiptExtra.tail}<p class="receipt-extra">
+							<Linked text={receiptExtra.tail} />
+						</p>{/if}
+					<Thumbs letter={receipt} />
+					{#if receipt.page && deliveryLink(receipt.page.url) && receipt.page.url !== link?.href}
+						<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- validated external page -->
+						<a href={receipt.page.url} target="_blank" rel="noopener noreferrer"
+							>{receipt.page.name}</a
+						>
+					{/if}
+					<button type="button" class="reply" onclick={() => b.startReply(receipt)}>Reply</button>
+				{/if}
 				{#if node.call}<TimelineActions call={node.call} thread="inbox" />{/if}
 			</article>
 		{:else if 'event' in item && item.event}
@@ -360,6 +469,20 @@
 </div>
 
 <style>
+	.receipt-extra {
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+	}
+	.delivery-summary {
+		display: block;
+		overflow-wrap: anywhere;
+	}
+	.delivery-link {
+		display: inline-block;
+		text-decoration: underline;
+		margin-inline-end: 0.75rem;
+	}
+
 	.reply-time {
 		font-size: 0.75rem;
 		opacity: 0.8;

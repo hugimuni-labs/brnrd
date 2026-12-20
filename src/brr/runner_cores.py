@@ -332,8 +332,11 @@ def probe_shell_models(
     shell_name: str,
     *,
     timeout: float = _PROBE_TIMEOUT_S,
+    allow_help: bool = True,
 ) -> tuple[str, ...]:
     """Best-effort model discovery from the Shell itself.
+
+    Menus set `allow_help=False` so they only read local data and never launch a CLI.
 
     Some CLIs expose model choices in help output while offering no stable
     ``list models`` subcommand. This probe is deliberately small and bounded:
@@ -364,9 +367,12 @@ def probe_shell_models(
     on_path = shutil.which(shell) is not None
     if not on_path:
         return ()
-    models: list[str] = list(_models_from_disk(shell))
-    models.extend(_probe_shell_models_cached(shell, on_path, timeout=timeout))
-    return tuple(dict.fromkeys(models))
+    models = _models_from_disk(shell)
+    if models or not allow_help:
+        # Codex's model feed is authoritative. Its help usually describes the
+        # flag without enumerating models, so skip the cold subprocess probe.
+        return tuple(models)
+    return _probe_shell_models_cached(shell, on_path, timeout=timeout)
 
 
 @lru_cache(maxsize=32)

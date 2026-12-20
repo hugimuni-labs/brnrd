@@ -19,6 +19,29 @@ While a run is active, its portals carry the live progress card, interim
 replies, follow-up messages, and final handoffs. That makes a long task
 observable and correctable instead of silent.
 
+<!-- support:doors -->
+| Door | Carried by | Code shipped | Hosted configuration |
+| --- | --- | --- | --- |
+| Telegram | direct Telegram gate or managed cloud gate | yes | deployment dependent |
+| Slack | self-hosted Slack gate | yes | self-hosted only |
+| GitHub | GitHub gate or managed GitHub App | yes | deployment dependent |
+| Web dashboard | built-in web control surface | yes | built in |
+| WhatsApp | managed cloud gate; no standalone WhatsApp gate | yes | deployment dependent |
+| Signal | self-hosted Signal gate | yes | self-hosted only |
+
+Code shipped does not mean configured or healthy. Each self-hosted door needs its own setup; brnrd.dev reports its current hosted configuration separately.
+<!-- /support -->
+
+<!-- support:reach -->
+**Hosted identities:** Telegram: Message the shared brnrd bot; brnrd.dev relays the letter to the loom on your machine. WhatsApp: Message the brnrd number; brnrd.dev relays the letter to the loom on your machine.
+
+**Installable apps:** GitHub App: Issues, review requests, replies, and a managed identity for the resident’s pushes. Slack App: Workspace-installed ingress. Not yet a loom connector.
+
+**Bring your own:** Telegram bot: Run your own bot token directly against the loom. Signal: Your own Signal number or device. Not yet a loom connector.
+
+**Control:** Web dashboard: Your resident’s threads and receipts on brnrd.dev.
+<!-- /support -->
+
 ## Authorization today
 
 Authorization happens before enqueue. GitHub, Telegram, and Signal bind it to

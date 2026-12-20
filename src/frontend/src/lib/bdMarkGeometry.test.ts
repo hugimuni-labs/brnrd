@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
 	BASE_SETTINGS,
 	DEFAULTS,
@@ -282,4 +284,39 @@ test('ranges cover the six form sliders and palette list starts with the screens
 		['overlap', 'weight', 'xh', 'asc', 'bowl', 'corner']
 	);
 	assert.ok(PALETTES.length >= 4);
+});
+
+test('the settled final mark source SVGs stay in step with the bench code', () => {
+	const url =
+		'https://brnrd.dev/bd-bench?overlap=46&construction=sans&weight=45&xh=0.8&asc=0.44&bowl=0.62&corner=0.61&ca=1&cd=15.5&cang=117&cr=4a6cf0&cg=ed719e&cb=ffaa00&scan=0.08&blur=0.08&fg=f5f5f5&bg=fffdf5';
+	const s = fromQuery(new URL(url).searchParams, structuredClone(BASE_SETTINGS));
+	const read = (name: string) =>
+		readFileSync(
+			fileURLToPath(new URL(`../../../../media/brand/bd/${name}`, import.meta.url)),
+			'utf8'
+		);
+	const base = {
+		ab: s.ab,
+		fx: s.fx,
+		fg: s.fg,
+		bg: s.bg,
+		height: 512,
+		frame: 'fit' as const,
+		id: 'bd'
+	};
+	assert.equal(read('bd-mark.svg'), toSvg(s.p, base));
+	assert.equal(read('bd-mark-dark.svg'), toSvg(s.p, { ...base, bg: '#0c0906', fg: '#f5f5f5' }));
+	assert.equal(
+		read('bd-mark-flat.svg'),
+		toSvg(s.p, {
+			ab: { ...s.ab, on: false },
+			fx: { ...NO_FX },
+			fg: '#000000',
+			bg: '#000000',
+			height: 512,
+			frame: 'fit',
+			id: 'bd',
+			background: false
+		})
+	);
 });

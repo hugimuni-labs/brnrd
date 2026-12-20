@@ -680,7 +680,7 @@ def lapsing_fuel(home) -> str:
     return "fuel lapsing if unspent: " + (" · ".join(readings) or "no readings")
 
 
-def shell_fuels(home) -> dict[str, str]:
+def shell_fuels(home, facts=None) -> dict[str, str]:
     """Window text per shell with a reading in ``loom/usage``.
 
     A shell with no file, or a file that yields no windows and no error, is
@@ -706,14 +706,38 @@ def shell_fuels(home) -> dict[str, str]:
             found[name] = text + _stale_words(payload, now)
         elif gauge_windows(payload) is not None and known_unmetered(payload):
             found[name] = NO_USAGE_READOUT
+            if name == "agy" and payload.get("reason"):
+                found[name] += f" ({payload['reason']})"
         elif gauge_windows(payload) is not None and collector_failed(payload):
             found[name] = error_words(payload) or QUOTA_UNAVAILABLE
+    if facts is not None:
+        from .ledger import ANSWER_EVIDENCE_SHELLS, LedgerView
+        outcomes = facts.body_outcomes if isinstance(facts, LedgerView) else {}
+        install = home.install_id()
+        from .adapters import installed_shells
+        available = set(found)
+        if not available.issuperset(ANSWER_EVIDENCE_SHELLS):
+            available.update(installed_shells(home))
+        for shell in ANSWER_EVIDENCE_SHELLS:
+            answer = outcomes.get((install, shell, "answer"))
+            failure = outcomes.get((install, shell, "failure"))
+            if shell not in available and not (answer or failure):
+                continue
+            words = [found.get(shell, QUOTA_UNAVAILABLE),
+                     f"last answer {answer[1]}" if answer else "answer unverified"]
+            if failure:
+                words.append(f"last {failure[2]} {failure[1]}")
+                if answer and answer[0] > failure[0]:
+                    words.append("answered since")
+            if shell == "copilot":
+                words.append("check quota in Copilot /usage")
+            found[shell] = "; ".join(words)
     return found
 
 
-def fuels(home, shell: str) -> str:
+def fuels(home, shell: str, facts=None) -> str:
     """Every shell with a reading, with the seated shell first."""
-    found = shell_fuels(home)
+    found = shell_fuels(home, facts)
     if not found:
         return ""
     order = sorted(found, key=lambda name: (name != shell, name))

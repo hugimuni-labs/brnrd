@@ -222,3 +222,30 @@ def test_cold_scan_splits_no_line_list_and_keeps_partial_tail_unparsed(tmp_path)
     with path.open('ab') as handle:
         handle.write(second[12:])
     assert [f.id for f in LedgerReader().read(home)] == ['one', 'two']
+
+
+def test_read_kinds_keeps_only_top_level_kind_rows(tmp_path):
+    """A nested data.kind never selects a row; only the top-level kind does."""
+    from brr.loom.runtime.ledger import read_kinds
+
+    home = Home(tmp_path)
+    facts = [
+        Fact(kind='note', by='person:test', id='nested', data={'kind': 'wish'}),
+        Fact(kind='wish', by='person:test', id='w-real', data={'wish': 'w-real', 'line': 'x', 'thread': 'ta'}),
+    ]
+    home.facts_dir().joinpath('loom.jsonl').write_bytes(b''.join(
+        (json.dumps(f.row(), sort_keys=True, separators=(',', ':')) + '\n').encode() for f in facts))
+    assert [f.id for f in read_kinds(home, ('wish',))] == ['w-real']
+
+
+def test_release_reader_drops_the_shared_view(tmp_path):
+    from brr.loom.runtime.ledger import release_reader, shared_reader
+
+    home = Home(tmp_path)
+    home.facts_dir().joinpath('loom.jsonl').write_bytes(row('one'))
+    first = shared_read_facts(home)
+    assert shared_reader(home).ordered
+    release_reader(home)
+    assert shared_reader(home).ordered == []
+    second = shared_read_facts(home)
+    assert [f.id for f in second] == ['one'] and second[0] is not first[0]

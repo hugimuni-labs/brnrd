@@ -29,6 +29,10 @@ atomic_write(room / ".github" / "hooks" / "brnrd.json",
              json.dumps({"version": 1, "hooks": events}) + "\n")
 
 exe = binary()
+# Built-in GitHub MCP servers (github-mcp-server, githubiq) stay on, as do
+# servers the person configured: their tools reach the PreToolUse hook as
+# <server>-<tool>, the translator names them mcp__<server>__<tool>, and the
+# jack's mcp__ rule asks for a one-shot mark before any of them runs.
 args = ["-p", occasion, "--output-format", "json", "--trust-folder", "--no-auto-update"]
 if model:
     args.extend(["--model", model])
