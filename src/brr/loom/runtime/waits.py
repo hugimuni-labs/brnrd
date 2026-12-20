@@ -567,6 +567,8 @@ def _leaf(on: str, wish, read, facts, found: dict, forge: dict, now: datetime, *
             if merged.data.get("repo") in names and int(merged.data.get("number") or 0) == number:
                 return f"{on} merged ({merged.data.get('merge_commit', '')[:8]})", True
         state = forge.get(on)
+        if state and state.get("state") == "merged" and state.get("merge_commit"):
+            return f"{on} merged ({state['merge_commit'][:8]})", True
         if state and (state.get("state") == "merged" or (not closing and state.get("state") == "closed")):
             return f"{on} {state['state']} at {state.get('at')}: {state.get('url')}", state["state"] == "merged"
         if not closing and state and state.get("state") == "unreadable":
@@ -878,6 +880,9 @@ def observe_waits(home, facts, armed: bool, forge: dict | None = None, now: date
                     from .loom import _log
                     _log(home, f"turn: skipped {wish.id} ({type(exc).__name__}: {exc})")
             continue
+        from .merge_reminders import covered
+        if covered(wish, read, said, facts):
+            continue
         resolved = not said.startswith("nothing resolved by")
         head = (f"wait on {wish.id} {'resolved' if resolved else 'ran out'}: {said}. "
                 f"Parked as: {read['reading']}")
@@ -914,7 +919,8 @@ class Forge:
         with urllib.request.urlopen(req, timeout=20) as resp:
             body = json.load(resp)
         if body.get("merged_at"):
-            return {"state": "merged", "at": body["merged_at"], "url": body.get("html_url")}
+            return {"state": "merged", "at": body["merged_at"], "url": body.get("html_url"),
+                    "merge_commit": body.get("merge_commit_sha")}
         if body.get("state") == "closed":
             return {"state": "closed", "at": body.get("closed_at"), "url": body.get("html_url")}
         return {"state": "open", "url": body.get("html_url")}

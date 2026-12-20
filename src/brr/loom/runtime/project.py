@@ -112,6 +112,20 @@ def ordered_facts(facts: Iterable[Fact]) -> list[Fact]:
 
 
 def fold(facts: Iterable[Fact]) -> Fold:
+    from .merge_reminders import retired
+
+    if not isinstance(facts, (list, tuple)):
+        facts = tuple(facts)
+    state = _explicit_fold(facts)
+    # A resumable fold owns its handled set. Derived coverage can disappear
+    # after new evidence, so never add it to the reducer's published state.
+    if covered := retired(facts):
+        from dataclasses import replace
+        return replace(state, handled=state.handled | covered)
+    return state
+
+
+def _explicit_fold(facts: Iterable[Fact]) -> Fold:
     if isinstance(facts, LedgerView):
         if facts.reducer is None:
             facts.reducer = Reducer()
