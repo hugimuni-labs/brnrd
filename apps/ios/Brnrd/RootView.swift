@@ -63,7 +63,7 @@ struct RootView: View {
     private var pair: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("brnrd").font(.title.weight(.semibold))
-            Text(model.pairing ?? "Sign in with the brnrd.dev account you already use. The phone keeps its own key.")
+            Text(model.pairing ?? "The coding agent on your own computer, from your phone. Sign in with your brnrd.dev account.")
                 .foregroundStyle(Color.quiet)
             if let code = model.pairCode {
                 Text(code).font(.title3.monospaced()).foregroundStyle(Color.amber)
@@ -94,6 +94,7 @@ struct RootView: View {
             Text("brnrd.dev itself calls no AI model. You can withdraw this later in Settings.")
                 .foregroundStyle(Color.quiet)
             Link("Privacy policy", destination: API.host.appendingPathComponent("privacy"))
+                .foregroundStyle(Color.amber)
             Button("I agree") { model.agree() }
                 .buttonStyle(.borderedProminent)
                 .foregroundStyle(Color.void)
@@ -177,12 +178,14 @@ struct RootView: View {
                             model.openOutside(url.absoluteURL)
                         }
                     }
+                    .foregroundStyle(.red)
                 }
                 Section {
                     Button("Sign out", role: .destructive) {
                         model.settings = false
                         Task { await model.signOut() }
                     }
+                    .foregroundStyle(.red)
                 }
             }
             .navigationTitle("Settings")
