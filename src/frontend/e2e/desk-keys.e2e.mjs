@@ -1,6 +1,6 @@
 // The desktop's keyboard (desk-flow, design.md section 3). The list owns Tab and the arrows; a write box owns every
 // key but Esc. In the list ↓ ↑ (j k) move the selection and the thread follows with no Enter; Tab, Shift Tab and
-// 1 2 3 go between the places; a, c, r act on the picked card; / goes to the chat's box, Enter to the thread's; Esc in a
+// 1 2 3 go between Work, Yours and Made; a, c, r act on the picked card; / goes to the chat's box, Enter to the thread's; Esc in a
 // box comes back to the list with the selection kept, and Esc in the list closes the thread. A phone has none of it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -67,10 +67,10 @@ for (const browserType of [chromium, webkit]) {
 			assert.equal(await active(B), 'overview');
 			assert.equal(await shown(B), 'bravo');
 
-			// the places: Tab, Shift Tab, and 1 2 3
-			await page.keyboard.press('Tab');
+			// the places: Work, Yours, Made
+			await page.keyboard.press('Shift+Tab');
 			assert.equal(await pressed(B), 'work');
-			assert.equal(await active(B), 'overview', 'Tab stays in the list');
+			assert.equal(await active(B), 'overview', 'Shift+Tab stays in the list');
 			await page.keyboard.press('ArrowDown');
 			const row = await page.evaluate(
 				() => document.querySelector('#overview .work-row')?.dataset.thread ?? null
@@ -79,11 +79,13 @@ for (const browserType of [chromium, webkit]) {
 			assert.equal(await selected(B), 'thread:' + row, 'the first Work row');
 			await page.getByRole('region', { name: 'Main conversation timeline' }).waitFor();
 			assert.equal(row, 'inbox');
-			await page.keyboard.press('Shift+Tab');
+			await page.keyboard.press('Tab');
 			assert.equal(await pressed(B), 'yours');
 			await page.keyboard.press('3');
 			assert.equal(await pressed(B), 'made');
 			await page.keyboard.press('1');
+			assert.equal(await pressed(B), 'work');
+			await page.keyboard.press('2');
 			assert.equal(await pressed(B), 'yours');
 
 			// Esc in the list closes the thread and the mark

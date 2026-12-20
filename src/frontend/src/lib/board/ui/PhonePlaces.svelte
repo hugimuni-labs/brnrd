@@ -56,7 +56,7 @@
 	// News on Yours stays what was judged; a thing sent to read is in Made only.
 	const judged = $derived(made.filter((r): r is MadeRow => !isSent(r)));
 	const tabs = $derived<PlaceMark[]>(
-		made.length || place === 'made' ? ['yours', 'work', 'made'] : ['yours', 'work']
+		made.length || place === 'made' ? ['work', 'yours', 'made'] : ['work', 'yours']
 	);
 	// A desktop picks a card by a click anywhere on it that is not one of its buttons or links (desk-flow §3).
 	const onCard = (e: MouseEvent, key: string, thread: string, wish: string) => {
