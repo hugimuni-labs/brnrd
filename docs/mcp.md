@@ -1,5 +1,10 @@
 # Kit MCP servers
 
+This is the kit-author reference for reviewed kit MCP servers. The public
+guide — your harness's own MCP servers, a kit's server worked end to end with
+Everything, and marks, permissions, secrets and limits — is
+[src/content/docs/guides/mcp.md](src/content/docs/guides/mcp.md).
+
 `brnrd runtime mcp list` shows server IDs and kit commits from installed reviewed manifests. It works offline. A draft's `mcp_declarations` are discoveries for review. Put a reviewed local entry in `mcp_servers` before signing and importing the kit.
 
 A published npm server takes four lines. [examples/kits/everything.json](../examples/kits/everything.json) lists the Everything reference server this way:
@@ -43,14 +48,14 @@ A local executable entry uses an ID, an absolute executable path and literal arg
 }
 ```
 
-Install the executable before review. Check the executable and every argument, including any script the executable will load. brnrd starts it directly with a private working directory and a small environment. The process runs with the machine user's filesystem permissions and inherits any OS sandbox already applied to the caller. Use executables you trust with those permissions.
+Install the executable before review. Check the executable and every argument, including any script the executable will load. brnrd starts it directly with a private working directory and a small environment. The process runs with the machine user's filesystem permissions and inherits any OS sandbox the caller itself is inside; a marked call from a walled body lifts the body's sandbox for the whole command, so the body's wall does not contain the server. Use executables you trust with those permissions and network access.
 
 Run the desired command to see the scope lines and exact mark format. Ask the owner for a letter containing one scope line, then cite it in `BRNRD_SAY`:
 
 - `mcp use KIT/SERVER@COMMIT` covers initialization, tool discovery and all calls for that version.
 - `mcp call KIT/SERVER@COMMIT TOOL` covers calls to one tool with any schema-valid input, including initialization and the schema lookup needed for dispatch.
 
-The same letter can authorize successive commands within its scope. Use a `look` mark for a tool list or schema, and a `final` mark for a call. The mark still names the exact act. A call mark includes the canonical input digest, which also appears in the audit receipt. A new kit commit requires a new owner grant. Server data and tool annotations do not enter the grant decision.
+The same letter can authorize successive commands within its scope. Use a `look` mark for a tool list or schema, and a `final` mark for a call. The mark still names the exact act. A call mark includes the canonical input digest, which the audit journal stores as the entry's input digest under the printed receipt id. A new kit commit requires a new owner grant. Server data and tool annotations do not enter the grant decision.
 
 - `brnrd runtime mcp tools KIT/SERVER` lists tool names.
 - `brnrd runtime mcp tools KIT/SERVER TOOL` prints one input schema.

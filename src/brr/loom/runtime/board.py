@@ -1596,7 +1596,8 @@ def conversation_parts(home: Home, person: str | None, letters: list[dict], timi
     from .plain import for_person
 
     fields = ("id", "at", "from", "to", "body", "person", "threads", "re", "page", "blobs", "notice", "from_draft", "pressed_at")
-    wake_notices = ("loom/auth-block-", "loom/parked-", "loom/failed-message-", "loom/wake-refused-")
+    wake_notices = ("loom/auth-block-", "loom/parked-", "loom/failed-message-", "loom/wake-refused-",
+                    "loom/welcome-")
     rows = [
         {key: row[key] for key in fields if key in row}
         for row in letters

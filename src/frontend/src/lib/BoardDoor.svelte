@@ -21,7 +21,10 @@
 	// parts paint independently of the declaration; a cloud 401 still forgets them.
 	let { view = 'board' }: { view?: 'board' | 'topics' } = $props();
 	let renderError = $state('');
-	let mode = $state<'?' | 'anon' | 'board' | 'refused' | 'error' | 'account'>('?');
+	let mode = $state<'?' | 'anon' | 'board' | 'refused' | 'error' | 'account' | 'bare'>('?');
+	// Inside the iPhone app (apps/ios BoardWeb.swift) the key opens /v1/loom only: the account page has no sign-in
+	// there and sends the person, who has just signed in, back to the sign-in page.
+	const app = (globalThis as unknown as { brnrdApp?: { settings: () => void } }).brnrdApp;
 	let holding = $state(cached());
 	let held = $state<Held | null>(null);
 	let pending: ReturnType<typeof probeBoard> | null = null;
@@ -120,6 +123,11 @@
 			void forget();
 			if (j.kind === 'anon') return void (mode = 'anon');
 			if (j.kind === 'refused') return refuse();
+			if (j.kind === 'missing' && app) {
+				mode = 'bare';
+				document.documentElement.classList.add('board');
+				return;
+			}
 			if (j.kind === 'missing') {
 				mode = 'account';
 				void goto(resolve('/account'), { replaceState: true });
@@ -167,6 +175,22 @@
 	</svelte:boundary>
 {:else if mode === 'refused'}
 	<main class="mx-auto max-w-xl p-6"><HomeAccess refused /></main>
+{:else if mode === 'bare'}
+	<main class="mx-auto max-w-xl space-y-4 p-6" data-no-computer>
+		<h1 class="text-lg font-bold">No computer is connected yet</h1>
+		<p>
+			brnrd works on your own Mac or Linux computer. On that computer, open brnrd.dev/account in a
+			browser, sign in with the same account and follow the steps there. Your board then shows here.
+		</p>
+		<p class="flex gap-3">
+			<button type="button" class="border px-4 py-2" onclick={() => location.reload()}
+				>Look again</button
+			>
+			<button type="button" class="border px-4 py-2" onclick={() => app?.settings()}
+				>Settings</button
+			>
+		</p>
+	</main>
 {:else if mode === 'error'}
 	<BoardRecovery message={renderError} />
 {/if}

@@ -191,8 +191,9 @@ def _news(text: str, state: dict, plan_changed: bool, *,
     head = f"<!-- port {header.group(1)} gen {header.group(2)} · {clock()} · owed {' '.join(shown)} -->"
     footer = []
     if not letters_only:
-        footer = [line for line in text.splitlines() if line.startswith(footer_prefixes)]
-        body = [line for line in body if line not in footer]
+        # A status line at the foot shows only when its text changed since it was last shown.
+        footer = [line for line in body if line.startswith(footer_prefixes)]
+        body = [line for line in body if not line.startswith(footer_prefixes)]
     return "\n".join([head, *body, *owed, *letters, *footer, ""]), said, told
 
 
@@ -1114,19 +1115,11 @@ def _notes_at(room: Path, stdin_text: str) -> str:
         except (OSError, ValueError):
             seen = {}
         body = str(payload.get("session_id") or "")
-        now = time.time()
-        # What earlier bodies of this room saw whole, by when: within a wake, a molt's
-        # successor gets a scar's line again, not its text (letter 12062).
-        whole = {p: t for p, t in (seen.get("whole") or {}).items()
-                 if isinstance(t, (int, float)) and now - t < notes.WAKE}
         mine = seen.get("body") == body
         shown = set(seen.get("shown", [])) if mine else set()
-        before = set(whole) - shown
-        text, paths = notes.shown_at(room, payload, shown, before)
+        text, paths = notes.shown_at(room, payload, shown)
         if paths:
-            whole.update({p: now for p in paths if p not in before})
-            seen_path.write_text(json.dumps({"body": body, "shown": sorted(shown | set(paths)),
-                                             "whole": whole}) + "\n")
+            seen_path.write_text(json.dumps({"body": body, "shown": sorted(shown | set(paths))}) + "\n")
         try:
             scar_log.record_displays(room, payload, paths)
         except OSError:

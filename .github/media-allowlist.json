@@ -27,6 +27,18 @@
     "max_bytes": 8192,
     "reason": "The bd mark's 59x64 header-size render, drawn from the same bench code and kept beside the site icons for header use"
   },
+  "src/frontend/static/bd-mark-header-dark.png": {
+    "max_bytes": 8192,
+    "reason": "The bd mark's dark-ground 59x64 header-size render from the same bench code, shown beside the Landing wordmark on the dark site header"
+  },
+  "docs/src/assets/bd-mark-header.png": {
+    "max_bytes": 8192,
+    "reason": "The bd mark's light 59x64 header render for the docs Starlight header in light mode, imported by docs/astro.config.mjs"
+  },
+  "docs/src/assets/bd-mark-header-dark.png": {
+    "max_bytes": 8192,
+    "reason": "The bd mark's dark-ground 59x64 header render for the docs Starlight header in dark mode, imported by docs/astro.config.mjs"
+  },
   "docs/public/bd-favicon-32.png": {
     "max_bytes": 4096,
     "reason": "The same bd mark 32 px favicon served by the docs site, whose Starlight favicon path now points at it"

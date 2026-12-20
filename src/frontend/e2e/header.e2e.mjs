@@ -203,3 +203,30 @@ test('at 1280 px all eight engines fit in the header without scrolling, each wit
 		await W.close();
 	}
 });
+
+test('Copilot shows the AI credit balance and monthly reset on the board', async () => {
+	const credits = reindex({
+		...parts,
+		index: {
+			...parts.index,
+			fuel: [
+				{
+					shell: 'copilot',
+					state: 'ok',
+					gauges: [{ ...g('month', 99.8), ai_credit_total: 200 }]
+				}
+			]
+		}
+	});
+	const W = await open({ parts: credits, viewport: { width: 1280, height: 900 } });
+	try {
+		const row = W.page.locator('#fuel .shell[data-shell="copilot"]');
+		equal(await row.locator('.fuel-pct').textContent(), '≈199.6 / 200 AI credits left');
+		match(await row.locator('.fuel-when').textContent(), /^resets in \d+m$/);
+		match(await row.getAttribute('title'), /^≈199\.6 \/ 200 AI credits left, resets in \d+m$/);
+		equal(await row.locator('.fuel-fill').evaluate((fill) => fill.style.width), '99.8%');
+		deepEqual(W.errors, []);
+	} finally {
+		await W.close();
+	}
+});

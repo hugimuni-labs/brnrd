@@ -152,7 +152,12 @@ class Writer:
         # file is transport debris, unlike a pending request, which must replay.
         for folder in (root / "pending", root / "receipts"):
             for path in folder.glob("*.tmp"):
-                if now - path.stat().st_mtime > RECEIPT_TTL:
+                try:
+                    modified = path.stat().st_mtime
+                except FileNotFoundError:
+                    # A client can publish by renaming the temp after globbing.
+                    continue
+                if now - modified > RECEIPT_TTL:
                     path.unlink(missing_ok=True)
         receipts = sorted((root / "receipts").glob("*.json"),
                           key=lambda path: path.stat().st_mtime, reverse=True)

@@ -190,7 +190,8 @@ def _send(argv: list[str]) -> int:
                         help="after --wish ... --answered: the waiting rows this delivery leaves")
     parser.add_argument("--without", metavar="N,N",
                         help="a forwarded letter's child wish leaves these parent rows out, recorded")
-    parser.add_argument("--chatter", action="store_true", help="cites the --re letter as no wish")
+    parser.add_argument("--chatter", action="store_true", help="cites the --re letter as no wish; use for a first reply, "
+                             "including a conversational question, when the letter requests no work")
     parser.add_argument("--not-answer", dest="not_answer", action="append", default=[], metavar="ASK",
                         help="an open ask the --re letter's thread carried that this person letter does not answer; 'all' skips asks needing an explicit verdict")
     parser.add_argument("--correction", metavar="PATH", help="the --re letter changes this page, scar or README")
@@ -417,6 +418,7 @@ def _molt(argv: list[str]) -> int:
     parser.add_argument("--body", metavar="SHELL[/CORE][@TANK]",
                         help=_body_help(argv, "the body the next context runs on"))
     parser.add_argument("--reason", metavar="WHY", help="why that body (with --body); the board shows it")
+    parser.add_argument("--stay", action="store_true", help="continue on --body after the successor rests")
     from .friction import SINKS
     parser.add_argument("--friction", metavar="LINE", help="what cost this gen most, recorded as brnrd runtime friction")
     parser.add_argument("--sink", choices=SINKS, help="where the friction went (with --friction)")
@@ -442,12 +444,14 @@ def _molt(argv: list[str]) -> int:
             if not fresh:
                 sys.stderr.write(_stakes(room))
         fact_id = write_reincarnate(room, why, fresh=fresh, carry=carry, cites=args.cites, friction=friction,
-                                    body=args.body, reason=args.reason)
+                                    body=args.body, reason=args.reason, stay=args.stay)
     except (PortError, SelfError, ValueError, OSError) as exc:
         return refuse("molt", exc)
     if not fresh:
         from .reincarnate import wake_preview
         sys.stderr.write(wake_preview(room, why, carry, args.carry))
+    if args.body and not args.stay:
+        sys.stderr.write("This body is for the next session. The seat pin and standing continuation still apply on later wakes.\n")
     sys.stdout.write(fact_id + "\n")
     return 0
 

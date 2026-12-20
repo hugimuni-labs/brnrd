@@ -206,6 +206,7 @@ def _fuel(home: Home, cores: dict[str, list[str]], floor: float, facts=None) -> 
     collector's reason for hover. A failed probe that kept its last good
     windows shows them as stale with their own read_at.
     """
+    from . import tanks
     from .config import initiative_share, load_config
     from .tick_inputs import read_json
     from .usage import (FAILS, UNMETERED, _SHELL_NAME, _past_reset, collector_failed,
@@ -238,6 +239,7 @@ def _fuel(home: Home, cores: dict[str, list[str]], floor: float, facts=None) -> 
                     found.append(row)
                 continue
             gauges = [{"window": w["name"], "left_pct": w["left_pct"],
+                       **({"ai_credit_total": w["ai_credit_total"]} if "ai_credit_total" in w else {}),
                        **({"resets_at": _iso(w["resets_at"])} if w.get("resets_at") else {})}
                       for w in windows]
             pace = session_pace_line(session_pace(payload))
@@ -245,7 +247,7 @@ def _fuel(home: Home, cores: dict[str, list[str]], floor: float, facts=None) -> 
             continue
         state = ("stale" if failed or _past_reset(payload, now)
                  else "credits" if on_credits(home, shell, payload, config, now, facts=facts)
-                 else "dry" if any(g["left_pct"] <= floor for g in gauges) else "ok")
+                 else "dry" if any(tanks.below_seat_floor(g, floor) for g in gauges) else "ok")
         share = initiative_share(home.root, shell)
         found.append({"shell": shell, "state": state, "gauges": gauges, **known,
                       **({"error": error_words(payload) or FAILS} if failed else {}),
@@ -253,7 +255,6 @@ def _fuel(home: Home, cores: dict[str, list[str]], floor: float, facts=None) -> 
                       **({"pace": pace} if pace else {}),
                       **({"initiative_share": share} if share != 100 else {}),
                       **({"cores": cores[shell]} if cores.get(shell) else {})})
-    from . import tanks
     try:
         key = tanks.key_spend_row(home, "claude", config, now, facts=facts)
     except (OSError, ValueError, KeyError, TypeError):
@@ -433,12 +434,11 @@ def thread(v: View, row: dict) -> dict:
                 reset = datetime.fromtimestamp(park.data["until"]).astimezone()
                 blocked_on = f"{name}'s {park.data['window']} limit is reached until about {reset:%H:%M}."
     strands = []
-    from .seatmodel import chosen as chosen_words
+    from .tanks import _lease_on_key
     for strand, lease in v.leases.get(thread, {}).items():
         word = now if v.held.get(strand) == thread else _state(v.ends.get(strand, ""))
         body = body_label(lease.data["shell"], lease.data.get("core") or "")
-        if chosen_words(lease.data.get("body_source"), lease.data.get("core") or "",
-                        lease.data.get("tank")) == "on API credits":
+        if _lease_on_key(lease.data):
             body += " on API credits"
         strands.append({"id": strand, "body": body,
                         **({"state": word} if word else {}), "since": _iso(lease.at)})

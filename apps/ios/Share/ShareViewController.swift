@@ -1,7 +1,7 @@
 import UIKit
 import UniformTypeIdentifiers
 
-/// Drops a shared picture or file where the app can attach it. The app group is signed only with the developer account.
+/// Drops a shared picture or file in the app group, where the app picks it up at its next open.
 final class ShareViewController: UIViewController {
     private let group = "group.fr.hugimuni.brnrd"
 
@@ -15,7 +15,7 @@ final class ShareViewController: UIViewController {
         guard let folder = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)?
             .appendingPathComponent("inbox", isDirectory: true)
         else {
-            explain("Sharing needs the Apple developer account. The app group is not signed on this build.")
+            explain("brnrd could not take this here. Open brnrd and attach it with the + next to the write box.")
             return
         }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -35,13 +35,17 @@ final class ShareViewController: UIViewController {
                 try? FileManager.default.removeItem(at: file)
             }
         }
-        guard wrote > 0, let url = URL(string: "brnrd://share") else {
-            explain(wrote == 0 ? "Nothing in that share could be attached." : "Could not open brnrd.")
+        guard wrote > 0 else {
+            explain("Nothing in that share could be attached.")
             return
         }
-        extensionContext?.open(url) { _ in
-            self.extensionContext?.completeRequest(returningItems: nil)
+        // iOS lets few kinds of extension open their app, and a share sheet is not one Apple lists: say where the
+        // file went instead of closing with no word.
+        guard let url = URL(string: "brnrd://share"), let context = extensionContext, await context.open(url) else {
+            explain("Saved. Open brnrd to add your words and send it.")
+            return
         }
+        context.completeRequest(returningItems: nil)
     }
 
     private func load(_ provider: NSItemProvider) async -> (name: String, mime: String, data: Data)? {

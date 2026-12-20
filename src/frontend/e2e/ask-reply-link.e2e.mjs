@@ -180,6 +180,8 @@ for (const [width, height] of [
 				json: { id: 'letter:mine:' + route.request().postDataJSON().from_draft, thread: 'inbox' }
 			});
 		});
+		const openAsk = chat.locator(`[data-ask-letter="${ASK_LETTER}"]`);
+		await openAsk.getByRole('button', { name: 'other', exact: true }).click();
 		const reply = card.getByRole('button', { name: 'Reply', exact: true });
 		if (width < 800) await reply.tap();
 		else await reply.click();
@@ -194,7 +196,6 @@ for (const [width, height] of [
 		assert.equal(followUp.wish, closedWish);
 		assert.equal(followUp.verdict, undefined);
 		assert.equal(followUp.re, undefined);
-		const openAsk = chat.locator(`[data-ask-letter="${ASK_LETTER}"]`);
 		assert.equal(await openAsk.getByText('Open', { exact: true }).isVisible(), true);
 		await openAsk.getByRole('button', { name: 'Reply', exact: true }).click();
 		await editor.fill('A reply to the source letter');
