@@ -1244,6 +1244,29 @@ def _post_row(row: dict, tool: str, kind: str) -> bool:
             and str(attachment.get("hookEvent") or "").startswith("PostToolUse"))
 
 
+#: What the jack's ``_json`` clock puts first in every hook additionalContext: a
+#: ``now: <YYYY-MM-DD HH:MMZ>`` line, or the refreshed boundary header.
+_NOW_CLOCK = re.compile(r"^now: \d{4}-\d{2}-\d{2} \d{2}:\d{2}Z\n")
+_PORT_HEADER = re.compile(r"^<!-- port \S+ gen \d+ · \d{4}-\d{2}-\d{2} \d{2}:\d{2}Z · owed ")
+
+
+def _hook_output(text: str) -> bool:
+    """Does a Codex developer message carry the jack's hook output?
+
+    The jack sends every hook's additionalContext through ``_json``, which clocks
+    it: a ``now: <YYYY-MM-DD HH:MMZ>`` first line, or the refreshed ``<!-- port
+    <strand> gen <n> · <clock> · owed ... -->`` boundary header. Codex writes
+    developer messages of its own (``<command_sessions>…``, instructions) that
+    carry neither, and those are no proof a post reached the body. A very long
+    hook message is wrapped by Codex in its ``Warning: truncated output`` notice
+    before that marker."""
+    head = text
+    if head.startswith("Warning: truncated output"):
+        _, separator, rest = head.partition("\n\n")
+        head = rest if separator else ""
+    return bool(_NOW_CLOCK.match(head) or _PORT_HEADER.match(head))
+
+
 def _arrived(lines: list[str], tool: str) -> bool | None:
     """Did the post of ``tool`` reach the body? None while the scroll cannot say.
 
@@ -1255,8 +1278,10 @@ def _arrived(lines: list[str], tool: str) -> bool | None:
     Claude transcripts carry the post row as a ``hook_additional_context`` or
     ``hook_cancelled`` attachment. Codex rollouts carry the call's result as a
     ``function_call_output`` / ``custom_tool_call_output`` response_item keyed
-    by ``call_id``, then the post's context as a ``developer`` message; an
-    assistant message after the result with no developer message is a drop.
+    by ``call_id``, then the post's context as a ``developer`` message carrying
+    the jack's own output (``_hook_output``); an unrelated developer message
+    (``<command_sessions>…``) proves nothing and leaves the post undecided. An
+    assistant message after the result with no hook output is a drop.
     """
     result = False
     for line in lines:
@@ -1281,7 +1306,7 @@ def _arrived(lines: list[str], tool: str) -> bool | None:
                 if result or payload.get("call_id") == tool:
                     result = True
             elif kind == "message" and payload.get("role") == "developer" and result:
-                if _message_texts(payload):
+                if any(_hook_output(text) for text in _message_texts(payload)):
                     return True
             elif kind == "message" and payload.get("role") == "assistant" and result:
                 return False

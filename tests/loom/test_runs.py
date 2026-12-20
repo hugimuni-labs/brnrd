@@ -1400,6 +1400,45 @@ def test_a_run_a_post_showed_does_not_wake_a_second_body(shell, ledger, tmp_path
         _kill(pid)
 
 
+def test_codex_arrived_needs_the_hooks_own_output_not_any_developer_row():
+    """Rows copied from real rollouts: a hook's additionalContext in a Codex
+    developer message is clocked by the jack (now: or <!-- port ... -->); Codex's
+    own developer messages (<command_sessions>...) prove nothing and leave the
+    post undecided."""
+    # rollout-2026-11-25T04-56-13-01a210d8-…: the tool result and a hook's clocked
+    # developer row after it.
+    output = {"timestamp": "2026-11-25T04:07:42.436Z", "ordinal": 523, "type": "response_item", "payload": {
+        "type": "custom_tool_call_output", "id": "ctco_01a210e3-5064-7443-ab20-36e688e6f192",
+        "call_id": "call_12996a4d48874b9183d0f187a2396e5d",
+        "output": "Script running with cell ID 46\nWall time 0.0 seconds\nOutput:\n"}}
+    hook = {"timestamp": "2026-11-25T04:07:42.528Z", "ordinal": 525, "type": "response_item", "payload": {
+        "type": "message", "id": "msg_01a210e3-50bf-7022-a664-9263bb4336ef", "role": "developer",
+        "content": [{"type": "input_text",
+                     "text": "now: 2026-11-25 04:07Z\n"
+                             "note (npx): brnrd:limbs/npm.md: npm [last worked 2026-11-25 00:55Z]"}]}}
+    assert jack._arrived([json.dumps(r) for r in (output, hook)],
+                         "call_12996a4d48874b9183d0f187a2396e5d") is True
+    # rollout-2026-12-19T23-31-52-01a2906e-…: an unrelated developer message
+    # (<command_sessions>) after the result is not proof; the verdict is undecided.
+    output2 = {"timestamp": "2026-12-19T22:39:42.379Z", "ordinal": 375, "type": "response_item", "payload": {
+        "type": "custom_tool_call_output", "id": "ctco_01a29076-012a-7530-a00f-39350fde36cc",
+        "call_id": "call_ff95c58723114e729c447e1d304d2619",
+        "output": "Script completed\nWall time 10.7 seconds\nOutput:\n"}}
+    unrelated = {"timestamp": "2026-12-19T22:39:42.728Z", "ordinal": 381, "type": "response_item", "payload": {
+        "type": "message", "id": "msg_01a29076-0288-7931-9b1c-281df19acc03", "role": "developer",
+        "content": [{"type": "input_text", "text":
+                     "<command_sessions>running 26665 52391 66322 | exited; poll to collect 5351 17581"
+                     "</command_sessions>"}]}}
+    assert jack._arrived([json.dumps(r) for r in (output2, unrelated)],
+                         "call_ff95c58723114e729c447e1d304d2619") is None
+    # A boundary header or a truncated hook message is still the hook's output.
+    assert jack._hook_output("<!-- port s-ae66-qvpfxb gen 1 · 2026-12-20 02:31Z · owed  -->\n"
+                             "5h opencode-go: 99% left · reset in 260m\n")
+    assert jack._hook_output("Warning: truncated output (original token count: 3588)\n"
+                             "Total output lines: 64\n\nnow: 2026-12-19 15:11Z\nArseni on loom, just now: …")
+    assert not jack._hook_output("<command_sessions>running 26665</command_sessions>")
+
+
 def test_an_engine_whose_transcript_rows_are_unread_takes_the_no_scroll_path(
         ledger, tmp_path, monkeypatch):
     """agy/copilot/grok/vibe write their own transcript format: a shown post counts as
