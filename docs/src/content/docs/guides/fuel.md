@@ -28,6 +28,12 @@ browser tab opens; with no browser it prints a link and takes the code back),
 checks `agy login --status`, and writes the body choice `agy` to
 `loom/preferences.toml`.
 
+An `agy` body runs **unsandboxed**: its headless approval flag
+(`--dangerously-skip-permissions`) auto-approves agy's own terminal sandbox
+along with every permission prompt, the same posture as a Codex body. What
+gates an `agy` body is the PreToolUse hook (the jack's `deny`, which the body
+honours) and the marks doors (the `gh` shim and the loom's verbs).
+
 **2. Install OpenCode and start free** stays as the choice for someone with no
 Google account, or when Antigravity will not install or sign in. It runs
 
