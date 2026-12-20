@@ -69,6 +69,10 @@ CLOCK = r"\d{4}-\d\d-\d\d \d\d:\d\dZ"
 
 
 def clock(now=None) -> str:
+    # Read the clock through time.time() so a frozen-clock test (which patches
+    # time.time) freezes this header too; gmtime(None) would read the OS clock.
+    if now is None:
+        now = time.time()
     return time.strftime("%Y-%m-%d %H:%MZ", time.gmtime(now))
 
 
