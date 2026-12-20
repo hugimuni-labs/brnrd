@@ -608,10 +608,14 @@ def _poll(room: Path, stdin_text: str = '') -> str:
                 deadline = ceiling
         done = answered(room) if parsed.ids else set()
         if dropped and set(parsed.ids) - done:
-            return _block(room, _stop_news(room, text, parsed, dropped), parsed)
+            news = _stop_news(room, text, parsed, dropped)
+            note = _in_flight_note(room)
+            return _block(room, "\n\n".join(filter(None, (news.rstrip(), note))), parsed)
         if (set(parsed.ids) - done if _hand() else
                 any(not letter.compact and letter.id not in done for letter in parsed.letters)):
-            return _block(room, _stop_news(room, text, parsed), parsed)
+            news = _stop_news(room, text, parsed)
+            note = _in_flight_note(room)
+            return _block(room, "\n\n".join(filter(None, (news.rstrip(), note))), parsed)
         # A run ending wins the hold, as a letter does; while runs are still
         # going the stop keeps holding up to its deadline (see below).
         ended_runs, running_runs = _soft(room, _runs_pending, room, default=(0, 0))
@@ -1179,6 +1183,31 @@ def _run_report(room: Path, event: str, stdin_text: str = "") -> tuple[str, list
                 runrail.mark_delivered(home, meta, "post", strand, gen)
     expect = [runrail.report_line(res) for res in claimed]
     return runrail.report_block(claimed), rids, expect
+
+
+def _in_flight_note(room: Path) -> str:
+    """The runs a stop block leaves going while a letter is owed, named.
+
+    A stop that blocks on an owed letter returns at once so the body can answer
+    it; it does not hold on a run still in flight. Naming the run here says it
+    is still going and that its end will be delivered, so the body is not left
+    thinking the guard ignored the run; the end reaches it at the next post or
+    stop, as with any undelivered run.
+    """
+    try:
+        context = _runs_context(room)
+        if context is None:
+            return ""
+        home, thread, _strand, _gen = context
+        if not thread:
+            return ""
+        from . import runs as runrail
+        block = runrail.in_flight_block(runrail.in_flight(home, thread))
+        if not block:
+            return ""
+        return block + "\n  Answer the letter first; the run's end will be delivered when it finishes."
+    except Exception:  # noqa: BLE001 - a missing run record never costs the stop block
+        return ""
 
 
 def _runs_pending(room: Path) -> tuple[int, int]:
@@ -2289,8 +2318,9 @@ def _stop_block(room: Path, text: str, plan: str) -> str:
     if parsed.settled is not None:
         return ""
     paused = describe(read_paused_record(room / "port")).rstrip("\n")
+    letters = _letter_miss(room, parsed, answered(room))
     sections = [
-        _letter_miss(room, parsed, answered(room)),
+        letters,
         # A goal read that fails costs the goal line, never the stop's other sections.
         _soft(room, _goal_miss, room, parsed, default=""),
         _left(room, True).rstrip("\n"),
@@ -2329,8 +2359,10 @@ def _stop_block(room: Path, text: str, plan: str) -> str:
     _working(room, stop_blocks=count + 1, stop_said=seen)
     head = STOP.format(n=f"{len(sections)} thing{'s' * (len(sections) > 1)}")
     people = _soft(room, _people, room, parsed, "stop", default="")
+    running = _in_flight_note(room) if letters else ""
     return _json({"decision": "block", "reason": "\n\n".join(
-        [head, *([preview] if preview else []), *sections, *([news] if news else []), *([people] if people else [])])})
+        [head, *([preview] if preview else []), *sections, *([running] if running else []),
+         *([news] if news else []), *([people] if people else [])])})
 
 
 END = """Work left on this thread (plan {plan}), with no disposition recorded. Choose one:

@@ -22,7 +22,7 @@ from brr.loom.runtime.ledger import read_facts
 from brr.loom.runtime.port import render_boundary
 
 from _step import wait_until
-from test_jack import _hook_rows, _pre, _ran, _thought
+from test_jack import _hook_rows, _letter, _pre, _ran, _reply, _thought, _write
 from test_wishes import command, ledger  # noqa: F401 (fixture)
 
 
@@ -176,6 +176,53 @@ def test_stop_with_a_run_in_flight_holds_and_returns_when_it_ends(ledger, tmp_pa
         assert runs.delivered(home, meta)
         monkeypatch.setenv("BRNRD_STOP_TIMEOUT", "90.2")
         assert jack.execute("stop", seat, json.dumps({"stop_hook_active": True})) == ""
+    finally:
+        _kill(pid)
+
+
+def test_stop_with_a_letter_owed_and_a_run_in_flight_names_the_run_then_holds_after_the_reply(
+        ledger, tmp_path, monkeypatch):
+    """A stop that blocks on an owed letter returns at once and names the run it
+    leaves going; once the letter is answered, the same run holds the stop and
+    its end is reported (the nothing-owed case above, through a reply)."""
+    home, seat = ledger
+    seat = _seat(home, seat, monkeypatch)
+    monkeypatch.setenv("BRNRD_STOP_TIMEOUT", "95")
+    _write(seat, [_letter()])
+    release = tmp_path / "release"
+    script = ("import pathlib, sys, time\n"
+              "print('working', flush=True)\n"
+              "while not pathlib.Path(sys.argv[1]).exists(): time.sleep(0.02)\n"
+              "print('done line', flush=True)\n"
+              "sys.exit(3)\n")
+    out = command(home, seat, "run", "--name", "held", "--", sys.executable, "-c", script, str(release))
+    info = _parse(out)
+    rid, pid = info["run"].strip(), int(info["pid"])
+    try:
+        first = json.loads(jack.execute("stop", seat, "{}"))
+        assert first["decision"] == "block"
+        reason = first["reason"]
+        assert "send --re p-test/abcde" in reason
+        assert "runs in flight:" in reason
+        assert f"run {rid} · held · started " in reason
+        assert "Answer the letter first; the run's end will be delivered when it finishes." in reason
+        meta = runs.read_meta(home, rid)
+        assert runs.result(home, meta) is None, "the block waited on the run instead of returning at once"
+        assert not runs.delivered(home, meta), "naming an in-flight run never claims its end"
+        _reply(seat, "p-test/abcde")
+        box = {}
+        thread = threading.Thread(target=lambda: box.setdefault("out", jack.execute("stop", seat, "{}")))
+        thread.start()
+        time.sleep(0.4)
+        assert thread.is_alive(), "the stop returned while the run was still in flight"
+        release.touch()
+        thread.join(10)
+        assert not thread.is_alive()
+        held = json.loads(box["out"])
+        assert held["decision"] == "block"
+        assert f"run {rid} ended: exit 3" in held["reason"]
+        assert "done line" in held["reason"]
+        assert "runs in flight:" not in held["reason"], "an ended run is reported, not named in flight"
     finally:
         _kill(pid)
 
