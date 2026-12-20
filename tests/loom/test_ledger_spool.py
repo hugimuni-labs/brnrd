@@ -281,6 +281,35 @@ def test_receipt_eviction_retries_through_canonical_log(tmp_path, monkeypatch):
         writer.close()
 
 
+def test_offline_commit_behind_a_transient_owner_holder_leaves_no_pending_request(tmp_path):
+    """CI reproduction: an ordinary append meets a brief holder of writer.lock
+    (a non-blocking try_commit probe, not a live Writer lane), falls back to
+    the offline path once it clears, and must leave no request in pending for
+    a Writer that does not exist to drain."""
+    import fcntl
+    import os
+    import threading
+    import time
+    from brr.loom.runtime.ledger_spool import _owner
+    home = Home(tmp_path, install="aaaa")
+    fd = _owner(home)
+    fcntl.flock(fd, fcntl.LOCK_EX)
+
+    def release():
+        time.sleep(0.2)
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        os.close(fd)
+
+    thread = threading.Thread(target=release)
+    thread.start()
+    try:
+        stored = append(home, Fact(kind="note", by="loom:aaaa", id="transient"))
+    finally:
+        thread.join(5.0)
+    assert stored in read_facts(home)
+    assert list((_root(home) / "pending").glob("*.json")) == []
+
+
 def test_start_can_wait_for_offline_owner_and_close_cancels_wait(tmp_path):
     import fcntl
     import os

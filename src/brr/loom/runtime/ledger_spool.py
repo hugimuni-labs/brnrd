@@ -152,16 +152,25 @@ def submit(home, fact):
 
     Never time out into a second writer while the owner is alive. If it dies,
     the caller may use the ordinary offline path with this same fact identity.
+    A request is published only while a live Writer lane owns the spool: a
+    transient holder of the owner lock (a non-blocking ``try_commit`` probe)
+    would never drain it, and the offline fallback would leave it orphaned.
     The surviving request is safe to replay at the next start.
     """
     from .ledger import LedgerConflict, _content
     key = hashlib.sha256((fact.id + "\n" + _content(fact)).encode()).hexdigest()
     root = _root(home)
     request, receipt = root / "pending" / (key + ".json"), root / "receipts" / (key + ".json")
-    if not receipt.exists():
+
+    def publish():
+        if receipt.exists() or not draining(home):
+            return
+        from .wake import poke_path
         atomic_write(request, json.dumps(fact.row()), sync_directory=True)
-    from .wake import poke_path
-    poke_path(root / "wake")
+        poke_path(root / "wake")
+
+    if not receipt.exists():
+        publish()
     pause = threading.Event()
     while True:
         try:
@@ -170,8 +179,7 @@ def submit(home, fact):
             if not active(home):
                 return commit(home, fact)
             if not request.exists():
-                atomic_write(request, json.dumps(fact.row()), sync_directory=True)
-                poke_path(root / "wake")
+                publish()
             pause.wait(0.02)
             continue
         if "error" in result:
