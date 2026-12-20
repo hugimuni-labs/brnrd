@@ -772,7 +772,7 @@ def wish_tree(wish: Wish, bodies: dict[str, str] | None = None, rows=(), *, plan
         if condition:
             lines.append("  waits on: " + _short(condition, 120))
     if since:
-        said = [f'{_letter_word(i)} "{_short((bodies or {}).get(i, ""), 60)}"'
+        said = [f'{_letter_word(i)} "{_short(bodies.get(i, "") if bodies is not None else "", 60)}"'
                 for letters in since[-3:] for i in letters[:1]]
         lines.append("  steered since: " + " · ".join(said))
     return lines
@@ -783,7 +783,9 @@ def ask_heard(ask: Wish, bodies: dict[str, str] | None, heard) -> list[str]:
     since = [ident for at, ident in heard if at >= ask.born]
     if not since:
         return []
-    said = " · ".join(f'{_letter_word(i)} "{_short((bodies or {}).get(i, ""), 60)}"' for i in since[-3:])
+    said = " · ".join(
+        f'{_letter_word(i)} "{_short(bodies.get(i, "") if bodies is not None else "", 60)}"'
+        for i in since[-3:])
     more = f" · +{len(since) - 3} more" if len(since) > 3 else ""
     if ask.ask_type == "action":
         close = f"closes on a checked act (wish {ask.id} --accept act --ref <receipt>) or their own 'done'"
@@ -798,14 +800,39 @@ def _delivered_lines(wish: Wish) -> list[str]:
     return [wish_line(wish)] + ([f"  {count_line(wish)}"] if waiting(wish) else [])
 
 
+class _LetterBodies:
+    """Letter id to text for wake quotes; a stripped compact letter hydrates on use."""
+
+    def __init__(self, source, letters):
+        self._source = source
+        self._letters = {str(f.data.get("id", f.id)): f for f in letters}
+        self._cache: dict[str, str] = {}
+
+    def get(self, ident, default=""):
+        if ident in self._cache:
+            return self._cache[ident]
+        fact = self._letters.get(ident)
+        if fact is None:
+            return default
+        data = fact.data or {}
+        text = data.get("body")
+        if text is None:
+            body_of = getattr(self._source, "body_of", None)
+            text = body_of(fact) if body_of is not None else None
+        value = "" if text is None else str(text)
+        self._cache[ident] = value
+        return value
+
+
 def wake_wishes(facts: Iterable[Fact], thread: str, plan_rows=(), told: dict | None = None) -> str:
+    source = facts
     facts = list(facts)
     told = wishes(facts) if told is None else told
     rows = [w for w in told.values() if w.thread == thread and w.open]
     if not rows:
         return ""
     rows.sort(key=lambda w: (w.sender != "resident", w.id))
-    bodies = {str(f.data.get("id", f.id)): str(f.data.get("body", "")) for f in facts if f.kind == "letter"}
+    bodies = _LetterBodies(source, [f for f in facts if f.kind == "letter"])
     heard = sorted((f.at, str(f.data.get("id", f.id))) for f in facts if f.kind == "letter" and _person(f)) \
         if any(w.sender == "resident" for w in rows) else []
     section = "## Wishes\n"
