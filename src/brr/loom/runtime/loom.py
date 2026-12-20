@@ -3733,20 +3733,37 @@ def tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
         router.keep()
 
     _unstick(home)
-    from .checkpoint import Fallback as CheckpointFallback
+    from .checkpoint import Fallback as CheckpointFallback, LockContended
     shared = None
+    deferred = False
     mod = sys.modules.get("brr.loom.runtime.routerviews")
     if (home.facts_dir() / "views.jsonl").is_file():
         from . import routerviews as mod
         prior = getattr(router, "shared", None)
-        if (isinstance(prior, mod.SharedFacts) and not prior.fell_back
-                and prior.advance(home)):
-            shared = prior
-        else:
+        usable = isinstance(prior, mod.SharedFacts) and not prior.fell_back
+        if usable:
             try:
-                shared = mod.load_shared(home)
+                if prior.advance(home, blocking=False):
+                    shared = prior
+            except LockContended:
+                # A writer holds the folder lock: keep the view this state
+                # already has and try the advance again next tick. Never fall
+                # back to a full ledger read here, which is the same wait.
+                shared = prior
+                deferred = True
+        if shared is None and not deferred:
+            try:
+                shared = mod.load_shared(home, blocking=False)
             except CheckpointFallback:
                 shared = None
+            except LockContended:
+                shared = None
+                deferred = True
+    if deferred and shared is None:
+        # No checkpointed view to serve yet and a writer holds the folder lock:
+        # leave the whole tick for the next one; the lease still gets renewed.
+        router.keep()
+        return
     if shared is not None:
         router.shared = shared
         mod.remember_shared(home, shared)
@@ -3935,7 +3952,12 @@ def _source_fingerprint():
 
 
 def _holders(home: Home):
-    """The holder table from the compact state when its checkpoint is valid, else full."""
+    """The holder table from the compact state when its checkpoint is valid, else full.
+
+    Loop-thread callers: the compact read never waits on a folder lock. It
+    raises ``LockContended`` only when there is no retained view to serve and
+    the checkpoint cannot be read now; callers then defer their own decision.
+    """
     from .routerviews import retained_shared
     shared = retained_shared(home)
     if shared is not None:
@@ -3964,7 +3986,13 @@ def _idle(home: Home, young: float | None = None) -> bool:
     from .router import install_of
     # The compact state advances only the tail when its checkpoint is valid; on any
     # invalidation it drops to the full reader so a move is never decided on stale holders.
-    for strand, _gen in _holders(home).values():
+    from .ledger import LockContended
+    try:
+        holders = _holders(home)
+    except LockContended:
+        # The folder lock is held with no retained view to read: not idle now.
+        return False
+    for strand, _gen in holders.values():
         room = home.room(strand)
         if install_of(strand) != home.install_id() or not body_alive(room):
             continue

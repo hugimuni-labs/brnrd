@@ -719,3 +719,136 @@ def test_corrupt_checkpoint_row_does_not_raise_into_tick(tmp_path, monkeypatch, 
     monkeypatch.setattr(loom, "read_facts", forbidden)
     monkeypatch.setattr(ledger_mod, "read_facts", forbidden)
     loom.tick_once(home, {}, "fake", "echo", router)
+
+
+def _run_bounded(func, bound=10.0):
+    """Run ``func`` on a worker thread; return (elapsed, error, finished)."""
+    import threading
+    import time
+    box = {}
+
+    def target():
+        started = time.monotonic()
+        try:
+            func()
+        except BaseException as exc:  # noqa: BLE001
+            box["error"] = exc
+        finally:
+            box["elapsed"] = time.monotonic() - started
+
+    worker = threading.Thread(target=target, daemon=True)
+    worker.start()
+    worker.join(bound)
+    return box.get("elapsed"), box.get("error"), not worker.is_alive()
+
+
+def test_tick_defers_checkpoint_read_behind_held_folder_lock_keeping_prior_view(tmp_path, monkeypatch):
+    """A writer holding the folder lock must not stall the tick: the read is
+    deferred, the prior SharedFacts view is kept, no full scan runs, and the
+    next tick after the lock is released advances the same state."""
+    import fcntl
+    from brr.loom.runtime import checkpoint as ck
+
+    seed = _seed(tmp_path)
+    Checkpointer(seed).step(force=True)
+    root = tmp_path / "compact"
+    shutil.copytree(seed.root, root, symlinks=True)
+    first = _tick_run(root, monkeypatch, True, forbid=True)
+    router, bodies, locks = first[6], first[4], first[5]
+    prior = router.shared
+    assert prior is not None and prior.advances >= 0
+
+    home = Home(root, install="aaaa")
+    folder = home.facts_dir()
+    lock = open(folder / ".lock", "a+")
+    fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+    try:
+        def forbidden(*a, **k):
+            raise AssertionError("full ledger scan during a deferred tick")
+        monkeypatch.setattr(LedgerReader, "_scan", forbidden)
+        monkeypatch.setattr(loom, "read_facts", forbidden)
+        monkeypatch.setattr(ledger_mod, "read_facts", forbidden)
+        advances = prior.advances
+        elapsed, error, finished = _run_bounded(
+            lambda: loom.tick_once(home, bodies, "fake", "echo", router), bound=10.0)
+        assert finished, "tick_once waited on the held folder lock"
+        assert error is None, error
+        assert elapsed < 5.0, elapsed
+        assert router.shared is prior, "the tick dropped the view it already had"
+        assert prior.fell_back is False and prior.fallback_scans == 0
+        assert prior.advances == advances
+        row = ck.deferral_counts()[str(folder)]
+        assert row["total"] >= 1 and row["run"] >= 1
+    finally:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+        lock.close()
+
+    # Lock released: the next tick advances the same shared state and routes
+    # a letter appended meanwhile, with no fallback and no reload.
+    monkeypatch.undo()
+    _patches(monkeypatch, locks)
+    second = _tick_run(root, monkeypatch, True, forbid=True, router=router, bodies=bodies, locks=locks)
+    assert second[6].shared is prior, "the next tick reloaded instead of advancing"
+    assert second[6].shared.advances > advances
+    assert second[6].shared.fallback_scans == 0
+    assert ck.deferral_counts()[str(folder)]["run"] == 0
+    for fd in locks:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+
+
+def test_first_tick_defers_when_folder_lock_held_without_a_full_read(tmp_path, monkeypatch):
+    """On a cold router with no prior view a held folder lock leaves the whole
+    tick for the next one: no full ledger read, no begin_tick, and the shared
+    state loads once the lock is released."""
+    import fcntl
+    from brr.loom.runtime import checkpoint as ck
+    from brr.loom.runtime.connector_presence import Presence
+    from brr.loom.runtime.waits import Watcher
+
+    seed = _seed(tmp_path)
+    Checkpointer(seed).step(force=True)
+    root = tmp_path / "cold"
+    shutil.copytree(seed.root, root, symlinks=True)
+    home = Home(root, install="aaaa")
+    _patches(monkeypatch, [])
+    router = Router(home)
+    router.watcher = Watcher()
+    router.presence = Presence(home, authorize=router.armed)
+    reached = []
+
+    def begin_tick(facts):
+        reached.append(facts)
+        raise StopIteration
+
+    monkeypatch.setattr(router, "begin_tick", begin_tick)
+    folder = home.facts_dir()
+    lock = open(folder / ".lock", "a+")
+    fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+    try:
+        def forbidden(*a, **k):
+            raise AssertionError("full ledger scan during a deferred tick")
+        monkeypatch.setattr(LedgerReader, "_scan", forbidden)
+        monkeypatch.setattr(loom, "read_facts", forbidden)
+        monkeypatch.setattr(ledger_mod, "read_facts", forbidden)
+        elapsed, error, finished = _run_bounded(
+            lambda: loom.tick_once(home, {}, "fake", "echo", router), bound=10.0)
+        assert finished, "tick_once waited on the held folder lock"
+        assert error is None, error
+        assert elapsed < 5.0, elapsed
+        assert router.shared is None
+        assert reached == [], "a tick with no prior view ran on a cold read"
+        assert ck.deferral_counts()[str(folder)]["total"] >= 1
+    finally:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+        lock.close()
+
+    monkeypatch.undo()
+    _patches(monkeypatch, [])
+    reached2 = []
+    monkeypatch.setattr(router, "begin_tick", lambda facts: reached2.append(facts) or (_ for _ in ()).throw(StopIteration))
+    with pytest.raises(StopIteration):
+        loom.tick_once(home, {}, "fake", "echo", router)
+    assert router.shared is not None and len(reached2) == 1

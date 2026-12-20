@@ -783,12 +783,18 @@ class Publisher:
         if self.assembled is None or now - self.assembled >= ASSEMBLE_EVERY:
             from .lifecycle import main_tip
             from .selfrepo import SelfError
-            self.assembled = now
+            from .checkpoint import LockContended
             # The compact checkpointed state when it is valid, advanced only over
             # the tail; else the reader's own view. Both expose semantic_revision,
             # which the loom's router.renewed heartbeat (6 a minute) never moves.
             from .routerviews import retained_shared
-            facts = retained_shared(self.home)
+            try:
+                facts = retained_shared(self.home)
+            except LockContended:
+                # A writer holds the ledger folder lock and there is no retained
+                # view yet: leave this assembly for the next loop step.
+                return
+            self.assembled = now
             if facts is None:
                 facts = router.reader.refresh(self.home)
             try:

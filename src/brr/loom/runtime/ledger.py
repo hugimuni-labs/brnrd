@@ -897,14 +897,24 @@ def bump_generation(folder: Path, path: Path) -> str:
     return token
 
 
+class LockContended(Exception):
+    """``facts_lock`` was asked not to wait and another holder had the lock."""
+
+    def __init__(self, folder: Path):
+        super().__init__(f"{folder}/.lock")
+        self.folder = folder
+
+
 @contextmanager
-def facts_lock(folder: Path, *, shared: bool):
+def facts_lock(folder: Path, *, shared: bool, blocking: bool = True):
     """``folder/.lock``: held exclusive by appends, compaction and peer writes.
 
     Product paths replacing a fact file hold it exclusive across bumping the
     generation token and ``os.replace``. Checkpoint readers hold it shared
     while they read a file's token and the bytes they pair with it, so the two
-    never disagree.
+    never disagree. With ``blocking=False`` a held lock raises
+    :class:`LockContended` instead of waiting, so a tick-thread reader can
+    defer its read to the next tick behind a writer.
     """
     folder.mkdir(parents=True, exist_ok=True)
     with open(folder / ".lock", "a+") as handle:
@@ -912,6 +922,10 @@ def facts_lock(folder: Path, *, shared: bool):
         try:
             fcntl.flock(handle.fileno(), mode | fcntl.LOCK_NB)
         except BlockingIOError:
+            if not blocking:
+                # Deferred, not waited on: the caller keeps its prior view and
+                # tries again later. ON_CONTENDED is the wait hook, not called.
+                raise LockContended(folder) from None
             if ON_CONTENDED is not None:
                 ON_CONTENDED(folder / ".lock")
             fcntl.flock(handle.fileno(), mode)

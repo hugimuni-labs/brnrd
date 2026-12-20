@@ -16,7 +16,9 @@ together, so it stays valid. Replacements or edits outside those paths are
 caught only when the file shrank or vanished, or the sampled bytes changed:
 the first ``min(4096, offset)`` bytes or the 256 bytes ending at the frontier
 offset. A rewrite confined to the middle of a file, past the first block and
-before the continuity tail, is not detected. Any fact in the tail that sorts
+before the continuity tail, is not detected; nor is a sidecar restored to the
+exact token a stale frontier expects over a file whose first block and
+continuity tail bytes still match. Any fact in the tail that sorts
 at or before the checkpoint's highest clock, or resolves a predecessor the
 checkpoint was missing, also invalidates the checkpoint; the caller then
 folds from row zero with the ordinary reader.
@@ -55,7 +57,7 @@ from pathlib import Path
 
 from brr.daemon2.facts import Fact, union
 
-from .ledger import fact_order, facts_lock, read_generation, renamed
+from .ledger import LockContended, fact_order, facts_lock, read_generation, renamed
 from .threadviews import KINDS as THREAD_KINDS
 
 CHECKPOINT_VIEW = "views"
@@ -89,6 +91,39 @@ class FileChanged(Fallback):
     This is never masked as a sorted-input fallback: a checkpoint built from a
     mix of two file versions must not be published. The caller retries later.
     """
+
+
+#: Consecutive deferred tick reads of one folder after which the loom says so,
+#: so a writer that starves the reader is visible instead of silently delaying it.
+DEFER_SURFACE = 8
+_DEFERRALS: dict[str, dict[str, int]] = {}
+
+
+def deferral_counts() -> dict[str, dict[str, int]]:
+    """Per-folder tick-read deferrals: total, current consecutive run, surfaced."""
+    return {folder: dict(row) for folder, row in _DEFERRALS.items()}
+
+
+def _note_deferred(home, folder: Path) -> None:
+    row = _DEFERRALS.setdefault(str(folder), {"total": 0, "run": 0, "told": 0})
+    row["total"] += 1
+    row["run"] += 1
+    if row["run"] >= DEFER_SURFACE and row["run"] % DEFER_SURFACE == 0:
+        row["told"] += 1
+        try:
+            from .loom import _log
+            _log(home, f"deferred: ledger read left for the next tick; {folder}/.lock is held by"
+                       f" another holder; {row['run']} in a row, {row['total']} total")
+        except Exception:  # noqa: BLE001 - surfacing must not break the deferral
+            pass
+
+
+def _note_read_ok(paths) -> None:
+    """A non-deferred read acquired every folder lock: its runs of deferrals end."""
+    for path in paths:
+        row = _DEFERRALS.get(str(Path(path).parent))
+        if row is not None:
+            row["run"] = 0
 
 
 def _entry(rel, offset, tail, head, generation):
@@ -441,7 +476,7 @@ def _parse_complete_tail(complete):
     return _tail_from_handle(io.BytesIO(complete))
 
 
-def _tail_scan(home, data, stop=None):
+def _tail_scan(home, data, stop=None, *, blocking=True):
     """Read every fact after the checkpoint frontier and report that same read's frontier.
 
     Returns ``(tail_facts, frontier_entries)``. Each file is opened once: the
@@ -453,7 +488,10 @@ def _tail_scan(home, data, stop=None):
     appended to the file after this read, or a new file created after the
     directory listing, lies beyond the recorded offset and is found by the
     next :func:`advance_scan`. Raises :class:`Fallback` on a changed prefix,
-    a late fact or a predecessor resolved after the checkpoint.
+    a late fact or a predecessor resolved after the checkpoint. With
+    ``blocking=False`` a folder lock held by a writer raises
+    :class:`~brr.loom.runtime.ledger.LockContended` instead of waiting, and
+    the deferral is counted for that folder.
     """
     facts_root = home.root / "ledger" / "facts"
     max_clock = data.get("max_order")
@@ -491,7 +529,7 @@ def _tail_scan(home, data, stop=None):
         entry = frontier.get(rel)
         offset = entry[0] if entry else 0
         try:
-            with facts_lock(path.parent, shared=True):
+            with facts_lock(path.parent, shared=True, blocking=blocking):
                 generation = read_generation(path)
                 if entry is not None and generation != entry[4]:
                     raise Fallback(f"generation changed in {rel}")
@@ -521,6 +559,9 @@ def _tail_scan(home, data, stop=None):
                         if len(tail) != tail_len:
                             raise Fallback(f"file shrank while reading {rel}")
                     head = _read_identity(handle, rel, end)
+        except LockContended as exc:
+            _note_deferred(home, exc.folder)
+            raise
         except OSError as exc:
             raise Fallback(f"cannot read {rel}: {exc}") from exc
         entries.append(_entry(rel, end, tail, head, generation))
@@ -530,6 +571,7 @@ def _tail_scan(home, data, stop=None):
             # appended after the checkpoint. Checkpoint rows themselves are
             # dropped while parsing, payloads never parsed.
             tail_facts.extend(_parse_complete_tail(complete))
+    _note_read_ok(names)
     for rel, (offset, _tail_len, _sha, _identity, _gen) in frontier.items():
         if offset > 0 and rel not in seen_paths:
             raise Fallback(f"frontier file disappeared: {rel}")
@@ -547,11 +589,14 @@ def read_tail(home, data):
     return _tail_scan(home, data)[0]
 
 
-def advance_scan(home, frontier_entries):
+def advance_scan(home, frontier_entries, *, blocking=True):
     """Read complete-line additions after a frontier, verifying continuity.
 
     Returns ``(facts, new_frontier)``; a frontier file that shrank, vanished
-    or changed before its offset raises :class:`Fallback`.
+    or changed before its offset raises :class:`Fallback`. With
+    ``blocking=False`` a folder lock held by a writer raises
+    :class:`~brr.loom.runtime.ledger.LockContended` instead of waiting (the
+    frontier is left untouched), and the deferral is counted for that folder.
     """
     root = home.root / "ledger" / "facts"
     frontier = {}
@@ -576,7 +621,7 @@ def advance_scan(home, frontier_entries):
         offset = entry[0] if entry else 0
         tail = b""
         try:
-            with facts_lock(path.parent, shared=True):
+            with facts_lock(path.parent, shared=True, blocking=blocking):
                 generation = read_generation(path)
                 if entry is not None and generation != entry[4]:
                     raise Fallback(f"generation changed in {rel}")
@@ -596,6 +641,9 @@ def advance_scan(home, frontier_entries):
                     raw = handle.read()
                     raw_end = raw if raw.endswith(b"\n") else raw[:raw.rfind(b"\n") + 1]
                     head = _read_identity(handle, rel, offset + len(raw_end))
+        except LockContended as exc:
+            _note_deferred(home, exc.folder)
+            raise
         except OSError as exc:
             raise Fallback(f"cannot read {rel}: {exc}") from exc
         if raw_end:
@@ -608,6 +656,7 @@ def advance_scan(home, frontier_entries):
         else:
             empty = hashlib.sha256(b"").hexdigest()
             entries.append([rel, 0, 0, empty, empty, generation])
+    _note_read_ok(names)
     for rel, (offset, _tail_len, _sha, _identity, _gen) in frontier.items():
         if offset > 0 and rel not in seen:
             raise Fallback(f"frontier file disappeared: {rel}")

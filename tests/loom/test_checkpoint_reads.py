@@ -1321,3 +1321,106 @@ def test_copied_home_keeps_generation_frontier_valid(tmp_path):
     loaded = load_views(backup)
     assert loaded['checkpoint']['tail_facts'] == 0
     same_wishes(loaded['wishes'].to_wishes(), full_views(backup))
+
+
+def _held_folder_lock(home):
+    import fcntl
+    handle = open(home.facts_dir() / ".lock", "a+")
+    fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+    return handle
+
+
+def test_nonblocking_checkpoint_read_defers_counts_and_surfaces_a_run(tmp_path):
+    """A held folder lock never waits a non-blocking reader: it raises
+    LockContended, leaves the frontier untouched, counts deferrals per folder
+    and surfaces a run of them in loom.log. Blocking callers still wait."""
+    from brr.loom.runtime import checkpoint as ck
+    from brr.loom.runtime.checkpoint import LockContended, advance_scan
+    from brr.loom.runtime.routerviews import CompactReader, load_shared
+
+    home = Home(tmp_path, install='aaaa')
+    write_rows(home, initial_rows())
+    Checkpointer(home).step(force=True)
+    shared = load_shared(home)
+    frontier = shared.frontier
+    folder = home.facts_dir()
+
+    lock = _held_folder_lock(home)
+    try:
+        with pytest.raises(LockContended) as caught:
+            advance_scan(home, frontier, blocking=False)
+        assert caught.value.folder == folder
+        with pytest.raises(LockContended):
+            load_shared(home, blocking=False)
+        # The compact reader defers, keeps its view and is not marked dead.
+        reader = CompactReader(shared, router=None)
+        assert reader.refresh(home) is shared
+        assert shared.fell_back is False and shared.fallback_scans == 0
+        row = ck.deferral_counts()[str(folder)]
+        assert row["total"] == 3 and row["run"] == 3
+
+        # Keep deferring without succeeding: the run is surfaced once it is long.
+        while ck.deferral_counts()[str(folder)]["total"] < ck.DEFER_SURFACE:
+            with pytest.raises(LockContended):
+                advance_scan(home, frontier, blocking=False)
+        row = ck.deferral_counts()[str(folder)]
+        assert row["run"] == ck.DEFER_SURFACE and row["told"] >= 1
+        log = (home.root / "loom" / "loom.log").read_text()
+        assert "deferred: ledger read left for the next tick" in log
+        assert str(folder) in log
+        assert f"{ck.DEFER_SURFACE} in a row" in log
+
+        # An exclusive non-blocking writer lock is contended too and also
+        # raises instead of waiting; its run is counted against the same folder.
+        from brr.loom.runtime.ledger import facts_lock
+        with pytest.raises(LockContended):
+            with facts_lock(folder, shared=False, blocking=False):
+                pass
+    finally:
+        import fcntl
+        fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+        lock.close()
+
+    # Lock released: the read succeeds, the run ends, the total stays, and
+    # the shared state advances in place.
+    facts, new_frontier = advance_scan(home, frontier, blocking=False)
+    assert facts == [] and new_frontier == frontier
+    row = ck.deferral_counts()[str(folder)]
+    assert row["run"] == 0 and row["total"] >= ck.DEFER_SURFACE
+    assert shared.advance(home, blocking=False) is True
+    assert shared.fell_back is False
+
+
+def test_blocking_checkpoint_read_still_waits_for_the_folder_lock(tmp_path):
+    """Off-tick callers keep the blocking lock: advance_scan with the default
+    blocking=True waits until the exclusive holder releases it."""
+    import fcntl
+    import threading
+    import time
+    from brr.loom.runtime.checkpoint import advance_scan
+    from brr.loom.runtime.routerviews import load_shared
+
+    home = Home(tmp_path, install='aaaa')
+    write_rows(home, initial_rows())
+    Checkpointer(home).step(force=True)
+    frontier = load_shared(home).frontier
+    lock = _held_folder_lock(home)
+    done = {}
+
+    def reader():
+        started = time.monotonic()
+        try:
+            advance_scan(home, frontier)
+            done['ok'] = True
+        finally:
+            done['elapsed'] = time.monotonic() - started
+
+    worker = threading.Thread(target=reader, daemon=True)
+    worker.start()
+    worker.join(0.3)
+    assert worker.is_alive(), "a blocking reader returned while the exclusive lock was held"
+    fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+    lock.close()
+    worker.join(5.0)
+    assert not worker.is_alive() and done.get('ok') is True
+    assert done['elapsed'] >= 0.3

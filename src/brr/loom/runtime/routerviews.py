@@ -864,18 +864,30 @@ def retained_shared(home) -> "SharedFacts | None":
 
     None means no usable checkpoint: the caller must read the full ledger.
     A retained state that cannot extend exactly is dropped, never reused.
+    Never waits on a folder lock: a writer holding it leaves the retained
+    view as it is (returned unchanged, to be advanced next time), and with no
+    usable retained view raises :class:`~brr.loom.runtime.ledger.LockContended`
+    so the caller can defer instead of doing a cold full read.
     """
     from .checkpoint import Fallback as CkFallback
+    from .ledger import LockContended
     key = str(home.root)
     shared = _SHARED_STATES.get(key)
     if isinstance(shared, SharedFacts) and not shared.fell_back:
-        if shared.advance(home):
+        try:
+            if shared.advance(home, blocking=False):
+                return shared
+        except LockContended:
             return shared
     try:
-        fresh = load_shared(home)
+        fresh = load_shared(home, blocking=False)
     except CkFallback:
         _SHARED_STATES.pop(key, None)
         return None
+    except LockContended:
+        if isinstance(shared, SharedFacts) and not shared.fell_back:
+            return shared
+        raise
     _SHARED_STATES[key] = fresh
     return fresh
 
@@ -1123,7 +1135,7 @@ class SharedFacts:
         self.hydrate(fact)
         return (fact.data or {}).get("body")
 
-    def advance(self, home) -> bool:
+    def advance(self, home, *, blocking=True) -> bool:
         """Fold ledger additions after this state's frontier into every view.
 
         Reads only complete lines appended past the frontier (``advance_scan``)
@@ -1132,13 +1144,16 @@ class SharedFacts:
         fact that sorts at or before the high-water clock (a late fact); a
         predecessor that was missing at the checkpoint; or a causal edge whose
         ordering needs the full id oracle. The caller must then read the full
-        ledger for its check instead of trusting this stale snapshot.
+        ledger for its check instead of trusting this stale snapshot. With
+        ``blocking=False`` a folder lock held by a writer raises
+        :class:`~brr.loom.runtime.ledger.LockContended` with this state left
+        exactly as it was; the caller keeps this view and retries later.
         """
         from .checkpoint import Fallback as CkFallback, _order_tuple, advance_scan
         if self.frontier is None:
             return False
         try:
-            facts, frontier = advance_scan(home, self.frontier)
+            facts, frontier = advance_scan(home, self.frontier, blocking=blocking)
         except CkFallback:
             return False
         if not facts:
@@ -1247,7 +1262,9 @@ class CompactReader:
     unresolved predecessor) switches the tick to the full ledger: the shared
     state is marked dead, never reused, and later ``refresh`` calls read the
     full view through one incremental reader. ``facts.fallback_scans`` counts
-    those fallbacks.
+    those fallbacks. A folder lock held by a writer is not a fallback: the
+    advance is deferred (non-blocking), the view this reader already has is
+    returned unchanged, and the next attempt is the next tick.
     """
 
     compact = True
@@ -1265,9 +1282,13 @@ class CompactReader:
         return self.full.refresh(home)
 
     def refresh(self, home):
+        from .ledger import LockContended
         if self.facts.fell_back:
             return self._full(home)
-        if self.facts.advance(home):
+        try:
+            if self.facts.advance(home, blocking=False):
+                return self.facts
+        except LockContended:
             return self.facts
         self.facts.fallback_scans += 1
         self.facts.fell_back = True
@@ -1283,7 +1304,7 @@ class CompactReader:
         return self.refresh(home)
 
 
-def load_shared(home) -> SharedFacts:
+def load_shared(home, *, blocking=True) -> SharedFacts:
     """Compose the five checkpointed views from ONE checkpoint set and ONE tail scan.
 
     Every v3 view must exist, be non-legacy and share the same frontier,
@@ -1292,6 +1313,8 @@ def load_shared(home) -> SharedFacts:
     in canonical order. The scanned frontier is kept on the shared state so
     ``advance`` can later extend it from the ledger's tail without a full scan.
     Any missing, legacy, stale or mismatched set raises ``checkpoint.Fallback``.
+    With ``blocking=False`` a folder lock held by a writer raises
+    :class:`~brr.loom.runtime.ledger.LockContended` before anything is built.
     """
     from .checkpoint import (Fallback as CkFallback, VIEW_PROJECTIONS, VIEW_ROUTER,
                              VIEW_STARTUP, VIEW_THREADS, VIEW_WISHES, _build_threads,
@@ -1314,7 +1337,7 @@ def load_shared(home) -> SharedFacts:
                 or data.get("max_order") != base.get("max_order")
                 or (data.get("missing") or []) != (base.get("missing") or [])):
             raise CkFallback("checkpoint views do not share one frontier")
-    tail, scanned = _tail_scan(home, base)
+    tail, scanned = _tail_scan(home, base, blocking=blocking)
     tail_sorted = union(tail) if tail else []
     found_w, found_t, found_p, found_s, found_r = founds
     # thread-reads
