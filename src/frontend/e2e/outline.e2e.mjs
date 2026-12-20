@@ -60,7 +60,7 @@ test('a letter written in a thread reads sent in its timeline, never born proces
 	}
 });
 
-test('at 390px a wish mark reveals the delivery in its thread and the composer sends to that thread', async () => {
+test('at 390px a wish mark reveals a delivery and the thread control routes a message there', async () => {
 	const B = await open({ parts: conversationFixture(), viewport: { width: 390, height: 844 } });
 	try {
 		await B.page
@@ -71,7 +71,9 @@ test('at 390px a wish mark reveals the delivery in its thread and the composer s
 		await delivery.locator('[data-kind="delivery"][data-state="open"]').waitFor();
 		assert.ok(await delivery.getByRole('button', { name: 'agree' }).isVisible());
 		assert.equal(await B.page.locator('#bead').count(), 0);
-		await B.page.getByPlaceholder('write to brnrd…').fill('Thanks for the delivery');
+		await thread.getByPlaceholder('write to brnrd…').waitFor();
+		await thread.getByRole('button', { name: 'Write to this thread' }).click();
+		await thread.getByPlaceholder('write to bravo…').fill('Thanks for the delivery');
 		await B.page.getByRole('button', { name: /^send(?: to .+)?$/ }).click();
 		await B.page.waitForFunction(() => document.querySelector('#say').value === '');
 		// every letter goes under a send id of its own, so a retry after a lost answer names the same letter
