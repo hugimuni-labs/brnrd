@@ -211,6 +211,7 @@ export class Board {
 	private async openDelivery(thread: string, request: NonNullable<Board['callTrace']>) {
 		// The first paint only carries the newest page. Load the rest before the delivery takes
 		// its scroll position, so prepending a page cannot move the reader off the selected row.
+		if (this.model?.partial || !this.store.threads.has(thread)) await this.load();
 		let page = this.store.threads.get(thread);
 		while (this.callTrace === request && page?.more) {
 			const oldest = page.letters[0]?.id;
