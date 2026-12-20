@@ -906,3 +906,59 @@ def test_cleanup_tolerates_client_publishing_pending_request(tmp_path, monkeypat
     finally:
         writer.close()
     assert writer.error is None
+
+
+def test_try_commit_queues_only_for_a_live_writer_lane(tmp_path, monkeypatch):
+    """An ordinary offline append holds writer.lock while it commits; that is
+    not a live Writer lane. try_append raises LockContended and queues nothing
+    (no Writer would drain it), and only a live Writer queues a request that
+    it then commits."""
+    import threading
+    from brr.loom.runtime import ledger, ledger_spool
+    from brr.loom.runtime.ledger import LockContended, QUEUED, try_append
+    draining = getattr(ledger_spool, "draining", None)
+    home = Home(tmp_path, install="aaaa")
+    entered, release = threading.Event(), threading.Event()
+    real = ledger._append_batch_locked
+
+    def parked(home_, facts, *, blocking=True):
+        if blocking:
+            entered.set()
+            assert release.wait(5.0)
+        return real(home_, facts, blocking=blocking)
+
+    monkeypatch.setattr(ledger, "_append_batch_locked", parked)
+    fact = Fact(kind="note", by="loom:aaaa", id="offline", data={"body": "offline"})
+    thread = threading.Thread(target=lambda: append(home, fact), name="offline-append")
+    thread.start()
+    try:
+        assert entered.wait(5.0), "the ordinary append never reached its offline commit"
+        assert active(home), "the offline append should hold the owner lock"
+        if draining is not None:
+            assert not draining(home), "an offline append is not a live Writer lane"
+        with pytest.raises(LockContended):
+            # Not counted as stored: no live Writer would drain a queue here.
+            try_append(home, Fact(kind="note", by="loom:aaaa", id="tick-row", data={"body": "tick"}))
+        assert list((_root(home) / "pending").glob("*.json")) == []
+    finally:
+        release.set()
+        thread.join(10.0)
+        monkeypatch.undo()
+    assert not thread.is_alive()
+    assert [f.id for f in read_facts(home)] == ["offline"]
+    writer = Writer(home).start()
+    try:
+        if draining is not None:
+            assert draining(home)
+        result = try_append(home, Fact(kind="note", by="loom:aaaa", id="live-row",
+                                       data={"body": "live"}))
+        assert result is QUEUED
+        deadline = time.time() + 10
+        while time.time() < deadline and not any(f.id == "live-row" for f in read_facts(home)):
+            time.sleep(0.02)
+        assert any(f.id == "live-row" for f in read_facts(home)), \
+            "the live writer did not commit the queued row"
+    finally:
+        writer.close()
+    if draining is not None:
+        assert not draining(home)

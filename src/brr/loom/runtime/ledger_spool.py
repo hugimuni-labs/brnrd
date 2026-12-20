@@ -44,6 +44,32 @@ def active(home):
         os.close(fd)
 
 
+def _lane(home):
+    path = _root(home) / "writer.lane"
+    durable_mkdir(path.parent)
+    return os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+
+
+def draining(home):
+    """A live Writer lane owns the spool: it holds ``writer.lane`` while alive.
+
+    The owner lock alone says nothing: an ordinary offline ``commit`` holds
+    it briefly while it appends. Only the Writer holds the lane flock for its
+    whole life, and the OS releases it if the process dies, so no marker can
+    outlive its owner.
+    """
+    fd = _lane(home)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return False
+    finally:
+        os.close(fd)
+
+
 def commit(home, fact):
     """Use a live writer, or hold its ownership lock throughout offline append."""
     from .ledger import _append_direct
@@ -93,9 +119,12 @@ def try_commit(home, fact):
     the request durably (it commits it when the lock frees); raises
     :class:`~brr.loom.runtime.ledger.LockContended` when the folder lock is
     held and nothing was written. No receipt is waited for and
-    ``ON_CONTENDED`` is not called.
+    ``ON_CONTENDED`` is not called. A request is queued only for a live
+    Writer (``draining``): an ordinary offline append holding the owner lock
+    would not drain it, so that contention raises ``LockContended`` instead
+    of counting the row as stored.
     """
-    from .ledger import QUEUED, _append_direct
+    from .ledger import QUEUED, LockContended, _append_direct
     from .config import ConfigError, load_config
     try:
         mode = load_config(home.root).ledger_spool
@@ -109,6 +138,8 @@ def try_commit(home, fact):
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
+            if not draining(home):
+                raise LockContended(home.facts_dir()) from None
             _enqueue(home, fact)
             return QUEUED
         return _append_direct(home, fact, blocking=False)
@@ -157,6 +188,7 @@ class Writer:
         self.stop = threading.Event()
         self.thread = None
         self.fd = None
+        self.lane = None
         self.ear = None
         self.error = None
         self.last_cleanup = 0.0
@@ -242,6 +274,10 @@ class Writer:
                     self.stop.wait(0.1)
             if self.stop.is_set():
                 return
+            # The lane lock tells try_commit a live Writer owns the spool; an
+            # offline append holds only the owner lock and drains nothing.
+            self.lane = _lane(self.home)
+            fcntl.flock(self.lane, fcntl.LOCK_EX)
             from .renewals import compact
             from .ledger import _writer_index
             from .wake import Wake
@@ -374,6 +410,9 @@ class Writer:
                 checkpoints.close()
             if self.ear is not None:
                 self.ear.close()
+            if self.lane is not None:
+                os.close(self.lane)
+                self.lane = None
             os.close(self.fd)
             self.fd = None
 

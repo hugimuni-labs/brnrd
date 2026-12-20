@@ -745,8 +745,10 @@ def _run_bounded(func, bound=10.0):
 def test_tick_defers_checkpoint_read_behind_held_folder_lock_keeping_prior_view(tmp_path, monkeypatch):
     """A writer holding the folder lock must not stall the tick: the read is
     deferred, the prior SharedFacts view is kept, no full scan runs, a due
-    heartbeat bucket is left for the next tick without waiting, and a real
-    letter appended during the hold is routed by the next tick after release."""
+    heartbeat is dropped on contention without waiting or queueing (the
+    parked append holds writer.lock as an ordinary offline append, not a live
+    writer lane), and a real letter appended during the hold is routed by the
+    next tick after release, which writes the heartbeat directly."""
     import fcntl
     import threading
     import time
@@ -815,14 +817,13 @@ def test_tick_defers_checkpoint_read_behind_held_folder_lock_keeping_prior_view(
                 assert router.shared is prior, "the tick dropped the view it already had"
                 assert prior.fell_back is False and prior.fallback_scans == 0
                 assert prior.advances == advances
-                # The live writer lane took the renewal request durably; the
-                # tick did not wait for its receipt and the bucket is spent.
-                assert router._renew_bucket == before_bucket + 1
+                # The renewal was dropped on contention and not queued: the
+                # parked letter append holds writer.lock as an ordinary
+                # offline append, not a live writer lane, so nothing would
+                # drain a queued request. The bucket stays unspent.
+                assert router._renew_bucket == before_bucket
                 pending = list((home.root / "ledger" / "spool" / "aaaa" / "pending").glob("*.json"))
-                assert len(pending) == 1, pending
-                queued = json.loads(pending[0].read_text())
-                assert queued["kind"] == "router.renewed"
-                assert queued["id"].endswith(f":{before_bucket + 1}")
+                assert pending == [], pending
                 row = ck.deferral_counts()[str(folder)]
                 assert row["total"] == 1 and row["run"] == 1
             finally:
@@ -849,11 +850,11 @@ def test_tick_defers_checkpoint_read_behind_held_folder_lock_keeping_prior_view(
     assert "other" in second[2], second[2]
     assert any(thread == "other" for _shell, thread, _tank in second[1]), second[1]
     from brr.loom.runtime import renewals
-    assert router._renew_bucket == before_bucket + 2
-    assert len(list((home.root / "ledger" / "spool" / "aaaa" / "pending").glob("*.json"))) == 1
+    assert router._renew_bucket == before_bucket + 1
+    assert list((home.root / "ledger" / "spool" / "aaaa" / "pending").glob("*.json")) == []
     stored = renewals.read(folder / renewals.NAME)
     assert stored is not None
-    assert stored.id == f"router.renewed:aaaa:{router.lease.gen}:{before_bucket + 2}"
+    assert stored.id == f"router.renewed:aaaa:{router.lease.gen}:{before_bucket + 1}"
     for fd in locks:
         try:
             os.close(fd)
@@ -963,10 +964,11 @@ def test_first_tick_defers_when_folder_lock_held_without_a_full_read(tmp_path, m
 
 def test_lease_is_renewed_while_another_process_holds_the_folder_lock(tmp_path, monkeypatch):
     """A second process holds the folder lock for longer than router_ttl while
-    the loom ticks: no fact begin_tick reaches waits on the lock (machines.name,
-    router and router.renewed are deferred), so the tick keeps renewing the
-    local lease; the lease is still held and authorize passes after a full ttl
-    under the hold, and the deferred rows land once the lock is free."""
+    the loom ticks: no write begin_tick reaches waits on the lock, so the tick
+    keeps renewing the local lease on disk. The router row for the generation
+    never becomes visible in facts, so the held lease grants nothing; nothing
+    is queued without a live writer lane. Once the lock is free the next tick
+    writes the row with the same id and grants."""
     import subprocess
     import sys
     import time
@@ -1006,10 +1008,13 @@ def test_lease_is_renewed_while_another_process_holds_the_folder_lock(tmp_path, 
         assert ticks >= 3 and time.time() - started > ttl
         assert router.lease is not None
         assert router.authority.authorize(router.lease)
-        assert router.armed()
-        assert router._deferred, "the held lock should have deferred begin_tick's facts"
+        # The router row for this generation was never stored: the lease is
+        # held and renewed, but an unrecorded generation grants nothing.
+        assert router.granting is False and not router.armed()
         kinds = {f.kind for f in read_facts(home)}
         assert "router" not in kinds and "machines.name" not in kinds
+        pending = list((home.root / "ledger" / "spool" / "aaaa" / "pending").glob("*.json"))
+        assert pending == [], "nothing may be queued without a live writer lane"
         assert router.lease.until > started + ttl, "the lease was not renewed during the hold"
     finally:
         holder.stdin.close()
@@ -1019,16 +1024,21 @@ def test_lease_is_renewed_while_another_process_holds_the_folder_lock(tmp_path, 
     assert finished and error is None, error
     kinds = {f.kind for f in read_facts(home)}
     assert {"machines.name", "router"} <= kinds
+    assert router.granting and router.armed()
     stored = renewals.read(home.facts_dir() / renewals.NAME)
     assert stored is not None and stored.kind == "router.renewed"
     for fd in locks:
         os.close(fd)
 
 
-def test_lease_facts_defer_behind_held_folder_lock_and_flush_next_tick(tmp_path, monkeypatch):
-    """lease.fenced and loom.degraded (like router and machines.name) are
-    never dropped and never waited on: behind a held folder lock they are kept
-    in order and written by the next begin_tick once the lock is free."""
+def test_fresh_router_after_a_fenced_unrecorded_generation_loses_no_authority(tmp_path, monkeypatch):
+    """Reader reproduction: stop after a fence while the folder lock is held,
+    release the lock, and start a fresh Router. Authority closed first on disk
+    (the local lease was released), the fence row was best effort and is lost,
+    and nothing replays it. The fresh Router reads that released local lease
+    authority, takes the next generation, writes its own router row and
+    grants: an unrecorded generation granted nothing, so its missing row
+    loses no authority and no prior row is waited for forever."""
     from types import SimpleNamespace
     from brr.loom.runtime import ledger as ledger_mod
 
@@ -1042,22 +1052,211 @@ def test_lease_facts_defer_behind_held_folder_lock_and_flush_next_tick(tmp_path,
     folder.mkdir(parents=True, exist_ok=True)
     with ledger_mod.facts_lock(folder, shared=False):
         facts = router.begin_tick([])
-        assert router.lease is not None
-        assert facts == []
-        assert [entry[0] for entry in router._deferred] == ["machines.name", "router"]
+        assert router.lease is not None and router.lease.gen == 1
+        assert facts == [] and router.granting is False and not router.armed()
+        held = router.lease
         router.gate_lease = SimpleNamespace(gen=3)
         facts = router._fence(facts, "lost")
         assert facts == []
-        assert [entry[0] for entry in router._deferred] == [
-            "machines.name", "router", "lease.fenced", "loom.degraded"]
+        # Authority closed first on disk: the local lease is released.
+        assert router.lease is None and not router.authority.authorize(held)
         assert {f.kind for f in read_facts(home)} == set()
-    facts = router.begin_tick([])
-    assert router._deferred == []
+    fresh = Router(home)
+    row = fresh.authority._read(fresh.authority._paths("router")[0])
+    assert row["gen"] == 1 and row["holder"] == "aaaa" and row["until"] == 0
+    facts = fresh.begin_tick([])
+    assert fresh.lease is not None and fresh.lease.gen == 2
+    assert fresh.caught_up and fresh.granting and fresh.armed()
     kinds = [f.kind for f in read_facts(home)]
-    for kind in ("machines.name", "router", "lease.fenced", "loom.degraded"):
-        assert kind in kinds, kinds
-    # The fence is recorded before the lease this tick acquired again.
-    assert kinds.index("lease.fenced") < kinds.index("loom.degraded")
-    assert len([f for f in read_facts(home) if f.kind == "router"]) == 2
+    assert kinds.count("router") == 1
+    assert "lease.fenced" not in kinds and "loom.degraded" not in kinds
+    stored = [f for f in facts if f.kind == "router"]
+    assert stored and int(stored[-1].data["gen"]) == 2
+    for fd in locks:
+        os.close(fd)
+
+
+def test_no_grant_and_no_thread_lease_while_the_router_row_is_missing(tmp_path, monkeypatch):
+    """While the current generation's router row is not stored and visible in
+    facts the lease is held but grants nothing: armed() is False and route()
+    stamps no thread lease with that generation. Once the lock frees, the next
+    tick writes the same row id and then grants the thread lease under it."""
+    from brr.loom.runtime import ledger as ledger_mod
+
+    home = _home(tmp_path, "no-grant")
+    for name in ("work", "other", "inbox"):
+        write_thread(home.root, name, name, "quit-now", wait="0")
+    _add(home, "letter", {"id": "p-ann/1", "to": "thread:work", "from": "p-ann",
+                          "body": "please do it", "budget": 100}, by="person:p-ann")
+    locks = []
+    _patches(monkeypatch, locks)
+    router = Router(home)
+    folder = home.facts_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    with ledger_mod.facts_lock(folder, shared=False):
+        facts = router.begin_tick(read_facts(home))
+        assert router.lease is not None and router.lease.gen == 1
+        assert router.granting is False and not router.armed()
+        routes = router.route(facts, {}, ("fake", "echo"))
+        assert not any(f.kind == "lease" for f in routes)
+        stored = read_facts(home)
+        assert not any(f.kind == "lease" for f in stored)
+        assert not any(f.kind == "router" for f in stored)
+    second = router.begin_tick(read_facts(home))
+    assert any(f.kind == "router" and f.id == "router:1" for f in second)
+    assert router.granting and router.armed()
+    router.route(second, {}, ("fake", "echo"))
+    leases = [f for f in read_facts(home) if f.kind == "lease" and f.data.get("thread") == "work"]
+    assert leases, "the visible router row should let the held lease grant"
+    assert int(leases[-1].data["router_gen"]) == router.lease.gen == 1
+    for fd in locks:
+        os.close(fd)
+
+
+def test_renewal_is_never_queued_for_a_generation_whose_router_row_is_not_visible(tmp_path, monkeypatch):
+    """Reader reproduction: a live Writer lane owns the spool, so try_commit
+    queues requests. The first tick queues the router row and grants nothing;
+    a bucket turn then queues no router.renewed for that generation while the
+    router row is not visible in facts. After the writer drains the row, the
+    next tick sees it, grants, and only then writes the renewal."""
+    import fcntl
+    import time
+    from brr.loom.runtime import ledger_spool, renewals
+    from brr.loom.runtime.ledger_spool import Writer
+
+    home = _home(tmp_path, "queue-order")
+    locks = []
+    _patches(monkeypatch, locks)
+    router = Router(home)
+    folder = home.facts_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    pending_dir = ledger_spool._root(home) / "pending"
+    owner_fd = ledger_spool._owner(home)
+    lane_fd = ledger_spool._lane(home) if hasattr(ledger_spool, "_lane") else None
+    fcntl.flock(owner_fd, fcntl.LOCK_EX)
+    if lane_fd is not None:
+        fcntl.flock(lane_fd, fcntl.LOCK_EX)
+    try:
+        if hasattr(ledger_spool, "draining"):
+            assert ledger_spool.draining(home)
+        facts = router.begin_tick([])
+        assert router.lease is not None and router.lease.gen == 1
+        assert facts == []
+        queued = [json.loads(p.read_text()) for p in sorted(pending_dir.glob("*.json"))]
+        assert [f["kind"] for f in queued if f["kind"] == "router"] == ["router"]
+        router_row = next(f for f in queued if f["kind"] == "router")
+        assert router_row["id"] == "router:1" and router_row["data"]["gen"] == 1
+        before_bucket = router._renew_bucket
+        monkeypatch.setattr(router, "_bucket", lambda: before_bucket + 1)
+        facts = router.begin_tick([])
+        assert facts == []
+        assert router._renew_bucket == before_bucket
+        kinds = [json.loads(p.read_text())["kind"] for p in pending_dir.glob("*.json")]
+        assert "router.renewed" not in kinds, kinds
+        assert renewals.read(folder / renewals.NAME) is None
+        assert router.granting is False and not router.armed()
+    finally:
+        if lane_fd is not None:
+            fcntl.flock(lane_fd, fcntl.LOCK_UN)
+            os.close(lane_fd)
+        fcntl.flock(owner_fd, fcntl.LOCK_UN)
+        os.close(owner_fd)
+    writer = Writer(home).start()
+    try:
+        deadline = time.time() + 10
+        rows = []
+        while time.time() < deadline:
+            rows = [f for f in read_facts(home)
+                    if f.kind == "router" and int(f.data.get("gen", -1)) == 1]
+            if rows and not list(pending_dir.glob("*.json")):
+                break
+            time.sleep(0.02)
+        assert rows, "the live writer did not store the queued router row"
+        assert renewals.read(folder / renewals.NAME) is None
+        monkeypatch.setattr(router, "_bucket", lambda: before_bucket + 1)
+        facts = router.begin_tick(read_facts(home))
+        assert router.granting and router.armed()
+        deadline = time.time() + 10
+        stored = None
+        while time.time() < deadline:
+            stored = renewals.read(folder / renewals.NAME)
+            if stored is not None and not list(pending_dir.glob("*.json")):
+                break
+            time.sleep(0.02)
+        assert stored is not None, "the live writer did not store the renewal"
+        assert stored.id == f"router.renewed:aaaa:1:{before_bucket + 1}"
+    finally:
+        writer.close()
+    for fd in locks:
+        os.close(fd)
+
+
+def test_tick_returns_behind_a_same_process_append_parked_on_on_contended(tmp_path, monkeypatch):
+    """Reader reproduction in spool-off mode: an ordinary append holds the
+    process-local writer mutex while parked on ON_CONTENDED for the held
+    folder lock. A tick started then must return at once: the non-waiting
+    write path takes the writer mutex with acquire(blocking=False) and treats
+    the contention as LockContended instead of waiting behind the append."""
+    import fcntl
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
+    from brr.loom.runtime import ledger as ledger_mod
+
+    home = Home(tmp_path / "off-append", install="aaaa")
+    (home.root / "loom").mkdir(parents=True, exist_ok=True)
+    (home.root / "loom" / "config.toml").write_text(
+        'body = "fake/echo"\nlease_remote = ""\nledger_spool = "off"\n')
+    locks = []
+    _patches(monkeypatch, locks)
+    router = Router(home)
+    folder = home.facts_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    waiting = threading.Event()
+    contended = []
+
+    def on_contended(path):
+        contended.append(threading.current_thread().name)
+        waiting.set()
+
+    monkeypatch.setattr(ledger_mod, "ON_CONTENDED", on_contended)
+    lock = open(folder / ".lock", "a+")
+    fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+    pool = ThreadPoolExecutor(2)
+    append_future = None
+    append_thread = []
+    tick_thread = []
+    try:
+        def ordinary_append():
+            append_thread.append(threading.current_thread().name)
+            return append(home, Fact(kind="note", by="loom:aaaa", id="blocked-append",
+                                     data={"body": "waiting on the folder lock"}))
+
+        append_future = pool.submit(ordinary_append)
+        assert waiting.wait(5.0), "the ordinary append never reached ON_CONTENDED"
+
+        def tick():
+            tick_thread.append(threading.current_thread().name)
+            started = time.monotonic()
+            loom.tick_once(home, {}, "fake", "echo", router)
+            return time.monotonic() - started
+
+        tick_future = pool.submit(tick)
+        try:
+            elapsed = tick_future.result(timeout=5.0)
+        except FutureTimeout:
+            raise AssertionError("tick waited behind the parked append holding the writer mutex")
+        assert elapsed < 5.0, elapsed
+        assert not append_future.done(), "the folder lock was released before the tick returned"
+        assert tick_thread and all(name == append_thread[0] for name in contended), contended
+        assert router.lease is not None and router.granting is False
+    finally:
+        try:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+        finally:
+            lock.close()
+        if append_future is not None:
+            append_future.result(timeout=10.0)
+        pool.shutdown(wait=True)
     for fd in locks:
         os.close(fd)

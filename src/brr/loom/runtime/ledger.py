@@ -999,11 +999,20 @@ def _append_batch(home: Home, facts: list[Fact], *, blocking: bool = True) -> li
     receipt may be published until every file has reached durable storage.
     After an I/O failure the index is discarded; replay deduplicates any
     complete rows that reached disk before the failure. With
-    ``blocking=False`` a held folder lock raises :class:`LockContended`
-    before any write, leaving the batch for the caller to retry.
+    ``blocking=False`` neither the process-local writer mutex nor a held
+    folder lock is waited on: either raises :class:`LockContended` before
+    any write, leaving the batch for the caller to retry.
     """
-    with _writer_lock:
+    if blocking:
+        _writer_lock.acquire()
+    elif not _writer_lock.acquire(blocking=False):
+        # A same-process append is waiting on the folder lock while holding
+        # the mutex; do not wait behind it.
+        raise LockContended(home.facts_dir())
+    try:
         return _append_batch_locked(home, facts, blocking=blocking)
+    finally:
+        _writer_lock.release()
 
 
 def _stored_fact(directory, fact: Fact) -> Fact:
