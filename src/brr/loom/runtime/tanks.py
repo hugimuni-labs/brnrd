@@ -520,8 +520,8 @@ def note_key_room(home, shell: str, room: Path) -> None:
 
 
 def below_seat_floor(window: dict, floor: float) -> bool:
-    """Monthly AI credit balances are informational. The provider enforces the limit."""
-    return "ai_credit_total" not in window and window["left_pct"] <= floor
+    """AI credit balances wait only at exhaustion."""
+    return window["left_pct"] <= (0 if "ai_credit_total" in window else floor)
 
 
 def plan_ok(gauge, config) -> bool:
@@ -547,7 +547,7 @@ def dry_windows(home, shell: str, gauge, config, *, on_key: bool = False, tank: 
 
     A dry plan window is covered by the native credits tank (the provider pays
     past the plan on the same login), or, for a seat already booted on the key
-    tank, by the key tank. Other windows gate at the floor, except informational AI credit balances.
+    tank, by the key tank. Other windows gate at the floor. AI credit balances gate only at exhaustion.
     A seat that named ``@key`` gates on the key tank itself when it cannot pay;
     a key-booted seat whose plan is not dry gates the same way so the jack holds.
     """

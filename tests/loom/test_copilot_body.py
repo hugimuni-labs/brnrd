@@ -431,13 +431,14 @@ def test_signed_in_three_states(tmp_path):
     assert copilot_body.signed_in(env={"COPILOT_HOME": str(copilot_home)}) is True
 
 
-@pytest.mark.parametrize("billing, has_quota, unlimited, reason", [
-    (True, True, False, None),
-    (True, True, True, "unlimited chat entitlement"),
-    (False, True, False, "does not report this plan in AI credits"),
-    (True, False, False, "does not report this plan in AI credits"),
+@pytest.mark.parametrize("billing, has_quota, unlimited, reason, left_pct", [
+    (True, True, False, None, 2),
+    (True, True, False, None, 0),
+    (True, True, True, "unlimited chat entitlement", 2),
+    (False, True, False, "does not report this plan in AI credits", 2),
+    (True, False, False, "does not report this plan in AI credits", 2),
 ])
-def test_usage_reads_account_quota(tmp_path, monkeypatch, billing, has_quota, unlimited, reason):
+def test_usage_reads_account_quota(tmp_path, monkeypatch, billing, has_quota, unlimited, reason, left_pct):
     from brr.loom.runtime import collectors, snapshot, tanks, usage
     from brr.loom.runtime.config import load_config
     from brr.loom.runtime.home import Home
@@ -445,7 +446,7 @@ def test_usage_reads_account_quota(tmp_path, monkeypatch, billing, has_quota, un
     result = {"quotaSnapshots": {
         "chat": {"tokenBasedBilling": billing, "hasQuota": has_quota, "entitlementRequests": 200,
                  "isUnlimitedEntitlement": unlimited,
-                 "usedRequests": 0, "remainingPercentage": 2, "resetDate": reset},
+                 "usedRequests": 0, "remainingPercentage": left_pct, "resetDate": reset},
         "completions": {"entitlementRequests": 9000},
         "premium_interactions": {"entitlementRequests": 0},
     }}
@@ -483,12 +484,14 @@ sys.stdin.buffer.read()
         assert facts == []
         return
 
-    assert row["state"] == "ok"
+    assert row["state"] == ("ok" if left_pct else "dry")
     assert row["gauges"] == [{
-        "window": "month", "left_pct": 2, "ai_credit_total": 200,
+        "window": "month", "left_pct": left_pct, "ai_credit_total": 200,
         "resets_at": snapshot._iso(reset),
     }]
-    assert tanks.dry_windows(home, "copilot", reading, load_config(home.root)) == []
+    assert tanks.dry_windows(home, "copilot", reading, load_config(home.root)) == (
+        [] if left_pct else reading["windows"]
+    )
 
     for program in ("exit 0", "printf 'malformed reply'"):
         (tmp_path / "copilot").write_text(f"#!/bin/sh\n{program}\n")
@@ -498,7 +501,7 @@ sys.stdin.buffer.read()
         assert stale["state"] == "stale"
         assert stale["gauges"] == row["gauges"]
         assert stale["read_at"] == row["read_at"]
-        assert "≈4 / 200 AI credits left" in usage.shell_fuels(home)["copilot"]
+        assert f"≈{2 * left_pct} / 200 AI credits left" in usage.shell_fuels(home)["copilot"]
 
 
 @pytest.mark.parametrize("override", [
