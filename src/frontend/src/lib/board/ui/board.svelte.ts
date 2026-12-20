@@ -140,8 +140,6 @@ export class Board {
 	// On a phone, the thread a tag opened, drawn as a sheet over the first screen. The conversation and the settled
 	// stack are not sheets. Null on a desktop, and null while the first screen is what he sees.
 	sheet = $state<string | null>(null);
-	// The verdict whose strip opened the sheet, so the sheet's card is that one and not the thread's first.
-	sheetWish = $state<string | null>(null);
 	// Where the reader stood in a phone thread they left for the conversation: the thread's column reads it once on return.
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- read once when the column mounts, never rendered
 	returnTop = new Map<string, number>();
@@ -165,7 +163,6 @@ export class Board {
 	choose(key: string, thread: string | null, wish?: string) {
 		this.inspected = null;
 		const fromChat = thread === null && key.startsWith('call:');
-		this.sheetWish = null;
 		this.callTrace = null;
 		const picked =
 			this.lists.judge.find(({ call }) => callKey(call) === key) ??
@@ -198,11 +195,33 @@ export class Board {
 		if (key.startsWith('goal:') || thread === 'inbox') {
 			this.opened = null;
 			this.inspected = key.startsWith('goal:') ? { goal: key.slice(5) } : { wish };
-		} else if (thread) void this.go(thread);
+		} else if (thread) {
+			if (picked?.call.kind === 'verdict') {
+				this.selected = key;
+				this.selectedThread = thread;
+				void this.openDelivery(thread, this.callTrace!);
+				return;
+			}
+			void this.go(thread);
+		}
 		if (this.phone && !this.inspected) return;
 		this.selected = key;
 		this.selectedThread = thread === 'inbox' ? null : thread;
 	}
+	private async openDelivery(thread: string, request: NonNullable<Board['callTrace']>) {
+		// The first paint only carries the newest page. Load the rest before the delivery takes
+		// its scroll position, so prepending a page cannot move the reader off the selected row.
+		let page = this.store.threads.get(thread);
+		while (this.callTrace === request && page?.more) {
+			const oldest = page.letters[0]?.id;
+			if (!(await this.older(thread))) break;
+			page = this.store.threads.get(thread);
+			if (page?.letters[0]?.id === oldest) break;
+		}
+		if (this.callTrace !== request) return;
+		await this.openThing(request.wish, thread, request.item);
+	}
+
 	// The thread whose column is on the screen, or null for the conversation (Board.svelte keeps it: the middle on a
 	// desktop, the column under the pane's centre on a phone, nothing on /topics or a work view). What he writes goes
 	// there; `opened` is only where the board was left, and may be filtered out or not scrolled to.

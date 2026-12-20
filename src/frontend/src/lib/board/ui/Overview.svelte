@@ -16,9 +16,6 @@
 	const b = board();
 	let place = $state<PlaceMark>('yours');
 	let picked = $state<string | null>(null);
-	$effect(() => {
-		if (!b.sheet) b.sheetWish = null;
-	});
 </script>
 
 {#snippet decision()}

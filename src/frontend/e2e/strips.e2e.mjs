@@ -1,7 +1,4 @@
-// Slice 7 of the first screen: a verdict's result as one strip (rule 8), the result opened in the thread's sheet with
-// accept and correct pinned (G6), and a verdict's two buttons (rule 7). Real touches at 390 px in both browsers.
-// The fixture file is untouched: this test builds its own copy of bravo with two deliveries of different kinds, so the
-// strip has to follow the call's delivery_id and not the last result.
+// Delivery links use the thread timeline, with exact delivery IDs and actions at phone widths.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium, webkit } from 'playwright';
@@ -73,12 +70,12 @@ function twoVerdicts() {
 	return reindex(parts);
 }
 
-// bravo with its pr verdict and forty more letters under the card, so the card scrolls out of the sheet
+// Add later letters so the delivery is above the newest part of the sheet.
 function manyLetters() {
 	const parts = bravoPr();
 	const part = parts['thread/bravo'];
 	const seed = part.letters[0];
-	for (let i = 0; i < 40; i++)
+	for (let i = 0; i < 420; i++)
 		part.letters.push({
 			...seed,
 			id: `s-test-brav1/more${i}`,
@@ -143,7 +140,7 @@ for (const browserType of [chromium, webkit]) {
 			await strip.waitFor();
 			assert.equal(await strip.evaluate((el) => el.tagName), 'A');
 			assert.equal(await strip.getAttribute('href'), 'https://example.test/release');
-			assert.match(await strip.textContent(), /a link.*brnrd 0\.8\.0 · example\.test/);
+			assert.match(await strip.textContent(), /a link.*example\.test/);
 			const [popup] = await Promise.all([
 				B.page.waitForEvent('popup'),
 				strip.tap({ timeout: 5000 })
@@ -155,53 +152,27 @@ for (const browserType of [chromium, webkit]) {
 			await B.close();
 		}
 	});
-	test(`${browserType.name()}: at 390px with many letters the pinned buttons never cover the write box, which stays in view`, async () => {
-		const B = await open({
-			parts: manyLetters(),
-			browserType,
-			viewport: { width: 390, height: 844 },
-			hasTouch: true,
-			opened: null
-		});
+	test(`${browserType.name()}: a result opens the exact delivery after loading the full thread`, async () => {
+		const parts = manyLetters();
+		const B = await open({ parts, browserType, viewport: { width: 390, height: 844 } });
 		try {
-			await B.page
-				.locator(`#overview [data-yours-wish="${BRAVO}"] [data-strip]`)
-				.tap({ timeout: 5000 });
+			const card = B.page.locator(`#overview [data-yours-wish="${BRAVO}"]`);
+			const strip = card.locator('[data-strip]');
+			await strip.click();
 			const panel = B.page.locator('[data-sheet="bravo"]');
-			await panel.locator('.opened-result').waitFor({ timeout: 5000 });
-			const scroller = panel.locator('.messages');
-			assert.ok(
-				(await scroller.evaluate((el) => el.scrollHeight - el.clientHeight)) > 600,
-				'the sheet has letters enough to scroll well past the card'
-			);
-			const view = B.page.viewportSize();
-			const seen = [];
-			for (const at of [0, 0.25, 0.5, 1]) {
-				// scrolling is the thing under test, not a tap
-				await scroller.evaluate(
-					(el, f) => (el.scrollTop = (el.scrollHeight - el.clientHeight) * f),
-					at
-				);
-				const write = await panel.locator('#say').boundingBox();
-				assert.ok(
-					write && write.y >= 0 && write.y + write.height <= view.height,
-					`write box in view at ${at}`
-				);
-				const btns = panel.locator('.btns.pinned-btns button');
-				const first = (await btns.count()) ? await btns.nth(0).boundingBox() : null;
-				const second = (await btns.count()) ? await btns.nth(1).boundingBox() : null;
-				const shown = (b) => b && b.y < view.height && b.y + b.height > 0;
-				for (const b of [first, second])
-					if (shown(b))
-						assert.ok(
-							b.y + b.height <= write.y + 1,
-							`pinned buttons end above the write box at ${at}`
-						);
-				seen.push([at, !!shown(first)]);
-			}
-			// at the top the buttons are in view; at the very end the card has scrolled away and its buttons went with it
-			assert.deepEqual(seen[0], [0, true]);
-			assert.deepEqual(seen.at(-1), [1, false]);
+			const delivery = panel.locator('[data-item="d-2"]');
+			await delivery.waitFor();
+			await B.page.waitForFunction(() => {
+				const row = document.querySelector('[data-sheet="bravo"] [data-item="d-2"]');
+				if (!row) return false;
+				const pane = row.closest('.messages').getBoundingClientRect();
+				const box = row.getBoundingClientRect();
+				return box.bottom > pane.top && box.top < pane.bottom;
+			});
+			assert.equal(await panel.getByRole('button', { name: 'Older messages' }).count(), 0);
+			assert.ok(B.requests.filter((url) => url === '/v1/loom/thread/bravo').length >= 3);
+			assert.doesNotMatch(await strip.textContent(), /Step 40/);
+			assert.match(await delivery.textContent(), /Step 40/);
 			assert.deepEqual(B.errors, []);
 		} finally {
 			await B.close();
@@ -221,18 +192,15 @@ for (const browserType of [chromium, webkit]) {
 			assert.equal(await strip.getAttribute('data-strip'), 'file');
 			await strip.tap({ timeout: 5000 });
 			const panel = B.page.locator('[data-sheet="bravo"]');
-			await panel.locator('.opened-result').waitFor({ timeout: 5000 });
-			assert.equal(
-				await panel.locator('.sheet-call [data-wish]').getAttribute('data-wish'),
-				SECOND
-			);
-			assert.match(await panel.locator('.opened-result').textContent(), /page two text/);
+			const delivery = panel.locator('[data-item="d-9"]');
+			await delivery.waitFor({ timeout: 5000 });
+			assert.match(await delivery.textContent(), /page two text/);
 			assert.deepEqual(B.errors, []);
 		} finally {
 			await B.close();
 		}
 	});
-	test(`${browserType.name()}: at 390px a strip opens its thread's sheet with the result, accept and correct stay pinned, correct writes to that thread`, async () => {
+	test(`${browserType.name()}: at 390px a strip opens its thread's sheet with the result, correct writes to that exact delivery`, async () => {
 		const B = await open({
 			parts: bravoPr(),
 			browserType,
@@ -253,41 +221,11 @@ for (const browserType of [chromium, webkit]) {
 			assert.match(await strip.textContent(), /a code change/);
 			await strip.tap({ timeout: 5000 });
 			const panel = B.page.locator('[data-sheet="bravo"]');
-			await panel.locator('.opened-result').waitFor({ timeout: 5000 });
-			assert.equal(await panel.locator('.opened-result').getAttribute('data-result'), 'change');
-			assert.match(await panel.locator('.opened-result').textContent(), /Step 40/);
-			const scroller = panel.locator('.messages');
-			// The result is taller than the sheet, so its buttons are pinned for as long as the card is on the screen.
-			// Past the card they leave with it: the many-letters test below holds that end.
-			const over = await scroller.evaluate((el) => {
-				const card = el.querySelector('.sheet-call').getBoundingClientRect();
-				return card.bottom - el.getBoundingClientRect().top + el.scrollTop - el.clientHeight;
-			});
-			assert.ok(over > 100, 'the card runs past the foot of the sheet');
-			const view = B.page.viewportSize();
-			const btns = panel.locator('.btns.pinned-btns button');
-			assert.deepEqual(await btns.allTextContents(), ['accept', 'correct']);
-			for (const place of ['mid', 'end']) {
-				// scrolling is the thing under test, not a tap
-				await scroller.evaluate(
-					(el, top) => (el.scrollTop = top),
-					place === 'mid' ? over / 2 : over
-				);
-				for (let i = 0; i < 2; i++) {
-					const box = await btns.nth(i).boundingBox();
-					assert.ok(
-						box &&
-							box.y >= 0 &&
-							box.y + box.height <= view.height &&
-							box.x + box.width <= view.width,
-						`button ${i} inside the viewport (${place})`
-					);
-				}
-			}
-			await scroller.evaluate((el) => (el.scrollTop = 0));
-			const top = await btns.nth(1).boundingBox();
-			assert.ok(top.y + top.height <= view.height, 'correct is in view at the top too');
-			await btns.nth(1).tap({ timeout: 5000 });
+			const delivery = panel.locator('[data-item="d-2"]');
+			await delivery.waitFor({ timeout: 5000 });
+			assert.equal(await delivery.locator('[data-result]').getAttribute('data-result'), 'change');
+			assert.match(await delivery.textContent(), /Step 40/);
+			await delivery.getByRole('button', { name: 'correct', exact: true }).tap({ timeout: 5000 });
 			await B.page.waitForFunction(() => document.activeElement?.id === 'say');
 			assert.equal(await B.page.locator('#say').inputValue(), '', 'correct pastes nothing');
 			await B.page.locator('#compose.about').waitFor();

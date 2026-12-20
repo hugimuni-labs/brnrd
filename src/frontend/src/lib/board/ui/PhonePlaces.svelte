@@ -137,7 +137,7 @@
 					</button>
 				{/if}
 			</div>
-			{#each ['verdict', 'ask'] as kind (kind)}
+			{#each ['ask', 'verdict'] as kind (kind)}
 				{@const lane = (oldestFirst ? [...rows].reverse() : rows).filter(
 					({ call }) => call.kind === kind
 				)}
