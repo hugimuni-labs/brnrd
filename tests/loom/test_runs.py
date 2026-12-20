@@ -1439,6 +1439,38 @@ def test_codex_arrived_needs_the_hooks_own_output_not_any_developer_row():
     assert not jack._hook_output("<command_sessions>running 26665</command_sessions>")
 
 
+def test_codex_arrived_reads_a_post_row_after_the_assistant_message_not_a_drop():
+    """Rows copied from real rollouts: Codex also records a post's developer row
+    after the assistant message, so an assistant row after the result is not a
+    drop; the call stays undecided until the hook's own output is there."""
+    # rollout-2026-12-17T21-59-45-01a285cd-…: the wait call's result, the assistant
+    # message after it, then the hook's clocked developer row.
+    result = {"timestamp": "2026-12-17T21:12:08.456Z", "ordinal": 326, "type": "response_item", "payload": {
+        "type": "custom_tool_call_output", "id": "ctco_01a285d9-1dfe-7982-b8ae-ae498f0233a7",
+        "call_id": "call_52067cea147043eea1d70de6f31e41c4",
+        "output": [{"type": "input_text", "text": "Script completed\nWall time 6.6 seconds\nOutput:\n"}]}}
+    assistant = {"timestamp": "2026-12-17T21:12:12.162Z", "ordinal": 333, "type": "response_item", "payload": {
+        "type": "message", "status": "completed", "id": "msg_012fcaaf5a41be02016b24502ac6dc87d2adf0ca5c85189846",
+        "role": "assistant",
+        "content": [{"type": "output_text",
+                     "text": "Publication was refused because this machine lost the inbox lease. …\n"}]}}
+    hook = {"timestamp": "2026-12-17T21:12:13.772Z", "ordinal": 334, "type": "response_item", "payload": {
+        "type": "message", "id": "msg_01a285d9-32cc-75f3-8976-0b3238f3f21d", "role": "developer",
+        "content": [{"type": "input_text",
+                     "text": "now: 2026-12-17 21:12Z\n"
+                             "left in room: only this room holds these; the stop waits until each is cleared"}]}}
+    unrelated = {"timestamp": "2026-12-17T21:12:13.000Z", "ordinal": 333.5, "type": "response_item", "payload": {
+        "type": "message", "id": "msg_unrelated", "role": "developer",
+        "content": [{"type": "input_text", "text": "<command_sessions>running 4998</command_sessions>"}]}}
+    cid = "call_52067cea147043eea1d70de6f31e41c4"
+    # Before the hook's row is on disk the call is undecided, never dropped.
+    assert jack._arrived([json.dumps(r) for r in (result, assistant)], cid) is None
+    # The hook's own developer row after the assistant message is the arrival.
+    assert jack._arrived([json.dumps(r) for r in (result, assistant, hook)], cid) is True
+    # An unrelated developer message there leaves the call undecided, not dropped.
+    assert jack._arrived([json.dumps(r) for r in (result, assistant, unrelated)], cid) is None
+
+
 def test_an_engine_whose_transcript_rows_are_unread_takes_the_no_scroll_path(
         ledger, tmp_path, monkeypatch):
     """agy/copilot/grok/vibe write their own transcript format: a shown post counts as

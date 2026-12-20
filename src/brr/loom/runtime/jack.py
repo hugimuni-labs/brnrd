@@ -1281,7 +1281,12 @@ def _arrived(lines: list[str], tool: str) -> bool | None:
     by ``call_id``, then the post's context as a ``developer`` message carrying
     the jack's own output (``_hook_output``); an unrelated developer message
     (``<command_sessions>…``) proves nothing and leaves the post undecided. An
-    assistant message after the result with no hook output is a drop.
+    assistant message after the result is not a drop on Codex either: real
+    rollouts record a post's developer row after the assistant message as well
+    (measured 2026-12-20: 4 rows in 467 rollouts, and 7,159 of 29,707 calls
+    read dropped at the first later hook although a jack-marked developer row
+    followed the result), so the call stays undecided until the hook's output
+    is there or the scan ends.
     """
     result = False
     for line in lines:
@@ -1308,8 +1313,6 @@ def _arrived(lines: list[str], tool: str) -> bool | None:
             elif kind == "message" and payload.get("role") == "developer" and result:
                 if any(_hook_output(text) for text in _message_texts(payload)):
                     return True
-            elif kind == "message" and payload.get("role") == "assistant" and result:
-                return False
             continue
         content = (row.get("message") or {}).get("content") if row.get("type") == "user" else None
         if isinstance(content, list) and any(isinstance(part, dict) and part.get("tool_use_id") == tool
