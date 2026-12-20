@@ -1161,8 +1161,22 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
                 facts, by="strand:" + sender, thread=sender_threads(facts).get(sender),
                 main=home.main_thread(), body=body, links=links, ask_for=ask_for,
                 choices=choices)
+        except RaiseError as exc:
+            from .dispositions import disposed, is_person
+            from .welcome import onboarding_tree
+            if (not asked and ask_for is None and not choices and triage is None
+                    and found.keys() <= onboarding_tree(found)
+                    and re in letters and [ident for ident, letter in letters.items() if is_person(letter)] == [re]
+                    and re not in disposed(facts, Path(room))):
+                from shlex import join
+                retry = join(["brnrd", "runtime", "send", "--room", str(room), "--re", re,
+                              "--to", to, "--chatter", "--", body])
+                raise PortError(
+                    "send: if the first letter requests no work, mark it as chatter to send this reply:\n"
+                    + retry) from exc
+            raise PortError(str(exc)) from exc
         except ValueError as exc:
-            raise PortError(str(exc) if isinstance(exc, RaiseError) else f"send: {exc}") from exc
+            raise PortError(f"send: {exc}") from exc
         if ask is None and choices:
             raise PortError("send: --choice names the replies of the ask this letter files, and it files none "
                             "(it raises an ask already open, or asks nothing): restate that ask's choices with "

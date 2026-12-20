@@ -55,7 +55,7 @@ def _own_letter(ident: str) -> bool:
     return ident == first_wake_id() or ident.startswith("loom/welcome-")
 
 
-def _onboarding_tree(found: dict) -> set[str]:
+def onboarding_tree(found: dict) -> set[str]:
     """Setup's onboarding wish and its asks: the only wishes a fresh home may hold."""
     from .wishes import ONBOARDING_WISH
     parents = {w.id for w in found.values() if w.line == ONBOARDING_WISH}
@@ -98,7 +98,7 @@ def fresh_local(home, facts, known: set[str] | None = None):
     if channel is None:
         return None
     found = told(facts)
-    allowed = _onboarding_tree(found)
+    allowed = onboarding_tree(found)
     if not all(wish.id in allowed for wish in found.values()):
         return None
     return channel, person_wrote, person_from
@@ -158,7 +158,9 @@ def _first_wake_text(channel: str, person_wrote: bool, person_from: str | None =
         )
     can = (
         "Before your first send, learn the send command without sending anything: "
-        "`brnrd runtime send --help` prints its flags and writes nothing."
+        "`brnrd runtime send --help` prints its flags and writes nothing. "
+        "For a conversational first reply to a letter that requests no work, use --chatter "
+        "even if the reply contains a question."
     )
     return what, can
 
