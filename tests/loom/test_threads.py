@@ -109,8 +109,10 @@ else:
         readme = git(root / 'self', 'show', 'main:threads/new-work/README.md').stdout
         behind = next(w for w in wishes(loom.facts()).values() if w.line == 'New work')
         assert (behind.thread, behind.origin) == ('new-work', 'derived')
+        [assignment] = mail(root, loom.facts(), 'new-work')
         assert readme == ('---\nid: new-work\nstatus: open\ntense: plan\n'
-                          f'opened-by: thread:opener\nopened-for: [{behind.id}]\n'
+                          f"opened-by: thread:opener\nopening-letter: {assignment.data['id']}\n"
+                          f'opened-for: [{behind.id}]\n'
                           f'wish-{behind.id}: "New work"\n---\n# New work\n')
         assert git(root / 'self', 'show', 'main:threads/new-work/seat').stdout == 'body: worker/test-core\nrepo: https://example/a.git\n'
         assert git(root / 'self', 'log', '-1', '--format=%H', '--', 'threads/new-work/README.md').stdout == git(

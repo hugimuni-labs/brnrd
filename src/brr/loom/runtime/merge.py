@@ -106,7 +106,25 @@ def install_pre_receive(repo: str | Path) -> Path:
     return path
 
 
+@contextmanager
+def room_git_lock(clone: Path):
+    """Serialize index, worktree and HEAD mutations in one room clone."""
+    with _git_path(clone, "loom-land.lock").open("a") as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
+
+
 def send_to_self(room: str | Path, widening: str | None = None) -> Outcome:
+    clone = Path(room).resolve()
+    if not clone.is_dir():
+        raise SendError(f"no such room: {clone}")
+    if _git(clone, "rev-parse", "--is-inside-work-tree", check=False).stdout.strip() != "true":
+        raise SendError(f"not a git work tree: {clone}")
+    with room_git_lock(clone):
+        return _send_locked(clone, widening)
+
+
+def _send_locked(room_path: Path, widening: str | None = None) -> Outcome:
     """Land the room's ``HEAD`` on ``origin``'s ``main``.
 
     The room is a clone on its own branch. A conflict stops the rebase and
@@ -114,12 +132,6 @@ def send_to_self(room: str | Path, widening: str | None = None) -> Outcome:
     The third stop of one send aborts the rebase and returns ``failed``.
     """
 
-    room_path = Path(room).resolve()
-    if not room_path.is_dir():
-        raise SendError(f"no such room: {room_path}")
-    probe = _git(room_path, "rev-parse", "--is-inside-work-tree", check=False)
-    if probe.returncode != 0 or probe.stdout.strip() != "true":
-        raise SendError(f"not a git work tree: {room_path}")
     if not _rebasing(room_path):
         dirty = _git(room_path, "status", "--porcelain", "--untracked-files=no", check=False).stdout
         paths = [line[3:] for line in dirty.splitlines() if line.strip()]
