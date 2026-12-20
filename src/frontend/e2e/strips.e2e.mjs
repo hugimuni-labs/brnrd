@@ -167,7 +167,7 @@ for (const browserType of [chromium, webkit]) {
 				if (!row) return false;
 				const pane = row.closest('.messages').getBoundingClientRect();
 				const box = row.getBoundingClientRect();
-				return box.bottom > pane.top && box.top < pane.bottom;
+				return box.top >= pane.top - 1 && box.top < pane.bottom;
 			});
 			assert.equal(await panel.getByRole('button', { name: 'Older messages' }).count(), 0);
 			assert.ok(B.requests.filter((url) => url === '/v1/loom/thread/bravo').length >= 3);

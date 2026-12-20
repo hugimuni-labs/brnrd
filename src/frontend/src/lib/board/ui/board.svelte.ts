@@ -222,7 +222,7 @@ export class Board {
 			if (page?.letters[0]?.id === oldest) break;
 		}
 		if (!active()) return;
-		await this.openThing(request.wish, thread, request.item);
+		await this.openThing(request.wish, thread, request.item, 'start');
 	}
 
 	// The thread whose column is on the screen, or null for the conversation (Board.svelte keeps it: the middle on a
@@ -554,7 +554,12 @@ export class Board {
 			call.kind === 'ask' ? call.wish + ':ask' : (call.delivery_id ?? call.wish + ':delivery')
 		);
 	}
-	async openThing(raw: string, column?: string, item?: string): Promise<boolean> {
+	async openThing(
+		raw: string,
+		column?: string,
+		item?: string,
+		align: ScrollLogicalPosition = 'center'
+	): Promise<boolean> {
 		const navigation = ++this.#navigation;
 		this.conversationWish = null;
 		this.missed = null;
@@ -660,7 +665,7 @@ export class Board {
 			if (navigation !== this.#navigation) return false;
 		}
 		this.highlight = (row as HTMLElement).dataset.item ?? id;
-		row.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+		row.scrollIntoView({ block: align, inline: 'nearest', behavior: 'instant' });
 		setTimeout(() => {
 			if (navigation === this.#navigation) this.highlight = null;
 		}, 1800);
