@@ -7,12 +7,15 @@ from pathlib import Path
 import pytest
 
 from brr import hooks
-from brr.loom.runtime import cant, jack, mark
+from brr.loom.runtime import adapters, cant, jack, manifest, mark
 
 
 BODIES = Path(__file__).parents[2] / "src/brr/loom/runtime/bodies"
-ORDER = [line for line in (BODIES / "order").read_text().splitlines()
-         if line.strip() and not line.startswith("#") and line != "fake"]
+# The offered bodies whose manifest declares the shell-guard contract: a body
+# that does not declare it is not covered here, and tests/loom/test_manifest.py
+# refuses any offered body that leaves that field unsupported.
+ORDER = [shell for shell in adapters.default_order()
+         if manifest.parse(BODIES / shell)["contract"] == "shell-guard"]
 
 # Sources describe the retained payload fields; commands are never executed.
 SHELLS = {

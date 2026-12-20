@@ -248,3 +248,35 @@ def test_signed_in_is_none_when_the_status_check_times_out(tmp_path, monkeypatch
     stub.chmod(0o755)
     monkeypatch.setattr(agy_body, "LOGIN_STATUS_TIMEOUT", 0.3)
     assert agy_body.signed_in(str(stub)) is None
+
+
+@pytest.mark.parametrize("fraction,reset,groups,expected", [
+    (0.96, "2026-12-23T13:40:05Z", 1, 96),
+    (0, "2026-12-23T13:40:05Z", 1, 0),
+    (True, "2026-12-23T13:40:05Z", 1, None),
+    (float("nan"), "2026-12-23T13:40:05Z", 1, None),
+    (1.01, "2026-12-23T13:40:05Z", 1, None),
+    (0.5, "2026-12-23T13:40:05", 1, None),
+    (0.5, "unknown", 1, None),
+    (0.5, "2026-12-23T13:40:05Z", 2, None),
+])
+def test_weekly_allowance(fraction, reset, groups, expected, monkeypatch):
+    from brr.agy_body import usage_windows
+
+    bucket = {"window": "weekly", "remaining_fraction": fraction, "reset_time": reset}
+    payload = {"status": "SUCCESS", "command": {
+        "name": "usage", "data": {"groups": [{"buckets": [bucket]}] * groups},
+    }}
+
+    def run(argv, *, capture_output, text, timeout, check):
+        assert argv == ["agy", "usage", "--json"]
+        assert timeout == 5
+        return subprocess.CompletedProcess(argv, 0, stdout=json.dumps(payload))
+
+    monkeypatch.setattr(subprocess, "run", run)
+    windows, reason = usage_windows("agy")
+    if expected is None:
+        assert windows == []
+    else:
+        assert windows == [("week", expected, 1798033205.0)]
+    assert bool(reason) == (groups > 1)

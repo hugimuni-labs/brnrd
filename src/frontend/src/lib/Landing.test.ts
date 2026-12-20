@@ -72,6 +72,16 @@ test('the five slides render in order, each with its anchor and its headline', a
 	ok(html.includes('Open source · local-first'), 'the trust line (W4)');
 });
 
+// One mark in the site header (2026-12-17): the bd mark sits beside the brnrd wordmark in the nav,
+// using the dark-ground cut on the landing's dark header.
+test('the nav wordmark carries the bd mark beside brnrd', async () => {
+	const html = await renderLanding();
+	const at = html.indexOf('bd-mark-header-dark.png');
+	ok(at > 0, 'the header mark renders in the nav');
+	ok(html.lastIndexOf('aria-label="brnrd home"', at) > 0, 'the mark sits inside the home link');
+	ok(html.slice(at, at + 400).includes('brnrd</a>'), 'the wordmark stays beside the mark');
+});
+
 // Install is reachable from the nav, not buried under the artwork (P40).
 test('install is in the nav and on the last slide', async () => {
 	const html = await renderLanding();

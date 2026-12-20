@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
-from brr.agy_body import find_binary, signed_in
+from brr.agy_body import find_binary, signed_in, usage_windows
 from brr.loom.runtime.usage import print_windows
 
-# Headless reports per-run tokens, without a remaining allowance or reset.
-# The free plan runs on a Google sign-in: without one there is no fuel to read.
-# A check that could not finish (None) reads as unmetered: an unread state is not a sign-out.
 exe = find_binary()
-if exe and signed_in(exe) is False:
+windows, reason = usage_windows(exe) if exe else ([], "")
+if windows:
+    print_windows(windows)
+elif not reason and exe and signed_in(exe, timeout=3) is False:
     print_windows([], error="Antigravity is not signed in: run agy login")
 else:
-    print_windows([], state="unmetered",
-                  reason="Antigravity: free with a Google account, a weekly limit; no quota gauge headless")
+    print_windows([], state="unmetered", reason=reason or "Antigravity allowance unavailable")

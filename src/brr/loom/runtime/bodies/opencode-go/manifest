@@ -1,0 +1,13 @@
+# bodies/opencode-go/manifest — OpenCode Go runs Claude Code against Go's endpoint, so it takes Claude's hooks, wall and transcript spend; the gauge is Go's windows.
+run headless
+start context
+pre.deny
+pre.rewrite updated-input
+pre.context
+post.context
+stop.block
+usage windows
+wall one-call
+spend transcript
+cache unsupported
+contract shell-guard

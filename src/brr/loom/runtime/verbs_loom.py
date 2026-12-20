@@ -417,6 +417,7 @@ def _molt(argv: list[str]) -> int:
     parser.add_argument("--body", metavar="SHELL[/CORE][@TANK]",
                         help=_body_help(argv, "the body the next context runs on"))
     parser.add_argument("--reason", metavar="WHY", help="why that body (with --body); the board shows it")
+    parser.add_argument("--stay", action="store_true", help="continue on --body after the successor rests")
     from .friction import SINKS
     parser.add_argument("--friction", metavar="LINE", help="what cost this gen most, recorded as brnrd runtime friction")
     parser.add_argument("--sink", choices=SINKS, help="where the friction went (with --friction)")
@@ -442,12 +443,14 @@ def _molt(argv: list[str]) -> int:
             if not fresh:
                 sys.stderr.write(_stakes(room))
         fact_id = write_reincarnate(room, why, fresh=fresh, carry=carry, cites=args.cites, friction=friction,
-                                    body=args.body, reason=args.reason)
+                                    body=args.body, reason=args.reason, stay=args.stay)
     except (PortError, SelfError, ValueError, OSError) as exc:
         return refuse("molt", exc)
     if not fresh:
         from .reincarnate import wake_preview
         sys.stderr.write(wake_preview(room, why, carry, args.carry))
+    if args.body and not args.stay:
+        sys.stderr.write("This body is for the next session. The seat pin and standing continuation still apply on later wakes.\n")
     sys.stdout.write(fact_id + "\n")
     return 0
 
@@ -474,7 +477,7 @@ def body_lines(home, facts, strand: str | None) -> list[str]:
     can_run = menu_line(home, facts=facts)
     if can_run:
         lines.append(can_run)
-    fuel = fuels(home, shell)
+    fuel = fuels(home, shell, facts)
     if fuel:
         lines.append(fuel)
     lines.append('to switch: brnrd runtime molt --carry <file> --body <shell[/core][@tank]> --reason "<why>"')
@@ -488,7 +491,8 @@ def _body(argv: list[str]) -> int:
     try:
         room = _room(args.room)
         home = home_of_room(room)
-        lines = body_lines(home, read_facts(home), strand_of_room(room))
+        from .ledger import shared_reader
+        lines = body_lines(home, shared_reader(home).now(home), strand_of_room(room))
     except (PortError, ValueError, OSError) as exc:
         return refuse("body", exc)
     sys.stdout.write("\n".join(lines) + "\n")

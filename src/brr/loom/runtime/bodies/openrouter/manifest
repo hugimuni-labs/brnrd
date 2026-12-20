@@ -1,0 +1,13 @@
+# bodies/openrouter/manifest — OpenRouter runs Claude Code against its API, so it takes Claude's hooks, wall and transcript spend; the gauge reads its key limit or monthly budget.
+run headless
+start context
+pre.deny
+pre.rewrite updated-input
+pre.context
+post.context
+stop.block
+usage windows
+wall one-call
+spend transcript
+cache unsupported
+contract shell-guard

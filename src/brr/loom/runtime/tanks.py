@@ -41,16 +41,13 @@ class Tank:
     env: str = ""
 
 
-def declared(home, shell: str) -> tuple[Tank, ...]:
-    """The tanks ``shell`` declares, in spend order; read from its body folder."""
-    from .adapters import resolve
+def read(folder) -> tuple[Tank, ...]:
+    """The tanks a body folder declares in its ``tanks`` file; plan and native when it has none.
 
-    if not shell:
-        return (Tank("plan"), Tank("native"))
-    try:
-        path = resolve(home, shell) / "tanks"
-    except ValueError:
-        return (Tank("plan"), Tank("native"))
+    Reads the folder directly, with no resolver call, so the manifest check can
+    consult the tanks reader without resolving the same body again.
+    """
+    path = Path(folder) / "tanks"
     if not path.is_file():
         return (Tank("plan"), Tank("native"))
     seen: set[str] = set()
@@ -82,6 +79,19 @@ def declared(home, shell: str) -> tuple[Tank, ...]:
     if order != sorted(order) or ("plan" in seen and tanks[0].name != "plan"):
         raise ValueError(f"{path}: tanks are declared in the order plan, native, key")
     return tuple(tanks)
+
+
+def declared(home, shell: str) -> tuple[Tank, ...]:
+    """The tanks ``shell`` declares, in spend order; read from its body folder."""
+    from .adapters import resolve
+
+    if not shell:
+        return (Tank("plan"), Tank("native"))
+    try:
+        folder = resolve(home, shell)
+    except ValueError:
+        return (Tank("plan"), Tank("native"))
+    return read(folder)
 
 
 def _tank(home, shell: str, name: str) -> Tank | None:

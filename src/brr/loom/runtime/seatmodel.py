@@ -121,6 +121,8 @@ def chosen(source: str | None, core: str | None, tank: str | None = None) -> str
     returned to the plan keeps the reason in its words.
     """
     source = str(source or "").strip()
+    if source.startswith("seat pin failed to start:"):
+        return source
     if tank == "key":
         return "on API credits"
     if source.startswith("body order after"):

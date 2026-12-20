@@ -6,7 +6,7 @@ Native only where a web page cannot reach: alerts, the share sheet, sign-in that
 
 The split (what is stored, how stale state is marked, what a tap does offline) is in the self, `threads/ios-app`.
 
-CI compiles it unsigned on every change here (`.github/workflows/ios.yml`). It needs Xcode 16 or later and runs on iOS 17 or later.
+On every change here CI builds it with Xcode 26, archives it as the store build, and opens it on a 6.9-inch simulator (`.github/workflows/ios.yml`). It runs on iOS 17 or later. Apple takes only uploads built with Xcode 26 or later.
 
 ## Put it on your phone
 
@@ -33,8 +33,21 @@ Live notifications and TestFlight need Arseni's Apple Developer account. Nothing
 - An APNs auth key: its key id as `BRNRD_APNS_KEY_ID`, and the `.p8` file base64-encoded as `BRNRD_APNS_PRIVATE_KEY_B64`.
 - The bundle id `fr.hugimuni.brnrd` (the App Store Connect record) registered to that team, with the Push capability. The same string is `BRNRD_APNS_TOPIC`. The share extension is `fr.hugimuni.brnrd.share`.
 - The app group `group.fr.hugimuni.brnrd`, on both the app and the share extension. Without it, the share sheet can take a picture and then says so.
-- A signing certificate. `aps-environment` in the app entitlement is `development`. A Debug run registers a sandbox device token; a Release run (TestFlight or the store) registers a production one.
+- A signing certificate. `aps-environment` in the app entitlement is `development`; an App Store export changes it to `production`. A Debug run registers a sandbox device token; a Release run (TestFlight or the store) registers a production one.
 - A device or TestFlight to install it. A cable install from Xcode lasts seven days and still will not deliver notifications until the key and the topic are set on the server.
+
+## Upload a build
+
+Both ids, `fr.hugimuni.brnrd` and `fr.hugimuni.brnrd.share`, need the App Groups capability with `group.fr.hugimuni.brnrd`, and the first needs Push Notifications too (developer.apple.com, Identifiers). Then, with an Admin key from App Store Connect:
+
+```sh
+sh apps/ios/archive.sh /tmp/Brnrd.xcarchive
+xcodebuild -exportArchive -archivePath /tmp/Brnrd.xcarchive -exportOptionsPlist apps/ios/ExportOptions.plist \
+  -exportPath /tmp/brnrd-export -allowProvisioningUpdates \
+  -authenticationKeyPath <AuthKey_….p8> -authenticationKeyID <key id> -authenticationKeyIssuerID <issuer id>
+```
+
+The second command signs in Apple's cloud and uploads to App Store Connect, where TestFlight and the store page pick the build up. It can create a certificate and profiles in the team's account.
 
 Quiet hours hold a banner back only while the app is open. A locked phone still shows Apple's banner.
 
