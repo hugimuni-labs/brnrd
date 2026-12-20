@@ -1354,9 +1354,16 @@ def minimal_wake(clone: Path, thread: str, owed: Path, loom_part: Path, repos: P
             text = f"[{rel} could not be read: {exc}]"
         return text if text.endswith("\n") or not text else text + "\n"
 
-    from .briefing import section as briefing_section
+    from .briefing import lease_shell, section as briefing_section
+    shell = ""
+    if home is not None:
+        try:
+            from .ledger import read_facts
+            shell = lease_shell(read_facts(home), thread)
+        except Exception:  # noqa: BLE001 - a wake never fails on this hint
+            shell = ""
     core = (f"## core/identity.md\n{read('core/identity.md')}"
-            f"## memory/stance.md\n{read('memory/stance.md')}" + briefing_section(home))
+            f"## memory/stance.md\n{read('memory/stance.md')}" + briefing_section(home, shell=shell))
     try:
         letters = json.loads(Path(owed).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -1492,6 +1499,7 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
     from .wishes import insert_wishes, wake_wishes
     section = decision = compact_decision = ""
     goal_rows, ask_rows, queue_rows = [], [], []
+    shell = ""
     try:
         home = home_of_room(clone.parent)
     except ValueError:
@@ -1501,6 +1509,8 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
         main = main_snapshot(home)
         rows = main.get(thread, {}).get("plan_rows") or ()
         facts = read_facts(home)
+        from .briefing import lease_shell
+        shell = lease_shell(facts, thread)
         from .wishes import wishes as fold_wishes
         told_wishes = fold_wishes(facts)
         section = wake_wishes(facts, thread, rows, told=told_wishes)
@@ -1532,7 +1542,7 @@ def run_wake(room_dir: Path, thread: str, owed: Path | None = None, *,
         ask_rows = standing_ask_rows(told_wishes, waits, thread, env_names)
         queue_rows = held_rows_for(told_wishes, waits, thread, home.main_thread())
     from .briefing import section as briefing_section
-    briefing = briefing_section(home)
+    briefing = briefing_section(home, shell=shell)
     topics = _wake_topics(clone, thread, owed)
     cost = ""
     if home is not None:
