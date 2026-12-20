@@ -1,8 +1,19 @@
+# brnrd
+
+**Text your Claude Code from your phone. It answers with a pull request.**
+
+![A request to make the Fieldwork Studio header blue, Claude's reply with a pull request, and the blue header](media/readme-header-blue.gif)
+
+```bash
+curl -fsSL https://brnrd.dev/install | sh
+```
+
+Then run [setup](#-install).
+
 <p align="center">
   <img src="https://raw.githubusercontent.com/hugimuni-labs/brnrd/main/media/brnrd-boot.gif" width="420" alt="brnrd boot sequence: underscore, b_d, br_rd, brnrd">
 </p>
 
-<h1 align="center">brnrd</h1>
 <p align="center"><picture>
   <source media="(prefers-color-scheme: dark)" srcset="media/brand/bd/bd-mark-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="media/brand/bd/bd-mark.svg">
