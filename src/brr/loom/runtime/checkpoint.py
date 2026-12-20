@@ -277,10 +277,7 @@ def _parse_tail(raw: bytes, skip_checkpoints: bool = False):
                     at="1970-01-01T00:00:00+00:00",
                     hlc=(int(ms), int(ctr), install.decode())))
             continue
-        try:
-            row = json.loads(line)
-        except (ValueError, TypeError):
-            continue
+        row = json.loads(line)
         if not isinstance(row, dict):
             continue
         facts.append(Fact.from_row(renamed(row)))
@@ -307,10 +304,7 @@ def _tail_from_handle(handle, skip_checkpoints=True):
             parsed = _parse_checkpoint_line(raw[:-1])
             if parsed is not None and parsed[0].get("kind") == "view.checkpoint":
                 continue
-        try:
-            row = json.loads(raw)
-        except (ValueError, TypeError):
-            continue
+        row = json.loads(raw)
         if not isinstance(row, dict):
             continue
         facts.append(Fact.from_row(renamed(row)))
@@ -662,10 +656,7 @@ class _FileStream:
                 body = line[:-1]
                 if not body.strip():
                     continue
-                try:
-                    row = json.loads(body)
-                except (ValueError, TypeError):
-                    continue
+                row = json.loads(body)
                 if not isinstance(row, dict):
                     continue
                 fact = Fact.from_row(renamed(row))

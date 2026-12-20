@@ -92,11 +92,11 @@ LEGACY_FRESH_MOLT = "Fresh reincarnation: start from main."
 
 
 def _fact_row(body: bytes):
-    """The JSON object on one ledger line, or None if it is not an object."""
-    try:
-        row = json.loads(body)
-    except (ValueError, TypeError):
-        return None
+    """The JSON object on one ledger line, or None if the line is not an object.
+
+    Invalid JSON still raises ValueError: a failed parse must stay visible.
+    """
+    row = json.loads(body)
     return row if isinstance(row, dict) else None
 
 
