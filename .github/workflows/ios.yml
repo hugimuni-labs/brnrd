@@ -42,18 +42,10 @@ jobs:
             -configuration Debug -destination 'generic/platform=iOS' \
             -derivedDataPath "$RUNNER_TEMP/dd" \
             CODE_SIGNING_ALLOWED=NO build | tail -n 80
-      # The store build is archived here and signed on export, with what the archive's own signature asks for. An
-      # archive with no signature asks for nothing: the build uploaded on 2026-12-15 went out without alerts and
-      # without the share sheet's app group. An ad-hoc signature carries both.
       - name: Archive for the App Store
-        working-directory: apps/ios
         run: |
           set -o pipefail
-          xcodebuild -project Brnrd.xcodeproj -scheme Brnrd \
-            -configuration Release -destination 'generic/platform=iOS' \
-            -derivedDataPath "$RUNNER_TEMP/dd" -archivePath "$RUNNER_TEMP/Brnrd.xcarchive" \
-            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- AD_HOC_CODE_SIGNING_ALLOWED=YES DEVELOPMENT_TEAM= \
-            archive | tail -n 40
+          sh apps/ios/archive.sh "$RUNNER_TEMP/Brnrd.xcarchive" -derivedDataPath "$RUNNER_TEMP/dd" | tail -n 40
           app="$RUNNER_TEMP/Brnrd.xcarchive/Products/Applications/Brnrd.app"
           codesign -d --entitlements - --xml "$app" > "$RUNNER_TEMP/app.plist"
           codesign -d --entitlements - --xml "$app/PlugIns/Share.appex" > "$RUNNER_TEMP/share.plist"
