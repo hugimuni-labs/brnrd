@@ -288,12 +288,12 @@ def loom_verbs_only(command: str) -> bool:
 
 
 #: Verbs that run the command after ``--`` themselves, detached and outside the wall.
-WRAPPERS = frozenset({"job", "sense"})
+WRAPPERS = frozenset({"job", "sense", "run"})
 
 
 def _wraps(verb: list[str]) -> bool:
-    """``job``/``sense`` with a command after ``--``: that command is the call's reach, so it
-    needs the mark it would need alone; the loom verb around it is not a way out of the wall."""
+    """``job``/``sense``/``run`` with a command after ``--``: that command is the call's reach,
+    so it needs the mark it would need alone; the loom verb around it is not a way out of the wall."""
     return bool(verb) and verb[0] in WRAPPERS and "--" in verb[1:]
 
 

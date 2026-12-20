@@ -95,7 +95,125 @@ def main(argv):
         return refuse("job", exc)
 
 
-def alive(pid: int) -> bool:
+_DARWIN_PROC = None
+
+
+def _darwin_identity(pid: int) -> str:
+    """The process start time from libproc, with no subprocess: ps is blocked in a sandbox."""
+    import ctypes
+    import ctypes.util
+    global _DARWIN_PROC
+    if _DARWIN_PROC is None:
+        class _BsdInfo(ctypes.Structure):
+            _fields_ = [
+                ("pbi_flags", ctypes.c_uint32), ("pbi_status", ctypes.c_uint32),
+                ("pbi_xstatus", ctypes.c_uint32), ("pbi_pid", ctypes.c_uint32),
+                ("pbi_ppid", ctypes.c_uint32), ("pbi_uid", ctypes.c_uint32),
+                ("pbi_gid", ctypes.c_uint32), ("pbi_ruid", ctypes.c_uint32),
+                ("pbi_rgid", ctypes.c_uint32), ("pbi_svuid", ctypes.c_uint32),
+                ("pbi_svgid", ctypes.c_uint32), ("rfu_1", ctypes.c_uint32),
+                ("pbi_comm", ctypes.c_char * 16), ("pbi_name", ctypes.c_char * 32),
+                ("pbi_nfiles", ctypes.c_uint32), ("pbi_pgid", ctypes.c_uint32),
+                ("pbi_pjobc", ctypes.c_uint32), ("e_tdev", ctypes.c_uint32),
+                ("e_tpgid", ctypes.c_uint32), ("pbi_nice", ctypes.c_int32),
+                ("pbi_start_tvsec", ctypes.c_uint64), ("pbi_start_tvusec", ctypes.c_uint64),
+            ]
+        try:
+            lib = ctypes.CDLL(ctypes.util.find_library("proc") or "/usr/lib/libproc.dylib")
+            lib.proc_pidinfo.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64,
+                                         ctypes.c_void_p, ctypes.c_int]
+            lib.proc_pidinfo.restype = ctypes.c_int
+        except (OSError, AttributeError):
+            lib = None
+        _DARWIN_PROC = (lib, _BsdInfo)
+    lib, info_type = _DARWIN_PROC
+    if lib is None:
+        return ""
+    info = info_type()
+    got = lib.proc_pidinfo(pid, 3, 0, ctypes.byref(info), ctypes.sizeof(info))
+    if got != ctypes.sizeof(info):
+        return ""
+    return f"darwin:{info.pbi_start_tvsec}:{info.pbi_start_tvusec}"
+
+
+def identity(pid: int) -> str:
+    """A start identity for ``pid`` that changes when the kernel reuses the number.
+
+    Empty when it cannot be read (the process is gone, or no answer)."""
+    if sys.platform.startswith("linux"):
+        try:
+            fields = Path(f"/proc/{pid}/stat").read_bytes().rsplit(b")", 1)[1].split()
+            return "linux:" + fields[19].decode()
+        except (OSError, IndexError, ValueError):
+            return ""
+    if sys.platform == "darwin":
+        return _darwin_identity(pid)
+    try:
+        out = subprocess.run(
+            ["ps", "-ww", "-p", str(pid), "-o", "lstart="],
+            capture_output=True, text=True, timeout=2, check=False,
+            env={**os.environ, "LC_ALL": "C"},
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    text = out.stdout.strip()
+    return "ps:" + text if out.returncode == 0 and text else ""
+
+
+def _ps_epoch(text: str) -> int | None:
+    """The epoch second named by a ``ps -o lstart=`` timestamp in local time."""
+    import time
+    parts = " ".join(str(text).split())
+    for fmt in ("%a %b %d %H:%M:%S %Y",):
+        try:
+            return int(time.mktime(time.strptime(parts, fmt)))
+        except (ValueError, OverflowError):
+            return None
+    return None
+
+
+def _darwin_parts(ident: str) -> tuple[int, int | None] | None:
+    if ident.startswith("darwin:"):
+        parts = ident.split(":")
+        try:
+            return int(parts[1]), int(parts[2])
+        except (IndexError, ValueError):
+            return None
+    if ident.startswith("ps:"):
+        epoch = _ps_epoch(ident[3:])
+        return (epoch, None) if epoch is not None else None
+    return None
+
+
+def identities_equal(a: str, b: str) -> bool:
+    """Whether two recorded identities name the same process start.
+
+    An empty identity never matches anything. On Darwin a ``ps:`` start text left
+    by an earlier head names the same start as ``darwin:sec:usec`` at second
+    resolution, so a live run survives the format change."""
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    left, right = _darwin_parts(a), _darwin_parts(b)
+    if left is None or right is None:
+        return False
+    (sec_a, usec_a), (sec_b, usec_b) = left, right
+    if usec_a is not None and usec_b is not None:
+        return sec_a == sec_b and usec_a == usec_b
+    return sec_a == sec_b
+
+
+def alive(pid: int, ident: str | None = None) -> bool:
+    """Is the process group ``pid`` alive, and — given ``ident`` — still the same process?
+
+    With an identity (a string, even empty), a missing or different current
+    identity is never alive: an empty identity matches nothing. ``None`` keeps
+    the one-argument group check for jobs and senses."""
+    if ident is not None:
+        current = identity(pid)
+        if not current or not identities_equal(ident, current):
+            return False
     if sys.platform.startswith("linux"):
         # A detached process can be a zombie under a non-reaping PID 1.
         # A worker can also outlive the session leader that started it.

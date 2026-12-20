@@ -32,6 +32,7 @@ class Fold:
     origin_parents: dict = field(default_factory=lambda: defaultdict(list), repr=False, compare=False)
     # Latest accepted move of a letter. The letter's own `to` stays the first assignment.
     routes: dict = field(default_factory=dict, repr=False, compare=False)
+    merge_reminders: set[str] = field(default_factory=set, repr=False, compare=False)
 
 
 def _destination(data: dict) -> str | None:
@@ -114,6 +115,23 @@ def ordered_facts(facts: Iterable[Fact]) -> list[Fact]:
 
 
 def fold(facts: Iterable[Fact]) -> Fold:
+    if not isinstance(facts, (list, tuple)):
+        facts = tuple(facts)
+    state = _explicit_fold(facts)
+    if state.merge_reminders <= state.handled:
+        return state
+
+    from .merge_reminders import retired
+
+    # A resumable fold owns its handled set. Derived coverage can disappear
+    # after new evidence, so never add it to the reducer's published state.
+    if covered := retired(facts):
+        from dataclasses import replace
+        return replace(state, handled=state.handled | covered)
+    return state
+
+
+def _explicit_fold(facts: Iterable[Fact]) -> Fold:
     if isinstance(facts, LedgerView):
         if facts.reducer is None:
             facts.reducer = Reducer()
@@ -386,6 +404,10 @@ class Reducer:
                     self.origin_order += 1
             if not is_notice(fact):
                 continue
+            if fact.id.startswith("loom/wait-"):
+                first = str(data.get("body") or "").partition("\n")[0]
+                if " resolved: pr:" in first:
+                    state.merge_reminders.add(fact.id)
             pair = (fact.data.get('id'), fact.data.get('stands'))
             if None in pair:
                 continue

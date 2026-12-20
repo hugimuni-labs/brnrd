@@ -931,3 +931,79 @@ def test_a_post_with_no_row_yet_waits_and_a_turn_past_it_decides(tmp_path):
     _hook_rows(transcript, _thought(), _pre("t3"), _ran("t3"))
     again = json.loads(execute("post", room, json.dumps(dict(call, tool_use_id="t3"))))
     assert "pong-2\n  whole" in again["hookSpecificOutput"]["additionalContext"]
+
+
+def test_a_codex_post_the_scroll_leaves_undecided_resolves_as_dropped_at_the_stop(tmp_path, monkeypatch):
+    """Codex rows: an assistant message after the result is not a drop, so the entry
+    stays undecided at later posts; the turn-end stop resolves it as dropped and shows
+    the letter once."""
+    monkeypatch.setenv("BRNRD_BODY_SHELL", "codex")
+    monkeypatch.setenv("BRNRD_STOP_TIMEOUT", "91")
+    room = _room(tmp_path)
+    transcript = tmp_path / "rollout.jsonl"
+    transcript.write_text("")
+    first = _letter("ping-1\nmore")
+    _write(room, [first])
+    execute("start", room, json.dumps({"transcript_path": str(transcript)}))
+    second = Fact(kind="letter", by="strand:s-ab12-bbbbbb", id="p-test/fghij",
+                  data={"id": "p-test/fghij", "to": "thread:ta", "body": "pong-2\nwhole", "from": "s-ab12-bbbbbb"})
+    _write(room, [first, second], shown={"p-test/abcde"})
+    call = {"tool_name": "Bash", "tool_use_id": "t1", "transcript_path": str(transcript)}
+    assert "pong-2" in execute("post", room, json.dumps(call))
+    _write(room, [first, second], shown={"p-test/abcde", "p-test/fghij"})
+    # Codex rows: t1's result followed by an assistant message and no jack-marked
+    # developer row after the result: undecided, neither arrived nor dropped.
+    _hook_rows(transcript,
+        {"type": "response_item", "payload": {"type": "custom_tool_call_output", "call_id": "t1", "output": "x"}},
+        {"type": "response_item", "payload": {"type": "message", "role": "assistant",
+            "content": [{"type": "output_text", "text": "Noted."}]}})
+    assert execute("post", room, json.dumps(dict(call, tool_use_id="t2"))) == ""
+    # The first stop stamps the undecided entry and shows nothing: it must be
+    # still undecided one stop later before it resolves as dropped.
+    stop = {"transcript_path": str(transcript)}
+    first = execute("stop", room, json.dumps(stop))
+    assert "not delivered" not in (json.loads(first)["reason"] if first else "")
+    state = json.loads((room / "port" / "jack-state.json").read_text())
+    assert any(entry.get("tool") == "t1" for entry in (state.get("pending") or []))
+    # The next stop still sees no hook output after the result: dropped, shown once.
+    reason = json.loads(execute("stop", room, json.dumps(stop)))["reason"]
+    assert "not delivered" in reason and "pong-2\n  whole" in reason
+    # Shown once: a third stop does not repeat it.
+    again = execute("stop", room, json.dumps(stop))
+    assert "not delivered" not in (json.loads(again)["reason"] if again else "")
+
+
+def test_a_codex_post_row_landing_between_two_stops_is_not_a_false_not_delivered(tmp_path, monkeypatch):
+    """The late-row shape from real rollouts: the post's developer row lands after the
+    assistant message. The first stop stamps the undecided entry; the row arrives
+    before the next stop, which resolves it as arrived, never as not delivered."""
+    monkeypatch.setenv("BRNRD_BODY_SHELL", "codex")
+    monkeypatch.setenv("BRNRD_STOP_TIMEOUT", "91")
+    room = _room(tmp_path)
+    transcript = tmp_path / "rollout.jsonl"
+    transcript.write_text("")
+    first = _letter("ping-1\nmore")
+    _write(room, [first])
+    execute("start", room, json.dumps({"transcript_path": str(transcript)}))
+    second = Fact(kind="letter", by="strand:s-ab12-bbbbbb", id="p-test/fghij",
+                  data={"id": "p-test/fghij", "to": "thread:ta", "body": "pong-2\nwhole", "from": "s-ab12-bbbbbb"})
+    _write(room, [first, second], shown={"p-test/abcde"})
+    call = {"tool_name": "Bash", "tool_use_id": "t1", "transcript_path": str(transcript)}
+    assert "pong-2" in execute("post", room, json.dumps(call))
+    _write(room, [first, second], shown={"p-test/abcde", "p-test/fghij"})
+    _hook_rows(transcript,
+        {"type": "response_item", "payload": {"type": "custom_tool_call_output", "call_id": "t1", "output": "x"}},
+        {"type": "response_item", "payload": {"type": "message", "role": "assistant",
+            "content": [{"type": "output_text", "text": "Noted."}]}})
+    assert execute("post", room, json.dumps(dict(call, tool_use_id="t2"))) == ""
+    stop = {"transcript_path": str(transcript)}
+    first_stop = execute("stop", room, json.dumps(stop))
+    assert "not delivered" not in (json.loads(first_stop)["reason"] if first_stop else "")
+    _hook_rows(transcript,
+        {"type": "response_item", "payload": {"type": "message", "role": "developer",
+            "content": [{"type": "input_text",
+                         "text": "now: 2026-12-17 21:12Z\nleft in room: only this room holds these"}]}})
+    again = execute("stop", room, json.dumps(stop))
+    assert "not delivered" not in (json.loads(again)["reason"] if again else "")
+    state = json.loads((room / "port" / "jack-state.json").read_text())
+    assert not any(entry.get("tool") == "t1" for entry in (state.get("pending") or []))

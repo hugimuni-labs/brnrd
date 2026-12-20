@@ -94,6 +94,7 @@ VERB: dict[str, str] = {
     "goal": 'goal <id> --confirm --why "<what it waits on and on whom>"',
     "wishes": "wishes --all",
     "cost": "cost <w-id>",
+    "run": "run -- <command>",
     "job": "job --wish <w-id> -- python render.py",
     "sense": "sense ci-3154 -- gh run watch 48127967591 --exit-status",
     "expect": "expect sense:ci-3154 --until +45m",

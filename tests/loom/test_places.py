@@ -19,9 +19,11 @@ from brr.loom.runtime.__main__ import main as cli
 from brr.loom.runtime.home import Home
 from brr.loom.runtime.jack import execute
 from brr.loom.runtime.ledger import inject_letter, read_facts
+from brr.loom.runtime.loom import body_alive
 from brr.loom.runtime.router import Router
 from brr.loom.runtime.selfrepo import git
 
+from _step import wait_until
 from test_library import _add, _call
 from test_project_repos import _home, _kill, _log, _room, _seat, _source, _started, _tick
 
@@ -173,8 +175,10 @@ def test_the_home_wake_offers_an_unlisted_place_once_and_a_dismissal_holds(
         "command": "gh repo create ada/fresh", "description": "make"},
         "tool_response": {"stdout": "https://github.com/ada/fresh\n"}}))
     _kill(read_facts(home))
-    _tick(home, {}, Router(home))  # the home thread's next body
     try:
+        # SIGKILL can return before the first body releases its lock.
+        wait_until(lambda: not body_alive(room), 5, lambda: _log(root))
+        _tick(home, {}, Router(home))  # the home thread's next body
         again = [f for f in _started(root) if f.data.get("gen") == 2]
         assert again, _log(root)
         wake = root / "rooms" / again[0].data["strand"] / "port/wake.md"

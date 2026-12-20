@@ -8,9 +8,9 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import Callable
 
-from .home import Home, home_of_room, strand_of_room, check_thread_id, is_git, pinned
+from .home import Home, atomic_write, home_of_room, strand_of_room, check_thread_id, is_git, pinned
 from .ledger import read_facts
-from .merge import _continue, _rebase, _rebasing, send_to_self
+from .merge import _continue, _rebase, _rebasing, _send_locked, room_git_lock
 from .port import PortError
 from .project import sender_threads
 from .selfrepo import ReadmeError, _env_without_pin, git, parse_readme, resolve_clone
@@ -146,19 +146,30 @@ def land(room: Path, message: str, edit: Callable[[Path], dict[str, str]]) -> No
     blocked = _push_lock_write(clone)
     if blocked:
         raise PortError(f"landing refused before anything was written: {blocked}")
+    with room_git_lock(clone):
+        _land_locked(clone, message, edit)
+
+
+def _land_locked(clone: Path, message: str, edit: Callable[[Path], dict[str, str]]) -> None:
     stopped = _continue(clone) if _rebasing(clone) else _rebase(clone)
     if stopped is not None:
         raise PortError(f"landing {stopped.status}: {', '.join(stopped.files)}")
-    files = edit(clone)
+    _commit_files(clone, message, edit(clone))
+    _finish_landing(clone)
+
+
+def _commit_files(clone: Path, message: str, files: dict[str, str]) -> None:
     for path, text in files.items():
         target = clone / path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(text)
+        atomic_write(target, text)
     paths = list(files)
     git(clone, "add", "--", *paths)
     if git(clone, "diff", "--cached", "HEAD", "--quiet", "--", *paths, check=False).returncode:
         git(clone, "commit", "--only", "-m", message, "--", *paths)
-    outcome = send_to_self(clone)
+
+
+def _finish_landing(clone: Path) -> None:
+    outcome = _send_locked(clone)
     if outcome.status != "merged":
         raise PortError(outcome.stderr or f"landing {outcome.status}: {', '.join(outcome.files)}")
 
@@ -207,9 +218,8 @@ def frontmatter_text(value: str) -> str:
 def open_thread(room: Path, thread: str, sender: str, text: str,
                 body_choice: str | None = None, repo_sources: tuple[str, ...] | list[str] = (),
                 opened_for: tuple[str, ...] | list[str] = (),
-                wish_lines: dict[str, str] | None = None, *, may_deliver: bool = False) -> None:
-    from brr.daemon2.facts import Fact
-    from .ledger import append
+                wish_lines: dict[str, str] | None = None, *, letter: str,
+                prepare: Callable[[str, dict[str, str]], None]) -> None:
     from .port import _current_label
     check_thread_id(thread)
     home = home_of_room(room)
@@ -247,7 +257,7 @@ def open_thread(room: Path, thread: str, sender: str, text: str,
     lines = "".join(f'wish-{ident}: "{frontmatter_text((wish_lines or {}).get(ident, ""))}"\n'
                     for ident in opened_for if (wish_lines or {}).get(ident, "").strip())
     readme = (f"---\nid: {thread}\nstatus: open\ntense: plan\n"
-              f"opened-by: thread:{own}\n"
+              f"opened-by: thread:{own}\nopening-letter: {letter}\n"
               + (f"opened-for: [{', '.join(opened_for)}]\n" if opened_for else "")
               + lines
               + f"---\n# {first}\n")
@@ -260,18 +270,48 @@ def open_thread(room: Path, thread: str, sender: str, text: str,
         files = {path: readme}
         if seat:
             files[f"threads/{thread}/seat"] = seat
+        for name in files:
+            if (clone / name).exists():
+                raise PortError(f"send: opening would overwrite {name}")
+        prepare(message, files)
         return files
 
-    land(room, f"open {thread} from thread:{own}", edit)
-    if may_deliver:
-        append(home, Fact(kind="wish.delivery.grant", by=f"strand:{sender}",
-                          data={"thread": thread, "wishes": list(opened_for)}))
-    # A thread seated on a repo is a place the ask put work in (library.record).
-    from .library import record_repo
-    for source in repo_sources:
-        if source != "none":
-            record_repo(room, "opened", source, thread=thread, wishes=list(opened_for) or None,
-                        home=home_of_room(room))
+    message = f"open {thread} from thread:{own}"
+    land(room, message, edit)
+
+
+def resume_opening(room: Path, message: str, files: dict[str, str], letter: str) -> None:
+    """Finish the exact scoped commit prepared before the first Git write."""
+    clone = resolve_clone(room)
+    blocked = _push_lock_write(clone)
+    if blocked:
+        raise PortError(f"landing refused before anything was written: {blocked}")
+    readme = next(iter(files))
+    with room_git_lock(clone):
+        git(clone, "fetch", "origin", "main")
+        landed = git(clone, "show", f"origin/main:{readme}", check=False)
+        if landed.returncode == 0:
+            if parse_readme(landed.stdout).get("opening-letter") == letter:
+                return
+            raise PortError(f"send: another opening landed {readme}")
+        local = git(clone, "show", f"HEAD:{readme}", check=False)
+        if local.returncode != 0 or parse_readme(local.stdout).get("opening-letter") != letter:
+            if _rebasing(clone):
+                stopped = _continue(clone)
+                if stopped is not None:
+                    raise PortError(f"landing {stopped.status}: {', '.join(stopped.files)}")
+                local = git(clone, "show", f"HEAD:{readme}", check=False)
+                if local.returncode == 0 and parse_readme(local.stdout).get("opening-letter") == letter:
+                    _finish_landing(clone)
+                    return
+            for name, expected in files.items():
+                target = clone / name
+                staged = git(clone, "show", f":{name}", check=False)
+                if ((target.exists() and target.read_text() != expected)
+                        or (staged.returncode == 0 and staged.stdout != expected)):
+                    raise PortError(f"send: opening retry would overwrite changes in {name}")
+            _commit_files(clone, message, files)
+        _finish_landing(clone)
 
 
 def settle(room: Path, thread: str, why: str, retire: bool = False,
