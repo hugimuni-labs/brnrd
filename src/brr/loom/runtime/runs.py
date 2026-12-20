@@ -46,8 +46,12 @@ from .ledger import LedgerConflict, append, kind_facts
 from .refusals import Parser, refuse
 
 # The pipe keeps the command behind its ledger write. EOF without a line means
-# the launcher failed before committing the run.
+# the launcher failed before committing the run. The wrapper catches TERM so
+# the leader stays alive (and identifiable) while a TERM-ignoring child is
+# killed by --stop; a caught signal is default in the child, so a normal one
+# still ends on TERM.
 _RUN = r"""
+trap ':' TERM
 read -r start || exit 125
 exit_path=$1
 shift
@@ -58,6 +62,7 @@ printf '%s\n' "$?" > "$exit_path.pending" && mv -- "$exit_path.pending" "$exit_p
 # A heavy command waits for a slot in the detached child: the launcher returns
 # at once and must not hold one (gate.py).
 _GATED = r"""
+trap ':' TERM
 read -r start || exit 125
 exit_path=$1
 take=$2
