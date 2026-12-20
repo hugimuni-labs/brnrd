@@ -149,7 +149,7 @@ def _fold(facts: Iterable[Fact]) -> Fold:
 def failed_letter_notice(disposition):
     """The channel successor reports failure. A later body still owes the work."""
     return (disposition.get("outcome") == "done"
-            and disposition.get("reason") == "failure message owed to author")
+            and disposition.get("reopen_on_lease") is True)
 
 
 class Reducer:

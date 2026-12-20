@@ -1905,6 +1905,7 @@ def _end_attempt(home, facts, strand, thread, gen, code, letters, cause, failure
                 if isinstance(successor, Fact):
                     dispositions.append({"id": ident, "outcome": "done",
                                          "reason": "failure message owed to author",
+                                         "reopen_on_lease": True,
                                          "successor": successor.data})
                     continue
             dispositions.append({"id": ident, "outcome": "operator",
