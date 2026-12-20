@@ -1,8 +1,8 @@
 # brnrd
 
-**Text your Claude Code from your phone. It answers with a pull request.**
+**Text your Claude Code from your phone. It picks up the work you left on your Mac.**
 
-![A request to make the Fieldwork Studio header blue, Claude's reply with a pull request, and the blue header](media/readme-header-blue.gif)
+![A phone request to finish a pricing card, the Mac updating the local preview, and the finished card returned to the phone](media/readme-header-blue.gif)
 
 <!-- support:fence/3 -->
 ```bash
