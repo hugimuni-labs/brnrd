@@ -8,7 +8,6 @@
 	import DraftComments from './DraftComments.svelte';
 	import Face from './Face.svelte';
 	import { tick, untrack } from 'svelte';
-	import { awakeWords, switchChoices } from '../composerSwitch.ts';
 	let {
 		thread,
 		onPull,
@@ -35,40 +34,6 @@
 	// Only an explicit target routes the draft away from the conversation.
 	const target = $derived(b.draftThread ?? 'inbox');
 	const threadTarget = $derived(target !== 'inbox' ? target : null);
-	const openThread = $derived(b.onScreen && b.onScreen !== 'inbox' ? b.onScreen : null);
-	const openThreadInfo = $derived(
-		openThread ? b.model?.threads.find((t) => t.id === openThread) : undefined
-	);
-	let bodyAnchor: HTMLSpanElement | undefined = $state();
-	let bodyButton: HTMLButtonElement | undefined = $state();
-	let menuThread: string | null = $state(null);
-	const switchOpen = $derived(!!openThread && menuThread === openThread);
-	$effect(() => {
-		const thread = openThread;
-		return () => {
-			if (menuThread === thread) menuThread = null;
-		};
-	});
-	function dismissBody(e: PointerEvent) {
-		if (switchOpen && e.target instanceof Node && !bodyAnchor?.contains(e.target))
-			menuThread = null;
-	}
-	function bodyKey(e: KeyboardEvent) {
-		if (!switchOpen || e.key !== 'Escape') return;
-		e.preventDefault();
-		e.stopImmediatePropagation();
-		menuThread = null;
-		bodyButton?.focus();
-	}
-	const choices = $derived(switchChoices(b.model?.bodies?.choices, b.model?.fuel));
-	const awake = $derived(
-		awakeWords({
-			seat: openThreadInfo?.seat,
-			strands: openThreadInfo?.strands,
-			fuel: b.model?.fuel
-		})
-	);
-	const switchLine = $derived(awake.words || 'body');
 	const callLine = (wish: string | null) =>
 		wish ? b.lists.asks.find(({ call }) => call.wish === wish)?.call.line : undefined;
 	// What the dot is on, in words for a screen reader and the x's title only: never a row on the screen.
@@ -87,7 +52,14 @@
 	const pointed = $derived(!!(b.replying || answering || b.armed));
 	let slashOpen = $state(false);
 	let slashIndex = $state(-1);
-	const suggestions = $derived(slashOpen && !answering ? slashChoices(text, b.model?.bodies) : []);
+	const suggestions = $derived(
+		slashOpen && !answering
+			? slashChoices(text, {
+					commands: b.model?.bodies?.commands ?? [],
+					choices: b.bodyChoices.map((item) => item.choice)
+				})
+			: []
+	);
 	const typed = (value: string) => {
 		slashIndex = -1;
 		slashOpen = true;
@@ -378,8 +350,6 @@
 	});
 </script>
 
-<svelte:window onpointerdown={dismissBody} onkeydowncapture={bodyKey} />
-
 {#snippet slashMenu(id: string)}
 	{#if suggestions.length}
 		<div class="slash-menu" {id} aria-label="Command suggestions" role="listbox">
@@ -552,44 +522,6 @@
 		<Face onclick={() => b.go('inbox')} />
 		<span class="to-row">
 			<label for="say">to brnrd</label>
-			{#if openThread}<span class="to-switch" bind:this={bodyAnchor}
-					><button
-						type="button"
-						class="to-body"
-						bind:this={bodyButton}
-						aria-haspopup="menu"
-						aria-expanded={switchOpen}
-						title={awake.words
-							? `Awake here: ${awake.words}. Change the body`
-							: 'Change the body on this thread'}
-						disabled={b.enqueuing}
-						onclick={() => (menuThread = switchOpen ? null : openThread)}>{switchLine}</button
-					>
-					{#if switchOpen}
-						<div class="body-menu" role="menu" aria-label={`Switch the body on ${openThread}`}>
-							{#each choices as c (c.choice)}
-								<button
-									type="button"
-									role="menuitem"
-									class="body-choice"
-									data-choice={c.choice}
-									data-runnable={c.runnable ? 'true' : 'false'}
-									disabled={!c.runnable || b.enqueuing}
-									title={c.runnable
-										? `Switch ${openThread} to ${c.choice}`
-										: `cannot run: ${c.why ?? 'unproven'}`}
-									onclick={() => {
-										menuThread = null;
-										if (openThread) void b.switchBody(openThread, c.choice);
-									}}
-									><span>{c.choice}</span><span class="body-fuel"
-										>{c.runnable ? c.fuel : `cannot run: ${c.why ?? 'unproven'}`}</span
-									></button
-								>
-							{/each}
-						</div>
-					{/if}
-				</span>{/if}
 		</span>
 		<input
 			type="file"

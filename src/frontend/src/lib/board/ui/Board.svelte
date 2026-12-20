@@ -37,6 +37,7 @@
 	import FuelMarks from '../../FuelMarks.svelte';
 	import { INBOX } from '../sides.ts';
 	import Column from './Column.svelte';
+	import BodyMenu from './BodyMenu.svelte';
 	import Ledger from './Ledger.svelte';
 	import ConversationSheet from './ConversationSheet.svelte';
 	import Face from './Face.svelte';
@@ -676,17 +677,25 @@
 
 <svelte:window ononline={() => (online = true)} onoffline={() => (online = false)} />
 
+{#snippet seatLabel()}
+	<span
+		class="seat-who"
+		data-seat
+		title={seatHover(b.model?.presence, b.model?.bodies, b.model?.fuel)}
+		>{#if seat.engine}<span class="seat-engine">· {seat.engine}</span>{#if seat.model}<span
+					class="seat-model">&nbsp;{seat.model}</span
+				>{/if}{#if seat.how}<span class="seat-how">&nbsp;· {seat.how}</span>{/if}{/if}<span
+			class="seat-state">&nbsp;· {seat.state}</span
+		></span
+	>
+{/snippet}
+
 {#snippet seatLine()}
-	{#if seat.state}<span
-			class="seat-who"
-			data-seat
-			title={seatHover(b.model?.presence, b.model?.bodies, b.model?.fuel)}
-			>{#if seat.engine}<span class="seat-engine">· {seat.engine}</span>{#if seat.model}<span
-						class="seat-model">&nbsp;{seat.model}</span
-					>{/if}{#if seat.how}<span class="seat-how">&nbsp;· {seat.how}</span>{/if}{/if}<span
-				class="seat-state">&nbsp;· {seat.state}</span
-			></span
-		>{/if}
+	<BodyMenu
+		thread={INBOX}
+		title={seatHover(b.model?.presence, b.model?.bodies, b.model?.fuel)}
+		children={seat.state ? seatLabel : undefined}
+	/>
 {/snippet}
 
 {#snippet composer(thread?: string, onPull?: () => void, chatOutbox = false)}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import BodyMenu from './BodyMenu.svelte';
 	import CallCard from './CallCard.svelte';
 	import { bst, STATE_LABEL } from '../order.ts';
 	import { WORDS } from '../../marks.ts';
@@ -203,7 +204,8 @@
 					class="about-title"
 					data-about-thread={t.id}
 					aria-pressed={titleDot}
-					onclick={() => b.talkAbout(t.id)}>Write to this thread</button
+					onclick={() => (titleDot ? b.dropAbout() : b.talkAbout(t.id))}
+					>Write to this thread</button
 				>{/if}{#if B.state === 'settled'}<button
 					type="button"
 					class="unsettle"
@@ -240,7 +242,12 @@
 			{#if strand?.state === 'working' || strand?.state === 'holding'}<span
 					class="pulse"
 					class:hold={strand.state === 'holding'}
-				></span>{/if}<span class="say">{line.text}</span>{#if !inbox && t.work?.plan}
+				></span>{/if}<BodyMenu thread={t.id} />
+			<span class="say"
+				>{strand?.body && line.text.startsWith(strand.body + ' ')
+					? line.text.slice(strand.body.length + 1)
+					: line.text}</span
+			>{#if !inbox && t.work?.plan}
 				· <span class="plan">{t.work.plan}</span>
 			{:else if (inbox || !t.work) && t.plan?.total}
 				{line.text ? ' · ' : ''}<span class="plan">plan {t.plan.done}/{t.plan.total}</span

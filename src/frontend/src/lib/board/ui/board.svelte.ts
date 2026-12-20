@@ -1,3 +1,4 @@
+import { switchChoices } from '../composerSwitch.ts';
 import {
 	isChatQueued,
 	directSend,
@@ -91,6 +92,7 @@ export class Board {
 	// raw: a sync replaces the model whole and nothing writes into it; a deep proxy put a trap under every read of
 	// every card, and each tick re-ran them all (the live-path bench)
 	model = $state.raw<Model | null>(null);
+	bodyChoices = $derived(switchChoices(this.model?.bodies?.choices, this.model?.fuel));
 	staleVerdicts = $derived(
 		new SvelteSet(
 			allCalls(this.model?.threads || [])
