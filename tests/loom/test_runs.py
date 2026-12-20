@@ -5,6 +5,7 @@ Stop hold on a run ending, the loom's wake for a dead body, and dropped
 responses never consuming a completion.
 """
 
+import fcntl
 import json
 import os
 import signal
@@ -14,7 +15,7 @@ import threading
 import time
 from pathlib import Path
 
-from brr.loom.runtime import jack, runs
+from brr.loom.runtime import jack, jobs, runs
 from brr.loom.runtime.ledger import read_facts
 from brr.loom.runtime.port import render_boundary
 
@@ -532,5 +533,340 @@ def test_an_unreadable_claim_is_busy_and_is_never_replaced(ledger, tmp_path, mon
         claim_path.write_text("{")
         assert runs.claim_notice(home, meta) == "busy"
         assert claim_path.read_text() == "{", "a malformed claim was replaced"
+    finally:
+        _kill(pid)
+
+
+def test_a_held_claim_lock_never_blocks_a_hook_or_the_loom_tick(ledger, tmp_path, monkeypatch):
+    home, seat = ledger
+    seat = _seat(home, seat, monkeypatch)
+    out = command(home, seat, "run", "--name", "locked", "--",
+                  sys.executable, "-c", "print('locked', flush=True)\n")
+    info = _parse(out)
+    rid, pid = info["run"].strip(), int(info["pid"])
+    meta = runs.read_meta(home, rid)
+    _wait_result(home, rid)
+    monkeypatch.setattr(runs, "_live_body", lambda *args: False)
+    facts = read_facts(home)
+    lock = (runs.folder(home, rid) / "claim.lock").open("a")
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    box = {}
+    threads = [
+        threading.Thread(target=lambda: box.setdefault("hook", runs.claim_hook(home, meta, seat.name, 1))),
+        threading.Thread(target=lambda: box.setdefault("tick", runs.observe(home, facts, True))),
+    ]
+    try:
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(2)
+        assert not threads[0].is_alive(), "a stop hook waited on a held claim lock"
+        assert not threads[1].is_alive(), "the loom tick waited on a held claim lock"
+        assert box["hook"] == "busy"
+        assert not runs.delivered(home, meta)
+    finally:
+        fcntl.flock(lock, fcntl.LOCK_UN)
+        lock.close()
+        for thread in threads:
+            thread.join(5)
+    _kill(pid)
+
+
+def test_observe_skips_opening_files_of_a_delivered_ended_run(ledger, tmp_path, monkeypatch):
+    home, seat = ledger
+    seat = _seat(home, seat, monkeypatch)
+    out = command(home, seat, "run", "--name", "delivered", "--",
+                  sys.executable, "-c", "print('done', flush=True)\n")
+    info = _parse(out)
+    rid, pid = info["run"].strip(), int(info["pid"])
+    meta = runs.read_meta(home, rid)
+    try:
+        _wait_result(home, rid)
+        monkeypatch.setattr(runs, "_live_body", lambda *args: False)
+        runs.observe(home, read_facts(home), True)
+        assert runs.delivered(home, meta)
+        calls = []
+        real_meta, real_result = runs.read_meta, runs.result
+
+        def watched_meta(*args):
+            calls.append("meta")
+            return real_meta(*args)
+
+        def watched_result(*args):
+            calls.append("result")
+            return real_result(*args)
+
+        monkeypatch.setattr(runs, "read_meta", watched_meta)
+        monkeypatch.setattr(runs, "result", watched_result)
+        runs.observe(home, read_facts(home), True)
+        assert calls == [], "a delivered ended run still opened its metadata, marker or log"
+    finally:
+        _kill(pid)
+
+
+def test_tail_read_is_bounded_to_the_measured_size(tmp_path, monkeypatch):
+    log = tmp_path / "output.log"
+    before = b"before growth\n"
+    size = runs.TAIL_BYTES + 4096
+    first = b"c" * (size - len(before) - 1) + b"\n" + before
+    log.write_bytes(first + b"grown after measure\n")
+    real_stat = Path.stat
+
+    class Measured:
+        st_size = size
+
+    def stat(path, *args, **kwargs):
+        if path == log:
+            return Measured()
+        return real_stat(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat)
+    lines = runs.tail_lines(log, 5)
+    assert lines[-1] == "before growth"
+    assert "grown after measure" not in lines
+
+
+def test_a_failed_death_marker_reads_as_125_and_does_not_escape(ledger, monkeypatch):
+    home, seat = ledger
+    folder = home.root / "loom" / "jobs" / "r-deadbeef"
+    folder.mkdir(parents=True)
+    dead = subprocess.Popen([sys.executable, "-c", "pass"], start_new_session=True)
+    dead.wait(10)
+    meta = {"id": "r-deadbeef", "pid": dead.pid, "exit": str(folder / "exit"),
+            "log": str(folder / "output.log")}
+
+    def broken(path):
+        raise OSError("read-only")
+
+    monkeypatch.setattr(jobs, "mark_death", broken)
+    res = runs.result(home, meta)
+    assert res is not None and res["code"] == 125
+
+
+def test_one_runs_error_does_not_stop_the_observers_other_runs(ledger, tmp_path, monkeypatch):
+    home, seat = ledger
+    seat = _seat(home, seat, monkeypatch)
+    script = "print('ended', flush=True)\n"
+    ids, pids = [], []
+    try:
+        for name in ("broken", "healthy"):
+            info = _parse(command(home, seat, "run", "--name", name, "--", sys.executable, "-c", script))
+            ids.append(info["run"].strip())
+            pids.append(int(info["pid"]))
+        for rid in ids:
+            _wait_result(home, rid)
+        broken_id, healthy_id = ids
+        broken_meta = runs.read_meta(home, broken_id)
+        healthy_meta = runs.read_meta(home, healthy_id)
+        real_result = runs.result
+
+        def flaky(home_, meta):
+            if meta.get("id") == broken_id:
+                raise OSError("boom")
+            return real_result(home_, meta)
+
+        monkeypatch.setattr(runs, "result", flaky)
+        monkeypatch.setattr(runs, "_live_body", lambda *args: False)
+        runs.observe(home, read_facts(home), True)
+        notices = [f for f in read_facts(home) if f.kind == "letter"
+                   and f.data.get("from") == "loom" and healthy_id in f.data.get("body", "")]
+        assert len(notices) == 1, "one run's I/O error skipped the runs after it"
+        assert runs.delivered(home, healthy_meta)
+        assert not runs.delivered(home, broken_meta)
+    finally:
+        for pid in pids:
+            _kill(pid)
+
+
+def test_a_run_report_error_at_post_does_not_raise_or_lose_other_runs(ledger, tmp_path, monkeypatch):
+    home, seat = ledger
+    seat = _seat(home, seat, monkeypatch)
+    script = "print('reported', flush=True)\n"
+    ids, pids = [], []
+    try:
+        for name in ("first", "second"):
+            info = _parse(command(home, seat, "run", "--name", name, "--", sys.executable, "-c", script))
+            ids.append(info["run"].strip())
+            pids.append(int(info["pid"]))
+        for rid in ids:
+            _wait_result(home, rid)
+        bad_id, good_id = ids
+        real_claim = runs.claim_hook
+
+        def flaky(home_, meta, strand, gen):
+            if meta.get("id") == bad_id:
+                raise OSError("boom")
+            return real_claim(home_, meta, strand, gen)
+
+        monkeypatch.setattr(runs, "claim_hook", flaky)
+        out = jack.execute("post", seat, "{}")
+        assert f"run {good_id} ended" in out, "one run's claim error lost the rest of the post report"
+
+        monkeypatch.setattr(runs, "claim_hook", real_claim)
+
+        def broken_ready(*args, **kwargs):
+            raise OSError("whole report unreadable")
+
+        monkeypatch.setattr(runs, "ready", broken_ready)
+        assert isinstance(jack.execute("post", seat, "{}"), str), "a report error escaped the post hook"
+    finally:
+        for pid in pids:
+            _kill(pid)
+
+
+def test_a_successor_generation_takes_a_previous_generations_claim(ledger, tmp_path, monkeypatch):
+    home, seat = ledger
+    seat = _seat(home, seat, monkeypatch)
+    boundary = render_boundary(seat.name, 2, "work", [], set(), {})
+    (seat / "port" / "in" / "boundary.md").write_text(boundary)
+    out = command(home, seat, "run", "--name", "succession", "--",
+                  sys.executable, "-c", "print('ok', flush=True)\n")
+    info = _parse(out)
+    rid, pid = info["run"].strip(), int(info["pid"])
+    meta = runs.read_meta(home, rid)
+    _wait_result(home, rid)
+    assert runs.claim_hook(home, meta, seat.name, 1) == "new"
+    body = os.open(seat / ".body", os.O_CREAT | os.O_RDWR, 0o644)
+    fcntl.flock(body, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    try:
+        assert not runs.claim_body_alive(home, runs.read_claim(home, meta)), (
+            "a claim from generation 1 read as live while generation 2 holds the room")
+        reported = jack.execute("post", seat, "{}")
+        assert f"run {rid} ended: exit 0" in reported, "the successor generation could not take the result"
+        claim = runs.read_claim(home, meta)
+        assert claim.get("strand") == seat.name and claim.get("gen") == 2
+        assert runs.claim_body_alive(home, claim), "the live generation's own claim should read as alive"
+    finally:
+        os.close(body)
+        _kill(pid)
+
+
+def test_two_same_generation_hooks_do_not_both_report_one_run(ledger, tmp_path, monkeypatch):
+    home, seat = ledger
+    seat = _seat(home, seat, monkeypatch)
+    out = command(home, seat, "run", "--name", "once", "--",
+                  sys.executable, "-c", "print('once', flush=True)\n")
+    info = _parse(out)
+    rid, pid = info["run"].strip(), int(info["pid"])
+    try:
+        _wait_result(home, rid)
+        real_claim = runs.claim_hook
+        calls = []
+
+        def slow_claim(*args):
+            calls.append(args[1]["id"])
+            time.sleep(0.1)
+            return real_claim(*args)
+
+        monkeypatch.setattr(runs, "claim_hook", slow_claim)
+        barrier = threading.Barrier(2)
+        outputs = [None, None]
+
+        def go(index):
+            barrier.wait()
+            outputs[index] = jack.execute("post", seat, "{}")
+
+        threads = [threading.Thread(target=go, args=(index,)) for index in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(10)
+        assert len(calls) == 1, calls
+        assert sum(f"run {rid} ended" in (out or "") for out in outputs) == 1, outputs
+    finally:
+        _kill(pid)
+
+
+def test_a_reused_pgid_never_reads_as_running_and_stop_never_signals_a_stranger(
+        ledger, tmp_path, monkeypatch, capsys):
+    home, seat = ledger
+    seat = _seat(home, seat, monkeypatch)
+    decoy = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
+                             start_new_session=True)
+    # The kernel's start time cannot be read under a sandbox that forbids ps; give the
+    # pid the identity a reused number would carry now.
+    monkeypatch.setattr(jobs, "identity", lambda pid: "now-other-run" if pid == decoy.pid else "", raising=False)
+    try:
+        assert jobs.alive(decoy.pid, "now-other-run")
+        assert not jobs.alive(decoy.pid, "when-this-run-started")
+        folder = home.root / "loom" / "jobs" / "r-reeeeeee"
+        folder.mkdir(parents=True)
+        (folder / "output.log").write_text("")
+        meta = {"id": "r-reeeeeee", "name": "reused", "command": "sleep 60", "thread": "work",
+                "strand": seat.name, "by": f"strand:{seat.name}", "install": home.install_id(),
+                "log": str(folder / "output.log"), "exit": str(folder / "exit"),
+                "started": runs._now(), "pid": decoy.pid, "identity": "when-this-run-started"}
+        (folder / "run.json").write_text(json.dumps(meta, sort_keys=True) + "\n")
+        res = runs.result(home, meta)
+        assert res is not None and res["code"] == 125, "a reused pid read as the run still running"
+        assert runs.main(["--room", str(seat), "--stop", "r-reeeeeee"]) == 0
+        assert "already ended" in capsys.readouterr().out
+        assert decoy.poll() is None, "stop signalled a process this run did not start"
+    finally:
+        try:
+            os.killpg(decoy.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        decoy.wait(5)
+
+
+def test_stop_observes_exit_and_kills_a_term_ignoring_run(ledger, tmp_path, monkeypatch):
+    home, seat = ledger
+    seat = _seat(home, seat, monkeypatch)
+    script = ("import signal, time\n"
+              "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+              "print('ignoring term', flush=True)\n"
+              "time.sleep(60)\n")
+    out = command(home, seat, "run", "--name", "stubborn", "--", sys.executable, "-c", script)
+    info = _parse(out)
+    rid, pid = info["run"].strip(), int(info["pid"])
+    try:
+        wait_until(lambda: "ignoring term" in Path(info["log"]).read_text(), 10, "run did not start")
+        started = time.monotonic()
+        stopped = command(home, seat, "run", "--stop", rid)
+        elapsed = time.monotonic() - started
+        assert stopped == f"stopped {rid}: exit 125", stopped
+        assert elapsed >= 1.5, "stop did not wait before forcing the term-ignoring run"
+        meta = runs.read_meta(home, rid)
+        res = runs.result(home, meta)
+        assert res is not None and res["code"] == 125
+        assert not jobs.alive(pid, meta.get("identity"))
+    finally:
+        _kill(pid)
+
+
+def test_unrelated_transcript_growth_does_not_consume_a_stop_blocks_run(
+        ledger, tmp_path, monkeypatch):
+    home, seat = ledger
+    seat = _seat(home, seat, monkeypatch)
+    out = command(home, seat, "run", "--name", "scroll", "--",
+                  sys.executable, "-c", "print('scroll result', flush=True)\n")
+    info = _parse(out)
+    rid, pid = info["run"].strip(), int(info["pid"])
+    meta = runs.read_meta(home, rid)
+    transcript = tmp_path / "scroll.jsonl"
+    try:
+        _wait_result(home, rid)
+        transcript.write_text(json.dumps({"type": "user", "message": {"content": [
+            {"type": "text", "text": f"an earlier mention of run {rid}"}]}}) + "\n")
+        first = json.loads(jack.execute("stop", seat, json.dumps({"transcript_path": str(transcript)})))
+        assert first["decision"] == "block"
+        assert f"run {rid} ended: exit 0" in first["reason"]
+        assert not runs.delivered(home, meta)
+        # An unrelated row grows the scroll without carrying the block: not acceptance.
+        _hook_rows(transcript, {"type": "system", "subtype": "unrelated", "note": "no run here"})
+        monkeypatch.setenv("BRNRD_STOP_TIMEOUT", "90.1")
+        second = json.loads(jack.execute("stop", seat, json.dumps({"transcript_path": str(transcript)})))
+        assert f"run {rid} ended: exit 0" in second["reason"], (
+            "unrelated transcript growth consumed the only run result")
+        assert not runs.delivered(home, meta)
+        # The row that carries the block reason is proof the model read it.
+        _hook_rows(transcript, {"type": "user", "message": {"content": [
+            {"type": "text", "text": second["reason"]}]}})
+        monkeypatch.setenv("BRNRD_STOP_TIMEOUT", "90.2")
+        third = jack.execute("stop", seat, json.dumps({"transcript_path": str(transcript),
+                                                       "stop_hook_active": True}))
+        assert third == ""
+        assert runs.delivered(home, meta)
     finally:
         _kill(pid)

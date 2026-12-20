@@ -95,7 +95,34 @@ def main(argv):
         return refuse("job", exc)
 
 
-def alive(pid: int) -> bool:
+def identity(pid: int) -> str:
+    """A start identity for ``pid`` that changes when the kernel reuses the number.
+
+    Empty when it cannot be read (the process is gone, or no answer)."""
+    if sys.platform.startswith("linux"):
+        try:
+            fields = Path(f"/proc/{pid}/stat").read_bytes().rsplit(b")", 1)[1].split()
+            return "linux:" + fields[19].decode()
+        except (OSError, IndexError, ValueError):
+            return ""
+    try:
+        out = subprocess.run(
+            ["ps", "-ww", "-p", str(pid), "-o", "lstart="],
+            capture_output=True, text=True, timeout=2, check=False,
+            env={**os.environ, "LC_ALL": "C"},
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    text = out.stdout.strip()
+    return "ps:" + text if out.returncode == 0 and text else ""
+
+
+def alive(pid: int, ident: str | None = None) -> bool:
+    if ident:
+        current = identity(pid)
+        if current and current != ident:
+            # The number belongs to another process now: never read it as this one.
+            return False
     if sys.platform.startswith("linux"):
         # A detached process can be a zombie under a non-reaping PID 1.
         # A worker can also outlive the session leader that started it.

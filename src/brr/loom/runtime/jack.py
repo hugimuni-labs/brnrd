@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import math
 import os
 import re
+import threading
 import time
 import traceback
+from contextlib import contextmanager
 from pathlib import Path
 
 from brr.pause import read_paused_record
@@ -30,18 +33,79 @@ def _boundary_text(room: Path) -> str:
     return path.read_text()
 
 
+_STATE_HELD = threading.local()
+
+
+@contextmanager
+def _state_lock(room: Path, timeout: float = 1.0):
+    """Serialize jack-state read/modify/write across hooks and threads.
+
+    Reentrant per thread: a caller that already holds the room lock (a whole
+    claim-and-record step) nests without a second flock. If the lock is not
+    taken within ``timeout`` the hook proceeds fail-open rather than hang."""
+    key = str(Path(room))
+    held = getattr(_STATE_HELD, "depth", None)
+    if held is None:
+        held = _STATE_HELD.depth = {}
+    if held.get(key):
+        held[key] += 1
+        try:
+            yield
+        finally:
+            held[key] -= 1
+        return
+    handle = None
+    try:
+        lock_path = Path(room) / "port" / "jack-state.lock"
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        handle = lock_path.open("a")
+    except OSError:
+        handle = None
+    locked = False
+    if handle is not None:
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                locked = True
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(0.01)
+            except OSError:
+                break
+    held[key] = 1
+    try:
+        yield
+    finally:
+        held.pop(key, None)
+        if handle is not None:
+            if locked:
+                try:
+                    fcntl.flock(handle, fcntl.LOCK_UN)
+                except OSError:
+                    pass
+            try:
+                handle.close()
+            except OSError:
+                pass
+
+
 def _state(room: Path) -> dict:
     path = room / "port" / "jack-state.json"
-    if not path.is_file():
-        return {}
-    return json.loads(path.read_text())
+    with _state_lock(room):
+        if not path.is_file():
+            return {}
+        return json.loads(path.read_text())
 
 
 def _set_state(room: Path, **updates) -> None:
-    state = _state(room)
-    state.update(updates)
-    atomic_write(room / "port" / "jack-state.json",
-                 json.dumps(state) + "\n")
+    path = room / "port" / "jack-state.json"
+    with _state_lock(room):
+        state = _state(room)
+        state.update(updates)
+        atomic_write(path, json.dumps(state) + "\n")
 
 
 # How long one stop hook may run: long enough to sleep through an exhausted
@@ -823,16 +887,21 @@ def _confirm_run_block(room: Path, event: str, stdin_text: str) -> None:
     if event == "stop":
         path = _transcript_path(stdin_text) or state.get("transcript") or ""
         if path and Path(path).is_file():
+            recorded = str(block.get("transcript") or "")
+            if not recorded or recorded != path:
+                # The size was measured on another scroll (or none): cannot confirm this one.
+                _set_state(room, run_block=None)
+                return
             try:
-                size = Path(path).stat().st_size
+                start = int(block.get("size") or 0)
                 with Path(path).open("rb") as handle:
-                    handle.seek(max(size - 400_000, 0))
-                    tail = handle.read().decode(errors="replace")
+                    handle.seek(max(start, 0))
+                    tail = handle.read(400_000).decode(errors="replace")
             except (OSError, TypeError, ValueError):
-                size, tail = 0, ""
-            grew = size > int(block.get("size") or 0)
-            if not grew and not all(rid in tail for rid in rids):
-                # The scroll shows no turn after the block: it may never have reached the model.
+                tail = ""
+            if not all(rid in tail for rid in rids):
+                # No row after the block carries its result: the block may never have reached
+                # the model, and unrelated transcript growth is not proof that it did.
                 _set_state(room, run_block=None)
                 return
     context = _runs_context(room)
@@ -919,15 +988,18 @@ def _run_report(room: Path, event: str, stdin_text: str = "") -> tuple[str, list
     claimed: list[dict] = []
     rids: list[str] = []
     for meta, res in runrail.ready(home, thread):
-        if res is None:
+        try:
+            if res is None:
+                continue
+            rid = str(meta["id"])
+            if rid in blocked:
+                continue
+            verdict = runrail.claim_hook(home, meta, strand, gen)
+            if verdict in {"new", "same"}:
+                claimed.append(res)
+                rids.append(rid)
+        except Exception:  # noqa: BLE001 - one run's I/O never loses the rest of the batch
             continue
-        rid = str(meta["id"])
-        if rid in blocked:
-            continue
-        verdict = runrail.claim_hook(home, meta, strand, gen)
-        if verdict in {"new", "same"}:
-            claimed.append(res)
-            rids.append(rid)
     if not claimed:
         return "", []
     if event == "post" and not (_tool_use_id(stdin_text) and _transcript_path(stdin_text)):
@@ -967,7 +1039,7 @@ def _runs_pending(room: Path) -> tuple[int, int]:
     return ended, running
 
 
-def _attach_runs(room: Path, out: str, gen: int) -> str:
+def _attach_runs(room: Path, out: str, gen: int, stdin_text: str = "") -> str:
     """Append this stop's ended-run report to a block reason and mark it for confirmation."""
     try:
         payload = json.loads(out)
@@ -975,15 +1047,17 @@ def _attach_runs(room: Path, out: str, gen: int) -> str:
         return out
     if not isinstance(payload, dict) or payload.get("decision") != "block" or not isinstance(payload.get("reason"), str):
         return out
-    text, rids = _run_report(room, "stop")
-    if not text:
-        return out if payload["reason"].strip() else ""
-    path = _state(room).get("transcript") or ""
-    try:
-        size = Path(path).stat().st_size if path else 0
-    except OSError:
-        size = 0
-    _set_state(room, run_block={"runs": rids, "at": time.time(), "gen": gen, "size": size})
+    with _state_lock(room):
+        text, rids = _run_report(room, "stop", stdin_text)
+        if not text:
+            return out if payload["reason"].strip() else ""
+        path = _transcript_path(stdin_text) or _state(room).get("transcript") or ""
+        try:
+            size = Path(path).stat().st_size if path else 0
+        except OSError:
+            size = 0
+        _set_state(room, run_block={"runs": rids, "at": time.time(), "gen": gen,
+                                    "size": size, "transcript": path})
     payload["reason"] = (payload["reason"].rstrip() + '\n' + text).lstrip('\n')
     return json.dumps(payload, separators=(",", ":")) + '\n'
 
@@ -1585,8 +1659,9 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
     if event not in {"start", "pre", "post", "stop", "subagent-stop"}:
         raise ValueError(f"unknown jack event {event!r}")
     if event in {"pre", "post", "stop"}:
-        _soft(room, _confirm_run_block, room, event, stdin_text)
-        _soft(room, _confirm_pending_runs, room, stdin_text)
+        with _state_lock(room):
+            _soft(room, _confirm_run_block, room, event, stdin_text)
+            _soft(room, _confirm_pending_runs, room, stdin_text)
     shell = os.environ.get("BRNRD_BODY_SHELL")
     if event in {"pre", "post"} and shell in {"grok", "vibe"}:
         # Grok calls the jack directly; Vibe's adapter also translates, so
@@ -1747,8 +1822,10 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
         # Every line is news the first time it appears; only the status line waits on the plan.
         dropped = _undelivered(room, stdin_text)
         news, said, told = _news(text, state, plan_changed)
-        runs_text, runs_ids = _run_report(room, "post", stdin_text)
-        _pending(room, stdin_text, _letter_lines(news) + _letter_lines(dropped), runs_ids)
+        with _state_lock(room):
+            runs_text, runs_ids = _soft(room, _run_report, room, "post", stdin_text,
+                                        default=("", []))
+            _pending(room, stdin_text, _letter_lines(news) + _letter_lines(dropped), runs_ids)
         boundary = _boundary_reading(room, "post", said=said, told=told)
         if not news:
             if parsed.ids:
@@ -1795,7 +1872,7 @@ def execute(event: str, room: Path, stdin_text: str) -> str:
     if resting:
         out = _poll(room, stdin_text)
     if out:
-        out = _soft(room, _attach_runs, room, out, parsed.gen, default=out)
+        out = _soft(room, _attach_runs, room, out, parsed.gen, stdin_text, default=out)
         _opened(room)
         footer = _stop_footer(_boundary_text(room), resting=resting)
         if footer:

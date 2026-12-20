@@ -75,6 +75,9 @@ TAIL_BYTES = 65536
 LINE_CAP = 240
 #: Run ids are claimed by the ``run`` verb and nothing else in ``loom/jobs``.
 _RUN_ID = re.compile(r"^r-[A-Za-z0-9]{6,32}$")
+#: How long ``run --stop`` waits after SIGTERM before SIGKILL, and after SIGKILL.
+STOP_GRACE = 2.0
+STOP_KILL_WAIT = 2.0
 
 
 def _now() -> str:
@@ -124,13 +127,16 @@ def active(home: Home, thread: str | None = None) -> list[dict]:
 
 
 def tail_lines(log: Path | str, n: int = TAIL_LINES) -> list[str]:
-    """The last ``n`` non-empty lines of ``log``, each cut to ``LINE_CAP`` characters."""
+    """The last ``n`` non-empty lines of ``log``, each cut to ``LINE_CAP`` characters.
+
+    The read is bounded to ``TAIL_BYTES`` from the measured end of the file: a log
+    growing while it is read cannot pull the tail into memory unbounded."""
     path = Path(log)
     try:
         size = path.stat().st_size
         with path.open("rb") as handle:
             handle.seek(max(size - TAIL_BYTES, 0))
-            data = handle.read().decode("utf-8", "replace")
+            data = handle.read(TAIL_BYTES).decode("utf-8", "replace")
     except OSError:
         return []
     lines = data.splitlines()
@@ -166,12 +172,17 @@ def _exit_code(home: Home, meta: dict) -> int | None:
     head = _head(path)
     if not head:
         pid = int(meta.get("pid") or 0)
-        if pid and alive(pid):
+        ident = str(meta.get("identity") or "") or None
+        if pid and alive(pid, ident):
             return None
         # The wrapper may have written its marker between the read and the pid check.
         head = _head(path)
         if not head:
-            mark_death(path)
+            try:
+                mark_death(path)
+            except OSError:
+                # An unwritable marker never turns a dead run into a raised tick.
+                return 125
             head = _head(path)
     try:
         return int(head.split()[0])
@@ -271,25 +282,58 @@ def _replace_claim(home: Home, meta: dict, claim: dict) -> None:
     atomic_write(_claim_path(home, meta), json.dumps(claim, sort_keys=True) + "\n")
 
 
+def _room_gen(home: Home, strand: str) -> int | None:
+    """The generation the room's boundary names now, or None when unreadable."""
+    try:
+        text = (home.room(strand) / "port" / "in" / "boundary.md").read_text()
+    except OSError:
+        return None
+    match = re.match(r"<!-- port \S+ gen (\d+)", text)
+    return int(match.group(1)) if match else None
+
+
 def claim_body_alive(home: Home, claim: dict) -> bool:
+    """Is the hook generation that wrote ``claim`` still the room's live body?
+
+    The room's ``.body`` lock is held by whichever generation is alive now; a
+    claim from an earlier generation in the same room is stale even while a
+    successor holds that lock, so the successor can take the result."""
     strand = str(claim.get("strand") or "")
     if not strand:
         return False
     try:
         from .loom import body_alive
-        return bool(body_alive(home.room(strand)))
+        room = home.room(strand)
+        if not body_alive(room):
+            return False
+        gen = _room_gen(home, strand)
+        if gen is not None:
+            try:
+                claimed = int(claim.get("gen"))
+            except (TypeError, ValueError):
+                return False
+            if claimed != gen:
+                return False
+        return True
     except Exception:  # noqa: BLE001 - a claim check never costs a report
         return False
 
 
 def _under_claim_lock(home: Home, meta: dict, decide) -> str:
-    """Run ``decide`` under the run's exclusive claim lock; any OSError is ``busy``, never ownership."""
+    """Run ``decide`` under the run's exclusive claim lock without waiting.
+
+    The lock is tried non-blocking: a suspended or slow holder returns ``busy``,
+    so the loom's synchronous tick and a stop hook never hang on it. Any OSError
+    is ``busy``, never ownership."""
     here = folder(home, str(meta.get("id") or ""))
     if not here.is_dir():
         return "busy"
     try:
         with (here / "claim.lock").open("a") as handle:
-            fcntl.flock(handle, fcntl.LOCK_EX)
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return "busy"
             try:
                 return decide()
             finally:
@@ -395,42 +439,48 @@ def observe(home: Home, facts, armed: bool = True):
         if data.get("install") != install:
             continue
         rid = str(data.get("id") or fact.id.removeprefix("run:"))
-        meta = read_meta(home, rid) or data
-        res = result(home, meta)
-        if res is None:
+        try:
+            # A delivered run whose end is already recorded costs no file open.
+            if rid in ended and delivered(home, {"id": rid}):
+                continue
+            meta = read_meta(home, rid) or data
+            res = result(home, meta)
+            if res is None:
+                continue
+            if rid not in ended:
+                try:
+                    append(home, Fact(kind="run.ended", by=f"loom:{install}", id=f"run.ended:{rid}", data={
+                        "run": rid, "thread": str(data.get("thread") or ""), "code": res["code"],
+                        "at": res["at"], "tail": res["tail"], "log": res["log"],
+                    }))
+                except LedgerConflict:
+                    pass
+                ended.add(rid)
+            if delivered(home, meta):
+                continue
+            thread = str(data.get("thread") or "")
+            if not thread:
+                continue
+            if _live_body(home, facts, thread):
+                continue
+            verdict = claim_notice(home, meta)
+            if verdict in {"busy", "done"}:
+                continue
+            ident = notice_id("run", rid)
+            known = ident in facts.by_id if isinstance(facts, LedgerView) else any(f.id == ident for f in facts)
+            if not known:
+                head = f"run {rid} ended: exit {res['code']} at {res['at']}"
+                if res.get("name"):
+                    head += f" · {res['name']}"
+                detail = f"log: {res['log']}"
+                if res["tail"]:
+                    detail += "\nlast lines:\n" + "\n".join(f"  {line}" for line in res["tail"])
+                else:
+                    detail += "\nlast lines: (none)"
+                notice(home, facts, "run", rid, head, detail, thread=thread)
+            mark_delivered(home, meta, "notice")
+        except Exception:  # noqa: BLE001 - one run's I/O never skips the rest of the tick
             continue
-        if rid not in ended:
-            ended.add(rid)
-            try:
-                append(home, Fact(kind="run.ended", by=f"loom:{install}", id=f"run.ended:{rid}", data={
-                    "run": rid, "thread": str(data.get("thread") or ""), "code": res["code"],
-                    "at": res["at"], "tail": res["tail"], "log": res["log"],
-                }))
-            except LedgerConflict:
-                pass
-        if delivered(home, meta):
-            continue
-        thread = str(data.get("thread") or "")
-        if not thread:
-            continue
-        if _live_body(home, facts, thread):
-            continue
-        verdict = claim_notice(home, meta)
-        if verdict in {"busy", "done"}:
-            continue
-        ident = notice_id("run", rid)
-        known = ident in facts.by_id if isinstance(facts, LedgerView) else any(f.id == ident for f in facts)
-        if not known:
-            head = f"run {rid} ended: exit {res['code']} at {res['at']}"
-            if res.get("name"):
-                head += f" · {res['name']}"
-            detail = f"log: {res['log']}"
-            if res["tail"]:
-                detail += "\nlast lines:\n" + "\n".join(f"  {line}" for line in res["tail"])
-            else:
-                detail += "\nlast lines: (none)"
-            notice(home, facts, "run", rid, head, detail, thread=thread)
-        mark_delivered(home, meta, "notice")
     return facts
 
 
@@ -449,18 +499,64 @@ def _list(home: Home, thread: str) -> int:
     return 0
 
 
+def _wait_ended(home: Home, meta: dict, wait: float) -> dict | None:
+    deadline = time.monotonic() + wait
+    while True:
+        res = result(home, meta)
+        if res is not None:
+            return res
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(0.05)
+
+
+def _same_process(pid: int, ident: str) -> bool:
+    """True unless ``pid`` now belongs to a different process than the one recorded."""
+    if not ident:
+        return True
+    from .jobs import identity
+    current = identity(pid)
+    return not current or current == ident
+
+
 def _stop(home: Home, thread: str, wanted: str) -> int:
+    """End a run, signalling only the process this run started, and report what was observed."""
     rows = [meta for meta in active(home, thread) if str(meta.get("id", "")).startswith(wanted)]
     if len(rows) != 1:
         raise ValueError(f"name one run on this thread: brnrd runtime run --list")
     meta = rows[0]
+    rid = str(meta["id"])
+    res = result(home, meta)
+    if res is not None:
+        print(f"run {rid} already ended: exit {res['code']} at {res['at']}")
+        return 0
     pid = int(meta.get("pid") or 0)
-    if result(home, meta) is None and pid:
-        try:
-            os.killpg(pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
-    print(f"stopped {meta['id']}")
+    ident = str(meta.get("identity") or "")
+    if not pid:
+        raise ValueError(f"run {rid} has no pid to stop")
+    if not _same_process(pid, ident):
+        observed = result(home, meta)
+        if observed is not None:
+            print(f"stopped {rid}: exit {observed['code']}")
+            return 0
+        print(f"run {rid} was not signalled: pid {pid} is gone or belongs to another process")
+        return 1
+    try:
+        os.killpg(pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    res = _wait_ended(home, meta, STOP_GRACE)
+    if res is None:
+        if _same_process(pid, ident):
+            try:
+                os.killpg(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        res = _wait_ended(home, meta, STOP_KILL_WAIT)
+    if res is None:
+        print(f"run {rid} did not end after stop: no exit observed")
+        return 1
+    print(f"stopped {rid}: exit {res['code']}")
     return 0
 
 
@@ -530,11 +626,13 @@ def main(argv: list[str]) -> int:
                         stdin=subprocess.PIPE, stdout=stream, stderr=subprocess.STDOUT,
                         start_new_session=True, bufsize=0, env=env,
                     )
+                from .jobs import identity
                 meta = {
                     "id": rid, "name": name, "command": shlex.join(command), "thread": thread,
                     "strand": by.removeprefix("strand:"), "by": by, "install": home.install_id(),
                     "log": str(log), "exit": str(exit_path), "started": _now(),
-                    "cwd": os.getcwd(), "pid": proc.pid, "heavy": heavy,
+                    "cwd": os.getcwd(), "pid": proc.pid, "identity": identity(proc.pid),
+                    "heavy": heavy,
                 }
                 # The record is on disk and in the ledger before the child is released.
                 atomic_write(here / "run.json", json.dumps(meta, sort_keys=True) + "\n")
@@ -543,7 +641,7 @@ def main(argv: list[str]) -> int:
                         "id": rid, "thread": thread, "strand": meta["strand"], "name": name,
                         "command": meta["command"], "pid": proc.pid, "install": meta["install"],
                         "log": meta["log"], "exit": meta["exit"], "started": meta["started"],
-                        "heavy": heavy,
+                        "heavy": heavy, "identity": meta["identity"],
                     }))
                     recorded = True
                     try:
