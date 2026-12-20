@@ -1237,8 +1237,10 @@ def write_send(room: Path, *, to: str, sender: str, body: str = "",
         fields["delivery_receipt"] = delivery_receipt
     if notification is not None:
         fields["notification_kind"], fields["notification_ref"] = notification
-    if is_channel(to) and note is None and captured is not None:
-        fields["router_gen"] = str(captured)
+    if is_channel(to) and note is None:
+        fields["queued_at"] = str(time.time())
+        if captured is not None:
+            fields["router_gen"] = str(captured)
     if re and note is None and body.strip() and re in letters:
         from .dispositions import is_person
         if is_person(letters[re]):
@@ -1756,6 +1758,8 @@ def fact_from_port(fm: dict[str, str], strand: str, gen: int | None,
                 data["label"] = {"taint": False, "audience": sorted(sender.audience)}
             else:
                 data["label"] = sender.as_dict()
+        if fm.get("queued_at") and is_channel(data["to"]):
+            data["queued_at"] = float(fm["queued_at"])
         if fm.get("sent_at"):
             data["sent_at"] = float(fm["sent_at"])
         if fm.get("router_gen") and is_channel(data["to"]):
