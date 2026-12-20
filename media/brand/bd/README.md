@@ -26,6 +26,9 @@ Site icons live where the site serves them, in [`src/frontend/static/`](../../..
 | `bd-favicon-16.png` | 16×16 | square | off |
 | `bd-apple-touch-180.png` | 180×180 | square | 0.50 px |
 | `bd-mark-header.png` | 59×64 | fit | 0.20 px |
+| `bd-mark-header-dark.png` | 59×64 | fit | 0.20 px |
+
+`bd-mark-header.png` is the light cut (cream ground `#fffdf5`); `bd-mark-header-dark.png` is the same bench render on the dark ground `#0c0906` with screen blending. The Landing nav on brnrd.dev uses the dark cut beside the `brnrd` wordmark, and the docs Starlight header uses the light cut in light mode and the dark cut in dark mode.
 
 Rendered blur is `stdDeviation = max(0.2, blur × height × 0.035)` px. At `blur=0.08`: 32 and 64 px already sit on the 0.20 px floor; 0.08 crosses 1 px above 357 px height (1.43 px at 512, 2.87 px at 1024).
 

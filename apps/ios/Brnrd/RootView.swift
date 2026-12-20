@@ -30,13 +30,15 @@ struct RootView: View {
     var body: some View {
         ZStack {
             Color.void.ignoresSafeArea()
-            if model.token == nil {
-                pair
-            } else if !model.agreed {
-                consent
+            #if DEBUG
+            if let look = AppModel.look {
+                if look == "settings" { settingsSheet } else { consent }
             } else {
-                shell
+                screens
             }
+            #else
+            screens
+            #endif
         }
         .foregroundStyle(Color.parchment)
         .tint(Color.amber)
@@ -48,10 +50,20 @@ struct RootView: View {
         .onOpenURL { _ in model.collectShares() }
     }
 
+    @ViewBuilder private var screens: some View {
+        if model.token == nil {
+            pair
+        } else if !model.agreed {
+            consent
+        } else {
+            shell
+        }
+    }
+
     private var pair: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("brnrd").font(.title.weight(.semibold))
-            Text(model.pairing ?? "Sign in with the brnrd.dev account you already use. The phone keeps its own key.")
+            Text(model.pairing ?? "The coding agent on your own computer, from your phone. Sign in with your brnrd.dev account.")
                 .foregroundStyle(Color.quiet)
             if let code = model.pairCode {
                 Text(code).font(.title3.monospaced()).foregroundStyle(Color.amber)
@@ -82,6 +94,7 @@ struct RootView: View {
             Text("brnrd.dev itself calls no AI model. You can withdraw this later in Settings.")
                 .foregroundStyle(Color.quiet)
             Link("Privacy policy", destination: API.host.appendingPathComponent("privacy"))
+                .foregroundStyle(Color.amber)
             Button("I agree") { model.agree() }
                 .buttonStyle(.borderedProminent)
                 .foregroundStyle(Color.void)
@@ -140,7 +153,7 @@ struct RootView: View {
                     Stepper("From \(model.quietStart):00", value: $model.quietStart, in: 0...23)
                     Stepper("Until \(model.quietEnd):00", value: $model.quietEnd, in: 0...23)
                 } footer: {
-                    Text("While the app is open, banners wait until quiet hours end. A locked phone still shows them: that needs the Apple account.")
+                    Text("While the app is open, no banner shows during quiet hours. A locked phone still shows them.")
                 }
                 if let push = model.pushNote {
                     Section { Text(push).font(.footnote) }
@@ -165,12 +178,14 @@ struct RootView: View {
                             model.openOutside(url.absoluteURL)
                         }
                     }
+                    .foregroundStyle(.red)
                 }
                 Section {
                     Button("Sign out", role: .destructive) {
                         model.settings = false
                         Task { await model.signOut() }
                     }
+                    .foregroundStyle(.red)
                 }
             }
             .navigationTitle("Settings")

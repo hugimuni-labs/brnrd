@@ -23,9 +23,9 @@
 	<false/>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>brnrd attaches the pictures you choose to a letter.</string>
-	<key>UIBackgroundModes</key>
-	<array>
-		<string>remote-notification</string>
-	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>brnrd attaches the photo or video you take to a letter.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>A video you take for a letter records sound.</string>
 </dict>
 </plist>

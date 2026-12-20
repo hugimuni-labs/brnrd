@@ -29,6 +29,12 @@ final class AppModel {
     /// The person agreed that what they write goes on to an AI provider. Until then there is no board, so no write box.
     var agreed = UserDefaults.standard.bool(forKey: AppModel.agreedKey)
     static let agreedKey = "aiConsent"
+    static let alertsOff = "Alerts could not be switched on. The board works without them."
+    #if DEBUG
+    /// CI's look at the screens behind sign-in (ios.yml, launch argument `-look consent` or `-look settings`).
+    /// There is no key behind them, so nothing is read or sent.
+    static let look = UserDefaults.standard.string(forKey: "look")
+    #endif
 
     private(set) var board: BoardHost?
     private var poll: Task<Void, Never>?
@@ -230,7 +236,7 @@ final class AppModel {
     private func registerIfKnown() async {
         guard let token, let deviceHex else { return }
         do { try await API(token: token).registerDevice(hex: deviceHex) }
-        catch { pushNote = "Notifications are not signed on this build yet." }
+        catch { pushNote = Self.alertsOff }
     }
 
     private func askForNotifications() {

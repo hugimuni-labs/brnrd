@@ -51,6 +51,7 @@ from .lifecycle import keeping, main_snapshot
 from .timers import observe_due
 from .collectors import observe_collectors
 from .conditions import observe_conditions
+from .welcome import observe_welcome
 from .waits import Watcher, forge_wants, observe_waits, shown_lines as wait_lines
 from .selfrepo import (
     AUTHOR_EMAIL, AUTHOR_NAME, SelfError, _env_without_pin, git,
@@ -871,6 +872,10 @@ def _prepare(home: Home, strand: str, thread: str, gen: int,
     from .drafts import summary as drafts_summary
     if line := drafts_summary(facts, strand):
         part += "\n" + line + "\n"
+    from .adapters import PIN_FALLBACK
+    source = str(lease.data.get("body_source") or "") if lease else ""
+    if source.startswith(PIN_FALLBACK):
+        part += f"\n{source}.\n"
     core_path = room / "port" / "core.md"
     occasion = _build_wake(home, strand, gen, clone, thread, rows, part, owed_path, part_path,
                            repo_file, core_path)
@@ -1842,6 +1847,23 @@ def _end_attempt(home, facts, strand, thread, gen, code, letters, cause, failure
             notice(home, facts, "auth-block", f"{auth_block['episode']}:{channel}", CLAUDE_LOGIN,
                    "Your message is kept. I’ll retry automatically.", about=letter,
                    channel=channel, passive=True)
+    from .adapters import PIN_FALLBACK, SEAT_PIN, _pin_fallback, body_pinned, failed_at_start
+    source = lease.data.get("body_source") if lease else None
+    pinned = source == SEAT_PIN or (
+        source == "API credits" and body_pinned(home, thread, lease.data["shell"], lease.data["core"])
+    )
+    fallback = None
+    ending = {
+        "strand": strand, "gen": gen, "code": code, "cause": "failed",
+        "evidence": {"home_failure": failure_origin == "home", "reads": reads,
+                     "first_word_s": first_word_s, "auth_block": auth_block, "tail": tail},
+    }
+    if (pinned and not limit and (cause == "failed" or (cause == "idle" and code not in (0, None)))
+            and failed_at_start(ending)):
+        cause = "failed"
+        data = lease.data
+        pin = (data["shell"], data["core"], data.get("tank") or ("key" if source == "API credits" else ""))
+        fallback = _pin_fallback(facts, thread, pin, source, ending)
     for letter in letters:
         ident, author = letter.id, str(letter.data.get("from", ""))
         if cause == "failed" and failure_origin == "home" and ident not in failure_letters:
@@ -1849,6 +1871,15 @@ def _end_attempt(home, facts, strand, thread, gen, code, letters, cause, failure
             channel = channels.get(ident)
             if author.startswith(("p-", "person:")) and channel:
                 _start_failed_notice(home, facts, thread, gen, letter, channel)
+            continue
+        if fallback and author.startswith(("p-", "person:")):
+            channel = channels.get(ident)
+            if channel:
+                notice(home, facts, "start-failed", f"{thread}:{ident}",
+                       "The pinned body couldn't start." + _body_origin(facts, strand, gen),
+                       "Your message stays queued on this thread.",
+                       about=letter, channel=channel, passive=True)
+            dispositions.append({"id": ident, "outcome": "retry", "reason": PIN_FALLBACK})
             continue
         if auth_block:
             dispositions.append({"id": ident, "outcome": "retry", "reason": "Claude Code login"})
@@ -1860,7 +1891,7 @@ def _end_attempt(home, facts, strand, thread, gen, code, letters, cause, failure
             dispositions.append({"id": ident, "outcome": "retry", "reason": cause})
             continue
         failures = sum(f.kind == "attempt.ended" and f.data.get("cause") == "failed"
-                       and any(d.get("id") == ident and d.get("reason") != "home-caused failure"
+                       and any(d.get("id") == ident and d.get("reason") not in {"home-caused failure", PIN_FALLBACK}
                                for d in f.data.get("dispositions", ())) for f in facts)
         if author.startswith(("p-", "person:")) and failures == 0 and failure_kind != AUTH_ERROR:
             dispositions.append({"id": ident, "outcome": "retry", "reason": "first failed attempt"})
@@ -1872,11 +1903,12 @@ def _end_attempt(home, facts, strand, thread, gen, code, letters, cause, failure
             if channel and person_dm(home, channel) == person:
                 successor = notice(home, facts, "failed-message", ident,
                                    _failed_words(thread, str(letter.data.get("body", "")), tail, 1 if failure_kind == AUTH_ERROR else 2) + _body_origin(facts, strand, gen),
-                                   "Send it again, or leave it.", about=letter, channel=channel,
+                                   "Your message will be shown the next time this thread starts.", about=letter, channel=channel,
                                    source_strand=strand, draft_only=True)
                 if isinstance(successor, Fact):
                     dispositions.append({"id": ident, "outcome": "done",
                                          "reason": "failure message owed to author",
+                                         "reopen_on_lease": True,
                                          "successor": successor.data})
                     continue
             dispositions.append({"id": ident, "outcome": "operator",
@@ -2457,7 +2489,8 @@ def _wake_letter(home, facts, thread, leased, letter, channel, *, parked=True, h
     else:
         named = _wake_body(home, facts, thread, leased, said)
     disposition = {"id": ident, "outcome": "done"}
-    restart = not chosen and bool(re.match(rf"/?{MOLT_COMMAND}(?:\s|$)", text, re.IGNORECASE))
+    molt = not chosen and bool(re.match(rf"/?{MOLT_COMMAND}(?:\s|$)", text, re.IGNORECASE))
+    restart = molt
     # A named tank that differs from the tank paying now is a switch even on the
     # same shell and core (plan to key, key back to plan).
     if (not isinstance(named, str) and named[:2] == leased and named[2]
@@ -2480,9 +2513,10 @@ def _wake_letter(home, facts, thread, leased, letter, channel, *, parked=True, h
         if restart:
             disposition["restart"] = True
     if not isinstance(named, str) and (continuation or said[1]):
-        # A named wake clears the preference but still selects only one lease.
+        # A named molt continues on that body. A named wake selects one lease
+        # and clears the standing continuation.
         # Keep this separate from "body", which requests an immediate wake.
-        disposition.update(thread=thread, continuation=label if continuation else None)
+        disposition.update(thread=thread, continuation=label if continuation or molt else None)
     try:
         facts.append(_record(home, "letter.disposed", {"dispositions": [disposition]},
                              f"letter.disposed:{ident}"))
@@ -2730,13 +2764,9 @@ def _continuation_choice_full(facts, thread):
     """Read the standing preference without treating it as work to wake for: ``(shell, core, tank)``."""
     from .adapters import parse_choice
 
-    for f in reversed(kind_facts(facts, "letter.disposed")):
-        if not f.by.startswith("loom:"):
-            continue
-        for d in reversed(f.data.get("dispositions", ())):
-            if d.get("thread") == thread and "continuation" in d:
-                return parse_choice(d["continuation"]) if d["continuation"] else None
-    return None
+    choice = fold(facts).continuations.get(thread)
+    return parse_choice(choice) if choice else None
+
 
 
 def _continuation_choice(facts, thread):
@@ -3723,6 +3753,8 @@ def tick_once(home: Home, bodies: dict[str, Body], adapter: str, core: str,
         facts = observe_runs(home, facts, router.armed())
         # The tick's sweeps as conditions: each firing told once, to its seat or a cond: park.
         facts = observe_conditions(home, facts, router.armed())
+        # A fresh local page gets one welcome and an onboarding first wake, read from the ledger.
+        facts = observe_welcome(home, facts, router.armed())
         # A fuel collector's error is an ask to the person, with the act that fixes it.
         facts = observe_collectors(home, facts, router.armed())
         # What a sense heard reaches the body that is present (stream.py); it wakes nobody.

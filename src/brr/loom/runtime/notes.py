@@ -26,10 +26,8 @@ another reason adds one line asking for its note; the line never holds a stop
 alone (a hook shows a fact or refuses, never demands). No upkeep pass:
 everything here runs at a call or a stop.
 
-A scar (``memory/scars/``) is shown with its text, up to :data:`SCAR_LINES`
-lines after its title, trigger and date, read from the self's tip at show
-time: a path one read away is the reflex that failed (the empty sends of
-2026-11-18). Other notes show their path and head.
+Every note shows its line only: path, head and what the loom saw. The body
+is one Read away; a scar's text is never pasted into the hook.
 
 A phrase that ends in ``:`` or ``/`` is a prefix: ``telegram:`` opens at
 ``telegram:155783668``.
@@ -528,12 +526,10 @@ def stamp(note: Note, record: dict, now: float | None = None, shared: frozenset[
     return "; ".join(parts)
 
 
-def shown_at(room: Path, payload: dict, already: set[str],
-             before: set[str] = frozenset()) -> tuple[str, list[str]]:
+def shown_at(room: Path, payload: dict, already: set[str]) -> tuple[str, list[str]]:
     """The notes this call touches that this body has not seen: ``(context, paths shown)``.
 
-    A scar in ``before`` was shown whole to an earlier body of this room in this wake: it
-    gets its line, not its text again."""
+    Every note shows its line only — path, head and what the loom saw; the body is one Read away."""
     found = [(n, p) for n, p in touched(load(room), act(payload)) if n.path not in already][:AT_ONCE]
     if not found:
         return "", []
@@ -544,8 +540,6 @@ def shown_at(room: Path, payload: dict, already: set[str],
         where = note.path if note.path.startswith("brnrd:") else f"self/{note.path}"
         said = stamp(note, record, shared=shared)
         lines.append(f"note ({phrase}): {where}: {note.head}" + (f" [{said}]" if said else ""))
-        if note.path.startswith(SCAR_PREFIX) and note.path not in before:
-            lines.extend("  " + ln for ln in scar_text(room, note.path))
     return "\n".join(lines), [n.path for n, _ in found]
 
 

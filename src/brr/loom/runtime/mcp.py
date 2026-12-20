@@ -170,9 +170,9 @@ def operate(room, server, action, tool, arguments):
 
     if grant is None:
         # Keep the challenge visible even if capture is down. No process can start here.
-        scopes = "\n".join(grants.mcp_scopes(target))
-        instruction = (f"owner authorization required. Ask for one scope line:\n{scopes}\n"
-                       f"Then cite the owner's letter with BRNRD_SAY=\"{reach} · {target} · LETTER_ID\"")
+        scope = grants.mcp_scopes(target)[0]
+        instruction = (f"owner authorization required. Fix: ask the owner for a letter with the scope line "
+                       f"`{scope}`, then cite it with BRNRD_SAY")
         try:
             journal("refused")
         except OSError as exc:

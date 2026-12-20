@@ -70,17 +70,25 @@ def test_mcp_cli(tmp_path, monkeypatch, capsys, reviewed_source):
     assert "names a key" in run("tools", "growth/keyed", expected=1).err
     args_file.write_text('{"text":"private echo"}')
     refusal = run("call", pin, "echo", "--input", str(args_file), expected=1).err
-    assert refusal.splitlines()[1:3] == [f"mcp use {pin}", f"mcp call {pin} echo"]
+    # One fix with one example line: the narrowest applicable scope for this call.
+    assert refusal.count(f"`mcp call {pin} echo`") == 1
+    assert f"`mcp use {pin}`" not in refusal
+    assert "Ask for one scope line" not in refusal and refusal.count("e.g.") == 1
 
     owner_letter(home, "p-test/other", f"mcp use growth/echo@{'0' * 40}")
     owner_letter(home, "p-test/echo", f"mcp call {pin} echo")
     owner_letter(home, "p-test/use", f"mcp use {pin}")
+    owner_letter(home, "p-test/fail", f"mcp call {pin} fail")
     cite(f"mcp tools {pin}", "p-test/other", "look")
     assert "owner authorization required" in run("tools", pin, expected=1).err
-    assert "owner authorization required" in call("echo", {"text": "private echo"}, "p-test/other", expected=1).err
+    wrong_server = call("echo", {"text": "private echo"}, "p-test/other", expected=1).err
+    assert f"`mcp call {pin} echo`" in wrong_server and f"`mcp use {pin}`" not in wrong_server
+    wrong_tool = call("echo", {"text": "private echo"}, "p-test/fail", expected=1).err
+    assert f"`mcp call {pin} echo`" in wrong_tool and f"`mcp use {pin}`" not in wrong_tool
     assert "owner authorization required" in call("fail", {"text": "private input"}, "p-test/echo", expected=1).err
     cite(f"mcp tools {pin}", "p-test/echo", "look")
-    assert "owner authorization required" in run("tools", pin, expected=1).err
+    tools_refusal = run("tools", pin, expected=1).err
+    assert f"`mcp use {pin}`" in tools_refusal and f"`mcp call {pin}`" not in tools_refusal
     assert not pid_file.exists()
 
     cite(f"mcp tools {pin}", "p-test/use", "look")

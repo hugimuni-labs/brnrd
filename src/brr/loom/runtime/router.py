@@ -669,17 +669,18 @@ class Router:
             from .repos import AuthorError, require_body_author
             try:
                 text = seat_text(home, thread)
-                from .adapters import resolve_seat
+                from .adapters import PIN_FALLBACK, SEAT_PIN, resolve_seat
                 shell, core, source, tank = resolve_seat(home, facts, thread, default, text)
-                explicit = source in {"wake word", "continue command"} or source.startswith("chosen by brnrd")
+                fallback = source.startswith(PIN_FALLBACK)
+                explicit = fallback or source in {"wake word", "continue command"} or source.startswith("chosen by brnrd")
                 if auth and (shell == "claude" or (auth["command"] and not explicit)):
-                    if source != "wake word" and time.time() < auth["retry_at"]:
+                    if not fallback and source != "wake word" and time.time() < auth["retry_at"]:
                         continue
                     if not explicit:
                         shell, core, source, tank = "claude", auth["core"], "login recovery", ""
                 choice = (shell, core)
-                if (tank not in {"key", "native"}
-                        and source not in {"wake word", "continue command", "quota recovery", "API credits", "login recovery", "this thread's seat pin"}
+                if (not fallback and tank not in {"key", "native"}
+                        and source not in {"wake word", "continue command", "quota recovery", "API credits", "login recovery", SEAT_PIN}
                         and not source.startswith("back on the plan")):
                     # An unpinned body: another body's plan first, its own key tank
                     # only when no plan in the person's order can run.
