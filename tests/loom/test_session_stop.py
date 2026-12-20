@@ -99,6 +99,16 @@ elif mode == "job":
                    if line.startswith("pid:")))
     (out.parent / "job.pid").write_text(str(job))
     time.sleep(0.2)
+elif mode == "run":
+    started = subprocess.run(
+        [sys.executable, "-m", "brr.loom.runtime", "run", "--room", str(room),
+         "--name", "keep", "--", "sleep", "600"],
+        capture_output=True, text=True, env=env, cwd=room, timeout=60)
+    assert started.returncode == 0, started.stderr + started.stdout
+    pid = int(next(line.split(":", 1)[1] for line in started.stdout.splitlines()
+                   if line.startswith("pid:")))
+    (out.parent / "run.pid").write_text(str(pid))
+    time.sleep(0.2)
 if mode == "twice":
     first = jack_stop()
     time.sleep(1.2)
@@ -308,5 +318,23 @@ def test_a_declared_job_does_not_refuse_the_stop(ledger, tmp_path):  # noqa: F81
         if job is not None:
             try:
                 os.killpg(job, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+
+
+def test_a_declared_run_does_not_refuse_the_stop(ledger, tmp_path):  # noqa: F811
+    """A run in flight is a declared run, not a leftover of the body to kill."""
+    home, seat, wish = _setup(ledger)
+    run_pid = None
+    try:
+        text = _run(tmp_path, home, seat, "run", wish)
+        run_pid = int((tmp_path / "run.pid").read_text())
+        assert os.getsid(run_pid) == run_pid, "a run runs in its own session"
+        assert _alive(run_pid), "the run was ended by the stop"
+        assert "still running in this body's session" not in text, text
+    finally:
+        if run_pid is not None:
+            try:
+                os.killpg(run_pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass

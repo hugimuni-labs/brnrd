@@ -829,11 +829,12 @@ def _pending(room: Path, stdin_text: str, letters: list[str], runs: list[str] = 
     The engine can cancel a post hook after it ran (seen-marks item 3: a
     ``hook_cancelled PostToolUseFailure``); its letters never reached the
     body, and the next post said ``owed … (shown before)``. With no scroll to
-    read (Codex), what a post showed counts as seen, as before. Run results
-    work the same way: a dropped post never writes ``delivered``.
+    read (an engine whose transcript rows this reader does not parse, or a post
+    with no transcript path), what a post showed counts as seen, as before. Run
+    results work the same way: a dropped post never writes ``delivered``.
     """
     tool, path = _tool_use_id(stdin_text), _transcript_path(stdin_text)
-    if not (tool and path and (letters or runs)):
+    if not (tool and path and (letters or runs)) or not _reads_rows():
         return
     with _state_lock(room) as locked:
         if not locked:
@@ -891,6 +892,48 @@ def _reason_has_content(reason: str) -> bool:
     return any(line.strip() and not line.startswith("now: ") for line in reason.splitlines())
 
 
+#: Engines whose hook transcript rows this reader parses as delivery proof:
+#: Claude's attachment/user/assistant rows (and the providers on it) and
+#: Codex's ``response_item`` rows. An engine outside this set that sends a
+#: transcript path in its own format (agy, copilot, grok, vibe, opencode) is
+#: never read for proof: a shown post counts as delivered and any following
+#: hook confirms a stop block, the path that already works with no transcript.
+ROW_ENGINES = frozenset({"claude", "codex"})
+
+
+def _reads_rows() -> bool:
+    """Can this body's transcript rows be read as proof of delivery?"""
+    name = os.environ.get("BRNRD_BODY_SHELL") or ""
+    if not name or name == "fake":
+        return True  # unset and the fake body speak Claude's rows
+    return harness(name) in ROW_ENGINES
+
+
+def _codex_payload(row) -> dict | None:
+    """The payload of a Codex rollout row (``type: response_item``), or None."""
+    if not isinstance(row, dict) or row.get("type") != "response_item":
+        return None
+    payload = row.get("payload")
+    return payload if isinstance(payload, dict) else None
+
+
+def _message_texts(payload: dict) -> list[str]:
+    """The text parts of a ``response_item`` message payload, empty for any other row."""
+    if not isinstance(payload, dict) or payload.get("type") != "message":
+        return []
+    content = payload.get("content")
+    if isinstance(content, str):
+        return [content]
+    out = []
+    if isinstance(content, list):
+        for part in content:
+            if isinstance(part, dict) and part.get("type") in {"input_text", "output_text", "text"}:
+                text = part.get("text")
+                if isinstance(text, str):
+                    out.append(text)
+    return out
+
+
 def _carries_stop_block(row, expect: list[str]) -> bool:
     """Does this transcript row record the Stop block carrying every result line?"""
     if not isinstance(row, dict):
@@ -919,6 +962,13 @@ def _carries_stop_block(row, expect: list[str]) -> bool:
                         and str(part.get("text") or "").startswith("Stop hook feedback:")
                         and covers(part.get("text"))):
                     return True
+    payload = _codex_payload(row)
+    if payload is not None and payload.get("role") == "user":
+        # Codex records a Stop block as a user message wrapped in <hook_prompt>;
+        # ordinary user text that quotes the result line is not the block.
+        for text in _message_texts(payload):
+            if text.lstrip().startswith("<hook_prompt") and covers(text):
+                return True
     return False
 
 
@@ -984,7 +1034,7 @@ def _confirm_run_block(room: Path, event: str, stdin_text: str) -> None:
         expect = [f"run {rid} ended" for rid in rids]
     path = _transcript_path(stdin_text) or state.get("transcript") or ""
     recorded = str(block.get("transcript") or "")
-    if recorded or path:
+    if (recorded or path) and _reads_rows():
         if not recorded or recorded != path or not Path(path).is_file():
             _set_state(room, run_block=None)
             return
@@ -1048,7 +1098,7 @@ def _confirm_pending_runs(room: Path, stdin_text: str) -> None:
         if tool and tool == current:
             kept.append(entry)
             continue
-        if path:
+        if path and _reads_rows():
             if path not in scrolls:
                 try:
                     with Path(path).open("rb") as handle:
@@ -1108,7 +1158,7 @@ def _run_report(room: Path, event: str, stdin_text: str = "") -> tuple[str, list
             continue
     if not claimed:
         return "", [], []
-    if event == "post" and not (_tool_use_id(stdin_text) and _transcript_path(stdin_text)):
+    if event == "post" and not (_tool_use_id(stdin_text) and _transcript_path(stdin_text) and _reads_rows()):
         # No scroll to confirm delivery: a shown post counts as delivered.
         for rid in rids:
             meta = runrail.read_meta(home, rid)
@@ -1164,7 +1214,9 @@ def _attach_runs(room: Path, out: str, gen: int, stdin_text: str = "") -> str:
         text, rids, expect = _run_report(room, "stop", stdin_text)
         if not text:
             return out if _reason_has_content(payload["reason"]) else ""
-        path = _transcript_path(stdin_text) or _state(room).get("transcript") or ""
+        # An engine whose transcript rows this reader does not parse has no scroll
+        # to prove: its next hook confirms the block, as with no transcript at all.
+        path = (_transcript_path(stdin_text) or _state(room).get("transcript") or "") if _reads_rows() else ""
         try:
             info = Path(path).stat() if path else None
         except OSError:
@@ -1199,6 +1251,12 @@ def _arrived(lines: list[str], tool: str) -> bool | None:
     call. Dropped needs positive evidence, a cancelled post or a model turn
     after the call's result with no post row before it; calls in one turn can
     run their hooks before an earlier call's post row is on disk.
+
+    Claude transcripts carry the post row as a ``hook_additional_context`` or
+    ``hook_cancelled`` attachment. Codex rollouts carry the call's result as a
+    ``function_call_output`` / ``custom_tool_call_output`` response_item keyed
+    by ``call_id``, then the post's context as a ``developer`` message; an
+    assistant message after the result with no developer message is a drop.
     """
     result = False
     for line in lines:
@@ -1216,6 +1274,18 @@ def _arrived(lines: list[str], tool: str) -> bool | None:
             return False
         if result and row.get("type") == "assistant":
             return False
+        payload = _codex_payload(row)
+        if payload is not None:
+            kind = payload.get("type")
+            if kind in {"function_call_output", "custom_tool_call_output"}:
+                if result or payload.get("call_id") == tool:
+                    result = True
+            elif kind == "message" and payload.get("role") == "developer" and result:
+                if _message_texts(payload):
+                    return True
+            elif kind == "message" and payload.get("role") == "assistant" and result:
+                return False
+            continue
         content = (row.get("message") or {}).get("content") if row.get("type") == "user" else None
         if isinstance(content, list) and any(isinstance(part, dict) and part.get("tool_use_id") == tool
                                              for part in content):
@@ -1256,7 +1326,7 @@ def _undelivered_locked(room: Path, stdin_text: str) -> str:
                     scrolls[path] = handle.read().decode(errors="replace").splitlines()
             except (OSError, TypeError, ValueError):
                 scrolls[path] = []
-        verdict = _arrived(scrolls[path], tool) if scrolls[path] else True
+        verdict = _arrived(scrolls[path], tool) if scrolls[path] and _reads_rows() else True
         if verdict is None:
             kept.append(entry)
         elif verdict is False:

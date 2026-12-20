@@ -85,6 +85,13 @@ STOP_GRACE = 2.0
 STOP_KILL_WAIT = 2.0
 #: A per-run claim lock older than this belongs to a suspended holder and may be broken.
 CLAIM_STALE = 5.0
+#: Finished, delivered run folders kept under ``loom/jobs``; older ones are pruned
+#: when a new run starts, with their logs and markers.
+KEEP_FINISHED = 100
+#: Parsed run metadata cached per jobs folder, keyed by its mtime: the stop poll
+#: wakes five times a second and must not re-read every run of every thread.
+_META_CACHE: dict[str, tuple[tuple[int, int], list[dict]]] = {}
+_META_CACHE_MAX = 32
 
 
 def _now() -> str:
@@ -114,23 +121,93 @@ def read_meta(home: Home, rid: str) -> dict | None:
     return data if isinstance(data, dict) and data.get("id") == rid else None
 
 
-def active(home: Home, thread: str | None = None) -> list[dict]:
-    """This home's runs, oldest first, optionally one thread's only."""
+def _metas(home: Home) -> list[dict]:
+    """Every run's metadata in ``loom/jobs``, oldest first, cached by the folder's mtime.
+
+    The folder's own mtime moves when a run folder is created or removed; a run's
+    ``run.json`` never changes once written. A folder whose record cannot be read
+    yet is never cached, so the next call reads it. Exit markers and delivery files
+    are read fresh by the callers."""
     root = home.root / "loom" / "jobs"
+    try:
+        info = root.stat()
+    except OSError:
+        return []
+    key = str(root)
+    signature = (info.st_mtime_ns, info.st_ino)
+    cached = _META_CACHE.get(key)
+    if cached is not None and cached[0] == signature:
+        return cached[1]
     try:
         names = sorted(entry.name for entry in root.iterdir() if entry.is_dir())
     except OSError:
         return []
-    rows = []
+    rows: list[dict] = []
+    complete = True
     for name in names:
         if not _RUN_ID.fullmatch(name):
             continue
         meta = read_meta(home, name)
-        if meta is None or (thread is not None and meta.get("thread") != thread):
+        if meta is None:
+            complete = False
             continue
         rows.append(meta)
     rows.sort(key=lambda meta: (str(meta.get("started") or ""), str(meta.get("id") or "")))
+    if complete:
+        if len(_META_CACHE) >= _META_CACHE_MAX:
+            _META_CACHE.clear()
+        _META_CACHE[key] = (signature, rows)
+    else:
+        _META_CACHE.pop(key, None)
     return rows
+
+
+def active(home: Home, thread: str | None = None) -> list[dict]:
+    """This home's runs, oldest first, optionally one thread's only."""
+    rows = _metas(home)
+    if thread is None:
+        return list(rows)
+    return [meta for meta in rows if meta.get("thread") == thread]
+
+
+def prune(home: Home, keep: int = KEEP_FINISHED) -> int:
+    """Remove the oldest finished, delivered run folders beyond ``keep``.
+
+    A folder goes only when its run has an exit marker, its ``delivered`` file and
+    a recorded ``run.ended`` fact: a running, undelivered or delivered run the
+    loom has not yet recorded is never touched. Returns how many went."""
+    root = home.root / "loom" / "jobs"
+    try:
+        names = [entry.name for entry in root.iterdir() if _RUN_ID.fullmatch(entry.name)]
+    except OSError:
+        return 0
+    if len(names) <= keep:
+        return 0
+    from .ledger import read_kinds
+    try:
+        ended = {str(f.data.get("run") or "")
+                 for f in kind_facts(read_kinds(home, ("run.ended",)), "run.ended")}
+    except Exception:  # noqa: BLE001 - an unreadable ledger prunes nothing
+        return 0
+    done: list[tuple[float, str]] = []
+    for name in names:
+        if name not in ended:
+            continue
+        here = root / name
+        try:
+            if not (here / "delivered").is_file():
+                continue
+            mtime = (here / "exit").stat().st_mtime
+        except OSError:
+            continue
+        done.append((mtime, name))
+    done.sort()
+    removed = 0
+    for _, name in done[: max(len(done) - keep, 0)]:
+        shutil.rmtree(root / name, ignore_errors=True)
+        if not (root / name).exists():
+            removed += 1
+    return removed
 
 
 def tail_lines(log: Path | str, n: int = TAIL_LINES) -> list[str]:
@@ -529,6 +606,8 @@ def observe(home: Home, facts, armed: bool = True):
             # A delivered run whose end is already recorded costs no file open.
             if rid in ended and delivered(home, {"id": rid}):
                 continue
+            if rid in ended and not folder(home, rid).is_dir():
+                continue  # an ended run whose folder was pruned: nothing to observe
             meta = read_meta(home, rid) or data
             res = result(home, meta)
             if res is None:
@@ -766,6 +845,7 @@ def main(argv: list[str]) -> int:
                 raise
             finally:
                 fcntl.flock(lock, fcntl.LOCK_UN)
+        prune(home)
         print(f"run: {rid}\npid: {proc.pid}\nlog: {log}\nexit: {exit_path}")
         return 0
     except (OSError, ValueError, RuntimeError) as exc:

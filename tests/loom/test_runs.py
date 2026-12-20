@@ -15,6 +15,8 @@ import threading
 import time
 from pathlib import Path
 
+import pytest
+
 from brr.loom.runtime import jack, jobs, runs
 from brr.loom.runtime.ledger import read_facts
 from brr.loom.runtime.port import render_boundary
@@ -1312,3 +1314,214 @@ def test_identity_lookup_launches_no_subprocess(monkeypatch):
 
     monkeypatch.setattr(jobs.subprocess, "run", forbidden)
     assert jobs.identity(os.getpid()), "identity lookup returned empty on this platform"
+
+
+# --- Codex rows, run facts at the stop gate, and the stop poll's cost ---
+
+
+def _codex_row(transcript: Path, reason: str) -> None:
+    """Codex records a Stop block as a response_item user message wrapped in <hook_prompt>."""
+    _hook_rows(transcript,
+        {"timestamp": "2026-12-20T02:45:29.137Z", "type": "response_item", "payload": {
+            "type": "message", "role": "user", "content": [{"type": "input_text",
+                "text": '<hook_prompt hook_run_id="stop:3">' + reason + "</hook_prompt>"}]}},
+        {"type": "response_item", "payload": {
+            "type": "message", "role": "assistant",
+            "content": [{"type": "output_text", "text": "Noted."}]}})
+
+
+@pytest.mark.parametrize("shell,record", [("claude", _stop_feedback), ("codex", _codex_row)])
+def test_an_accepted_stop_block_reports_a_run_once(shell, record, ledger, tmp_path, monkeypatch):
+    home, seat = ledger
+    seat = _seat(home, seat, monkeypatch)
+    monkeypatch.setenv("BRNRD_BODY_SHELL", shell)
+    monkeypatch.setenv("BRNRD_STOP_TIMEOUT", "90.2")
+    transcript = tmp_path / "rollout.jsonl"
+    transcript.write_text("")
+    out = command(home, seat, "run", "--name", "once", "--", sys.executable, "-c", "print('ok')")
+    info = _parse(out)
+    rid, pid = info["run"].strip(), int(info["pid"])
+    _wait_result(home, rid)
+    meta = runs.read_meta(home, rid)
+    blocks = 0
+    try:
+        for n in range(6):  # the body answers each block in words and stops again
+            out = jack.execute("stop", seat, json.dumps({
+                "transcript_path": str(transcript), "stop_hook_active": n > 0}))
+            if not out:
+                break
+            reason = json.loads(out)["reason"]
+            assert f"run {rid} ended: exit 0" in reason
+            blocks += 1
+            record(transcript, reason)
+        assert blocks == 1, f"{blocks} stop blocks in 6 stops for one ended run"
+        assert runs.delivered(home, meta)
+    finally:
+        _kill(pid)
+
+
+@pytest.mark.parametrize("shell", ["claude", "codex"])
+def test_a_run_a_post_showed_does_not_wake_a_second_body(shell, ledger, tmp_path, monkeypatch):
+    """The body read the result at a post, worked on and ended: the thread is owed nothing."""
+    home, seat = ledger
+    seat = _seat(home, seat, monkeypatch)
+    monkeypatch.setenv("BRNRD_BODY_SHELL", shell)
+    transcript = tmp_path / "rollout.jsonl"
+    transcript.write_text("")
+    out = command(home, seat, "run", "--name", "seen", "--", sys.executable, "-c", "print('ok')")
+    info = _parse(out)
+    rid, pid = info["run"].strip(), int(info["pid"])
+    _wait_result(home, rid)
+
+    def row(tool, text):
+        rows = [{"type": "response_item", "payload": {"type": "function_call_output", "call_id": tool, "output": "x"}}]
+        if shell == "claude":
+            rows = [{"type": "attachment", "attachment": {"type": "hook_additional_context", "toolUseID": tool,
+                                                          "hookEvent": "PostToolUse", "content": [text]}}]
+        elif text:
+            rows.append({"type": "response_item", "payload": {"type": "message", "role": "developer",
+                                                              "content": [{"type": "input_text", "text": text}]}})
+        _hook_rows(transcript, *rows)
+
+    try:
+        shown = 0
+        for n in range(5):
+            out = jack.execute("post", seat, json.dumps({
+                "tool_name": "Bash", "tool_use_id": f"call_{n}", "transcript_path": str(transcript)}))
+            text = json.loads(out)["hookSpecificOutput"]["additionalContext"] if out else ""
+            shown += f"run {rid} ended" in text
+            row(f"call_{n}", text)
+        assert shown == 1
+        # The body is gone (no .body lock in this fixture): the loom's next tick.
+        runs.observe(home, read_facts(home), True)
+        notices = [f for f in read_facts(home) if f.kind == "letter" and rid in str(f.data.get("body"))]
+        assert notices == [], "a run the body already read wakes a fresh body"
+    finally:
+        _kill(pid)
+
+
+def test_an_engine_whose_transcript_rows_are_unread_takes_the_no_scroll_path(
+        ledger, tmp_path, monkeypatch):
+    """agy/copilot/grok/vibe write their own transcript format: a shown post counts as
+    delivered and a stop block confirms at the next hook, never blocking every stop."""
+    home, seat = ledger
+    seat = _seat(home, seat, monkeypatch)
+    monkeypatch.setenv("BRNRD_BODY_SHELL", "agy")
+    monkeypatch.setenv("BRNRD_STOP_TIMEOUT", "90.2")
+    transcript = tmp_path / "transcript.json"
+    transcript.write_text("")
+    out = command(home, seat, "run", "--name", "own", "--", sys.executable, "-c", "print('ok')")
+    info = _parse(out)
+    rid, pid = info["run"].strip(), int(info["pid"])
+    _wait_result(home, rid)
+    meta = runs.read_meta(home, rid)
+    try:
+        # Two runs' worth of reporting: the post reports and counts as delivered.
+        showed = json.loads(jack.execute("post", seat, json.dumps({
+            "tool_name": "Bash", "tool_use_id": "c1", "transcript_path": str(transcript)})))
+        assert f"run {rid} ended: exit 0" in showed["hookSpecificOutput"]["additionalContext"]
+        assert runs.delivered(home, meta)
+        _hook_rows(transcript, {"tool": "c1", "result": "ok", "format": "the engine's own"})
+        runs.observe(home, read_facts(home), True)
+        notices = [f for f in read_facts(home) if f.kind == "letter" and rid in str(f.data.get("body"))]
+        assert notices == []
+        # A stop block is accepted at the next stop, not repeated for every stop.
+        out = command(home, seat, "run", "--name", "block", "--", sys.executable, "-c", "print('ok')")
+        info = _parse(out)
+        rid2, pid2 = info["run"].strip(), int(info["pid"])
+        _wait_result(home, rid2)
+        blocks = 0
+        for n in range(4):
+            answer = jack.execute("stop", seat, json.dumps({
+                "transcript_path": str(transcript), "stop_hook_active": n > 0}))
+            if not answer:
+                break
+            assert f"run {rid2} ended: exit 0" in json.loads(answer)["reason"]
+            blocks += 1
+            _hook_rows(transcript, {"note": f"stop {n}", "own": "format"})
+        assert blocks == 1
+        _kill(pid2)
+    finally:
+        _kill(pid)
+
+
+def test_the_stop_poll_reads_run_metadata_once_not_on_every_tick(ledger, tmp_path, monkeypatch):
+    """F1: a held body's 5 Hz stop poll must not re-read every run folder of every thread."""
+    home, seat = ledger
+    seat = _seat(home, seat, monkeypatch)
+    root = home.root / "loom" / "jobs"
+    root.mkdir(parents=True, exist_ok=True)
+    for n in range(200):
+        rid = f"r-{n:010d}"
+        (root / rid).mkdir()
+        (root / rid / "run.json").write_text(json.dumps({
+            "id": rid, "thread": f"t{n % 20}", "started": "2026-12-01T00:00:00Z",
+            "exit": str(root / rid / "exit"), "log": str(root / rid / "output.log"),
+            "pid": 1, "identity": "x"}) + "\n")
+        (root / rid / "exit").write_text("0\n")
+        (root / rid / "delivered").write_text("{}\n")
+    jack._runs_pending(seat)
+    calls = []
+    real = runs.read_meta
+    monkeypatch.setattr(runs, "read_meta", lambda h, rid: calls.append(rid) or real(h, rid))
+    for _ in range(5):
+        assert jack._runs_pending(seat) == (0, 0)
+    assert calls == [], "the stop poll re-read every run folder on each tick"
+    # A run started now is still seen at once: a new folder invalidates the cache.
+    monkeypatch.setattr(runs, "read_meta", real)
+    out = command(home, seat, "run", "--", sys.executable, "-c", "print('fresh')")
+    rid = _parse(out)["run"].strip()
+    pid = int(_parse(out)["pid"])
+    try:
+        _wait_result(home, rid)
+        assert jack._runs_pending(seat) == (1, 0)
+    finally:
+        _kill(pid)
+
+
+def test_prune_removes_only_old_finished_delivered_runs_and_observe_skips_them(
+        ledger, tmp_path, monkeypatch):
+    from brr.daemon2.facts import Fact
+    from brr.loom.runtime.ledger import append
+
+    home, seat = ledger
+    root = home.root / "loom" / "jobs"
+    root.mkdir(parents=True, exist_ok=True)
+    for n in range(6):
+        rid = f"r-{n:010d}"
+        here = root / rid
+        here.mkdir()
+        (here / "run.json").write_text(json.dumps({
+            "id": rid, "thread": "work", "started": f"2026-12-01T00:00:0{n}Z",
+            "exit": str(here / "exit"), "log": str(here / "output.log"),
+            "pid": 1, "identity": "x"}) + "\n")
+        (here / "output.log").write_text("out\n")
+        (here / "exit").write_text("0\n")
+        (here / "delivered").write_text("{}\n")
+        os.utime(here / "exit", (1000.0 + n, 1000.0 + n))
+        append(home, Fact(kind="run", by="strand:s-aaaa-test", id=f"run:{rid}", data={
+            "id": rid, "thread": "work", "strand": "s-aaaa-test", "install": home.install_id(),
+            "name": "old", "command": "true", "pid": 1, "identity": "x",
+            "exit": str(here / "exit"), "log": str(here / "output.log"),
+            "started": f"2026-12-01T00:00:0{n}Z"}))
+        append(home, Fact(kind="run.ended", by="loom:aaaa", id=f"run.ended:{rid}",
+                          data={"run": rid, "thread": "work", "code": 0, "at": "2026-12-01 00:00:01Z",
+                                "tail": [], "log": str(here / "output.log")}))
+    # A running run and an ended, undelivered one are never pruned.
+    for rid, delivered in (("r-run0000001", False), ("r-undel00001", False)):
+        here = root / rid
+        here.mkdir()
+        (here / "run.json").write_text(json.dumps({
+            "id": rid, "thread": "work", "started": "2026-12-19T00:00:00Z",
+            "exit": str(here / "exit"), "log": str(here / "output.log"),
+            "pid": 1, "identity": "x"}) + "\n")
+        if rid.startswith("r-undel"):
+            (here / "exit").write_text("0\n")
+    assert runs.prune(home, keep=2) == 4
+    kept = sorted(p.name for p in root.iterdir() if p.is_dir())
+    assert kept == ["r-0000000004", "r-0000000005", "r-run0000001", "r-undel00001"], kept
+    # The loom tick does not resurrect a pruned folder whose end it already recorded.
+    runs.observe(home, read_facts(home), True)
+    assert not (root / "r-0000000000").exists()
+    notices = [f for f in read_facts(home) if f.kind == "letter" and "r-0000000000" in str(f.data.get("body"))]
+    assert notices == []

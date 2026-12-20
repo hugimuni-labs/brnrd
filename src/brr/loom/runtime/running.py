@@ -4,9 +4,9 @@ A body's stop is held while processes it started still run. Each is listed
 with its pid, age and trimmed command, then one paste-ready command ends them
 all and one ends the first and starts the same command as a declared job
 (``brnrd runtime job --wish <w-id> -- <command>``; a job runs in its own
-session and parks the wish on its exit marker). Jobs and senses run in their
-own sessions, so they are left out by the pids and sessions the ledger records
-for them.
+session and parks the wish on its exit marker). Jobs, senses and declared
+runs (``brnrd runtime run -- <command>``) run in their own sessions, so they
+are left out by the pids and sessions the ledger records for them.
 
 A process is the body's when any of these holds:
 - its parent chain reaches the live body pid recorded at ``body.started`` for
@@ -198,7 +198,7 @@ def _cwd_pids(candidates: list[int], room: Path) -> set[int]:
 
 
 def _recorded_outsiders(home, strand: str, facts) -> set[int]:
-    """Pids of jobs and senses this room started: their own sessions are left out."""
+    """Pids of jobs, senses and declared runs this room started: their own sessions are left out."""
     pids: set[int] = set()
     try:
         install = home.install_id()
@@ -214,7 +214,7 @@ def _recorded_outsiders(home, strand: str, facts) -> set[int]:
                     pid = 0
                 if pid > 1:
                     pids.add(pid)
-        elif fact.kind == "sense":
+        elif fact.kind in {"sense", "run"}:
             data = fact.data
             if data.get("install") not in (None, install):
                 continue
@@ -418,7 +418,7 @@ def section(room, strand: str, gen: int | None, *, now: float | None = None) -> 
 
     try:
         home = home_of_room(room)
-        facts = read_kinds(home, ("body.started", "wish.read", "sense"))
+        facts = read_kinds(home, ("body.started", "wish.read", "sense", "run"))
     except ValueError:
         return ""
     info = _body(facts, room, strand, gen)
@@ -435,7 +435,7 @@ def section(room, strand: str, gen: int | None, *, now: float | None = None) -> 
     if not found:
         return ""
     stamp = time.time() if now is None else now
-    lines = ["still running in this body's session (jobs and senses run in their own sessions, not listed):"]
+    lines = ["still running in this body's session (jobs, senses and runs run in their own sessions, not listed):"]
     for proc in found:
         lines.append(f"- pid {proc.pid} · {_age(proc.started_at, stamp)} · {_command_text(proc.command)}")
     lines.append("end them all: `kill " + " ".join(str(p.pid) for p in found) + "`")
